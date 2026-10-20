@@ -174,8 +174,10 @@ An evidence update requires review of the new snapshot.
 Reuse the exact workflow/node-attempt identity and request after a lost response; completed results
 replay without another model invocation. Changed input or an unfinished claim returns 409. Inspect
 retained model/domain artifacts before creating a new attempt after an interrupted commit; unlike
-sampling, this node does not automatically resume partial domain writes. An `expand_evidence` or
-`stop_without_candidate` result is a valid non-advancing conclusion, not a confirmed research need.
+sampling, this node does not automatically resume partial domain writes. `expand_evidence`,
+`reframe_scope` and `stop_without_candidate` are valid completed conclusions. The native harness
+returns `stop_no_advance` with no downstream target or handoff for these results; it preserves the
+specific result in the scenario trace and creates no confirmed research need.
 
 ### Need adjudication and Human confirmation
 

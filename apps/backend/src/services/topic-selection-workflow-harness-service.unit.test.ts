@@ -6724,58 +6724,74 @@ test('workflow harness runs generate-need-candidate finalize scenario through pe
   );
 });
 
-test('workflow harness records none-viable generation as a successful terminal route without authority writes', async () => {
-  const { workflowHarness, needValidationRepository } = await makeRuntime();
-  const batch = rankedBatch('node_attempt_n6_none_viable');
-  batch.drafts = [];
-  batch.rejected_framings = [
-    {
-      framing_id: 'framing_none_viable_001',
-      reason_code: 'near_isomorphic_prior_art',
-      summary: 'The framing has no mechanism-level contribution difference.',
-      refs: [ref('evidence_unit', 'challenge_001')],
-    },
-  ];
-  batch.portfolio_disposition = {
-    outcome: 'none_viable',
-    rationale: 'All inspected framings collide with direct prior art.',
-    confidence: 0.88,
-    evidence_refs: [ref('evidence_unit', 'challenge_001')],
-    rejection_reasons: [
+for (const [outcome, signal, routingDecision] of [
+  ['none_viable', 'need_candidate_none_viable', 'stop_without_candidate'],
+  ['evidence_expansion_required', 'need_candidate_evidence_expansion_required', 'expand_evidence'],
+  ['reframe_required', 'need_candidate_reframe_required', 'reframe_scope'],
+] as const) {
+  test(`workflow harness native runner stops ${outcome} without authority writes`, async () => {
+    const { workflowHarness, needValidationRepository, llmGateway } = await makeRuntime();
+    const nodeAttemptId = `node_attempt_n6_${outcome}`;
+    const batch = rankedBatch(nodeAttemptId);
+    batch.drafts = [];
+    batch.rejected_framings = [
       {
+        framing_id: 'framing_none_viable_001',
         reason_code: 'near_isomorphic_prior_art',
-        summary: 'No mechanism-level difference remains.',
-        evidence_refs: [ref('evidence_unit', 'challenge_001')],
+        summary: 'The framing has no mechanism-level contribution difference.',
+        refs: [ref('evidence_unit', 'challenge_001')],
       },
-    ],
-    reopening_conditions: ['New claim-bearing evidence establishes a mechanism-level difference.'],
-    candidate_dispositions: [],
-  };
+    ];
+    batch.portfolio_disposition = {
+      outcome,
+      rationale: 'All inspected framings collide with direct prior art.',
+      confidence: 0.88,
+      evidence_refs: [ref('evidence_unit', 'challenge_001')],
+      rejection_reasons: [
+        {
+          reason_code: 'near_isomorphic_prior_art',
+          summary: 'No mechanism-level difference remains.',
+          evidence_refs: [ref('evidence_unit', 'challenge_001')],
+        },
+      ],
+      reopening_conditions: ['New claim-bearing evidence establishes a mechanism-level difference.'],
+      candidate_dispositions: [],
+    };
 
-  const result = await workflowHarness.runGenerateNeedCandidateScenario(scenarioInput({
-    scenario_case_id: 'mocked-none-viable-stop',
-    workflow_run_id: 'workflow_run_n6_none_viable',
-    input_snapshot_id: 'input_snapshot_n6_none_viable',
-    node_attempt_id: 'node_attempt_n6_none_viable',
-    mocked_output: {
-      fixture_id: 'fixture_generate_need_candidate_none_viable',
-      output: batch,
-    },
-    expectations: {
-      status: 'succeeded',
-      routing_decision: 'stop_without_candidate',
-      admitted_draft_count: 0,
-      persisted_candidate_count: 0,
-      persistence: 'forbidden',
-    },
-  }));
+    const result = await workflowHarness.invokeNode({
+      schema_version: TOPIC_SELECTION_V1A_WORKFLOW_HARNESS_RUN_REQUEST_SCHEMA_VERSION,
+      node_id: 'topic-selection.v1a.generate-need-candidate.v1',
+      workflow_run_id: `workflow_run_n6_${outcome}`,
+      node_attempt_id: nodeAttemptId,
+      policy_version: TOPIC_SELECTION_V1A_WORKFLOW_HARNESS_POLICY_VERSION,
+      title_card_id: 'title_card_001',
+      scenario_input: scenarioInput({
+        scenario_case_id: `mocked-${outcome}-stop`,
+        node_attempt_id: nodeAttemptId,
+        mocked_output: {
+          fixture_id: 'fixture_generate_need_candidate_none_viable',
+          output: batch,
+        },
+        expectations: {
+          status: 'succeeded',
+          routing_decision: routingDecision,
+          admitted_draft_count: 0,
+          persisted_candidate_count: 0,
+          persistence: 'forbidden',
+        },
+      }),
+    });
 
-  assert.equal(result.scenario_status, 'passed');
-  assert.equal(result.adapter_result.status, 'succeeded');
-  assert.equal(result.adapter_result.error_code, null);
-  assert.equal(result.adapter_result.supplemental_round_routing_decision?.routing_decision, 'stop_without_candidate');
-  assert.equal((await needValidationRepository.listNeedCandidatesByTitleCardId('title_card_001')).length, 0);
-});
+    assert.equal(result.scenario_result.scenario_status, 'passed');
+    assert.equal(result.route_signal, signal);
+    assert.equal(result.route_decision, 'stop_no_advance');
+    assert.equal(result.route_target_node_id, null);
+    assert.equal(result.handoff_kind, null);
+    assert.equal(result.error_code, null);
+    assert.equal((await needValidationRepository.listNeedCandidatesByTitleCardId('title_card_001')).length, 0);
+    assert.equal(llmGateway.calls.length, 0);
+  });
+}
 
 test('workflow harness blocks over-budget generate-need-candidate provider scenario before gateway or authority writes', async () => {
   const { workflowHarness, controlPlaneRepository, needValidationRepository, llmGateway } = await makeRuntime();
