@@ -5,11 +5,11 @@
 | Claim / reference | Check / procedure | Latest result | Baseline / source | Evidence / limitation |
 |---|---|---|---|---|
 | Real-provider path has no GPU field | Source read of shared contract and CreateJob payload service | observed | `6b4ac9dc`, source read 2026-10-21 | Repository observation; no runtime check |
+| Phase 1 census (`phase1-census-reviewed`) | Two read-only code censuses plus spot-check of key file:line claims | passed | `5c6392bf`, 2026-10-21 | Findings recorded in `02-architecture.md` Context; no runtime check |
 
 ## Outstanding verification
 
-- `phase1-census-reviewed` — The P5 authorization census names every enforcement point a standing envelope must preserve and every live consumer. Evidence: reviewed census in this bundle. Condition: none. Owner: this task.
-- `phase1-gpu-preflight` — Read-only PAI preflight shows the chosen GPU spec and PyTorch image visible in the target region/workspace. Evidence: preflight record with no create/write calls. Condition: user-issued read-only window. Owner: this task.
+- `phase3-gpu-preflight` — Read-only PAI preflight shows the configured GPU spec and PyTorch image visible in the workspace region. Evidence: preflight record with no create/write calls. Condition: Phase 3 runner exists and a user-issued read-only credential. Owner: this task.
 - `auth-envelope-enforced` — Submissions inside the envelope are admitted; outside it (ceiling, GPU class, expiry, revoked) are refused before credential access; reservations release on terminal. Evidence: focused backend tests plus disposable PostgreSQL lane. Condition: Phase 2. Owner: this task.
 - `gpu-payload-contract` — GPU fields flow TaskSpec → payload with exact canonical hashing and payload size limits. Evidence: shared/backend contract tests and typechecks. Condition: Phase 3. Owner: this task.
 - `finetune-workload-local` — The fine-tuning workload emits a schema-valid source-bound result envelope at tiny local scale. Evidence: local run plus schema test. Condition: Phase 4 and D4. Owner: this task.

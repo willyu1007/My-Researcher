@@ -4,9 +4,9 @@
 Let the integrated topic-selection → PaperImplementation → ExperimentFoundation → PaperImplementation loop run lightweight GPU fine-tuning experiments on Aliyun PAI-DLC under a standing budget authorization, so a real fine-tuning Run reaches Claim/Dossier without a per-run authorization ceremony.
 
 ## Progress
-- State: planned
+- State: in-progress
 - Current phase: Phase 1 — Discovery and alignment
-- Next step: Census the current T-136 P5 per-run authorization path and real-provider capability gates, then confirm the first target fine-tuning experiment with the user.
+- Next step: User decides D1–D8 (D4 first target experiment; D5 console GPU check), then settle the envelope and credential design in `02-architecture.md`.
 - Blocker: none
 
 ## Done when

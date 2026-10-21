@@ -184,7 +184,7 @@
 | T-147 topic-selection-research-checkpoint-control-plane | archived | dev-docs/archive/topic-selection-research-checkpoint-control-plane |
 | T-148 topic-selection-real-flow-findings | done | dev-docs/active/topic-selection-real-flow-findings |
 | T-150 topic-selection-evidence-convergence-core | done | dev-docs/active/topic-selection-evidence-convergence-core |
-| T-154 experiment-foundation-lightweight-finetune-execution | planned | dev-docs/active/experiment-foundation-lightweight-finetune-execution |
+| T-154 experiment-foundation-lightweight-finetune-execution | in-progress | dev-docs/active/experiment-foundation-lightweight-finetune-execution |
 
 ### F-002 Desktop Frontend Foundation
 

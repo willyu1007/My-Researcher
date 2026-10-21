@@ -1277,7 +1277,7 @@
     {
       "id": "T-154",
       "slug": "experiment-foundation-lightweight-finetune-execution",
-      "status": "planned",
+      "status": "in-progress",
       "updated": "2026-10-21",
       "dev_docs_path": "dev-docs/active/experiment-foundation-lightweight-finetune-execution",
       "feature_id": "F-001"
