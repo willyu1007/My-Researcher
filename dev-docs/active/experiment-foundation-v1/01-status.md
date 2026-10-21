@@ -6,7 +6,7 @@ Keep the Experiment Foundation V1 parent/backlog as the durable boundary for exp
 ## Progress
 - State: planned
 - Current phase: Parent backlog after minimum-chain closure
-- Next step: Select a concrete follow-up outcome and open a dedicated child task, or explicitly archive this parent.
+- Next step: Track child T-154; select further slices as separate children or archive this parent when none remain.
 - Blocker: none
 
 ## Done when

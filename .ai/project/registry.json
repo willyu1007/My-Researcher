@@ -1273,6 +1273,14 @@
       "updated": "2026-09-10",
       "dev_docs_path": "dev-docs/active/topic-selection-codex-product-workflow",
       "feature_id": "F-003"
+    },
+    {
+      "id": "T-154",
+      "slug": "experiment-foundation-lightweight-finetune-execution",
+      "status": "planned",
+      "updated": "2026-10-21",
+      "dev_docs_path": "dev-docs/active/experiment-foundation-lightweight-finetune-execution",
+      "feature_id": "F-001"
     }
   ]
 }

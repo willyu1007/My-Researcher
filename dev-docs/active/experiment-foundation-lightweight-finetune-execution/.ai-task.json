@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "task_id": "T-154",
+  "slug": "experiment-foundation-lightweight-finetune-execution",
+  "keywords": [
+    "gpu-execution",
+    "budget-authorization",
+    "standing-authorization",
+    "lora-fine-tuning",
+    "pai-dlc-gpu"
+  ]
+}

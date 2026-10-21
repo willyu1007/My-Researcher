@@ -20,7 +20,7 @@
 | Decision question | Options / tradeoffs | Current direction | Status | Owner / required confirmation | Closure evidence | Consequences |
 |---|---|---|---|---|---|---|
 | Retain or archive the parent backlog | archive now / retain for explicit future slice | Retain T-043 as planned | decided | User | T-145 migration alignment | The parent remains non-executable until a slice is selected. |
-| Next product expansion | typed CRUD / candidate import / tuning / bridge / live cloud | Not selected | open | User | Future explicit request | Kickoff remains pending. |
+| Next product expansion | typed CRUD / candidate import / tuning / bridge / live cloud | Lightweight GPU fine-tuning under standing budget authorization (T-154) | decided | User, 2026-10-21 | User reply "按 A + B1 开子任务" | Slice executes in T-154; parent stays non-executable. |
 
 ### Assumptions
 
@@ -34,6 +34,7 @@
 |---|---|---|---|
 | T-070…T-078 | archived children | Minimum asset, recipe, persistence, execution, and desktop chain | Historical provenance only. |
 | T-090 | archived validation child | Deep functional validation of the minimum chain | Historical provenance only. |
+| T-154 | active child | Standing budget authorization and GPU fine-tuning on the PAI-DLC real-provider path | Reconcile when T-154 completes or changes the EF boundary. |
 
 ## Implementation plan
 
