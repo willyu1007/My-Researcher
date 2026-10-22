@@ -49,6 +49,12 @@ Phase 1 census at `5c6392bf` (paths relative to repo root; `svc/` = `apps/backen
 - Reservation arithmetic is integer micro-USD: `unitCostMicroUSD × ceil(timeoutSeconds / 60)`, with `unitCostMicroUSD` read from `GET /api/jobs/hardware` at admission and frozen into the reservation.
 - Each attempt writes `attempts/<attempt-key>/result.json` to the output dataset repo; after `COMPLETED`, EF pins the commit that last touched that path and reads the file at that commit.
 
+## Authorization persistence (Phase 2, landed)
+- Tables `ExperimentFoundationExecutionAuthorizationV2`, `ExperimentFoundationExecutionReservationV2` (unique FK to the execution attempt) and an issue/revoke command-receipt table; amounts are `BIGINT` micro-USD mapped to safe integers; CHECK constraints pin provider `hf_jobs`, ranges and the reserved/settled state shape.
+- All writes run in Serializable transactions with retry; one non-revoked authorization per provider × namespace × implementation project is enforced in that transaction (expired ones must be revoked before re-issue).
+- `admitAndReserveExecutionAuthorizationV2(transaction, input)` is the reusable core; admission order is revoked → expired → flavor → timeout → concurrency → ceiling.
+- Routes (flag `EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED`, default off): issue, revoke, read, list by implementation project. No reservation endpoint.
+
 ## HF Jobs HTTP contract (huggingface_hub 2.2.0 source, 2026-10-23)
 
 | Operation | Request | Notes |

@@ -7483,15 +7483,16 @@ model ExperimentFoundationExecutionAttemptV2 {
   updatedAt                         DateTime  @db.Timestamptz(6)
   terminalAt                        DateTime? @db.Timestamptz(6)
 
-  run                 ExperimentFoundationRunV2                     @relation(fields: [runId, runManifestHash, externalPiBranchId, externalPiWorkOrderRevisionId, externalPiWorkOrderRevisionHash, externalPiRevisionSequence], references: [id, runManifestHash, externalPiBranchId, externalPiWorkOrderRevisionId, externalPiWorkOrderRevisionHash, externalPiRevisionSequence], onDelete: Restrict, onUpdate: Restrict, map: "ef_execution_attempt_run_fkey")
-  runCell             ExperimentFoundationRunCellV2                 @relation(fields: [runId, runCellId, trainingTaskSpecId, cellKey], references: [runId, id, trainingTaskSpecId, cellKey], onDelete: Restrict, onUpdate: Restrict, map: "ef_execution_attempt_run_cell_fkey")
-  trainingTaskSpec    ExperimentFoundationTrainingTaskSpecV2        @relation(fields: [trainingTaskSpecId, trainingTaskSpecHash], references: [id, taskSpecHash], onDelete: Restrict, onUpdate: Restrict, map: "ef_execution_attempt_task_spec_fkey")
-  providerPayload     ExperimentFoundationProviderPayloadV2         @relation(fields: [providerPayloadId, providerPayloadHash, runId, runCellId, trainingTaskSpecId, cellKey], references: [id, payloadHash, runId, runCellId, trainingTaskSpecId, cellKey], onDelete: Restrict, onUpdate: Restrict, map: "ef_execution_attempt_payload_fkey")
-  headAcknowledgement ExperimentFoundationIntegrationInboxV2        @relation(fields: [headAcknowledgementInboxId, externalPiImplementationProjectId, externalPiValidationCycleId, externalPiBranchId, externalPiWorkOrderRevisionId, externalPiRevisionSequence, externalPiWorkOrderRevisionHash, runId, runManifestHash], references: [id, implementationProjectId, validationCycleId, branchId, workOrderRevisionId, revisionSequence, workOrderRevisionHash, runId, runManifestHash], onDelete: Restrict, onUpdate: Restrict, map: "ef_execution_attempt_head_ack_fkey")
-  events              ExperimentFoundationExecutionAttemptEventV2[]
-  commands            ExperimentFoundationProviderCommandV2[]
-  collectionAttempt   ExperimentFoundationCollectionAttemptV2?
-  experimentResult    ExperimentFoundationExperimentResultV2?
+  run                  ExperimentFoundationRunV2                     @relation(fields: [runId, runManifestHash, externalPiBranchId, externalPiWorkOrderRevisionId, externalPiWorkOrderRevisionHash, externalPiRevisionSequence], references: [id, runManifestHash, externalPiBranchId, externalPiWorkOrderRevisionId, externalPiWorkOrderRevisionHash, externalPiRevisionSequence], onDelete: Restrict, onUpdate: Restrict, map: "ef_execution_attempt_run_fkey")
+  runCell              ExperimentFoundationRunCellV2                 @relation(fields: [runId, runCellId, trainingTaskSpecId, cellKey], references: [runId, id, trainingTaskSpecId, cellKey], onDelete: Restrict, onUpdate: Restrict, map: "ef_execution_attempt_run_cell_fkey")
+  trainingTaskSpec     ExperimentFoundationTrainingTaskSpecV2        @relation(fields: [trainingTaskSpecId, trainingTaskSpecHash], references: [id, taskSpecHash], onDelete: Restrict, onUpdate: Restrict, map: "ef_execution_attempt_task_spec_fkey")
+  providerPayload      ExperimentFoundationProviderPayloadV2         @relation(fields: [providerPayloadId, providerPayloadHash, runId, runCellId, trainingTaskSpecId, cellKey], references: [id, payloadHash, runId, runCellId, trainingTaskSpecId, cellKey], onDelete: Restrict, onUpdate: Restrict, map: "ef_execution_attempt_payload_fkey")
+  headAcknowledgement  ExperimentFoundationIntegrationInboxV2        @relation(fields: [headAcknowledgementInboxId, externalPiImplementationProjectId, externalPiValidationCycleId, externalPiBranchId, externalPiWorkOrderRevisionId, externalPiRevisionSequence, externalPiWorkOrderRevisionHash, runId, runManifestHash], references: [id, implementationProjectId, validationCycleId, branchId, workOrderRevisionId, revisionSequence, workOrderRevisionHash, runId, runManifestHash], onDelete: Restrict, onUpdate: Restrict, map: "ef_execution_attempt_head_ack_fkey")
+  events               ExperimentFoundationExecutionAttemptEventV2[]
+  commands             ExperimentFoundationProviderCommandV2[]
+  executionReservation ExperimentFoundationExecutionReservationV2?
+  collectionAttempt    ExperimentFoundationCollectionAttemptV2?
+  experimentResult     ExperimentFoundationExperimentResultV2?
 
   @@unique([runCellId, attemptSequence], map: "ef_execution_attempt_cell_sequence_unique")
   @@unique([runId, runCellId, workflowBusinessKey], map: "ef_execution_attempt_workflow_business_unique")
@@ -7697,4 +7698,56 @@ model ExperimentFoundationEvidenceCandidateV2 {
   run              ExperimentFoundationRunV2                        @relation(fields: [runId, runManifestHash], references: [id, runManifestHash], onDelete: Restrict, onUpdate: Restrict, map: "ef_evidence_candidate_run_fkey")
 
   @@unique([id, contentHash], map: "ef_evidence_candidate_exact_content_unique")
+}
+
+model ExperimentFoundationExecutionAuthorizationV2 {
+  id                      String    @id(map: "ef_execution_authorization_v2_pkey")
+  provider                String
+  providerNamespace       String
+  implementationProjectId String
+  spendCeilingMicroUsd    BigInt
+  allowedFlavors          String[]
+  maxConcurrency          Int
+  maxTimeoutSeconds       Int
+  expiresAt               DateTime  @db.Timestamptz(6)
+  issuedAt                DateTime  @db.Timestamptz(6)
+  revokedAt               DateTime? @db.Timestamptz(6)
+  revocationReason        String?
+  stateVersion            Int
+
+  reservations ExperimentFoundationExecutionReservationV2[]
+  receipts     ExperimentFoundationExecutionAuthorizationCommandReceiptV2[]
+
+  @@index([provider, providerNamespace, implementationProjectId, revokedAt], map: "ef_execution_authorization_v2_scope_idx")
+  @@index([implementationProjectId, issuedAt], map: "ef_execution_authorization_v2_project_idx")
+}
+
+model ExperimentFoundationExecutionReservationV2 {
+  id                        String    @id(map: "ef_execution_reservation_v2_pkey")
+  authorizationId           String
+  executionAttemptId        String    @unique(map: "ef_execution_reservation_v2_attempt_key")
+  flavor                    String
+  unitCostMicroUsdPerMinute BigInt
+  timeoutSeconds            Int
+  reservedMicroUsd          BigInt
+  state                     String
+  settledMicroUsd           BigInt?
+  createdAt                 DateTime  @db.Timestamptz(6)
+  settledAt                 DateTime? @db.Timestamptz(6)
+
+  authorization ExperimentFoundationExecutionAuthorizationV2 @relation(fields: [authorizationId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "ef_execution_reservation_v2_authorization_fkey")
+  attempt       ExperimentFoundationExecutionAttemptV2       @relation(fields: [executionAttemptId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "ef_execution_reservation_v2_attempt_fkey")
+
+  @@index([authorizationId, state], map: "ef_execution_reservation_v2_authorization_state_idx")
+}
+
+model ExperimentFoundationExecutionAuthorizationCommandReceiptV2 {
+  id                     String   @id(map: "ef_execution_auth_receipt_v2_pkey")
+  businessIdempotencyKey String   @unique(map: "ef_execution_auth_receipt_v2_business_key")
+  commandHash            String
+  authorizationId        String
+  resultJson             Json
+  createdAt              DateTime @db.Timestamptz(6)
+
+  authorization ExperimentFoundationExecutionAuthorizationV2 @relation(fields: [authorizationId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "ef_execution_auth_receipt_v2_authorization_fkey")
 }

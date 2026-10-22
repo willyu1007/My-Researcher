@@ -93,6 +93,16 @@ test('every served EF/PI v2 control-plane route is documented in openapi.yaml', 
     await app.ready();
     const documented = documentedOperations(readFileSync(OPENAPI_PATH, 'utf8'));
 
+    for (const operation of [
+      'POST /experiment-foundation/v2/execution-authorizations',
+      'POST /experiment-foundation/v2/execution-authorizations/{authorization_id}/revocations',
+      'GET /experiment-foundation/v2/execution-authorizations/{authorization_id}',
+      'GET /experiment-foundation/v2/implementation-projects/{implementation_project_id}/execution-authorizations',
+    ]) {
+      assert.ok(served.has(operation), `Execution authorization route was not composed: ${operation}`);
+      assert.ok(documented.has(operation), `Execution authorization route was not documented: ${operation}`);
+    }
+
     assert.ok(served.size >= 13, `v2 route census unexpectedly small: ${served.size}`);
     const undocumented = [...served].filter((operation) => !documented.has(operation)).sort();
     assert.deepEqual(

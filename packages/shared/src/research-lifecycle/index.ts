@@ -70,3 +70,4 @@ export {
   type PaperImplementationWritingEntryPacket,
   paperImplementationWritingEntryPacketSchema,
 } from './paper-implementation-result-claim-dossier-contracts.js';
+export * from './experiment-foundation-execution-authorization-v2-contracts.js';

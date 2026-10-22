@@ -7,6 +7,7 @@ import { ExperimentFoundationRealProviderV2Controller } from './controllers/expe
 import { ExperimentFoundationScientificValidationV2Controller } from './controllers/experiment-foundation-scientific-validation-v2-controller.js';
 import { ExperimentFoundationPromotionV2Controller } from './controllers/experiment-foundation-promotion-v2-controller.js';
 import { ExperimentFoundationExplorationSpecV2Controller } from './controllers/experiment-foundation-exploration-spec-v2-controller.js';
+import { ExperimentFoundationExecutionAuthorizationV2Controller } from './controllers/experiment-foundation-execution-authorization-v2-controller.js';
 import { PaperImplementationExplorationAttachmentV2Controller } from './controllers/paper-implementation-exploration-attachment-v2-controller.js';
 import { ExperimentFoundationController } from './controllers/experiment-foundation-controller.js';
 import { LiteratureAcquisitionSettingsController } from './controllers/literature-acquisition-settings-controller.js';
@@ -31,6 +32,7 @@ import { InMemoryExperimentFoundationExecutionV2Repository } from './repositorie
 import { InMemoryExperimentFoundationRepository } from './repositories/in-memory-experiment-foundation-repository.js';
 import { InMemoryExperimentFoundationV2Repository } from './repositories/in-memory-experiment-foundation-v2-repository.js';
 import { InMemoryExperimentFoundationExplorationSpecV2Repository } from './repositories/in-memory-experiment-foundation-exploration-spec-v2-repository.js';
+import { InMemoryExperimentFoundationExecutionAuthorizationV2Repository } from './repositories/in-memory-experiment-foundation-execution-authorization-v2-repository.js';
 import { InMemoryExperimentFoundationScientificValidationV2Repository } from './repositories/in-memory-experiment-foundation-scientific-validation-v2-repository.js';
 import {
   InMemoryExperimentFoundationExperimentSpineV2Repository,
@@ -84,6 +86,7 @@ import { PrismaExperimentFoundationRepository } from './repositories/prisma/pris
 import { PrismaExperimentFoundationSpineV2Repository } from './repositories/prisma/prisma-experiment-foundation-spine-v2-repository.js';
 import { PrismaExperimentFoundationV2Repository } from './repositories/prisma/prisma-experiment-foundation-v2-repository.js';
 import { PrismaExperimentFoundationExplorationSpecV2Repository } from './repositories/prisma/prisma-experiment-foundation-exploration-spec-v2-repository.js';
+import { PrismaExperimentFoundationExecutionAuthorizationV2Repository } from './repositories/prisma/prisma-experiment-foundation-execution-authorization-v2-repository.js';
 import { PrismaExperimentFoundationScientificValidationV2Repository } from './repositories/prisma/prisma-experiment-foundation-scientific-validation-v2-repository.js';
 import { PrismaLiteratureRepository } from './repositories/prisma/prisma-literature-repository.js';
 import { PrismaPaperImplementationRepository } from './repositories/prisma/prisma-paper-implementation-repository.js';
@@ -133,6 +136,7 @@ import { registerExperimentFoundationRealProviderV2Routes } from './routes/exper
 import { registerExperimentFoundationScientificValidationV2Routes } from './routes/experiment-foundation-scientific-validation-v2-routes.js';
 import { registerExperimentFoundationPromotionV2Routes } from './routes/experiment-foundation-promotion-v2-routes.js';
 import { registerExperimentFoundationExplorationSpecV2Routes } from './routes/experiment-foundation-exploration-spec-v2-routes.js';
+import { registerExperimentFoundationExecutionAuthorizationV2Routes } from './routes/experiment-foundation-execution-authorization-v2-routes.js';
 import { registerExperimentFoundationRoutes } from './routes/experiment-foundation-routes.js';
 import { registerLiteratureAcquisitionSettingsRoutes } from './routes/literature-acquisition-settings-routes.js';
 import { registerLiteratureBackfillRoutes } from './routes/literature-backfill-routes.js';
@@ -174,6 +178,7 @@ import type { ExperimentFoundationRepository } from './repositories/experiment-f
 import type { ExperimentFoundationV2Repository } from './repositories/experiment-foundation-v2.repository.js';
 import type { ExperimentFoundationPromotionV2Repository } from './repositories/experiment-foundation-promotion-v2.repository.js';
 import type { ExperimentFoundationExplorationSpecV2Repository } from './repositories/experiment-foundation-exploration-spec-v2.repository.js';
+import type { ExperimentFoundationExecutionAuthorizationV2Repository } from './repositories/experiment-foundation-execution-authorization-v2.repository.js';
 import type { ExperimentFoundationScientificValidationV2Repository } from './repositories/experiment-foundation-scientific-validation-v2.repository.js';
 import type { LiteratureRepository } from './repositories/literature-repository.js';
 import type { PaperImplementationRepository } from './repositories/paper-implementation.repository.js';
@@ -252,6 +257,7 @@ import {
 import { ExperimentFoundationV2Service } from './services/experiment-foundation-v2-service.js';
 import { ExperimentFoundationPromotionV2Service } from './services/experiment-foundation-promotion-v2-service.js';
 import { ExperimentFoundationExplorationSpecV2Service } from './services/experiment-foundation-exploration-spec-v2-service.js';
+import { ExperimentFoundationExecutionAuthorizationV2Service } from './services/experiment-foundation-execution-authorization-v2-service.js';
 import { PaperImplementationExplorationAttachmentV2Service } from './services/paper-implementation-exploration-attachment-v2-service.js';
 import { ExperimentFoundationV2ScientificValidationService } from './services/experiment-foundation-v2-scientific-validation-service.js';
 import { ExperimentV2IntegrationRelayScheduler } from './services/experiment-v2-integration-relay-scheduler.js';
@@ -443,6 +449,7 @@ export type BuildAppOptions = {
   experimentFoundationV2Repository?: ExperimentFoundationV2Repository;
   experimentFoundationPromotionV2Repository?: ExperimentFoundationPromotionV2Repository;
   experimentFoundationExplorationSpecV2Repository?: ExperimentFoundationExplorationSpecV2Repository;
+  experimentFoundationExecutionAuthorizationV2Repository?: ExperimentFoundationExecutionAuthorizationV2Repository;
   experimentFoundationExperimentSpineV2Repository?: ExperimentFoundationExperimentSpineV2Repository;
   experimentFoundationExecutionV2Repository?: ExperimentFoundationExecutionV2Repository;
   experimentFoundationV2ExecutionBundleResolver?: ExperimentFoundationV2ExecutionBundleResolver;
@@ -463,6 +470,7 @@ export type BuildAppOptions = {
   experimentFoundationV2ScientificValidationEnabled?: () => boolean;
   experimentFoundationV2PromotionEnabled?: () => boolean;
   experimentFoundationV2ExplorationSpecEnabled?: () => boolean;
+  experimentFoundationV2ExecutionAuthorizationEnabled?: () => boolean;
   backgroundWorkEnabled?: boolean;
   paperImplementationBridgeService?: TopicSelectionPaperProjectBridgeHandoffProvider;
   paperImplementationDownstreamFeedbackService?: PaperImplementationDownstreamFeedbackService;
@@ -550,6 +558,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const experimentV2ExplorationSpecEnabled =
     options.experimentFoundationV2ExplorationSpecEnabled?.()
     ?? isExperimentFoundationV2ExplorationSpecEnabled();
+  const experimentV2ExecutionAuthorizationEnabled =
+    options.experimentFoundationV2ExecutionAuthorizationEnabled?.()
+    ?? isExperimentFoundationV2ExecutionAuthorizationEnabled();
   // TODO(T-132 C-PI env follow-up): replace this test/composition injection
   // with the reviewed env-contract key. Env-contract changes are out of this slice.
   const validationCycleClosureV2Enabled =
@@ -568,6 +579,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     scientificValidationEnabled: experimentV2ScientificValidationEnabled,
     promotionEnabled: experimentV2PromotionEnabled,
     explorationSpecEnabled: experimentV2ExplorationSpecEnabled,
+    executionAuthorizationEnabled: experimentV2ExecutionAuthorizationEnabled,
     cycleClosureEnabled: validationCycleClosureV2Enabled,
     semanticRetrievalEnabled: semanticRetrievalV2Enabled,
   });
@@ -600,6 +612,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const experimentFoundationExplorationSpecV2Repository =
     options.experimentFoundationExplorationSpecV2Repository
     ?? createExperimentFoundationExplorationSpecV2Repository(
+      storeConfig.experimentFoundationStrategy,
+    );
+  const experimentFoundationExecutionAuthorizationV2Repository =
+    options.experimentFoundationExecutionAuthorizationV2Repository
+    ?? createExperimentFoundationExecutionAuthorizationV2Repository(
       storeConfig.experimentFoundationStrategy,
     );
   const experimentFoundationExperimentSpineV2Repository =
@@ -702,6 +719,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     && options.experimentFoundationV2Repository === undefined
     && options.experimentFoundationPromotionV2Repository === undefined
     && options.experimentFoundationExplorationSpecV2Repository === undefined
+    && options.experimentFoundationExecutionAuthorizationV2Repository === undefined
     && options.experimentFoundationExperimentSpineV2Repository === undefined
     && options.experimentFoundationExecutionV2Repository === undefined
     && options.paperImplementationCycleReadinessV2Repository === undefined
@@ -797,6 +815,20 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const experimentFoundationExplorationSpecV2Controller =
     new ExperimentFoundationExplorationSpecV2Controller(
       experimentFoundationExplorationSpecV2Service,
+    );
+  const experimentFoundationExecutionAuthorizationV2Service =
+    new ExperimentFoundationExecutionAuthorizationV2Service(
+      experimentFoundationExecutionAuthorizationV2Repository,
+      {
+        enabled: () => (
+          hasDefaultDurableExperimentV2Composition
+          && experimentV2ExecutionAuthorizationEnabled
+        ),
+      },
+    );
+  const experimentFoundationExecutionAuthorizationV2Controller =
+    new ExperimentFoundationExecutionAuthorizationV2Controller(
+      experimentFoundationExecutionAuthorizationV2Service,
     );
   const experimentFoundationV2ReadinessResolver: ExperimentFoundationV2ReadinessResolver = {
     async resolvePassedExactReadiness(input) {
@@ -2148,6 +2180,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       instance,
       experimentFoundationExplorationSpecV2Controller,
     );
+    await registerExperimentFoundationExecutionAuthorizationV2Routes(
+      instance,
+      experimentFoundationExecutionAuthorizationV2Controller,
+    );
     await registerTopicSelectionV1aRoutes(instance, topicSelectionV1aController, topicSelectionResourceSamplingController);
     await registerTopicSelectionV1bRoutes(instance, topicSelectionV1bController);
     await registerTopicSelectionV1cRoutes(instance, topicSelectionV1cController);
@@ -2688,6 +2724,15 @@ function createExperimentFoundationExplorationSpecV2Repository(
   return new InMemoryExperimentFoundationExplorationSpecV2Repository();
 }
 
+function createExperimentFoundationExecutionAuthorizationV2Repository(
+  strategy: RepositoryStrategy,
+): ExperimentFoundationExecutionAuthorizationV2Repository {
+  if (strategy === 'prisma') {
+    return new PrismaExperimentFoundationExecutionAuthorizationV2Repository(getPrismaClient());
+  }
+  return new InMemoryExperimentFoundationExecutionAuthorizationV2Repository();
+}
+
 function createExperimentFoundationExperimentSpineV2Repository(
   strategy: RepositoryStrategy,
 ): ExperimentFoundationExperimentSpineV2Repository {
@@ -2892,6 +2937,12 @@ function isExperimentFoundationV2ExplorationSpecEnabled(): boolean {
   );
 }
 
+function isExperimentFoundationV2ExecutionAuthorizationEnabled(): boolean {
+  return parseExperimentV2BooleanEnvironmentVariable(
+    'EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED',
+  );
+}
+
 function isPaperImplementationExperimentV2CycleClosureEnabled(): boolean {
   return parseExperimentV2BooleanEnvironmentVariable(
     'PAPER_IMPLEMENTATION_EXPERIMENT_V2_CYCLE_CLOSURE_ENABLED',
@@ -2924,6 +2975,7 @@ type ExperimentV2BooleanEnvironmentVariable =
   | 'EXPERIMENT_FOUNDATION_V2_SCIENTIFIC_VALIDATION_ENABLED'
   | 'EXPERIMENT_FOUNDATION_V2_PROMOTION_ENABLED'
   | 'EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED'
+  | 'EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED'
   | 'PAPER_IMPLEMENTATION_EXPERIMENT_V2_CYCLE_CLOSURE_ENABLED'
   | 'PAPER_IMPLEMENTATION_SEMANTIC_RETRIEVAL_V2_ENABLED';
 
@@ -2956,6 +3008,7 @@ function assertPaperImplementationExperimentV2CutoverConfig(input: {
   scientificValidationEnabled: boolean;
   promotionEnabled: boolean;
   explorationSpecEnabled: boolean;
+  executionAuthorizationEnabled: boolean;
   cycleClosureEnabled: boolean;
   semanticRetrievalEnabled: boolean;
 }): void {
@@ -3022,6 +3075,12 @@ function assertPaperImplementationExperimentV2CutoverConfig(input: {
   if (input.explorationSpecEnabled && !input.cutoverCommitted) {
     throw new Error(
       'EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED requires '
+      + 'PAPER_IMPLEMENTATION_EXPERIMENT_V2_CUTOVER_COMMITTED=true',
+    );
+  }
+  if (input.executionAuthorizationEnabled && !input.cutoverCommitted) {
+    throw new Error(
+      'EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED requires '
       + 'PAPER_IMPLEMENTATION_EXPERIMENT_V2_CUTOVER_COMMITTED=true',
     );
   }

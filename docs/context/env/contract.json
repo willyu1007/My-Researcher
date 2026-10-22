@@ -437,6 +437,23 @@
       "state": "active",
       "type": "string"
     },
+    "EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED": {
+      "default": false,
+      "deprecate_after": null,
+      "description": "Enable only ExperimentFoundation v2 standing HF Jobs execution authorization management; requires the committed v2 cutover and grants no job submission authority.",
+      "legacy": {
+        "deprecated": false,
+        "replaced_by": null
+      },
+      "migration": null,
+      "replacement": null,
+      "required": false,
+      "scopes": null,
+      "secret": false,
+      "secret_ref": null,
+      "state": "active",
+      "type": "bool"
+    },
     "EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED": {
       "default": false,
       "deprecate_after": null,

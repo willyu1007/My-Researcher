@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import * as authorizationContracts from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-execution-authorization-v2-contracts';
 
 const repoRoot = path.resolve(import.meta.dirname, '../../../../');
 const openapiPath = path.join(repoRoot, 'docs/context/api/openapi.yaml');
@@ -47,5 +48,15 @@ test('T-132 OpenAPI integer fields match PostgreSQL Int and shared contract boun
   assert.equal(seedLines.length, 2);
   for (const line of seedLines) {
     assert.match(line, new RegExp(`minimum: ${INT32_MIN}`));
+  }
+});
+
+test('execution authorization OpenAPI schemas exactly match the shared JSON schemas', () => {
+  const source = fs.readFileSync(openapiPath, 'utf8');
+  for (const [name, schema] of Object.entries(authorizationContracts)) {
+    if (!name.endsWith('Schema')) continue;
+    const openapiName = name[0]!.toUpperCase() + name.slice(1, -'Schema'.length);
+    const documented: unknown = JSON.parse(extractSchemaBlock(source, openapiName).split('\n').slice(1).join('\n'));
+    assert.deepEqual(documented, schema, openapiName);
   }
 });

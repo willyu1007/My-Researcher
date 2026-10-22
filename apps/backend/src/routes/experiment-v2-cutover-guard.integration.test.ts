@@ -28,6 +28,7 @@ const EXPERIMENT_V2_BOOLEAN_ENV_KEYS = [
   'EXPERIMENT_FOUNDATION_V2_SCIENTIFIC_VALIDATION_ENABLED',
   'EXPERIMENT_FOUNDATION_V2_WORKFLOW_SIMULATION_ENABLED',
   'EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED',
+  'EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED',
 ] as const;
 
 function restoreExperimentV2BooleanEnv(
@@ -246,6 +247,16 @@ test('exploration spec enable without a committed cutover fails during app compo
   );
 });
 
+test('execution authorization enable without a committed cutover fails during app composition', () => {
+  assert.throws(
+    () => buildApp({
+      paperImplementationExperimentV2CutoverCommitted: () => false,
+      experimentFoundationV2ExecutionAuthorizationEnabled: () => true,
+    }),
+    /EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED requires PAPER_IMPLEMENTATION_EXPERIMENT_V2_CUTOVER_COMMITTED=true/,
+  );
+});
+
 test('Cycle closure enable without a committed cutover fails during app composition', () => {
   assert.throws(
     () => buildApp({
@@ -299,6 +310,7 @@ test('unset or blank experiment v2 boolean env values default to false', async (
     process.env.EXPERIMENT_FOUNDATION_V2_SCIENTIFIC_VALIDATION_ENABLED = '   ';
     delete process.env.EXPERIMENT_FOUNDATION_V2_WORKFLOW_SIMULATION_ENABLED;
     delete process.env.EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED;
+    delete process.env.EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED;
 
     const app = buildApp();
     await app.close();
@@ -321,6 +333,7 @@ test('experiment v2 boolean env parsing accepts only true or false', async () =>
     process.env.EXPERIMENT_FOUNDATION_V2_SCIENTIFIC_VALIDATION_ENABLED = ' TRUE ';
     process.env.EXPERIMENT_FOUNDATION_V2_WORKFLOW_SIMULATION_ENABLED = ' TRUE ';
     process.env.EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED = ' TRUE ';
+    process.env.EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED = ' TRUE ';
     const enabledApp = buildApp();
     await enabledApp.close();
 
@@ -332,6 +345,7 @@ test('experiment v2 boolean env parsing accepts only true or false', async () =>
     process.env.EXPERIMENT_FOUNDATION_V2_SCIENTIFIC_VALIDATION_ENABLED = ' FALSE ';
     process.env.EXPERIMENT_FOUNDATION_V2_WORKFLOW_SIMULATION_ENABLED = 'false';
     process.env.EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED = 'false';
+    process.env.EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED = 'false';
     const disabledApp = buildApp();
     await disabledApp.close();
 
@@ -344,6 +358,7 @@ test('experiment v2 boolean env parsing accepts only true or false', async () =>
       ['EXPERIMENT_FOUNDATION_V2_SCIENTIFIC_VALIDATION_ENABLED', 'enabled'],
       ['EXPERIMENT_FOUNDATION_V2_WORKFLOW_SIMULATION_ENABLED', '1'],
       ['EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED', 'open'],
+      ['EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED', 'open'],
     ] as const) {
       process.env.PAPER_IMPLEMENTATION_EXPERIMENT_V2_ADMISSION_ENABLED = 'false';
       process.env.PAPER_IMPLEMENTATION_EXPERIMENT_V2_EXPLORATION_ATTACHMENT_ENABLED = 'false';
@@ -353,6 +368,7 @@ test('experiment v2 boolean env parsing accepts only true or false', async () =>
       process.env.EXPERIMENT_FOUNDATION_V2_SCIENTIFIC_VALIDATION_ENABLED = 'false';
       process.env.EXPERIMENT_FOUNDATION_V2_WORKFLOW_SIMULATION_ENABLED = 'false';
       process.env.EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED = 'false';
+      process.env.EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED = 'false';
       process.env[key] = malformed;
 
       assert.throws(

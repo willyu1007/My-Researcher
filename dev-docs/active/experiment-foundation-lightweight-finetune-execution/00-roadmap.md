@@ -78,6 +78,7 @@
 - Exit criteria: admission refuses every out-of-envelope case before token access; reservations reconcile; P5 services removed; shared/backend typecheck and targeted suites green.
 - Verification: `auth-envelope-enforced`.
 - Recovery: capability flag stays off; the migration is additive and can be left unused.
+- Result: done. Admission core is a transaction-client function so Phase 3 can reserve inside the intake transaction; the hook is intake (`startRealProviderExecution`) for reservation and the worker before its first transport call for the still-authorized check.
 
 ### Phase 3 — HF Jobs provider and live composition (provisional)
 - Outcome: Provider identity admits HF Jobs; HF transport implements label discovery → create → inspect → cancel → exact collection; the backend composes it from the user's token behind default-off flags; fakes cover lost-response recovery.
@@ -98,7 +99,7 @@
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: none
+- Authorized boundary: through phase 4
 - [x] Decisions: provider, identity/billing, D1, D3, D4 and output store are decided.
 - [x] Design: transport contract, envelope enforcement, token handling and result location are settled in `02-architecture.md`.
 - [x] Route: Phases 2–6 connect the goal to completion and Phase 2 is executable with exit, verification and recovery criteria.

@@ -5,8 +5,8 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 1 — Discovery and alignment (exit reached)
-- Next step: User authorizes Phase 2 implementation; then locate the admission hook between the real-provider execution start route and the worker's first transport call.
+- Current phase: Phase 3 — HF Jobs provider and live composition (needs replanning)
+- Next step: Replan Phase 3 concretely (HF profile, execution-bundle code/input bindings, transport, exact reader, admission wiring) and remove its provisional label.
 - Blocker: none
 
 ## Done when
