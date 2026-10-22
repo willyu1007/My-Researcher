@@ -7,6 +7,6 @@
     "budget-authorization",
     "standing-authorization",
     "lora-fine-tuning",
-    "pai-dlc-gpu"
+    "hf-jobs"
   ]
 }

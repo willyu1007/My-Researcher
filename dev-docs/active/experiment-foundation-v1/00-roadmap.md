@@ -34,7 +34,7 @@
 |---|---|---|---|
 | T-070…T-078 | archived children | Minimum asset, recipe, persistence, execution, and desktop chain | Historical provenance only. |
 | T-090 | archived validation child | Deep functional validation of the minimum chain | Historical provenance only. |
-| T-154 | active child | Standing budget authorization and GPU fine-tuning on the PAI-DLC real-provider path | Reconcile when T-154 completes or changes the EF boundary. |
+| T-154 | active child | Standing budget authorization and GPU fine-tuning with HF Jobs as the only real provider | Reconcile when T-154 completes or changes the EF boundary. |
 
 ## Implementation plan
 

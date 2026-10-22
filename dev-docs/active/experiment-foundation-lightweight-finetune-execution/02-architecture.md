@@ -20,7 +20,7 @@ Phase 1 census at `5c6392bf` (paths relative to repo root; `svc/` = `apps/backen
 - `svc/experiment-foundation-aliyun-real-provider-v2-transport.ts:166-203`: discover before create; CreateJob only when `create_permitted`; no SDK auto-retry; lost responses recover by discovery only.
 - `create_permitted` is true only for `operation==='submit' && attempt_count===1` (`svc/experiment-foundation-real-provider-command-v2-worker.ts:214`); worker retries are discovery/sync only.
 
-### GPU and workload touchpoints
+### GPU and workload touchpoints (PAI path, removed in Phase 6)
 - Resources are `{cpu_cores, memory_mb}` only: WorkOrder snapshot (RPC:305, schema :1221), TaskSpec (RPC:343, schema :1334), materialization default `{1, 512}` (`svc/experiment-foundation-v2-materialization-service.ts:562`), fake payload keys (`svc/experiment-foundation-v2-provider-payload-service.ts`).
 - Real profile `public_resource` = `{ecs_spec, cpu_cores, memory_mb}` (RPC:49-67); the payload sends `EcsSpec` and no `ResourceConfig` (oneOf RPC:711). GPU spec names such as `ecs.gn7i-c16g1.4xlarge` already match the `ecs_spec` pattern, so a public-resource GPU job is selected by `EcsSpec` alone. `ResourceConfig` (quota path) has no GPU field.
 - Read-only preflight lists only `acceleratorType: 'CPU'` specs and never checks that the configured `ecs_spec` is visible (`svc/experiment-foundation-v2-aliyun-read-only-preflight-service.ts:629-683, 314-320`).
@@ -28,14 +28,24 @@ Phase 1 census at `5c6392bf` (paths relative to repo root; `svc/` = `apps/backen
 - Workload limits a fine-tuning job hits: single-file stdlib-only code digest profile; `JobMaxRunningTimeMinutes` ≤ 60 (RPC:718, payload service :44); `Envs` admit only `EXPERIMENT_FOUNDATION_*` keys (RPC:755-772); inputs must be content-addressed OSS objects in the output bucket/region; collection reads only `result.json` ≤ 4 MiB (transport :134); executable WorkOrders require exactly two cells (materialization :433).
 - Making GPU fields optional and omitted when unused keeps existing `task_spec_hash`, payload hashes and stored-snapshot re-validation byte-identical.
 
-### PAI facts (official docs, 2026-10-21)
-- DLC public resources are pay-as-you-go per minute and list GPU specs (T4 `ecs.gn6i-*`, A10 `ecs.gn7i-*`, V100 `ecs.gn6v-*`, L20, H20); availability varies by region, the console is authoritative, and the doc gives no GPU prices.
-- PAI official PyTorch GPU images cover PyTorch ≥ 2.4; whether transformers/peft are preinstalled is not documented.
+### HF Jobs facts (official docs, 2026-10-22)
+- Jobs run a Docker image and command on a `flavor` (`t4-small` $0.40/h, `l4x1` $0.80/h, `a10g-small` $1.00/h, `cpu-basic` $0.01/h); hardware and prices are available at `GET /api/jobs/hardware`.
+- Billing is per minute while Starting or Running; a positive credit balance is required; personal accounts have no platform spend limit.
+- `timeout` is enforced by the platform (default 30 min); billing stops at timeout.
+- Jobs carry `labels`; `list_jobs` filters by status and labels; `inspect_job`, `cancel_job`, logs and metrics exist; terminal stages are `COMPLETED`, `CANCELED`, `ERROR`, `DELETED`.
+- Model/dataset repos and storage buckets can be mounted as volumes; `env` and server-side encrypted `secrets` are supported; `attempts` enables platform retries (EF must keep it at 1).
+- Jobs run under the caller's namespace by default and bill that user's credits.
 
 ## Settled design and boundaries
-- EF remains the only creator, tracker and collector of evidence-bearing Attempts.
-- The EF → PI evidence path and PI conclusion authority are unchanged.
-- One provider (PAI-DLC); no provider abstraction in this task.
-- Discover-before-create idempotency and at-most-one CreateJob per attempt are preserved unchanged.
-- GPU fields are additive and optional so existing hashes and stored rows stay valid.
-- Authorization envelope, credential lifecycle, dependency delivery and running-time limits are unsettled until D1, D2, D6, D7, D8 are decided.
+- EF remains the only creator, tracker and collector of evidence-bearing Attempts; the EF → PI evidence path and PI conclusion authority are unchanged.
+- HF Jobs is the only real provider. Until Phase 6, the PAI code is a dormant transitional path: never composed in the product, removed with exit item `pai-retired`. Historical T-136 rows keep their read and validation types permanently; the adapter-identity check admits both identities.
+- Each user supplies their own HF token through a secret reference; it is never written to the repo, DB, task records or logs. The namespace is the token owner.
+- Standing authorization (per user × implementation project): USD spend ceiling, allowed flavors, max concurrency, max timeout, expiry, revocation. Enforcement happens before the token is read. Each submission reserves hourly price × timeout with the price frozen into the submission record; the reservation is released to actual-bounded at terminal.
+- Idempotency: each attempt gets a deterministic label; the transport lists by that label before creating, creates at most once per attempt, sets platform `attempts` to 1, and recovers a lost create response by discovery only.
+- Inputs are HF repo revisions (commit sha). Results are collected exactly from `result.json` at a commit in the user's private output dataset repo; storage buckets are not used for evidence.
+- GPU is selected by `flavor`; GPU fields stay optional so existing hashes and stored rows remain valid.
+
+## Open design (Phase 1)
+- Exact HTTP endpoints and payload shapes for create/list/inspect/cancel and their auth.
+- Whether volume mounts pin a revision; otherwise the workload downloads inputs by revision.
+- Where the per-user token secret reference lives in desktop/backend composition.
