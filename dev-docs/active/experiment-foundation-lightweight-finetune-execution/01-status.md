@@ -5,8 +5,8 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 1 — Discovery and alignment
-- Next step: Verify the HF Jobs HTTP API surface the backend needs (create with labels, list by labels, inspect, cancel, hardware, whoami) and whether volume mounts pin a revision, then settle the transport and envelope design in `02-architecture.md`.
+- Current phase: Phase 1 — Discovery and alignment (exit reached)
+- Next step: User authorizes Phase 2 implementation; then locate the admission hook between the real-provider execution start route and the worker's first transport call.
 - Blocker: none
 
 ## Done when

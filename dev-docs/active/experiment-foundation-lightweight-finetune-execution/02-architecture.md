@@ -44,8 +44,24 @@ Phase 1 census at `5c6392bf` (paths relative to repo root; `svc/` = `apps/backen
 - Idempotency: each attempt gets a deterministic label; the transport lists by that label before creating, creates at most once per attempt, sets platform `attempts` to 1, and recovers a lost create response by discovery only.
 - Inputs are HF repo revisions (commit sha). Results are collected exactly from `result.json` at a commit in the user's private output dataset repo; storage buckets are not used for evidence.
 - GPU is selected by `flavor`; GPU fields stay optional so existing hashes and stored rows remain valid.
+- Token resolution (one user per desktop install): the backend reads `HF_TOKEN` from its environment, else the standard token file written by `hf auth login`; the token is read only after envelope admission. The same fine-grained token (Jobs manage, read public repos, write the output repo only) is passed to the job as an encrypted `secrets.HF_TOKEN` so the workload can commit its result.
+- The envelope binds the namespace at issuance (whoami); after reading the token and before create, the token owner must equal that namespace.
+- Reservation arithmetic is integer micro-USD: `unitCostMicroUSD × ceil(timeoutSeconds / 60)`, with `unitCostMicroUSD` read from `GET /api/jobs/hardware` at admission and frozen into the reservation.
+- Each attempt writes `attempts/<attempt-key>/result.json` to the output dataset repo; after `COMPLETED`, EF pins the commit that last touched that path and reads the file at that commit.
 
-## Open design (Phase 1)
-- Exact HTTP endpoints and payload shapes for create/list/inspect/cancel and their auth.
-- Whether volume mounts pin a revision; otherwise the workload downloads inputs by revision.
-- Where the per-user token secret reference lives in desktop/backend composition.
+## HF Jobs HTTP contract (huggingface_hub 2.2.0 source, 2026-10-23)
+
+| Operation | Request | Notes |
+|---|---|---|
+| Who am I | `GET /api/whoami-v2` | Bearer token; returns `name` = namespace |
+| Hardware and price | `GET /api/jobs/hardware` | No token needed; items carry `name`, `accelerator`, integer `unitCostMicroUSD`, `unitLabel: "minute"` (t4-small 6667, l4x1 13333, a10g-small 16667, cpu-basic 167) |
+| Create | `POST /api/jobs/{namespace}` | JSON `command`, `arguments`, `environment`, `secrets`, `flavor`, `timeoutSeconds`, `attempts`, `labels`, `volumes`, `dockerImage` or `spaceId`; returns JobInfo |
+| List by label | `GET /api/jobs/{namespace}?label=k=v&stage=S` | Repeated `label` params are ANDed; paginated through the `Link` header |
+| Inspect | `GET /api/jobs/{namespace}/{job_id}` | JobInfo: `id`, `createdAt`, `startedAt`, `finishedAt`, `flavor`, `labels`, `volumes`, `status.stage`, `status.message`, `owner`, `retry` |
+| Cancel | `POST /api/jobs/{namespace}/{job_id}/cancel` | |
+| Stages | `SCHEDULING`, `RUNNING`, terminal `COMPLETED`, `CANCELED`, `ERROR`, `DELETED` | |
+| Volume | `{type: model\|dataset\|bucket\|space, source, mountPath, revision, readOnly, path}` | `revision` pins a repo mount; repo mounts are forced read-only |
+
+- The client performs no label validation; server-side label key/value limits are unknown, so EF labels use short lowercase hex/kebab values and the Phase 5 smoke confirms them.
+- Create, list, inspect and cancel are authenticated and were not exercised live; `real-canary-acceptance` covers them.
+

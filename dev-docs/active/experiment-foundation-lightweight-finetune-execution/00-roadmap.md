@@ -38,8 +38,7 @@
 
 | Assumption | Risk if wrong | Validation |
 |---|---|---|
-| The HF Jobs HTTP API behind `huggingface_hub` (create with labels, list filtered by labels, inspect, cancel, hardware) is callable from the Node backend | Transport needs a Python sidecar | Phase 1 API verification |
-| Model/dataset volume mounts can be pinned to a revision | Workload must download by revision itself | Phase 1 API verification; fallback is in-job download by revision |
+| Authenticated HF Jobs endpoints behave as the 2.2.0 client source shows | Transport shapes need adjustment | Phase 5 `cpu-basic` smoke |
 | Two cells are enough for the canary | Executable WorkOrder two-cell rule must change | D4 already fits two cells |
 
 ## Task relationships
@@ -57,17 +56,28 @@
 - Approach: Read-only work; only free HF calls (`/api/jobs/hardware`, whoami) with the user's token if available.
 - Planned changes:
   1. Census of P5, real-provider gates and GPU/workload touchpoints (done, recorded in `02-architecture.md`).
-  2. Verify the HF Jobs HTTP endpoints, request/response shapes, label filtering, status stages and auth from `huggingface_hub` sources and free calls; verify volume revision pinning.
-  3. Settle in `02-architecture.md`: envelope record and enforcement order, per-user token secret reference, provider identity union, HF profile/payload shape, collection from the output repo commit.
+  2. Verify the HF Jobs HTTP contract from `huggingface_hub` 2.2.0 source and the free hardware call (done; volumes pin `revision`).
+  3. Settle envelope enforcement order, token resolution, reservation arithmetic and result location in `02-architecture.md` (done).
 - Affected boundaries / entry points: none changed.
 - Dependencies: none for items 1–3; a user HF token only for the free whoami call.
 - Exit criteria: Architecture settled; Phases 2–6 replanned; kickoff gate checked.
-- Verification: `phase1-census-reviewed`, `hf-api-surface-verified`.
+- Verification: `phase1-census-reviewed`, `hf-api-surface-verified` (both passed).
 - Recovery: No product change; leave kickoff `pending`.
 
-### Phase 2 — Standing authorization and P5 retirement (provisional)
-- Outcome: Typed revocable envelope with a reservation ledger admits or refuses submissions before the token is read; the 14 P5 orphan services are deleted with reusable pieces moved into the standing path.
+### Phase 2 — Standing authorization and P5 retirement
+- Outcome: A typed, revocable envelope with an integer micro-USD reservation ledger admits or refuses submissions before any token read; the P5 orphan services are gone.
+- Approach: Additive persistence and one admission service; no provider call in this phase.
+- Planned changes:
+  1. Locate the exact admission hook between the real-provider execution start route and the command worker's first transport call.
+  2. Shared contracts and an additive Prisma migration for the envelope (namespace, implementation project, ceiling, allowed flavors, max concurrency, max timeout, expiry, revocation) and per-attempt reservations (frozen unit cost, timeout, reserved amount, state).
+  3. Admission service: in one serializable transaction check expiry/revocation, flavor, timeout, concurrency and reserved + consumed ≤ ceiling, then create the reservation; release on terminal.
+  4. Issue/revoke/read endpoints behind a new default-off capability flag; OpenAPI updated.
+  5. Delete the 14 `scientific-evidence-p5-*` services and their tests after confirming no surviving importer.
+- Affected boundaries / entry points: shared EF contracts, `prisma/schema.prisma` + new migration, EF real-provider intake/worker, new EF routes, `apps/backend/src/app.ts` composition.
+- Dependencies: none external.
+- Exit criteria: admission refuses every out-of-envelope case before token access; reservations reconcile; P5 services removed; shared/backend typecheck and targeted suites green.
 - Verification: `auth-envelope-enforced`.
+- Recovery: capability flag stays off; the migration is additive and can be left unused.
 
 ### Phase 3 — HF Jobs provider and live composition (provisional)
 - Outcome: Provider identity admits HF Jobs; HF transport implements label discovery → create → inspect → cancel → exact collection; the backend composes it from the user's token behind default-off flags; fakes cover lost-response recovery.
@@ -87,12 +97,12 @@
 
 ## Kickoff gate
 
-- Status: pending
+- Status: ready
 - Authorized boundary: none
 - [x] Decisions: provider, identity/billing, D1, D3, D4 and output store are decided.
-- [ ] Design: transport, envelope enforcement, token handling and provider identity are settled in `02-architecture.md`.
-- [ ] Route: Phases 2–6 are replanned from Phase 1 evidence and Phase 2 is executable with exit, verification and recovery criteria.
-- [ ] Verification: checks for the route are identified in `verification.md`.
+- [x] Design: transport contract, envelope enforcement, token handling and result location are settled in `02-architecture.md`.
+- [x] Route: Phases 2–6 connect the goal to completion and Phase 2 is executable with exit, verification and recovery criteria.
+- [x] Verification: checks for the route are identified in `verification.md`.
 
 ## Risks and recovery
 
