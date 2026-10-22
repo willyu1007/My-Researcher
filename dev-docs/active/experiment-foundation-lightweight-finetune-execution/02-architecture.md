@@ -20,7 +20,7 @@ Phase 1 census at `5c6392bf` (paths relative to repo root; `svc/` = `apps/backen
 - `svc/experiment-foundation-aliyun-real-provider-v2-transport.ts:166-203`: discover before create; CreateJob only when `create_permitted`; no SDK auto-retry; lost responses recover by discovery only.
 - `create_permitted` is true only for `operation==='submit' && attempt_count===1` (`svc/experiment-foundation-real-provider-command-v2-worker.ts:214`); worker retries are discovery/sync only.
 
-### GPU and workload touchpoints (PAI path, removed in Phase 6)
+### GPU and workload touchpoints (PAI path, replaced in Phase 3)
 - Resources are `{cpu_cores, memory_mb}` only: WorkOrder snapshot (RPC:305, schema :1221), TaskSpec (RPC:343, schema :1334), materialization default `{1, 512}` (`svc/experiment-foundation-v2-materialization-service.ts:562`), fake payload keys (`svc/experiment-foundation-v2-provider-payload-service.ts`).
 - Real profile `public_resource` = `{ecs_spec, cpu_cores, memory_mb}` (RPC:49-67); the payload sends `EcsSpec` and no `ResourceConfig` (oneOf RPC:711). GPU spec names such as `ecs.gn7i-c16g1.4xlarge` already match the `ecs_spec` pattern, so a public-resource GPU job is selected by `EcsSpec` alone. `ResourceConfig` (quota path) has no GPU field.
 - Read-only preflight lists only `acceleratorType: 'CPU'` specs and never checks that the configured `ecs_spec` is visible (`svc/experiment-foundation-v2-aliyun-read-only-preflight-service.ts:629-683, 314-320`).
@@ -38,7 +38,7 @@ Phase 1 census at `5c6392bf` (paths relative to repo root; `svc/` = `apps/backen
 
 ## Settled design and boundaries
 - EF remains the only creator, tracker and collector of evidence-bearing Attempts; the EF → PI evidence path and PI conclusion authority are unchanged.
-- HF Jobs is the only real provider. Until Phase 6, the PAI code is a dormant transitional path: never composed in the product, removed with exit item `pai-retired`. Historical T-136 rows keep their read and validation types permanently; the adapter-identity check admits both identities.
+- HF Jobs is the only real provider; Phase 3 replaces the PAI execution code in place. Historical T-136 rows keep their read and validation types permanently; persisted checks admit both identities.
 - Each user supplies their own HF token through a secret reference; it is never written to the repo, DB, task records or logs. The namespace is the token owner.
 - Standing authorization (per user × implementation project): USD spend ceiling, allowed flavors, max concurrency, max timeout, expiry, revocation. Enforcement happens before the token is read. Each submission reserves hourly price × timeout with the price frozen into the submission record; the reservation is released to actual-bounded at terminal.
 - Idempotency: each attempt gets a deterministic label; the transport lists by that label before creating, creates at most once per attempt, sets platform `attempts` to 1, and recovers a lost create response by discovery only.

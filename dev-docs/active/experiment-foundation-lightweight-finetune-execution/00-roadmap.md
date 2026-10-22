@@ -8,7 +8,7 @@
 - **HF assets in EF**: datasets and base models referenced by HF repo revision.
 - **Canary workload**: `ag_news` LoRA fine-tuning on `Qwen2.5-0.5B-Instruct` with a preregistered accuracy protocol.
 - One real end-to-end acceptance through the T-136 WorkOrder → Claim/Dossier chain.
-- **Convergence**: remove the P5 orphan services and, after HF acceptance, the PAI execution paths, keeping historical rows readable.
+- **Convergence**: remove the P5 orphan services (Phase 2) and replace the PAI execution paths with HF in place (Phase 3), keeping historical rows readable.
 
 ### Out of scope
 - Any second provider; Colab, notebooks, CSV or externally run jobs as evidence (only EF-created, tracked and collected Attempts count).
@@ -30,7 +30,7 @@
 | Provider | PAI-DLC + GPU / HF Jobs | HF Jobs as the only real provider; PAI removed after HF acceptance | decided | User, 2026-10-22 | User replies "将EF转向用HF" and "按建议修改 T-154" | Supersedes the 2026-10-21 A+B1 route; old D2/D5–D8 dissolve into HF facts |
 | Identity and billing | per-user namespace / organization | Each user's own HF token and namespace, billed to their own credits; namespace derived from the token owner | decided | User, 2026-10-22 | User reply "每个用户都是独立个人" | No org settings; token stays a per-user secret |
 | D1 Envelope | fields and defaults | Per user × implementation project: spend ceiling $20, flavors `t4-small`/`l4x1`/`a10g-small`, max concurrency 2, max timeout 4 h, expiry 30 days, revocable; reservation = hourly price × timeout with the price frozen into the submission | decided | User, 2026-10-22 | User reply "按建议修改 T-154" | Shapes the authorization record and enforcement points |
-| D3 Retirement | keep / retire | Delete P5 orphans in Phase 2; delete PAI execution paths after HF acceptance; keep read/validation types for historical T-136 rows; the adapter-identity check admits both identities | decided | User, 2026-10-22 | User reply "按建议修改 T-154" | One live provider; history stays readable |
+| D3 Retirement | keep / retire after acceptance / replace in place | Delete P5 orphans in Phase 2 (done); replace PAI with HF in place in Phase 3 (PAI was never composed in the product, so it is no fallback); keep read/validation types for historical T-136 rows; persisted checks admit both identities | decided | User, 2026-10-23 (supersedes 2026-10-22 order) | User reply "选 B，授权做到第四阶段为止" | No dual-provider runtime code; Phase 6 removed |
 | D4 First experiment | canary / real paper experiment | Canary: `Qwen2.5-0.5B-Instruct`, `ag_news` (2k train, fixed 1k test), cells zero-shot base vs LoRA, primary metric exact-match accuracy, `t4-small` | decided | User, 2026-10-22 | User reply "按建议修改 T-154" | Fixes workload, protocol and acceptance cost (< $1) |
 | Output store | private dataset repo commit / storage bucket | Private dataset repo, one commit per attempt; buckets are mutable and not used for evidence | decided | User, 2026-10-22 | User reply "按建议修改 T-154" | Exact collection reads `result.json` at a commit |
 
@@ -46,7 +46,7 @@
 | Task | Relationship from this task | Owned boundary / exchanged contract | Coordination condition |
 |---|---|---|---|
 | T-043 | derived-from (child of parent backlog) | Parent keeps the EF boundary; this task owns the selected slice | Update T-043 when this task completes or changes the EF boundary |
-| T-132 | derived-from (archived) | PAI transport, exact collection, recovery semantics | Prior evidence; its execution paths are removed in Phase 6 |
+| T-132 | derived-from (archived) | PAI transport, exact collection, recovery semantics | Prior evidence; its execution paths are replaced in Phase 3 |
 | T-136 | derived-from (archived) | Scientific result → REU → closure → Packet → Claim/Dossier chain; P5 authorization | Prior evidence; its historical rows stay readable |
 
 ## Implementation plan
@@ -60,7 +60,7 @@
   3. Settle envelope enforcement order, token resolution, reservation arithmetic and result location in `02-architecture.md` (done).
 - Affected boundaries / entry points: none changed.
 - Dependencies: none for items 1–3; a user HF token only for the free whoami call.
-- Exit criteria: Architecture settled; Phases 2–6 replanned; kickoff gate checked.
+- Exit criteria: Architecture settled; Phases 2–5 replanned; kickoff gate checked.
 - Verification: `phase1-census-reviewed`, `hf-api-surface-verified` (both passed).
 - Recovery: No product change; leave kickoff `pending`.
 
@@ -80,21 +80,36 @@
 - Recovery: capability flag stays off; the migration is additive and can be left unused.
 - Result: done. Admission core is a transaction-client function so Phase 3 can reserve inside the intake transaction; the hook is intake (`startRealProviderExecution`) for reservation and the worker before its first transport call for the still-authorized check.
 
-### Phase 3 — HF Jobs provider and live composition (provisional)
-- Outcome: Provider identity admits HF Jobs; HF transport implements label discovery → create → inspect → cancel → exact collection; the backend composes it from the user's token behind default-off flags; fakes cover lost-response recovery.
+### Phase 3 — HF Jobs provider in place of PAI
+- Outcome: The real-provider seam runs HF Jobs only: HF bundle bindings, HF profile, payload materializer, transport and exact reader; intake reserves inside its transaction and the worker re-checks the reservation and the token owner before any HF call; the backend composes the live transport from the user's token when the existing intake/drain flags are on; all PAI execution code is gone while historical T-136 rows still read and validate.
+- Approach: Two Codex runs, each reviewed and verified before the next.
+- Planned changes:
+  1. **3a — additive HF provider pieces (no rewiring).**
+     - ExecutionBundle content v3: code artifact and inputs as HF repo pins `{repo_type, repo_id, revision (40-hex commit), path?}` with a sha256 pin digest; container image pinned `name@sha256:<digest>`; permitted scope `hf_jobs_diagnostic | hf_jobs_scientific` tied to the scientific schema binding exactly as v2 does.
+     - Optional `execution_flavor` on the executable WorkOrder/TaskSpec resource snapshot (absent keeps hashes byte-identical; absent means `cpu-basic`).
+     - Profile `HfJobsRealProviderProfile@v1`: namespace (from the authorization), flavor, timeout seconds, output dataset repo, mount paths, token secret name, pinned hub client requirement.
+     - Payload materializer `HfJobsCreateJobPayload@v1` + adapter identity `hf_jobs_http@v1`: labels carry an attempt label derived from the provider idempotency key; read-only revision-pinned volumes for code and inputs; unchanged `EXPERIMENT_FOUNDATION_*` env contract; command runs the entrypoint then uploads `OUTPUT_DIR/result.json` to `attempts/<attempt-key>/result.json` in the output repo; `attempts: 1`; `timeoutSeconds` from the task spec bounded by the envelope.
+     - HF transport (fetch-based, injected base URL/token provider/clock): submit = list-by-label then create at most once; sync/reconcile = inspect with exact spec match; cancel; collect = require `COMPLETED`, pin the output repo commit, read the result file at that commit, enforce size/canonical bytes/source binding; external ref `hf_jobs_job` with a namespace hash.
+     - Token provider: `HF_TOKEN` env, else the standard token file; whoami check against the authorization namespace.
+     - One additive migration widening the payload tuple check and external-ref type for HF while keeping the historical Aliyun values valid.
+  2. **3b — rewire and remove PAI.**
+     - Intake/worker/app options typed on the HF profile, payload and transport; intake reserves via `admitAndReserveExecutionAuthorizationV2` in the same transaction that creates attempts (price from `GET /api/jobs/hardware`, frozen into the reservation); the worker runs `assertExecutionReservationStillAuthorizedV2` and the namespace check before reading the token; terminal states settle the reservation.
+     - Product composition builds the HF transport when intake/drain flags are on; the 60-minute cap is replaced by the envelope bound.
+     - Delete Aliyun transport, OSS reader, Aliyun payload/create-job/preflight services and contracts, M7 observation services, `workloads/ragperf-canary`, `workloads/scifact-recall-p5`, `@alicloud/*` dependencies, the Aliyun preflight flag and docs; keep only types/schemas needed to read and re-validate stored historical rows.
+- Affected boundaries / entry points: shared real-provider and bundle contracts, materialization, intake, worker, scientific source record kind, repositories and one migration, `app.ts`/`server.ts`, env contract, backend dependencies.
+- Dependencies: Phase 2 ledger.
+- Exit criteria: no runtime import of Aliyun code; HF transport tests (fakes) cover lost create response, duplicate-label refusal, spec mismatch, non-completed collect, missing/oversized/non-canonical result, binding mismatch, namespace mismatch, revoked/expired reservation before token read; historical rows still validate; drift, typechecks, relational lanes and the full suites green.
 - Verification: `hf-transport-contract`.
+- Recovery: flags stay off; each sub-run is a separate commit; revert the commit.
 
-### Phase 4 — HF assets and canary workload (provisional)
-- Outcome: EF dataset/model assets pinned to HF revisions; preregistered `ag_news` accuracy protocol; LoRA workload emits a schema-valid source-bound result at tiny local scale.
+### Phase 4 — HF assets, bundle creation and canary workload (provisional)
+- Outcome: A default-off route creates and freezes HF execution bundles; EF dataset/model assets pinned to HF revisions; preregistered `ag_news` accuracy protocol; LoRA workload emits a schema-valid source-bound result at tiny local scale.
 - Verification: `canary-workload-local`.
 
 ### Phase 5 — Real acceptance (provisional)
 - Outcome: After top-up, a `cpu-basic` smoke job, then the two-cell canary reaches Claim/Dossier inside the envelope; replay creates zero rows; an out-of-envelope submit is refused.
 - Verification: `real-canary-acceptance`, `named-local-deploy-confirmation`.
 
-### Phase 6 — PAI retirement and convergence (provisional)
-- Outcome: PAI execution paths, profiles, preflight and workloads removed; historical T-136 rows still read and validate; one real provider remains.
-- Verification: `pai-retired`.
 
 ## Kickoff gate
 
@@ -102,7 +117,7 @@
 - Authorized boundary: through phase 4
 - [x] Decisions: provider, identity/billing, D1, D3, D4 and output store are decided.
 - [x] Design: transport contract, envelope enforcement, token handling and result location are settled in `02-architecture.md`.
-- [x] Route: Phases 2–6 connect the goal to completion and Phase 2 is executable with exit, verification and recovery criteria.
+- [x] Route: Phases 2–5 connect the goal to completion and Phase 2 is executable with exit, verification and recovery criteria.
 - [x] Verification: checks for the route are identified in `verification.md`.
 
 ## Risks and recovery
@@ -112,7 +127,7 @@
 | Spend escapes the envelope (no platform limit on personal accounts) | Ledger exceeds ceiling or a submit lacks a reservation | Enforce before token read; always pass `timeout`; reserve price × timeout | Revoke the envelope; flags off; cancel running jobs |
 | HF Jobs API changes or is not stable for direct HTTP use | Contract tests or live smoke fail | Pin request/response shapes in schemas; fail closed | Pause Phase 5; keep Phases 2–4 |
 | Lost create response causes a duplicate job | Two jobs share one idempotency label | Discover by label before create; at most one create per attempt | Cancel the duplicate; record it as failed |
-| Two real providers coexist longer than intended | PAI paths remain after acceptance | Phase 6 with `pai-retired` as exit item | Keep PAI flags off until removal |
+| Historical T-136 rows stop validating after PAI removal | Stored-snapshot integrity or relational lanes fail | Keep read/validation types for stored rows | Restore the needed schema types from git |
 | A user's HF token leaks | Token appears in logs, DB or task records | Secret reference only; redact; fine-grained token | User revokes the token on HF |
 
 ## Phase closeout

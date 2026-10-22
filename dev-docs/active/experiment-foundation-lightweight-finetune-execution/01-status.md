@@ -5,8 +5,8 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 3 — HF Jobs provider and live composition (needs replanning)
-- Next step: Replan Phase 3 concretely (HF profile, execution-bundle code/input bindings, transport, exact reader, admission wiring) and remove its provisional label.
+- Current phase: Phase 3 — HF Jobs provider in place of PAI
+- Next step: Run 3a (additive HF provider pieces) through Codex, then review and verify.
 - Blocker: none
 
 ## Done when

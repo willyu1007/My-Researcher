@@ -11,10 +11,9 @@
 
 ## Outstanding verification
 
-- `hf-transport-contract` — Intake reserves inside its own transaction and the worker runs `assertExecutionReservationStillAuthorizedV2` before reading the token; label discovery precedes create; at most one create per attempt; lost responses recover by discovery; exact collection from an output repo commit. Evidence: transport tests with fakes and shared schema tests. Condition: Phase 3. Owner: this task.
+- `hf-transport-contract` — Intake reserves inside its own transaction and the worker runs `assertExecutionReservationStillAuthorizedV2` before reading the token; label discovery precedes create; at most one create per attempt; lost responses recover by discovery; exact collection from an output repo commit. Also: no runtime import of Aliyun code remains and historical T-136 rows still validate. Evidence: transport tests with fakes, shared schema tests, relational lanes and full suites. Condition: Phase 3. Owner: this task.
 - `canary-workload-local` — The `ag_news` LoRA workload emits a schema-valid source-bound result at tiny local scale. Evidence: local run plus schema test. Condition: Phase 4. Owner: this task.
 - `real-canary-acceptance` — A `cpu-basic` smoke (also confirming authenticated create/list/inspect/cancel and accepted label values) and the two-cell canary reach Claim/Dossier inside the envelope; replay creates zero rows; an out-of-envelope submit is refused. Evidence: named-local acceptance record. Condition: user top-up and capability enablement. Owner: this task.
-- `pai-retired` — PAI execution paths, profiles, preflight and workloads are removed; historical T-136 rows read and validate; typecheck and full backend/shared suites pass. Condition: Phase 6 after `real-canary-acceptance`. Owner: this task.
 - `named-local-deploy-confirmation` — Deployment changes below are applied to named-local and confirmed. Condition: Phase 5. Owner: this task.
 
 ## Deployment changes
