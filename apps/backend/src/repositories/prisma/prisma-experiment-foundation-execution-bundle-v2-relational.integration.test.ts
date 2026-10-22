@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-
 import { PrismaClient } from '@prisma/client';
 import type {
   ExperimentFoundationExecutionBundleContentV2,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts';
-
 import {
   ExperimentFoundationExecutionBundleV2ConstraintError,
 } from '../experiment-foundation-execution-bundle-v2.repository.js';
@@ -22,6 +20,7 @@ import {
 import {
   PrismaExperimentFoundationExecutionBundleV2Repository,
 } from './prisma-experiment-foundation-execution-bundle-v2-repository.js';
+import { createHfJobsFixture } from '../../services/experiment-foundation-hf-jobs-v1-test-fixture.js';
 
 const RUN_REAL_POSTGRES = process.env.EXPERIMENT_FOUNDATION_EXECUTION_V2_RELATIONAL_PRISMA === '1';
 const SKIP_REASON =
@@ -211,3 +210,27 @@ async function cleanup(prisma: PrismaClient, prefix: string): Promise<void> {
     }),
   ]);
 }
+
+test('HF v3 bundle freezes and resolves through Prisma without changing historical schema versions', {
+  skip: RUN_REAL_POSTGRES ? false : SKIP_REASON, timeout: 90_000,
+}, async () => {
+  const { prisma } = await openVerifiedDisposablePostgresTestDatabase(process.env, 'packb');
+  const prefix = `hf-bundle-${process.env.EXPERIMENT_V2_TEST_DISPOSABLE_NONCE!.slice(0, 8)}`;
+  const fixture = createHfJobsFixture();
+  const service = new ExperimentFoundationExecutionBundleV2Service({
+    repository: new PrismaExperimentFoundationExecutionBundleV2Repository(prisma), now: () => REAL_PROVIDER_TEST_NOW,
+    idGenerator: (kind) => `${prefix}-${kind}`,
+  });
+  try {
+    await service.putDraft({ bundle_key: prefix, display_name: 'HF v3', expected_draft_version: null,
+      draft_content: fixture.prerequisite.execution_bundle_revision.revision_content });
+    const frozen = await service.freezeActiveRevision({ bundle_key: prefix, expected_draft_version: 1 });
+    assert.equal(frozen.revision.schema_version, 'v3');
+    const read = await service.resolveActiveReadyExact({ execution_bundle_revision_id: frozen.revision.execution_bundle_revision_id,
+      content_hash: frozen.revision.content_hash });
+    assert.deepEqual(read.revision.revision_content, fixture.prerequisite.execution_bundle_revision.revision_content);
+  } finally {
+    await cleanup(prisma, prefix);
+    await prisma.$disconnect();
+  }
+});

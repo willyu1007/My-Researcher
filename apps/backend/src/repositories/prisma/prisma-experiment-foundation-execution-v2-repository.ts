@@ -1,3 +1,6 @@
+import { HF_JOBS_PAYLOAD_SCHEMA_V1, HF_JOBS_ADAPTER_IDENTITY_V1, HF_JOBS_PROFILE_SCHEMA_V1,
+  hfJobsRedactedManifestV1Schema, type HfJobsRedactedManifestV1,
+} from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-hf-jobs-provider-v1-contracts';
 import { isDeepStrictEqual } from 'node:util';
 
 import { Ajv, type ValidateFunction } from 'ajv';
@@ -1828,8 +1831,9 @@ function isExactProviderTuple(
       && payload.adapter_identity === 'deterministic_fake_aliyun_pai_dlc@v1'
       && payload.provenance === 'non_production_fake_provider'
       && attempt.provenance === 'non_production_fake_provider'
-    : payload.payload_schema === 'AliyunPaiDlcCreateJobPayload@v1'
-      && payload.adapter_identity === 'aliyun_pai_dlc_official_sdk@v1'
+    : ((payload.payload_schema === 'AliyunPaiDlcCreateJobPayload@v1'
+      && payload.adapter_identity === 'aliyun_pai_dlc_official_sdk@v1')
+      || (payload.payload_schema === 'HfJobsCreateJobPayload@v1' && payload.adapter_identity === 'hf_jobs_http@v1'))
       && payload.provenance === 'real_provider'
       && attempt.provenance === 'real_provider';
 }
@@ -2172,6 +2176,7 @@ function attemptCreateData(record: ExperimentFoundationExecutionAttemptV2Record)
         ? 'aliyun_pai_dlc_job'
         : 'fake_aliyun_pai_dlc_job'),
       record.external_job_ref_region_hash ?? null,
+      record.external_job_ref_namespace_hash ?? null,
     ),
     externalJobRefHash: record.external_job_ref_hash,
     createdAt: new Date(record.created_at),
@@ -2192,6 +2197,7 @@ function attemptUpdateData(record: ExperimentFoundationExecutionAttemptV2Record)
         ? 'aliyun_pai_dlc_job'
         : 'fake_aliyun_pai_dlc_job'),
       record.external_job_ref_region_hash ?? null,
+      record.external_job_ref_namespace_hash ?? null,
     ),
     externalJobRefHash: record.external_job_ref_hash,
     updatedAt: new Date(record.updated_at),
@@ -2224,6 +2230,7 @@ function eventCreateData(record: ExperimentFoundationExecutionAttemptEventV2Reco
       record.external_job_ref,
       record.external_job_ref_type ?? 'fake_aliyun_pai_dlc_job',
       record.external_job_ref_region_hash ?? null,
+      record.external_job_ref_namespace_hash ?? null,
     ),
     externalJobRefHash: record.external_job_ref_hash,
     eventSchemaVersion: STORED_SCHEMA_VERSION_V1,
@@ -2261,6 +2268,7 @@ function commandCreateData(record: ExperimentFoundationProviderCommandV2Record) 
       record.external_job_ref,
       record.external_job_ref_type ?? 'fake_aliyun_pai_dlc_job',
       record.external_job_ref_region_hash ?? null,
+      record.external_job_ref_namespace_hash ?? null,
     ),
     externalJobRefHash: record.external_job_ref_hash,
     commandState: record.state,
@@ -2312,6 +2320,7 @@ function collectionCreateData(record: ExperimentFoundationCollectionAttemptV2Rec
       record.external_job_ref,
       record.external_job_ref_type ?? 'fake_aliyun_pai_dlc_job',
       record.external_job_ref_region_hash ?? null,
+      record.external_job_ref_namespace_hash ?? null,
     ),
     externalJobRefHash: record.external_job_ref_hash,
     collectionState: record.collection_state,
@@ -2346,6 +2355,7 @@ function outputCreateData(record: ExperimentFoundationProvisionalOutputV2Record)
 }
 
 function mapPayload(row: PayloadRow): ExperimentFoundationProviderPayloadV2Record {
+  if (row.payloadSchemaVersion === HF_JOBS_PAYLOAD_SCHEMA_V1) return mapHfJobsPayload(row);
   if (row.executionMode === 'real_provider') return mapRealProviderPayload(row);
   const redactedManifest = decodeStoredExecutionSnapshot(
     providerPayloadManifestValidator,
@@ -2426,6 +2436,31 @@ function mapPayload(row: PayloadRow): ExperimentFoundationProviderPayloadV2Recor
     payload_byte_size: row.payloadByteSize,
     created_at: row.createdAt.toISOString(),
   };
+}
+
+const hfManifestValidator = storedExecutionSnapshotAjv.compile<HfJobsRedactedManifestV1>(hfJobsRedactedManifestV1Schema);
+function mapHfJobsPayload(row: PayloadRow): ExperimentFoundationProviderPayloadV2Record {
+  const manifest = row.redactedManifestJson;
+  if (!hfManifestValidator(manifest) || row.adapterIdentity !== HF_JOBS_ADAPTER_IDENTITY_V1
+    || row.executionMode !== 'real_provider' || row.provenance !== 'real_provider'
+    || row.providerProfileVersion !== HF_JOBS_PROFILE_SCHEMA_V1 || row.redactedManifestVersion !== 'v1'
+    || !isDeepStrictEqual(manifest.source_binding, {
+      ...manifest.source_binding, run_id: row.runId, run_manifest_hash: row.runManifestHash,
+      run_cell_id: row.runCellId, cell_key: row.cellKey,
+      training_task_spec_id: row.trainingTaskSpecId, training_task_spec_hash: row.trainingTaskSpecHash,
+    })) throw constraint('PROVIDER_PAYLOAD_CONFLICT', 'HF ProviderPayload identity or source binding drifted.');
+  const wire = {
+    provider_payload_id: row.id, materialization_key: row.materializationKey,
+    run_id: row.runId, run_manifest_hash: row.runManifestHash, run_cell_id: row.runCellId, cell_key: row.cellKey,
+    training_task_spec_id: row.trainingTaskSpecId, training_task_spec_hash: row.trainingTaskSpecHash,
+    payload_schema: HF_JOBS_PAYLOAD_SCHEMA_V1, adapter_identity: HF_JOBS_ADAPTER_IDENTITY_V1,
+    execution_mode: 'real_provider' as const, provenance: 'real_provider' as const,
+    provider_profile_version: HF_JOBS_PROFILE_SCHEMA_V1, redacted_manifest: manifest,
+    payload_hash: row.payloadHash, payload_byte_size: row.payloadByteSize, created_at: row.createdAt.toISOString(),
+  };
+  assertStoredExecutionValue(providerPayloadValidator, wire, 'HF ProviderPayload', 'PROVIDER_PAYLOAD_CONFLICT');
+  const { provider_payload_id, ...record } = wire;
+  return { id: provider_payload_id, ...record };
 }
 
 function mapRealProviderPayload(row: PayloadRow): ExperimentFoundationProviderPayloadV2Record {
@@ -2643,6 +2678,7 @@ function mapAttempt(row: AttemptRow): ExperimentFoundationExecutionAttemptV2Reco
     external_job_ref_hash: row.externalJobRefHash,
     external_job_ref_type: externalJob?.type ?? null,
     external_job_ref_region_hash: externalJob?.regionHash ?? null,
+    ...(externalJob?.type === 'hf_jobs_job' ? { external_job_ref_namespace_hash: externalJob.namespaceHash } : {}),
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
     terminal_at: row.terminalAt?.toISOString() ?? null,
@@ -2727,6 +2763,7 @@ function mapEvent(row: EventRow): ExperimentFoundationExecutionAttemptEventV2Rec
     external_job_ref_hash: row.externalJobRefHash,
     external_job_ref_type: externalJob?.type ?? null,
     external_job_ref_region_hash: externalJob?.regionHash ?? null,
+    ...(externalJob?.type === 'hf_jobs_job' ? { external_job_ref_namespace_hash: externalJob.namespaceHash } : {}),
     event_snapshot: snapshot,
     event_hash: row.eventHash,
     occurred_at: row.occurredAt.toISOString(),
@@ -2817,6 +2854,7 @@ function mapCommand(
     external_job_ref_hash: row.externalJobRefHash,
     external_job_ref_type: externalJob?.type ?? null,
     external_job_ref_region_hash: externalJob?.regionHash ?? null,
+    ...(externalJob?.type === 'hf_jobs_job' ? { external_job_ref_namespace_hash: externalJob.namespaceHash } : {}),
     state: commandState,
     lease_version: row.leaseVersion,
     lease_owner: row.leaseOwner,
@@ -2864,6 +2902,7 @@ function mapCollection(row: CollectionRow): ExperimentFoundationCollectionAttemp
     external_job_ref_hash: row.externalJobRefHash,
     external_job_ref_type: externalJob.type,
     external_job_ref_region_hash: externalJob.regionHash,
+    ...(externalJob.type === 'hf_jobs_job' ? { external_job_ref_namespace_hash: externalJob.namespaceHash } : {}),
     business_idempotency_key: row.businessIdempotencyKey,
     request_hash: row.collectionRequestHash,
     collection_state: collectionState,
@@ -3216,14 +3255,16 @@ function assertProviderCommandStateShape(
   }
 }
 
-type ExternalJobRefType = 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job';
+type ExternalJobRefType = 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | 'hf_jobs_job';
 type ExternalJobRefWire =
   | { ref_type: 'fake_aliyun_pai_dlc_job'; ref_id: string }
-  | { ref_type: 'aliyun_pai_dlc_job'; job_id: string; region_id_hash: string };
+  | { ref_type: 'aliyun_pai_dlc_job'; job_id: string; region_id_hash: string }
+  | { ref_type: 'hf_jobs_job'; job_id: string; namespace_hash: string };
 interface DecodedExternalJobRef {
   id: string;
   type: ExternalJobRefType;
   regionHash: string | null;
+  namespaceHash: string | null;
   wire: ExternalJobRefWire;
 }
 
@@ -3231,10 +3272,11 @@ function externalRefJson(
   ref: string | null,
   type: ExternalJobRefType,
   regionHash: string | null,
+  namespaceHash: string | null,
 ): Prisma.InputJsonValue | typeof Prisma.DbNull {
   return ref === null
     ? Prisma.DbNull
-    : externalRefRequiredJson(ref, type, regionHash);
+    : externalRefRequiredJson(ref, type, regionHash, namespaceHash);
 }
 
 function readExactExternalJobRef(
@@ -3256,6 +3298,7 @@ function readExactExternalJobRef(
   let id: string;
   let type: ExternalJobRefType;
   let regionHash: string | null;
+  let namespaceHash: string | null = null;
   if (
     isDeepStrictEqual(Object.keys(value).sort(), ['ref_id', 'ref_type'])
     && value.ref_type === 'fake_aliyun_pai_dlc_job'
@@ -3282,6 +3325,17 @@ function readExactExternalJobRef(
     id = value.job_id;
     type = 'aliyun_pai_dlc_job';
     regionHash = value.region_id_hash;
+  } else if (
+    isDeepStrictEqual(Object.keys(value).sort(), ['job_id', 'namespace_hash', 'ref_type'])
+    && value.ref_type === 'hf_jobs_job'
+    && typeof value.job_id === 'string' && /^[A-Za-z0-9_-]{1,256}$/u.test(value.job_id)
+    && typeof value.namespace_hash === 'string' && /^sha256:[a-f0-9]{64}$/u.test(value.namespace_hash)
+  ) {
+    wire = { ref_type: 'hf_jobs_job', job_id: value.job_id, namespace_hash: value.namespace_hash };
+    id = value.job_id;
+    type = 'hf_jobs_job';
+    regionHash = null;
+    namespaceHash = value.namespace_hash;
   } else {
     throw constraint(reasonCode, `${recordKind} external job ref shape drifted.`);
   }
@@ -3289,7 +3343,7 @@ function readExactExternalJobRef(
   if (storedHash !== expectedHash) {
     throw constraint(reasonCode, `${recordKind} external job ref hash drifted.`);
   }
-  return { id, type, regionHash, wire };
+  return { id, type, regionHash, namespaceHash, wire };
 }
 
 function toJson(value: unknown): Prisma.InputJsonValue {
@@ -3306,7 +3360,15 @@ function externalRefRequiredJson(
   ref: string,
   type: ExternalJobRefType,
   regionHash: string | null,
+  namespaceHash: string | null,
 ): Prisma.InputJsonValue {
+  if (type === 'hf_jobs_job') {
+    if (regionHash !== null || !namespaceHash || !/^sha256:[a-f0-9]{64}$/u.test(namespaceHash)) {
+      throw constraint('PROVIDER_RESPONSE_INVALID', 'HF external job ref requires an exact namespace hash.');
+    }
+    return { ref_type: type, job_id: ref, namespace_hash: namespaceHash };
+  }
+  if (namespaceHash !== null) throw constraint('PROVIDER_RESPONSE_INVALID', 'Legacy external ref cannot bind a namespace hash.');
   if (type === 'fake_aliyun_pai_dlc_job') {
     if (regionHash !== null) {
       throw constraint('PROVIDER_RESPONSE_INVALID', 'Fake external job ref cannot bind a region hash.');
@@ -3323,9 +3385,14 @@ function wireExternalRef(record: {
   external_job_ref: string | null;
   external_job_ref_type?: ExternalJobRefType | null;
   external_job_ref_region_hash?: string | null;
+  external_job_ref_namespace_hash?: string | null;
 }): ExternalJobRefWire | null {
   if (record.external_job_ref === null) return null;
   const type = record.external_job_ref_type ?? 'fake_aliyun_pai_dlc_job';
+  if (type === 'hf_jobs_job') {
+    if (!record.external_job_ref_namespace_hash) throw constraint('PROVIDER_RESPONSE_INVALID', 'HF external ref lost its namespace hash.');
+    return { ref_type: type, job_id: record.external_job_ref, namespace_hash: record.external_job_ref_namespace_hash };
+  }
   if (type === 'fake_aliyun_pai_dlc_job') {
     return { ref_type: type, ref_id: record.external_job_ref };
   }

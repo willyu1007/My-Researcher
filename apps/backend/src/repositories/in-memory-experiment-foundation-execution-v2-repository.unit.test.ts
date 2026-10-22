@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-
 import {
   ExperimentFoundationExecutionV2ConstraintError,
   type ExperimentFoundationCollectionAttemptV2Record,
@@ -19,6 +18,10 @@ import {
   assertAttemptTerminalStateReasonPair,
 } from './experiment-foundation-execution-v2-invariants.js';
 import { InMemoryExperimentFoundationExecutionV2Repository } from './in-memory-experiment-foundation-execution-v2-repository.js';
+import { createHfJobsFixture } from '../services/experiment-foundation-hf-jobs-v1-test-fixture.js';
+import { ExperimentFoundationHfJobsPayloadV1Service } from '../services/experiment-foundation-hf-jobs-payload-v1-service.js';
+import { createExecutionAttemptEventV2Record, createProviderCommandV2Record } from '../services/experiment-foundation-execution-v2-service.js';
+import { serverHashExperimentFoundationExternalJobRefV2 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
 
 const T0 = '2026-07-13T00:00:00.000Z';
 const T1 = '2026-07-13T00:01:00.000Z';
@@ -870,3 +873,41 @@ function reason(reasonCode: string) {
   return (error: unknown) => error instanceof ExperimentFoundationExecutionV2ConstraintError
     && error.reasonCode === reasonCode;
 }
+
+test('in-memory repository admits the HF tuple and retains namespace-bound refs through command completion', async () => {
+  const fixture = createHfJobsFixture();
+  const base = makePrerequisite(1);
+  const materialized = new ExperimentFoundationHfJobsPayloadV1Service().materialize(fixture.prerequisite, fixture.profile);
+  const realPrerequisite = { ...base, cells: base.cells.map((cell) => ({ ...cell,
+    task_spec: { ...cell.task_spec, execution_bundle: fixture.prerequisite.task_spec.execution_bundle,
+      io_snapshot: fixture.prerequisite.task_spec.io_snapshot, retry_snapshot: fixture.prerequisite.task_spec.retry_snapshot },
+  })) };
+  const repository = new InMemoryExperimentFoundationExecutionV2Repository({ realProviderPrerequisites: [realPrerequisite] });
+  const start = makeStart(base, 'hf-workflow', [1]);
+  start.payloads = start.payloads.map((payload) => ({ ...payload, payload_schema: 'HfJobsCreateJobPayload@v1', adapter_identity: 'hf_jobs_http@v1',
+    execution_mode: 'real_provider', provenance: 'real_provider', provider_profile_version: 'HfJobsRealProviderProfile@v1',
+    redacted_manifest: { ...materialized.record.redacted_manifest, source_binding: {
+      ...materialized.record.redacted_manifest.source_binding, run_id: payload.run_id, run_manifest_hash: payload.run_manifest_hash,
+      run_cell_id: payload.run_cell_id, cell_key: payload.cell_key, training_task_spec_id: payload.training_task_spec_id,
+      training_task_spec_hash: payload.training_task_spec_hash,
+    } } }));
+  start.attempts = start.attempts.map((attempt) => ({ ...attempt, execution_mode: 'real_provider', provenance: 'real_provider' }));
+  await repository.startRealProviderExecution(start);
+  assert.deepEqual(await repository.findProviderPayload(start.payloads[0]!.id), start.payloads[0]);
+  const claimed = (await repository.claimCommands({ lease_owner: 'hf-worker', claimed_at: T1, lease_expires_at: T5, limit: 1 }))[0]!;
+  const before = start.attempts[0]!;
+  const ref = { ref_type: 'hf_jobs_job' as const, job_id: 'hf-job-1', namespace_hash: materialized.record.redacted_manifest.namespace_hash };
+  const after = { ...before, lifecycle_state: 'submitted' as const, state_version: 1, external_job_ref: ref.job_id,
+    external_job_ref_hash: serverHashExperimentFoundationExternalJobRefV2(ref), external_job_ref_type: ref.ref_type,
+    external_job_ref_namespace_hash: ref.namespace_hash, updated_at: T1 };
+  const next = createProviderCommandV2Record({ id: 'hf-sync', attempt: after, sequence: 2, operation: 'sync',
+    providerIdempotencyKey: 'hf-sync-key', externalJobRef: ref.job_id, collectionAttemptId: null, cancellationReason: null, now: T1 });
+  assert.deepEqual(next.command_snapshot.external_job_ref, ref);
+  await repository.commitCommandOutcome({ command_id: claimed.id, lease_owner: 'hf-worker', expected_lease_version: claimed.lease_version,
+    committed_at: T1, response_hash: hash('1'), expected_attempt_state_version: 0, next_attempt: after,
+    event: createExecutionAttemptEventV2Record({ id: 'hf-submitted', attempt: after, sequence: 2, eventType: 'submitted',
+      priorState: 'prepared', nextState: 'submitted', commandId: claimed.id, reasonCode: null, observedProviderState: 'SCHEDULING', occurredAt: T1 }),
+    next_command: next });
+  assert.equal((await repository.findAttempt(after.id))?.external_job_ref_namespace_hash, ref.namespace_hash);
+  assert.equal((await repository.listAttemptCommands(after.id)).find((command) => command.id === next.id)?.external_job_ref_type, 'hf_jobs_job');
+});

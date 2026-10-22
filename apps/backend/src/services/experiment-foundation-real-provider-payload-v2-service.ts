@@ -24,7 +24,8 @@ import {
   type ExperimentFoundationAliyunRealProviderRedactedManifestV1,
   type ExperimentFoundationAliyunRealProviderRedactedManifestV2,
   type ExperimentFoundationExecutableTrainingTaskSpecV2,
-  type ExperimentFoundationExecutionBundleContainerImage,
+  type ExperimentFoundationExecutionBundleContentV1,
+  type ExperimentFoundationExecutionBundleContentV2,
   type ExperimentFoundationExecutionBundleRevisionV2,
   type ExperimentFoundationRealProviderPayloadV2,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts';
@@ -88,6 +89,12 @@ interface ExperimentFoundationRealProviderPayloadPrerequisiteV2 {
   execution_bundle_revision: ExperimentFoundationExecutionBundleRevisionV2;
   provider_idempotency_key: string;
 }
+
+type LegacyRealProviderPayloadPrerequisiteV2 = ExperimentFoundationRealProviderPayloadPrerequisiteV2 & {
+  execution_bundle_revision: ExperimentFoundationExecutionBundleRevisionV2 & {
+    revision_content: ExperimentFoundationExecutionBundleContentV1 | ExperimentFoundationExecutionBundleContentV2;
+  };
+};
 
 export interface ExperimentFoundationMaterializedRealProviderPayloadV2 {
   record: Omit<ExperimentFoundationRealProviderPayloadV2, 'provider_payload_id' | 'created_at'>;
@@ -446,7 +453,10 @@ export class ExperimentFoundationRealProviderPayloadV2Service {
 
 function assertExactPrerequisite(
   prerequisite: ExperimentFoundationRealProviderPayloadPrerequisiteV2,
-): void {
+): asserts prerequisite is LegacyRealProviderPayloadPrerequisiteV2 {
+  if (prerequisite.execution_bundle_revision.revision_content.execution_bundle_schema_version === 'v3') {
+    throw invalid('Aliyun payloads require a legacy ExecutionBundle.');
+  }
   const bundleRef = prerequisite.task_spec.execution_bundle;
   if (
     prerequisite.run_cell.run_id !== prerequisite.run.run_id
@@ -510,7 +520,7 @@ type ContainerImageManifestBinding =
   >;
 
 function materializeContainerImageManifestBinding(
-  image: ExperimentFoundationExecutionBundleContainerImage,
+  image: (ExperimentFoundationExecutionBundleContentV1 | ExperimentFoundationExecutionBundleContentV2)['container_image'],
   common: ProviderBindingCommon,
 ): ContainerImageManifestBinding {
   if ('image_digest' in image) {
@@ -538,7 +548,7 @@ function materializeContainerImageManifestBinding(
 }
 
 function materializeWorkloadBindings(
-  prerequisite: ExperimentFoundationRealProviderPayloadPrerequisiteV2,
+  prerequisite: LegacyRealProviderPayloadPrerequisiteV2,
   profile: ExperimentFoundationAliyunRealProviderProfileV2,
   canonicalSourceBinding: string,
 ): {

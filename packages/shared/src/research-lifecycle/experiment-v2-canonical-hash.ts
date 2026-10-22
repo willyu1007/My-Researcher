@@ -83,6 +83,7 @@ export const EXPERIMENT_V2_HASH_PROFILES = Object.freeze([
   'ef-provider-payload-json@v1',
   'ef-provider-control-json@v1',
   'ef-execution-bundle-semantic-json@v1',
+  'ef-hf-repo-pin-json@v1',
   'ef-real-provider-payload-json@v1',
   'ef-real-provider-control-json@v1',
   'ef-execution-attempt-event-json@v1',
@@ -478,6 +479,17 @@ export function serverHashExperimentFoundationExecutionBundleRevisionV2(
   });
 }
 
+/** The commit pins Hub content; this digest binds the exact repo mount identity. */
+export function serverHashExperimentFoundationHfRepoPinV1(pin: {
+  repo: { repo_type: 'model' | 'dataset'; repo_id: string; revision: string };
+  path_in_repo: string;
+}): string {
+  return serverHashExperimentV2SemanticContent({
+    record_kind: 'HfRepoPin', schema_version: 'v1', hash_profile: 'ef-hf-repo-pin-json@v1',
+    content: { ...pin.repo, path_in_repo: pin.path_in_repo },
+  });
+}
+
 export function serverHashExperimentFoundationExternalJobRefV2(
   ref: string | {
     ref_type: 'fake_aliyun_pai_dlc_job';
@@ -486,6 +498,10 @@ export function serverHashExperimentFoundationExternalJobRefV2(
     ref_type: 'aliyun_pai_dlc_job';
     job_id: string;
     region_id_hash: string;
+  } | {
+    ref_type: 'hf_jobs_job';
+    job_id: string;
+    namespace_hash: string;
   },
 ): string {
   return serverHashExperimentFoundationProviderControlV2Semantic(

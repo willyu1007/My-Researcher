@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-
 import type { PrismaClient } from '@prisma/client';
 import {
   serverHashExperimentFoundationExternalJobRefV2,
@@ -8,12 +7,14 @@ import {
   serverHashExperimentFoundationProviderCommandV2,
   serverHashExperimentV2SemanticContent,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
-
 import {
   ExperimentFoundationExecutionV2ConstraintError,
   type ExperimentFoundationExecutionV2CommitCollectionInput,
 } from '../experiment-foundation-execution-v2.repository.js';
 import { PrismaExperimentFoundationExecutionV2Repository } from './prisma-experiment-foundation-execution-v2-repository.js';
+import { createHfJobsFixture } from '../../services/experiment-foundation-hf-jobs-v1-test-fixture.js';
+import { ExperimentFoundationHfJobsPayloadV1Service } from '../../services/experiment-foundation-hf-jobs-payload-v1-service.js';
+import { mapExperimentFoundationProviderPayloadV2CreateData } from './prisma-experiment-foundation-execution-v2-repository.js';
 
 test('PB14 Prisma fence is Cycle-wide and does not filter by Run or head lineage', async () => {
   const capturedQueries: Record<string, unknown>[] = [];
@@ -1099,3 +1100,28 @@ function hash(character: string): string {
     : (character.codePointAt(0) ?? 0).toString(16).slice(-1);
   return `sha256:${hexCharacter.repeat(64)}`;
 }
+
+test('Prisma mapping round-trips the HF tuple, manifest and namespace-bound external ref', async () => {
+  const fixture = createHfJobsFixture();
+  const payload = new ExperimentFoundationHfJobsPayloadV1Service().materialize(fixture.prerequisite, fixture.profile);
+  const record = { ...payload.record, id: 'hf-payload', created_at: '2026-10-23T00:00:00.000Z' };
+  const row = mapExperimentFoundationProviderPayloadV2CreateData(record);
+  const ref = { ref_type: 'hf_jobs_job' as const, job_id: 'hf-job-1', namespace_hash: payload.record.redacted_manifest.namespace_hash };
+  const refHash = serverHashExperimentFoundationExternalJobRefV2(ref);
+  const repository = new PrismaExperimentFoundationExecutionV2Repository({
+    experimentFoundationProviderPayloadV2: { findUnique: async () => row },
+    experimentFoundationExecutionAttemptV2: { findUnique: async () => executionAttemptRow({
+      executionMode: 'real_provider', provenance: 'real_provider', lifecycleState: 'submitted',
+      externalJobRefSchemaVersion: 'v1', externalJobRefJson: ref, externalJobRefHash: refHash,
+    }) },
+  } as unknown as PrismaClient);
+  assert.deepEqual(await repository.findProviderPayload('hf-payload'), record);
+  const attempt = await repository.findAttempt('attempt-1');
+  assert.equal(attempt?.external_job_ref_type, 'hf_jobs_job');
+  assert.equal(attempt?.external_job_ref_namespace_hash, ref.namespace_hash);
+  assert.equal(attempt?.external_job_ref_region_hash, null);
+  const malformed = new PrismaExperimentFoundationExecutionV2Repository({
+    experimentFoundationProviderPayloadV2: { findUnique: async () => ({ ...row, adapterIdentity: 'aliyun_pai_dlc_official_sdk@v1' }) },
+  } as unknown as PrismaClient);
+  await assert.rejects(malformed.findProviderPayload('hf-payload'));
+});

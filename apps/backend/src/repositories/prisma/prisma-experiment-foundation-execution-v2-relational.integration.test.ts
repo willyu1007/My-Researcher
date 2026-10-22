@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-
 import {
   Prisma,
   PrismaClient,
 } from '@prisma/client';
-
 import {
   openVerifiedDisposablePostgresTestDatabase,
 } from '../../test-support/disposable-postgres-test-database.js';
@@ -27,7 +25,6 @@ import {
 import {
   createRealProviderV2TestFixture,
 } from '../../services/experiment-foundation-real-provider-v2-test-fixture.js';
-
 import {
   seedPackAPrerequisite,
   makeStart,
@@ -46,6 +43,9 @@ import {
   reason,
   databaseCheck,
 } from '../../test-support/experiment-foundation-execution-v2-relational-fixture.js';
+import { createHfJobsFixture } from '../../services/experiment-foundation-hf-jobs-v1-test-fixture.js';
+import { ExperimentFoundationHfJobsPayloadV1Service } from '../../services/experiment-foundation-hf-jobs-payload-v1-service.js';
+import { serverHashExperimentFoundationExternalJobRefV2 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
 
 const RUN_REAL_POSTGRES = process.env.EXPERIMENT_FOUNDATION_EXECUTION_V2_RELATIONAL_PRISMA === '1';
 const REAL_POSTGRES_SKIP_REASON =
@@ -1115,3 +1115,43 @@ test(
     }
   },
 );
+
+test('HF Prisma relational lane admits the new tuple and namespace-bound ref while rejecting a mixed tuple', {
+  skip: RUN_REAL_POSTGRES ? false : REAL_POSTGRES_SKIP_REASON, timeout: 90_000,
+}, async () => {
+  const { prisma } = await openVerifiedDisposablePostgresTestDatabase(process.env, 'packb');
+  const fixture = await seedPackAPrerequisite(prisma);
+  const repository = new PrismaExperimentFoundationExecutionV2Repository(prisma);
+  try {
+    const prerequisite = await repository.resolveRunPrerequisite(fixture.runId);
+    assert.ok(prerequisite);
+    const start = makeStart(prerequisite, fixture);
+    const original = start.payloads[0]!;
+    const hf = createHfJobsFixture();
+    const materialized = new ExperimentFoundationHfJobsPayloadV1Service().materialize(hf.prerequisite, hf.profile);
+    const payload: ExperimentFoundationProviderPayloadV2Record = { ...original, ...materialized.record,
+      id: original.id, materialization_key: original.materialization_key, run_id: original.run_id,
+      run_manifest_hash: original.run_manifest_hash, run_cell_id: original.run_cell_id, cell_key: original.cell_key,
+      training_task_spec_id: original.training_task_spec_id, training_task_spec_hash: original.training_task_spec_hash,
+      redacted_manifest: { ...materialized.record.redacted_manifest, source_binding: {
+        ...materialized.record.redacted_manifest.source_binding, run_id: original.run_id, run_manifest_hash: original.run_manifest_hash,
+        run_cell_id: original.run_cell_id, cell_key: original.cell_key,
+        training_task_spec_id: original.training_task_spec_id, training_task_spec_hash: original.training_task_spec_hash,
+      } } };
+    const data = mapExperimentFoundationProviderPayloadV2CreateData(payload);
+    await prisma.experimentFoundationProviderPayloadV2.create({ data });
+    assert.deepEqual(await repository.findProviderPayload(payload.id), payload);
+    await assert.rejects(prisma.experimentFoundationProviderPayloadV2.create({ data: {
+      ...data, id: `${fixture.prefix}-mixed`, materializationKey: `${fixture.prefix}-mixed`, adapterIdentity: 'aliyun_pai_dlc_official_sdk@v1',
+    } }), databaseCheck('ef_provider_payload_exact_tuple_check'));
+    const attempt = { ...start.attempts[0]!, execution_mode: 'real_provider' as const, provenance: 'real_provider' as const,
+      provider_payload_hash: payload.payload_hash, lifecycle_state: 'submitted' as const };
+    const ref = { ref_type: 'hf_jobs_job' as const, job_id: 'hf-job-1', namespace_hash: materialized.record.redacted_manifest.namespace_hash };
+    await prisma.experimentFoundationExecutionAttemptV2.create({ data: { ...attemptData(attempt), externalJobRefSchemaVersion: 'v1',
+      externalJobRefJson: ref, externalJobRefHash: serverHashExperimentFoundationExternalJobRefV2(ref) } });
+    assert.equal((await repository.findAttempt(attempt.id))?.external_job_ref_namespace_hash, ref.namespace_hash);
+  } finally {
+    await cleanup(prisma, fixture.prefix);
+    await prisma.$disconnect();
+  }
+});

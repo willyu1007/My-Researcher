@@ -1,7 +1,8 @@
 import type {
   ExperimentFoundationAliyunRealProviderProfileV2,
   ExperimentFoundationExecutableTrainingTaskSpecV2,
-  ExperimentFoundationExecutionBundleContent,
+  ExperimentFoundationExecutionBundleContentV1,
+  ExperimentFoundationExecutionBundleContentV2,
   ExperimentFoundationExecutionBundleRevisionV2,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts';
 
@@ -16,13 +17,15 @@ export function createRealProviderV2TestFixture(options: {
   container_image_identity?: 'content_digest' | 'provider_managed_asset';
 } = {}): {
   prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite;
-  bundle: ExperimentFoundationExecutionBundleRevisionV2;
+  bundle: ExperimentFoundationExecutionBundleRevisionV2 & {
+    revision_content: ExperimentFoundationExecutionBundleContentV1 | ExperimentFoundationExecutionBundleContentV2;
+  };
   profile: ExperimentFoundationAliyunRealProviderProfileV2;
 } {
   const hash = realProviderTestHash;
   const imageRef =
     'dsw-registry-vpc.cn-shanghai.cr.aliyuncs.com/pai/ragperf-official:py311-cpu';
-  const revisionContent: ExperimentFoundationExecutionBundleContent =
+  const revisionContent: ExperimentFoundationExecutionBundleContentV1 | ExperimentFoundationExecutionBundleContentV2 =
     options.container_image_identity === 'provider_managed_asset'
       ? {
         execution_bundle_schema_version: 'v2',
@@ -102,7 +105,7 @@ export function createRealProviderV2TestFixture(options: {
           parser_profile_hash: hash('7'),
         },
       };
-  const bundle: ExperimentFoundationExecutionBundleRevisionV2 = {
+  const bundle: ReturnType<typeof createRealProviderV2TestFixture>['bundle'] = {
     execution_bundle_revision_id: 'execution-bundle-revision-1',
     execution_bundle_id: 'execution-bundle-1',
     revision_sequence: 1,

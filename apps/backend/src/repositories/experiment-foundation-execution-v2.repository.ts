@@ -107,8 +107,8 @@ export interface ExperimentFoundationProviderPayloadV2Record {
   cell_key: string;
   training_task_spec_id: string;
   training_task_spec_hash: string;
-  payload_schema: 'FakeAliyunPaiDlcSubmitPayload@v1' | 'AliyunPaiDlcCreateJobPayload@v1';
-  adapter_identity: 'deterministic_fake_aliyun_pai_dlc@v1' | 'aliyun_pai_dlc_official_sdk@v1';
+  payload_schema: 'FakeAliyunPaiDlcSubmitPayload@v1' | 'AliyunPaiDlcCreateJobPayload@v1' | 'HfJobsCreateJobPayload@v1';
+  adapter_identity: 'deterministic_fake_aliyun_pai_dlc@v1' | 'aliyun_pai_dlc_official_sdk@v1' | 'hf_jobs_http@v1';
   execution_mode: ExperimentFoundationExecutionModeV2;
   provenance: ExperimentFoundationExecutionProvenanceV2;
   provider_profile_version: string;
@@ -146,8 +146,9 @@ export interface ExperimentFoundationExecutionAttemptV2Record {
   state_version: number;
   external_job_ref: string | null;
   external_job_ref_hash: string | null;
-  external_job_ref_type?: 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | null;
+  external_job_ref_type?: 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | 'hf_jobs_job' | null;
   external_job_ref_region_hash?: string | null;
+  external_job_ref_namespace_hash?: string | null;
   terminal_reason_code: ExperimentFoundationExecutionTerminalReasonCodeV2 | null;
   created_at: string;
   updated_at: string;
@@ -165,8 +166,9 @@ export interface ExperimentFoundationExecutionAttemptEventV2Record {
   payload_hash: string;
   external_job_ref: string | null;
   external_job_ref_hash: string | null;
-  external_job_ref_type?: 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | null;
+  external_job_ref_type?: 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | 'hf_jobs_job' | null;
   external_job_ref_region_hash?: string | null;
+  external_job_ref_namespace_hash?: string | null;
   event_snapshot: Readonly<Record<string, unknown>>;
   event_hash: string;
   occurred_at: string;
@@ -184,8 +186,9 @@ export interface ExperimentFoundationProviderCommandV2Record {
   payload_hash: string;
   external_job_ref: string | null;
   external_job_ref_hash: string | null;
-  external_job_ref_type?: 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | null;
+  external_job_ref_type?: 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | 'hf_jobs_job' | null;
   external_job_ref_region_hash?: string | null;
+  external_job_ref_namespace_hash?: string | null;
   state: ExperimentFoundationProviderCommandStateV2;
   lease_version: number;
   lease_owner: string | null;
@@ -207,8 +210,9 @@ export interface ExperimentFoundationCollectionAttemptV2Record {
   provider_payload_hash: string;
   external_job_ref: string;
   external_job_ref_hash: string;
-  external_job_ref_type?: 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job';
+  external_job_ref_type?: 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | 'hf_jobs_job';
   external_job_ref_region_hash?: string | null;
+  external_job_ref_namespace_hash?: string | null;
   business_idempotency_key: string;
   request_hash: string;
   collection_state: ExperimentFoundationCollectionAttemptStateV2;

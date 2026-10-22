@@ -1,3 +1,6 @@
+import { hfJobsProviderPayloadV1Schema, hfJobsExternalJobRefV1Schema,
+  type HfJobsProviderPayloadV1, type HfJobsExternalJobRefV1,
+} from './experiment-foundation-hf-jobs-provider-v1-contracts.js';
 import {
   EXPERIMENT_FOUNDATION_V2_TRAINING_TASK_OUTPUT_KEYS,
   type ExperimentFoundationV2TrainingTaskOutputKey,
@@ -203,11 +206,13 @@ export interface SimulationProviderPayloadV2 {
 
 export type ProviderPayloadV2 =
   | SimulationProviderPayloadV2
-  | ExperimentFoundationRealProviderPayloadV2;
+  | ExperimentFoundationRealProviderPayloadV2
+  | HfJobsProviderPayloadV1;
 
 export type ExperimentFoundationExternalJobRefV2 =
   | SimulationExternalJobRefV2
-  | ExperimentFoundationAliyunRealExternalJobRefV1;
+  | ExperimentFoundationAliyunRealExternalJobRefV1
+  | HfJobsExternalJobRefV1;
 
 export interface ExecutionAttemptV2 {
   execution_attempt_id: string;
@@ -420,7 +425,7 @@ export const simulationExternalJobRefV2Schema = {
   },
 } as const;
 
-export const realProviderExternalJobRefV2Schema = {
+const aliyunRealProviderExternalJobRefV2Schema = {
   type: 'object',
   additionalProperties: false,
   required: ['ref_type', 'job_id', 'region_id_hash'],
@@ -431,8 +436,14 @@ export const realProviderExternalJobRefV2Schema = {
   },
 } as const;
 
+// Spread into flat anyOf lists: fast-json-stringify cannot merge nested anyOf branches with distinct consts.
+const realProviderExternalJobRefV2Schemas = [
+  aliyunRealProviderExternalJobRefV2Schema,
+  hfJobsExternalJobRefV1Schema,
+] as const;
+
 const nullableExternalJobRefSchema = {
-  anyOf: [simulationExternalJobRefV2Schema, realProviderExternalJobRefV2Schema, { type: 'null' }],
+  anyOf: [simulationExternalJobRefV2Schema, ...realProviderExternalJobRefV2Schemas, { type: 'null' }],
 } as const;
 
 export const fakeAliyunPaiDlcSourceBindingV1Schema = {
@@ -571,6 +582,7 @@ export const providerPayloadV2Schema = {
   anyOf: [
     simulationProviderPayloadV2Schema,
     experimentFoundationRealProviderPayloadV2Schema,
+    hfJobsProviderPayloadV1Schema,
   ],
 } as const;
 
@@ -687,7 +699,7 @@ export const executionAttemptV2Schema = {
           execution_mode: { type: 'string', const: 'real_provider' },
           provenance: { type: 'string', const: 'real_provider' },
           external_job_ref: {
-            anyOf: [realProviderExternalJobRefV2Schema, { type: 'null' }],
+            anyOf: [...realProviderExternalJobRefV2Schemas, { type: 'null' }],
           },
           terminal_reason_code: {
             anyOf: [
@@ -880,7 +892,7 @@ export const collectionAttemptV2Schema = {
     provider_payload_id: stringId,
     provider_payload_hash: hashSchema,
     external_job_ref: {
-      anyOf: [simulationExternalJobRefV2Schema, realProviderExternalJobRefV2Schema],
+      anyOf: [simulationExternalJobRefV2Schema, ...realProviderExternalJobRefV2Schemas],
     },
     external_job_ref_hash: hashSchema,
     collection_state: {

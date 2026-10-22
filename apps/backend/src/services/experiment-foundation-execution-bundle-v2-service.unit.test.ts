@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-
 import type {
   ExperimentFoundationExecutionBundleContentV2,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts';
 import {
   EXPERIMENT_FOUNDATION_SCIENTIFIC_RESULT_SCHEMA_VERSION_V1,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-scientific-source-v1-contracts';
-
 import type {
   ExperimentFoundationExecutionBundleDraftBundleV2,
   ExperimentFoundationExecutionBundleFreezeInputV2,
@@ -27,6 +25,7 @@ import {
   EXPERIMENT_FOUNDATION_SCIENTIFIC_RESULT_PARSER_VERSION_V1,
   EXPERIMENT_FOUNDATION_SCIENTIFIC_RESULT_SCHEMA_HASH_V1,
 } from './experiment-foundation-scientific-source-v1-service.js';
+import { createHfJobsFixture } from './experiment-foundation-hf-jobs-v1-test-fixture.js';
 
 test('QR-2 production-default bundle ids are deterministic and distinct across keys and sequences', async () => {
   const [left, right] = await Promise.all([
@@ -248,6 +247,8 @@ test('one exact Dataset revision may bind multiple unique mirror parts', async (
     bundle_key: 'multi-part-dataset-revision',
     expected_draft_version: 1,
   });
+  assert.notEqual(frozen.revision.revision_content.execution_bundle_schema_version, 'v3');
+  if (frozen.revision.revision_content.execution_bundle_schema_version === 'v3') assert.fail('Expected legacy bundle.');
   assert.equal(frozen.revision.revision_content.dataset_mirrors.length, 2);
   assert.equal(
     frozen.revision.revision_content.dataset_mirrors[0]?.dataset_revision.revision_id,
@@ -432,3 +433,22 @@ implements ExperimentFoundationExecutionBundleV2Repository {
     return bundle?.revision.content_hash === contentHash ? bundle : null;
   }
 }
+
+test('v3 bundle freezes and rejects pin-digest drift, duplicate pins and noncontiguous inputs', async () => {
+  const fixture = createHfJobsFixture();
+  const content = fixture.prerequisite.execution_bundle_revision.revision_content;
+  const repository = new InMemoryExecutionBundleV2Repository();
+  const service = new ExperimentFoundationExecutionBundleV2Service({ repository, now: () => REAL_PROVIDER_TEST_NOW });
+  await service.putDraft({ bundle_key: 'hf-bundle', display_name: 'HF bundle', expected_draft_version: null, draft_content: content });
+  const frozen = await service.freezeActiveRevision({ bundle_key: 'hf-bundle', expected_draft_version: 1 });
+  assert.equal(frozen.revision.schema_version, 'v3');
+  assert.equal(frozen.revision.content_hash, fixture.prerequisite.execution_bundle_revision.content_hash);
+  for (const drift of [
+    { code_artifact: { ...content.code_artifact, pin_digest: `sha256:${'0'.repeat(64)}` } },
+    { inputs: [content.inputs[0]!, { ...content.inputs[0]!, ordinal: 2 }] },
+    { inputs: [{ ...content.inputs[0]!, ordinal: 2 }] },
+  ]) {
+    await assert.rejects(service.putDraft({ bundle_key: 'invalid-hf', display_name: 'Invalid', expected_draft_version: null,
+      draft_content: { ...content, ...drift } }), (error: unknown) => error instanceof Error && 'reasonCode' in error && error.reasonCode === 'EXECUTION_BUNDLE_INVALID');
+  }
+});

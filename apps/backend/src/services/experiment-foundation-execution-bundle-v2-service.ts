@@ -12,6 +12,7 @@ import {
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts';
 import {
   serverHashExperimentFoundationExecutionBundleRevisionV2,
+  serverHashExperimentFoundationHfRepoPinV1,
   serverHashExperimentV2SemanticContent,
   type ExperimentV2HashProfile,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
@@ -262,16 +263,17 @@ function assertBundleIdentity(bundleKey: string, displayName: string): void {
   }
 }
 
-function assertBundleContent(value: unknown): asserts value is ExperimentFoundationExecutionBundleContent {
+export function assertBundleContent(value: unknown): asserts value is ExperimentFoundationExecutionBundleContent {
   if (!bundleContentValidator(value)) {
     throw new ExperimentFoundationExecutionBundleV2ConstraintError(
       'EXECUTION_BUNDLE_INVALID',
       'ExecutionBundle content failed its exact versioned schema.',
     );
   }
-  const ordinals = value.dataset_mirrors.map((mirror) => mirror.ordinal);
+  const parts = value.execution_bundle_schema_version === 'v3' ? value.inputs : value.dataset_mirrors;
+  const ordinals = parts.map((mirror) => mirror.ordinal);
   const revisionSnapshots = new Map<string, string>();
-  const hasRevisionIdentityDrift = value.dataset_mirrors.some((mirror) => {
+  const hasRevisionIdentityDrift = parts.some((mirror) => {
     const revision = mirror.dataset_revision;
     const snapshot = [
       revision.asset_type,
@@ -288,13 +290,23 @@ function assertBundleContent(value: unknown): asserts value is ExperimentFoundat
   if (
     ordinals.some((ordinal, index) => ordinal !== index + 1)
     || hasRevisionIdentityDrift
-    || new Set(value.dataset_mirrors.map((mirror) => mirror.object_ref)).size
-      !== value.dataset_mirrors.length
+    || new Set(parts.map((part) => 'object_ref' in part ? part.object_ref : part.pin_digest)).size
+      !== parts.length
   ) {
     throw new ExperimentFoundationExecutionBundleV2ConstraintError(
       'EXECUTION_BUNDLE_INVALID',
       'ExecutionBundle dataset mirror parts must be contiguous, object-unique, and revision-consistent.',
     );
+  }
+  if (value.execution_bundle_schema_version === 'v3') {
+    if ([value.code_artifact, ...value.inputs].some(
+      (pin) => pin.pin_digest !== serverHashExperimentFoundationHfRepoPinV1(pin),
+    )) {
+      throw new ExperimentFoundationExecutionBundleV2ConstraintError(
+        'EXECUTION_BUNDLE_INVALID', 'Hub repo pin digest does not match its canonical server hash.',
+      );
+    }
+    return;
   }
   if (value.execution_bundle_schema_version === 'v1') return;
   const image = value.container_image;

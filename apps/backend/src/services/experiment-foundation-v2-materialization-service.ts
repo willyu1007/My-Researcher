@@ -576,17 +576,20 @@ export class ExperimentFoundationV2MaterializationService {
         if ((scientificSchemaVersion === undefined) !== (scientificSchemaHash === undefined)) {
           throw new Error('ExecutionBundle scientific result-schema binding is partial.');
         }
+        const bundleContent = executionBundle.revision.revision_content;
+        const inputParts = bundleContent.execution_bundle_schema_version === 'v3'
+          ? bundleContent.inputs : bundleContent.dataset_mirrors;
         const ioSnapshot: ExperimentFoundationExecutableTrainingTaskSpecSnapshotV2['io_snapshot'] = {
           input_keys: [
             'version_lock',
             'admitted_cell',
-            ...executionBundle.revision.revision_content.dataset_mirrors.map(
+            ...inputParts.map(
               (mirror) => `dataset_mirror:${mirror.ordinal}`,
             ),
           ],
           output_keys: ['real_provider_result_envelope'],
           input_mirror_ordinals:
-            executionBundle.revision.revision_content.dataset_mirrors.map(
+            inputParts.map(
               (mirror) => mirror.ordinal,
             ),
           result_object_name:

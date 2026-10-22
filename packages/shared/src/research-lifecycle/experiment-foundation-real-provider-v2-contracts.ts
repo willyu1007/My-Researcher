@@ -230,9 +230,29 @@ export interface ExperimentFoundationExecutionBundleContentV2
   container_image: ExperimentFoundationExecutionBundleProviderManagedContainerImageV2;
 }
 
+export interface ExperimentFoundationHfRepoPinV1 {
+  repo: { repo_type: 'model' | 'dataset'; repo_id: string; revision: string };
+  path_in_repo: string;
+  pin_digest: string;
+}
+
+export interface ExperimentFoundationExecutionBundleContentV3
+  extends Pick<ExperimentFoundationExecutionBundleContentV1,
+    'entrypoint' | 'arguments' | 'dependency_lock_digest' | 'output_contract'> {
+  execution_bundle_schema_version: 'v3';
+  code_artifact: ExperimentFoundationHfRepoPinV1;
+  inputs: Array<ExperimentFoundationHfRepoPinV1 & {
+    ordinal: number;
+    dataset_revision: ExperimentFoundationExecutionBundleDatasetMirrorV1['dataset_revision'];
+  }>;
+  container_image: { image_ref: string };
+  permitted_scope: 'hf_jobs_diagnostic' | 'hf_jobs_scientific';
+}
+
 export type ExperimentFoundationExecutionBundleContent =
   | ExperimentFoundationExecutionBundleContentV1
-  | ExperimentFoundationExecutionBundleContentV2;
+  | ExperimentFoundationExecutionBundleContentV2
+  | ExperimentFoundationExecutionBundleContentV3;
 
 export type ExperimentFoundationExecutionBundleContainerImage =
   ExperimentFoundationExecutionBundleContent['container_image'];
@@ -257,7 +277,7 @@ export interface ExperimentFoundationExecutionBundleRevisionV2 {
   execution_bundle_revision_id: string;
   execution_bundle_id: string;
   revision_sequence: number;
-  schema_version: 'v1' | 'v2';
+  schema_version: 'v1' | 'v2' | 'v3';
   hash_profile: typeof EXPERIMENT_FOUNDATION_EXECUTION_BUNDLE_HASH_PROFILE_V2;
   content_hash: string;
   revision_content: ExperimentFoundationExecutionBundleContent;
@@ -305,6 +325,7 @@ export interface PaperImplementationExecutableWorkOrderRevisionSnapshotV2 {
   resource_snapshot?: {
     cpu_cores: number;
     memory_mb: number;
+    execution_flavor?: string;
   };
   run_policy: {
     max_attempts_per_cell: number;
@@ -343,6 +364,7 @@ export interface ExperimentFoundationExecutableTrainingTaskSpecSnapshotV2 {
   resource_snapshot: {
     cpu_cores: number;
     memory_mb: number;
+    execution_flavor?: string;
   };
   retry_snapshot: {
     max_attempts: number;
@@ -1036,10 +1058,75 @@ export const experimentFoundationExecutionBundleContentV2Schema = {
   },
 } as const;
 
+export const experimentFoundationHfRepoPinV1Schema = {
+  type: 'object', additionalProperties: false,
+  required: ['repo', 'path_in_repo', 'pin_digest'],
+  properties: {
+    repo: {
+      type: 'object', additionalProperties: false,
+      required: ['repo_type', 'repo_id', 'revision'],
+      properties: {
+        repo_type: { type: 'string', enum: ['model', 'dataset'] },
+        repo_id: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9_-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$' },
+        revision: { type: 'string', pattern: '^[a-f0-9]{40}$' },
+      },
+    },
+    path_in_repo: {
+      type: 'string', maxLength: 1024,
+      pattern: '^(?:(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+)*)?$',
+    },
+    pin_digest: hashSchema,
+  },
+} as const;
+
+export const experimentFoundationExecutionBundleContentV3Schema = {
+  type: 'object', additionalProperties: false,
+  required: ['execution_bundle_schema_version', 'code_artifact', 'inputs', 'container_image',
+    'permitted_scope', 'entrypoint', 'arguments', 'dependency_lock_digest', 'output_contract'],
+  properties: {
+    execution_bundle_schema_version: { type: 'string', const: 'v3' },
+    code_artifact: experimentFoundationHfRepoPinV1Schema,
+    inputs: {
+      type: 'array', minItems: 1, maxItems: 32,
+      items: {
+        ...experimentFoundationHfRepoPinV1Schema,
+        required: [...experimentFoundationHfRepoPinV1Schema.required, 'ordinal', 'dataset_revision'],
+        properties: {
+          ...experimentFoundationHfRepoPinV1Schema.properties,
+          ordinal: { type: 'integer', minimum: 1, maximum: 32 },
+          dataset_revision: exactDatasetRevisionRefSchema,
+        },
+      },
+    },
+    container_image: {
+      type: 'object', additionalProperties: false, required: ['image_ref'],
+      properties: { image_ref: {
+        type: 'string', maxLength: 512,
+        pattern: '^(?:[a-z0-9]+(?:[._-][a-z0-9]+)*/)*[a-z0-9]+(?:[._-][a-z0-9]+)*@sha256:[a-f0-9]{64}$',
+      } },
+    },
+    permitted_scope: { type: 'string', enum: ['hf_jobs_diagnostic', 'hf_jobs_scientific'] },
+    entrypoint: experimentFoundationExecutionBundleContentV1Schema.properties.entrypoint,
+    arguments: experimentFoundationExecutionBundleContentV1Schema.properties.arguments,
+    dependency_lock_digest: hashSchema,
+    output_contract: experimentFoundationExecutionBundleContentV1Schema.properties.output_contract,
+  },
+  allOf: [{
+    if: { properties: { permitted_scope: { const: 'hf_jobs_scientific' } } },
+    then: { properties: { output_contract: {
+      type: 'object', required: ['scientific_result_schema_version', 'scientific_result_schema_hash'],
+    } } },
+    else: { properties: { output_contract: { type: 'object', not: { anyOf: [
+      { type: 'object', required: ['scientific_result_schema_version'] }, { type: 'object', required: ['scientific_result_schema_hash'] },
+    ] } } } },
+  }],
+} as const;
+
 export const experimentFoundationExecutionBundleContentSchema = {
   oneOf: [
     experimentFoundationExecutionBundleContentV1Schema,
     experimentFoundationExecutionBundleContentV2Schema,
+    experimentFoundationExecutionBundleContentV3Schema,
   ],
 } as const;
 
@@ -1093,7 +1180,7 @@ export const experimentFoundationExecutionBundleRevisionV2Schema = {
     execution_bundle_revision_id: nonEmptyString,
     execution_bundle_id: nonEmptyString,
     revision_sequence: positiveInteger,
-    schema_version: { type: 'string', enum: ['v1', 'v2'] },
+    schema_version: { type: 'string', enum: ['v1', 'v2', 'v3'] },
     hash_profile: {
       type: 'string',
       const: EXPERIMENT_FOUNDATION_EXECUTION_BUNDLE_HASH_PROFILE_V2,
@@ -1225,6 +1312,7 @@ export const paperImplementationExecutableWorkOrderRevisionSnapshotV2Schema = {
       properties: {
         cpu_cores: positiveInteger,
         memory_mb: positiveInteger,
+        execution_flavor: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,63}$' },
       },
     },
     run_policy: {
@@ -1338,6 +1426,7 @@ export const experimentFoundationExecutableTrainingTaskSpecSnapshotV2Schema = {
       properties: {
         cpu_cores: positiveInteger,
         memory_mb: positiveInteger,
+        execution_flavor: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,63}$' },
       },
     },
     retry_snapshot: {

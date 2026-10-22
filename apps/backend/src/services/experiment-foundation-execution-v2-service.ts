@@ -913,6 +913,8 @@ export function createExecutionAttemptEventV2Record(input: {
     ...content,
     external_job_ref_type: input.attempt.external_job_ref_type ?? null,
     external_job_ref_region_hash: input.attempt.external_job_ref_region_hash ?? null,
+    ...(input.attempt.external_job_ref_type === 'hf_jobs_job'
+      ? { external_job_ref_namespace_hash: input.attempt.external_job_ref_namespace_hash ?? null } : {}),
     event_hash: serverHashExperimentFoundationExecutionAttemptEventV2(content),
   };
 }
@@ -955,8 +957,14 @@ export function createProviderCommandV2Record(input: {
       'Real-provider commands require an exact external-job region hash.',
     );
   }
+  const namespaceHash = input.attempt.external_job_ref_namespace_hash;
+  if (externalJobRefType === 'hf_jobs_job' && !namespaceHash) {
+    throw errorForReason('PROVIDER_RESPONSE_INVALID', 'HF commands require an exact external-job namespace hash.');
+  }
   const externalJobRefSnapshot = input.externalJobRef === null
     ? null
+    : externalJobRefType === 'hf_jobs_job'
+      ? { ref_type: externalJobRefType, job_id: input.externalJobRef, namespace_hash: namespaceHash! }
     : externalJobRefType === 'aliyun_pai_dlc_job'
       ? {
         ref_type: externalJobRefType,
@@ -994,6 +1002,7 @@ export function createProviderCommandV2Record(input: {
       : null,
     external_job_ref_type: externalJobRefType,
     external_job_ref_region_hash: externalJobRefRegionHash,
+    ...(externalJobRefType === 'hf_jobs_job' ? { external_job_ref_namespace_hash: namespaceHash! } : {}),
     state: 'pending',
     lease_version: 0,
     lease_owner: null,

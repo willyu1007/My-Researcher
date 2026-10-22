@@ -308,6 +308,7 @@ function controlCommandIntent(command: ExperimentFoundationProviderCommandV2Reco
     external_job_ref_hash: command.external_job_ref_hash,
     external_job_ref_type: command.external_job_ref_type ?? null,
     external_job_ref_region_hash: command.external_job_ref_region_hash ?? null,
+    external_job_ref_namespace_hash: command.external_job_ref_namespace_hash ?? null,
   };
 }
 
@@ -326,6 +327,7 @@ function attemptImmutableScope(record: ExperimentFoundationExecutionAttemptV2Rec
     external_job_ref_hash: _externalJobRefHash,
     external_job_ref_type: _externalJobRefType,
     external_job_ref_region_hash: _externalJobRefRegionHash,
+    external_job_ref_namespace_hash: _externalJobRefNamespaceHash,
     terminal_reason_code: _terminalReasonCode,
     updated_at: _updatedAt,
     terminal_at: _terminalAt,
@@ -338,21 +340,24 @@ function sameExternalJobRef(
   left: {
     external_job_ref: string | null;
     external_job_ref_hash: string | null;
-    external_job_ref_type?: 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | null;
+    external_job_ref_type?: 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | 'hf_jobs_job' | null;
     external_job_ref_region_hash?: string | null;
+    external_job_ref_namespace_hash?: string | null;
   },
   right: {
     external_job_ref: string | null;
     external_job_ref_hash: string | null;
-    external_job_ref_type?: 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | null;
+    external_job_ref_type?: 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | 'hf_jobs_job' | null;
     external_job_ref_region_hash?: string | null;
+    external_job_ref_namespace_hash?: string | null;
   },
 ): boolean {
   return left.external_job_ref === right.external_job_ref
     && left.external_job_ref_hash === right.external_job_ref_hash
     && (left.external_job_ref_type ?? null) === (right.external_job_ref_type ?? null)
     && (left.external_job_ref_region_hash ?? null)
-      === (right.external_job_ref_region_hash ?? null);
+      === (right.external_job_ref_region_hash ?? null)
+    && (left.external_job_ref_namespace_hash ?? null) === (right.external_job_ref_namespace_hash ?? null);
 }
 
 function sameCollectionImmutableScope(
