@@ -243,9 +243,8 @@ import {
   ExperimentFoundationRealProviderIntakeV2Service,
   type ExperimentFoundationRealProviderIntakeV2ServiceOptions,
 } from './services/experiment-foundation-real-provider-intake-v2-service.js';
-import type {
-  ExperimentFoundationAliyunRealProviderTransportV2,
-} from './services/experiment-foundation-aliyun-real-provider-v2-transport.js';
+import type { HfJobsTransportV1 } from './services/experiment-foundation-hf-jobs-transport-v1.js';
+import { composeHfJobsRealProviderV1 } from './services/experiment-foundation-hf-jobs-composition-v1.js';
 import { DeterministicFakeAliyunPaiDlcTransport } from './services/experiment-foundation-v2-deterministic-fake-provider.js';
 import { ExperimentFoundationService } from './services/experiment-foundation-service.js';
 import { ExperimentFoundationV2AcknowledgementService } from './services/experiment-foundation-v2-acknowledgement-service.js';
@@ -465,8 +464,9 @@ export type BuildAppOptions = {
   experimentFoundationV2RealProviderControlDrainEnabled?: () => boolean;
   experimentFoundationV2RealProviderProfileResolver?:
     ExperimentFoundationRealProviderIntakeV2ServiceOptions['profileResolver'];
-  experimentFoundationV2AliyunRealProviderTransport?:
-    ExperimentFoundationAliyunRealProviderTransportV2;
+  experimentFoundationV2HfJobsTransport?:
+    HfJobsTransportV1;
+  experimentFoundationV2HfJobsPriceSource?: ExperimentFoundationRealProviderIntakeV2ServiceOptions['priceSource'];
   experimentFoundationV2ScientificValidationEnabled?: () => boolean;
   experimentFoundationV2PromotionEnabled?: () => boolean;
   experimentFoundationV2ExplorationSpecEnabled?: () => boolean;
@@ -628,6 +628,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     options.experimentFoundationExecutionV2Repository
     ?? createExperimentFoundationExecutionV2Repository(
       storeConfig.experimentFoundationStrategy,
+      experimentFoundationExecutionAuthorizationV2Repository,
     );
   const topicSelectionControlPlaneRepository = createTopicSelectionControlPlaneRepository(storeConfig.titleCardStrategy);
   const topicSelectionResearchCheckpointRepository = createTopicSelectionResearchCheckpointRepository(
@@ -858,26 +859,19 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         ),
       })
       : undefined);
-  if (
-    experimentV2RealProviderIntakeEnabled
-    && (
-      !experimentFoundationV2ExecutionBundleResolver
-      || !options.experimentFoundationV2RealProviderProfileResolver
-    )
-  ) {
-    throw new Error(
-      'EXPERIMENT_FOUNDATION_V2_REAL_PROVIDER_INTAKE_ENABLED requires exact '
-      + 'ExecutionBundle and Aliyun execution-profile resolvers.',
-    );
+  const hfJobs = composeHfJobsRealProviderV1({
+    intakeEnabled: experimentV2RealProviderIntakeEnabled,
+    drainEnabled: experimentV2RealProviderControlDrainEnabled,
+    transport: options.experimentFoundationV2HfJobsTransport,
+    profileResolver: options.experimentFoundationV2RealProviderProfileResolver,
+    priceSource: options.experimentFoundationV2HfJobsPriceSource,
+  });
+  if ((experimentV2RealProviderIntakeEnabled || experimentV2RealProviderControlDrainEnabled)
+    && (!experimentFoundationV2ExecutionBundleResolver || !hfJobs.profileResolver)) {
+    throw new Error('HF Jobs real-provider intake/drain requires exact ExecutionBundle and HF profile resolvers.');
   }
-  if (
-    experimentV2RealProviderControlDrainEnabled
-    && !options.experimentFoundationV2AliyunRealProviderTransport
-  ) {
-    throw new Error(
-      'EXPERIMENT_FOUNDATION_V2_REAL_PROVIDER_CONTROL_DRAIN_ENABLED requires an '
-      + 'explicitly injected Aliyun real-provider transport.',
-    );
+  if (experimentV2RealProviderControlDrainEnabled && !hfJobs.transport) {
+    throw new Error('HF Jobs real-provider drain requires an HF transport.');
   }
   const experimentFoundationExecutionV2Service =
     new ExperimentFoundationExecutionV2Service({
@@ -903,8 +897,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       executionBundleResolver: experimentFoundationV2ExecutionBundleResolver ?? {
         resolveActiveReadyExact: unavailableRealProviderDependency,
       },
-      profileResolver: options.experimentFoundationV2RealProviderProfileResolver
-        ?? unavailableRealProviderDependency,
+      authorizationRepository: experimentFoundationExecutionAuthorizationV2Repository,
+      priceSource: hfJobs.priceSource ?? unavailableRealProviderDependency,
+      profileResolver: hfJobs.profileResolver ?? unavailableRealProviderDependency,
       intakeEnabled: () => (
         hasDefaultDurableExperimentV2Composition
         && experimentV2RealProviderIntakeEnabled
@@ -932,14 +927,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const experimentFoundationRealProviderCommandV2Scheduler =
     hasDefaultDurableExperimentV2Composition
       && experimentFoundationV2ExecutionBundleResolver
-      && options.experimentFoundationV2RealProviderProfileResolver
-      && options.experimentFoundationV2AliyunRealProviderTransport
+      && hfJobs.profileResolver
+      && hfJobs.transport
       ? new ExperimentFoundationProviderCommandV2Scheduler(
         new ExperimentFoundationRealProviderCommandV2Worker({
           repository: experimentFoundationExecutionV2Repository,
-          transport: options.experimentFoundationV2AliyunRealProviderTransport,
+          transport: hfJobs.transport,
+          authorizationRepository: experimentFoundationExecutionAuthorizationV2Repository,
           executionBundleResolver: experimentFoundationV2ExecutionBundleResolver,
-          profileResolver: options.experimentFoundationV2RealProviderProfileResolver,
+          profileResolver: hfJobs.profileResolver,
           controlDrainEnabled: () => experimentV2RealProviderControlDrainEnabled,
           scientificSourcePreparationService: experimentV2ScientificValidationEnabled
             ? new ExperimentFoundationScientificSourcePreparationServiceV1({
@@ -2745,12 +2741,16 @@ function createExperimentFoundationExperimentSpineV2Repository(
 
 function createExperimentFoundationExecutionV2Repository(
   strategy: RepositoryStrategy,
+  authorizationRepository: ExperimentFoundationExecutionAuthorizationV2Repository,
 ): ExperimentFoundationExecutionV2Repository {
   if (strategy === 'prisma') {
     return new PrismaExperimentFoundationExecutionV2Repository(getPrismaClient());
   }
 
-  return new InMemoryExperimentFoundationExecutionV2Repository();
+  return new InMemoryExperimentFoundationExecutionV2Repository({
+    authorizationRepository: authorizationRepository instanceof InMemoryExperimentFoundationExecutionAuthorizationV2Repository
+      ? authorizationRepository : undefined,
+  });
 }
 
 function createExperimentFoundationScientificValidationV2Repository(

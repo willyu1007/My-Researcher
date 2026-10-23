@@ -1,3 +1,4 @@
+import { issueHfJobsTestAuthorization } from '../services/experiment-foundation-hf-jobs-v1-test-fixture.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -892,6 +893,9 @@ test('in-memory repository admits the HF tuple and retains namespace-bound refs 
       training_task_spec_hash: payload.training_task_spec_hash,
     } } }));
   start.attempts = start.attempts.map((attempt) => ({ ...attempt, execution_mode: 'real_provider', provenance: 'real_provider' }));
+  const { authorization } = await issueHfJobsTestAuthorization(repository.authorizationRepository, base.implementation_project_id, T1);
+  start.execution_reservations = start.attempts.map((attempt) => ({ authorization_id: authorization.authorization_id,
+    execution_attempt_id: attempt.id, flavor: 'cpu-basic', unit_cost_micro_usd_per_minute: 167, timeout_seconds: 600, now: T1 }));
   await repository.startRealProviderExecution(start);
   assert.deepEqual(await repository.findProviderPayload(start.payloads[0]!.id), start.payloads[0]);
   const claimed = (await repository.claimCommands({ lease_owner: 'hf-worker', claimed_at: T1, lease_expires_at: T5, limit: 1 }))[0]!;

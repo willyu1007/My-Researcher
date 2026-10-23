@@ -1,18 +1,11 @@
-import {
-  CreateJobResponse,
-  GetJobResponse,
-  ListJobsResponse,
-  StopJobResponse,
-} from '@alicloud/pai-dlc20201203';
+import type { HfJobsRealProviderProfileV1 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-hf-jobs-provider-v1-contracts';
+import { HfJobsHttpFake } from './experiment-foundation-hf-jobs-http-fake.js';
+import { PrismaExperimentFoundationExecutionAuthorizationV2Repository } from '../repositories/prisma/prisma-experiment-foundation-execution-authorization-v2-repository.js';
 import type { PrismaClient } from '@prisma/client';
 import type {
-  ExperimentFoundationAliyunRealProviderProfileV2,
   ExperimentFoundationExecutionBundleOutputContractV1,
   ExperimentFoundationExecutionBundleRevisionV2,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts';
-import {
-  canonicalizeExperimentV2Json,
-} from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
 
 import type {
   ExperimentFoundationExecutionV2Repository,
@@ -20,10 +13,7 @@ import type {
 import {
   PrismaExperimentFoundationExecutionBundleV2Repository,
 } from '../repositories/prisma/prisma-experiment-foundation-execution-bundle-v2-repository.js';
-import {
-  ExperimentFoundationAliyunRealProviderTransportV2,
-  type ExperimentFoundationAliyunPaiDlcSdkClientV2,
-} from '../services/experiment-foundation-aliyun-real-provider-v2-transport.js';
+import { ExperimentFoundationHfJobsTransportV1 } from '../services/experiment-foundation-hf-jobs-transport-v1.js';
 import {
   ExperimentFoundationExecutionBundleV2Service,
 } from '../services/experiment-foundation-execution-bundle-v2-service.js';
@@ -33,88 +23,7 @@ import {
 import {
   ExperimentFoundationRealProviderIntakeV2Service,
 } from '../services/experiment-foundation-real-provider-intake-v2-service.js';
-import {
-  createRealProviderV2TestFixture,
-} from '../services/experiment-foundation-real-provider-v2-test-fixture.js';
-
-const SOURCE_BINDING_ENV_KEY = 'EXPERIMENT_FOUNDATION_SOURCE_BINDING_JSON';
-type CreateJobInput = Parameters<
-  ExperimentFoundationAliyunPaiDlcSdkClientV2['createJobWithOptions']
->[0];
-
-interface StoredJob {
-  jobId: string;
-  workspaceId: string;
-  resourceId?: string;
-  displayName: string;
-  accessibility: string;
-  jobType: string;
-  userCommand: string;
-  envs: Record<string, string>;
-  dataSources: Array<{ uri?: string; mountPath?: string }>;
-  credentialConfig: NonNullable<CreateJobInput['credentialConfig']>;
-  jobSpecs: NonNullable<CreateJobInput['jobSpecs']>;
-  settings: NonNullable<CreateJobInput['settings']>;
-  status: string;
-}
-
-class SucceedingPaiDlcSdkFake {
-  private sequence = 0;
-  readonly jobs = new Map<string, StoredJob>();
-
-  readonly createJobWithOptions: ExperimentFoundationAliyunPaiDlcSdkClientV2['createJobWithOptions'] =
-    async (request) => {
-      const jobId = `job-${++this.sequence}`;
-      this.jobs.set(jobId, {
-        jobId,
-        workspaceId: request.workspaceId!,
-        resourceId: request.resourceId,
-        displayName: request.displayName!,
-        accessibility: request.accessibility!,
-        jobType: request.jobType!,
-        userCommand: request.userCommand!,
-        envs: { ...(request.envs ?? {}) },
-        dataSources: (request.dataSources ?? []).map((source) => ({
-          uri: source.uri,
-          mountPath: source.mountPath,
-        })),
-        credentialConfig: request.credentialConfig!,
-        jobSpecs: request.jobSpecs!,
-        settings: request.settings!,
-        status: 'Creating',
-      });
-      return new CreateJobResponse({ statusCode: 200, body: { jobId } });
-    };
-
-  readonly listJobsWithOptions: ExperimentFoundationAliyunPaiDlcSdkClientV2['listJobsWithOptions'] =
-    async () => new ListJobsResponse({
-      statusCode: 200,
-      body: {
-        jobs: [...this.jobs.values()].map(({ jobId, displayName, status }) => ({
-          jobId,
-          displayName,
-          status,
-        })),
-        totalCount: this.jobs.size,
-      },
-    });
-
-  readonly getJobWithOptions: ExperimentFoundationAliyunPaiDlcSdkClientV2['getJobWithOptions'] =
-    async (jobId) => {
-      const job = this.jobs.get(jobId);
-      return new GetJobResponse({
-        statusCode: job ? 200 : 404,
-        body: job,
-      });
-    };
-
-  readonly stopJobWithOptions: ExperimentFoundationAliyunPaiDlcSdkClientV2['stopJobWithOptions'] =
-    async () => new StopJobResponse({ statusCode: 200, body: {} });
-
-  succeedAll(): void {
-    for (const job of this.jobs.values()) job.status = 'Succeeded';
-  }
-}
+import { createHfJobsExecutionFixture, issueHfJobsTestAuthorization } from '../services/experiment-foundation-hf-jobs-v1-test-fixture.js';
 
 export async function createPersistedRealProviderBundleV2(input: {
   prisma: PrismaClient;
@@ -123,7 +32,7 @@ export async function createPersistedRealProviderBundleV2(input: {
   outputContractOverride?: Partial<ExperimentFoundationExecutionBundleOutputContractV1>;
 }): Promise<{
   revision: ExperimentFoundationExecutionBundleRevisionV2;
-  profile: ExperimentFoundationAliyunRealProviderProfileV2;
+  profile: HfJobsRealProviderProfileV1;
   resolver: {
     resolveActiveReadyExact(request: {
       execution_bundle_revision_id: string;
@@ -131,7 +40,7 @@ export async function createPersistedRealProviderBundleV2(input: {
     }): Promise<{ revision: ExperimentFoundationExecutionBundleRevisionV2 }>;
   };
 }> {
-  const base = createRealProviderV2TestFixture();
+  const base = createHfJobsExecutionFixture();
   const repository = new PrismaExperimentFoundationExecutionBundleV2Repository(input.prisma);
   let sequence = 0;
   const service = new ExperimentFoundationExecutionBundleV2Service({
@@ -141,6 +50,9 @@ export async function createPersistedRealProviderBundleV2(input: {
   });
   const draftContent = structuredClone(base.bundle.revision_content);
   Object.assign(draftContent.output_contract, input.outputContractOverride ?? {});
+  if (draftContent.execution_bundle_schema_version === 'v3' && draftContent.output_contract.scientific_result_schema_version) {
+    draftContent.permitted_scope = 'hf_jobs_scientific';
+  }
   await service.putDraft({
     bundle_key: `${input.namespace}:execution-bundle`,
     display_name: 'Disposable real-provider execution bundle',
@@ -169,10 +81,11 @@ export async function createPersistedRealProviderBundleV2(input: {
 
 export async function runSucceededRealProviderExecutionV2(input: {
   repository: ExperimentFoundationExecutionV2Repository;
+  prisma: PrismaClient;
   runId: string;
   businessIdempotencyKey: string;
   bundle: ExperimentFoundationExecutionBundleRevisionV2;
-  profile: ExperimentFoundationAliyunRealProviderProfileV2;
+  profile: HfJobsRealProviderProfileV1;
   now: string;
 }): Promise<string[]> {
   const resolver = {
@@ -180,39 +93,33 @@ export async function runSucceededRealProviderExecutionV2(input: {
       return { revision: input.bundle };
     },
   };
+  const authorizationRepository = new PrismaExperimentFoundationExecutionAuthorizationV2Repository(input.prisma);
+  const prerequisite = await input.repository.resolveRealProviderRunPrerequisite(input.runId);
+  if (!prerequisite) throw new Error('Missing HF execution prerequisite.');
+  await issueHfJobsTestAuthorization(authorizationRepository, prerequisite.implementation_project_id, input.now);
   const started = await new ExperimentFoundationRealProviderIntakeV2Service({
+    authorizationRepository, priceSource: async () => 167,
     repository: input.repository,
     cycleClosureLookup: { async isCycleClosed() { return false; } },
     executionBundleResolver: resolver,
-    profileResolver: async () => input.profile,
+    profileResolver: async (prerequisite, authorization) => ({ ...input.profile,
+      namespace: authorization.provider_namespace, flavor: prerequisite.cells[0]!.task_spec.resource_snapshot.execution_flavor ?? 'cpu-basic',
+      timeout_seconds: prerequisite.cells[0]!.task_spec.retry_snapshot.timeout_seconds,
+    }),
     intakeEnabled: () => true,
     now: () => input.now,
   }).start(input.runId, input.businessIdempotencyKey);
-  const client = new SucceedingPaiDlcSdkFake();
-  const transport = new ExperimentFoundationAliyunRealProviderTransportV2({
-    client,
-    resultReader: {
-      async readExactResult({ job_id, result_object_name }) {
-        const job = client.jobs.get(job_id);
-        const source = job?.envs[SOURCE_BINDING_ENV_KEY];
-        if (!source) throw new Error('Fake provider job lost its exact source binding.');
-        const binding = JSON.parse(source) as Record<string, unknown>;
-        return {
-          object_locator: `oss://redacted-results/${job_id}/${result_object_name}`,
-          canonical_result_bytes: canonicalizeExperimentV2Json({
-            result_envelope_schema: 'ExperimentFoundationProviderResultEnvelope@v1',
-            ...binding,
-            outputs: { diagnostic_only: true },
-          }),
-        };
-      },
-    },
-  });
+  const client = new HfJobsHttpFake();
+  const transport = new ExperimentFoundationHfJobsTransportV1({ fetch: client.fetch, tokenProvider: client.tokenProvider });
   const worker = new ExperimentFoundationRealProviderCommandV2Worker({
     repository: input.repository,
     transport,
+    authorizationRepository,
     executionBundleResolver: resolver,
-    profileResolver: async () => input.profile,
+    profileResolver: async (prerequisite, authorization) => ({ ...input.profile,
+      namespace: authorization.provider_namespace, flavor: prerequisite.cells[0]!.task_spec.resource_snapshot.execution_flavor ?? 'cpu-basic',
+      timeout_seconds: prerequisite.cells[0]!.task_spec.retry_snapshot.timeout_seconds,
+    }),
     controlDrainEnabled: () => true,
     now: () => input.now,
   });

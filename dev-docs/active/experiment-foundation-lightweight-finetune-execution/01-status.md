@@ -5,8 +5,8 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 3 — HF Jobs provider in place of PAI
-- Next step: Run 3a (additive HF provider pieces) through Codex, then review and verify.
+- Current phase: Phase 4 — Asset authoring routes, fine-tuning benchmark roles and canary workload
+- Next step: Run the Phase 4 Codex brief (asset/bundle authoring routes, training/evaluation benchmark roles, canary authority templates), then write and locally verify the canary workload.
 - Blocker: none
 
 ## Done when

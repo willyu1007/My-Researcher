@@ -1,3 +1,8 @@
+import { PrismaExperimentFoundationExecutionBundleV2Repository } from './prisma-experiment-foundation-execution-bundle-v2-repository.js';
+import { PrismaExperimentFoundationExecutionAuthorizationV2Repository } from './prisma-experiment-foundation-execution-authorization-v2-repository.js';
+import { ExperimentFoundationRealProviderIntakeV2Service } from '../../services/experiment-foundation-real-provider-intake-v2-service.js';
+import { composeHfJobsRealProviderV1 } from '../../services/experiment-foundation-hf-jobs-composition-v1.js';
+import type { HfJobsRealProviderProfileV1 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-hf-jobs-provider-v1-contracts';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import test from 'node:test';
@@ -10,7 +15,6 @@ import type {
   ExperimentFoundationV2RequiredRuleV1,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-v2-contracts';
 import type {
-  ExperimentFoundationAliyunRealProviderProfileV2,
   ExperimentFoundationExecutionBundleRevisionV2,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts';
 import {
@@ -134,7 +138,7 @@ interface AttachedAcknowledgedRunFixture extends AcknowledgedRunFixture {
   attachmentWorkOrderRevisionId: string;
   realProvider: {
     revision: ExperimentFoundationExecutionBundleRevisionV2;
-    profile: ExperimentFoundationAliyunRealProviderProfileV2;
+    profile: HfJobsRealProviderProfileV1;
   } | null;
 }
 
@@ -788,6 +792,7 @@ test(
       });
       assert.ok(fixture.realProvider);
       const realAttemptIds = await runSucceededRealProviderExecutionV2({
+        prisma,
         repository: new PrismaExperimentFoundationExecutionV2Repository(prisma),
         runId: fixture.runId,
         businessIdempotencyKey: `${fixture.namespace}:real-provider`,
@@ -1294,13 +1299,13 @@ async function createScientificProtocolFixture(
 async function seedAttachedAcknowledgedRun(
   prisma: PrismaClient,
   purpose: string,
-  options: { executable?: boolean } = {},
+  options: { executable?: boolean; implementationProjectId?: string } = {},
 ): Promise<AttachedAcknowledgedRunFixture> {
   const namespace = `packc-pi-${purpose}-${randomUUID()}`;
-  const implementationProjectId = `${namespace}:project`;
+  const implementationProjectId = options.implementationProjectId ?? `${namespace}:project`;
   const validationCycleId = `${namespace}:cycle`;
   const branchKey = `${namespace}:attached`;
-  await prisma.paperImplementationProject.create({
+  if (!options.implementationProjectId) await prisma.paperImplementationProject.create({
     data: implementationProjectData(implementationProjectId, namespace),
   });
   await prisma.paperImplementationValidationCycle.create({
@@ -2715,4 +2720,86 @@ function hash(value: string): string {
 
 function runtimeHash(value: unknown): string {
   return createHash('sha256').update(stableStringify(value)).digest('hex');
+}
+
+
+test('HF intake reserves in the attempt transaction, rolls back a later write, and replays without reservations',
+  { skip: RUN_REAL_POSTGRES ? false : REAL_POSTGRES_SKIP_REASON, timeout: 240_000 }, async () => {
+    const { prisma } = await openPackCPiDatabase();
+    try {
+      const fixture = await seedAttachedAcknowledgedRun(prisma, 'hf-reservation-rollback');
+      const { intake, ledger, authorization } = await hfRelationalIntake(prisma, fixture);
+      const runLiteral = fixture.runId.replaceAll("'", "''");
+      await prisma.$executeRawUnsafe(`CREATE FUNCTION t154_fail_after_reservation() RETURNS trigger AS $$
+        BEGIN
+          IF EXISTS (SELECT 1 FROM "ExperimentFoundationExecutionAttemptV2" WHERE id = NEW."executionAttemptId" AND "runId" = '${runLiteral}') THEN
+            IF NOT EXISTS (SELECT 1 FROM "ExperimentFoundationExecutionReservationV2" WHERE "executionAttemptId" = NEW."executionAttemptId") THEN
+              RAISE EXCEPTION 'T154_MISSING_RESERVATION';
+            END IF;
+            RAISE EXCEPTION 'T154_AFTER_RESERVATION';
+          END IF;
+          RETURN NEW;
+        END; $$ LANGUAGE plpgsql`);
+      await prisma.$executeRawUnsafe(`CREATE TRIGGER t154_fail_command BEFORE INSERT ON "ExperimentFoundationProviderCommandV2"
+        FOR EACH ROW EXECUTE FUNCTION t154_fail_after_reservation()`);
+      try {
+        await assert.rejects(intake.start(fixture.runId, 'rollback'), /T154_AFTER_RESERVATION/u);
+      } finally {
+        await prisma.$executeRawUnsafe('DROP TRIGGER t154_fail_command ON "ExperimentFoundationProviderCommandV2"');
+        await prisma.$executeRawUnsafe('DROP FUNCTION t154_fail_after_reservation()');
+      }
+      assert.equal(await prisma.experimentFoundationExecutionAttemptV2.count({ where: { runId: fixture.runId } }), 0);
+      assert.equal(await prisma.experimentFoundationProviderPayloadV2.count({ where: { runId: fixture.runId } }), 0);
+      assert.equal((await ledger.get(authorization.authorization_id))?.usage.committed_micro_usd, 0);
+      const started = await intake.start(fixture.runId, 'rollback');
+      assert.equal((await intake.start(fixture.runId, 'rollback')).replayed, true);
+      assert.equal(await prisma.experimentFoundationExecutionReservationV2.count({ where: { authorizationId: authorization.authorization_id } }), 2);
+      assert.equal(started.attempts.length, 2);
+    } finally { await prisma.$disconnect(); }
+  });
+
+test('concurrent HF intakes in separate Runs respect shared authorization concurrency and spend ceilings',
+  { skip: RUN_REAL_POSTGRES ? false : REAL_POSTGRES_SKIP_REASON, timeout: 300_000 }, async () => {
+    const { prisma } = await openPackCPiDatabase();
+    try {
+      for (const bounds of [{ max_concurrency: 2, spend_ceiling_micro_usd: 100_000 }, { max_concurrency: 4, spend_ceiling_micro_usd: 400 }]) {
+        const left = await seedAttachedAcknowledgedRun(prisma, 'hf-concurrent-left');
+        const right = await seedAttachedAcknowledgedRun(prisma, 'hf-concurrent-right', { implementationProjectId: left.implementationProjectId });
+        const { intake, ledger, authorization } = await hfRelationalIntake(prisma, left, bounds);
+        const outcomes = await Promise.allSettled([intake.start(left.runId, 'left'), intake.start(right.runId, 'right')]);
+        assert.equal(outcomes.filter((outcome) => outcome.status === 'fulfilled').length, 1);
+        const refused = outcomes.find((outcome) => outcome.status === 'rejected');
+        assert.ok(refused?.status === 'rejected' && refused.reason instanceof Error && 'reasonCode' in refused.reason);
+        assert.equal(refused.reason.reasonCode, bounds.max_concurrency === 2
+          ? 'EXECUTION_AUTHORIZATION_CONCURRENCY_EXCEEDED' : 'EXECUTION_AUTHORIZATION_CEILING_EXCEEDED');
+        assert.equal((await ledger.get(authorization.authorization_id))?.usage.active_reservation_count, 2);
+        assert.equal((await ledger.get(authorization.authorization_id))?.usage.committed_micro_usd, 334);
+        assert.equal(await prisma.experimentFoundationExecutionAttemptV2.count({ where: { runId: { in: [left.runId, right.runId] } } }), 2);
+      }
+    } finally { await prisma.$disconnect(); }
+  });
+
+async function hfRelationalIntake(prisma: PrismaClient, fixture: AttachedAcknowledgedRunFixture,
+  bounds = { max_concurrency: 2, spend_ceiling_micro_usd: 100_000 }) {
+  const ledger = new PrismaExperimentFoundationExecutionAuthorizationV2Repository(prisma);
+  const { authorization } = await ledger.issue({ business_idempotency_key: `${fixture.namespace}:hf-authorization`,
+    implementation_project_id: fixture.implementationProjectId, provider_namespace: 'owner',
+    allowed_flavors: ['cpu-basic'], max_timeout_seconds: 7200, ...bounds,
+    expires_at: '2026-07-22T08:00:00.000Z',
+  }, FIXED_NOW);
+  const hf = composeHfJobsRealProviderV1({ intakeEnabled: true, drainEnabled: true,
+    env: { EXPERIMENT_FOUNDATION_V2_HF_JOBS_OUTPUT_REPO: 'owner/results' },
+  });
+  const intake = new ExperimentFoundationRealProviderIntakeV2Service({
+    repository: new PrismaExperimentFoundationExecutionV2Repository(prisma), authorizationRepository: ledger,
+    cycleClosureLookup: OPEN_CYCLE_LOOKUP, profileResolver: hf.profileResolver!, priceSource: async () => 167,
+    executionBundleResolver: { resolveActiveReadyExact: async (ref) => {
+      const repository = new PrismaExperimentFoundationExecutionBundleV2Repository(prisma);
+      const exact = await repository.findActiveReadyExact(ref.execution_bundle_revision_id, ref.content_hash);
+      assert.ok(exact);
+      return { revision: exact.revision };
+    } },
+    intakeEnabled: () => true, now: () => FIXED_NOW,
+  });
+  return { intake, ledger, authorization };
 }

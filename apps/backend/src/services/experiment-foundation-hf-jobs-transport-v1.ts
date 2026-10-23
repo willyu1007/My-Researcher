@@ -9,8 +9,8 @@ import {
   type ExperimentFoundationExecutableTrainingTaskSpecV2, type ExperimentFoundationProviderResultEnvelopeV1,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts';
 import { canonicalizeExperimentV2Json, serverHashExperimentV2SemanticContent } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
-import { ExperimentFoundationTransientExactResultReadErrorV2,
-  type ExperimentFoundationValidatedProviderResultEnvelopeV1 } from './experiment-foundation-aliyun-real-provider-v2-transport.js';
+import { COLLECTED_RESULT_ENVELOPE_RECORD_KIND_V1, ExperimentFoundationTransientExactResultReadErrorV2,
+  type ExperimentFoundationValidatedProviderResultEnvelopeV1 } from './experiment-foundation-provider-result-v1.js';
 import { ExperimentFoundationHfJobsErrorV1 } from './experiment-foundation-hf-jobs-error-v1.js';
 import { ExperimentFoundationHfJobsExactResultReaderV1 } from './experiment-foundation-hf-jobs-exact-result-reader-v1.js';
 import { HfJobsHttpV1, isHfObjectV1, type HfJobsHttpOptionsV1 } from './experiment-foundation-hf-jobs-http-v1.js';
@@ -25,11 +25,15 @@ export interface HfJobsTransportInputV1 {
   create_permitted: boolean;
   external_job_ref: HfJobsExternalJobRefV1 | null;
 }
+export type HfJobsTransportOutcomeV1 = HfJobsNormalizedOutcomeV1 & {
+  billable_time?: { started_at: string; finished_at: string };
+};
+export type HfJobsTransportV1 = Pick<ExperimentFoundationHfJobsTransportV1, 'submit' | 'sync' | 'reconcile' | 'cancel' | 'collect'>;
 export interface HfJobsCollectSuccessV1 {
-  outcome: HfJobsNormalizedOutcomeV1 & { operation: 'collect'; provider_stage: 'COMPLETED'; normalized_state: 'succeeded'; result_manifest_hash: string };
+  outcome: HfJobsTransportOutcomeV1 & { operation: 'collect'; provider_stage: 'COMPLETED'; normalized_state: 'succeeded'; result_manifest_hash: string };
   validated_result: ExperimentFoundationValidatedProviderResultEnvelopeV1;
 }
-interface ExactJob { ref: HfJobsExternalJobRefV1; stage: HfJobsStageV1 }
+interface ExactJob { ref: HfJobsExternalJobRefV1; stage: HfJobsStageV1; billable_time?: { started_at: string; finished_at: string } }
 const ajv = new Ajv({ strict: false, removeAdditional: false });
 const requestValid = ajv.compile(hfJobsCreateJobPayloadV1Schema);
 const resultValid = ajv.compile<ExperimentFoundationProviderResultEnvelopeV1>(experimentFoundationProviderResultEnvelopeV1Schema);
@@ -53,7 +57,7 @@ export class ExperimentFoundationHfJobsTransportV1 {
 
   whoami(): Promise<{ name: string }> { return this.http.whoami(); }
 
-  async submit(input: HfJobsTransportInputV1): Promise<HfJobsNormalizedOutcomeV1> {
+  async submit(input: HfJobsTransportInputV1): Promise<HfJobsTransportOutcomeV1> {
     assertInput(input);
     const discovered = await this.discover(input, 1);
     if (discovered) return this.outcome('submit', input, discovered, null);
@@ -78,19 +82,19 @@ export class ExperimentFoundationHfJobsTransportV1 {
     return this.outcome('submit', input, recovered, null);
   }
 
-  async sync(input: HfJobsTransportInputV1): Promise<HfJobsNormalizedOutcomeV1> {
+  async sync(input: HfJobsTransportInputV1): Promise<HfJobsTransportOutcomeV1> {
     assertInput(input);
     return this.outcome('sync', input, await this.getExact(input), null);
   }
 
-  async reconcile(input: HfJobsTransportInputV1): Promise<HfJobsNormalizedOutcomeV1> {
+  async reconcile(input: HfJobsTransportInputV1): Promise<HfJobsTransportOutcomeV1> {
     assertInput(input);
     const exact = input.external_job_ref ? await this.getExact(input) : await this.discover(input, this.maximumRecoveryPolls);
     if (!exact) throw recoveryNotFound();
     return this.outcome('reconcile', input, exact, null);
   }
 
-  async cancel(input: HfJobsTransportInputV1): Promise<HfJobsNormalizedOutcomeV1> {
+  async cancel(input: HfJobsTransportInputV1): Promise<HfJobsTransportOutcomeV1> {
     assertInput(input);
     const before = await this.getExact(input);
     if (['COMPLETED', 'CANCELED', 'ERROR', 'DELETED'].includes(before.stage)) return this.outcome('cancel', input, before, null);
@@ -137,7 +141,7 @@ export class ExperimentFoundationHfJobsTransportV1 {
       throw failure('REAL_PROVIDER_RESULT_BINDING_DRIFT', false, 'HF result exact source binding drifted.');
     }
     // The scientific source verifier permanently uses this historical record kind.
-    const contentHash = controlHash('AliyunPaiDlcCollectedResultEnvelope', envelope);
+    const contentHash = controlHash(COLLECTED_RESULT_ENVELOPE_RECORD_KIND_V1, envelope);
     const byteSize = Buffer.byteLength(result.canonical_result_bytes, 'utf8');
     const manifestHash = controlHash('HfJobsCollectedResultManifest', {
       object_locator_hash: controlHash('HfJobsResultObjectLocator', { object_locator: result.object_locator }),
@@ -210,12 +214,13 @@ export class ExperimentFoundationHfJobsTransportV1 {
     return this.readExact(input, requireJobId(ref.job_id));
   }
   private outcome(operation: HfJobsNormalizedOutcomeV1['operation'], input: HfJobsTransportInputV1,
-    exact: ExactJob, resultHash: string | null): HfJobsNormalizedOutcomeV1 {
+    exact: ExactJob, resultHash: string | null): HfJobsTransportOutcomeV1 {
     const content = { operation, provider_idempotency_key: input.provider_idempotency_key,
       payload_hash: input.materialized.record.payload_hash, provider_stage: exact.stage, normalized_state: stageStates[exact.stage],
       external_job_ref: exact.ref, result_manifest_hash: resultHash };
     return { outcome_schema_version: 'HfJobsNormalizedOutcome@v1', adapter_identity: HF_JOBS_ADAPTER_IDENTITY_V1,
-      ...content, response_hash: controlHash('HfJobsNormalizedOutcome', content) };
+      ...content, response_hash: controlHash('HfJobsNormalizedOutcome', content),
+      ...(exact.billable_time ? { billable_time: exact.billable_time } : {}) };
   }
 }
 
@@ -254,7 +259,12 @@ function exactJob(value: unknown, input: HfJobsTransportInputV1): ExactJob {
     throw failure('REAL_PROVIDER_STATUS_UNKNOWN', false, 'HF job stage is unknown.');
   }
   return { ref: { ref_type: 'hf_jobs_job', job_id: requireJobId(value.id), namespace_hash: hfJobsNamespaceHashV1(input.materialized.namespace) },
-    stage: stage as HfJobsStageV1 };
+    stage: stage as HfJobsStageV1,
+    ...(typeof value.startedAt === 'string' && typeof value.finishedAt === 'string'
+      && Number.isFinite(Date.parse(value.startedAt)) && Number.isFinite(Date.parse(value.finishedAt))
+      && Date.parse(value.finishedAt) >= Date.parse(value.startedAt)
+      ? { billable_time: { started_at: value.startedAt, finished_at: value.finishedAt } } : {}),
+  };
 }
 function requireJobId(value: unknown): string {
   if (typeof value !== 'string' || !/^[A-Za-z0-9_-]{1,256}$/u.test(value)) throw failure('REAL_PROVIDER_RESPONSE_INVALID', false, 'HF job id is invalid.');

@@ -1,4 +1,4 @@
-import { ExperimentFoundationTransientExactResultReadErrorV2 } from './experiment-foundation-aliyun-real-provider-v2-transport.js';
+import { ExperimentFoundationTransientExactResultReadErrorV2 } from './experiment-foundation-provider-result-v1.js';
 import { ExperimentFoundationHfJobsErrorV1 } from './experiment-foundation-hf-jobs-error-v1.js';
 import { HfJobsHttpV1, isHfObjectV1, readBoundedHfBodyV1 } from './experiment-foundation-hf-jobs-http-v1.js';
 

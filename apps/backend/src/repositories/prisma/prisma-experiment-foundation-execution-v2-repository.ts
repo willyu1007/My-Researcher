@@ -1,3 +1,4 @@
+import { admitAndReserveExecutionAuthorizationV2, settleExecutionAttemptReservationV2 } from './prisma-experiment-foundation-execution-authorization-v2-repository.js';
 import { HF_JOBS_PAYLOAD_SCHEMA_V1, HF_JOBS_ADAPTER_IDENTITY_V1, HF_JOBS_PROFILE_SCHEMA_V1,
   hfJobsRedactedManifestV1Schema, type HfJobsRedactedManifestV1,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-hf-jobs-provider-v1-contracts';
@@ -73,6 +74,8 @@ import {
   assertValidAttemptUpdate,
   indexWorkflowStartRecords,
   sameControlCommandIntent,
+  assertReservationRequests,
+  isExecutionAttemptTerminal,
 } from '../experiment-foundation-execution-v2-invariants.js';
 import {
   EXPERIMENT_FOUNDATION_V2_HEAD_ACKNOWLEDGEMENT_CONSUMER,
@@ -137,6 +140,7 @@ const providerPayloadManifestValidator = storedExecutionSnapshotAjv.compile(
 type ExperimentFoundationAliyunRealProviderRedactedManifest =
   | ExperimentFoundationAliyunRealProviderRedactedManifestV1
   | ExperimentFoundationAliyunRealProviderRedactedManifestV2;
+const hfManifestValidator = storedExecutionSnapshotAjv.compile<HfJobsRedactedManifestV1>(hfJobsRedactedManifestV1Schema);
 const realProviderPayloadManifestValidator: ValidateFunction<
   ExperimentFoundationAliyunRealProviderRedactedManifest
 > = storedExecutionSnapshotAjv.compile<
@@ -370,6 +374,12 @@ implements ExperimentFoundationExecutionV2Repository {
         await transaction.experimentFoundationExecutionAttemptV2.createMany({
           data: input.attempts.map(attemptCreateData),
         });
+        if (executionMode === 'real_provider') {
+          assertReservationRequests(input);
+          for (const request of input.execution_reservations ?? []) {
+            await admitAndReserveExecutionAuthorizationV2(transaction, request);
+          }
+        }
         await transaction.experimentFoundationExecutionAttemptEventV2.createMany({
           data: input.events.map(eventCreateData),
         });
@@ -713,6 +723,9 @@ implements ExperimentFoundationExecutionV2Repository {
           data: attemptUpdateData(input.next_attempt),
         });
         if (cas.count !== 1) throw constraint('EXECUTION_ATTEMPT_STATE_CONFLICT', 'Attempt CAS lost.');
+        if (isExecutionAttemptTerminal(input.next_attempt.lifecycle_state)) {
+          await settleExecutionAttemptReservationV2(transaction, current.id, input.committed_at, input.billable_time);
+        }
         await transaction.experimentFoundationExecutionAttemptEventV2.create({
           data: eventCreateData(input.event),
         });
@@ -950,6 +963,7 @@ implements ExperimentFoundationExecutionV2Repository {
             data: attemptUpdateData(input.next_attempt),
           });
           if (cas.count !== 1) throw constraint('EXECUTION_ATTEMPT_STATE_CONFLICT', 'Cancel CAS lost.');
+          await settleExecutionAttemptReservationV2(transaction, attempt.id, at);
           // AttemptEvent.providerCommandId is an immediate FK, so the durable
           // completed cancel intent must exist before its outcome event.
           await transaction.experimentFoundationExecutionAttemptEventV2.create({
@@ -1055,6 +1069,7 @@ implements ExperimentFoundationExecutionV2Repository {
           data: attemptUpdateData(input.next_attempt),
         });
         if (attemptCas.count !== 1) throw constraint('EXECUTION_ATTEMPT_STATE_CONFLICT', 'Attempt CAS lost.');
+        await settleExecutionAttemptReservationV2(transaction, current.id, input.committed_at, input.billable_time);
         await transaction.experimentFoundationExecutionAttemptEventV2.create({
           data: eventCreateData(input.succeeded_event),
         });
@@ -2126,17 +2141,22 @@ function providerPayloadManifestForWrite(
   const versionAllowed = record.execution_mode === 'simulation'
     ? manifestSchemaVersion === STORED_SCHEMA_VERSION_V1
     : manifestSchemaVersion === STORED_SCHEMA_VERSION_V1 || manifestSchemaVersion === 'v2';
+  // Version alone is ambiguous (HF manifests are also v1), so new writes validate the tuple's schema.
+  const tupleManifestValid = record.execution_mode === 'simulation'
+    ? providerPayloadManifestValidator(value)
+    : record.payload_schema !== HF_JOBS_PAYLOAD_SCHEMA_V1 || hfManifestValidator(value);
   if (
     value === null
     || typeof value !== 'object'
     || Array.isArray(value)
     || !versionAllowed
+    || !tupleManifestValid
   ) {
     throw constraint(
       'PROVIDER_PAYLOAD_CONFLICT',
       record.execution_mode === 'simulation'
-        ? 'Simulation ProviderPayload redacted manifest must be a v1 JSON object.'
-        : 'Real ProviderPayload redacted manifest must be a v1 or v2 JSON object.',
+        ? 'Simulation ProviderPayload redacted manifest must be a valid v1 simulation manifest.'
+        : 'Real ProviderPayload redacted manifest must match its provider tuple.',
     );
   }
   return value as Readonly<Record<string, unknown>>;
@@ -2173,7 +2193,7 @@ function attemptCreateData(record: ExperimentFoundationExecutionAttemptV2Record)
     externalJobRefJson: externalRefJson(
       record.external_job_ref,
       record.external_job_ref_type ?? (record.execution_mode === 'real_provider'
-        ? 'aliyun_pai_dlc_job'
+        ? 'hf_jobs_job'
         : 'fake_aliyun_pai_dlc_job'),
       record.external_job_ref_region_hash ?? null,
       record.external_job_ref_namespace_hash ?? null,
@@ -2194,7 +2214,7 @@ function attemptUpdateData(record: ExperimentFoundationExecutionAttemptV2Record)
     externalJobRefJson: externalRefJson(
       record.external_job_ref,
       record.external_job_ref_type ?? (record.execution_mode === 'real_provider'
-        ? 'aliyun_pai_dlc_job'
+        ? 'hf_jobs_job'
         : 'fake_aliyun_pai_dlc_job'),
       record.external_job_ref_region_hash ?? null,
       record.external_job_ref_namespace_hash ?? null,
@@ -2438,7 +2458,6 @@ function mapPayload(row: PayloadRow): ExperimentFoundationProviderPayloadV2Recor
   };
 }
 
-const hfManifestValidator = storedExecutionSnapshotAjv.compile<HfJobsRedactedManifestV1>(hfJobsRedactedManifestV1Schema);
 function mapHfJobsPayload(row: PayloadRow): ExperimentFoundationProviderPayloadV2Record {
   const manifest = row.redactedManifestJson;
   if (!hfManifestValidator(manifest) || row.adapterIdentity !== HF_JOBS_ADAPTER_IDENTITY_V1

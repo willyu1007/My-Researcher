@@ -1,3 +1,6 @@
+import { ExperimentFoundationRealProviderIntakeV2Service } from '../../services/experiment-foundation-real-provider-intake-v2-service.js';
+import { InMemoryExperimentFoundationExecutionAuthorizationV2Repository } from '../in-memory-experiment-foundation-execution-authorization-v2-repository.js';
+import { createHfJobsExecutionFixture } from '../../services/experiment-foundation-hf-jobs-v1-test-fixture.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { PrismaClient } from '@prisma/client';
@@ -1124,4 +1127,127 @@ test('Prisma mapping round-trips the HF tuple, manifest and namespace-bound exte
     experimentFoundationProviderPayloadV2: { findUnique: async () => ({ ...row, adapterIdentity: 'aliyun_pai_dlc_official_sdk@v1' }) },
   } as unknown as PrismaClient);
   await assert.rejects(malformed.findProviderPayload('hf-payload'));
+});
+
+
+test('stored historical Aliyun real-provider payload and attempt still map and validate', async () => {
+  const payload = {
+    provider_payload_id: 'payload-1',
+    materialization_key: 'materialization-1',
+    run_id: 'run-1',
+    run_manifest_hash: hash('d'),
+    run_cell_id: 'cell-1',
+    cell_key: 'cell-a',
+    training_task_spec_id: 'task-1',
+    training_task_spec_hash: hash('e'),
+    payload_schema: 'AliyunPaiDlcCreateJobPayload@v1',
+    adapter_identity: 'aliyun_pai_dlc_official_sdk@v1',
+    execution_mode: 'real_provider',
+    provenance: 'real_provider',
+    provider_profile_version: 'profile-v1',
+    redacted_manifest: {
+      manifest_schema_version: 'v1',
+      payload_schema: 'AliyunPaiDlcCreateJobPayload@v1',
+      adapter_identity: 'aliyun_pai_dlc_official_sdk@v1',
+      provider_profile_version: 'profile-v1',
+      source_binding: {
+        execution_bundle_revision_id: 'bundle-revision-1',
+        execution_bundle_revision_hash: hash('f'),
+        run_id: 'run-1',
+        run_manifest_hash: hash('d'),
+        run_cell_id: 'cell-1',
+        cell_key: 'cell-a',
+        training_task_spec_id: 'task-1',
+        training_task_spec_hash: hash('e'),
+      },
+      request_summary: {
+        deterministic_display_name: 'ef-v2-real-abc',
+        deterministic_tag_hash: hash('0'),
+        job_type: 'PyTorchJob',
+        pod_count: 1,
+        cpu_cores: 1,
+        memory_mb: 512,
+        maximum_running_time_minutes: 10,
+        data_source_count: 3,
+        environment_variable_count: 4,
+      },
+      provider_binding_hashes: {
+        execution_profile_hash: hash('1'),
+        region_id_hash: hash('2'),
+        workspace_id_hash: hash('3'),
+        resource_mode: 'public_resource',
+        resource_id_hash: null,
+        image_ref_hash: hash('4'),
+        image_digest: hash('5'),
+        runtime_role_arn_hash: hash('6'),
+      },
+      artifact_bindings: {
+        code_artifact: {
+          artifact_ref_hash: hash('7'),
+          content_digest: hash('8'),
+          byte_size: 1024,
+          mount_path_hash: hash('9'),
+        },
+        dataset_mirrors: [{
+          ordinal: 1,
+          dataset_revision_hash: hash('a'),
+          object_ref_hash: hash('b'),
+          content_digest: hash('c'),
+          byte_size: 2048,
+          mount_path_hash: hash('d'),
+        }],
+        output: {
+          output_uri_hash: hash('e'),
+          mount_path_hash: hash('f'),
+          result_object_name_hash: hash('0'),
+        },
+        environment_hash: hash('1'),
+      },
+      redacted_fields: [
+        'canonical_payload_bytes',
+        'WorkspaceId',
+        'ResourceId',
+        'JobSpecs[0].Image',
+        'UserCommand',
+        'DataSources[*].Uri',
+        'DataSources[*].MountPath',
+        'DataSources[*].Options',
+        'Envs',
+        'CredentialConfig',
+        'Settings.Tags',
+      ],
+    },
+    payload_hash: hash('2'),
+    payload_byte_size: 1024,
+    created_at: '2026-07-23T00:00:00.000Z',
+  } satisfies import('@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts').ExperimentFoundationRealProviderPayloadV2;
+  const { provider_payload_id: id, ...rest } = payload;
+  const record = { ...rest, id };
+  const row = mapExperimentFoundationProviderPayloadV2CreateData(record);
+  const ref = { ref_type: 'aliyun_pai_dlc_job' as const, job_id: 'historical-job', region_id_hash: hash('2') };
+  const repository = new PrismaExperimentFoundationExecutionV2Repository({
+    experimentFoundationProviderPayloadV2: { findUnique: async () => row },
+    experimentFoundationExecutionAttemptV2: { findUnique: async () => executionAttemptRow({
+      executionMode: 'real_provider', provenance: 'real_provider', lifecycleState: 'submitted',
+      externalJobRefSchemaVersion: 'v1', externalJobRefJson: ref,
+      externalJobRefHash: serverHashExperimentFoundationExternalJobRefV2(ref),
+    }) },
+  } as unknown as PrismaClient);
+  assert.deepEqual(await repository.findProviderPayload(id), record);
+  assert.equal((await repository.findAttempt('attempt-1'))?.external_job_ref_type, 'aliyun_pai_dlc_job');
+  const attempt = await repository.findAttempt('attempt-1');
+  assert.ok(attempt);
+  assert.equal(attempt.external_job_ref_region_hash, ref.region_id_hash);
+  repository.findRealProviderExecutionStart = async () => ({ prerequisite: createHfJobsExecutionFixture().prerequisite,
+    payloads: [record], attempts: [attempt], events: [], commands: [], replayed: true });
+  const mustNotResolve = async (): Promise<never> => { throw new Error('Historical replay must not resolve new HF inputs'); };
+  const api = await new ExperimentFoundationRealProviderIntakeV2Service({ repository,
+    authorizationRepository: new InMemoryExperimentFoundationExecutionAuthorizationV2Repository(),
+    cycleClosureLookup: { isCycleClosed: async () => false },
+    executionBundleResolver: { resolveActiveReadyExact: mustNotResolve },
+    profileResolver: mustNotResolve, priceSource: mustNotResolve, intakeEnabled: () => true,
+  }).startForApi(record.run_id, { business_idempotency_key: attempt.workflow_business_key });
+  assert.equal(api.replayed, true);
+  assert.equal(api.provider_payloads[0]?.payload_schema, 'AliyunPaiDlcCreateJobPayload@v1');
+  assert.deepEqual(api.execution_attempts[0]?.external_job_ref, ref);
 });

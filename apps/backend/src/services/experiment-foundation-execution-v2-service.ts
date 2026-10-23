@@ -943,7 +943,7 @@ export function createProviderCommandV2Record(input: {
     ? null
     : input.attempt.external_job_ref_type
       ?? (input.attempt.execution_mode === 'real_provider'
-        ? 'aliyun_pai_dlc_job'
+        ? 'hf_jobs_job'
         : 'fake_aliyun_pai_dlc_job');
   const externalJobRefRegionHash = input.externalJobRef === null
     ? null

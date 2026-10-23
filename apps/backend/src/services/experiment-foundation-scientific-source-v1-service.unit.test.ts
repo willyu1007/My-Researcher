@@ -1,8 +1,8 @@
+import type { HfJobsNormalizedOutcomeV1 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-hf-jobs-provider-v1-contracts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type {
-  ExperimentFoundationAliyunNormalizedProviderOutcomeV1,
   ExperimentFoundationExecutableTrainingTaskSpecV2,
   ExperimentFoundationProviderResultEnvelopeV1,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts';
@@ -25,8 +25,8 @@ import type {
   ExperimentFoundationScientificValidationV2Protocol,
 } from '../repositories/experiment-foundation-scientific-validation-v2.repository.js';
 import type {
-  ExperimentFoundationRealProviderCollectSuccessV2,
-} from './experiment-foundation-aliyun-real-provider-v2-transport.js';
+  HfJobsCollectSuccessV1,
+} from './experiment-foundation-hf-jobs-transport-v1.js';
 import {
   EXPERIMENT_FOUNDATION_SCIENTIFIC_RESULT_PARSER_HASH_V1,
   EXPERIMENT_FOUNDATION_SCIENTIFIC_RESULT_PARSER_VERSION_V1,
@@ -572,26 +572,26 @@ function createCollectionFixture(
 function collectSuccess(
   envelope: ExperimentFoundationProviderResultEnvelopeV1,
   ordinal: number,
-): ExperimentFoundationRealProviderCollectSuccessV2 {
+): HfJobsCollectSuccessV1 {
   const canonical = canonicalizeExperimentV2Json(envelope);
-  const outcome: ExperimentFoundationAliyunNormalizedProviderOutcomeV1 = {
-    outcome_schema_version: 'AliyunPaiDlcNormalizedOutcome@v1',
-    adapter_identity: 'aliyun_pai_dlc_official_sdk@v1',
+  const outcome: HfJobsNormalizedOutcomeV1 = {
+    outcome_schema_version: 'HfJobsNormalizedOutcome@v1',
+    adapter_identity: 'hf_jobs_http@v1',
     operation: 'collect',
     provider_idempotency_key: `provider-key-${ordinal}`,
     payload_hash: hash('7'),
     external_job_ref: {
-      ref_type: 'aliyun_pai_dlc_job',
+      ref_type: 'hf_jobs_job',
       job_id: `job-${ordinal}`,
-      region_id_hash: hash('6'),
+      namespace_hash: hash('6'),
     },
-    provider_status: 'Succeeded',
+    provider_stage: 'COMPLETED',
     normalized_state: 'succeeded',
     result_manifest_hash: hash('5'),
     response_hash: hash('4'),
   };
   return {
-    outcome: outcome as ExperimentFoundationRealProviderCollectSuccessV2['outcome'],
+    outcome: outcome as HfJobsCollectSuccessV1['outcome'],
     validated_result: {
       handoff_schema_version: 'ExperimentFoundationValidatedProviderResultEnvelope@v1',
       canonical_envelope_json: canonical,

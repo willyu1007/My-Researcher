@@ -1,3 +1,4 @@
+import { InMemoryExperimentFoundationExecutionAuthorizationV2Repository, type InMemoryExecutionReservationTransactionV2 } from './in-memory-experiment-foundation-execution-authorization-v2-repository.js';
 import { isDeepStrictEqual } from 'node:util';
 
 import { EXPERIMENT_V2_INT32_MAX } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-contract-limits';
@@ -11,6 +12,7 @@ import {
   indexWorkflowStartRecords,
   isExecutionAttemptTerminal,
   sameControlCommandIntent,
+  assertReservationRequests,
 } from './experiment-foundation-execution-v2-invariants.js';
 import {
   EXPERIMENT_FOUNDATION_ACTIVE_REAL_ATTEMPT_STATES_V2,
@@ -74,6 +76,7 @@ interface State {
 }
 
 export interface InMemoryExperimentFoundationExecutionV2RepositoryOptions {
+  authorizationRepository?: InMemoryExperimentFoundationExecutionAuthorizationV2Repository;
   prerequisites?: ExperimentFoundationExecutionV2Prerequisite[];
   realProviderPrerequisites?: ExperimentFoundationRealProviderExecutionV2Prerequisite[];
   activeRealAttemptRefs?: readonly ExperimentFoundationCycleActiveRealAttemptRefV2[];
@@ -216,6 +219,7 @@ function constraint(
 
 export class InMemoryExperimentFoundationExecutionV2Repository
 implements ExperimentFoundationExecutionV2Repository {
+  readonly authorizationRepository: InMemoryExperimentFoundationExecutionAuthorizationV2Repository;
   private state = emptyState();
   private readonly prerequisites = new Map<string, ExperimentFoundationExecutionV2Prerequisite>();
   private readonly prerequisiteCells = new Map<
@@ -237,6 +241,7 @@ implements ExperimentFoundationExecutionV2Repository {
   constructor(
     private readonly options: InMemoryExperimentFoundationExecutionV2RepositoryOptions = {},
   ) {
+    this.authorizationRepository = options.authorizationRepository ?? new InMemoryExperimentFoundationExecutionAuthorizationV2Repository();
     this.activeRealAttemptRefs = clone([...(options.activeRealAttemptRefs ?? [])]);
     for (const prerequisite of options.prerequisites ?? []) {
       this.storePrerequisite(prerequisite);
@@ -411,7 +416,7 @@ implements ExperimentFoundationExecutionV2Repository {
     ExperimentFoundationExecutionV2Prerequisite
     | ExperimentFoundationRealProviderExecutionV2Prerequisite
   >> {
-    return this.withTransaction('startWorkflowSimulation', async (draft) => {
+    return this.withTransaction('startWorkflowSimulation', async (draft, ledger) => {
       const prerequisite = executionMode === 'real_provider'
         ? await this.resolveRealProviderRunPrerequisite(input.run_id)
         : await this.resolveRunPrerequisite(input.run_id);
@@ -463,6 +468,10 @@ implements ExperimentFoundationExecutionV2Repository {
 
       for (const attempt of input.attempts) {
         this.insertAttempt(draft, attempt);
+      }
+      if (executionMode === 'real_provider') {
+        assertReservationRequests(input);
+        for (const request of input.execution_reservations ?? []) ledger.reserve(request);
       }
       for (const event of input.events) {
         this.insertEvent(draft, event);
@@ -665,7 +674,7 @@ implements ExperimentFoundationExecutionV2Repository {
   }
 
   async commitCommandOutcome(input: ExperimentFoundationExecutionV2CommitCommandOutcomeInput) {
-    return this.withTransaction('commitCommandOutcome', async (draft) => {
+    return this.withTransaction('commitCommandOutcome', async (draft, ledger) => {
       const existingCommand = draft.commands.get(input.command_id);
       if (!existingCommand) {
         throw constraint('EXECUTION_ATTEMPT_STATE_CONFLICT', `Provider command not found: ${input.command_id}`);
@@ -723,6 +732,9 @@ implements ExperimentFoundationExecutionV2Repository {
         input.command_terminal_error_code,
       );
 
+      if (isExecutionAttemptTerminal(input.next_attempt.lifecycle_state)) {
+        ledger.settleAttempt(currentAttempt.id, input.committed_at, input.billable_time);
+      }
       draft.attempts.set(currentAttempt.id, clone(input.next_attempt));
       this.insertEvent(draft, input.event);
       if (input.next_command) {
@@ -810,7 +822,7 @@ implements ExperimentFoundationExecutionV2Repository {
   }
 
   async enqueueControlCommand(input: ExperimentFoundationExecutionV2EnqueueControlCommandInput) {
-    return this.withTransaction('enqueueControlCommand', async (draft) => {
+    return this.withTransaction('enqueueControlCommand', async (draft, ledger) => {
       const existingId = draft.commandByProviderIdempotencyKey.get(
         input.command.provider_idempotency_key,
       );
@@ -866,6 +878,7 @@ implements ExperimentFoundationExecutionV2Repository {
           input.command.id,
         );
         const at = input.event.occurred_at;
+        ledger.settleAttempt(attempt.id, at);
         draft.commands.set(submit.id, {
           ...submit,
           state: 'terminal',
@@ -892,7 +905,7 @@ implements ExperimentFoundationExecutionV2Repository {
   }
 
   async prepareCollection(input: ExperimentFoundationExecutionV2PrepareCollectionInput) {
-    return this.withTransaction('prepareCollection', async (draft) => {
+    return this.withTransaction('prepareCollection', async (draft, ledger) => {
       const reconcileCommand = draft.commands.get(input.command_id);
       if (!reconcileCommand || reconcileCommand.operation !== 'reconcile') {
         throw constraint(
@@ -959,6 +972,7 @@ implements ExperimentFoundationExecutionV2Repository {
         throw constraint('COLLECTION_ATTEMPT_CONFLICT', 'Attempt already has a CollectionAttempt.');
       }
 
+      ledger.settleAttempt(input.next_attempt.id, input.committed_at, input.billable_time);
       draft.attempts.set(currentAttempt.id, clone(input.next_attempt));
       this.insertEvent(draft, input.succeeded_event);
       draft.collections.set(input.collection.id, clone(input.collection));
@@ -1038,7 +1052,7 @@ implements ExperimentFoundationExecutionV2Repository {
 
   private async withTransaction<T>(
     faultOperation: FaultOperation | undefined,
-    operation: (draft: State) => Promise<T>,
+    operation: (draft: State, ledger: InMemoryExecutionReservationTransactionV2) => Promise<T>,
   ): Promise<T> {
     let release!: () => void;
     const previous = this.transactionTail;
@@ -1048,12 +1062,13 @@ implements ExperimentFoundationExecutionV2Repository {
     await previous;
     try {
       const draft = cloneState(this.state);
-      const result = await operation(draft);
-      if (faultOperation) {
-        this.maybeFail(faultOperation);
-      }
-      this.state = draft;
-      return clone(result);
+      return await this.authorizationRepository.withReservationTransaction(async (ledger) => {
+        const result = await operation(draft, ledger);
+        if (faultOperation) {
+          this.maybeFail(faultOperation);
+        }
+        return clone(result);
+      }, () => { this.state = draft; });
     } finally {
       release();
     }

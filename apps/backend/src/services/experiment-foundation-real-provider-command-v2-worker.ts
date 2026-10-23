@@ -1,10 +1,11 @@
+import type { HfJobsExternalJobRefV1 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-hf-jobs-provider-v1-contracts';
+import type { ExperimentFoundationExecutionAuthorizationV2 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-execution-authorization-v2-contracts';
+import type { ExperimentFoundationExecutionAuthorizationV2Repository } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
+import { assertExecutionReservationStillAuthorizedV2, ExecutionAuthorizationAdmissionErrorV2 } from './experiment-foundation-execution-authorization-v2-admission.js';
 import { randomUUID } from 'node:crypto';
 
 import {
   EXPERIMENT_FOUNDATION_REAL_PROVIDER_CONTROL_HASH_PROFILE_V2,
-  type ExperimentFoundationAliyunRealProviderProfileV2,
-  type ExperimentFoundationAliyunNormalizedProviderOutcomeV1,
-  type ExperimentFoundationAliyunRealExternalJobRefV1,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts';
 import {
   serverHashExperimentFoundationExternalJobRefV2,
@@ -24,22 +25,20 @@ import {
   type ExperimentFoundationProvisionalOutputV2Record,
   type ExperimentFoundationRealProviderExecutionV2Prerequisite,
 } from '../repositories/experiment-foundation-execution-v2.repository.js';
-import {
-  ExperimentFoundationAliyunRealProviderTransportErrorV2,
-  type ExperimentFoundationRealProviderCollectSuccessV2,
-  type ExperimentFoundationAliyunRealProviderTransportInputV2,
-  type ExperimentFoundationAliyunRealProviderTransportV2,
-} from './experiment-foundation-aliyun-real-provider-v2-transport.js';
+import { ExperimentFoundationHfJobsErrorV1 } from './experiment-foundation-hf-jobs-error-v1.js';
+import type { HfJobsCollectSuccessV1, HfJobsTransportInputV1, HfJobsTransportV1,
+  HfJobsTransportOutcomeV1 } from './experiment-foundation-hf-jobs-transport-v1.js';
 import {
   createExecutionAttemptEventV2Record,
   createProviderCommandV2Record,
 } from './experiment-foundation-execution-v2-service.js';
 import type {
   ExperimentFoundationRealProviderExecutionBundleResolverV2,
+  ExperimentFoundationRealProviderIntakeV2ServiceOptions,
 } from './experiment-foundation-real-provider-intake-v2-service.js';
 import {
-  ExperimentFoundationRealProviderPayloadV2Service,
-} from './experiment-foundation-real-provider-payload-v2-service.js';
+  ExperimentFoundationHfJobsPayloadV1Service,
+} from './experiment-foundation-hf-jobs-payload-v1-service.js';
 import {
   ExperimentFoundationScientificSourcePreparationErrorV1,
   ExperimentFoundationTransientScientificSourceCommitErrorV1,
@@ -52,13 +51,12 @@ import {
 
 interface ExperimentFoundationRealProviderCommandV2WorkerOptions {
   repository: ExperimentFoundationExecutionV2Repository;
-  transport: ExperimentFoundationAliyunRealProviderTransportV2;
+  transport: HfJobsTransportV1;
   executionBundleResolver: ExperimentFoundationRealProviderExecutionBundleResolverV2;
-  profileResolver: (
-    prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite,
-  ) => Promise<ExperimentFoundationAliyunRealProviderProfileV2>;
+  authorizationRepository: ExperimentFoundationExecutionAuthorizationV2Repository;
+  profileResolver: ExperimentFoundationRealProviderIntakeV2ServiceOptions['profileResolver'];
   controlDrainEnabled: () => boolean;
-  payloadService?: ExperimentFoundationRealProviderPayloadV2Service;
+  payloadService?: ExperimentFoundationHfJobsPayloadV1Service;
   scientificSourcePreparationService?: Pick<
     ExperimentFoundationScientificSourcePreparationServiceV1,
     'prepare'
@@ -83,15 +81,16 @@ interface ExperimentFoundationRealProviderCommandV2WorkerResult {
 
 /**
  * M7 real-provider control-plane drain. It owns no provider credentials or
- * client construction; the injected transport is the sole SDK boundary.
+ * client construction; the injected transport is the sole HTTP boundary.
  */
 export class ExperimentFoundationRealProviderCommandV2Worker {
   private readonly repository: ExperimentFoundationExecutionV2Repository;
-  private readonly transport: ExperimentFoundationAliyunRealProviderTransportV2;
+  private readonly transport: HfJobsTransportV1;
+  private readonly authorizationRepository: ExperimentFoundationExecutionAuthorizationV2Repository;
   private readonly executionBundleResolver: ExperimentFoundationRealProviderExecutionBundleResolverV2;
   private readonly profileResolver: ExperimentFoundationRealProviderCommandV2WorkerOptions['profileResolver'];
   private readonly controlDrainEnabled: () => boolean;
-  private readonly payloadService: ExperimentFoundationRealProviderPayloadV2Service;
+  private readonly payloadService: ExperimentFoundationHfJobsPayloadV1Service;
   private readonly scientificSourcePreparationService:
     Pick<ExperimentFoundationScientificSourcePreparationServiceV1, 'prepare'> | undefined;
   private readonly leaseOwner: string;
@@ -106,11 +105,12 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
   constructor(options: ExperimentFoundationRealProviderCommandV2WorkerOptions) {
     this.repository = options.repository;
     this.transport = options.transport;
+    this.authorizationRepository = options.authorizationRepository;
     this.executionBundleResolver = options.executionBundleResolver;
     this.profileResolver = options.profileResolver;
     this.controlDrainEnabled = options.controlDrainEnabled;
     this.payloadService = options.payloadService
-      ?? new ExperimentFoundationRealProviderPayloadV2Service();
+      ?? new ExperimentFoundationHfJobsPayloadV1Service();
     this.scientificSourcePreparationService = options.scientificSourcePreparationService;
     this.leaseOwner = options.leaseOwner ?? `ef-v2-real-provider-worker-${randomUUID()}`;
     this.leaseMs = Math.max(1_000, options.leaseMs ?? 30_000);
@@ -199,15 +199,32 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       throw error;
     }
 
+    const admission = await this.authorizationRepository.findByExecutionAttempt(attempt.id);
+    if (!admission) {
+      await this.commitFailure(command, attempt, 'EXECUTION_RESERVATION_NOT_FOUND', null);
+      return 'terminal';
+    }
+    if (command.operation === 'submit') {
+      try {
+        assertExecutionReservationStillAuthorizedV2({ ...admission, now: this.now() });
+      } catch (error) {
+        if (!(error instanceof ExecutionAuthorizationAdmissionErrorV2)) throw error;
+        // The persisted terminal vocabulary groups local admission refusals under real_provider_failed;
+        // the exact authorization reason remains on the terminal command and event.
+        await this.commitFailure(command, attempt, error.reasonCode, error, 'real_provider_failed', undefined, undefined, true);
+        return 'terminal';
+      }
+    }
+
     let exact: Awaited<ReturnType<ExperimentFoundationRealProviderCommandV2Worker['resolveExact']>>;
     try {
-      exact = await this.resolveExact(attempt);
+      exact = await this.resolveExact(attempt, admission.authorization);
     } catch (error) {
-      await this.commitFailure(command, attempt, 'REAL_PROVIDER_PAYLOAD_CONFLICT', error);
+      await this.commitFailure(command, attempt, 'REAL_PROVIDER_PAYLOAD_CONFLICT', error, 'real_provider_failed', undefined, undefined, true);
       return 'terminal';
     }
 
-    const transportInput: ExperimentFoundationAliyunRealProviderTransportInputV2 = {
+    const transportInput: HfJobsTransportInputV1 = {
       materialized: exact.materialized,
       task_spec: exact.cell.task_spec,
       provider_idempotency_key: attempt.provider_idempotency_key,
@@ -215,8 +232,8 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       external_job_ref: externalRef(attempt),
     };
 
-    let outcome: ExperimentFoundationAliyunNormalizedProviderOutcomeV1;
-    let collectSuccess: ExperimentFoundationRealProviderCollectSuccessV2 | null = null;
+    let outcome: HfJobsTransportOutcomeV1;
+    let collectSuccess: HfJobsCollectSuccessV1 | null = null;
     try {
       if (command.operation === 'collect') {
         collectSuccess = await this.transport.collect(transportInput);
@@ -226,7 +243,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       }
     } catch (error) {
       if (
-        error instanceof ExperimentFoundationAliyunRealProviderTransportErrorV2
+        error instanceof ExperimentFoundationHfJobsErrorV1
         && error.retryable
         && (
           command.attempt_count < this.maximumCommandAttempts
@@ -236,7 +253,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
         await this.release(command, error.reasonCode);
         return 'released';
       }
-      const terminalReason = error instanceof ExperimentFoundationAliyunRealProviderTransportErrorV2
+      const terminalReason = error instanceof ExperimentFoundationHfJobsErrorV1
         && (error.reasonCode === 'REAL_PROVIDER_CLEANUP_UNVERIFIED'
           || error.reasonCode === 'REAL_PROVIDER_RECOVERY_NOT_FOUND')
         ? 'real_provider_cleanup_unverified'
@@ -244,7 +261,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       await this.commitFailure(
         command,
         attempt,
-        error instanceof ExperimentFoundationAliyunRealProviderTransportErrorV2
+        error instanceof ExperimentFoundationHfJobsErrorV1
           ? error.reasonCode
           : 'REAL_PROVIDER_RESPONSE_INVALID',
         error,
@@ -267,14 +284,14 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
           return 'completed';
         }
         if (outcome.normalized_state === 'failed') {
-          await this.commitFailure(command, attempt, 'REAL_PROVIDER_JOB_FAILED', null);
+          await this.commitFailure(command, attempt, 'REAL_PROVIDER_JOB_FAILED', null, 'real_provider_failed', outcome.response_hash, outcome);
         } else {
           await this.terminalize(command, 'EXECUTION_ATTEMPT_STATE_CONFLICT');
         }
         return 'terminal';
       }
       if (outcome.normalized_state === 'failed' || outcome.normalized_state === 'cancelled') {
-        await this.commitFailure(command, attempt, 'REAL_PROVIDER_JOB_FAILED', null);
+        await this.commitFailure(command, attempt, 'REAL_PROVIDER_JOB_FAILED', null, 'real_provider_failed', outcome.response_hash, outcome);
         return 'terminal';
       }
       if (command.operation === 'reconcile') {
@@ -328,7 +345,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
     return Date.parse(this.now()) < deadline;
   }
 
-  private async resolveExact(attempt: ExperimentFoundationExecutionAttemptV2Record) {
+  private async resolveExact(attempt: ExperimentFoundationExecutionAttemptV2Record, authorization: ExperimentFoundationExecutionAuthorizationV2) {
     const prerequisite = await this.repository.resolveRealProviderRunCellPrerequisite(
       attempt.run_id,
       attempt.run_cell_id,
@@ -348,7 +365,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
         execution_bundle_revision_id: bundleRef.execution_bundle_revision_id,
         content_hash: bundleRef.content_hash,
       }),
-      this.profileResolver(prerequisite),
+      this.profileResolver(prerequisite, authorization),
     ]);
     const materialized = this.payloadService.rematerializeAndVerify({
       run: prerequisite.run,
@@ -363,7 +380,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
   private async commitTransition(
     command: ExperimentFoundationProviderCommandV2Record,
     attempt: ExperimentFoundationExecutionAttemptV2Record,
-    outcome: ExperimentFoundationAliyunNormalizedProviderOutcomeV1,
+    outcome: HfJobsTransportOutcomeV1,
     nextState: 'submitted' | 'running' | 'cancelled',
     nextOperation: 'reconcile' | null,
   ): Promise<void> {
@@ -389,7 +406,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       nextState,
       commandId: command.id,
       reasonCode: nextState === 'cancelled' ? 'operator_cancelled' : null,
-      observedProviderState: outcome.provider_status,
+      observedProviderState: outcome.provider_stage,
       occurredAt: now,
     });
     const commandSequence = nextOperation
@@ -414,6 +431,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       response_hash: outcome.response_hash,
       expected_attempt_state_version: attempt.state_version,
       next_attempt: nextAttempt,
+      billable_time: outcome.billable_time,
       event,
       next_command: nextCommand,
     });
@@ -422,7 +440,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
   private async prepareCollection(
     command: ExperimentFoundationProviderCommandV2Record,
     attempt: ExperimentFoundationExecutionAttemptV2Record,
-    outcome: ExperimentFoundationAliyunNormalizedProviderOutcomeV1,
+    outcome: HfJobsTransportOutcomeV1,
   ): Promise<void> {
     const now = this.now();
     const external = requireExternalRef(outcome);
@@ -455,7 +473,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       nextState: 'succeeded',
       commandId: command.id,
       reasonCode: 'real_provider_succeeded',
-      observedProviderState: outcome.provider_status,
+      observedProviderState: outcome.provider_stage,
       occurredAt: now,
     });
     const collectionId = this.idGenerator(
@@ -470,7 +488,8 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       external_job_ref: external.job_id,
       external_job_ref_hash: externalHash,
       external_job_ref_type: external.ref_type,
-      external_job_ref_region_hash: external.region_id_hash,
+      external_job_ref_region_hash: null,
+      external_job_ref_namespace_hash: external.namespace_hash,
       business_idempotency_key: `${attempt.id}:collection:1`,
       request_hash: serverHashExperimentFoundationProviderControlV2Semantic(
         'ExperimentFoundationRealProviderCollectionRequestV2',
@@ -495,7 +514,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       nextState: 'succeeded',
       commandId: null,
       reasonCode: null,
-      observedProviderState: outcome.provider_status,
+      observedProviderState: outcome.provider_stage,
       occurredAt: now,
     });
     const collectCommand = createProviderCommandV2Record({
@@ -517,6 +536,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       committed_at: now,
       expected_attempt_state_version: attempt.state_version,
       next_attempt: nextAttempt,
+      billable_time: outcome.billable_time,
       succeeded_event: succeededEvent,
       collection,
       collection_prepared_event: preparedEvent,
@@ -527,7 +547,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
   private async commitCollection(
     command: ExperimentFoundationProviderCommandV2Record,
     attempt: ExperimentFoundationExecutionAttemptV2Record,
-    collectSuccess: ExperimentFoundationRealProviderCollectSuccessV2,
+    collectSuccess: HfJobsCollectSuccessV1,
     exact: Awaited<ReturnType<ExperimentFoundationRealProviderCommandV2Worker['resolveExact']>>,
   ): Promise<void> {
     const outcome = collectSuccess.outcome;
@@ -602,7 +622,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       nextState: 'succeeded',
       commandId: command.id,
       reasonCode: null,
-      observedProviderState: outcome.provider_status,
+      observedProviderState: outcome.provider_stage,
       occurredAt: now,
     });
     try {
@@ -640,7 +660,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
   private async cleanupAfterTimeout(
     command: ExperimentFoundationProviderCommandV2Record,
     attempt: ExperimentFoundationExecutionAttemptV2Record,
-    input: ExperimentFoundationAliyunRealProviderTransportInputV2,
+    input: HfJobsTransportInputV1,
   ): Promise<void> {
     if (!input.external_job_ref) {
       await this.commitFailure(
@@ -662,6 +682,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
         null,
         'real_provider_timeout',
         cleanup.response_hash,
+        cleanup,
       );
     } catch (error) {
       await this.commitFailure(
@@ -682,8 +703,15 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
     terminalReason: ExperimentFoundationExecutionAttemptV2Record['terminal_reason_code'] =
       'real_provider_failed',
     responseHash?: string,
+    outcome?: HfJobsTransportOutcomeV1,
+    refusedBeforeProviderCall = false,
   ): Promise<void> {
     const now = this.now();
+    // A refusal before the first submit reached HF created no job, so it settles at zero.
+    const billableTime = outcome?.billable_time
+      ?? (refusedBeforeProviderCall && command.operation === 'submit' && command.attempt_count === 1
+        ? { started_at: now, finished_at: now }
+        : undefined);
     const resolvedResponseHash = responseHash
       ?? serverHashExperimentFoundationProviderControlV2Semantic(
         'ExperimentFoundationRealProviderTerminalFailureV2',
@@ -748,7 +776,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       attempt,
       'failed',
       now,
-      externalRef(attempt),
+      outcome?.external_job_ref ?? externalRef(attempt),
       terminalReason,
     );
     const events = await this.repository.listAttemptEvents(attempt.id);
@@ -774,6 +802,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       command_terminal_error_code: errorCode,
       expected_attempt_state_version: attempt.state_version,
       next_attempt: nextAttempt,
+      billable_time: billableTime,
       event,
     });
   }
@@ -835,7 +864,7 @@ function transitionAttempt(
   attempt: ExperimentFoundationExecutionAttemptV2Record,
   nextState: ExperimentFoundationExecutionAttemptV2Record['lifecycle_state'],
   now: string,
-  ref: ExperimentFoundationAliyunRealExternalJobRefV1 | null,
+  ref: HfJobsExternalJobRefV1 | null,
   terminalReason: ExperimentFoundationExecutionAttemptV2Record['terminal_reason_code'],
 ): ExperimentFoundationExecutionAttemptV2Record {
   return {
@@ -845,7 +874,8 @@ function transitionAttempt(
     external_job_ref: ref?.job_id ?? null,
     external_job_ref_hash: ref ? serverHashExperimentFoundationExternalJobRefV2(ref) : null,
     external_job_ref_type: ref?.ref_type ?? null,
-    external_job_ref_region_hash: ref?.region_id_hash ?? null,
+    external_job_ref_region_hash: null,
+    ...(ref ? { external_job_ref_namespace_hash: ref.namespace_hash } : {}),
     terminal_reason_code: terminalReason,
     updated_at: now,
     terminal_at: isExecutionAttemptTerminal(nextState) ? now : null,
@@ -854,23 +884,23 @@ function transitionAttempt(
 
 function externalRef(
   attempt: ExperimentFoundationExecutionAttemptV2Record,
-): ExperimentFoundationAliyunRealExternalJobRefV1 | null {
+): HfJobsExternalJobRefV1 | null {
   if (
     attempt.external_job_ref === null
     && attempt.external_job_ref_hash === null
     && (attempt.external_job_ref_type === null || attempt.external_job_ref_type === undefined)
-    && (attempt.external_job_ref_region_hash === null
-      || attempt.external_job_ref_region_hash === undefined)
+    && (attempt.external_job_ref_namespace_hash === null
+      || attempt.external_job_ref_namespace_hash === undefined)
   ) return null;
   if (
     !attempt.external_job_ref
-    || attempt.external_job_ref_type !== 'aliyun_pai_dlc_job'
-    || !attempt.external_job_ref_region_hash
+    || attempt.external_job_ref_type !== 'hf_jobs_job'
+    || !attempt.external_job_ref_namespace_hash
   ) throw scopeDrift('Real-provider external job reference is partial or has the wrong type.');
-  const ref: ExperimentFoundationAliyunRealExternalJobRefV1 = {
-    ref_type: 'aliyun_pai_dlc_job',
+  const ref: HfJobsExternalJobRefV1 = {
+    ref_type: 'hf_jobs_job',
     job_id: attempt.external_job_ref,
-    region_id_hash: attempt.external_job_ref_region_hash,
+    namespace_hash: attempt.external_job_ref_namespace_hash,
   };
   if (serverHashExperimentFoundationExternalJobRefV2(ref) !== attempt.external_job_ref_hash) {
     throw scopeDrift('Real-provider external job reference hash drifted.');
@@ -879,8 +909,8 @@ function externalRef(
 }
 
 function requireExternalRef(
-  outcome: ExperimentFoundationAliyunNormalizedProviderOutcomeV1,
-): ExperimentFoundationAliyunRealExternalJobRefV1 {
+  outcome: HfJobsTransportOutcomeV1,
+): HfJobsExternalJobRefV1 {
   if (!outcome.external_job_ref) throw new Error('Provider outcome has no external job reference.');
   return outcome.external_job_ref;
 }

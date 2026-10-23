@@ -1,3 +1,4 @@
+import { createHfJobsExecutionFixture, issueHfJobsTestAuthorization } from '../services/experiment-foundation-hf-jobs-v1-test-fixture.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -13,7 +14,6 @@ import {
   ExperimentFoundationRealProviderIntakeV2Service,
 } from '../services/experiment-foundation-real-provider-intake-v2-service.js';
 import {
-  createRealProviderV2TestFixture,
   REAL_PROVIDER_TEST_NOW,
 } from '../services/experiment-foundation-real-provider-v2-test-fixture.js';
 import {
@@ -60,6 +60,7 @@ test('M7 real-provider product route creates one exact two-cell intake and repla
   assert.equal(replay.statusCode, 200);
   assert.equal(forbidden.statusCode, 400);
   assert.equal(first.json().execution_attempts.length, 2);
+  assert.equal(first.json().provider_payloads[0].payload_schema, 'HfJobsCreateJobPayload@v1');
   assert.ok(first.json().execution_attempts.every(
     (attempt: { execution_mode: string }) => attempt.execution_mode === 'real_provider',
   ));
@@ -68,14 +69,17 @@ test('M7 real-provider product route creates one exact two-cell intake and repla
   await harness.app.close();
 });
 
-async function createRouteHarness(enabled: boolean) {
-  const fixture = createRealProviderV2TestFixture();
+async function createRouteHarness(enabled: boolean, authorized = true) {
+  const fixture = createHfJobsExecutionFixture();
   const repository = new InMemoryExperimentFoundationExecutionV2Repository({
     realProviderPrerequisites: [fixture.prerequisite],
   });
+  if (authorized) await issueHfJobsTestAuthorization(repository.authorizationRepository);
   let sequence = 0;
   const service = new ExperimentFoundationRealProviderIntakeV2Service({
     repository,
+    authorizationRepository: repository.authorizationRepository,
+    priceSource: async () => 167,
     cycleClosureLookup: { isCycleClosed: async () => false },
     executionBundleResolver: {
       resolveActiveReadyExact: async () => ({ revision: fixture.bundle }),
@@ -93,3 +97,16 @@ async function createRouteHarness(enabled: boolean) {
   await app.ready();
   return { app, repository, runId: fixture.prerequisite.run.run_id };
 }
+
+
+test('HF admission refusal survives the route response serializer with its precise reason', async () => {
+  const harness = await createRouteHarness(true, false);
+  try {
+    const response = await harness.app.inject({ method: 'POST',
+      url: `/experiment-foundation/v2/runs/${harness.runId}/real-provider-executions`,
+      payload: { business_idempotency_key: 'not-authorized' } });
+    assert.equal(response.statusCode, 422);
+    assert.equal(response.json().error.details.reason_code, 'EXECUTION_AUTHORIZATION_NOT_FOUND');
+    assert.equal(harness.repository.snapshot().attempts.length, 0);
+  } finally { await harness.app.close(); }
+});

@@ -28,3 +28,25 @@ export function createHfJobsFixture() {
   return { profile, prerequisite: { run: legacy.prerequisite.run, run_cell: cell.run_cell, task_spec: task,
     execution_bundle_revision: bundle, provider_idempotency_key: 'attempt-1:submit:1' } };
 }
+
+export function createHfJobsExecutionFixture() {
+  const legacy = createRealProviderV2TestFixture();
+  const hf = createHfJobsFixture();
+  const bundle = hf.prerequisite.execution_bundle_revision;
+  return {
+    bundle, profile: hf.profile,
+    prerequisite: { ...legacy.prerequisite, cells: legacy.prerequisite.cells.map((cell) => ({
+      ...cell, task_spec: { ...cell.task_spec, execution_bundle: {
+        ...cell.task_spec.execution_bundle, content_hash: bundle.content_hash,
+      } },
+    })) },
+  };
+}
+
+export async function issueHfJobsTestAuthorization(repository: import('../repositories/experiment-foundation-execution-authorization-v2.repository.js').ExperimentFoundationExecutionAuthorizationV2Repository,
+  projectId = 'project-1', now = '2026-07-23T00:00:00.000Z') {
+  return repository.issue({ business_idempotency_key: `test-auth:${projectId}`, implementation_project_id: projectId,
+    provider_namespace: 'owner', spend_ceiling_micro_usd: 1_000_000, allowed_flavors: ['cpu-basic'],
+    max_concurrency: 10, max_timeout_seconds: 7200, expires_at: new Date(Date.parse(now) + 86_400_000).toISOString(),
+  }, now);
+}

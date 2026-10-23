@@ -72,7 +72,7 @@ function mapIntakeError(error: ExperimentFoundationRealProviderIntakeV2Error): A
       return new AppError(400, 'INVALID_PAYLOAD', error.message, {
         reason_code: error.reasonCode,
       });
-    case 'EXECUTION_SCOPE_DRIFT':
+    default:
       return new AppError(422, 'GATE_CONSTRAINT_FAILED', error.message, {
         reason_code: error.reasonCode,
       });

@@ -20,7 +20,7 @@ import {
   normalizeExecutionAuthorizationIssueV2, replayExecutionAuthorizationCommandV2, validateExecutionAuthorizationRevokeV2,
   type ExecutionAuthorizationReserveInputV2, type ExperimentFoundationExecutionAuthorizationV2Repository,
 } from '../experiment-foundation-execution-authorization-v2.repository.js';
-import { evaluateExecutionAuthorizationAdmissionV2 } from '../../services/experiment-foundation-execution-authorization-v2-admission.js';
+import { settledExecutionCostV2, evaluateExecutionAuthorizationAdmissionV2 } from '../../services/experiment-foundation-execution-authorization-v2-admission.js';
 
 const validateResult = new Ajv({ strict: false }).compile<ExperimentFoundationExecutionAuthorizationV2ReadResponse>(experimentFoundationExecutionAuthorizationV2ReadResponseSchema);
 
@@ -85,21 +85,19 @@ export class PrismaExperimentFoundationExecutionAuthorizationV2Repository implem
     });
   }
 
+  async findByExecutionAttempt(attemptId: string) {
+    const row = await this.prisma.experimentFoundationExecutionReservationV2.findUnique({
+      where: { executionAttemptId: attemptId }, include: { authorization: true },
+    });
+    return row ? { reservation: mapReservation(row), authorization: mapAuthorization(row.authorization) } : null;
+  }
+
   async admitAndReserve(input: ExecutionAuthorizationReserveInputV2) {
     return this.serializable((transaction) => admitAndReserveExecutionAuthorizationV2(transaction, input));
   }
 
   async settleReservation(reservationId: string, settled: number, now: string) {
-    return this.serializable(async (transaction) => {
-      const row = await transaction.experimentFoundationExecutionReservationV2.findUnique({ where: { id: reservationId } });
-      if (!row) throw new ConstraintError('EXECUTION_RESERVATION_NOT_FOUND');
-      const reservation = mapReservation(row);
-      assertExecutionReservationSettlementV2(reservation, settled);
-      if (reservation.state === 'settled') return reservation;
-      return mapReservation(await transaction.experimentFoundationExecutionReservationV2.update({
-        where: { id: reservationId }, data: { state: 'settled', settledMicroUsd: BigInt(settled), settledAt: new Date(now) },
-      }));
-    });
+    return this.serializable((transaction) => settleExecutionReservationV2(transaction, reservationId, settled, now));
   }
 
   private async serializable<T>(operation: (transaction: Prisma.TransactionClient) => Promise<T>): Promise<T> {
@@ -184,4 +182,25 @@ function mapReservation(row: ReservationRow): ExperimentFoundationExecutionReser
     settled_micro_usd: row.settledMicroUsd === null ? null : safeNumber(row.settledMicroUsd),
     created_at: row.createdAt.toISOString(), settled_at: row.settledAt?.toISOString() ?? null,
   };
+}
+
+/** Shares the caller's terminal-transition transaction; replay preserves the first settlement. */
+export async function settleExecutionReservationV2(transaction: Prisma.TransactionClient, id: string, settled: number, now: string) {
+  const row = await transaction.experimentFoundationExecutionReservationV2.findUnique({ where: { id } });
+  if (!row) throw new ConstraintError('EXECUTION_RESERVATION_NOT_FOUND');
+  const reservation = mapReservation(row);
+  assertExecutionReservationSettlementV2(reservation, settled);
+  if (reservation.state === 'settled') return reservation;
+  return mapReservation(await transaction.experimentFoundationExecutionReservationV2.update({
+    where: { id }, data: { state: 'settled', settledMicroUsd: BigInt(settled), settledAt: new Date(now) },
+  }));
+}
+
+export async function settleExecutionAttemptReservationV2(transaction: Prisma.TransactionClient, attemptId: string, now: string,
+  time?: { started_at: string; finished_at: string }) {
+  const row = await transaction.experimentFoundationExecutionReservationV2.findUnique({ where: { executionAttemptId: attemptId } });
+  if (row && row.state === 'reserved') {
+    const reservation = mapReservation(row);
+    await settleExecutionReservationV2(transaction, row.id, settledExecutionCostV2(reservation, time), now);
+  }
 }

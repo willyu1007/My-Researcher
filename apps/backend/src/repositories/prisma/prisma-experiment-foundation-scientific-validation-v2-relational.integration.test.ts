@@ -662,6 +662,7 @@ async function seedScientificFixture(
   }, headEvent);
 
   const attempts = await runSucceededRealProviderExecutionV2({
+    prisma,
     repository: new PrismaExperimentFoundationExecutionV2Repository(prisma),
     runId: run.run_id,
     businessIdempotencyKey: `${namespace}:real-provider`,

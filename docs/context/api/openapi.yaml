@@ -108,7 +108,7 @@ paths:
         derives the current semantic stage, completed effects, blocker and downstream lineage from
         existing owner records. It may advance at most one already-persisted ordinary-LLM coordinator
         lane, but never creates a coordinator run, provider Attempt or scientific authority. A bare
-        T-138 project without an admitted CoreMotive returns an explicit composition blocker. Real PAI
+        T-138 project without an admitted CoreMotive returns an explicit composition blocker. Real HF Jobs
         execution remains a separate credential-and-cost-gated operation.
       tags: [paper-implementation-handoff]
       requestBody:
@@ -143,7 +143,7 @@ paths:
         proposal when no admitted proposal artifact exists, and deterministically writes the CoreMotive,
         assertions, complete trace manifest and first-primary admission. Replay reuses persisted effects
         without rerunning the LLM or creating duplicate authority. The command stops before validation
-        planning and never starts a coordinator run, provider experiment or paid PAI job.
+        planning and never starts a coordinator run, provider experiment or paid HF Jobs job.
       tags: [paper-implementation-handoff]
       requestBody:
         required: true
@@ -185,7 +185,7 @@ paths:
         traceable and challenge-passed candidates can produce an evidence_ready board; gap-only or
         blocked output writes no board. Replay recovers the same persisted citations, curation artifact,
         traces, bindings and board without rerunning the LLM. The command stops before ValidationCycle,
-        Experiment Foundation, provider execution and paid PAI work.
+        Experiment Foundation, provider execution and paid HF Jobs work.
       tags: [paper-implementation-handoff]
       requestBody:
         required: true
@@ -226,7 +226,7 @@ paths:
         and consumes only the coordinator-selected admitted ValidationCycle proposal through the T-095
         draft, trace and admission writers. Replay reuses persisted coordinator, runtime, trace and cycle
         authority. Existing admitted cycles are returned without an LLM call. The command creates no
-        WorkOrder, Experiment Foundation Run, provider Job or paid PAI side effect. Missing or ineligible
+        WorkOrder, Experiment Foundation Run, provider Job or paid HF Jobs side effect. Missing or ineligible
         owner state is returned as an owner-resolution blocker; a confirmatory selected proposal stops for
         explicit human review before trace or ValidationCycle authority is written.
       tags: [paper-implementation-handoff]
@@ -21650,605 +21650,865 @@ components:
           minLength: 1
 
     ExperimentFoundationRealProviderExecutionV2StartResponse:
-      type: object
+      type: "object"
       additionalProperties: false
-      required:
-        - run_id
-        - run_manifest_hash
-        - business_idempotency_key
-        - provider_payloads
-        - execution_attempts
-        - replayed
+      required: ["run_id","run_manifest_hash","business_idempotency_key","provider_payloads","execution_attempts","replayed"]
       properties:
         run_id:
-          type: string
+          type: "string"
           minLength: 1
         run_manifest_hash:
-          type: string
-          pattern: '^sha256:[0-9a-f]{64}$'
+          type: "string"
+          pattern: "^sha256:[0-9a-f]{64}$"
         business_idempotency_key:
-          type: string
+          type: "string"
           minLength: 1
         provider_payloads:
-          type: array
+          type: "array"
           minItems: 1
           items:
-            type: object
-            additionalProperties: false
-            required:
-              - provider_payload_id
-              - materialization_key
-              - run_id
-              - run_manifest_hash
-              - run_cell_id
-              - cell_key
-              - training_task_spec_id
-              - training_task_spec_hash
-              - payload_schema
-              - adapter_identity
-              - execution_mode
-              - provenance
-              - provider_profile_version
-              - redacted_manifest
-              - payload_hash
-              - payload_byte_size
-              - created_at
-            properties:
-              provider_payload_id:
-                type: string
-                minLength: 1
-              materialization_key:
-                type: string
-                minLength: 1
-              run_id:
-                type: string
-                minLength: 1
-              run_manifest_hash:
-                type: string
-                pattern: '^sha256:[0-9a-f]{64}$'
-              run_cell_id:
-                type: string
-                minLength: 1
-              cell_key:
-                type: string
-                minLength: 1
-              training_task_spec_id:
-                type: string
-                minLength: 1
-              training_task_spec_hash:
-                type: string
-                pattern: '^sha256:[0-9a-f]{64}$'
-              payload_schema:
-                type: string
-                const: AliyunPaiDlcCreateJobPayload@v1
-              adapter_identity:
-                type: string
-                const: aliyun_pai_dlc_official_sdk@v1
-              execution_mode:
-                type: string
-                const: real_provider
-              provenance:
-                type: string
-                const: real_provider
-              provider_profile_version:
-                type: string
-                minLength: 1
-              redacted_manifest:
-                type: object
+            anyOf:
+              -
+                type: "object"
                 additionalProperties: false
-                required:
-                  - manifest_schema_version
-                  - payload_schema
-                  - adapter_identity
-                  - provider_profile_version
-                  - source_binding
-                  - request_summary
-                  - provider_binding_hashes
-                  - artifact_bindings
-                  - redacted_fields
+                required: ["provider_payload_id","materialization_key","run_id","run_manifest_hash","run_cell_id","cell_key","training_task_spec_id","training_task_spec_hash","payload_schema","adapter_identity","execution_mode","provenance","provider_profile_version","redacted_manifest","payload_hash","payload_byte_size","created_at"]
                 properties:
-                  manifest_schema_version:
-                    type: string
-                    const: v1
-                  payload_schema:
-                    type: string
-                    const: AliyunPaiDlcCreateJobPayload@v1
-                  adapter_identity:
-                    type: string
-                    const: aliyun_pai_dlc_official_sdk@v1
-                  provider_profile_version:
-                    type: string
+                  provider_payload_id:
+                    type: "string"
                     minLength: 1
-                  source_binding:
-                    type: object
-                    additionalProperties: false
-                    required:
-                      - execution_bundle_revision_id
-                      - execution_bundle_revision_hash
-                      - run_id
-                      - run_manifest_hash
-                      - run_cell_id
-                      - cell_key
-                      - training_task_spec_id
-                      - training_task_spec_hash
-                    properties:
-                      execution_bundle_revision_id:
-                        type: string
-                        minLength: 1
-                      execution_bundle_revision_hash:
-                        type: string
-                        pattern: '^sha256:[0-9a-f]{64}$'
-                      run_id:
-                        type: string
-                        minLength: 1
-                      run_manifest_hash:
-                        type: string
-                        pattern: '^sha256:[0-9a-f]{64}$'
-                      run_cell_id:
-                        type: string
-                        minLength: 1
-                      cell_key:
-                        type: string
-                        minLength: 1
-                      training_task_spec_id:
-                        type: string
-                        minLength: 1
-                      training_task_spec_hash:
-                        type: string
-                        pattern: '^sha256:[0-9a-f]{64}$'
-                  request_summary:
-                    type: object
-                    additionalProperties: false
-                    required:
-                      - deterministic_display_name
-                      - deterministic_tag_hash
-                      - job_type
-                      - pod_count
-                      - cpu_cores
-                      - memory_mb
-                      - maximum_running_time_minutes
-                      - data_source_count
-                      - environment_variable_count
-                    properties:
-                      deterministic_display_name:
-                        type: string
-                        minLength: 1
-                      deterministic_tag_hash:
-                        type: string
-                        pattern: '^sha256:[0-9a-f]{64}$'
-                      job_type:
-                        type: string
-                        const: PyTorchJob
-                      pod_count:
-                        type: integer
-                        const: 1
-                      cpu_cores:
-                        type: integer
-                        minimum: 1
-                        maximum: 2147483647
-                      memory_mb:
-                        type: integer
-                        minimum: 1
-                        maximum: 2147483647
-                      maximum_running_time_minutes:
-                        type: integer
-                        minimum: 1
-                        maximum: 2147483647
-                      data_source_count:
-                        type: integer
-                        minimum: 3
-                        maximum: 34
-                      environment_variable_count:
-                        type: integer
-                        minimum: 4
-                        maximum: 35
-                  provider_binding_hashes:
-                    type: object
-                    additionalProperties: false
-                    required:
-                      - execution_profile_hash
-                      - region_id_hash
-                      - workspace_id_hash
-                      - resource_mode
-                      - resource_id_hash
-                      - image_ref_hash
-                      - image_digest
-                      - runtime_role_arn_hash
-                    properties:
-                      execution_profile_hash:
-                        type: string
-                        pattern: '^sha256:[0-9a-f]{64}$'
-                      region_id_hash:
-                        type: string
-                        pattern: '^sha256:[0-9a-f]{64}$'
-                      workspace_id_hash:
-                        type: string
-                        pattern: '^sha256:[0-9a-f]{64}$'
-                      resource_mode:
-                        type: string
-                        enum:
-                          - exact_quota
-                          - public_resource
-                      resource_id_hash:
-                        anyOf:
-                          - type: string
-                            pattern: '^sha256:[0-9a-f]{64}$'
-                          - type: 'null'
-                      image_ref_hash:
-                        type: string
-                        pattern: '^sha256:[0-9a-f]{64}$'
-                      image_digest:
-                        type: string
-                        pattern: '^sha256:[0-9a-f]{64}$'
-                      runtime_role_arn_hash:
-                        type: string
-                        pattern: '^sha256:[0-9a-f]{64}$'
-                  artifact_bindings:
-                    type: object
-                    additionalProperties: false
-                    required:
-                      - code_artifact
-                      - dataset_mirrors
-                      - output
-                      - environment_hash
-                    properties:
-                      code_artifact:
-                        type: object
+                  materialization_key:
+                    type: "string"
+                    minLength: 1
+                  run_id:
+                    type: "string"
+                    minLength: 1
+                  run_manifest_hash:
+                    type: "string"
+                    pattern: "^sha256:[0-9a-f]{64}$"
+                  run_cell_id:
+                    type: "string"
+                    minLength: 1
+                  cell_key:
+                    type: "string"
+                    minLength: 1
+                  training_task_spec_id:
+                    type: "string"
+                    minLength: 1
+                  training_task_spec_hash:
+                    type: "string"
+                    pattern: "^sha256:[0-9a-f]{64}$"
+                  payload_schema:
+                    type: "string"
+                    const: "AliyunPaiDlcCreateJobPayload@v1"
+                  adapter_identity:
+                    type: "string"
+                    const: "aliyun_pai_dlc_official_sdk@v1"
+                  execution_mode:
+                    type: "string"
+                    const: "real_provider"
+                  provenance:
+                    type: "string"
+                    const: "real_provider"
+                  provider_profile_version:
+                    type: "string"
+                    minLength: 1
+                  redacted_manifest:
+                    oneOf:
+                      -
+                        type: "object"
                         additionalProperties: false
-                        required:
-                          - artifact_ref_hash
-                          - content_digest
-                          - byte_size
-                          - mount_path_hash
+                        required: ["manifest_schema_version","payload_schema","adapter_identity","provider_profile_version","source_binding","request_summary","provider_binding_hashes","artifact_bindings","redacted_fields"]
                         properties:
-                          artifact_ref_hash:
-                            type: string
-                            pattern: '^sha256:[0-9a-f]{64}$'
-                          content_digest:
-                            type: string
-                            pattern: '^sha256:[0-9a-f]{64}$'
-                          byte_size:
-                            type: integer
-                            minimum: 1
-                            maximum: 2147483647
-                          mount_path_hash:
-                            type: string
-                            pattern: '^sha256:[0-9a-f]{64}$'
-                      dataset_mirrors:
-                        type: array
-                        minItems: 1
-                        maxItems: 32
+                          manifest_schema_version:
+                            type: "string"
+                            const: "v1"
+                          payload_schema:
+                            type: "string"
+                            const: "AliyunPaiDlcCreateJobPayload@v1"
+                          adapter_identity:
+                            type: "string"
+                            const: "aliyun_pai_dlc_official_sdk@v1"
+                          provider_profile_version:
+                            type: "string"
+                            minLength: 1
+                          source_binding:
+                            type: "object"
+                            additionalProperties: false
+                            required: ["execution_bundle_revision_id","execution_bundle_revision_hash","run_id","run_manifest_hash","run_cell_id","cell_key","training_task_spec_id","training_task_spec_hash"]
+                            properties:
+                              execution_bundle_revision_id:
+                                type: "string"
+                                minLength: 1
+                              execution_bundle_revision_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                              run_id:
+                                type: "string"
+                                minLength: 1
+                              run_manifest_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                              run_cell_id:
+                                type: "string"
+                                minLength: 1
+                              cell_key:
+                                type: "string"
+                                minLength: 1
+                              training_task_spec_id:
+                                type: "string"
+                                minLength: 1
+                              training_task_spec_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                          request_summary:
+                            type: "object"
+                            additionalProperties: false
+                            required: ["deterministic_display_name","deterministic_tag_hash","job_type","pod_count","cpu_cores","memory_mb","maximum_running_time_minutes","data_source_count","environment_variable_count"]
+                            properties:
+                              deterministic_display_name:
+                                type: "string"
+                                minLength: 1
+                              deterministic_tag_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                              job_type:
+                                type: "string"
+                                const: "PyTorchJob"
+                              pod_count:
+                                type: "integer"
+                                const: 1
+                              cpu_cores:
+                                type: "integer"
+                                minimum: 1
+                                maximum: 2147483647
+                              memory_mb:
+                                type: "integer"
+                                minimum: 1
+                                maximum: 2147483647
+                              maximum_running_time_minutes:
+                                type: "integer"
+                                minimum: 1
+                                maximum: 2147483647
+                              data_source_count:
+                                type: "integer"
+                                minimum: 3
+                                maximum: 34
+                              environment_variable_count:
+                                type: "integer"
+                                minimum: 4
+                                maximum: 35
+                          provider_binding_hashes:
+                            type: "object"
+                            additionalProperties: false
+                            required: ["execution_profile_hash","region_id_hash","workspace_id_hash","resource_mode","resource_id_hash","image_ref_hash","image_digest","runtime_role_arn_hash"]
+                            properties:
+                              execution_profile_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                              region_id_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                              workspace_id_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                              resource_mode:
+                                type: "string"
+                                enum: ["exact_quota","public_resource"]
+                              resource_id_hash:
+                                anyOf:
+                                  -
+                                    type: "string"
+                                    pattern: "^sha256:[0-9a-f]{64}$"
+                                  -
+                                    type: "null"
+                              image_ref_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                              image_digest:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                              runtime_role_arn_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                          artifact_bindings:
+                            type: "object"
+                            additionalProperties: false
+                            required: ["code_artifact","dataset_mirrors","output","environment_hash"]
+                            properties:
+                              code_artifact:
+                                type: "object"
+                                additionalProperties: false
+                                required: ["artifact_ref_hash","content_digest","byte_size","mount_path_hash"]
+                                properties:
+                                  artifact_ref_hash:
+                                    type: "string"
+                                    pattern: "^sha256:[0-9a-f]{64}$"
+                                  content_digest:
+                                    type: "string"
+                                    pattern: "^sha256:[0-9a-f]{64}$"
+                                  byte_size:
+                                    type: "integer"
+                                    minimum: 1
+                                    maximum: 2147483647
+                                  mount_path_hash:
+                                    type: "string"
+                                    pattern: "^sha256:[0-9a-f]{64}$"
+                              dataset_mirrors:
+                                type: "array"
+                                minItems: 1
+                                maxItems: 32
+                                items:
+                                  type: "object"
+                                  additionalProperties: false
+                                  required: ["ordinal","dataset_revision_hash","object_ref_hash","content_digest","byte_size","mount_path_hash"]
+                                  properties:
+                                    ordinal:
+                                      type: "integer"
+                                      minimum: 1
+                                      maximum: 2147483647
+                                    dataset_revision_hash:
+                                      type: "string"
+                                      pattern: "^sha256:[0-9a-f]{64}$"
+                                    object_ref_hash:
+                                      type: "string"
+                                      pattern: "^sha256:[0-9a-f]{64}$"
+                                    content_digest:
+                                      type: "string"
+                                      pattern: "^sha256:[0-9a-f]{64}$"
+                                    byte_size:
+                                      type: "integer"
+                                      minimum: 1
+                                      maximum: 2147483647
+                                    mount_path_hash:
+                                      type: "string"
+                                      pattern: "^sha256:[0-9a-f]{64}$"
+                              output:
+                                type: "object"
+                                additionalProperties: false
+                                required: ["output_uri_hash","mount_path_hash","result_object_name_hash"]
+                                properties:
+                                  output_uri_hash:
+                                    type: "string"
+                                    pattern: "^sha256:[0-9a-f]{64}$"
+                                  mount_path_hash:
+                                    type: "string"
+                                    pattern: "^sha256:[0-9a-f]{64}$"
+                                  result_object_name_hash:
+                                    type: "string"
+                                    pattern: "^sha256:[0-9a-f]{64}$"
+                              environment_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                          redacted_fields:
+                            type: "array"
+                            const: ["canonical_payload_bytes","WorkspaceId","ResourceId","JobSpecs[0].Image","UserCommand","DataSources[*].Uri","DataSources[*].MountPath","DataSources[*].Options","Envs","CredentialConfig","Settings.Tags"]
+                      -
+                        type: "object"
+                        additionalProperties: false
+                        required: ["manifest_schema_version","payload_schema","adapter_identity","provider_profile_version","source_binding","request_summary","provider_binding_hashes","artifact_bindings","redacted_fields"]
+                        properties:
+                          manifest_schema_version:
+                            type: "string"
+                            const: "v2"
+                          payload_schema:
+                            type: "string"
+                            const: "AliyunPaiDlcCreateJobPayload@v1"
+                          adapter_identity:
+                            type: "string"
+                            const: "aliyun_pai_dlc_official_sdk@v1"
+                          provider_profile_version:
+                            type: "string"
+                            minLength: 1
+                          source_binding:
+                            type: "object"
+                            additionalProperties: false
+                            required: ["execution_bundle_revision_id","execution_bundle_revision_hash","run_id","run_manifest_hash","run_cell_id","cell_key","training_task_spec_id","training_task_spec_hash"]
+                            properties:
+                              execution_bundle_revision_id:
+                                type: "string"
+                                minLength: 1
+                              execution_bundle_revision_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                              run_id:
+                                type: "string"
+                                minLength: 1
+                              run_manifest_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                              run_cell_id:
+                                type: "string"
+                                minLength: 1
+                              cell_key:
+                                type: "string"
+                                minLength: 1
+                              training_task_spec_id:
+                                type: "string"
+                                minLength: 1
+                              training_task_spec_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                          request_summary:
+                            type: "object"
+                            additionalProperties: false
+                            required: ["deterministic_display_name","deterministic_tag_hash","job_type","pod_count","cpu_cores","memory_mb","maximum_running_time_minutes","data_source_count","environment_variable_count"]
+                            properties:
+                              deterministic_display_name:
+                                type: "string"
+                                minLength: 1
+                              deterministic_tag_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                              job_type:
+                                type: "string"
+                                const: "PyTorchJob"
+                              pod_count:
+                                type: "integer"
+                                const: 1
+                              cpu_cores:
+                                type: "integer"
+                                minimum: 1
+                                maximum: 2147483647
+                              memory_mb:
+                                type: "integer"
+                                minimum: 1
+                                maximum: 2147483647
+                              maximum_running_time_minutes:
+                                type: "integer"
+                                minimum: 1
+                                maximum: 2147483647
+                              data_source_count:
+                                type: "integer"
+                                minimum: 3
+                                maximum: 34
+                              environment_variable_count:
+                                type: "integer"
+                                minimum: 4
+                                maximum: 35
+                          provider_binding_hashes:
+                            type: "object"
+                            additionalProperties: false
+                            required: ["execution_profile_hash","region_id_hash","workspace_id_hash","resource_mode","resource_id_hash","image_ref_hash","image_identity_kind","provider_managed_asset_identity_hash","provider_managed_asset_scope","runtime_role_arn_hash"]
+                            properties:
+                              execution_profile_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                              region_id_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                              workspace_id_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                              resource_mode:
+                                type: "string"
+                                enum: ["exact_quota","public_resource"]
+                              resource_id_hash:
+                                anyOf:
+                                  -
+                                    type: "string"
+                                    pattern: "^sha256:[0-9a-f]{64}$"
+                                  -
+                                    type: "null"
+                              image_ref_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                              image_identity_kind:
+                                type: "string"
+                                const: "provider_managed_asset"
+                              provider_managed_asset_identity_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                              provider_managed_asset_scope:
+                                type: "string"
+                                enum: ["m7_l1_diagnostic_only","m0_sci_p5_scientific_only"]
+                              runtime_role_arn_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                          artifact_bindings:
+                            type: "object"
+                            additionalProperties: false
+                            required: ["code_artifact","dataset_mirrors","output","environment_hash"]
+                            properties:
+                              code_artifact:
+                                type: "object"
+                                additionalProperties: false
+                                required: ["artifact_ref_hash","content_digest","byte_size","mount_path_hash"]
+                                properties:
+                                  artifact_ref_hash:
+                                    type: "string"
+                                    pattern: "^sha256:[0-9a-f]{64}$"
+                                  content_digest:
+                                    type: "string"
+                                    pattern: "^sha256:[0-9a-f]{64}$"
+                                  byte_size:
+                                    type: "integer"
+                                    minimum: 1
+                                    maximum: 2147483647
+                                  mount_path_hash:
+                                    type: "string"
+                                    pattern: "^sha256:[0-9a-f]{64}$"
+                              dataset_mirrors:
+                                type: "array"
+                                minItems: 1
+                                maxItems: 32
+                                items:
+                                  type: "object"
+                                  additionalProperties: false
+                                  required: ["ordinal","dataset_revision_hash","object_ref_hash","content_digest","byte_size","mount_path_hash"]
+                                  properties:
+                                    ordinal:
+                                      type: "integer"
+                                      minimum: 1
+                                      maximum: 2147483647
+                                    dataset_revision_hash:
+                                      type: "string"
+                                      pattern: "^sha256:[0-9a-f]{64}$"
+                                    object_ref_hash:
+                                      type: "string"
+                                      pattern: "^sha256:[0-9a-f]{64}$"
+                                    content_digest:
+                                      type: "string"
+                                      pattern: "^sha256:[0-9a-f]{64}$"
+                                    byte_size:
+                                      type: "integer"
+                                      minimum: 1
+                                      maximum: 2147483647
+                                    mount_path_hash:
+                                      type: "string"
+                                      pattern: "^sha256:[0-9a-f]{64}$"
+                              output:
+                                type: "object"
+                                additionalProperties: false
+                                required: ["output_uri_hash","mount_path_hash","result_object_name_hash"]
+                                properties:
+                                  output_uri_hash:
+                                    type: "string"
+                                    pattern: "^sha256:[0-9a-f]{64}$"
+                                  mount_path_hash:
+                                    type: "string"
+                                    pattern: "^sha256:[0-9a-f]{64}$"
+                                  result_object_name_hash:
+                                    type: "string"
+                                    pattern: "^sha256:[0-9a-f]{64}$"
+                              environment_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                          redacted_fields:
+                            type: "array"
+                            const: ["canonical_payload_bytes","WorkspaceId","ResourceId","JobSpecs[0].Image","UserCommand","DataSources[*].Uri","DataSources[*].MountPath","DataSources[*].Options","Envs","CredentialConfig","Settings.Tags"]
+                  payload_hash:
+                    type: "string"
+                    pattern: "^sha256:[0-9a-f]{64}$"
+                  payload_byte_size:
+                    type: "integer"
+                    minimum: 1
+                    maximum: 2147483647
+                  created_at:
+                    type: "string"
+                    minLength: 1
+              -
+                type: "object"
+                additionalProperties: false
+                required: ["provider_payload_id","materialization_key","run_id","run_manifest_hash","run_cell_id","cell_key","training_task_spec_id","training_task_spec_hash","payload_schema","adapter_identity","execution_mode","provenance","provider_profile_version","redacted_manifest","payload_hash","payload_byte_size","created_at"]
+                properties:
+                  provider_payload_id:
+                    type: "string"
+                    minLength: 1
+                  materialization_key:
+                    type: "string"
+                    minLength: 1
+                  run_id:
+                    type: "string"
+                    minLength: 1
+                  run_manifest_hash:
+                    type: "string"
+                    pattern: "^sha256:[0-9a-f]{64}$"
+                  run_cell_id:
+                    type: "string"
+                    minLength: 1
+                  cell_key:
+                    type: "string"
+                    minLength: 1
+                  training_task_spec_id:
+                    type: "string"
+                    minLength: 1
+                  training_task_spec_hash:
+                    type: "string"
+                    pattern: "^sha256:[0-9a-f]{64}$"
+                  payload_schema:
+                    const: "HfJobsCreateJobPayload@v1"
+                  adapter_identity:
+                    const: "hf_jobs_http@v1"
+                  execution_mode:
+                    type: "string"
+                    const: "real_provider"
+                  provenance:
+                    type: "string"
+                    const: "real_provider"
+                  provider_profile_version:
+                    const: "HfJobsRealProviderProfile@v1"
+                  redacted_manifest:
+                    type: "object"
+                    additionalProperties: false
+                    required: ["manifest_schema_version","payload_schema","adapter_identity","provider_profile_version","source_binding","request_summary","profile_hash","namespace_hash","image_ref","flavor","timeout_seconds","label_value","volume_pins","result_path","output_repo_hash"]
+                    properties:
+                      manifest_schema_version:
+                        const: "v1"
+                      payload_schema:
+                        const: "HfJobsCreateJobPayload@v1"
+                      adapter_identity:
+                        const: "hf_jobs_http@v1"
+                      provider_profile_version:
+                        const: "HfJobsRealProviderProfile@v1"
+                      source_binding:
+                        type: "object"
+                        additionalProperties: false
+                        required: ["execution_bundle_revision_id","execution_bundle_revision_hash","run_id","run_manifest_hash","run_cell_id","cell_key","training_task_spec_id","training_task_spec_hash"]
+                        properties:
+                          execution_bundle_revision_id:
+                            type: "string"
+                            minLength: 1
+                          execution_bundle_revision_hash:
+                            type: "string"
+                            pattern: "^sha256:[0-9a-f]{64}$"
+                          run_id:
+                            type: "string"
+                            minLength: 1
+                          run_manifest_hash:
+                            type: "string"
+                            pattern: "^sha256:[0-9a-f]{64}$"
+                          run_cell_id:
+                            type: "string"
+                            minLength: 1
+                          cell_key:
+                            type: "string"
+                            minLength: 1
+                          training_task_spec_id:
+                            type: "string"
+                            minLength: 1
+                          training_task_spec_hash:
+                            type: "string"
+                            pattern: "^sha256:[0-9a-f]{64}$"
+                      request_summary:
+                        type: "object"
+                        additionalProperties: false
+                        required: ["command_hash","environment_hash","volume_count","attempts"]
+                        properties:
+                          command_hash:
+                            type: "string"
+                            pattern: "^sha256:[0-9a-f]{64}$"
+                          environment_hash:
+                            type: "string"
+                            pattern: "^sha256:[0-9a-f]{64}$"
+                          volume_count:
+                            type: "integer"
+                            minimum: 2
+                            maximum: 33
+                          attempts:
+                            const: 1
+                      profile_hash:
+                        type: "string"
+                        pattern: "^sha256:[0-9a-f]{64}$"
+                      namespace_hash:
+                        type: "string"
+                        pattern: "^sha256:[0-9a-f]{64}$"
+                      image_ref:
+                        type: "string"
+                        maxLength: 512
+                        pattern: "^(?:[a-z0-9]+(?:[._-][a-z0-9]+)*/)*[a-z0-9]+(?:[._-][a-z0-9]+)*@sha256:[a-f0-9]{64}$"
+                      flavor:
+                        type: "string"
+                        pattern: "^[a-z0-9][a-z0-9-]{0,63}$"
+                      timeout_seconds:
+                        type: "integer"
+                        minimum: 60
+                        maximum: 604800
+                      label_value:
+                        type: "string"
+                        pattern: "^[a-f0-9]{32}$"
+                      volume_pins:
+                        type: "array"
+                        minItems: 2
+                        maxItems: 33
                         items:
-                          type: object
+                          type: "object"
                           additionalProperties: false
-                          required:
-                            - ordinal
-                            - dataset_revision_hash
-                            - object_ref_hash
-                            - content_digest
-                            - byte_size
-                            - mount_path_hash
+                          required: ["type","source","mountPath","revision","readOnly","pin_digest"]
                           properties:
-                            ordinal:
-                              type: integer
-                              minimum: 1
-                              maximum: 2147483647
-                            dataset_revision_hash:
-                              type: string
-                              pattern: '^sha256:[0-9a-f]{64}$'
-                            object_ref_hash:
-                              type: string
-                              pattern: '^sha256:[0-9a-f]{64}$'
-                            content_digest:
-                              type: string
-                              pattern: '^sha256:[0-9a-f]{64}$'
-                            byte_size:
-                              type: integer
-                              minimum: 1
-                              maximum: 2147483647
-                            mount_path_hash:
-                              type: string
-                              pattern: '^sha256:[0-9a-f]{64}$'
-                      output:
-                        type: object
-                        additionalProperties: false
-                        required:
-                          - output_uri_hash
-                          - mount_path_hash
-                          - result_object_name_hash
-                        properties:
-                          output_uri_hash:
-                            type: string
-                            pattern: '^sha256:[0-9a-f]{64}$'
-                          mount_path_hash:
-                            type: string
-                            pattern: '^sha256:[0-9a-f]{64}$'
-                          result_object_name_hash:
-                            type: string
-                            pattern: '^sha256:[0-9a-f]{64}$'
-                      environment_hash:
-                        type: string
-                        pattern: '^sha256:[0-9a-f]{64}$'
-                  redacted_fields:
-                    type: array
-                    const:
-                      - canonical_payload_bytes
-                      - WorkspaceId
-                      - ResourceId
-                      - JobSpecs[0].Image
-                      - UserCommand
-                      - DataSources[*].Uri
-                      - DataSources[*].MountPath
-                      - Envs
-                      - CredentialConfig
-                      - Settings.Tags
-              payload_hash:
-                type: string
-                pattern: '^sha256:[0-9a-f]{64}$'
-              payload_byte_size:
-                type: integer
-                minimum: 1
-                maximum: 2147483647
-              created_at:
-                type: string
-                minLength: 1
+                            type:
+                              type: "string"
+                              enum: ["model","dataset"]
+                            source:
+                              type: "string"
+                              pattern: "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$"
+                            mountPath:
+                              type: "string"
+                              maxLength: 256
+                              pattern: "^/(?!\\.{1,2}(?:/|$))[A-Za-z0-9._-]+(?:/(?!\\.{1,2}(?:/|$))[A-Za-z0-9._-]+)*$"
+                            revision:
+                              type: "string"
+                              pattern: "^[a-f0-9]{40}$"
+                            readOnly:
+                              type: "boolean"
+                              const: true
+                            path:
+                              type: "string"
+                              maxLength: 1024
+                              pattern: "^(?:(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+)*)?$"
+                            pin_digest:
+                              type: "string"
+                              pattern: "^sha256:[0-9a-f]{64}$"
+                      result_path:
+                        type: "string"
+                        pattern: "^attempts/[a-f0-9]{32}/result\\.json$"
+                      output_repo_hash:
+                        type: "string"
+                        pattern: "^sha256:[0-9a-f]{64}$"
+                  payload_hash:
+                    type: "string"
+                    pattern: "^sha256:[0-9a-f]{64}$"
+                  payload_byte_size:
+                    type: "integer"
+                    minimum: 1
+                    maximum: 2147483647
+                  created_at:
+                    type: "string"
+                    minLength: 1
         execution_attempts:
-          type: array
+          type: "array"
           minItems: 1
           items:
-            type: object
+            type: "object"
             additionalProperties: false
-            required:
-              - execution_attempt_id
-              - external_pi_implementation_project_id
-              - external_pi_validation_cycle_id
-              - external_pi_branch_id
-              - external_pi_work_order_revision_id
-              - external_pi_work_order_revision_hash
-              - external_pi_revision_sequence
-              - run_id
-              - run_manifest_hash
-              - run_cell_id
-              - cell_key
-              - training_task_spec_id
-              - training_task_spec_hash
-              - provider_payload_id
-              - provider_payload_hash
-              - head_acknowledgement_inbox_id
-              - attempt_sequence
-              - workflow_business_key
-              - workflow_request_hash
-              - execution_mode
-              - provenance
-              - provider_idempotency_key
-              - lifecycle_state
-              - state_version
-              - terminal_reason_code
-              - external_job_ref
-              - external_job_ref_hash
-              - created_at
-              - updated_at
-              - terminal_at
+            required: ["execution_attempt_id","external_pi_implementation_project_id","external_pi_validation_cycle_id","external_pi_branch_id","external_pi_work_order_revision_id","external_pi_work_order_revision_hash","external_pi_revision_sequence","run_id","run_manifest_hash","run_cell_id","cell_key","training_task_spec_id","training_task_spec_hash","provider_payload_id","provider_payload_hash","head_acknowledgement_inbox_id","attempt_sequence","workflow_business_key","workflow_request_hash","execution_mode","provenance","provider_idempotency_key","lifecycle_state","state_version","terminal_reason_code","external_job_ref","external_job_ref_hash","created_at","updated_at","terminal_at"]
             properties:
               execution_attempt_id:
-                type: string
+                type: "string"
                 minLength: 1
               external_pi_implementation_project_id:
-                type: string
+                type: "string"
                 minLength: 1
               external_pi_validation_cycle_id:
-                type: string
+                type: "string"
                 minLength: 1
               external_pi_branch_id:
-                type: string
+                type: "string"
                 minLength: 1
               external_pi_work_order_revision_id:
-                type: string
+                type: "string"
                 minLength: 1
               external_pi_work_order_revision_hash:
-                type: string
-                pattern: '^sha256:[0-9a-f]{64}$'
+                type: "string"
+                pattern: "^sha256:[0-9a-f]{64}$"
               external_pi_revision_sequence:
-                type: integer
+                type: "integer"
                 minimum: 1
                 maximum: 2147483647
               run_id:
-                type: string
+                type: "string"
                 minLength: 1
               run_manifest_hash:
-                type: string
-                pattern: '^sha256:[0-9a-f]{64}$'
+                type: "string"
+                pattern: "^sha256:[0-9a-f]{64}$"
               run_cell_id:
-                type: string
+                type: "string"
                 minLength: 1
               cell_key:
-                type: string
+                type: "string"
                 minLength: 1
               training_task_spec_id:
-                type: string
+                type: "string"
                 minLength: 1
               training_task_spec_hash:
-                type: string
-                pattern: '^sha256:[0-9a-f]{64}$'
+                type: "string"
+                pattern: "^sha256:[0-9a-f]{64}$"
               provider_payload_id:
-                type: string
+                type: "string"
                 minLength: 1
               provider_payload_hash:
-                type: string
-                pattern: '^sha256:[0-9a-f]{64}$'
+                type: "string"
+                pattern: "^sha256:[0-9a-f]{64}$"
               head_acknowledgement_inbox_id:
-                type: string
+                type: "string"
                 minLength: 1
               attempt_sequence:
-                type: integer
+                type: "integer"
                 minimum: 1
                 maximum: 2147483647
               workflow_business_key:
-                type: string
+                type: "string"
                 minLength: 1
               workflow_request_hash:
-                type: string
-                pattern: '^sha256:[0-9a-f]{64}$'
+                type: "string"
+                pattern: "^sha256:[0-9a-f]{64}$"
               execution_mode:
-                type: string
-                enum:
-                  - simulation
-                  - real_provider
+                type: "string"
+                enum: ["simulation","real_provider"]
               provenance:
-                type: string
-                enum:
-                  - non_production_fake_provider
-                  - real_provider
+                type: "string"
+                enum: ["non_production_fake_provider","real_provider"]
               provider_idempotency_key:
-                type: string
+                type: "string"
                 minLength: 1
               lifecycle_state:
-                type: string
-                enum:
-                  - prepared
-                  - submitted
-                  - running
-                  - succeeded
-                  - failed
-                  - cancelled
+                type: "string"
+                enum: ["prepared","submitted","running","succeeded","failed","cancelled"]
               state_version:
-                type: integer
+                type: "integer"
                 minimum: 0
                 maximum: 2147483647
               terminal_reason_code:
                 anyOf:
-                  - type: string
-                    enum:
-                      - simulation_succeeded
-                      - simulation_failed
-                      - operator_cancelled
-                      - provider_response_invalid
-                      - real_provider_succeeded
-                      - real_provider_failed
-                      - real_provider_timeout
-                      - real_provider_cleanup_unverified
-                  - type: 'null'
+                  -
+                    type: "string"
+                    enum: ["simulation_succeeded","simulation_failed","operator_cancelled","provider_response_invalid","real_provider_succeeded","real_provider_failed","real_provider_timeout","real_provider_cleanup_unverified"]
+                  -
+                    type: "null"
               external_job_ref:
                 anyOf:
-                  - type: object
+                  -
+                    type: "object"
                     additionalProperties: false
-                    required:
-                      - ref_type
-                      - ref_id
+                    required: ["ref_type","ref_id"]
                     properties:
                       ref_type:
-                        type: string
-                        const: fake_aliyun_pai_dlc_job
+                        type: "string"
+                        const: "fake_aliyun_pai_dlc_job"
                       ref_id:
-                        type: string
+                        type: "string"
                         minLength: 1
-                  - type: object
+                  -
+                    type: "object"
                     additionalProperties: false
-                    required:
-                      - ref_type
-                      - job_id
-                      - region_id_hash
+                    required: ["ref_type","job_id","region_id_hash"]
                     properties:
                       ref_type:
-                        type: string
-                        const: aliyun_pai_dlc_job
+                        type: "string"
+                        const: "aliyun_pai_dlc_job"
                       job_id:
-                        type: string
+                        type: "string"
                         minLength: 1
                       region_id_hash:
-                        type: string
-                        pattern: '^sha256:[0-9a-f]{64}$'
-                  - type: 'null'
+                        type: "string"
+                        pattern: "^sha256:[0-9a-f]{64}$"
+                  -
+                    type: "object"
+                    additionalProperties: false
+                    required: ["ref_type","job_id","namespace_hash"]
+                    properties:
+                      ref_type:
+                        const: "hf_jobs_job"
+                      job_id:
+                        type: "string"
+                        pattern: "^[A-Za-z0-9_-]{1,256}$"
+                      namespace_hash:
+                        type: "string"
+                        pattern: "^sha256:[0-9a-f]{64}$"
+                  -
+                    type: "null"
               external_job_ref_hash:
                 anyOf:
-                  - type: string
-                    pattern: '^sha256:[0-9a-f]{64}$'
-                  - type: 'null'
+                  -
+                    type: "string"
+                    pattern: "^sha256:[0-9a-f]{64}$"
+                  -
+                    type: "null"
               created_at:
-                type: string
+                type: "string"
                 minLength: 1
               updated_at:
-                type: string
+                type: "string"
                 minLength: 1
               terminal_at:
                 anyOf:
-                  - type: string
+                  -
+                    type: "string"
                     minLength: 1
-                  - type: 'null'
+                  -
+                    type: "null"
             allOf:
-              - oneOf:
-                  - type: object
+              -
+                oneOf:
+                  -
+                    type: "object"
                     properties:
                       execution_mode:
-                        type: string
-                        const: simulation
+                        type: "string"
+                        const: "simulation"
                       provenance:
-                        type: string
-                        const: non_production_fake_provider
+                        type: "string"
+                        const: "non_production_fake_provider"
                       external_job_ref:
                         anyOf:
-                          - type: object
+                          -
+                            type: "object"
                             additionalProperties: false
-                            required:
-                              - ref_type
-                              - ref_id
+                            required: ["ref_type","ref_id"]
                             properties:
                               ref_type:
-                                type: string
-                                const: fake_aliyun_pai_dlc_job
+                                type: "string"
+                                const: "fake_aliyun_pai_dlc_job"
                               ref_id:
-                                type: string
+                                type: "string"
                                 minLength: 1
-                          - type: 'null'
+                          -
+                            type: "null"
                       terminal_reason_code:
                         anyOf:
-                          - type: string
-                            enum:
-                              - simulation_succeeded
-                              - simulation_failed
-                              - operator_cancelled
-                              - provider_response_invalid
-                          - type: 'null'
-                  - type: object
+                          -
+                            type: "string"
+                            enum: ["simulation_succeeded","simulation_failed","operator_cancelled","provider_response_invalid"]
+                          -
+                            type: "null"
+                  -
+                    type: "object"
                     properties:
                       execution_mode:
-                        type: string
-                        const: real_provider
+                        type: "string"
+                        const: "real_provider"
                       provenance:
-                        type: string
-                        const: real_provider
+                        type: "string"
+                        const: "real_provider"
                       external_job_ref:
                         anyOf:
-                          - type: object
+                          -
+                            type: "object"
                             additionalProperties: false
-                            required:
-                              - ref_type
-                              - job_id
-                              - region_id_hash
+                            required: ["ref_type","job_id","region_id_hash"]
                             properties:
                               ref_type:
-                                type: string
-                                const: aliyun_pai_dlc_job
+                                type: "string"
+                                const: "aliyun_pai_dlc_job"
                               job_id:
-                                type: string
+                                type: "string"
                                 minLength: 1
                               region_id_hash:
-                                type: string
-                                pattern: '^sha256:[0-9a-f]{64}$'
-                          - type: 'null'
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                          -
+                            type: "object"
+                            additionalProperties: false
+                            required: ["ref_type","job_id","namespace_hash"]
+                            properties:
+                              ref_type:
+                                const: "hf_jobs_job"
+                              job_id:
+                                type: "string"
+                                pattern: "^[A-Za-z0-9_-]{1,256}$"
+                              namespace_hash:
+                                type: "string"
+                                pattern: "^sha256:[0-9a-f]{64}$"
+                          -
+                            type: "null"
                       terminal_reason_code:
                         anyOf:
-                          - type: string
-                            enum:
-                              - real_provider_succeeded
-                              - real_provider_failed
-                              - operator_cancelled
-                              - real_provider_timeout
-                              - real_provider_cleanup_unverified
-                              - provider_response_invalid
-                          - type: 'null'
+                          -
+                            type: "string"
+                            enum: ["real_provider_succeeded","real_provider_failed","operator_cancelled","real_provider_timeout","real_provider_cleanup_unverified","provider_response_invalid"]
+                          -
+                            type: "null"
         replayed:
-          type: boolean
+          type: "boolean"
 
     PaperImplementationSemanticV2ErrorResponse:
       type: object

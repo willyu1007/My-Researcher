@@ -101,10 +101,21 @@
 - Exit criteria: no runtime import of Aliyun code; HF transport tests (fakes) cover lost create response, duplicate-label refusal, spec mismatch, non-completed collect, missing/oversized/non-canonical result, binding mismatch, namespace mismatch, revoked/expired reservation before token read; historical rows still validate; drift, typechecks, relational lanes and the full suites green.
 - Verification: `hf-transport-contract`.
 - Recovery: flags stay off; each sub-run is a separate commit; revert the commit.
+- Result: done (3a `fb5e37fa`, 3b this checkpoint). Review fixes on top of Codex: flattened external-ref `anyOf` for fastify serializers; write-time manifest validation by tuple; scientific-validation provenance and lineage checks admitted the HF tuple/ref (HF results could not have become evidence otherwise); refusals before the first HF call settle at zero.
 
-### Phase 4 — HF assets, bundle creation and canary workload (provisional)
-- Outcome: A default-off route creates and freezes HF execution bundles; EF dataset/model assets pinned to HF revisions; preregistered `ag_news` accuracy protocol; LoRA workload emits a schema-valid source-bound result at tiny local scale.
+### Phase 4 — Asset authoring routes, fine-tuning benchmark roles and canary workload
+- Outcome: The product can author every EF v2 asset and HF execution bundle through default-off routes; benchmarks accept a training/evaluation dataset pair; the `ag_news` LoRA canary workload and its authority templates exist and are verified locally without HF compute or named-local writes.
+- Approach: One Codex run for routes/roles/templates, then the Python workload; local tiny-model run by Claude.
+- Planned changes:
+  1. Asset authoring routes behind a new flag: create/update draft, freeze, append lifecycle event, create readiness attestation (wrapping `ExperimentFoundationV2Service`), and ExecutionBundle draft/freeze (wrapping `ExperimentFoundationExecutionBundleV2Service`); OpenAPI and cutover-guard coverage.
+  2. Dataset roles `training_examples` and `evaluation_examples`; Benchmark accepts either `corpus` + `query_workload` or `training_examples` + `evaluation_examples` (additive).
+  3. Workload `workloads/hf-ag-news-lora-canary/`: reads the source binding and mounted inputs (public `ag_news` and `Qwen/Qwen2.5-0.5B-Instruct` pinned by commit), selects deterministic 2k/1k subsets, runs zero-shot or LoRA per cell parameter, emits `result.json` with one integer `exact_match_accuracy_ppm` observation in canonical JSON (integers avoid Python/JS float formatting drift).
+  4. Authority templates for the canary (data policies, datasets with `hf://` source identities, metric, benchmark, preregistered protocol: LoRA cell vs base cell, support ≥ +20,000 ppm, contradiction ≤ −20,000 ppm, three decisions, bundle v3) with commit placeholders filled in Phase 5; a test that the templates freeze cleanly through the in-memory services.
+- Affected boundaries / entry points: new EF routes and flag, dataset role enum and benchmark binding check, `workloads/`, OpenAPI, env contract.
+- Dependencies: Phase 3.
+- Exit criteria: routes covered by integration tests; templates freeze in-memory; workload unit tests pass and a tiny-model local run emits a result accepted by the scientific-source verification.
 - Verification: `canary-workload-local`.
+- Recovery: flag stays off; revert the commit.
 
 ### Phase 5 — Real acceptance (provisional)
 - Outcome: After top-up, a `cpu-basic` smoke job, then the two-cell canary reaches Claim/Dossier inside the envelope; replay creates zero rows; an out-of-envelope submit is refused.

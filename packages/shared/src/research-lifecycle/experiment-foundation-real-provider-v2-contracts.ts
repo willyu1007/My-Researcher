@@ -1,7 +1,4 @@
 import type {
-  ExperimentFoundationAliyunPaiDlcExecutionProfileV2,
-} from './experiment-foundation-cloud-preflight-v2-contracts.js';
-import type {
   ExperimentFoundationV2ExactAssetRevisionRef,
 } from './experiment-foundation-v2-contracts.js';
 import {
@@ -46,11 +43,13 @@ export interface ExperimentFoundationAliyunWorkloadBindingV2 {
   output_uri_prefix: string;
 }
 
-export interface ExperimentFoundationAliyunRealProviderProfileV2
-  extends Omit<
-    ExperimentFoundationAliyunPaiDlcExecutionProfileV2,
-    'schema_version' | 'resource_binding'
-  > {
+export interface ExperimentFoundationAliyunRealProviderProfileV2 {
+  region_id: string;
+  workspace_id: string;
+  image_uri: string;
+  job_type: 'PyTorchJob';
+  job_spec_type: 'Worker';
+  pod_count: 1;
   schema_version: typeof EXPERIMENT_FOUNDATION_REAL_PROVIDER_PROFILE_SCHEMA_V2;
   resource_binding:
     | {
@@ -123,6 +122,18 @@ export interface ExperimentFoundationAliyunRealProviderCreateJobRequestV2
 
 export const EXPERIMENT_FOUNDATION_REAL_PROVIDER_REASON_CODES_V2 = [
   'EF_V2_REAL_PROVIDER_INTAKE_DISABLED',
+  'EXECUTION_AUTHORIZATION_NOT_FOUND',
+  'EXECUTION_AUTHORIZATION_AMBIGUOUS',
+  'EXECUTION_AUTHORIZATION_REVOKED',
+  'EXECUTION_AUTHORIZATION_EXPIRED',
+  'EXECUTION_AUTHORIZATION_FLAVOR_NOT_ALLOWED',
+  'EXECUTION_AUTHORIZATION_TIMEOUT_EXCEEDED',
+  'EXECUTION_AUTHORIZATION_CONCURRENCY_EXCEEDED',
+  'EXECUTION_AUTHORIZATION_CEILING_EXCEEDED',
+  'EXECUTION_RESERVATION_NOT_ACTIVE',
+  'EXECUTION_RESERVATION_NOT_FOUND',
+  'EXECUTION_RESERVATION_CONFLICT',
+  'EXECUTION_FLAVOR_PRICE_UNKNOWN',
   'EXECUTION_BUNDLE_INVALID',
   'EXECUTION_BUNDLE_CONFLICT',
   'EXECUTION_BUNDLE_NOT_READY',

@@ -55,6 +55,13 @@ Phase 1 census at `5c6392bf` (paths relative to repo root; `svc/` = `apps/backen
 - `admitAndReserveExecutionAuthorizationV2(transaction, input)` is the reusable core; admission order is revoked → expired → flavor → timeout → concurrency → ceiling.
 - Routes (flag `EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED`, default off): issue, revoke, read, list by implementation project. No reservation endpoint.
 
+## HF provider composition (Phase 3, landed)
+- Intake finds the single non-revoked authorization for the implementation project (none / more than one → refusal), prices the flavor from `GET /api/jobs/hardware`, and reserves per attempt inside the attempt-insert transaction.
+- Product profile: namespace from the authorization, flavor from the TaskSpec (`cpu-basic` default), timeout from the TaskSpec retry snapshot, output repo from `EXPERIMENT_FOUNDATION_V2_HF_JOBS_OUTPUT_REPO`, fixed mount paths, `HF_TOKEN` secret, `huggingface_hub==2.2.0`. The profile is resolved once per run, so both cells share one flavor.
+- The worker checks the reservation and authorization before a submit reaches the transport; sync/reconcile/collect/cancel stay allowed after revocation. Terminal transitions settle the reservation: billable minutes from HF `startedAt`/`finishedAt` when known, zero for refusals before the first HF call, otherwise the reserved amount.
+- Composition is lazy: app startup builds the HF transport and price source only when intake or drain flags are on, and no token is read until an HF call needs it.
+- Historical PAI rows keep read/validation support; the simulation provider keeps its `FakeAliyun*` identities; the collected-handoff record kind string stays `AliyunPaiDlcCollectedResultEnvelope` because it is part of stored hashes.
+
 ## HF Jobs HTTP contract (huggingface_hub 2.2.0 source, 2026-10-23)
 
 | Operation | Request | Notes |

@@ -33,9 +33,10 @@ import {
 import type {
   ExperimentFoundationScientificValidationV2Protocol,
 } from '../repositories/experiment-foundation-scientific-validation-v2.repository.js';
-import type {
-  ExperimentFoundationRealProviderCollectSuccessV2,
-} from './experiment-foundation-aliyun-real-provider-v2-transport.js';
+import {
+  COLLECTED_RESULT_ENVELOPE_RECORD_KIND_V1,
+  type ExperimentFoundationRealProviderCollectSuccessV2,
+} from './experiment-foundation-provider-result-v1.js';
 
 export const EXPERIMENT_FOUNDATION_SCIENTIFIC_RESULT_PARSER_VERSION_V1 =
   'scientific_result_parser@v1' as const;
@@ -231,7 +232,7 @@ function verifyHandoff(
     throw handoffConflict('Validated result handoff is no longer parseable.', error);
   }
   const contentHash = serverHashExperimentV2SemanticContent({
-    record_kind: 'AliyunPaiDlcCollectedResultEnvelope',
+    record_kind: COLLECTED_RESULT_ENVELOPE_RECORD_KIND_V1,
     schema_version: 'v1',
     hash_profile: EXPERIMENT_FOUNDATION_REAL_PROVIDER_CONTROL_HASH_PROFILE_V2,
     content: envelope,

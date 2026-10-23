@@ -1,3 +1,7 @@
+import type { HfJobsRealProviderProfileV1, HfJobsProviderPayloadV1 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-hf-jobs-provider-v1-contracts';
+import type { ExperimentFoundationExecutionAuthorizationV2 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-execution-authorization-v2-contracts';
+import type { ExperimentFoundationExecutionAuthorizationV2Repository, ExecutionAuthorizationConstraintReasonV2 } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
+import { ExperimentFoundationExecutionAuthorizationV2RepositoryConstraintError } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
 import type {
   ExecutionAttemptV2,
   StartRealProviderExecutionV2Request,
@@ -6,7 +10,6 @@ import type {
 import {
   EXPERIMENT_FOUNDATION_REAL_PROVIDER_CONTROL_HASH_PROFILE_V2,
   EXPERIMENT_FOUNDATION_REAL_PROVIDER_PAYLOAD_HASH_PROFILE_V2,
-  type ExperimentFoundationAliyunRealProviderProfileV2,
   type ExperimentFoundationExecutionBundleRevisionV2,
   type ExperimentFoundationRealProviderPayloadV2,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts';
@@ -34,8 +37,8 @@ import {
   createProviderCommandV2Record,
 } from './experiment-foundation-execution-v2-service.js';
 import {
-  ExperimentFoundationRealProviderPayloadV2Service,
-} from './experiment-foundation-real-provider-payload-v2-service.js';
+  ExperimentFoundationHfJobsPayloadV1Service,
+} from './experiment-foundation-hf-jobs-payload-v1-service.js';
 
 export interface ExperimentFoundationRealProviderExecutionBundleResolverV2 {
   resolveActiveReadyExact(input: {
@@ -46,13 +49,16 @@ export interface ExperimentFoundationRealProviderExecutionBundleResolverV2 {
 
 export interface ExperimentFoundationRealProviderIntakeV2ServiceOptions {
   repository: ExperimentFoundationExecutionV2Repository;
+  authorizationRepository: ExperimentFoundationExecutionAuthorizationV2Repository;
+  priceSource: (flavor: string) => Promise<number | null>;
   cycleClosureLookup: PaperImplementationValidationCycleClosureV2Lookup;
   executionBundleResolver: ExperimentFoundationRealProviderExecutionBundleResolverV2;
   profileResolver: (
     prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite,
-  ) => Promise<ExperimentFoundationAliyunRealProviderProfileV2>;
+    authorization: ExperimentFoundationExecutionAuthorizationV2,
+  ) => Promise<HfJobsRealProviderProfileV1>;
   intakeEnabled: () => boolean;
-  payloadService?: ExperimentFoundationRealProviderPayloadV2Service;
+  payloadService?: ExperimentFoundationHfJobsPayloadV1Service;
   now?: () => string;
   idGenerator?: (kind: 'payload' | 'attempt' | 'event' | 'command') => string;
 }
@@ -61,6 +67,9 @@ type ExperimentFoundationRealProviderIntakeV2IdKind =
   'payload' | 'attempt' | 'event' | 'command';
 
 type ExperimentFoundationRealProviderIntakeV2ReasonCode =
+  | ExecutionAuthorizationConstraintReasonV2
+  | 'EXECUTION_AUTHORIZATION_AMBIGUOUS'
+  | 'EXECUTION_FLAVOR_PRICE_UNKNOWN'
   | 'EF_V2_REAL_PROVIDER_INTAKE_DISABLED'
   | 'REAL_PROVIDER_TUPLE_INVALID'
   | 'EXECUTION_SCOPE_DRIFT'
@@ -78,23 +87,27 @@ export class ExperimentFoundationRealProviderIntakeV2Error extends Error {
 
 export class ExperimentFoundationRealProviderIntakeV2Service {
   private readonly repository: ExperimentFoundationExecutionV2Repository;
+  private readonly authorizationRepository: ExperimentFoundationExecutionAuthorizationV2Repository;
+  private readonly priceSource: ExperimentFoundationRealProviderIntakeV2ServiceOptions['priceSource'];
   private readonly cycleClosureLookup: PaperImplementationValidationCycleClosureV2Lookup;
   private readonly executionBundleResolver: ExperimentFoundationRealProviderExecutionBundleResolverV2;
   private readonly profileResolver: ExperimentFoundationRealProviderIntakeV2ServiceOptions['profileResolver'];
   private readonly intakeEnabled: () => boolean;
-  private readonly payloadService: ExperimentFoundationRealProviderPayloadV2Service;
+  private readonly payloadService: ExperimentFoundationHfJobsPayloadV1Service;
   private readonly now: () => string;
   private readonly idGenerator:
     ExperimentFoundationRealProviderIntakeV2ServiceOptions['idGenerator'];
 
   constructor(options: ExperimentFoundationRealProviderIntakeV2ServiceOptions) {
     this.repository = options.repository;
+    this.authorizationRepository = options.authorizationRepository;
+    this.priceSource = options.priceSource;
     this.cycleClosureLookup = options.cycleClosureLookup;
     this.executionBundleResolver = options.executionBundleResolver;
     this.profileResolver = options.profileResolver;
     this.intakeEnabled = options.intakeEnabled;
     this.payloadService = options.payloadService
-      ?? new ExperimentFoundationRealProviderPayloadV2Service();
+      ?? new ExperimentFoundationHfJobsPayloadV1Service();
     this.now = options.now ?? (() => new Date().toISOString());
     this.idGenerator = options.idGenerator;
   }
@@ -150,7 +163,17 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         'A closed ValidationCycle cannot start real-provider execution.',
       );
     }
-    const profile = await this.profileResolver(prerequisite);
+    const authorizations = (await this.authorizationRepository.listByImplementationProject(
+      prerequisite.implementation_project_id,
+    )).map((item) => item.authorization).filter((authorization) => (
+      authorization.provider === 'hf_jobs' && authorization.revoked_at === null
+    ));
+    if (authorizations.length !== 1) {
+      throw intakeError(authorizations.length === 0
+        ? 'EXECUTION_AUTHORIZATION_NOT_FOUND' : 'EXECUTION_AUTHORIZATION_AMBIGUOUS',
+      'Intake requires exactly one non-revoked HF Jobs execution authorization.');
+    }
+    const authorization = authorizations[0]!;
     const exactBundleRef = prerequisite.cells[0]!.task_spec.execution_bundle;
     const frozenBundle = await this.executionBundleResolver.resolveActiveReadyExact({
       execution_bundle_revision_id: exactBundleRef.execution_bundle_revision_id,
@@ -168,7 +191,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         readiness_attestation_id: prerequisite.readiness.readiness_attestation_id,
         readiness_attestation_hash: prerequisite.readiness.readiness_attestation_hash,
         execution_bundle: exactBundleRef,
-        provider_profile_schema: profile.schema_version,
+        provider_profile_schema: 'HfJobsRealProviderProfile@v1',
       },
     );
     const existing = await this.repository.listRunAttempts(runId);
@@ -179,7 +202,16 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     const events: ExperimentFoundationExecutionAttemptEventV2Record[] = [];
     const commands: ExperimentFoundationProviderCommandV2Record[] = [];
 
+    const executionReservations = [];
     for (const cell of cells) {
+      const profile = await this.profileResolver({ ...prerequisite, cells: [cell] }, authorization);
+      if (profile.namespace !== authorization.provider_namespace) {
+        throw intakeError('REAL_PROVIDER_TUPLE_INVALID', 'HF profile namespace must match its authorization.');
+      }
+      const price = await this.priceSource(profile.flavor);
+      if (price === null || !Number.isSafeInteger(price) || price <= 0) {
+        throw intakeError('EXECUTION_FLAVOR_PRICE_UNKNOWN', 'HF flavor has no integer per-minute price.');
+      }
       const priorAttempts = existing.filter(
         (attempt) => attempt.run_cell_id === cell.run_cell.run_cell_id,
       );
@@ -278,6 +310,8 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         cancellationReason: null,
         now,
       });
+      executionReservations.push({ authorization_id: authorization.authorization_id, execution_attempt_id: attemptId,
+        flavor: profile.flavor, unit_cost_micro_usd_per_minute: price, timeout_seconds: profile.timeout_seconds, now });
       payloads.push(payload);
       attempts.push(attempt);
       events.push(event);
@@ -295,12 +329,16 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
           prerequisite.head_acknowledgement.event_payload_hash,
         expected_readiness_attestation_id: prerequisite.readiness.readiness_attestation_id,
         expected_readiness_attestation_hash: prerequisite.readiness.readiness_attestation_hash,
+        execution_reservations: executionReservations.map((request) => ({ ...request, now: this.now() })),
         payloads,
         attempts,
         events,
         commands,
       });
     } catch (error) {
+      if (error instanceof ExperimentFoundationExecutionAuthorizationV2RepositoryConstraintError) {
+        throw intakeError(error.reasonCode, error.message);
+      }
       if (error instanceof ExperimentFoundationExecutionV2ConstraintError) {
         throw intakeError(
           error.reasonCode === 'EXECUTION_ATTEMPT_STATE_CONFLICT'
@@ -444,16 +482,16 @@ function intakeError(
 
 function toRealProviderPayload(
   record: ExperimentFoundationProviderPayloadV2Record,
-): ExperimentFoundationRealProviderPayloadV2 {
+): HfJobsProviderPayloadV1 | ExperimentFoundationRealProviderPayloadV2 {
   if (
-    record.payload_schema !== 'AliyunPaiDlcCreateJobPayload@v1'
-    || record.adapter_identity !== 'aliyun_pai_dlc_official_sdk@v1'
+    !((record.payload_schema === 'HfJobsCreateJobPayload@v1' && record.adapter_identity === 'hf_jobs_http@v1')
+      || (record.payload_schema === 'AliyunPaiDlcCreateJobPayload@v1' && record.adapter_identity === 'aliyun_pai_dlc_official_sdk@v1'))
     || record.execution_mode !== 'real_provider'
     || record.provenance !== 'real_provider'
   ) {
     throw intakeError('REAL_PROVIDER_TUPLE_INVALID', 'Real-provider payload response tuple drifted.');
   }
-  return {
+  const wire = {
     provider_payload_id: record.id,
     materialization_key: record.materialization_key,
     run_id: record.run_id,
@@ -462,16 +500,19 @@ function toRealProviderPayload(
     cell_key: record.cell_key,
     training_task_spec_id: record.training_task_spec_id,
     training_task_spec_hash: record.training_task_spec_hash,
-    payload_schema: record.payload_schema,
-    adapter_identity: record.adapter_identity,
-    execution_mode: 'real_provider',
-    provenance: 'real_provider',
+    execution_mode: 'real_provider' as const,
+    provenance: 'real_provider' as const,
     provider_profile_version: record.provider_profile_version,
-    redacted_manifest: record.redacted_manifest as ExperimentFoundationRealProviderPayloadV2['redacted_manifest'],
     payload_hash: record.payload_hash,
     payload_byte_size: record.payload_byte_size,
     created_at: record.created_at,
   };
+  // Only replay reaches the historical tuple; new materialization is always HF.
+  return record.payload_schema === 'HfJobsCreateJobPayload@v1'
+    ? { ...wire, payload_schema: record.payload_schema, adapter_identity: 'hf_jobs_http@v1',
+      redacted_manifest: record.redacted_manifest as HfJobsProviderPayloadV1['redacted_manifest'] }
+    : { ...wire, payload_schema: 'AliyunPaiDlcCreateJobPayload@v1', adapter_identity: 'aliyun_pai_dlc_official_sdk@v1',
+      redacted_manifest: record.redacted_manifest as ExperimentFoundationRealProviderPayloadV2['redacted_manifest'] };
 }
 
 function toRealProviderAttempt(
@@ -480,18 +521,16 @@ function toRealProviderAttempt(
   if (record.execution_mode !== 'real_provider' || record.provenance !== 'real_provider') {
     throw intakeError('REAL_PROVIDER_TUPLE_INVALID', 'Real-provider Attempt response tuple drifted.');
   }
-  const externalJobRef = record.external_job_ref === null ? null : {
-    ref_type: 'aliyun_pai_dlc_job' as const,
-    job_id: record.external_job_ref,
-    region_id_hash: record.external_job_ref_region_hash!,
-  };
-  if (
-    (externalJobRef === null && record.external_job_ref_hash !== null)
-    || (externalJobRef !== null && (
-      record.external_job_ref_type !== 'aliyun_pai_dlc_job'
-      || !record.external_job_ref_region_hash
-    ))
-  ) {
+  const externalJobRef = record.external_job_ref === null ? null
+    : record.external_job_ref_type === 'hf_jobs_job' && record.external_job_ref_namespace_hash
+      ? { ref_type: 'hf_jobs_job' as const, job_id: record.external_job_ref,
+        namespace_hash: record.external_job_ref_namespace_hash }
+      : record.external_job_ref_type === 'aliyun_pai_dlc_job' && record.external_job_ref_region_hash
+        ? { ref_type: 'aliyun_pai_dlc_job' as const, job_id: record.external_job_ref,
+          region_id_hash: record.external_job_ref_region_hash }
+        : null;
+  if ((record.external_job_ref !== null && externalJobRef === null)
+    || (externalJobRef === null && record.external_job_ref_hash !== null)) {
     throw intakeError('REAL_PROVIDER_TUPLE_INVALID', 'Real-provider external job ref is partial.');
   }
   return {

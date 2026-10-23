@@ -1,3 +1,4 @@
+import type { ExecutionAuthorizationReserveInputV2 } from './experiment-foundation-execution-authorization-v2.repository.js';
 import type {
   ExperimentFoundationExecutableTrainingTaskSpecV2,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts';
@@ -243,6 +244,7 @@ export interface ExperimentFoundationExecutionV2StartInput {
   expected_head_acknowledgement_payload_hash: string;
   expected_readiness_attestation_id: string;
   expected_readiness_attestation_hash: string;
+  execution_reservations?: ExecutionAuthorizationReserveInputV2[];
   payloads: ExperimentFoundationProviderPayloadV2Record[];
   attempts: ExperimentFoundationExecutionAttemptV2Record[];
   events: ExperimentFoundationExecutionAttemptEventV2Record[];
@@ -326,6 +328,7 @@ export interface ExperimentFoundationExecutionV2CommitCommandOutcomeInput {
   response_hash: string;
   command_terminal_error_code?: string;
   expected_attempt_state_version: number;
+  billable_time?: ExperimentFoundationBillableTimeV2;
   next_attempt: ExperimentFoundationExecutionAttemptV2Record;
   event: ExperimentFoundationExecutionAttemptEventV2Record;
   next_command?: ExperimentFoundationProviderCommandV2Record;
@@ -363,6 +366,7 @@ export interface ExperimentFoundationExecutionV2PrepareCollectionInput {
   response_hash: string;
   committed_at: string;
   expected_attempt_state_version: number;
+  billable_time?: ExperimentFoundationBillableTimeV2;
   next_attempt: ExperimentFoundationExecutionAttemptV2Record;
   succeeded_event: ExperimentFoundationExecutionAttemptEventV2Record;
   collection: ExperimentFoundationCollectionAttemptV2Record;
@@ -494,3 +498,6 @@ export interface ExperimentFoundationExecutionV2Repository {
   ): Promise<ExperimentFoundationCollectionAttemptV2Record>;
 
 }
+
+/** Internal provider observations; never part of a hashed manifest or outcome hash. */
+export interface ExperimentFoundationBillableTimeV2 { started_at: string; finished_at: string }

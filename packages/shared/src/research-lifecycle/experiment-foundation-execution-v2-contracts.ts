@@ -388,7 +388,7 @@ export interface StartRealProviderExecutionV2Response {
   run_id: string;
   run_manifest_hash: string;
   business_idempotency_key: string;
-  provider_payloads: ExperimentFoundationRealProviderPayloadV2[];
+  provider_payloads: Array<ExperimentFoundationRealProviderPayloadV2 | HfJobsProviderPayloadV1>;
   execution_attempts: ExecutionAttemptV2[];
   replayed: boolean;
 }
@@ -1084,7 +1084,7 @@ export const startRealProviderExecutionV2ResponseSchema = {
     provider_payloads: {
       type: 'array',
       minItems: 1,
-      items: experimentFoundationRealProviderPayloadV2Schema,
+      items: { anyOf: [experimentFoundationRealProviderPayloadV2Schema, hfJobsProviderPayloadV1Schema] },
     },
     execution_attempts: { type: 'array', minItems: 1, items: executionAttemptV2Schema },
     replayed: { type: 'boolean' },

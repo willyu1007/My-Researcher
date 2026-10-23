@@ -93,3 +93,16 @@ function expired(authorization: ExperimentFoundationExecutionAuthorizationV2, no
 export function assertSafeInteger(value: number, minimum: number): void {
   if (!Number.isSafeInteger(value) || value < minimum) throw new RangeError('Expected a safe integer in range.');
 }
+
+/** Round billable duration up to minutes, capped by the frozen reservation. */
+export function settledExecutionCostV2(reservation: ExperimentFoundationExecutionReservationV2,
+  time?: { started_at: string; finished_at: string }): number {
+  if (!time) return reservation.reserved_micro_usd;
+  const started = Date.parse(time.started_at);
+  const finished = Date.parse(time.finished_at);
+  if (!Number.isFinite(started) || !Number.isFinite(finished) || finished < started) {
+    return reservation.reserved_micro_usd;
+  }
+  const cost = BigInt(reservation.unit_cost_micro_usd_per_minute) * BigInt(Math.ceil((finished - started) / 60_000));
+  return Number(cost < BigInt(reservation.reserved_micro_usd) ? cost : BigInt(reservation.reserved_micro_usd));
+}

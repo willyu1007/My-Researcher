@@ -1,3 +1,4 @@
+import { createHfJobsExecutionFixture, issueHfJobsTestAuthorization } from './experiment-foundation-hf-jobs-v1-test-fixture.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -9,19 +10,21 @@ import {
   ExperimentFoundationRealProviderIntakeV2Service,
 } from './experiment-foundation-real-provider-intake-v2-service.js';
 import {
-  createRealProviderV2TestFixture,
   REAL_PROVIDER_TEST_NOW,
 } from './experiment-foundation-real-provider-v2-test-fixture.js';
 
 test('M7-04 capability-off performs zero repository writes and dependency reads', async () => {
-  const { prerequisite, bundle, profile } = createRealProviderV2TestFixture();
+  const { prerequisite, bundle, profile } = createHfJobsExecutionFixture();
   const repository = new InMemoryExperimentFoundationExecutionV2Repository({
     realProviderPrerequisites: [prerequisite],
   });
   let bundleReads = 0;
   let profileReads = 0;
+  await issueHfJobsTestAuthorization(repository.authorizationRepository);
   const service = new ExperimentFoundationRealProviderIntakeV2Service({
     repository,
+    authorizationRepository: repository.authorizationRepository,
+    priceSource: async () => 167,
     cycleClosureLookup: { isCycleClosed: async () => false },
     executionBundleResolver: {
       resolveActiveReadyExact: async () => {
@@ -49,13 +52,16 @@ test('M7-04 capability-off performs zero repository writes and dependency reads'
 });
 
 test('M7-02/03 real intake atomically creates two exact real tuples and replays without duplicates', async () => {
-  const { prerequisite, bundle, profile } = createRealProviderV2TestFixture();
+  const { prerequisite, bundle, profile } = createHfJobsExecutionFixture();
   const repository = new InMemoryExperimentFoundationExecutionV2Repository({
     realProviderPrerequisites: [prerequisite],
   });
   const counters = new Map<string, number>();
+  await issueHfJobsTestAuthorization(repository.authorizationRepository);
   const service = new ExperimentFoundationRealProviderIntakeV2Service({
     repository,
+    authorizationRepository: repository.authorizationRepository,
+    priceSource: async () => 167,
     cycleClosureLookup: { isCycleClosed: async () => false },
     executionBundleResolver: {
       resolveActiveReadyExact: async () => ({ revision: bundle }),
@@ -89,16 +95,12 @@ test('M7-02/03 real intake atomically creates two exact real tuples and replays 
     ],
   );
   assert.ok(snapshot.payloads.every((payload) => (
-    payload.payload_schema === 'AliyunPaiDlcCreateJobPayload@v1'
-    && payload.adapter_identity === 'aliyun_pai_dlc_official_sdk@v1'
+    payload.payload_schema === 'HfJobsCreateJobPayload@v1'
+    && payload.adapter_identity === 'hf_jobs_http@v1'
     && payload.execution_mode === 'real_provider'
     && payload.provenance === 'real_provider'
   )));
-  const persistedJson = JSON.stringify(snapshot.payloads);
-  assert.equal(persistedJson.includes(profile.workspace_id), false);
-  assert.equal(persistedJson.includes(bundle.revision_content.container_image.image_ref), false);
-  assert.equal(persistedJson.includes(bundle.revision_content.code_artifact.artifact_ref), false);
-  assert.equal(persistedJson.includes(profile.workload_binding.runtime_role_arn), false);
+  assert.equal(JSON.stringify(snapshot.payloads).includes('hf_TEST_ONLY'), false);
 });
 
 test('QR-2 production-default intake ids are deterministic and distinct across cells', async () => {
@@ -144,13 +146,16 @@ test('QR-2 production-default intake ids are deterministic and distinct across c
 });
 
 test('M7-05 repository rejects a mixed real payload/simulation Attempt tuple atomically', async () => {
-  const { prerequisite, bundle, profile } = createRealProviderV2TestFixture();
+  const { prerequisite, bundle, profile } = createHfJobsExecutionFixture();
   const repository = new InMemoryExperimentFoundationExecutionV2Repository({
     realProviderPrerequisites: [prerequisite],
   });
   let sequence = 0;
+  await issueHfJobsTestAuthorization(repository.authorizationRepository);
   const service = new ExperimentFoundationRealProviderIntakeV2Service({
     repository,
+    authorizationRepository: repository.authorizationRepository,
+    priceSource: async () => 167,
     cycleClosureLookup: { isCycleClosed: async () => false },
     executionBundleResolver: {
       resolveActiveReadyExact: async () => ({ revision: bundle }),
@@ -182,12 +187,15 @@ test('M7-05 repository rejects a mixed real payload/simulation Attempt tuple ato
 });
 
 async function startWithProductionDefaultIds() {
-  const { prerequisite, bundle, profile } = createRealProviderV2TestFixture();
+  const { prerequisite, bundle, profile } = createHfJobsExecutionFixture();
   const repository = new InMemoryExperimentFoundationExecutionV2Repository({
     realProviderPrerequisites: [prerequisite],
   });
+  await issueHfJobsTestAuthorization(repository.authorizationRepository);
   const service = new ExperimentFoundationRealProviderIntakeV2Service({
     repository,
+    authorizationRepository: repository.authorizationRepository,
+    priceSource: async () => 167,
     cycleClosureLookup: { isCycleClosed: async () => false },
     executionBundleResolver: {
       resolveActiveReadyExact: async () => ({ revision: bundle }),

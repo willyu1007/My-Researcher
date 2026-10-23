@@ -11,7 +11,7 @@
     "ALIBABA_CLOUD_ACCESS_KEY_ID": {
       "default": null,
       "deprecate_after": null,
-      "description": "Temporary STS AccessKey ID for the dedicated Aliyun read-only preflight identity; long-lived account credentials are not accepted by the gate.",
+      "description": "Temporary Alibaba Cloud STS AccessKey ID for operational tooling; HF Jobs execution does not consume this key.",
       "legacy": {
         "deprecated": false,
         "replaced_by": null
@@ -30,7 +30,7 @@
     "ALIBABA_CLOUD_ACCESS_KEY_SECRET": {
       "default": null,
       "deprecate_after": null,
-      "description": "Temporary STS AccessKey secret for the dedicated Aliyun read-only preflight identity.",
+      "description": "Temporary Alibaba Cloud STS AccessKey secret for operational tooling; HF Jobs execution does not consume this key.",
       "legacy": {
         "deprecated": false,
         "replaced_by": null
@@ -49,7 +49,7 @@
     "ALIBABA_CLOUD_SECURITY_TOKEN": {
       "default": null,
       "deprecate_after": null,
-      "description": "Temporary STS security token required by the dedicated Aliyun read-only preflight identity.",
+      "description": "Temporary Alibaba Cloud STS security token for operational tooling; HF Jobs execution does not consume this key.",
       "legacy": {
         "deprecated": false,
         "replaced_by": null
@@ -285,158 +285,6 @@
       "state": "active",
       "type": "string"
     },
-    "EXPERIMENT_FOUNDATION_V2_ALIYUN_CLOUD_PREFLIGHT_ENABLED": {
-      "default": false,
-      "deprecate_after": null,
-      "description": "Enable only the zero-write Aliyun PAI read-only preflight; this switch never authorizes CreateJob or scientific execution.",
-      "legacy": {
-        "deprecated": false,
-        "replaced_by": null
-      },
-      "migration": null,
-      "replacement": null,
-      "required": false,
-      "scopes": [
-        "dev"
-      ],
-      "secret": false,
-      "secret_ref": null,
-      "state": "active",
-      "type": "bool"
-    },
-    "EXPERIMENT_FOUNDATION_V2_ALIYUN_PREFLIGHT_IDENTITY_POLICY_EVIDENCE_PATH": {
-      "default": null,
-      "deprecate_after": null,
-      "description": "Repo-external JSON evidence binding the temporary preflight credential to the reviewed read-only RAM policy with explicit paidlc:CreateJob denial.",
-      "legacy": {
-        "deprecated": false,
-        "replaced_by": null
-      },
-      "migration": null,
-      "replacement": null,
-      "required": false,
-      "scopes": [
-        "dev"
-      ],
-      "secret": false,
-      "secret_ref": null,
-      "state": "active",
-      "type": "string"
-    },
-    "EXPERIMENT_FOUNDATION_V2_ALIYUN_PREFLIGHT_IDENTITY_POLICY_EVIDENCE_SHA256": {
-      "default": null,
-      "deprecate_after": null,
-      "description": "Independently supplied sha256:<lowercase-hex> digest of the exact repo-external reviewed identity-policy evidence file.",
-      "legacy": {
-        "deprecated": false,
-        "replaced_by": null
-      },
-      "migration": null,
-      "replacement": null,
-      "required": false,
-      "scopes": [
-        "dev"
-      ],
-      "secret": false,
-      "secret_ref": null,
-      "state": "active",
-      "type": "string"
-    },
-    "EXPERIMENT_FOUNDATION_V2_ALIYUN_PREFLIGHT_IMAGE_URI": {
-      "default": null,
-      "deprecate_after": null,
-      "description": "Exact runtime image reference used only for offline CreateJob request materialization.",
-      "legacy": {
-        "deprecated": false,
-        "replaced_by": null
-      },
-      "migration": null,
-      "replacement": null,
-      "required": false,
-      "scopes": [
-        "dev"
-      ],
-      "secret": false,
-      "secret_ref": null,
-      "state": "active",
-      "type": "string"
-    },
-    "EXPERIMENT_FOUNDATION_V2_ALIYUN_PREFLIGHT_REGION_ID": {
-      "default": null,
-      "deprecate_after": null,
-      "description": "Exact Aliyun region ID for the zero-write PAI cloud preflight.",
-      "legacy": {
-        "deprecated": false,
-        "replaced_by": null
-      },
-      "migration": null,
-      "replacement": null,
-      "required": false,
-      "scopes": [
-        "dev"
-      ],
-      "secret": false,
-      "secret_ref": null,
-      "state": "active",
-      "type": "string"
-    },
-    "EXPERIMENT_FOUNDATION_V2_ALIYUN_PREFLIGHT_RESOURCE_ID": {
-      "default": null,
-      "deprecate_after": null,
-      "description": "Exact DLC resource quota ID required only for exact_quota mode; it must be absent in public_resource mode.",
-      "legacy": {
-        "deprecated": false,
-        "replaced_by": null
-      },
-      "migration": null,
-      "replacement": null,
-      "required": false,
-      "scopes": [
-        "dev"
-      ],
-      "secret": false,
-      "secret_ref": null,
-      "state": "active",
-      "type": "string"
-    },
-    "EXPERIMENT_FOUNDATION_V2_ALIYUN_PREFLIGHT_RESOURCE_MODE": {
-      "default": "exact_quota",
-      "deprecate_after": null,
-      "description": "Explicit Aliyun resource selector mode for the zero-write preflight; allowed values are exact_quota and public_resource.",
-      "legacy": {
-        "deprecated": false,
-        "replaced_by": null
-      },
-      "migration": null,
-      "replacement": null,
-      "required": false,
-      "scopes": [
-        "dev"
-      ],
-      "secret": false,
-      "secret_ref": null,
-      "state": "active",
-      "type": "string"
-    },
-    "EXPERIMENT_FOUNDATION_V2_ALIYUN_PREFLIGHT_WORKSPACE_ID": {
-      "default": null,
-      "deprecate_after": null,
-      "description": "Exact PAI workspace ID inspected by the zero-write cloud preflight.",
-      "legacy": {
-        "deprecated": false,
-        "replaced_by": null
-      },
-      "migration": null,
-      "replacement": null,
-      "required": false,
-      "scopes": [
-        "dev"
-      ],
-      "secret": false,
-      "secret_ref": null,
-      "state": "active",
-      "type": "string"
-    },
     "EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED": {
       "default": false,
       "deprecate_after": null,
@@ -470,6 +318,23 @@
       "secret_ref": null,
       "state": "active",
       "type": "bool"
+    },
+    "EXPERIMENT_FOUNDATION_V2_HF_JOBS_OUTPUT_REPO": {
+      "default": null,
+      "deprecate_after": null,
+      "description": "Private HF dataset output repository (namespace/repo); required when HF Jobs real-provider intake or drain is enabled, with no default.",
+      "legacy": {
+        "deprecated": false,
+        "replaced_by": null
+      },
+      "migration": null,
+      "replacement": null,
+      "required": false,
+      "scopes": null,
+      "secret": false,
+      "secret_ref": null,
+      "state": "active",
+      "type": "string"
     },
     "EXPERIMENT_FOUNDATION_V2_PROMOTION_ENABLED": {
       "default": false,

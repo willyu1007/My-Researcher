@@ -109,7 +109,7 @@ Use explicit requirement strength.
   - Product intake: 科学结果产品命令只接受 Run/Cell、已提交 `scientific_source` 与幂等身份，不接受 metric value、统计结论或 caller-authored observation；EF 必须权威重读 exact source/collection/Attempt/Run chain 并使用冻结 parser profile 生成结果信封。
   - Result envelope: 每个 Result 直接绑定一个已提交 canonical scientific source，且至少覆盖稳定 observation identity、metric/split/value/type/unit、统计量类型、样本规模、类型化 uncertainty（或明确无 uncertainty），以及 exact collected-output/artifact、parser profile 与 derivation hash；大型原始样本与供应商 payload 只保留为 hash-bound artifact，不内嵌到结果信封。
   - Failure semantics: envelope/lineage/parser binding 无效时 collection 失败；provider collection 有效但科学解析不支持、必要统计缺失或 result schema 不满足时保留 collected/diagnostic 事实，但不得创建 `scientific_source`、ExperimentResult、validation 或 evidence。
-  - Boundary: 允许 EF 调用 PAI 等外部计算平台作为受控执行器；不允许绕过 EF 执行控制面，仅导入平台外已完成的数字、文件或运行包。
+  - Boundary: 允许 EF 调用 Hugging Face Jobs 作为真实受控执行器；不允许绕过 EF 执行控制面，仅导入平台外已完成的数字、文件或运行包。
   - Literature boundary: 文献中的公开实验数字可以保留为带来源锚点的 literature evidence/baseline context，但不能伪装成本项目运行结果或直接支撑本项目科学关闭。
 - MUST: 证据合格状态与论文科学结论是两个独立状态轴。
   - EF validation `passed` 仅表示来源、完整性、类型、协议与比较事实可被信任，不表示实验支持论文假设。

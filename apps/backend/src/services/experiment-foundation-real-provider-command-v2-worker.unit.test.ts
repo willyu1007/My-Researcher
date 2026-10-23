@@ -1,15 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import {
-  CreateJobResponse,
-  GetJobResponse,
-  ListJobsResponse,
-  StopJobResponse,
-} from '@alicloud/pai-dlc20201203';
-import {
-  canonicalizeExperimentV2Json,
-} from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
 import type {
   ScientificSourceManifestV1,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-scientific-source-v1-contracts';
@@ -17,10 +8,9 @@ import type {
 import {
   InMemoryExperimentFoundationExecutionV2Repository,
 } from '../repositories/in-memory-experiment-foundation-execution-v2-repository.js';
-import {
-  ExperimentFoundationAliyunRealProviderTransportV2,
-  type ExperimentFoundationAliyunPaiDlcSdkClientV2,
-} from './experiment-foundation-aliyun-real-provider-v2-transport.js';
+import { ExperimentFoundationHfJobsTransportV1 } from './experiment-foundation-hf-jobs-transport-v1.js';
+import { HfJobsHttpFake } from '../test-support/experiment-foundation-hf-jobs-http-fake.js';
+import { createHfJobsExecutionFixture, issueHfJobsTestAuthorization } from './experiment-foundation-hf-jobs-v1-test-fixture.js';
 import {
   createProviderCommandV2Record,
 } from './experiment-foundation-execution-v2-service.js';
@@ -35,118 +25,8 @@ import {
   ExperimentFoundationRealProviderIntakeV2Service,
 } from './experiment-foundation-real-provider-intake-v2-service.js';
 import {
-  createRealProviderV2TestFixture,
   REAL_PROVIDER_TEST_NOW,
 } from './experiment-foundation-real-provider-v2-test-fixture.js';
-
-interface FakeJob {
-  jobId: string;
-  workspaceId: string;
-  resourceId?: string;
-  displayName: string;
-  accessibility: string;
-  jobType: string;
-  userCommand: string;
-  envs: Record<string, string>;
-  dataSources: Array<{ uri?: string; mountPath?: string }>;
-  credentialConfig: NonNullable<
-    Parameters<WorkerPaiDlcSdkFake['createJobWithOptions']>[0]['credentialConfig']
-  >;
-  jobSpecs: Array<{
-    type: string;
-    image: string;
-    podCount: number;
-    resourceConfig?: { CPU?: string; memory?: string };
-    quotaId?: string;
-    ecsSpec?: string;
-  }>;
-  settings: { tags: Record<string, string> };
-  status: string;
-}
-
-class WorkerPaiDlcSdkFake {
-  createCount = 0;
-  stopCount = 0;
-  listCount = 0;
-  loseCreateResponse = false;
-  visibleAfterListCount = 0;
-  failGetJobBodies = 0;
-  initialStatus = 'Creating';
-  readonly jobs = new Map<string, FakeJob>();
-
-  readonly createJobWithOptions: ExperimentFoundationAliyunPaiDlcSdkClientV2['createJobWithOptions'] =
-    async (request) => {
-      this.createCount += 1;
-      const jobId = `job-${this.createCount}`;
-      this.jobs.set(jobId, {
-        jobId,
-        workspaceId: request.workspaceId!,
-        resourceId: request.resourceId,
-        displayName: request.displayName!,
-        accessibility: request.accessibility!,
-        jobType: request.jobType!,
-        userCommand: request.userCommand!,
-        envs: { ...(request.envs ?? {}) },
-        dataSources: (request.dataSources ?? []).map((source) => ({
-          uri: source.uri,
-          mountPath: source.mountPath,
-        })),
-        credentialConfig: request.credentialConfig!,
-        jobSpecs: request.jobSpecs!.map((spec) => ({
-          type: spec.type!,
-          image: spec.image!,
-          podCount: spec.podCount!,
-          resourceConfig: spec.resourceConfig
-            ? {
-              CPU: spec.resourceConfig.CPU,
-              memory: spec.resourceConfig.memory,
-            }
-            : undefined,
-          quotaId: spec.quotaId,
-          ecsSpec: spec.ecsSpec,
-        })),
-        settings: { tags: { ...(request.settings?.tags ?? {}) } },
-        status: this.initialStatus,
-      });
-      if (this.loseCreateResponse) throw new Error('accepted response lost');
-      return new CreateJobResponse({ statusCode: 200, body: { jobId } });
-    };
-
-  readonly listJobsWithOptions: ExperimentFoundationAliyunPaiDlcSdkClientV2['listJobsWithOptions'] =
-    async (request) => {
-      this.listCount += 1;
-      const allJobs = this.listCount > this.visibleAfterListCount
-        ? [...this.jobs.values()].map(({ jobId, displayName, status }) => ({
-          jobId, displayName, status,
-        }))
-        : [];
-      const pageNumber = request.pageNumber ?? 1;
-      const pageSize = request.pageSize ?? 50;
-      const jobs = allJobs.slice((pageNumber - 1) * pageSize, pageNumber * pageSize);
-      return new ListJobsResponse({
-        statusCode: 200,
-        body: { jobs, totalCount: allJobs.length },
-      });
-    };
-
-  readonly getJobWithOptions: ExperimentFoundationAliyunPaiDlcSdkClientV2['getJobWithOptions'] =
-    async (jobId) => {
-      if (this.failGetJobBodies > 0) {
-        this.failGetJobBodies -= 1;
-        return new GetJobResponse({ statusCode: 500 });
-      }
-      const job = this.jobs.get(jobId);
-      return new GetJobResponse({ statusCode: job ? 200 : 404, body: job });
-    };
-
-  readonly stopJobWithOptions: ExperimentFoundationAliyunPaiDlcSdkClientV2['stopJobWithOptions'] =
-    async (jobId) => {
-      this.stopCount += 1;
-      const job = this.jobs.get(jobId);
-      if (job) job.status = 'Stopped';
-      return new StopJobResponse({ statusCode: 200, body: {} });
-    };
-}
 
 test('M7-04 control drain capability-off claims nothing and performs no provider call', async () => {
   const harness = await createHarness();
@@ -169,7 +49,7 @@ test('M7-06/10 real worker converges two exact cells through durable collection 
     claimed_count: 2, completed_count: 2, released_count: 0, terminal_count: 0,
   });
   assert.equal(harness.client.createCount, 2);
-  for (const job of harness.client.jobs.values()) job.status = 'Succeeded';
+  for (const job of harness.client.jobs.values()) job.stage = 'COMPLETED';
   assert.equal((await worker.runOnce()).completed_count, 2);
   assert.equal((await worker.runOnce()).completed_count, 2);
 
@@ -177,7 +57,7 @@ test('M7-06/10 real worker converges two exact cells through durable collection 
   assert.ok(snapshot.attempts.every((attempt) => (
     attempt.lifecycle_state === 'succeeded'
     && attempt.terminal_reason_code === 'real_provider_succeeded'
-    && attempt.external_job_ref_type === 'aliyun_pai_dlc_job'
+    && attempt.external_job_ref_type === 'hf_jobs_job'
   )));
   assert.equal(snapshot.collections.length, 2);
   assert.ok(snapshot.collections.every((collection) => collection.collection_state === 'collected'));
@@ -204,7 +84,7 @@ test('P1 collection atomically appends a sealed scientific source after diagnost
     },
   });
   await worker.runOnce();
-  for (const job of harness.client.jobs.values()) job.status = 'Succeeded';
+  for (const job of harness.client.jobs.values()) job.stage = 'COMPLETED';
   await worker.runOnce();
   await worker.runOnce();
 
@@ -238,7 +118,7 @@ test('P1 failed scientific collection terminalizes without assigning a collected
     },
   });
   await worker.runOnce();
-  for (const job of harness.client.jobs.values()) job.status = 'Succeeded';
+  for (const job of harness.client.jobs.values()) job.stage = 'COMPLETED';
   await worker.runOnce();
   const failed = await worker.runOnce();
 
@@ -263,8 +143,8 @@ test('QR-2 production-default worker ids are deterministic and distinct across c
   const rightWorker = right.worker({ idGenerator: undefined });
 
   await Promise.all([leftWorker.runOnce(), rightWorker.runOnce()]);
-  for (const job of left.client.jobs.values()) job.status = 'Succeeded';
-  for (const job of right.client.jobs.values()) job.status = 'Succeeded';
+  for (const job of left.client.jobs.values()) job.stage = 'COMPLETED';
+  for (const job of right.client.jobs.values()) job.stage = 'COMPLETED';
   await Promise.all([leftWorker.runOnce(), rightWorker.runOnce()]);
   await Promise.all([leftWorker.runOnce(), rightWorker.runOnce()]);
 
@@ -318,7 +198,7 @@ test('QR-2 production-default worker ids are deterministic and distinct across c
   )));
 });
 
-test('M7-07 accepted-response loss retries discovery only and never issues a second CreateJob', async () => {
+test('M7-07 accepted-response loss retries discovery only and never issues a second HF create', async () => {
   let clock = REAL_PROVIDER_TEST_NOW;
   const harness = await createHarness({ now: () => clock });
   harness.client.loseCreateResponse = true;
@@ -341,10 +221,10 @@ test('M7-07 accepted-response loss retries discovery only and never issues a sec
   ));
 });
 
-test('M7-09 wall-clock watchdog timeout verifies StopJob cleanup before failing Attempt', async () => {
+test('M7-09 wall-clock watchdog timeout verifies HF cancel cleanup before failing Attempt', async () => {
   let clock = REAL_PROVIDER_TEST_NOW;
   const harness = await createHarness({ now: () => clock });
-  harness.client.initialStatus = 'Running';
+  harness.client.initialStatus = 'RUNNING';
   // maximumCommandAttempts=1 must NOT time a healthy job out: the watchdog is
   // wall-clock against the frozen TaskSpec timeout_seconds, not a poll count.
   const worker = harness.worker({
@@ -375,7 +255,7 @@ test('QR-3 cancel racing a Succeeded provider job defers convergence to the pend
   const worker = harness.worker();
 
   assert.equal((await worker.runOnce()).completed_count, 2);
-  for (const job of harness.client.jobs.values()) job.status = 'Succeeded';
+  for (const job of harness.client.jobs.values()) job.stage = 'COMPLETED';
 
   for (const attempt of harness.repository.snapshot().attempts) {
     const commands = await harness.repository.listAttemptCommands(attempt.id);
@@ -397,7 +277,7 @@ test('QR-3 cancel racing a Succeeded provider job defers convergence to the pend
   }
 
   // One pass claims both cancels (priority) and both reconciles: the cancels
-  // terminalize as state conflicts without StopJob, the reconciles freeze
+  // terminalize as state conflicts without HF cancel, the reconciles freeze
   // success and prepare collection.
   const race = await worker.runOnce();
   assert.equal(race.terminal_count, 2);
@@ -418,7 +298,7 @@ test('QR-3 cancel racing a Succeeded provider job defers convergence to the pend
 test('QR-3 a retryable transport error beyond the attempt cap releases inside the watchdog deadline', async () => {
   let clock = REAL_PROVIDER_TEST_NOW;
   const harness = await createHarness({ now: () => clock });
-  harness.client.initialStatus = 'Running';
+  harness.client.initialStatus = 'RUNNING';
   const worker = harness.worker({
     now: () => clock,
     maximumCommandAttempts: 1,
@@ -432,7 +312,7 @@ test('QR-3 a retryable transport error beyond the attempt cap releases inside th
   assert.equal(flaky.released_count, 2);
   assert.equal(flaky.terminal_count, 0);
 
-  for (const job of harness.client.jobs.values()) job.status = 'Succeeded';
+  for (const job of harness.client.jobs.values()) job.stage = 'COMPLETED';
   clock = '2026-07-23T00:06:30.000Z';
   assert.equal((await worker.runOnce()).completed_count, 2);
   assert.ok(harness.repository.snapshot().attempts.every(
@@ -444,6 +324,8 @@ test('M7-14 disabling intake does not stop the control drain for already committ
   const harness = await createHarness();
   const disabledIntake = new ExperimentFoundationRealProviderIntakeV2Service({
     repository: harness.repository,
+    authorizationRepository: harness.repository.authorizationRepository,
+    priceSource: async () => 167,
     cycleClosureLookup: { isCycleClosed: async () => false },
     executionBundleResolver: {
       resolveActiveReadyExact: async () => ({ revision: harness.fixture.bundle }),
@@ -526,7 +408,7 @@ function testHash(character: string): string {
 }
 
 async function createHarness(options: { now?: () => string } = {}) {
-  const fixture = createRealProviderV2TestFixture();
+  const fixture = createHfJobsExecutionFixture();
   const repository = new InMemoryExperimentFoundationExecutionV2Repository({
     realProviderPrerequisites: [fixture.prerequisite],
   });
@@ -544,8 +426,11 @@ async function createHarness(options: { now?: () => string } = {}) {
     _seed: string,
   ) => nextId(kind);
   const now = options.now ?? (() => REAL_PROVIDER_TEST_NOW);
+  await issueHfJobsTestAuthorization(repository.authorizationRepository);
   const intake = new ExperimentFoundationRealProviderIntakeV2Service({
     repository,
+    authorizationRepository: repository.authorizationRepository,
+    priceSource: async () => 167,
     cycleClosureLookup: { isCycleClosed: async () => false },
     executionBundleResolver: {
       resolveActiveReadyExact: async () => ({ revision: fixture.bundle }),
@@ -556,34 +441,8 @@ async function createHarness(options: { now?: () => string } = {}) {
     idGenerator: intakeIdGenerator,
   });
   await intake.start(fixture.prerequisite.run.run_id, 'real-worker-test');
-  const client = new WorkerPaiDlcSdkFake();
-  const transport = new ExperimentFoundationAliyunRealProviderTransportV2({
-    client,
-    resultReader: {
-      readExactResult: async ({ job_id, result_object_name }) => {
-        const index = Number(job_id.slice('job-'.length)) - 1;
-        const cell = fixture.prerequisite.cells[index]!;
-        return {
-          object_locator: `oss://redacted-results/${job_id}/${result_object_name}`,
-          canonical_result_bytes: canonicalizeExperimentV2Json({
-            result_envelope_schema: 'ExperimentFoundationProviderResultEnvelope@v1',
-            execution_bundle_revision_id:
-              cell.task_spec.execution_bundle.execution_bundle_revision_id,
-            execution_bundle_revision_hash: cell.task_spec.execution_bundle.content_hash,
-            run_id: fixture.prerequisite.run.run_id,
-            run_manifest_hash: fixture.prerequisite.run.run_manifest_hash,
-            run_cell_id: cell.run_cell.run_cell_id,
-            cell_key: cell.run_cell.cell_key,
-            training_task_spec_id: cell.task_spec.training_task_spec_id,
-            training_task_spec_hash: cell.task_spec.task_spec_hash,
-            parser_profile_version: cell.task_spec.io_snapshot.parser_profile_version,
-            parser_profile_hash: cell.task_spec.io_snapshot.parser_profile_hash,
-            outputs: { diagnostic_only: true },
-          }),
-        };
-      },
-    },
-  });
+  const client = new HfJobsHttpFake();
+  const transport = new ExperimentFoundationHfJobsTransportV1({ fetch: client.fetch, tokenProvider: client.tokenProvider });
   return {
     fixture,
     repository,
@@ -593,6 +452,7 @@ async function createHarness(options: { now?: () => string } = {}) {
     >[0]> = {}) => new ExperimentFoundationRealProviderCommandV2Worker({
       repository,
       transport,
+      authorizationRepository: repository.authorizationRepository,
       executionBundleResolver: {
         resolveActiveReadyExact: async () => ({ revision: fixture.bundle }),
       },
@@ -604,3 +464,89 @@ async function createHarness(options: { now?: () => string } = {}) {
     }),
   };
 }
+
+for (const reason of ['revoked', 'expired'] as const) {
+  test(`HF submit refuses ${reason} authorization before transport or token access`, async () => {
+    let clock = REAL_PROVIDER_TEST_NOW;
+    const harness = await createHarness({ now: () => clock });
+    const ledger = harness.repository.authorizationRepository;
+    const [current] = await ledger.listByImplementationProject('project-1');
+    assert.ok(current);
+    if (reason === 'revoked') await ledger.revoke(current.authorization.authorization_id,
+      { business_idempotency_key: 'revoke', reason: 'stop new spend' }, clock);
+    else clock = '2026-07-24T00:00:00.000Z';
+    assert.equal((await harness.worker().runOnce()).terminal_count, 2);
+    assert.equal(harness.client.tokenReads, 0);
+    assert.equal(harness.client.listCount, 0);
+    assert.equal(harness.client.createCount, 0);
+    assert.ok(harness.repository.snapshot().commands.every((command) => command.last_error_code ===
+      (reason === 'revoked' ? 'EXECUTION_AUTHORIZATION_REVOKED' : 'EXECUTION_AUTHORIZATION_EXPIRED')));
+    assert.ok(harness.repository.snapshot().attempts.every((attempt) => attempt.terminal_reason_code === 'real_provider_failed'));
+    const usage = (await ledger.get(current.authorization.authorization_id))?.usage;
+    assert.equal(usage?.active_reservation_count, 0);
+    // Refused before any HF call: no job ran, so nothing is charged against the envelope.
+    assert.equal(usage?.committed_micro_usd, 0);
+  });
+}
+
+test('HF revocation permits cancellation and collection of jobs already submitted', async () => {
+  const harness = await createHarness();
+  harness.client.initialStatus = 'RUNNING';
+  const worker = harness.worker();
+  await worker.runOnce();
+  const ledger = harness.repository.authorizationRepository;
+  const [current] = await ledger.listByImplementationProject('project-1');
+  assert.ok(current);
+  await ledger.revoke(current.authorization.authorization_id, { business_idempotency_key: 'revoke', reason: 'stop new spend' }, REAL_PROVIDER_TEST_NOW);
+  const attempt = harness.repository.snapshot().attempts[0]!;
+  await harness.repository.enqueueControlCommand({ attempt_id: attempt.id, expected_attempt_state_version: attempt.state_version,
+    command: createProviderCommandV2Record({ id: 'cancel-revoked', attempt, sequence: 3, operation: 'cancel',
+      providerIdempotencyKey: 'cancel-revoked', externalJobRef: attempt.external_job_ref,
+      collectionAttemptId: null, cancellationReason: 'operator_cancelled', now: REAL_PROVIDER_TEST_NOW }) });
+  harness.client.jobs.get('job-2')!.stage = 'COMPLETED';
+  await worker.runOnce();
+  await worker.runOnce();
+  assert.equal(harness.client.stopCount, 1);
+  assert.equal(harness.repository.snapshot().attempts[0]!.lifecycle_state, 'cancelled');
+  assert.equal(harness.repository.snapshot().collections[0]!.collection_state, 'collected');
+});
+
+test('HF terminal settlement rounds minutes, caps costs, and reserves conservatively without timestamps', async () => {
+  for (const duration of [undefined, 61_000, 7_200_000]) {
+    for (const stage of ['COMPLETED', 'ERROR', 'CANCELED'] as const) {
+      const harness = await createHarness();
+      const worker = harness.worker();
+      await worker.runOnce();
+      for (const job of harness.client.jobs.values()) {
+        job.stage = stage;
+        if (duration !== undefined) {
+          job.startedAt = REAL_PROVIDER_TEST_NOW;
+          job.finishedAt = new Date(Date.parse(REAL_PROVIDER_TEST_NOW) + duration).toISOString();
+        }
+      }
+      await worker.runOnce();
+      const ledger = harness.repository.authorizationRepository;
+      for (const attempt of harness.repository.snapshot().attempts) {
+        const binding = await ledger.findByExecutionAttempt(attempt.id);
+        assert.ok(binding);
+        const expected = duration === 61_000 ? 334 : 1670;
+        assert.equal(binding.reservation.state, 'settled');
+        assert.equal(binding.reservation.settled_micro_usd, expected);
+        assert.deepEqual(await ledger.settleReservation(binding.reservation.reservation_id, expected, REAL_PROVIDER_TEST_NOW), binding.reservation);
+      }
+      assert.equal(JSON.stringify(harness.repository.snapshot()).includes('billable_time'), false);
+    }
+  }
+});
+
+test('HF terminal transition failure rolls back its reservation settlement', async () => {
+  const harness = await createHarness();
+  const worker = harness.worker();
+  await worker.runOnce();
+  harness.client.succeedAll();
+  harness.repository.failNext('prepareCollection');
+  await assert.rejects(worker.runOnce(), /INJECTED_prepareCollection/);
+  const attempt = harness.repository.snapshot().attempts[0]!;
+  assert.equal(attempt.lifecycle_state, 'submitted');
+  assert.equal((await harness.repository.authorizationRepository.findByExecutionAttempt(attempt.id))?.reservation.state, 'reserved');
+});

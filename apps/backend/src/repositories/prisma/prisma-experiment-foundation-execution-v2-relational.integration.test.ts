@@ -1,3 +1,4 @@
+import { createHfJobsExecutionFixture } from '../../services/experiment-foundation-hf-jobs-v1-test-fixture.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
@@ -19,12 +20,6 @@ import {
   createExecutionAttemptEventV2Record,
   createProviderCommandV2Record,
 } from '../../services/experiment-foundation-execution-v2-service.js';
-import {
-  ExperimentFoundationRealProviderPayloadV2Service,
-} from '../../services/experiment-foundation-real-provider-payload-v2-service.js';
-import {
-  createRealProviderV2TestFixture,
-} from '../../services/experiment-foundation-real-provider-v2-test-fixture.js';
 import {
   seedPackAPrerequisite,
   makeStart,
@@ -191,7 +186,7 @@ test(
 );
 
 test(
-  'M7 Prisma maps exact v2 real-provider manifests and preserves typed repository reads',
+  'M7 Prisma maps exact HF real-provider manifests and preserves typed repository reads',
   {
     skip: RUN_REAL_POSTGRES ? false : REAL_POSTGRES_SKIP_REASON,
     timeout: 90_000,
@@ -206,10 +201,8 @@ test(
       const simulationStart = makeStart(prerequisite, fixture);
       const simulationPayload = simulationStart.payloads[0]!;
       const simulationAttempt = simulationStart.attempts[0]!;
-      const materializedFixture = createRealProviderV2TestFixture({
-        container_image_identity: 'provider_managed_asset',
-      });
-      const materialized = new ExperimentFoundationRealProviderPayloadV2Service().materialize({
+      const materializedFixture = createHfJobsExecutionFixture();
+      const materialized = new ExperimentFoundationHfJobsPayloadV1Service().materialize({
         run: materializedFixture.prerequisite.run,
         run_cell: materializedFixture.prerequisite.cells[0]!.run_cell,
         task_spec: materializedFixture.prerequisite.cells[0]!.task_spec,
@@ -220,8 +213,8 @@ test(
         ...simulationPayload,
         id: `${fixture.prefix}-real-payload`,
         materialization_key: `${fixture.prefix}-real-payload-materialization`,
-        payload_schema: 'AliyunPaiDlcCreateJobPayload@v1',
-        adapter_identity: 'aliyun_pai_dlc_official_sdk@v1',
+        payload_schema: 'HfJobsCreateJobPayload@v1',
+        adapter_identity: 'hf_jobs_http@v1',
         execution_mode: 'real_provider',
         provenance: 'real_provider',
         provider_profile_version: materialized.record.provider_profile_version,
@@ -275,7 +268,7 @@ test(
       });
       const realPayloadData =
         mapExperimentFoundationProviderPayloadV2CreateData(realPayload);
-      assert.equal(realPayloadData.redactedManifestVersion, 'v2');
+      assert.equal(realPayloadData.redactedManifestVersion, 'v1');
       assert.throws(
         () => mapExperimentFoundationProviderPayloadV2CreateData({
           ...simulationPayload,
@@ -329,7 +322,7 @@ test(
       assert.equal((await prisma.experimentFoundationProviderPayloadV2.findUniqueOrThrow({
         where: { id: realPayload.id },
         select: { redactedManifestVersion: true },
-      })).redactedManifestVersion, 'v2');
+      })).redactedManifestVersion, 'v1');
       assert.equal((await repository.findAttempt(realAttempt.id))?.provenance, 'real_provider');
       assert.equal((await repository.listAttemptCommands(realAttempt.id))[0]?.operation, 'submit');
       assert.equal((await repository.listCycleActiveRealAttemptRefs({
@@ -340,7 +333,7 @@ test(
         ...realPayloadData,
         id: `${fixture.prefix}-manifest-mirror-drift`,
         materializationKey: `${fixture.prefix}-manifest-mirror-drift-materialization`,
-        redactedManifestVersion: 'v1',
+        redactedManifestVersion: 'v2',
       } }));
       const simulationPayloadData =
         mapExperimentFoundationProviderPayloadV2CreateData(simulationPayload);
@@ -366,7 +359,7 @@ test(
         executionMode: 'simulation',
         provenance: 'real_provider',
         providerProfileVersion: 'mixed-profile',
-        redactedManifestVersion: 'v1',
+        redactedManifestVersion: 'v2',
         redactedManifestJson: realPayload.redacted_manifest as Prisma.InputJsonValue,
         payloadHash: fixtureHash(fixture.prefix, 'mixed-payload'),
         payloadByteSize: 1,
