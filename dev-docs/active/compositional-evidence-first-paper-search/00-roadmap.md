@@ -104,7 +104,7 @@
 
 ## Phase closeout
 
-- Current renewed goal: Phase 1 closed after the R29 three-way portfolio and two independent reduction/value reviews. Exact five review packets, ten source units and unchanged input/framework hashes are verified in the canonical records. No first-paper hypothesis is admitted. Phase 2 is open: R30 replaces the constant binary Live condition with a prospective direction-specific transport question and independently audits a contradiction/scope-composition alternative. Historical closeouts below remain scoped evidence for the previous goal.
+- Current renewed goal: Phase 1 closed on the R29 portfolio and exact-record checks. Phase 2 remains open for final contract review and archival: R39 preserves a checked candidate combination argument and advisory P1 Need draft after independent direct-prior/value audits; R40 retains it with explicit one-witness and sparse-corpus counterexamples. R41 checks a modular semantic/predicate compiler application without claiming a new weighting method. Publication priority, empirical benefit and strict-Human workflow decisions remain separate. Historical closeouts below refer to the previous goal.
 
 - Review: Inspect the semantic packet and documentary delta against its phase claims; no application-code review is implied when no code changes.
 - Record update: Update this task's current phase, API recovery pointer and decisive verification only.
