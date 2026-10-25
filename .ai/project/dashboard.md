@@ -18,13 +18,13 @@ next step here.
 <!-- AUTO-GENERATED:START dashboard -->
 ## Summary
 
-- Tasks: 155 (planned: 1, in-progress: 2, blocked: 1, done: 3, archived: 148)
+- Tasks: 155 (planned: 1, in-progress: 1, blocked: 1, done: 4, archived: 148)
 
 ## Recently registered or status-changed tasks
 
 | Task | Status | Feature | Dev Docs |
 | --- | --- | --- | --- |
-| T-155 compositional-evidence-first-paper-search | in-progress | F-000 | dev-docs/active/compositional-evidence-first-paper-search |
+| T-155 compositional-evidence-first-paper-search | done | F-000 | dev-docs/active/compositional-evidence-first-paper-search |
 | T-154 experiment-foundation-lightweight-finetune-execution | in-progress | F-001 | dev-docs/active/experiment-foundation-lightweight-finetune-execution |
 | T-153 topic-selection-codex-product-workflow | done | F-003 | dev-docs/active/topic-selection-codex-product-workflow |
 | T-129 topic-selection-calibration-release | blocked | F-001 | dev-docs/active/topic-selection-calibration-release |

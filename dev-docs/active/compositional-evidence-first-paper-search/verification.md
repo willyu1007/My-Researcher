@@ -23,14 +23,21 @@
 | V-record-integrity / R23–R25 | UTF8-safe raw checksum, four exact byte/SHA reviews, ten quote hashes and current target | passed | Raw SHA256 `16059d16718764fb8efa04d417e06930e2bc45b2f785eb4648153be7122827fa` | Four owned scratch files removed after archival; metadata anomalies and code-audit limits explicit |
 | V-reduction / R26 | Positive-filter contract, direct repair/cache/compactness checks and scoped primary theorem comparison | passed for current-formulation withdrawal | Map `evidence_map_a2431f28-80a4-432b-93f4-e2a4513af8ab` | Formal law repair, whole-interface proximity and support truth distinguished; no whole-domain negative claimed |
 | V-record-integrity / R26 | Raw stable checksum, exact review bytes/SHA, three quote hashes, current target and framework hash | passed | Raw SHA256 `f47597d9f4147b86aaaaa050d680d0c16a299fe2b9a81c0000d7a1a66e926b6f` | Owned R26 scratch removed; framework unchanged; no model/provider/validated Need |
+| V-final / R27–R28 | Two independent joint-context audits and root final three-cut comparison | passed for bounded negative outcome | Final map `evidence_map_eae07af1-9500-4ed5-9a9a-1c759e625cd5` | Value, hypothesis, increment and result kept separate; zero first-paper admissions; B18 advisory need preserved; no whole-framework or whole-field negative claim |
+| V-record-integrity / final | UTF8-safe raw checksum, two review byte/SHA comparisons, ten quote hashes, six prior raw hashes and current checkpoint | passed | Raw SHA256 `480ae2fc378800dec41ed9bbeae7b414e532d38390d2073e50adaf128c1f49ba` | Two R27 scratch files removed; all task-owned review scratch archived/cleaned; pending checkpoint has no forged Human action |
+| V-authority / final | SHA256 of both original inputs and the preserved doctoral framework; historical Need timestamps | passed | Framework `785bd9da7b172fc0b54c291828ec6a9068274d2f122d6e26566cbf80f475a9c2`; inputs match recorded initial hashes | Five Needs are pre-goal history, not new task creations; no validated Need/model/provider run or framework edit |
+| Final recovery / governance | Exact T-155 query/resume, scoped sync preview/apply/lint, global sync preview/lint, diff check, worker and scratch inventory | passed | 2026-10-25 15:14:48 UTC, before 22:48:57 UTC ceiling | All workers finished; no owned review scratch remains; only this bundle and its three derived status projections changed at completion; no archive transition requested |
 | Foreign worktree boundary | Scoped status before checkpoint | observed, preserve | Concurrent experiment-foundation source/task changes, 2026-10-25 | This task owns only its five bundle files and governance projection; no foreign paths staged |
 
 ## Outstanding verification
 
-- V-reduction — Phase 2; compare concrete surviving claims and assumptions with the strongest matched methods, preserving counterarguments and bounded unknowns. Run per decisive audit. Owner: this task.
-- V-final — Phase 3; verify the final comparative value, any Need drafts, rejection scopes, reopening conditions and deadline outcome against A1–A5. Owner: this task.
-- V-authority — Every phase; framework checksum, exact Human provenance, no paid/model execution and no automatic promotion of parked claims. Run at each closeout. Owner: this task.
-- V-record-integrity — Every phase; canonical owner/current target, raw readback checksums, worker-packet equality before scratch deletion, task query/lint and recovery pointer. Run at each closeout. Owner: this task.
+- None at the advisory investigation boundary. First-paper novelty or method effectiveness is not claimed and has no deferred success check. A later research run must supply a new concrete hypothesis/evidence before reopening; that is a reopening condition, not unfinished validation of an admitted claim.
+
+## Completion contract
+
+- Outcome closure: both independent portfolios, all selected reductions and final comparison are archived; the authorized bounded negative outcome is complete before the ten-hour ceiling. No supported first-paper claim is left awaiting an in-scope test.
+- Artifact quality: source scope/versions, direct constructions, unknowns and dissent are explicit; canonical bytes/hashes and owned scratch cleanup verified. No application-code changes or model-run results need testing.
+- Semantic convergence: this bundle points to the final canonical owner/map and preserves the unchanged framework, historic candidates and pending Human workflow. Research-task completion does not claim topic confirmation or doctoral-framework validation.
 
 ## Deployment changes
 

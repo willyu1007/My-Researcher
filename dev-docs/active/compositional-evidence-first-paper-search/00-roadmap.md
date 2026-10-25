@@ -72,7 +72,7 @@
 - Verification: V-reduction, V-authority, V-record-integrity.
 - Recovery: Checkpoint each decisive audit before further search; report unknowns accurately at deadline.
 
-### Phase 3 — advisory needs and final comparison (provisional)
+### Phase 3 — advisory needs and final comparison
 
 - Outcome: Reviewable first-paper recommendation and Need draft when supported, or an explicit negative portfolio and reopening conditions.
 - Approach: Separate task importance, method novelty, empirical unknowns and thesis relevance. Compare depth and feasibility without mixing the first paper with the three-year thesis.
@@ -110,3 +110,5 @@
 - Phase 2 checkpoints: R19 and Q20 raw reviews and source units are archived and verified. Their present first-paper formulations remain parked, with scoped negative claims and reviewer disagreement preserved. R21/R22 use a recorded new scope; no unchanged repair loop or official promotion is implied.
 - R21/R22 closed for the current formulations: three distinct need domains and two independent schema audits are archived; known-record encoding invariance reduces directly, while the raw-text need remains open without a non-direct first-paper mechanism. R23/R24 add an evidence-led training-compatibility scope; R25 checks admission overreach; R26 adds approximate-algebra stability. None changes the thesis framework.
 - R23–R26 closed for the current formulations: training compatibility stays parked; broad geometric necessity is withdrawn; R25 reaffirms B18 as a valuable advisory open need without first-paper promotion. R26's current repair question is withdrawn after concrete rounding/cache/compactness and primary stability-theory comparison. R27 introduces a specific joint-context compatibility hypothesis, rather than repeating a parked formulation.
+- Phase 2 closed: R27's two independent audits retain only a conditional problem domain; classical coherence/context correction, actual execution variance and context-indexed reader semantics cover the concrete broad claims. No first-paper knowledge target survived the specified reductions. Further unrestricted source gathering has low expected value without a new concrete competing hypothesis; the bounded negative outcome is within the authorized ten-hour ceiling, which is not a minimum runtime.
+- Phase 3 closeout: The final canonical comparison contains three substantively different cuts (lossless schema transfer, training/support compatibility, approximate-law semantic repair), each with value, strongest neighbors, proposed increment, scoped disposition and reopening gate. Existing B18 remains a literature-supported advisory need, not a newly recommended first paper. Zero first-paper admissions is the accepted task outcome type, not a claim that no future valuable topic exists. Final integrity and recovery checks are recorded in `verification.md`.

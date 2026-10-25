@@ -1285,7 +1285,7 @@
     {
       "id": "T-155",
       "slug": "compositional-evidence-first-paper-search",
-      "status": "in-progress",
+      "status": "done",
       "updated": "2026-10-25",
       "dev_docs_path": "dev-docs/active/compositional-evidence-first-paper-search",
       "feature_id": "F-000"
