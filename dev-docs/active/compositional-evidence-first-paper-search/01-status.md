@@ -8,7 +8,7 @@ Within the user's ten-hour research window, identify defensible first-paper rese
 
 - State: in-progress
 - Current phase: Phase 2 — concrete reduction and mechanism audit
-- Next step: Independently reduce the R21 schema-transfer need against schema-independent learning, query rewriting and actual-text hyper-relational retrieval. A separate R23 scout seeks evidence-led needs outside the audited scopes. R19 and Q20 current first-paper formulations are parked; no formal Need is confirmed.
+- Next step: Audit R26 approximate-algebra stability against the actual support interface; finish R23–R25 training/admission archival. R22 schema transfer and R24 training compatibility remain parked as first-paper formulations. Preserve valuable open needs separately from confirmed increments; no formal Need is confirmed.
 - Blocker: none
 
 ## Done when

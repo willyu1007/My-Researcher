@@ -61,10 +61,10 @@
 ### Phase 2 — reduction and iterative search
 
 - Outcome: Concrete surviving claims or evidence-backed rejections, with unresolved objections preserved.
-- Approach: Fix a minimal interface and compare actual computation/assumptions against strongest matched methods; independently challenge it. R19 Read/Update and Q20 risk-contract audits are closed for their current formulations. R21 supplies a new schema-transfer need for R22 reduction; R23 independently scouts unexamined, evidence-led needs. B18 remains an open, parked need with no new method. Further loops require an explicit evidence or scope delta.
+- Approach: Fix a minimal interface and compare actual computation/assumptions against strongest matched methods; independently challenge it. Record each evidence/scope delta and current audit in the recovery pointer. Separate a valuable open need, a viable first-paper hypothesis, a confirmed increment and a validated result. B18 remains a documented open need; its generic predictor alone does not meet the user's mathematical-interface positioning. Further loops require an explicit evidence or scope delta.
 - Planned changes:
-  1. Compare schema-independent relational learning, query-preserving mappings and hyper-relational/text retrieval on equal information. Non-bijective relation symbols, extra hops or format/pretraining differences alone are insufficient.
-  2. Fix lossless legal encodings and full text/binding/provenance correspondence; determine whether a concrete non-direct question remains after canonical views and query rewriting. Do not prohibit a strong baseline to manufacture a gap.
+  1. Compare each concrete proposed condition/construction/mechanism with the strongest completed theory and actual algorithm under matched information and cost. Do not prohibit a strong baseline to manufacture a gap.
+  2. Preserve the full text/binding/provenance interface. Check whether a theorem's assumptions really apply, rather than equating a latent score or abstract law with the whole retrieval process.
   3. Record the resulting reduction, surviving knowledge question or rejection in canonical records. A broad need may remain open even when a proposed method is rejected.
 - Affected boundaries / entry points: Existing v1a owner; no model execution.
 - Dependencies: Phase 1 portfolio.
@@ -108,3 +108,4 @@
 - Checkpoint: Verify canonical raw hashes and owned temporary-file archival, then synchronize the task bundle and its projection. Never commit foreign paths.
 - Phase 1 closed: Three independent need cards and two independent value reviews are archived. A/C current generic claims are withdrawn; the initial B author rejection is preserved, while independent review repairs its need-versus-method admission overreach. No first-paper method or official Need is confirmed.
 - Phase 2 checkpoints: R19 and Q20 raw reviews and source units are archived and verified. Their present first-paper formulations remain parked, with scoped negative claims and reviewer disagreement preserved. R21/R22 use a recorded new scope; no unchanged repair loop or official promotion is implied.
+- R21/R22 closed for the current formulations: three distinct need domains and two independent schema audits are archived; known-record encoding invariance reduces directly, while the raw-text need remains open without a non-direct first-paper mechanism. R23/R24 add an evidence-led training-compatibility scope; R25 checks admission overreach; R26 adds approximate-algebra stability. None changes the thesis framework.
