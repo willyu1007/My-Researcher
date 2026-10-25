@@ -31,6 +31,12 @@ compact separators, unescaped Unicode, and **no final newline**, matching
 `canonicalizeExperimentV2Json` for this envelope (no floating point values).
 The audit records counts, seed, library versions, and `smoke`.
 
+Before submitting, create the output **dataset repository as private** and configure
+`EXPERIMENT_FOUNDATION_V2_HF_JOBS_OUTPUT_REPO` with its `owner/name`. EF requires an
+existing private dataset before creating a job; it never creates the repository.
+The workload's `hf upload` can create a missing repository, so this pre-create check
+is the submission guard. Keep the repository private and present for the job's lifetime.
+
 ## Phase 5 placeholders
 
 Fill the JSON templates in dependency order. Whole-value placeholders can be objects/arrays;

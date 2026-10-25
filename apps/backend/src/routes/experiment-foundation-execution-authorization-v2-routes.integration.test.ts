@@ -36,7 +36,7 @@ test('four authorization routes issue, replay, read usage, list newest first and
     assert.equal(revoke.statusCode, 200);
     assert.equal(revoke.json().authorization.revocation_reason, 'Done');
     assert.equal(revoke.json().authorization.state_version, 2);
-    const second = await app.inject({ method: 'POST', url: base, payload: issueRequest({ business_idempotency_key: 'issue-2', provider_namespace: 'another-user' }) });
+    const second = await app.inject({ method: 'POST', url: base, payload: issueRequest({ business_idempotency_key: 'issue-2' }) });
     assert.equal(second.statusCode, 201);
     const listed = await app.inject({ method: 'GET', url: list });
     assert.equal(listed.statusCode, 200);
@@ -86,11 +86,39 @@ test('all four routes return the stable disabled shape without repository access
   } finally { await app.close(); }
 });
 
-async function application(enabled: boolean) {
+async function application(enabled: boolean, identityResolver = async () => ({ name: 'researcher' })) {
   const app = Fastify({ logger: false });
   const repository = enabled ? new InMemoryExperimentFoundationExecutionAuthorizationV2Repository()
     : new Proxy(new InMemoryExperimentFoundationExecutionAuthorizationV2Repository(), { get() { throw new Error('unexpected repository access'); } });
-  const service = new ExperimentFoundationExecutionAuthorizationV2Service(repository, { enabled: () => enabled, now: () => now });
+  const service = new ExperimentFoundationExecutionAuthorizationV2Service(repository, { enabled: () => enabled, now: () => now, identityResolver });
   await registerExperimentFoundationExecutionAuthorizationV2Routes(app, new ExperimentFoundationExecutionAuthorizationV2Controller(service));
   return app;
 }
+
+
+test('authorization route refuses mismatched and unavailable token identities without issuing a receipt', async () => {
+  let unavailable = false;
+  let owner = 'other';
+  let lookups = 0;
+  const app = await application(true, async () => {
+    lookups += 1;
+    if (unavailable) throw new Error('hf_PRIVATE');
+    return { name: owner };
+  });
+  try {
+    for (const code of ['EXECUTION_AUTHORIZATION_NAMESPACE_MISMATCH', 'EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE']) {
+      const response = await app.inject({ method: 'POST', url: base, payload: issueRequest() });
+      assert.equal(response.statusCode, 409);
+      assert.equal(response.json().error.details.reason_code, code);
+      assert.equal(response.body.includes('hf_PRIVATE'), false);
+      assert.deepEqual((await app.inject({ method: 'GET', url: list })).json(), []);
+      unavailable = true;
+    }
+    unavailable = false;
+    owner = 'researcher';
+    assert.equal((await app.inject({ method: 'POST', url: base, payload: issueRequest() })).statusCode, 201);
+    unavailable = true;
+    assert.equal((await app.inject({ method: 'POST', url: base, payload: issueRequest() })).statusCode, 200);
+    assert.equal(lookups, 3);
+  } finally { await app.close(); }
+});

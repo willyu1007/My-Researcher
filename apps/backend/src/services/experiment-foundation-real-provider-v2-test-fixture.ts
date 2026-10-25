@@ -1,5 +1,4 @@
 import type {
-  ExperimentFoundationAliyunRealProviderProfileV2,
   ExperimentFoundationExecutableTrainingTaskSpecV2,
   ExperimentFoundationExecutionBundleContentV1,
   ExperimentFoundationExecutionBundleContentV2,
@@ -20,7 +19,6 @@ export function createRealProviderV2TestFixture(options: {
   bundle: ExperimentFoundationExecutionBundleRevisionV2 & {
     revision_content: ExperimentFoundationExecutionBundleContentV1 | ExperimentFoundationExecutionBundleContentV2;
   };
-  profile: ExperimentFoundationAliyunRealProviderProfileV2;
 } {
   const hash = realProviderTestHash;
   const imageRef =
@@ -224,29 +222,5 @@ export function createRealProviderV2TestFixture(options: {
   return {
     prerequisite,
     bundle,
-    profile: {
-      schema_version: 'AliyunPaiDlcRealProviderProfile@v1',
-      region_id: 'cn-shanghai',
-      workspace_id: 'workspace-secret-ref',
-      resource_binding: {
-        mode: 'public_resource',
-        ecs_spec: 'ecs.test.large',
-        cpu_cores: 1,
-        memory_mb: 1024,
-      },
-      image_uri: imageRef,
-      job_type: 'PyTorchJob',
-      job_spec_type: 'Worker',
-      pod_count: 1,
-      workload_binding: {
-        schema_version: 'AliyunPaiDlcWorkloadBinding@v1',
-        runtime_role_arn: 'acs:ram::1183869713036194:role/pea-m7-canary-runtime',
-        code_mount_path: '/mnt/pea-code',
-        input_mount_root: '/mnt/pea-input',
-        output_mount_path: '/mnt/pea-output',
-        output_uri_prefix:
-          'oss://pea-m7-canary-test.oss-cn-shanghai-internal.aliyuncs.com/output/',
-      },
-    },
   };
 }

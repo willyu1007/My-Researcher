@@ -247,7 +247,7 @@ import {
   type ExperimentFoundationRealProviderIntakeV2ServiceOptions,
 } from './services/experiment-foundation-real-provider-intake-v2-service.js';
 import type { HfJobsTransportV1 } from './services/experiment-foundation-hf-jobs-transport-v1.js';
-import { composeHfJobsRealProviderV1 } from './services/experiment-foundation-hf-jobs-composition-v1.js';
+import { composeHfJobsRealProviderV1, createHfJobsIdentityResolverV1 } from './services/experiment-foundation-hf-jobs-composition-v1.js';
 import { DeterministicFakeAliyunPaiDlcTransport } from './services/experiment-foundation-v2-deterministic-fake-provider.js';
 import { ExperimentFoundationService } from './services/experiment-foundation-service.js';
 import { ExperimentFoundationV2AcknowledgementService } from './services/experiment-foundation-v2-acknowledgement-service.js';
@@ -470,6 +470,7 @@ export type BuildAppOptions = {
     ExperimentFoundationRealProviderIntakeV2ServiceOptions['profileResolver'];
   experimentFoundationV2HfJobsTransport?:
     HfJobsTransportV1;
+  experimentFoundationV2HfJobsIdentityResolver?: () => Promise<{ name: string }>;
   experimentFoundationV2HfJobsPriceSource?: ExperimentFoundationRealProviderIntakeV2ServiceOptions['priceSource'];
   experimentFoundationV2ScientificValidationEnabled?: () => boolean;
   experimentFoundationV2PromotionEnabled?: () => boolean;
@@ -828,6 +829,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     new ExperimentFoundationExecutionAuthorizationV2Service(
       experimentFoundationExecutionAuthorizationV2Repository,
       {
+        identityResolver: options.experimentFoundationV2HfJobsIdentityResolver ?? createHfJobsIdentityResolverV1(),
         enabled: () => (
           hasDefaultDurableExperimentV2Composition
           && experimentV2ExecutionAuthorizationEnabled

@@ -1,7 +1,7 @@
 import type { ExperimentFoundationRealProviderIntakeV2ServiceOptions } from './experiment-foundation-real-provider-intake-v2-service.js';
 import { ExperimentFoundationHfJobsTransportV1, type HfJobsTransportV1 } from './experiment-foundation-hf-jobs-transport-v1.js';
 import { ExperimentFoundationHfJobsTokenProviderV1 } from './experiment-foundation-hf-jobs-token-v1.js';
-import { isHfObjectV1, readBoundedHfBodyV1 } from './experiment-foundation-hf-jobs-http-v1.js';
+import { HfJobsHttpV1, isHfObjectV1, readBoundedHfBodyV1 } from './experiment-foundation-hf-jobs-http-v1.js';
 
 type ProfileResolver = ExperimentFoundationRealProviderIntakeV2ServiceOptions['profileResolver'];
 type PriceSource = ExperimentFoundationRealProviderIntakeV2ServiceOptions['priceSource'];
@@ -61,4 +61,11 @@ export function createHfJobsPriceSourceV1(fetcher: typeof fetch): PriceSource {
       && typeof price.unitCostMicroUSD === 'number' && Number.isSafeInteger(price.unitCostMicroUSD)
       && price.unitCostMicroUSD > 0 ? price.unitCostMicroUSD : null;
   };
+}
+
+
+export function createHfJobsIdentityResolverV1(options: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch } = {}) {
+  const http = new HfJobsHttpV1({ fetch: options.fetch ?? globalThis.fetch,
+    tokenProvider: new ExperimentFoundationHfJobsTokenProviderV1({ env: options.env }) });
+  return () => http.whoami();
 }

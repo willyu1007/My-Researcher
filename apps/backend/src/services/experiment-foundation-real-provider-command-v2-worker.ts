@@ -204,7 +204,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       await this.commitFailure(command, attempt, 'EXECUTION_RESERVATION_NOT_FOUND', null);
       return 'terminal';
     }
-    if (command.operation === 'submit') {
+    if (command.operation === 'submit' && command.attempt_count === 1) {
       try {
         assertExecutionReservationStillAuthorizedV2({ ...admission, now: this.now() });
       } catch (error) {

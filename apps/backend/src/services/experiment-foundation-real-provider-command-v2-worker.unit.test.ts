@@ -520,7 +520,9 @@ test('HF terminal settlement rounds minutes, caps costs, and reserves conservati
       for (const job of harness.client.jobs.values()) {
         job.stage = stage;
         if (duration !== undefined) {
-          job.startedAt = REAL_PROVIDER_TEST_NOW;
+          // Billing counts from createdAt (Starting precedes startedAt), so a later startedAt must not shrink it.
+          job.createdAt = REAL_PROVIDER_TEST_NOW;
+          job.startedAt = new Date(Date.parse(REAL_PROVIDER_TEST_NOW) + 30_000).toISOString();
           job.finishedAt = new Date(Date.parse(REAL_PROVIDER_TEST_NOW) + duration).toISOString();
         }
       }
@@ -549,4 +551,35 @@ test('HF terminal transition failure rolls back its reservation settlement', asy
   const attempt = harness.repository.snapshot().attempts[0]!;
   assert.equal(attempt.lifecycle_state, 'submitted');
   assert.equal((await harness.repository.authorizationRepository.findByExecutionAttempt(attempt.id))?.reservation.state, 'reserved');
+});
+
+
+test('HF lost create response is adopted after authorization revocation on a discovery-only retry', async () => {
+  let clock = REAL_PROVIDER_TEST_NOW;
+  const harness = await createHarness({ now: () => clock });
+  harness.client.loseCreateResponse = true;
+  harness.client.visibleAfterListCount = Number.MAX_SAFE_INTEGER;
+  const worker = harness.worker();
+  assert.equal((await worker.runOnce()).released_count, 2);
+  assert.equal(harness.client.createCount, 2);
+  const ledger = harness.repository.authorizationRepository;
+  const [current] = await ledger.listByImplementationProject('project-1');
+  assert.ok(current);
+  await ledger.revoke(current.authorization.authorization_id,
+    { business_idempotency_key: 'revoke-lost-response', reason: 'stop new spend' }, clock);
+  harness.client.visibleAfterListCount = 0;
+  clock = new Date(Date.parse(clock) + 5_000).toISOString();
+  assert.deepEqual(await worker.runOnce(), {
+    claimed_count: 2, completed_count: 2, released_count: 0, terminal_count: 0,
+  });
+  assert.equal(harness.client.createCount, 2);
+  assert.ok(harness.repository.snapshot().attempts.every((attempt) =>
+    attempt.lifecycle_state === 'submitted' && attempt.external_job_ref !== null));
+  const usage = (await ledger.get(current.authorization.authorization_id))!.usage;
+  assert.equal(usage.active_reservation_count, 2);
+  assert.ok(usage.committed_micro_usd > 0);
+  harness.client.succeedAll();
+  await worker.runOnce();
+  await worker.runOnce();
+  assert.ok(harness.repository.snapshot().collections.every((collection) => collection.collection_state === 'collected'));
 });

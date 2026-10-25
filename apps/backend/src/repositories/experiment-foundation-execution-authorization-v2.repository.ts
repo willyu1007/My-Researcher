@@ -24,7 +24,7 @@ export interface ExecutionAuthorizationReserveInputV2 extends ExecutionAuthoriza
 }
 
 export interface ExperimentFoundationExecutionAuthorizationV2Repository {
-  issue(request: ExperimentFoundationExecutionAuthorizationV2IssueRequest, now: string): Promise<ExperimentFoundationExecutionAuthorizationV2CommandResponse>;
+  issue(request: ExperimentFoundationExecutionAuthorizationV2IssueRequest, now: string, verifyIdentity?: () => Promise<void>): Promise<ExperimentFoundationExecutionAuthorizationV2CommandResponse>;
   revoke(authorizationId: string, request: ExperimentFoundationExecutionAuthorizationV2RevokeRequest, now: string): Promise<ExperimentFoundationExecutionAuthorizationV2CommandResponse>;
   get(authorizationId: string): Promise<ExperimentFoundationExecutionAuthorizationV2ReadResponse | null>;
   listByImplementationProject(implementationProjectId: string): Promise<ExperimentFoundationExecutionAuthorizationV2ReadResponse[]>;

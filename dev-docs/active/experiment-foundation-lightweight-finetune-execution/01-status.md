@@ -5,8 +5,8 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phases 2–4 implemented; quality review of the authorized scope
-- Next step: Review Phases 2–4 for quality, fix findings, clean up residue; Phase 5 then needs the user's HF credits, fine-grained token, output repo and capability enablement.
+- Current phase: Phases 2–4 implemented and reviewed; Phase 5 awaits user inputs
+- Next step: User provides Phase 5 inputs — HF credits, a fine-grained token (Jobs + write on the output repo), a pre-created private output dataset repo, a code repo for the canary workload, and authorization to enable the capability flags in named-local and to extend `Authorized boundary` to Phase 5.
 - Blocker: none
 
 ## Done when

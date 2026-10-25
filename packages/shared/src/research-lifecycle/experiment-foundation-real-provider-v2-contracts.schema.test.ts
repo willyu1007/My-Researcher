@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import * as contracts from './experiment-foundation-real-provider-v2-contracts.js';
 
 import Fastify from 'fastify';
 
@@ -12,10 +13,6 @@ import {
   experimentFoundationExecutionBundleLifecycleProjectionV2Schema,
   experimentFoundationExecutionBundleReadinessV2Schema,
   experimentFoundationExecutionBundleRevisionV2Schema,
-  experimentFoundationAliyunRealProviderCreateJobRequestV1Schema,
-  experimentFoundationAliyunRealProviderCreateJobRequestV2Schema,
-  experimentFoundationAliyunRealProviderProfileV2Schema,
-  experimentFoundationAliyunWorkloadBindingV2Schema,
   experimentFoundationRealProviderPayloadV2Schema,
   paperImplementationExecutableWorkOrderRevisionSnapshotV2Schema,
 } from './experiment-foundation-real-provider-v2-contracts.js';
@@ -294,203 +291,6 @@ test('executable WorkOrder v2 requires one exact ExecutionBundle revision', asyn
   }), false);
 });
 
-test('real-provider workload and CreateJob schemas close OSS mounts and credential injection', async () => {
-  const workloadBinding = {
-    schema_version: 'AliyunPaiDlcWorkloadBinding@v1',
-    runtime_role_arn: 'acs:ram::1183869713036194:role/pea-m7-canary-runtime',
-    code_mount_path: '/mnt/pea-code',
-    input_mount_root: '/mnt/pea-input',
-    output_mount_path: '/mnt/pea-output',
-    output_uri_prefix:
-      'oss://pea-m7-canary-test.oss-cn-shanghai-internal.aliyuncs.com/output/',
-  };
-  assert.equal(
-    await validates(experimentFoundationAliyunWorkloadBindingV2Schema, workloadBinding),
-    true,
-  );
-  assert.equal(await validates(experimentFoundationAliyunWorkloadBindingV2Schema, {
-    ...workloadBinding,
-    runtime_role_arn: 'acs:ram::*:role/admin',
-  }), false);
-  const realProviderProfile = {
-    schema_version: 'AliyunPaiDlcRealProviderProfile@v1',
-    region_id: 'cn-shanghai',
-    workspace_id: 'workspace-1',
-    resource_binding: {
-      mode: 'public_resource',
-      ecs_spec: 'ecs.g6.large',
-      cpu_cores: 2,
-      memory_mb: 8192,
-    },
-    image_uri: 'dsw-registry-vpc.cn-shanghai.cr.aliyuncs.com/pai/image:py311-cpu',
-    job_type: 'PyTorchJob',
-    job_spec_type: 'Worker',
-    pod_count: 1,
-    workload_binding: workloadBinding,
-  };
-  assert.equal(
-    await validates(experimentFoundationAliyunRealProviderProfileV2Schema, realProviderProfile),
-    true,
-  );
-  assert.equal(await validates(experimentFoundationAliyunRealProviderProfileV2Schema, {
-    ...realProviderProfile,
-    unreviewed_mount: '/mnt/other',
-  }), false);
-
-  const request = {
-    WorkspaceId: 'workspace-1',
-    DisplayName: 'ef-v2-real-1-abc',
-    JobType: 'PyTorchJob',
-    JobSpecs: [{
-      Type: 'Worker',
-      Image: 'dsw-registry-vpc.cn-shanghai.cr.aliyuncs.com/pai/image:py311-cpu',
-      PodCount: 1,
-      ResourceConfig: { CPU: '1', Memory: '1024Mi' },
-    }],
-    UserCommand: 'python3 /mnt/pea-code/entrypoint.py --cell-key=cell-a',
-    JobMaxRunningTimeMinutes: 10,
-    Settings: {
-      Tags: {
-        'ef-provider-idempotency': 'a'.repeat(64),
-        'ef-request-binding': 'b'.repeat(64),
-      },
-    },
-    DataSources: [
-      {
-        Uri: `oss://pea-m7-canary-test.oss-cn-shanghai-internal.aliyuncs.com/input/workload/${'1'.repeat(64)}/`,
-        MountPath: '/mnt/pea-code',
-        MountAccess: 'RO',
-        Options: '{}',
-      },
-      {
-        Uri: `oss://pea-m7-canary-test.oss-cn-shanghai-internal.aliyuncs.com/input/scifact/${'2'.repeat(64)}/`,
-        MountPath: '/mnt/pea-input/1',
-        MountAccess: 'RO',
-        Options: '{}',
-      },
-      {
-        Uri: 'oss://pea-m7-canary-test.oss-cn-shanghai-internal.aliyuncs.com/output/run-1/cell-a/',
-        MountPath: '/mnt/pea-output',
-        MountAccess: 'RW',
-        Options: '{}',
-      },
-    ],
-    Envs: {
-      EXPERIMENT_FOUNDATION_SOURCE_BINDING_JSON: '{"run_id":"run-1"}',
-      EXPERIMENT_FOUNDATION_CODE_DIR: '/mnt/pea-code',
-      EXPERIMENT_FOUNDATION_INPUT_1_DIR: '/mnt/pea-input/1',
-      EXPERIMENT_FOUNDATION_OUTPUT_DIR: '/mnt/pea-output',
-    },
-    CredentialConfig: {
-      EnableCredentialInject: true,
-      AliyunEnvRoleKey: '0',
-      CredentialConfigItems: [{
-        Key: '0',
-        Type: 'Role',
-        Roles: [{
-          RoleType: 'service',
-          RoleArn: 'acs:ram::1183869713036194:role/pea-m7-canary-runtime',
-        }],
-      }],
-    },
-    Accessibility: 'PRIVATE',
-  };
-  assert.equal(
-    await validates(experimentFoundationAliyunRealProviderCreateJobRequestV1Schema, request),
-    true,
-  );
-  const consoleDefaultRequest = {
-    ...request,
-    DataSources: request.DataSources.map((source, index) => (
-      index === request.DataSources.length - 1
-        ? {
-            Uri: source.Uri,
-            MountPath: source.MountPath,
-            Options: source.Options,
-          }
-        : {
-            ...source,
-            MountAccess: 'RO',
-          }
-    )),
-  };
-  assert.equal(
-    await validates(
-      experimentFoundationAliyunRealProviderCreateJobRequestV2Schema,
-      consoleDefaultRequest,
-    ),
-    true,
-  );
-  assert.equal(
-    await validates(
-      experimentFoundationAliyunRealProviderCreateJobRequestV1Schema,
-      consoleDefaultRequest,
-    ),
-    false,
-  );
-  assert.equal(
-    await validates(
-      experimentFoundationAliyunRealProviderCreateJobRequestV2Schema,
-      request,
-    ),
-    false,
-  );
-  assert.equal(await validates(
-    experimentFoundationAliyunRealProviderCreateJobRequestV1Schema,
-    {
-      ...request,
-      CredentialConfig: {
-        ...request.CredentialConfig,
-        CredentialConfigItems: [{
-          ...request.CredentialConfig.CredentialConfigItems[0],
-          Roles: [{
-            ...request.CredentialConfig.CredentialConfigItems[0]!.Roles[0],
-            AssumeRoleFor: '1183869713036194',
-          }],
-        }],
-      },
-    },
-  ), false);
-  assert.equal(await validates(
-    experimentFoundationAliyunRealProviderCreateJobRequestV1Schema,
-    {
-      ...request,
-      DataSources: request.DataSources.map((source) => ({
-        Uri: source.Uri,
-        MountPath: source.MountPath,
-        MountAccess: source.MountAccess,
-      })),
-    },
-  ), false);
-  assert.equal(await validates(
-    experimentFoundationAliyunRealProviderCreateJobRequestV1Schema,
-    {
-      ...request,
-      DataSources: request.DataSources.map((source, index) => ({
-        ...source,
-        Options: index === 0 ? '{"mountType":"ossfs"}' : source.Options,
-      })),
-    },
-  ), false);
-  assert.equal(await validates(
-    experimentFoundationAliyunRealProviderCreateJobRequestV1Schema,
-    {
-      ...request,
-      CredentialConfig: {
-        ...request.CredentialConfig,
-        CredentialConfigItems: [{
-          ...request.CredentialConfig.CredentialConfigItems[0],
-          Type: 'RoleChain',
-        }],
-      },
-    },
-  ), false);
-  assert.equal(await validates(
-    experimentFoundationAliyunRealProviderCreateJobRequestV1Schema,
-    { ...request, Envs: { ...request.Envs, ALIBABA_CLOUD_ACCESS_KEY_SECRET: 'forbidden' } },
-  ), false);
-});
-
 test('real provider payload rejects every simulation/real tuple mix', async () => {
   const payload = {
     provider_payload_id: 'payload-1',
@@ -669,4 +469,16 @@ test('normalized Aliyun outcomes use a closed status vocabulary and canonical ha
     content: { ...bundleContent(), entrypoint: 'node' },
   });
   assert.notEqual(first, changed);
+});
+
+
+test('real-provider public surface no longer exports Aliyun submission schemas', () => {
+  for (const symbol of [
+    'EXPERIMENT_FOUNDATION_REAL_PROVIDER_PROFILE_SCHEMA_V2',
+    'EXPERIMENT_FOUNDATION_ALIYUN_WORKLOAD_BINDING_SCHEMA_V2',
+    'experimentFoundationAliyunRealProviderProfileV2Schema',
+    'experimentFoundationAliyunWorkloadBindingV2Schema',
+    'experimentFoundationAliyunRealProviderCreateJobRequestV1Schema',
+    'experimentFoundationAliyunRealProviderCreateJobRequestV2Schema',
+  ]) assert.equal(symbol in contracts, false, symbol);
 });

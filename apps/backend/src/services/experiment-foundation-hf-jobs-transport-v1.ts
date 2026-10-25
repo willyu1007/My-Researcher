@@ -65,6 +65,16 @@ export class ExperimentFoundationHfJobsTransportV1 {
     if ((await this.whoami()).name !== input.materialized.namespace) {
       throw failure('REAL_PROVIDER_PAYLOAD_CONFLICT', false, 'HF token owner does not match the admitted namespace.');
     }
+    const repo = input.materialized.create_job_request.environment.EXPERIMENT_FOUNDATION_OUTPUT_REPO_ID!;
+    const response = await this.http.request(`/api/datasets/${repo.split('/').map(encodeURIComponent).join('/')}`, { allowNotFound: true });
+    if (response.status !== 200) {
+      await response.body?.cancel().catch(() => undefined);
+      throw failure('REAL_PROVIDER_OUTPUT_REPO_NOT_PRIVATE', false, 'HF output dataset must already exist and be private.');
+    }
+    const dataset = await this.http.decodeJson(response);
+    if (!isHfObjectV1(dataset) || dataset.private !== true) {
+      throw failure('REAL_PROVIDER_OUTPUT_REPO_NOT_PRIVATE', false, 'HF output dataset must already exist and be private.');
+    }
     // Mark before sending: even a lost response cannot cause a second create in this instance.
     // Across restarts the caller's durable create_permitted fence is authoritative.
     if (this.sent.has(input.provider_idempotency_key)) throw recoveryNotFound();
@@ -251,6 +261,7 @@ function exactJob(value: unknown, input: HfJobsTransportInputV1): ExactJob {
   // Secrets are intentionally excluded: the API must never echo secret values for matching.
   const keys = ['dockerImage', 'command', 'arguments', 'environment', 'flavor', 'timeoutSeconds', 'labels', 'volumes'] as const;
   if (keys.some((key) => !isDeepStrictEqual(value[key], expected[key]))
+    || (value.retry !== undefined && value.retry !== 0)
     || (value.attempts !== undefined && value.attempts !== 1)) {
     throw failure('REAL_PROVIDER_PAYLOAD_CONFLICT', false, 'HF JobInfo spec does not match the exact request.');
   }
@@ -260,10 +271,12 @@ function exactJob(value: unknown, input: HfJobsTransportInputV1): ExactJob {
   }
   return { ref: { ref_type: 'hf_jobs_job', job_id: requireJobId(value.id), namespace_hash: hfJobsNamespaceHashV1(input.materialized.namespace) },
     stage: stage as HfJobsStageV1,
-    ...(typeof value.startedAt === 'string' && typeof value.finishedAt === 'string'
-      && Number.isFinite(Date.parse(value.startedAt)) && Number.isFinite(Date.parse(value.finishedAt))
-      && Date.parse(value.finishedAt) >= Date.parse(value.startedAt)
-      ? { billable_time: { started_at: value.startedAt, finished_at: value.finishedAt } } : {}),
+    // HF bills from the Starting stage, which can precede startedAt; createdAt is the conservative
+    // lower bound so the envelope never records less than the real charge.
+    ...(typeof value.createdAt === 'string' && typeof value.finishedAt === 'string'
+      && Number.isFinite(Date.parse(value.createdAt)) && Number.isFinite(Date.parse(value.finishedAt))
+      && Date.parse(value.finishedAt) >= Date.parse(value.createdAt)
+      ? { billable_time: { started_at: value.createdAt, finished_at: value.finishedAt } } : {}),
   };
 }
 function requireJobId(value: unknown): string {

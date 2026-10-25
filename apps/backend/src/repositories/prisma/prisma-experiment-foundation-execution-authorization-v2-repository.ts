@@ -27,9 +27,14 @@ const validateResult = new Ajv({ strict: false }).compile<ExperimentFoundationEx
 export class PrismaExperimentFoundationExecutionAuthorizationV2Repository implements ExperimentFoundationExecutionAuthorizationV2Repository {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async issue(request: ExperimentFoundationExecutionAuthorizationV2IssueRequest, now: string) {
+  async issue(request: ExperimentFoundationExecutionAuthorizationV2IssueRequest, now: string, verifyIdentity?: () => Promise<void>) {
     const normalized = normalizeExecutionAuthorizationIssueV2(request);
     const commandHash = executionAuthorizationCommandHashV2({ operation: 'issue', request: normalized });
+    const replay = await replayCommand(this.prisma, request.business_idempotency_key, commandHash);
+    if (replay) return replay;
+    const authorization = createExecutionAuthorizationV2(normalized, now);
+    // HTTP identity verification must not consume the interactive transaction timeout.
+    await verifyIdentity?.();
     return this.serializable(async (transaction) => {
       const replay = await replayCommand(transaction, request.business_idempotency_key, commandHash);
       if (replay) return replay;
@@ -40,7 +45,6 @@ export class PrismaExperimentFoundationExecutionAuthorizationV2Repository implem
         implementationProjectId: normalized.implementation_project_id, revokedAt: null,
       } });
       if (active) throw new ConstraintError('EXECUTION_AUTHORIZATION_ALREADY_ACTIVE');
-      const authorization = createExecutionAuthorizationV2(normalized, now);
       await transaction.experimentFoundationExecutionAuthorizationV2.create({ data: {
         id: authorization.authorization_id, provider: authorization.provider,
         providerNamespace: authorization.provider_namespace, implementationProjectId: authorization.implementation_project_id,

@@ -4,6 +4,7 @@ import { canonicalizeExperimentV2Json } from '@paper-engineering-assistant/share
 interface StoredJob extends HfJobsCreateJobPayloadV1 {
   id: string;
   stage: HfJobsStageV1;
+  createdAt?: string;
   startedAt?: string;
   finishedAt?: string;
 }
@@ -24,6 +25,7 @@ export class HfJobsHttpFake {
   readonly fetch: typeof fetch = async (url, init) => {
     const parsed = new URL(String(url));
     const path = parsed.pathname;
+    if (path === '/api/datasets/owner/results') return Response.json({ private: true });
     if (path === '/api/whoami-v2') return Response.json({ name: 'owner' });
     if (path.endsWith('/cancel')) {
       this.stopCount += 1;
@@ -48,7 +50,9 @@ export class HfJobsHttpFake {
       const job = this.jobs.get(path.split('/').at(-1)!);
       return job ? Response.json(this.wire(job)) : new Response(null, { status: 404 });
     }
-    if (path.endsWith('/revision/main')) return Response.json({ sha: 'c'.repeat(40) });
+    if (path.endsWith('/paths-info/main')) return Response.json([{
+      path: new URLSearchParams(String(init?.body)).get('paths'), lastCommit: { id: 'c'.repeat(40) },
+    }]);
     const job = [...this.jobs.values()].find((item) => path.endsWith(item.environment.EXPERIMENT_FOUNDATION_RESULT_PATH_IN_REPO!));
     if (!job) throw new Error(`Unexpected HF fake request: ${path}`);
     const binding: unknown = JSON.parse(job.environment.EXPERIMENT_FOUNDATION_SOURCE_BINDING_JSON!);
@@ -57,5 +61,8 @@ export class HfJobsHttpFake {
 
   succeedAll() { for (const job of this.jobs.values()) job.stage = 'COMPLETED'; }
 
-  private wire(job: StoredJob) { return { ...job, status: { stage: job.stage } }; }
+  private wire(job: StoredJob) {
+    const { attempts, ...info } = job;
+    return { ...info, retry: attempts - 1, status: { stage: job.stage } };
+  }
 }

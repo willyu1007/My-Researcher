@@ -22,8 +22,8 @@ export class InMemoryExperimentFoundationExecutionAuthorizationV2Repository impl
 
   private transactionTail: Promise<void> = Promise.resolve();
 
-  async issue(request: ExperimentFoundationExecutionAuthorizationV2IssueRequest, now: string) {
-    return this.serialized(() => {
+  async issue(request: ExperimentFoundationExecutionAuthorizationV2IssueRequest, now: string, verifyIdentity?: () => Promise<void>) {
+    return this.serialized(async () => {
       const normalized = normalizeExecutionAuthorizationIssueV2(request);
       const hash = executionAuthorizationCommandHashV2({ operation: 'issue', request: normalized });
       const receipt = this.receipts.get(request.business_idempotency_key);
@@ -33,6 +33,8 @@ export class InMemoryExperimentFoundationExecutionAuthorizationV2Repository impl
         && authorization.implementation_project_id === normalized.implementation_project_id
         && authorization.revoked_at === null)) throw new ConstraintError('EXECUTION_AUTHORIZATION_ALREADY_ACTIVE');
       const authorization = createExecutionAuthorizationV2(normalized, now);
+      // Verify only new issuance, after receipt replay and before any write.
+      await verifyIdentity?.();
       this.authorizations.set(authorization.authorization_id, authorization);
       const result = this.read(authorization);
       this.receipts.set(request.business_idempotency_key, { command_hash: hash, result: structuredClone(result) });

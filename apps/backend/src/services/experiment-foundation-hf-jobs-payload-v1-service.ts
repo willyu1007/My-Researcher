@@ -102,10 +102,13 @@ export class ExperimentFoundationHfJobsPayloadV1Service {
       EXPERIMENT_FOUNDATION_CODE_DIR: profile.code_mount_path, EXPERIMENT_FOUNDATION_OUTPUT_DIR: profile.output_dir,
       EXPERIMENT_FOUNDATION_RESULT_PATH_IN_REPO: resultPath, EXPERIMENT_FOUNDATION_OUTPUT_REPO_ID: profile.output_repo_id,
     };
-    const pins = [content.code_artifact, ...content.inputs];
-    const volumes: HfJobsVolumeV1[] = pins.map((pin, i) => ({
-      type: pin.repo.repo_type, source: pin.repo.repo_id, revision: pin.repo.revision, readOnly: true,
-      mountPath: i === 0 ? profile.code_mount_path : `${profile.input_mount_root}/${i}`,
+    // Inputs mount at their ordinal so the mount and EXPERIMENT_FOUNDATION_INPUT_<n>_DIR share one source.
+    const pins = [
+      { pin: content.code_artifact, mountPath: profile.code_mount_path },
+      ...content.inputs.map((part) => ({ pin: part, mountPath: `${profile.input_mount_root}/${part.ordinal}` })),
+    ];
+    const volumes: HfJobsVolumeV1[] = pins.map(({ pin, mountPath }) => ({
+      type: pin.repo.repo_type, source: pin.repo.repo_id, revision: pin.repo.revision, readOnly: true, mountPath,
       ...(pin.path_in_repo === '' ? {} : { path: pin.path_in_repo }),
     }));
     content.inputs.forEach((part) => { environment[`EXPERIMENT_FOUNDATION_INPUT_${part.ordinal}_DIR`] = `${profile.input_mount_root}/${part.ordinal}`; });
@@ -133,7 +136,7 @@ export class ExperimentFoundationHfJobsPayloadV1Service {
         environment_hash: hashHfJobsPayloadV1('HfJobsEnvironment', environment), volume_count: volumes.length, attempts: 1 },
       profile_hash: hashHfJobsPayloadV1('HfJobsRealProviderProfile', profile), namespace_hash: hfJobsNamespaceHashV1(profile.namespace),
       image_ref: request.dockerImage, flavor: profile.flavor, timeout_seconds: profile.timeout_seconds, label_value: label,
-      volume_pins: volumes.map((volume, i) => ({ ...volume, pin_digest: pins[i]!.pin_digest })),
+      volume_pins: volumes.map((volume, i) => ({ ...volume, pin_digest: pins[i]!.pin.pin_digest })),
       result_path: resultPath, output_repo_hash: hashHfJobsPayloadV1('HfJobsOutputRepo', profile.output_repo_id),
     };
     return {

@@ -11,7 +11,7 @@ const SETTLED_AT = '2026-10-23T12:00:00.000Z';
 test('capability-off checks first and performs zero repository access for all commands and reads', async () => {
   let accesses = 0;
   const repository = new Proxy(new InMemoryExperimentFoundationExecutionAuthorizationV2Repository(), { get() { accesses += 1; throw new Error('unexpected repository access'); } });
-  const service = new ExperimentFoundationExecutionAuthorizationV2Service(repository, { enabled: () => false });
+  const service = new ExperimentFoundationExecutionAuthorizationV2Service(repository, { enabled: () => false, identityResolver: async () => { throw new Error('unexpected identity lookup'); } });
   for (const operation of [() => service.issue(issueRequest()), () => service.revoke('missing', { business_idempotency_key: '', reason: '' }), () => service.get('missing'), () => service.listByImplementationProject('pi-1')]) {
     await assert.rejects(operation(), reason('EF_V2_EXECUTION_AUTHORIZATION_DISABLED', 409));
   }
@@ -21,7 +21,7 @@ test('capability-off checks first and performs zero repository access for all co
 test('issue/revoke receipts preserve original results, normalize flavors and reject conflicting reuse', async () => {
   const repository = new InMemoryExperimentFoundationExecutionAuthorizationV2Repository();
   let time = now;
-  const service = new ExperimentFoundationExecutionAuthorizationV2Service(repository, { enabled: () => true, now: () => time });
+  const service = new ExperimentFoundationExecutionAuthorizationV2Service(repository, { enabled: () => true, now: () => time, identityResolver: async () => ({ name: 'researcher' }) });
   const first = await service.issue(issueRequest({ allowed_flavors: ['t4-small', 'cpu-basic'] }));
   const id = first.authorization.authorization_id;
   assert.deepEqual(first.authorization.allowed_flavors, ['cpu-basic', 't4-small']);
@@ -82,3 +82,34 @@ function reason(expected: string, status: number) {
 function constraint(expected: string) {
   return (error: unknown) => error instanceof ExperimentFoundationExecutionAuthorizationV2RepositoryConstraintError && error.reasonCode === expected;
 }
+
+
+test('new authorization verifies token identity before writes while receipt replay needs no identity', async () => {
+  const repository = new InMemoryExperimentFoundationExecutionAuthorizationV2Repository();
+  let owner = 'different-owner';
+  let unavailable = false;
+  let lookups = 0;
+  const service = new ExperimentFoundationExecutionAuthorizationV2Service(repository, {
+    enabled: () => true, now: () => now,
+    identityResolver: async () => {
+      lookups += 1;
+      if (unavailable) throw new Error('hf_PRIVATE unavailable');
+      return { name: owner };
+    },
+  });
+  await assert.rejects(service.issue(issueRequest()), reason('EXECUTION_AUTHORIZATION_NAMESPACE_MISMATCH', 409));
+  assert.deepEqual(await service.listByImplementationProject('pi-1'), []);
+  unavailable = true;
+  await assert.rejects(service.issue(issueRequest()), reason('EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE', 409));
+  assert.deepEqual(await service.listByImplementationProject('pi-1'), []);
+  unavailable = false;
+  owner = issueRequest().provider_namespace;
+  const issued = await service.issue(issueRequest());
+  assert.equal(issued.replayed, false);
+  assert.equal(lookups, 3);
+  unavailable = true;
+  assert.deepEqual(await service.issue(issueRequest()), { ...issued, replayed: true });
+  await service.revoke(issued.authorization.authorization_id, { business_idempotency_key: 'revoke-identity', reason: 'done' });
+  assert.deepEqual(await service.issue(issueRequest()), { ...issued, replayed: true });
+  assert.equal(lookups, 3);
+});

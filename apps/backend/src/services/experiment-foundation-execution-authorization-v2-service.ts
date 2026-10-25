@@ -10,6 +10,7 @@ import {
 
 export interface ExperimentFoundationExecutionAuthorizationV2ServiceOptions {
   enabled: () => boolean;
+  identityResolver: () => Promise<{ name: string }>;
   now?: () => string;
 }
 
@@ -24,7 +25,20 @@ export class ExperimentFoundationExecutionAuthorizationV2Service {
   }
 
   async issue(request: ExperimentFoundationExecutionAuthorizationV2IssueRequest) {
-    return this.execute(() => this.repository.issue(request, this.now()));
+    return this.execute(() => this.repository.issue(request, this.now(), async () => {
+      let identity: { name: string };
+      try { identity = await this.options.identityResolver(); }
+      catch {
+        throw new AppError(409, 'VERSION_CONFLICT', 'HF token identity is unavailable.', {
+          reason_code: 'EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE',
+        });
+      }
+      if (identity.name !== request.provider_namespace) {
+        throw new AppError(409, 'VERSION_CONFLICT', 'HF token owner does not match the requested namespace.', {
+          reason_code: 'EXECUTION_AUTHORIZATION_NAMESPACE_MISMATCH',
+        });
+      }
+    }));
   }
 
   async revoke(authorizationId: string, request: ExperimentFoundationExecutionAuthorizationV2RevokeRequest) {
