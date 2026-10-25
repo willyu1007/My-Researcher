@@ -59,7 +59,7 @@
 - Verification: V-bridge-portfolio; source/record integrity and framework preservation.
 - Recovery: Resume the exact API artifact and this task; never reconstruct novelty from titles alone.
 
-### Phase 2 — reduction and iterative search (provisional)
+### Phase 2 — reduction and iterative search
 
 - Outcome: Concrete surviving claims or evidence-backed rejections, with unresolved objections preserved.
 - Approach: Fix a minimal interface and compare actual computation/assumptions against strongest matched methods; independently challenge it. Record each evidence/scope delta and current audit in the recovery pointer. Separate a valuable open need, a viable first-paper hypothesis, a confirmed increment and a validated result. B18 remains a documented open need; its generic predictor alone does not meet the user's mathematical-interface positioning. Further loops require an explicit evidence or scope delta.
@@ -104,7 +104,7 @@
 
 ## Phase closeout
 
-- Current renewed goal: Phase 1 is open. No new bridge condition or first-paper hypothesis is admitted. Historical closeouts below remain scoped evidence for the previous goal, not completion evidence for this one.
+- Current renewed goal: Phase 1 closed after the R29 three-way portfolio and two independent reduction/value reviews. Exact five review packets, ten source units and unchanged input/framework hashes are verified in the canonical records. No first-paper hypothesis is admitted. Phase 2 is open: R30 replaces the constant binary Live condition with a prospective direction-specific transport question and independently audits a contradiction/scope-composition alternative. Historical closeouts below remain scoped evidence for the previous goal.
 
 - Review: Inspect the semantic packet and documentary delta against its phase claims; no application-code review is implied when no code changes.
 - Record update: Update this task's current phase, API recovery pointer and decisive verification only.
