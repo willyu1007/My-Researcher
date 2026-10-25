@@ -6,7 +6,7 @@
 
 - Execute the user's authorized research loop: need formation, independent alternatives, primary-source comparison, reduction audit, challenge and disposition.
 - Keep two or three substantive alternatives per portfolio. Open another loop only for a recorded evidence or question change.
-- Prepare advisory Need drafts only when a concrete non-direct increment survives; preserve negative conclusions.
+- Preserve literature-supported advisory open needs separately from first-paper hypotheses. Recommend a first-paper hypothesis only when it states a concrete, falsifiable non-direct knowledge target; preserve scoped negative conclusions.
 
 ### Out of scope
 
@@ -109,3 +109,4 @@
 - Phase 1 closed: Three independent need cards and two independent value reviews are archived. A/C current generic claims are withdrawn; the initial B author rejection is preserved, while independent review repairs its need-versus-method admission overreach. No first-paper method or official Need is confirmed.
 - Phase 2 checkpoints: R19 and Q20 raw reviews and source units are archived and verified. Their present first-paper formulations remain parked, with scoped negative claims and reviewer disagreement preserved. R21/R22 use a recorded new scope; no unchanged repair loop or official promotion is implied.
 - R21/R22 closed for the current formulations: three distinct need domains and two independent schema audits are archived; known-record encoding invariance reduces directly, while the raw-text need remains open without a non-direct first-paper mechanism. R23/R24 add an evidence-led training-compatibility scope; R25 checks admission overreach; R26 adds approximate-algebra stability. None changes the thesis framework.
+- R23–R26 closed for the current formulations: training compatibility stays parked; broad geometric necessity is withdrawn; R25 reaffirms B18 as a valuable advisory open need without first-paper promotion. R26's current repair question is withdrawn after concrete rounding/cache/compactness and primary stability-theory comparison. R27 introduces a specific joint-context compatibility hypothesis, rather than repeating a parked formulation.

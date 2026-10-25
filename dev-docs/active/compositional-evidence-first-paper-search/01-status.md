@@ -8,7 +8,7 @@ Within the user's ten-hour research window, identify defensible first-paper rese
 
 - State: in-progress
 - Current phase: Phase 2 — concrete reduction and mechanism audit
-- Next step: Audit R26 approximate-algebra stability against the actual support interface; finish R23–R25 training/admission archival. R22 schema transfer and R24 training compatibility remain parked as first-paper formulations. Preserve valuable open needs separately from confirmed increments; no formal Need is confirmed.
+- Next step: Audit R27's contextual joint-compatibility hypothesis with two independent semantic/interface researchers: distinguish the same support atoms' joint incompatibility from ordinary marginal drift, known coherence tests and canonical-reader baselines. R23–R26 are archived and verified; no first-paper hypothesis or formal Need is confirmed.
 - Blocker: none
 
 ## Done when
