@@ -8,7 +8,7 @@ By 2026-10-26 15:15 Asia/Shanghai, preserve the doctoral framework and valuable 
 
 - State: in-progress
 - Current phase: Phase 2 — reduction and iterative search
-- Next step: Independently audit R30's prospective binding-transport condition against current TreeHop/EviReform, binding-probe and QPP methods; compare a distinct scope/polarity-composition alternative. Preserve R29 needs while withdrawing direct or underspecified claims.
+- Next step: Resolve the R30–R31 admission disagreement through R35's explicit competing explanations and matched role-binding interventions; archive the completed update/identity/reachability audits. Keep a testable question separate from confirmed novelty and retain valuable needs after scoped rejections.
 - Blocker: none
 
 ## Done when
