@@ -8,7 +8,7 @@ By 2026-10-26 15:15 Asia/Shanghai, preserve the doctoral framework and valuable 
 
 - State: in-progress
 - Current phase: Phase 2 — reduction and iterative search
-- Next step: Resolve the R30–R31 admission disagreement through R35's explicit competing explanations and matched role-binding interventions; archive the completed update/identity/reachability audits. Keep a testable question separate from confirmed novelty and retain valuable needs after scoped rejections.
+- Next step: Finish R36's correlated-path margin reduction and R37's independent tree/laminar readout and actual-interface value audits; archive completed R32–R36 negative cuts. Keep the stronger local set-readout candidate distinct from the original one-witness fullF goal and from already known worst-case or calibration results.
 - Blocker: none
 
 ## Done when
