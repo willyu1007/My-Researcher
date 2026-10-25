@@ -5,7 +5,6 @@ import path from 'node:path';
 import test, { afterEach } from 'node:test';
 import type {
   DataPolicy,
-  DatasetMirror,
   ExperimentFoundationExternalLockRef,
   ExperimentFoundationRecordKind,
   ExperimentFoundationRef,
@@ -234,24 +233,6 @@ function dataPolicyPayload(overrides: Partial<DataPolicy> = {}): DataPolicy {
   };
 }
 
-function datasetMirrorPayload(overrides: Partial<DatasetMirror> = {}): DatasetMirror {
-  return {
-    dataset_mirror_id: 'dataset_mirror_001',
-    dataset_version_id: 'dataset_version_001',
-    mirror_role: 'execution_mirror',
-    provider: 'aliyun_oss',
-    mirror_ref: sourceRef('aliyun_oss_object', 'oss_dataset_001'),
-    mirror_status: 'ready',
-    source_checksum_manifest_hash: 'sha256:checksum-manifest',
-    freshness_status: 'fresh',
-    approval_ref: null,
-    run_scope_ref: null,
-    created_at: timestamp,
-    updated_at: timestamp,
-    ...overrides,
-  };
-}
-
 function metricDefinitionPayload(overrides: Partial<MetricDefinition> = {}): MetricDefinition {
   return {
     metric_definition_id: 'metric_adapter_success',
@@ -294,7 +275,6 @@ async function seedExecutableTask(
   registryService: ExperimentFoundationService,
   options: {
     adapterKind?: 'local_script' | 'aliyun_pai_dlc';
-    mirror?: DatasetMirror;
     dataPolicy?: DataPolicy;
     markReady?: boolean;
     command?: string;
@@ -320,9 +300,7 @@ async function seedExecutableTask(
     command: options.command ?? process.execPath,
     args: options.args ?? ['-e', 'console.log("experiment-foundation-ok")'],
     output_contract: { working_directory: outputRoot },
-    input_refs: adapterKind === 'aliyun_pai_dlc'
-      ? [sourceRef('dataset_mirror', 'dataset_mirror_001')]
-      : [],
+    input_refs: [],
     ...options.taskSpecOverrides,
   });
   const materialization = {
@@ -338,12 +316,6 @@ async function seedExecutableTask(
   await registryService.createRecord({ record_kind: 'training_task_spec', payload: asPayload(taskSpec) });
   await registryService.createRecord({ record_kind: 'training_task_materialization_result', payload: asPayload(materialization) });
   await registryService.createRecord({ record_kind: 'data_policy', payload: asPayload(options.dataPolicy ?? dataPolicyPayload()) });
-  if (adapterKind === 'aliyun_pai_dlc') {
-    await registryService.createRecord({
-      record_kind: 'dataset_mirror',
-      payload: asPayload(options.mirror ?? datasetMirrorPayload()),
-    });
-  }
   if (options.markReady !== false) {
     await registryService.checkReadiness({
       target_ref: sourceRef('training_task_spec', 'training_task_spec_001'),
@@ -592,48 +564,16 @@ test('submit idempotency returns the existing job and conflicts on different mat
   }
 });
 
-test('Aliyun mock submit consumes ready fresh mirrors and rejects stale mirrors', async () => {
-  const { registryService, executionService } = await createServices();
+test('historical aliyun_pai_dlc TaskSpecs are refused at submit without writing a job', async () => {
+  const { registryService, executionService, executionRepository } = await createServices();
   await seedExecutableTask(registryService, { adapterKind: 'aliyun_pai_dlc' });
-  const submitted = await executionService.submitJob(submitRequest());
-  assert.equal(submitted.external_job.adapter_kind, 'aliyun_pai_dlc');
-  assert.equal(submitted.external_job.job_status, 'running');
-
-  const second = await createServices();
-  await seedExecutableTask(second.registryService, {
-    adapterKind: 'aliyun_pai_dlc',
-    mirror: datasetMirrorPayload({ freshness_status: 'stale' }),
-  });
-  await assert.rejects(
-    () => second.executionService.submitJob(submitRequest()),
-    (error) => error instanceof AppError && error.errorCode === 'GATE_CONSTRAINT_FAILED',
-  );
-
-  const third = await createServices();
-  await seedExecutableTask(third.registryService, {
-    adapterKind: 'aliyun_pai_dlc',
-    mirror: datasetMirrorPayload({ dataset_version_id: 'dataset_version_other' }),
-  });
-  await assert.rejects(
-    () => third.executionService.submitJob(submitRequest()),
-    (error) => error instanceof AppError && error.errorCode === 'GATE_CONSTRAINT_FAILED',
-  );
-});
-
-test('Aliyun mock blocks restricted mirrors without approval', async () => {
-  const { registryService, executionService } = await createServices();
-  await seedExecutableTask(registryService, {
-    adapterKind: 'aliyun_pai_dlc',
-    dataPolicy: dataPolicyPayload({
-      access_level: 'restricted',
-      mirror_policy: 'approval_required',
-      approval_refs: [],
-    }),
-  });
   await assert.rejects(
     () => executionService.submitJob(submitRequest()),
-    (error) => error instanceof AppError && error.errorCode === 'GATE_CONSTRAINT_FAILED',
+    (error) => error instanceof AppError
+      && error.errorCode === 'GATE_CONSTRAINT_FAILED'
+      && error.message.includes('No adapter registered for aliyun_pai_dlc'),
   );
+  assert.deepEqual((await executionRepository.listExternalTrainingJobs({})).jobs, []);
 });
 
 test('cancel records cancellation and stage event refs', async () => {

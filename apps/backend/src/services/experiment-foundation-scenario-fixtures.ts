@@ -17,7 +17,6 @@ import type {
   ExperimentFoundationAdapterMetadataRef,
   ExperimentFoundationRecordKind,
   ExperimentFoundationRef,
-  ExperimentFoundationTrainingAdapterKind,
   MetricDefinition,
   RunRecipe,
   SubmitExternalTrainingJobRequest,
@@ -50,7 +49,6 @@ export type ExperimentFoundationMinimalGraph = {
 export type ExperimentFoundationMinimalGraphOptions = {
   outputRoot: string;
   scenarioId?: string;
-  adapterKind?: ExperimentFoundationTrainingAdapterKind;
   materializationStatus?: TrainingTaskMaterializationResult['status'];
   dataPolicyOverrides?: Partial<DataPolicy>;
   datasetMirrorOverrides?: Partial<DatasetMirror>;
@@ -177,18 +175,14 @@ export function experimentFoundationScenarioIds(scenarioId = '001'): ExperimentF
 export function createExperimentFoundationMinimalGraph(
   options: ExperimentFoundationMinimalGraphOptions,
 ): ExperimentFoundationMinimalGraph {
-  const adapterKind = options.adapterKind ?? 'local_script';
   const ids = experimentFoundationScenarioIds(options.scenarioId);
   const dataPolicy = dataPolicyFixture(options.dataPolicyOverrides ?? {}, ids);
   const datasetAsset = datasetAssetFixture({}, ids);
   const datasetVersion = datasetVersionFixture({}, ids);
   const datasetLocation = datasetLocationFixture({}, ids);
   const datasetMirror = datasetMirrorFixture({
-    provider: adapterKind === 'aliyun_pai_dlc' ? 'aliyun_oss' : 'local_execution_cache',
-    mirror_ref: experimentFoundationRef(
-      adapterKind === 'aliyun_pai_dlc' ? 'aliyun_oss_object' : 'local_execution_cache',
-      ids.datasetMirrorId,
-    ),
+    provider: 'local_execution_cache',
+    mirror_ref: experimentFoundationRef('local_execution_cache', ids.datasetMirrorId),
     ...(options.datasetMirrorOverrides ?? {}),
   }, ids);
   const metricDefinition = metricDefinitionFixture({}, ids);
@@ -196,13 +190,11 @@ export function createExperimentFoundationMinimalGraph(
   const runRecipe = runRecipeFixture({}, ids);
   const trainingTaskSpec = trainingTaskSpecFixture({
     outputRoot: options.outputRoot,
-    adapterKind,
     ids,
     overrides: options.taskSpecOverrides,
   });
   const materializationResult = materializationResultFixture({
     status: options.materializationStatus ?? 'materialized',
-    adapterKind,
     ids,
   });
   const submitRequest = submitExternalTrainingJobRequestFixture({}, ids);
@@ -481,17 +473,15 @@ export function runRecipeFixture(
 export function trainingTaskSpecFixture(input: {
   outputRoot: string;
   ids?: ExperimentFoundationScenarioIds;
-  adapterKind?: ExperimentFoundationTrainingAdapterKind;
   overrides?: Partial<TrainingTaskSpec>;
 }): TrainingTaskSpec {
-  const adapterKind = input.adapterKind ?? 'local_script';
   const ids = input.ids ?? experimentFoundationScenarioIds();
   const selectedPlatform: TrainingTaskSpec['selected_platform'] = {
-    platform_id: adapterKind === 'local_script' ? `local_script_${ids.suffix}` : `aliyun_pai_dlc_${ids.suffix}`,
-    platform_kind: adapterKind,
-    adapter_kind: adapterKind,
-    adapter_version: adapterKind === 'local_script' ? 'capability-local-v1' : 'capability-aliyun-v1',
-    capability_refs: [experimentFoundationRef('capability', adapterKind)],
+    platform_id: `local_script_${ids.suffix}`,
+    platform_kind: 'local_script',
+    adapter_kind: 'local_script',
+    adapter_version: 'capability-local-v1',
+    capability_refs: [experimentFoundationRef('capability', 'local_script')],
   };
 
   return {
@@ -507,9 +497,7 @@ export function trainingTaskSpecFixture(input: {
     command: process.execPath,
     args: ['-e', 'console.log("experiment-foundation-capability-ok")'],
     env_refs: [],
-    input_refs: adapterKind === 'aliyun_pai_dlc'
-      ? [experimentFoundationRef('dataset_mirror', ids.datasetMirrorId)]
-      : [],
+    input_refs: [],
     output_contract: { working_directory: input.outputRoot },
     resource_request: { cpu: 1, memory_mb: 128 },
     timeout_seconds: 10,
@@ -525,12 +513,10 @@ export function trainingTaskSpecFixture(input: {
 
 export function materializationResultFixture(input: {
   status?: TrainingTaskMaterializationResult['status'];
-  adapterKind?: ExperimentFoundationTrainingAdapterKind;
   ids?: ExperimentFoundationScenarioIds;
 } = {}): TrainingTaskMaterializationResult {
-  const adapterKind = input.adapterKind ?? 'local_script';
   const ids = input.ids ?? experimentFoundationScenarioIds();
-  const adapterMetadata = adapterMetadataRefFixture(adapterKind, ids);
+  const adapterMetadata = adapterMetadataRefFixture(ids);
   return {
     materialization_result_id: ids.materializationResultId,
     materialization_request_id: ids.materializationRequestId,
@@ -569,13 +555,12 @@ export function submitExternalTrainingJobRequestFixture(
 }
 
 export function adapterMetadataRefFixture(
-  adapterKind: ExperimentFoundationTrainingAdapterKind = 'local_script',
   ids = experimentFoundationScenarioIds(),
 ): ExperimentFoundationAdapterMetadataRef {
   return {
     adapter_metadata_ref_id: ids.adapterMetadataRefId,
-    adapter_kind: adapterKind,
-    adapter_version: adapterKind === 'local_script' ? 'capability-local-v1' : 'capability-aliyun-v1',
+    adapter_kind: 'local_script',
+    adapter_version: 'capability-local-v1',
     metadata_storage_ref: experimentFoundationRef('local_metadata_artifact', `${ids.suffix}_materialization_metadata`),
     metadata_hash: ids.adapterMetadataHash,
     schema_version: 'experiment-foundation-adapter-metadata-v1',

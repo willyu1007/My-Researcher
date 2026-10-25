@@ -374,7 +374,6 @@ async function assertExperimentFoundationWorkbenchSource() {
     'child_process',
     'new Ajv',
     'LocalScriptAdapter',
-    'AliyunPaiDlcAdapter',
     'TrainingPlatformAdapter',
   ]) {
     if (rendererSources.some((source) => source.includes(forbidden))) {

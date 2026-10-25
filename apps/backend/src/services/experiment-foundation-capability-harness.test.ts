@@ -219,102 +219,22 @@ test('experiment-foundation capability harness validates candidate promotion gat
   }
 });
 
-test('experiment-foundation capability harness validates mocked Aliyun mirror and policy gates', async () => {
-  const localRoot = await createLocalScriptExecutionRoot('experiment-foundation-aliyun-');
+test('experiment-foundation capability harness rejects provider-private platform fields', async () => {
+  const localRoot = await createLocalScriptExecutionRoot('experiment-foundation-private-');
   let harness: CapabilityHarness | null = null;
   try {
     harness = await buildExperimentFoundationCapabilityHarness();
-
-    const successGraph = createExperimentFoundationMinimalGraph({
-      outputRoot: localRoot.root,
-      scenarioId: 'aliyun_success',
-      adapterKind: 'aliyun_pai_dlc',
-    });
-    await seedGraphRecords(harness, successGraph.records);
-    await harness.checkReadiness(
-      experimentFoundationRef('training_task_spec', successGraph.trainingTaskSpec.training_task_spec_id),
-    );
-    const submitted = await harness.submitJob(successGraph.submitRequest);
-    assert.equal(submitted.external_job.adapter_kind, 'aliyun_pai_dlc');
-    assert.equal(submitted.external_job.job_status, 'running');
-    assert.equal('provider' in submitted.external_job.platform_ref, false);
-    assert.equal('region' in submitted.external_job.platform_ref, false);
-    assert.equal('credentials' in submitted.external_job.platform_ref, false);
-    assert.equal('sdk_payload' in submitted.external_job, false);
-    assert.ok(submitted.external_job.adapter_metadata_refs.every((ref) => ref.ref_type === 'adapter_metadata_ref'));
-
-    const missingMirrorGraph = createExperimentFoundationMinimalGraph({
-      outputRoot: localRoot.root,
-      scenarioId: 'aliyun_missing_mirror',
-      adapterKind: 'aliyun_pai_dlc',
-      taskSpecOverrides: { input_refs: [] },
-    });
-    await seedGraphRecords(harness, missingMirrorGraph.records);
-    await harness.checkReadiness(
-      experimentFoundationRef('training_task_spec', missingMirrorGraph.trainingTaskSpec.training_task_spec_id),
-    );
-    const missingMirror = await submitRaw(harness, missingMirrorGraph.submitRequest);
-    harness.expectError(missingMirror, 422, 'GATE_CONSTRAINT_FAILED');
-    assert.ok(missingMirror.json().error.message.includes('dataset_mirror'));
-
-    const staleMirrorGraph = createExperimentFoundationMinimalGraph({
-      outputRoot: localRoot.root,
-      scenarioId: 'aliyun_stale_mirror',
-      adapterKind: 'aliyun_pai_dlc',
-      datasetMirrorOverrides: { freshness_status: 'stale' },
-    });
-    await seedGraphRecords(harness, staleMirrorGraph.records);
-    await harness.checkReadiness(
-      experimentFoundationRef('training_task_spec', staleMirrorGraph.trainingTaskSpec.training_task_spec_id),
-    );
-    const staleMirror = await submitRaw(harness, staleMirrorGraph.submitRequest);
-    harness.expectError(staleMirror, 422, 'GATE_CONSTRAINT_FAILED');
-    assert.ok(staleMirror.json().error.message.includes('ready and fresh'));
-
-    const checksumMismatchGraph = createExperimentFoundationMinimalGraph({
-      outputRoot: localRoot.root,
-      scenarioId: 'aliyun_checksum_mismatch',
-      adapterKind: 'aliyun_pai_dlc',
-      datasetMirrorOverrides: { source_checksum_manifest_hash: 'sha256:other-checksum' },
-    });
-    await seedGraphRecords(harness, checksumMismatchGraph.records);
-    await harness.checkReadiness(
-      experimentFoundationRef('training_task_spec', checksumMismatchGraph.trainingTaskSpec.training_task_spec_id),
-    );
-    const checksumMismatch = await submitRaw(harness, checksumMismatchGraph.submitRequest);
-    harness.expectError(checksumMismatch, 422, 'GATE_CONSTRAINT_FAILED');
-    assert.ok(checksumMismatch.json().error.message.includes('checksum'));
-
-    const restrictedPolicyGraph = createExperimentFoundationMinimalGraph({
-      outputRoot: localRoot.root,
-      scenarioId: 'aliyun_restricted_policy',
-      adapterKind: 'aliyun_pai_dlc',
-      dataPolicyOverrides: {
-        access_level: 'restricted',
-        mirror_policy: 'approval_required',
-        approval_refs: [],
-      },
-    });
-    await seedGraphRecords(harness, restrictedPolicyGraph.records);
-    await harness.checkReadiness(
-      experimentFoundationRef('training_task_spec', restrictedPolicyGraph.trainingTaskSpec.training_task_spec_id),
-    );
-    const restrictedPolicy = await submitRaw(harness, restrictedPolicyGraph.submitRequest);
-    harness.expectError(restrictedPolicy, 422, 'GATE_CONSTRAINT_FAILED');
-    assert.ok(restrictedPolicy.json().error.message.includes('requires approval_ref'));
-
-    const privatePayloadIds = experimentFoundationScenarioIds('aliyun_private_payload');
+    const privatePayloadIds = experimentFoundationScenarioIds('private_payload');
     const privatePayloadGraph = createExperimentFoundationMinimalGraph({
       outputRoot: localRoot.root,
-      scenarioId: 'aliyun_private_payload',
-      adapterKind: 'aliyun_pai_dlc',
+      scenarioId: 'private_payload',
       taskSpecOverrides: {
         selected_platform: {
-          platform_id: `aliyun_pai_dlc_${privatePayloadIds.suffix}`,
-          platform_kind: 'aliyun_pai_dlc',
-          adapter_kind: 'aliyun_pai_dlc',
-          adapter_version: 'capability-aliyun-v1',
-          capability_refs: [experimentFoundationRef('capability', 'aliyun_pai_dlc')],
+          platform_id: `local_script_${privatePayloadIds.suffix}`,
+          platform_kind: 'local_script',
+          adapter_kind: 'local_script',
+          adapter_version: 'capability-local-v1',
+          capability_refs: [experimentFoundationRef('capability', 'local_script')],
           region: 'cn-hangzhou',
         } as never,
       },

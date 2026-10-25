@@ -2,15 +2,12 @@ import { randomUUID } from 'node:crypto';
 import type {
   CancelExternalTrainingJobRequest,
   CollectExternalTrainingJobRequest,
-  DataPolicy,
-  DatasetMirror,
   ExperimentFoundationAdapterMetadataRef,
   ExperimentFoundationRef,
   ExperimentFoundationTrainingAdapterKind,
   ExternalTrainingJob,
   ExternalTrainingJobResponse,
   ListExternalTrainingJobsResponse,
-  RunRecipe,
   SubmitExternalTrainingJobRequest,
   SyncExternalTrainingJobRequest,
   TrainingTaskMaterializationResult,
@@ -25,7 +22,6 @@ import type {
 } from '../repositories/experiment-foundation-execution.repository.js';
 import { ExperimentFoundationService } from './experiment-foundation-service.js';
 import {
-  AliyunPaiDlcAdapter,
   hashPayload,
   LocalScriptAdapter,
   type AdapterStatusResult,
@@ -52,7 +48,6 @@ export class ExperimentFoundationExecutionService {
     options: ExecutionServiceOptions = {},
   ) {
     this.adapters.set('local_script', options.adapters?.local_script ?? new LocalScriptAdapter());
-    this.adapters.set('aliyun_pai_dlc', options.adapters?.aliyun_pai_dlc ?? new AliyunPaiDlcAdapter());
   }
 
   async submitJob(input: SubmitExternalTrainingJobRequest): Promise<ExternalTrainingJobResponse> {
@@ -63,9 +58,6 @@ export class ExperimentFoundationExecutionService {
     }
 
     const context = await this.assertSubmitGate(input);
-    if (context.taskSpec.selected_platform.adapter_kind === 'aliyun_pai_dlc') {
-      await this.assertAliyunMirrorGate(context.taskSpec);
-    }
 
     const adapter = this.getAdapter(context.taskSpec.selected_platform.adapter_kind);
     const submitResult = await adapter.submit(context.taskSpec);
@@ -289,37 +281,6 @@ export class ExperimentFoundationExecutionService {
     }
   }
 
-  private async assertAliyunMirrorGate(taskSpec: TrainingTaskSpec): Promise<void> {
-    const mirrorRefs = taskSpec.input_refs.filter((ref) => ref.ref_type === 'dataset_mirror');
-    if (mirrorRefs.length === 0) {
-      throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Aliyun PAI-DLC submit requires at least one dataset_mirror input_ref.');
-    }
-    const runRecipe = await this.loadRunRecipe(taskSpec.run_recipe_id);
-    const datasetLock = runRecipe.version_lock.dataset_version_lock;
-    const policy = await this.loadDataPolicy(datasetLock.data_policy_id);
-    if (policy.mirror_policy === 'forbidden') {
-      throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Aliyun PAI-DLC submit is blocked by data_policy.mirror_policy=forbidden.');
-    }
-    for (const mirrorRef of mirrorRefs) {
-      const mirror = await this.loadDatasetMirror(mirrorRef.ref_id);
-      if (mirror.dataset_version_id !== datasetLock.dataset_version_id) {
-        throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Aliyun PAI-DLC mirror dataset_version_id does not match dataset version lock.');
-      }
-      if (mirror.provider !== 'aliyun_oss' && mirror.provider !== 'pai_dataset') {
-        throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Aliyun PAI-DLC submit requires aliyun_oss or pai_dataset mirrors.');
-      }
-      if (mirror.mirror_status !== 'ready' || mirror.freshness_status !== 'fresh') {
-        throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Aliyun PAI-DLC mirror must be ready and fresh.');
-      }
-      if (mirror.source_checksum_manifest_hash !== datasetLock.checksum_manifest_hash) {
-        throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Aliyun PAI-DLC mirror checksum does not match dataset version lock.');
-      }
-      if (requiresMirrorApproval(policy) && !mirror.approval_ref && policy.approval_refs.length === 0) {
-        throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Aliyun PAI-DLC restricted/private mirror requires approval_ref.');
-      }
-    }
-  }
-
   private async loadTrainingTaskSpec(trainingTaskSpecId: string): Promise<TrainingTaskSpec> {
     const record = await this.registryService.getRecord('training_task_spec', trainingTaskSpecId);
     return record.payload as unknown as TrainingTaskSpec;
@@ -328,21 +289,6 @@ export class ExperimentFoundationExecutionService {
   private async loadMaterializationResult(materializationResultId: string): Promise<TrainingTaskMaterializationResult> {
     const record = await this.registryService.getRecord('training_task_materialization_result', materializationResultId);
     return record.payload as unknown as TrainingTaskMaterializationResult;
-  }
-
-  private async loadRunRecipe(runRecipeId: string): Promise<RunRecipe> {
-    const record = await this.registryService.getRecord('run_recipe', runRecipeId);
-    return record.payload as unknown as RunRecipe;
-  }
-
-  private async loadDatasetMirror(datasetMirrorId: string): Promise<DatasetMirror> {
-    const record = await this.registryService.getRecord('dataset_mirror', datasetMirrorId);
-    return record.payload as unknown as DatasetMirror;
-  }
-
-  private async loadDataPolicy(dataPolicyId: string): Promise<DataPolicy> {
-    const record = await this.registryService.getRecord('data_policy', dataPolicyId);
-    return record.payload as unknown as DataPolicy;
   }
 
   private async findCancellationRequest(cancellationRequestId: string): Promise<boolean> {
@@ -504,13 +450,6 @@ export class ExperimentFoundationExecutionService {
   }
 }
 
-function requiresMirrorApproval(policy: DataPolicy): boolean {
-  return policy.access_level === 'restricted'
-    || policy.access_level === 'private'
-    || policy.privacy_level === 'sensitive'
-    || policy.privacy_level === 'confidential'
-    || policy.mirror_policy === 'approval_required';
-}
 
 function refFor(refType: string, refId: string): ExperimentFoundationRef {
   return { ref_type: refType, ref_id: refId };

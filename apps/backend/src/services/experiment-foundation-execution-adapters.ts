@@ -40,7 +40,7 @@ export type AdapterCollectResult = {
 };
 
 export interface TrainingPlatformAdapter {
-  readonly adapterKind: 'local_script' | 'aliyun_pai_dlc';
+  readonly adapterKind: 'local_script';
   submit(taskSpec: TrainingTaskSpec): Promise<AdapterSubmitResult>;
   getStatus(externalJobRef: ExperimentFoundationRef): Promise<AdapterStatusResult>;
   reconcile(externalJobRef: ExperimentFoundationRef): Promise<AdapterStatusResult>;
@@ -169,87 +169,6 @@ export class LocalScriptAdapter implements TrainingPlatformAdapter {
       timed_out: state.timedOut,
       output_truncated: state.outputTruncated,
     });
-  }
-}
-
-export type AliyunPaiDlcClient = {
-  submit(taskSpec: TrainingTaskSpec): Promise<AdapterSubmitResult>;
-  getStatus(externalJobRef: ExperimentFoundationRef): Promise<AdapterStatusResult>;
-  reconcile?(externalJobRef: ExperimentFoundationRef): Promise<AdapterStatusResult>;
-  cancel(externalJobRef: ExperimentFoundationRef, reason: string): Promise<AdapterStatusResult>;
-  collectResults(taskSpec: TrainingTaskSpec, externalJobRef: ExperimentFoundationRef): Promise<AdapterCollectResult>;
-};
-
-export class AliyunPaiDlcAdapter implements TrainingPlatformAdapter {
-  readonly adapterKind = 'aliyun_pai_dlc' as const;
-
-  constructor(private readonly client: AliyunPaiDlcClient = new FakeAliyunPaiDlcClient()) {}
-
-  submit(taskSpec: TrainingTaskSpec): Promise<AdapterSubmitResult> {
-    return this.client.submit(taskSpec);
-  }
-
-  getStatus(externalJobRef: ExperimentFoundationRef): Promise<AdapterStatusResult> {
-    return this.client.getStatus(externalJobRef);
-  }
-
-  reconcile(externalJobRef: ExperimentFoundationRef): Promise<AdapterStatusResult> {
-    return this.client.reconcile?.(externalJobRef) ?? this.client.getStatus(externalJobRef);
-  }
-
-  cancel(externalJobRef: ExperimentFoundationRef, reason: string): Promise<AdapterStatusResult> {
-    return this.client.cancel(externalJobRef, reason);
-  }
-
-  collectResults(taskSpec: TrainingTaskSpec, externalJobRef: ExperimentFoundationRef): Promise<AdapterCollectResult> {
-    return this.client.collectResults(taskSpec, externalJobRef);
-  }
-}
-
-class FakeAliyunPaiDlcClient implements AliyunPaiDlcClient {
-  private readonly jobs = new Map<string, ExperimentFoundationExternalTrainingJobStatus>();
-
-  async submit(taskSpec: TrainingTaskSpec): Promise<AdapterSubmitResult> {
-    const submittedAt = nowIso();
-    const refId = `aliyun_pai_dlc_${sha256Text(`${taskSpec.training_task_spec_id}:${submittedAt}`).slice(0, 24)}`;
-    this.jobs.set(refId, 'running');
-    const externalJobRef = { ref_type: 'aliyun_pai_dlc_job', ref_id: refId };
-    return {
-      externalJobRef,
-      externalJobHash: hashPayload({ externalJobRef, task_spec_id: taskSpec.training_task_spec_id }),
-      status: 'running',
-      submittedAt,
-      completedAt: null,
-      metadata: { mocked: true },
-    };
-  }
-
-  async getStatus(externalJobRef: ExperimentFoundationRef): Promise<AdapterStatusResult> {
-    return {
-      status: this.jobs.get(externalJobRef.ref_id) ?? 'unknown',
-      syncedAt: nowIso(),
-      completedAt: null,
-      metadata: { mocked: true },
-    };
-  }
-
-  async reconcile(externalJobRef: ExperimentFoundationRef): Promise<AdapterStatusResult> {
-    return this.getStatus(externalJobRef);
-  }
-
-  async cancel(externalJobRef: ExperimentFoundationRef, reason: string): Promise<AdapterStatusResult> {
-    this.jobs.set(externalJobRef.ref_id, 'cancelled');
-    return {
-      status: 'cancelled',
-      syncedAt: nowIso(),
-      completedAt: nowIso(),
-      metadata: { mocked: true, reason },
-    };
-  }
-
-  async collectResults(taskSpec: TrainingTaskSpec, externalJobRef: ExperimentFoundationRef): Promise<AdapterCollectResult> {
-    this.jobs.set(externalJobRef.ref_id, 'succeeded');
-    return buildCollectedResult(taskSpec, externalJobRef, 'succeeded', { mocked: true });
   }
 }
 
