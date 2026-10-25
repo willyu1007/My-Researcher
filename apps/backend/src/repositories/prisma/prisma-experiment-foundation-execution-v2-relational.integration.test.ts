@@ -1157,57 +1157,61 @@ test('HF Prisma relational lane admits the new tuple and namespace-bound ref whi
   }
 });
 
+/** Seeds one real-provider Attempt with a pending submit (dispatched `submitAttemptCount` times) and a revoked authorization's reservation. */
+async function seedHfPendingSubmitAttempt(prisma: PrismaClient, submitAttemptCount: number) {
+  const fixture = await seedPackAPrerequisite(prisma);
+  const repository = new PrismaExperimentFoundationExecutionV2Repository(prisma);
+  const ledger = new PrismaExperimentFoundationExecutionAuthorizationV2Repository(prisma);
+  const prerequisite = await repository.resolveRunPrerequisite(fixture.runId);
+  assert.ok(prerequisite);
+  const start = makeStart(prerequisite, fixture);
+  const original = start.payloads[0]!;
+  const hf = createHfJobsFixture();
+  const materialized = new ExperimentFoundationHfJobsPayloadV1Service().materialize(hf.prerequisite, hf.profile);
+  const payload: ExperimentFoundationProviderPayloadV2Record = { ...original, ...materialized.record,
+    id: original.id, materialization_key: original.materialization_key, run_id: original.run_id,
+    run_manifest_hash: original.run_manifest_hash, run_cell_id: original.run_cell_id, cell_key: original.cell_key,
+    training_task_spec_id: original.training_task_spec_id, training_task_spec_hash: original.training_task_spec_hash,
+    redacted_manifest: { ...materialized.record.redacted_manifest, source_binding: {
+      ...materialized.record.redacted_manifest.source_binding, run_id: original.run_id, run_manifest_hash: original.run_manifest_hash,
+      run_cell_id: original.run_cell_id, cell_key: original.cell_key,
+      training_task_spec_id: original.training_task_spec_id, training_task_spec_hash: original.training_task_spec_hash,
+    } } };
+  const attempt: ExperimentFoundationExecutionAttemptV2Record = { ...start.attempts[0]!,
+    execution_mode: 'real_provider', provenance: 'real_provider', provider_payload_hash: payload.payload_hash };
+  const created = createExecutionAttemptEventV2Record({ id: `${fixture.prefix}-real-created`, attempt, sequence: 1,
+    eventType: 'created', priorState: null, nextState: 'prepared', commandId: null, reasonCode: null,
+    observedProviderState: null, occurredAt: attempt.created_at });
+  const submit = { ...createProviderCommandV2Record({ id: `${fixture.prefix}-real-submit`, attempt, sequence: 1,
+    operation: 'submit', providerIdempotencyKey: attempt.provider_idempotency_key, externalJobRef: null,
+    collectionAttemptId: null, cancellationReason: null, now: attempt.created_at }), attempt_count: submitAttemptCount };
+  await prisma.experimentFoundationProviderPayloadV2.create({ data: mapExperimentFoundationProviderPayloadV2CreateData(payload) });
+  await prisma.experimentFoundationExecutionAttemptV2.create({ data: attemptData(attempt) });
+  await prisma.experimentFoundationExecutionAttemptEventV2.create({ data: mapExperimentFoundationExecutionAttemptEventV2CreateData(created) });
+  await prisma.experimentFoundationProviderCommandV2.create({ data: mapExperimentFoundationProviderCommandV2CreateData(submit) });
+
+  const issued = await ledger.issue(executionAuthorizationIssueV2({
+    business_idempotency_key: `${fixture.prefix}-issue`, implementation_project_id: attempt.implementation_project_id,
+  }), EXECUTION_AUTHORIZATION_TEST_NOW);
+  const authorizationId = issued.authorization.authorization_id;
+  const reservation = await ledger.admitAndReserve({ authorization_id: authorizationId, execution_attempt_id: attempt.id,
+    flavor: 'cpu-basic', unit_cost_micro_usd_per_minute: 167, timeout_seconds: 61, now: EXECUTION_AUTHORIZATION_TEST_NOW });
+  assert.equal(reservation.reserved_micro_usd, 334);
+  await ledger.revoke(authorizationId, { business_idempotency_key: `${fixture.prefix}-revoke`, reason: 'stop new spend' },
+    EXECUTION_AUTHORIZATION_TEST_NOW);
+  const cancel = async (key: string) => enqueueExecutionAttemptCancelV2({ repository,
+    attempt: (await repository.findAttempt(attempt.id))!, businessIdempotencyKey: key,
+    now: '2026-10-23T00:05:00.000Z', generateId: (kind) => `${fixture.prefix}-cancel-${kind}`,
+  });
+  return { repository, ledger, attempt, authorizationId, cancel };
+}
+
 test('HF Prisma pre-submit cancel settles the reservation at zero atomically, even after revocation', {
   skip: RUN_REAL_POSTGRES ? false : REAL_POSTGRES_SKIP_REASON, timeout: 90_000,
 }, async () => {
   const { prisma } = await openVerifiedDisposablePostgresTestDatabase(process.env, 'packb');
-  const fixture = await seedPackAPrerequisite(prisma);
-  const repository = new PrismaExperimentFoundationExecutionV2Repository(prisma);
-  const ledger = new PrismaExperimentFoundationExecutionAuthorizationV2Repository(prisma);
   try {
-    const prerequisite = await repository.resolveRunPrerequisite(fixture.runId);
-    assert.ok(prerequisite);
-    const start = makeStart(prerequisite, fixture);
-    const original = start.payloads[0]!;
-    const hf = createHfJobsFixture();
-    const materialized = new ExperimentFoundationHfJobsPayloadV1Service().materialize(hf.prerequisite, hf.profile);
-    const payload: ExperimentFoundationProviderPayloadV2Record = { ...original, ...materialized.record,
-      id: original.id, materialization_key: original.materialization_key, run_id: original.run_id,
-      run_manifest_hash: original.run_manifest_hash, run_cell_id: original.run_cell_id, cell_key: original.cell_key,
-      training_task_spec_id: original.training_task_spec_id, training_task_spec_hash: original.training_task_spec_hash,
-      redacted_manifest: { ...materialized.record.redacted_manifest, source_binding: {
-        ...materialized.record.redacted_manifest.source_binding, run_id: original.run_id, run_manifest_hash: original.run_manifest_hash,
-        run_cell_id: original.run_cell_id, cell_key: original.cell_key,
-        training_task_spec_id: original.training_task_spec_id, training_task_spec_hash: original.training_task_spec_hash,
-      } } };
-    const attempt: ExperimentFoundationExecutionAttemptV2Record = { ...start.attempts[0]!,
-      execution_mode: 'real_provider', provenance: 'real_provider', provider_payload_hash: payload.payload_hash };
-    const created = createExecutionAttemptEventV2Record({ id: `${fixture.prefix}-real-created`, attempt, sequence: 1,
-      eventType: 'created', priorState: null, nextState: 'prepared', commandId: null, reasonCode: null,
-      observedProviderState: null, occurredAt: attempt.created_at });
-    const submit = createProviderCommandV2Record({ id: `${fixture.prefix}-real-submit`, attempt, sequence: 1,
-      operation: 'submit', providerIdempotencyKey: attempt.provider_idempotency_key, externalJobRef: null,
-      collectionAttemptId: null, cancellationReason: null, now: attempt.created_at });
-    await prisma.experimentFoundationProviderPayloadV2.create({ data: mapExperimentFoundationProviderPayloadV2CreateData(payload) });
-    await prisma.experimentFoundationExecutionAttemptV2.create({ data: attemptData(attempt) });
-    await prisma.experimentFoundationExecutionAttemptEventV2.create({ data: mapExperimentFoundationExecutionAttemptEventV2CreateData(created) });
-    await prisma.experimentFoundationProviderCommandV2.create({ data: mapExperimentFoundationProviderCommandV2CreateData(submit) });
-
-    const issued = await ledger.issue(executionAuthorizationIssueV2({
-      business_idempotency_key: `${fixture.prefix}-issue`, implementation_project_id: attempt.implementation_project_id,
-    }), EXECUTION_AUTHORIZATION_TEST_NOW);
-    const authorizationId = issued.authorization.authorization_id;
-    const reservation = await ledger.admitAndReserve({ authorization_id: authorizationId, execution_attempt_id: attempt.id,
-      flavor: 'cpu-basic', unit_cost_micro_usd_per_minute: 167, timeout_seconds: 61, now: EXECUTION_AUTHORIZATION_TEST_NOW });
-    assert.equal(reservation.reserved_micro_usd, 334);
-    await ledger.revoke(authorizationId, { business_idempotency_key: `${fixture.prefix}-revoke`, reason: 'stop new spend' },
-      EXECUTION_AUTHORIZATION_TEST_NOW);
-
-    const cancelAt = '2026-10-23T00:05:00.000Z';
-    const cancel = async (key: string) => enqueueExecutionAttemptCancelV2({ repository,
-      attempt: (await repository.findAttempt(attempt.id))!, businessIdempotencyKey: key,
-      now: cancelAt, generateId: (kind) => `${fixture.prefix}-cancel-${kind}`,
-    });
+    const { repository, ledger, attempt, authorizationId, cancel } = await seedHfPendingSubmitAttempt(prisma, 0);
     const cancelled = await cancel('cancel-1');
     assert.equal(cancelled.lifecycle_state, 'cancelled');
     assert.equal(cancelled.terminal_reason_code, 'operator_cancelled');
@@ -1225,6 +1229,21 @@ test('HF Prisma pre-submit cancel settles the reservation at zero atomically, ev
     assert.equal((await repository.listAttemptCommands(attempt.id)).length, 2);
   } finally {
     // The reservation FK restricts Attempt deletion; the disposable database is dropped instead.
+    await prisma.$disconnect();
+  }
+});
+
+test('HF Prisma cancel of a once-dispatched pending submit stays a durable intent and keeps the reservation', {
+  skip: RUN_REAL_POSTGRES ? false : REAL_POSTGRES_SKIP_REASON, timeout: 90_000,
+}, async () => {
+  const { prisma } = await openVerifiedDisposablePostgresTestDatabase(process.env, 'packb');
+  try {
+    const { repository, ledger, attempt, cancel } = await seedHfPendingSubmitAttempt(prisma, 1);
+    assert.equal((await cancel('cancel-1')).lifecycle_state, 'prepared');
+    assert.equal((await ledger.findByExecutionAttempt(attempt.id))?.reservation.state, 'reserved');
+    assert.deepEqual((await repository.listAttemptCommands(attempt.id))
+      .map((command) => [command.operation, command.state]), [['submit', 'pending'], ['cancel', 'pending']]);
+  } finally {
     await prisma.$disconnect();
   }
 });

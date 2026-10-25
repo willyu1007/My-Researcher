@@ -5,7 +5,7 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phases 2–4 implemented and reviewed; Phase 5 awaits user inputs; Quality review follow-up 1 (real-provider cancel route) landed
+- Current phase: Phases 2–4 and quality-review follow-ups 1–3 implemented and reviewed; Phase 5 awaits user inputs; Quality review follow-up 1 (real-provider cancel route) landed
 - Next step: User provides Phase 5 inputs — HF credits, a fine-grained token (Jobs + write on the output repo), a pre-created private output dataset repo, a code repo for the canary workload, and authorization to enable the capability flags in named-local and to extend `Authorized boundary` to Phase 5.
 - Blocker: none
 

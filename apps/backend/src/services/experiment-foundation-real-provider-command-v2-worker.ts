@@ -326,11 +326,39 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
         return 'terminal';
       }
       if (error instanceof ExperimentFoundationExecutionV2ConstraintError) {
+        // An operator cancel enqueued while this outcome was in flight takes
+        // the next command sequence or fences collection. Retry instead of
+        // abandoning the job: submit re-adopts it by discovery and its cancel
+        // then runs; a reconcile collects once a cancel that found the job
+        // finished has itself terminated. The conflict recurs only if another
+        // cancel arrives, so submit retries without the attempt cap; polling
+        // commands stay bounded by the watchdog.
+        if (
+          command.operation !== 'cancel'
+          && (command.operation === 'submit'
+            || this.withinWatchdogDeadline(command, attempt, exact.cell.task_spec))
+          && await this.lostToLaterCancel(command)
+        ) {
+          await this.release(command, error.reasonCode);
+          return 'released';
+        }
         await this.terminalize(command, error.reasonCode);
         return 'terminal';
       }
       throw error;
     }
+  }
+
+  /** True when the Attempt is still live and a cancel, in any state, was enqueued after this command. */
+  private async lostToLaterCancel(command: ExperimentFoundationProviderCommandV2Record): Promise<boolean> {
+    const [attempt, commands] = await Promise.all([
+      this.repository.findAttempt(command.execution_attempt_id),
+      this.repository.listAttemptCommands(command.execution_attempt_id),
+    ]);
+    return !!attempt
+      && !['succeeded', 'failed', 'cancelled'].includes(attempt.lifecycle_state)
+      && commands.some((candidate) => candidate.operation === 'cancel'
+        && candidate.command_sequence > command.command_sequence);
   }
 
   private withinWatchdogDeadline(

@@ -889,9 +889,10 @@ implements ExperimentFoundationExecutionV2Repository {
               'Prepared Attempt has no pending or leased submit command.',
             );
           }
-          if (submit.commandState === 'claimed') {
-            // E2 intentionally leaves the Attempt prepared. Persist an async
-            // cancel intent without inventing a provider outcome; command
+          if (submit.commandState === 'claimed' || submit.attemptCount > 0) {
+            // A leased submit, or one released after a dispatch whose response
+            // was lost, may already have an accepted provider job. Persist an
+            // async cancel intent without inventing a provider outcome; command
             // claiming defers it until submit E3 or lease recovery converges.
             const concurrentReplay = await assertNextControlCommandOrReplay(
               transaction,
@@ -947,6 +948,7 @@ implements ExperimentFoundationExecutionV2Repository {
               executionAttemptId: attempt.id,
               operation: 'submit',
               commandState: 'pending',
+              attemptCount: 0,
             },
             data: {
               commandState: 'terminal',
@@ -956,7 +958,7 @@ implements ExperimentFoundationExecutionV2Repository {
             },
           });
           if (submitCas.count !== 1) {
-            throw constraint('PROVIDER_COMMAND_LEASE_CONFLICT', 'Submit is missing or already claimed.');
+            throw constraint('PROVIDER_COMMAND_LEASE_CONFLICT', 'Submit is missing, claimed or already dispatched.');
           }
           const cas = await transaction.experimentFoundationExecutionAttemptV2.updateMany({
             where: { id: attempt.id, stateVersion: input.expected_attempt_state_version },

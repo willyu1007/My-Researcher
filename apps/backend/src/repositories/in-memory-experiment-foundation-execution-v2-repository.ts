@@ -857,10 +857,11 @@ implements ExperimentFoundationExecutionV2Repository {
             'Prepared Attempt has no pending or leased submit command.',
           );
         }
-        if (submit.state === 'claimed') {
-          // E2 changes only command lease state. Persist the cancellation
-          // intent now; the worker will not claim it until E3 (or submit lease
-          // recovery) moves the Attempt beyond prepared.
+        if (submit.state === 'claimed' || submit.attempt_count > 0) {
+          // A leased submit, or one released after a dispatch whose response
+          // was lost, may already have an accepted provider job. Persist the
+          // cancellation intent now; the worker will not claim it until E3 (or
+          // submit lease recovery) moves the Attempt beyond prepared.
           this.insertCommand(draft, input.command);
           return clone(input.command);
         }

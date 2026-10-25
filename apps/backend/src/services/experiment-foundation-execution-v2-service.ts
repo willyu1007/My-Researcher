@@ -801,8 +801,8 @@ function acknowledgementBinding(
 /**
  * Enqueues one operator cancel for an Attempt of either execution mode; the
  * workflow-simulation and real-provider control routes both call it after
- * their own gating and mode checks. A pending submit is cancelled atomically
- * before any provider call (its reservation, if any, settles at zero);
+ * their own gating and mode checks. A submit that was never dispatched is
+ * cancelled atomically (its reservation, if any, settles at zero);
  * otherwise the cancel is a durable intent that the mode's worker drains.
  * Same-key replay returns the current Attempt; repository constraint errors
  * surface as execution AppErrors.

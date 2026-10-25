@@ -655,6 +655,126 @@ test('HF running cancel reaches HF after authorization revocation and settles bi
   assert.equal(binding?.reservation.settled_micro_usd, 334);
 });
 
+test('HF cancel after a lost create response stays durable until discovery adopts and stops the job', async () => {
+  let clock = REAL_PROVIDER_TEST_NOW;
+  const harness = await createHarness({ now: () => clock });
+  harness.client.loseCreateResponse = true;
+  harness.client.visibleAfterListCount = Number.MAX_SAFE_INTEGER;
+  const worker = harness.worker({ now: () => clock });
+  assert.equal((await worker.runOnce()).released_count, 2);
+  const attempt = harness.repository.snapshot().attempts[0]!;
+
+  const intent = await harness.intake.cancelForApi(attempt.id, { business_idempotency_key: 'cancel-lost' });
+  assert.equal(intent.lifecycle_state, 'prepared');
+  const reserved = await harness.repository.authorizationRepository.findByExecutionAttempt(attempt.id);
+  assert.equal(reserved?.reservation.state, 'reserved');
+
+  harness.client.visibleAfterListCount = 0;
+  for (let pass = 0; pass < 3; pass += 1) {
+    clock = new Date(Date.parse(clock) + 10_000).toISOString();
+    await worker.runOnce();
+  }
+  assert.equal(harness.client.createCount, 2);
+  assert.equal(harness.client.stopCount, 1);
+  const after = harness.repository.snapshot().attempts.find((item) => item.id === attempt.id)!;
+  assert.equal(after.lifecycle_state, 'cancelled');
+  assert.notEqual(after.external_job_ref, null);
+});
+
+test('HF submit outcome losing its command sequence to a cancel on its last allowed claim still adopts and cancels the job', async () => {
+  let clock = REAL_PROVIDER_TEST_NOW;
+  const harness = await createHarness({ now: () => clock });
+  const attempt = harness.repository.snapshot().attempts[0]!;
+  const commit = harness.repository.commitCommandOutcome.bind(harness.repository);
+  let injected = false;
+  harness.repository.commitCommandOutcome = async (input) => {
+    if (!injected && input.next_attempt?.id === attempt.id) {
+      injected = true;
+      await harness.intake.cancelForApi(attempt.id, { business_idempotency_key: 'cancel-race' });
+    }
+    return commit(input);
+  };
+  const worker = harness.worker({ now: () => clock, maximumCommandAttempts: 1 });
+
+  const first = await worker.runOnce();
+  assert.equal(first.released_count, 1);
+  assert.equal(first.terminal_count, 0);
+  for (let pass = 0; pass < 3; pass += 1) {
+    clock = new Date(Date.parse(clock) + 10_000).toISOString();
+    await worker.runOnce();
+  }
+  assert.equal(harness.client.createCount, 2);
+  assert.equal(harness.client.stopCount, 1);
+  const after = harness.repository.snapshot().attempts.find((item) => item.id === attempt.id)!;
+  assert.equal(after.lifecycle_state, 'cancelled');
+  assert.equal(after.terminal_reason_code, 'operator_cancelled');
+});
+
+test('HF cancel arriving between a Succeeded reconcile and collection lets the reconcile collect', async () => {
+  let clock = REAL_PROVIDER_TEST_NOW;
+  const harness = await createHarness({ now: () => clock });
+  const worker = harness.worker({ now: () => clock });
+  assert.equal((await worker.runOnce()).completed_count, 2);
+  harness.client.succeedAll();
+  const attempt = harness.repository.snapshot().attempts[0]!;
+  const prepare = harness.repository.prepareCollection.bind(harness.repository);
+  let injected = false;
+  harness.repository.prepareCollection = async (input) => {
+    if (!injected && input.collection.execution_attempt_id === attempt.id) {
+      injected = true;
+      await harness.intake.cancelForApi(attempt.id, { business_idempotency_key: 'cancel-completed' });
+    }
+    return prepare(input);
+  };
+
+  const race = await worker.runOnce();
+  assert.equal(race.released_count, 1);
+  assert.equal(race.terminal_count, 0);
+  for (let pass = 0; pass < 4; pass += 1) {
+    clock = new Date(Date.parse(clock) + 10_000).toISOString();
+    await worker.runOnce();
+  }
+  assert.equal(harness.client.stopCount, 0);
+  const snapshot = harness.repository.snapshot();
+  assert.ok(snapshot.attempts.every((item) => item.lifecycle_state === 'succeeded'));
+  assert.ok(snapshot.collections.every((collection) => collection.collection_state === 'collected'));
+  const binding = await harness.repository.authorizationRepository.findByExecutionAttempt(attempt.id);
+  assert.equal(binding?.reservation.state, 'settled');
+});
+
+test('HF reconcile fenced by a cancel that another worker finishes first still collects', async () => {
+  let clock = REAL_PROVIDER_TEST_NOW;
+  const harness = await createHarness({ now: () => clock });
+  const worker = harness.worker({ now: () => clock });
+  const otherWorker = harness.worker({ now: () => clock, leaseOwner: 'other-worker' });
+  assert.equal((await worker.runOnce()).completed_count, 2);
+  harness.client.succeedAll();
+  const attempt = harness.repository.snapshot().attempts[0]!;
+  const prepare = harness.repository.prepareCollection.bind(harness.repository);
+  let injected = false;
+  harness.repository.prepareCollection = async (input) => {
+    if (injected || input.collection.execution_attempt_id !== attempt.id) return prepare(input);
+    injected = true;
+    await harness.intake.cancelForApi(attempt.id, { business_idempotency_key: 'cancel-finished-first' });
+    try {
+      return await prepare(input);
+    } finally {
+      // The other worker claims only the cancel, finds HF COMPLETED and terminalizes it.
+      assert.equal((await otherWorker.runOnce()).terminal_count, 1);
+    }
+  };
+
+  assert.equal((await worker.runOnce()).released_count, 1);
+  for (let pass = 0; pass < 3; pass += 1) {
+    clock = new Date(Date.parse(clock) + 10_000).toISOString();
+    await worker.runOnce();
+  }
+  const snapshot = harness.repository.snapshot();
+  assert.ok(snapshot.attempts.every((item) => item.lifecycle_state === 'succeeded'));
+  assert.equal((await harness.repository.authorizationRepository.findByExecutionAttempt(attempt.id))
+    ?.reservation.state, 'settled');
+});
+
 test('Pack B simulation controls refuse real-provider Attempts before any write', async () => {
   const harness = await createHarness();
   const before = harness.repository.snapshot();
