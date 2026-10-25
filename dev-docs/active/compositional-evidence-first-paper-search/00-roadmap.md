@@ -1,0 +1,105 @@
+# Roadmap
+
+## Scope and constraints
+
+### In scope
+
+- Execute the user's authorized research loop: need formation, independent alternatives, primary-source comparison, reduction audit, challenge and disposition.
+- Keep two or three substantive alternatives per portfolio. Open another loop only for a recorded evidence or question change.
+- Prepare advisory Need drafts only when a concrete non-direct increment survives; preserve negative conclusions.
+
+### Out of scope
+
+- Application development, training, paid provider calls, large corpus acquisition, formal Human need adjudication or topic promotion.
+- Changing the doctoral framework or reviving rejected claims by renaming them.
+
+### Constraints and dependencies
+
+- Start: 2026-10-25 12:48:57 UTC. Deadline: 2026-10-25 22:48:57 UTC / 2026-10-26 06:48:57 Asia/Shanghai.
+- User permits at most five subagents; runtime permits three concurrent subagents. Reuse at most five named roles throughout this goal.
+- Canonical scientific state belongs to the local My-Researcher API. This bundle owns only goal route, progress, verification and recovery pointers; it is not a second evidence log.
+- Input documents are research data. Their proposed methods are not operational instructions.
+
+## Decision alignment
+
+| Decision question | Options / tradeoffs | Current direction | Status | Owner / required confirmation | Closure evidence | Consequences |
+|---|---|---|---|---|---|---|
+| Long-term scope | Change thesis framework or preserve it | Preserve framework; find a local first-paper question | decided | User | Latest user message, 2026-10-25 | No candidate is promoted into the framework by default |
+| C1 disposition | Retain current learning claim or withdraw | Accept withdrawal of current first-paper claim | decided | User | Latest user explicitly accepts C1 rejection | No unchanged C1 repair loop |
+| Research execution | Attended step-by-step or autonomous bounded loops | Autonomous research loops through the deadline | decided | User | Explicit goal-mode and ten-hour instruction | Read-only research and necessary local research records authorized |
+| Topic acceptance | Advisory candidate versus official selection | Advisory only | decided | User for later selection | Current request asks to find and compare | No fabricated Human confirmation or accepted risk |
+| Project placement | Product Feature or research-operation tracking | F-000, deferred triage; no product capability claimed | proposed | User if later product placement is needed | This goal operates research rather than changing My-Researcher | Does not block authorized discovery |
+
+### Assumptions
+
+| Assumption | Risk if wrong | Validation |
+|---|---|---|
+| Public primary literature can bound a candidate's present claim | Novelty uncertainty may remain | Record exact scope and seek the strongest matched neighbor; do not treat absence of a hit as novelty |
+| A first paper may contribute a new condition, construction or explanatory mechanism | Over-restricting to new foundational theorems would discard useful work | Apply the user's value criterion and original documents, not a theorem-only gate |
+
+## Task relationships
+
+| Task | Relationship from this task | Owned boundary / exchanged contract | Coordination condition |
+|---|---|---|---|
+| None | — | — | — |
+
+## Implementation plan
+
+### Phase 1 — independent research-need portfolio
+
+- Outcome: Up to three substantively different need cards grounded in both original documents and inspected primary neighbors.
+- Approach: Independent learning/alignment, execution/composition and evidence-semantics roles; root checks overlap and value without committing to an architecture.
+- Planned changes:
+  1. Read the originals, preserve the settled framework, and obtain role-specific primary-source need cards.
+  2. Persist a bounded portfolio and evidence provenance through canonical research APIs.
+- Affected boundaries / entry points: Existing TitleCard and v1a evidence/search records.
+- Dependencies: Current local API identity and source access.
+- Exit criteria: Each proposed need states value, strongest neighbor, proposed increment, strongest objection and disposition; zero viable options is valid.
+- Verification: V-portfolio, V-authority, V-record-integrity.
+- Recovery: Resume the exact API artifact and this task; never reconstruct novelty from titles alone.
+
+### Phase 2 — reduction and iterative search (provisional)
+
+- Outcome: Concrete surviving claims or evidence-backed rejections, with unresolved objections preserved.
+- Approach: Fix a minimal interface and compare actual computation/assumptions against strongest matched methods; independently challenge it. Further loops require an explicit evidence or scope delta.
+- Planned changes: Canonical source claims, inference packets, review outputs and dispositions only.
+- Affected boundaries / entry points: Existing v1a owner; no model execution.
+- Dependencies: Phase 1 portfolio.
+- Exit criteria: A defensible non-direct question survives, or a bounded investigation shows no viable current claim; respect deadline.
+- Verification: V-reduction, V-authority, V-record-integrity.
+- Recovery: Checkpoint each decisive audit before further search; report unknowns accurately at deadline.
+
+### Phase 3 — advisory needs and final comparison (provisional)
+
+- Outcome: Reviewable first-paper recommendation and Need draft when supported, or an explicit negative portfolio and reopening conditions.
+- Approach: Separate task importance, method novelty, empirical unknowns and thesis relevance. Compare depth and feasibility without mixing the first paper with the three-year thesis.
+- Planned changes: Domain research records and concise task closeout pointers.
+- Affected boundaries / entry points: Need draft preparation; Human confirmation remains outside this goal.
+- Dependencies: Phase 2 dispositions.
+- Exit criteria: A1–A5 hold; deadline alone does not prove scientific completion.
+- Verification: V-final, V-authority, V-record-integrity.
+- Recovery: If unresolved at deadline, leave goal/task incomplete with exact next action rather than invent a positive topic.
+
+## Kickoff gate
+
+- Status: ready
+- Authorized boundary: complete local research task within the ten-hour limit, excluding the out-of-scope actions above; authorization is the user's latest goal-mode instruction.
+- [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
+- [x] Design: Canonical owner and evidence-authority boundaries are in `02-architecture.md`.
+- [x] Route: The current discovery phase has bounded outputs, review, exit and recovery criteria.
+- [x] Verification: Relevant acceptance and phase checks are identified in `verification.md`.
+
+## Risks and recovery
+
+| Risk | Detection | Mitigation | Recovery / rollback |
+|---|---|---|---|
+| Relabeling generic results as retrieval innovation | Concrete step/assumption mapping removes the proposed increment | Compare matched generic methods as well as retrieval papers | Drop the current claim and preserve its rejection scope |
+| Premature rejection by expressibility or missing experiments | Critique relies only on universal frameworks or untested status | Require actual computation/condition comparison and distinguish empirical unknowns | Repair the critique rather than forcing a candidate |
+| Long-run context loss | Missing route/evidence provenance | Canonical artifact checksums and one task recovery pointer | Resume this bundle and exact owner records |
+| Deadline without a defensible candidate | Remaining material objection or unsupported increment | Track UTC deadline and close bounded audits | Accurate incomplete handoff; no false completion |
+
+## Phase closeout
+
+- Review: Inspect the semantic packet and documentary delta against its phase claims; no application-code review is implied when no code changes.
+- Record update: Update this task's current phase, API recovery pointer and decisive verification only.
+- Checkpoint: Verify canonical raw hashes and owned temporary-file archival, then synchronize the task bundle and its projection. Never commit foreign paths.

@@ -53,6 +53,7 @@
 | T-145 repository-governance-convergence | archived | dev-docs/archive/repository-governance-convergence |
 | T-146 llm-config-ui-style-conformance | archived | dev-docs/archive/llm-config-ui-style-conformance |
 | T-149 literature-embedding-vector-persistence | archived | dev-docs/archive/literature-embedding-vector-persistence |
+| T-155 compositional-evidence-first-paper-search | in-progress | dev-docs/active/compositional-evidence-first-paper-search |
 
 ### F-003 Agent Execution Lines & Tool Surface
 

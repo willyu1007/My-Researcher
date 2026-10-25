@@ -1281,6 +1281,14 @@
       "updated": "2026-10-21",
       "dev_docs_path": "dev-docs/active/experiment-foundation-lightweight-finetune-execution",
       "feature_id": "F-001"
+    },
+    {
+      "id": "T-155",
+      "slug": "compositional-evidence-first-paper-search",
+      "status": "in-progress",
+      "updated": "2026-10-25",
+      "dev_docs_path": "dev-docs/active/compositional-evidence-first-paper-search",
+      "feature_id": "F-000"
     }
   ]
 }
