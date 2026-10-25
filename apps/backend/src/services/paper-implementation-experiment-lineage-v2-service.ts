@@ -35,6 +35,7 @@ export interface PaperImplementationExperimentLineageV2ServiceOptions {
 export interface PaperImplementationExperimentLineageV2ActionAttempt {
   execution_attempt_id: string;
   run_cell_id: string;
+  execution_mode: string;
   lifecycle_state: string;
 }
 
@@ -302,6 +303,7 @@ export class PaperImplementationExperimentLineageV2Service {
           attempts: attempts.map((attempt) => ({
             execution_attempt_id: attempt.execution_attempt_id,
             run_cell_id: attempt.run_cell_id,
+            execution_mode: attempt.execution_mode,
             lifecycle_state: attempt.lifecycle_state,
           })),
         }];

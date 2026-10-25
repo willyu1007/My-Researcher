@@ -69,7 +69,7 @@ test('M7 real-provider product route creates one exact two-cell intake and repla
   await harness.app.close();
 });
 
-async function createRouteHarness(enabled: boolean, authorized = true) {
+async function createRouteHarness(enabled: boolean, authorized = true, controlEnabled = false) {
   const fixture = createHfJobsExecutionFixture();
   const repository = new InMemoryExperimentFoundationExecutionV2Repository({
     realProviderPrerequisites: [fixture.prerequisite],
@@ -86,6 +86,7 @@ async function createRouteHarness(enabled: boolean, authorized = true) {
     },
     profileResolver: async () => fixture.profile,
     intakeEnabled: () => enabled,
+    controlEnabled: () => controlEnabled,
     now: () => REAL_PROVIDER_TEST_NOW,
     idGenerator: (kind) => `${kind}-${sequence += 1}`,
   });
@@ -108,5 +109,46 @@ test('HF admission refusal survives the route response serializer with its preci
     assert.equal(response.statusCode, 422);
     assert.equal(response.json().error.details.reason_code, 'EXECUTION_AUTHORIZATION_NOT_FOUND');
     assert.equal(harness.repository.snapshot().attempts.length, 0);
+  } finally { await harness.app.close(); }
+});
+
+test('real-provider cancel route is zero-write while control capability is off', async () => {
+  const harness = await createRouteHarness(true);
+  try {
+    const response = await harness.app.inject({ method: 'POST',
+      url: '/experiment-foundation/v2/execution-attempts/attempt-1/real-provider-cancel',
+      payload: { business_idempotency_key: 'cancel-off' } });
+    assert.equal(response.statusCode, 409);
+    assert.equal(response.json().error.details.reason_code, 'EF_V2_REAL_PROVIDER_CONTROL_DISABLED');
+    assert.equal(harness.repository.snapshot().commands.length, 0);
+  } finally { await harness.app.close(); }
+});
+
+test('real-provider cancel route cancels a pre-submit Attempt, replays, and refuses terminal re-cancel', async () => {
+  const harness = await createRouteHarness(true, true, true);
+  try {
+    const started = await harness.app.inject({ method: 'POST',
+      url: `/experiment-foundation/v2/runs/${harness.runId}/real-provider-executions`,
+      payload: { business_idempotency_key: 'route-real-1' } });
+    const attemptId: string = started.json().execution_attempts[0].execution_attempt_id;
+    const url = `/experiment-foundation/v2/execution-attempts/${attemptId}/real-provider-cancel`;
+    const first = await harness.app.inject({ method: 'POST', url, payload: { business_idempotency_key: 'cancel-1' } });
+    const replay = await harness.app.inject({ method: 'POST', url, payload: { business_idempotency_key: 'cancel-1' } });
+    const other = await harness.app.inject({ method: 'POST', url, payload: { business_idempotency_key: 'cancel-2' } });
+    const missing = await harness.app.inject({ method: 'POST',
+      url: '/experiment-foundation/v2/execution-attempts/missing/real-provider-cancel',
+      payload: { business_idempotency_key: 'cancel-1' } });
+    const badReason = await harness.app.inject({ method: 'POST', url,
+      payload: { business_idempotency_key: 'cancel-3', reason_code: 'manual_reconcile' } });
+
+    assert.equal(first.statusCode, 202);
+    assert.equal(first.json().execution_attempt.lifecycle_state, 'cancelled');
+    assert.equal(first.json().execution_attempt.execution_mode, 'real_provider');
+    assert.equal(replay.statusCode, 202);
+    assert.deepEqual(replay.json(), first.json());
+    assert.equal(other.statusCode, 409);
+    assert.equal(missing.statusCode, 404);
+    assert.equal(badReason.statusCode, 400);
+    assert.equal(harness.repository.snapshot().commands.filter((command) => command.operation === 'cancel').length, 1);
   } finally { await harness.app.close(); }
 });

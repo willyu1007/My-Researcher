@@ -80,6 +80,7 @@ function createService(options: {
   attempts?: Array<{
     execution_attempt_id: string;
     lifecycle_state: string;
+    execution_mode?: 'simulation' | 'real_provider';
   }>;
   readiness?: ValidationCycleReadinessEvaluationV2;
 }) {
@@ -125,7 +126,7 @@ function createService(options: {
             execution_attempt_id: attempt.execution_attempt_id,
             run_cell_id: RUN_CELL_ID,
             attempt_sequence: index + 1,
-            execution_mode: 'real_provider',
+            execution_mode: attempt.execution_mode ?? 'real_provider',
             lifecycle_state: attempt.lifecycle_state,
             terminal_reason_code: attempt.lifecycle_state === 'succeeded'
               ? 'real_provider_succeeded'
@@ -245,15 +246,17 @@ test('available actions enumerate open head starts and no-evidence closure deter
   });
 });
 
-test('available actions expose cancel and reconcile for an active head attempt', async () => {
+test('available actions expose cancel and reconcile for an active simulation head attempt', async () => {
   const service = createService({
     lifecycle_status: 'running',
     attempts: [{
       execution_attempt_id: 'attempt-succeeded',
       lifecycle_state: 'succeeded',
+      execution_mode: 'simulation',
     }, {
       execution_attempt_id: 'attempt-active',
       lifecycle_state: 'running',
+      execution_mode: 'simulation',
     }],
     readiness: readiness({
       status: 'blocked',
@@ -274,6 +277,19 @@ test('available actions expose cancel and reconcile for an active head attempt',
     run_id: RUN_ID,
     execution_attempt_id: 'attempt-active',
   });
+});
+
+test('available actions route an active real-provider attempt to the gated real-provider cancel only', async () => {
+  const response = await createService({
+    lifecycle_status: 'running',
+    attempts: [{ execution_attempt_id: 'attempt-real', lifecycle_state: 'running' }],
+  }).listValidationCycleAvailableActions(PROJECT_ID, CYCLE_ID);
+  const attemptControls = response.actions.filter((action) => action.subject.execution_attempt_id !== undefined);
+  assert.deepEqual(attemptControls.map((action) => [action.action_kind, action.path, action.capability_gated]), [[
+    'cancel_execution_attempt',
+    '/experiment-foundation/v2/execution-attempts/attempt-real/real-provider-cancel',
+    true,
+  ]]);
 });
 
 test('available actions return an empty list and immutable closure summary for closed cycles', async () => {

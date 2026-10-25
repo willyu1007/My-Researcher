@@ -878,8 +878,8 @@ implements ExperimentFoundationExecutionV2Repository {
           input.command.id,
         );
         const at = input.event.occurred_at;
-        // Cancelled before submit: no HF job was ever created, so nothing is charged. Real-provider
-        // attempts have no cancel entry point yet, so today only simulation attempts (no reservation) reach this.
+        // Cancelled before submit: no HF job was ever created, so a real-provider reservation settles at zero
+        // (simulation attempts have none).
         ledger.settleAttempt(attempt.id, at, { started_at: at, finished_at: at });
         draft.commands.set(submit.id, {
           ...submit,

@@ -917,6 +917,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         hasDefaultDurableExperimentV2Composition
         && experimentV2RealProviderIntakeEnabled
       ),
+      // Cancel is useful only where the drain worker can send it to HF.
+      controlEnabled: () => (
+        hasDefaultDurableExperimentV2Composition
+        && experimentV2RealProviderControlDrainEnabled
+      ),
     });
   const experimentFoundationRealProviderV2Controller =
     new ExperimentFoundationRealProviderV2Controller(

@@ -1037,12 +1037,53 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /experiment-foundation/v2/execution-attempts/{attempt_id}/real-provider-cancel:
+    post:
+      operationId: cancelExperimentFoundationRealProviderExecutionAttemptV2
+      summary: Persist an idempotent operator cancellation for one real-provider (HF Jobs) Attempt.
+      description: |
+        Requires the default-off real-provider control drain capability; intake may be off. A pending
+        submit is cancelled atomically with no HF call and its spending reservation settles at zero. A
+        leased submit, or a submitted or running job, gets a durable cancel command that the drain worker
+        sends to HF; the Attempt becomes cancelled once HF reports CANCELED and the reservation settles
+        to billable minutes. Revoking the spending authorization does not block cancellation. Terminal
+        Attempts return 409; the same business key replays.
+      tags: [experiment-foundation-execution-v2]
+      parameters:
+        - name: attempt_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExperimentFoundationExecutionAttemptV2ControlRequest'
+      responses:
+        '202':
+          description: Cancellation completed atomically or was persisted as a durable command intent.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExperimentFoundationRealProviderExecutionAttemptV2Response'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /experiment-foundation/v2/execution-attempts/{attempt_id}/cancel:
     post:
       operationId: cancelExperimentFoundationExecutionAttemptV2
       summary: Persist an idempotent cancellation intent for one simulation Attempt.
       description: |
-        Pending submit is cancelled with zero transport. If submit is already leased, cancellation is
+        Real-provider Attempts are refused with 422 before any write. Pending submit is cancelled with zero transport. If submit is already leased, cancellation is
         persisted as an unresolved durable intent and gains priority after E3 or lease recovery. A state
         conflict returns 409 with zero partial write; the same business key may be retried.
       tags: [experiment-foundation-execution-v2]
@@ -21999,6 +22040,430 @@ components:
                 closed_at:
                   type: string
                   minLength: 1
+
+    ExperimentFoundationRealProviderExecutionAttemptV2Response:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "execution_attempt"
+        ],
+        "properties": {
+          "execution_attempt": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "execution_attempt_id",
+              "external_pi_implementation_project_id",
+              "external_pi_validation_cycle_id",
+              "external_pi_branch_id",
+              "external_pi_work_order_revision_id",
+              "external_pi_work_order_revision_hash",
+              "external_pi_revision_sequence",
+              "run_id",
+              "run_manifest_hash",
+              "run_cell_id",
+              "cell_key",
+              "training_task_spec_id",
+              "training_task_spec_hash",
+              "provider_payload_id",
+              "provider_payload_hash",
+              "head_acknowledgement_inbox_id",
+              "attempt_sequence",
+              "workflow_business_key",
+              "workflow_request_hash",
+              "execution_mode",
+              "provenance",
+              "provider_idempotency_key",
+              "lifecycle_state",
+              "state_version",
+              "terminal_reason_code",
+              "external_job_ref",
+              "external_job_ref_hash",
+              "created_at",
+              "updated_at",
+              "terminal_at"
+            ],
+            "properties": {
+              "execution_attempt_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "external_pi_implementation_project_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "external_pi_validation_cycle_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "external_pi_branch_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "external_pi_work_order_revision_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "external_pi_work_order_revision_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "external_pi_revision_sequence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "run_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "run_manifest_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "run_cell_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "cell_key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "training_task_spec_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "training_task_spec_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "provider_payload_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "provider_payload_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "head_acknowledgement_inbox_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "attempt_sequence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "workflow_business_key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "workflow_request_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "execution_mode": {
+                "type": "string",
+                "enum": [
+                  "simulation",
+                  "real_provider"
+                ]
+              },
+              "provenance": {
+                "type": "string",
+                "enum": [
+                  "non_production_fake_provider",
+                  "real_provider"
+                ]
+              },
+              "provider_idempotency_key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "lifecycle_state": {
+                "type": "string",
+                "enum": [
+                  "prepared",
+                  "submitted",
+                  "running",
+                  "succeeded",
+                  "failed",
+                  "cancelled"
+                ]
+              },
+              "state_version": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 2147483647
+              },
+              "terminal_reason_code": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "simulation_succeeded",
+                      "simulation_failed",
+                      "operator_cancelled",
+                      "provider_response_invalid",
+                      "real_provider_succeeded",
+                      "real_provider_failed",
+                      "real_provider_timeout",
+                      "real_provider_cleanup_unverified"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "external_job_ref": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "ref_type",
+                      "ref_id"
+                    ],
+                    "properties": {
+                      "ref_type": {
+                        "type": "string",
+                        "const": "fake_aliyun_pai_dlc_job"
+                      },
+                      "ref_id": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "ref_type",
+                      "job_id",
+                      "region_id_hash"
+                    ],
+                    "properties": {
+                      "ref_type": {
+                        "type": "string",
+                        "const": "aliyun_pai_dlc_job"
+                      },
+                      "job_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "region_id_hash": {
+                        "type": "string",
+                        "pattern": "^sha256:[0-9a-f]{64}$"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "ref_type",
+                      "job_id",
+                      "namespace_hash"
+                    ],
+                    "properties": {
+                      "ref_type": {
+                        "const": "hf_jobs_job"
+                      },
+                      "job_id": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{1,256}$"
+                      },
+                      "namespace_hash": {
+                        "type": "string",
+                        "pattern": "^sha256:[0-9a-f]{64}$"
+                      }
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "external_job_ref_hash": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^sha256:[0-9a-f]{64}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "created_at": {
+                "type": "string",
+                "minLength": 1
+              },
+              "updated_at": {
+                "type": "string",
+                "minLength": 1
+              },
+              "terminal_at": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "allOf": [
+              {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "execution_mode": {
+                        "type": "string",
+                        "const": "simulation"
+                      },
+                      "provenance": {
+                        "type": "string",
+                        "const": "non_production_fake_provider"
+                      },
+                      "external_job_ref": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "ref_type",
+                              "ref_id"
+                            ],
+                            "properties": {
+                              "ref_type": {
+                                "type": "string",
+                                "const": "fake_aliyun_pai_dlc_job"
+                              },
+                              "ref_id": {
+                                "type": "string",
+                                "minLength": 1
+                              }
+                            }
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "terminal_reason_code": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "simulation_succeeded",
+                              "simulation_failed",
+                              "operator_cancelled",
+                              "provider_response_invalid"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "execution_mode": {
+                        "type": "string",
+                        "const": "real_provider"
+                      },
+                      "provenance": {
+                        "type": "string",
+                        "const": "real_provider"
+                      },
+                      "external_job_ref": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "ref_type",
+                              "job_id",
+                              "region_id_hash"
+                            ],
+                            "properties": {
+                              "ref_type": {
+                                "type": "string",
+                                "const": "aliyun_pai_dlc_job"
+                              },
+                              "job_id": {
+                                "type": "string",
+                                "minLength": 1
+                              },
+                              "region_id_hash": {
+                                "type": "string",
+                                "pattern": "^sha256:[0-9a-f]{64}$"
+                              }
+                            }
+                          },
+                          {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "ref_type",
+                              "job_id",
+                              "namespace_hash"
+                            ],
+                            "properties": {
+                              "ref_type": {
+                                "const": "hf_jobs_job"
+                              },
+                              "job_id": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9_-]{1,256}$"
+                              },
+                              "namespace_hash": {
+                                "type": "string",
+                                "pattern": "^sha256:[0-9a-f]{64}$"
+                              }
+                            }
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "terminal_reason_code": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "enum": [
+                              "real_provider_succeeded",
+                              "real_provider_failed",
+                              "operator_cancelled",
+                              "real_provider_timeout",
+                              "real_provider_cleanup_unverified",
+                              "provider_response_invalid"
+                            ]
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      }
 
     ExperimentFoundationRealProviderExecutionV2StartRequest:
       type: object

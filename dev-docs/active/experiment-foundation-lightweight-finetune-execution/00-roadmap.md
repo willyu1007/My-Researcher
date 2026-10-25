@@ -125,7 +125,7 @@
 
 ### Quality review (Phases 2–4)
 - Claude primary review plus a supplemental Codex review of `1493e6f7..9378d9e3`; every finding verified against the code and fixed with a test: billing counts from HF `createdAt` (Starting is billed before `startedAt`); the output repo must already exist as a private dataset before any create; revocation blocks only a submit that can still create, so discovery-only recovery adopts an already-accepted job; exact job matching rejects HF `retry` > 0; authorization issuance requires the verified HF token owner; results pin the commit that last changed the result path; inputs mount by ordinal; never-dispatched cancellations settle at zero; orphaned Aliyun submission contracts removed.
-- Follow-ups outside this task's authorized scope: (1) the product has no cancel entry point for real-provider attempts, so a running HF job stops only at its timeout; (2) the profile is resolved once per run, so both cells share one flavor; (3) the v1 legacy pipeline keeps a fake-only `aliyun_pai_dlc` adapter behind the cutover.
+- Follow-ups outside this task's authorized scope: (1) ~~the product has no cancel entry point for real-provider attempts, so a running HF job stops only at its timeout~~ — done as a T-154 follow-up: `POST /experiment-foundation/v2/execution-attempts/{attempt_id}/real-provider-cancel` (see `02-architecture.md` and `verification.md`); (2) the profile is resolved once per run, so both cells share one flavor; (3) the v1 legacy pipeline keeps a fake-only `aliyun_pai_dlc` adapter behind the cutover.
 
 ## Kickoff gate
 

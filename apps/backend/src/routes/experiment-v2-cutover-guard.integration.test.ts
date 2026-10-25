@@ -430,3 +430,14 @@ test('asset authoring requires cutover and remains disabled in memory product co
     assert.equal(response.json().error.details.reason_code, 'EF_V2_ASSET_AUTHORING_DISABLED');
   } finally { await app.close(); }
 });
+
+test('real-provider cancel stays disabled in the default product composition', async () => {
+  const app = buildApp({ backgroundWorkEnabled: false });
+  try {
+    const response = await app.inject({ method: 'POST',
+      url: '/experiment-foundation/v2/execution-attempts/attempt-1/real-provider-cancel',
+      payload: { business_idempotency_key: 'cancel-1' } });
+    assert.equal(response.statusCode, 409);
+    assert.equal(response.json().error.details.reason_code, 'EF_V2_REAL_PROVIDER_CONTROL_DISABLED');
+  } finally { await app.close(); }
+});

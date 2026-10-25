@@ -5,9 +5,12 @@ import type {
   FastifyRequest,
 } from 'fastify';
 import {
+  controlExecutionAttemptV2RequestSchema,
+  executionAttemptV2EnvelopeSchema,
   experimentFoundationExecutionV2ErrorResponseSchema,
   startRealProviderExecutionV2RequestSchema,
   startRealProviderExecutionV2ResponseSchema,
+  type ControlExecutionAttemptV2Request,
   type StartRealProviderExecutionV2Request,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-execution-v2-contracts';
 
@@ -17,12 +20,20 @@ import type {
 import { findForbiddenNestedField } from './experiment-v2-route-validation.js';
 
 type RunParams = { run_id: string };
+type AttemptParams = { attempt_id: string };
 
 const runParamsSchema = {
   type: 'object',
   additionalProperties: false,
   required: ['run_id'],
   properties: { run_id: { type: 'string', minLength: 1 } },
+} as const;
+
+const attemptParamsSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['attempt_id'],
+  properties: { attempt_id: { type: 'string', minLength: 1 } },
 } as const;
 
 const standardErrorResponses = {
@@ -70,6 +81,27 @@ export async function registerExperimentFoundationRealProviderV2Routes(
       errorHandler: handleRouteError,
     },
     controller.start,
+  );
+
+  // Operator cancel for a real-provider (HF Jobs) Attempt; gated by the
+  // real-provider control drain capability, not by intake.
+  fastify.post<{
+    Params: AttemptParams;
+    Body: ControlExecutionAttemptV2Request;
+  }>(
+    '/experiment-foundation/v2/execution-attempts/:attempt_id/real-provider-cancel',
+    {
+      schema: {
+        params: attemptParamsSchema,
+        body: controlExecutionAttemptV2RequestSchema,
+        response: {
+          202: executionAttemptV2EnvelopeSchema,
+          ...standardErrorResponses,
+        },
+      },
+      errorHandler: handleRouteError,
+    },
+    controller.cancel,
   );
 }
 

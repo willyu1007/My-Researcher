@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import * as authoringContracts from './experiment-foundation-asset-authoring-v2-schemas.js';
 import * as authorizationContracts from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-execution-authorization-v2-contracts';
+import { executionAttemptV2EnvelopeSchema } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-execution-v2-contracts';
 
 const repoRoot = path.resolve(import.meta.dirname, '../../../../');
 const openapiPath = path.join(repoRoot, 'docs/context/api/openapi.yaml');
@@ -80,4 +81,13 @@ test('asset authoring OpenAPI schemas resolve to the exact route schemas', () =>
     const documented: unknown = JSON.parse(extractSchemaBlock(source, openapiName).split('\n').slice(1).join('\n'));
     assert.deepEqual(resolve(documented), schema, openapiName);
   }
+});
+
+test('real-provider cancel OpenAPI response exactly matches the served envelope schema', () => {
+  const source = fs.readFileSync(openapiPath, 'utf8');
+  const documented: unknown = JSON.parse(extractSchemaBlock(
+    source,
+    'ExperimentFoundationRealProviderExecutionAttemptV2Response',
+  ).split('\n').slice(1).join('\n'));
+  assert.deepEqual(documented, executionAttemptV2EnvelopeSchema);
 });

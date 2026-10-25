@@ -963,8 +963,8 @@ implements ExperimentFoundationExecutionV2Repository {
             data: attemptUpdateData(input.next_attempt),
           });
           if (cas.count !== 1) throw constraint('EXECUTION_ATTEMPT_STATE_CONFLICT', 'Cancel CAS lost.');
-          // Cancelled before submit: no HF job was ever created, so nothing is charged. Real-provider
-          // attempts have no cancel entry point yet, so today only simulation attempts (no reservation) reach this.
+          // Cancelled before submit: no HF job was ever created, so a real-provider reservation settles at zero
+          // (simulation attempts have none).
           await settleExecutionAttemptReservationV2(transaction, attempt.id, at, { started_at: at, finished_at: at });
           // AttemptEvent.providerCommandId is an immediate FK, so the durable
           // completed cancel intent must exist before its outcome event.
@@ -3524,3 +3524,9 @@ function mapWriteError(
   }
   return error;
 }
+
+/** Test seams for relational lanes that seed a real-provider Attempt directly. */
+export {
+  eventCreateData as mapExperimentFoundationExecutionAttemptEventV2CreateData,
+  commandCreateData as mapExperimentFoundationProviderCommandV2CreateData,
+};

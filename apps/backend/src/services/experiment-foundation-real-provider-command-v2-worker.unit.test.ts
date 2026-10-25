@@ -13,7 +13,9 @@ import { HfJobsHttpFake } from '../test-support/experiment-foundation-hf-jobs-ht
 import { createHfJobsExecutionFixture, issueHfJobsTestAuthorization } from './experiment-foundation-hf-jobs-v1-test-fixture.js';
 import {
   createProviderCommandV2Record,
+  ExperimentFoundationExecutionV2Service,
 } from './experiment-foundation-execution-v2-service.js';
+import { AppError } from '../errors/app-error.js';
 import {
   ExperimentFoundationRealProviderCommandV2Worker,
 } from './experiment-foundation-real-provider-command-v2-worker.js';
@@ -22,6 +24,7 @@ import {
   type ExperimentFoundationScientificSourcePreparationInputV1,
 } from './experiment-foundation-scientific-source-v1-service.js';
 import {
+  ExperimentFoundationRealProviderIntakeV2Error,
   ExperimentFoundationRealProviderIntakeV2Service,
 } from './experiment-foundation-real-provider-intake-v2-service.js';
 import {
@@ -407,7 +410,7 @@ function testHash(character: string): string {
   return `sha256:${character.repeat(64)}`;
 }
 
-async function createHarness(options: { now?: () => string } = {}) {
+async function createHarness(options: { now?: () => string; controlEnabled?: () => boolean } = {}) {
   const fixture = createHfJobsExecutionFixture();
   const repository = new InMemoryExperimentFoundationExecutionV2Repository({
     realProviderPrerequisites: [fixture.prerequisite],
@@ -437,6 +440,7 @@ async function createHarness(options: { now?: () => string } = {}) {
     },
     profileResolver: async () => fixture.profile,
     intakeEnabled: () => true,
+    controlEnabled: options.controlEnabled ?? (() => true),
     now,
     idGenerator: intakeIdGenerator,
   });
@@ -446,6 +450,7 @@ async function createHarness(options: { now?: () => string } = {}) {
   return {
     fixture,
     repository,
+    intake,
     client,
     worker: (overrides: Partial<ConstructorParameters<
       typeof ExperimentFoundationRealProviderCommandV2Worker
@@ -582,4 +587,88 @@ test('HF lost create response is adopted after authorization revocation on a dis
   await worker.runOnce();
   await worker.runOnce();
   assert.ok(harness.repository.snapshot().collections.every((collection) => collection.collection_state === 'collected'));
+});
+
+test('HF cancel capability-off refuses before any repository read or write', async () => {
+  const harness = await createHarness({ controlEnabled: () => false });
+  const before = harness.repository.snapshot();
+  await assert.rejects(
+    harness.intake.cancelForApi(before.attempts[0]!.id, { business_idempotency_key: 'cancel-off' }),
+    (error) => error instanceof ExperimentFoundationRealProviderIntakeV2Error
+      && error.reasonCode === 'EF_V2_REAL_PROVIDER_CONTROL_DISABLED',
+  );
+  assert.deepEqual(harness.repository.snapshot(), before);
+});
+
+test('HF pre-submit cancel terminates immediately, settles at zero and replays', async () => {
+  const harness = await createHarness();
+  const [first, second] = harness.repository.snapshot().attempts;
+  const cancelled = await harness.intake.cancelForApi(first!.id, { business_idempotency_key: 'cancel-1' });
+  const replay = await harness.intake.cancelForApi(first!.id, { business_idempotency_key: 'cancel-1' });
+  await assert.rejects(
+    harness.intake.cancelForApi(first!.id, { business_idempotency_key: 'cancel-2' }),
+    (error) => error instanceof AppError && error.details?.reason_code === 'EXECUTION_ATTEMPT_STATE_CONFLICT',
+  );
+
+  assert.equal(cancelled.lifecycle_state, 'cancelled');
+  assert.equal(cancelled.terminal_reason_code, 'operator_cancelled');
+  assert.deepEqual(replay, cancelled);
+  const binding = await harness.repository.authorizationRepository.findByExecutionAttempt(first!.id);
+  assert.equal(binding?.reservation.state, 'settled');
+  assert.equal(binding?.reservation.settled_micro_usd, 0);
+  assert.equal(harness.repository.snapshot().commands.filter((command) => (
+    command.execution_attempt_id === first!.id && command.operation === 'cancel')).length, 1);
+
+  await harness.worker().runOnce();
+  assert.equal(harness.client.createCount, 1);
+  const submitted = harness.repository.snapshot().attempts.find((attempt) => attempt.id === second!.id)!;
+  assert.equal(submitted.lifecycle_state, 'submitted');
+  assert.equal(submitted.external_job_ref, 'job-1');
+});
+
+test('HF running cancel reaches HF after authorization revocation and settles billable minutes', async () => {
+  const harness = await createHarness();
+  harness.client.initialStatus = 'RUNNING';
+  const worker = harness.worker();
+  await worker.runOnce();
+  const ledger = harness.repository.authorizationRepository;
+  const [current] = await ledger.listByImplementationProject('project-1');
+  await ledger.revoke(current!.authorization.authorization_id,
+    { business_idempotency_key: 'revoke', reason: 'stop new spend' }, REAL_PROVIDER_TEST_NOW);
+  const attempt = harness.repository.snapshot().attempts[0]!;
+  const job = harness.client.jobs.get(attempt.external_job_ref!)!;
+  job.createdAt = REAL_PROVIDER_TEST_NOW;
+  job.finishedAt = new Date(Date.parse(REAL_PROVIDER_TEST_NOW) + 61_000).toISOString();
+
+  const intent = await harness.intake.cancelForApi(attempt.id, { business_idempotency_key: 'cancel-running' });
+  assert.equal(intent.lifecycle_state, 'submitted');
+  assert.equal(harness.client.stopCount, 0);
+  await worker.runOnce();
+
+  assert.equal(harness.client.stopCount, 1);
+  assert.equal(job.stage, 'CANCELED');
+  const after = harness.repository.snapshot().attempts.find((item) => item.id === attempt.id)!;
+  assert.equal(after.lifecycle_state, 'cancelled');
+  assert.equal(after.terminal_reason_code, 'operator_cancelled');
+  const binding = await ledger.findByExecutionAttempt(attempt.id);
+  assert.equal(binding?.reservation.state, 'settled');
+  assert.equal(binding?.reservation.settled_micro_usd, 334);
+});
+
+test('Pack B simulation controls refuse real-provider Attempts before any write', async () => {
+  const harness = await createHarness();
+  const before = harness.repository.snapshot();
+  const simulation = new ExperimentFoundationExecutionV2Service({
+    repository: harness.repository,
+    readinessRevalidator: { revalidateReadiness: async () => { throw new Error('unused'); } },
+    intakeEnabled: () => true,
+    cycleClosureLookup: { isCycleClosed: async () => false },
+  });
+  for (const control of ['cancelExecutionAttempt', 'reconcileExecutionAttempt'] as const) {
+    await assert.rejects(
+      simulation[control](before.attempts[0]!.id, { business_idempotency_key: `sim-${control}` }),
+      (error) => error instanceof AppError && error.details?.reason_code === 'EXECUTION_SCOPE_DRIFT',
+    );
+  }
+  assert.deepEqual(harness.repository.snapshot(), before);
 });

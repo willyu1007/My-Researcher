@@ -1,5 +1,7 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type {
+  ControlExecutionAttemptV2Request,
+  ExecutionAttemptV2,
   StartRealProviderExecutionV2Request,
   StartRealProviderExecutionV2Response,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-execution-v2-contracts';
@@ -14,9 +16,14 @@ interface ExperimentFoundationRealProviderV2UseCase {
     runId: string,
     request: StartRealProviderExecutionV2Request,
   ): Promise<StartRealProviderExecutionV2Response>;
+  cancelForApi(
+    attemptId: string,
+    request: ControlExecutionAttemptV2Request,
+  ): Promise<ExecutionAttemptV2>;
 }
 
 type RunParams = { run_id: string };
+type AttemptParams = { attempt_id: string };
 
 export class ExperimentFoundationRealProviderV2Controller {
   constructor(private readonly service: ExperimentFoundationRealProviderV2UseCase) {}
@@ -31,6 +38,21 @@ export class ExperimentFoundationRealProviderV2Controller {
     try {
       const result = await this.service.startForApi(request.params.run_id, request.body);
       return reply.status(result.replayed ? 200 : 201).send(result);
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  cancel = async (
+    request: FastifyRequest<{
+      Params: AttemptParams;
+      Body: ControlExecutionAttemptV2Request;
+    }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      const attempt = await this.service.cancelForApi(request.params.attempt_id, request.body);
+      return reply.status(202).send({ execution_attempt: attempt });
     } catch (error) {
       return handleError(reply, error);
     }
@@ -53,11 +75,11 @@ function handleError(reply: FastifyReply, error: unknown) {
   const request = (reply as {
     request?: { log?: { error: (details: unknown, message?: string) => void } };
   }).request;
-  request?.log?.error({ err: mapped }, 'experiment-foundation real-provider intake failed');
+  request?.log?.error({ err: mapped }, 'experiment-foundation real-provider request failed');
   return reply.status(500).send({
     error: {
       code: 'INTERNAL_ERROR',
-      message: 'Unexpected experiment-foundation real-provider intake failure.',
+      message: 'Unexpected experiment-foundation real-provider failure.',
     },
   });
 }
@@ -65,6 +87,7 @@ function handleError(reply: FastifyReply, error: unknown) {
 function mapIntakeError(error: ExperimentFoundationRealProviderIntakeV2Error): AppError {
   switch (error.reasonCode) {
     case 'EF_V2_REAL_PROVIDER_INTAKE_DISABLED':
+    case 'EF_V2_REAL_PROVIDER_CONTROL_DISABLED':
       return new AppError(409, 'VERSION_CONFLICT', error.message, {
         reason_code: error.reasonCode,
       });

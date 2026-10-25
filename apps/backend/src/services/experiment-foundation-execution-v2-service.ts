@@ -345,100 +345,13 @@ export class ExperimentFoundationExecutionV2Service {
       );
     }
     const attempt = await this.requireAttempt(attemptId);
-    const replayProviderKey = `${attempt.id}:cancel:${request.business_idempotency_key}`;
-    const replayCommands = await this.repository.listAttemptCommands(attempt.id);
-    const replayCommand = replayCommands.find(
-      (command) => command.provider_idempotency_key === replayProviderKey,
-    );
-    if (replayCommand) {
-      return toExecutionAttempt(attempt);
-    }
-    if (attempt.lifecycle_state === 'cancelled') {
-      throw stateConflict('Cancelled Attempt control used a different business key.');
-    }
-    if (attempt.lifecycle_state === 'succeeded' || attempt.lifecycle_state === 'failed') {
-      throw stateConflict('A terminal execution attempt cannot be cancelled.');
-    }
-    const now = this.now();
-    const commands = await this.repository.listAttemptCommands(attemptId);
-    const events = await this.repository.listAttemptEvents(attemptId);
-    if (attempt.lifecycle_state === 'prepared') {
-      const submit = commands.find((command) => command.operation === 'submit');
-      if (submit?.state !== 'pending' && submit?.state !== 'claimed') {
-        throw stateConflict(
-          'Prepared Attempt does not have a pending or leased submit command to cancel.',
-        );
-      }
-    }
-    const nextState = attempt.lifecycle_state === 'prepared' ? 'cancelled' : attempt.lifecycle_state;
-    const nextAttempt: ExperimentFoundationExecutionAttemptV2Record | undefined =
-      nextState === 'cancelled'
-      ? {
-        ...attempt,
-        lifecycle_state: 'cancelled' as const,
-        state_version: incrementExperimentV2Int32Counter(
-          attempt.state_version,
-          'Execution Attempt state version',
-          stateConflict,
-        ),
-        terminal_reason_code: 'operator_cancelled' as const,
-        updated_at: now,
-        terminal_at: now,
-      }
-      : undefined;
-    const providerIdempotencyKey = replayProviderKey;
-    const command = createProviderCommandV2Record({
-      id: this.idGenerator('command'),
+    return toExecutionAttempt(await enqueueExecutionAttemptCancelV2({
+      repository: this.repository,
       attempt,
-      sequence: nextExperimentV2Int32Sequence(
-        commands.map((candidate) => candidate.command_sequence),
-        'Provider command sequence',
-        stateConflict,
-      ),
-      operation: 'cancel',
-      providerIdempotencyKey,
-      externalJobRef: attempt.external_job_ref,
-      collectionAttemptId: null,
-      cancellationReason: reasonCode,
-      now,
-    });
-    const event = nextAttempt
-      ? createExecutionAttemptEventV2Record({
-        id: this.idGenerator('event'),
-        attempt: nextAttempt,
-        sequence: nextExperimentV2Int32Sequence(
-          events.map((candidate) => candidate.event_sequence),
-          'Execution Attempt event sequence',
-          stateConflict,
-        ),
-        eventType: 'cancelled',
-        priorState: attempt.lifecycle_state,
-        nextState: 'cancelled',
-        commandId: command.id,
-        reasonCode,
-        observedProviderState: null,
-        occurredAt: now,
-      })
-      : undefined;
-    await this.repository.enqueueControlCommand({
-      attempt_id: attempt.id,
-      expected_attempt_state_version: attempt.state_version,
-      command,
-      event,
-      next_attempt: nextAttempt,
-    });
-    // Repository authority decides whether this is a zero-transport
-    // pre-submit cancellation (pending submit) or a durable asynchronous
-    // cancel intent (submit already leased). Re-read the authoritative row
-    // so a claim/enqueue race cannot return a state that did not commit.
-    const authoritative = await this.repository.findAttempt(attempt.id);
-    if (!authoritative) {
-      throw errorForReason(
-        'EXECUTION_SCOPE_DRIFT',
-        'Execution Attempt disappeared after cancel enqueue.',
-      );
-    }
-    return toExecutionAttempt(authoritative);
+      businessIdempotencyKey: request.business_idempotency_key,
+      now: this.now(),
+      generateId: this.idGenerator,
+    }));
   }
 
   async reconcileExecutionAttempt(
@@ -539,6 +452,14 @@ export class ExperimentFoundationExecutionV2Service {
     const attempt = await this.repository.findAttempt(attemptId);
     if (!attempt) {
       throw errorForReason('EXECUTION_ATTEMPT_NOT_FOUND', 'Execution attempt was not found.');
+    }
+    // Refuse before any control write: real-provider Attempts are controlled
+    // only through the capability-gated real-provider routes.
+    if (attempt.execution_mode !== 'simulation') {
+      throw errorForReason(
+        'EXECUTION_SCOPE_DRIFT',
+        'Pack B cannot control a real-provider Attempt as workflow simulation.',
+      );
     }
     return attempt;
   }
@@ -875,6 +796,126 @@ function acknowledgementBinding(
     payload_hash: prerequisite.head_acknowledgement.event_payload_hash,
     processed_at: prerequisite.head_acknowledgement.processed_at,
   };
+}
+
+/**
+ * Enqueues one operator cancel for an Attempt of either execution mode; the
+ * workflow-simulation and real-provider control routes both call it after
+ * their own gating and mode checks. A pending submit is cancelled atomically
+ * before any provider call (its reservation, if any, settles at zero);
+ * otherwise the cancel is a durable intent that the mode's worker drains.
+ * Same-key replay returns the current Attempt; repository constraint errors
+ * surface as execution AppErrors.
+ */
+export async function enqueueExecutionAttemptCancelV2(input: {
+  repository: ExperimentFoundationExecutionV2Repository;
+  attempt: ExperimentFoundationExecutionAttemptV2Record;
+  businessIdempotencyKey: string;
+  now: string;
+  generateId: (kind: 'command' | 'event') => string;
+}): Promise<ExperimentFoundationExecutionAttemptV2Record> {
+  try {
+    return await enqueueExecutionAttemptCancelUnmapped(input);
+  } catch (error) {
+    throw mapRepositoryError(error);
+  }
+}
+
+async function enqueueExecutionAttemptCancelUnmapped({
+  repository,
+  attempt,
+  businessIdempotencyKey,
+  now,
+  generateId,
+}: Parameters<typeof enqueueExecutionAttemptCancelV2>[0]): Promise<ExperimentFoundationExecutionAttemptV2Record> {
+  const reasonCode = 'operator_cancelled';
+  const providerIdempotencyKey = `${attempt.id}:cancel:${businessIdempotencyKey}`;
+  const commands = await repository.listAttemptCommands(attempt.id);
+  if (commands.some((command) => command.provider_idempotency_key === providerIdempotencyKey)) {
+    return attempt;
+  }
+  if (attempt.lifecycle_state === 'cancelled') {
+    throw stateConflict('Cancelled Attempt control used a different business key.');
+  }
+  if (attempt.lifecycle_state === 'succeeded' || attempt.lifecycle_state === 'failed') {
+    throw stateConflict('A terminal execution attempt cannot be cancelled.');
+  }
+  const events = await repository.listAttemptEvents(attempt.id);
+  if (attempt.lifecycle_state === 'prepared') {
+    const submit = commands.find((command) => command.operation === 'submit');
+    if (submit?.state !== 'pending' && submit?.state !== 'claimed') {
+      throw stateConflict(
+        'Prepared Attempt does not have a pending or leased submit command to cancel.',
+      );
+    }
+  }
+  const nextAttempt: ExperimentFoundationExecutionAttemptV2Record | undefined =
+    attempt.lifecycle_state === 'prepared'
+      ? {
+        ...attempt,
+        lifecycle_state: 'cancelled' as const,
+        state_version: incrementExperimentV2Int32Counter(
+          attempt.state_version,
+          'Execution Attempt state version',
+          stateConflict,
+        ),
+        terminal_reason_code: 'operator_cancelled' as const,
+        updated_at: now,
+        terminal_at: now,
+      }
+      : undefined;
+  const command = createProviderCommandV2Record({
+    id: generateId('command'),
+    attempt,
+    sequence: nextExperimentV2Int32Sequence(
+      commands.map((candidate) => candidate.command_sequence),
+      'Provider command sequence',
+      stateConflict,
+    ),
+    operation: 'cancel',
+    providerIdempotencyKey,
+    externalJobRef: attempt.external_job_ref,
+    collectionAttemptId: null,
+    cancellationReason: reasonCode,
+    now,
+  });
+  const event = nextAttempt
+    ? createExecutionAttemptEventV2Record({
+      id: generateId('event'),
+      attempt: nextAttempt,
+      sequence: nextExperimentV2Int32Sequence(
+        events.map((candidate) => candidate.event_sequence),
+        'Execution Attempt event sequence',
+        stateConflict,
+      ),
+      eventType: 'cancelled',
+      priorState: attempt.lifecycle_state,
+      nextState: 'cancelled',
+      commandId: command.id,
+      reasonCode,
+      observedProviderState: null,
+      occurredAt: now,
+    })
+    : undefined;
+  await repository.enqueueControlCommand({
+    attempt_id: attempt.id,
+    expected_attempt_state_version: attempt.state_version,
+    command,
+    event,
+    next_attempt: nextAttempt,
+  });
+  // Repository authority decides whether this is a zero-transport
+  // pre-submit cancellation (pending submit) or a durable asynchronous
+  // cancel intent (submit already leased). Re-read the authoritative row
+  // so a claim/enqueue race cannot return a state that did not commit.
+  const authoritative = await repository.findAttempt(attempt.id);
+  if (!authoritative) {
+    throw errorForReason(
+      'EXECUTION_SCOPE_DRIFT',
+      'Execution Attempt disappeared after cancel enqueue.',
+    );
+  }
+  return authoritative;
 }
 
 export function createExecutionAttemptEventV2Record(input: {

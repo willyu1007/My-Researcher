@@ -3,6 +3,7 @@ import type { ExperimentFoundationExecutionAuthorizationV2 } from '@paper-engine
 import type { ExperimentFoundationExecutionAuthorizationV2Repository, ExecutionAuthorizationConstraintReasonV2 } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
 import { ExperimentFoundationExecutionAuthorizationV2RepositoryConstraintError } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
 import type {
+  ControlExecutionAttemptV2Request,
   ExecutionAttemptV2,
   StartRealProviderExecutionV2Request,
   StartRealProviderExecutionV2Response,
@@ -32,9 +33,11 @@ import {
 import type {
   PaperImplementationValidationCycleClosureV2Lookup,
 } from '../repositories/paper-implementation-validation-cycle-closure-v2-lookup.js';
+import { createExperimentFoundationExecutionV2Error } from './experiment-foundation-execution-v2-errors.js';
 import {
   createExecutionAttemptEventV2Record,
   createProviderCommandV2Record,
+  enqueueExecutionAttemptCancelV2,
 } from './experiment-foundation-execution-v2-service.js';
 import {
   ExperimentFoundationHfJobsPayloadV1Service,
@@ -58,6 +61,8 @@ export interface ExperimentFoundationRealProviderIntakeV2ServiceOptions {
     authorization: ExperimentFoundationExecutionAuthorizationV2,
   ) => Promise<HfJobsRealProviderProfileV1>;
   intakeEnabled: () => boolean;
+  /** Gates attempt controls (cancel); default off. Independent of intake so running jobs stay stoppable. */
+  controlEnabled?: () => boolean;
   payloadService?: ExperimentFoundationHfJobsPayloadV1Service;
   now?: () => string;
   idGenerator?: (kind: 'payload' | 'attempt' | 'event' | 'command') => string;
@@ -71,6 +76,7 @@ type ExperimentFoundationRealProviderIntakeV2ReasonCode =
   | 'EXECUTION_AUTHORIZATION_AMBIGUOUS'
   | 'EXECUTION_FLAVOR_PRICE_UNKNOWN'
   | 'EF_V2_REAL_PROVIDER_INTAKE_DISABLED'
+  | 'EF_V2_REAL_PROVIDER_CONTROL_DISABLED'
   | 'REAL_PROVIDER_TUPLE_INVALID'
   | 'EXECUTION_SCOPE_DRIFT'
   | 'EXECUTION_ATTEMPT_STATE_CONFLICT';
@@ -93,6 +99,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
   private readonly executionBundleResolver: ExperimentFoundationRealProviderExecutionBundleResolverV2;
   private readonly profileResolver: ExperimentFoundationRealProviderIntakeV2ServiceOptions['profileResolver'];
   private readonly intakeEnabled: () => boolean;
+  private readonly controlEnabled: () => boolean;
   private readonly payloadService: ExperimentFoundationHfJobsPayloadV1Service;
   private readonly now: () => string;
   private readonly idGenerator:
@@ -106,6 +113,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     this.executionBundleResolver = options.executionBundleResolver;
     this.profileResolver = options.profileResolver;
     this.intakeEnabled = options.intakeEnabled;
+    this.controlEnabled = options.controlEnabled ?? (() => false);
     this.payloadService = options.payloadService
       ?? new ExperimentFoundationHfJobsPayloadV1Service();
     this.now = options.now ?? (() => new Date().toISOString());
@@ -125,6 +133,53 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       execution_attempts: outcome.attempts.map(toRealProviderAttempt),
       replayed: outcome.replayed,
     };
+  }
+
+  /**
+   * Operator cancel for one real-provider Attempt. A pending submit cancels
+   * immediately and settles its reservation at zero; a submitted or running
+   * HF job gets a durable cancel command that the drain worker sends to HF,
+   * settling billable minutes at terminal. Authorization revocation does not
+   * block it. Same-key replay is idempotent.
+   */
+  async cancelForApi(
+    attemptId: string,
+    request: ControlExecutionAttemptV2Request,
+  ): Promise<ExecutionAttemptV2> {
+    // Capability-off is first and performs zero repository reads or writes.
+    if (!this.controlEnabled()) {
+      throw intakeError(
+        'EF_V2_REAL_PROVIDER_CONTROL_DISABLED',
+        'Real-provider attempt control is disabled.',
+      );
+    }
+    assertId(attemptId, 'attempt_id');
+    assertId(request.business_idempotency_key, 'business_idempotency_key');
+    if ((request.reason_code ?? 'operator_cancelled') !== 'operator_cancelled') {
+      throw intakeError('REAL_PROVIDER_TUPLE_INVALID', 'Cancel requires reason_code=operator_cancelled.');
+    }
+    const attempt = await this.repository.findAttempt(attemptId);
+    if (!attempt) {
+      throw createExperimentFoundationExecutionV2Error(
+        'EXECUTION_ATTEMPT_NOT_FOUND',
+        'Execution attempt was not found.',
+      );
+    }
+    if (attempt.execution_mode !== 'real_provider' || attempt.provenance !== 'real_provider') {
+      throw intakeError('EXECUTION_SCOPE_DRIFT', 'Only real-provider Attempts can be cancelled here.');
+    }
+    const seed = {
+      execution_attempt_id: attempt.id,
+      operation: 'cancel',
+      business_idempotency_key: request.business_idempotency_key,
+    };
+    return toRealProviderAttempt(await enqueueExecutionAttemptCancelV2({
+      repository: this.repository,
+      attempt,
+      businessIdempotencyKey: request.business_idempotency_key,
+      now: this.now(),
+      generateId: (kind) => this.generateId(kind, seed),
+    }));
   }
 
   async start(

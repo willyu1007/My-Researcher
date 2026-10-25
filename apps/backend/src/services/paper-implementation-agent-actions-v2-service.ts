@@ -207,12 +207,15 @@ export class PaperImplementationAgentActionsV2Service {
           run_id: head.run_id,
         }))
     ));
+    // Real-provider Attempts cancel through the capability-gated real-provider
+    // route and reconcile only through the drain worker's own commands.
     const cancelActions: PaperImplementationAvailableActionV2[] =
       nonterminalAttempts.map((attempt) => ({
         action_kind: 'cancel_execution_attempt',
         method: 'POST',
-        path: `/experiment-foundation/v2/execution-attempts/${encodePathId(attempt.execution_attempt_id)}/cancel`,
-        capability_gated: false,
+        path: `/experiment-foundation/v2/execution-attempts/${encodePathId(attempt.execution_attempt_id)}/${
+          attempt.execution_mode === 'real_provider' ? 'real-provider-cancel' : 'cancel'}`,
+        capability_gated: attempt.execution_mode === 'real_provider',
         required_human_confirmation_scope: null,
         subject: {
           branch_id: attempt.branch_id,
@@ -222,7 +225,8 @@ export class PaperImplementationAgentActionsV2Service {
       }));
     const reconcileActions: PaperImplementationAvailableActionV2[] =
       nonterminalAttempts
-        .filter((attempt) => RECONCILABLE_ATTEMPT_STATES.has(attempt.lifecycle_state))
+        .filter((attempt) => attempt.execution_mode !== 'real_provider'
+          && RECONCILABLE_ATTEMPT_STATES.has(attempt.lifecycle_state))
         .map((attempt) => ({
           action_kind: 'reconcile_execution_attempt',
           method: 'POST',
