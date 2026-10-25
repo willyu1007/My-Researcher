@@ -8,7 +8,7 @@ By 2026-10-26 15:15 Asia/Shanghai, preserve the doctoral framework and valuable 
 
 - State: in-progress
 - Current phase: Phase 2 — reduction and iterative search
-- Next step: Finish R36's correlated-path margin reduction and R37's independent tree/laminar readout and actual-interface value audits; archive completed R32–R36 negative cuts. Keep the stronger local set-readout candidate distinct from the original one-witness fullF goal and from already known worst-case or calibration results.
+- Next step: Archive the completed R37–R39 mathematical, direct-prior and actual-interface reviews; close the candidate's precise scope and novelty qualification before preparing its advisory Need draft. A checked combination argument and conditional first-paper value judgment now exist; publication priority and actual model benefit remain unconfirmed.
 - Blocker: none
 
 ## Done when
