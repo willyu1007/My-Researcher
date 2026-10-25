@@ -61,10 +61,10 @@
 ### Phase 2 — reduction and iterative search
 
 - Outcome: Concrete surviving claims or evidence-backed rejections, with unresolved objections preserved.
-- Approach: Fix a minimal interface and compare actual computation/assumptions against strongest matched methods; independently challenge it. The current primary audit is whether evidence-conditioned Update predicts when structure/alignment benefits survive into actual retrieval. B18 remains an open, parked need with no new method. Further loops require an explicit evidence or scope delta.
+- Approach: Fix a minimal interface and compare actual computation/assumptions against strongest matched methods; independently challenge it. R19 Read/Update and Q20 risk-contract audits are closed for their current formulations. R21 supplies a new schema-transfer need for R22 reduction; R23 independently scouts unexamined, evidence-led needs. B18 remains an open, parked need with no new method. Further loops require an explicit evidence or scope delta.
 - Planned changes:
-  1. Separate elementary feedback contraction, ordinary exposure/bypass effects and an independently predictive empirical interaction. A new metric name or artificial reset demonstration is insufficient.
-  2. Fix a natural text-retrieval interface and valid task-observable interventions; distinguish replayed Read from live retrieval and preserve all binding/provenance inputs.
+  1. Compare schema-independent relational learning, query-preserving mappings and hyper-relational/text retrieval on equal information. Non-bijective relation symbols, extra hops or format/pretraining differences alone are insufficient.
+  2. Fix lossless legal encodings and full text/binding/provenance correspondence; determine whether a concrete non-direct question remains after canonical views and query rewriting. Do not prohibit a strong baseline to manufacture a gap.
   3. Record the resulting reduction, surviving knowledge question or rejection in canonical records. A broad need may remain open even when a proposed method is rejected.
 - Affected boundaries / entry points: Existing v1a owner; no model execution.
 - Dependencies: Phase 1 portfolio.
@@ -107,3 +107,4 @@
 - Record update: Update this task's current phase, API recovery pointer and decisive verification only.
 - Checkpoint: Verify canonical raw hashes and owned temporary-file archival, then synchronize the task bundle and its projection. Never commit foreign paths.
 - Phase 1 closed: Three independent need cards and two independent value reviews are archived. A/C current generic claims are withdrawn; the initial B author rejection is preserved, while independent review repairs its need-versus-method admission overreach. No first-paper method or official Need is confirmed.
+- Phase 2 checkpoints: R19 and Q20 raw reviews and source units are archived and verified. Their present first-paper formulations remain parked, with scoped negative claims and reviewer disagreement preserved. R21/R22 use a recorded new scope; no unchanged repair loop or official promotion is implied.

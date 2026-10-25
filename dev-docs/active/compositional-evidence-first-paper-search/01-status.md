@@ -8,7 +8,7 @@ Within the user's ten-hour research window, identify defensible first-paper rese
 
 - State: in-progress
 - Current phase: Phase 2 — concrete reduction and mechanism audit
-- Next step: Audit the proposed Read/Update error-persistence mechanism against actual text-retrieval interfaces and classical feedback/exposure explanations; keep B18 quality composition as a parked open need.
+- Next step: Independently reduce the R21 schema-transfer need against schema-independent learning, query rewriting and actual-text hyper-relational retrieval. A separate R23 scout seeks evidence-led needs outside the audited scopes. R19 and Q20 current first-paper formulations are parked; no formal Need is confirmed.
 - Blocker: none
 
 ## Done when
