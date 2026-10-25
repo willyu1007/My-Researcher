@@ -1,0 +1,7 @@
+# Direct pins for the canary. torch comes from the digest-pinned PyTorch image and is excluded from the lock.
+torch==2.5.1
+transformers==4.48.3
+peft==0.14.0
+pyarrow==19.0.1
+accelerate==1.3.0
+huggingface-hub==0.28.1

@@ -648,13 +648,17 @@ export class ExperimentFoundationV2Service {
     );
     if (
       corpus.asset_type !== 'Dataset'
-      || corpus.revision.dataset_revision.dataset_role !== 'corpus'
       || queryWorkload.asset_type !== 'Dataset'
-      || queryWorkload.revision.dataset_revision.dataset_role !== 'query_workload'
+      || !(
+        (corpus.revision.dataset_revision.dataset_role === 'corpus'
+          && queryWorkload.revision.dataset_revision.dataset_role === 'query_workload')
+        || (corpus.revision.dataset_revision.dataset_role === 'training_examples'
+          && queryWorkload.revision.dataset_revision.dataset_role === 'evaluation_examples')
+      )
     ) {
       throw invalidPayload(
         'V2_TYPED_SNAPSHOT_INVALID',
-        'Benchmark corpus/query-workload bindings do not match the exact Dataset roles.',
+        'Benchmark bindings require a corpus/query-workload or training/evaluation Dataset pair.',
       );
     }
   }

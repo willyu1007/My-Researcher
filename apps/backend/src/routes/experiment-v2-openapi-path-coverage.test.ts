@@ -94,13 +94,20 @@ test('every served EF/PI v2 control-plane route is documented in openapi.yaml', 
     const documented = documentedOperations(readFileSync(OPENAPI_PATH, 'utf8'));
 
     for (const operation of [
+      'POST /experiment-foundation/v2/assets/{asset_type}/drafts',
+      'PUT /experiment-foundation/v2/assets/{asset_type}/{logical_id}/draft',
+      'POST /experiment-foundation/v2/assets/{asset_type}/{logical_id}/freeze',
+      'POST /experiment-foundation/v2/assets/{asset_type}/{logical_id}/revisions/{revision}/lifecycle-events',
+      'POST /experiment-foundation/v2/readiness-attestations',
+      'PUT /experiment-foundation/v2/execution-bundles/{logical_id}/draft',
+      'POST /experiment-foundation/v2/execution-bundles/{logical_id}/freeze',
       'POST /experiment-foundation/v2/execution-authorizations',
       'POST /experiment-foundation/v2/execution-authorizations/{authorization_id}/revocations',
       'GET /experiment-foundation/v2/execution-authorizations/{authorization_id}',
       'GET /experiment-foundation/v2/implementation-projects/{implementation_project_id}/execution-authorizations',
     ]) {
-      assert.ok(served.has(operation), `Execution authorization route was not composed: ${operation}`);
-      assert.ok(documented.has(operation), `Execution authorization route was not documented: ${operation}`);
+      assert.ok(served.has(operation), `EF control-plane route was not composed: ${operation}`);
+      assert.ok(documented.has(operation), `EF control-plane route was not documented: ${operation}`);
     }
 
     assert.ok(served.size >= 13, `v2 route census unexpectedly small: ${served.size}`);

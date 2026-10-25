@@ -62,6 +62,12 @@ Phase 1 census at `5c6392bf` (paths relative to repo root; `svc/` = `apps/backen
 - Composition is lazy: app startup builds the HF transport and price source only when intake or drain flags are on, and no token is read until an HF call needs it.
 - Historical PAI rows keep read/validation support; the simulation provider keeps its `FakeAliyun*` identities; the collected-handoff record kind string stays `AliyunPaiDlcCollectedResultEnvelope` because it is part of stored hashes.
 
+## Authoring and canary (Phase 4, landed)
+- Default-off flag `EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED` exposes create/update/freeze, lifecycle events and readiness for the five EF v2 asset types plus ExecutionBundle draft/freeze, as thin wrappers over the existing services with a strict validator.
+- Dataset roles `training_examples` / `evaluation_examples`; a Benchmark binds either `corpus` + `query_workload` or that training/evaluation pair.
+- Materialization accepts any protocol whose WorkOrder dependencies equal the protocol target plus its readiness closure (the D-19 fixed counts are gone).
+- `workloads/hf-ag-news-lora-canary/` holds the workload, its hashed lock and the authority templates; `README.md` there is the Phase 5 filling guide.
+
 ## HF Jobs HTTP contract (huggingface_hub 2.2.0 source, 2026-10-23)
 
 | Operation | Request | Notes |

@@ -49,14 +49,6 @@ import {
 import type {
   PaperImplementationValidationCycleClosureV2Lookup,
 } from '../repositories/paper-implementation-validation-cycle-closure-v2-lookup.js';
-const D19_DEPENDENCY_COUNTS = {
-  Dataset: 2,
-  DataPolicy: 2,
-  MetricDefinition: 17,
-  Benchmark: 1,
-  EvaluationProtocol: 1,
-} as const;
-
 export interface ExperimentFoundationV2ExactReadinessResolution {
   attestation: ExperimentFoundationReadinessAttestationV2;
   /** Exact ordered transitive manifest; the target protocol is excluded. */
@@ -215,13 +207,17 @@ function assertWorkOrderRevisionAdmittedEventV1(
   }
 }
 
-function assertD19DependencyParity(
+/**
+ * The WorkOrder must lock exactly the protocol target plus the readiness attestation's ordered
+ * transitive closure; any protocol shape is accepted as long as that parity and its hash hold.
+ */
+function assertReadinessDependencyParity(
   eventDependencies: ExperimentFoundationV2ExactAssetRevisionRef[],
   readiness: ExperimentFoundationV2ExactReadinessResolution,
 ): string {
-  if (eventDependencies.length !== 23 || readiness.ordered_dependencies.length !== 22) {
+  if (readiness.ordered_dependencies.length === 0) {
     throw integrationError(
-      'D-19 requires exactly 23 locked dependencies.',
+      'An EvaluationProtocol readiness target must have transitive dependencies.',
       'READINESS_DEPENDENCY_DRIFT',
       'GATE_CONSTRAINT_FAILED',
     );
@@ -246,20 +242,6 @@ function assertD19DependencyParity(
     );
   }
 
-  const counts = new Map<string, number>();
-  for (const dependency of eventDependencies) {
-    counts.set(dependency.asset_type, (counts.get(dependency.asset_type) ?? 0) + 1);
-  }
-  for (const [assetType, expectedCount] of Object.entries(D19_DEPENDENCY_COUNTS)) {
-    if (counts.get(assetType) !== expectedCount) {
-      throw integrationError(
-        `D-19 dependency count mismatch for ${assetType}.`,
-        'READINESS_DEPENDENCY_DRIFT',
-        'GATE_CONSTRAINT_FAILED',
-      );
-    }
-  }
-
   const readinessDependencyManifestHash =
     serverHashExperimentFoundationV2ReadinessDependencyManifest(transitiveDependencies);
   if (readiness.attestation.dependency_manifest_hash !== readinessDependencyManifestHash) {
@@ -269,7 +251,7 @@ function assertD19DependencyParity(
       'GATE_CONSTRAINT_FAILED',
     );
   }
-  // VersionLock includes the protocol target plus all 22 transitive refs.
+  // VersionLock includes the protocol target plus every transitive ref.
   return serverHashExperimentFoundationV2VersionLockDependencyManifest(eventDependencies);
 }
 
@@ -400,7 +382,7 @@ export class ExperimentFoundationV2MaterializationService {
     );
     if (protocolTargets.length !== 1) {
       throw integrationError(
-        'D-19 requires one exact EvaluationProtocol readiness target.',
+        'Materialization requires one exact EvaluationProtocol readiness target.',
         'READINESS_DEPENDENCY_DRIFT',
         'GATE_CONSTRAINT_FAILED',
       );
@@ -466,7 +448,7 @@ export class ExperimentFoundationV2MaterializationService {
         'GATE_CONSTRAINT_FAILED',
       );
     }
-    const dependencyManifestHash = assertD19DependencyParity(
+    const dependencyManifestHash = assertReadinessDependencyParity(
       event.payload.asset_dependencies,
       readiness,
     );

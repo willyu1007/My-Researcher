@@ -1,0 +1,16 @@
+{
+  "asset_type": "MetricDefinition",
+  "logical_id": "exact-match-accuracy-ppm",
+  "draft_content": {
+    "schema_version": "v1",
+    "metric_key": "exact_match_accuracy_ppm",
+    "display_name": "AG News exact-match accuracy (ppm)",
+    "direction": "higher_is_better",
+    "value_type": "number",
+    "unit": "ppm",
+    "evaluator_binding": {
+      "evaluator_key": "hf-ag-news-lora-canary",
+      "evaluator_version": "v1"
+    }
+  }
+}

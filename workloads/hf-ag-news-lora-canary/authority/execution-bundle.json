@@ -1,0 +1,57 @@
+{
+  "display_name": "AG News HF Jobs LoRA canary",
+  "expected_draft_version": null,
+  "draft_content": {
+    "execution_bundle_schema_version": "v3",
+    "code_artifact": {
+      "repo": {
+        "repo_type": "model",
+        "repo_id": "${CODE_REPO_ID}",
+        "revision": "${CODE_COMMIT}"
+      },
+      "path_in_repo": "workloads/hf-ag-news-lora-canary",
+      "pin_digest": "${CODE_PIN_DIGEST}"
+    },
+    "inputs": [
+      {
+        "repo": {
+          "repo_type": "dataset",
+          "repo_id": "fancyzhx/ag_news",
+          "revision": "${AG_NEWS_COMMIT}"
+        },
+        "path_in_repo": "",
+        "pin_digest": "${AG_NEWS_PIN_DIGEST}",
+        "ordinal": 1,
+        "dataset_revision": "${TRAINING_DATASET_REF}"
+      },
+      {
+        "repo": {
+          "repo_type": "model",
+          "repo_id": "Qwen/Qwen2.5-0.5B-Instruct",
+          "revision": "${QWEN_COMMIT}"
+        },
+        "path_in_repo": "",
+        "pin_digest": "${QWEN_PIN_DIGEST}",
+        "ordinal": 2,
+        "dataset_revision": "${EVALUATION_DATASET_REF}"
+      }
+    ],
+    "container_image": {
+      "image_ref": "${IMAGE_REF}"
+    },
+    "permitted_scope": "hf_jobs_scientific",
+    "entrypoint": "sh",
+    "arguments": [
+      "/mnt/pea-code/run.sh"
+    ],
+    "dependency_lock_digest": "sha256:fb71bcc0e6cd683c147b48302abf011e9eaa0c53c4a361345efb0676f860d205",
+    "output_contract": {
+      "result_envelope_schema": "ExperimentFoundationProviderResultEnvelope@v1",
+      "result_object_name": "result.json",
+      "parser_profile_version": "scientific_result_parser@v1",
+      "parser_profile_hash": "sha256:96f287cdaf36ceb92df971a9b917f183423bd13d7045fda32445ed68b52ab519",
+      "scientific_result_schema_version": "ExperimentFoundationScientificResultPayload@v1",
+      "scientific_result_schema_hash": "sha256:e3dcbc371068a785b9274e6d98a485f22a9238102dd36e083b239f9e272ce38e"
+    }
+  }
+}

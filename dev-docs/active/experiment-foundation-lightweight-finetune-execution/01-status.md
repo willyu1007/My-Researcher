@@ -5,8 +5,8 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 4 — Asset authoring routes, fine-tuning benchmark roles and canary workload
-- Next step: Run the Phase 4 Codex brief (asset/bundle authoring routes, training/evaluation benchmark roles, canary authority templates), then write and locally verify the canary workload.
+- Current phase: Phases 2–4 implemented; quality review of the authorized scope
+- Next step: Review Phases 2–4 for quality, fix findings, clean up residue; Phase 5 then needs the user's HF credits, fine-grained token, output repo and capability enablement.
 - Blocker: none
 
 ## Done when

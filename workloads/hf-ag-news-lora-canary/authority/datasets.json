@@ -1,0 +1,60 @@
+[
+  {
+    "asset_type": "Dataset",
+    "logical_id": "ag-news-train",
+    "draft_content": {
+      "schema_version": "v1",
+      "dataset_key": "ag-news-train",
+      "display_name": "AG News train deterministic 2000",
+      "version_label": "${AG_NEWS_COMMIT}",
+      "dataset_role": "training_examples",
+      "source_identity": {
+        "source_name": "fancyzhx/ag_news",
+        "source_revision": "${AG_NEWS_COMMIT}",
+        "source_uri": "hf://datasets/fancyzhx/ag_news@${AG_NEWS_COMMIT}/data"
+      },
+      "checksum_manifest": "${AG_NEWS_TRAIN_CHECKSUM_MANIFEST}",
+      "split_protocol": {
+        "protocol_version": "v1",
+        "splits": [
+          {
+            "ordinal": 1,
+            "split_key": "train",
+            "split_role": "train",
+            "source_selector": "Lexically sorted data/train-*.parquet rows; random.Random(42).shuffle(indices); first 2000."
+          }
+        ]
+      },
+      "data_policy": "${AG_NEWS_POLICY_REF}"
+    }
+  },
+  {
+    "asset_type": "Dataset",
+    "logical_id": "ag-news-test",
+    "draft_content": {
+      "schema_version": "v1",
+      "dataset_key": "ag-news-test",
+      "display_name": "AG News test deterministic 1000",
+      "version_label": "${AG_NEWS_COMMIT}",
+      "dataset_role": "evaluation_examples",
+      "source_identity": {
+        "source_name": "fancyzhx/ag_news",
+        "source_revision": "${AG_NEWS_COMMIT}",
+        "source_uri": "hf://datasets/fancyzhx/ag_news@${AG_NEWS_COMMIT}/data"
+      },
+      "checksum_manifest": "${AG_NEWS_TEST_CHECKSUM_MANIFEST}",
+      "split_protocol": {
+        "protocol_version": "v1",
+        "splits": [
+          {
+            "ordinal": 1,
+            "split_key": "test",
+            "split_role": "test",
+            "source_selector": "Lexically sorted data/test-*.parquet rows; random.Random(42).shuffle(indices); first 1000."
+          }
+        ]
+      },
+      "data_policy": "${AG_NEWS_POLICY_REF}"
+    }
+  }
+]

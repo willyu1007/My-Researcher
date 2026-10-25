@@ -1,0 +1,12 @@
+{
+  "asset_type": "Benchmark",
+  "logical_id": "ag-news-lora-canary",
+  "draft_content": {
+    "schema_version": "v1",
+    "benchmark_key": "ag-news-lora-canary",
+    "display_name": "AG News LoRA canary",
+    "description": "Same deterministic 2000 train and 1000 test examples for both frozen cells.",
+    "corpus_dataset": "${TRAINING_DATASET_REF}",
+    "query_workload_dataset": "${EVALUATION_DATASET_REF}"
+  }
+}

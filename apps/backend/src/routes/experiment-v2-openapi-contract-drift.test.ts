@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import * as authoringContracts from './experiment-foundation-asset-authoring-v2-schemas.js';
 import * as authorizationContracts from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-execution-authorization-v2-contracts';
 
 const repoRoot = path.resolve(import.meta.dirname, '../../../../');
@@ -58,5 +59,25 @@ test('execution authorization OpenAPI schemas exactly match the shared JSON sche
     const openapiName = name[0]!.toUpperCase() + name.slice(1, -'Schema'.length);
     const documented: unknown = JSON.parse(extractSchemaBlock(source, openapiName).split('\n').slice(1).join('\n'));
     assert.deepEqual(documented, schema, openapiName);
+  }
+});
+
+
+test('asset authoring OpenAPI schemas resolve to the exact route schemas', () => {
+  const source = fs.readFileSync(openapiPath, 'utf8');
+  function resolve(value: unknown): unknown {
+    if (value === null || typeof value !== 'object') return value;
+    if (Array.isArray(value)) return value.map(resolve);
+    const object = value as Record<string, unknown>;
+    if (typeof object.$ref === 'string') {
+      const name = object.$ref.split('/').at(-1)!;
+      return resolve(JSON.parse(extractSchemaBlock(source, name).split('\n').slice(1).join('\n')));
+    }
+    return Object.fromEntries(Object.entries(object).map(([key, item]) => [key, resolve(item)]));
+  }
+  for (const [name, schema] of Object.entries(authoringContracts)) {
+    const openapiName = name[0]!.toUpperCase() + name.slice(1, -'Schema'.length);
+    const documented: unknown = JSON.parse(extractSchemaBlock(source, openapiName).split('\n').slice(1).join('\n'));
+    assert.deepEqual(resolve(documented), schema, openapiName);
   }
 });

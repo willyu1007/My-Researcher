@@ -177,6 +177,11 @@ variables:
     required: false
     default: false
     description: Enable only immutable ExperimentFoundation v2 exploration-specification revision intake; this switch grants no execution or evidence authority and requires the committed v2 cutover.
+  EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED:
+    type: bool
+    required: false
+    default: false
+    description: Enable ExperimentFoundation v2 asset and ExecutionBundle authoring; requires the committed v2 cutover and grants no job submission authority.
   EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED:
     type: bool
     required: false

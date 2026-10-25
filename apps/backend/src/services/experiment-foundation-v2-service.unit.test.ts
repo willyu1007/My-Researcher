@@ -556,6 +556,34 @@ test('source-policy v2 rejects caller refs, reordered slots, floating revisions,
   }
 });
 
+test('Benchmark accepts training/evaluation roles and rejects mixed or reversed pairs', async () => {
+  const { service } = testContext();
+  const fixture = await buildExperimentFoundationD19TypedFixture(service);
+  const original = await service.getExactAssetRevision(fixture.datasets[0]!);
+  assert.equal(original.asset_type, 'Dataset');
+  if (original.asset_type !== 'Dataset') return;
+  const refs = [];
+  for (const role of ['training_examples', 'evaluation_examples'] as const) {
+    await service.createAssetDraft({ asset_type: 'Dataset', logical_id: role, draft_content: {
+      ...original.revision.dataset_revision, dataset_key: role, dataset_role: role,
+    } });
+    refs.push((await service.freezeAssetDraft({ asset_type: 'Dataset', logical_id: role,
+      expected_state_version: 1, business_idempotency_key: role })).exact_ref);
+  }
+  for (const [index, pair] of [[refs[0]!, refs[1]!], [refs[1]!, refs[0]!], [refs[0]!, fixture.datasets[1]!]].entries()) {
+    const logical_id = `role-pair-${index}`;
+    await service.createAssetDraft({ asset_type: 'Benchmark', logical_id, draft_content: {
+      schema_version: 'v1', benchmark_key: logical_id, display_name: logical_id, description: 'Role pair',
+      corpus_dataset: { ...pair[0]!, asset_type: 'Dataset' },
+      query_workload_dataset: { ...pair[1]!, asset_type: 'Dataset' },
+    } });
+    const freeze = () => service.freezeAssetDraft({ asset_type: 'Benchmark', logical_id,
+      expected_state_version: 1, business_idempotency_key: logical_id });
+    if (index === 0) assert.equal((await freeze()).exact_ref.asset_type, 'Benchmark');
+    else await assertReason(freeze, 'V2_TYPED_SNAPSHOT_INVALID');
+  }
+});
+
 test('Benchmark freeze rejects reversed corpus and query-workload Dataset roles', async () => {
   const { service } = testContext();
   const fixture = await buildExperimentFoundationD19TypedFixture(service);

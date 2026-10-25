@@ -29,6 +29,7 @@ const EXPERIMENT_V2_BOOLEAN_ENV_KEYS = [
   'EXPERIMENT_FOUNDATION_V2_WORKFLOW_SIMULATION_ENABLED',
   'EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED',
   'EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED',
+  'EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED',
 ] as const;
 
 function restoreExperimentV2BooleanEnv(
@@ -311,6 +312,7 @@ test('unset or blank experiment v2 boolean env values default to false', async (
     delete process.env.EXPERIMENT_FOUNDATION_V2_WORKFLOW_SIMULATION_ENABLED;
     delete process.env.EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED;
     delete process.env.EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED;
+    delete process.env.EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED;
 
     const app = buildApp();
     await app.close();
@@ -334,6 +336,7 @@ test('experiment v2 boolean env parsing accepts only true or false', async () =>
     process.env.EXPERIMENT_FOUNDATION_V2_WORKFLOW_SIMULATION_ENABLED = ' TRUE ';
     process.env.EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED = ' TRUE ';
     process.env.EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED = ' TRUE ';
+    process.env.EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED = ' TRUE ';
     const enabledApp = buildApp();
     await enabledApp.close();
 
@@ -346,6 +349,7 @@ test('experiment v2 boolean env parsing accepts only true or false', async () =>
     process.env.EXPERIMENT_FOUNDATION_V2_WORKFLOW_SIMULATION_ENABLED = 'false';
     process.env.EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED = 'false';
     process.env.EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED = 'false';
+    process.env.EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED = 'false';
     const disabledApp = buildApp();
     await disabledApp.close();
 
@@ -359,6 +363,7 @@ test('experiment v2 boolean env parsing accepts only true or false', async () =>
       ['EXPERIMENT_FOUNDATION_V2_WORKFLOW_SIMULATION_ENABLED', '1'],
       ['EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED', 'open'],
       ['EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED', 'open'],
+      ['EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED', 'open'],
     ] as const) {
       process.env.PAPER_IMPLEMENTATION_EXPERIMENT_V2_ADMISSION_ENABLED = 'false';
       process.env.PAPER_IMPLEMENTATION_EXPERIMENT_V2_EXPLORATION_ATTACHMENT_ENABLED = 'false';
@@ -369,6 +374,7 @@ test('experiment v2 boolean env parsing accepts only true or false', async () =>
       process.env.EXPERIMENT_FOUNDATION_V2_WORKFLOW_SIMULATION_ENABLED = 'false';
       process.env.EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED = 'false';
       process.env.EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED = 'false';
+    process.env.EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED = 'false';
       process.env[key] = malformed;
 
       assert.throws(
@@ -409,4 +415,18 @@ test('cutover remains committed when new v2 admission is disabled for rollback',
   assert.equal(v2Response.statusCode, 400);
 
   await app.close();
+});
+
+
+test('asset authoring requires cutover and remains disabled in memory product composition', async () => {
+  assert.throws(() => buildApp({ experimentFoundationV2AssetAuthoringEnabled: () => true,
+    paperImplementationExperimentV2CutoverCommitted: () => false }),
+  /EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED requires PAPER_IMPLEMENTATION_EXPERIMENT_V2_CUTOVER_COMMITTED=true/);
+  const app = buildApp({ experimentFoundationV2AssetAuthoringEnabled: () => true,
+    paperImplementationExperimentV2CutoverCommitted: () => true, backgroundWorkEnabled: false });
+  try {
+    const response = await app.inject({ method: 'POST', url: '/experiment-foundation/v2/assets/DataPolicy/drafts', payload: {} });
+    assert.equal(response.statusCode, 409);
+    assert.equal(response.json().error.details.reason_code, 'EF_V2_ASSET_AUTHORING_DISABLED');
+  } finally { await app.close(); }
 });

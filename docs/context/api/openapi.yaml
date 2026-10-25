@@ -6990,6 +6990,367 @@ paths:
               schema:
                 type: string
 
+  /experiment-foundation/v2/assets/{asset_type}/drafts:
+    post:
+      summary: Create an asset draft
+      description: Requires EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED and committed cutover in the default durable composition. Disabled requests return 409 before parsing. Asset type uses the exact service spelling. Revision is a revision ID; lifecycle bodies supply the exact reference sequence/hash. Only asset freeze takes a business idempotency key; other commands preserve service CAS and replay semantics.
+      parameters:
+        - name: asset_type
+          in: path
+          required: true
+          schema: {type: string, enum: [Dataset, DataPolicy, MetricDefinition, Benchmark, EvaluationProtocol]}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssetAuthoringV2CreateRequest'}
+      responses:
+        '200':
+          description: Exact service result; 201 for new asset revisions, lifecycle events, and attestations, 200 for replay or updates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2IdentityResponse'}
+        '201':
+          description: Exact service result; 201 for new asset revisions, lifecycle events, and attestations, 200 for replay or updates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2IdentityResponse'}
+        '400':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '404':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '409':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '422':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '500':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+  /experiment-foundation/v2/assets/{asset_type}/{logical_id}/draft:
+    put:
+      summary: Update an asset draft with CAS
+      description: Requires EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED and committed cutover in the default durable composition. Disabled requests return 409 before parsing. Asset type uses the exact service spelling. Revision is a revision ID; lifecycle bodies supply the exact reference sequence/hash. Only asset freeze takes a business idempotency key; other commands preserve service CAS and replay semantics.
+      parameters:
+        - name: asset_type
+          in: path
+          required: true
+          schema: {type: string, enum: [Dataset, DataPolicy, MetricDefinition, Benchmark, EvaluationProtocol]}
+        - name: logical_id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssetAuthoringV2UpdateRequest'}
+      responses:
+        '200':
+          description: Exact service result; 201 for new asset revisions, lifecycle events, and attestations, 200 for replay or updates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2IdentityResponse'}
+        '201':
+          description: Exact service result; 201 for new asset revisions, lifecycle events, and attestations, 200 for replay or updates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2IdentityResponse'}
+        '400':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '404':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '409':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '422':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '500':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+  /experiment-foundation/v2/assets/{asset_type}/{logical_id}/freeze:
+    post:
+      summary: Freeze an exact asset revision
+      description: Requires EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED and committed cutover in the default durable composition. Disabled requests return 409 before parsing. Asset type uses the exact service spelling. Revision is a revision ID; lifecycle bodies supply the exact reference sequence/hash. Only asset freeze takes a business idempotency key; other commands preserve service CAS and replay semantics.
+      parameters:
+        - name: asset_type
+          in: path
+          required: true
+          schema: {type: string, enum: [Dataset, DataPolicy, MetricDefinition, Benchmark, EvaluationProtocol]}
+        - name: logical_id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssetAuthoringV2FreezeRequest'}
+      responses:
+        '200':
+          description: Exact service result; 201 for new asset revisions, lifecycle events, and attestations, 200 for replay or updates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2FreezeResponse'}
+        '201':
+          description: Exact service result; 201 for new asset revisions, lifecycle events, and attestations, 200 for replay or updates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2FreezeResponse'}
+        '400':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '404':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '409':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '422':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '500':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+  /experiment-foundation/v2/assets/{asset_type}/{logical_id}/revisions/{revision}/lifecycle-events:
+    post:
+      summary: Append an asset lifecycle event
+      description: Requires EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED and committed cutover in the default durable composition. Disabled requests return 409 before parsing. Asset type uses the exact service spelling. Revision is a revision ID; lifecycle bodies supply the exact reference sequence/hash. Only asset freeze takes a business idempotency key; other commands preserve service CAS and replay semantics.
+      parameters:
+        - name: asset_type
+          in: path
+          required: true
+          schema: {type: string, enum: [Dataset, DataPolicy, MetricDefinition, Benchmark, EvaluationProtocol]}
+        - name: logical_id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: revision
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssetAuthoringV2LifecycleRequest'}
+      responses:
+        '200':
+          description: Exact service result; 201 for new asset revisions, lifecycle events, and attestations, 200 for replay or updates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2LifecycleResponse'}
+        '201':
+          description: Exact service result; 201 for new asset revisions, lifecycle events, and attestations, 200 for replay or updates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2LifecycleResponse'}
+        '400':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '404':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '409':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '422':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '500':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+  /experiment-foundation/v2/readiness-attestations:
+    post:
+      summary: Evaluate exact readiness
+      description: Requires EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED and committed cutover in the default durable composition. Disabled requests return 409 before parsing. Asset type uses the exact service spelling. Revision is a revision ID; lifecycle bodies supply the exact reference sequence/hash. Only asset freeze takes a business idempotency key; other commands preserve service CAS and replay semantics.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssetAuthoringV2ReadinessRequest'}
+      responses:
+        '200':
+          description: Exact service result; 201 for new asset revisions, lifecycle events, and attestations, 200 for replay or updates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ReadinessResponse'}
+        '201':
+          description: Exact service result; 201 for new asset revisions, lifecycle events, and attestations, 200 for replay or updates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ReadinessResponse'}
+        '400':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '404':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '409':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '422':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '500':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+  /experiment-foundation/v2/execution-bundles/{logical_id}/draft:
+    put:
+      summary: Create or update an ExecutionBundle draft
+      description: Requires EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED and committed cutover in the default durable composition. Disabled requests return 409 before parsing. Asset type uses the exact service spelling. Revision is a revision ID; lifecycle bodies supply the exact reference sequence/hash. Only asset freeze takes a business idempotency key; other commands preserve service CAS and replay semantics.
+      parameters:
+        - name: logical_id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssetAuthoringV2BundleDraftRequest'}
+      responses:
+        '200':
+          description: Exact service result; 201 for new asset revisions, lifecycle events, and attestations, 200 for replay or updates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2BundleDraftResponse'}
+        '201':
+          description: Exact service result; 201 for new asset revisions, lifecycle events, and attestations, 200 for replay or updates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2BundleDraftResponse'}
+        '400':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '404':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '409':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '422':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '500':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+  /experiment-foundation/v2/execution-bundles/{logical_id}/freeze:
+    post:
+      summary: Freeze and activate an ExecutionBundle
+      description: Requires EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED and committed cutover in the default durable composition. Disabled requests return 409 before parsing. Asset type uses the exact service spelling. Revision is a revision ID; lifecycle bodies supply the exact reference sequence/hash. Only asset freeze takes a business idempotency key; other commands preserve service CAS and replay semantics.
+      parameters:
+        - name: logical_id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/AssetAuthoringV2BundleFreezeRequest'}
+      responses:
+        '200':
+          description: Exact service result; 201 for new asset revisions, lifecycle events, and attestations, 200 for replay or updates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2BundleFreezeResponse'}
+        '201':
+          description: Exact service result; 201 for new asset revisions, lifecycle events, and attestations, 200 for replay or updates
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2BundleFreezeResponse'}
+        '400':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '404':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '409':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '422':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+        '500':
+          description: Stable EF v2 error envelope
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
 components:
   parameters:
     TitleCardId:
@@ -22725,3 +23086,3971 @@ components:
                   semantic_score: { type: 'null' }
                   document:
                     $ref: '#/components/schemas/PaperImplementationSemanticDocumentV2'
+    AssetAuthoringV2BundleDraftRequest:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "display_name",
+          "expected_draft_version",
+          "draft_content"
+        ],
+        "properties": {
+          "display_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expected_draft_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "draft_content": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationExecutionBundleContent"
+          }
+        }
+      }
+    AssetAuthoringV2BundleDraftResponse:
+      {
+        "type": "object",
+        "required": [
+          "identity",
+          "draft",
+          "replayed"
+        ],
+        "properties": {
+          "identity": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationExecutionBundleIdentityV2"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationExecutionBundleDraftV2"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        }
+      }
+    AssetAuthoringV2BundleFreezeRequest:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expected_draft_version"
+        ],
+        "properties": {
+          "expected_draft_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          }
+        }
+      }
+    AssetAuthoringV2BundleFreezeResponse:
+      {
+        "type": "object",
+        "required": [
+          "identity",
+          "draft",
+          "revision",
+          "lifecycle_event",
+          "lifecycle_projection",
+          "readiness",
+          "replayed"
+        ],
+        "properties": {
+          "identity": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationExecutionBundleIdentityV2"
+          },
+          "draft": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationExecutionBundleDraftV2"
+          },
+          "replayed": {
+            "type": "boolean"
+          },
+          "revision": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationExecutionBundleRevisionV2"
+          },
+          "lifecycle_event": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationExecutionBundleLifecycleEventV2"
+          },
+          "lifecycle_projection": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationExecutionBundleLifecycleProjectionV2"
+          },
+          "readiness": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationExecutionBundleReadinessV2"
+          }
+        }
+      }
+    AssetAuthoringV2BundleParams:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "logical_id"
+        ],
+        "properties": {
+          "logical_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AssetAuthoringV2CreateRequest:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "logical_id",
+          "draft_content"
+        ],
+        "properties": {
+          "logical_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "draft_content": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2DatasetDraftContentV1"
+              },
+              {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2DataPolicyDraftContentV1"
+              },
+              {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2MetricDefinitionDraftContentV1"
+              },
+              {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2BenchmarkDraftContentV1"
+              },
+              {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2EvaluationProtocolDraftContentV2"
+              }
+            ]
+          }
+        }
+      }
+    AssetAuthoringV2ErrorResponse:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      }
+    AssetAuthoringV2FreezeRequest:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expected_state_version",
+          "business_idempotency_key"
+        ],
+        "properties": {
+          "expected_state_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "business_idempotency_key": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AssetAuthoringV2FreezeResponse:
+      {
+        "type": "object",
+        "required": [
+          "revision",
+          "exact_ref",
+          "replayed"
+        ],
+        "properties": {
+          "revision": {
+            "anyOf": [
+              {
+                "type": "object",
+                "required": [
+                  "asset_type",
+                  "revision"
+                ],
+                "properties": {
+                  "asset_type": {
+                    "const": "Dataset"
+                  },
+                  "revision": {
+                    "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationDatasetRevisionV2"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "asset_type",
+                  "revision"
+                ],
+                "properties": {
+                  "asset_type": {
+                    "const": "DataPolicy"
+                  },
+                  "revision": {
+                    "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationDataPolicyRevisionV2"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "asset_type",
+                  "revision"
+                ],
+                "properties": {
+                  "asset_type": {
+                    "const": "MetricDefinition"
+                  },
+                  "revision": {
+                    "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationMetricDefinitionRevisionV2"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "asset_type",
+                  "revision"
+                ],
+                "properties": {
+                  "asset_type": {
+                    "const": "Benchmark"
+                  },
+                  "revision": {
+                    "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationBenchmarkRevisionV2"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "required": [
+                  "asset_type",
+                  "revision"
+                ],
+                "properties": {
+                  "asset_type": {
+                    "const": "EvaluationProtocol"
+                  },
+                  "revision": {
+                    "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationEvaluationProtocolRevisionV2"
+                  }
+                }
+              }
+            ]
+          },
+          "exact_ref": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2ExactAssetRevisionRef"
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        }
+      }
+    AssetAuthoringV2IdentityResponse:
+      {
+        "anyOf": [
+          {
+            "type": "object",
+            "required": [
+              "asset_type",
+              "asset"
+            ],
+            "properties": {
+              "asset_type": {
+                "const": "Dataset"
+              },
+              "asset": {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationDatasetV2"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "asset_type",
+              "asset"
+            ],
+            "properties": {
+              "asset_type": {
+                "const": "DataPolicy"
+              },
+              "asset": {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationDataPolicyV2"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "asset_type",
+              "asset"
+            ],
+            "properties": {
+              "asset_type": {
+                "const": "MetricDefinition"
+              },
+              "asset": {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationMetricDefinitionV2"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "asset_type",
+              "asset"
+            ],
+            "properties": {
+              "asset_type": {
+                "const": "Benchmark"
+              },
+              "asset": {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationBenchmarkV2"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "required": [
+              "asset_type",
+              "asset"
+            ],
+            "properties": {
+              "asset_type": {
+                "const": "EvaluationProtocol"
+              },
+              "asset": {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationEvaluationProtocolV2"
+              }
+            }
+          }
+        ]
+      }
+    AssetAuthoringV2LifecycleRequest:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "revision_sequence",
+          "content_hash",
+          "expected_projection_state_version",
+          "event_type",
+          "reason_code"
+        ],
+        "properties": {
+          "revision_sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "content_hash": {
+            "type": "string",
+            "pattern": "^sha256:[a-f0-9]{64}$"
+          },
+          "expected_projection_state_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "event_type": {
+            "type": "string",
+            "enum": [
+              "registered",
+              "activated",
+              "deprecated",
+              "revoked",
+              "location_available",
+              "location_unavailable"
+            ]
+          },
+          "reason_code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    AssetAuthoringV2LifecycleResponse:
+      {
+        "type": "object",
+        "required": [
+          "event",
+          "projection"
+        ],
+        "properties": {
+          "event": {
+            "type": "object",
+            "required": [
+              "lifecycle_event_id",
+              "asset",
+              "lifecycle_sequence",
+              "event_type",
+              "reason_code",
+              "note",
+              "occurred_at"
+            ],
+            "properties": {
+              "lifecycle_event_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "asset": {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2ExactAssetRevisionRef"
+              },
+              "lifecycle_sequence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "event_type": {
+                "type": "string",
+                "enum": [
+                  "registered",
+                  "activated",
+                  "deprecated",
+                  "revoked",
+                  "location_available",
+                  "location_unavailable"
+                ]
+              },
+              "reason_code": {
+                "type": "string",
+                "minLength": 1
+              },
+              "note": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "occurred_at": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "projection": {
+            "type": "object",
+            "required": [
+              "asset",
+              "projection_state_version",
+              "lifecycle_sequence",
+              "lifecycle_status",
+              "location_available",
+              "source_event_id",
+              "updated_at"
+            ],
+            "properties": {
+              "asset": {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2ExactAssetRevisionRef"
+              },
+              "projection_state_version": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "lifecycle_sequence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "lifecycle_status": {
+                "type": "string",
+                "enum": [
+                  "draft",
+                  "active",
+                  "deprecated",
+                  "revoked"
+                ]
+              },
+              "location_available": {
+                "type": "boolean"
+              },
+              "source_event_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "updated_at": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    AssetAuthoringV2Params:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "asset_type",
+          "logical_id"
+        ],
+        "properties": {
+          "asset_type": {
+            "type": "string",
+            "enum": [
+              "Dataset",
+              "DataPolicy",
+              "MetricDefinition",
+              "Benchmark",
+              "EvaluationProtocol"
+            ]
+          },
+          "logical_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AssetAuthoringV2ReadinessRequest:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "target"
+        ],
+        "properties": {
+          "target": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2ExactAssetRevisionRef"
+          }
+        }
+      }
+    AssetAuthoringV2ReadinessResponse:
+      {
+        "type": "object",
+        "required": [
+          "attestation",
+          "dependencies",
+          "replayed"
+        ],
+        "properties": {
+          "attestation": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationReadinessAttestationV2"
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationReadinessDependencyV2"
+            }
+          },
+          "replayed": {
+            "type": "boolean"
+          }
+        }
+      }
+    AssetAuthoringV2RevisionParams:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "asset_type",
+          "logical_id",
+          "revision"
+        ],
+        "properties": {
+          "asset_type": {
+            "type": "string",
+            "enum": [
+              "Dataset",
+              "DataPolicy",
+              "MetricDefinition",
+              "Benchmark",
+              "EvaluationProtocol"
+            ]
+          },
+          "logical_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AssetAuthoringV2TypeParams:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "asset_type"
+        ],
+        "properties": {
+          "asset_type": {
+            "type": "string",
+            "enum": [
+              "Dataset",
+              "DataPolicy",
+              "MetricDefinition",
+              "Benchmark",
+              "EvaluationProtocol"
+            ]
+          }
+        }
+      }
+    AssetAuthoringV2UpdateRequest:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "expected_state_version",
+          "draft_content"
+        ],
+        "properties": {
+          "expected_state_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "draft_content": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2DatasetDraftContentV1"
+              },
+              {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2DataPolicyDraftContentV1"
+              },
+              {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2MetricDefinitionDraftContentV1"
+              },
+              {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2BenchmarkDraftContentV1"
+              },
+              {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2EvaluationProtocolDraftContentV2"
+              }
+            ]
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationExecutionBundleContent:
+      {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationExecutionBundleContentV1"
+          },
+          {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationExecutionBundleContentV2"
+          },
+          {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationExecutionBundleContentV3"
+          }
+        ]
+      }
+    AuthoringSharedExperimentFoundationExecutionBundleIdentityV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "execution_bundle_id",
+          "bundle_key",
+          "display_name",
+          "state_version",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "execution_bundle_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "bundle_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "state_version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "created_at": {
+            "type": "string",
+            "minLength": 1
+          },
+          "updated_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationExecutionBundleDraftV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "execution_bundle_id",
+          "draft_version",
+          "draft_content",
+          "updated_at"
+        ],
+        "properties": {
+          "execution_bundle_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "draft_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "draft_content": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationExecutionBundleContent"
+          },
+          "updated_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationExecutionBundleRevisionV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "execution_bundle_revision_id",
+          "execution_bundle_id",
+          "revision_sequence",
+          "schema_version",
+          "hash_profile",
+          "content_hash",
+          "revision_content",
+          "created_at"
+        ],
+        "properties": {
+          "execution_bundle_revision_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "execution_bundle_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision_sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "schema_version": {
+            "type": "string",
+            "enum": [
+              "v1",
+              "v2",
+              "v3"
+            ]
+          },
+          "hash_profile": {
+            "type": "string",
+            "const": "ef-execution-bundle-semantic-json@v1"
+          },
+          "content_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "revision_content": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationExecutionBundleContent"
+          },
+          "created_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationExecutionBundleLifecycleEventV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "lifecycle_event_id",
+          "execution_bundle_revision_id",
+          "event_sequence",
+          "status",
+          "reason_code",
+          "event_hash",
+          "occurred_at"
+        ],
+        "properties": {
+          "lifecycle_event_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "execution_bundle_revision_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "event_sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "active",
+              "revoked"
+            ]
+          },
+          "reason_code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "event_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "occurred_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationExecutionBundleLifecycleProjectionV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "execution_bundle_revision_id",
+          "current_status",
+          "latest_event_sequence",
+          "latest_event_hash",
+          "state_version",
+          "updated_at"
+        ],
+        "properties": {
+          "execution_bundle_revision_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "current_status": {
+            "type": "string",
+            "enum": [
+              "draft",
+              "active",
+              "revoked"
+            ]
+          },
+          "latest_event_sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "latest_event_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "state_version": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "updated_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationExecutionBundleReadinessV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "execution_bundle_readiness_id",
+          "execution_bundle_revision_id",
+          "execution_bundle_revision_hash",
+          "lifecycle_event_hash",
+          "outcome",
+          "reason_codes",
+          "readiness_hash",
+          "evaluated_at"
+        ],
+        "properties": {
+          "execution_bundle_readiness_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "execution_bundle_revision_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "execution_bundle_revision_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "lifecycle_event_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "blocked"
+            ]
+          },
+          "reason_codes": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "readiness_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "evaluated_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2DatasetDraftContentV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "dataset_key",
+          "display_name",
+          "version_label",
+          "dataset_role",
+          "source_identity",
+          "checksum_manifest",
+          "split_protocol",
+          "data_policy"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "v1"
+          },
+          "dataset_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version_label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "dataset_role": {
+            "type": "string",
+            "enum": [
+              "corpus",
+              "query_workload",
+              "supervised_examples",
+              "training_examples",
+              "evaluation_examples"
+            ]
+          },
+          "source_identity": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source_name",
+              "source_revision",
+              "source_uri"
+            ],
+            "properties": {
+              "source_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source_revision": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source_uri": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "checksum_manifest": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2ChecksumManifestSnapshotV1"
+          },
+          "split_protocol": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2SplitProtocolSnapshotV1"
+          },
+          "data_policy": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "asset_type",
+              "logical_id",
+              "revision_id",
+              "revision_sequence",
+              "content_hash"
+            ],
+            "properties": {
+              "asset_type": {
+                "type": "string",
+                "const": "DataPolicy"
+              },
+              "logical_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_sequence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "content_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2DataPolicyDraftContentV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "policy_key",
+          "display_name",
+          "license_expression",
+          "access_level",
+          "source_terms_uri",
+          "redistribution_allowed",
+          "commercial_use_allowed",
+          "use_constraints"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "v1"
+          },
+          "policy_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "license_expression": {
+            "type": "string",
+            "minLength": 1
+          },
+          "access_level": {
+            "type": "string",
+            "enum": [
+              "open",
+              "restricted",
+              "private"
+            ]
+          },
+          "source_terms_uri": {
+            "type": "string",
+            "minLength": 1
+          },
+          "redistribution_allowed": {
+            "type": "boolean"
+          },
+          "commercial_use_allowed": {
+            "type": "boolean"
+          },
+          "use_constraints": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2MetricDefinitionDraftContentV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "metric_key",
+          "display_name",
+          "direction",
+          "value_type",
+          "unit",
+          "evaluator_binding"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "v1"
+          },
+          "metric_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "higher_is_better",
+              "lower_is_better",
+              "informational"
+            ]
+          },
+          "value_type": {
+            "type": "string",
+            "enum": [
+              "number",
+              "percentage",
+              "duration_ns",
+              "count"
+            ]
+          },
+          "unit": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evaluator_binding": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "evaluator_key",
+              "evaluator_version"
+            ],
+            "properties": {
+              "evaluator_key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evaluator_version": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2BenchmarkDraftContentV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "benchmark_key",
+          "display_name",
+          "description",
+          "corpus_dataset",
+          "query_workload_dataset"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "v1"
+          },
+          "benchmark_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "corpus_dataset": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "asset_type",
+              "logical_id",
+              "revision_id",
+              "revision_sequence",
+              "content_hash"
+            ],
+            "properties": {
+              "asset_type": {
+                "type": "string",
+                "const": "Dataset"
+              },
+              "logical_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_sequence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "content_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          },
+          "query_workload_dataset": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "asset_type",
+              "logical_id",
+              "revision_id",
+              "revision_sequence",
+              "content_hash"
+            ],
+            "properties": {
+              "asset_type": {
+                "type": "string",
+                "const": "Dataset"
+              },
+              "logical_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_sequence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "content_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2EvaluationProtocolDraftContentV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "protocol_key",
+          "display_name",
+          "benchmark_dependency",
+          "metric_dependencies",
+          "required_rules"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "v2"
+          },
+          "protocol_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "benchmark_dependency": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "asset_type",
+              "logical_id",
+              "revision_id",
+              "revision_sequence",
+              "content_hash"
+            ],
+            "properties": {
+              "asset_type": {
+                "type": "string",
+                "const": "Benchmark"
+              },
+              "logical_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_sequence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "content_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          },
+          "metric_dependencies": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "asset_type",
+                "logical_id",
+                "revision_id",
+                "revision_sequence",
+                "content_hash"
+              ],
+              "properties": {
+                "asset_type": {
+                  "type": "string",
+                  "const": "MetricDefinition"
+                },
+                "logical_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "revision_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "revision_sequence": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "content_hash": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                }
+              }
+            }
+          },
+          "required_rules": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2RequiredRuleV1"
+            }
+          },
+          "scientific_contract": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationScientificProtocolV1"
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationDatasetRevisionV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "logical_id",
+          "revision_id",
+          "revision_sequence",
+          "schema_version",
+          "hash_profile",
+          "content_hash",
+          "dataset_revision",
+          "created_at"
+        ],
+        "properties": {
+          "logical_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision_sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "schema_version": {
+            "type": "string",
+            "const": "v1"
+          },
+          "hash_profile": {
+            "type": "string",
+            "const": "ef-asset-semantic-json@v1"
+          },
+          "content_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "dataset_revision": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2DatasetRevisionContentV1"
+          },
+          "created_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationDataPolicyRevisionV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "logical_id",
+          "revision_id",
+          "revision_sequence",
+          "schema_version",
+          "hash_profile",
+          "content_hash",
+          "data_policy_revision",
+          "created_at"
+        ],
+        "properties": {
+          "logical_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision_sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "schema_version": {
+            "type": "string",
+            "const": "v1"
+          },
+          "hash_profile": {
+            "type": "string",
+            "const": "ef-asset-semantic-json@v1"
+          },
+          "content_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "data_policy_revision": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2DataPolicyRevisionContentV1"
+          },
+          "created_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationMetricDefinitionRevisionV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "logical_id",
+          "revision_id",
+          "revision_sequence",
+          "schema_version",
+          "hash_profile",
+          "content_hash",
+          "metric_definition_revision",
+          "created_at"
+        ],
+        "properties": {
+          "logical_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision_sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "schema_version": {
+            "type": "string",
+            "const": "v1"
+          },
+          "hash_profile": {
+            "type": "string",
+            "const": "ef-asset-semantic-json@v1"
+          },
+          "content_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "metric_definition_revision": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2MetricDefinitionRevisionContentV1"
+          },
+          "created_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationBenchmarkRevisionV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "logical_id",
+          "revision_id",
+          "revision_sequence",
+          "schema_version",
+          "hash_profile",
+          "content_hash",
+          "benchmark_revision",
+          "created_at"
+        ],
+        "properties": {
+          "logical_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision_sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "schema_version": {
+            "type": "string",
+            "const": "v1"
+          },
+          "hash_profile": {
+            "type": "string",
+            "const": "ef-asset-semantic-json@v1"
+          },
+          "content_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "benchmark_revision": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2BenchmarkRevisionContentV1"
+          },
+          "created_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationEvaluationProtocolRevisionV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "logical_id",
+          "revision_id",
+          "revision_sequence",
+          "schema_version",
+          "hash_profile",
+          "content_hash",
+          "evaluation_protocol_revision",
+          "created_at"
+        ],
+        "properties": {
+          "logical_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision_sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "schema_version": {
+            "type": "string",
+            "const": "v2"
+          },
+          "hash_profile": {
+            "type": "string",
+            "const": "ef-asset-semantic-json@v1"
+          },
+          "content_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "evaluation_protocol_revision": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2EvaluationProtocolRevisionContentV2"
+          },
+          "created_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2ExactAssetRevisionRef:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "asset_type",
+          "logical_id",
+          "revision_id",
+          "revision_sequence",
+          "content_hash"
+        ],
+        "properties": {
+          "asset_type": {
+            "type": "string",
+            "enum": [
+              "Dataset",
+              "DataPolicy",
+              "MetricDefinition",
+              "Benchmark",
+              "EvaluationProtocol"
+            ]
+          },
+          "logical_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "revision_sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "content_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationDatasetV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "logical_id",
+          "dataset_key",
+          "draft_state_version",
+          "dataset_draft",
+          "current_revision_id",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "logical_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "dataset_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "draft_state_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "dataset_draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2DatasetDraftContentV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "current_revision_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "minLength": 1
+          },
+          "updated_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationDataPolicyV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "logical_id",
+          "policy_key",
+          "draft_state_version",
+          "data_policy_draft",
+          "current_revision_id",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "logical_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "policy_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "draft_state_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "data_policy_draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2DataPolicyDraftContentV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "current_revision_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "minLength": 1
+          },
+          "updated_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationMetricDefinitionV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "logical_id",
+          "metric_key",
+          "draft_state_version",
+          "metric_definition_draft",
+          "current_revision_id",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "logical_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "metric_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "draft_state_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "metric_definition_draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2MetricDefinitionDraftContentV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "current_revision_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "minLength": 1
+          },
+          "updated_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationBenchmarkV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "logical_id",
+          "benchmark_key",
+          "draft_state_version",
+          "benchmark_draft",
+          "current_revision_id",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "logical_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "benchmark_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "draft_state_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "benchmark_draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2BenchmarkDraftContentV1"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "current_revision_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "minLength": 1
+          },
+          "updated_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationEvaluationProtocolV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "logical_id",
+          "protocol_key",
+          "draft_state_version",
+          "evaluation_protocol_draft",
+          "current_revision_id",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "logical_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "protocol_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "draft_state_version": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "evaluation_protocol_draft": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2EvaluationProtocolDraftContentV2"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "current_revision_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "minLength": 1
+          },
+          "updated_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationReadinessAttestationV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "readiness_attestation_id",
+          "target",
+          "status",
+          "evaluator_profile_version",
+          "evaluator_profile_hash",
+          "dependency_manifest_hash",
+          "qualification_snapshot",
+          "blockers",
+          "attestation_hash",
+          "created_at"
+        ],
+        "properties": {
+          "readiness_attestation_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "target": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2ExactAssetRevisionRef"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "blocked"
+            ]
+          },
+          "evaluator_profile_version": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evaluator_profile_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "dependency_manifest_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "qualification_snapshot": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationReadinessQualificationSnapshotV2"
+          },
+          "blockers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationReadinessBlockerV2"
+            }
+          },
+          "attestation_hash": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "created_at": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationReadinessDependencyV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "readiness_attestation_id",
+          "ordinal",
+          "dependency"
+        ],
+        "properties": {
+          "readiness_attestation_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "dependency": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2ExactAssetRevisionRef"
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationExecutionBundleContentV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "execution_bundle_schema_version",
+          "code_artifact",
+          "container_image",
+          "dataset_mirrors",
+          "entrypoint",
+          "arguments",
+          "dependency_lock_digest",
+          "output_contract"
+        ],
+        "properties": {
+          "execution_bundle_schema_version": {
+            "type": "string",
+            "const": "v1"
+          },
+          "code_artifact": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "artifact_ref",
+              "content_digest",
+              "byte_size"
+            ],
+            "properties": {
+              "artifact_ref": {
+                "type": "string",
+                "minLength": 1
+              },
+              "content_digest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "byte_size": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              }
+            }
+          },
+          "container_image": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "image_ref",
+              "image_digest"
+            ],
+            "properties": {
+              "image_ref": {
+                "type": "string",
+                "minLength": 1
+              },
+              "image_digest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          },
+          "dataset_mirrors": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "ordinal",
+                "dataset_revision",
+                "object_ref",
+                "content_digest",
+                "byte_size"
+              ],
+              "properties": {
+                "ordinal": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "dataset_revision": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "asset_type",
+                    "logical_id",
+                    "revision_id",
+                    "revision_sequence",
+                    "content_hash"
+                  ],
+                  "properties": {
+                    "asset_type": {
+                      "type": "string",
+                      "const": "Dataset"
+                    },
+                    "logical_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "revision_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "revision_sequence": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "content_hash": {
+                      "type": "string",
+                      "pattern": "^sha256:[0-9a-f]{64}$"
+                    }
+                  }
+                },
+                "object_ref": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "content_digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "byte_size": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                }
+              }
+            }
+          },
+          "entrypoint": {
+            "type": "string",
+            "minLength": 1
+          },
+          "arguments": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "dependency_lock_digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "output_contract": {
+            "type": "object",
+            "additionalProperties": false,
+            "dependencies": {
+              "scientific_result_schema_version": [
+                "scientific_result_schema_hash"
+              ],
+              "scientific_result_schema_hash": [
+                "scientific_result_schema_version"
+              ]
+            },
+            "required": [
+              "result_envelope_schema",
+              "result_object_name",
+              "parser_profile_version",
+              "parser_profile_hash"
+            ],
+            "properties": {
+              "result_envelope_schema": {
+                "type": "string",
+                "const": "ExperimentFoundationProviderResultEnvelope@v1"
+              },
+              "result_object_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parser_profile_version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parser_profile_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "scientific_result_schema_version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "scientific_result_schema_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationExecutionBundleContentV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "execution_bundle_schema_version",
+          "code_artifact",
+          "container_image",
+          "dataset_mirrors",
+          "entrypoint",
+          "arguments",
+          "dependency_lock_digest",
+          "output_contract"
+        ],
+        "properties": {
+          "execution_bundle_schema_version": {
+            "type": "string",
+            "const": "v2"
+          },
+          "code_artifact": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "artifact_ref",
+              "content_digest",
+              "byte_size"
+            ],
+            "properties": {
+              "artifact_ref": {
+                "type": "string",
+                "minLength": 1
+              },
+              "content_digest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "byte_size": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              }
+            }
+          },
+          "container_image": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "image_identity_kind",
+              "image_ref",
+              "provider_managed_asset"
+            ],
+            "properties": {
+              "image_identity_kind": {
+                "type": "string",
+                "const": "provider_managed_asset"
+              },
+              "image_ref": {
+                "type": "string",
+                "minLength": 1
+              },
+              "provider_managed_asset": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "provider",
+                  "asset_id",
+                  "region_id",
+                  "modified_at",
+                  "size_bytes",
+                  "accessibility",
+                  "source_type",
+                  "permitted_scope"
+                ],
+                "properties": {
+                  "provider": {
+                    "type": "string",
+                    "const": "aliyun_pai"
+                  },
+                  "asset_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "region_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "modified_at": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "size_bytes": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "accessibility": {
+                    "type": "string",
+                    "const": "PUBLIC"
+                  },
+                  "source_type": {
+                    "type": "string",
+                    "const": "Import"
+                  },
+                  "permitted_scope": {
+                    "type": "string",
+                    "enum": [
+                      "m7_l1_diagnostic_only",
+                      "m0_sci_p5_scientific_only"
+                    ]
+                  }
+                }
+              }
+            }
+          },
+          "dataset_mirrors": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "ordinal",
+                "dataset_revision",
+                "object_ref",
+                "content_digest",
+                "byte_size"
+              ],
+              "properties": {
+                "ordinal": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "dataset_revision": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "asset_type",
+                    "logical_id",
+                    "revision_id",
+                    "revision_sequence",
+                    "content_hash"
+                  ],
+                  "properties": {
+                    "asset_type": {
+                      "type": "string",
+                      "const": "Dataset"
+                    },
+                    "logical_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "revision_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "revision_sequence": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "content_hash": {
+                      "type": "string",
+                      "pattern": "^sha256:[0-9a-f]{64}$"
+                    }
+                  }
+                },
+                "object_ref": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "content_digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "byte_size": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                }
+              }
+            }
+          },
+          "entrypoint": {
+            "type": "string",
+            "minLength": 1
+          },
+          "arguments": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "dependency_lock_digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "output_contract": {
+            "type": "object",
+            "additionalProperties": false,
+            "dependencies": {
+              "scientific_result_schema_version": [
+                "scientific_result_schema_hash"
+              ],
+              "scientific_result_schema_hash": [
+                "scientific_result_schema_version"
+              ]
+            },
+            "required": [
+              "result_envelope_schema",
+              "result_object_name",
+              "parser_profile_version",
+              "parser_profile_hash"
+            ],
+            "properties": {
+              "result_envelope_schema": {
+                "type": "string",
+                "const": "ExperimentFoundationProviderResultEnvelope@v1"
+              },
+              "result_object_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parser_profile_version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parser_profile_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "scientific_result_schema_version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "scientific_result_schema_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "container_image": {
+                  "type": "object",
+                  "properties": {
+                    "provider_managed_asset": {
+                      "type": "object",
+                      "properties": {
+                        "permitted_scope": {
+                          "const": "m0_sci_p5_scientific_only"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "output_contract": {
+                  "type": "object",
+                  "required": [
+                    "scientific_result_schema_version",
+                    "scientific_result_schema_hash"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "output_contract": {
+                  "type": "object",
+                  "not": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "scientific_result_schema_version"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "scientific_result_schema_hash"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    AuthoringSharedExperimentFoundationExecutionBundleContentV3:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "execution_bundle_schema_version",
+          "code_artifact",
+          "inputs",
+          "container_image",
+          "permitted_scope",
+          "entrypoint",
+          "arguments",
+          "dependency_lock_digest",
+          "output_contract"
+        ],
+        "properties": {
+          "execution_bundle_schema_version": {
+            "type": "string",
+            "const": "v3"
+          },
+          "code_artifact": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationHfRepoPinV1"
+          },
+          "inputs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "repo",
+                "path_in_repo",
+                "pin_digest",
+                "ordinal",
+                "dataset_revision"
+              ],
+              "properties": {
+                "repo": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "repo_type",
+                    "repo_id",
+                    "revision"
+                  ],
+                  "properties": {
+                    "repo_type": {
+                      "type": "string",
+                      "enum": [
+                        "model",
+                        "dataset"
+                      ]
+                    },
+                    "repo_id": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$"
+                    },
+                    "revision": {
+                      "type": "string",
+                      "pattern": "^[a-f0-9]{40}$"
+                    }
+                  }
+                },
+                "path_in_repo": {
+                  "type": "string",
+                  "maxLength": 1024,
+                  "pattern": "^(?:(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+)*)?$"
+                },
+                "pin_digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "ordinal": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 32
+                },
+                "dataset_revision": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "asset_type",
+                    "logical_id",
+                    "revision_id",
+                    "revision_sequence",
+                    "content_hash"
+                  ],
+                  "properties": {
+                    "asset_type": {
+                      "type": "string",
+                      "const": "Dataset"
+                    },
+                    "logical_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "revision_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "revision_sequence": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "content_hash": {
+                      "type": "string",
+                      "pattern": "^sha256:[0-9a-f]{64}$"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "container_image": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "image_ref"
+            ],
+            "properties": {
+              "image_ref": {
+                "type": "string",
+                "maxLength": 512,
+                "pattern": "^(?:[a-z0-9]+(?:[._-][a-z0-9]+)*/)*[a-z0-9]+(?:[._-][a-z0-9]+)*@sha256:[a-f0-9]{64}$"
+              }
+            }
+          },
+          "permitted_scope": {
+            "type": "string",
+            "enum": [
+              "hf_jobs_diagnostic",
+              "hf_jobs_scientific"
+            ]
+          },
+          "entrypoint": {
+            "type": "string",
+            "minLength": 1
+          },
+          "arguments": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "dependency_lock_digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "output_contract": {
+            "type": "object",
+            "additionalProperties": false,
+            "dependencies": {
+              "scientific_result_schema_version": [
+                "scientific_result_schema_hash"
+              ],
+              "scientific_result_schema_hash": [
+                "scientific_result_schema_version"
+              ]
+            },
+            "required": [
+              "result_envelope_schema",
+              "result_object_name",
+              "parser_profile_version",
+              "parser_profile_hash"
+            ],
+            "properties": {
+              "result_envelope_schema": {
+                "type": "string",
+                "const": "ExperimentFoundationProviderResultEnvelope@v1"
+              },
+              "result_object_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parser_profile_version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parser_profile_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "scientific_result_schema_version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "scientific_result_schema_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "permitted_scope": {
+                  "const": "hf_jobs_scientific"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "output_contract": {
+                  "type": "object",
+                  "required": [
+                    "scientific_result_schema_version",
+                    "scientific_result_schema_hash"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "output_contract": {
+                  "type": "object",
+                  "not": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "scientific_result_schema_version"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "scientific_result_schema_hash"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    AuthoringSharedExperimentFoundationV2ChecksumManifestSnapshotV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "manifest_version",
+          "algorithm",
+          "entries",
+          "aggregate_checksum"
+        ],
+        "properties": {
+          "manifest_version": {
+            "type": "string",
+            "const": "v1"
+          },
+          "algorithm": {
+            "type": "string",
+            "enum": [
+              "sha256",
+              "sha512"
+            ]
+          },
+          "entries": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2ChecksumEntrySnapshotV1"
+            }
+          },
+          "aggregate_checksum": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2SplitProtocolSnapshotV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "protocol_version",
+          "splits"
+        ],
+        "properties": {
+          "protocol_version": {
+            "type": "string",
+            "const": "v1"
+          },
+          "splits": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2SplitSnapshotV1"
+            }
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2RequiredRuleV1:
+      {
+        "oneOf": [
+          {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2MetricContractRuleV1"
+          },
+          {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2ArtifactContractRuleV1"
+          }
+        ]
+      }
+    AuthoringSharedExperimentFoundationScientificProtocolV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "observation_slots",
+          "artifact_slots"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "ExperimentFoundationScientificProtocol@v1"
+          },
+          "observation_slots": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "observation_key",
+                "ordinal",
+                "metric_key",
+                "split_key",
+                "value_type",
+                "unit",
+                "statistic",
+                "uncertainty"
+              ],
+              "properties": {
+                "observation_key": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "ordinal": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "metric_key": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "split_key": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "value_type": {
+                  "type": "string",
+                  "enum": [
+                    "number",
+                    "percentage",
+                    "duration_ns",
+                    "count"
+                  ]
+                },
+                "unit": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "statistic": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "kind"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "point"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "kind"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "mean",
+                            "median",
+                            "proportion",
+                            "minimum",
+                            "maximum",
+                            "sum"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "probability"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "quantile"
+                        },
+                        "probability": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "exclusiveMaximum": 1
+                        }
+                      }
+                    }
+                  ]
+                },
+                "uncertainty": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "kind"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "none"
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "kind"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "standard_deviation",
+                            "standard_error"
+                          ]
+                        }
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "kind",
+                        "level",
+                        "allowed_method_keys"
+                      ],
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "const": "confidence_interval"
+                        },
+                        "level": {
+                          "type": "number",
+                          "exclusiveMinimum": 0,
+                          "exclusiveMaximum": 1
+                        },
+                        "allowed_method_keys": {
+                          "type": "array",
+                          "minItems": 1,
+                          "uniqueItems": true,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "artifact_slots": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "artifact_key",
+                "ordinal",
+                "artifact_kind"
+              ],
+              "properties": {
+                "artifact_key": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "ordinal": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "artifact_kind": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "required_rule_id": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "comparison_rules": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationScientificDirectionalDifferenceRuleV1"
+            }
+          },
+          "primary_comparison_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "decision_if_positive": {
+            "type": "string",
+            "minLength": 1
+          },
+          "decision_if_negative": {
+            "type": "string",
+            "minLength": 1
+          },
+          "decision_if_inconclusive": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2DatasetRevisionContentV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "dataset_key",
+          "display_name",
+          "version_label",
+          "dataset_role",
+          "source_identity",
+          "checksum_manifest",
+          "split_protocol",
+          "data_policy"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "v1"
+          },
+          "dataset_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "version_label": {
+            "type": "string",
+            "minLength": 1
+          },
+          "dataset_role": {
+            "type": "string",
+            "enum": [
+              "corpus",
+              "query_workload",
+              "supervised_examples",
+              "training_examples",
+              "evaluation_examples"
+            ]
+          },
+          "source_identity": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "source_name",
+              "source_revision",
+              "source_uri"
+            ],
+            "properties": {
+              "source_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source_revision": {
+                "type": "string",
+                "minLength": 1
+              },
+              "source_uri": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          "checksum_manifest": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2ChecksumManifestSnapshotV1"
+          },
+          "split_protocol": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2SplitProtocolSnapshotV1"
+          },
+          "data_policy": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "asset_type",
+              "logical_id",
+              "revision_id",
+              "revision_sequence",
+              "content_hash"
+            ],
+            "properties": {
+              "asset_type": {
+                "type": "string",
+                "const": "DataPolicy"
+              },
+              "logical_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_sequence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "content_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2DataPolicyRevisionContentV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "policy_key",
+          "display_name",
+          "license_expression",
+          "access_level",
+          "source_terms_uri",
+          "redistribution_allowed",
+          "commercial_use_allowed",
+          "use_constraints"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "v1"
+          },
+          "policy_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "license_expression": {
+            "type": "string",
+            "minLength": 1
+          },
+          "access_level": {
+            "type": "string",
+            "enum": [
+              "open",
+              "restricted",
+              "private"
+            ]
+          },
+          "source_terms_uri": {
+            "type": "string",
+            "minLength": 1
+          },
+          "redistribution_allowed": {
+            "type": "boolean"
+          },
+          "commercial_use_allowed": {
+            "type": "boolean"
+          },
+          "use_constraints": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2MetricDefinitionRevisionContentV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "metric_key",
+          "display_name",
+          "direction",
+          "value_type",
+          "unit",
+          "evaluator_binding"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "v1"
+          },
+          "metric_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "higher_is_better",
+              "lower_is_better",
+              "informational"
+            ]
+          },
+          "value_type": {
+            "type": "string",
+            "enum": [
+              "number",
+              "percentage",
+              "duration_ns",
+              "count"
+            ]
+          },
+          "unit": {
+            "type": "string",
+            "minLength": 1
+          },
+          "evaluator_binding": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "evaluator_key",
+              "evaluator_version"
+            ],
+            "properties": {
+              "evaluator_key": {
+                "type": "string",
+                "minLength": 1
+              },
+              "evaluator_version": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2BenchmarkRevisionContentV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "benchmark_key",
+          "display_name",
+          "description",
+          "corpus_dataset",
+          "query_workload_dataset"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "v1"
+          },
+          "benchmark_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1
+          },
+          "corpus_dataset": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "asset_type",
+              "logical_id",
+              "revision_id",
+              "revision_sequence",
+              "content_hash"
+            ],
+            "properties": {
+              "asset_type": {
+                "type": "string",
+                "const": "Dataset"
+              },
+              "logical_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_sequence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "content_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          },
+          "query_workload_dataset": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "asset_type",
+              "logical_id",
+              "revision_id",
+              "revision_sequence",
+              "content_hash"
+            ],
+            "properties": {
+              "asset_type": {
+                "type": "string",
+                "const": "Dataset"
+              },
+              "logical_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_sequence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "content_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2EvaluationProtocolRevisionContentV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema_version",
+          "protocol_key",
+          "display_name",
+          "benchmark_dependency",
+          "metric_dependencies",
+          "required_rules"
+        ],
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "const": "v2"
+          },
+          "protocol_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "display_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "benchmark_dependency": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "asset_type",
+              "logical_id",
+              "revision_id",
+              "revision_sequence",
+              "content_hash"
+            ],
+            "properties": {
+              "asset_type": {
+                "type": "string",
+                "const": "Benchmark"
+              },
+              "logical_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_sequence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "content_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          },
+          "metric_dependencies": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "asset_type",
+                "logical_id",
+                "revision_id",
+                "revision_sequence",
+                "content_hash"
+              ],
+              "properties": {
+                "asset_type": {
+                  "type": "string",
+                  "const": "MetricDefinition"
+                },
+                "logical_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "revision_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "revision_sequence": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "content_hash": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                }
+              }
+            }
+          },
+          "required_rules": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationV2RequiredRuleV1"
+            }
+          },
+          "scientific_contract": {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationScientificProtocolV1"
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationReadinessQualificationSnapshotV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "target_lifecycle_sequence",
+          "dependency_count",
+          "all_dependencies_active",
+          "all_required_rules_supported"
+        ],
+        "properties": {
+          "target_lifecycle_sequence": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "dependency_count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 2147483647
+          },
+          "all_dependencies_active": {
+            "type": "boolean"
+          },
+          "all_required_rules_supported": {
+            "type": "boolean"
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationReadinessBlockerV2:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "reason_code",
+          "dependency_ordinal"
+        ],
+        "properties": {
+          "reason_code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "dependency_ordinal": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationHfRepoPinV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "repo",
+          "path_in_repo",
+          "pin_digest"
+        ],
+        "properties": {
+          "repo": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "repo_type",
+              "repo_id",
+              "revision"
+            ],
+            "properties": {
+              "repo_type": {
+                "type": "string",
+                "enum": [
+                  "model",
+                  "dataset"
+                ]
+              },
+              "repo_id": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9][A-Za-z0-9_-]{0,95}/[A-Za-z0-9][A-Za-z0-9._-]{0,95}$"
+              },
+              "revision": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40}$"
+              }
+            }
+          },
+          "path_in_repo": {
+            "type": "string",
+            "maxLength": 1024,
+            "pattern": "^(?:(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+)*)?$"
+          },
+          "pin_digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2ChecksumEntrySnapshotV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "path",
+          "byte_size",
+          "checksum"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "byte_size": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "checksum": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2SplitSnapshotV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "ordinal",
+          "split_key",
+          "split_role",
+          "source_selector"
+        ],
+        "properties": {
+          "ordinal": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "split_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "split_role": {
+            "type": "string",
+            "enum": [
+              "train",
+              "validation",
+              "test",
+              "corpus",
+              "query"
+            ]
+          },
+          "source_selector": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2MetricContractRuleV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rule_id",
+          "rule_type",
+          "metric_definition",
+          "metric_key",
+          "required_cardinality",
+          "split_key",
+          "value_type",
+          "unit",
+          "finite_required"
+        ],
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "rule_type": {
+            "type": "string",
+            "const": "metric_contract@v1"
+          },
+          "metric_definition": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "asset_type",
+              "logical_id",
+              "revision_id",
+              "revision_sequence",
+              "content_hash"
+            ],
+            "properties": {
+              "asset_type": {
+                "type": "string",
+                "const": "MetricDefinition"
+              },
+              "logical_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_id": {
+                "type": "string",
+                "minLength": 1
+              },
+              "revision_sequence": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 2147483647
+              },
+              "content_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          },
+          "metric_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required_cardinality": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "split_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "value_type": {
+            "type": "string",
+            "enum": [
+              "number",
+              "percentage",
+              "duration_ns",
+              "count"
+            ]
+          },
+          "unit": {
+            "type": "string",
+            "minLength": 1
+          },
+          "finite_required": {
+            "type": "boolean"
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationV2ArtifactContractRuleV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "rule_id",
+          "rule_type",
+          "artifact_kind",
+          "file_name",
+          "required_cardinality",
+          "content_hash_required",
+          "parser_binding"
+        ],
+        "properties": {
+          "rule_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "rule_type": {
+            "type": "string",
+            "const": "artifact_contract@v1"
+          },
+          "artifact_kind": {
+            "type": "string",
+            "minLength": 1
+          },
+          "file_name": {
+            "type": "string",
+            "minLength": 1
+          },
+          "required_cardinality": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "content_hash_required": {
+            "type": "boolean"
+          },
+          "parser_binding": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    AuthoringSharedExperimentFoundationScientificDirectionalDifferenceRuleV1:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "comparison_key",
+          "ordinal",
+          "left_cell_ordinal",
+          "right_cell_ordinal",
+          "observation_key",
+          "effect_kind",
+          "direction",
+          "support_min",
+          "contradiction_max",
+          "uncertainty_policy"
+        ],
+        "properties": {
+          "comparison_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "ordinal": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "left_cell_ordinal": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "right_cell_ordinal": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "observation_key": {
+            "type": "string",
+            "minLength": 1
+          },
+          "effect_kind": {
+            "type": "string",
+            "const": "absolute_difference"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "higher_is_support",
+              "lower_is_support"
+            ]
+          },
+          "support_min": {
+            "type": "number"
+          },
+          "contradiction_max": {
+            "type": "number"
+          },
+          "uncertainty_policy": {
+            "oneOf": [
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "not_required_by_protocol"
+                  }
+                }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "kind",
+                  "confidence_level",
+                  "method_key"
+                ],
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "const": "confidence_interval_guard"
+                  },
+                  "confidence_level": {
+                    "type": "number",
+                    "exclusiveMinimum": 0,
+                    "exclusiveMaximum": 1
+                  },
+                  "method_key": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                }
+              }
+            ]
+          }
+        }
+      }

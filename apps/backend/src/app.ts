@@ -1,3 +1,6 @@
+import { InMemoryExperimentFoundationExecutionBundleV2Repository } from './repositories/in-memory-experiment-foundation-execution-bundle-v2-repository.js';
+import { ExperimentFoundationAssetAuthoringV2Controller } from './controllers/experiment-foundation-asset-authoring-v2-controller.js';
+import { registerExperimentFoundationAssetAuthoringV2Routes } from './routes/experiment-foundation-asset-authoring-v2-routes.js';
 import { createTopicSelectionCodexCliRunnerFromEnv } from './services/topic-selection-codex-cli-runner-service.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import { AutoPullController } from './controllers/auto-pull-controller.js';
@@ -445,6 +448,7 @@ export type BuildAppOptions = {
   paperImplementationExperimentLineageV2Repository?: PaperImplementationExperimentLineageV2Repository;
   paperImplementationSemanticProjectionV2Repository?: PaperImplementationSemanticProjectionV2Repository;
   paperImplementationEvidenceV2Repository?: PaperImplementationEvidenceV2Repository;
+  experimentFoundationV2AssetAuthoringEnabled?: () => boolean;
   experimentFoundationV2Repository?: ExperimentFoundationV2Repository;
   experimentFoundationPromotionV2Repository?: ExperimentFoundationPromotionV2Repository;
   experimentFoundationExplorationSpecV2Repository?: ExperimentFoundationExplorationSpecV2Repository;
@@ -558,6 +562,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const experimentV2ExplorationSpecEnabled =
     options.experimentFoundationV2ExplorationSpecEnabled?.()
     ?? isExperimentFoundationV2ExplorationSpecEnabled();
+  const experimentV2AssetAuthoringEnabled = options.experimentFoundationV2AssetAuthoringEnabled?.()
+    ?? parseExperimentV2BooleanEnvironmentVariable('EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED');
   const experimentV2ExecutionAuthorizationEnabled =
     options.experimentFoundationV2ExecutionAuthorizationEnabled?.()
     ?? isExperimentFoundationV2ExecutionAuthorizationEnabled();
@@ -580,6 +586,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     promotionEnabled: experimentV2PromotionEnabled,
     explorationSpecEnabled: experimentV2ExplorationSpecEnabled,
     executionAuthorizationEnabled: experimentV2ExecutionAuthorizationEnabled,
+    assetAuthoringEnabled: experimentV2AssetAuthoringEnabled,
     cycleClosureEnabled: validationCycleClosureV2Enabled,
     semanticRetrievalEnabled: semanticRetrievalV2Enabled,
   });
@@ -850,14 +857,18 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       };
     },
   };
+  const experimentFoundationAssetAuthoringV2BundleService = new ExperimentFoundationExecutionBundleV2Service({
+    repository: storeConfig.experimentFoundationStrategy === 'prisma'
+      ? new PrismaExperimentFoundationExecutionBundleV2Repository(getPrismaClient())
+      : new InMemoryExperimentFoundationExecutionBundleV2Repository(),
+  });
+  const experimentFoundationAssetAuthoringV2Controller = new ExperimentFoundationAssetAuthoringV2Controller(
+    experimentFoundationV2Service, experimentFoundationAssetAuthoringV2BundleService,
+  );
   const experimentFoundationV2ExecutionBundleResolver =
     options.experimentFoundationV2ExecutionBundleResolver
     ?? (storeConfig.experimentFoundationStrategy === 'prisma'
-      ? new ExperimentFoundationExecutionBundleV2Service({
-        repository: new PrismaExperimentFoundationExecutionBundleV2Repository(
-          getPrismaClient(),
-        ),
-      })
+      ? experimentFoundationAssetAuthoringV2BundleService
       : undefined);
   const hfJobs = composeHfJobsRealProviderV1({
     intakeEnabled: experimentV2RealProviderIntakeEnabled,
@@ -2176,6 +2187,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       instance,
       experimentFoundationExplorationSpecV2Controller,
     );
+    await registerExperimentFoundationAssetAuthoringV2Routes(
+      instance, experimentFoundationAssetAuthoringV2Controller,
+      { enabled: () => hasDefaultDurableExperimentV2Composition && experimentV2AssetAuthoringEnabled },
+    );
     await registerExperimentFoundationExecutionAuthorizationV2Routes(
       instance,
       experimentFoundationExecutionAuthorizationV2Controller,
@@ -2976,6 +2991,7 @@ type ExperimentV2BooleanEnvironmentVariable =
   | 'EXPERIMENT_FOUNDATION_V2_PROMOTION_ENABLED'
   | 'EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED'
   | 'EXPERIMENT_FOUNDATION_V2_EXECUTION_AUTHORIZATION_ENABLED'
+  | 'EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED'
   | 'PAPER_IMPLEMENTATION_EXPERIMENT_V2_CYCLE_CLOSURE_ENABLED'
   | 'PAPER_IMPLEMENTATION_SEMANTIC_RETRIEVAL_V2_ENABLED';
 
@@ -3009,6 +3025,7 @@ function assertPaperImplementationExperimentV2CutoverConfig(input: {
   promotionEnabled: boolean;
   explorationSpecEnabled: boolean;
   executionAuthorizationEnabled: boolean;
+  assetAuthoringEnabled: boolean;
   cycleClosureEnabled: boolean;
   semanticRetrievalEnabled: boolean;
 }): void {
@@ -3077,6 +3094,10 @@ function assertPaperImplementationExperimentV2CutoverConfig(input: {
       'EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED requires '
       + 'PAPER_IMPLEMENTATION_EXPERIMENT_V2_CUTOVER_COMMITTED=true',
     );
+  }
+  if (input.assetAuthoringEnabled && !input.cutoverCommitted) {
+    throw new Error('EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED requires '
+      + 'PAPER_IMPLEMENTATION_EXPERIMENT_V2_CUTOVER_COMMITTED=true');
   }
   if (input.executionAuthorizationEnabled && !input.cutoverCommitted) {
     throw new Error(

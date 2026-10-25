@@ -31,6 +31,8 @@ export const EXPERIMENT_FOUNDATION_V2_DATASET_ROLES = [
   'corpus',
   'query_workload',
   'supervised_examples',
+  'training_examples',
+  'evaluation_examples',
 ] as const;
 export type ExperimentFoundationV2DatasetRole =
   (typeof EXPERIMENT_FOUNDATION_V2_DATASET_ROLES)[number];

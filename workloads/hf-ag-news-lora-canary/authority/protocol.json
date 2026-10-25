@@ -1,0 +1,66 @@
+{
+  "asset_type": "EvaluationProtocol",
+  "logical_id": "ag-news-lora-canary",
+  "draft_content": {
+    "schema_version": "v2",
+    "protocol_key": "ag-news-lora-canary",
+    "display_name": "AG News LoRA versus zero-shot preregistration",
+    "benchmark_dependency": "${BENCHMARK_REF}",
+    "metric_dependencies": [
+      "${METRIC_REF}"
+    ],
+    "required_rules": [
+      {
+        "rule_id": "ag-news-test-accuracy",
+        "rule_type": "metric_contract@v1",
+        "metric_definition": "${METRIC_REF}",
+        "metric_key": "exact_match_accuracy_ppm",
+        "required_cardinality": 1,
+        "split_key": "test",
+        "value_type": "number",
+        "unit": "ppm",
+        "finite_required": true
+      }
+    ],
+    "scientific_contract": {
+      "schema_version": "ExperimentFoundationScientificProtocol@v1",
+      "observation_slots": [
+        {
+          "observation_key": "ag_news_test_exact_match_accuracy_ppm",
+          "ordinal": 1,
+          "metric_key": "exact_match_accuracy_ppm",
+          "split_key": "test",
+          "value_type": "number",
+          "unit": "ppm",
+          "statistic": {
+            "kind": "proportion"
+          },
+          "uncertainty": {
+            "kind": "none"
+          }
+        }
+      ],
+      "artifact_slots": [],
+      "comparison_rules": [
+        {
+          "comparison_key": "lora_r8_minus_base_zero_shot",
+          "ordinal": 1,
+          "left_cell_ordinal": 2,
+          "right_cell_ordinal": 1,
+          "observation_key": "ag_news_test_exact_match_accuracy_ppm",
+          "effect_kind": "absolute_difference",
+          "direction": "higher_is_support",
+          "support_min": 20000,
+          "contradiction_max": -20000,
+          "uncertainty_policy": {
+            "kind": "not_required_by_protocol"
+          }
+        }
+      ],
+      "primary_comparison_key": "lora_r8_minus_base_zero_shot",
+      "decision_if_positive": "Support the bounded claim that LoRA improves AG News accuracy by at least 20000 ppm.",
+      "decision_if_negative": "Record contradiction of the bounded improvement claim; do not promote a positive claim.",
+      "decision_if_inconclusive": "Record an inconclusive comparison; do not promote a directional claim."
+    }
+  }
+}

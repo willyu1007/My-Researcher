@@ -1,0 +1,20 @@
+[
+  {
+    "asset_type": "DataPolicy",
+    "logical_id": "ag-news-terms",
+    "draft_content": {
+      "schema_version": "v1",
+      "policy_key": "ag-news-terms",
+      "display_name": "AG News source terms",
+      "license_expression": "LicenseRef-AG-News-Source-Terms",
+      "access_level": "open",
+      "source_terms_uri": "https://huggingface.co/datasets/fancyzhx/ag_news/tree/${AG_NEWS_COMMIT}",
+      "redistribution_allowed": false,
+      "commercial_use_allowed": false,
+      "use_constraints": [
+        "Research canary only; review the pinned source terms before Phase 5.",
+        "No redistribution of source news text; public availability is not a license grant."
+      ]
+    }
+  }
+]

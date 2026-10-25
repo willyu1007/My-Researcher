@@ -116,6 +116,7 @@
 - Exit criteria: routes covered by integration tests; templates freeze in-memory; workload unit tests pass and a tiny-model local run emits a result accepted by the scientific-source verification.
 - Verification: `canary-workload-local`.
 - Recovery: flag stays off; revert the commit.
+- Result: done. Review fixes on top of Codex: the materializer's fixed D-19 dependency counts (23 assets / 17 metrics) were replaced by exact protocol-readiness parity, without which no non-D-19 protocol could reach a Run; the orphan Qwen DataPolicy was dropped (EF v2 has no base-model asset); the lock became the full hashed Linux closure minus the image's torch stack, installed with `--no-deps --require-hashes` over `--system-site-packages`; both cells load fp32 (fp16 LoRA weights cannot be unscaled), determinism is warn-only, and evaluation inputs follow `model.device`.
 
 ### Phase 5 — Real acceptance (provisional)
 - Outcome: After top-up, a `cpu-basic` smoke job, then the two-cell canary reaches Claim/Dossier inside the envelope; replay creates zero rows; an out-of-envelope submit is refused.
