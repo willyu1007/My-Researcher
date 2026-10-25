@@ -248,6 +248,8 @@ export interface PaperImplementationExecutableWorkOrderRevisionSnapshotV2 {
     cpu_cores: number;
     memory_mb: number;
     execution_flavor?: string;
+    /** Per-cell flavor overrides keyed by exact cell_key; materialization writes the result into each TaskSpec. */
+    cell_execution_flavors?: Record<string, string>;
   };
   run_policy: {
     max_attempts_per_cell: number;
@@ -910,6 +912,8 @@ export const experimentFoundationExecutionBundleReadinessV2Schema = {
   },
 } as const;
 
+const executionFlavorSchema = { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,63}$' } as const;
+
 export const paperImplementationExecutableWorkOrderRevisionSnapshotV2Schema = {
   type: 'object',
   additionalProperties: false,
@@ -956,7 +960,12 @@ export const paperImplementationExecutableWorkOrderRevisionSnapshotV2Schema = {
       properties: {
         cpu_cores: positiveInteger,
         memory_mb: positiveInteger,
-        execution_flavor: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,63}$' },
+        execution_flavor: executionFlavorSchema,
+        cell_execution_flavors: {
+          type: 'object',
+          minProperties: 1,
+          additionalProperties: executionFlavorSchema,
+        },
       },
     },
     run_policy: {
@@ -1070,7 +1079,7 @@ export const experimentFoundationExecutableTrainingTaskSpecSnapshotV2Schema = {
       properties: {
         cpu_cores: positiveInteger,
         memory_mb: positiveInteger,
-        execution_flavor: { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,63}$' },
+        execution_flavor: executionFlavorSchema,
       },
     },
     retry_snapshot: {

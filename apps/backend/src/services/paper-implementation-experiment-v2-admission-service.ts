@@ -95,7 +95,10 @@ export interface PaperImplementationExplorationAttachmentV2AdmissionInput {
   admitted_by: string;
 }
 
-function assertExactCellPlan(cells: PaperImplementationExperimentV2ExactCellInput[]): void {
+function assertExactCellPlan(
+  cells: PaperImplementationExperimentV2ExactCellInput[],
+  workOrderRevision: PaperImplementationExperimentV2AdmissionRequest['work_order_revision'],
+): void {
   if (cells.length === 0) {
     throw new AppError(400, 'INVALID_PAYLOAD', 'At least one exact cell is required.', {
       reason_code: 'WORK_ORDER_CELL_PLAN_INVALID',
@@ -120,6 +123,15 @@ function assertExactCellPlan(cells: PaperImplementationExperimentV2ExactCellInpu
       }
       parameterNames.add(parameter.name);
     }
+  }
+
+  const cellFlavors = workOrderRevision.work_order_schema_version === 'v2'
+    ? workOrderRevision.resource_snapshot?.cell_execution_flavors
+    : undefined;
+  if (cellFlavors && Object.keys(cellFlavors).some((cellKey) => !cellKeys.has(cellKey))) {
+    throw new AppError(400, 'INVALID_PAYLOAD', 'Cell flavor overrides must name exact cell keys.', {
+      reason_code: 'WORK_ORDER_CELL_PLAN_INVALID',
+    });
   }
 }
 
@@ -296,7 +308,7 @@ export class PaperImplementationExperimentV2AdmissionService {
       );
     }
 
-    assertExactCellPlan(input.request.exact_cells);
+    assertExactCellPlan(input.request.exact_cells, input.request.work_order_revision);
 
     const branchFrameHash = serverHashPaperImplementationExperimentV2BranchFrame(
       input.request.branch_frame,

@@ -16,6 +16,7 @@ import type {
   ExperimentFoundationExecutableTrainingTaskSpecV2,
   ExperimentFoundationExecutionBundleExactRevisionRefV2,
   ExperimentFoundationExecutionBundleRevisionV2,
+  PaperImplementationExecutableWorkOrderRevisionSnapshotV2,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts';
 import {
   canonicalizeExperimentV2Json,
@@ -419,6 +420,16 @@ export class ExperimentFoundationV2MaterializationService {
         'GATE_CONSTRAINT_FAILED',
       );
     }
+    const cellFlavors = executableWorkOrder?.resource_snapshot?.cell_execution_flavors;
+    if (cellFlavors && Object.keys(cellFlavors).some(
+      (cellKey) => !event.payload.exact_cells.some((cell) => cell.cell_key === cellKey),
+    )) {
+      throw integrationError(
+        'Cell flavor overrides must name admitted cell keys.',
+        'RUN_CELL_PARITY_MISMATCH',
+        'GATE_CONSTRAINT_FAILED',
+      );
+    }
     if (executableWorkOrder && !this.executionBundleResolver) {
       throw integrationError(
         'ExecutionBundle resolver is unavailable for executable WorkOrder materialization.',
@@ -542,7 +553,8 @@ export class ExperimentFoundationV2MaterializationService {
       const trainingTaskSpecId = this.idFactory('ef_training_task_spec_v2');
       const taskMaterializationKey = `${materializationKey}:cell:${cell.ordinal}`;
       const resourceSnapshot = executableWorkOrder?.resource_snapshot
-        ?? { cpu_cores: 1, memory_mb: 512 };
+        ? cellResourceSnapshot(executableWorkOrder.resource_snapshot, cell.cell_key)
+        : { cpu_cores: 1, memory_mb: 512 };
       if (executionBundleRef && executionBundle) {
         const commandSnapshot: ExperimentFoundationExecutableTrainingTaskSpecSnapshotV2['command_snapshot'] = {
           command: executionBundle.revision.revision_content.entrypoint,
@@ -751,4 +763,18 @@ export class ExperimentFoundationV2MaterializationService {
 
     return this.repository.commitMaterialization(bundle, event);
   }
+}
+
+/** A cell's TaskSpec resources: the WorkOrder snapshot with that cell's flavor override applied. */
+function cellResourceSnapshot(
+  snapshot: NonNullable<PaperImplementationExecutableWorkOrderRevisionSnapshotV2['resource_snapshot']>,
+  cellKey: string,
+): ExperimentFoundationExecutableTrainingTaskSpecSnapshotV2['resource_snapshot'] {
+  const { cell_execution_flavors: cellFlavors, ...resources } = snapshot;
+  const flavor = cellFlavors && Object.hasOwn(cellFlavors, cellKey)
+    ? cellFlavors[cellKey]
+    : resources.execution_flavor;
+  return flavor === undefined
+    ? { cpu_cores: resources.cpu_cores, memory_mb: resources.memory_mb }
+    : { cpu_cores: resources.cpu_cores, memory_mb: resources.memory_mb, execution_flavor: flavor };
 }

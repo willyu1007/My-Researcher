@@ -136,6 +136,41 @@ test('canary authority templates freeze, attest, bind a WorkOrder v2 and seal th
     assert.deepEqual(spine.ef.snapshot().materializations, [materialized]);
   });
 
+  await t.test('per-cell flavor overrides reach each TaskSpec; an unknown cell key is refused at admission', async () => {
+    const spine = makeCanarySpine();
+    const request = structuredClone(workOrder.admission);
+    if (request.work_order_revision.work_order_schema_version !== 'v2') throw new Error('expected WorkOrder v2');
+    request.work_order_revision.resource_snapshot!.cell_execution_flavors = { 'base-zero-shot': 'cpu-upgrade' };
+    assert.ok(validate(request), JSON.stringify(validate.errors));
+    await spine.admit(request);
+    const event = spine.pi.snapshot().outboxes[0]!.outbox.event;
+    if (event.event_type !== 'WorkOrderRevisionAdmitted') throw new Error('expected admission event');
+    const materialized = await spine.materialization.consume(event);
+    assert.deepEqual(materialized.task_specs.map((spec) => spec.resource_snapshot),
+      [{ cpu_cores: 4, memory_mb: 16_384, execution_flavor: 'cpu-upgrade' },
+        { cpu_cores: 4, memory_mb: 16_384, execution_flavor: 't4-small' }]);
+
+    // A cell key that names an Object.prototype member falls back to the WorkOrder flavor.
+    const prototypeKey = structuredClone(workOrder.admission);
+    if (prototypeKey.work_order_revision.work_order_schema_version !== 'v2') throw new Error('expected WorkOrder v2');
+    prototypeKey.exact_cells[0]!.cell_key = 'constructor';
+    prototypeKey.work_order_revision.resource_snapshot!.cell_execution_flavors = { 'lora-r8': 'cpu-upgrade' };
+    const prototypeSpine = makeCanarySpine();
+    await prototypeSpine.admit(prototypeKey);
+    const prototypeEvent = prototypeSpine.pi.snapshot().outboxes[0]!.outbox.event;
+    if (prototypeEvent.event_type !== 'WorkOrderRevisionAdmitted') throw new Error('expected admission event');
+    assert.deepEqual((await prototypeSpine.materialization.consume(prototypeEvent)).task_specs
+      .map((spec) => spec.resource_snapshot),
+    [{ cpu_cores: 4, memory_mb: 16_384, execution_flavor: 't4-small' },
+      { cpu_cores: 4, memory_mb: 16_384, execution_flavor: 'cpu-upgrade' }]);
+
+    const unknown = structuredClone(request);
+    if (unknown.work_order_revision.work_order_schema_version !== 'v2') throw new Error('expected WorkOrder v2');
+    unknown.work_order_revision.resource_snapshot!.cell_execution_flavors = { 'lora-r16': 'a10g-small' };
+    await assert.rejects(makeCanarySpine().admit(unknown),
+      (error: unknown) => error instanceof AppError && error.details?.reason_code === 'WORK_ORDER_CELL_PLAN_INVALID');
+  });
+
   await t.test('canary WorkOrder missing one transitive dependency rejects with READINESS_DEPENDENCY_DRIFT and no materialization writes', async () => {
     const spine = makeCanarySpine();
     const request = structuredClone(workOrder.admission);
