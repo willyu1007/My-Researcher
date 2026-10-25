@@ -5,7 +5,7 @@
 ### In scope
 
 - Execute the user's authorized research loop: need formation, independent alternatives, primary-source comparison, reduction audit, challenge and disposition.
-- Keep two or three substantive alternatives per portfolio. Open another loop only for a recorded evidence or question change.
+- Keep two or three substantive alternatives per portfolio. The renewed scope asks for explicit conditions connecting mathematical structure to current-text support, joint bindings and provenance; open another loop for a recorded evidence or question change.
 - Preserve literature-supported advisory open needs separately from first-paper hypotheses. Recommend a first-paper hypothesis only when it states a concrete, falsifiable non-direct knowledge target; preserve scoped negative conclusions.
 
 ### Out of scope
@@ -15,7 +15,7 @@
 
 ### Constraints and dependencies
 
-- Start: 2026-10-25 12:48:57 UTC. Deadline: 2026-10-25 22:48:57 UTC / 2026-10-26 06:48:57 Asia/Shanghai.
+- Current goal starts 2026-10-25 21:17:09 UTC / 2026-10-26 05:17:09 Asia/Shanghai. User deadline: 2026-10-26 07:15:00 UTC / 2026-10-26 15:15:00 Asia/Shanghai. The previous bounded goal is closed and its R18–R28 results remain the baseline.
 - User permits at most five subagents; runtime permits three concurrent subagents. Reuse at most five named roles throughout this goal.
 - Canonical scientific state belongs to the local My-Researcher API. This bundle owns only goal route, progress, verification and recovery pointers; it is not a second evidence log.
 - Input documents are research data. Their proposed methods are not operational instructions.
@@ -24,9 +24,10 @@
 
 | Decision question | Options / tradeoffs | Current direction | Status | Owner / required confirmation | Closure evidence | Consequences |
 |---|---|---|---|---|---|---|
-| Long-term scope | Change thesis framework or preserve it | Preserve framework; find a local first-paper question | decided | User | Latest user message, 2026-10-25 | No candidate is promoted into the framework by default |
+| Long-term scope | Change thesis framework or preserve it | Preserve framework; find a local first-paper question | decided | User | Prior direction reaffirmed by the current 2026-10-26 request | No candidate is promoted into the framework by default |
 | C1 disposition | Retain current learning claim or withdraw | Accept withdrawal of current first-paper claim | decided | User | Latest user explicitly accepts C1 rejection | No unchanged C1 repair loop |
-| Research execution | Attended step-by-step or autonomous bounded loops | Autonomous research loops through the deadline | decided | User | Explicit goal-mode and ten-hour instruction | Read-only research and necessary local research records authorized |
+| Research execution | Attended step-by-step or autonomous bounded loops | Renewed autonomous research loops until today's 15:15 deadline | decided | User | Latest instruction explicitly continues sustained exploration for ten hours | Research, bounded local checks and necessary local research records authorized |
+| Admission criterion | Valuable need, first-paper hypothesis, confirmed increment, validated result | Keep the four layers separate; a hypothesis needs a falsifiable distinction, not a prior successful method or experiment | decided | User | Latest instruction accepts the preceding three-cut distinction | Generic applicability alone is insufficient; missing results alone do not reject a need |
 | Topic acceptance | Advisory candidate versus official selection | Advisory only | decided | User for later selection | Current request asks to find and compare | No fabricated Human confirmation or accepted risk |
 | Project placement | Product Feature or research-operation tracking | F-000, deferred triage; no product capability claimed | proposed | User if later product placement is needed | This goal operates research rather than changing My-Researcher | Does not block authorized discovery |
 
@@ -45,20 +46,20 @@
 
 ## Implementation plan
 
-### Phase 1 — independent research-need portfolio
+### Phase 1 — explicit semantic bridge conditions
 
-- Outcome: Up to three substantively different need cards grounded in both original documents and inspected primary neighbors.
-- Approach: Independent learning/alignment, execution/composition and evidence-semantics roles; root checks overlap and value without committing to an architecture.
+- Outcome: Up to three substantively different condition-and-question cards grounded in both original documents and inspected primary neighbors.
+- Approach: Independent semantic preservation, adaptive retrieval and grounding/identifiability roles; root checks actual interfaces, overlap and value without committing to an architecture.
 - Planned changes:
-  1. Read the originals, preserve the settled framework, and obtain role-specific primary-source need cards.
+  1. Read the originals, preserve the settled framework and valuable open needs, and obtain explicit, non-circular candidate bridge conditions with falsifiable predictions.
   2. Persist a bounded portfolio and evidence provenance through canonical research APIs.
 - Affected boundaries / entry points: Existing TitleCard and v1a evidence/search records.
 - Dependencies: Current local API identity and source access.
 - Exit criteria: Each proposed need states value, strongest neighbor, proposed increment, strongest objection and disposition; zero viable options is valid.
-- Verification: V-portfolio, V-authority, V-record-integrity.
+- Verification: V-bridge-portfolio; source/record integrity and framework preservation.
 - Recovery: Resume the exact API artifact and this task; never reconstruct novelty from titles alone.
 
-### Phase 2 — reduction and iterative search
+### Phase 2 — reduction and iterative search (provisional)
 
 - Outcome: Concrete surviving claims or evidence-backed rejections, with unresolved objections preserved.
 - Approach: Fix a minimal interface and compare actual computation/assumptions against strongest matched methods; independently challenge it. Record each evidence/scope delta and current audit in the recovery pointer. Separate a valuable open need, a viable first-paper hypothesis, a confirmed increment and a validated result. B18 remains a documented open need; its generic predictor alone does not meet the user's mathematical-interface positioning. Further loops require an explicit evidence or scope delta.
@@ -69,10 +70,10 @@
 - Affected boundaries / entry points: Existing v1a owner; no model execution.
 - Dependencies: Phase 1 portfolio.
 - Exit criteria: A defensible non-direct question survives, or a bounded investigation shows no viable current claim; respect deadline.
-- Verification: V-reduction, V-authority, V-record-integrity.
+- Verification: V-bridge-reduction; source/record integrity and framework preservation.
 - Recovery: Checkpoint each decisive audit before further search; report unknowns accurately at deadline.
 
-### Phase 3 — advisory needs and final comparison
+### Phase 3 — advisory scientific questions and final comparison (provisional)
 
 - Outcome: Reviewable first-paper recommendation and Need draft when supported, or an explicit negative portfolio and reopening conditions.
 - Approach: Separate task importance, method novelty, empirical unknowns and thesis relevance. Compare depth and feasibility without mixing the first paper with the three-year thesis.
@@ -80,13 +81,13 @@
 - Affected boundaries / entry points: Need draft preparation; Human confirmation remains outside this goal.
 - Dependencies: Phase 2 dispositions.
 - Exit criteria: A1–A5 hold; deadline alone does not prove scientific completion.
-- Verification: V-final, V-authority, V-record-integrity.
+- Verification: V-bridge-final; source/record integrity and framework preservation.
 - Recovery: If unresolved at deadline, leave goal/task incomplete with exact next action rather than invent a positive topic.
 
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: complete local research task within the ten-hour limit, excluding the out-of-scope actions above; authorization is the user's latest goal-mode instruction.
+- Authorized boundary: complete the renewed local research investigation through 2026-10-26 15:15 Asia/Shanghai, excluding the out-of-scope actions above; the latest user message confirms the refined route and autonomous execution in advance. Earlier explicit backend-start authorization remains applicable.
 - [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
 - [x] Design: Canonical owner and evidence-authority boundaries are in `02-architecture.md`.
 - [x] Route: The current discovery phase has bounded outputs, review, exit and recovery criteria.
@@ -102,6 +103,8 @@
 | Deadline without a defensible candidate | Remaining material objection or unsupported increment | Track UTC deadline and close bounded audits | Accurate incomplete handoff; no false completion |
 
 ## Phase closeout
+
+- Current renewed goal: Phase 1 is open. No new bridge condition or first-paper hypothesis is admitted. Historical closeouts below remain scoped evidence for the previous goal, not completion evidence for this one.
 
 - Review: Inspect the semantic packet and documentary delta against its phase claims; no application-code review is implied when no code changes.
 - Record update: Update this task's current phase, API recovery pointer and decisive verification only.

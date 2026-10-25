@@ -23,7 +23,8 @@ The latest user accepts the C1 rejection. M1, B, R2, R3 and C2 retain their prio
 - Last pre-goal landscape: `evidence_map_ac1df78f-b471-4785-9327-e451ec18eb49`, version `20261025-C1-generic-audit-v17`.
 - Last pre-goal raw artifact: `artifact_ref_1fb700fc-ef71-4e30-8ab5-c5169882e5b8`, checksum `71fc232da53bcb2a0a33d39c59fe89fb0ffd006ee93685956166de61db8c442f`.
 - Current operations use the repository's OpenAPI and My-Researcher Operator skill; no direct database access or parallel research-state files.
-- Goal deadline: `2026-10-25T22:48:57Z`; compare actual UTC time before each new substantive audit.
+- Current renewed goal deadline: `2026-10-26T07:15:00Z` / `2026-10-26 15:15 Asia/Shanghai`; compare actual UTC time before each new substantive audit. Previous-goal closeout remains the scientific baseline.
+- Current role ownership: root alone owns API/repository writes. Independent workers own only `/tmp/mr-bridge-semantic-20261026.json`, `/tmp/mr-bridge-adaptive-20261026.json`, and `/tmp/mr-bridge-grounding-20261026.json`; at most five distinct workers, three concurrent.
 
 ## Research recovery pointers
 

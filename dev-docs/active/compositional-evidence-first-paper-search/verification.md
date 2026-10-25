@@ -31,10 +31,13 @@
 
 ## Outstanding verification
 
-- None at the advisory investigation boundary. First-paper novelty or method effectiveness is not claimed and has no deferred success check. A later research run must supply a new concrete hypothesis/evidence before reopening; that is a reopening condition, not unfinished validation of an admitted claim.
+- V-bridge-portfolio — Phase 1, owner T-155: establish concrete non-circular semantic bridge conditions and falsifiable questions from the originals and primary neighbors; run when independent cards are available.
+- V-bridge-reduction — Phase 2, owner T-155: compare each candidate with matched generic and actual-text methods, identify direct consequences and remaining knowledge targets, independently challenge admissions and rejections; run after V-bridge-portfolio.
+- V-bridge-final — Phase 3, owner T-155: verify any recommendation/need draft, unknowns, framework preservation and exact canonical review/source integrity; run after scoped reduction or at deadline with incomplete status where appropriate.
 
 ## Completion contract
 
+- The following closure refers to the previous R18–R28 goal. The renewed bridge-condition investigation is in progress and must meet V-bridge-portfolio, V-bridge-reduction and V-bridge-final before a new completion claim.
 - Outcome closure: both independent portfolios, all selected reductions and final comparison are archived; the authorized bounded negative outcome is complete before the ten-hour ceiling. No supported first-paper claim is left awaiting an in-scope test.
 - Artifact quality: source scope/versions, direct constructions, unknowns and dissent are explicit; canonical bytes/hashes and owned scratch cleanup verified. No application-code changes or model-run results need testing.
 - Semantic convergence: this bundle points to the final canonical owner/map and preserves the unchanged framework, historic candidates and pending Human workflow. Research-task completion does not claim topic confirmation or doctoral-framework validation.
