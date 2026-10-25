@@ -24,3 +24,14 @@ The latest user accepts the C1 rejection. M1, B, R2, R3 and C2 retain their prio
 - Last pre-goal raw artifact: `artifact_ref_1fb700fc-ef71-4e30-8ab5-c5169882e5b8`, checksum `71fc232da53bcb2a0a33d39c59fe89fb0ffd006ee93685956166de61db8c442f`.
 - Current operations use the repository's OpenAPI and My-Researcher Operator skill; no direct database access or parallel research-state files.
 - Goal deadline: `2026-10-25T22:48:57Z`; compare actual UTC time before each new substantive audit.
+
+## Current research recovery pointer
+
+- Phase 1 map: `evidence_map_9838755c-e6dd-4093-a3c4-d549bbc8c7a6`, version `20261025-goal-need-portfolio-r18.1`.
+- Search run: `search_run_755a3f92-fe4a-4c17-80fd-1e7508528118` (`partial`: a non-direct increment is not yet confirmed).
+- Raw: `artifact_ref_a6965ad3-ea9f-4aca-8bc8-7842e5454a59`, SHA256 `23f23e96eb2694577abe14dcde78fdbd673dd9e67940149a0e12301f7e27fd60`.
+- Raw `independent_reviews` entries hold exact `raw_json_utf8`, `file_sha256` and historical owner paths; parse the UTF8 string to recover full prompts, scopes, outputs and dissent. The five archived scratch files were removed after byte/hash verification.
+- Checkpoint: `research_checkpoint_86fe3559-b520-4161-84bb-b3e26e6c7d7e`, pending evidence landscape. No Human decision was forged.
+- Active exploratory mechanism: whether actual evidence Update removes, retains or amplifies task-relevant operator error, and whether an independently measured effect predicts structure/alignment gains on unseen compositions. Its gap is conjectured, not established. B18 compositional-quality prediction remains parked as a valuable open need; representation compatibility is parked without an identified non-direct current-text mechanism.
+- Pending source-neighbor packet: `/tmp/my-researcher-goal-20261025-r19-read-update-neighbors.json`, owned by the learning author. Two bounded follow-up audits may use the existing opportunity reviewers; total distinct workers stays five.
+- Hashing recovery: feed Node hash verification with `process.stdin.setEncoding('utf8')` or concatenate Buffers before decoding. Chunkwise implicit Buffer-to-string concatenation corrupted split Chinese codepoints in the first client-only expected hash. Raw bytes and server checksum were intact; the `.1` map corrects the annotation without changing scientific content.

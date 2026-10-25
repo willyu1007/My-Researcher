@@ -58,11 +58,14 @@
 - Verification: V-portfolio, V-authority, V-record-integrity.
 - Recovery: Resume the exact API artifact and this task; never reconstruct novelty from titles alone.
 
-### Phase 2 — reduction and iterative search (provisional)
+### Phase 2 — reduction and iterative search
 
 - Outcome: Concrete surviving claims or evidence-backed rejections, with unresolved objections preserved.
-- Approach: Fix a minimal interface and compare actual computation/assumptions against strongest matched methods; independently challenge it. Further loops require an explicit evidence or scope delta.
-- Planned changes: Canonical source claims, inference packets, review outputs and dispositions only.
+- Approach: Fix a minimal interface and compare actual computation/assumptions against strongest matched methods; independently challenge it. The current primary audit is whether evidence-conditioned Update predicts when structure/alignment benefits survive into actual retrieval. B18 remains an open, parked need with no new method. Further loops require an explicit evidence or scope delta.
+- Planned changes:
+  1. Separate elementary feedback contraction, ordinary exposure/bypass effects and an independently predictive empirical interaction. A new metric name or artificial reset demonstration is insufficient.
+  2. Fix a natural text-retrieval interface and valid task-observable interventions; distinguish replayed Read from live retrieval and preserve all binding/provenance inputs.
+  3. Record the resulting reduction, surviving knowledge question or rejection in canonical records. A broad need may remain open even when a proposed method is rejected.
 - Affected boundaries / entry points: Existing v1a owner; no model execution.
 - Dependencies: Phase 1 portfolio.
 - Exit criteria: A defensible non-direct question survives, or a bounded investigation shows no viable current claim; respect deadline.
@@ -103,3 +106,4 @@
 - Review: Inspect the semantic packet and documentary delta against its phase claims; no application-code review is implied when no code changes.
 - Record update: Update this task's current phase, API recovery pointer and decisive verification only.
 - Checkpoint: Verify canonical raw hashes and owned temporary-file archival, then synchronize the task bundle and its projection. Never commit foreign paths.
+- Phase 1 closed: Three independent need cards and two independent value reviews are archived. A/C current generic claims are withdrawn; the initial B author rejection is preserved, while independent review repairs its need-versus-method admission overreach. No first-paper method or official Need is confirmed.
