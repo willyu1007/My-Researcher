@@ -7,8 +7,8 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 ## Progress
 
 - State: in-progress
-- Current phase: Phase 10 complete — N2-R rendered-text stimulus and reference feasibility independently checked
-- Next step: Researcher decides whether to select N2-R for formal Need confirmation, keep Q-F as a viable alternative, or continue the bounded comparison. The concrete R50 materials and limitations are ready; an explicit selection question is pending. Actual reader/model replay requires a separately fixed input/cache/trace/cost contract and standard authorized progression. Current gap_selection research_checkpoint_d5b5acce-8481-4b5f-905b-f437a5f6a2d6 remains eligible_for_human_review with decision null; no ValidatedNeed, v1b value assessment, novelty or topic acceptance is implied.
+- Current phase: Phase 11 complete — N2-R formally confirmed as ValidatedNeed; v1b handoff bundle published
+- Next step: Prepare the v1b scientific question contract and research slice from the confirmed N2-R Need, then assess value and feasibility through the standard gates. Q-F remains a viable alternative. The gap-selection chain is decided by the exact Human confirmation, and the published bundle carries all seven gaps and three prior-art risks. No current question checkpoint exists; mechanism, novelty and topic acceptance remain unconfirmed. This checkpoint authorizes handoff preparation only; no actual reader/provider run is included.
 - Blocker: none
 
 ## Done when
@@ -30,3 +30,5 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 - [x] A13: Calibrated first-paper admission, completed contribution and priority are distinguished; Q-F/N2-R receive explicit bounded-start recommendations, exact revisions and historical review limits, with canonical review recovery and unchanged formal authority/framework.
 
 - [x] A14: N2-R has auditable rendered texts, public/offline and cache contracts, executable reference traces and independent feasibility review; exact assets and limitations are canonically recoverable without claiming model effects or formal research selection.
+
+- [x] A15: Exact researcher selection, five accepted checks and three carried prior-art risks are canonically recoverable; N2-R ValidatedNeed and one v1b input bundle exist, Q-F remains viable, and the actual next gate and scientific limits are recorded.

@@ -16,9 +16,11 @@
 
 - The subsequent “继续下一步”, followed by interruption recovery, authorizes the recommended bounded N2-R readable-text/reference pilot preparation. It does not select/validate a Need or authorize real model/provider experiments.
 
+- The researcher subsequently chose “选择 N2-R，Q-F 保留备选，进入需求确认” and explicitly confirmed “确认5项检查，接受3项待验事项，形成ValidatedNeed并准备移交”. This authorizes the final Need confirmation and v1b handoff preparation, including the three listed residual source pressures; it does not confirm mechanism, novelty, topic acceptance or paid/model execution.
+
 ### Out of scope
 
-- Application development, training, paid provider calls, large corpus acquisition, formal Human need adjudication or topic promotion.
+- Application development, training, paid provider calls, large corpus acquisition or topic promotion. Formal Need confirmation is included only to the exact extent of the researcher’s R51 answer.
 - Changing the doctoral framework or reviving rejected claims by renaming them.
 
 ### Constraints and dependencies
@@ -36,7 +38,7 @@
 | C1 disposition | Retain current learning claim or withdraw | Accept withdrawal of current first-paper claim | decided | User | Latest user explicitly accepts C1 rejection | No unchanged C1 repair loop |
 | Research execution | Attended step-by-step or autonomous bounded loops | Renewed autonomous research loops until today's 15:15 deadline | decided | User | Latest instruction explicitly continues sustained exploration for ten hours | Research, bounded local checks and necessary local research records authorized |
 | Admission criterion | Valuable need, first-paper hypothesis, confirmed increment, validated result | Keep the four layers separate; a hypothesis needs a falsifiable distinction, not a prior successful method or experiment | decided | User | Latest instruction accepts the preceding three-cut distinction | Generic applicability alone is insufficient; missing results alone do not reject a need |
-| Topic acceptance | Advisory candidate versus official selection | Advisory only | decided | User for later selection | Current request asks to find and compare | No fabricated Human confirmation or accepted risk |
+| Topic acceptance | Need confirmation versus accepted research topic | N2-R Need confirmed; novelty and topic acceptance remain unconfirmed | decided | User for later topic acceptance | R51 exact confirmation covers Need only | No promotion or confirmed innovation inferred |
 | Q-F follow-up | Stop at L2 or investigate the exact statement | Continue bounded priority and proof/counterexample audit | decided | User | “继续下一步” follows the delivered Q-F and its explicit next research gate | No assumed formal Need or positive novelty decision |
 | Formal v1a continuation | Continue theorem work or recover actual next gate | Prepare a source-grounded evidence-landscape review | decided | User | Latest “继续下一步” follows the explicit v1a status explanation | Preserve R44 proof; no extra theorem branch or fabricated Human decision |
 | Evidence-landscape decision | Advance, loopback, reject or hold when allowed | Accept R45 and its limits; advance to need formation only | decided | User | Exact current user acceptance; decision `research_checkpoint_decision_94fe7b0d-9d55-4770-b142-f75c177a176f`, frozen R45 hash verified | N6 authorized; novelty, formal need selection and topic acceptance remain unconfirmed |
@@ -45,6 +47,7 @@
 | R47 expanded landscape | Accept, hold, loopback or reject the concrete combined packet | Accept R47 and its limits; form N2-R and carry Q-F into the same-map comparison | decided | User | Exact answer “接受 R47 及上述限制，推进正式候选形成与比较”; decision research_checkpoint_decision_52924197-ffc5-4587-8b2c-49c119ba7382 | Formation/comparison authorized; mechanism, novelty, need selection and topic acceptance remain unconfirmed |
 | Calibrated first-paper re-review | Restart all old topics or distinguish admission, completed contribution and priority | Re-review current Q-F/N2-R and scope old rejections; allow a meaningful single contribution and bounded start without confirmed positive results | decided | User | “按照调整后的结论重新审查”; “你刚刚中断了，请恢复并继续” | Advisory conclusions and support only; no Human gap selection, novelty acceptance or changed thesis framework |
 | N2-R bounded text pilot | Keep only a symbolic proposal or materialize auditable text and reference traces | Complete stimuli/reference preparation with one independent design audit; preserve Q-F | decided | User | “继续下一步” follows the R49 explicit pilot recommendation; recovery reiterates continuation | Only deterministic research checks and support/report checkpoint; no formal selection or model effects claimed |
+| N2-R final Need confirmation | Select N2-R, retain Q-F, accept the complete five checks and three listed residual pressures | Form ValidatedNeed and prepare v1b handoff | decided | User | Exact replies “选择 N2-R，Q-F 保留备选，进入需求确认” and “确认5项检查，接受3项待验事项，形成ValidatedNeed并准备移交”; canonical Human intent artifact in architecture | Seven scientific gaps persist; Q-F viable alternative; no experiment, novelty or topic acceptance |
 | Project placement | Product Feature or research-operation tracking | F-000, deferred triage; no product capability claimed | proposed | User if later product placement is needed | This goal operates research rather than changing My-Researcher | Does not block authorized discovery |
 
 ### Assumptions
@@ -166,10 +169,27 @@
 - Verification: V-R50-text-pilot; asset and review bytes/SHA, reference and independent text reconstruction, HTTP/visual report, unchanged framework/candidates/gaps/Human state. No neural effect or novelty result is promised.
 - Recovery: N2-R supplemental support `validation_packet_38e41899-1ee3-4f3c-b7ff-c2d8e982395a` owns full exact payload; local exports are replay copies. Complete actual-reader setup belongs to a later authorized unit; formal Need confirmation remains researcher authority.
 
+### Phase 11 — exact Need confirmation and v1b handoff preparation
+
+- Outcome: One N2-R ValidatedNeed and one v1b input bundle, with exact Human provenance, Q-F retained as viable alternative, five accepted checks and three residual prior-art risks recoverable.
+- Approach: Recheck the frozen pool/support, prepare a bounded semantic adjudication and complete review dossier, obtain the exact required Human response, submit that response once, and publish one versioned bundle. Keep historical preparation distinct from final Human authority.
+- Dependencies: R47 accepted evidence, R48 comparison, R49 calibrated admission and R50 text/reference feasibility; the exact user answers now supply the required selection/check/risk authority.
+- Exit criteria: A15 holds; canonical records, report and task agree. Need confirmation does not close mechanism, confounds, priority, value, coverage or near-duplicate gaps.
+- Verification: V-gap-selection-decision, V-R51-handoff; exact intent bytes/checks/refs, candidate/ValidatedNeed/bundle readback, current stage projection, unchanged framework/Q-F and report verification.
+- Recovery: Root alone owns API/report/task writes. Full Human intent and canonical support references are in architecture; no new model/provider jobs or v1b question/slice/value acceptance occurs here.
+
+### Phase 12 — v1b question contract and slice formation (provisional)
+
+- Outcome: A concrete first-paper scientific question, its comparison and falsifiers, research slice, and a reviewable value/feasibility assessment.
+- Approach: Start with the published N2-R bundle through the canonical v1b intake; recover current contracts before fixing the bounded route. Preserve Q-F, all residual pressures and strong baselines. This is the next scientific unit, not a completed result of Phase11.
+- Dependencies: Phase11 canonical handoff; a later continuation and the current v1b contract/gate requirements.
+- Verification: V-v1b-question-contract; model replay additionally requires V-reader-replay-contract and its own execution boundary.
+- Recovery: Stop at any researcher-owned gate with concrete material ready; do not treat a bundle publication or a generic continuation as substantive question/value acceptance.
+
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: Through Phase 10 bounded readable-text/reference feasibility, independent design audit, supplemental support and report/task checkpoint, including interruption recovery. Current continuation authorizes this previously recommended unit. No formal Need selection/adjudication, accepted risk, novelty/立项 decision, neural/provider execution or unattended Goal is authorized.
+- Authorized boundary: Through Phase 11 exact N2-R Need confirmation and v1b input publication, final five-check/three-risk Human acceptance, report/task verification and checkpoint. Q-F remains a viable alternative. Phase12 is a provisional next unit; no v1b question/slice/value acceptance, novelty/立项, neural/provider execution or renewed unattended Goal is authorized by this confirmation.
 - [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
 - [x] Design: Canonical owner and evidence-authority boundaries are in `02-architecture.md`.
 - [x] Route: The current discovery phase has bounded outputs, review, exit and recovery criteria.
@@ -199,3 +219,5 @@
 - Phase 9 closed: Q-F is recommended start-worthy for theory-led preparation and N2-R for a bounded actual-reader mechanism pilot. These are advisory admission judgments, not new results or originality confirmation. The actual parser/value overreach is narrowed; β/strong-sequence absorption withdraws only the corresponding exclusivity/necessity claim and can leave a meaningful new boundary. R44/R48 already allowed one theorem/no SOTA and R48 did not demand perfect confound isolation; those were not invented anew. M1/B/C1 current claims remain rejected, broad N2/N3 parked, needs preserved; historical full-proposition re-audit is not claimed. Three exact reviews and root synthesis were read back through two new support packets. R47, R48 payloads, five/seven gaps and pending Human selection remain unchanged; no model experiment or new ten-hour goal.
 
 - Phase 10 closed: The readable v2 fixture has48 views/12 live pairs/24 controls, each16 sources/10 positive Support/6 negated proposals; the query has one legal witness, while all anchors have two distinct-answer positive chains. The query-blind v1 shortcut was repaired. Strict reference execution and an independent non-importing reconstruction verify unchanged positive relations/query witness, degree/global8/anchor2 paths, EER2/1 and live reconvergence1→0. Score/negation confounds, natural-text/actual-reader effects, statistical inference and novelty remain untested. Cache and online-projection contracts are explicit but not yet executed by an actual reader runner. Four exact exports and one critic packet were archived/read back; no model experiment or Human selection occurred.
+
+- Phase 11 closed: Exact final Human confirmation creates N2-R ValidatedNeed `validated_need_0621cb7d-abe3-4b10-938e-02513fe14aef`; all five checks and three accepted residual refs are recoverable from the 3911-byte Human intent. One versioned bundle `v1b_input_bundle_5a0e9e8e-3a2d-42f3-b571-29a69a1a90f9` carries seven gaps and three risk refs. Gap-selection is decided by adapted Human authority, Q-F remains viable, and question_contract is the next required kind. No current question checkpoint, formal value disposition, model experiment, confirmed innovation or topic promotion is claimed.
