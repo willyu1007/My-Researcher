@@ -7,8 +7,8 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 ## Progress
 
 - State: in-progress
-- Current phase: Phase 8 complete — two R47 formal hypotheses and substantive comparison ready for researcher review
-- Next step: Researcher reviews the same-map Q-F and N2-R comparison and decides whether to supplement value evidence, hold, loop back or select a need for confirmation. Current gap_selection research_checkpoint_d5b5acce-8481-4b5f-905b-f437a5f6a2d6 is eligible_for_human_review with no decision. No selected Need, ValidatedNeed, formal v1b value assessment, novelty or topic acceptance is implied.
+- Current phase: Phase 9 complete — calibrated admission re-review recommends bounded research on both Q-F and N2-R
+- Next step: Researcher reviews the R49 recommendations and chooses research effort or a specific Need-confirmation action. N2-R’s next scientific unit is a readable paired-text/Read-Bind pilot; Q-F’s is a precise paper claim and matched full-result prior-art comparison. Neither requires confirmed positive outcomes before beginning bounded work. Current gap_selection research_checkpoint_d5b5acce-8481-4b5f-905b-f437a5f6a2d6 remains eligible_for_human_review with decision null; no ValidatedNeed, formal v1b value assessment, novelty or topic acceptance is implied.
 - Blocker: none
 
 ## Done when
@@ -26,3 +26,5 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 
 - [x] A11: Exact R47 evidence-landscape acceptance is recorded against the frozen hashes and read back, without broadening it to novelty or need selection.
 - [x] A12: Two source-bound R47 formal hypotheses, independent framing/value review, substantive comparison, bounded readiness/support and the actual next gate are recoverable; the Q-F carry-forward is not counted as a third distinct scientific direction.
+
+- [x] A13: Calibrated first-paper admission, completed contribution and priority are distinguished; Q-F/N2-R receive explicit bounded-start recommendations, exact revisions and historical review limits, with canonical review recovery and unchanged formal authority/framework.

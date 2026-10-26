@@ -12,6 +12,8 @@
 - The user's exact R45 acceptance authorizes recording that evidence-landscape advance and forming the scoped formal research-need candidate, with bounded readiness and support preparation. It expressly retains the doctoral framework and withholds novelty and topic acceptance.
 - The latest continuation authorizes a bounded competitor-discovery follow-up on the reported gap-selection loopback. It does not authorize accepting a materially changed evidence landscape, selecting a need or confirming novelty/立项.
 
+- The user’s “按照调整后的结论重新审查”, followed by explicit interruption recovery, authorizes a bounded R49 re-review of the current candidates and historical rejection scopes. It permits advisory support/report checkpoints, not another ten-hour Goal, model execution or researcher-owned selection.
+
 ### Out of scope
 
 - Application development, training, paid provider calls, large corpus acquisition, formal Human need adjudication or topic promotion.
@@ -39,6 +41,7 @@
 | Formal candidate formation | Persist the scoped Q-F or invent extra options to satisfy later selection | Persist the supported Q-F hypothesis and report readiness/pool limits honestly | decided | User | Explicitly requested formal research-need candidate formation, preserving the framework and withholding novelty/立项 | No fabricated competing candidate or Human adjudication |
 | Competing need discovery | Reword Q-F or independently inspect preserved N2/N3 needs | Inspect actual interfaces, primary neighbors and non-direct knowledge targets; allow zero retained options | decided | User | Latest continuation follows the explicit need for an evidenced substantive competitor | No numeric quota overrides scientific validity; Q-F and the thesis framework remain preserved |
 | R47 expanded landscape | Accept, hold, loopback or reject the concrete combined packet | Accept R47 and its limits; form N2-R and carry Q-F into the same-map comparison | decided | User | Exact answer “接受 R47 及上述限制，推进正式候选形成与比较”; decision research_checkpoint_decision_52924197-ffc5-4587-8b2c-49c119ba7382 | Formation/comparison authorized; mechanism, novelty, need selection and topic acceptance remain unconfirmed |
+| Calibrated first-paper re-review | Restart all old topics or distinguish admission, completed contribution and priority | Re-review current Q-F/N2-R and scope old rejections; allow a meaningful single contribution and bounded start without confirmed positive results | decided | User | “按照调整后的结论重新审查”; “你刚刚中断了，请恢复并继续” | Advisory conclusions and support only; no Human gap selection, novelty acceptance or changed thesis framework |
 | Project placement | Product Feature or research-operation tracking | F-000, deferred triage; no product capability claimed | proposed | User if later product placement is needed | This goal operates research rather than changing My-Researcher | Does not block authorized discovery |
 
 ### Assumptions
@@ -142,10 +145,19 @@
 - Verification: V-R47-decision and V-R48-formation; exact payload/source/authority readback, independent comparison, unchanged framework and current report.
 - Recovery: Canonical R47 decision and candidate/support references. Root owns writes; the independent framing reviewer owns only its assigned R48 scratch packet until archival verification.
 
+### Phase 9 — calibrated first-paper admission re-review
+
+- Outcome: Clear start/park recommendations for Q-F and N2-R, scoped historical dispositions, an explicit distinction between actual corrections and already-calibrated rules, and reviewable canonical support.
+- Approach: Three bounded independent audits of Q-F, N2-R and historical rejection scopes. Distinguish mechanical old-result coverage from nontrivial synthesis or new explanation; require evidence proportional to eventual claims without requiring success before research admission.
+- Dependencies: User-requested recalibration and interruption recovery; accepted R47 and preserved R48 candidates. No new landscape acceptance or candidate mutation.
+- Exit criteria: A13 holds. Only the parser/value overreach is revised; already-scoped rules are clarified rather than misrepresented as new historical errors. M1/B/C1 summary-level review is not a repeated proposition audit.
+- Verification: V-R49-review; exact three-review recovery, unchanged candidates/role refs/gaps/Human hashes/framework, report HTTP/visual check and isolated task checkpoint.
+- Recovery: Root owns the two supplemental support packets, task and report. Three workers each owned one R49 temporary JSON until exact canonical byte/SHA recovery. The full review lives in the N2-R support packet payload, not its small builder artifact.
+
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: Through Phase 8 formal formation and substantive comparison, including recording the exact R47 advance, bounded readiness/support and review preparation. The latest exact user answer supplies this new boundary. Preserve R45 and original Q-F; no need selection/adjudication, novelty/立项 decision, provider work or unattended Goal is authorized.
+- Authorized boundary: Through Phase 9 bounded calibrated re-review, supplemental advisory support and report/task checkpoint, including recovery after interruption. Current user instructions supply this boundary. No need selection/adjudication, accepted risk, novelty/立项 decision, provider work or unattended Goal is authorized.
 - [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
 - [x] Design: Canonical owner and evidence-authority boundaries are in `02-architecture.md`.
 - [x] Route: The current discovery phase has bounded outputs, review, exit and recovery criteria.
@@ -171,3 +183,5 @@
 
 - Phase 7 audit closed: the broad N2 card remains parked; a materially narrower N2-R actual-text proposal-graph reconvergence mechanism is conditionally retained as a Need draft after independent criticism. N3 current first-paper card remains parked, with its valuable need preserved. The R47 raw archive, 16 source units over 13 explicitly bound works, scoped role audit and exact pending landscape packet are recoverable. No confirmed mechanism, novelty, new formal Need or Human acceptance was added. R45 and its formal Q-F remain preserved. The researcher must decide the new packet before a later formal comparison; V-R47-decision captures this next boundary.
 - Phase 8 closed: the researcher supplied the exact R47 evidence advance. N2-R and an explicitly identified Q-F carry-forward were formed under that map, with separate role subsets, five substantive axes and an independent framing/value review. Both material readiness checks and support packets are ready. Current gap_selection is eligible_for_human_review, replacing the earlier missing-competitor loopback for this pool; no selection/adjudication or novelty decision was made. The original Q-F, doctoral framework and scoped parked/rejected claims remain preserved. Scientific comparison distinguishes Q-F result maturity from unknown priority/application value and N2-R's direct actual-reader connection from unverified structural mechanism; neither is treated as a confirmed first paper.
+
+- Phase 9 closed: Q-F is recommended start-worthy for theory-led preparation and N2-R for a bounded actual-reader mechanism pilot. These are advisory admission judgments, not new results or originality confirmation. The actual parser/value overreach is narrowed; β/strong-sequence absorption withdraws only the corresponding exclusivity/necessity claim and can leave a meaningful new boundary. R44/R48 already allowed one theorem/no SOTA and R48 did not demand perfect confound isolation; those were not invented anew. M1/B/C1 current claims remain rejected, broad N2/N3 parked, needs preserved; historical full-proposition re-audit is not claimed. Three exact reviews and root synthesis were read back through two new support packets. R47, R48 payloads, five/seven gaps and pending Human selection remain unchanged; no model experiment or new ten-hour goal.
