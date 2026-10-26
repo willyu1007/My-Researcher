@@ -7,8 +7,8 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 ## Progress
 
 - State: in-progress
-- Current phase: Phase 12 preparation complete — N2-R contract/slices/value dossier ready; N1 intake admitted, exact N2 profile/slice decision pending
-- Next step: Await the exact researcher response to the concrete R52 constraint profile and slice priority (recommended S1, S2 diagnostic/alternative; S3 reserve), then recover the current N1 handoff and proceed through actual v1b Human/runtime gates. No N2 or N5 decision has been inferred. The N2-R Need, Q-F and doctoral framework remain unchanged; formal N7 question contract and N8 value assessment are not yet admitted. Pending review is a next action, not an external blocked state.
+- Current phase: Phase 13 complete — accepted R52 constraints and S1 selection recorded; N2–N7 admitted, formal question-contract review pending
+- Next step: Obtain the exact six-check researcher review of the concrete R53 question contract at checkpoint research_checkpoint_a586638a-2bd1-487a-8195-6bc18906a93e. If accepted, record that decision against the unchanged target/packet hashes, recover the actual value-assessment route and proceed through its guards. Do not repeat the accepted constraint/S1 choice. N8 has not run; no effect, novelty, independent-paper value, topic promotion or model/cost approval is inferred. The doctoral framework, S2 diagnostic/viable alternative and Q-F are preserved. Pending review is a next action, not an external blocked state.
 - Blocker: none
 
 ## Done when
@@ -34,3 +34,5 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 - [x] A15: Exact researcher selection, five accepted checks and three carried prior-art risks are canonically recoverable; N2-R ValidatedNeed and one v1b input bundle exist, Q-F remains viable, and the actual next gate and scientific limits are recorded.
 
 - [x] A16: N2-R scientific contract and substantive slices state strong baselines, testable estimands, falsifiers, conditional paper-value/increment and current v1b frontier, with independent criticism and exact canonical recovery; any remaining Human decision is presented concretely.
+
+- [x] A17: Exact accepted R52 constraints and S1 priority are recorded through actual Human routes; runtime-admitted options, independent N6 roles and N7 contract are recoverable, with the graph-layer correction and a concrete six-check question review. Formal value and empirical/novelty conclusions remain separate.
