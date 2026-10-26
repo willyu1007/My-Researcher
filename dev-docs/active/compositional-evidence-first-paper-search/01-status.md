@@ -8,7 +8,7 @@ By 2026-10-26 15:15 Asia/Shanghai, preserve the doctoral framework and valuable 
 
 - State: in-progress
 - Current phase: Phase 2 — reduction and iterative search
-- Next step: Finish R42's broader mathematical-prior and real-text contract audits. R40–R41 are archived with the corrected compiler corollary and counterexamples; the proposed lower composition, real task pressure and publication priority remain under review.
+- Next step: Finish R43's positive-flat versus ordinary-margin comparison audit on native laminar scopes, including independent value and reduction reviews. R42 withdraws general composition-tool novelty under an exact classical mapping; only the earlier specific family value remains conditional. A finite native XML source witness is independently replayed.
 - Blocker: none
 
 ## Done when

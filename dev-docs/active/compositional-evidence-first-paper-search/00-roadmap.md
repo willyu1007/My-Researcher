@@ -104,7 +104,7 @@
 
 ## Phase closeout
 
-- Current renewed goal: Phase 1 closed on the R29 portfolio and exact-record checks. Phase 2 remains open for final contract review and archival: R39 preserves a checked candidate combination argument and advisory P1 Need draft after independent direct-prior/value audits; R40 retains it with explicit one-witness and sparse-corpus counterexamples. R41 checks a modular semantic/predicate compiler application without claiming a new weighting method. Publication priority, empirical benefit and strict-Human workflow decisions remain separate. Historical closeouts below refer to the previous goal.
+- Current renewed goal: Phase 1 closed on the R29 portfolio and exact-record checks. Phase 2 remains open. R42 supplies exact classical reductions for the general R39 inequalities, withdrawing universal composition-tool novelty; the specific iterated-comb family calculation remains conditional on priority and paper-scale value. A native XML source witness is finitely verified. R43 follows a new semantic-contract delta: preserving content order within eligible sets requires positive-flat predicate scoring under the stated universal modular contract. Its known one-sided norm definition is not novel; the precise unresolved target is a class-uniform comparison for laminar scopes. Publication priority, empirical benefit and strict-Human workflow decisions remain separate. Historical closeouts below refer to the previous goal.
 
 - Review: Inspect the semantic packet and documentary delta against its phase claims; no application-code review is implied when no code changes.
 - Record update: Update this task's current phase, API recovery pointer and decisive verification only.
