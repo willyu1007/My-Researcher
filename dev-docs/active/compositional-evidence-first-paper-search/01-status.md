@@ -8,7 +8,7 @@ By 2026-10-26 15:15 Asia/Shanghai, preserve the doctoral framework and valuable 
 
 - State: in-progress
 - Current phase: Phase 2 — reduction and iterative search
-- Next step: Finish R41's symbolic and actual-interface review of the modular semantic/predicate compiler bridge, then consolidate R40–R41 and finalize the advisory Need draft. P1's combination proof and bounded direct-prior/value audit are archived; strict-Human landscape confirmation and publication priority remain separate.
+- Next step: Finish R42's broader mathematical-prior and real-text contract audits. R40–R41 are archived with the corrected compiler corollary and counterexamples; the proposed lower composition, real task pressure and publication priority remain under review.
 - Blocker: none
 
 ## Done when
