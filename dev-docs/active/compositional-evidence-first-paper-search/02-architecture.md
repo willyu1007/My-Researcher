@@ -47,4 +47,6 @@ The user accepts C1's scoped rejection. M1, B, R2, R3 and C2 retain their prior 
 
 ## Presentation boundary
 
-`/Users/yurui/Desktop/html-communication/query-margin/index.html` is a script-free reading snapshot, served by the existing server at `http://127.0.0.1:4380/query-margin/`. It is being reconciled to the current raw in Phase 3. It never substitutes for canonical workflow state. The retained doctoral Markdown remains unchanged.
+`/Users/yurui/Desktop/html-communication/query-margin/index.html` is a script-free reading snapshot, served by the existing server at `http://127.0.0.1:4380/query-margin/`. It matches the current Q-F draft and canonical R43.2 authority; SHA256 `f133a3e7ce90264adf721be05c3a366f83f9a132c4df36718b8ecf40073c6f54`. Desktop reading, expanded mathematical details, internal anchors and the final comparison were visually checked. The saved preview is `previews/overview.png`, SHA256 `bfe8fd2c40bb9d9f8ec7a7c1e40ac3c76e6e5de41192c1bb1f708fae8c64de8f`. The report never substitutes for canonical workflow state. The retained doctoral Markdown remains unchanged.
+
+The final deterministic source audit is `evidence_strength_dc9d0ff9-2f2a-47bb-b958-50fc2402a2c0` (mixed). It is a source-evidence classification, not a novelty probability or validation of the main conjecture.

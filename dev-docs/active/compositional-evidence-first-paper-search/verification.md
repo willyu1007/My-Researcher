@@ -4,7 +4,7 @@
 
 | Claim / reference | Check / procedure | Latest result | Baseline / source | Evidence / limitation |
 |---|---|---|---|---|
-| Task identity / ownership | Exact T-155 query/resume; index, status and scoped diff | passed | Current main checkout, research-only commits through `cdf6b03f` | No application/config/schema/dependency changes or foreign paths |
+| Task identity / ownership | Exact T-155 query/resume; index, status and scoped diff | passed | Current main checkout, research-only commits through `a84d254f` | No application/config/schema/dependency changes or foreign paths |
 | Preserved scientific boundary / A1 | Original inputs and framework SHA256; current advisory dispositions | passed | Original topic `c9096d59989ffeecae2784cd96bb0fdb031fa5ba4245fcced2c77b780097be9c`; methodology `3d2009f2fa0b8ca264ce5da9b2a77d85dc3f33356329ec01b2ca5ec94fcbd583`; framework `785bd9da7b172fc0b54c291828ec6a9068274d2f122d6e26566cbf80f475a9c2` | All three files unchanged; prior scoped rejections and valuable needs retained |
 | V-bridge-portfolio / A2 | Independent semantic, adaptive and grounding portfolios plus admission critics | passed for bounded need formation | R29 and consolidated ancestors linked from current raw | Three substantive need domains; no guarantee every need has a viable current paper |
 | V-bridge-reduction / A3 | Exact theorem/algorithm mapping and independent proposition/value review | passed for a conditional question | R42 and R43.2 canonical reviews | General P1 tool novelty withdrawn; Q-F retained at L2. L3 innovation, main theorem and model benefit unconfirmed |
@@ -14,10 +14,12 @@
 | Canonical recovery integrity | Seven raw checksums; 35 exact review byte/SHA comparisons; 20 current title hashes; two encoded numeric records | passed | Current raw `artifact_ref_0ca6e7ea-e180-4a80-b87b-0280dc102436`, SHA `fb58947abd2442b40614be382bdf21815b4aa14efdb5402909eab9dbf61048c9` | R43.2 corrects storage round-trip rounding by preserving numeric JSON text; predecessor attempts are audit-only |
 | Authority / cost boundary | Current checkpoint, historical Need count, processing policy and execution audit | passed | Pending checkpoint `research_checkpoint_109eaed2-1dc1-4c80-bb02-15d06ec6389b`; five unchanged historical NeedCandidates | No strict-Human decision/new formal NeedCandidate or paid backend/model experiment |
 | Phase 2 review and cleanup | Independent semantic review, scope corrections, completed-worker inventory and exact archived-file deletion | passed | 35 verified scratch JSON paths, seven lossless canonical authorities | Only task-owned research scratch removed. Repository source/dependencies and other temporary directories were not swept; task-record lint unchanged and passed |
+| V-bridge-final / A4–A5 | Compare report with current advisory draft/raw; served-byte/hash and anchor checks; desktop visual reading; source/framework and authority readback | passed within advisory scope | Report SHA `f133a3e7ce90264adf721be05c3a366f83f9a132c4df36718b8ecf40073c6f54`; preview SHA `bfe8fd2c40bb9d9f8ec7a7c1e40ac3c76e6e5de41192c1bb1f708fae8c64de8f`; R43.2 raw and pending checkpoint above | Q-F has a complete advisory Need draft, thesis position, withdrawal rules and next proof target. Source audit `evidence_strength_dc9d0ff9-2f2a-47bb-b958-50fc2402a2c0` is mixed, not a novelty or theorem verdict. No main theorem or formal topic acceptance claimed |
+| Final task/hub convergence | Scoped sync preview/apply, scoped lint, global sync dry-run/lint and `git diff --check`; inspect generated diff and ownership | passed | Only the four owned task documents and T-155 status-derived registry/dashboard/feature-map changes | No generated drift or foreign paths; five artifact/input hashes and current raw checksum rechecked before closeout |
 
 ## Outstanding verification
 
-- V-bridge-final — Phase 3, owner T-155: reconcile the advisory Need draft and source-linked local report with the current raw, visually verify its reading path, recheck canonical/source/framework integrity and complete the isolated governance recovery checkpoint. Run after V-bridge-reduction.
+- None within the completed advisory discovery scope. Exact worldwide priority, the main comparison theorem/counterexample and actual retrieval benefit remain future research questions. Formal Human selection remains pending.
 
 ## Completion contract
 
