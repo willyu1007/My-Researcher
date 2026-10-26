@@ -2,13 +2,13 @@
 
 ## Goal
 
-By 2026-10-26 15:15 Asia/Shanghai, preserve the doctoral framework and valuable research needs, find explicit conditions connecting mathematical structure to actual text-retrieval semantics, and form falsifiable first-paper questions that survive matched prior-work reduction, or report scoped unresolved/negative results.
+Preserve the doctoral framework and valuable research needs, form falsifiable first-paper questions connecting mathematical structure to actual retrieval semantics, and carry the accepted bounded evidence landscape into formal research-need candidate formation without assuming novelty or topic acceptance.
 
 ## Progress
 
-- State: in-progress
-- Current phase: Phase 5 — evidence-landscape preparation complete; exact researcher decision pending
-- Next step: Obtain the researcher's exact decision on the R45 evidence-landscape packet, checkpoint `research_checkpoint_a3b9667c-e79f-4381-930d-128adf9ba376`, target hash `d8b1b8d36986d36cb431fea1c4f055f5e61246ad723c3a92808b7741ffec39cf`. It is eligible_for_human_review with advance/hold/loopback/reject allowed. Recommend accepting the bounded landscape and proceeding only to research-need candidate formation, retaining priority and application limits. No decision or Q-F NeedCandidate has been written.
+- State: done
+- Current phase: Phase 6 closed — formal Q-F candidate and bounded readiness/support preparation delivered
+- Next step: The research workflow requires candidate discovery/comparison before gap selection: retain at least one further academically viable, substantively distinct need with qualified evidence. Q-F is saved and individually ready for validation; the current candidate pool requires loopback and cannot advance. Do not manufacture variants, revive rejected claims, adjudicate a ValidatedNeed or infer novelty/立项. The bounded accepted-candidate formation is complete; further research is the next workflow unit.
 - Blocker: none
 
 ## Done when
@@ -20,4 +20,5 @@ By 2026-10-26 15:15 Asia/Shanghai, preserve the doctoral framework and valuable 
 - [x] A5: Canonical records, exact reviews and source scopes are verified, with truthful deadline outcome and recoverable next action.
 - [x] A6: The next Q-F priority/proof audit yields an exactly scoped theorem reduction, independently checked derivation or explicit unresolved obstruction, with its first-paper implications and canonical recovery recorded.
 - [x] A7: Evidence-landscape prerequisites are evaluated from the complete current packet, substantive support is correctly sourced, and the review packet states its exact allowed actions and remaining limits.
-- [ ] A8: The researcher supplies the exact evidence-landscape decision before any formal Q-F NeedCandidate is generated; no ordinary continuation is recorded as that decision.
+- [x] A8: The researcher supplies the exact evidence-landscape decision before any formal Q-F NeedCandidate is generated; no ordinary continuation is recorded as that decision.
+- [x] A9: One source-bound formal Q-F candidate, independent framing check, readiness/support outputs and the truthful next process gate are recoverable; no new novelty, need-selection or topic-promotion acceptance is inferred.
