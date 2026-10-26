@@ -8,6 +8,7 @@
 - Keep two or three substantive alternatives per portfolio. The renewed scope asks for explicit conditions connecting mathematical structure to current-text support, joint bindings and provenance; open another loop for a recorded evidence or question change.
 - Preserve literature-supported advisory open needs separately from first-paper hypotheses. Recommend a first-paper hypothesis only when it states a concrete, falsifiable non-direct knowledge target; preserve scoped negative conclusions.
 - The user's subsequent “继续下一步” authorizes a bounded follow-up on the retained Q-F: exact priority, a constructive/dual proof or growing-counterexample attempt, and a matched paper-contract audit. This reopens this same topic-discovery task after its advisory Phase 3 delivery.
+- The latest continuation follows the status explanation of formal v1a placement. It authorizes preparing the next evidence-landscape review and any necessary truthful source recovery; it is not an exact Human review of the previously unpresented frozen packet.
 
 ### Out of scope
 
@@ -31,6 +32,8 @@
 | Admission criterion | Valuable need, first-paper hypothesis, confirmed increment, validated result | Keep the four layers separate; a hypothesis needs a falsifiable distinction, not a prior successful method or experiment | decided | User | Latest instruction accepts the preceding three-cut distinction | Generic applicability alone is insufficient; missing results alone do not reject a need |
 | Topic acceptance | Advisory candidate versus official selection | Advisory only | decided | User for later selection | Current request asks to find and compare | No fabricated Human confirmation or accepted risk |
 | Q-F follow-up | Stop at L2 or investigate the exact statement | Continue bounded priority and proof/counterexample audit | decided | User | “继续下一步” follows the delivered Q-F and its explicit next research gate | No assumed formal Need or positive novelty decision |
+| Formal v1a continuation | Continue theorem work or recover actual next gate | Prepare a source-grounded evidence-landscape review | decided | User | Latest “继续下一步” follows the explicit v1a status explanation | Preserve R44 proof; no extra theorem branch or fabricated Human decision |
+| Evidence-landscape decision | Advance, loopback, reject or hold when allowed | Await exact researcher review of R45; recommend bounded advance to need formation only | proposed | User | R45 supplies atomic ACORN objective support; current packet is eligible_for_human_review with all four actions. R44's missing-support packet is superseded | N6 remains unavailable until a valid exact Human advance exists; novelty and topic acceptance are not inferred |
 | Project placement | Product Feature or research-operation tracking | F-000, deferred triage; no product capability claimed | proposed | User if later product placement is needed | This goal operates research rather than changing My-Researcher | Does not block authorized discovery |
 
 ### Assumptions
@@ -97,10 +100,20 @@
 - Verification: V-QF-next; preserve framework, source scope and formal Human boundaries.
 - Recovery: Exact prior raw, current audit packets and task pointers. Stop by the inherited 15:15 ceiling if this follow-up remains unresolved.
 
+### Phase 5 — source-grounded evidence-landscape review
+
+- Outcome: A reviewable formal v1a packet with correct source roles, exact allowed actions and researcher-owned decision.
+- Approach: Root recovers the complete checkpoint policy, while one reused value critic independently checks whether inspected primary bodies support the actual need. Support must concern an explicit claim, not the mere existence of a topic or the new theorem's unconfirmed novelty.
+- Planned changes: Re-read ACORN's fixed-distance predicate-qualified objective and, if useful, HQANN's matched-score behavior; record source hash/locators and an explicit support-versus-baseline/novelty distinction; materialize the bounded evidence follow-up; present a concrete Human review.
+- Dependencies: R44 proof and archive; current packet policy; exact user decision before Human authority writes.
+- Exit criteria: A7 and A8 hold, or stop at a documented exact Human decision request with preparatory work complete. Do not silently accept coverage or mark the formal transition complete.
+- Verification: V-landscape-support, V-landscape-review; unchanged framework and R44 proof; no provider/model run or application changes.
+- Recovery: Current checkpoint, packet hash, allowed actions, issue codes and raw review artifacts. Hold dependent candidate generation while Human authority is absent.
+
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: through Phase 4's bounded priority/proof audit, based on the user's latest “继续下一步”; retain the 2026-10-26 15:15 Asia/Shanghai ceiling and the out-of-scope exclusions. Earlier explicit backend-start authorization remains applicable. This does not authorize formal Human selection or require solving an open theorem before reporting the bounded result.
+- Authorized boundary: Phase 5 preparation and truthful source/evidence recovery through the exact Human decision handoff, based on the user's latest “继续下一步”. Retain the inherited 15:15 ceiling for unattended work and all provider/application exclusions. Human decision writes require the user's exact decision on the concrete packet; N6 persistence remains dependent on that authority.
 - [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
 - [x] Design: Canonical owner and evidence-authority boundaries are in `02-architecture.md`.
 - [x] Route: The current discovery phase has bounded outputs, review, exit and recovery criteria.
@@ -121,3 +134,4 @@
 - Phase 2 closed: selected claims received exact reduction/value audits. R42 withdrew general P1 composition-tool novelty; R43 retained Q-F only as a conditional class-comparison question after five independent role reviews. Source semantics, numeric limits, fixed-index/dimension boundaries and known controls are explicit. Seven canonical hashes and 35 exact packet byte/SHA comparisons passed before all 35 owned remaining scratch files were removed; task lint still passed.
 - Phase 3 closed: the current canonical Q-F advisory Need draft and source-linked local comparison agree. The report's served bytes, anchors and reading path were checked, with a retained visual preview. Original inputs/framework and canonical review recovery were verified; V-bridge-final closes within the advisory scope. The bounded discovery outcome is reached before the time ceiling. Exact-priority uncertainty, the main comparison theorem and formal Human selection remain explicit future research/authority boundaries, not completed results.
 - Phase 4 closed: R44 supplies a complete positive proof `gamma_flat(W) >= gamma_sep(W)/2` for every proper finite laminar family. Root and the independent proposition critic checked all inverse, square-root, sign, normalization, threshold and limiting steps. Exact old-theorem mappings cover the classical premises; no inspected full-comparison statement was located, so publication priority remains unconfirmed. The divergent-laminar branch is closed under the fixed quantifiers; sharpness is optional future work. The updated advisory Need/report preserve actual-content-order, free-dimension and reencoding limits. Four exact archived packets were byte/SHA verified and removed after all workers completed; original documents/framework are unchanged. The next user-facing research decision concerns proof/priority review, not an assumed Human advance.
+- Current Phase 5: preparatory work complete, exact Human decision pending. Complete-packet recovery first identified R44's missing claim-bearing support. Independent reviewer and root verified ACORN §3.1's predicate-qualified original-content K-neighbor objective and reproduced PDF/page/segment hashes; §4–5 supplies a distinct algorithm baseline. R45 retains nine admitted sources in ten atomic units without claiming source support for the new theorem. The successor checkpoint is eligible_for_human_review with advance/hold/loopback/reject and no required actions. The review page states limited coverage, near-duplicate/priority risk, stronger ideal order semantics and free-index/dimension boundaries. Its recommendation is need-candidate formation only. No Human decision, accepted risk or Q-F NeedCandidate was created. R44 proof and original framework remain unchanged; one completed worker's exact archived R45 scratch file was removed after byte/SHA verification.
