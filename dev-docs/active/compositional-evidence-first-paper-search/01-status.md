@@ -7,8 +7,8 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 ## Progress
 
 - State: in-progress
-- Current phase: Phase 7 audit complete — R47 expanded evidence-landscape review pending
-- Next step: Researcher reviews R47 evidence_map_c34da3e6-f3d6-4c35-9a63-51d189b72fe9 and supplies the exact landscape decision for checkpoint research_checkpoint_b91da040-8933-44c2-bc77-d5a667c4dc77. Preserve Q-F; N2-R is a conditionally retained actual-reader mechanism Need draft, not a formal candidate. Only after acceptance form the new-map candidates and substantive comparison; novelty, effect and topic acceptance remain unconfirmed.
+- Current phase: Phase 8 complete — two R47 formal hypotheses and substantive comparison ready for researcher review
+- Next step: Researcher reviews the same-map Q-F and N2-R comparison and decides whether to supplement value evidence, hold, loop back or select a need for confirmation. Current gap_selection research_checkpoint_d5b5acce-8481-4b5f-905b-f437a5f6a2d6 is eligible_for_human_review with no decision. No selected Need, ValidatedNeed, formal v1b value assessment, novelty or topic acceptance is implied.
 - Blocker: none
 
 ## Done when
@@ -24,4 +24,5 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 - [x] A9: One source-bound formal Q-F candidate, independent framing check, readiness/support outputs and the truthful next process gate are recoverable; no new novelty, need-selection or topic-promotion acceptance is inferred.
 - [x] A10: A bounded independent competitor audit states actual need, strongest neighbors, exact reduction risk, five distinctness axes and retain/park/drop reasons; qualified evidence is prepared for any retained option, otherwise the still-incomplete formal pool is reported honestly.
 
-R47 closes the bounded competitor audit and source-grounded review preparation. The task remains in progress at the researcher decision boundary; it is not blocked and no new Human decision is inferred from ordinary continuation.
+- [x] A11: Exact R47 evidence-landscape acceptance is recorded against the frozen hashes and read back, without broadening it to novelty or need selection.
+- [x] A12: Two source-bound R47 formal hypotheses, independent framing/value review, substantive comparison, bounded readiness/support and the actual next gate are recoverable; the Q-F carry-forward is not counted as a third distinct scientific direction.
