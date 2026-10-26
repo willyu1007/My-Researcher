@@ -7,6 +7,7 @@
 - Execute the user's authorized research loop: need formation, independent alternatives, primary-source comparison, reduction audit, challenge and disposition.
 - Keep two or three substantive alternatives per portfolio. The renewed scope asks for explicit conditions connecting mathematical structure to current-text support, joint bindings and provenance; open another loop for a recorded evidence or question change.
 - Preserve literature-supported advisory open needs separately from first-paper hypotheses. Recommend a first-paper hypothesis only when it states a concrete, falsifiable non-direct knowledge target; preserve scoped negative conclusions.
+- The user's subsequent “继续下一步” authorizes a bounded follow-up on the retained Q-F: exact priority, a constructive/dual proof or growing-counterexample attempt, and a matched paper-contract audit. This reopens this same topic-discovery task after its advisory Phase 3 delivery.
 
 ### Out of scope
 
@@ -29,6 +30,7 @@
 | Research execution | Attended step-by-step or autonomous bounded loops | Renewed autonomous research loops until today's 15:15 deadline | decided | User | Latest instruction explicitly continues sustained exploration for ten hours | Research, bounded local checks and necessary local research records authorized |
 | Admission criterion | Valuable need, first-paper hypothesis, confirmed increment, validated result | Keep the four layers separate; a hypothesis needs a falsifiable distinction, not a prior successful method or experiment | decided | User | Latest instruction accepts the preceding three-cut distinction | Generic applicability alone is insufficient; missing results alone do not reject a need |
 | Topic acceptance | Advisory candidate versus official selection | Advisory only | decided | User for later selection | Current request asks to find and compare | No fabricated Human confirmation or accepted risk |
+| Q-F follow-up | Stop at L2 or investigate the exact statement | Continue bounded priority and proof/counterexample audit | decided | User | “继续下一步” follows the delivered Q-F and its explicit next research gate | No assumed formal Need or positive novelty decision |
 | Project placement | Product Feature or research-operation tracking | F-000, deferred triage; no product capability claimed | proposed | User if later product placement is needed | This goal operates research rather than changing My-Researcher | Does not block authorized discovery |
 
 ### Assumptions
@@ -84,10 +86,21 @@
 - Verification: V-bridge-final; source/record integrity and framework preservation.
 - Recovery: If unresolved at deadline, leave goal/task incomplete with exact next action rather than invent a positive topic.
 
+### Phase 4 — bounded Q-F priority and proof/counterexample audit
+
+- Outcome: A substantive next decision on the fixed Q-F statement, separating direct old consequences, checked new derivations and unresolved proof steps.
+- Approach: Reuse three independent roles for construction, exact prior reduction and paper-contract criticism; root examines an independent geometric route and reconciles every proposed proof.
+- Planned changes: Inspect additional primary sources under the same row-threshold, free-dimension and positive-flat quantifiers; attempt a constant comparison or parameterized laminar separation; persist exact audit packets and the bounded disposition through the existing owner.
+- Affected boundaries / entry points: Current Q-F advisory draft and evidence map; no application or model/provider execution.
+- Dependencies: Verified R43.2 authority and the user's follow-up authorization.
+- Exit criteria: A6 holds. A complete main theorem is not promised; an unresolved outcome must identify a concrete failed implication and the remaining question rather than claim novelty from an unsuccessful search.
+- Verification: V-QF-next; preserve framework, source scope and formal Human boundaries.
+- Recovery: Exact prior raw, current audit packets and task pointers. Stop by the inherited 15:15 ceiling if this follow-up remains unresolved.
+
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: complete the renewed local research investigation through 2026-10-26 15:15 Asia/Shanghai, excluding the out-of-scope actions above; the latest user message confirms the refined route and autonomous execution in advance. Earlier explicit backend-start authorization remains applicable.
+- Authorized boundary: through Phase 4's bounded priority/proof audit, based on the user's latest “继续下一步”; retain the 2026-10-26 15:15 Asia/Shanghai ceiling and the out-of-scope exclusions. Earlier explicit backend-start authorization remains applicable. This does not authorize formal Human selection or require solving an open theorem before reporting the bounded result.
 - [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
 - [x] Design: Canonical owner and evidence-authority boundaries are in `02-architecture.md`.
 - [x] Route: The current discovery phase has bounded outputs, review, exit and recovery criteria.
@@ -107,3 +120,4 @@
 - Phase 1 closed: three substantive bridge-condition need domains were independently formed and archived, preserving the doctoral framework and scoped prior dispositions.
 - Phase 2 closed: selected claims received exact reduction/value audits. R42 withdrew general P1 composition-tool novelty; R43 retained Q-F only as a conditional class-comparison question after five independent role reviews. Source semantics, numeric limits, fixed-index/dimension boundaries and known controls are explicit. Seven canonical hashes and 35 exact packet byte/SHA comparisons passed before all 35 owned remaining scratch files were removed; task lint still passed.
 - Phase 3 closed: the current canonical Q-F advisory Need draft and source-linked local comparison agree. The report's served bytes, anchors and reading path were checked, with a retained visual preview. Original inputs/framework and canonical review recovery were verified; V-bridge-final closes within the advisory scope. The bounded discovery outcome is reached before the time ceiling. Exact-priority uncertainty, the main comparison theorem and formal Human selection remain explicit future research/authority boundaries, not completed results.
+- Current Phase 4: a user-authorized follow-up investigates those exact-priority and proof boundaries; the completed advisory delivery remains its verified baseline.

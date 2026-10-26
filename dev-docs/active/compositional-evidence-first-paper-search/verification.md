@@ -19,7 +19,7 @@
 
 ## Outstanding verification
 
-- None within the completed advisory discovery scope. Exact worldwide priority, the main comparison theorem/counterexample and actual retrieval benefit remain future research questions. Formal Human selection remains pending.
+- V-QF-next — Phase 4, owner T-155: fix the R43.2 quantifiers, inspect new matched primary sources, independently review any proposed proof/parameterized counterexample, and record an exact reduction, checked derivation or specific unresolved implication. Reconcile canonical records and the report after the scientific audit. Run now under the user's follow-up authorization; formal Human selection and actual retrieval-model benefit remain outside this check.
 
 ## Completion contract
 
@@ -27,6 +27,7 @@
 - Artifact quality requires faithful source scope, explicit quantifiers, truthful numeric limits, exact canonical recovery and completed owned-scratch cleanup.
 - Semantic convergence requires the local report, task bundle and generated hub to point to the same current authority. Strict-Human selection and proving the candidate claim remain outside this goal; their absence is not represented as an accepted decision.
 - No application-code checks or builds are needed for this research-document delta.
+- The reopened follow-up also requires A6 and V-QF-next; unresolved main-theorem status is an allowed bounded audit outcome only when the concrete proof gap and first-paper consequence are stated.
 
 ## Deployment changes
 

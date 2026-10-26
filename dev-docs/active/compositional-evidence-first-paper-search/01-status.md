@@ -6,9 +6,9 @@ By 2026-10-26 15:15 Asia/Shanghai, preserve the doctoral framework and valuable 
 
 ## Progress
 
-- State: done
-- Current phase: Phase 3 closed — advisory scientific question, Need draft and final comparison delivered
-- Next step: Researcher review of Q-F, followed by a separately scoped exact-priority and proof/counterexample investigation if retained. Formal Human selection, confirmed innovation and solving the main question remain outside the completed advisory discovery goal.
+- State: in-progress
+- Current phase: Phase 4 — bounded Q-F priority and proof/counterexample audit
+- Next step: Fix the R43.2 quantifiers, inspect additional matched primary theorems, and independently test a constructive/dual proof route and its paper-level semantic contract. The user authorized this next research step; no formal Human selection is inferred.
 - Blocker: none
 
 ## Done when
@@ -18,3 +18,4 @@ By 2026-10-26 15:15 Asia/Shanghai, preserve the doctoral framework and valuable 
 - [x] A3: Proposed questions undergo matched proposition/algorithm-level reduction and independent criticism; known mathematical consequences are separated from new empirical or theoretical knowledge targets.
 - [x] A4: Any retained first-paper question has a research-need draft, place in the doctoral framework, withdrawal conditions and a decisive next validation; valuable needs survive rejected formulations.
 - [x] A5: Canonical records, exact reviews and source scopes are verified, with truthful deadline outcome and recoverable next action.
+- [ ] A6: The next Q-F priority/proof audit yields an exactly scoped theorem reduction, independently checked derivation or explicit unresolved obstruction, with its first-paper implications and canonical recovery recorded.

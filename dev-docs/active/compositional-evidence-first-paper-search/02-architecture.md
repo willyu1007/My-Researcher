@@ -10,7 +10,7 @@ The user accepts C1's scoped rejection. M1, B, R2, R3 and C2 retain their prior 
 
 ## Settled design and boundaries
 
-- Root alone writes canonical research APIs, this task bundle and the presentation snapshot. Five named roles were reused, with at most three concurrent workers; all completed.
+- Root alone writes canonical research APIs, this task bundle and the presentation snapshot. Five named roles were reused in the completed investigation; the follow-up reuses the semantic, reduction and value roles with at most three concurrent workers. Each owns only its explicitly assigned R44 scratch JSON; root owns repository/API/report changes.
 - My-Researcher domain records own scientific evidence, source scopes, dispositions and exact reviews. This bundle owns task route, verification and recovery pointers only.
 - The current conditional first-paper question is Q-F: compare ordinary separation and positive-flat margins across proper laminar source scopes under a declared modular content-order contract. Its generic norm/SDP and controls are known. No main theorem, worldwide novelty or actual model benefit is confirmed.
 - Ordinary and positive-flat capacity problems may each redesign one shared metadata index. No frozen-index, fixed-dimension, precision-preserving or fullF one-witness transfer is claimed.
@@ -23,7 +23,7 @@ The user accepts C1's scoped rejection. M1, B, R2, R3 and C2 retain their prior 
 - TitleCard: `title_card_ff0861a4-00b8-4a9d-886f-bae5ba8ec57d`.
 - TopicSeed: `topic_seed_87b9c10d-30c8-41e0-a90b-af2c550cf946`.
 - Operations use the current OpenAPI and My-Researcher Operator skill; no direct database access. Citation normalization only, with auto-advance disabled and unscored advancement `none`.
-- Goal ceiling: `2026-10-26T07:15:00Z` / 15:15 Asia/Shanghai. It is a ceiling, not a minimum runtime. Topic acceptance and solving the research question are outside this advisory discovery boundary.
+- Inherited research ceiling: `2026-10-26T07:15:00Z` / 15:15 Asia/Shanghai. It is a ceiling, not a minimum runtime. The prior Goal is complete. The user-authorized next bounded audit examines proof/priority; formal topic acceptance and a guaranteed complete main-theorem solution remain outside this follow-up boundary.
 - Strict-Human evidence-landscape review remains pending: checkpoint `research_checkpoint_109eaed2-1dc1-4c80-bb02-15d06ec6389b`, target hash `5ad42a830c357eb8576eda22c6278fb1f992caffca49dc72ac4a98a715fe48b8`. No exact Human advance or formal NeedCandidate creation was attempted.
 - Existing authorized backend and artifact server remain running. This goal does not own their shutdown.
 
