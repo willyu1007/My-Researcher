@@ -7,8 +7,8 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 ## Progress
 
 - State: in-progress
-- Current phase: Phase 9 complete — calibrated admission re-review recommends bounded research on both Q-F and N2-R
-- Next step: Researcher reviews the R49 recommendations and chooses research effort or a specific Need-confirmation action. N2-R’s next scientific unit is a readable paired-text/Read-Bind pilot; Q-F’s is a precise paper claim and matched full-result prior-art comparison. Neither requires confirmed positive outcomes before beginning bounded work. Current gap_selection research_checkpoint_d5b5acce-8481-4b5f-905b-f437a5f6a2d6 remains eligible_for_human_review with decision null; no ValidatedNeed, formal v1b value assessment, novelty or topic acceptance is implied.
+- Current phase: Phase 10 complete — N2-R rendered-text stimulus and reference feasibility independently checked
+- Next step: Researcher decides whether to select N2-R for formal Need confirmation, keep Q-F as a viable alternative, or continue the bounded comparison. The concrete R50 materials and limitations are ready; an explicit selection question is pending. Actual reader/model replay requires a separately fixed input/cache/trace/cost contract and standard authorized progression. Current gap_selection research_checkpoint_d5b5acce-8481-4b5f-905b-f437a5f6a2d6 remains eligible_for_human_review with decision null; no ValidatedNeed, v1b value assessment, novelty or topic acceptance is implied.
 - Blocker: none
 
 ## Done when
@@ -28,3 +28,5 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 - [x] A12: Two source-bound R47 formal hypotheses, independent framing/value review, substantive comparison, bounded readiness/support and the actual next gate are recoverable; the Q-F carry-forward is not counted as a third distinct scientific direction.
 
 - [x] A13: Calibrated first-paper admission, completed contribution and priority are distinguished; Q-F/N2-R receive explicit bounded-start recommendations, exact revisions and historical review limits, with canonical review recovery and unchanged formal authority/framework.
+
+- [x] A14: N2-R has auditable rendered texts, public/offline and cache contracts, executable reference traces and independent feasibility review; exact assets and limitations are canonically recoverable without claiming model effects or formal research selection.

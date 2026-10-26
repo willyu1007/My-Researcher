@@ -14,6 +14,8 @@
 
 - The user’s “按照调整后的结论重新审查”, followed by explicit interruption recovery, authorizes a bounded R49 re-review of the current candidates and historical rejection scopes. It permits advisory support/report checkpoints, not another ten-hour Goal, model execution or researcher-owned selection.
 
+- The subsequent “继续下一步”, followed by interruption recovery, authorizes the recommended bounded N2-R readable-text/reference pilot preparation. It does not select/validate a Need or authorize real model/provider experiments.
+
 ### Out of scope
 
 - Application development, training, paid provider calls, large corpus acquisition, formal Human need adjudication or topic promotion.
@@ -42,6 +44,7 @@
 | Competing need discovery | Reword Q-F or independently inspect preserved N2/N3 needs | Inspect actual interfaces, primary neighbors and non-direct knowledge targets; allow zero retained options | decided | User | Latest continuation follows the explicit need for an evidenced substantive competitor | No numeric quota overrides scientific validity; Q-F and the thesis framework remain preserved |
 | R47 expanded landscape | Accept, hold, loopback or reject the concrete combined packet | Accept R47 and its limits; form N2-R and carry Q-F into the same-map comparison | decided | User | Exact answer “接受 R47 及上述限制，推进正式候选形成与比较”; decision research_checkpoint_decision_52924197-ffc5-4587-8b2c-49c119ba7382 | Formation/comparison authorized; mechanism, novelty, need selection and topic acceptance remain unconfirmed |
 | Calibrated first-paper re-review | Restart all old topics or distinguish admission, completed contribution and priority | Re-review current Q-F/N2-R and scope old rejections; allow a meaningful single contribution and bounded start without confirmed positive results | decided | User | “按照调整后的结论重新审查”; “你刚刚中断了，请恢复并继续” | Advisory conclusions and support only; no Human gap selection, novelty acceptance or changed thesis framework |
+| N2-R bounded text pilot | Keep only a symbolic proposal or materialize auditable text and reference traces | Complete stimuli/reference preparation with one independent design audit; preserve Q-F | decided | User | “继续下一步” follows the R49 explicit pilot recommendation; recovery reiterates continuation | Only deterministic research checks and support/report checkpoint; no formal selection or model effects claimed |
 | Project placement | Product Feature or research-operation tracking | F-000, deferred triage; no product capability claimed | proposed | User if later product placement is needed | This goal operates research rather than changing My-Researcher | Does not block authorized discovery |
 
 ### Assumptions
@@ -154,10 +157,19 @@
 - Verification: V-R49-review; exact three-review recovery, unchanged candidates/role refs/gaps/Human hashes/framework, report HTTP/visual check and isolated task checkpoint.
 - Recovery: Root owns the two supplemental support packets, task and report. Three workers each owned one R49 temporary JSON until exact canonical byte/SHA recovery. The full review lives in the N2-R support packet payload, not its small builder artifact.
 
+### Phase 10 — readable-text stimulus and reference feasibility
+
+- Outcome: The N2-R two-switch becomes explicit readable corpus views, a public/offline input contract, deterministic Read/Bind/π reference traces and an independently checked local feasibility result.
+- Approach: 12 template/name worlds, four counterfactual views each, same affirmative facts/query witness, live/dead/rename controls. Root owns four report-directory exports and canonical support; one reused critic independently reconstructs the texts and owns only its temporary review JSON.
+- Dependencies: R49 bounded-start recommendation and current continuation; no model route or Human selection is assumed.
+- Exit criteria: A14 holds. Fix the query-blind affirmative-only shortcut, make cross-view cache isolation explicit, separate checked invariants from unresolved score/semantic confounds, and recover exact assets/review through the canonical support record.
+- Verification: V-R50-text-pilot; asset and review bytes/SHA, reference and independent text reconstruction, HTTP/visual report, unchanged framework/candidates/gaps/Human state. No neural effect or novelty result is promised.
+- Recovery: N2-R supplemental support `validation_packet_38e41899-1ee3-4f3c-b7ff-c2d8e982395a` owns full exact payload; local exports are replay copies. Complete actual-reader setup belongs to a later authorized unit; formal Need confirmation remains researcher authority.
+
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: Through Phase 9 bounded calibrated re-review, supplemental advisory support and report/task checkpoint, including recovery after interruption. Current user instructions supply this boundary. No need selection/adjudication, accepted risk, novelty/立项 decision, provider work or unattended Goal is authorized.
+- Authorized boundary: Through Phase 10 bounded readable-text/reference feasibility, independent design audit, supplemental support and report/task checkpoint, including interruption recovery. Current continuation authorizes this previously recommended unit. No formal Need selection/adjudication, accepted risk, novelty/立项 decision, neural/provider execution or unattended Goal is authorized.
 - [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
 - [x] Design: Canonical owner and evidence-authority boundaries are in `02-architecture.md`.
 - [x] Route: The current discovery phase has bounded outputs, review, exit and recovery criteria.
@@ -185,3 +197,5 @@
 - Phase 8 closed: the researcher supplied the exact R47 evidence advance. N2-R and an explicitly identified Q-F carry-forward were formed under that map, with separate role subsets, five substantive axes and an independent framing/value review. Both material readiness checks and support packets are ready. Current gap_selection is eligible_for_human_review, replacing the earlier missing-competitor loopback for this pool; no selection/adjudication or novelty decision was made. The original Q-F, doctoral framework and scoped parked/rejected claims remain preserved. Scientific comparison distinguishes Q-F result maturity from unknown priority/application value and N2-R's direct actual-reader connection from unverified structural mechanism; neither is treated as a confirmed first paper.
 
 - Phase 9 closed: Q-F is recommended start-worthy for theory-led preparation and N2-R for a bounded actual-reader mechanism pilot. These are advisory admission judgments, not new results or originality confirmation. The actual parser/value overreach is narrowed; β/strong-sequence absorption withdraws only the corresponding exclusivity/necessity claim and can leave a meaningful new boundary. R44/R48 already allowed one theorem/no SOTA and R48 did not demand perfect confound isolation; those were not invented anew. M1/B/C1 current claims remain rejected, broad N2/N3 parked, needs preserved; historical full-proposition re-audit is not claimed. Three exact reviews and root synthesis were read back through two new support packets. R47, R48 payloads, five/seven gaps and pending Human selection remain unchanged; no model experiment or new ten-hour goal.
+
+- Phase 10 closed: The readable v2 fixture has48 views/12 live pairs/24 controls, each16 sources/10 positive Support/6 negated proposals; the query has one legal witness, while all anchors have two distinct-answer positive chains. The query-blind v1 shortcut was repaired. Strict reference execution and an independent non-importing reconstruction verify unchanged positive relations/query witness, degree/global8/anchor2 paths, EER2/1 and live reconvergence1→0. Score/negation confounds, natural-text/actual-reader effects, statistical inference and novelty remain untested. Cache and online-projection contracts are explicit but not yet executed by an actual reader runner. Four exact exports and one critic packet were archived/read back; no model experiment or Human selection occurred.
