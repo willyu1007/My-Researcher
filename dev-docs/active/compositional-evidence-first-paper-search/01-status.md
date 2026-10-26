@@ -7,8 +7,8 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 ## Progress
 
 - State: in-progress
-- Current phase: Phase 11 complete — N2-R formally confirmed as ValidatedNeed; v1b handoff bundle published
-- Next step: Prepare the v1b scientific question contract and research slice from the confirmed N2-R Need, then assess value and feasibility through the standard gates. Q-F remains a viable alternative. The gap-selection chain is decided by the exact Human confirmation, and the published bundle carries all seven gaps and three prior-art risks. No current question checkpoint exists; mechanism, novelty and topic acceptance remain unconfirmed. This checkpoint authorizes handoff preparation only; no actual reader/provider run is included.
+- Current phase: Phase 12 preparation complete — N2-R contract/slices/value dossier ready; N1 intake admitted, exact N2 profile/slice decision pending
+- Next step: Await the exact researcher response to the concrete R52 constraint profile and slice priority (recommended S1, S2 diagnostic/alternative; S3 reserve), then recover the current N1 handoff and proceed through actual v1b Human/runtime gates. No N2 or N5 decision has been inferred. The N2-R Need, Q-F and doctoral framework remain unchanged; formal N7 question contract and N8 value assessment are not yet admitted. Pending review is a next action, not an external blocked state.
 - Blocker: none
 
 ## Done when
@@ -32,3 +32,5 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 - [x] A14: N2-R has auditable rendered texts, public/offline and cache contracts, executable reference traces and independent feasibility review; exact assets and limitations are canonically recoverable without claiming model effects or formal research selection.
 
 - [x] A15: Exact researcher selection, five accepted checks and three carried prior-art risks are canonically recoverable; N2-R ValidatedNeed and one v1b input bundle exist, Q-F remains viable, and the actual next gate and scientific limits are recorded.
+
+- [x] A16: N2-R scientific contract and substantive slices state strong baselines, testable estimands, falsifiers, conditional paper-value/increment and current v1b frontier, with independent criticism and exact canonical recovery; any remaining Human decision is presented concretely.

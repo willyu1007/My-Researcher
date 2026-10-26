@@ -48,6 +48,7 @@
 | Calibrated first-paper re-review | Restart all old topics or distinguish admission, completed contribution and priority | Re-review current Q-F/N2-R and scope old rejections; allow a meaningful single contribution and bounded start without confirmed positive results | decided | User | “按照调整后的结论重新审查”; “你刚刚中断了，请恢复并继续” | Advisory conclusions and support only; no Human gap selection, novelty acceptance or changed thesis framework |
 | N2-R bounded text pilot | Keep only a symbolic proposal or materialize auditable text and reference traces | Complete stimuli/reference preparation with one independent design audit; preserve Q-F | decided | User | “继续下一步” follows the R49 explicit pilot recommendation; recovery reiterates continuation | Only deterministic research checks and support/report checkpoint; no formal selection or model effects claimed |
 | N2-R final Need confirmation | Select N2-R, retain Q-F, accept the complete five checks and three listed residual pressures | Form ValidatedNeed and prepare v1b handoff | decided | User | Exact replies “选择 N2-R，Q-F 保留备选，进入需求确认” and “确认5项检查，接受3项待验事项，形成ValidatedNeed并准备移交”; canonical Human intent artifact in architecture | Seven scientific gaps persist; Q-F viable alternative; no experiment, novelty or topic acceptance |
+| R52 scientific scope and slice | S1 protocol-response, S2 state/verification boundary, or S3 cost frontier | Recommend S1 primary with S2 diagnostic/alternative; retain Q-F | proposed | User | Complete canonical R52 dossier and exact pending choice question; no reply inferred | N2 profile and N5 slice authority remain absent; no model/paid execution |
 | Project placement | Product Feature or research-operation tracking | F-000, deferred triage; no product capability claimed | proposed | User if later product placement is needed | This goal operates research rather than changing My-Researcher | Does not block authorized discovery |
 
 ### Assumptions
@@ -178,18 +179,27 @@
 - Verification: V-gap-selection-decision, V-R51-handoff; exact intent bytes/checks/refs, candidate/ValidatedNeed/bundle readback, current stage projection, unchanged framework/Q-F and report verification.
 - Recovery: Root alone owns API/report/task writes. Full Human intent and canonical support references are in architecture; no new model/provider jobs or v1b question/slice/value acceptance occurs here.
 
-### Phase 12 — v1b question contract and slice formation (provisional)
+### Phase 12 — v1b scientific contract and slice preparation
 
-- Outcome: A concrete first-paper scientific question, its comparison and falsifiers, research slice, and a reviewable value/feasibility assessment.
-- Approach: Start with the published N2-R bundle through the canonical v1b intake; recover current contracts before fixing the bounded route. Preserve Q-F, all residual pressures and strong baselines. This is the next scientific unit, not a completed result of Phase11.
-- Dependencies: Phase11 canonical handoff; a later continuation and the current v1b contract/gate requirements.
-- Verification: V-v1b-question-contract; model replay additionally requires V-reader-replay-contract and its own execution boundary.
-- Recovery: Stop at any researcher-owned gate with concrete material ready; do not treat a bundle publication or a generic continuation as substantive question/value acceptance.
+- Outcome: A reviewable N2-R scientific question contract and substantive slice comparison, with strong baselines, metrics, falsifiers and conditional paper-value assessment, plus the actual v1b intake/frontier.
+- Approach: Verify the published bundle and perform eligible deterministic intake; independently audit strongest near-neighbors and experimental identification. Prepare complete constraint-profile/slice/question drafts before presenting any required Human decision. Existing N2-R Need and Q-F viable-alternative authority are preserved.
+- Dependencies: Phase11 handoff and the user's explicit request to form the question contract/slice and assess first-paper increment. No constraint-profile acceptance or particular slice choice is inferred from that instruction.
+- Exit criteria: A16 holds, or a complete concrete dossier is ready at the exact researcher-owned gate. Formal N4/N6/N7/N8 admission is claimed only if all intervening authority requirements are actually met.
+- Verification: V-v1b-question-contract, V-R52-recovery; current workflow/hashes, actual text/semantic boundary, independent source/design review, measurable contrasted claims and outcomes, canonical exact draft recovery and report/task consistency.
+- Recovery: Root owns canonical APIs, report and task. Prior/design reviewers each own one separate temporary JSON until archival verification. No model/provider/paid experiment, framework edit or topic promotion.
+
+### Phase 13 — accepted profile/slice to formal question and value (provisional)
+
+- Outcome: Researcher-accepted constraint profile and slice selection followed by formally admitted question materials and truthful next question/value gate.
+- Approach: Recover the exact R52 researcher response, current N1 handoff and authoritative node contracts. Record only accepted profile/selection content; carry the new prior pressure and all unresolved gaps. Produce N3/N4/N6/N7/N8 outputs only when the intervening Human and runtime-provenance gates actually allow them. A generic support artifact is never a runtime-verified draft or Human decision.
+- Dependencies: Exact researcher decision on the concrete R52 dossier and current official option/contract guards; no particular choice is pre-filled.
+- Verification: V-v1b-profile-slice-decision and V-v1b-formal-question; actual model execution additionally requires V-reader-replay-contract and its explicit run boundary.
+- Recovery: R52 canonical artifact and N1 handoff/trace IDs. If a material generated option or question differs from the reviewed draft, present that concrete change before treating old approval as authority.
 
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: Through Phase 11 exact N2-R Need confirmation and v1b input publication, final five-check/three-risk Human acceptance, report/task verification and checkpoint. Q-F remains a viable alternative. Phase12 is a provisional next unit; no v1b question/slice/value acceptance, novelty/立项, neural/provider execution or renewed unattended Goal is authorized by this confirmation.
+- Authorized boundary: Through Phase12 scientific contract/slice/value preparation and eligible non-provider v1b intake under the latest explicit continuation, including independent review, canonical support/report and task checkpoint. Exact constraint-profile acceptance, slice selection, question/value acceptance, novelty/立项 and model/provider execution are separate researcher decisions; no renewed unattended Goal.
 - [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
 - [x] Design: Canonical owner and evidence-authority boundaries are in `02-architecture.md`.
 - [x] Route: The current discovery phase has bounded outputs, review, exit and recovery criteria.
@@ -221,3 +231,5 @@
 - Phase 10 closed: The readable v2 fixture has48 views/12 live pairs/24 controls, each16 sources/10 positive Support/6 negated proposals; the query has one legal witness, while all anchors have two distinct-answer positive chains. The query-blind v1 shortcut was repaired. Strict reference execution and an independent non-importing reconstruction verify unchanged positive relations/query witness, degree/global8/anchor2 paths, EER2/1 and live reconvergence1→0. Score/negation confounds, natural-text/actual-reader effects, statistical inference and novelty remain untested. Cache and online-projection contracts are explicit but not yet executed by an actual reader runner. Four exact exports and one critic packet were archived/read back; no model experiment or Human selection occurred.
 
 - Phase 11 closed: Exact final Human confirmation creates N2-R ValidatedNeed `validated_need_0621cb7d-abe3-4b10-938e-02513fe14aef`; all five checks and three accepted residual refs are recoverable from the 3911-byte Human intent. One versioned bundle `v1b_input_bundle_5a0e9e8e-3a2d-42f3-b571-29a69a1a90f9` carries seven gaps and three risk refs. Gap-selection is decided by adapted Human authority, Q-F remains viable, and question_contract is the next required kind. No current question checkpoint, formal value disposition, model experiment, confirmed innovation or topic promotion is claimed.
+
+- Phase 12 preparation closed: R52 contains a concrete scientific contract, three substantive slices, strong-baseline and estimand/falsifier/value matrices, eight bounded primary-source scopes, two exact independent reviews and a final design wording audit. N1 intake is admitted after a documented frozen-source-kind correction; N2 profile acceptance is the actual next node. S1 is advisory priority, S2 diagnostic/alternative and S3 reserve. The concrete Human question is pending. No N2/N5 acceptance, formal N4/N6/N7/N8 admission, realized effect/increment, novelty or model execution is claimed.
