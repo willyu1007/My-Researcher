@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { PaperImplementationTopicContextService } from '../services/paper-implementation-topic-context-service.js';
 import type {
   BootstrapImplementationProjectRequest,
   CreatePaperImplementationCoreMotiveHandoffRequest,
@@ -152,6 +153,7 @@ function handleError(reply: FastifyReply, error: unknown) {
 export interface PaperImplementationControllerDependencies {
   intakeBootstrap: PaperImplementationIntakeBootstrapService;
   topicHandoff?: PaperImplementationTopicHandoffService;
+  topicContext?: PaperImplementationTopicContextService;
   coreMotiveHandoff?: PaperImplementationCoreMotiveHandoffService;
   evidenceBoardHandoff?: PaperImplementationEvidenceBoardHandoffService;
   validationCycleHandoff?: PaperImplementationValidationCycleHandoffService;
@@ -185,6 +187,7 @@ export interface PaperImplementationControllerDependencies {
 export class PaperImplementationController {
   private readonly intakeBootstrap: PaperImplementationIntakeBootstrapService;
   private readonly topicHandoff?: PaperImplementationTopicHandoffService;
+  private readonly topicContext?: PaperImplementationTopicContextService;
   private readonly coreMotiveHandoff?: PaperImplementationCoreMotiveHandoffService;
   private readonly evidenceBoardHandoff?: PaperImplementationEvidenceBoardHandoffService;
   private readonly validationCycleHandoff?: PaperImplementationValidationCycleHandoffService;
@@ -217,6 +220,7 @@ export class PaperImplementationController {
   constructor(dependencies: PaperImplementationControllerDependencies) {
     this.intakeBootstrap = dependencies.intakeBootstrap;
     this.topicHandoff = dependencies.topicHandoff;
+    this.topicContext = dependencies.topicContext;
     this.coreMotiveHandoff = dependencies.coreMotiveHandoff;
     this.evidenceBoardHandoff = dependencies.evidenceBoardHandoff;
     this.validationCycleHandoff = dependencies.validationCycleHandoff;
@@ -349,6 +353,15 @@ export class PaperImplementationController {
     } catch (error) {
       return handleError(reply, error);
     }
+  };
+
+  getTopicContext = async (
+    request: ParamsRequest<{ implementation_project_id: string }>, reply: FastifyReply,
+  ) => {
+    try {
+      if (!this.topicContext) throw new AppError(503, 'INTERNAL_ERROR', 'Topic context resolver is unavailable.');
+      return reply.send(await this.topicContext.get(request.params.implementation_project_id));
+    } catch (error) { return handleError(reply, error); }
   };
 
   getProject = async (

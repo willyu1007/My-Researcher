@@ -133,6 +133,33 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /paper-implementation/projects/{implementation_project_id}/topic-context:
+    get:
+      operationId: getPaperImplementationTopicContext
+      summary: Resolve source-bound topic restrictions for downstream research planning.
+      description: |
+        Pure read of the existing intake and its exact frozen promotion input. Missing prohibited
+        claims are restored from the referenced question contract in a derived consumer context.
+        Source lineage must match; original intake, bridge, decisions and hashes remain unchanged.
+        The CoreMotive consumer uses the same resolver. No provider call or durable write occurs.
+      tags: [paper-implementation-handoff]
+      parameters:
+        - name: implementation_project_id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Effective topic context with frozen source provenance, distinct from immutable intake.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaperImplementationResolvedTopicContext'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
   /paper-implementation/core-motive-handoffs:
     post:
       operationId: createPaperImplementationCoreMotiveHandoff
@@ -9299,6 +9326,26 @@ components:
           nullable: true
         legacy_ref:
           $ref: '#/components/schemas/JsonObject'
+
+    PaperImplementationResolvedTopicContext:
+      type: object
+      additionalProperties: false
+      required: [implementation_project_id, intake_snapshot_id, promotion_input_snapshot_id, promotion_input_snapshot_hash, intake_working_copy_payload_hash, source_contract_ref, resolution_mode, restored_prohibited_claims, working_copy_payload, working_copy_payload_hash]
+      properties:
+        implementation_project_id: {type: string}
+        intake_snapshot_id: {type: string}
+        promotion_input_snapshot_id: {type: string}
+        promotion_input_snapshot_hash: {type: string}
+        intake_working_copy_payload_hash: {type: string}
+        source_contract_ref:
+          $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+        resolution_mode: {type: string, const: frozen_question_contract}
+        restored_prohibited_claims:
+          type: array
+          items: {type: string}
+        working_copy_payload:
+          $ref: '#/components/schemas/PaperImplementationTopicHandoffSemanticContext'
+        working_copy_payload_hash: {type: string}
 
     PaperImplementationTopicHandoffRequest:
       type: object

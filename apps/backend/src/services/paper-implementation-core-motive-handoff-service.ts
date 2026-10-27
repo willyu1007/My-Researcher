@@ -19,6 +19,7 @@ import type {
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 
 import { AppError } from '../errors/app-error.js';
+import type { PaperImplementationTopicContextService } from './paper-implementation-topic-context-service.js';
 import type { PaperImplementationMotiveRepository } from '../repositories/paper-implementation-motive.repository.js';
 import type { PaperImplementationRepository } from '../repositories/paper-implementation.repository.js';
 import { stableStringify } from './literature-content-processing-utils.js';
@@ -47,6 +48,7 @@ export interface PaperImplementationCoreMotiveHandoffServiceOptions {
   proposalRuntime: ProposalRuntime;
   motiveService: MotiveService;
   traceKernel: TraceKernel;
+  topicContext?: Pick<PaperImplementationTopicContextService, 'get'>;
 }
 
 interface OwnerContext {
@@ -333,9 +335,15 @@ export class PaperImplementationCoreMotiveHandoffService {
         'CoreMotive bootstrap requires an active, fresh ImplementationProject and intake snapshot.',
       );
     }
+    const context = await this.options.topicContext?.get(implementationProjectId);
     return {
       project,
-      snapshot,
+      // Only the consumer view changes; persisted intake identity/hash and source handoff stay intact.
+      snapshot: context ? {
+        ...snapshot,
+        working_copy_payload: context.working_copy_payload,
+        working_copy_payload_hash: context.working_copy_payload_hash,
+      } : snapshot,
       literatureRefs: snapshot.source_refs.filter((ref) => this.isLiteratureRef(ref)),
     };
   }

@@ -19,6 +19,7 @@ import type {
 
 import { AppError } from '../errors/app-error.js';
 import { InMemoryPaperImplementationRepository } from '../repositories/in-memory-paper-implementation-repository.js';
+import { resolvePaperImplementationTopicContext } from './paper-implementation-topic-context-service.js';
 import type {
   PaperImplementationBootstrapPersistence,
   PaperImplementationBootstrapResult,
@@ -32,6 +33,40 @@ import type {
 } from './topic-selection-v1c-downstream-feedback-recheck-service.js';
 
 const NOW = '2026-05-20T00:00:00.000Z';
+
+test('topic context restores frozen prohibited claims without rewriting the admitted intake', async () => {
+  const { service } = makeSubject();
+  const { intake_snapshot: intake } = await service.bootstrapProject({
+    paper_project_bridge_id: 'paper_project_bridge_001',
+    bridge_payload_hash: 'bridge_payload_hash_001',
+  });
+  intake.source_refs.push(ref('topic_question_contract', 'contract_001'));
+  const before = structuredClone(intake);
+  const claims = ['Do not implement the entire thesis.', 'No universal set advantage.', 'A standard join is not new.'];
+  const source = {
+    promotion_input_snapshot_id: intake.promotion_input_snapshot_id,
+    promotion_input_snapshot_hash: intake.promotion_input_snapshot_hash,
+    title_card_id: intake.title_card_id,
+    topic_package_id: intake.topic_package_id,
+    package_version: intake.package_version,
+    contract_ref: ref('topic_question_contract', 'contract_001'),
+    prohibited_claims: claims,
+  };
+  const resolved = resolvePaperImplementationTopicContext(intake, source);
+  for (const claim of claims) assert.ok(resolved.working_copy_payload.prohibited_claims.includes(claim));
+  assert.deepEqual(resolved.restored_prohibited_claims, claims);
+  assert.deepEqual(intake, before);
+  assert.deepEqual(resolved.working_copy_payload.conditions, intake.working_copy_payload.conditions);
+  assert.throws(() => resolvePaperImplementationTopicContext(intake, {
+    ...source, promotion_input_snapshot_hash: 'another-snapshot',
+  }), /lineage/);
+  assert.throws(() => resolvePaperImplementationTopicContext(intake, {
+    ...source, contract_ref: { ...source.contract_ref, version_id: 'another-version' },
+  }), /lineage/);
+  assert.throws(() => resolvePaperImplementationTopicContext(intake, {
+    ...source, contract_ref: { ...source.contract_ref, ref_type: 'evidence_unit' },
+  }), /lineage/);
+});
 
 function ref(
   refType: string,

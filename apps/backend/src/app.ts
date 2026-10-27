@@ -321,6 +321,7 @@ import { PaperImplementationScientificContinuationOwnerStateReader } from './ser
 import { PaperImplementationScientificContinuationService } from './services/paper-implementation-scientific-continuation-service.js';
 import { PaperImplementationCoreMotiveBootstrapProposalService } from './services/paper-implementation-core-motive-bootstrap-proposal-service.js';
 import { PaperImplementationCoreMotiveHandoffService } from './services/paper-implementation-core-motive-handoff-service.js';
+import { PaperImplementationTopicContextService, type PaperImplementationTopicScopeReader } from './services/paper-implementation-topic-context-service.js';
 import { PaperImplementationEvidenceBoardHandoffService } from './services/paper-implementation-evidence-board-handoff-service.js';
 import { PaperImplementationValidationCycleHandoffService } from './services/paper-implementation-validation-cycle-handoff-service.js';
 import { PaperImplementationValidationCyclePlanningRuntimeService } from './services/paper-implementation-validation-cycle-planning-runtime-service.js';
@@ -478,6 +479,7 @@ export type BuildAppOptions = {
   experimentFoundationV2ExecutionAuthorizationEnabled?: () => boolean;
   backgroundWorkEnabled?: boolean;
   paperImplementationBridgeService?: TopicSelectionPaperProjectBridgeHandoffProvider;
+  paperImplementationPromotionInputReader?: PaperImplementationTopicScopeReader;
   paperImplementationDownstreamFeedbackService?: PaperImplementationDownstreamFeedbackService;
 };
 
@@ -1516,6 +1518,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     paperProjectBridgeService: topicSelectionV1cPaperProjectBridgeService,
     recheckRiskMemoryService: topicSelectionRecheckRiskMemoryService,
   });
+  const paperImplementationTopicContextService = new PaperImplementationTopicContextService({
+    projectRepository: paperImplementationRepository,
+    promotionInput: options.paperImplementationPromotionInputReader ?? topicSelectionV1cPromotionInputService,
+  });
   const paperImplementationIntakeBootstrapService = new PaperImplementationIntakeBootstrapService({
     repository: paperImplementationRepository,
     paperProjectBridgeService: options.paperImplementationBridgeService
@@ -1769,6 +1775,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       proposalRuntime: paperImplementationCoreMotiveBootstrapProposalService,
       motiveService: paperImplementationMotiveEvidenceBoardService,
       traceKernel: paperImplementationTraceKernelService,
+      topicContext: paperImplementationTopicContextService,
     });
   const paperImplementationMotiveEvolutionAgentOrchestratorService =
     new TopicSelectionAgentOrchestratorService({
@@ -1900,6 +1907,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       coordinator: paperImplementationRunCoordinatorService,
     });
   const paperImplementationController = new PaperImplementationController({
+    topicContext: paperImplementationTopicContextService,
     intakeBootstrap: paperImplementationIntakeBootstrapService,
     topicHandoff: paperImplementationTopicHandoffService,
     coreMotiveHandoff: paperImplementationCoreMotiveHandoffService,

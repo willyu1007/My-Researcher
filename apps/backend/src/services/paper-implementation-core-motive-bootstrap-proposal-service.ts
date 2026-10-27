@@ -91,6 +91,9 @@ export class PaperImplementationCoreMotiveBootstrapProposalService {
     const bootstrapKey = sha256Text(stableStringify({
       implementation_project_id: project.implementation_project_id,
       intake_snapshot_hash: snapshot.intake_snapshot_hash,
+      ...(snapshot.source_handoff.working_copy_payload_hash
+        && snapshot.working_copy_payload_hash !== snapshot.source_handoff.working_copy_payload_hash
+        ? { resolved_topic_context_hash: snapshot.working_copy_payload_hash } : {}),
       bootstrap_profile_version: CORE_MOTIVE_BOOTSTRAP_PROFILE_VERSION,
     }));
     const suffix = bootstrapKey.slice(0, 32);

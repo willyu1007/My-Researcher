@@ -246,6 +246,11 @@ export async function registerPaperImplementationRoutes(
     controller.createValidationCycleHandoff,
   );
   fastify.get(
+    '/paper-implementation/projects/:implementation_project_id/topic-context',
+    { schema: implementationProjectParams },
+    controller.getTopicContext,
+  );
+  fastify.get(
     '/paper-implementation/projects/:implementation_project_id',
     { schema: implementationProjectParams },
     controller.getProject,

@@ -1162,13 +1162,28 @@ test('CoreMotive handoff route creates, replays, and exposes the T-139 validatio
   const runtimeRepository = new InMemoryPaperImplementationRuntimeRepository();
   const coordinatorRepository = new InMemoryPaperImplementationCoordinatorRepository();
   const gateway = new StubCoreMotiveBootstrapGateway();
+  const handoff = makeBridgeHandoff();
+  const contractRef = ref('topic_question_contract', 'contract_001', 'v1');
+  handoff.source_refs.push(contractRef);
+  const prohibitedClaims = ['No full thesis implementation.', 'No universal retrieval advantage.', 'A standard join is not new.'];
   const app = buildApp({
     paperImplementationRepository: projectRepository,
     paperImplementationMotiveRepository: motiveRepository,
     paperImplementationTraceRepository: traceRepository,
     paperImplementationRuntimeRepository: runtimeRepository,
     paperImplementationCoordinatorRepository: coordinatorRepository,
-    paperImplementationBridgeService: new StubBridgeService(),
+    paperImplementationBridgeService: new StubBridgeService(handoff),
+    paperImplementationPromotionInputReader: { getPromotionInputSnapshot: async () => ({
+      promotion_input_snapshot_id: handoff.promotion_input_snapshot_id,
+      promotion_input_snapshot_hash: handoff.promotion_input_snapshot_hash,
+      title_card_id: handoff.bridge.title_card_id,
+      topic_package_id: handoff.topic_package_id,
+      package_version: handoff.package_version,
+      topic_question_contract_ref: contractRef,
+      package_draft_input_snapshot: {
+        question_contract: { topic_question_contract_id: contractRef.ref_id, prohibited_claims: prohibitedClaims },
+      },
+    }) },
     paperImplementationCoreMotiveBootstrapLlmGateway: gateway,
   });
   try {
@@ -1183,6 +1198,10 @@ test('CoreMotive handoff route creates, replays, and exposes the T-139 validatio
     assertStatus(bootstrap, 201);
     const projectId = (bootstrap.json() as BootstrapImplementationProjectResponse)
       .implementation_project.implementation_project_id;
+    const context = await app.inject({ method: 'GET', url: `/paper-implementation/projects/${projectId}/topic-context` });
+    assertStatus(context, 200);
+    assert.deepEqual(context.json().working_copy_payload.prohibited_claims, prohibitedClaims);
+    assert.equal(gateway.calls.length, 0);
     const command = {
       method: 'POST' as const,
       url: '/paper-implementation/core-motive-handoffs',
