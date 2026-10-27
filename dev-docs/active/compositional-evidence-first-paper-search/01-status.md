@@ -7,8 +7,8 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 ## Progress
 
 - State: in-progress
-- Current phase: Phase 15 complete — N10 draft package and N11 v1c handoff admitted with warnings; v1b run_complete=true, independent package audit pass_with_limits
-- Next step: Prepare v1c promotion-review inputs, required four-role bounded support and gate from the actual published bundle. Preserve D1 as the first substantive research gate and lift same-reader unfiltered/competent conditional obligations into named execution arms before any later run. This run has not prepared v1c snapshot/support/gate or recorded a Human promotion decision; do not repeat completed v1b nodes based on the stale owner transition. Original/framework, S1, S2 and Q-F remain preserved; achieved novelty, actual-reader effects and model/cost execution are unconfirmed.
+- Current phase: Phase 16 complete — D1 source-auditable material and named execution/statistics specification; independent pass_with_limits reviews, no model run
+- Next step: Carry the R56 D1/material and frozen execution-specification evidence into Phase17 v1c promotion-review preparation from the unchanged N11 bundle; follow the actual four-role support/mini-check/gate before any exact Human decision. Do not repeat completed v1b nodes. Actual reader/caller runtime, weights, full-history delivery and per-request capacity are separately unverified; do not infer run authority from this preparation. Doctoral framework, S1, S2 and Q-F remain preserved; effect, knowledge increment and topic acceptance are unconfirmed.
 - Blocker: none
 
 ## Done when
@@ -40,3 +40,5 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 - [x] A18: Exact six-check question acceptance, two independent current-prior/value reviews, substantive first-paper value judgement and actual N8/N9 authority are recoverable. The recommendation, known component overlap, conditional knowledge target, first stop gate and truthful N10 frontier are explicit, without claiming achieved innovation or new risk/cost acceptance.
 
 - [x] A19: Actual N10 package and N11 handoff preserve the conditional knowledge target, D1 stop gate, metrics and prior/strong-baseline obligations; independent field-level audit, exact canonical recovery and true v1b-complete/v1c-preparation frontier are recorded. A ready draft is not a runner, achieved contribution or Human promotion.
+
+- [x] A20: D1 public texts preserve true Support, all legal witnesses and source-proof invariants while changing declared proposal structure; named strong baselines, pinned model, budget, failure and statistics specifications, tokenizer-only checks and two exact independent reviews are canonically recoverable. Actual runtime, model effect, novelty and Human promotion remain separate.

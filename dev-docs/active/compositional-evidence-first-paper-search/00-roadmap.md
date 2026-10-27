@@ -24,6 +24,8 @@
 
 - The latest “按照规划继续” authorizes the planned N10 research-package draft, eligible N11 packaging handoff and their completeness/recovery checks. This completes v1b; it does not provide a Human promotion, new risk acceptance or model/cost execution decision.
 
+- The latest “继续完成提到的两项工作” authorizes D1 source-auditable material construction/audit and a named model/protocol/budget/statistics specification before v1c preparation. This refines the current research-start route, not an actual model/provider run or Human promotion.
+
 ### Out of scope
 
 - Application development, training, paid provider calls, large corpus acquisition or topic promotion. Formal Need confirmation is included only to the exact extent of the researcher’s R51 answer.
@@ -58,6 +60,7 @@
 | R53 question-contract review | Advance to value assessment, revise or hold the concrete six-check packet | Accept six checks and enter formal value assessment | decided | User | Exact answer “接受六项审阅，进入正式价值评估”; decision b796d695… against unchanged target/packet | Design and limits accepted; no effect, novelty,立项 or cost authority |
 | R54 first-paper value | Advance to package, refine, recheck, park or drop | Conditional advance_to_package; D1 first stop gate, narrower knowledge target and stronger baselines | decided | Canonical N9 deterministic rule over N8; scientific value judgement remains qualified | Actual N8/N9 admitted_with_warnings; current_value current; two independent advisory reviewers agree within limited source scopes | Planning value supported; achieved knowledge increment and priority remain unknown. R55 records the subsequent package/handoff completion |
 | R55 package continuation | Materialize the qualified package and eligible handoff or stop at value | Complete N10/N11 and audit actual carried fields | decided | User continuation; deterministic native gates | “按照规划继续”; package9af83a46… and bundle80bc3aba…; independent pass_with_limits | v1b complete; v1c preparation is next. Additional baseline obligations are carried in risks/memo, not yet executable rows; no Human promotion inferred |
+| R56 substantive preparation | Do v1c ceremony first or complete the two scientific preparation obligations | Build/audit D1 and freeze named execution/statistics specifications first; carry both into later v1c review | decided | User | “继续完成提到的两项工作”; independent material/specification reviews and exact archival recovery | No actual inference, achieved novelty or Human promotion; frozen N7/N10 unchanged |
 | Project placement | Product Feature or research-operation tracking | F-000, deferred triage; no product capability claimed | proposed | User if later product placement is needed | This goal operates research rather than changing My-Researcher | Does not block authorized discovery |
 
 ### Assumptions
@@ -224,18 +227,27 @@
 - Verification: V-research-package; V-reader-replay-contract only in a later specifically authorized execution unit.
 - Recovery: N9 handoff/trace and value support refs in architecture; retain S2 and Q-F and follow any actual guard failure.
 
-### Phase 16 — v1c promotion-review preparation (provisional)
+### Phase 16 — D1 material and named execution specification
+
+- Outcome: Positive-text, source-auditable paired D1 materials preserving Support/all legal witnesses while changing declared P/specific approximate P_hat; named actual-reader sequence/set/conditional/unfiltered arms with model, information/state, budget, failure and statistical contracts.
+- Approach: Root owns final maintained Desktop assets, APIs, report and task; one independent reviewer owns its D1 public-text reconstruction packet and another its execution-contract packet. No worker edits final assets or product state. Exact reviews/materials/checkers/results are archived through a generic advisory support artifact, without rewriting frozen N7/N10 or claiming runtime authority.
+- Dependencies: Phase15 package and explicit latest two-work instruction. No v1c snapshot or model execution is needed for these preparation results.
+- Exit criteria: A20 holds. D1 material and tokenizer/budget feasibility are distinguished from actual caller/reader conformance and achieved contribution. All remaining runtime and scientific release gates are explicit.
+- Verification: V-D1-execution-spec; exact canonical asset/review recovery and unchanged original/framework/Need/package lineage; report/task consistency. V-reader-replay-contract remains a later specifically authorized execution unit.
+- Recovery: R56 support and final maintained assets in architecture. Never truncate strong history, hide a failed unit, replace a model silently or treat a synthetic join construction as innovation.
+
+### Phase 17 — v1c promotion-review preparation (provisional)
 
 - Outcome: A concrete promotion input, support dossier/argument mini-check and actual gate, ready for an exact researcher decision only if the returned policy allows it.
 - Approach: Recover the N11 bundle, create the canonical v1c snapshot, then use the required four-role bounded Debate because accepted-risk/material-finding refs are present. Preserve every finding/ref and independently specify advisory early checks. Do not use the risk-free default or infer a Human condition/owner/decision. Read the returned gate before presenting a decision.
-- Dependencies: Phase15 published bundle; no v1c preparation or promotion has run in this checkpoint. D1 and runner contracts remain future substantive work, not fabricated mini-check evidence.
+- Dependencies: Phase15 published bundle plus Phase16 D1/specification support; no v1c preparation or promotion has run. D1 is a material result, not reader/effect evidence; actual runtime remains unverified.
 - Verification: V-promotion-review-preparation; a paid/provider execution unit remains separately authorized and scoped.
 - Recovery: Published bundle, N10/N11 traces and package audit in architecture; actual gate may require refinement or hold rather than promotion.
 
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: Through Phase15 N10 research-package draft, eligible N11 handoff, independent completeness review and canonical/report/task recovery under “按照规划继续”. Phase16 remains the next bounded unit; no v1c promotion/Human conditions, achieved novelty, model/provider/cost execution or renewed unattended Goal is approved.
+- Authorized boundary: Through Phase16 D1 material construction/audit, named execution/statistics specification, independent reviews and canonical/report/task recovery under “继续完成提到的两项工作”. Phase17 v1c preparation remains provisional; no Human promotion/conditions, achieved novelty, actual model/provider/cost execution or renewed unattended Goal is approved.
 - [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
 - [x] Design: Canonical owner and evidence-authority boundaries are in `02-architecture.md`.
 - [x] Route: The current discovery phase has bounded outputs, review, exit and recovery criteria.
@@ -274,4 +286,6 @@
 
 - Phase 14 closed: exact six-check advance was recorded against unchanged hashes, then runtime-admitted N8 and deterministic N9 produced ready_with_accepted_risk:advance_to_package. Two independent reviews plus root primary checks corrected C2RAG-v1/current-CS-RAG-v2 coverage and added the direct conditional-verification neighbor. Known binding/noise/joint-scoring functions are excluded from novelty; D1 is the first stop gate, and actual-reader unfiltered/competent conditional references are explicit. A18 holds; N10 is the actual next node, while effects, achieved increment, model/cost execution and topic promotion remain unconfirmed. Phase15 is provisional; task remains in progress.
 
-- Phase 15 closed: N10 package and N11 bundle handoff each returned201/admitted_with_warnings; N11 stop_v1b_complete, run_complete=true. Independent field-level audit is pass_with_limits/no material finding: core target/D1/metrics/risks carried, but additional unfiltered/conditional baselines remain explicit obligations in key_risks/memo rather than new main execution rows. Exact review/native recovery and reading export agree. A19 holds; Phase16 v1c preparation is provisional, no Human promotion or model run occurred, and the overall task stays in progress.
+- Phase 15 closed: N10 package and N11 bundle handoff each returned201/admitted_with_warnings; N11 stop_v1b_complete, run_complete=true. Independent field-level audit is pass_with_limits/no material finding: core target/D1/metrics/risks carried, but additional unfiltered/conditional baselines remain explicit obligations in key_risks/memo rather than new main execution rows. Exact review/native recovery and reading export agree. A19 holds; then-provisional v1c preparation is now Phase17 after the authorized D1/specification unit, no Human promotion or model run occurred, and the overall task stays in progress.
+
+- Phase 16 closed: D1 has20 nested positive-text views over2 alias motifs, with public-only reconstruction and an independently verified label-dependence repair. Support/all legal witnesses and within-stratum source proof/EER invariants hold; raw reconvergence1/3→0 and J-local P_hat response differ from L/exact erasure. Named model/protocol/state/failure/statistics specification and pinned-tokenizer/budget audit pass with explicit runtime limits. A20 holds; no model weights/calls/fees, achieved innovation or Human promotion. Phase17 is provisional; task remains in progress.
