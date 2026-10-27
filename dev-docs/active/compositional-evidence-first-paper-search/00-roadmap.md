@@ -20,6 +20,8 @@
 
 - The exact R52 response “接受约束，S1 优先，S2 作消解对照与备选（建议）” authorizes the reviewed constraints, S1 choice and formal question preparation. S2 and Q-F remain viable alternatives. It does not answer the subsequently generated six-check question-contract review or approve effect, novelty,立项 or fees.
 
+- The subsequent exact answer “接受六项审阅，进入正式价值评估” authorizes the concrete R53 question-contract advance and formal value/disposition unit. It preserves all six limits, the doctoral framework, S2 and Q-F; effect, novelty,立项 and model/cost execution are not accepted.
+
 ### Out of scope
 
 - Application development, training, paid provider calls, large corpus acquisition or topic promotion. Formal Need confirmation is included only to the exact extent of the researcher’s R51 answer.
@@ -51,7 +53,8 @@
 | N2-R bounded text pilot | Keep only a symbolic proposal or materialize auditable text and reference traces | Complete stimuli/reference preparation with one independent design audit; preserve Q-F | decided | User | “继续下一步” follows the R49 explicit pilot recommendation; recovery reiterates continuation | Only deterministic research checks and support/report checkpoint; no formal selection or model effects claimed |
 | N2-R final Need confirmation | Select N2-R, retain Q-F, accept the complete five checks and three listed residual pressures | Form ValidatedNeed and prepare v1b handoff | decided | User | Exact replies “选择 N2-R，Q-F 保留备选，进入需求确认” and “确认5项检查，接受3项待验事项，形成ValidatedNeed并准备移交”; canonical Human intent artifact in architecture | Seven scientific gaps persist; Q-F viable alternative; no experiment, novelty or topic acceptance |
 | R52 scientific scope and slice | S1 protocol-response, S2 state/verification boundary, or S3 cost frontier | S1 primary; S2 diagnostic/viable alternative, S3 reserve; retain Q-F | decided | User | Exact reply “接受约束，S1 优先，S2 作消解对照与备选（建议）”; actual N2 profile and N5 selection refs in architecture | N2–N7 admitted; no question-review, effect, novelty or paid/model acceptance inferred |
-| R53 question-contract review | Advance to value assessment, revise or hold the concrete six-check packet | Present the N7 contract with proxies, competing explanations, falsifiers, claim ceiling and trace limits | proposed | User | Pending question_contract checkpoint a586638a…; target/packet hashes in architecture | Do not infer an advance from prior profile/S1 acceptance or empty policy issues |
+| R53 question-contract review | Advance to value assessment, revise or hold the concrete six-check packet | Accept six checks and enter formal value assessment | decided | User | Exact answer “接受六项审阅，进入正式价值评估”; decision b796d695… against unchanged target/packet | Design and limits accepted; no effect, novelty,立项 or cost authority |
+| R54 first-paper value | Advance to package, refine, recheck, park or drop | Conditional advance_to_package; D1 first stop gate, narrower knowledge target and stronger baselines | decided | Canonical N9 deterministic rule over N8; scientific value judgement remains qualified | Actual N8/N9 admitted_with_warnings; current_value current; two independent advisory reviewers agree within limited source scopes | Planning value supported; achieved knowledge increment and priority remain unknown. N10 is next, not yet executed |
 | Project placement | Product Feature or research-operation tracking | F-000, deferred triage; no product capability claimed | proposed | User if later product placement is needed | This goal operates research rather than changing My-Researcher | Does not block authorized discovery |
 
 ### Assumptions
@@ -200,18 +203,27 @@
 - Verification: V-v1b-profile-slice-decision and V-v1b-formal-question; actual model execution additionally requires V-reader-replay-contract and its explicit run boundary.
 - Recovery: R52 canonical artifact and N1 handoff/trace IDs. If a material generated option or question differs from the reviewed draft, present that concrete change before treating old approval as authority.
 
-### Phase 14 — question review to formal value assessment (provisional)
+### Phase 14 — question review to formal value assessment
 
 - Outcome: An exact researcher question-review decision and, if advance is authorized, a formally assessed first-paper value/increment disposition with the actual next gate.
 - Approach: Recover the current checkpoint/hash and the six review checks; record only the supplied Human decision. Then inspect the current continuation/runtime contract before assessing substantive value against the strongest neighbors and reduction/null alternatives. A passed design gate is not achieved knowledge increment.
-- Dependencies: Exact R53 question-review answer; no response is currently recorded. Model/sample/cost execution remains separately scoped.
+- Dependencies: Exact R53 question-review advance is now recorded; unchanged N7 authority and current runtime/semantic guards passed. Model/sample/cost execution remains separately scoped.
+- Exit criteria: A18 holds; exact Human review, source-bound value reasoning, canonical N8/N9 disposition and truthful next frontier are recoverable.
 - Verification: V-question-review-value; original framework, Q-F and all scientific limits remain preserved.
 - Recovery: N7 handoff, question-contract checkpoint and native role/trace refs in architecture. A loopback/reject/hold is followed literally; do not force an advance or fabricate an N8 executable frontier.
+
+### Phase 15 — bounded research-package draft (provisional)
+
+- Outcome: A formal draft package carrying the accepted question and qualified value disposition, with a concrete D1 stop gate and strengthened baseline/evidence contract; truthful publication/promotion frontier.
+- Approach: Recover actual N9 handoff, use eligible deterministic N10 and subsequent packaging guards, and verify that the narrow contribution target and new prior pressures survive materialization. Do not silently replace the question, treat model output as a Human promotion decision, or execute a reader/cost unit.
+- Dependencies: Phase14 N9 advance; N10 has not run. D1/actual-reader results are not prerequisites for admitting a research-start package, but their gates must constrain later execution/claims.
+- Verification: V-research-package; V-reader-replay-contract only in a later specifically authorized execution unit.
+- Recovery: N9 handoff/trace and value support refs in architecture; retain S2 and Q-F and follow any actual guard failure.
 
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: Through Phase13 formal question preparation under the exact accepted R52 constraints and S1 choice, including actual N2/N5 authority, N3/N4/N6/N7 guards, independent review and canonical/report/task recovery. The new question-contract decision and subsequent formal value route remain subject to the exact researcher answer and current guards; effect, novelty/立项 and model/provider/cost execution are not approved. No renewed unattended Goal.
+- Authorized boundary: Through Phase14 exact six-check question advance and formal N8/N9 value/disposition under “接受六项审阅，进入正式价值评估”, including independent primary-source/value review and canonical/report/task recovery. This does not approve achieved novelty/立项 or model/provider/cost execution. Phase15 remains the next bounded unit, not executed in this checkpoint; no renewed unattended Goal.
 - [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
 - [x] Design: Canonical owner and evidence-authority boundaries are in `02-architecture.md`.
 - [x] Route: The current discovery phase has bounded outputs, review, exit and recovery criteria.
@@ -247,3 +259,5 @@
 - Phase 12 preparation closed: R52 contains a concrete scientific contract, three substantive slices, strong-baseline and estimand/falsifier/value matrices, eight bounded primary-source scopes, two exact independent reviews and a final design wording audit. N1 intake is admitted after a documented frozen-source-kind correction; N2 profile acceptance is the actual next node. S1 is advisory priority, S2 diagnostic/alternative and S3 reserve. The concrete Human question is pending. No N2/N5 acceptance, formal N4/N6/N7/N8 admission, realized effect/increment, novelty or model execution is claimed.
 
 - Phase 13 closed: exact accepted R52 constraints and S1 priority were recorded through actual Human N2/N5 routes; N3/N4 and the independent four-role N6 runtime/semantic gate passed, followed by N7 materialization. The frame now distinguishes P, approximate P_hat and exact Support and embeds the estimands/units/cost. Native full role outputs and request/result traces recover the formal question without a generic support surrogate. Actual question_contract checkpoint a586638a… is pending researcher review; N8 has not run. A17 holds within this bounded formalization unit; Phase14 remains provisional and the overall task stays in progress.
+
+- Phase 14 closed: exact six-check advance was recorded against unchanged hashes, then runtime-admitted N8 and deterministic N9 produced ready_with_accepted_risk:advance_to_package. Two independent reviews plus root primary checks corrected C2RAG-v1/current-CS-RAG-v2 coverage and added the direct conditional-verification neighbor. Known binding/noise/joint-scoring functions are excluded from novelty; D1 is the first stop gate, and actual-reader unfiltered/competent conditional references are explicit. A18 holds; N10 is the actual next node, while effects, achieved increment, model/cost execution and topic promotion remain unconfirmed. Phase15 is provisional; task remains in progress.
