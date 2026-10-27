@@ -22,6 +22,8 @@
 
 - The subsequent exact answer “接受六项审阅，进入正式价值评估” authorizes the concrete R53 question-contract advance and formal value/disposition unit. It preserves all six limits, the doctoral framework, S2 and Q-F; effect, novelty,立项 and model/cost execution are not accepted.
 
+- The latest “按照规划继续” authorizes the planned N10 research-package draft, eligible N11 packaging handoff and their completeness/recovery checks. This completes v1b; it does not provide a Human promotion, new risk acceptance or model/cost execution decision.
+
 ### Out of scope
 
 - Application development, training, paid provider calls, large corpus acquisition or topic promotion. Formal Need confirmation is included only to the exact extent of the researcher’s R51 answer.
@@ -54,7 +56,8 @@
 | N2-R final Need confirmation | Select N2-R, retain Q-F, accept the complete five checks and three listed residual pressures | Form ValidatedNeed and prepare v1b handoff | decided | User | Exact replies “选择 N2-R，Q-F 保留备选，进入需求确认” and “确认5项检查，接受3项待验事项，形成ValidatedNeed并准备移交”; canonical Human intent artifact in architecture | Seven scientific gaps persist; Q-F viable alternative; no experiment, novelty or topic acceptance |
 | R52 scientific scope and slice | S1 protocol-response, S2 state/verification boundary, or S3 cost frontier | S1 primary; S2 diagnostic/viable alternative, S3 reserve; retain Q-F | decided | User | Exact reply “接受约束，S1 优先，S2 作消解对照与备选（建议）”; actual N2 profile and N5 selection refs in architecture | N2–N7 admitted; no question-review, effect, novelty or paid/model acceptance inferred |
 | R53 question-contract review | Advance to value assessment, revise or hold the concrete six-check packet | Accept six checks and enter formal value assessment | decided | User | Exact answer “接受六项审阅，进入正式价值评估”; decision b796d695… against unchanged target/packet | Design and limits accepted; no effect, novelty,立项 or cost authority |
-| R54 first-paper value | Advance to package, refine, recheck, park or drop | Conditional advance_to_package; D1 first stop gate, narrower knowledge target and stronger baselines | decided | Canonical N9 deterministic rule over N8; scientific value judgement remains qualified | Actual N8/N9 admitted_with_warnings; current_value current; two independent advisory reviewers agree within limited source scopes | Planning value supported; achieved knowledge increment and priority remain unknown. N10 is next, not yet executed |
+| R54 first-paper value | Advance to package, refine, recheck, park or drop | Conditional advance_to_package; D1 first stop gate, narrower knowledge target and stronger baselines | decided | Canonical N9 deterministic rule over N8; scientific value judgement remains qualified | Actual N8/N9 admitted_with_warnings; current_value current; two independent advisory reviewers agree within limited source scopes | Planning value supported; achieved knowledge increment and priority remain unknown. R55 records the subsequent package/handoff completion |
+| R55 package continuation | Materialize the qualified package and eligible handoff or stop at value | Complete N10/N11 and audit actual carried fields | decided | User continuation; deterministic native gates | “按照规划继续”; package9af83a46… and bundle80bc3aba…; independent pass_with_limits | v1b complete; v1c preparation is next. Additional baseline obligations are carried in risks/memo, not yet executable rows; no Human promotion inferred |
 | Project placement | Product Feature or research-operation tracking | F-000, deferred triage; no product capability claimed | proposed | User if later product placement is needed | This goal operates research rather than changing My-Researcher | Does not block authorized discovery |
 
 ### Assumptions
@@ -212,18 +215,27 @@
 - Verification: V-question-review-value; original framework, Q-F and all scientific limits remain preserved.
 - Recovery: N7 handoff, question-contract checkpoint and native role/trace refs in architecture. A loopback/reject/hold is followed literally; do not force an advance or fabricate an N8 executable frontier.
 
-### Phase 15 — bounded research-package draft (provisional)
+### Phase 15 — bounded research-package draft
 
 - Outcome: A formal draft package carrying the accepted question and qualified value disposition, with a concrete D1 stop gate and strengthened baseline/evidence contract; truthful publication/promotion frontier.
 - Approach: Recover actual N9 handoff, use eligible deterministic N10 and subsequent packaging guards, and verify that the narrow contribution target and new prior pressures survive materialization. Do not silently replace the question, treat model output as a Human promotion decision, or execute a reader/cost unit.
-- Dependencies: Phase14 N9 advance; N10 has not run. D1/actual-reader results are not prerequisites for admitting a research-start package, but their gates must constrain later execution/claims.
+- Dependencies: Phase14 N9 advance and the user's explicit planned continuation; actual N10/N11 are now admitted. D1/actual-reader results are not prerequisites for admitting a research-start package, but their gates constrain later execution/claims.
+- Exit criteria: A19 holds; native package/handoff, independent completeness audit and actual v1b-complete frontier agree with the reading export/task.
 - Verification: V-research-package; V-reader-replay-contract only in a later specifically authorized execution unit.
 - Recovery: N9 handoff/trace and value support refs in architecture; retain S2 and Q-F and follow any actual guard failure.
+
+### Phase 16 — v1c promotion-review preparation (provisional)
+
+- Outcome: A concrete promotion input, support dossier/argument mini-check and actual gate, ready for an exact researcher decision only if the returned policy allows it.
+- Approach: Recover the N11 bundle, create the canonical v1c snapshot, then use the required four-role bounded Debate because accepted-risk/material-finding refs are present. Preserve every finding/ref and independently specify advisory early checks. Do not use the risk-free default or infer a Human condition/owner/decision. Read the returned gate before presenting a decision.
+- Dependencies: Phase15 published bundle; no v1c preparation or promotion has run in this checkpoint. D1 and runner contracts remain future substantive work, not fabricated mini-check evidence.
+- Verification: V-promotion-review-preparation; a paid/provider execution unit remains separately authorized and scoped.
+- Recovery: Published bundle, N10/N11 traces and package audit in architecture; actual gate may require refinement or hold rather than promotion.
 
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: Through Phase14 exact six-check question advance and formal N8/N9 value/disposition under “接受六项审阅，进入正式价值评估”, including independent primary-source/value review and canonical/report/task recovery. This does not approve achieved novelty/立项 or model/provider/cost execution. Phase15 remains the next bounded unit, not executed in this checkpoint; no renewed unattended Goal.
+- Authorized boundary: Through Phase15 N10 research-package draft, eligible N11 handoff, independent completeness review and canonical/report/task recovery under “按照规划继续”. Phase16 remains the next bounded unit; no v1c promotion/Human conditions, achieved novelty, model/provider/cost execution or renewed unattended Goal is approved.
 - [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
 - [x] Design: Canonical owner and evidence-authority boundaries are in `02-architecture.md`.
 - [x] Route: The current discovery phase has bounded outputs, review, exit and recovery criteria.
@@ -261,3 +273,5 @@
 - Phase 13 closed: exact accepted R52 constraints and S1 priority were recorded through actual Human N2/N5 routes; N3/N4 and the independent four-role N6 runtime/semantic gate passed, followed by N7 materialization. The frame now distinguishes P, approximate P_hat and exact Support and embeds the estimands/units/cost. Native full role outputs and request/result traces recover the formal question without a generic support surrogate. Actual question_contract checkpoint a586638a… is pending researcher review; N8 has not run. A17 holds within this bounded formalization unit; Phase14 remains provisional and the overall task stays in progress.
 
 - Phase 14 closed: exact six-check advance was recorded against unchanged hashes, then runtime-admitted N8 and deterministic N9 produced ready_with_accepted_risk:advance_to_package. Two independent reviews plus root primary checks corrected C2RAG-v1/current-CS-RAG-v2 coverage and added the direct conditional-verification neighbor. Known binding/noise/joint-scoring functions are excluded from novelty; D1 is the first stop gate, and actual-reader unfiltered/competent conditional references are explicit. A18 holds; N10 is the actual next node, while effects, achieved increment, model/cost execution and topic promotion remain unconfirmed. Phase15 is provisional; task remains in progress.
+
+- Phase 15 closed: N10 package and N11 bundle handoff each returned201/admitted_with_warnings; N11 stop_v1b_complete, run_complete=true. Independent field-level audit is pass_with_limits/no material finding: core target/D1/metrics/risks carried, but additional unfiltered/conditional baselines remain explicit obligations in key_risks/memo rather than new main execution rows. Exact review/native recovery and reading export agree. A19 holds; Phase16 v1c preparation is provisional, no Human promotion or model run occurred, and the overall task stays in progress.
