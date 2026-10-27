@@ -32,7 +32,7 @@
 
 ### Out of scope
 
-- Application development, training, paid provider calls and large corpus acquisition. Formal Need confirmation and conditional topic promotion are included only to the exact extent of the R51 and R58 Human answers; no broader authority is inferred.
+- General application development, training, paid provider calls and large corpus acquisition; the current explicitly requested, bounded source-read maintenance repair is included. Formal Need confirmation and conditional topic promotion are included only to the exact extent of the R51 and R58 Human answers; no broader authority is inferred.
 - Changing the doctoral framework or reviving rejected claims by renaming them.
 
 ### Constraints and dependencies
@@ -257,21 +257,21 @@
 - Verification: V-Human-promotion passed for decision/ownership/chain/project identities. Independent handoff audit found R58-HF1, now carried as V-handoff-claim-boundary in Phase19; no claim of complete semantic handoff.
 - Recovery: R58 exact recovery and native IDs in architecture. Existing P507/bridge/intake are authoritative; do not re-POST after interruption without reading them.
 
-### Phase 19 — complete scope handoff before core research planning (provisional)
+### Phase 19 — restore source-bound scope and prepare core research argument
 
-- Outcome: Existing three prohibited claims are represented in the canonical downstream typed contract; only then prepare CoreMotive, evidence bindings and the first bounded validation plan without inventing results.
-- Approach: First replan an auditable owner correction for the N3-excerpt/commitment-origin omission, preserving existing Human/source/bridge/project identities. Do not silently alter frozen records, merely paste an advisory note as field repair, re-promote, create duplicate projects or generate motives from the empty restriction field.
-- Dependencies: Phase18 exact admission and the actual R58-HF1 audit. Product correction route is not yet selected; current kickoff returns to pending for dependent downstream work. No paid/provider or experimental model execution is authorized.
-- Verification: V-handoff-claim-boundary is the first item; V-reader-replay-contract remains outside preparation and requires a separately scoped execution unit.
-- Recovery: R58 source paths, exact three claims, independent readback and existing owner IDs are canonically archived. Reconcile the route before any dependent semantic write.
+- Outcome: The three existing prohibited claims are represented in the source-bound downstream typed consumer context; then form a reviewable core-argument/evidence-plan draft. Native admitted CoreMotive/EvidenceBoard remain distinct from this Codex draft.
+- Approach: Add a bounded read correction: resolve the exact frozen promotion-input question contract from the existing intake identity, validate snapshot/title/package/contract lineage, and expose a typed effective topic context with its source ref/hash. Preserve immutable intake/bridge/decisions and include recovered claims in the actual CoreMotive consumer context. Verify live source equality before preparing the argument/evidence draft. This is a necessary maintenance fix within the current explicit repair request, not a new product workflow.
+- Dependencies: Phase18 exact admission, R58-HF1 and current explicit instruction to repair then form the core argument/evidence plan. Original frozen N7 source remains authority; no new Human decision or paid/provider/experimental model execution.
+- Verification: V-handoff-claim-boundary, V-scope-code-review, V-core-argument-plan and V-local-scope-adoption passed. V-reader-replay-contract remains outside preparation and requires a separately scoped execution unit.
+- Recovery: R59 source-bound context, exact core-argument draft, code review and independent live audit are canonically archived. Immutable R58 rows/hashes remain historical; the effective context drives the consumer. Native CoreMotive/EvidenceBoard are still unexecuted, not inferred from the draft.
 
 ## Kickoff gate
 
-- Status: pending
-- Authorized boundary: none for the replanned downstream route after R58-HF1 invalidated complete scope carry-forward. The exact current Human answer authorized and completed Phase18 conditional promotion/bridge/deterministic intake; no further Human authority is missing for that outcome. Replan the canonical restriction repair before dependent CoreMotive implementation. No experiment/provider/cost, weight download or renewed Goal authorization.
+- Status: ready
+- Authorized boundary: Through Phase19 bounded source-read correction, focused regression/type checks, live readback and core-argument/evidence-plan preparation under the exact current request. Preserve doctoral framework/Q-F and six user-owned conditions. No experiment/provider/cost or weight execution; canonical admitted CoreMotive is separate from an advisory research draft.
 - [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
-- [ ] Design: Canonical scope-boundary correction for R58-HF1 must be selected; existing Human/condition/source authority remains fixed.
-- [ ] Route: Replan Phase19 owner correction from actual omission evidence before dependent implementation.
+- [x] Design: Source-bound read correction preserves frozen authority and exposes provenance; no mutable repair of old hashes.
+- [x] Route: Focused regression → read correction → live lineage/claim equality → bounded argument/evidence draft.
 - [x] Verification: Relevant acceptance and phase checks are identified in `verification.md`.
 
 ## Risks and recovery
@@ -314,3 +314,5 @@
 - Phase 17 closed: N1 input is ready_for_gate; actual assisted N2 four-role sequence/admission and N3 gate returned201. Gate ready_for_human_decision/promote_allowed=true, no blockers or required actions; mini-check warning. Six timed condition groups cover3 accepted+25 material refs exactly once; CF1 repaired, CF2/CF3 preserved as advisory future risks. Full native role/condition readback and exact recovery passed. A21 held at this close; N4 decision/owners/bridge were then unexecuted and Phase18 provisional. R58 below supersedes that authority frontier.
 
 - Phase18 closed: exact conditional Human admission,6owners,eligible bridge and deterministic P507/ImplementationProject creation/readback hold. The first guarded N4 failure and honest design-only critic repair are retained; no empirical result or added risk waiver. Independent handoff audit found R58-HF1, so complete semantic transfer is not claimed. It is the first Phase19 verification item and returns downstream kickoff to pending; no CoreMotive/provider execution occurred.
+
+- Phase19 closed: current exact repair-then-draft request implemented. Source-bound read correction4b102b26 restores three original N7 restrictions with full snapshot/title/package/typed-ref checks; immutable R58 intake/project unchanged. Independent code review,24service tests,one complete fake-gateway route,typecheck and independent native GET pass. R59 supplies K0/H1/H2/H3 argument and E0–E5 plan, explicitly distinguishing source-proof dependence from online information availability. This closes A23 only within read correction/draft preparation; no native CoreMotive/EvidenceBoard or experimental/model/fee execution.

@@ -7,9 +7,9 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 ## Progress
 
 - State: in-progress
-- Current phase: Phase 18 complete — exact conditional Human admission, bridge and deterministic P507/ImplementationProject intake established; Phase19 provisional, typed claim-boundary omission must be repaired before CoreMotive
-- Next step: Replan the canonical owner correction for R58-HF1: the frozen contract/package carry three prohibited claims, but the N3 excerpt, commitment and downstream typed fields are empty. Preserve P507, the existing bridge/intake and all six user-owned conditions; repair/read back this scope boundary before CoreMotive/EvidenceBoard preparation. No repeat promotion, duplicate project, silent source rewrite or experimental/provider execution. Framework/S1/S2/Q-F and R56 assets remain unchanged.
-- Blocker: R58-HF1 typed prohibited_claims carry-forward omission; actual conditional promotion and project creation remain valid, complete semantic handoff is not claimed.
+- Current phase: Phase 19 complete — source-bound typed scope restored and independently read back; core argument/evidence-plan draft prepared and canonically recovered. Native CoreMotive/EvidenceBoard admission and model execution remain separate.
+- Next step: Work from the R59 core-argument draft: complete the exact prior-to-claim map and final D1/material/actual-reader preflight (E0–E2), retaining full REG/history, strong baselines and the distinction between source-proof dependence and actual information access. Keep H1/H2/H3 untested. Any application CoreMotive semantic-provider call or experimental execution needs its exact route/scope first; no duplicate promotion/project. Doctoral framework, S1/S2, Q-F and all six user-owned conditions remain.
+- Blocker: none for completed scope-read correction and research-draft preparation. Actual native CoreMotive items=[]; formal semantic admission/provider and experimental runtime have not been executed or authorized by this bounded preparation.
 
 ## Done when
 
@@ -45,6 +45,6 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 
 - [x] A21: At Phase17 close, actual v1c snapshot, risk-required four-role assisted support/admission, six exact timed condition groups, N3 gate/argument mini-check and concrete pending Human review are canonically recoverable with source/role/field checks. The R56 supplement is distinguished from frozen N1. At that close N4/owners/bridge were unconfirmed; R58/A22 supersedes this authority frontier while empirical effects and novelty remain unconfirmed.
 
-- [x] A22: Exact current Human conditional promotion and six researcher-owned acceptance conditions are recorded through native N4; eligible bridge, P507 and deterministic ImplementationProject intake exist and are read back. Scoped critic-classification repair and the still-incomplete typed claim-boundary handoff are recoverable; no effect/novelty/model/fee acceptance inferred.
+- [x] A22: Exact current Human conditional promotion and six researcher-owned acceptance conditions are recorded through native N4; eligible bridge, P507 and deterministic ImplementationProject intake exist and are read back. Scoped critic-classification repair and the then-incomplete typed claim-boundary handoff are recoverable (closed for the consumer by R59/A23); no effect/novelty/model/fee acceptance inferred.
 
-- [ ] A23: Before CoreMotive, all three existing prohibited claims survive through the canonical downstream typed contract, with independent readback and preserved project/source/condition identities; then form the bounded motive/evidence preparation route.
+- [x] A23: All three existing prohibited claims are restored in the source-bound typed consumer context and actual CoreMotive input path, with independent live readback and unchanged immutable project/source/condition identities. The bounded core-argument/evidence draft is formed and recoverable; native semantic admission/effects/novelty remain separate.
