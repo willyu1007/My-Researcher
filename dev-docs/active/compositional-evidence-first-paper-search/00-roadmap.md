@@ -26,6 +26,8 @@
 
 - The latest “继续完成提到的两项工作” authorizes D1 source-auditable material construction/audit and a named model/protocol/budget/statistics specification before v1c preparation. This refines the current research-start route, not an actual model/provider run or Human promotion.
 
+- The latest “进入下一环节” authorizes Phase17 v1c input/support/mini-check/gate preparation and a concrete Human review. It does not itself select a promote decision, assign condition owners or authorize experiment/model execution.
+
 ### Out of scope
 
 - Application development, training, paid provider calls, large corpus acquisition or topic promotion. Formal Need confirmation is included only to the exact extent of the researcher’s R51 answer.
@@ -236,7 +238,7 @@
 - Verification: V-D1-execution-spec; exact canonical asset/review recovery and unchanged original/framework/Need/package lineage; report/task consistency. V-reader-replay-contract remains a later specifically authorized execution unit.
 - Recovery: R56 support and final maintained assets in architecture. Never truncate strong history, hide a failed unit, replace a model silently or treat a synthetic join construction as innovation.
 
-### Phase 17 — v1c promotion-review preparation (provisional)
+### Phase 17 — v1c promotion-review preparation
 
 - Outcome: A concrete promotion input, support dossier/argument mini-check and actual gate, ready for an exact researcher decision only if the returned policy allows it.
 - Approach: Recover the N11 bundle, create the canonical v1c snapshot, then use the required four-role bounded Debate because accepted-risk/material-finding refs are present. Preserve every finding/ref and independently specify advisory early checks. Do not use the risk-free default or infer a Human condition/owner/decision. Read the returned gate before presenting a decision.
@@ -244,10 +246,18 @@
 - Verification: V-promotion-review-preparation; a paid/provider execution unit remains separately authorized and scoped.
 - Recovery: Published bundle, N10/N11 traces and package audit in architecture; actual gate may require refinement or hold rather than promotion.
 
+### Phase 18 — exact Human decision and eligible bridge (provisional)
+
+- Outcome: The researcher's exact decision on the actual R57 gate, current snapshot and six conditions/owners, with a truthful next scientific stage. A bridge is created only after an advancing Human decision; a non-promote response follows its literal route.
+- Approach: Present the fully prepared R57-C1–C6 conditions and real readiness result. Record only the subsequent actual Human answer through N4; verify condition ownership, exact refs/hash and full checkpoint chain. Do not infer authority from a continuation or from N3 promote_allowed.
+- Dependencies: Phase17 gate ready_for_human_decision; exact current Human response is still absent. No model, fee, weight or provider action is included.
+- Verification: V-Human-promotion; keep V-reader-replay-contract for a separate specifically authorized execution unit.
+- Recovery: Native snapshot/support/dossier/gate and exact review archive in architecture. Current promotion checkpoint is not yet materialized: the N4 command prepares/adapts it after normalizing actual Human conditions. Preserve all substantive uncertainty.
+
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: Through Phase16 D1 material construction/audit, named execution/statistics specification, independent reviews and canonical/report/task recovery under “继续完成提到的两项工作”. Phase17 v1c preparation remains provisional; no Human promotion/conditions, achieved novelty, actual model/provider/cost execution or renewed unattended Goal is approved.
+- Authorized boundary: Through Phase17 v1c input, required four-role assisted support, N3 mini-check/gate, independent source/field verification and concrete Human review/report/task recovery under “进入下一环节”. Phase18 remains provisional pending the exact decision and condition owners. No Human promotion, experiment/model/provider/cost execution, weight download or renewed unattended Goal is approved.
 - [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
 - [x] Design: Canonical owner and evidence-authority boundaries are in `02-architecture.md`.
 - [x] Route: The current discovery phase has bounded outputs, review, exit and recovery criteria.
@@ -288,4 +298,6 @@
 
 - Phase 15 closed: N10 package and N11 bundle handoff each returned201/admitted_with_warnings; N11 stop_v1b_complete, run_complete=true. Independent field-level audit is pass_with_limits/no material finding: core target/D1/metrics/risks carried, but additional unfiltered/conditional baselines remain explicit obligations in key_risks/memo rather than new main execution rows. Exact review/native recovery and reading export agree. A19 holds; then-provisional v1c preparation is now Phase17 after the authorized D1/specification unit, no Human promotion or model run occurred, and the overall task stays in progress.
 
-- Phase 16 closed: D1 has20 nested positive-text views over2 alias motifs, with public-only reconstruction and an independently verified label-dependence repair. Support/all legal witnesses and within-stratum source proof/EER invariants hold; raw reconvergence1/3→0 and J-local P_hat response differ from L/exact erasure. Named model/protocol/state/failure/statistics specification and pinned-tokenizer/budget audit pass with explicit runtime limits. A20 holds; no model weights/calls/fees, achieved innovation or Human promotion. Phase17 is provisional; task remains in progress.
+- Phase 16 closed: D1 has20 nested positive-text views over2 alias motifs, with public-only reconstruction and an independently verified label-dependence repair. Support/all legal witnesses and within-stratum source proof/EER invariants hold; raw reconvergence1/3→0 and J-local P_hat response differ from L/exact erasure. Named model/protocol/state/failure/statistics specification and pinned-tokenizer/budget audit pass with explicit runtime limits. A20 holds; no model weights/calls/fees, achieved innovation or Human promotion. Then-provisional Phase17 is completed below; task remains in progress.
+
+- Phase 17 closed: N1 input is ready_for_gate; actual assisted N2 four-role sequence/admission and N3 gate returned201. Gate ready_for_human_decision/promote_allowed=true, no blockers or required actions; mini-check warning. Six timed condition groups cover3 accepted+25 material refs exactly once; CF1 repaired, CF2/CF3 preserved as advisory future risks. Full native role/condition readback and exact recovery passed. A21 holds; N4 decision/owners and bridge are unexecuted. Phase18 provisional, task in progress.
