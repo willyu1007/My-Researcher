@@ -28,9 +28,11 @@
 
 - The latest “进入下一环节” authorizes Phase17 v1c input/support/mini-check/gate preparation and a concrete Human review. It does not itself select a promote decision, assign condition owners or authorize experiment/model execution.
 
+- The exact current R58 answer “附条件立项，六项条件由我验收（建议）” authorizes conditional N2-R admission, all six researcher-owned acceptance obligations, eligible bridge and deterministic first-paper project intake. It does not confirm scientific outcomes or authorize experiment models/fees.
+
 ### Out of scope
 
-- Application development, training, paid provider calls, large corpus acquisition or topic promotion. Formal Need confirmation is included only to the exact extent of the researcher’s R51 answer.
+- Application development, training, paid provider calls and large corpus acquisition. Formal Need confirmation and conditional topic promotion are included only to the exact extent of the R51 and R58 Human answers; no broader authority is inferred.
 - Changing the doctoral framework or reviving rejected claims by renaming them.
 
 ### Constraints and dependencies
@@ -48,7 +50,7 @@
 | C1 disposition | Retain current learning claim or withdraw | Accept withdrawal of current first-paper claim | decided | User | Latest user explicitly accepts C1 rejection | No unchanged C1 repair loop |
 | Research execution | Attended step-by-step or autonomous bounded loops | Renewed autonomous research loops until today's 15:15 deadline | decided | User | Latest instruction explicitly continues sustained exploration for ten hours | Research, bounded local checks and necessary local research records authorized |
 | Admission criterion | Valuable need, first-paper hypothesis, confirmed increment, validated result | Keep the four layers separate; a hypothesis needs a falsifiable distinction, not a prior successful method or experiment | decided | User | Latest instruction accepts the preceding three-cut distinction | Generic applicability alone is insufficient; missing results alone do not reject a need |
-| Topic acceptance | Need confirmation versus accepted research topic | N2-R Need confirmed; novelty and topic acceptance remain unconfirmed | decided | User for later topic acceptance | R51 exact confirmation covers Need only | No promotion or confirmed innovation inferred |
+| Topic acceptance | Need confirmation versus accepted research topic | N2-R conditionally admitted as first paper; effect/novelty remain unconfirmed | decided | User owns final six-condition acceptance | Exact R58 answer “附条件立项，六项条件由我验收（建议）”; actual native N4/bridge/intake in architecture | No achieved innovation or experiment/cost authorization; R58-HF1 must close before CoreMotive |
 | Q-F follow-up | Stop at L2 or investigate the exact statement | Continue bounded priority and proof/counterexample audit | decided | User | “继续下一步” follows the delivered Q-F and its explicit next research gate | No assumed formal Need or positive novelty decision |
 | Formal v1a continuation | Continue theorem work or recover actual next gate | Prepare a source-grounded evidence-landscape review | decided | User | Latest “继续下一步” follows the explicit v1a status explanation | Preserve R44 proof; no extra theorem branch or fabricated Human decision |
 | Evidence-landscape decision | Advance, loopback, reject or hold when allowed | Accept R45 and its limits; advance to need formation only | decided | User | Exact current user acceptance; decision `research_checkpoint_decision_94fe7b0d-9d55-4770-b142-f75c177a176f`, frozen R45 hash verified | N6 authorized; novelty, formal need selection and topic acceptance remain unconfirmed |
@@ -63,6 +65,7 @@
 | R54 first-paper value | Advance to package, refine, recheck, park or drop | Conditional advance_to_package; D1 first stop gate, narrower knowledge target and stronger baselines | decided | Canonical N9 deterministic rule over N8; scientific value judgement remains qualified | Actual N8/N9 admitted_with_warnings; current_value current; two independent advisory reviewers agree within limited source scopes | Planning value supported; achieved knowledge increment and priority remain unknown. R55 records the subsequent package/handoff completion |
 | R55 package continuation | Materialize the qualified package and eligible handoff or stop at value | Complete N10/N11 and audit actual carried fields | decided | User continuation; deterministic native gates | “按照规划继续”; package9af83a46… and bundle80bc3aba…; independent pass_with_limits | v1b complete; v1c preparation is next. Additional baseline obligations are carried in risks/memo, not yet executable rows; no Human promotion inferred |
 | R56 substantive preparation | Do v1c ceremony first or complete the two scientific preparation obligations | Build/audit D1 and freeze named execution/statistics specifications first; carry both into later v1c review | decided | User | “继续完成提到的两项工作”; independent material/specification reviews and exact archival recovery | No actual inference, achieved novelty or Human promotion; frozen N7/N10 unchanged |
+| R58 conditional promotion | Promote with conditions, hold or return | Record the exact conditional admission, all six owners and deterministic project intake | decided | User | Exact current answer; native Human decision1583a1c4…, PromotionDecisione3e1ab81…, P507 | CoreMotive waits on the independently found typed prohibited-claim omission; no duplicated project or empirical completion |
 | Project placement | Product Feature or research-operation tracking | F-000, deferred triage; no product capability claimed | proposed | User if later product placement is needed | This goal operates research rather than changing My-Researcher | Does not block authorized discovery |
 
 ### Assumptions
@@ -246,21 +249,29 @@
 - Verification: V-promotion-review-preparation; a paid/provider execution unit remains separately authorized and scoped.
 - Recovery: Published bundle, N10/N11 traces and package audit in architecture; actual gate may require refinement or hold rather than promotion.
 
-### Phase 18 — exact Human decision and eligible bridge (provisional)
+### Phase 18 — exact Human decision and deterministic project intake
 
-- Outcome: The researcher's exact decision on the actual R57 gate, current snapshot and six conditions/owners, with a truthful next scientific stage. A bridge is created only after an advancing Human decision; a non-promote response follows its literal route.
-- Approach: Present the fully prepared R57-C1–C6 conditions and real readiness result. Record only the subsequent actual Human answer through N4; verify condition ownership, exact refs/hash and full checkpoint chain. Do not infer authority from a continuation or from N3 promote_allowed.
-- Dependencies: Phase17 gate ready_for_human_decision; exact current Human response is still absent. No model, fee, weight or provider action is included.
-- Verification: V-Human-promotion; keep V-reader-replay-contract for a separate specifically authorized execution unit.
-- Recovery: Native snapshot/support/dossier/gate and exact review archive in architecture. Current promotion checkpoint is not yet materialized: the N4 command prepares/adapts it after normalizing actual Human conditions. Preserve all substantive uncertainty.
+- Outcome: Exact conditional admission with six researcher-owned conditions, an eligible bridge, PaperProject P507 and its deterministic ImplementationProject intake. Actual semantic omissions remain explicit and do not count as complete handoff.
+- Approach: Record only the exact Human answer. The initial N4 chain guard required honest reclassification of two startup-design findings; original critic and independent final reviewed that scope before a new actual four-role support/gate. Preserve six condition texts,28refs and input hash. Then create/read bridge and the canonical topic-handoff once.
+- Dependencies: Exact current “附条件立项，六项条件由我验收（建议）” and Phase17. The intake refines the authorized first-paper project outcome; no model, fee, weight or provider action.
+- Verification: V-Human-promotion passed for decision/ownership/chain/project identities. Independent handoff audit found R58-HF1, now carried as V-handoff-claim-boundary in Phase19; no claim of complete semantic handoff.
+- Recovery: R58 exact recovery and native IDs in architecture. Existing P507/bridge/intake are authoritative; do not re-POST after interruption without reading them.
+
+### Phase 19 — complete scope handoff before core research planning (provisional)
+
+- Outcome: Existing three prohibited claims are represented in the canonical downstream typed contract; only then prepare CoreMotive, evidence bindings and the first bounded validation plan without inventing results.
+- Approach: First replan an auditable owner correction for the N3-excerpt/commitment-origin omission, preserving existing Human/source/bridge/project identities. Do not silently alter frozen records, merely paste an advisory note as field repair, re-promote, create duplicate projects or generate motives from the empty restriction field.
+- Dependencies: Phase18 exact admission and the actual R58-HF1 audit. Product correction route is not yet selected; current kickoff returns to pending for dependent downstream work. No paid/provider or experimental model execution is authorized.
+- Verification: V-handoff-claim-boundary is the first item; V-reader-replay-contract remains outside preparation and requires a separately scoped execution unit.
+- Recovery: R58 source paths, exact three claims, independent readback and existing owner IDs are canonically archived. Reconcile the route before any dependent semantic write.
 
 ## Kickoff gate
 
-- Status: ready
-- Authorized boundary: Through Phase17 v1c input, required four-role assisted support, N3 mini-check/gate, independent source/field verification and concrete Human review/report/task recovery under “进入下一环节”. Phase18 remains provisional pending the exact decision and condition owners. No Human promotion, experiment/model/provider/cost execution, weight download or renewed unattended Goal is approved.
+- Status: pending
+- Authorized boundary: none for the replanned downstream route after R58-HF1 invalidated complete scope carry-forward. The exact current Human answer authorized and completed Phase18 conditional promotion/bridge/deterministic intake; no further Human authority is missing for that outcome. Replan the canonical restriction repair before dependent CoreMotive implementation. No experiment/provider/cost, weight download or renewed Goal authorization.
 - [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
-- [x] Design: Canonical owner and evidence-authority boundaries are in `02-architecture.md`.
-- [x] Route: The current discovery phase has bounded outputs, review, exit and recovery criteria.
+- [ ] Design: Canonical scope-boundary correction for R58-HF1 must be selected; existing Human/condition/source authority remains fixed.
+- [ ] Route: Replan Phase19 owner correction from actual omission evidence before dependent implementation.
 - [x] Verification: Relevant acceptance and phase checks are identified in `verification.md`.
 
 ## Risks and recovery
@@ -300,4 +311,6 @@
 
 - Phase 16 closed: D1 has20 nested positive-text views over2 alias motifs, with public-only reconstruction and an independently verified label-dependence repair. Support/all legal witnesses and within-stratum source proof/EER invariants hold; raw reconvergence1/3→0 and J-local P_hat response differ from L/exact erasure. Named model/protocol/state/failure/statistics specification and pinned-tokenizer/budget audit pass with explicit runtime limits. A20 holds; no model weights/calls/fees, achieved innovation or Human promotion. Then-provisional Phase17 is completed below; task remains in progress.
 
-- Phase 17 closed: N1 input is ready_for_gate; actual assisted N2 four-role sequence/admission and N3 gate returned201. Gate ready_for_human_decision/promote_allowed=true, no blockers or required actions; mini-check warning. Six timed condition groups cover3 accepted+25 material refs exactly once; CF1 repaired, CF2/CF3 preserved as advisory future risks. Full native role/condition readback and exact recovery passed. A21 holds; N4 decision/owners and bridge are unexecuted. Phase18 provisional, task in progress.
+- Phase 17 closed: N1 input is ready_for_gate; actual assisted N2 four-role sequence/admission and N3 gate returned201. Gate ready_for_human_decision/promote_allowed=true, no blockers or required actions; mini-check warning. Six timed condition groups cover3 accepted+25 material refs exactly once; CF1 repaired, CF2/CF3 preserved as advisory future risks. Full native role/condition readback and exact recovery passed. A21 held at this close; N4 decision/owners/bridge were then unexecuted and Phase18 provisional. R58 below supersedes that authority frontier.
+
+- Phase18 closed: exact conditional Human admission,6owners,eligible bridge and deterministic P507/ImplementationProject creation/readback hold. The first guarded N4 failure and honest design-only critic repair are retained; no empirical result or added risk waiver. Independent handoff audit found R58-HF1, so complete semantic transfer is not claimed. It is the first Phase19 verification item and returns downstream kickoff to pending; no CoreMotive/provider execution occurred.

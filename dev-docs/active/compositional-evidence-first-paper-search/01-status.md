@@ -2,14 +2,14 @@
 
 ## Goal
 
-Preserve the doctoral framework and valuable research needs, form falsifiable first-paper questions connecting mathematical structure to actual retrieval semantics, and carry the accepted bounded evidence landscape into formal research-need candidate formation without assuming novelty or topic acceptance.
+Preserve the doctoral framework and valuable research needs, form falsifiable first-paper questions connecting mathematical structure to actual retrieval semantics, and advance the conditionally admitted N2-R first-paper project while preserving untested effect/novelty limits and Q-F as a backup.
 
 ## Progress
 
 - State: in-progress
-- Current phase: Phase 17 complete — native v1c review input, four-role support and N3 gate ready_for_human_decision; exact Human decision/owners pending
-- Next step: Researcher reviews the concrete R57-C1–C6 conditions and selects the actual N4 decision, including condition owners if promoting. Recommendation is conditional research-start admission, not achieved novelty/effect. Only after that exact response may N4 and an eligible bridge run; do not infer it from “进入下一环节”, fabricate a promotion checkpoint, or repeat v1b from stale owner projections. Framework/S1/S2/Q-F and R56 preparation remain preserved; no experiment/model/cost execution.
-- Blocker: none
+- Current phase: Phase 18 complete — exact conditional Human admission, bridge and deterministic P507/ImplementationProject intake established; Phase19 provisional, typed claim-boundary omission must be repaired before CoreMotive
+- Next step: Replan the canonical owner correction for R58-HF1: the frozen contract/package carry three prohibited claims, but the N3 excerpt, commitment and downstream typed fields are empty. Preserve P507, the existing bridge/intake and all six user-owned conditions; repair/read back this scope boundary before CoreMotive/EvidenceBoard preparation. No repeat promotion, duplicate project, silent source rewrite or experimental/provider execution. Framework/S1/S2/Q-F and R56 assets remain unchanged.
+- Blocker: R58-HF1 typed prohibited_claims carry-forward omission; actual conditional promotion and project creation remain valid, complete semantic handoff is not claimed.
 
 ## Done when
 
@@ -43,4 +43,8 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 
 - [x] A20: D1 public texts preserve true Support, all legal witnesses and source-proof invariants while changing declared proposal structure; named strong baselines, pinned model, budget, failure and statistics specifications, tokenizer-only checks and two exact independent reviews are canonically recoverable. Actual runtime, model effect, novelty and Human promotion remain separate.
 
-- [x] A21: Actual v1c snapshot, risk-required four-role assisted support/admission, six exact timed condition groups, N3 gate/argument mini-check and concrete pending Human review are canonically recoverable with source/role/field checks. The R56 supplement is distinguished from frozen N1, and N4/owners/bridge, empirical effects and novelty remain unconfirmed.
+- [x] A21: At Phase17 close, actual v1c snapshot, risk-required four-role assisted support/admission, six exact timed condition groups, N3 gate/argument mini-check and concrete pending Human review are canonically recoverable with source/role/field checks. The R56 supplement is distinguished from frozen N1. At that close N4/owners/bridge were unconfirmed; R58/A22 supersedes this authority frontier while empirical effects and novelty remain unconfirmed.
+
+- [x] A22: Exact current Human conditional promotion and six researcher-owned acceptance conditions are recorded through native N4; eligible bridge, P507 and deterministic ImplementationProject intake exist and are read back. Scoped critic-classification repair and the still-incomplete typed claim-boundary handoff are recoverable; no effect/novelty/model/fee acceptance inferred.
+
+- [ ] A23: Before CoreMotive, all three existing prohibited claims survive through the canonical downstream typed contract, with independent readback and preserved project/source/condition identities; then form the bounded motive/evidence preparation route.
