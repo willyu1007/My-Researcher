@@ -30,6 +30,8 @@
 
 - The exact current R58 answer “附条件立项，六项条件由我验收（建议）” authorizes conditional N2-R admission, all six researcher-owned acceptance obligations, eligible bridge and deterministic first-paper project intake. It does not confirm scientific outcomes or authorize experiment models/fees.
 
+- The current exact request authorizes Phase20 strongest-prior comparison and formal first-primary L0 CoreMotive admission, preserving the framework/Q-F and withholding experiment models and fees. Existing direct deterministic draft/trace/admission endpoints satisfy that boundary without ordinary semantic-provider generation.
+
 ### Out of scope
 
 - General application development, training, paid provider calls and large corpus acquisition; the current explicitly requested, bounded source-read maintenance repair is included. Formal Need confirmation and conditional topic promotion are included only to the exact extent of the R51 and R58 Human answers; no broader authority is inferred.
@@ -50,7 +52,7 @@
 | C1 disposition | Retain current learning claim or withdraw | Accept withdrawal of current first-paper claim | decided | User | Latest user explicitly accepts C1 rejection | No unchanged C1 repair loop |
 | Research execution | Attended step-by-step or autonomous bounded loops | Renewed autonomous research loops until today's 15:15 deadline | decided | User | Latest instruction explicitly continues sustained exploration for ten hours | Research, bounded local checks and necessary local research records authorized |
 | Admission criterion | Valuable need, first-paper hypothesis, confirmed increment, validated result | Keep the four layers separate; a hypothesis needs a falsifiable distinction, not a prior successful method or experiment | decided | User | Latest instruction accepts the preceding three-cut distinction | Generic applicability alone is insufficient; missing results alone do not reject a need |
-| Topic acceptance | Need confirmation versus accepted research topic | N2-R conditionally admitted as first paper; effect/novelty remain unconfirmed | decided | User owns final six-condition acceptance | Exact R58 answer “附条件立项，六项条件由我验收（建议）”; actual native N4/bridge/intake in architecture | No achieved innovation or experiment/cost authorization; R58-HF1 must close before CoreMotive |
+| Topic acceptance | Need confirmation versus accepted research topic | N2-R conditionally admitted as first paper; effect/novelty remain unconfirmed | decided | User owns final six-condition acceptance | Exact R58 answer “附条件立项，六项条件由我验收（建议）”; actual native N4/bridge/intake in architecture | No achieved innovation or experiment/cost authorization; R59 closed R58-HF1 for the typed consumer; R60 admits only an untested L0 CoreMotive |
 | Q-F follow-up | Stop at L2 or investigate the exact statement | Continue bounded priority and proof/counterexample audit | decided | User | “继续下一步” follows the delivered Q-F and its explicit next research gate | No assumed formal Need or positive novelty decision |
 | Formal v1a continuation | Continue theorem work or recover actual next gate | Prepare a source-grounded evidence-landscape review | decided | User | Latest “继续下一步” follows the explicit v1a status explanation | Preserve R44 proof; no extra theorem branch or fabricated Human decision |
 | Evidence-landscape decision | Advance, loopback, reject or hold when allowed | Accept R45 and its limits; advance to need formation only | decided | User | Exact current user acceptance; decision `research_checkpoint_decision_94fe7b0d-9d55-4770-b142-f75c177a176f`, frozen R45 hash verified | N6 authorized; novelty, formal need selection and topic acceptance remain unconfirmed |
@@ -265,13 +267,20 @@
 - Verification: V-handoff-claim-boundary, V-scope-code-review, V-core-argument-plan and V-local-scope-adoption passed. V-reader-replay-contract remains outside preparation and requires a separately scoped execution unit.
 - Recovery: R59 source-bound context, exact core-argument draft, code review and independent live audit are canonically archived. Immutable R58 rows/hashes remain historical; the effective context drives the consumer. Native CoreMotive/EvidenceBoard are still unexecuted, not inferred from the draft.
 
+### Phase 20 — exact strongest-prior comparison and native hypothesis admission
+
+- Outcome: Proposition-level prior map distinguishes covered components, one untested conditional knowledge target and contribution criteria; one native CoreMotive is admitted only at L0_hypothesis.
+- Approach: Bounded primary-body comparison plus independent read-only criticism, then existing direct draft → target-bound trace → deterministic admission APIs. This is the supported manual creation path; no semantic-provider handoff or fabricated runtime-admission lineage.
+- Verification: V-r60-prior-map, V-r60-native-admission, V-r60-recovery-report. Preserve source restrictions, six researcher-owned conditions, exact frozen intake/package, doctoral framework and Q-F. No experimental models or fees.
+- Current authority: The exact request explicitly asks for prior comparison and formal CoreMotive admission. First-primary deterministic admission is within scope; it does not exercise a new Human confirmation or accept novelty/results/risks.
+
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: Through Phase19 bounded source-read correction, focused regression/type checks, live readback and core-argument/evidence-plan preparation under the exact current request. Preserve doctoral framework/Q-F and six user-owned conditions. No experiment/provider/cost or weight execution; canonical admitted CoreMotive is separate from an advisory research draft.
+- Authorized boundary: Through Phase20 exact prior-to-claim comparison and first-primary L0 CoreMotive admission through existing deterministic direct APIs under the exact current request. Preserve doctoral framework/Q-F and six user-owned conditions. No experiment/provider/cost or weight execution; canonical admitted CoreMotive is separate from an advisory research draft.
 - [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
 - [x] Design: Source-bound read correction preserves frozen authority and exposes provenance; no mutable repair of old hashes.
-- [x] Route: Focused regression → read correction → live lineage/claim equality → bounded argument/evidence draft.
+- [x] Route: Exact prior map → independent bounded review → existing manual contract draft → target-bound literature trace → deterministic first-primary L0 admission → native/recovery readback.
 - [x] Verification: Relevant acceptance and phase checks are identified in `verification.md`.
 
 ## Risks and recovery
@@ -316,3 +325,5 @@
 - Phase18 closed: exact conditional Human admission,6owners,eligible bridge and deterministic P507/ImplementationProject creation/readback hold. The first guarded N4 failure and honest design-only critic repair are retained; no empirical result or added risk waiver. Independent handoff audit found R58-HF1, so complete semantic transfer is not claimed. It is the first Phase19 verification item and returns downstream kickoff to pending; no CoreMotive/provider execution occurred.
 
 - Phase19 closed: current exact repair-then-draft request implemented. Source-bound read correction4b102b26 restores three original N7 restrictions with full snapshot/title/package/typed-ref checks; immutable R58 intake/project unchanged. Independent code review,24service tests,one complete fake-gateway route,typecheck and independent native GET pass. R59 supplies K0/H1/H2/H3 argument and E0–E5 plan, explicitly distinguishing source-proof dependence from online information availability. This closes A23 only within read correction/draft preparation; no native CoreMotive/EvidenceBoard or experimental/model/fee execution.
+
+- Phase20 closed: R60 completes A24. SetCE/Verification independent criticism and root CS-RAG/PyRAG primary-body mapping withdraw K0/component originality and broad H2; H1 remains an untested conditional target and H3 a value criterion. Native draft201 → trace201 → admission200 creates one primary admitted version at L0/insufficient/no_results, three untested assertions; native GETs and independent limits agree. Exact proposal/final recovery and protected source/package/Need/report checks pass. No provider/model/fee or new Human/risk acceptance; next is evidence-gap/material/caller audit, not an inferred experiment authorization.

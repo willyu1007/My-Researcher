@@ -7,9 +7,9 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 ## Progress
 
 - State: in-progress
-- Current phase: Phase 19 complete — source-bound typed scope restored and independently read back; core argument/evidence-plan draft prepared and canonically recovered. Native CoreMotive/EvidenceBoard admission and model execution remain separate.
-- Next step: Work from the R59 core-argument draft: complete the exact prior-to-claim map and final D1/material/actual-reader preflight (E0–E2), retaining full REG/history, strong baselines and the distinction between source-proof dependence and actual information access. Keep H1/H2/H3 untested. Any application CoreMotive semantic-provider call or experimental execution needs its exact route/scope first; no duplicate promotion/project. Doctoral framework, S1/S2, Q-F and all six user-owned conditions remain.
-- Blocker: none for completed scope-read correction and research-draft preparation. Actual native CoreMotive items=[]; formal semantic admission/provider and experimental runtime have not been executed or authorized by this bounded preparation.
+- Current phase: Phase 20 complete — exact strongest-prior map and independent criticism completed; one native primary CoreMotive admitted at L0_hypothesis through existing direct deterministic APIs. Assertions remain untested, evidence insufficient and no results.
+- Next step: Form the evidence-gap board and perform the non-model E1–E2 material/caller-contract audit against the admitted motive. Preserve full REG/history, strong sequence/conditional/unfiltered/JOIN baselines, symmetric verification and exact information/cost accounting. Replan/freeze any cross-stratum confirmatory contrast before held-out access; it is not silently included in R56’s four contrasts. K0 is reference only; H1 is untested; H2 broad originality is withdrawn and its narrow boundary diagnostic; H3 is a value criterion. Any actual reader/model/provider/cost call remains outside current execution authority. Doctoral framework, S1/S2, Q-F and six researcher-owned acceptance conditions remain.
+- Blocker: none for completed bounded prior-map and L0 admission. EvidenceBoard and actual reader contract/runtime, effects, transferable knowledge increment, complete recent duplicate coverage and final six-condition acceptance remain open. Trace complete concerns lineage only; no fabricated product semantic runtime or Human confirmation.
 
 ## Done when
 
@@ -48,3 +48,5 @@ Preserve the doctoral framework and valuable research needs, form falsifiable fi
 - [x] A22: Exact current Human conditional promotion and six researcher-owned acceptance conditions are recorded through native N4; eligible bridge, P507 and deterministic ImplementationProject intake exist and are read back. Scoped critic-classification repair and the then-incomplete typed claim-boundary handoff are recoverable (closed for the consumer by R59/A23); no effect/novelty/model/fee acceptance inferred.
 
 - [x] A23: All three existing prohibited claims are restored in the source-bound typed consumer context and actual CoreMotive input path, with independent live readback and unchanged immutable project/source/condition identities. The bounded core-argument/evidence draft is formed and recoverable; native semantic admission/effects/novelty remain separate.
+
+- [x] A24: Strongest-prior object/input/intervention/state/supervision/metric/cost/boundary map, independent limited review, actual first-primary L0 CoreMotive/trace admission, protected-source equality and exact canonical recovery agree. Known component claims are withdrawn; no positive novelty/effect, model/fee execution or six-condition acceptance is inferred.
