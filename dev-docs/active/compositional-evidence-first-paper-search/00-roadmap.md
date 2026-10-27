@@ -34,6 +34,8 @@
 
 - The current exact request authorizes Phase21 evidence-gap formation and non-model material/real-call-contract audit. A gap-only native board stays not_ready; no evidence-ready transition, actual model/fee execution or product implementation is inferred.
 
+- The current exact request authorizes Phase22 external research-consumer implementation/offline replay, explicit H1 confirmation-plan preparation and independent semantic material construction. No application/model-route development, real model/fees, weight/dependency installation, confirmation-world release or Human condition acceptance is inferred.
+
 ### Out of scope
 
 - General application development, training, paid provider calls and large corpus acquisition; the current explicitly requested, bounded source-read maintenance repair is included. Formal Need confirmation and conditional topic promotion are included only to the exact extent of the R51 and R58 Human answers; no broader authority is inferred.
@@ -283,13 +285,19 @@
 - Verification: V-r61-gap-board, V-r61-material-contract, V-r61-recovery-report. Preserved framework/Q-F, three restrictions, six researcher-owned conditions and frozen source identities.
 - Authorization: The current exact user request authorizes this bounded board/audit unit. Any missing implementation or runtime is an audit finding, not authority to install weights, launch inference or develop a new product capability.
 
+### Phase 22 — executable offline consumer, H1 plan and independent semantic carriers
+
+- Outcome: Implement a transport-injected research consumer with source validation/full score ledger and meaningful scripted failure replays; specify H1’s five-comparison confirmatory plan; prepare explicit-identity temporal/revocation semantic candidate materials with preserved-support audits.
+- Scope: Maintained external research artifacts only, no My-Researcher product/model-route changes, model/fee calls, weights/dependency installation, Human confirmation or ready/ValidationCycle advance. Scripted transport results are contract evidence, never model effects.
+- Verification: V-r62-consumer-replay, V-r62-H1-materials, V-r62-recovery-report. Current explicit user instruction authorizes all three bounded implementation/preparation units; no extra research policy decision inferred.
+
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: Through Phase21 evidence-gap board creation and non-model material/actual-call-contract auditing under the exact current request. Preserve doctoral framework/Q-F and six user-owned conditions. No experiment/provider/cost or weight execution; canonical admitted CoreMotive is separate from an advisory research draft.
+- Authorized boundary: Through Phase22 external research-consumer/offline replay, H1 confirmatory-plan specification and independent semantic material preparation under the exact current request. Preserve doctoral framework/Q-F and six user-owned conditions. No experiment/provider/cost or weight execution; canonical admitted CoreMotive is separate from an advisory research draft.
 - [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
 - [x] Design: Source-bound read correction preserves frozen authority and exposes provenance; no mutable repair of old hashes.
-- [x] Route: Recover admitted motive → replay protected materials and audit actual-call contract → real challenge/qualification traces → deterministic not_ready gap board → native/recovery/report verification.
+- [x] Route: Implement source/ledger/budget consumer through boundary red/green checks → complete scripted D1 replay → H1 precision/multiplicity proposal and audited semantic candidates → updated not_ready board → exact recovery/report verification.
 - [x] Verification: Relevant acceptance and phase checks are identified in `verification.md`.
 
 ## Risks and recovery
@@ -338,3 +346,5 @@
 - Phase20 closed: R60 completes A24. SetCE/Verification independent criticism and root CS-RAG/PyRAG primary-body mapping withdraw K0/component originality and broad H2; H1 remains an untested conditional target and H3 a value criterion. Native draft201 → trace201 → admission200 creates one primary admitted version at L0/insufficient/no_results, three untested assertions; native GETs and independent limits agree. Exact proposal/final recovery and protected source/package/Need/report checks pass. No provider/model/fee or new Human/risk acceptance; next is evidence-gap/material/caller audit, not an inferred experiment authorization.
 
 - Phase21 closed: A25 is satisfied as an audit/gap-board unit.20material views match frozen semantics;80reference exposure and60prose checks pass,60schema-valid semantic errors demonstrate why actual source rejection is still required. Actual caller/full notes ledger/target dependencies and H1 cross-stratum confirmation are not ready; independent non-alias/design-use increment remains unknown. Native boardbb64b222… is not_ready/soft_blocked/support none with4challenge/qualify bindings over3distinct units, no experiment evidence. Canonical recovery/protected identities/report pass. No semantic provider/ValidationCycle/model/fee or new risk/Human acceptance.
+
+- Phase22 closed: A26 holds. Source-invalid-state, full-notes snapshot, full output-token/EOS usage and cross-cell budget seams were exercised red→green;105boundary checks and all32cold-repair cells/776scripted frames pass with full traces, shared1,015,038input/32,792output tokens and max3374input. No model effect or accuracy is inferred. H1 directθ/five-contrast plan exposes the precision budget limitation; temporal/revocation candidates pass12view/4pair invariants with new navigation carrier explicitly gated. Current native board268d4660… staysnot_ready/support none, CoreMotiveL0/no_results. Protected source identities and exact recovery/UI checks pass; actual target runtime/confirmation/new-carrier admission remain future gates.
