@@ -36,6 +36,8 @@
 
 - The current exact request authorizes Phase22 external research-consumer implementation/offline replay, explicit H1 confirmation-plan preparation and independent semantic material construction. No application/model-route development, real model/fees, weight/dependency installation, confirmation-world release or Human condition acceptance is inferred.
 
+- The current “可以按照建议继续” authorizes the discussed bounded core-argument/material-adaptation review and corresponding opening-report/confirmation-proposal revisions (Phase23). It preserves N2-R/S1/S2/Q-F, frozen formal authority and six researcher conditions; no target model, fee, server start or new confirmation release is inferred.
+
 ### Out of scope
 
 - General application development, training, paid provider calls and large corpus acquisition; the current explicitly requested, bounded source-read maintenance repair is included. Formal Need confirmation and conditional topic promotion are included only to the exact extent of the R51 and R58 Human answers; no broader authority is inferred.
@@ -291,14 +293,25 @@
 - Scope: Maintained external research artifacts only, no My-Researcher product/model-route changes, model/fee calls, weights/dependency installation, Human confirmation or ready/ValidationCycle advance. Scripted transport results are contract evidence, never model effects.
 - Verification: V-r62-consumer-replay, V-r62-H1-materials, V-r62-recovery-report. Current explicit user instruction authorizes all three bounded implementation/preparation units; no extra research policy decision inferred.
 
+### Phase 23 — substantive argument and material-adaptation review
+
+- Outcome: Source-level dataflow audit establishes what current protocols actually receive; a falsifiable error/condition/rival map and concrete design-value criterion are incorporated into the first-paper opening report and H1 proposal.
+- Scope: Static code and existing SCRIPTED-trace inspection plus maintained local scientific documents. No model execution, D1/consumer changes, new near-prior closure, native record/condition acceptance or source-document overwrite. Backend absent; no restart needed for this unit.
+- Verification: V-r63-adaptation and V-r63-document-convergence. The current exact continuation confirms this bounded route in advance; all remaining scientific claims stay untested.
+
+### Phase 24 — target-instance relevance review (provisional)
+
+- Outcome: A source-bound target instance connects proposal cues to actual candidate association/scoring/Read/Bind and a specific error/design decision, with the scope of any future actual pilot explicit.
+- Verification: V-target-instance-relevance; no actual pilot is authorized by this provisional phase.
+
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: Through Phase22 external research-consumer/offline replay, H1 confirmatory-plan specification and independent semantic material preparation under the exact current request. Preserve doctoral framework/Q-F and six user-owned conditions. No experiment/provider/cost or weight execution; canonical admitted CoreMotive is separate from an advisory research draft.
-- [x] Decisions: User-owned goal, framework, C1 disposition, time and autonomy constraints are explicit; scientific recommendations remain advisory.
-- [x] Design: Source-bound read correction preserves frozen authority and exposes provenance; no mutable repair of old hashes.
-- [x] Route: Implement source/ledger/budget consumer through boundary red/green checks → complete scripted D1 replay → H1 precision/multiplicity proposal and audited semantic candidates → updated not_ready board → exact recovery/report verification.
-- [x] Verification: Relevant acceptance and phase checks are identified in `verification.md`.
+- Authorized boundary: Through Phase23 source/dataflow review and opening-report/confirmation-proposal revision under the current explicit continuation. No model/provider/fee, weights, backend restart, native confirmation release or six-condition acceptance. Phase24 remains a provisional next unit.
+- [x] Decisions: User accepted the proposed bounded refinement; N2-R/S1/S2/Q-F and formal boundaries preserved.
+- [x] Design: Distinguish text-mediated proposal cues from explicit graph traversal; retain source-proof configurations and observable protocol claims.
+- [x] Route: Static consumer/existing-trace audit → falsifiable argument/material review → scoped document and proposal revisions → source/number/link/authority checks.
+- [x] Verification: V-r63-adaptation and V-r63-document-convergence passed; actual target-instance relevance and runtime remain open.
 
 ## Risks and recovery
 
@@ -348,3 +361,5 @@
 - Phase21 closed: A25 is satisfied as an audit/gap-board unit.20material views match frozen semantics;80reference exposure and60prose checks pass,60schema-valid semantic errors demonstrate why actual source rejection is still required. Actual caller/full notes ledger/target dependencies and H1 cross-stratum confirmation are not ready; independent non-alias/design-use increment remains unknown. Native boardbb64b222… is not_ready/soft_blocked/support none with4challenge/qualify bindings over3distinct units, no experiment evidence. Canonical recovery/protected identities/report pass. No semantic provider/ValidationCycle/model/fee or new risk/Human acceptance.
 
 - Phase22 closed: A26 holds. Source-invalid-state, full-notes snapshot, full output-token/EOS usage and cross-cell budget seams were exercised red→green;105boundary checks and all32cold-repair cells/776scripted frames pass with full traces, shared1,015,038input/32,792output tokens and max3374input. No model effect or accuracy is inferred. H1 directθ/five-contrast plan exposes the precision budget limitation; temporal/revocation candidates pass12view/4pair invariants with new navigation carrier explicitly gated. Current native board268d4660… staysnot_ready/support none, CoreMotiveL0/no_results. Protected source identities and exact recovery/UI checks pass; actual target runtime/confirmation/new-carrier admission remain future gates.
+
+- Phase23 closed: R63 audits current source and776archived SCRIPTED frames: no explicit proposal graph in requests, exhaustive public-fact/pair enumeration and32final readouts each with7facts/REG. Text-mediated effects remain untested. A concrete D1 alias/proof example, rival/error map and reliability/budget design criterion refine the opening report and H1 proposal. Five contrasts/numerics/status and six conditions preserved; navigation carriers remain diagnostic candidates. All source, link/math, numeric and local recovery hashes pass. No model/new replay/native write/server start; target-instance relevance is the first unfinished scientific gate.
