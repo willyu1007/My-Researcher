@@ -4,6 +4,7 @@
 
 | Claim / reference | Check / procedure | Latest result | Baseline / source | Evidence / limitation |
 |---|---|---|---|---|
+| V-r64-protocol-instance / A28 | Public-only reconstruction;194archived request-pair comparisons/8complete checkpoint pairs;8actual Sources.answer checks on explicit audit inputs | passed for controlled protocol audit | Evidence294760/SHA3ed4ec9122f55ab2a77be1219f1de73688411a1c1a4856ce9a7db859c0107b1c; script SHA837ac63580565599a87925ec60a0ca7faa5c09805d32443056bebf0e478e1dd5 | No new transport/model frames; SET-B0 20same/22changed; exact Support/witnesses invariant. Natural operational relevance, actual response/increment remain open |
 | V-r63-adaptation / A27 | Source168–189/275–310 and776archived SCRIPTED frame inspection; concrete d1-k2-J-base proof example | passed for static/dataflow scope | Consumer unchanged3b434742…; trace unchanged;32readouts each7facts+REG, ledger counts13×16/42×12/0×4 | No explicit graph input/traversal in inspected path; text-mediated relevance, actual model effects and novelty remain untested |
 | V-r63-document-convergence / A27 |12source/link/math/family/status checks; exact current4artifact hashes and protected original critique/consumer/materials | passed for local documents | R63 evidence19764bytes/SHA468692a4b7877319a4862504c0bae026602bce9adb1b0c091511d2f28954ddba | Opening report and H1 proposal refined; numeric plan/five comparisons/six conditions preserved; no native synchronization or model call |
 | V-r62-consumer-replay / A26 | TDD boundary red/green plus105acceptance checks;32cold-repair cells/776scripted frames; full compressed request/response/token/notes audit | passed for D1 offline consumer | reader-consumer.py 17633/`3b4347429e35340d4b6d7869556b9e9523d86aef193a6f58dc27a1960b4207a2`; reader-replay.json 181871/`306430f202d69c964b597796600007cafbdf3ad452516ef8de2f65c0ac9f171c`; baseline4f94591c | Shared1,015,038input/32,792outputtokens, max3374; output EOS counted. No real backend, target lib/hardware/model accuracy/effect certified |
@@ -108,7 +109,7 @@
 
 ## Outstanding verification
 
-- V-target-instance-relevance — Owner T-155; Phase24(provisional). On the next separately scoped material review, provide a source-bound target instance linking public proposal cues, source proofs, actual candidate/scoring/Read-Bind use, a specific error and reliability/cost decision. Separate a constructed D1 example from real-process evidence; navigation carrier/schema expansion remains gated. This is a local scientific evidence task, not permission to run models or rewrite formal conditions.
+- V-target-instance-relevance — Owner T-155; Phase24 remains open beyond its completed bounded R64 protocol audit. Controlled D1 dataflow/source validation now established, but provide source-bound natural/target-process evidence that the proposal cues arise and are used in candidate/scoring/Read-Bind, with a specific error and reliability/cost decision. Constructed examples and SCRIPTED scores do not close this requirement. Navigation/schema expansion remains gated; actual model execution and formal condition changes require their separate scope.
 
 
 - V-reader-replay-contract — Owner T-155, outside the closed material/specification Phase16: after a specifically authorized model-execution unit and recovery readiness, instantiate the pinned R56 reader/dependencies/weights, verify BF16/MPS/memory/latency, caller/parser/current-source state checks, exact target tokenizer/template, full actual score/notes/history delivery, public-input allowlist and full-view cache isolation before a G1 model run. Measure every actual input and retain over-cap/invalid cells; never truncate history. R56 reference-state capacity reserves and the0.23.1 tokenizer check do not certify runtime0.21.1 or model behavior. No actual run is authorized by these preparation results.
@@ -122,6 +123,8 @@
 - Phase 5 closes with source-grounded A7 and exact-Human A8. Phase 6's A9 closes with one source-bound formal Q-F hypothesis, independent framing review, bounded readiness/support and the actual next gate. Outcome closure applies to this accepted candidate's formation, not a complete candidate pool, ValidatedNeed, confirmed novelty or topic promotion.
 
 ## Deployment changes
+
+- R64 changes only maintained external audit/reading artifacts and4task records. Standard existing Python dependencies used for public parser/source validator; no Session/transport/model, token generation, backend start/native write, app code/config/schema/dependency install or build. Protected sources and navigation materials unchanged.
 
 - R63 changes local maintained research documents and four task records only. Backend3000 absent; no restart, native writes, API readiness/HTTP preview, app/config/dependency change, build, consumer rerun or model/fee execution. Existing R62 evidence is historical; local static/content checks qualify current documents.
 

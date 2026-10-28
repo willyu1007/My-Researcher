@@ -38,6 +38,8 @@
 
 - The current “可以按照建议继续” authorizes the discussed bounded core-argument/material-adaptation review and corresponding opening-report/confirmation-proposal revisions (Phase23). It preserves N2-R/S1/S2/Q-F, frozen formal authority and six researcher conditions; no target model, fee, server start or new confirmation release is inferred.
 
+- The current explicit request authorizes one auditable target-protocol instance showing proposal-cue entry into scoring/binding (bounded Phase24 step). Navigation remains diagnostic; mechanism/increment stay unverified. It permits public-text/archived-request comparison and local source-validator checks, not actual model/fee execution or formal contract changes.
+
 ### Out of scope
 
 - General application development, training, paid provider calls and large corpus acquisition; the current explicitly requested, bounded source-read maintenance repair is included. Formal Need confirmation and conditional topic promotion are included only to the exact extent of the R51 and R58 Human answers; no broader authority is inferred.
@@ -299,19 +301,20 @@
 - Scope: Static code and existing SCRIPTED-trace inspection plus maintained local scientific documents. No model execution, D1/consumer changes, new near-prior closure, native record/condition acceptance or source-document overwrite. Backend absent; no restart needed for this unit.
 - Verification: V-r63-adaptation and V-r63-document-convergence. The current exact continuation confirms this bounded route in advance; all remaining scientific claims stay untested.
 
-### Phase 24 — target-instance relevance review (provisional)
+### Phase 24 — target-instance relevance review
 
 - Outcome: A source-bound target instance connects proposal cues to actual candidate association/scoring/Read/Bind and a specific error/design decision, with the scope of any future actual pilot explicit.
-- Verification: V-target-instance-relevance; no actual pilot is authorized by this provisional phase.
+- Current bounded result: R64 instantiates the D1-k2-J base/live consumer path;194matched archived request pairs,8complete checkpoints and8explicitly constructed source-validator inputs. It closes the protocol/input audit only; natural target-process relevance and actual model responses remain open.
+- Verification: V-r64-protocol-instance passed; V-target-instance-relevance remains partially satisfied/open beyond the controlled D1 instance. No actual pilot is authorized.
 
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: Through Phase23 source/dataflow review and opening-report/confirmation-proposal revision under the current explicit continuation. No model/provider/fee, weights, backend restart, native confirmation release or six-condition acceptance. Phase24 remains a provisional next unit.
-- [x] Decisions: User accepted the proposed bounded refinement; N2-R/S1/S2/Q-F and formal boundaries preserved.
-- [x] Design: Distinguish text-mediated proposal cues from explicit graph traversal; retain source-proof configurations and observable protocol claims.
-- [x] Route: Static consumer/existing-trace audit → falsifiable argument/material review → scoped document and proposal revisions → source/number/link/authority checks.
-- [x] Verification: V-r63-adaptation and V-r63-document-convergence passed; actual target-instance relevance and runtime remain open.
+- Authorized boundary: The bounded Phase24 controlled target-instance audit under the current explicit request: inspect immutable public data/archived SCRIPTED messages, run only the local source validator, produce evidence and reading documents. No actual model/transport/fee, weights, server start, native write/confirmation or six-condition acceptance.
+- [x] Decisions: User explicitly retains navigation as diagnostic and mechanism/increment as unverified; N2-R/S1/S2/Q-F preserved.
+- [x] Design: Actual message visibility, protocol selection and output source validation are distinct from model behavior and natural target-process relevance.
+- [x] Route: Reconstruct one D1 pair → compare matched request/checkpoint visibility → validate explicit legal/illegal answers → document exact dataflow and limits.
+- [x] Verification: V-r64-protocol-instance passed; broader V-target-instance-relevance and real runtime remain open, not waived by this unit.
 
 ## Risks and recovery
 
@@ -363,3 +366,5 @@
 - Phase22 closed: A26 holds. Source-invalid-state, full-notes snapshot, full output-token/EOS usage and cross-cell budget seams were exercised red→green;105boundary checks and all32cold-repair cells/776scripted frames pass with full traces, shared1,015,038input/32,792output tokens and max3374input. No model effect or accuracy is inferred. H1 directθ/five-contrast plan exposes the precision budget limitation; temporal/revocation candidates pass12view/4pair invariants with new navigation carrier explicitly gated. Current native board268d4660… staysnot_ready/support none, CoreMotiveL0/no_results. Protected source identities and exact recovery/UI checks pass; actual target runtime/confirmation/new-carrier admission remain future gates.
 
 - Phase23 closed: R63 audits current source and776archived SCRIPTED frames: no explicit proposal graph in requests, exhaustive public-fact/pair enumeration and32final readouts each with7facts/REG. Text-mediated effects remain untested. A concrete D1 alias/proof example, rival/error map and reliability/budget design criterion refine the opening report and H1 proposal. Five contrasts/numerics/status and six conditions preserved; navigation carriers remain diagnostic candidates. All source, link/math, numeric and local recovery hashes pass. No model/new replay/native write/server start; target-instance relevance is the first unfinished scientific gate.
+
+- Phase24 bounded audit delivered (broader relevance still open): R64 shows endpoint-alias redistribution in F003/F004, invariant exact Support/all witnesses and raw reconvergence1→0.194archived request pairs yield SET-B0 messages20same/22changed; the legal-pair messages stay identical despite different global R. Scores can affect nomination through competition, but all model-response arrows stay untested.8constructed source-validator calls accept the legal chain and reject illegal binding/forged source/missing proof in both views. V-r64-protocol-instance passes; V-target-instance-relevance is only partially satisfied because the example is controlled, not natural-process or model-response evidence.
