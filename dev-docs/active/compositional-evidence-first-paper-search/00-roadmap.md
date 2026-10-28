@@ -40,6 +40,8 @@
 
 - The current explicit request authorizes one auditable target-protocol instance showing proposal-cue entry into scoring/binding (bounded Phase24 step). Navigation remains diagnostic; mechanism/increment stay unverified. It permits public-text/archived-request comparison and local source-validator checks, not actual model/fee execution or formal contract changes.
 
+- The current request authorizes bounded positive-value/nearest-prior/reduction review of endpoint-display reconvergence and local opening-question/innovation narrowing. Q-F preserved; no model/fee call. R65 may withdraw unsupported component claims but does not rewrite native Human decisions, frozen contracts or six-condition acceptance.
+
 ### Out of scope
 
 - General application development, training, paid provider calls and large corpus acquisition; the current explicitly requested, bounded source-read maintenance repair is included. Formal Need confirmation and conditional topic promotion are included only to the exact extent of the R51 and R58 Human answers; no broader authority is inferred.
@@ -306,15 +308,16 @@
 - Outcome: A source-bound target instance connects proposal cues to actual candidate association/scoring/Read/Bind and a specific error/design decision, with the scope of any future actual pilot explicit.
 - Current bounded result: R64 instantiates the D1-k2-J base/live consumer path;194matched archived request pairs,8complete checkpoints and8explicitly constructed source-validator inputs. It closes the protocol/input audit only; natural target-process relevance and actual model responses remain open.
 - Verification: V-r64-protocol-instance passed; V-target-instance-relevance remains partially satisfied/open beyond the controlled D1 instance. No actual pilot is authorized.
+- R65 value/distinctness result: terminal-name reuse is a defensible bounded diagnostic need, but current D1 R is exactly a local endpoint-repeat statistic, not independent theory. Five newly inspected primary predecessors cover ordinary renaming, related distractors, answer-support imbalance and fixed-evidence entity presentation. Narrow the local question; V-endpoint-control-distinctness is now required before dependent implementation. Current independent-paper increment remains unestablished, not refuted merely for lacking results.
 
 ## Kickoff gate
 
-- Status: ready
-- Authorized boundary: The bounded Phase24 controlled target-instance audit under the current explicit request: inspect immutable public data/archived SCRIPTED messages, run only the local source validator, produce evidence and reading documents. No actual model/transport/fee, weights, server start, native write/confirmation or six-condition acceptance.
-- [x] Decisions: User explicitly retains navigation as diagnostic and mechanism/increment as unverified; N2-R/S1/S2/Q-F preserved.
-- [x] Design: Actual message visibility, protocol selection and output source validation are distinct from model behavior and natural target-process relevance.
-- [x] Route: Reconstruct one D1 pair → compare matched request/checkpoint visibility → validate explicit legal/illegal answers → document exact dataflow and limits.
-- [x] Verification: V-r64-protocol-instance passed; broader V-target-instance-relevance and real runtime remain open, not waived by this unit.
+- Status: pending
+- Authorized boundary: none for revised research implementation. The current explicit request's bounded R65 literature/reduction/value review and local draft revision are completed; further independent discovery/planning may continue. No model/fees, weights, native scientific/Human changes or confirmation release.
+- [x] Decisions: Current user explicitly asks to narrow claims and report insufficient increment honestly while preserving Q-F; no accepted condition is waived.
+- [ ] Design: Current R is not separately identifiable from local endpoint repetition in D1. Strict same-lexical task-location control and a new condition prediction remain to be established.
+- [ ] Route: Resolve control feasibility/strongest-prior distinctness and the revised scientific contract before actual pilot/material admission or claim-dependent implementation.
+- [x] Verification: V-r65-value-reduction passed for sources/algebra/local documents only; V-endpoint-control-distinctness, natural relevance and actual runtime remain open.
 
 ## Risks and recovery
 
@@ -368,3 +371,5 @@
 - Phase23 closed: R63 audits current source and776archived SCRIPTED frames: no explicit proposal graph in requests, exhaustive public-fact/pair enumeration and32final readouts each with7facts/REG. Text-mediated effects remain untested. A concrete D1 alias/proof example, rival/error map and reliability/budget design criterion refine the opening report and H1 proposal. Five contrasts/numerics/status and six conditions preserved; navigation carriers remain diagnostic candidates. All source, link/math, numeric and local recovery hashes pass. No model/new replay/native write/server start; target-instance relevance is the first unfinished scientific gate.
 
 - Phase24 bounded audit delivered (broader relevance still open): R64 shows endpoint-alias redistribution in F003/F004, invariant exact Support/all witnesses and raw reconvergence1→0.194archived request pairs yield SET-B0 messages20same/22changed; the legal-pair messages stay identical despite different global R. Scores can affect nomination through competition, but all model-response arrows stay untested.8constructed source-validator calls accept the legal chain and reject illegal binding/forged source/missing proof in both views. V-r64-protocol-instance passes; V-target-instance-relevance is only partially satisfied because the example is controlled, not natural-process or model-response evidence.
+
+- Phase24 R65 value-review unit delivered; broader phase remains open. All20nested D1 public-text views satisfy fixture-specific R=choose(N_q,2); k2 reduces to endpoint equality=N_q−1.117abstract lists validate only elementary identities/counterexamples. Positive diagnostic need retained; independent-R theory claim withdrawn, current first-paper increment unsupported. Five primary bodies strengthen existing pressures without claiming full exact coverage. Opening draft narrowed to endpoint-display reuse conditional robustness; same-lexical query-location control is proposed, not constructed or added to the five-family/32cells. Future implementation kickoff returns pending; Q-F/native decisions/six conditions preserved.

@@ -4,6 +4,7 @@
 
 | Claim / reference | Check / procedure | Latest result | Baseline / source | Evidence / limitation |
 |---|---|---|---|---|
+| V-r65-value-reduction / A29 | Five bounded primary body scopes;20public D1 reconstructions/117abstract endpoint identities; source/link/math/numeric/hash checks | passed for advisory value/reduction scope | Packet39537/SHAe5369a700c68be0e1f0d3d5c76875066e93af3d1c72f2bd9cb03f5b1930abca4; script SHAb2c79e790cd43a29169507f43c0bec6fabfe54b7169136a5f70433cf64286698 | R is not new independent theory in current D1; empirical increment remains unknown. No model or native write, new control or full novelty closure |
 | V-r64-protocol-instance / A28 | Public-only reconstruction;194archived request-pair comparisons/8complete checkpoint pairs;8actual Sources.answer checks on explicit audit inputs | passed for controlled protocol audit | Evidence294760/SHA3ed4ec9122f55ab2a77be1219f1de73688411a1c1a4856ce9a7db859c0107b1c; script SHA837ac63580565599a87925ec60a0ca7faa5c09805d32443056bebf0e478e1dd5 | No new transport/model frames; SET-B0 20same/22changed; exact Support/witnesses invariant. Natural operational relevance, actual response/increment remain open |
 | V-r63-adaptation / A27 | Source168–189/275–310 and776archived SCRIPTED frame inspection; concrete d1-k2-J-base proof example | passed for static/dataflow scope | Consumer unchanged3b434742…; trace unchanged;32readouts each7facts+REG, ledger counts13×16/42×12/0×4 | No explicit graph input/traversal in inspected path; text-mediated relevance, actual model effects and novelty remain untested |
 | V-r63-document-convergence / A27 |12source/link/math/family/status checks; exact current4artifact hashes and protected original critique/consumer/materials | passed for local documents | R63 evidence19764bytes/SHA468692a4b7877319a4862504c0bae026602bce9adb1b0c091511d2f28954ddba | Opening report and H1 proposal refined; numeric plan/five comparisons/six conditions preserved; no native synchronization or model call |
@@ -109,6 +110,9 @@
 
 ## Outstanding verification
 
+- V-endpoint-control-distinctness — Owner T-155; current Phase24 before claim-dependent implementation. Show source-valid feasibility of a strict same-lexical/task-location control and one distinct condition prediction against AddDoc, renaming, related-distractor, support-imbalance/entity-presentation and prior R60 baselines. Do not hold endpoint multiplicities fixed while varying their collision statistic; do not add diagnostic contrasts to the five-family/32cells silently. If it yields only ordinary alias/noise effects or direct known instances, withdraw the first-paper claim and retain Q-F. Only discovery/planning proceeds while kickoff is pending.
+
+
 - V-target-instance-relevance — Owner T-155; Phase24 remains open beyond its completed bounded R64 protocol audit. Controlled D1 dataflow/source validation now established, but provide source-bound natural/target-process evidence that the proposal cues arise and are used in candidate/scoring/Read-Bind, with a specific error and reliability/cost decision. Constructed examples and SCRIPTED scores do not close this requirement. Navigation/schema expansion remains gated; actual model execution and formal condition changes require their separate scope.
 
 
@@ -123,6 +127,8 @@
 - Phase 5 closes with source-grounded A7 and exact-Human A8. Phase 6's A9 closes with one source-bound formal Q-F hypothesis, independent framing review, bounded readiness/support and the actual next gate. Outcome closure applies to this accepted candidate's formation, not a complete candidate pool, ValidatedNeed, confirmed novelty or topic promotion.
 
 ## Deployment changes
+
+- R65 changes only maintained external value/reduction/opening/proposal documents and4task records. Public web literature reads and standard-library public-text/algebra audit, no model/fee/provider run, weights/dependency installation, backend start, native write, application/config/schema change or build. Frozen data/consumer and formal conditions unchanged.
 
 - R64 changes only maintained external audit/reading artifacts and4task records. Standard existing Python dependencies used for public parser/source validator; no Session/transport/model, token generation, backend start/native write, app code/config/schema/dependency install or build. Protected sources and navigation materials unchanged.
 
