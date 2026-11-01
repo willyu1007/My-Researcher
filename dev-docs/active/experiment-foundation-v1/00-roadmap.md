@@ -36,7 +36,7 @@
 | T-070…T-078 | archived children | Minimum asset, recipe, persistence, execution, and desktop chain | Historical provenance only. |
 | T-090 | archived validation child | Deep functional validation of the minimum chain | Historical provenance only. |
 | T-154 | active child | Standing budget authorization and GPU fine-tuning with HF Jobs as the only real provider | Reconcile when T-154 completes or changes the EF boundary. |
-| T-156 | active child (opening/planning review) | Accepted PI design → prepared v2 experiment → recoverable scientific finalization → PI/WritingEntryPacket trace, bounded to one two-cell HF template | T-154 retains its original real-provider acceptance and deployment checks; T-156 Phase 5 depends on their actual passing results. T-156 kickoff remains pending with no implementation authorization. |
+| T-156 | active child | Accepted PI design → prepared v2 experiment → recoverable scientific finalization → PI/WritingEntryPacket trace, bounded to one two-cell HF template | T-154 retains its original real-provider acceptance and deployment checks; T-156 Phase 5 depends on their actual passing results. Each child owns its own kickoff and authorization. |
 
 ## Implementation plan
 

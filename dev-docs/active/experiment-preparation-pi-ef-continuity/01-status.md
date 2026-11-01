@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 1 — approved planning; contract and recovery alignment only
-- Next step: Close the accepted-design mapping, preparation persistence/replay and scientific-finalization recovery contracts; refine the first implementation phase without starting implementation.
+- Current phase: Phase 1 approved; Phase 2 accepted-design preparation implementation starting
+- Next step: Implement and verify Phase 2 preview/accept/recovery contracts and continuation capability alignment; no named-local or paid provider operation.
 - Blocker: none
 
 ## Done when
