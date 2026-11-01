@@ -6,7 +6,7 @@ Keep the Experiment Foundation V1 parent/backlog as the durable boundary for exp
 ## Progress
 - State: planned
 - Current phase: Parent backlog after minimum-chain closure
-- Next step: Track child T-154; select further slices as separate children or archive this parent when none remain.
+- Next step: Track T-154 provider acceptance and the T-156 preparation/PI-continuity planning review; each child keeps its own implementation gate. Select further slices separately or archive this parent when none remain.
 - Blocker: none
 
 ## Done when

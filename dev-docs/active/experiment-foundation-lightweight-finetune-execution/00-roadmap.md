@@ -48,6 +48,7 @@
 | T-043 | derived-from (child of parent backlog) | Parent keeps the EF boundary; this task owns the selected slice | Update T-043 when this task completes or changes the EF boundary |
 | T-132 | derived-from (archived) | PAI transport, exact collection, recovery semantics | Prior evidence; its execution paths are replaced in Phase 3 |
 | T-136 | derived-from (archived) | Scientific result → REU → closure → Packet → Claim/Dossier chain; P5 authorization | Prior evidence; its historical rows stay readable |
+| T-156 | sibling; supplies provider baseline to its Phase 5 | T-154 retains HF execution-core ownership and its original `real-canary-acceptance` / `named-local-deploy-confirmation`; T-156 owns new preparation, continuation and PI/writing delivery composition | T-154 can complete original acceptance through existing APIs independently of T-156. T-156's integrated acceptance waits for actual T-154 results applicable to the candidate baseline; new changes reaching old results require requalification by T-154. No transfer of checks or Phase 5 authorization is implied. |
 
 ## Implementation plan
 

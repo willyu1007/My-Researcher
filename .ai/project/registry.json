@@ -1289,6 +1289,14 @@
       "updated": "2026-10-26",
       "dev_docs_path": "dev-docs/active/compositional-evidence-first-paper-search",
       "feature_id": "F-000"
+    },
+    {
+      "id": "T-156",
+      "slug": "experiment-preparation-pi-ef-continuity",
+      "status": "in-progress",
+      "updated": "2026-11-02",
+      "dev_docs_path": "dev-docs/active/experiment-preparation-pi-ef-continuity",
+      "feature_id": "F-001"
     }
   ]
 }

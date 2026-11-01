@@ -21,6 +21,7 @@
 |---|---|---|---|---|---|---|
 | Retain or archive the parent backlog | archive now / retain for explicit future slice | Retain T-043 as planned | decided | User | T-145 migration alignment | The parent remains non-executable until a slice is selected. |
 | Next product expansion | typed CRUD / candidate import / tuning / bridge / live cloud | Lightweight GPU fine-tuning under standing budget authorization (T-154) | decided | User, 2026-10-21 | User reply "按 A + B1 开子任务" | Slice executes in T-154; parent stays non-executable. |
+| Preparation and PI continuity slice | two-cell template / general orchestration | Open T-156 for a reusable two-cell HF template, mechanical preparation/finalization and explicit research/claim review | decided | User, 2026-11-02 | User requested a child task and phased planning only | T-156 owns the new composition and PI/writing trace; no implementation authorization is inferred. |
 
 ### Assumptions
 
@@ -35,6 +36,7 @@
 | T-070…T-078 | archived children | Minimum asset, recipe, persistence, execution, and desktop chain | Historical provenance only. |
 | T-090 | archived validation child | Deep functional validation of the minimum chain | Historical provenance only. |
 | T-154 | active child | Standing budget authorization and GPU fine-tuning with HF Jobs as the only real provider | Reconcile when T-154 completes or changes the EF boundary. |
+| T-156 | active child (opening/planning review) | Accepted PI design → prepared v2 experiment → recoverable scientific finalization → PI/WritingEntryPacket trace, bounded to one two-cell HF template | T-154 retains its original real-provider acceptance and deployment checks; T-156 Phase 5 depends on their actual passing results. T-156 kickoff remains pending with no implementation authorization. |
 
 ## Implementation plan
 

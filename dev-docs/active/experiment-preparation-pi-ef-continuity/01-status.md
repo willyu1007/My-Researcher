@@ -1,0 +1,20 @@
+# Status
+
+## Goal
+让研究者以一个可复用的两单元 HF 实验模板，从已接受的 PI 研究设计完成可恢复的实验准备、EF 执行与科学验证、PI 解释收口及 WritingEntryPacket 交付，保留研究设计和结论边界的显式审阅以及逐段可追溯的证据来源。
+
+## Progress
+- State: in-progress
+- Current phase: Phase 1 — approved planning; contract and recovery alignment only
+- Next step: Close the accepted-design mapping, preparation persistence/replay and scientific-finalization recovery contracts; refine the first implementation phase without starting implementation.
+- Blocker: none
+
+## Done when
+- [ ] A1: 已接受的 PI 设计、待检验 assertion、验证周期和具体 v2 WorkOrder 之间有经核对的来源与版本映射；人工设计与 LLM 提案均经过相同的接受边界。
+- [ ] A2: 两单元模板能复用或准备实际所需资产、协议和执行包，给出可审阅预览；接受后生成现有权威对象，重复请求与中途恢复不产生重复效果，实质变化要求重新审阅。
+- [ ] A3: PI 继续入口依据 EF 实际能力和 HF 授权状态推进；已收集输出可恢复地生成科学结果、完成整批验证并经唯一证据接收路径回流，不再被旧 D-19 数量规则阻断。
+- [ ] A4: 执行成功、协议合规和研究结论分别判定；缺依赖、版本漂移、来源不符、模拟输出、规则不支持及不完整批次均不能绕过保障；预算、取消和创建去重约束保持有效。
+- [ ] A5: 解释与收口复用既有 PI runtime 和接受机制；负结果、不确定结果、失败/取消及过时证据保留正确身份，Claim 强度与禁止过度声明随 Dossier 传递；不重复付费调用或推断新的研究/费用授权。
+- [ ] A6: PI 最小操作入口展示当前阶段、阻塞原因和下一动作，并可从固定 WritingEntryPacket 追到设计、协议、运行与原始输出；交付的数字/表格数据附取数、筛选或聚合来源。
+- [ ] A7: 在 T-154 所拥有的原有 HF 验收与部署确认通过后，真实客户端路径证明新增准备/接续链到 WritingEntryPacket 可用且可恢复；本任务的 named-local 部署确认完成。
+- [ ] A8: 受影响的接口、配置、文档及旧路径边界一致；复用现有领域权威，不遗留第二套工作流状态或并行科学证据写入口。

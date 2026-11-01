@@ -16,6 +16,8 @@
 
 ## Outstanding verification
 
+T-156 is the sibling preparation/PI-continuity task. The two checks below remain owned here; T-156 records a Phase 5 dependency and owns only its additional preparation-to-writing/client acceptance and deployment increment. Its planning does not enable these capabilities, extend this task's authorization or make these checks pass.
+
 - `real-canary-acceptance` — A `cpu-basic` smoke (also confirming authenticated create/list/inspect/cancel and accepted label values) and the two-cell canary reach Claim/Dossier inside the envelope; replay creates zero rows; an out-of-envelope submit is refused. Evidence: named-local acceptance record. Condition: user top-up and capability enablement. Owner: this task.
 - `named-local-deploy-confirmation` — Deployment changes below are applied to named-local and confirmed. Condition: Phase 5. Owner: this task.
 
