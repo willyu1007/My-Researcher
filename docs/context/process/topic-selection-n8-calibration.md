@@ -2,7 +2,16 @@
 
 ## Purpose
 
-The N8 calibration tools evaluate whether the deployed provisional debate-routing thresholds separate four operator-labeled bands: clear pass, borderline, dimension conflict, and clear fail. They are advisory tuning tools, not a release gate and not an authority for changing production thresholds.
+The N8 calibration tools evaluate advisory debate-routing thresholds against four
+operator-labeled bands: clear pass, borderline, dimension conflict, and clear fail.
+`provisional` records lack of empirical calibration; it is not a product-release gate.
+This document owns routing-tool operation only. The agreed research-stage principles and
+unimplemented prompt/value-gate revision are maintained in
+[topic-selection-research-stages.md](topic-selection-research-stages.md).
+
+Routing calibration does not establish research potential, originality or publication
+probability. The current N8 value-score floor is a separate gate; its proposed removal does
+not follow from a routing calibration run.
 
 ## Safety contract
 

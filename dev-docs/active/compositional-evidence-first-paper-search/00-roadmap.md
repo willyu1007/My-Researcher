@@ -4,8 +4,9 @@
 
 ### In scope
 
+- Current documentation unit (2026-11-03): the researcher accepted reasoned exploration priority, lower exploration-stage maturity requirements, and reason/evidence-led admission instead of a score floor. Detail the node/prompt/gate revision draft and paper-review cases in the maintained process document, remove superseded process prose, and preserve current runtime/scientific authorities. This authorizes documentation, not production prompt/gate or experimental/model/fee execution.
 - Execute the user's authorized research loop: need formation, independent alternatives, primary-source comparison, reduction audit, challenge and disposition.
-- Keep two or three substantive alternatives per portfolio. The renewed scope asks for explicit conditions connecting mathematical structure to current-text support, joint bindings and provenance; open another loop for a recorded evidence or question change.
+- Seek substantively distinct alternatives for comparison, usually two or three when evidence supports them; do not manufacture a numerical portfolio. Inspect conditions connecting mathematical structure to current-text support, joint bindings and provenance; open another loop only for a recorded evidence, question, constraint or objective change. Current native candidate-pool guards remain binding until migrated.
 - Preserve literature-supported advisory open needs separately from first-paper hypotheses. Recommend a first-paper hypothesis only when it states a concrete, falsifiable non-direct knowledge target; preserve scoped negative conclusions.
 - The user's subsequent “继续下一步” authorizes a bounded follow-up on the retained Q-F: exact priority, a constructive/dual proof or growing-counterexample attempt, and a matched paper-contract audit. This reopens this same topic-discovery task after its advisory Phase 3 delivery.
 - The latest continuation follows the status explanation of formal v1a placement. It authorizes preparing the next evidence-landscape review and any necessary truthful source recovery; it is not an exact Human review of the previously unpresented frozen packet.
@@ -59,8 +60,10 @@
 | Decision question | Options / tradeoffs | Current direction | Status | Owner / required confirmation | Closure evidence | Consequences |
 |---|---|---|---|---|---|---|
 | Long-term scope | Change thesis framework or preserve it | Preserve framework; find a local first-paper question | decided | User | Prior direction reaffirmed by the current 2026-10-26 request | No candidate is promoted into the framework by default |
+| Research-stage calibration | Require a unique winner/completed contribution before exploration, or assess each next action | Permit reasoned exploration priority, stage-appropriate maturity, and reason/evidence-led admission rather than a numerical floor | decided | User | Current exact answer accepts the three directions | Detailed migration remains a draft; no runtime gate is bypassed |
+| Node/prompt/gate migration | Documentation draft or production changes | Maintain one draft in docs/context/process/topic-selection-research-stages.md; pair future prompt/consumer/gate changes | proposed | User review of detailed draft | Current request authorizes refinement and project-document synchronization only | Production implementation and actual model/fee use remain outside this unit |
 | C1 disposition | Retain current learning claim or withdraw | Accept withdrawal of current first-paper claim | decided | User | Latest user explicitly accepts C1 rejection | No unchanged C1 repair loop |
-| Research execution | Attended step-by-step or autonomous bounded loops | Renewed autonomous research loops until today's 15:15 deadline | decided | User | Latest instruction explicitly continues sustained exploration for ten hours | Research, bounded local checks and necessary local research records authorized |
+| Research execution | Expired autonomous search versus current attended work | The old ten-hour window has ended; current authorization is bounded analysis and process-draft documentation | decided | User | Historical deadline plus current documentation request | No automatic continuation, model/fee call or production implementation authorization |
 | Admission criterion | Valuable need, first-paper hypothesis, confirmed increment, validated result | Keep the four layers separate; a hypothesis needs a falsifiable distinction, not a prior successful method or experiment | decided | User | Latest instruction accepts the preceding three-cut distinction | Generic applicability alone is insufficient; missing results alone do not reject a need |
 | Topic acceptance | Need confirmation versus accepted research topic | N2-R conditionally admitted as first paper; effect/novelty remain unconfirmed | decided | User owns final six-condition acceptance | Exact R58 answer “附条件立项，六项条件由我验收（建议）”; actual native N4/bridge/intake in architecture | No achieved innovation or experiment/cost authorization; R59 closed R58-HF1 for the typed consumer; R60 admits only an untested L0 CoreMotive |
 | Q-F follow-up | Stop at L2 or investigate the exact statement | Continue bounded priority and proof/counterexample audit | decided | User | “继续下一步” follows the delivered Q-F and its explicit next research gate | No assumed formal Need or positive novelty decision |
@@ -305,6 +308,7 @@
 
 ### Phase 24 — target-instance relevance review
 
+- Current bounded documentation unit: derive the stage/node/prompt/gate revision and paper-review boundary cases from this research experience. V-r66-process-draft verifies document authority, 28-node coverage and scoped source consistency only; it does not close the scientific checks below.
 - Outcome: A source-bound target instance connects proposal cues to actual candidate association/scoring/Read/Bind and a specific error/design decision, with the scope of any future actual pilot explicit.
 - Current bounded result: R64 instantiates the D1-k2-J base/live consumer path;194matched archived request pairs,8complete checkpoints and8explicitly constructed source-validator inputs. It closes the protocol/input audit only; natural target-process relevance and actual model responses remain open.
 - Verification: V-r64-protocol-instance passed; V-target-instance-relevance remains partially satisfied/open beyond the controlled D1 instance. No actual pilot is authorized.
@@ -313,7 +317,7 @@
 ## Kickoff gate
 
 - Status: pending
-- Authorized boundary: none for revised research implementation. The current explicit request's bounded R65 literature/reduction/value review and local draft revision are completed; further independent discovery/planning may continue. No model/fees, weights, native scientific/Human changes or confirmation release.
+- Authorized boundary: independent analysis and the current node/prompt/gate draft plus project-document synchronization only; none for revised research or production implementation. The accepted three principles do not confirm detailed contracts or candidate innovation. No model/fees, weights, native scientific/Human changes or confirmation release.
 - [x] Decisions: Current user explicitly asks to narrow claims and report insufficient increment honestly while preserving Q-F; no accepted condition is waived.
 - [ ] Design: Current R is not separately identifiable from local endpoint repetition in D1. Strict same-lexical task-location control and a new condition prediction remain to be established.
 - [ ] Route: Resolve control feasibility/strongest-prior distinctness and the revised scientific contract before actual pilot/material admission or claim-dependent implementation.
@@ -326,7 +330,7 @@
 | Relabeling generic results as retrieval innovation | Concrete step/assumption mapping removes the proposed increment | Compare matched generic methods as well as retrieval papers | Drop the current claim and preserve its rejection scope |
 | Premature rejection by expressibility or missing experiments | Critique relies only on universal frameworks or untested status | Require actual computation/condition comparison and distinguish empirical unknowns | Repair the critique rather than forcing a candidate |
 | Long-run context loss | Missing route/evidence provenance | Canonical artifact checksums and one task recovery pointer | Resume this bundle and exact owner records |
-| Deadline without a defensible candidate | Remaining material objection or unsupported increment | Track UTC deadline and close bounded audits | Accurate incomplete handoff; no false completion |
+| Repeated exploration without new knowledge | Same evidence, candidate and objections recur | Require an informative next check or a substantive context change | Park/drop the affected first-paper claim with scoped reasons; preserve valuable Need and Q-F |
 
 ## Phase closeout
 

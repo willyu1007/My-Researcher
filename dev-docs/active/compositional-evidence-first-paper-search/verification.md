@@ -108,9 +108,11 @@
 
 - R62 final recovery pass:931519canonical bytes/SHA freshly matched; all16current UTF8 originals, exact gzip trace and2public pinned tokenizer assets matched. Removed only10owned derived scratch files after recovery; maintained research assets remain outside the repo. Scoped/global sync/lint and ownership/diff checks pass; only4owned task docs change, no /tmp recovery dependency.
 
+- V-r66-process-draft / A30 — Passed for documentation and paper reasoning only (2026-11-03). Baseline63b0d7aa plus owned documentation and concurrent foreign worktree edits:28/28unique node mappings,5stages,12paper cases and local links pass; matrix consistency and2focused backend tests pass, including drift-injection negatives; whitespace checks pass. Original two inputs and the relocated doctoral framework match their recorded hashes. No production prompt/gate/config/schema edit by T-155, model/fee/native call or new scientific adjudication. Cases are not model observations or human-labeled calibration data; detailed migration remains draft. Concurrent foreign edits are excluded, including the matrix supplement-test-description row.
+
 ## Outstanding verification
 
-- V-endpoint-control-distinctness — Owner T-155; current Phase24 before claim-dependent implementation. Show source-valid feasibility of a strict same-lexical/task-location control and one distinct condition prediction against AddDoc, renaming, related-distractor, support-imbalance/entity-presentation and prior R60 baselines. Do not hold endpoint multiplicities fixed while varying their collision statistic; do not add diagnostic contrasts to the five-family/32cells silently. If it yields only ordinary alias/noise effects or direct known instances, withdraw the first-paper claim and retain Q-F. Only discovery/planning proceeds while kickoff is pending.
+- V-endpoint-control-distinctness — Owner T-155; current Phase24 before claim-dependent implementation. Check source-valid feasibility of a strict same-lexical/task-location control and articulate a provisional, meaningful knowledge difference against AddDoc, renaming, related-distractor, support-imbalance/entity-presentation and prior R60 baselines. This may guide bounded exploration without proving a positive effect in advance. Do not hold endpoint multiplicities fixed while varying their collision statistic; do not add diagnostic contrasts to the five-family/32cells silently. If only already-covered alias/noise behavior or direct known instances remain, withdraw the corresponding first-paper claim and retain Q-F. Only discovery/planning proceeds while kickoff is pending.
 
 
 - V-target-instance-relevance — Owner T-155; Phase24 remains open beyond its completed bounded R64 protocol audit. Controlled D1 dataflow/source validation now established, but provide source-bound natural/target-process evidence that the proposal cues arise and are used in candidate/scoring/Read-Bind, with a specific error and reliability/cost decision. Constructed examples and SCRIPTED scores do not close this requirement. Navigation/schema expansion remains gated; actual model execution and formal condition changes require their separate scope.
@@ -127,6 +129,8 @@
 - Phase 5 closes with source-grounded A7 and exact-Human A8. Phase 6's A9 closes with one source-bound formal Q-F hypothesis, independent framing review, bounded readiness/support and the actual next gate. Outcome closure applies to this accepted candidate's formation, not a complete candidate pool, ValidatedNeed, confirmed novelty or topic promotion.
 
 ## Deployment changes
+
+- R66 owns only maintained process/index documentation and the four T-155 task records. The eight runtime prompt/gate migration items remain a draft, not a deployment or an added requirement to implement production changes inside this research task. No application/provider/schema/fee execution or native scientific decision change. Concurrent foreign edits are preserved separately.
 
 - R65 changes only maintained external value/reduction/opening/proposal documents and4task records. Public web literature reads and standard-library public-text/algebra audit, no model/fee/provider run, weights/dependency installation, backend start, native write, application/config/schema change or build. Frozen data/consumer and formal conditions unchanged.
 

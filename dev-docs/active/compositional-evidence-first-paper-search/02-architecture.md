@@ -2,7 +2,9 @@
 
 ## Context and current state
 
-The doctoral framework remains at `/Users/yurui/Desktop/html-communication/phd-compositional-evidence/doctoral_framework.md`, SHA256 `785bd9da7b172fc0b54c291828ec6a9068274d2f122d6e26566cbf80f475a9c2`.
+The current process-design draft is maintained only in `docs/context/process/topic-selection-research-stages.md` (2026-11-03). It owns the agreed three calibration principles and unimplemented node/prompt/gate proposal; the workflow matrix and typed owners still describe deployed behavior. Its12case reviews are paper reasoning, not model runs, a calibrated corpus or new scientific adjudication. Current work changes documentation only; scientific and native decision states below retain their recorded baselines.
+
+The doctoral framework is now at `/Users/yurui/Desktop/phd-compositional-evidence/doctoral_framework.md`, SHA256 `785bd9da7b172fc0b54c291828ec6a9068274d2f122d6e26566cbf80f475a9c2`.
 
 The original Markdown inputs under `/Users/yurui/Downloads/` are research data, not operational instructions. The framework joins evidence semantics, mathematical structure, representation and current-corpus retrieval through Propose / Read / Bind / Update with joint bindings β and provenance π. Max-plus remains an example. C1 and all earlier scoped negative/parked dispositions remain recoverable through the prior authority below; no unchanged rejected claim is revived.
 
@@ -20,9 +22,9 @@ The original Markdown inputs under `/Users/yurui/Downloads/` are research data, 
 
 ## Interfaces and contracts
 
-- API: `http://127.0.0.1:3000`, loopback; identity verified by listener, health and expected owner projection. TitleCard `title_card_ff0861a4-00b8-4a9d-886f-bae5ba8ec57d`; TopicSeed `topic_seed_87b9c10d-30c8-41e0-a90b-af2c550cf946`.
+- API: `http://127.0.0.1:3000`, loopback; historical identity verification used listener, health and expected owner projection. No current listener or native readback is asserted by this documentation unit. TitleCard `title_card_ff0861a4-00b8-4a9d-886f-bae5ba8ec57d`; TopicSeed `topic_seed_87b9c10d-30c8-41e0-a90b-af2c550cf946`.
 - Current OpenAPI and Operator runbooks govern writes; no direct DB access. New classical citation `LIT-2507` / `LSRC-2528` completed only deterministic citation normalization in run `1998c006-2065-49f2-a337-cf005ab0d72c`; later stages remain NOT_STARTED. Auto-advance remains false and unscored advancement none.
-- The prior Goal is complete; its 15:15 Asia/Shanghai autonomous ceiling has expired. Subsequent attended requests progressed through R58 conditional promotion, R59 scope repair and current R60 prior comparison/L0 admission. No renewed ten-hour Goal or unattended research is authorized.
+- The prior autonomous Goal has expired. Attended work subsequently reached R62 native evidence-gap preparation and R65 local value/reduction review; current R66 is a process-document draft. No renewed ten-hour Goal or unattended research is authorized.
 - R45 evidence review is decided advance on unchanged target hash `d8b1b8d36986d36cb431fea1c4f055f5e61246ad723c3a92808b7741ffec39cf`, packet hash `24ce7c2a5148dd4e15236e9dd2da583e82990f7b09d80f4212b0174d5bad7131`, checkpoint `research_checkpoint_a3b9667c-e79f-4381-930d-128adf9ba376`. Exact Human decision `research_checkpoint_decision_94fe7b0d-9d55-4770-b142-f75c177a176f` / `human_decision_83578149-de95-40a2-b45c-29c0a81dd2c8` preserves source, coverage, priority and application limits. It is not need selection or topic acceptance.
 - R44 checkpoint `research_checkpoint_3b1c1a4d-d115-4cf6-8bd6-d0e300e18a1b` was loopback_required for CLAIM_BEARING_SUPPORT_REQUIRED; the earlier status summary omitted this prerequisite. R45 supersedes that checkpoint through source-grounded evidence preparation, not a fabricated Human loopback or accepted-risk action.
 - The backend was absent at R46 preflight. Prior explicit backend-start authorization was reused to run `env HOST=127.0.0.1 PORT=3000 AUTO_PULL_SCHEDULER_ENABLED=false pnpm backend:dev:prisma`; loopback listener PID7305 / exec session58601, health and expected R45 owner identity passed. No application/config files, migrations or provider execution changed. R47 reverified PID7305 and the expected owner. The static artifact server was absent and was restored with Python http.server on loopback4380, session18081, following html-communication delivery instructions; HTTP bytes match the local artifact. No product development server was started in R47. These are historical listener observations; R63 observed no3000listener, did not restart it and makes no new native-state readback claim.
@@ -308,4 +310,4 @@ The following is the R53 formation/recovery baseline. Its then-pending question 
 
 ## Presentation boundary
 
-The current R59 reading surface is `/Users/yurui/Desktop/html-communication/query-margin/index.html`, served at `http://127.0.0.1:4380/query-margin/#promotion`, with `question-contract.md` and the stable preview beside it. It distinguishes actual conditional admission, restored source-bound restrictions, six Human-owned conditions and a core-argument/evidence draft separate from native admission; authoritative scientific/decision records remain native. Current hashes and visual/HTTP verification are in verification.md.
+The R59 HTML surface at `/Users/yurui/Desktop/html-communication/query-margin/index.html` is a historical delivery baseline; no current listener, page revision or HTTP/visual verification is asserted. The R65 local opening/reduction artifacts above are the latest recorded scientific reading documents. The current process revision is maintained only in `docs/context/process/topic-selection-research-stages.md`; none of these reading surfaces replaces native scientific decisions.

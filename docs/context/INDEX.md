@@ -9,6 +9,9 @@ This directory contains maintained context, not a generated discovery registry.
 - `architecture-principles.md` — standing cross-cutting constraints, including canonical lifecycle terminology and the project-wide diverge-before-converge rule for research-semantic decisions.
 - `paper-implementation/` — maintained paper-implementation runtime manifests.
 - `process/` — current process matrices, scenarios, calibration notes, and operational playbooks;
+  `process/topic-selection-research-stages.md` owns the agreed research-stage principles and the
+  unimplemented node/prompt/gate revision draft; `process/topic-selection-workflow-matrix.md`
+  remains the authority for currently implemented node classifications;
   `process/codex-assisted-operator.md` defines the current Codex-operated rehearsal boundary and
   the deferred product integration direction, while
   `process/codex-cli-execution-line.md` defines the product-driven `codex_cli` line, its deployment,
