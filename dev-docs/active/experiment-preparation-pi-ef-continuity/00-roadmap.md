@@ -92,7 +92,7 @@
 - Exit criteria: 已接受预览与实际执行规格一致；中断/重放可恢复；变化或缺依赖明确阻断；当前受支持 HF 模板不被旧数量规则误拒。
 - Verification: `prepared-plan-lineage`, `continuation-capability-alignment`。
 - Recovery: 关闭新组合能力并保留配对 reader/migration；从 preparation receipt 与原生 owner 状态恢复，保留已冻结记录。旧历史路径不成为替代证据写入口。
-- Result: completed in `66fd0c1a` after planning checkpoint `50a999b4`：preview/accept/read、typed receipt/FK/lease、原生资产和 bundle 复用、已接受语义图核对、WorkOrder binding、exact continuation 与 HF capability 对齐均已实现。`prepared-plan-lineage` / `continuation-capability-alignment` 的本地和隔离 PostgreSQL 检查通过；真实 HF/LLM、named-local 与客户端写作链不在该结果内。Phase 3 尚未实施。
+- Result: completed in `66fd0c1a` after planning checkpoint `50a999b4`：preview/accept/read、typed receipt/FK/lease、原生资产和 bundle 复用、已接受语义图核对、WorkOrder binding、exact continuation 与 HF capability 对齐均已实现。`prepared-plan-lineage` / `continuation-capability-alignment` 的本地和隔离 PostgreSQL 检查通过；真实 HF/LLM、named-local 与客户端写作链不在该结果内。该结果仅覆盖 Phase 2；Phase 3 结果见下节。
 
 ### Phase 3 — Recoverable scientific finalization and PI handoff
 - Outcome: 已封存的真实两单元输出可恢复地成为 Result/report/可信 REU；研究者可显式取得一次可追溯的解释提案，接受后复用既有 Closure → Packet。事实、解释、审阅与外部调用不混成一项完成状态。
@@ -113,6 +113,8 @@
 - Exit criteria: 每个持久边界中断后可从领域 owner 恢复，重复 continue 不增加外部请求或 canonical 证据；新模式正常路径一次实际调用，dispatch 歧义零自动补发，已落响应/role/final 的恢复零再调用；review 只产生提案，不自动接受研究解释。一次通过和失败的报告均忠实保留。
 - Verification: `deterministic-result-recovery`, `scientific-interpretation-once`, `scientific-boundaries-and-review`。
 - Recovery: 关闭新组合能力停止新增收尾/解释效果，既有 HF 控制及已提交 relay 独立 drain；保留 receipt/响应与历史 owner。只在尚未 dispatch 的命令上允许租约接管；不重建 Attempt、不修改结果、不删除失败/歧义记录。
+
+- Result: 3A 在 `7aa77734`、3B 在 `16459feb` 提交；3C 实现、联合复核及 `deterministic-result-recovery` / `scientific-interpretation-once` / `scientific-boundaries-and-review` 的受控与隔离 PostgreSQL 验证通过。普通 continue 零 LLM/零新增 HF 创建；显式提案接受后原 Closure/Packet 恢复，正/负/不确定和过时身份保留。真实费用、客户端写作链与 named-local 尚未验收。
 
 ### Phase 4 — PI operation and writing trace (provisional)
 - Outcome: 研究者在 PI 看到当前阶段、具体阻塞与可执行下一步，并从固定 WritingEntryPacket 检查完整来源。
@@ -153,4 +155,4 @@
 
 - Review: 检查用户路径、来源映射、跨事务恢复和费用/研究权威边界；只运行影响范围对应的检查。
 - Record update: 状态、当前阶段、架构、验证结果与基线、T-043/T-154 交换边界同步更新；历史未实现边界只有在实现并验证后才标注被取代。
-- Checkpoint: Phase 2 实现在 `66fd0c1a`、验证记录在 `54bce413`。第三阶段规划在 `065fe423` 提交；本轮用户明确要求按计划开始，授权边界更新为 through phase 3。3A 先交付确定性收尾，再按顺序实施 3B/3C；仍不含真实费用、部署或 UI。
+- Checkpoint: Phase 2 实现在 `66fd0c1a`、验证记录在 `54bce413`。第三阶段规划在 `065fe423` 提交；本轮用户明确要求按计划开始，授权边界更新为 through phase 3。第三阶段 3A/3B/3C 已完成本地实现及对应验证；下一步只对齐 provisional Phase 4 和独立 HTML mock，不越过 through phase 3 的实施授权；仍不含真实费用、部署或 UI。

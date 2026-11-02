@@ -159,7 +159,7 @@ test('preparation finalization recovers a partial Result batch and reuses termin
     idempotency_key: `${first.source_output_id}:generate-scientific-result@v1` });
   const reader = {
     async listCompletedPreparationIds(after: string | null, limit: number) { return ['a-blocked', 'b-ready'].filter((id) => !after || id > after).slice(0, limit); },
-    async readPreparationRun(id: string) { if (id === 'a-blocked') throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'No head'); return { run_id: 'run-1', run_manifest_hash: hash('9') }; },
+    async readPreparationRun(id: string) { if (id === 'a-blocked') throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'No head'); return { implementation_project_id: 'implementation-project-001', validation_cycle_id: 'validation-cycle-001', run_id: 'run-1', run_manifest_hash: hash('9') }; },
     async listSourceOutputs() { return authorities.map((item) => ({ run_cell_id: item.run_cell_id, source_output_id: item.source_output_id })); },
   };
   const compose = () => new ExperimentScientificFinalizationService({ reader, repository, scientific: science(), enabled: () => true });
@@ -214,6 +214,27 @@ test('finalizer clamps oversized pages without starving later preparations', asy
     } });
   await finalizer.drain(101); await finalizer.drain(101);
   assert.deepEqual(visited, ids);
+});
+
+test('a terminal failed report is reused even when scientific writes are disabled', async () => {
+  const failedProtocol = structuredClone(protocol);
+  failedProtocol.protocol_snapshot.required_rules[0]!.required_cardinality = 2;
+  const sealed = await Promise.all([1, 2].map((ordinal) => preparationService(failedProtocol).prepare(createCollectionFixture(ordinal, 0.8))));
+  const authorities = sealed.map((item) => {
+    assert.equal(item.status, 'sealed'); return authorityFromManifest(item.manifest, item.source_output_id, item.source_output_hash);
+  });
+  const repository = new InMemoryExperimentFoundationScientificValidationV2Repository({ runs: [scientificRun()],
+    protocols: { 'run-1': failedProtocol }, headAcknowledgements: [scientificHeadAcknowledgement()], scientificResultAuthorities: authorities });
+  const scientific = new ExperimentFoundationV2ScientificValidationService({ repository, enabled: () => true });
+  const reader = { async listCompletedPreparationIds() { return ['preparation']; }, async readPreparationRun() {
+    return { implementation_project_id: 'implementation-project-001', validation_cycle_id: 'validation-cycle-001', run_id: 'run-1', run_manifest_hash: hash('9') };
+  }, async listSourceOutputs() { return authorities.map((item) => ({ run_cell_id: item.run_cell_id, source_output_id: item.source_output_id })); } };
+  const first = await new ExperimentScientificFinalizationService({ reader, repository, scientific, enabled: () => true }).finalize('preparation');
+  assert.equal(first.validation_status, 'failed'); assert.equal(repository.snapshot().outboxes.length, 0);
+  const replay = await new ExperimentScientificFinalizationService({ reader, repository,
+    scientific: new ExperimentFoundationV2ScientificValidationService({ repository, enabled: () => false }), enabled: () => true }).finalize('preparation');
+  assert.deepEqual(replay, first);
+  assert.equal(repository.snapshot().outcomes.length, 1); assert.equal(repository.snapshot().outboxes.length, 0);
 });
 
 test('P1 scientific parsing degrades unsupported content to not_scientific without sealing', async () => {

@@ -10,6 +10,8 @@ import type {
 import type {
   PaperImplementationExperimentLineageV2ActionContext,
 } from './paper-implementation-experiment-lineage-v2-service.js';
+import type { PaperImplementationScientificHandoffReader } from './paper-implementation-scientific-handoff-reader.js';
+import type { PaperImplementationScientificHandoff } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-scientific-handoff-contracts';
 
 export interface PaperImplementationAgentActionsV2ReadinessUseCase {
   evaluate(validationCycleId: string): Promise<ValidationCycleReadinessEvaluationV2>;
@@ -23,6 +25,7 @@ export interface PaperImplementationAgentActionsV2LineageUseCase {
 }
 
 export interface PaperImplementationAgentActionsV2ServiceOptions {
+  scientificHandoff?: Pick<PaperImplementationScientificHandoffReader, 'read'> | null;
   readiness: PaperImplementationAgentActionsV2ReadinessUseCase;
   lineage: PaperImplementationAgentActionsV2LineageUseCase;
   executionCapability?: (runId: string) => Promise<{ available: boolean; reason_code: string | null }>;
@@ -134,10 +137,18 @@ export class PaperImplementationAgentActionsV2Service {
     ) {
       throw new Error('Lineage service returned a different project/cycle scope.');
     }
+    let handoff: PaperImplementationScientificHandoff | null | undefined;
+    try { handoff = await this.options.scientificHandoff?.read(implementationProjectId, validationCycleId); }
+    catch {
+      // A scientific read failure must not disable existing provider controls.
+      handoff = { state: 'blocked', enabled: false, expected_cycle_version: null, expected_closure_watermark_hash: null,
+        interpretation_request: null, invocations: [], blocker_code: 'SCIENTIFIC_HANDOFF_UNAVAILABLE' };
+    }
     const base = {
       implementation_project_id: context.implementation_project_id,
       validation_cycle_id: context.validation_cycle_id,
       closure: context.closure,
+      ...(handoff ? { scientific_handoff: handoff } : {}),
     };
     if (context.closure.closed || !ACTIONABLE_CYCLE_STATES.has(context.lifecycle_status)) {
       return {
@@ -248,7 +259,7 @@ export class PaperImplementationAgentActionsV2Service {
 
     const closurePreparation = preparationFromReadiness(readiness);
     const closureActions: PaperImplementationAvailableActionV2[] =
-      closurePreparation.prepared_request === null
+      closurePreparation.prepared_request === null || (handoff && handoff.state !== 'proposal_pending_review')
         ? []
         : [{
           action_kind: 'close_validation_cycle',
@@ -268,6 +279,10 @@ export class PaperImplementationAgentActionsV2Service {
         ...cancelActions,
         ...reconcileActions,
         ...closureActions,
+        ...(handoff?.enabled && ['interpretation_ready', 'proposal_stale', 'local_recovery_ready'].includes(handoff.state)
+          ? [{ action_kind: handoff.state === 'local_recovery_ready' ? 'resume_scientific_interpretation' as const : 'run_scientific_interpretation' as const,
+            method: 'POST' as const, path: `/paper-implementation/projects/${encodePathId(implementationProjectId)}/runtime-slots/result-analysis-scenarios/run`,
+            capability_gated: true, required_human_confirmation_scope: null, subject: {} }] : []),
       ],
     };
   }

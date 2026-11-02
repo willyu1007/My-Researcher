@@ -4,6 +4,7 @@ import {
   type PaperImplementationScientificContinuationEffect,
   type PaperImplementationScientificContinuationResponse,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-contracts';
+import type { PaperImplementationScientificHandoff } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-scientific-handoff-contracts';
 
 export interface ScientificContinuationCoordinatorRunState {
   coordinator_run_id: string;
@@ -32,6 +33,7 @@ export interface ScientificContinuationExperimentState {
   failed_cell_count: number;
   scientific_result_ids: string[];
   scientific_validation_report_id: string | null;
+  scientific_validation_status?: 'passed' | 'failed' | 'unsupported' | null;
 }
 
 /**
@@ -39,6 +41,7 @@ export interface ScientificContinuationExperimentState {
  * workflow state and is rebuilt on every continuation command.
  */
 export interface PaperImplementationScientificContinuationOwnerState {
+  scientific_handoff?: PaperImplementationScientificHandoff;
   implementation_project_id: string;
   project_lifecycle_status: 'active' | 'blocked' | 'archived' | 'missing';
   has_admitted_motive: boolean;
@@ -84,6 +87,8 @@ function reusedEffects(
   if ((state.experiment?.attempt_count ?? 0) > 0) effects.push('provider_attempt');
   if ((state.experiment?.scientific_result_ids.length ?? 0) > 0) effects.push('scientific_result');
   if (state.experiment?.scientific_validation_report_id) effects.push('scientific_validation');
+  if (state.experiment?.scientific_validation_status === 'passed') effects.push('evidence_candidate');
+  if (state.scientific_handoff?.invocations.some((invocation) => invocation.proposal_id)) effects.push('result_analysis');
   if (state.closure_id) effects.push('evidence_candidate', 'result_analysis', 'closure');
   if (state.result_packet_id) effects.push('result_packet');
   if (state.claim_id) effects.push('claim');
@@ -114,6 +119,42 @@ type ResponseInput = Pick<
   'status' | 'semantic_stage' | 'next_action' | 'blocker'
 >;
 
+function scientificHandoffResolution(state: PaperImplementationScientificContinuationOwnerState, handoff: PaperImplementationScientificHandoff) {
+  const action = (name: PaperImplementationScientificContinuationResponse['next_action']['action'], description: string,
+    paid = false, human = false) => ({ action: name, description, requires_paid_authorization: paid, requires_human_confirmation: human });
+  const blocked = (code: string, message: string, retryable = false) => ({ code, message, retryable, source: 'domain' as const });
+  if (handoff.state === 'packet_projection_pending') return resolution(state, { status: 'waiting_for_packet_projection', semantic_stage: 'evidence_closure',
+    next_action: action('repeat_continuation', 'Recover the original Closure-bound Packet through its materializer and relay.'), blocker: null });
+  if (!handoff.enabled) return resolution(state, { status: 'blocked', semantic_stage: 'evidence_closure',
+    next_action: action('resolve_blocker', 'Enable the paired scientific continuity capability before new effects.'),
+    blocker: blocked('EXPERIMENT_CONTINUITY_DISABLED', 'Stored scientific history remains readable.') });
+  if (handoff.state === 'collecting_facts' || (handoff.state === 'blocked'
+    && (handoff.blocker_code?.startsWith('SCIENTIFIC_SOURCE_') || handoff.blocker_code === 'SCIENTIFIC_PROTOCOL_MISSING'))) {
+    return resolution(state, { status: 'blocked', semantic_stage: 'scientific_validation',
+      next_action: action(handoff.state === 'collecting_facts' ? 'repeat_continuation' : 'resolve_blocker', 'Read the exact preparation source and deterministic finalization owners; no new provider execution is implied.'),
+      blocker: blocked(handoff.blocker_code ?? 'SCIENTIFIC_FINALIZATION_PENDING', 'Source-bound scientific finalization has not qualified this Run.', handoff.state === 'collecting_facts') });
+  }
+  if (handoff.state === 'scientific_validation_failed') return resolution(state, { status: 'blocked', semantic_stage: 'scientific_validation',
+    next_action: action('resolve_blocker', 'Review the terminal failed or unsupported report; it cannot qualify scientific evidence.'),
+    blocker: blocked(handoff.blocker_code ?? 'SCIENTIFIC_VALIDATION_NOT_QUALIFIED', 'Execution success and protocol qualification are separate outcomes.') });
+  if (handoff.state === 'awaiting_evidence_relay') return resolution(state, { status: 'waiting_for_evidence_relay', semantic_stage: 'evidence_closure',
+    next_action: action('repeat_continuation', 'Wait for the existing evidence relay and Trust Gateway to finish.'), blocker: null });
+  if (handoff.state === 'interpretation_ready' || handoff.state === 'proposal_stale') return resolution(state, {
+    status: 'ready_for_scientific_interpretation', semantic_stage: 'evidence_closure',
+    next_action: action('run_scientific_interpretation', 'Explicitly execute ResultAnalysis with the prepared current Cycle watermark; this authorizes a provider request.', true),
+    blocker: handoff.state === 'proposal_stale' ? blocked('SCIENTIFIC_PROPOSAL_STALE', 'Previous proposals are historical; current evidence requires a new explicit interpretation.') : null });
+  if (handoff.state === 'local_recovery_ready') return resolution(state, { status: 'waiting_for_llm', semantic_stage: 'evidence_closure',
+    next_action: action('resume_scientific_interpretation', 'Replay the chosen original invocation command to finish local records.'), blocker: null });
+  if (handoff.state === 'interpretation_running') return resolution(state, { status: 'waiting_for_llm', semantic_stage: 'evidence_closure',
+    next_action: action('repeat_continuation', 'The original invocation holder is active; read its receipt again.'), blocker: null });
+  if (handoff.state === 'proposal_pending_review') return resolution(state, { status: 'waiting_for_interpretation_review', semantic_stage: 'evidence_closure',
+    next_action: action('review_scientific_proposal', 'Review and explicitly select one proposal ID/hash through the existing Closure command.', false, true), blocker: null });
+  return resolution(state, { status: 'blocked', semantic_stage: 'evidence_closure',
+    next_action: action('resolve_blocker', 'Inspect the scientific owner and invocation receipts. A new paid attempt requires an explicitly linked command.'),
+    blocker: blocked(handoff.blocker_code ?? (handoff.state === 'ambiguous_external_effect'
+      ? 'SCIENTIFIC_INTERPRETATION_AMBIGUOUS_EXTERNAL_EFFECT' : 'SCIENTIFIC_INTERPRETATION_REQUIRES_ATTENTION'), 'No automatic interpretation or research acceptance will be performed.') });
+}
+
 function resolution(
   state: PaperImplementationScientificContinuationOwnerState,
   input: ResponseInput,
@@ -130,6 +171,7 @@ function resolution(
       },
       lineage: lineage(state),
       resume_policy: PAPER_IMPLEMENTATION_SCIENTIFIC_CONTINUATION_RESUME_POLICY,
+      ...(state.scientific_handoff ? { scientific_handoff: state.scientific_handoff } : {}),
     },
     automatic_action: automaticAction,
   };
@@ -450,6 +492,7 @@ export function resolvePaperImplementationScientificContinuationStage(
     experiment.scientific_result_ids.length < experiment.cell_count
     || !experiment.scientific_validation_report_id
   ) {
+    if (state.scientific_handoff) return scientificHandoffResolution(state, state.scientific_handoff);
     return resolution(state, {
       status: 'blocked',
       semantic_stage: 'scientific_validation',
@@ -466,6 +509,10 @@ export function resolvePaperImplementationScientificContinuationStage(
         retryable: true,
       },
     });
+  }
+
+  if (state.scientific_handoff && (!state.closure_id || !state.result_packet_id)) {
+    return scientificHandoffResolution(state, state.scientific_handoff);
   }
 
   if (!state.closure_id || !state.result_packet_id) {

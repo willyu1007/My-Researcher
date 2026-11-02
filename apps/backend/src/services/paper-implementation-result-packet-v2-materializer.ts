@@ -114,6 +114,27 @@ PaperImplementationClosedInterpretationPacketViewReader {
     return this.assemblePacket(authority, event.occurred_at);
   }
 
+  /** Rebuild a missing projection from its original immutable Closure authority. */
+  async recoverClosedCycle(implementationProjectId: string, validationCycleId: string): Promise<ClosedResultInterpretationPacketV2 | null> {
+    const stored = await this.closureRepository.withTransaction((transaction) => transaction.findStoredClosureByCycle(validationCycleId));
+    if (!stored) return null;
+    if (stored.implementation_project_id !== implementationProjectId) throw packetAuthorityError('Closure recovery scope drifted.');
+    const authority = await this.loadAuthority(implementationProjectId, validationCycleId,
+      stored.closure.closure_id, stored.closure.closure_snapshot_hash);
+    if (authority.kind === 'control_only') return null;
+    const packet = this.assemblePacket(authority, stored.created_at);
+    const existing = await this.packetRepository.findResultInterpretationPacketById(implementationProjectId, packet.result_interpretation_packet_id);
+    if (existing) {
+      if (!isClosedPacket(existing)) throw packetAuthorityError('Closure recovery found an incompatible Packet.');
+      this.assertPacketHash(existing);
+      if (existing.packet_content_hash !== packet.packet_content_hash || existing.created_at !== packet.created_at) {
+        throw packetAuthorityError('Closure recovery found a different Packet authority.');
+      }
+      return existing;
+    }
+    return this.packetRepository.materializeClosedResultInterpretationPacket(packet);
+  }
+
   async findClosedInterpretationPacketView(
     implementationProjectId: string,
     resultInterpretationPacketId: string,

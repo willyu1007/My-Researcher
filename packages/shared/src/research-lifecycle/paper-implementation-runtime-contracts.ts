@@ -5063,6 +5063,7 @@ export const paperImplementationResultAnalysisScientificClosureArtifactSchema = 
   allOf: [{
     if: { properties: { status: { const: 'passed' } }, required: ['status'] },
     then: { properties: { scientific_closure_proposal: paperImplementationScientificClosureProposalV1Schema,
+      domain_gate_request: runtimeReviewPayloadObject,
       scenario_outputs: completeResultAnalysisScenarioOutputsSchema } },
   }],
 } as const;

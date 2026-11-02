@@ -1,4 +1,5 @@
 import { isEffectiveHead } from './paper-implementation-experiment-lineage-v2-service.js';
+import type { PaperImplementationScientificHandoffReader } from './paper-implementation-scientific-handoff-reader.js';
 import { AppError } from '../errors/app-error.js';
 import type { PaperImplementationRepository } from '../repositories/paper-implementation.repository.js';
 import type { PaperImplementationMotiveRepository } from '../repositories/paper-implementation-motive.repository.js';
@@ -23,6 +24,7 @@ export interface PaperImplementationScientificContinuationCoordinatorReader {
 }
 
 export interface PaperImplementationScientificContinuationOwnerStateReaderOptions {
+  scientificHandoff?: Pick<PaperImplementationScientificHandoffReader, 'read'> | null;
   projectRepository: Pick<PaperImplementationRepository, 'findProjectById'>;
   motiveRepository: Pick<PaperImplementationMotiveRepository, 'findMotiveSet'>;
   validationRepository: Pick<PaperImplementationValidationRepository, 'listValidationCycles'>;
@@ -207,6 +209,7 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
       active_validation_cycle_count: selection?.validation_cycle_id ? 1 : activeCycles.length,
       validation_cycle_id: selectedCycle?.validation_cycle_id ?? null,
       validation_cycle_status: selectedCycle?.lifecycle_status ?? null,
+      scientific_handoff: selectedCycle ? await this.options.scientificHandoff?.read(implementationProjectId, selectedCycle.validation_cycle_id) ?? undefined : undefined,
       experiment,
       closure_id: closure?.closure.closure_id ?? null,
       result_packet_id: selectedPacket?.result_interpretation_packet_id ?? null,
@@ -270,10 +273,10 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
       admitted_branch_count: admittedBranchCount,
       branch_id: branch.branch_id,
       work_order_revision_id: branch.current_admitted_revision_id,
-      supported_envelope: supportsCurrentScientificEnvelope(revisionBundle) && revisionBundle
+      supported_envelope: !realAttempts.length && supportsCurrentScientificEnvelope(revisionBundle) && revisionBundle
         ? await this.options.supportsEnvelope?.(revisionBundle) ?? true
         : supportsCurrentScientificEnvelope(revisionBundle),
-      execution_capability: headRun && this.options.executionCapability
+      execution_capability: headRun && !realAttempts.length && this.options.executionCapability
         ? await this.options.executionCapability(headRun.run_id) : undefined,
       run_id: headRun?.run_id ?? null,
       cell_count: headRun?.cells.length ?? revisionBundle?.cells.length ?? 0,
@@ -283,6 +286,7 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
       failed_cell_count: failedCellIds.size,
       scientific_result_ids: scientificResults.map((result) => result.result_id),
       scientific_validation_report_id: validation?.report.report_id ?? null,
+      scientific_validation_status: validation?.report.status ?? null,
     };
   }
 }

@@ -51,15 +51,18 @@ function fence(receipt: Receipt) {
 export class PrismaScientificInterpretationInvocationRepository implements ScientificInterpretationInvocationRepository {
   constructor(private readonly prisma: PrismaClient, private readonly now: () => Date = () => new Date()) {}
   async find(subject: Subject) {
+    if (!await this.hasPreparationBinding(subject.implementation_project_id, subject.validation_cycle_id)) return null;
     const row = await this.prisma.paperImplementationScientificInterpretationInvocationReceipt.findFirst({ where: whereSubject(subject) });
     return row ? map(row) : null;
   }
   async listByCycle(projectId: string, cycleId: string) {
+    if (!await this.hasPreparationBinding(projectId, cycleId)) return [];
     return (await this.prisma.paperImplementationScientificInterpretationInvocationReceipt.findMany({
       where: { implementationProjectId: projectId, validationCycleId: cycleId }, orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }],
     })).map(map);
   }
   async listPreparationIds(projectId: string, cycleId: string) {
+    if (!await this.hasPreparationBinding(projectId, cycleId)) return [];
     const rows = await this.prisma.paperImplementationExperimentPreparationReceipt.findMany({ where: {
       implementationProjectId: projectId, validationCycleId: cycleId, completedRevisionId: { not: null },
     }, include: { revision: { include: { branch: true } } }, orderBy: { id: 'asc' } });
@@ -167,5 +170,14 @@ export class PrismaScientificInterpretationInvocationRepository implements Scien
     extra: Prisma.PaperImplementationScientificInterpretationInvocationReceiptWhereInput = {}) {
     const result = await this.prisma.paperImplementationScientificInterpretationInvocationReceipt.updateMany({ where: { ...fence(receipt), ...extra }, data });
     if (!result.count) throw invocationConflict('SCIENTIFIC_INVOCATION_FENCE_CONFLICT');
+  }
+
+  private async hasPreparationBinding(projectId: string, cycleId: string) {
+    // Legacy projects do not touch new receipt tables, including while the paired
+    // deployment is disabled and its additive migrations have not reached a target.
+    return !!await this.prisma.paperImplementationExperimentWorkOrderRevisionV2.findFirst({ where: {
+      branch: { implementationProjectId: projectId, validationCycleId: cycleId },
+      workOrderSnapshotJson: { path: ['preparation_binding'], not: Prisma.AnyNull },
+    }, select: { id: true } });
   }
 }

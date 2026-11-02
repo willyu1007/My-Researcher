@@ -2,16 +2,16 @@
 
 ## Context and current state
 
-Current source baseline: `54bce413` (Phase 2 runtime implementation `66fd0c1a`), read-only Phase 3 inspection on 2026-11-02. Preparation is implemented; Phase 3 below is the user-approved design; implementation and real-provider acceptance are still pending.
+Current source baseline: Phase 2 `66fd0c1a`, 3A `7aa77734`, 3B `16459feb` plus the verified 3C checkpoint. Preparation, deterministic scientific finalization, explicit interpretation invocation recovery and native Closure/Packet handoff are implemented. Real-provider acceptance and the Phase 4/5 writing-client path remain open.
 
-| Boundary | Current authority / fact | Remaining Phase 3 gap |
+| Boundary | Implemented authority / contract | Remaining boundary |
 |---|---|---|
-| Accepted design → prepared WorkOrder | Phase 2 preview/Human acceptance/receipt/materializer/binding are implemented and verified | Reuse that binding as the opt-in scope; do not rebuild preparation or create another plan. |
-| Collection → Result | Real-provider worker seals sources; `generateExperimentResult` verifies source/collection/Attempt/TaskSpec/protocol and has deterministic source replay | No bounded durable-owner scan currently feeds the identity-only command after collection/restart. |
-| Complete Result → PI evidence | `validateScientificBatch` persists report/candidate/outbox atomically; Trust Gateway owns canonical REU intake | Composition and report-status-aware continuation are missing. Failed/unsupported reports have no candidate and must terminate this step without fabricated evidence. |
-| PI context → interpretation | `ScientificClosureContextService` rebuilds ready evidence, primary comparison and pre-closure watermark; ResultAnalysis invokes then records artifacts | Invocation receipt and response-before-artifact persistence are absent; runtime, gateway and fetch→curl can each cause a further provider request. |
-| Interpretation → Closure | Closure requires an exact passed/admitted product/provider final proposal and current evidence watermark, then derives the exit from the frozen comparison fact | `accepted_proposal_id` is an admitted runtime proposal reference, not an independent Human confirmation record. The new continuation must stop for explicit research acceptance. |
-| Closure → Packet → writing | Closure event/Packet materialization and existing Claim/Dossier/WritingEntryPacket owners exist | Keep relay-owned Packet recovery; Phase 4/5 still own client trace and actual integrated writing-path verification. |
+| Accepted design → prepared WorkOrder | Preview/Human acceptance/receipt/materializer/binding reuse native owners | No second plan; new designs require exact acceptance. |
+| Collection → Result | Bounded completed-preparation scanner and exact continue feed native identity-only generation; terminal reports replay before validator reads | Only bound effective heads are selected; a later head change preserves historical facts and Gateway rechecks currentness. |
+| Complete Result → PI evidence | Native report/candidate/outbox transaction and original Trust Gateway; failed/unsupported remain terminal without eligible evidence | No direct REU writer or inference from execution success. |
+| PI context → interpretation | Explicit existing scientific runtime command, invocation receipt/dispatch fence, immutable request and response/audit, same-command local recovery | One actual request; ambiguity stops. HF intent is not LLM authority. |
+| Interpretation → Closure | Read-only handoff exposes all proposal IDs/hashes/currentness; researcher explicitly selects through native Closure | Runtime admission is not a separate Human confirmation; no automatic latest-proposal selection. |
+| Closure → Packet → writing | Stable server-owned Packet target/native trace; original typed proposal data and materializer recover from immutable Closure | Claim/Dossier/strong-claim Human/WritingEntryPacket retain their owners; client and real integrated writing-path verification belong to Phase 4/5. |
 
 Maintained implementation owners are under `apps/backend/src/services/`, shared contracts under `packages/shared/src/research-lifecycle/`, and desktop consumers under `apps/desktop/src/renderer/modules/`. T-154 and the live source supersede historical broad EF V1 designs where they disagree.
 
@@ -91,7 +91,7 @@ Implemented Phase 2 surface (Phase 3 adds scoped next-action/read projections, n
 - 准备不创建云作业；部分完成资产保留可定位来源且按需复用，不在失败回滚中删除可能已被引用的资产。
 - provider 提交继续走 T-154 的 start/intake 与预算账本。只有已接受 intent 包含 `run_when_ready`、回执仍有效且现有 HF 授权足够时，继续入口才提交首轮；`prepare_only` 返回下一动作。单元执行失败后的重试或扩大资源不由普通继续请求默默产生。
 
-### Scientific finalization (Phase 3 approved design)
+### Scientific finalization (implemented Phase 3)
 
 - PI 提供完成 preparation 的有界只读候选，既有 lineage 判定当前 exact effective head，EF 从自身 source/Result/report owner 补缺项。receipt、Run、manifest 和 revision 逐项对应，不按最新记录猜测来源。native scientific writer 的 legacy observation 写入保持关闭。
 - `prepare_only` 阻止组合自动开始 HF，不阻止已由显式命令合法运行的该 Run 进行无新增云费用的确定性收尾。finalizer 对两种 execution intent 都只处理已实际封存来源；不创建 Attempt、不重新训练、不读取 token，不自动接管无 binding 的 T-154 运行。
@@ -101,7 +101,7 @@ Implemented Phase 2 surface (Phase 3 adds scoped next-action/read projections, n
 - `passed` 只表明协议合规；comparison relation 决定支持/反驳/不确定。负/不确定且协议通过可以正常流入 REU；`failed` / `unsupported` 已报告即该验证步骤完成但无科学资格，不反复运行到“变绿”。执行失败/取消/缺单元只保留诊断并返回恢复动作，不编造负向研究结果或自动用 control-only closure 隐藏失败。
 - 后台复用现有 scheduler 只驱动确定性步骤；普通 continue 可对 exact preparation 补齐同一工作并 reread owners，仍不自动推进未证明属于该 Cycle 的 coordinator lane。关新开关停止新组合效果，已提交 relay 与 HF control/cancel 的恢复不依赖它。
 
-### Explicit interpretation and invocation receipt (Phase 3 approved design)
+### Explicit interpretation and invocation receipt (implemented Phase 3)
 
 The user confirmed explicit interpretation activation and the one-request policy. The user subsequently authorized implementation through Phase 3; live-provider spending and deployment remain separate boundaries.
 
@@ -116,7 +116,7 @@ The user confirmed explicit interpretation activation and the one-request policy
 - 发送前复查当前 source/输入水位；响应到达后若水位变了，已付费响应和提案保留为该次调用的历史事实，当前接受动作标记过时，不能再自动花费来刷新。已有完整历史响应/产物先复用，再决定是否允许新效果；不直接复用 Phase 2 的“当前模板必须相等”HF 首次执行门来封锁旧运行结果。
 - 已知未 dispatch 的基础设施失败可按 lease/fence 恢复；已返回但结构不合格的结果保留失败身份。新的收费尝试须经显式新授权，关联原失败/歧义回执与新的调用身份，普通 continue/改 run ID 不提供强制重发路径；首版不自动查询或假定 provider 支持响应找回/exactly-once。
 
-### Explicit research acceptance and Packet recovery (Phase 3 approved design)
+### Explicit research acceptance and Packet recovery (implemented Phase 3)
 
 - 自动流程到已 admitted 的可审阅解释提案即停留。ResultAnalysis runtime admission 证明产物合规，不能当作 Human 审阅证据；本阶段不新增 Human scope，也不把现有 Closure 请求包装成一个不存在的独立 Human confirmation 记录。
 - 研究者显式选择 proposal ID/hash，通过原 Closure 命令接受；原事务重验 expected version/watermark、全部 eligible REU、唯一主要比较事实并提交 Closure+outbox。普通 continue 不调用 `close()`，不自动挑最新提案；提案过时则保留历史并要求新的显式解释/接受，不能修改已封存事实。
@@ -152,14 +152,14 @@ The user confirmed explicit interpretation activation and the one-request policy
 - 完成 receipt 与 v2 revision/cells/admission/outbox 在同一个 PI transaction 提交。后台复用现有 provider-command scheduler，只补齐本地准备；准备恢复错误不阻断既有 command drain。首轮云执行由 exact preparation continuation 触发，必须已接受 `run_when_ready`；准备 accept 不建 Attempt，失败/取消后的普通 continue 不隐式重试。
 - `isEffectiveHead` 由现有 lineage service、continuation reader 和自动首次 start 共用；新 revision 尚未 relay 时不能借旧 Run/result。exact Cycle/branch 选择不会推进没有该范围证明的项目级 coordinator lane。
 - HF capability/available-actions 与实际 intake 共用来源和 standing authorization 读取门；首次 submit 再查来源、Human 状态、模板与当前 revision，拒绝发生在凭据/provider 调用前并零额结算预留。已存在 batch/已关闭 Cycle 的历史重放、discovery-only 恢复和取消不受新效果门误伤。`prepare_only`、开关关闭及缺少预算均不产生隐式云执行。
-- GET 返回不可变接受事实、原生完成身份与本地诊断；完整 Writing trace、自动科学 finalization、interpretation dispatch receipt 和桌面入口属于后续阶段，当前不宣称具备。
+- GET 返回不可变接受事实、原生完成身份与本地诊断；自动科学 finalization 和 interpretation dispatch receipt 已在 Phase 3 实现，完整 Writing trace 与桌面入口仍属 Phase 4/5。
 
 ## Migration and operation
 
 - Phase 2 已实现准备组合入口与配对读取契约；新增 Prisma receipt migration、DB context 和默认关闭的 env contract。仅在独立一次性 PostgreSQL 验证，没有 apply 到 named-local、启用产品开关、修改生产 Prompt 或调用真实 provider；T-154 授权与验收 owner 保持不变。
-- Phase 2 持久化增量为 `PaperImplementationExperimentPreparationReceipt`，migration `20261102090000_add_experiment_preparation_receipt`；含业务键/确认/完成 revision 唯一约束、项目/Cycle 与确认范围 FK、完成 branch/revision FK、lease 和完成形态 CHECK。全迁移链在一次性 PostgreSQL 17 重放，shadow drift 为零。Phase 3 invocation receipt 仍为规划增量，当前未写 schema/SQL、未 apply；receipt 不存推导业务阶段。
+- Phase 2 持久化增量为 `PaperImplementationExperimentPreparationReceipt`，migration `20261102090000_add_experiment_preparation_receipt`；含业务键/确认/完成 revision 唯一约束、项目/Cycle 与确认范围 FK、完成 branch/revision FK、lease 和完成形态 CHECK。全迁移链在一次性 PostgreSQL 17 重放，shadow drift 为零。Phase 3 invocation receipt 已在 migration `20261102140000_add_scientific_interpretation_invocation_receipt` 和 DB context 配对，含 scoped FK/unique/CHECK 与 exact owner indexes；同样仅在隔离 PostgreSQL 重放验证，named-local 尚未 apply。两类 receipt 均不存推导业务阶段。
 - 新准备 binding 存在现有 WorkOrder JSON snapshot，旧记录缺字段时 canonical bytes/hash 保持原样。shared schemas、存取校验、服务端 hash、事件消费者、OpenAPI 与客户端必须成对升级；不能让新字段被 AJV 丢弃后仍报告接受成功。
-- 新总开关 `PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED` 默认 false，当前控制新准备与本地接续；Phase 3 语义调用尚未装配。启用要求 durable PI/EF composition、所需新表和 T-154 已有能力就绪；禁用不读取秘密、不创建新效果，现有 HF intake/control/scientific flags 仍各自约束。
+- 新总开关 `PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED` 默认 false，控制新准备、本地收尾和 T-156 显式解释的新效果；完成历史仍可读取，原 relay/control 独立。启用要求 durable PI/EF composition、所需新表和 T-154 已有能力就绪；禁用不读取秘密、不创建新效果，现有 HF intake/control/scientific flags 仍各自约束。
 - 关停自动化不撤销已接受设计或抹去历史；HF 作业与预算按原控制入口处理。新记录已落库后，完整退回不认识新 snapshot/receipt 的旧二进制并不安全：优先关新开关并保留配对 reader/migration，不做破坏性 down migration。
 - 旧 v1/PAI 历史读取/校验与旧无 preparation binding 的精确请求为有界兼容；它们不获新准备审阅资格。T-139 的 D-19 数量限制与 PAI 提示在 Phase 2 被实际 EF readiness/HF 授权读取取代；其其余历史结果不被扩大为本任务写作链验收。
 - UI 继续使用 `ui/styles/ui.css` 与 `data-ui`；不重建旧 renderer styles，不扩展通用工作台。
@@ -171,5 +171,7 @@ The user confirmed explicit interpretation activation and the one-request policy
 - 原 provider-command scheduler 追加有界确定性 drain，exact preparation continuation 同步补缺后重读 owner；不增加持久进度、Attempt 或 REU writer。`prepare_only` 后显式运行可收尾。已有 failed/unsupported/passed 报告在解析新协议或 validator 前重用；多个 source 候选明确阻断，不选 latest。新总开关与 scientific flag 均开启才产生新增效果，原 relay/control 不受其关闭影响。
 - 3B：单张 `PaperImplementationScientificInterpretationInvocationReceipt` 保留原始接受命令、frozen runtime/request/messages、有效 wire payload hash、dispatch、完整 invocation/audit、role/final plan、admission 引用与完成结果。subject 由 project/Cycle/watermark/purpose/sequence 唯一约束，run ID 仅为 trace；显式 `new_execution` 通过 prior receipt 和稳定 business key 申请唯一后继，已知未发送失败也可显式修正，旧输入不改写。
 - runtime 在当前 Cycle/model/Prompt 检查前读取完整历史；response 已提交后只恢复本地原身份。发送前复验完整 Cycle，实际 transport 前写 fence，限定单请求、禁用 gateway/runtime 重试、curl fallback 和 redirect，禁止该模式的 CLI/assisted compression。发送后无 durable invocation 停留歧义，响应落库失败同样停留；未发送错误可重试同命令或显式修正。
-- role/final plan 先持久，再按原 ID/hash 核对已有原生 artifact；admission 使用原唯一 identity。实际调用 telemetry 固定 receipt identity，原响应后的恢复不记为新付费调用。scientific 模式只输出 native Closure proposal，不再依赖调用方预填旧 Packet/trace，也不产生旧 Domain Gate Packet 写入请求；普通模式保留原行为。
-- 3C 状态/审阅衔接尚未实现；第三阶段整体验证项仍开放。
+- role/final plan 先持久，再按原 ID/hash 核对已有原生 artifact；admission 使用原唯一 identity。实际调用 telemetry 固定 receipt identity，原响应后的恢复不记为新付费调用。scoped scientific 模式不要求调用方预填 Packet/trace：服务器以 receipt 身份通过原 TraceKernel ensure 完整 trace，并固定 Packet 目标及 policy snapshot。`domain_gate_request` 保留为原 Packet materializer 所需的 typed 提案数据，实际写入仍在显式 Closure 后。final payload 标记 invocation receipt，native proposal reader 核对 exact final artifact/admission 关系后才使用其冻结 policy；旧无 binding 模式保留原语义。
+- 3C：`PaperImplementationScientificHandoffReader` 只读 native readiness、当前 exact head 的 source/Result/report、invocation 与 Closure/Packet；预备调用输入和逐回执 replay body、提案 identity/currentness 进入既有 continue/available-actions。prepared/response-durable 恢复优先于旧失败，关停不提示无效继续；当前 head/活动 Attempt、source/protocol 阻塞与 relay 等待分开。
+- 已有真实 Attempt 后 continuation 不再使用当前模板或新 HF start capability 阻断历史事实；新的 HF 效果仍由原消费门校验。科学 metadata 读取异常时 available-actions 阻断新科学动作，同时保留既有取消控制。
+- 原 materializer 的 `recoverClosedCycle` 从同一 Closure、proposal、证据和 created_at 重建缺失 Packet；已有 Packet 先核对完整 hash/身份并直接重用，不重复插入。finalizer 和原 relay 均可恢复该投影，不再次调用模型或接受 Closure。

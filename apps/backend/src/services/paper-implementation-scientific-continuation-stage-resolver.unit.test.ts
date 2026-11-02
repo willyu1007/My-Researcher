@@ -51,6 +51,34 @@ test('terminal owner replay resolves ready_for_writing with no automatic action'
   assert.ok(result.response.effects.reused.includes('dossier'));
 });
 
+test('bound scientific handoff exposes deterministic waiting, paid interpretation and explicit review without automatic actions', () => {
+  const state = ownerState({ closure_id: null, result_packet_id: null, claim_id: null, dossier_id: null, dossier_status: null,
+    dossier_trace_status: null, scientific_handoff: { state: 'collecting_facts', enabled: true, expected_cycle_version: 0,
+      expected_closure_watermark_hash: `sha256:${'a'.repeat(64)}`, interpretation_request: null, invocations: [], blocker_code: 'SCIENTIFIC_FINALIZATION_PENDING' } });
+  state.experiment!.scientific_result_ids = []; state.experiment!.scientific_validation_report_id = null;
+  let resolved = resolvePaperImplementationScientificContinuationStage(state);
+  assert.equal(resolved.response.blocker?.code, 'SCIENTIFIC_FINALIZATION_PENDING');
+  assert.equal(resolved.response.next_action.action, 'repeat_continuation'); assert.equal(resolved.automatic_action, null);
+  state.scientific_handoff!.enabled = false;
+  resolved = resolvePaperImplementationScientificContinuationStage(state);
+  assert.equal(resolved.response.blocker?.code, 'EXPERIMENT_CONTINUITY_DISABLED');
+  assert.equal(resolved.response.blocker?.retryable, false);
+  state.scientific_handoff!.enabled = true;
+  state.scientific_handoff!.state = 'blocked'; state.scientific_handoff!.blocker_code = 'BRANCH_HEAD_NOT_FROZEN';
+  resolved = resolvePaperImplementationScientificContinuationStage(state);
+  assert.equal(resolved.response.status, 'blocked'); assert.equal(resolved.response.blocker?.code, 'BRANCH_HEAD_NOT_FROZEN');
+  state.scientific_handoff!.state = 'awaiting_evidence_relay';
+  assert.equal(resolvePaperImplementationScientificContinuationStage(state).response.status, 'waiting_for_evidence_relay');
+  state.scientific_handoff!.state = 'interpretation_ready';
+  resolved = resolvePaperImplementationScientificContinuationStage(state);
+  assert.equal(resolved.response.status, 'ready_for_scientific_interpretation');
+  assert.equal(resolved.response.next_action.requires_paid_authorization, true); assert.equal(resolved.automatic_action, null);
+  state.scientific_handoff!.state = 'proposal_pending_review';
+  resolved = resolvePaperImplementationScientificContinuationStage(state);
+  assert.equal(resolved.response.status, 'waiting_for_interpretation_review');
+  assert.equal(resolved.response.next_action.requires_human_confirmation, true); assert.equal(resolved.automatic_action, null);
+});
+
 test('active coordinator owner state is resumed before a new lane is created', () => {
   const result = resolvePaperImplementationScientificContinuationStage(ownerState({
     has_admitted_motive: false,

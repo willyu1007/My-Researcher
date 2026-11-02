@@ -81,7 +81,7 @@ export class PaperImplementationScientificContinuationService {
       const state = await this.options.ownerStateReader.read(implementationProjectId, { validation_cycle_id: request.validation_cycle_id,
         experiment_branch_id: current.completed_branch_id ?? request.experiment_branch_id });
       const response = resolvePaperImplementationScientificContinuationStage(state).response;
-      if (!blocker && response.semantic_stage === 'scientific_validation' && finalized?.blocker) blocker = finalized.blocker;
+      if (!blocker && response.blocker?.code === 'SCIENTIFIC_FINALIZATION_PENDING' && finalized?.blocker) blocker = finalized.blocker;
       return blocker ? { ...response, status: 'blocked', blocker: { ...blocker, message: 'Accepted preparation requires attention.', source: 'domain' } } : response;
     }
     const initialState = await this.options.ownerStateReader.read(implementationProjectId, request);

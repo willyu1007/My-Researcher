@@ -2,6 +2,7 @@ import { ExperimentPreparationService } from './services/experiment-preparation-
 import { ExperimentScientificFinalizationService } from './services/experiment-scientific-finalization-service.js';
 import { PrismaExperimentScientificFinalizationReader } from './repositories/prisma/prisma-experiment-scientific-finalization-reader.js';
 import { PrismaScientificInterpretationInvocationRepository } from './repositories/prisma/prisma-scientific-interpretation-invocation-repository.js';
+import { PaperImplementationScientificHandoffReader } from './services/paper-implementation-scientific-handoff-reader.js';
 import { ExperimentPreparationMaterializer } from './services/experiment-preparation-materializer.js';
 import { PrismaExperimentPreparationRepository } from './repositories/prisma/prisma-experiment-preparation-repository.js';
 import { registerExperimentPreparationRoutes } from './routes/experiment-preparation-routes.js';
@@ -1099,6 +1100,14 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     new PaperImplementationCycleReadinessV2Service({
       repository: paperImplementationCycleReadinessV2Repository,
     });
+  const scientificInvocationRepository = hasDefaultDurableExperimentV2Composition
+    ? new PrismaScientificInterpretationInvocationRepository(getPrismaClient()) : null;
+  const scientificHandoffReader = scientificInvocationRepository ? new PaperImplementationScientificHandoffReader({
+    invocations: scientificInvocationRepository, readiness: paperImplementationCycleReadinessV2Service,
+    context: new PaperImplementationScientificClosureContextService(paperImplementationValidationCycleClosureV2Repository),
+    lineage: paperImplementationExperimentLineageV2Repository, scientific: experimentFoundationScientificValidationV2Repository,
+    closure: closedCycleSnapshotReader, packets: paperImplementationResultClaimDossierRepository, enabled: () => experimentContinuityEnabled,
+  }) : null;
   const paperImplementationExperimentLineageV2Service =
     new PaperImplementationExperimentLineageV2Service({
       repository: paperImplementationExperimentLineageV2Repository,
@@ -1110,6 +1119,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const paperImplementationAgentActionsV2Controller =
     new PaperImplementationAgentActionsV2Controller(
       new PaperImplementationAgentActionsV2Service({
+        scientificHandoff: scientificHandoffReader,
         readiness: paperImplementationCycleReadinessV2Service,
         lineage: paperImplementationExperimentLineageV2Service,
         executionCapability: (runId) => experimentFoundationRealProviderIntakeV2Service.inspectStart(runId),
@@ -1139,6 +1149,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         paperImplementationExperimentSpineV2Repository),
       repository: experimentFoundationScientificValidationV2Repository,
       scientific: experimentFoundationScientificValidationV2Service,
+      recoverClosedPacket: (scope) => paperImplementationResultPacketV2Materializer.recoverClosedCycle(scope.implementation_project_id, scope.validation_cycle_id),
       enabled: () => experimentContinuityEnabled && experimentV2ScientificValidationEnabled,
     }) : null;
   const experimentFoundationScientificValidationV2Controller =
@@ -1704,7 +1715,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   });
   const paperImplementationResultAnalysisRuntimeService =
     new PaperImplementationResultAnalysisRuntimeService({
-      scientificInvocations: hasDefaultDurableExperimentV2Composition ? new PrismaScientificInterpretationInvocationRepository(getPrismaClient()) : null,
+      traceKernel: paperImplementationTraceKernelService,
+      scientificInvocations: scientificInvocationRepository,
       scientificContinuityEnabled: () => experimentContinuityEnabled,
       projectRepository: paperImplementationRepository,
       runtimeAdmission: paperImplementationRuntimeAdmissionService,
@@ -1948,6 +1960,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   });
   const paperImplementationScientificContinuationOwnerStateReader =
     new PaperImplementationScientificContinuationOwnerStateReader({
+      scientificHandoff: scientificHandoffReader,
       projectRepository: paperImplementationRepository,
       motiveRepository: paperImplementationMotiveRepository,
       validationRepository: paperImplementationValidationRepository,

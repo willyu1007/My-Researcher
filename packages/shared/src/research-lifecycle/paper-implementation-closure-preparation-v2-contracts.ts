@@ -10,8 +10,10 @@ import type {
   ValidationCycleReadinessBlockerV2,
 } from './paper-implementation-evidence-v2-contracts.js';
 import { EXPERIMENT_V2_HASH_PATTERN } from './experiment-v2-contract-limits.js';
+import { paperImplementationScientificHandoffSchema, type PaperImplementationScientificHandoff } from './paper-implementation-scientific-handoff-contracts.js';
 
 export const PAPER_IMPLEMENTATION_AVAILABLE_ACTION_KINDS_V2 = [
+  'run_scientific_interpretation', 'resume_scientific_interpretation',
   'admit_work_order_revision',
   'start_workflow_simulation',
   'start_real_provider_execution',
@@ -92,6 +94,7 @@ export interface PaperImplementationAvailableActionV2 {
 }
 
 export interface ValidationCycleAvailableActionsV2Response {
+  scientific_handoff?: PaperImplementationScientificHandoff;
   implementation_project_id: string;
   validation_cycle_id: string;
   actions: PaperImplementationAvailableActionV2[];
@@ -305,6 +308,7 @@ export const validationCycleAvailableActionsV2ResponseSchema = {
     'closure',
   ],
   properties: {
+    scientific_handoff: paperImplementationScientificHandoffSchema,
     implementation_project_id: nonEmptyString,
     validation_cycle_id: nonEmptyString,
     actions: {

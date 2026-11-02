@@ -114,4 +114,3 @@ ALTER TABLE "PaperImplementationScientificInterpretationInvocationReceipt"
     AND ("finalArtifactId" IS NULL OR "finalPlanHash" IS NOT NULL)
     AND ("resultHash" IS NULL OR ("snapshotHash" IS NOT NULL AND "roleArtifactId" IS NOT NULL AND "leaseOwner" IS NULL))
   );
-

@@ -20,6 +20,7 @@ export class ExperimentScientificFinalizationService {
     repository: ExperimentFoundationScientificValidationV2Repository;
     scientific: ExperimentFoundationV2ScientificValidationService;
     enabled: () => boolean;
+    recoverClosedPacket?: (scope: Awaited<ReturnType<ExperimentScientificFinalizationReader['readPreparationRun']>>) => Promise<unknown>;
   }) {}
 
   async finalize(preparationId: string): Promise<ScientificFinalizationResult> {
@@ -29,6 +30,7 @@ export class ExperimentScientificFinalizationService {
       const selected = await this.options.reader.readPreparationRun(preparationId);
       // A terminal report is immutable, including failed/unsupported. Never rerun a newer validator.
       const existing = await this.options.scientific.getScientificValidation(selected.run_id);
+      if (existing) await this.options.recoverClosedPacket?.(selected);
       if (existing) return { preparation_id: preparationId, report_id: existing.report.report_id,
         validation_status: existing.report.status, blocker: null };
       const run = await this.options.repository.loadRun(selected.run_id, selected.run_manifest_hash);
@@ -55,6 +57,7 @@ export class ExperimentScientificFinalizationService {
         }), validator_profile_hash: computeScientificValidatorProfileHashV2() });
       const outcome = await this.options.scientific.validateScientificBatch({ run_id: run.run_id,
         expected_run_manifest_hash: run.run_manifest_hash, idempotency_key: `preparation:${key}` });
+      await this.options.recoverClosedPacket?.(selected);
       return { preparation_id: preparationId, report_id: outcome.report.report_id,
         validation_status: outcome.report.status, blocker: null };
     } catch (error) {

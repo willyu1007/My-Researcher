@@ -10,6 +10,7 @@ import {
 } from '../repositories/in-memory-paper-implementation-experiment-lineage-v2-repository.js';
 import {
   PaperImplementationAgentActionsV2Service,
+  type PaperImplementationAgentActionsV2ServiceOptions,
 } from './paper-implementation-agent-actions-v2-service.js';
 import {
   PaperImplementationExperimentLineageV2Service,
@@ -70,6 +71,7 @@ function readiness(
 }
 
 function createService(options: {
+  scientificHandoff?: PaperImplementationAgentActionsV2ServiceOptions['scientificHandoff'];
   lifecycle_status?: string;
   closure?: typeof OPEN_CLOSURE | {
     closed: true;
@@ -141,6 +143,7 @@ function createService(options: {
     }],
   });
   return new PaperImplementationAgentActionsV2Service({
+    scientificHandoff: options.scientificHandoff,
     executionCapability: options.executionCapability,
     simulationEnabled: options.simulationEnabled,
     lineage: new PaperImplementationExperimentLineageV2Service({ repository }),
@@ -328,4 +331,13 @@ test('capability-off hides new starts while retaining cancellation of an existin
   const result = await service.listValidationCycleAvailableActions(PROJECT_ID, CYCLE_ID);
   assert.equal(result.actions.some((action) => action.action_kind.startsWith('start_')), false);
   assert.ok(result.actions.some((action) => action.action_kind === 'cancel_execution_attempt' && action.path.endsWith('/real-provider-cancel')));
+});
+
+test('an unavailable scientific projection cannot hide cancellation of an existing paid Attempt', async () => {
+  const service = createService({ attempts: [{ execution_attempt_id: 'paid-active', lifecycle_state: 'running' }],
+    scientificHandoff: { async read() { throw new Error('Invocation receipt table unavailable'); } } });
+  const result = await service.listValidationCycleAvailableActions(PROJECT_ID, CYCLE_ID);
+  assert.ok(result.actions.some((action) => action.action_kind === 'cancel_execution_attempt'));
+  assert.equal(result.scientific_handoff?.blocker_code, 'SCIENTIFIC_HANDOFF_UNAVAILABLE');
+  assert.equal(result.actions.some((action) => action.action_kind === 'close_validation_cycle' || action.action_kind.includes('scientific_interpretation')), false);
 });

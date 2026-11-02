@@ -459,6 +459,13 @@ implements PaperImplementationValidationCycleClosureV2Transaction {
       || !equalStrings(admissionRecord.warning_codes, envelope.warning_codes)
     ) return null;
     const packetRequest = structuredClone(packetRequestValue);
+    const receiptId = payload.runtime_identity.scientific_invocation_receipt_id;
+    const invocation = typeof receiptId === 'string'
+      ? await this.transaction.paperImplementationScientificInterpretationInvocationReceipt.findFirst({ where: {
+        id: receiptId, implementationProjectId: artifact.implementationProjectId, validationCycleId: proposal.validation_cycle_id,
+        finalArtifactId: artifact.id, finalAdmissionId: admission.id,
+      }, select: { id: true } }) : null;
+    if (typeof receiptId === 'string' && !invocation) return null;
     const traceManifestRefs = payload.source_refs.filter((ref) => (
       normalizedRefType(ref.ref_type) === 'tracemanifest'
       && ref.ref_id === packetRequest.trace_manifest_id
@@ -515,7 +522,7 @@ implements PaperImplementationValidationCycleClosureV2Transaction {
           title_card_id: project.titleCardId,
           version_id: null,
         } satisfies TopicSelectionFunctionalRef,
-        project_policy_version_id: project.policyVersionId,
+        project_policy_version_id: invocation && Object.hasOwn(packetRequest, 'policy_version_id') ? packetRequest.policy_version_id ?? null : project.policyVersionId,
       },
     };
   }

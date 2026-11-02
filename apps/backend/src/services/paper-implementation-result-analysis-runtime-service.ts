@@ -82,6 +82,7 @@ import { paperImplementationPrompt } from './paper-implementation-prompt-config.
 import type { ScientificInterpretationInvocationRepository, ScientificInterpretationInvocationReceipt } from '../repositories/scientific-interpretation-invocation.repository.js';
 import { invocationConflict } from '../repositories/scientific-interpretation-invocation.repository.js';
 import type { LlmSingleRequestGuard } from './llm-gateway.js';
+import type { PaperImplementationTraceKernelService } from './paper-implementation-trace-kernel-service.js';
 
 export interface PaperImplementationResultAnalysisRuntimeResult {
   scientific_interpretation?: { receipt_id: string; execution_sequence: number };
@@ -103,6 +104,7 @@ export type PaperImplementationResultAnalysisAgentOrchestrator =
   Pick<TopicSelectionAgentOrchestratorService, 'invokeStructuredOutput'>;
 
 interface RuntimeServiceOptions {
+  traceKernel?: Pick<PaperImplementationTraceKernelService, 'ensureTraceManifest'>;
   scientificInvocations?: ScientificInterpretationInvocationRepository | null;
   scientificContinuityEnabled?: () => boolean;
   projectRepository: PaperImplementationRepository;
@@ -117,6 +119,7 @@ interface RuntimeServiceOptions {
 export type ResolvedResultAnalysisRuntimeRequest =
   RunPaperImplementationResultAnalysisRuntimeRequest & {
     scientific_closure_context?: PaperImplementationScientificClosureContextV1;
+    scientific_packet_target?: { packet_id: string; trace_id: string; policy_version_id: string | null };
   };
 
 interface SlotProfile {
@@ -273,6 +276,7 @@ const RESULT_ANALYSIS_FORBIDDEN_ASSERTION_REF_TYPES = new Set([
 ]);
 
 export class PaperImplementationResultAnalysisRuntimeService {
+  private readonly traceKernel: RuntimeServiceOptions['traceKernel'];
   private readonly scientificInvocations: ScientificInterpretationInvocationRepository | null;
   private readonly scientificContinuityEnabled: () => boolean;
   private readonly projectRepository: PaperImplementationRepository;
@@ -290,6 +294,7 @@ export class PaperImplementationResultAnalysisRuntimeService {
   private readonly domainGateRequestValidator: ValidateFunction;
 
   constructor(options: RuntimeServiceOptions) {
+    this.traceKernel = options.traceKernel;
     this.scientificInvocations = options.scientificInvocations ?? null;
     this.scientificContinuityEnabled = options.scientificContinuityEnabled ?? (() => false);
     this.projectRepository = options.projectRepository;
@@ -330,8 +335,10 @@ export class PaperImplementationResultAnalysisRuntimeService {
         try {
           let snapshot = receipt.snapshot;
           if (!receipt.invocation) {
-            await requireActiveImplementationProject(this.projectRepository, implementationProjectId);
-            const resolved = await this.resolveScientificClosureRequest(implementationProjectId, request);
+            const project = await requireActiveImplementationProject(this.projectRepository, implementationProjectId);
+            const scopedRequest = { ...request, target_ref: { ...request.target_ref, title_card_id: project.title_card_id } };
+            const resolved = await this.prepareScientificPacketTarget(receipt,
+              await this.resolveScientificClosureRequest(implementationProjectId, scopedRequest), project.policy_version_id ?? null);
             this.assertResolvedRequest(resolved);
             if (!snapshot) {
               const runtimeBase = this.runtimeBase(implementationProjectId, resolved, receipt.runtime_run_id);
@@ -456,6 +463,32 @@ export class PaperImplementationResultAnalysisRuntimeService {
       final.artifact,
       final.admission,
     );
+  }
+
+  private async prepareScientificPacketTarget(receipt: ScientificInterpretationInvocationReceipt,
+    request: ResolvedResultAnalysisRuntimeRequest, policyVersionId: string | null): Promise<ResolvedResultAnalysisRuntimeRequest> {
+    if (!this.traceKernel) throw invocationConflict('SCIENTIFIC_PACKET_TRACE_OWNER_UNAVAILABLE');
+    const packetId = `${receipt.id}.packet`;
+    const traceId = `${receipt.id}.packet-trace`;
+    const evidenceRefs = request.source_refs.filter((ref) => normalizedPaperImplementationRefType(ref.ref_type) === 'runevidenceunit');
+    const trace = await this.traceKernel.ensureTraceManifest(receipt.implementation_project_id, traceId, {
+      target_ref: { ref_type: 'result_interpretation_packet', ref_id: packetId, title_card_id: this.titleCardId(request) },
+      lineage: {
+        literature: { literature_evidence_refs: [], source_locator_refs: [], citation_candidate_refs: [] },
+        experiment: { experiment_plan_refs: [], work_order_refs: [], run_refs: [], run_evidence_refs: evidenceRefs,
+          result_packet_refs: [], metric_refs: [] },
+        artifact: { dataset_refs: [], baseline_refs: [], code_version_refs: [], model_checkpoint_refs: [], config_refs: [], log_artifact_refs: [] },
+        decision: { validation_cycle_refs: [request.target_ref], motive_evolution_decision_refs: [], gate_result_refs: [], human_decision_refs: [], accepted_risk_refs: [] },
+        internal_interpretation: { result_interpretation_refs: [], llm_rationale_refs: [], board_summary_refs: [], non_citable_refs: [] },
+      }, created_by: 'system',
+    });
+    if (trace.manifest.trace_status !== 'complete') throw invocationConflict('SCIENTIFIC_PACKET_TRACE_INCOMPLETE');
+    const retained = request.source_refs.flatMap((ref, index) => ['tracemanifest', 'resultinterpretationpacket'].includes(normalizedPaperImplementationRefType(ref.ref_type))
+      ? [] : [{ ref, hash: request.source_hashes[index]! }]);
+    const traceRef = { ref_type: 'trace_manifest', ref_id: traceId, title_card_id: this.titleCardId(request) };
+    return { ...request, source_refs: [...retained.map((item) => item.ref), traceRef],
+      source_hashes: [...retained.map((item) => item.hash), this.hash(trace.manifest)],
+      scientific_packet_target: { packet_id: packetId, trace_id: traceId, policy_version_id: policyVersionId } };
   }
 
   private async invokeRoleWithBoundedRetry(
@@ -964,7 +997,7 @@ export class PaperImplementationResultAnalysisRuntimeService {
       // T-124 G4.6: the recorded domain_gate_request is SERVICE-ASSEMBLED (pure,
       // replayable) from the request context + the role's semantic content —
       // field semantics unchanged, source of truth moved off the LLM.
-      domain_gate_request: !request.scientific_closure_context && input.status === 'passed' && roleOutput
+      domain_gate_request: input.status === 'passed' && roleOutput
         ? (this.assembleDomainGateRequest(request, roleOutput) as unknown as Record<string, unknown> | null)
         : null,
       scenario_outputs: roleOutput?.scenario_outputs ?? [],
@@ -978,6 +1011,7 @@ export class PaperImplementationResultAnalysisRuntimeService {
       role_compression_report_refs: roleArtifact.compression_report_ref ? [roleArtifact.compression_report_ref] : [],
       runtime_identity: {
         run_id: runtimeBase.runId,
+        ...(runtimeBase.scientificCommand ? { scientific_invocation_receipt_id: runtimeBase.scientificCommand.receipt_id } : {}),
         slot_id: SLOT_PROFILE.slotId,
         role_artifact_hash: roleArtifact.artifact_payload_hash,
         source_hash_bundle_hash: runtimeBase.sourceHashBundleHash,
@@ -1284,7 +1318,7 @@ export class PaperImplementationResultAnalysisRuntimeService {
         'input_snapshot_hash and source_hashes must be bare SHA-256 hashes.',
       );
     }
-    if ('scientific_closure_context' in request) {
+    if ('scientific_closure_context' in request || 'scientific_packet_target' in request) {
       throw new AppError(
         400,
         'INVALID_PAYLOAD',
@@ -1583,7 +1617,6 @@ export class PaperImplementationResultAnalysisRuntimeService {
     if (missingKind) {
       return 'RESULT_ANALYSIS_SCENARIO_SET_INCOMPLETE';
     }
-    if (request.scientific_closure_context) return null;
     const assembled = this.assembleDomainGateRequest(request, output);
     if (!assembled || !this.domainGateRequestValidator(assembled)) {
       return 'RESULT_ANALYSIS_DOMAIN_GATE_REQUEST_MALFORMED';
@@ -1614,6 +1647,17 @@ export class PaperImplementationResultAnalysisRuntimeService {
   ): CreateResultInterpretationPacketRequest | null {
     if (!output.interpretation || !output.reliability || !output.claim_implications) {
       return null;
+    }
+    if (request.scientific_packet_target) {
+      return { ...assembleCreateResultInterpretationPacketRequest({ context: {
+        result_interpretation_packet_id: request.scientific_packet_target.packet_id,
+        validation_cycle_id: request.target_ref.ref_id, experiment_plan_light_id: null,
+        trace_manifest_id: request.scientific_packet_target.trace_id,
+        run_evidence_refs: request.source_refs.filter((ref) => normalizedPaperImplementationRefType(ref.ref_type) === 'runevidenceunit'),
+        validation_report_refs: request.source_refs.filter((ref) => normalizedPaperImplementationRefType(ref.ref_type) === 'resultvalidationreport'),
+        metric_refs: [],
+      }, interpretation: output.interpretation, reliability: output.reliability, claimImplications: output.claim_implications,
+      createdBy: this.createdBy(request.execution_mode) }), policy_version_id: request.scientific_packet_target.policy_version_id };
     }
     const extraction = extractResultAnalysisDomainGateContext(request.target_ref, request.source_refs);
     if (!extraction.ok) {

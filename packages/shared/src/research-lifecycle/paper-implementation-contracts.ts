@@ -32,6 +32,7 @@ import {
   type PaperImplementationMotiveEvidenceType,
   type PaperImplementationMotiveSupportLevel,
 } from './paper-implementation-motive-contracts.js';
+import { paperImplementationScientificHandoffSchema, type PaperImplementationScientificHandoff } from './paper-implementation-scientific-handoff-contracts.js';
 
 export const PAPER_IMPLEMENTATION_SOURCE_STATUSES = [
   'active',
@@ -197,6 +198,7 @@ export const PAPER_IMPLEMENTATION_SCIENTIFIC_CONTINUATION_SCHEMA_VERSION =
   'PaperImplementationScientificContinuation@v1' as const;
 
 export const PAPER_IMPLEMENTATION_SCIENTIFIC_CONTINUATION_STATUSES = [
+  'waiting_for_evidence_relay', 'ready_for_scientific_interpretation', 'waiting_for_interpretation_review', 'waiting_for_packet_projection',
   'advanced',
   'waiting_for_llm',
   'waiting_for_experiment_specification',
@@ -225,6 +227,7 @@ export type PaperImplementationScientificContinuationStage =
   (typeof PAPER_IMPLEMENTATION_SCIENTIFIC_CONTINUATION_STAGES)[number];
 
 export const PAPER_IMPLEMENTATION_SCIENTIFIC_CONTINUATION_ACTIONS = [
+  'run_scientific_interpretation', 'resume_scientific_interpretation', 'review_scientific_proposal',
   'repeat_continuation',
   'configure_llm',
   'select_experiment_assets',
@@ -277,6 +280,7 @@ export interface PaperImplementationScientificContinuationBlocker {
 }
 
 export interface PaperImplementationScientificContinuationResponse {
+  scientific_handoff?: PaperImplementationScientificHandoff;
   schema_version: typeof PAPER_IMPLEMENTATION_SCIENTIFIC_CONTINUATION_SCHEMA_VERSION;
   status: PaperImplementationScientificContinuationStatus;
   semantic_stage: PaperImplementationScientificContinuationStage;
@@ -1169,6 +1173,7 @@ export const paperImplementationScientificContinuationResponseSchema = {
     'resume_policy',
   ],
   properties: {
+    scientific_handoff: paperImplementationScientificHandoffSchema,
     schema_version: { const: PAPER_IMPLEMENTATION_SCIENTIFIC_CONTINUATION_SCHEMA_VERSION },
     status: { enum: [...PAPER_IMPLEMENTATION_SCIENTIFIC_CONTINUATION_STATUSES] },
     semantic_stage: { enum: [...PAPER_IMPLEMENTATION_SCIENTIFIC_CONTINUATION_STAGES] },

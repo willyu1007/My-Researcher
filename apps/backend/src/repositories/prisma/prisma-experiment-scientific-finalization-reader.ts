@@ -37,7 +37,8 @@ export class PrismaExperimentScientificFinalizationReader implements ExperimentS
       throw preparationConflict('PREPARATION_BINDING_CONFLICT');
     }
     // Historical science uses its accepted snapshot, not today's template/source execution gate.
-    return { run_id: run.run_id, run_manifest_hash: run.run_manifest_hash };
+    return { implementation_project_id: receipt.implementation_project_id, validation_cycle_id: receipt.validation_cycle_id,
+      run_id: run.run_id, run_manifest_hash: run.run_manifest_hash };
   }
 
   async listSourceOutputs(runId: string) {
