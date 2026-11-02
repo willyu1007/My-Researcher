@@ -5,8 +5,8 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Phase4 backend unit implemented and deterministically verified; Phase5 qualification has a desktop-entry finding. Phases1–3 remain accepted at38352a84; full batch1 and task completion are not claimed.
-- Next step: Review the concrete desktop pool-review mock, then implement the approved client repair and qualify the shipping-configuration path. Backend unit and no-provider tests can be checkpointed independently; do not start N7 or later batches.
+- Current phase: Phase4 backend unit committed at7074d736 and deterministically verified; Phase5 qualification has a desktop-entry finding. Phases1–3 remain accepted at38352a84; full batch1 and task completion are not claimed.
+- Next step: Review the concrete desktop pool-review mock, then implement the approved client repair and qualify the shipping-configuration path. Backend unit and no-provider tests are checkpointed at7074d736; do not start N7 or later batches.
 - Blocker: Desktop AdjudicationConfirmForm lacks the required frozen-pool review input; its non-trivial UI repair needs mock approval before production changes. No application/build was available for actual UI execution. This is an open review/qualification item, not scientific rejection or a completed batch.
 
 ## Done when
