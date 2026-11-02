@@ -12,7 +12,7 @@
 | `pnpm ci:prisma-smoke` | 在调用方明确提供的一次性数据库中建 schema、重放迁移、执行默认 backend、删除 schema；不代表其所有业务断言都使用 Prisma。原生事务依据上一入口。 |
 | `pnpm ci:prisma-drift` | 必须指定一次性 shadow DB；迁移重放与 Prisma schema 无漂移。 |
 | `python3 -B -m unittest discover -s workloads/hf-ag-news-lora-canary -p test_entrypoint.py` | 原 6 项 stdlib 评测：seed/split、标签、整数 ppm、绑定、canonical bytes、合成 fixture。CI 显式运行；不进行模型训练或真实测量。 |
-| `pnpm typecheck`、`pnpm db:context:check`、`pnpm llm:config:check` | shared/backend/desktop 类型、DB 主键/唯一约束快照、生产 LLM 配置。LLM check 与 backend 中 2 项重叠。根 `pnpm lint` 是占位，实际治理门是 `node .ai/scripts/ctl-project-governance.mjs lint --strict`。 |
+| `pnpm typecheck`、`pnpm db:context:check`、`pnpm llm:config:check` | shared/backend/desktop 类型、DB 主键/唯一约束快照、生产 LLM 配置。LLM check 与 backend 中 2 项重叠。根 `pnpm lint` 执行 `node .ai/scripts/ctl-project-governance.mjs lint --strict`，只检查项目治理记录。 |
 | 两个 process matrix checker、slot manifest exporter `--check` | 词汇/场景归属/绑定一致性；不把源码扫描、快照或类型检查当成业务验收。默认只跑必要一致性，显式 self-test 不复制业务矩阵。 |
 
 CI 保留原 4 jobs、runner、镜像、checkout/install/cache 及发布策略。backend job 增加 shared、Python 和原生数据库核心。

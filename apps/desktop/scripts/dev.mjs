@@ -233,8 +233,8 @@ async function resolveBackend() {
         'exec',
         'node',
         '--enable-source-maps',
-        '--loader',
-        'ts-node/esm',
+        '--import',
+        'tsx',
         'src/server.ts',
       ],
       {
