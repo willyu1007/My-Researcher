@@ -84,7 +84,7 @@ Limits: 本阶段证明产品控制/恢复与权威衔接，不代表真实模�
 
 ## Phase 3 quality review and retained tests
 
-Scope: `54bce413..c6e18735` and the adjacent preparation read/replay boundary, under the confirmed Phase 3 contract. Root and one read-only reviewer found one material issue; the reviewed fix preserves history while rejecting new effects. Fix checkpoint: `c1f570cd`; pruning baseline: that commit plus the verified four-file test delta. This is a T-156 checkpoint, not Phase 4/5 implementation.
+Scope: `54bce413..c6e18735` and the adjacent preparation read/replay boundary, under the confirmed Phase 3 contract. Root and one read-only reviewer found one material issue; the reviewed fix preserves history while rejecting new effects. Fix checkpoint: `c1f570cd`; retained-suite checkpoint: `4e591d97`. The checks below qualify this code baseline; later task-record-only changes cannot reach it. This is a T-156 checkpoint, not Phase 4/5 implementation.
 
 | Issue / evidence | Severity | Status | Resolution | Verification |
 |---|---|---|---|---|
