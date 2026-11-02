@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 3 — implemented and verified; Phase 4 alignment next
-- Next step: Align the provisional Phase 4 PI operation/writing-trace slice and review a standalone HTML mock before UI implementation. Implementation authorization remains through Phase 3; real provider spending, named-local deployment and Phase 4/5 implementation are not included.
+- Current phase: Phase 3 — implemented, quality-reviewed and verified; Phase 4 alignment next
+- Next step: Align the provisional Phase 4 PI operation/writing-trace slice and review a standalone HTML mock before UI implementation. Phase 3 quality review and focused test pruning are complete. Implementation authorization remains through Phase 3; real provider spending, named-local deployment and Phase 4/5 implementation are not included.
 - Blocker: none
 
 ## Done when

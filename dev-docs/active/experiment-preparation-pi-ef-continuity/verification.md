@@ -81,6 +81,57 @@ Root 与一次只读 reviewer 对各实现切片联合复核；所有发现已�
 
 Limits: 本阶段证明产品控制/恢复与权威衔接，不代表真实模型给出有效研究解释或 HF 样例支持论文结论。未调用真实 HF/LLM、未 apply named-local、未启用产品开关，也未完成桌面客户端到 WritingEntryPacket 的实际交付；这些仍由后续开放项和 T-154 的原验收约束。
 
+
+## Phase 3 quality review and retained tests
+
+Scope: `54bce413..c6e18735` and the adjacent preparation read/replay boundary, under the confirmed Phase 3 contract. Root and one read-only reviewer found one material issue; the reviewed fix preserves history while rejecting new effects. Fix checkpoint: `c1f570cd`; pruning baseline: that commit plus the verified four-file test delta. This is a T-156 checkpoint, not Phase 4/5 implementation.
+
+| Issue / evidence | Severity | Status | Resolution | Verification |
+|---|---|---|---|---|
+| Disabled preparation GET and completed replay returned 409 before history lookup; exact continue could not reach persisted science | Must fix | fixed | GET retains project/Cycle 404 isolation; accept checks the original command; complete resume reuses before the switch; pending claim/new accept still require enabled; advance separately suppresses HF start | Native PostgreSQL + HTTP red 409≠200 and replay red 409≠201, then green. Existing 10-case relational matrix plus final affected history flow pass; disabled new key creates no receipt, pending keeps its lease, run_when_ready cannot invoke the start callback, exact continue returns the original Packet and 9 original model sends remain unchanged. |
+
+No unresolved material review findings. Independent review ran 70 related tests before the fix; final source review accepted the correction and its production-paired disabled-finalizer fixture. Those 70 are overlapping checks, not extra independent product guarantees.
+
+### Pruning inventory
+
+Scope is the current T-156 EF/PI slice. Other project tests, runtime compatibility tracks, CI/cache/image/runner policy, dependencies, pins and release/publication entries are unchanged. No test file or dedicated fixture was deleted; four files were edited (net 83 fewer lines), removing four registered cases and one repeated asset materialization. All three preparation/interpretation fixture modules still have live consumers.
+
+| File under `apps/backend/src/services/` | Cases before → after | Actual pruning / retained evidence |
+|---|---|---|
+| `experiment-foundation-scientific-source-v1-service.unit.test.ts` | 9 → 8 | Remove the duplicate in-memory positive finalizer pipeline and simulated commit failure; native PostgreSQL retains partial Result/report/outbox rollback and convergence. Existing failed-report flow starts with one committed Result and completes/replays the same terminal report; cursor clamp/fairness and disabled scanning remain. |
+| `experiment-preparation-template.unit.test.ts` | 4 → 4 | Remove one full repeated materialization plus hash-format/self-equality assertions. Retain immutable pins/intent identity, changed accepted graph refusal, revocation, foreign draft preservation and concurrent native lifecycle CAS. Durable replay remains in PostgreSQL. |
+| `paper-implementation-scientific-continuation-stage-resolver.unit.test.ts` | 9 → 6 | Remove terminal projection, active coordinator and bare-motive-gap duplicates. Service/HTTP flows retain terminal reuse, one-lane advance and bare-project zero-effect behavior; review/paid-start and bound/unbound scientific stops remain. |
+| `paper-implementation-scientific-continuation-service.unit.test.ts` | 5 → 5 | Reuse the existing terminal request for next-action/stage/Dossier assertions; no extra call or new variant. |
+
+Coverage deliberately exits direct per-layer hash formatting and the resolver's separate blocked-coordinator-status permutation. The retained service advance uses a created lane; no claim of a full coordinator-status matrix is made. No authorization, transaction, once-only request, unknown-outcome recovery or explicit research-acceptance guarantee was removed. Cases were removed rather than hidden in parameter loops or moved to a new manual/nightly matrix.
+
+### Retained core and execution entries
+
+| Flow / fixed input or bounded steps | Observable result / source |
+|---|---|
+| Accepted two-cell preparation, wrong Human source, rollback/restart and duplicate command | One exact admitted WorkOrder/binding; no implicit Attempt; native `experiment-preparation-relational.integration.test.ts`. |
+| Competing confirmations and expired holders; concurrent native lifecycle CAS | One accepted command/current holder, loser cannot commit, recoverable native assets; relational test plus `experiment-preparation-template.unit.test.ts`. |
+| Two collected sources, one Result already committed, report/outbox interruption, replay | Original source-bound Results/report/REU converge once; native relational flow. Fast failed-report/disabled-scanner checks remain in scientific-source unit file. |
+| Nine explicitly accepted interpretation commands in the existing fault flow, all original failure/recovery steps retained | Per-command at most one send, durable response local recovery and ambiguous no-resend; actual gateway/native receipt/HTTP guard and relational flow. Outer case count is not a count of independent risks. |
+| Head/watermark changes and positive/negative/inconclusive inputs; explicit proposal selection | Historical identities preserved, stale current acceptance refused, original Closure/Packet and claim ceiling; relational flow and native scientific/Closure/Packet suites. |
+| Feature disabled after completion; GET, scope mismatch, original POST, new key, exact continue | Original preparation/Packet readable/replayable, 404 on wrong scope, no new receipt/lease/HF/model effect; native relational flow through the real preparation routes. |
+
+Discovery: 370 tracked test files (shared 48/backend 322). `pnpm test` discovers shared schema/unit globs and every backend `src/**/*.test.ts`; CI's `ci:prisma-smoke` generates/replays a fresh isolated schema and invokes the same backend runner. `llm:config:check` overlaps five backend cases. T-156's ten relational registrations require `PAPER_IMPLEMENTATION_EXPERIMENT_PREPARATION_RELATIONAL_PRISMA=1` plus the nonce/name/comment-verified public database. They were explicitly executed, not inferred from the default suite's skips. Runtime stress selectors have no references to the removed case names; production schemas/templates and cross-repo pins are untouched.
+
+| Channel | Baseline at `c6e18735` | Reviewed/pruned candidate | Qualification |
+|---|---|---|---|
+| `pnpm test` | exit 0; 369.35s; shared 459 passed; backend 3189 total / 3078 passed / 111 skipped | exit 0; 354.05s; shared 459 passed; backend 3185 total / 3074 passed / 111 skipped | macOS arm64, same checkout and installed dependencies. Whole-suite pass followed by the history fix; final CI backend and native/focused checks qualify that final delta. Parallel checks/cache/load differ, so the timing difference is not attributed as a speedup. |
+| Four edited test files | exit 0; 27/27; 0.86s | exit 0; 23/23; 0.50s | Same bounded file list; one source pipeline and three resolver cases actually deleted. |
+| Native PostgreSQL relational matrix | exit 0; 10/10; 16.80s | exit 0; 10/10; 14.44s, plus final production-paired history flow 1/1 at 5.40s | Owned disposable PostgreSQL 17/pgvector; final one-case check overlaps the matrix. Runtime changes and concurrent load prevent a pruning-only comparison. |
+| CI isolated Prisma replay + backend runner | No comparable qualified pre-edit run | exit 0; 307.68s; 86 migrations; backend 3185 total / 3074 passed / 111 skipped | Fresh owned disposable PostgreSQL 17 database; original wrapper dropped its schema. This includes generation/replay/backend preparation, not the shared suite; no comparison to the unit-only channel. |
+| Workspace typecheck / final backend tsc / preparation HTTP routes / LLM config | Prior phase evidence | exit 0; workspace 24.34s; final backend tsc; routes 3/3 at 1.34s; LLM 5/5 at 0.59s | Final OpenAPI parse has no duplicate keys and 2027 local refs resolve; DB context/type consumers passed. No build requested or run. |
+
+The local execution of the actual CI wrapper passed. No hosted CI jobs, checkout/install/cache/image/publication settings changed, and no hosted timing/cost result is claimed. Other 101 default-skipped conditional registrations were not activated by this T-156 cleanup; live-provider, cross-repo/native or device-specific acceptance outside this slice remains unrun rather than counted green.
+
+Environment closeout: verified this run’s nonce/comment marker and container ownership, then removed the disposable container (both databases), CI artifacts and private connection/test logs. No named-local schema, feature switch, credential or provider resource was changed.
+
+Test setup limitations: the first relational preflight correctly rejected a URL without explicit public schema; a first CI wrapper attempt reused a database whose vector extension was in public, outside the wrapper's single-schema search path, and failed during migration before any tests. Qualified reruns use explicit public identity for the native matrix and a fresh separate database for the CI wrapper. These setup attempts are excluded from passing counts and comparisons.
+
 ## Outstanding verification
 
 - `pi-writing-client-walk` — Phase 4，A6；证明在 shipping-configuration 桌面客户端，从已接受设计/准备预览到阶段/阻塞/下一动作与固定 WritingEntryPacket 可操作，数字/表格数据能反查来源和取数规则。Evidence: 具名客户端候选、后端基线、构建/开关/角色及业务状态的路径记录；受控 transport 与真实科学证据明确区分。Condition: Phase 3 完成、Phase 4 获授权；非平凡 UI 已有 HTML mock 审阅；在该用户路径首次可用阶段执行；Owner: T-156。

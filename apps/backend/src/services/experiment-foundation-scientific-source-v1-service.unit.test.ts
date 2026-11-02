@@ -145,43 +145,6 @@ const protocol: ExperimentFoundationScientificValidationV2Protocol = {
   },
 };
 
-test('preparation finalization recovers a partial Result batch and reuses terminal reports without new effects', async () => {
-  const sealed = await Promise.all([1, 2].map((ordinal) => preparationService().prepare(createCollectionFixture(ordinal, ordinal === 1 ? 0.82 : 0.77))));
-  const authorities = sealed.map((item) => {
-    assert.equal(item.status, 'sealed');
-    return authorityFromManifest(item.manifest, item.source_output_id, item.source_output_hash);
-  });
-  const repository = new InMemoryExperimentFoundationScientificValidationV2Repository({ runs: [scientificRun()],
-    protocols: { 'run-1': protocol }, headAcknowledgements: [scientificHeadAcknowledgement()], scientificResultAuthorities: authorities });
-  const science = () => new ExperimentFoundationV2ScientificValidationService({ repository, enabled: () => true });
-  const first = authorities[0]!;
-  await science().generateExperimentResult({ run_cell_id: first.run_cell_id, scientific_source_output_id: first.source_output_id,
-    idempotency_key: `${first.source_output_id}:generate-scientific-result@v1` });
-  const reader = {
-    async listCompletedPreparationIds(after: string | null, limit: number) { return ['a-blocked', 'b-ready'].filter((id) => !after || id > after).slice(0, limit); },
-    async readPreparationRun(id: string) { if (id === 'a-blocked') throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'No head'); return { implementation_project_id: 'implementation-project-001', validation_cycle_id: 'validation-cycle-001', run_id: 'run-1', run_manifest_hash: hash('9') }; },
-    async listSourceOutputs() { return authorities.map((item) => ({ run_cell_id: item.run_cell_id, source_output_id: item.source_output_id })); },
-  };
-  const compose = () => new ExperimentScientificFinalizationService({ reader, repository, scientific: science(), enabled: () => true });
-  repository.failNextValidationCommit();
-  assert.equal((await compose().finalize('b-ready')).blocker?.retryable, true);
-  assert.equal(repository.snapshot().source_bound_results.length, 2);
-  const drained = await compose().drain();
-  assert.ok(drained[0]!.blocker);
-  assert.equal(drained[1]!.validation_status, 'passed');
-  const replay = await compose().finalize('b-ready');
-  assert.equal(replay.report_id, drained[1]!.report_id);
-  assert.equal(repository.snapshot().source_bound_results.length, 2);
-  assert.equal(repository.snapshot().outcomes.length, 1);
-  assert.equal(repository.snapshot().outboxes.length, 1);
-  const paged = compose();
-  assert.ok((await paged.drain(1))[0]!.blocker);
-  assert.equal((await paged.drain(1))[0]!.report_id, replay.report_id, 'blocked first page does not starve the next candidate');
-  assert.deepEqual(await paged.drain(1), []);
-  const disabled = new ExperimentScientificFinalizationService({ reader, repository, scientific: science(), enabled: () => false });
-  assert.deepEqual(await disabled.drain(), []);
-});
-
 test('P1 source preparation exact-matches protocol slots, ignores provider order and replays', async () => {
   const service = preparationService();
   const fixture = createCollectionFixture(1, 0.82);
@@ -205,8 +168,9 @@ test('P1 source preparation exact-matches protocol slots, ignores provider order
 test('finalizer clamps oversized pages without starving later preparations', async () => {
   const ids = Array.from({ length: 101 }, (_, i) => `prep-${String(i).padStart(3, '0')}`);
   const visited: string[] = [];
+  let enabled = true;
   const repository = new InMemoryExperimentFoundationScientificValidationV2Repository();
-  const finalizer = new ExperimentScientificFinalizationService({ repository, enabled: () => true,
+  const finalizer = new ExperimentScientificFinalizationService({ repository, enabled: () => enabled,
     scientific: new ExperimentFoundationV2ScientificValidationService({ repository, enabled: () => true }), reader: {
       async listCompletedPreparationIds(after, limit) { return ids.filter((id) => !after || id > after).slice(0, limit); },
       async readPreparationRun(id) { visited.push(id); throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Waiting for head'); },
@@ -214,9 +178,12 @@ test('finalizer clamps oversized pages without starving later preparations', asy
     } });
   await finalizer.drain(101); await finalizer.drain(101);
   assert.deepEqual(visited, ids);
+  enabled = false;
+  assert.deepEqual(await finalizer.drain(), []);
+  assert.deepEqual(visited, ids, 'disabled scanning cannot select further preparations');
 });
 
-test('a terminal failed report is reused even when scientific writes are disabled', async () => {
+test('partial Results converge on a terminal failed report that replays with scientific writes disabled', async () => {
   const failedProtocol = structuredClone(protocol);
   failedProtocol.protocol_snapshot.required_rules[0]!.required_cardinality = 2;
   const sealed = await Promise.all([1, 2].map((ordinal) => preparationService(failedProtocol).prepare(createCollectionFixture(ordinal, 0.8))));
@@ -226,11 +193,15 @@ test('a terminal failed report is reused even when scientific writes are disable
   const repository = new InMemoryExperimentFoundationScientificValidationV2Repository({ runs: [scientificRun()],
     protocols: { 'run-1': failedProtocol }, headAcknowledgements: [scientificHeadAcknowledgement()], scientificResultAuthorities: authorities });
   const scientific = new ExperimentFoundationV2ScientificValidationService({ repository, enabled: () => true });
+  const source = authorities[0]!;
+  await scientific.generateExperimentResult({ run_cell_id: source.run_cell_id, scientific_source_output_id: source.source_output_id,
+    idempotency_key: `${source.source_output_id}:generate-scientific-result@v1` });
   const reader = { async listCompletedPreparationIds() { return ['preparation']; }, async readPreparationRun() {
     return { implementation_project_id: 'implementation-project-001', validation_cycle_id: 'validation-cycle-001', run_id: 'run-1', run_manifest_hash: hash('9') };
   }, async listSourceOutputs() { return authorities.map((item) => ({ run_cell_id: item.run_cell_id, source_output_id: item.source_output_id })); } };
   const first = await new ExperimentScientificFinalizationService({ reader, repository, scientific, enabled: () => true }).finalize('preparation');
   assert.equal(first.validation_status, 'failed'); assert.equal(repository.snapshot().outboxes.length, 0);
+  assert.equal(repository.snapshot().source_bound_results.length, 2);
   const replay = await new ExperimentScientificFinalizationService({ reader, repository,
     scientific: new ExperimentFoundationV2ScientificValidationService({ repository, enabled: () => false }), enabled: () => true }).finalize('preparation');
   assert.deepEqual(replay, first);

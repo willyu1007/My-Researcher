@@ -7,7 +7,7 @@ import {
   experimentPreparationIntentSchema, hashExperimentPreparation,
   type ExperimentPreparationIntent,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
-import { preparationTemplateBindings, preparationTemplateHash, preparationSemanticPlan, preparationAssets } from './experiment-preparation-template.js';
+import { preparationTemplateBindings, preparationSemanticPlan, preparationAssets } from './experiment-preparation-template.js';
 import { preparationIntent } from '../test-support/experiment-preparation-fixture.js';
 import { InMemoryExperimentFoundationV2Repository } from '../repositories/in-memory-experiment-foundation-v2-repository.js';
 import { InMemoryExperimentFoundationExecutionBundleV2Repository } from '../repositories/in-memory-experiment-foundation-execution-bundle-v2-repository.js';
@@ -15,21 +15,19 @@ import { ExperimentFoundationV2Service } from './experiment-foundation-v2-servic
 import { ExperimentFoundationExecutionBundleV2Service } from './experiment-foundation-execution-bundle-v2-service.js';
 import { ExperimentPreparationMaterializer } from './experiment-preparation-materializer.js';
 
-test('the bounded template binds immutable inputs and its own version; mutable revisions are refused', () => {
+test('the bounded template requires immutable inputs and binds execution intent', () => {
   const intent = preparationIntent();
   const validate = new Ajv({ strict: false }).compile<ExperimentPreparationIntent>(experimentPreparationIntentSchema);
   assert.ok(validate(intent), JSON.stringify(validate.errors));
   const bindings = preparationTemplateBindings(intent);
   assert.equal(bindings.CODE_REPO_ID, 'research/canary');
   assert.equal(bindings.AG_NEWS_COMMIT, 'a'.repeat(40));
-  assert.match(preparationTemplateHash(), /^sha256:[a-f0-9]{64}$/);
-  assert.equal(preparationTemplateHash(), preparationTemplateHash());
   const changed = structuredClone(intent); changed.materials.ag_news_commit = 'main';
   assert.equal(validate(changed), false);
   assert.notEqual(hashExperimentPreparation(intent), hashExperimentPreparation({ ...intent, execution_intent: 'run_when_ready' }));
 });
 
-test('preparation uses real asset services and replays their exact graph without duplicate revisions', async () => {
+test('preparation preserves the accepted graph and refuses revoked dependencies', async () => {
   const repository = new InMemoryExperimentFoundationV2Repository();
   const assets = new ExperimentFoundationV2Service(repository);
   const materializer = new ExperimentPreparationMaterializer({ assetRepository: repository,
@@ -38,8 +36,6 @@ test('preparation uses real asset services and replays their exact graph without
   const intent = preparationIntent();
   if (intent.source.kind !== 'human_authored') throw new Error('manual test source expected');
   const first = await materializer.materialize(intent, intent.source.design, 'accept-1', preparationSemanticPlan(intent, intent.source.design).hash, async () => {});
-  const replay = await materializer.materialize(intent, intent.source.design, 'accept-1', preparationSemanticPlan(intent, intent.source.design).hash, async () => {});
-  assert.deepEqual(replay, first);
   const changed = structuredClone(intent); changed.resources.timeout_seconds += 60;
   let steps = 0;
   await assert.rejects(materializer.materialize(changed, intent.source.design, 'old-accepted-plan',

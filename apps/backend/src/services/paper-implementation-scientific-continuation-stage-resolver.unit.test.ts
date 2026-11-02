@@ -41,16 +41,6 @@ function ownerState(
   };
 }
 
-test('terminal owner replay resolves ready_for_writing with no automatic action', () => {
-  const result = resolvePaperImplementationScientificContinuationStage(ownerState());
-  assert.equal(result.response.status, 'ready_for_writing');
-  assert.equal(result.response.semantic_stage, 'ready_for_writing');
-  assert.equal(result.response.next_action.action, 'none');
-  assert.equal(result.automatic_action, null);
-  assert.deepEqual(result.response.effects.performed, []);
-  assert.ok(result.response.effects.reused.includes('dossier'));
-});
-
 test('bound scientific handoff exposes deterministic waiting, paid interpretation and explicit review without automatic actions', () => {
   const state = ownerState({ closure_id: null, result_packet_id: null, claim_id: null, dossier_id: null, dossier_status: null,
     dossier_trace_status: null, scientific_handoff: { state: 'collecting_facts', enabled: true, expected_cycle_version: 0,
@@ -79,31 +69,6 @@ test('bound scientific handoff exposes deterministic waiting, paid interpretatio
   assert.equal(resolved.response.next_action.requires_human_confirmation, true); assert.equal(resolved.automatic_action, null);
 });
 
-test('active coordinator owner state is resumed before a new lane is created', () => {
-  const result = resolvePaperImplementationScientificContinuationStage(ownerState({
-    has_admitted_motive: false,
-    coordinator_runs: [{
-      coordinator_run_id: 'coordinator_001',
-      lane_id: 'motive',
-      run_status: 'blocked',
-    }],
-    validation_cycle_id: null,
-    validation_cycle_status: null,
-    experiment: null,
-    closure_id: null,
-    result_packet_id: null,
-    claim_id: null,
-    dossier_id: null,
-    dossier_status: null,
-    dossier_trace_status: null,
-  }));
-  assert.deepEqual(result.automatic_action, {
-    type: 'advance_existing_coordinator_run',
-    coordinator_run_id: 'coordinator_001',
-    lane_id: 'motive',
-  });
-});
-
 test('coordinator review stop requires human confirmation and never auto-advances', () => {
   const result = resolvePaperImplementationScientificContinuationStage(ownerState({
     coordinator_runs: [{
@@ -116,24 +81,6 @@ test('coordinator review stop requires human confirmation and never auto-advance
   }));
   assert.equal(result.response.status, 'waiting_for_human_confirmation');
   assert.equal(result.response.next_action.requires_human_confirmation, true);
-  assert.equal(result.automatic_action, null);
-});
-
-test('missing motive exposes the separately governed bootstrap gap', () => {
-  const result = resolvePaperImplementationScientificContinuationStage(ownerState({
-    has_admitted_motive: false,
-    validation_cycle_id: null,
-    validation_cycle_status: null,
-    experiment: null,
-    closure_id: null,
-    result_packet_id: null,
-    claim_id: null,
-    dossier_id: null,
-    dossier_status: null,
-    dossier_trace_status: null,
-  }));
-  assert.equal(result.response.status, 'blocked');
-  assert.equal(result.response.blocker?.code, 'CORE_MOTIVE_BOOTSTRAP_NOT_COMPOSED');
   assert.equal(result.automatic_action, null);
 });
 

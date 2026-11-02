@@ -81,6 +81,9 @@ test('terminal replay reads owner state and performs zero coordinator work', asy
   });
   const result = await service.continue({ implementation_project_id: PROJECT_ID });
   assert.equal(result.status, 'ready_for_writing');
+  assert.equal(result.semantic_stage, 'ready_for_writing');
+  assert.equal(result.next_action.action, 'none');
+  assert.ok(result.effects.reused.includes('dossier'));
   assert.deepEqual(result.effects.performed, []);
   assert.equal(result.effects.llm_lane_id, null);
   assert.equal(reader.reads, 1);
