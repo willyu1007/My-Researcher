@@ -187,6 +187,7 @@
 | T-150 topic-selection-evidence-convergence-core | done | dev-docs/active/topic-selection-evidence-convergence-core |
 | T-154 experiment-foundation-lightweight-finetune-execution | in-progress | dev-docs/active/experiment-foundation-lightweight-finetune-execution |
 | T-156 experiment-preparation-pi-ef-continuity | in-progress | dev-docs/active/experiment-preparation-pi-ef-continuity |
+| T-157 topic-selection-stage-admission-refinement | in-progress | dev-docs/active/topic-selection-stage-admission-refinement |
 
 ### F-002 Desktop Frontend Foundation
 

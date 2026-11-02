@@ -18,12 +18,13 @@ next step here.
 <!-- AUTO-GENERATED:START dashboard -->
 ## Summary
 
-- Tasks: 156 (planned: 1, in-progress: 3, blocked: 1, done: 3, archived: 148)
+- Tasks: 157 (planned: 1, in-progress: 4, blocked: 1, done: 3, archived: 148)
 
 ## Recently registered or status-changed tasks
 
 | Task | Status | Feature | Dev Docs |
 | --- | --- | --- | --- |
+| T-157 topic-selection-stage-admission-refinement | in-progress | F-001 | dev-docs/active/topic-selection-stage-admission-refinement |
 | T-156 experiment-preparation-pi-ef-continuity | in-progress | F-001 | dev-docs/active/experiment-preparation-pi-ef-continuity |
 | T-155 compositional-evidence-first-paper-search | in-progress | F-000 | dev-docs/active/compositional-evidence-first-paper-search |
 | T-154 experiment-foundation-lightweight-finetune-execution | in-progress | F-001 | dev-docs/active/experiment-foundation-lightweight-finetune-execution |
@@ -43,5 +44,4 @@ next step here.
 | T-073 experiment-foundation-materialization-adapter-contracts | archived | F-001 | dev-docs/archive/experiment-foundation-materialization-adapter-contracts |
 | T-074 experiment-foundation-result-evidence-sidecar-contracts | archived | F-001 | dev-docs/archive/experiment-foundation-result-evidence-sidecar-contracts |
 | T-075 experiment-foundation-candidate-promotion-contracts | archived | F-001 | dev-docs/archive/experiment-foundation-candidate-promotion-contracts |
-| T-076 experiment-foundation-persistence-api-readiness | archived | F-001 | dev-docs/archive/experiment-foundation-persistence-api-readiness |
 <!-- AUTO-GENERATED:END dashboard -->
