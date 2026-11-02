@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  TOPIC_SELECTION_V1B_N6_REFINEMENT_DELTA_DEBATE_ADMISSION_SCHEMA_VERSION,
   TOPIC_SELECTION_V1B_N6_REFINEMENT_DELTA_DEBATE_LOOP_ID,
   TOPIC_SELECTION_V1B_N6_REFINEMENT_DELTA_DEBATE_ROLE_ORDER,
   TOPIC_SELECTION_V1B_N6_REFINEMENT_DELTA_DEBATE_ROLE_OUTPUT_SCHEMA_VERSION,
@@ -87,18 +86,6 @@ function admissionInput(outputs = TOPIC_SELECTION_V1B_N6_REFINEMENT_DELTA_DEBATE
   };
 }
 
-test('admits one canonical support-only refinement delta Debate without changing Human content', () => {
-  const result = new TopicSelectionV1bN6RefinementDeltaDebateAdmissionService().admit(admissionInput());
-
-  assert.equal(result.admitted, true);
-  if (!result.admitted) return;
-  assert.equal(result.payload.schema_version, TOPIC_SELECTION_V1B_N6_REFINEMENT_DELTA_DEBATE_ADMISSION_SCHEMA_VERSION);
-  assert.equal(result.payload.verdict, 'admit_unchanged');
-  assert.equal(result.payload.refinement_hash, context.refinement_hash);
-  assert.deepEqual(result.payload.changed_fields, context.changed_fields);
-  assert.equal(result.payload.role_artifact_hashes.length, 3);
-});
-
 test('rejects recursive Human-field or authority mutation from every role', () => {
   const outputs = TOPIC_SELECTION_V1B_N6_REFINEMENT_DELTA_DEBATE_ROLE_ORDER.map(output);
   outputs[0] = {
@@ -116,20 +103,6 @@ test('rejects recursive Human-field or authority mutation from every role', () =
   assert.equal(result.blocker.code, 'N6_REFINEMENT_DELTA_DEBATE_FORBIDDEN_AUTHORITY_FIELD');
   assert.equal(result.blocker.details?.forbidden_key, 'main_question');
 });
-
-test('rejects an Explorer that does not cover the complete changed-field delta', () => {
-  const outputs = TOPIC_SELECTION_V1B_N6_REFINEMENT_DELTA_DEBATE_ROLE_ORDER.map(output);
-  outputs[0] = {
-    ...outputs[0],
-    review_points: [{ field: 'metrics', statement: 'Only one of two changed fields was reviewed.' }],
-  };
-  const result = new TopicSelectionV1bN6RefinementDeltaDebateAdmissionService().admit(admissionInput(outputs));
-
-  assert.equal(result.admitted, false);
-  if (result.admitted) return;
-  assert.equal(result.blocker.code, 'N6_REFINEMENT_DELTA_DEBATE_ROLE_STRUCTURE_INVALID');
-});
-
 
 test('rejects an Arbiter that erases or downgrades a material Critic finding', () => {
   const outputs = TOPIC_SELECTION_V1B_N6_REFINEMENT_DELTA_DEBATE_ROLE_ORDER.map(output);

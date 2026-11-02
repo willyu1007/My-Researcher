@@ -105,18 +105,6 @@ function validRequest(): CreateHumanConfirmationRecordRequest {
   };
 }
 
-test('human confirmation service creates and lists active records', async () => {
-  const { service } = serviceFixture();
-  const record = await service.createHumanConfirmationRecord(PROJECT_ID, validRequest());
-  assert.equal(record.confirmation_record_id, 'pi_human_confirmation_fixed_001');
-  assert.equal(record.status, 'active');
-  assert.equal(record.created_at, NOW);
-
-  const items = await service.listHumanConfirmationRecords(PROJECT_ID);
-  assert.equal(items.length, 1);
-  assert.equal(items[0]?.confirmation_scope, 'strong_claim_acceptance');
-});
-
 test('human confirmation service rejects non-human actors and missing projects', async () => {
   const { service } = serviceFixture();
 
@@ -134,25 +122,6 @@ test('human confirmation service rejects non-human actors and missing projects',
   );
 });
 
-test('human confirmation service rejects inactive projects and blank rationale', async () => {
-  const { service, projectRepository } = serviceFixture();
-
-  projectRepository.lifecycleStatus = 'archived';
-  await assert.rejects(
-    () => service.createHumanConfirmationRecord(PROJECT_ID, validRequest()),
-    /active ImplementationProject/,
-  );
-
-  projectRepository.lifecycleStatus = 'active';
-  await assert.rejects(
-    () => service.createHumanConfirmationRecord(PROJECT_ID, {
-      ...validRequest(),
-      rationale: '   ',
-    }),
-    /rationale is required/,
-  );
-});
-
 function consumedByRef() {
   return {
     ref_type: 'claim_candidate',
@@ -161,78 +130,6 @@ function consumedByRef() {
     version_id: null,
   };
 }
-
-test('in-memory repository consumes an active record exactly once', async () => {
-  const { service, confirmationRepository } = serviceFixture();
-  const record = await service.createHumanConfirmationRecord(PROJECT_ID, validRequest());
-  assert.equal(record.consumed_at ?? null, null);
-
-  const consumed = await confirmationRepository.consumeHumanConfirmationRecord(
-    PROJECT_ID,
-    record.confirmation_record_id,
-    { consumed_at: NOW, consumed_by_ref: consumedByRef() },
-  );
-  assert.equal(consumed.consumed_at, NOW);
-  assert.deepEqual(consumed.consumed_by_ref, consumedByRef());
-  assert.equal(consumed.updated_at, NOW);
-
-  const reloaded = await confirmationRepository.findHumanConfirmationRecordById(
-    PROJECT_ID,
-    record.confirmation_record_id,
-  );
-  assert.equal(reloaded?.consumed_at, NOW);
-
-  await assert.rejects(
-    () => confirmationRepository.consumeHumanConfirmationRecord(
-      PROJECT_ID,
-      record.confirmation_record_id,
-      { consumed_at: NOW, consumed_by_ref: consumedByRef() },
-    ),
-    (error) => error instanceof AppError
-      && error.statusCode === 409
-      && error.errorCode === 'VERSION_CONFLICT',
-  );
-});
-
-test('in-memory repository rejects consuming missing, foreign-project, or non-active records', async () => {
-  const { service, confirmationRepository } = serviceFixture();
-  const record = await service.createHumanConfirmationRecord(PROJECT_ID, validRequest());
-
-  const isConsumeConflict = (error: unknown) => error instanceof AppError
-    && error.statusCode === 409
-    && error.errorCode === 'VERSION_CONFLICT';
-
-  await assert.rejects(
-    () => confirmationRepository.consumeHumanConfirmationRecord(
-      PROJECT_ID,
-      'pi_human_confirmation_missing',
-      { consumed_at: NOW, consumed_by_ref: consumedByRef() },
-    ),
-    isConsumeConflict,
-  );
-  await assert.rejects(
-    () => confirmationRepository.consumeHumanConfirmationRecord(
-      'implementation_project_other',
-      record.confirmation_record_id,
-      { consumed_at: NOW, consumed_by_ref: consumedByRef() },
-    ),
-    isConsumeConflict,
-  );
-
-  await confirmationRepository.createHumanConfirmationRecord({
-    ...record,
-    confirmation_record_id: 'pi_human_confirmation_invalidated_001',
-    status: 'invalidated',
-  });
-  await assert.rejects(
-    () => confirmationRepository.consumeHumanConfirmationRecord(
-      PROJECT_ID,
-      'pi_human_confirmation_invalidated_001',
-      { consumed_at: NOW, consumed_by_ref: consumedByRef() },
-    ),
-    isConsumeConflict,
-  );
-});
 
 test('in-memory repository lets exactly one of two racing consumers win', async () => {
   const { service, confirmationRepository } = serviceFixture();

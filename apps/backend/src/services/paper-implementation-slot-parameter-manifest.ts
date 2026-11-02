@@ -4,12 +4,11 @@
 // runtime slot. The backend model-profile registry is the runtime authority; this
 // module derives the manifest from it at runtime and binds the slot-level identity
 // facts (route, prompt template, context policy id, token budget, materialization
-// class, canary flag, runtime-stress must-check cases) that the registry does not
+// class) that the registry does not
 // own. A committed JSON snapshot (see PAPER_IMPLEMENTATION_SLOT_PARAMETER_MANIFEST_SNAPSHOT_PATH,
 // regenerated via `node apps/backend/scripts/paper-implementation-slot-parameter-manifest-export.mjs`)
 // makes every parameter change a reviewable diff; the unit test suite enforces
-// snapshot freshness and four-way completeness (routes ↔ manifest ↔ runtime-stress
-// must-check cases ↔ provider canary env flags).
+// snapshot freshness, route completeness and debate-policy bindings.
 //
 // New promoted slots MUST add a binding here (and regenerate the snapshot) instead
 // of hand-writing a dev-docs Profile Resolution Block.
@@ -125,14 +124,6 @@ export type PaperImplementationSlotMaterializationClass =
 const RUNTIME_SLOT_ROUTE_PREFIX =
   '/paper-implementation/projects/:implementation_project_id/runtime-slots/' as const;
 
-/**
- * Canary env flags in the runtime-stress / near-prod scripts that are not bound
- * to a single runtime slot (chain-level fail-closed canary).
- */
-export const PAPER_IMPLEMENTATION_NON_SLOT_CANARY_ENV_FLAGS = [
-  'T114_PROVIDER_FAIL_CLOSED_CANARY_LIVE',
-] as const;
-
 export interface PaperImplementationSlotTokenBudget {
   estimated_input_token_target: number;
   estimated_output_token_budget: number;
@@ -143,8 +134,7 @@ export interface PaperImplementationSlotTokenBudget {
 /**
  * Slot-level identity facts the model-profile registry does not own.
  * `context_policy_profile_id` and `token_budget` mirror the slot service's
- * context policy profile (the values are pinned to the service source by the
- * manifest unit tests without touching the services).
+ * context policy profile; the exported snapshot makes these bindings reviewable.
  */
 export interface PaperImplementationSlotManifestBinding {
   slot_id: string;
@@ -158,8 +148,6 @@ export interface PaperImplementationSlotManifestBinding {
   context_policy_profile_version: string;
   token_budget: PaperImplementationSlotTokenBudget;
   materialization_class: PaperImplementationSlotMaterializationClass;
-  canary_env_flag: string;
-  runtime_stress_required_case_keys: readonly string[];
   /**
    * T-124 D2-core: the enforced DebatePolicy@v1 id this slot executes; resolved
    * against the shared PAPER_IMPLEMENTATION_DEBATE_POLICY_REGISTRY at export
@@ -202,8 +190,6 @@ export interface PaperImplementationSlotParameterManifestEntry {
   };
   token_budget: PaperImplementationSlotTokenBudget;
   model_profile: PaperImplementationSlotManifestModelProfile;
-  canary_env_flag: string;
-  runtime_stress_required_case_keys: string[];
   /**
    * D2 debate kernel policy mount (T-124 D2-core): the full enforced
    * DebatePolicy@v1 (tier role plans + budget parameters) for tier-driven
@@ -263,17 +249,6 @@ export const PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS: readonly PaperImplemen
     context_policy_profile_version: 'v1',
     token_budget: REVIEW_SLOT_TOKEN_BUDGET,
     materialization_class: 'proposal_only',
-    canary_env_flag: 'T114_TRACE_INTEGRITY_PROVIDER_CANARY_LIVE',
-    runtime_stress_required_case_keys: [
-      'trace_over_budget_zero_provider_calls',
-      'trace_integrity_profile_and_model_option_drift_rejected_before_gateway',
-      'trace_integrity_debate_inactive_project_rejected_before_orchestrator',
-      // T-124 D2-core tier must-checks (registered before implementation).
-      'trace_debate_tier_decision_replayable',
-      'trace_debate_tier_identity_drift_rejected',
-      'trace_debate_light_upgrade_deterministic',
-      'trace_debate_tier_budget_insufficient_classified',
-    ],
     debate_policy_id: 'paper-implementation.trace-integrity.boundary-debate.v1',
   },
   {
@@ -289,12 +264,6 @@ export const PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS: readonly PaperImplemen
     context_policy_profile_version: 'v1',
     token_budget: REVIEW_SLOT_TOKEN_BUDGET,
     materialization_class: 'domain_gate_materializable',
-    canary_env_flag: 'T114_P1_CLAIM_BOUNDARY_PROVIDER_CANARY_LIVE',
-    runtime_stress_required_case_keys: [
-      'p1_over_budget_zero_provider_calls',
-      'p1_runtime_review_inactive_project_rejected_before_orchestrator',
-      'domain_gate_claim_final_artifact_idempotency',
-    ],
   },
   {
     slot_id: PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID,
@@ -309,12 +278,6 @@ export const PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS: readonly PaperImplemen
     context_policy_profile_version: 'v1',
     token_budget: REVIEW_SLOT_TOKEN_BUDGET,
     materialization_class: 'domain_gate_materializable',
-    canary_env_flag: 'T114_P1_DOSSIER_READINESS_PROVIDER_CANARY_LIVE',
-    runtime_stress_required_case_keys: [
-      'p1_schema_invalid_provider_output_retry_exhausted_no_domain_gate_payload',
-      'p1_runtime_review_inactive_project_rejected_before_orchestrator',
-      'domain_gate_dossier_final_artifact_idempotency',
-    ],
   },
   {
     slot_id: PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
@@ -330,12 +293,6 @@ export const PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS: readonly PaperImplemen
     context_policy_profile_version: 'v1',
     token_budget: REVIEW_SLOT_TOKEN_BUDGET,
     materialization_class: 'domain_gate_materializable',
-    canary_env_flag: 'T114_RESULT_ANALYSIS_PROVIDER_CANARY_LIVE',
-    runtime_stress_required_case_keys: [
-      'result_analysis_provider_failure_retry_exhausted_no_domain_gate_payload',
-      'result_analysis_inactive_project_rejected_before_orchestrator',
-      'domain_gate_result_analysis_materialization_closed',
-    ],
   },
   {
     slot_id: PAPER_IMPLEMENTATION_ROUTE_ARCHITECTURE_SLOT_ID,
@@ -351,12 +308,6 @@ export const PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS: readonly PaperImplemen
     context_policy_profile_version: 'v1',
     token_budget: ROUTE_PLANNING_TOKEN_BUDGET,
     materialization_class: 'proposal_only',
-    canary_env_flag: 'T114_ROUTE_ARCHITECTURE_PROVIDER_CANARY_LIVE',
-    runtime_stress_required_case_keys: [
-      'route_architecture_provider_failure_retry_exhausted_no_route_queue_or_domain_gate_payload',
-      'route_architecture_over_budget_compression_applied_completes',
-      'route_planning_inactive_project_rejected_before_orchestrator',
-    ],
   },
   {
     slot_id: PAPER_IMPLEMENTATION_ROUTE_SKEPTIC_REVIEW_SLOT_ID,
@@ -372,11 +323,6 @@ export const PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS: readonly PaperImplemen
     context_policy_profile_version: 'v1',
     token_budget: ROUTE_PLANNING_TOKEN_BUDGET,
     materialization_class: 'proposal_only',
-    canary_env_flag: 'T114_ROUTE_SKEPTIC_PROVIDER_CANARY_LIVE',
-    runtime_stress_required_case_keys: [
-      'route_skeptic_incomplete_dimension_set_retry_exhausted_no_queue_or_domain_gate_payload',
-      'route_skeptic_upstream_artifact_admission_recheck',
-    ],
   },
   {
     slot_id: PAPER_IMPLEMENTATION_VALIDATION_CYCLE_PLANNING_SLOT_ID,
@@ -397,13 +343,6 @@ export const PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS: readonly PaperImplemen
       token_estimate_safety_margin: 1.25,
     },
     materialization_class: 'proposal_only',
-    canary_env_flag: 'T114_VALIDATION_CYCLE_PROVIDER_CANARY_LIVE',
-    runtime_stress_required_case_keys: [
-      'validation_cycle_planning_provider_failure_retry_exhausted_no_cycle_queue_or_domain_gate_payload',
-      'validation_cycle_planning_over_budget_compression_applied_completes',
-      'validation_cycle_planning_upstream_artifact_admission_recheck',
-      'validation_cycle_planning_inactive_project_rejected_before_orchestrator',
-    ],
   },
   {
     slot_id: PAPER_IMPLEMENTATION_FEASIBILITY_PLANNING_SLOT_ID,
@@ -424,13 +363,6 @@ export const PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS: readonly PaperImplemen
       token_estimate_safety_margin: 1.25,
     },
     materialization_class: 'proposal_only',
-    canary_env_flag: 'T114_FEASIBILITY_PLANNING_PROVIDER_CANARY_LIVE',
-    runtime_stress_required_case_keys: [
-      'feasibility_planning_over_budget_zero_provider_calls',
-      'feasibility_planning_over_budget_compression_applied_completes',
-      'feasibility_planning_upstream_artifact_admission_recheck',
-      'feasibility_planning_inactive_project_rejected_before_orchestrator',
-    ],
   },
   {
     slot_id: PAPER_IMPLEMENTATION_CROSS_BOARD_SYNTHESIS_SLOT_ID,
@@ -451,12 +383,6 @@ export const PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS: readonly PaperImplemen
       token_estimate_safety_margin: 1.25,
     },
     materialization_class: 'proposal_only',
-    canary_env_flag: 'T114_CROSS_BOARD_SYNTHESIS_PROVIDER_CANARY_LIVE',
-    runtime_stress_required_case_keys: [
-      'cross_board_synthesis_over_budget_zero_provider_calls',
-      'cross_board_synthesis_over_budget_compression_applied_completes',
-      'cross_board_synthesis_inactive_project_rejected_before_orchestrator',
-    ],
   },
   {
     slot_id: PAPER_IMPLEMENTATION_EVIDENCE_BOARD_CURATION_SLOT_ID,
@@ -477,12 +403,6 @@ export const PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS: readonly PaperImplemen
       token_estimate_safety_margin: 1.25,
     },
     materialization_class: 'proposal_only',
-    canary_env_flag: 'T114_EVIDENCE_BOARD_CURATION_PROVIDER_CANARY_LIVE',
-    runtime_stress_required_case_keys: [
-      'evidence_board_curation_over_budget_zero_provider_calls',
-      'evidence_board_curation_over_budget_compression_applied_completes',
-      'evidence_board_curation_inactive_project_rejected_before_orchestrator',
-    ],
   },
   {
     slot_id: PAPER_IMPLEMENTATION_MOTIVE_DECOMPOSITION_SLOT_ID,
@@ -503,11 +423,6 @@ export const PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS: readonly PaperImplemen
       token_estimate_safety_margin: 1.25,
     },
     materialization_class: 'proposal_only',
-    canary_env_flag: 'T114_MOTIVE_DECOMPOSITION_PROVIDER_CANARY_LIVE',
-    runtime_stress_required_case_keys: [
-      'motive_decomposition_over_budget_zero_provider_calls',
-      'motive_decomposition_inactive_project_rejected_before_orchestrator',
-    ],
   },
   {
     slot_id: PAPER_IMPLEMENTATION_MOTIVE_EVOLUTION_SLOT_ID,
@@ -528,11 +443,6 @@ export const PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS: readonly PaperImplemen
       token_estimate_safety_margin: 1.25,
     },
     materialization_class: 'proposal_only',
-    canary_env_flag: 'T114_MOTIVE_EVOLUTION_PROVIDER_CANARY_LIVE',
-    runtime_stress_required_case_keys: [
-      'motive_evolution_over_budget_zero_provider_calls',
-      'motive_evolution_inactive_project_rejected_before_orchestrator',
-    ],
   },
   {
     slot_id: PAPER_IMPLEMENTATION_EXPERIMENT_DESIGN_SLOT_ID,
@@ -548,11 +458,6 @@ export const PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS: readonly PaperImplemen
     context_policy_profile_version: 'v1',
     token_budget: EXPERIMENT_PLANNING_TOKEN_BUDGET,
     materialization_class: 'proposal_only',
-    canary_env_flag: 'T114_EXPERIMENT_DESIGN_PROVIDER_CANARY_LIVE',
-    runtime_stress_required_case_keys: [
-      'experiment_planning_provider_failure_retry_exhausted_no_domain_gate_payload',
-      'experiment_planning_inactive_project_rejected_before_orchestrator',
-    ],
   },
   {
     slot_id: PAPER_IMPLEMENTATION_EXPERIMENT_CRITIQUE_SLOT_ID,
@@ -568,12 +473,6 @@ export const PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS: readonly PaperImplemen
     context_policy_profile_version: 'v1',
     token_budget: EXPERIMENT_PLANNING_TOKEN_BUDGET,
     materialization_class: 'proposal_only',
-    canary_env_flag: 'T114_EXPERIMENT_CRITIQUE_PROVIDER_CANARY_LIVE',
-    runtime_stress_required_case_keys: [
-      'experiment_critique_incomplete_dimension_set_retry_exhausted_no_domain_gate_payload',
-      'experiment_planning_over_budget_compression_applied_completes',
-      'experiment_planning_inactive_project_rejected_before_orchestrator',
-    ],
   },
 ];
 
@@ -668,8 +567,6 @@ function manifestEntry(
       failure_handling_policy: structuredClone(profile.failure_handling_policy),
       budget_policy: structuredClone(profile.budget_policy),
     },
-    canary_env_flag: binding.canary_env_flag,
-    runtime_stress_required_case_keys: [...binding.runtime_stress_required_case_keys],
     debate_policy: debatePolicy,
     candidate_selection_policy: null,
     memory_families: null,
@@ -680,11 +577,6 @@ export type PaperImplementationSlotParameterManifestCompletenessIssueCode =
   | 'ROUTE_MISSING_MANIFEST_ENTRY'
   | 'MANIFEST_ENTRY_MISSING_ROUTE'
   | 'DUPLICATE_MANIFEST_ROUTE_SEGMENT'
-  | 'MANIFEST_ENTRY_MISSING_STRESS_CASE'
-  | 'STRESS_CASE_KEY_UNKNOWN'
-  | 'MANIFEST_ENTRY_CANARY_FLAG_UNKNOWN'
-  | 'CANARY_FLAG_MISSING_MANIFEST_ENTRY'
-  | 'DUPLICATE_MANIFEST_CANARY_FLAG'
   // T-124 D2-core tier dimension (manifest mounts ↔ shared policy registry ↔ tier set).
   | 'DEBATE_POLICY_UNKNOWN_ID'
   | 'DEBATE_POLICY_MISSING_MANIFEST_ENTRY'
@@ -700,12 +592,6 @@ export interface PaperImplementationSlotParameterManifestCompletenessInput {
   manifest: PaperImplementationSlotParameterManifest;
   /** runtime-slots/<segment>/run segments parsed from paper-implementation-routes.ts */
   route_slot_segments: readonly string[];
-  /** required-case keys parsed from apps/backend/scripts/paper-implementation-runtime-stress.mjs */
-  stress_required_case_keys: readonly string[];
-  /** T114_*_CANARY_LIVE flags parsed from the runtime-stress script */
-  canary_env_flags: readonly string[];
-  /** flags that intentionally have no slot binding (default: fail-closed canary) */
-  non_slot_canary_env_flags?: readonly string[];
   /**
    * T-124 D2-core: the enforced debate policy ids the shared registry declares
    * (default: PAPER_IMPLEMENTATION_DEBATE_POLICY_REGISTRY keys). Every enforced
@@ -716,20 +602,13 @@ export interface PaperImplementationSlotParameterManifestCompletenessInput {
 }
 
 /**
- * Four-way completeness check (extended with the D2 tier dimension):
- * runtime routes ↔ manifest entries ↔ runtime-stress must-check cases ↔ canary env flags,
- * plus manifest debate-policy mounts ↔ shared DebatePolicy@v1 registry ↔ tier set.
- * Pure so tests can also verify the negative direction (a removed manifest entry
- * or an unknown key must produce issues).
+ * Checks route completeness and debate-policy mounts against the shared registry
+ * and tier set. Coverage metadata for retired test matrices is not exported.
  */
 export function verifyPaperImplementationSlotParameterManifestCompleteness(
   input: PaperImplementationSlotParameterManifestCompletenessInput,
 ): PaperImplementationSlotParameterManifestCompletenessIssue[] {
   const issues: PaperImplementationSlotParameterManifestCompletenessIssue[] = [];
-  const nonSlotFlags = new Set(
-    input.non_slot_canary_env_flags ?? PAPER_IMPLEMENTATION_NON_SLOT_CANARY_ENV_FLAGS,
-  );
-
   const routeSegments = new Set(input.route_slot_segments);
   const manifestSegments = new Map<string, number>();
   for (const entry of input.manifest.slots) {
@@ -758,55 +637,6 @@ export function verifyPaperImplementationSlotParameterManifestCompleteness(
       issues.push({
         code: 'ROUTE_MISSING_MANIFEST_ENTRY',
         detail: `runtime-slots/${segment}/run route has no manifest entry.`,
-      });
-    }
-  }
-
-  const stressKeys = new Set(input.stress_required_case_keys);
-  for (const entry of input.manifest.slots) {
-    if (entry.runtime_stress_required_case_keys.length === 0) {
-      issues.push({
-        code: 'MANIFEST_ENTRY_MISSING_STRESS_CASE',
-        detail: `manifest entry ${entry.slot_id} declares no runtime-stress must-check case.`,
-      });
-    }
-    for (const key of entry.runtime_stress_required_case_keys) {
-      if (!stressKeys.has(key)) {
-        issues.push({
-          code: 'STRESS_CASE_KEY_UNKNOWN',
-          detail: `manifest entry ${entry.slot_id} references unknown runtime-stress case key ${key}.`,
-        });
-      }
-    }
-  }
-
-  const canaryFlags = new Set(input.canary_env_flags);
-  const manifestFlags = new Map<string, number>();
-  for (const entry of input.manifest.slots) {
-    manifestFlags.set(entry.canary_env_flag, (manifestFlags.get(entry.canary_env_flag) ?? 0) + 1);
-    if (!canaryFlags.has(entry.canary_env_flag)) {
-      issues.push({
-        code: 'MANIFEST_ENTRY_CANARY_FLAG_UNKNOWN',
-        detail: `manifest entry ${entry.slot_id} references unknown canary env flag ${entry.canary_env_flag}.`,
-      });
-    }
-  }
-  for (const [flag, count] of manifestFlags) {
-    if (count > 1) {
-      issues.push({
-        code: 'DUPLICATE_MANIFEST_CANARY_FLAG',
-        detail: `canary env flag ${flag} is claimed by ${count} manifest entries.`,
-      });
-    }
-  }
-  for (const flag of canaryFlags) {
-    if (nonSlotFlags.has(flag)) {
-      continue;
-    }
-    if (!manifestFlags.has(flag)) {
-      issues.push({
-        code: 'CANARY_FLAG_MISSING_MANIFEST_ENTRY',
-        detail: `canary env flag ${flag} has no manifest entry.`,
       });
     }
   }

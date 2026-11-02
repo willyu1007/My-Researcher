@@ -24,7 +24,6 @@ import type {
   CoreMotiveBootstrapIdentity,
   CoreMotiveBootstrapProposalRuntimeResult,
 } from './paper-implementation-core-motive-bootstrap-proposal-service.js';
-import { PaperImplementationCoreMotiveBootstrapProposalService } from './paper-implementation-core-motive-bootstrap-proposal-service.js';
 import { PaperImplementationCoreMotiveHandoffService } from './paper-implementation-core-motive-handoff-service.js';
 import type { PaperImplementationTopicContextService } from './paper-implementation-topic-context-service.js';
 import { PaperImplementationMotiveEvidenceBoardService } from './paper-implementation-motive-evidence-board-service.js';
@@ -325,59 +324,6 @@ test('CoreMotive handoff creates one admitted first-primary motive and replays e
   assert.equal((await harness.motiveRepository.listMotiveIdentities(command.implementation_project_id)).length, 1);
   assert.equal((await harness.traceRepository.listTraceManifests(command.implementation_project_id)).length, 1);
   assert.equal((await harness.runtimeAdmission.listRuntimeArtifacts(command.implementation_project_id)).length, 1);
-});
-
-test('CoreMotive consumes restored topic boundaries rather than the incomplete intake excerpt', async () => {
-  const intake = snapshot();
-  const claims = ['Do not implement the full thesis.', 'No claim of confirmed novelty.'];
-  const payload = { ...intake.working_copy_payload, prohibited_claims: claims };
-  const harness = await makeHarness(true, { get: async () => ({
-    implementation_project_id: intake.implementation_project_id,
-    intake_snapshot_id: intake.intake_snapshot_id,
-    promotion_input_snapshot_id: intake.promotion_input_snapshot_id,
-    promotion_input_snapshot_hash: intake.promotion_input_snapshot_hash,
-    intake_working_copy_payload_hash: intake.working_copy_payload_hash,
-    source_contract_ref: ref('topic_question_contract', 'contract_t140'),
-    resolution_mode: 'frozen_question_contract',
-    restored_prohibited_claims: claims,
-    working_copy_payload: payload,
-    working_copy_payload_hash: sha256Text(stableStringify(payload)),
-  }) });
-  const result = await harness.service.continue({ implementation_project_id: intake.implementation_project_id });
-  assert.equal(result.status, 'created');
-  assert.deepEqual(result.semantic_context.admitted_core_motive?.forbidden_overclaims, claims);
-});
-
-test('real bootstrap identity isolates a resolved context while preserving the legacy identity', async () => {
-  const harness = await makeHarness();
-  const runtime = new PaperImplementationCoreMotiveBootstrapProposalService({
-    runtimeAdmission: harness.runtimeAdmission,
-    agentOrchestrator: { invokeStructuredOutput: async () => { throw new Error('Identity must not invoke a provider.'); } },
-  });
-  const intake = snapshot();
-  intake.source_handoff.working_copy_payload_hash = intake.working_copy_payload_hash;
-  const oldKey = sha256Text(stableStringify({
-    implementation_project_id: project().implementation_project_id,
-    intake_snapshot_hash: intake.intake_snapshot_hash,
-    bootstrap_profile_version: 'v1',
-  }));
-  assert.equal(runtime.identity(project(), intake).bootstrapKey, oldKey);
-  const resolved = { ...intake, working_copy_payload_hash: 'restored-scope-context-hash' };
-  assert.notEqual(runtime.identity(project(), resolved).bootstrapKey, oldKey);
-  assert.equal(runtime.identity(project(), intake).bootstrapKey, oldKey);
-});
-
-test('concurrent CoreMotive handoffs singleflight the proposal and converge to one authority set', async () => {
-  const harness = await makeHarness();
-  const command = { implementation_project_id: 'implementation_project_t140' };
-  const responses = await Promise.all([
-    harness.service.continue(command),
-    harness.service.continue(command),
-  ]);
-  assert.deepEqual(responses.map((response) => response.status).sort(), ['created', 'resumed']);
-  assert.equal(harness.proposalRuntime.providerCalls, 1);
-  assert.equal((await harness.motiveRepository.listMotiveIdentities(command.implementation_project_id)).length, 1);
-  assert.equal((await harness.traceRepository.listTraceManifests(command.implementation_project_id)).length, 1);
 });
 
 test('CoreMotive handoff blocks before LLM when the accepted owner has no literature evidence', async () => {

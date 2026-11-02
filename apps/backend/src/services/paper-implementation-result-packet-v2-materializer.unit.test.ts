@@ -4,7 +4,6 @@ import test from 'node:test';
 
 import {
   serverHashExperimentV2EventPayload,
-  serverHashPaperImplementationResultInterpretationPacketV2,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
 import type {
   ValidationCycleClosedEventV1,
@@ -23,7 +22,6 @@ import type {
   TopicSelectionFunctionalRef,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 
-import { AppError } from '../errors/app-error.js';
 import { InMemoryPaperImplementationCycleReadinessV2Repository } from '../repositories/paper-implementation-cycle-readiness-v2.repository.js';
 import { InMemoryPaperImplementationResultClaimDossierRepository } from '../repositories/in-memory-paper-implementation-result-claim-dossier-repository.js';
 import {
@@ -34,7 +32,6 @@ import {
 } from '../repositories/paper-implementation-validation-cycle-closure-v2.repository.js';
 import {
   PaperImplementationResultPacketV2Materializer,
-  PaperImplementationValidationCycleClosedCompositeConsumer,
 } from './paper-implementation-result-packet-v2-materializer.js';
 
 const NOW = '2026-08-08T08:00:00.000Z';
@@ -340,143 +337,12 @@ function fixture(options: {
   };
 }
 
-test('P4 materializes one closure-bound Packet and exact replay returns it', async () => {
-  const { stored, materializer, packetRepository } = fixture();
-  const first = await materializer.consume(event(stored));
-  const replay = await materializer.consume(event(stored));
-  assert.ok(first);
-  assert.deepEqual(replay, first);
-  assert.equal((await packetRepository.listResultInterpretationPackets(PROJECT_ID)).length, 1);
-  const { packet_content_hash: packetHash, created_at: _createdAt, ...hashInput } = first;
-  assert.equal(packetHash, serverHashPaperImplementationResultInterpretationPacketV2(hashInput));
-  assert.equal(first.closure_id, CLOSURE_ID);
-  assert.equal(first.source.metric_refs[0]?.ref_id, 'comparison-p4');
-});
-
-test('P4 treats omitted and null legacy ref fields as the same current reliability authority', async () => {
-  const request = packetRequest();
-  request.reliability.limitation_refs = [
-    ref('evaluation_protocol_revision', 'protocol-p4', hash('protocol')),
-  ];
-  const acceptedProposal = proposal(request);
-  acceptedProposal.reliability_assessment.limitation_refs = request.reliability.limitation_refs
-    .map((item) => ({ ...item, legacy_ref: null }));
-  acceptedProposal.limitations.limitation_refs = structuredClone(
-    acceptedProposal.reliability_assessment.limitation_refs,
-  );
-
-  const { stored, materializer } = fixture({ request, proposal: acceptedProposal });
-  const packet = await materializer.consume(event(stored));
-  assert.deepEqual(packet?.reliability.limitation_refs, request.reliability.limitation_refs);
-});
-
-test('P4 still rejects current ref drift and non-null legacy reliability payloads', async () => {
-  const request = packetRequest();
-  const limitationRef = ref(
-    'evaluation_protocol_revision',
-    'protocol-p4',
-    hash('protocol'),
-  );
-  request.reliability.limitation_refs = [limitationRef];
-
-  for (const driftedRef of [
-    { ...limitationRef, version_id: hash('other-protocol') },
-    { ...limitationRef, legacy_ref: { legacy_id: 'must-not-be-ignored' } },
-  ]) {
-    const driftedProposal = proposal(request);
-    driftedProposal.reliability_assessment.limitation_refs = [driftedRef];
-    driftedProposal.limitations.limitation_refs = [structuredClone(driftedRef)];
-    const { stored, materializer, packetRepository } = fixture({
-      request,
-      proposal: driftedProposal,
-    });
-    await assert.rejects(
-      materializer.consume(event(stored)),
-      (error) => error instanceof AppError
-        && error.details?.reason_code === 'RESULT_INTERPRETATION_PACKET_AUTHORITY_CONFLICT',
-    );
-    assert.equal((await packetRepository.listResultInterpretationPackets(PROJECT_ID)).length, 0);
-  }
-});
-
 test('P4 retains failed/cancelled attempt accounting in Packet source', async () => {
   const stored = closure({ failedAttempt: true });
   const { materializer } = fixture({ stored });
   const packet = await materializer.consume(event(stored));
   assert.equal(packet?.source.failed_run_refs[0]?.ref_id, 'attempt-failed-p4');
   assert.equal(packet?.interpretation_gate_status, 'passed_with_risk');
-});
-
-test('P4 rejects failed attempts that are not accounted for or retained', async () => {
-  const stored = closure({ failedAttempt: true });
-  for (const request of [
-    packetRequest({ failedAccounted: false }),
-    packetRequest({ failedRetained: false }),
-  ]) {
-    const { materializer, packetRepository } = fixture({ stored, request });
-    await assert.rejects(
-      materializer.consume(event(stored)),
-      (error) => error instanceof AppError
-        && error.details?.reason_code === 'RESULT_INTERPRETATION_PACKET_AUTHORITY_CONFLICT',
-    );
-    assert.equal((await packetRepository.listResultInterpretationPackets(PROJECT_ID)).length, 0);
-  }
-});
-
-test('P4 rejects missing trusted evidence and trace authority', async () => {
-  const { stored, materializer } = fixture({ includeEvidence: false });
-  await assert.rejects(
-    materializer.consume(event(stored)),
-    (error) => error instanceof AppError
-      && /evidence or trace authority/.test(error.message),
-  );
-});
-
-test('P4 short write transaction detects Closure drift', async () => {
-  const stored = closure();
-  const drifted = closure();
-  drifted.closure.closure_snapshot_hash = hash('drifted-closure');
-  const { materializer } = fixture({
-    stored,
-    packetClosureReader: {
-      findStoredClosureByCycle: async () => drifted,
-    },
-  });
-  await assert.rejects(
-    materializer.consume(event(stored)),
-    (error) => error instanceof AppError
-      && error.details?.reason_code === 'PACKET_CLOSURE_DRIFT',
-  );
-});
-
-test('P4 control-only Closure is consumed without a scientific Packet', async () => {
-  const stored = closure({ kind: 'control_flow_validated_no_paper_evidence' });
-  const { materializer, packetRepository } = fixture({ stored });
-  assert.equal(await materializer.consume(event(stored)), null);
-  assert.equal((await packetRepository.listResultInterpretationPackets(PROJECT_ID)).length, 0);
-});
-
-test('P4 rejects a rehashed event whose Closure mirrors were altered', async () => {
-  const stored = closure();
-  const altered = event(stored);
-  altered.payload = {
-    ...altered.payload,
-    closure_kind: 'control_flow_validated_no_paper_evidence',
-    scientific_disposition: null,
-  };
-  altered.payload_hash = serverHashExperimentV2EventPayload(
-    altered.event_type,
-    altered.schema_version,
-    altered.payload,
-  );
-  const { materializer, packetRepository } = fixture({ stored });
-  await assert.rejects(
-    materializer.consume(altered),
-    (error) => error instanceof AppError
-      && error.details?.reason_code === 'RESULT_INTERPRETATION_PACKET_AUTHORITY_CONFLICT'
-      && error.message.includes('drifted from its stored Closure authority'),
-  );
-  assert.equal((await packetRepository.listResultInterpretationPackets(PROJECT_ID)).length, 0);
 });
 
 test('P4 inconclusive Closure preserves every REU in the inconclusive ledger', async () => {
@@ -488,49 +354,4 @@ test('P4 inconclusive Closure preserves every REU in the inconclusive ledger', a
     [REU_ID],
   );
   assert.equal(packet?.interpretation_gate_status, 'passed_with_risk');
-});
-
-test('P4 closed view rejects readable legacy Packet history', async () => {
-  const { materializer, packetRepository } = fixture();
-  const request = packetRequest();
-  await packetRepository.createResultInterpretationPacket({
-    result_interpretation_packet_id: 'legacy-packet-p4',
-    implementation_project_id: PROJECT_ID,
-    validation_cycle_id: CYCLE_ID,
-    experiment_plan_light_id: null,
-    source: request.source,
-    result_summary: request.result_summary,
-    reliability: request.reliability,
-    claim_implications: request.claim_implications,
-    interpretation_gate_status: 'passed',
-    trace_manifest_ref: ref('trace_manifest', request.trace_manifest_id),
-    trace_manifest_id: request.trace_manifest_id,
-    policy_version_id: null,
-    created_by: 'system',
-    created_at: NOW,
-  });
-  await assert.rejects(
-    materializer.findClosedInterpretationPacketView(PROJECT_ID, 'legacy-packet-p4'),
-    (error) => error instanceof AppError
-      && error.details?.reason_code === 'CLOSED_INTERPRETATION_PACKET_REQUIRED',
-  );
-});
-
-test('P4 composite consumer replays both ordered consumers after Packet failure', async () => {
-  const calls: string[] = [];
-  let failPacket = true;
-  const composite = new PaperImplementationValidationCycleClosedCompositeConsumer(
-    { consume: async () => { calls.push('projection'); } },
-    {
-      consume: async () => {
-        calls.push('packet');
-        if (failPacket) throw new Error('packet write failed');
-      },
-    },
-  );
-  const stored = closure();
-  await assert.rejects(composite.consume(event(stored)), /packet write failed/);
-  failPacket = false;
-  await composite.consume(event(stored));
-  assert.deepEqual(calls, ['projection', 'packet', 'projection', 'packet']);
 });

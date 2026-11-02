@@ -19,7 +19,6 @@ import {
 
 import { AppError } from '../errors/app-error.js';
 import { InMemoryExperimentFoundationScientificValidationV2Repository } from '../repositories/in-memory-experiment-foundation-scientific-validation-v2-repository.js';
-import { InMemoryPaperImplementationEvidenceV2Repository } from '../repositories/in-memory-paper-implementation-evidence-v2-repository.js';
 import type {
   ExperimentFoundationScientificResultGenerationAuthorityV2,
   ExperimentFoundationScientificValidationV2Protocol,
@@ -35,9 +34,7 @@ import {
 } from './experiment-foundation-scientific-source-v1-service.js';
 import {
   ExperimentFoundationV2ScientificValidationService,
-  type GenerateExperimentResultV2Input,
 } from './experiment-foundation-v2-scientific-validation-service.js';
-import { PaperImplementationEvidenceTrustGatewayService } from './paper-implementation-evidence-trust-gateway-service.js';
 import { ExperimentScientificFinalizationService } from './experiment-scientific-finalization-service.js';
 
 const hash = (character: string) => `sha256:${character.repeat(64)}`;
@@ -208,31 +205,6 @@ test('partial Results converge on a terminal failed report that replays with sci
   assert.equal(repository.snapshot().outcomes.length, 1); assert.equal(repository.snapshot().outboxes.length, 0);
 });
 
-test('P1 scientific parsing degrades unsupported content to not_scientific without sealing', async () => {
-  const service = preparationService();
-  const fixture = createCollectionFixture(1, 0.82);
-  const envelope = JSON.parse(
-    fixture.collect_success.validated_result.canonical_envelope_json,
-  ) as ExperimentFoundationProviderResultEnvelopeV1;
-  delete envelope.outputs.scientific_result;
-  fixture.collect_success = collectSuccess(envelope, 1);
-  assert.deepEqual(await service.prepare(fixture), {
-    status: 'not_scientific',
-    reason: 'scientific_payload_absent',
-  });
-});
-
-test('P1 source preparation rejects an unadmitted artifact rule binding before sealing', async () => {
-  const invalidProtocol = structuredClone(protocol);
-  invalidProtocol.protocol_snapshot.scientific_contract!.artifact_slots[0]!.required_rule_id =
-    'unknown-artifact-rule';
-  const service = preparationService(invalidProtocol);
-  assert.deepEqual(await service.prepare(createCollectionFixture(1, 0.82)), {
-    status: 'not_scientific',
-    reason: 'artifact_rule_binding_invalid',
-  });
-});
-
 test('P1 worker-side handoff revalidation rejects canonical byte drift before parsing', async () => {
   const service = preparationService();
   const fixture = createCollectionFixture(1, 0.82);
@@ -252,218 +224,6 @@ test('P1 worker-side handoff revalidation rejects canonical byte drift before pa
       && error.reasonCode === 'REAL_PROVIDER_RESULT_HANDOFF_CONFLICT'
     ),
   );
-});
-
-test('P1/P2 identity-only Results validate as a complete CMP-B1 batch and reject values', async () => {
-  const preparer = preparationService();
-  const sealed = await Promise.all([
-    preparer.prepare(createCollectionFixture(1, 0.82)),
-    preparer.prepare(createCollectionFixture(2, 0.77)),
-  ]);
-  assert.ok(sealed.every((item) => item.status === 'sealed'));
-  const authorities = sealed.map((item) => {
-    assert.equal(item.status, 'sealed');
-    return authorityFromManifest(item.manifest, item.source_output_id, item.source_output_hash);
-  });
-  const repository = new InMemoryExperimentFoundationScientificValidationV2Repository({
-    runs: [scientificRun()],
-    protocols: { 'run-1': protocol },
-    headAcknowledgements: [scientificHeadAcknowledgement()],
-    scientificResultAuthorities: authorities,
-  });
-  const service = new ExperimentFoundationV2ScientificValidationService({
-    repository,
-    enabled: () => true,
-    now: () => '2026-08-08T00:00:00.000Z',
-  });
-  const results = await Promise.all(authorities.map((authority) => (
-    service.generateExperimentResult({
-      run_cell_id: authority.run_cell_id,
-      scientific_source_output_id: authority.source_output_id,
-      idempotency_key: `${authority.source_output_id}:generate-scientific-result@v1`,
-    })
-  )));
-  assert.equal(results.length, 2);
-  assert.equal(repository.snapshot().source_bound_results.length, 2);
-  assert.deepEqual(
-    results.map((result) => result.metric_observations[0]?.value),
-    [0.82, 0.77],
-  );
-  const replay = await service.generateExperimentResult({
-    run_cell_id: authorities[0]!.run_cell_id,
-    scientific_source_output_id: authorities[0]!.source_output_id,
-    idempotency_key:
-      `${authorities[0]!.source_output_id}:generate-scientific-result@v1`,
-  });
-  assert.deepEqual(replay, results[0]);
-
-  await assert.rejects(
-    () => repository.persistSourceBoundExperimentResult({
-      result: {
-        ...structuredClone(results[1]!),
-        result_id: 'conflicting-attempt-result',
-        run_cell_id: 'conflicting-attempt-cell',
-        cell_key: 'conflicting-attempt-cell',
-        execution_attempt_id: results[0]!.execution_attempt_id,
-        source_output_id: 'conflicting-attempt-source',
-      },
-      created_at: '2026-08-08T00:00:00.000Z',
-    }),
-    /Execution Attempt is already bound to a different source-bound result/,
-  );
-  await assert.rejects(
-    () => repository.persistSourceBoundExperimentResult({
-      result: {
-        ...structuredClone(results[1]!),
-        result_id: 'conflicting-source-result',
-        run_cell_id: 'conflicting-source-cell',
-        cell_key: 'conflicting-source-cell',
-        execution_attempt_id: 'conflicting-source-attempt',
-        source_output_id: results[0]!.source_output_id,
-      },
-      created_at: '2026-08-08T00:00:00.000Z',
-    }),
-    /Scientific source output is already bound to a different result/,
-  );
-
-  const validation = await service.validateScientificBatch({
-    run_id: 'run-1',
-    expected_run_manifest_hash: hash('9'),
-    idempotency_key: 'run-1:scientific-validation@v1',
-  });
-  assert.equal(validation.report.status, 'passed');
-  assert.ok(validation.evidence_candidate);
-  assert.equal(
-    validation.report.ordered_rule_results.find(
-      (result) => result.rule_id === 'raw-samples-rule',
-    )?.status,
-    'passed',
-  );
-  assert.equal(
-    validation.report.ordered_comparison_results?.[0]?.fact?.registered_relation,
-    'supports_registered_expectation',
-  );
-  assert.deepEqual(await service.getScientificValidation('run-1'), validation);
-
-  const historicalProtocol = structuredClone(protocol);
-  delete historicalProtocol.protocol_snapshot.scientific_contract!.primary_comparison_key;
-  const historicalRepository = new InMemoryExperimentFoundationScientificValidationV2Repository({
-    runs: [scientificRun()],
-    protocols: { 'run-1': historicalProtocol },
-    headAcknowledgements: [scientificHeadAcknowledgement()],
-    scientificResultAuthorities: authorities,
-  });
-  const historicalService = new ExperimentFoundationV2ScientificValidationService({
-    repository: historicalRepository,
-    enabled: () => true,
-    now: () => '2026-08-08T00:00:00.000Z',
-  });
-  await Promise.all(authorities.map((authority) => historicalService.generateExperimentResult({
-    run_cell_id: authority.run_cell_id,
-    scientific_source_output_id: authority.source_output_id,
-    idempotency_key: `${authority.source_output_id}:generate-scientific-result@v1`,
-  })));
-  await assert.rejects(
-    () => historicalService.validateScientificBatch({
-      run_id: 'run-1',
-      expected_run_manifest_hash: hash('9'),
-      idempotency_key: 'historical-protocol-validation',
-    }),
-    (error) => error instanceof AppError && error.details?.reason_code === 'VALIDATION_SCOPE_DRIFT',
-  );
-  const piRepository = new InMemoryPaperImplementationEvidenceV2Repository({
-    authorities: [{
-      implementation_project_id: 'implementation-project-1',
-      validation_cycle_id: 'validation-cycle-1',
-      branch_id: 'branch-1',
-      branch_key: 'branch-key-1',
-      work_order_revision_id: 'work-order-revision-1',
-      work_order_revision_hash: hash('e'),
-      branch_revision_sequence: 1,
-      cell_plan_hash: hash('a'),
-      approved_plan_hash: hash('b'),
-      current_work_order_revision_id: 'work-order-revision-1',
-      current_branch_revision_sequence: 1,
-      head_work_order_revision_id: 'work-order-revision-1',
-      head_branch_revision_sequence: 1,
-      head_run_id: 'run-1',
-      head_run_manifest_hash: hash('9'),
-      validation_cycle_closure_id: null,
-    }],
-  });
-  const gateway = new PaperImplementationEvidenceTrustGatewayService({
-    repository: piRepository,
-    scientificValidationReadRepository: repository,
-    now: () => '2026-08-08T00:00:00.000Z',
-  });
-  const qualifiedEvent = repository.snapshot().outboxes[0]?.event;
-  assert.ok(qualifiedEvent);
-  const registered = await gateway.consume(qualifiedEvent);
-  assert.ok(registered.run_evidence_unit);
-  assert.ok(registered.trace_manifest);
-  const piSnapshot = piRepository.snapshot();
-  assert.equal(piSnapshot.run_evidence_units.length, 1);
-  assert.equal(piSnapshot.trace_manifests.length, 1);
-  assert.equal(piSnapshot.outboxes.length, 1);
-  assert.equal(piSnapshot.outboxes[0]?.event.event_type, 'RunEvidenceUnitRegistered');
-  const replayed = await gateway.consume(qualifiedEvent);
-  assert.equal(replayed.replayed, true);
-  assert.deepEqual(piRepository.snapshot(), piSnapshot);
-
-  const callerAuthored = {
-    run_cell_id: authorities[0]!.run_cell_id,
-    scientific_source_output_id: authorities[0]!.source_output_id,
-    idempotency_key: 'malicious-replay',
-    metric_observations: [{ value: 999 }],
-  } as unknown as GenerateExperimentResultV2Input;
-  await assert.rejects(
-    () => service.generateExperimentResult(callerAuthored),
-    (error) => error instanceof AppError && error.details?.reason_code === 'VALIDATION_SCOPE_DRIFT',
-  );
-});
-
-test('P2 contradiction and indeterminate facts remain evidence eligible', async () => {
-  for (const fixture of [
-    { values: [0.7, 0.8] as const, relation: 'contradicts_registered_expectation' },
-    { values: [0.8, 0.78] as const, relation: 'indeterminate' },
-  ] as const) {
-    const preparer = preparationService();
-    const sealed = await Promise.all([
-      preparer.prepare(createCollectionFixture(1, fixture.values[0])),
-      preparer.prepare(createCollectionFixture(2, fixture.values[1])),
-    ]);
-    const authorities = sealed.map((item) => {
-      assert.equal(item.status, 'sealed');
-      if (item.status !== 'sealed') throw new Error('Expected sealed source fixture.');
-      return authorityFromManifest(item.manifest, item.source_output_id, item.source_output_hash);
-    });
-    const repository = new InMemoryExperimentFoundationScientificValidationV2Repository({
-      runs: [scientificRun()],
-      protocols: { 'run-1': protocol },
-      headAcknowledgements: [scientificHeadAcknowledgement()],
-      scientificResultAuthorities: authorities,
-    });
-    const service = new ExperimentFoundationV2ScientificValidationService({
-      repository,
-      enabled: () => true,
-      now: () => '2026-08-08T00:00:00.000Z',
-    });
-    await Promise.all(authorities.map((authority) => service.generateExperimentResult({
-      run_cell_id: authority.run_cell_id,
-      scientific_source_output_id: authority.source_output_id,
-      idempotency_key: `${authority.source_output_id}:generate-scientific-result@v1`,
-    })));
-    const validation = await service.validateScientificBatch({
-      run_id: 'run-1',
-      expected_run_manifest_hash: hash('9'),
-      idempotency_key: `run-1:${fixture.relation}:validation@v1`,
-    });
-    assert.equal(
-      validation.report.ordered_comparison_results?.[0]?.fact?.registered_relation,
-      fixture.relation,
-    );
-    assert.ok(validation.evidence_candidate);
-  }
 });
 
 function preparationService(

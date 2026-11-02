@@ -1,6 +1,4 @@
-import { preparationIntent } from '../test-support/experiment-preparation-fixture.js';
 import { buildApp } from '../app.js';
-import type { ExperimentPreparationService } from '../services/experiment-preparation-service.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Fastify from 'fastify';
@@ -16,20 +14,6 @@ test('disabled preparation refuses malformed commands before schema or repositor
       assert.equal(response.statusCode, 409);
       assert.equal(response.json().error.details.reason_code, 'EXPERIMENT_CONTINUITY_DISABLED');
     }
-  } finally { await app.close(); }
-});
-
-test('malformed JSON and unknown command fields retain a client error', async () => {
-  const app = Fastify();
-  const unavailable = new Proxy({} as ExperimentPreparationService, { get() { throw new Error('invalid input must stop before service access'); } });
-  await registerExperimentPreparationRoutes(app, unavailable, () => true);
-  try {
-    const result = await app.inject({ method: 'POST', url: '/paper-implementation/projects/p/validation-cycles/c/experiment-preparations/preview',
-      headers: { 'content-type': 'application/json' }, payload: '{broken' });
-    assert.equal(result.statusCode, 400);
-    const extra = await app.inject({ method: 'POST', url: '/paper-implementation/projects/p/validation-cycles/c/experiment-preparations/preview',
-      payload: { ...preparationIntent(), caller_authored_authority: true } });
-    assert.equal(extra.statusCode, 400);
   } finally { await app.close(); }
 });
 

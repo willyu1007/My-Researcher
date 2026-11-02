@@ -35,7 +35,14 @@ const groups = {
       'repositories/prisma/literature/prisma-literature-pipeline-lock.e2e.test.ts',
       'repositories/prisma/prisma-topic-selection-v1b-transaction-rollback.repository.test.ts',
       'services/topic-selection-v1a-prisma.e2e.test.ts',
+      'services/experiment-foundation-lit0204-protocol-import-service.relational.integration.test.ts',
+      'services/topic-selection-research-arena-calibration-service.relational.integration.test.ts',
     ],
+  },
+  t153_p5: {
+    environmentPrefix: 'T153_PRODUCT_HTTP',
+    marker: 't153-product-http-disposable',
+    files: ['routes/topic-selection-v1b-routes.integration.test.ts'],
   },
   packb: {
     environmentPrefix: 'EXPERIMENT_FOUNDATION_PACKB',
@@ -70,6 +77,8 @@ const flags = [
   'EXPERIMENT_FOUNDATION_EXECUTION_AUTHORIZATION_V2_RELATIONAL_PRISMA',
   'EXPERIMENT_FOUNDATION_SCIENTIFIC_VALIDATION_V2_RELATIONAL_PRISMA',
   'PAPER_IMPLEMENTATION_EVIDENCE_CLOSURE_V2_RELATIONAL_PRISMA',
+  'EXPERIMENT_FOUNDATION_LIT0204_IMPORT_RELATIONAL_PRISMA',
+  'TOPIC_SELECTION_RESEARCH_ARENA_CALIBRATION_PRISMA',
   'TOPIC_SELECTION_CODEX_ATTEMPT_PRISMA', 'RUN_LITERATURE_PIPELINE_LOCK_E2E', 'RUN_TOPIC_SELECTION_V1A_PRISMA_E2E',
 ];
 const nonce = randomBytes(32).toString('hex');
@@ -133,6 +142,11 @@ try {
       EXPERIMENT_V2_TEST_DATABASE_NAME: database, EXPERIMENT_V2_TEST_DISPOSABLE_NONCE: nonce,
       [`${group.environmentPrefix}_DATABASE_URL`]: url, [`${group.environmentPrefix}_DISPOSABLE_NONCE`]: nonce,
       [`${group.environmentPrefix}_DATABASE_NAME`]: database };
+    if (prefix === 't153_p5') {
+      env.T153_PRODUCT_HTTP_DATABASE = database;
+      for (const key of ['RESEARCH_LIFECYCLE_REPOSITORY', 'TITLE_CARD_REPOSITORY', 'APPLICATION_SETTINGS_REPOSITORY',
+        'AUTO_PULL_REPOSITORY', 'EXPERIMENT_FOUNDATION_REPOSITORY', 'PAPER_IMPLEMENTATION_REPOSITORY']) env[key] = 'prisma';
+    }
     await run('pnpm', ['exec', 'prisma', 'migrate', 'deploy', '--schema', 'prisma/schema.prisma'], env);
     const totals = { tests: 0, passed: 0, failed: 0, skipped: 0 };
     for (const file of group.files) {

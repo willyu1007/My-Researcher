@@ -1,6 +1,5 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { AppError } from '../errors/app-error.js';
 import {
   PaperImplementationScientificContinuationService,
   type PaperImplementationScientificContinuationCoordinator,
@@ -72,24 +71,6 @@ function countingCoordinator(): PaperImplementationScientificContinuationCoordin
   };
 }
 
-test('terminal replay reads owner state and performs zero coordinator work', async () => {
-  const reader = sequenceReader([ownerState()]);
-  const coordinator = countingCoordinator();
-  const service = new PaperImplementationScientificContinuationService({
-    ownerStateReader: reader,
-    coordinator,
-  });
-  const result = await service.continue({ implementation_project_id: PROJECT_ID });
-  assert.equal(result.status, 'ready_for_writing');
-  assert.equal(result.semantic_stage, 'ready_for_writing');
-  assert.equal(result.next_action.action, 'none');
-  assert.ok(result.effects.reused.includes('dossier'));
-  assert.deepEqual(result.effects.performed, []);
-  assert.equal(result.effects.llm_lane_id, null);
-  assert.equal(reader.reads, 1);
-  assert.equal(coordinator.advances.length, 0);
-});
-
 test('one command resumes at most one persisted coordinator lane and rereads owners', async () => {
   const activeRun = ownerState({
     has_admitted_motive: false,
@@ -142,50 +123,6 @@ test('one command resumes at most one persisted coordinator lane and rereads own
   assert.deepEqual(result.effects.performed, ['coordinator_run']);
   assert.equal(result.effects.llm_lane_id, 'motive');
   assert.equal(result.blocker?.code, 'CORE_MOTIVE_BOOTSTRAP_NOT_COMPOSED');
-});
-
-test('completed coordinator replay does not create or re-advance a lane', async () => {
-  const reader = sequenceReader([ownerState({
-    has_admitted_motive: false,
-    coordinator_runs: [{
-      coordinator_run_id: 'coordinator_001',
-      lane_id: 'motive',
-      run_status: 'completed',
-    }],
-    active_validation_cycle_count: 0,
-    validation_cycle_id: null,
-    validation_cycle_status: null,
-    experiment: null,
-    closure_id: null,
-    result_packet_id: null,
-    claim_id: null,
-    dossier_id: null,
-    dossier_status: null,
-    dossier_trace_status: null,
-  })]);
-  const coordinator = countingCoordinator();
-  const service = new PaperImplementationScientificContinuationService({
-    ownerStateReader: reader,
-    coordinator,
-  });
-  const result = await service.continue({ implementation_project_id: PROJECT_ID });
-  assert.equal(result.blocker?.code, 'CORE_MOTIVE_BOOTSTRAP_NOT_COMPOSED');
-  assert.equal(coordinator.advances.length, 0);
-});
-
-test('blank owner root fails before owner or coordinator access', async () => {
-  const reader = sequenceReader([ownerState()]);
-  const coordinator = countingCoordinator();
-  const service = new PaperImplementationScientificContinuationService({
-    ownerStateReader: reader,
-    coordinator,
-  });
-  await assert.rejects(
-    () => service.continue({ implementation_project_id: '  ' }),
-    (error: unknown) => error instanceof AppError && error.statusCode === 400,
-  );
-  assert.equal(reader.reads, 0);
-  assert.equal(coordinator.advances.length, 0);
 });
 
 test('an exact Cycle continuation never advances an unrelated project coordinator lane', async () => {

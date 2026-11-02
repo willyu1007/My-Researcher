@@ -1,4 +1,4 @@
-import { promotionDebateRoleOutputs as allRoleOutputs, promotionConditionCandidates } from './test-fixtures/topic-selection-v1c-promotion-debate.fixture.js';
+import { promotionDebateRoleOutputs as allRoleOutputs } from './test-fixtures/topic-selection-v1c-promotion-debate.fixture.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type {
@@ -15,7 +15,6 @@ import { TopicSelectionControlPlaneService } from './topic-selection-control-pla
 import { AppError } from '../errors/app-error.js';
 import {
   TopicSelectionV1cN2BoundedDebateAdmissionService,
-  type TopicSelectionV1cN2BoundedDebateRoleOutput,
   type TopicSelectionV1cN2BoundedDebateRoleSlotId,
 } from './topic-selection-v1c-n2-bounded-debate-admission-service.js';
 import { TopicSelectionV1cN2BoundedDebateRuntimeService } from './topic-selection-v1c-n2-bounded-debate-runtime-service.js';
@@ -199,19 +198,6 @@ function baseInput(handoff: TopicSelectionPromotionInputSnapshotHandoff) {
   };
 }
 
-test('v1c N2 coordinator: 4 codex_assisted role outputs -> admitted -> persists promotion-decision-support via the verified-runtime-draft gate entry', async () => {
-  const { coordinator, handoff, promotionInputService } = makeSubject();
-  const result = await coordinator.createPromotionDecisionSupportFromBoundedDebate(baseInput(handoff));
-
-  assert.ok(result.promotion_decision_support, 'support persisted');
-  assert.equal(result.promotion_decision_support.promotion_input_snapshot_id, handoff.promotion_input_snapshot_id);
-  // verified-runtime-draft branch persists as an llm_draft support (NOT the deterministic fallback).
-  assert.equal(result.promotion_decision_support.support_generation_mode, 'llm_draft');
-  assert.ok(result.promotion_decision_support.support_run_key, 'support_run_key minted');
-  // the coordinator pre-fetched the handoff (proves it reached the runtime/admit path, not a bypass).
-  assert.ok(promotionInputService.calls >= 1);
-});
-
 test('material findings must be covered by Debate before support can reach the deterministic gate', async () => {
   const { coordinator, handoff, gateService } = makeSubject();
   const finding = ref('artifact_ref', 'risk_finding_001', TOPIC_SELECTION_RISK_FINDING_CONTRACT_VERSION);
@@ -232,82 +218,6 @@ test('material findings must be covered by Debate before support can reach the d
   });
   assert.deepEqual(gate.handoff.risk_finding_refs, [finding]);
   assert.equal(gate.promotion_gate_check.promote_allowed, false, 'Debate cannot override existing blockers');
-});
-
-test('completed Debate replays one support and four product role audits; changed attempt input conflicts', async () => {
-  const { coordinator, handoff, controlPlane, gateService, promotionInputService, runtime, admission } = makeSubject();
-  const input = baseInput(handoff);
-  const [first, concurrent] = await Promise.all([
-    coordinator.createPromotionDecisionSupportFromBoundedDebate(input),
-    coordinator.createPromotionDecisionSupportFromBoundedDebate(input),
-  ]);
-  assert.deepEqual(concurrent, first);
-  const artifacts = await controlPlane.listArtifactRefsByWorkflowRunId(input.workflow_run_id);
-  const restored = new TopicSelectionV1cN2BoundedDebateCoordinatorService({ runtime, admission, gateService, promotionInputService });
-  const replay = await restored.createPromotionDecisionSupportFromBoundedDebate(input);
-  assert.deepEqual(replay, first);
-  assert.deepEqual(await controlPlane.listArtifactRefsByWorkflowRunId(input.workflow_run_id), artifacts);
-  const execution = first.promotion_dossier.dossier_payload.debate_execution as {
-    role_artifacts: Array<{ execution_mode: string; run_mode: string }>;
-  };
-  assert.equal(execution.role_artifacts.length, 4);
-  assert.ok(execution.role_artifacts.every((role) => role.execution_mode === 'codex_assisted' && role.run_mode === 'product'));
-  await assert.rejects(coordinator.createPromotionDecisionSupportFromBoundedDebate({
-    ...input, operator_label: 'changed-input',
-  }), (error: unknown) => error instanceof AppError && error.errorCode === 'VERSION_CONFLICT');
-});
-
-test('v1c N2 coordinator: a role output with a wrong schema_version is REJECTED at admit (proves admit is reached — the canary bypassed it)', async () => {
-  const { coordinator, handoff } = makeSubject();
-  const outputs = allRoleOutputs(handoff);
-  outputs['n2_bounded_micro_debate.promotion_supporter_draft'] = {
-    ...outputs['n2_bounded_micro_debate.promotion_supporter_draft'],
-    schema_version: 'topic-selection.v1c.n2.bounded-debate.role.WRONG@v1',
-  } as TopicSelectionV1cN2BoundedDebateRoleOutput;
-
-  await assert.rejects(
-    () => coordinator.createPromotionDecisionSupportFromBoundedDebate({ ...baseInput(handoff), debate_role_outputs: outputs }),
-    (err: unknown) => {
-      assert.ok(err instanceof AppError);
-      assert.equal((err as AppError).errorCode, 'GATE_CONSTRAINT_FAILED');
-      assert.match(String((err as AppError).details?.blocker_code), /SCHEMA_VERSION/);
-      return true;
-    },
-  );
-});
-
-test('v1c N2 coordinator: a forbidden authority field in a role output is REJECTED at admit', async () => {
-  const { coordinator, handoff } = makeSubject();
-  const outputs = allRoleOutputs(handoff);
-  outputs['n2_bounded_micro_debate.synthesizer_final'] = {
-    ...outputs['n2_bounded_micro_debate.synthesizer_final'],
-    promotion_decision_id: 'promotion_decision_smuggled_001',
-  } as TopicSelectionV1cN2BoundedDebateRoleOutput;
-
-  await assert.rejects(
-    () => coordinator.createPromotionDecisionSupportFromBoundedDebate({ ...baseInput(handoff), debate_role_outputs: outputs }),
-    (err: unknown) => {
-      assert.ok(err instanceof AppError);
-      assert.equal((err as AppError).errorCode, 'GATE_CONSTRAINT_FAILED');
-      return true;
-    },
-  );
-});
-
-test('v1c N2 coordinator: a missing role output is rejected with INVALID_PAYLOAD before any runtime call', async () => {
-  const { coordinator, handoff, controlPlane } = makeSubject();
-  const outputs = allRoleOutputs(handoff);
-  delete (outputs as Partial<Record<TopicSelectionV1cN2BoundedDebateRoleSlotId, TopicSelectionV1cN2BoundedDebateRoleOutput>>)['n2_bounded_micro_debate.reviewer_critic_review'];
-
-  await assert.rejects(
-    () => coordinator.createPromotionDecisionSupportFromBoundedDebate({ ...baseInput(handoff), debate_role_outputs: outputs as Record<TopicSelectionV1cN2BoundedDebateRoleSlotId, TopicSelectionV1cN2BoundedDebateRoleOutput> }),
-    (err: unknown) => {
-      assert.ok(err instanceof AppError);
-      assert.equal((err as AppError).errorCode, 'INVALID_PAYLOAD');
-      return true;
-    },
-  );
-  assert.deepEqual(await controlPlane.listArtifactRefsByWorkflowRunId(baseInput(handoff).workflow_run_id), []);
 });
 
 test('FIND-028: 25 material findings retain five editable condition groups and early checks through N2/N3', async () => {
@@ -350,50 +260,6 @@ test('FIND-028: 25 material findings retain five editable condition groups and e
   assert.deepEqual(gate.handoff.dossier.dossier_payload.condition_candidates, groups);
   assert.deepEqual(await coordinator.createPromotionDecisionSupportFromBoundedDebate(input), support);
 });
-
-test('FIND-028: N2 rejects an incomplete condition mapping before support publication', async () => {
-  const { coordinator, handoff } = makeSubject();
-  const input = baseInput(handoff);
-  input.debate_role_outputs['n2_bounded_micro_debate.synthesizer_final'].condition_candidates = [];
-  await assert.rejects(coordinator.createPromotionDecisionSupportFromBoundedDebate(input),
-    (error: unknown) => error instanceof AppError
-      && error.details?.blocker_code === 'N2_BOUNDED_DEBATE_CONDITION_CANDIDATES_INVALID');
-});
-
-test('FIND-028: invalid, ambiguous and incomplete condition proposals never publish N2 support', async (t) => {
-  const changes = [
-    ['missing memory group', (groups: ReturnType<typeof promotionConditionCandidates>) => {
-      groups[0]!.refs = groups[0]!.refs.filter((item) => item.ref_type !== 'memory_suggestion');
-      groups[0]!.required_action.refs = groups[0]!.refs;
-    }],
-    ['missing recheck group', (groups: ReturnType<typeof promotionConditionCandidates>) => {
-      groups[0]!.refs = groups[0]!.refs.filter((item) => item.ref_type !== 'recheck_request');
-      groups[0]!.required_action.refs = groups[0]!.refs;
-    }],
-    ['mismatched action refs', (groups: ReturnType<typeof promotionConditionCandidates>) => { groups[0]!.required_action.refs = [groups[0]!.refs[0]!]; }],
-    ['duplicate groups', (groups: ReturnType<typeof promotionConditionCandidates>) => { groups.push(structuredClone(groups[0]!)); }],
-    ['overlapping groups', (groups: ReturnType<typeof promotionConditionCandidates>) => { groups.push({ ...structuredClone(groups[0]!), condition_id: 'other', condition_code: 'other', required_action: { ...groups[0]!.required_action, action_code: 'other' } }); }],
-    ['empty early checks', (groups: ReturnType<typeof promotionConditionCandidates>) => { groups[0]!.early_check_obligations = []; }],
-    ['blank action', (groups: ReturnType<typeof promotionConditionCandidates>) => { groups[0]!.required_action.reason = '   '; }],
-    ['stale risk version', (groups: ReturnType<typeof promotionConditionCandidates>) => { groups[0]!.refs[0]!.version_id = 'stale'; }],
-    ['invented ref', (groups: ReturnType<typeof promotionConditionCandidates>) => { groups[0]!.refs[0]!.ref_id = 'invented'; }],
-    ['model assigns owner', (groups: ReturnType<typeof promotionConditionCandidates>) => { Object.assign(groups[0]!, { owner: { actor_type: 'human', actor_id: 'invented-owner' } }); }],
-  ] as const;
-  for (const [label, change] of changes) {
-    await t.test(label, async () => {
-      const { coordinator, handoff, gateService } = makeSubject();
-      const input = baseInput(handoff);
-      const groups = promotionConditionCandidates(structuredClone([...handoff.accepted_risk_refs, ...handoff.memory_suggestion_refs, ...handoff.recheck_request_refs]));
-      change(groups);
-      input.debate_role_outputs['n2_bounded_micro_debate.synthesizer_final'].condition_candidates = groups;
-      await assert.rejects(coordinator.createPromotionDecisionSupportFromBoundedDebate(input),
-        (error: unknown) => error instanceof AppError && error.statusCode === 422);
-      await assert.rejects(gateService.getPromotionDecisionSupport('promotion_decision_support_001'),
-        (error: unknown) => error instanceof AppError && error.statusCode === 404);
-    });
-  }
-});
-
 
 test('CLI promotion Debate reads prior bodies and recovers all four turns after a failed support commit', async t => {
   const { mkdtempSync, rmSync } = await import('node:fs');

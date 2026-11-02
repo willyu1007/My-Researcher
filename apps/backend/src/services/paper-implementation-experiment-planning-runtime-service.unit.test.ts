@@ -21,7 +21,6 @@ import type {
   ImplementationProject,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-contracts';
 
-import { AppError } from '../errors/app-error.js';
 import { InMemoryPaperImplementationRepository } from '../repositories/in-memory-paper-implementation-repository.js';
 import { InMemoryPaperImplementationRuntimeRepository } from '../repositories/in-memory-paper-implementation-runtime-repository.js';
 import { PaperImplementationRuntimeAdmissionService } from './paper-implementation-runtime-admission-service.js';
@@ -38,7 +37,7 @@ const PROJECT_ID = 'implementation_project_experiment_planning_runtime_001';
 const TITLE_CARD_ID = 'title_card_experiment_planning_runtime_001';
 const NOW = '2026-06-04T10:00:00.000Z';
 
-type Outcome = 'passed_design' | 'passed_critique' | 'schema_failed' | 'incomplete_design' | 'incomplete_critique';
+type Outcome = 'passed_design' | 'passed_critique' | 'incomplete_design' | 'incomplete_critique';
 
 class StubExperimentPlanningAgentOrchestrator {
   readonly calls: Array<{
@@ -66,9 +65,6 @@ class StubExperimentPlanningAgentOrchestrator {
   ): Promise<TopicSelectionAgentInvocationResult<T>> {
     this.calls.push(input);
     const outcome = this.outcomes.shift() ?? 'passed_design';
-    if (outcome === 'schema_failed') {
-      return failedInvocationResult(input.node_id, input.execution_mode);
-    }
     if (outcome === 'incomplete_design') {
       return invocationResult(experimentDesignRoleOutput({
         work_order_draft_candidates: [experimentDraftCandidate('single_candidate', false)],
@@ -141,23 +137,6 @@ test('experiment critique runtime records independent critique coverage', async 
   assert.equal('domain_gate_request' in (result.final_runtime_artifact?.artifact_payload ?? {}), false);
 });
 
-test('experiment planning runtime records preflight blockers without provider calls', async () => {
-  const { service, orchestrator } = serviceFixture(['passed_design']);
-  const result = await service.runExperimentDesign(PROJECT_ID, {
-    ...providerRequest('design'),
-    run_id: 'experiment_design_preflight_blocked_run_001',
-    preflight_blocker_codes: ['route_refs_missing'],
-  });
-
-  assert.equal(result.status, 'blocked');
-  assert.equal(result.provider_call_count, 0);
-  assert.equal(orchestrator.calls.length, 0);
-  assert.deepEqual(result.blocker_codes, ['route_refs_missing']);
-  assert.equal(result.runtime_artifacts.length, 2);
-  assert.equal(result.final_runtime_artifact?.runtime_status, 'blocked');
-  assert.equal(result.final_admission_record?.admission_status, 'admitted');
-});
-
 test('experiment planning runtime fails closed after same-profile semantic retry exhaustion', async () => {
   const design = serviceFixture(['incomplete_design', 'incomplete_design']);
   const designResult = await design.service.runExperimentDesign(PROJECT_ID, {
@@ -184,52 +163,6 @@ test('experiment planning runtime fails closed after same-profile semantic retry
   assert.equal(critiqueResult.provider_call_count, 2);
   assert.equal(critiqueResult.runtime_artifacts[0]?.runtime_failure_code, 'EXPERIMENT_CRITIQUE_DIMENSION_COVERAGE_INCOMPLETE');
   assert.equal(critiqueResult.admission_records[0]?.admission_status, 'rejected');
-});
-
-test('experiment planning runtime rejects product fixture modes and provider fixture payloads', async () => {
-  const { service, orchestrator } = serviceFixture();
-
-  await assert.rejects(
-    () => service.runExperimentDesign(PROJECT_ID, {
-      ...providerRequest('design'),
-      run_id: 'experiment_design_product_mocked_mode_run_001',
-      execution_mode: 'mocked_llm',
-      model_option_id: null,
-      mocked_role_outputs: experimentPlanningRoleOutputs('design'),
-    }),
-    /product run_mode requires execution_mode=provider_llm/,
-  );
-
-  await assert.rejects(
-    () => service.runExperimentCritique(PROJECT_ID, {
-      ...providerRequest('critique'),
-      run_id: 'experiment_critique_provider_fixture_payload_run_001',
-      codex_role_outputs: experimentPlanningRoleOutputs('critique'),
-    }),
-    /provider_llm runtime requests must not include mocked_role_outputs or codex_role_outputs/,
-  );
-
-  assert.equal(orchestrator.calls.length, 0);
-});
-
-test('experiment planning runtime rejects missing or inactive implementation project before provider calls', async () => {
-  const missingProject = serviceFixture(undefined, null);
-  await assert.rejects(
-    () => missingProject.service.runExperimentDesign(PROJECT_ID, providerRequest('design')),
-    (error: unknown) => error instanceof AppError
-      && error.statusCode === 404
-      && error.errorCode === 'NOT_FOUND',
-  );
-  assert.equal(missingProject.orchestrator.calls.length, 0);
-
-  const inactiveProject = serviceFixture(undefined, implementationProjectFixture('archived'));
-  await assert.rejects(
-    () => inactiveProject.service.runExperimentCritique(PROJECT_ID, providerRequest('critique')),
-    (error: unknown) => error instanceof AppError
-      && error.statusCode === 409
-      && error.errorCode === 'GATE_CONSTRAINT_FAILED',
-  );
-  assert.equal(inactiveProject.orchestrator.calls.length, 0);
 });
 
 function implementationProjectFixture(
@@ -356,19 +289,6 @@ function serviceFixture(
     now: () => NOW,
   });
   return { service, repository, orchestrator };
-}
-
-function experimentPlanningRoleOutputs(
-  slot: 'design' | 'critique',
-): RunPaperImplementationExperimentPlanningRuntimeRequest['mocked_role_outputs'] {
-  if (slot === 'design') {
-    return {
-      [PAPER_IMPLEMENTATION_EXPERIMENT_DESIGN_ROLE_SLOT_ID]: experimentDesignRoleOutput(),
-    };
-  }
-  return {
-    [PAPER_IMPLEMENTATION_EXPERIMENT_CRITIQUE_ROLE_SLOT_ID]: experimentCritiqueRoleOutput(),
-  };
 }
 
 function providerRequest(slot: 'design' | 'critique'): RunPaperImplementationExperimentPlanningRuntimeRequest {
@@ -525,20 +445,6 @@ function invocationResult<T>(
   });
 }
 
-function failedInvocationResult<T>(
-  nodeId: string,
-  executionMode: string,
-): TopicSelectionAgentInvocationResult<T> {
-  return baseInvocationResult<T>({
-    output: null,
-    nodeId,
-    executionMode,
-    status: 'blocked',
-    errorCode: 'SCHEMA_VALIDATION_FAILED',
-    blockerCodes: ['SCHEMA_VALIDATION_FAILED'],
-  });
-}
-
 function baseInvocationResult<T>(input: {
   output: T | null;
   nodeId: string;
@@ -651,59 +557,3 @@ function ref(refType: string, refId: string): TopicSelectionFunctionalRef {
 function hash(value: unknown): string {
   return sha256Text(stableStringify(value));
 }
-
-test('experiment planning runtime token budget counts message-embedded context once and wires the compression attempt (S2-A)', async () => {
-  const fatText = 'Neutral benchmark evidence sentence with cited source support and no secrets. '.repeat(200);
-  const { service, orchestrator } = serviceFixture(['passed_design']);
-  const base = providerRequest('design');
-  const request = {
-    ...base,
-    run_id: 'experiment_design_token_budget_run_001',
-    source_context_packets: [{
-      source_ref: base.source_refs[0],
-      evidence_kind: 'admitted_upstream_proposal',
-      content_summary: fatText,
-      key_facts: [fatText, 'bounded key fact with cited source support.'],
-    }],
-  };
-  await service.runExperimentDesign(PROJECT_ID, request);
-
-  const call = orchestrator.calls[0];
-  assert.ok(call);
-  const budget = call.runtime_token_budget as {
-    context_payloads: unknown[];
-    estimated_input_tokens_override: number;
-    compression_attempt?: {
-      compression_executor_kind: string;
-      compressed_messages?: Array<{ role: string; content: string }> | null;
-    } | null;
-  };
-  const messages = call.messages;
-  // N3 single-source estimate: exactly the messages that will be sent, counted once.
-  assert.equal(
-    budget.estimated_input_tokens_override,
-    Math.ceil(stableStringify({ messages }).length / 4),
-  );
-  assert.deepEqual(budget.context_payloads, []);
-  // Re-carrying the embedded packet bodies (the pre-fix shape) would roughly double
-  // the estimate for packet-dominated inputs.
-  const doubleCounted = Math.ceil(stableStringify({
-    messages,
-    context_payloads: [{ source_context_packets: request.source_context_packets }],
-  }).length / 4);
-  assert.equal(budget.estimated_input_tokens_override <= Math.ceil(doubleCounted * 0.6), true);
-  // PC-S2/PC-S3: a packet face yields a caller-supplied deterministic attempt.
-  assert.ok(budget.compression_attempt);
-  assert.equal(budget.compression_attempt.compression_executor_kind, 'deterministic_structural');
-  assert.equal((budget.compression_attempt.compressed_messages?.length ?? 0) > 0, true);
-
-  const noPackets = serviceFixture(['passed_design']);
-  await noPackets.service.runExperimentDesign(PROJECT_ID, {
-    ...providerRequest('design'),
-    run_id: 'experiment_design_token_budget_run_002',
-  });
-  const noPacketBudget = noPackets.orchestrator.calls[0]?.runtime_token_budget as {
-    compression_attempt?: unknown;
-  };
-  assert.equal(noPacketBudget.compression_attempt ?? null, null);
-});

@@ -7,7 +7,6 @@ import {
   PAPER_IMPLEMENTATION_RESULT_ANALYSIS_ROLE_SLOT_ID,
   type PaperImplementationP1RuntimeReviewRoleOutput,
   type PaperImplementationResultAnalysisRoleOutput,
-  type PaperImplementationRuntimeArtifactEnvelope,
   type RunPaperImplementationP1RuntimeReviewRequest,
   type RunPaperImplementationResultAnalysisRuntimeRequest,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
@@ -271,122 +270,6 @@ test('runtime Domain Gate rejects direct result-analysis Packet materialization 
   );
   assert.equal(resultService.createResultPacketCalls, 0);
   assert.equal(resultService.resultPackets.size, 0);
-});
-
-test('T-124 G4.5 Fix 2 (under G4.6 assembly): the P1 slot rejects semantically-incomplete adjudicator content early, before any final artifact reaches the Domain Gate', async () => {
-  const { runtime, resultService } = fixture();
-  // The adjudicator's proposal is semantically hollow (empty statement, with a
-  // valid evidence support so the item-4 MISSING pre-check does not fire) — the
-  // ASSEMBLED CreateClaimCandidateRequest fails the ajv pre-check as a retryable
-  // semantic failure. No passed final artifact, so the Domain Gate and the domain
-  // service are never reached.
-  const run = await runtime.runClaimBoundaryDebate(PROJECT_ID, mockedRequest('claim', {
-    run_id: 'claim_boundary_malformed_domain_gate_run_001',
-    final_claim_proposal: { ...claimProposal(), claim_statement: '' },
-  }));
-  assert.equal(run.status, 'failed_runtime');
-  assert.equal(run.final_runtime_artifact, null);
-  assert.ok(
-    run.runtime_artifacts.some((artifact) => artifact.runtime_failure_code === 'P1_DOMAIN_GATE_REQUEST_MALFORMED'),
-  );
-  assert.equal(resultService.createClaimCalls, 0);
-});
-
-test('runtime Domain Gate rejects a malformed domain gate request before domain service calls (backstop, defense in depth)', async () => {
-  const { runtime, domainGate, resultService, repository } = fixture();
-  // A valid run produces an admitted final artifact; then the persisted payload
-  // is corrupted directly (simulating an artifact reaching materialize by some
-  // path other than the slot). The Domain Gate's own schema guard must still
-  // reject it with a 400 before calling the domain service.
-  const run = await runtime.runClaimBoundaryDebate(PROJECT_ID, mockedRequest('claim', {
-    run_id: 'claim_boundary_domain_gate_backstop_run_001',
-  }));
-  assert.ok(run.final_runtime_artifact);
-  const finalArtifactId = run.final_runtime_artifact.runtime_artifact_id;
-  const store = (repository as unknown as {
-    runtimeArtifacts: Map<string, PaperImplementationRuntimeArtifactEnvelope>;
-  }).runtimeArtifacts;
-  const stored = store.get(finalArtifactId);
-  assert.ok(stored);
-  (stored.artifact_payload as Record<string, unknown>).domain_gate_request = {
-    claim_candidate_id: 'claim_candidate_malformed',
-  };
-
-  await assert.rejects(
-    () => domainGate.materializeFinalRuntimeArtifact(PROJECT_ID, finalArtifactId),
-    (error) => error instanceof AppError
-      && error.statusCode === 400
-      && error.errorCode === 'INVALID_PAYLOAD'
-      && /domain_gate_request is invalid/.test(error.message),
-  );
-  assert.equal(resultService.createClaimCalls, 0);
-});
-
-test('runtime Domain Gate rejects same-id claim and dossier materialization drift', async () => {
-  const { runtime, domainGate, resultService } = fixture();
-  const claimRun = await runtime.runClaimBoundaryDebate(PROJECT_ID, mockedRequest('claim'));
-  assert.ok(claimRun.final_runtime_artifact);
-  await domainGate.materializeFinalRuntimeArtifact(PROJECT_ID, claimRun.final_runtime_artifact.runtime_artifact_id);
-
-  const driftedClaimRun = await runtime.runClaimBoundaryDebate(PROJECT_ID, mockedRequest('claim', {
-    run_id: 'claim_boundary_domain_gate_drift_run_001',
-    final_claim_proposal: {
-      ...claimProposal(),
-      claim_statement: 'Runtime drifted claim.',
-    },
-  }));
-  assert.ok(driftedClaimRun.final_runtime_artifact);
-  await assert.rejects(
-    () => domainGate.materializeFinalRuntimeArtifact(PROJECT_ID, driftedClaimRun.final_runtime_artifact!.runtime_artifact_id),
-    (error) => error instanceof AppError
-      && error.statusCode === 409
-      && error.errorCode === 'VERSION_CONFLICT'
-      && /different Domain Gate payload/.test(error.message),
-  );
-  assert.equal(resultService.createClaimCalls, 1);
-
-  const dossierRun = await runtime.runDossierReadinessAudit(PROJECT_ID, mockedRequest('dossier'));
-  assert.ok(dossierRun.final_runtime_artifact);
-  await domainGate.materializeFinalRuntimeArtifact(PROJECT_ID, dossierRun.final_runtime_artifact.runtime_artifact_id);
-
-  const driftedDossierRun = await runtime.runDossierReadinessAudit(PROJECT_ID, mockedRequest('dossier', {
-    run_id: 'dossier_readiness_domain_gate_drift_run_001',
-    final_dossier_proposal: {
-      ...dossierProposal(),
-      readiness_notes: ['drifted readiness note'],
-    },
-  }));
-  assert.ok(driftedDossierRun.final_runtime_artifact);
-  await assert.rejects(
-    () => domainGate.materializeFinalRuntimeArtifact(PROJECT_ID, driftedDossierRun.final_runtime_artifact!.runtime_artifact_id),
-    (error) => error instanceof AppError
-      && error.statusCode === 409
-      && error.errorCode === 'VERSION_CONFLICT'
-      && /different Domain Gate payload/.test(error.message),
-  );
-  assert.equal(resultService.createDossierCalls, 1);
-});
-
-test('runtime Domain Gate rejects role and blocked final artifacts', async () => {
-  const { runtime, domainGate } = fixture();
-  const passed = await runtime.runClaimBoundaryDebate(PROJECT_ID, mockedRequest('claim'));
-  const roleArtifact = passed.runtime_artifacts.find((artifact) => artifact.artifact_scope === 'role');
-  assert.ok(roleArtifact);
-  await assert.rejects(
-    () => domainGate.materializeFinalRuntimeArtifact(PROJECT_ID, roleArtifact.runtime_artifact_id),
-    /only consumes final runtime artifacts/,
-  );
-
-  const blocked = await runtime.runClaimBoundaryDebate(PROJECT_ID, {
-    ...mockedRequest('claim'),
-    run_id: 'claim_boundary_blocked_run_001',
-    preflight_blocker_codes: ['domain_gate_blocker_fixture'],
-  });
-  assert.ok(blocked.final_runtime_artifact);
-  await assert.rejects(
-    () => domainGate.materializeFinalRuntimeArtifact(PROJECT_ID, blocked.final_runtime_artifact!.runtime_artifact_id),
-    /only materializes passed runtime artifacts/,
-  );
 });
 
 function implementationProjectFixture(

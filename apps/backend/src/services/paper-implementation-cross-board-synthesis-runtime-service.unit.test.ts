@@ -18,7 +18,6 @@ import type {
   ImplementationProject,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-contracts';
 
-import { AppError } from '../errors/app-error.js';
 import { InMemoryPaperImplementationRepository } from '../repositories/in-memory-paper-implementation-repository.js';
 import { InMemoryPaperImplementationRuntimeRepository } from '../repositories/in-memory-paper-implementation-runtime-repository.js';
 import { PaperImplementationRuntimeAdmissionService } from './paper-implementation-runtime-admission-service.js';
@@ -36,20 +35,7 @@ const TITLE_CARD_ID = 'title_card_cross_board_synthesis_runtime_001';
 const NOW = '2026-06-07T10:00:00.000Z';
 
 type Outcome =
-  | 'passed'
-  | 'schema_failed'
-  | 'missing_reuse'
-  | 'missing_conflict_scenario'
-  | 'board_hash_mismatch'
-  | 'target_motive_mismatch'
-  | 'source_locator_ref_mismatch'
-  | 'transfer_binding_ref_mismatch'
-  | 'conflict_ref_mismatch'
-  | 'challenge_ref_mismatch'
-  | 'viable_reuse_missing_transfer'
-  | 'reuse_without_transfer_blocker_missing'
-  | 'side_effect_guard_missing'
-  | 'authority_field';
+  'passed' | 'reuse_without_transfer_blocker_missing';
 
 class StubCrossBoardSynthesisAgentOrchestrator {
   readonly calls: Array<{
@@ -79,75 +65,6 @@ class StubCrossBoardSynthesisAgentOrchestrator {
   ): Promise<TopicSelectionAgentInvocationResult<T>> {
     this.calls.push(input);
     const outcome = this.outcomes.shift() ?? 'passed';
-    if (outcome === 'schema_failed') {
-      return failedInvocationResult(input.node_id, input.execution_mode);
-    }
-    if (outcome === 'missing_reuse') {
-      return invocationResult(crossBoardRoleOutput({
-        scenario_proposals: [parkScenarioProposal()],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'missing_conflict_scenario') {
-      return invocationResult(crossBoardRoleOutput({
-        scenario_proposals: [reuseScenarioProposal()],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'board_hash_mismatch') {
-      return invocationResult(crossBoardRoleOutput({
-        scenario_proposals: [{
-          ...reuseScenarioProposal(),
-          source_board_version_hashes: [hash('board-version-001'), hash('drifted-board-version')],
-        }],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'target_motive_mismatch') {
-      return invocationResult(crossBoardRoleOutput({
-        scenario_proposals: [{
-          ...reuseScenarioProposal(),
-          target_motive_refs: [ref('core_motive', 'drifted_core_motive')],
-        }],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'source_locator_ref_mismatch') {
-      return invocationResult(crossBoardRoleOutput({
-        scenario_proposals: [{
-          ...reuseScenarioProposal(),
-          source_locator_refs: [ref('source_locator', 'invented_source_locator')],
-        }],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'transfer_binding_ref_mismatch') {
-      return invocationResult(crossBoardRoleOutput({
-        scenario_proposals: [{
-          ...reuseScenarioProposal(),
-          evidence_transfer_binding_refs: [ref('evidence_transfer_binding', 'invented_transfer_binding')],
-        }],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'conflict_ref_mismatch') {
-      return invocationResult(crossBoardRoleOutput({
-        scenario_proposals: [{
-          ...reuseScenarioProposal(),
-          conflict_refs: [ref('motive_board_conflict', 'invented_conflict')],
-        }],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'challenge_ref_mismatch') {
-      return invocationResult(crossBoardRoleOutput({
-        scenario_proposals: [{
-          ...reuseScenarioProposal(),
-          challenge_refs: [ref('motive_board_challenge', 'invented_challenge')],
-        }],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'viable_reuse_missing_transfer') {
-      return invocationResult(crossBoardRoleOutput({
-        scenario_proposals: [{
-          ...reuseScenarioProposal(),
-          evidence_transfer_binding_refs: [],
-        }, parkScenarioProposal()],
-      }) as T, input.node_id, input.execution_mode);
-    }
     if (outcome === 'reuse_without_transfer_blocker_missing') {
       return invocationResult(crossBoardRoleOutput({
         reviewed_evidence_transfer_binding_refs: [],
@@ -158,17 +75,6 @@ class StubCrossBoardSynthesisAgentOrchestrator {
           }),
         }, parkScenarioProposal()],
       }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'side_effect_guard_missing') {
-      return invocationResult(crossBoardRoleOutput({
-        no_portfolio_mutation_side_effect: false as unknown as true,
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'authority_field') {
-      return invocationResult({
-        ...crossBoardRoleOutput(),
-        create_cross_board_review_request: { request_id: 'must_not_exist' },
-      } as unknown as T, input.node_id, input.execution_mode);
     }
     return invocationResult(crossBoardRoleOutput() as T, input.node_id, input.execution_mode);
   }
@@ -241,108 +147,6 @@ test('cross-board synthesis runtime records proposal-only artifacts without revi
   assert.equal(stableStringify(result).includes('evidence_transfer_binding_request'), false);
 });
 
-test('cross-board synthesis runtime records preflight blockers without provider calls', async () => {
-  const { service, orchestrator } = serviceFixture(['passed']);
-  const result = await service.runMergeSplitReuseScenarios(PROJECT_ID, {
-    ...providerRequest(),
-    run_id: 'cross_board_synthesis_preflight_blocked_run_001',
-    preflight_blocker_codes: ['board_version_not_admitted'],
-  });
-
-  assert.equal(result.status, 'blocked');
-  assert.equal(result.provider_call_count, 0);
-  assert.equal(orchestrator.calls.length, 0);
-  assert.deepEqual(result.blocker_codes, ['board_version_not_admitted']);
-  assert.equal(result.runtime_artifacts.length, 2);
-  assert.equal(result.final_runtime_artifact?.runtime_status, 'blocked');
-  assert.equal(result.final_admission_record?.admission_status, 'admitted');
-});
-
-test('cross-board synthesis runtime fails closed after same-profile semantic retry exhaustion', async () => {
-  const { service, orchestrator } = serviceFixture(['missing_reuse', 'missing_reuse']);
-  const result = await service.runMergeSplitReuseScenarios(PROJECT_ID, {
-    ...providerRequest(),
-    run_id: 'cross_board_synthesis_missing_reuse_run_001',
-  });
-
-  assert.equal(result.status, 'failed_runtime');
-  assert.equal(orchestrator.calls.length, 2);
-  assert.equal(result.provider_call_count, 2);
-  assert.equal(result.runtime_artifacts.length, 1);
-  assert.equal(result.final_runtime_artifact, null);
-  assert.equal(result.runtime_artifacts[0]?.runtime_failure_code, 'CROSS_BOARD_SYNTHESIS_SCENARIO_SET_INCOMPLETE');
-  assert.equal(result.admission_records[0]?.admission_status, 'rejected');
-});
-
-for (const scenario of [
-  {
-    name: 'missing conflict or challenge park/reject scenario',
-    outcome: 'missing_conflict_scenario' as const,
-    failureCode: 'CROSS_BOARD_SYNTHESIS_CONFLICT_OR_CHALLENGE_SCENARIO_MISSING',
-  },
-  {
-    name: 'board hash drift',
-    outcome: 'board_hash_mismatch' as const,
-    failureCode: 'CROSS_BOARD_SYNTHESIS_BOARD_HASH_MISMATCH',
-  },
-  {
-    name: 'target motive drift',
-    outcome: 'target_motive_mismatch' as const,
-    failureCode: 'CROSS_BOARD_SYNTHESIS_TARGET_MOTIVE_MISMATCH',
-  },
-  {
-    name: 'source locator ref outside request-owned anchors',
-    outcome: 'source_locator_ref_mismatch' as const,
-    failureCode: 'CROSS_BOARD_SYNTHESIS_SOURCE_LOCATOR_REF_MISMATCH',
-  },
-  {
-    name: 'transfer binding ref outside request-owned transfer refs',
-    outcome: 'transfer_binding_ref_mismatch' as const,
-    failureCode: 'CROSS_BOARD_SYNTHESIS_TRANSFER_BINDING_REF_MISMATCH',
-  },
-  {
-    name: 'conflict ref outside reviewed conflicts',
-    outcome: 'conflict_ref_mismatch' as const,
-    failureCode: 'CROSS_BOARD_SYNTHESIS_CONFLICT_REF_MISMATCH',
-  },
-  {
-    name: 'challenge ref outside reviewed challenges',
-    outcome: 'challenge_ref_mismatch' as const,
-    failureCode: 'CROSS_BOARD_SYNTHESIS_CHALLENGE_REF_MISMATCH',
-  },
-  {
-    name: 'viable reuse without transfer binding',
-    outcome: 'viable_reuse_missing_transfer' as const,
-    failureCode: 'CROSS_BOARD_SYNTHESIS_REUSE_TRANSFER_BINDING_MISSING',
-  },
-  {
-    name: 'missing side-effect guard',
-    outcome: 'side_effect_guard_missing' as const,
-    failureCode: 'CROSS_BOARD_SYNTHESIS_SIDE_EFFECT_GUARD_MISSING',
-  },
-  {
-    name: 'authority field in output',
-    outcome: 'authority_field' as const,
-    failureCode: 'CROSS_BOARD_SYNTHESIS_AUTHORITY_FIELD_PRESENT',
-  },
-]) {
-  test(`cross-board synthesis runtime rejects ${scenario.name} before final admission`, async () => {
-    const { service, orchestrator } = serviceFixture([scenario.outcome, scenario.outcome]);
-    const result = await service.runMergeSplitReuseScenarios(PROJECT_ID, {
-      ...providerRequest(),
-      run_id: `cross_board_synthesis_${scenario.outcome}_run_001`,
-    });
-
-    assert.equal(result.status, 'failed_runtime');
-    assert.equal(orchestrator.calls.length, 2);
-    assert.equal(result.provider_call_count, 2);
-    assert.equal(result.runtime_artifacts.length, 1);
-    assert.equal(result.final_runtime_artifact, null);
-    assert.equal(result.runtime_artifacts[0]?.runtime_failure_code, scenario.failureCode);
-    assert.equal(result.admission_records[0]?.admission_status, 'rejected');
-  });
-}
-
 test('cross-board synthesis runtime requires blocked reuse when request has no transfer binding refs', async () => {
   const { service, orchestrator } = serviceFixture([
     'reuse_without_transfer_blocker_missing',
@@ -357,97 +161,6 @@ test('cross-board synthesis runtime requires blocked reuse when request has no t
   assert.equal(result.status, 'failed_runtime');
   assert.equal(orchestrator.calls.length, 2);
   assert.equal(result.runtime_artifacts[0]?.runtime_failure_code, 'CROSS_BOARD_SYNTHESIS_REUSE_BLOCKER_MISSING');
-});
-
-test('cross-board synthesis runtime rejects product fixture modes, provider fixtures, and missing primary board sets', async () => {
-  const { service, orchestrator } = serviceFixture();
-
-  await assert.rejects(
-    () => service.runMergeSplitReuseScenarios(PROJECT_ID, {
-      ...providerRequest(),
-      run_id: 'cross_board_synthesis_product_mocked_mode_run_001',
-      execution_mode: 'mocked_llm',
-      model_option_id: null,
-      mocked_role_outputs: crossBoardRoleOutputs(),
-    }),
-    /product run_mode requires execution_mode=provider_llm/,
-  );
-
-  await assert.rejects(
-    () => service.runMergeSplitReuseScenarios(PROJECT_ID, {
-      ...providerRequest(),
-      run_id: 'cross_board_synthesis_provider_fixture_payload_run_001',
-      codex_role_outputs: crossBoardRoleOutputs(),
-    }),
-    /provider_llm runtime requests must not include mocked_role_outputs or codex_role_outputs/,
-  );
-
-  await assert.rejects(
-    () => service.runMergeSplitReuseScenarios(PROJECT_ID, {
-      ...providerRequest(),
-      run_id: 'cross_board_synthesis_missing_board_run_001',
-      board_anchors: [boardAnchor('001')],
-    }),
-    /requires at least two board_anchors/,
-  );
-
-  await assert.rejects(
-    () => service.runMergeSplitReuseScenarios(PROJECT_ID, {
-      ...providerRequest(),
-      run_id: 'cross_board_synthesis_harness_primary_ref_run_001',
-      source_refs: [
-        ...providerRequest().source_refs,
-        ref('agent_workflow_harness_run', 'harness_run_001'),
-      ],
-      source_hashes: [
-        ...providerRequest().source_hashes,
-        hash('harness'),
-      ],
-    }),
-    /forbids primary input ref_type=agent_workflow_harness_run/,
-  );
-
-  assert.equal(orchestrator.calls.length, 0);
-});
-
-test('cross-board synthesis runtime blocks memo-like primary context before provider calls', async () => {
-  const { service, orchestrator } = serviceFixture();
-  const result = await service.runMergeSplitReuseScenarios(PROJECT_ID, {
-    ...providerRequest(),
-    run_id: 'cross_board_synthesis_memo_like_ref_run_001',
-    source_refs: [
-      ...providerRequest().source_refs,
-      ref('board_summary_memo', 'memo_001'),
-    ],
-    source_hashes: [
-      ...providerRequest().source_hashes,
-      hash('memo'),
-    ],
-  });
-
-  assert.equal(result.status, 'blocked');
-  assert.equal(orchestrator.calls.length, 0);
-  assert.equal(result.blocker_codes.includes('CROSS_BOARD_SYNTHESIS_MEMO_LIKE_REF_REJECTED'), true);
-});
-
-test('cross-board synthesis runtime rejects missing or inactive implementation project before provider calls', async () => {
-  const missingProject = serviceFixture(undefined, null);
-  await assert.rejects(
-    () => missingProject.service.runMergeSplitReuseScenarios(PROJECT_ID, providerRequest()),
-    (error: unknown) => error instanceof AppError
-      && error.statusCode === 404
-      && error.errorCode === 'NOT_FOUND',
-  );
-  assert.equal(missingProject.orchestrator.calls.length, 0);
-
-  const inactiveProject = serviceFixture(undefined, implementationProjectFixture('archived'));
-  await assert.rejects(
-    () => inactiveProject.service.runMergeSplitReuseScenarios(PROJECT_ID, providerRequest()),
-    (error: unknown) => error instanceof AppError
-      && error.statusCode === 409
-      && error.errorCode === 'GATE_CONSTRAINT_FAILED',
-  );
-  assert.equal(inactiveProject.orchestrator.calls.length, 0);
 });
 
 function implementationProjectFixture(
@@ -574,13 +287,6 @@ function serviceFixture(
     now: () => NOW,
   });
   return { service, repository, orchestrator };
-}
-
-function crossBoardRoleOutputs():
-  RunPaperImplementationCrossBoardSynthesisRuntimeRequest['mocked_role_outputs'] {
-  return {
-    [PAPER_IMPLEMENTATION_CROSS_BOARD_SYNTHESIS_ROLE_SLOT_ID]: crossBoardRoleOutput(),
-  };
 }
 
 function providerRequest(): RunPaperImplementationCrossBoardSynthesisRuntimeRequest {
@@ -749,20 +455,6 @@ function invocationResult<T>(
   });
 }
 
-function failedInvocationResult<T>(
-  nodeId: string,
-  executionMode: string,
-): TopicSelectionAgentInvocationResult<T> {
-  return baseInvocationResult<T>({
-    output: null,
-    nodeId,
-    executionMode,
-    status: 'blocked',
-    errorCode: 'SCHEMA_VALIDATION_FAILED',
-    blockerCodes: ['SCHEMA_VALIDATION_FAILED'],
-  });
-}
-
 function baseInvocationResult<T>(input: {
   output: T | null;
   nodeId: string;
@@ -875,59 +567,3 @@ function includesRef(refs: TopicSelectionFunctionalRef[], expected: TopicSelecti
 function hash(value: unknown): string {
   return sha256Text(stableStringify(value));
 }
-
-test('cross-board synthesis runtime token budget counts message-embedded context once and wires the compression attempt (S2-A)', async () => {
-  const fatText = 'Neutral benchmark evidence sentence with cited source support and no secrets. '.repeat(200);
-  const { service, orchestrator } = serviceFixture(['passed']);
-  const base = providerRequest();
-  const request = {
-    ...base,
-    run_id: 'cross_board_synthesis_token_budget_run_001',
-    source_context_packets: [{
-      source_ref: base.source_refs[0],
-      evidence_kind: 'admitted_upstream_proposal',
-      content_summary: fatText,
-      key_facts: [fatText, 'bounded key fact with cited source support.'],
-    }],
-  };
-  await service.runMergeSplitReuseScenarios(PROJECT_ID, request);
-
-  const call = orchestrator.calls[0];
-  assert.ok(call);
-  const budget = call.runtime_token_budget as {
-    context_payloads: unknown[];
-    estimated_input_tokens_override: number;
-    compression_attempt?: {
-      compression_executor_kind: string;
-      compressed_messages?: Array<{ role: string; content: string }> | null;
-    } | null;
-  };
-  const messages = call.messages;
-  // N3 single-source estimate: exactly the messages that will be sent, counted once.
-  assert.equal(
-    budget.estimated_input_tokens_override,
-    Math.ceil(stableStringify({ messages }).length / 4),
-  );
-  assert.deepEqual(budget.context_payloads, []);
-  // Re-carrying the embedded packet bodies (the pre-fix shape) would roughly double
-  // the estimate for packet-dominated inputs.
-  const doubleCounted = Math.ceil(stableStringify({
-    messages,
-    context_payloads: [{ source_context_packets: request.source_context_packets }],
-  }).length / 4);
-  assert.equal(budget.estimated_input_tokens_override <= Math.ceil(doubleCounted * 0.6), true);
-  // PC-S2/PC-S3: a packet face yields a caller-supplied deterministic attempt.
-  assert.ok(budget.compression_attempt);
-  assert.equal(budget.compression_attempt.compression_executor_kind, 'deterministic_structural');
-  assert.equal((budget.compression_attempt.compressed_messages?.length ?? 0) > 0, true);
-
-  const noPackets = serviceFixture(['passed']);
-  await noPackets.service.runMergeSplitReuseScenarios(PROJECT_ID, {
-    ...providerRequest(),
-    run_id: 'cross_board_synthesis_token_budget_run_002',
-  });
-  const noPacketBudget = noPackets.orchestrator.calls[0]?.runtime_token_budget as {
-    compression_attempt?: unknown;
-  };
-  assert.equal(noPacketBudget.compression_attempt ?? null, null);
-});

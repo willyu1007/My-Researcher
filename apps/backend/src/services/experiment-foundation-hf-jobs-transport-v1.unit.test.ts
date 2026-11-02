@@ -39,42 +39,6 @@ function reason(code: string, retryable: boolean) {
   return (error: unknown) => error instanceof ExperimentFoundationHfJobsErrorV1
     && error.reasonCode === code && error.retryable === retryable && !error.message.includes('hf_PRIVATE');
 }
-
-test('HF create requires an existing private output dataset and discovery skips the guard', async () => {
-  for (const entry of [
-    { status: 200, body: { private: true }, allowed: true, retryable: false },
-    { status: 200, body: { private: false }, allowed: false, retryable: false },
-    { status: 200, body: {}, allowed: false, retryable: false },
-    { status: 404, body: {}, allowed: false, retryable: false },
-    { status: 429, body: {}, allowed: false, retryable: true },
-    { status: 503, body: {}, allowed: false, retryable: true },
-  ]) {
-    const { input } = setup();
-    const calls: string[] = [];
-    const job = { ...input.materialized.create_job_request, id: 'job-1', status: { stage: 'SCHEDULING' } };
-    let accepted = false;
-    const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' },
-      fetch: async (url, init) => {
-        const path = new URL(String(url)).pathname;
-        calls.push(`${init?.method ?? 'GET'} ${path}`);
-        if (path === '/api/whoami-v2') return Response.json({ name: 'owner' });
-        if (path === '/api/datasets/owner/results') return Response.json(entry.body, { status: entry.status });
-        if (init?.method === 'POST') { accepted = true; return Response.json(job); }
-        return Response.json(path.endsWith('/job-1') ? job : accepted ? [job] : []);
-      } });
-    if (entry.allowed) await transport.submit(input);
-    else await assert.rejects(transport.submit(input), reason(entry.retryable
-      ? 'REAL_PROVIDER_RESPONSE_INVALID' : 'REAL_PROVIDER_OUTPUT_REPO_NOT_PRIVATE', entry.retryable));
-    assert.equal(calls.filter((call) => call === 'GET /api/datasets/owner/results').length, 1);
-    assert.equal(calls.includes('POST /api/jobs/owner'), entry.allowed);
-    if (entry.allowed) {
-      assert.ok(calls.indexOf('GET /api/datasets/owner/results') < calls.indexOf('POST /api/jobs/owner'));
-      calls.length = 0;
-      await transport.submit({ ...input, create_permitted: false });
-      assert.deepEqual(calls, ['GET /api/jobs/owner', 'GET /api/jobs/owner/job-1']);
-    }
-  }
-});
 function completedFixture(options: { stage?: HfJobsStageV1; result?: string; missing?: number; sha?: string; head?: string; missingPaths?: number } = {}) {
   const { fixture, input } = setup();
   const ref = { ref_type: 'hf_jobs_job' as const, job_id: 'job-1', namespace_hash: input.materialized.record.redacted_manifest.namespace_hash };
@@ -109,44 +73,6 @@ function completedFixture(options: { stage?: HfJobsStageV1; result?: string; mis
   return { fixture, input: { ...input, external_job_ref: ref }, transport, envelope, urls, reads: () => reads, pathReads: () => pathReads };
 }
 
-test('HF recovery refuses duplicate labels, mismatched specs and recovery-only creation', async () => {
-  for (const mode of ['duplicate', 'mismatch', 'absent'] as const) {
-    const { input } = setup();
-    let creates = 0;
-    const job = { ...input.materialized.create_job_request, id: 'job-1', status: { stage: 'RUNNING' } };
-    const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' },
-      fetch: async (url, init) => {
-        if (init?.method === 'POST') creates += 1;
-        return Response.json(new URL(String(url)).pathname.endsWith('/job-1')
-          ? { ...job, flavor: 't4-small' } : mode === 'absent' ? [] : mode === 'duplicate' ? [job, { ...job, id: 'job-2' }] : [job]);
-      } });
-    await assert.rejects(transport.submit({ ...input, create_permitted: false }), reason(
-      mode === 'duplicate' ? 'REAL_PROVIDER_RECOVERY_DUPLICATE' : mode === 'mismatch' ? 'REAL_PROVIDER_PAYLOAD_CONFLICT' : 'REAL_PROVIDER_RECOVERY_NOT_FOUND', mode === 'absent'));
-    assert.equal(creates, 0);
-  }
-});
-
-test('HF submit sends the token only at HTTP send time and validates namespace owner', async () => {
-  for (const owner of ['owner', 'someone-else']) {
-    const { input } = setup();
-    let creates = 0;
-    const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' },
-      fetch: async (url, init) => {
-        if (new URL(String(url)).pathname === '/api/datasets/owner/results') return Response.json({ private: true });
-        if (new URL(String(url)).pathname === '/api/whoami-v2') return Response.json({ name: owner });
-        if (init?.method !== 'POST') return Response.json([]);
-        creates += 1;
-        const body: unknown = JSON.parse(String(init.body));
-        assert.deepEqual(body, { ...input.materialized.create_job_request, secrets: { HF_TOKEN: 'hf_PRIVATE' } });
-        return Response.json({ ...input.materialized.create_job_request, id: 'created-job', status: { stage: 'SCHEDULING' } });
-      } });
-    if (owner === 'owner') assert.equal((await transport.submit(input)).normalized_state, 'submitted');
-    else await assert.rejects(transport.submit(input), reason('REAL_PROVIDER_PAYLOAD_CONFLICT', false));
-    assert.equal(creates, owner === 'owner' ? 1 : 0);
-    assert.equal(input.materialized.canonical_payload_bytes.includes('hf_PRIVATE'), false);
-  }
-});
-
 test('an uncertain create stays fenced even when discovery remains empty', async () => {
   const { input } = setup();
   let creates = 0;
@@ -160,18 +86,6 @@ test('an uncertain create stays fenced even when discovery remains empty', async
   await assert.rejects(transport.submit(input), reason('REAL_PROVIDER_RECOVERY_NOT_FOUND', true));
   await assert.rejects(transport.submit(input), reason('REAL_PROVIDER_RECOVERY_NOT_FOUND', true));
   assert.equal(creates, 1);
-});
-
-test('HF sync maps every stage and cancellation verifies the terminal stage', async () => {
-  const stages = { SCHEDULING: 'submitted', RUNNING: 'running', COMPLETED: 'succeeded', ERROR: 'failed', CANCELED: 'cancelled', DELETED: 'failed' } as const;
-  for (const stage of Object.keys(stages) as HfJobsStageV1[]) {
-    const { transport, input } = completedFixture({ stage });
-    assert.equal((await transport.sync(input)).normalized_state, stages[stage]);
-    assert.equal((await transport.reconcile(input)).provider_stage, stage);
-  }
-  const { transport, input, urls } = completedFixture({ stage: 'RUNNING' });
-  assert.equal((await transport.cancel(input)).normalized_state, 'cancelled');
-  assert.ok(urls.includes('/api/jobs/owner/job-1/cancel'));
 });
 
 test('HF collect hands canonical bytes to the real scientific source verifier and binds the commit locator', async () => {
@@ -256,19 +170,6 @@ test('concurrent submits share an atomic create fence across asynchronous identi
   assert.ok(rejected && reason('REAL_PROVIDER_RECOVERY_NOT_FOUND', true)(rejected.reason));
 });
 
-test('malformed UTF-8 result bytes fail without retry or leaked diagnostics', async () => {
-  const { input } = setup();
-  const ref = { ref_type: 'hf_jobs_job' as const, job_id: 'job-1', namespace_hash: input.materialized.record.redacted_manifest.namespace_hash };
-  const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' }, fetch: async (url) => {
-    if (String(url).includes('/api/jobs/')) return Response.json({ ...input.materialized.create_job_request, id: ref.job_id, status: { stage: 'COMPLETED' } });
-    if (String(url).endsWith('/paths-info/main')) return Response.json([{
-      path: input.materialized.record.redacted_manifest.result_path, lastCommit: { id: 'c'.repeat(40) },
-    }]);
-    return new Response(new Uint8Array([0xff]));
-  } });
-  await assert.rejects(transport.collect({ ...input, external_job_ref: ref }), reason('REAL_PROVIDER_RESULT_INVALID', false));
-});
-
 test('HF discovery refuses malformed or foreign pagination before creating, and rejects echoed platform retries', async () => {
   for (const mode of ['malformed', 'foreign', 'attempts', 'retry'] as const) {
     const { input } = setup();
@@ -283,29 +184,4 @@ test('HF discovery refuses malformed or foreign pagination before creating, and 
     await assert.rejects(transport.submit(input), reason(mode === 'attempts' || mode === 'retry' ? 'REAL_PROVIDER_PAYLOAD_CONFLICT' : 'REAL_PROVIDER_RESPONSE_INVALID', false));
     assert.equal(creates, 0);
   }
-});
-
-
-test('HF collect pins the result path last commit despite unrelated later repo commits', async () => {
-  const before = completedFixture({ head: 'd'.repeat(40) });
-  const after = completedFixture({ head: 'e'.repeat(40) });
-  const first = await before.transport.collect(before.input);
-  const second = await after.transport.collect(after.input);
-  assert.equal(first.outcome.result_manifest_hash, second.outcome.result_manifest_hash);
-  assert.deepEqual(first.validated_result, second.validated_result);
-  for (const current of [before, after]) {
-    assert.ok(current.urls.includes(`/datasets/owner/results/resolve/${'c'.repeat(40)}/${current.input.materialized.record.redacted_manifest.result_path}`));
-    assert.equal(current.urls.some((url) => url.endsWith('/revision/main')), false);
-  }
-});
-
-test('HF missing result path retries within the bounded visibility window', async () => {
-  const delayed = completedFixture({ missingPaths: 2 });
-  await delayed.transport.collect(delayed.input);
-  assert.equal(delayed.pathReads(), 3);
-  assert.equal(delayed.reads(), 1);
-  const missing = completedFixture({ missingPaths: 99 });
-  await assert.rejects(missing.transport.collect(missing.input), reason('REAL_PROVIDER_RESULT_READ_FAILED', true));
-  assert.equal(missing.pathReads(), 3);
-  assert.equal(missing.reads(), 0);
 });

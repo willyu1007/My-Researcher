@@ -34,12 +34,15 @@ Use these tier names in verification notes and script summaries to avoid mixing 
 
 Execution modes below describe each scenario's covered product paths, not automatic admission
 for every slot or generic scenario-runner dispatch. The typed policies and default model profiles
-remain authoritative. T-153 qualifies all 36 product Codex profiles; compatibility modes retain
-their existing contracts and other-provider Debate activation remains deferred. Whole HTTP
-composition and PostgreSQL reconstruction are verified by the CLI product test in
-`topic-selection-v1b-routes.integration.test.ts`; this controlled chain starts with managed
-literature preparation, while sampling, convergence, optional support and loopbacks have separate
-stage checks and real-model qualifications recorded in T-153 verification.
+remain authoritative. T-153 qualification results are historical evidence; they do not mean
+that the retained default suite or CI repeats every provider/node/error permutation. Current
+executable coverage and exclusions are recorded in [test-retention.md](test-retention.md).
+The 28-node matrix remains a product contract. Its `covered_scenarios` column maps intended
+scenario scope rather than asserting a full automated matrix. The retained HTTP composition in
+`topic-selection-v1b-routes.integration.test.ts` uses controlled CLI replies; `pnpm test:postgres`
+executes the same flow against isolated PostgreSQL, reconstructs the app and rereads the intake.
+Sampling and convergence retain their separate bounded checks. Paid qualifications require
+explicit opt-in and are not evidence from a default-suite run.
 
 ### `topic-selection.real-e2e.canary.v1`
 ```yaml
@@ -99,7 +102,7 @@ assertion_scope: same `workflow_run_id + node_attempt_id + input_hash` returns r
 artifact_expectations: maintained test results asserting exact replay, model call count stability, drift blockers and unchanged authority refs; persisted CLI context and completion receipts in the opt-in database case
 business_semantics_source: packages/shared/src/research-lifecycle/topic-selection-v1a-workflow-harness-contracts.ts and the canonical WorkflowHarness replay guards
 verification_sources:
-  - apps/backend/src/services/topic-selection-workflow-harness-service.unit.test.ts (N6-N9 replay, input drift and partial-write refusal)
+  - apps/backend/src/services/topic-selection-workflow-harness-service.unit.test.ts (bounded extraction/discovery replay and unsafe retry refusal)
   - apps/backend/src/routes/topic-selection-v1b-routes.integration.test.ts (T-153 CLI product HTTP, including upstream replay after application reconstruction)
 implementation_note: The historical v1a-harness-replay-smoke command is retired. Run the maintained tests; the Codex operator guide documents the isolated PostgreSQL setup for the composed HTTP case.
 ```
@@ -107,7 +110,7 @@ implementation_note: The historical v1a-harness-replay-smoke command is retired.
 ### `topic-selection.real-e2e.scale-quality.v1`
 ```yaml
 scenario_id: topic-selection.real-e2e.scale-quality.v1
-status: runner_migrated
+status: not_retained
 purpose: Larger-sample quality and stability acceptance over the real resource pool.
 scenario_type: scale_quality_gate
 execution_modes: [provider_llm, codex_assisted, mocked_llm]
@@ -141,7 +144,7 @@ covered_nodes:
   - topic-selection.downstream.paper-project-intake.v1
 fixtures_or_data_source: expanded real resource sample set
 assertion_scope: sampling stability, role-count stability, selected-set stability, quality degradation checks, and downstream intake invariants
-artifact_expectations: quality summary from topic-selection-workflow-scenario-runner, sampled-resource audit table, node traces, selected evidence refs, covered child scenario ids, and comparison metrics
+artifact_expectations: Historical quality reports only; the broad scale/quality runner is retired and no current automated quality guarantee is claimed.
 business_semantics_source: docs/context/process/topic-selection-workflow-matrix.md and its linked typed node/slot contracts
 ```
 
@@ -198,8 +201,8 @@ assertion_scope: structured output validity, retry/escalation behavior, provider
 artifact_expectations: provider prompt/response packet refs, telemetry summaries, schema validation reports, and node-level audit refs
 business_semantics_source: docs/context/process/topic-selection-workflow-matrix.md and its linked typed node/slot contracts
 current_runner_coverage:
-  - v1a harness canary covers provider-backed `generate-need-candidate` and `validate-need-adjudication`.
-  - v1b/v1c provider-backed nodes remain planned coverage and must not be inferred from the v1a canary.
+  - The retained OpenAI/DashScope canaries cover the shared provider gateway and prompt-cache non-reuse boundary.
+  - Per-node provider permutations are retired; no all-node provider-stability guarantee is claimed.
 ```
 
 ### `topic-selection.downstream.feedback-recheck.v1`

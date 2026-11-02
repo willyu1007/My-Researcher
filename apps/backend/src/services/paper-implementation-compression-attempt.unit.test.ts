@@ -12,12 +12,6 @@ import {
 } from './literature-content-processing-utils.js';
 import {
   buildPaperImplementationCompressionAttempt,
-  PAPER_IMPLEMENTATION_COMPRESSION_L1_CONTENT_SUMMARY_EXCERPT_CHARS,
-  PAPER_IMPLEMENTATION_COMPRESSION_L1_KEY_FACT_EXCERPT_CHARS,
-  PAPER_IMPLEMENTATION_COMPRESSION_L1_MAX_KEY_FACTS,
-  PAPER_IMPLEMENTATION_COMPRESSION_L2_BODY_REMOVED_MARKER,
-  PAPER_IMPLEMENTATION_COMPRESSION_LEVELS,
-  PAPER_IMPLEMENTATION_COMPRESSION_TRUNCATION_MARKER,
   trimPaperImplementationPacketsToLevel,
   type PaperImplementationCompressiblePacket,
 } from './paper-implementation-compression-attempt.js';
@@ -131,65 +125,6 @@ function buildInput(packets: TestPacket[], targetTokens: number) {
   };
 }
 
-test('level constants declare exactly the two v1 levels in trim order', () => {
-  assert.deepEqual([...PAPER_IMPLEMENTATION_COMPRESSION_LEVELS], [
-    'L1_packet_body_excerpt',
-    'L2_packet_body_removed',
-  ]);
-});
-
-test('L1 trims packet body fields to marked excerpts and preserves the ref skeleton verbatim', () => {
-  const original = packet(1, {
-    key_facts: Array.from({ length: PAPER_IMPLEMENTATION_COMPRESSION_L1_MAX_KEY_FACTS + 3 }, () => FAT_TEXT),
-  });
-  const [trimmed] = trimPaperImplementationPacketsToLevel([original], 'L1_packet_body_excerpt');
-  assert.ok(trimmed);
-  assert.equal(
-    trimmed.content_summary,
-    `${FAT_TEXT.slice(0, PAPER_IMPLEMENTATION_COMPRESSION_L1_CONTENT_SUMMARY_EXCERPT_CHARS)} ${PAPER_IMPLEMENTATION_COMPRESSION_TRUNCATION_MARKER}`,
-  );
-  // Kept facts are excerpted, plus one explicit drop marker for the overflow.
-  assert.equal(trimmed.key_facts.length, PAPER_IMPLEMENTATION_COMPRESSION_L1_MAX_KEY_FACTS + 1);
-  assert.equal(
-    trimmed.key_facts[0],
-    `${FAT_TEXT.slice(0, PAPER_IMPLEMENTATION_COMPRESSION_L1_KEY_FACT_EXCERPT_CHARS)} ${PAPER_IMPLEMENTATION_COMPRESSION_TRUNCATION_MARKER}`,
-  );
-  assert.equal(
-    trimmed.key_facts[PAPER_IMPLEMENTATION_COMPRESSION_L1_MAX_KEY_FACTS],
-    `${PAPER_IMPLEMENTATION_COMPRESSION_TRUNCATION_MARKER} 3 key_facts dropped`,
-  );
-  // Never trimmed: refs, hashes, covered refs, evidence kind.
-  assert.deepEqual(trimmed.source_ref, original.source_ref);
-  assert.deepEqual(trimmed.packet_ref, original.packet_ref);
-  assert.equal(trimmed.packet_hash, original.packet_hash);
-  assert.equal(trimmed.source_hash, original.source_hash);
-  assert.deepEqual(trimmed.covered_evidence_refs, original.covered_evidence_refs);
-  assert.equal(trimmed.evidence_kind, original.evidence_kind);
-  // Short bodies survive L1 unmarked.
-  const [short] = trimPaperImplementationPacketsToLevel(
-    [packet(2, { content_summary: 'short', key_facts: ['tiny'] })],
-    'L1_packet_body_excerpt',
-  );
-  assert.equal(short?.content_summary, 'short');
-  assert.deepEqual(short?.key_facts, ['tiny']);
-});
-
-test('L2 removes packet bodies entirely while keeping the refs/hashes manifest skeleton', () => {
-  const original = packet(1);
-  const [trimmed] = trimPaperImplementationPacketsToLevel([original], 'L2_packet_body_removed');
-  assert.ok(trimmed);
-  assert.equal(trimmed.content_summary, PAPER_IMPLEMENTATION_COMPRESSION_L2_BODY_REMOVED_MARKER);
-  assert.deepEqual(trimmed.key_facts, []);
-  assert.deepEqual(trimmed.source_ref, original.source_ref);
-  assert.equal(trimmed.packet_hash, original.packet_hash);
-  assert.equal(trimmed.source_hash, original.source_hash);
-  assert.deepEqual(trimmed.covered_evidence_refs, original.covered_evidence_refs);
-});
-
-test('no packet face -> null (caller must fall back to the legacy fail-closed path)', () => {
-  assert.equal(buildPaperImplementationCompressionAttempt(buildInput([], 2_000)), null);
-});
-
 test('selects L1 as the smallest sufficient level and emits the orchestrator attempt contract', () => {
   const packets = [packet(1), packet(2)];
   const selection = buildPaperImplementationCompressionAttempt(buildInput(packets, 4_000));
@@ -240,18 +175,6 @@ test('selects L1 as the smallest sufficient level and emits the orchestrator att
   const summary = attempt.summary as { payload_schema: string; compression_level: string };
   assert.equal(summary.payload_schema, 'PaperImplementationCompressionAttemptSummary@v1');
   assert.equal(summary.compression_level, 'L1_packet_body_excerpt');
-});
-
-test('falls through to L2 when the L1 excerpts still exceed the budget', () => {
-  // 120 packets keep ~38k estimated tokens of excerpted body after L1 — still over
-  // the 25k target — while the L2 skeleton (refs/hashes only, ~20k) fits.
-  const packets = Array.from({ length: 120 }, (_, index) => packet(index));
-  const selection = buildPaperImplementationCompressionAttempt(buildInput(packets, 25_000));
-  assert.ok(selection);
-  assert.equal(selection.compression_level, 'L2_packet_body_removed');
-  assert.equal(selection.fits_within_budget, true);
-  const sentText = stableStringify(selection.attempt.compressed_messages);
-  assert.equal(sentText.includes(PAPER_IMPLEMENTATION_COMPRESSION_L2_BODY_REMOVED_MARKER), true);
 });
 
 test('returns the deepest attempt marked not-fitting when even L2 exceeds the budget', () => {

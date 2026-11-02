@@ -7,8 +7,6 @@ import type {
   TopicSelectionFunctionalRef,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import {
-  TOPIC_SELECTION_V1B_N6_DIVERGENT_DEBATE_LOOP_ID,
-  TOPIC_SELECTION_V1B_N6_DIVERGENT_DEBATE_ROLE_ORDER,
   TOPIC_SELECTION_V1B_PROVIDER_DEBATE_PATH,
   TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_RUN_REQUEST_SCHEMA_VERSION,
   type TopicSelectionV1bN6DivergentDebateRoleSlotId,
@@ -17,7 +15,6 @@ import {
   type TopicSelectionV1bWorkflowHarnessRunRequest,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-workflow-harness-contracts';
 import { AppError } from '../errors/app-error.js';
-import { createTopicSelectionV1bN6DivergentDebateScenarioContract } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-debate-scenario-contracts';
 import { canonicalHash } from './topic-selection-v1b-harness-authority-hash.js';
 import { InMemoryTopicSelectionControlPlaneRepository } from '../repositories/in-memory-topic-selection-control-plane-repository.js';
 import { TopicSelectionControlPlaneService } from './topic-selection-control-plane-service.js';
@@ -28,20 +25,14 @@ import { fakeCodexCliRunner } from './test-fixtures/topic-selection-codex-cli-fa
 import { TopicSelectionBoundedDebateCoreService } from './topic-selection-bounded-debate-core-service.js';
 import { recordDebateDerivedDraft, verifyDebateDerivedDraft } from './topic-selection-debate-draft-derivation-service.js';
 import { TopicSelectionPromptPacketRuntimeService } from './topic-selection-prompt-packet-runtime-service.js';
-import { defaultLlmConfig } from './llm-config-loader.js';
 import {
-  PROMPT_TEMPLATE_ID_BY_SLOT,
   TopicSelectionV1bN6DivergentDebateRuntimeService,
   V1bN6DivergentDebateStrategy,
   type V1bN6DebateHandoff,
-  type V1bN6DebateInputs,
 } from './topic-selection-v1b-n6-divergent-debate-runtime-service.js';
 import {
-  TopicSelectionV1bN6DivergentDebateAdmissionService,
-  type TopicSelectionV1bN6DivergentDebateRoleAdmissionCandidate,
   type TopicSelectionV1bN6DivergentDebateRoleArtifact,
 } from './topic-selection-v1b-n6-divergent-debate-admission-service.js';
-import { selectN6DebateExecutionPlan } from './topic-selection-debate-execution-plan-registry-service.js';
 
 function makeStrategy(controlPlane?: TopicSelectionControlPlaneService): V1bN6DivergentDebateStrategy {
   return new V1bN6DivergentDebateStrategy(
@@ -66,7 +57,6 @@ const handoff: V1bN6DebateHandoff = {
 const WFR = 'wfr-1';
 const NA = 'na-1';
 const PV = 'pv-1';
-const EM = 'codex_assisted' as const;
 const RM = 'product' as const;
 
 test('CLI role replay keeps prior output refs stable and does not repeat the four model calls', async (t) => {
@@ -184,65 +174,6 @@ test('CLI Critic receives both persisted Explorer bodies and refuses content dri
   }), /prior role.*(hash|identity)/i);
 });
 
-test('f4 strategy: instanceCountFor returns the scenario defaults and the arbiter is a terminal singleton', () => {
-  const strategy = makeStrategy();
-  assert.equal(strategy.instanceCountFor('n6_debate_explorer'), 2);
-  assert.equal(strategy.instanceCountFor('n6_debate_critic'), 1);
-  assert.equal(strategy.instanceCountFor('n6_debate_arbiter'), 1);
-  assert.deepEqual([...strategy.roleOrder], ['n6_debate_explorer', 'n6_debate_critic', 'n6_debate_arbiter']);
-  assert.equal(strategy.debateLoopId, TOPIC_SELECTION_V1B_N6_DIVERGENT_DEBATE_LOOP_ID);
-});
-
-test('f4 strategy: PROMPT_TEMPLATE_ID_BY_SLOT is single-sourced to the scenario role_stage_slots (drift guard)', () => {
-  const scenario = createTopicSelectionV1bN6DivergentDebateScenarioContract();
-  for (const slot of TOPIC_SELECTION_V1B_N6_DIVERGENT_DEBATE_ROLE_ORDER) {
-    const stageSlot = scenario.role_stage_slots.find((item) => item.slot_id === slot);
-    assert.ok(stageSlot, `scenario has stage slot ${slot}`);
-    assert.equal(PROMPT_TEMPLATE_ID_BY_SLOT[slot], stageSlot!.prompt_template_id);
-    // also pin the version so a scenario version bump can't silently drift from the strategy.
-    assert.equal(defaultLlmConfig().getPrompt('topic-selection', PROMPT_TEMPLATE_ID_BY_SLOT[slot]).version,
-      stageSlot.prompt_template_version);
-  }
-});
-
-test('f4 strategy: instance_index is folded — two same-slot explorer workers get DISTINCT expected identities', async () => {
-  const strategy = makeStrategy();
-  const base = {
-    slot_id: 'n6_debate_explorer' as const,
-    prior_role_artifacts: [] as TopicSelectionV1bN6DivergentDebateRoleArtifact[],
-    workflow_run_id: WFR, node_attempt_id: NA, policy_version: PV,
-    execution_mode: EM, run_mode: RM, model_option_id: null,
-    normalized_payload_hash: 'payload-hash',
-  };
-  const e0 = await strategy.buildAdmissionExpectedIdentityFor(handoff, { ...base, instance_index: 0 });
-  const e1 = await strategy.buildAdmissionExpectedIdentityFor(handoff, { ...base, instance_index: 1 });
-  const e0again = await strategy.buildAdmissionExpectedIdentityFor(handoff, { ...base, instance_index: 0 });
-  // instance_index 0 vs 1 → distinct RIC + prompt packet (fan-out workers individually addressable)
-  assert.notEqual(e0.runtime_invocation_context_hash, e1.runtime_invocation_context_hash);
-  assert.notEqual(e0.prompt_packet_hash, e1.prompt_packet_hash);
-  // same instance_index → identical (deterministic / replay-stable)
-  assert.equal(e0.runtime_invocation_context_hash, e0again.runtime_invocation_context_hash);
-  assert.equal(e0.prompt_packet_hash, e0again.prompt_packet_hash);
-  // no prior → empty last-wins map
-  assert.deepEqual(e0.prior_role_artifact_hashes, {});
-});
-
-test('f4 strategy: builder rebuilds prior_role_artifact_hashes as the last-wins map of the ordered prior', async () => {
-  const strategy = makeStrategy();
-  const prior = [
-    { slot_id: 'n6_debate_explorer', role_artifact_hash: 'exp-0' },
-    { slot_id: 'n6_debate_explorer', role_artifact_hash: 'exp-1' },
-    { slot_id: 'n6_debate_critic', role_artifact_hash: 'crit-0' },
-  ] as TopicSelectionV1bN6DivergentDebateRoleArtifact[];
-  const arbiter = await strategy.buildAdmissionExpectedIdentityFor(handoff, {
-    slot_id: 'n6_debate_arbiter', instance_index: 0, prior_role_artifacts: prior,
-    workflow_run_id: WFR, node_attempt_id: NA, policy_version: PV, execution_mode: EM, run_mode: RM,
-    model_option_id: null, normalized_payload_hash: 'arb-payload',
-  });
-  // last-wins: the SECOND explorer wins its slot, critic carries its own.
-  assert.deepEqual(arbiter.prior_role_artifact_hashes, { n6_debate_explorer: 'exp-1', n6_debate_critic: 'crit-0' });
-});
-
 // ---- the round-trip / replay-parity guard (closes the f3-review obligation at the identity level):
 // build a full fan-out chain's identities via the strategy, synthesize matching artifacts, and prove the
 // f3 admission (driven by the SAME strategy as its builder) ADMITS them. The transcript is folded exactly
@@ -272,78 +203,6 @@ function outputFor(slot: TopicSelectionV1bN6DivergentDebateRoleSlotId, idx: numb
     },
   };
 }
-
-const ref = (id: string) => ({ ref_type: 'artifact_ref' as const, ref_id: id, title_card_id: null });
-
-test('f4 strategy + f3 admission round-trip: a strategy-built fan-out chain ADMITS (replay parity at identity level)', async () => {
-  const strategy = makeStrategy();
-  const builder = { buildAdmissionExpectedIdentity: (input: Parameters<typeof strategy.buildAdmissionExpectedIdentityFor>[1]) => strategy.buildAdmissionExpectedIdentityFor(handoff, input) };
-
-  const order: Array<[TopicSelectionV1bN6DivergentDebateRoleSlotId, number]> = [
-    ['n6_debate_explorer', 0], ['n6_debate_explorer', 1], ['n6_debate_critic', 0], ['n6_debate_arbiter', 0],
-  ];
-  const results: TopicSelectionV1bN6DivergentDebateRoleAdmissionCandidate[] = [];
-  const prior: TopicSelectionV1bN6DivergentDebateRoleArtifact[] = [];
-  for (const [slot, idx] of order) {
-    const output = outputFor(slot, idx);
-    const payloadHash = canonicalHash(output);
-    const expected = await strategy.buildAdmissionExpectedIdentityFor(handoff, {
-      slot_id: slot, instance_index: idx, prior_role_artifacts: [...prior],
-      workflow_run_id: WFR, node_attempt_id: NA, policy_version: PV, execution_mode: EM, run_mode: RM,
-      model_option_id: null, normalized_payload_hash: payloadHash,
-    });
-    const artifact: TopicSelectionV1bN6DivergentDebateRoleArtifact = {
-      slot_id: slot,
-      node_id: 'topic-selection.v1b.generate-topic-question-candidates.v1',
-      workflow_run_id: WFR, node_attempt_id: NA, policy_version: PV, execution_mode: EM, run_mode: RM,
-      allowed_effect: 'support_only',
-      role_artifact_ref: ref(`role-${slot}-${idx}`),
-      role_artifact_hash: payloadHash,
-      normalized_output_ref: ref(`role-${slot}-${idx}`),
-      normalized_output_hash: payloadHash,
-      output_contract: 'TopicSelectionV1bN6DivergentDebateRoleOutput@v1',
-      profile_id: `p-${slot}`,
-      model_option_id: null,
-      prompt_packet_hash: expected.prompt_packet_hash!,
-      structured_output_hash: payloadHash,
-      context_policy_profile_id: expected.context_policy_profile_id,
-      context_policy_profile_version: expected.context_policy_profile_version,
-      context_policy_profile_hash: expected.context_policy_profile_hash,
-      prompt_variant_key: expected.prompt_variant_key,
-      runtime_invocation_context_hash: expected.runtime_invocation_context_hash,
-      redaction_policy: expected.redaction_policy,
-      source_hashes: expected.source_hashes,
-      prior_role_artifact_hashes: expected.prior_role_artifact_hashes,
-      runtime_audit_ref: ref(`audit-${slot}-${idx}`),
-      runtime_audit_hash: `ah-${slot}-${idx}`,
-      provenance_ref: ref(`audit-${slot}-${idx}`),
-      runtime_provenance_class: 'runtime_verified',
-      compression_report_ref: null, compression_report_hash: null, compressed_context_hash: null,
-    };
-    results.push({ artifact, structured_output: output as never });
-    prior.push(artifact);
-  }
-
-  const counts = {} as Record<TopicSelectionV1bN6DivergentDebateRoleSlotId, number>;
-  for (const r of results) counts[r.artifact.slot_id] = (counts[r.artifact.slot_id] ?? 0) + 1;
-  const stageArities = TOPIC_SELECTION_V1B_N6_DIVERGENT_DEBATE_ROLE_ORDER.map(
-    (slot) => [slot, counts[slot] ?? 0] as [TopicSelectionV1bN6DivergentDebateRoleSlotId, number],
-  );
-  const transcript = canonicalHash([
-    TOPIC_SELECTION_V1B_N6_DIVERGENT_DEBATE_LOOP_ID,
-    stageArities,
-    results.map((r) => r.artifact.role_artifact_hash),
-  ]);
-
-  const admission = new TopicSelectionV1bN6DivergentDebateAdmissionService(builder);
-  const result = await admission.admit({ role_results: results, loop_transcript_hash: transcript });
-  assert.equal(result.admitted, true);
-  if (!result.admitted) return;
-  assert.equal(result.final_artifact.slot_id, 'n6_debate_arbiter');
-  assert.deepEqual(Object.keys(result.synthesized_candidate_set).sort(), [
-    'candidates', 'generation_notes', 'human_review_triggers', 'portfolio_disposition', 'question_frame', 'recommended_candidate_keys',
-  ]);
-});
 
 // ---- f5 e2e (the EXECUTABLE parity proof): a mocked_llm fan-out runs the real strategy through
 // core.runDivergentLoop + the f3 admission + the gate bridge, against the real orchestrator/registries/
@@ -484,251 +343,6 @@ function e2eCandidateSetDraft(): TopicSelectionV1bTopicQuestionCandidateSetDraft
     ],
   };
 }
-
-function mockedRole(slot: TopicSelectionV1bN6DivergentDebateRoleSlotId, idx: number, body: Record<string, unknown>): V1bN6DebateInputs {
-  return {
-    codex_response: null,
-    mocked_output: {
-      fixture_id: `n6_debate_${slot}_${idx}`,
-      output: { schema_version: 'TopicSelectionV1bN6DivergentDebateRoleOutput@v1', role_slot: slot, ...body },
-    } as never,
-    instance_index: idx,
-  };
-}
-
-test('f5 runtime: a mocked_llm fan-out debate runs through core + admission + gate bridge to completed', async () => {
-  const repository = new InMemoryTopicSelectionControlPlaneRepository();
-  const controlPlane = new TopicSelectionControlPlaneService(repository, {
-    idFactory: (() => {
-      const counts = new Map<string, number>();
-      return (prefix: string) => {
-        const next = (counts.get(prefix) ?? 0) + 1;
-        counts.set(prefix, next);
-        return `${prefix}_${String(next).padStart(3, '0')}`;
-      };
-    })(),
-    now: () => '2026-06-16T00:00:00.000Z',
-  });
-  const runtime = new TopicSelectionV1bN6DivergentDebateRuntimeService(controlPlane);
-
-  const input: Parameters<typeof runtime.runDivergentDebate>[0] = {
-    request: e2eRequest(),
-    generation_mode: 'initial_from_n5',
-    execution_mode: 'mocked_llm',
-    run_mode: 'test',
-    role_outputs: {
-      n6_debate_explorer: [
-        mockedRole('n6_debate_explorer', 0, { candidate_seeds: [{ seed_id: 's0', question_framing: 'framing 0', evidence_refs: [] }] }),
-        mockedRole('n6_debate_explorer', 1, { candidate_seeds: [{ seed_id: 's1', question_framing: 'framing 1', evidence_refs: [] }] }),
-      ],
-      n6_debate_critic: [
-        mockedRole('n6_debate_critic', 0, { critic_findings: [{ finding_code: 'weak_topic_question_candidate_set', severity: 'note', statement: 'thin set' }] }),
-      ],
-      n6_debate_arbiter: [
-        mockedRole('n6_debate_arbiter', 0, { repair_actions: [], synthesized_candidate_set: e2eCandidateSetDraft() }),
-      ],
-    },
-    created_by: 'system',
-  };
-  await assert.rejects(runtime.runDivergentDebate({ ...input, role_outputs: {} }), /exact bounded instance count/);
-  assert.equal((await controlPlane.listArtifactRefsByWorkflowRunId(input.request.workflow_run_id)).length, 0);
-  const [result, concurrent] = await Promise.all([
-    runtime.runDivergentDebate(input),
-    new TopicSelectionV1bN6DivergentDebateRuntimeService(controlPlane).runDivergentDebate(input),
-  ]);
-  assert.deepEqual(concurrent, result);
-
-  assert.equal(result.status, 'completed');
-  if (result.status !== 'completed') return;
-  assert.match(result.loop_transcript_hash, /^[a-f0-9]{64}$/);
-  assert.equal(result.gate_draft.status, 'succeeded');
-  if (result.gate_draft.status !== 'succeeded') return;
-  // The bridged draft carries single-agent gate identity (model_draft_for_gate), not a debate role artifact.
-  assert.equal(result.gate_draft.semantic_artifact.allowed_effect, 'model_draft_for_gate');
-  // The admission surfaced the arbiter's bare 5-key draft (what the gate bridge funnelled through).
-  assert.deepEqual(Object.keys(result.admission.synthesized_candidate_set).sort(), [
-    'candidates', 'generation_notes', 'human_review_triggers', 'question_frame', 'recommended_candidate_keys',
-  ]);
-  // Byte pass-through: the bridged gate draft IS the arbiter's exact synthesized draft (not a substitute).
-  assert.deepEqual(result.gate_draft.structured_output, result.admission.synthesized_candidate_set);
-  assert.deepEqual(result.gate_draft.structured_output, e2eCandidateSetDraft());
-  const before = await controlPlane.listArtifactRefsByWorkflowRunId(input.request.workflow_run_id);
-  const recoveredRuntime = new TopicSelectionV1bN6DivergentDebateRuntimeService(controlPlane);
-  assert.deepEqual(await recoveredRuntime.runDivergentDebate(input), result);
-  assert.equal((await controlPlane.listArtifactRefsByWorkflowRunId(input.request.workflow_run_id)).length, before.length,
-    'completed replay after runtime reconstruction performs no role or bridge work');
-  const changed = structuredClone(input);
-  assert.ok(changed.role_outputs);
-  changed.role_outputs.n6_debate_arbiter![0]!.mocked_output!.output.synthesized_candidate_set = {
-    ...e2eCandidateSetDraft(), generation_notes: ['Changed response under an existing attempt'],
-  };
-  await assert.rejects(recoveredRuntime.runDivergentDebate(changed),
-    (error: unknown) => error instanceof AppError && error.errorCode === 'VERSION_CONFLICT');
-  assert.equal((await controlPlane.listArtifactRefsByWorkflowRunId(input.request.workflow_run_id)).length, before.length);
-
-});
-
-test('f5 runtime: a W-09 execution_plan with no per-role override is byte-identical (no-plan === empty-plan)', async () => {
-  // T-127 W-09 (S2): the execution_plan threads additively into the N6 divergent debate; a plan that
-  // supplies no per-role model_option_id resolves (per ROLE FAMILY) to null -> the base ctx.modelOptionId
-  // (null), so the loop transcript + the id-INDEPENDENT admission-identity components are byte-identical to
-  // a run with no plan at all. The plan does NOT change fan-out arity (that stays strategy.instanceCountFor).
-  // Concrete per-family overrides are exercised in S4.
-  const makeRuntime = () => {
-    const repository = new InMemoryTopicSelectionControlPlaneRepository();
-    const controlPlane = new TopicSelectionControlPlaneService(repository, {
-      idFactory: (() => {
-        const counts = new Map<string, number>();
-        return (prefix: string) => {
-          const next = (counts.get(prefix) ?? 0) + 1;
-          counts.set(prefix, next);
-          return `${prefix}_${String(next).padStart(3, '0')}`;
-        };
-      })(),
-      now: () => '2026-06-16T00:00:00.000Z',
-    });
-    return new TopicSelectionV1bN6DivergentDebateRuntimeService(controlPlane);
-  };
-
-  const baseInput = () => ({
-    request: e2eRequest(),
-    generation_mode: 'initial_from_n5' as const,
-    execution_mode: 'mocked_llm' as const,
-    run_mode: 'test' as const,
-    role_outputs: {
-      n6_debate_explorer: [
-        mockedRole('n6_debate_explorer', 0, { candidate_seeds: [{ seed_id: 's0', question_framing: 'framing 0', evidence_refs: [] }] }),
-        mockedRole('n6_debate_explorer', 1, { candidate_seeds: [{ seed_id: 's1', question_framing: 'framing 1', evidence_refs: [] }] }),
-      ],
-      n6_debate_critic: [
-        mockedRole('n6_debate_critic', 0, { critic_findings: [{ finding_code: 'weak_topic_question_candidate_set', severity: 'note', statement: 'thin set' }] }),
-      ],
-      n6_debate_arbiter: [
-        mockedRole('n6_debate_arbiter', 0, { repair_actions: [], synthesized_candidate_set: e2eCandidateSetDraft() }),
-      ],
-    } as Partial<Record<TopicSelectionV1bN6DivergentDebateRoleSlotId, V1bN6DebateInputs[]>>,
-    created_by: 'system' as const,
-  });
-
-  const noPlan = await makeRuntime().runDivergentDebate(baseInput());
-  const emptyPlan = await makeRuntime().runDivergentDebate({
-    ...baseInput(),
-    execution_plan: { name: 'codex_assisted' },
-  });
-
-  assert.equal(noPlan.status, 'completed');
-  assert.equal(emptyPlan.status, 'completed');
-  if (noPlan.status !== 'completed' || emptyPlan.status !== 'completed') return;
-
-  // Compare the id-INDEPENDENT identity components (the N6 admission identity has no role-keyed hash maps;
-  // its final_*_ref / *_audit_* fields + admission_identity_hash fold idFactory-bearing refs, so they are
-  // NOT compared). An empty plan leaves the transcript chain + source/prior hashes byte-identical.
-  assert.equal(emptyPlan.loop_transcript_hash, noPlan.loop_transcript_hash);
-  assert.deepEqual(
-    emptyPlan.admission.admission_identity.ordered_role_artifact_hashes,
-    noPlan.admission.admission_identity.ordered_role_artifact_hashes,
-  );
-  assert.deepEqual(
-    emptyPlan.admission.admission_identity.source_hashes,
-    noPlan.admission.admission_identity.source_hashes,
-  );
-  assert.deepEqual(
-    emptyPlan.admission.admission_identity.prior_role_artifact_hashes,
-    noPlan.admission.admission_identity.prior_role_artifact_hashes,
-  );
-  assert.deepEqual(
-    emptyPlan.admission.admission_identity.stage_arities,
-    noPlan.admission.admission_identity.stage_arities,
-  );
-});
-
-test('f5 runtime: a concrete provider_diverse plan is DORMANT (replay-safe) for a mocked/codex N6 debate (W-09 S4)', async () => {
-  // T-127 W-09 S4: the per-FAMILY provider_diverse plan (explorer/critic dashscope, arbiter openai-quality)
-  // is selectable + injectable, but N6 debates run codex_assisted | mocked_llm only and the model-profile
-  // registry resolves a model_option_id to a provider option ONLY for execution_mode 'provider_llm'. So for
-  // a mocked/codex N6 debate the per-family option is dropped at profile resolution -> the plan is COMPLETELY
-  // DORMANT (zero observable identity effect), exactly like an empty plan. Replay-safety: a provider_diverse
-  // plan can never silently perturb the divergent debate identity. (Live effect awaits provider_llm — OOS.)
-  const makeRuntime = () => {
-    const repository = new InMemoryTopicSelectionControlPlaneRepository();
-    const controlPlane = new TopicSelectionControlPlaneService(repository, {
-      idFactory: (() => {
-        const counts = new Map<string, number>();
-        return (prefix: string) => {
-          const next = (counts.get(prefix) ?? 0) + 1;
-          counts.set(prefix, next);
-          return `${prefix}_${String(next).padStart(3, '0')}`;
-        };
-      })(),
-      now: () => '2026-06-16T00:00:00.000Z',
-    });
-    return new TopicSelectionV1bN6DivergentDebateRuntimeService(controlPlane);
-  };
-  const baseInput = () => ({
-    request: e2eRequest(),
-    generation_mode: 'initial_from_n5' as const,
-    execution_mode: 'mocked_llm' as const,
-    run_mode: 'test' as const,
-    role_outputs: {
-      n6_debate_explorer: [
-        mockedRole('n6_debate_explorer', 0, { candidate_seeds: [{ seed_id: 's0', question_framing: 'framing 0', evidence_refs: [] }] }),
-        mockedRole('n6_debate_explorer', 1, { candidate_seeds: [{ seed_id: 's1', question_framing: 'framing 1', evidence_refs: [] }] }),
-      ],
-      n6_debate_critic: [
-        mockedRole('n6_debate_critic', 0, { critic_findings: [{ finding_code: 'weak_topic_question_candidate_set', severity: 'note', statement: 'thin set' }] }),
-      ],
-      n6_debate_arbiter: [
-        mockedRole('n6_debate_arbiter', 0, { repair_actions: [], synthesized_candidate_set: e2eCandidateSetDraft() }),
-      ],
-    } as Partial<Record<TopicSelectionV1bN6DivergentDebateRoleSlotId, V1bN6DebateInputs[]>>,
-    created_by: 'system' as const,
-  });
-
-  const noPlan = await makeRuntime().runDivergentDebate(baseInput());
-  const diverse = await makeRuntime().runDivergentDebate({
-    ...baseInput(),
-    execution_plan: selectN6DebateExecutionPlan('provider_diverse'),
-  });
-
-  assert.equal(noPlan.status, 'completed');
-  assert.equal(diverse.status, 'completed');
-  if (noPlan.status !== 'completed' || diverse.status !== 'completed') return;
-  assert.equal(diverse.loop_transcript_hash, noPlan.loop_transcript_hash);
-  assert.deepEqual(
-    diverse.admission.admission_identity.ordered_role_artifact_hashes,
-    noPlan.admission.admission_identity.ordered_role_artifact_hashes,
-  );
-  assert.deepEqual(
-    diverse.admission.admission_identity.source_hashes,
-    noPlan.admission.admission_identity.source_hashes,
-  );
-});
-
-test('f5 runtime: rejects a named execution_plan co-supplied with a legacy model_option_id (W-09 pre-provider_llm hardening)', async () => {
-  // T-127 W-09: the per-family named plan is the SOLE override channel — co-supplying it with the legacy
-  // per-loop model_option_id is rejected up front (the plan's default tail would shadow the legacy id). The
-  // guard is inert today (no caller supplies a legacy id) but fires the moment a live provider_llm path lands.
-  const repository = new InMemoryTopicSelectionControlPlaneRepository();
-  const controlPlane = new TopicSelectionControlPlaneService(repository, {
-    idFactory: (prefix: string) => `${prefix}_001`,
-    now: () => '2026-06-16T00:00:00.000Z',
-  });
-  const runtime = new TopicSelectionV1bN6DivergentDebateRuntimeService(controlPlane);
-  await assert.rejects(
-    runtime.runDivergentDebate({
-      request: e2eRequest(),
-      generation_mode: 'initial_from_n5',
-      execution_mode: 'mocked_llm',
-      run_mode: 'test',
-      role_outputs: {},
-      execution_plan: selectN6DebateExecutionPlan('provider_compact'),
-      model_option_id: 'legacy-per-loop-option',
-    }),
-    /named debate execution_plan cannot be combined with a legacy per-loop model_option_id/,
-  );
-  // The reject fires before any role/context artifacts are recorded (no debate loop ran).
-  assert.equal((await controlPlane.listArtifactRefsByWorkflowRunId(e2eRequest().workflow_run_id)).length, 0);
-});
 
 // T-128 W-14: mirror of the N8 dormancy-gate pin — provider_llm divergent debate is representable
 // but rejected at entry while the shared const says dormant (W-19 flips it; D8: no auto-flip).

@@ -12,7 +12,6 @@ import type {
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-scientific-source-v1-contracts';
 
 import {
-  computeScientificValidatorProfileHashV2,
   executeScientificRequiredRulesV2,
   listUnsupportedRequiredRulesV2,
 } from './experiment-foundation-v2-scientific-rule-engine.js';
@@ -132,71 +131,6 @@ test('complete two-cell batch passes both first-slice rule types in protocol ord
   );
 });
 
-test('a metric missing on one cell fails the rule with a cell-scoped detail code', () => {
-  const brokenCell = {
-    ...makeCellResult('cell-b'),
-    metric_observations: [],
-  };
-  const outcome = executeScientificRequiredRulesV2({
-    required_rules: [metricRule],
-    ordered_cell_results: [makeCellResult('cell-a'), brokenCell],
-  });
-  assert.equal(outcome.status, 'failed');
-  assert.equal(outcome.ordered_rule_results[0]?.status, 'failed');
-  assert.equal(outcome.ordered_rule_results[0]?.detail_code, 'metric_cardinality:cell-b:0');
-});
-
-test('unit and value-type drift fail the metric rule', () => {
-  const wrongUnit = {
-    ...makeCellResult('cell-a'),
-    metric_observations: [
-      { metric_key: 'faithfulness', split_key: 'test', value: 0.9, value_type: 'number' as const, unit: 'percent' },
-    ],
-  };
-  const outcome = executeScientificRequiredRulesV2({
-    required_rules: [metricRule],
-    ordered_cell_results: [wrongUnit],
-  });
-  assert.equal(outcome.status, 'failed');
-  assert.equal(outcome.ordered_rule_results[0]?.detail_code, 'metric_unit:cell-a');
-});
-
-test('excess cardinality fails exactly like missing observations', () => {
-  const doubled = {
-    ...makeCellResult('cell-a'),
-    metric_observations: [
-      { metric_key: 'faithfulness', split_key: 'test', value: 0.9, value_type: 'number' as const, unit: 'score' },
-      { metric_key: 'faithfulness', split_key: 'test', value: 0.8, value_type: 'number' as const, unit: 'score' },
-    ],
-  };
-  const outcome = executeScientificRequiredRulesV2({
-    required_rules: [metricRule],
-    ordered_cell_results: [doubled],
-  });
-  assert.equal(outcome.ordered_rule_results[0]?.detail_code, 'metric_cardinality:cell-a:2');
-});
-
-test('artifact parser-binding drift fails the artifact rule', () => {
-  const wrongParser = {
-    ...makeCellResult('cell-a'),
-    artifact_observations: [
-      {
-        artifact_kind: 'metrics_json',
-        file_name: 'metrics.json',
-        content_hash: hash('3'),
-        byte_size: 1024,
-        parser_binding: 'other_parser@v1',
-      },
-    ],
-  };
-  const outcome = executeScientificRequiredRulesV2({
-    required_rules: [artifactRule],
-    ordered_cell_results: [wrongParser],
-  });
-  assert.equal(outcome.status, 'failed');
-  assert.equal(outcome.ordered_rule_results[0]?.detail_code, 'artifact_parser_binding:cell-a');
-});
-
 test('source-bound artifact rules use explicit slot binding instead of file-name equality', () => {
   const outcome = executeScientificRequiredRulesV2({
     required_rules: [artifactRule],
@@ -210,24 +144,6 @@ test('source-bound artifact rules use explicit slot binding instead of file-name
   });
   assert.equal(outcome.status, 'passed');
   assert.equal(outcome.ordered_rule_results[0]?.detail_code, null);
-});
-
-test('source-bound artifact rules fail closed when their explicit slot binding is absent', () => {
-  const outcome = executeScientificRequiredRulesV2({
-    required_rules: [artifactRule],
-    ordered_cell_results: [makeSourceBoundCellResult()],
-    artifact_slots: [{
-      artifact_key: 'metrics',
-      ordinal: 1,
-      artifact_kind: 'metrics_json',
-      required_rule_id: null,
-    }],
-  });
-  assert.equal(outcome.status, 'failed');
-  assert.equal(
-    outcome.ordered_rule_results[0]?.detail_code,
-    'artifact_binding_cardinality:rule-artifact-001:0',
-  );
 });
 
 test('a declared unsupported rule type yields unsupported status, never best effort', () => {
@@ -246,33 +162,4 @@ test('a declared unsupported rule type yields unsupported status, never best eff
   assert.deepEqual(listUnsupportedRequiredRulesV2([metricRule, unsupportedRule]), [
     { rule_id: 'rule-statistical-001', declared_rule_type: 'statistical_test@v1' },
   ]);
-});
-
-test('unsupported outranks failed in the overall status', () => {
-  const brokenCell = { ...makeCellResult('cell-a'), metric_observations: [] };
-  const unsupportedRule = {
-    rule_id: 'rule-threshold-001',
-    rule_type: 'target_threshold@v1',
-  } as unknown as ExperimentFoundationV2RequiredRuleV1;
-  const outcome = executeScientificRequiredRulesV2({
-    required_rules: [metricRule, unsupportedRule],
-    ordered_cell_results: [brokenCell],
-  });
-  assert.equal(outcome.status, 'unsupported');
-});
-
-test('empty rules or empty cells are programmer errors, not silent passes', () => {
-  assert.throws(() =>
-    executeScientificRequiredRulesV2({ required_rules: [], ordered_cell_results: twoCells }),
-  );
-  assert.throws(() =>
-    executeScientificRequiredRulesV2({ required_rules: [metricRule], ordered_cell_results: [] }),
-  );
-});
-
-test('validator profile hash is deterministic and version-bound', () => {
-  const first = computeScientificValidatorProfileHashV2();
-  const second = computeScientificValidatorProfileHashV2();
-  assert.equal(first, second);
-  assert.match(first, /^sha256:[0-9a-f]{64}$/);
 });

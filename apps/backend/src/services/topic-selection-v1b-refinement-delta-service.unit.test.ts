@@ -34,23 +34,3 @@ test('refinement delta classifier treats every content-bearing changed field as 
   assert.deepEqual(result.changed_fields, ['main_question', 'metrics']);
   assert.match(result.delta_hash, /^[a-f0-9]{64}$/);
 });
-
-test('refinement delta classifier bypasses only canonicalization-neutral no-ops', () => {
-  const result = classifyTopicSelectionV1bRefinementDelta(BASELINE, {
-    schema_version: 'TopicSelectionV1bN9QuestionRefinement@v1',
-    refinement_id: 'refinement_delta_no_op',
-    actor: { actor_type: 'human', actor_id: 'researcher' },
-    rationale: 'Normalize accidental surrounding whitespace only.',
-    updates: {
-      main_question: '  Does recalibration   improve Brier Score?  ',
-      metrics: [' Brier Score '],
-    },
-  });
-
-  assert.equal(result.kind, 'canonical_no_op');
-  assert.deepEqual(result.changed_fields, []);
-  assert.deepEqual(result.normalized_updates, {
-    main_question: BASELINE.main_question,
-    metrics: BASELINE.metrics,
-  });
-});

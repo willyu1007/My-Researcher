@@ -30,8 +30,7 @@ jobs:
   backend-checks:
     name: Backend Checks
     runs-on: ubuntu-latest
-    # Full backend suite runs ~206 test files serially on the 2-core runner
-    # (node --test concurrency = cores-1); 20 min was not enough (run 29679363684)
+    # Keep the existing runner/time budget; the retained core also executes native DB checks.
     timeout-minutes: 40
     services:
       postgres:
@@ -69,6 +68,12 @@ jobs:
 
       - name: Shared typecheck
         run: pnpm --filter @paper-engineering-assistant/shared typecheck
+
+      - name: Shared contract core
+        run: pnpm --filter @paper-engineering-assistant/shared test
+
+      - name: Python workload evaluation core
+        run: python3 -B -m unittest discover -s workloads/hf-ag-news-lora-canary -p test_entrypoint.py
 
       - name: Backend typecheck
         run: pnpm --filter @paper-engineering-assistant/backend typecheck

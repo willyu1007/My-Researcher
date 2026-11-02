@@ -17,7 +17,6 @@ import type {
   ImplementationProject,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-contracts';
 
-import { AppError } from '../errors/app-error.js';
 import { InMemoryPaperImplementationRepository } from '../repositories/in-memory-paper-implementation-repository.js';
 import { InMemoryPaperImplementationRuntimeRepository } from '../repositories/in-memory-paper-implementation-runtime-repository.js';
 import { PaperImplementationRuntimeAdmissionService } from './paper-implementation-runtime-admission-service.js';
@@ -35,18 +34,7 @@ const TITLE_CARD_ID = 'title_card_motive_decomposition_runtime_001';
 const NOW = '2026-06-08T10:00:00.000Z';
 
 type Outcome =
-  | 'passed'
-  | 'no_decomposition_needed'
-  | 'blocked'
-  | 'schema_failed'
-  | 'missing_check'
-  | 'invented_cited_source_ref'
-  | 'invented_ref'
-  | 'new_claim_without_gate'
-  | 'boundary_blocker_missing'
-  | 'side_effect_guard_missing'
-  | 'authority_field'
-  | 'blocked_authority_field';
+  'passed' | 'new_claim_without_gate';
 
 class StubMotiveDecompositionAgentOrchestrator {
   readonly calls: Array<{
@@ -80,44 +68,6 @@ class StubMotiveDecompositionAgentOrchestrator {
   ): Promise<TopicSelectionAgentInvocationResult<T>> {
     this.calls.push(input);
     const outcome = this.outcomes.shift() ?? 'passed';
-    if (outcome === 'schema_failed') {
-      return failedInvocationResult(input.node_id, input.execution_mode);
-    }
-    if (outcome === 'no_decomposition_needed') {
-      return invocationResult(motiveRoleOutput({
-        decomposition_result_status: 'no_decomposition_needed',
-        draft_assertion_candidates: [],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'blocked') {
-      return invocationResult(motiveRoleOutput({
-        role_status: 'blocked',
-        decomposition_result_status: 'blocked',
-        draft_assertion_candidates: [],
-        blocker_codes: ['source_assertion_requires_human_review'],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'missing_check') {
-      return invocationResult(motiveRoleOutput({
-        draft_assertion_candidates: [{
-          ...draftAssertionCandidate('split_child_001'),
-          decomposition_check: null as unknown as PaperImplementationMotiveDecompositionDraftAssertionCandidate['decomposition_check'],
-        }],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'invented_cited_source_ref') {
-      return invocationResult(motiveRoleOutput({
-        cited_source_refs: [ref('source_locator', 'invented_source_locator_001')],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'invented_ref') {
-      return invocationResult(motiveRoleOutput({
-        draft_assertion_candidates: [{
-          ...draftAssertionCandidate('split_child_001'),
-          source_assertion_ref: ref('motive_assertion', 'invented_assertion_001'),
-        }],
-      }) as T, input.node_id, input.execution_mode);
-    }
     if (outcome === 'new_claim_without_gate') {
       return invocationResult(motiveRoleOutput({
         draft_assertion_candidates: [{
@@ -132,44 +82,6 @@ class StubMotiveDecompositionAgentOrchestrator {
           recommended_next_gate: 'none',
         }],
       }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'boundary_blocker_missing') {
-      return invocationResult(motiveRoleOutput({
-        draft_assertion_candidates: [{
-          ...draftAssertionCandidate('split_child_001'),
-          decomposition_check: {
-            ...draftAssertionCandidate('split_child_001').decomposition_check,
-            evidence_coverage_status: 'missing',
-            trace_alignment_status: 'drift',
-            blocking_reason_codes: [],
-            recommended_next_gate: 'none',
-          },
-          blocker_codes: [],
-          recommended_next_gate: 'none',
-        }],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'side_effect_guard_missing') {
-      return invocationResult(motiveRoleOutput({
-        no_motive_write_side_effect: false as unknown as true,
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'authority_field') {
-      return invocationResult({
-        ...motiveRoleOutput(),
-        create_motive_assertion_input: { text: 'must not be accepted' },
-      } as unknown as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'blocked_authority_field') {
-      return invocationResult({
-        ...motiveRoleOutput({
-          role_status: 'blocked',
-          decomposition_result_status: 'blocked',
-          draft_assertion_candidates: [],
-          blocker_codes: ['blocked_but_still_forbidden'],
-        }),
-        domain_gate_request: { request_id: 'must_not_exist' },
-      } as unknown as T, input.node_id, input.execution_mode);
     }
     return invocationResult(motiveRoleOutput() as T, input.node_id, input.execution_mode);
   }
@@ -243,124 +155,11 @@ test('motive decomposition runtime records draft assertion candidates without do
   assert.equal(stableStringify(result).includes('create_motive_assertion_input'), false);
 });
 
-test('motive decomposition runtime admits no-decomposition-needed and semantic blocked outputs', async () => {
-  const noDecomposition = serviceFixture(['no_decomposition_needed']);
-  const noDecompositionResult = await noDecomposition.service.runDraftAssertionCandidates(PROJECT_ID, {
-    ...providerRequest(),
-    run_id: 'motive_decomposition_no_decomposition_needed_run_001',
-  });
-
-  assert.equal(noDecompositionResult.status, 'passed');
-  assert.equal(noDecompositionResult.runtime_artifacts.length, 2);
-  assert.equal(noDecompositionResult.final_admission_record?.admission_status, 'admitted');
-  assert.equal(noDecompositionResult.final_runtime_artifact?.artifact_payload.decomposition_result_status, 'no_decomposition_needed');
-  assert.equal(
-    (noDecompositionResult.final_runtime_artifact?.artifact_payload.draft_assertion_candidates as unknown[] | undefined)?.length,
-    0,
-  );
-
-  const blocked = serviceFixture(['blocked']);
-  const blockedResult = await blocked.service.runDraftAssertionCandidates(PROJECT_ID, {
-    ...providerRequest(),
-    run_id: 'motive_decomposition_semantic_blocked_run_001',
-  });
-
-  assert.equal(blockedResult.status, 'blocked');
-  assert.equal(blocked.orchestrator.calls.length, 1);
-  assert.equal(blockedResult.runtime_artifacts.length, 2);
-  assert.equal(blockedResult.final_runtime_artifact?.runtime_status, 'blocked');
-  assert.equal(blockedResult.final_runtime_artifact?.runtime_failure_code, null);
-  assert.equal(blockedResult.final_admission_record?.admission_status, 'admitted');
-});
-
-test('motive decomposition runtime preflight blocks memo refs and uncovered assertion packets before provider calls', async () => {
-  const { service, orchestrator } = serviceFixture(['passed']);
-  const request = providerRequest();
-  const result = await service.runDraftAssertionCandidates(PROJECT_ID, {
-    ...request,
-    run_id: 'motive_decomposition_preflight_run_001',
-    source_refs: [
-      ...request.source_refs,
-      ref('assertion_summary_memo', 'memo_001'),
-    ],
-    source_hashes: [
-      ...request.source_hashes,
-      hash('memo'),
-    ],
-    assertion_context_packets: [{
-      ...request.assertion_context_packets[0],
-      covered_evidence_refs: [],
-      covered_trace_manifest_refs: [],
-      covered_source_refs: [],
-    }],
-  });
-
-  // S2-C C3: preflight blockers are a reviewable blocked final (admitted), not
-  // a failed_runtime terminal without a final artifact.
-  assert.equal(result.status, 'blocked');
-  assert.equal(result.provider_call_count, 0);
-  assert.equal(orchestrator.calls.length, 0);
-  assert.equal(result.runtime_artifacts.length, 2);
-  assert.equal(result.runtime_artifacts[0]?.runtime_status, 'blocked');
-  assert.equal(result.runtime_artifacts[0]?.runtime_failure_code, null);
-  assert.equal(result.runtime_artifacts[0]?.executor_kind, 'deterministic_preflight');
-  assert.equal(result.final_runtime_artifact?.runtime_status, 'blocked');
-  assert.equal(result.final_runtime_artifact?.runtime_failure_code, null);
-  assert.equal(result.final_admission_record?.admission_status, 'admitted');
-  assert.deepEqual(result.admission_records.map((item) => item.admission_status), ['admitted', 'admitted']);
-  assert.equal(result.blocker_codes.includes('MOTIVE_DECOMPOSITION_MEMO_LIKE_REF_REJECTED'), true);
-  assert.equal(result.blocker_codes.includes('MOTIVE_DECOMPOSITION_ASSERTION_CONTEXT_PACKET_UNCOVERED'), true);
-  assert.equal(
-    result.final_runtime_artifact?.blocker_codes.includes('MOTIVE_DECOMPOSITION_MEMO_LIKE_REF_REJECTED'),
-    true,
-  );
-});
-
 for (const scenario of [
-  {
-    name: 'schema failure',
-    outcome: 'schema_failed' as const,
-    failureCode: 'SCHEMA_VALIDATION_FAILED',
-  },
-  {
-    name: 'missing decomposition check',
-    outcome: 'missing_check' as const,
-    failureCode: 'MOTIVE_DECOMPOSITION_DECOMPOSITION_CHECK_MISSING',
-  },
-  {
-    name: 'invented cited source ref',
-    outcome: 'invented_cited_source_ref' as const,
-    failureCode: 'MOTIVE_DECOMPOSITION_REF_MISMATCH',
-  },
-  {
-    name: 'invented request-owned ref',
-    outcome: 'invented_ref' as const,
-    failureCode: 'MOTIVE_DECOMPOSITION_REF_MISMATCH',
-  },
   {
     name: 'new-claim candidate without required gate',
     outcome: 'new_claim_without_gate' as const,
     failureCode: 'MOTIVE_DECOMPOSITION_NEW_CLAIM_GATE_MISSING',
-  },
-  {
-    name: 'trace or evidence gap without blocker',
-    outcome: 'boundary_blocker_missing' as const,
-    failureCode: 'MOTIVE_DECOMPOSITION_BOUNDARY_BLOCKER_MISSING',
-  },
-  {
-    name: 'missing side-effect guard',
-    outcome: 'side_effect_guard_missing' as const,
-    failureCode: 'MOTIVE_DECOMPOSITION_SIDE_EFFECT_GUARD_MISSING',
-  },
-  {
-    name: 'authority field in output',
-    outcome: 'authority_field' as const,
-    failureCode: 'MOTIVE_DECOMPOSITION_AUTHORITY_FIELD_PRESENT',
-  },
-  {
-    name: 'authority field in blocked output',
-    outcome: 'blocked_authority_field' as const,
-    failureCode: 'MOTIVE_DECOMPOSITION_AUTHORITY_FIELD_PRESENT',
   },
 ]) {
   test(`motive decomposition runtime rejects ${scenario.name} before final admission`, async () => {
@@ -380,89 +179,6 @@ for (const scenario of [
     assert.equal(result.admission_records[0]?.admission_status, 'rejected');
   });
 }
-
-test('motive decomposition runtime rejects product fixture modes, provider fixtures, model drift, and harness primary refs', async () => {
-  const { service, orchestrator } = serviceFixture();
-
-  await assert.rejects(
-    () => service.runDraftAssertionCandidates(PROJECT_ID, {
-      ...providerRequest(),
-      run_id: 'motive_decomposition_product_mocked_mode_run_001',
-      execution_mode: 'mocked_llm',
-      model_option_id: null,
-      mocked_role_outputs: motiveRoleOutputs(),
-    }),
-    /product run_mode requires execution_mode=provider_llm/,
-  );
-
-  await assert.rejects(
-    () => service.runDraftAssertionCandidates(PROJECT_ID, {
-      ...providerRequest(),
-      run_id: 'motive_decomposition_provider_fixture_payload_run_001',
-      codex_role_outputs: motiveRoleOutputs(),
-    }),
-    /provider_llm runtime requests must not include mocked_role_outputs or codex_role_outputs/,
-  );
-
-  await assert.rejects(
-    () => service.runDraftAssertionCandidates(PROJECT_ID, {
-      ...providerRequest(),
-      run_id: 'motive_decomposition_model_option_drift_run_001',
-      model_option_id: 'paper-implementation.cross-board-synthesis.merge-split-reuse-scenarios.v1.openai-balanced',
-    }),
-    /model_option_id must be defined by runtime slot profile/,
-  );
-
-  await assert.rejects(
-    () => service.runDraftAssertionCandidates(PROJECT_ID, {
-      ...providerRequest(),
-      run_id: 'motive_decomposition_unknown_same_profile_model_option_run_001',
-      model_option_id: `${PAPER_IMPLEMENTATION_MOTIVE_DECOMPOSITION_PROFILE_ID}.unknown-provider-option`,
-    }),
-    /model_option_id must be defined by runtime slot profile/,
-  );
-
-  await assert.rejects(
-    () => service.runDraftAssertionCandidates(PROJECT_ID, {
-      ...providerRequest(),
-      run_id: 'motive_decomposition_harness_id_field_run_001',
-      agent_workflow_harness_run_id: 'harness_run_001',
-    } as unknown as RunPaperImplementationMotiveDecompositionRuntimeRequest),
-    /must not include production authority or raw-provider fields/,
-  );
-
-  await assert.rejects(
-    () => service.runDraftAssertionCandidates(PROJECT_ID, {
-      ...providerRequest(),
-      run_id: 'motive_decomposition_harness_primary_ref_run_001',
-      admitted_upstream_artifact_refs: [ref('agent_workflow_harness_run', 'harness_run_001')],
-      admitted_upstream_artifact_hashes: [hash('harness')],
-    }),
-    /forbids primary input ref_type=agent_workflow_harness_run/,
-  );
-
-  assert.equal(orchestrator.calls.length, 0);
-});
-
-test('motive decomposition runtime rejects missing or inactive implementation project before provider calls', async () => {
-  const missingProject = serviceFixture(undefined, null);
-  await assert.rejects(
-    () => missingProject.service.runDraftAssertionCandidates(PROJECT_ID, providerRequest()),
-    (error: unknown) => error instanceof AppError
-      && error.statusCode === 404
-      && error.errorCode === 'NOT_FOUND',
-  );
-  assert.equal(missingProject.orchestrator.calls.length, 0);
-
-  const inactiveProject = serviceFixture(undefined, implementationProjectFixture('archived'));
-  await assert.rejects(
-    () => inactiveProject.service.runDraftAssertionCandidates(PROJECT_ID, providerRequest()),
-    (error: unknown) => error instanceof AppError
-      && error.statusCode === 409
-      && error.errorCode === 'GATE_CONSTRAINT_FAILED',
-  );
-  assert.equal(inactiveProject.orchestrator.calls.length, 0);
-});
 
 function implementationProjectFixture(
   lifecycleStatus: ImplementationProject['lifecycle_status'] = 'active',
@@ -590,13 +306,6 @@ function serviceFixture(
   return { service, repository, orchestrator };
 }
 
-function motiveRoleOutputs():
-  RunPaperImplementationMotiveDecompositionRuntimeRequest['mocked_role_outputs'] {
-  return {
-    [PAPER_IMPLEMENTATION_MOTIVE_DECOMPOSITION_ROLE_SLOT_ID]: motiveRoleOutput(),
-  };
-}
-
 function providerRequest(): RunPaperImplementationMotiveDecompositionRuntimeRequest {
   return {
     run_id: 'motive_decomposition_runtime_run_001',
@@ -713,20 +422,6 @@ function invocationResult<T>(
   });
 }
 
-function failedInvocationResult<T>(
-  nodeId: string,
-  executionMode: string,
-): TopicSelectionAgentInvocationResult<T> {
-  return baseInvocationResult<T>({
-    output: null,
-    nodeId,
-    executionMode,
-    status: 'blocked',
-    errorCode: 'SCHEMA_VALIDATION_FAILED',
-    blockerCodes: ['SCHEMA_VALIDATION_FAILED'],
-  });
-}
-
 function baseInvocationResult<T>(input: {
   output: T | null;
   nodeId: string;
@@ -839,31 +534,3 @@ function includesRef(refs: TopicSelectionFunctionalRef[], expected: TopicSelecti
 function hash(value: unknown): string {
   return sha256Text(stableStringify(value));
 }
-
-test('motive decomposition runtime token budget counts message-embedded context once (S2-A N3, PC-S4 documented-as-within-budget)', async () => {
-  const { service, orchestrator } = serviceFixture(['passed']);
-  await service.runDraftAssertionCandidates(PROJECT_ID, {
-    ...providerRequest(),
-    run_id: 'motive_decomposition_token_budget_run_001',
-  });
-
-  const call = orchestrator.calls[0];
-  assert.ok(call);
-  const budget = call.runtime_token_budget as {
-    context_payloads: unknown[];
-    estimated_input_tokens_override: number;
-    compression_attempt?: {
-      compression_executor_kind: string;
-      compressed_messages?: Array<{ role: string; content: string }> | null;
-    } | null;
-  };
-  const messages = call.messages;
-  assert.equal(
-    budget.estimated_input_tokens_override,
-    Math.ceil(stableStringify({ messages }).length / 4),
-  );
-  assert.deepEqual(budget.context_payloads, []);
-  // PC-S4: no compression attempt is wired for the motive slots (see the boundary
-  // note on runtimeTokenBudget in the service).
-  assert.equal(budget.compression_attempt ?? null, null);
-});

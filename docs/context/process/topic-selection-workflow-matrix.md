@@ -1,5 +1,7 @@
 # Topic-Selection Workflow Matrix (SSOT)
 
+自动化证据以 [test-retention.md](test-retention.md) 为准；`covered_scenarios` 表示产品场景归属，不代表所有节点/执行模式/错误排列都被持续测试。
+
 ## Purpose & Ownership
 - 本文件是 topic-selection 全链（resource-sampling → v1a → v1b → v1c → downstream）节点分类的**唯一语义入口（SSOT）**。任何 ordinary agent / multi-agent debate / Codex-assisted / provider-backed / deterministic / human-review 决策都必须绑定到具体 `node_id`。
 - 叙述性章节可以解释理由，但**不得定义矩阵中不存在的行为**。

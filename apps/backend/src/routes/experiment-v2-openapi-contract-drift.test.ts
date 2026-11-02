@@ -63,7 +63,6 @@ test('execution authorization OpenAPI schemas exactly match the shared JSON sche
   }
 });
 
-
 test('asset authoring OpenAPI schemas resolve to the exact route schemas', () => {
   const source = fs.readFileSync(openapiPath, 'utf8');
   function resolve(value: unknown): unknown {

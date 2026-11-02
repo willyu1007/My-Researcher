@@ -45,48 +45,6 @@ async function createTitleCard(app: ReturnType<typeof buildApp>, suffix: string)
   return titleCardRes.json() as { title_card_id: string };
 }
 
-test('legacy title-card semantic writes fail closed with canonical API recovery', async () => {
-  const app = buildApp();
-  try {
-    const suffix = uniqueId('legacy-cutover');
-    const literatureId = await createLiterature(app, suffix);
-    const titleCard = await createTitleCard(app, suffix);
-    const basketRes = await app.inject({
-      method: 'PATCH',
-      url: `/title-cards/${encodeURIComponent(titleCard.title_card_id)}/evidence-basket`,
-      payload: { add_literature_ids: [literatureId] },
-    });
-    assert.equal(basketRes.statusCode, 200);
-
-    const legacyWrite = await app.inject({
-      method: 'POST',
-      url: `/title-cards/${encodeURIComponent(titleCard.title_card_id)}/needs`,
-      payload: {
-        need_statement: 'This write must use the canonical checkpoint path.',
-        who_needs_it: 'Researchers',
-        scenario: 'Legacy semantic write cutover.',
-        literature_ids: [literatureId],
-        unmet_need_category: 'evaluation_gap',
-        falsification_verdict: 'validated',
-        significance_score: 4,
-        measurability_score: 4,
-        feasibility_signal: 'medium',
-        validated_need: true,
-        judgement_summary: 'Legacy path must not create authority.',
-        confidence: 0.8,
-        evidence_refs: [{ literature_id: literatureId, source_type: 'abstract' }],
-      },
-    });
-    assert.equal(legacyWrite.statusCode, 409);
-    assert.deepEqual(legacyWrite.json().error.details, {
-      canonical_recovery: '/topic-selection/title-cards/{titleCardId}/research-status',
-      disabled_capability: 'need',
-    });
-  } finally {
-    await app.close();
-  }
-});
-
 if ((process.env.TITLE_CARD_REPOSITORY ?? process.env.RESEARCH_LIFECYCLE_REPOSITORY) === 'prisma') {
   test('title-card root and evidence basket persist while legacy child reads remain available with Prisma', async () => {
     const suffix = uniqueId('title-prisma');

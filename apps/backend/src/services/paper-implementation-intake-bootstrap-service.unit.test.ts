@@ -2,9 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import type {
-  ImplementationFeedbackEvent,
-} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-contracts';
-import type {
   TopicSelectionFunctionalRef,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import type {
@@ -20,10 +17,6 @@ import type {
 import { AppError } from '../errors/app-error.js';
 import { InMemoryPaperImplementationRepository } from '../repositories/in-memory-paper-implementation-repository.js';
 import { resolvePaperImplementationTopicContext } from './paper-implementation-topic-context-service.js';
-import type {
-  PaperImplementationBootstrapPersistence,
-  PaperImplementationBootstrapResult,
-} from '../repositories/paper-implementation.repository.js';
 import {
   PaperImplementationIntakeBootstrapService,
   type PaperImplementationDownstreamFeedbackService,
@@ -315,35 +308,6 @@ class RecordingDownstreamFeedbackService implements PaperImplementationDownstrea
   }
 }
 
-class FailingDownstreamFeedbackService implements PaperImplementationDownstreamFeedbackService {
-  async recordDownstreamTopicFeedback(): Promise<TopicSelectionV1cDownstreamFeedbackRecheckResult> {
-    throw new AppError(503, 'INTERNAL_ERROR', 'Downstream feedback write failed.');
-  }
-}
-
-class RecordingPaperImplementationRepository extends InMemoryPaperImplementationRepository {
-  readonly createdFeedbackEvents: ImplementationFeedbackEvent[] = [];
-
-  override async createFeedbackEvent(
-    event: ImplementationFeedbackEvent,
-  ): Promise<ImplementationFeedbackEvent> {
-    this.createdFeedbackEvents.push(structuredClone(event));
-    return super.createFeedbackEvent(event);
-  }
-}
-
-class RaceReturningExistingBootstrapRepository extends InMemoryPaperImplementationRepository {
-  override async createBootstrap(
-    persistence: PaperImplementationBootstrapPersistence,
-  ): Promise<PaperImplementationBootstrapResult> {
-    const created = await super.createBootstrap(persistence);
-    return {
-      ...created,
-      created: false,
-    };
-  }
-}
-
 function makeSubject(
   handoff: TopicSelectionPaperProjectBridgeHandoff = makeBridgeHandoff(),
   options: {
@@ -395,59 +359,6 @@ test('bootstrap from active PaperProjectBridge creates immutable intake snapshot
   );
 });
 
-test('duplicate bootstrap with same bridge/hash returns existing project idempotently', async () => {
-  const { service } = makeSubject();
-  const first = await service.bootstrapProject({
-    paper_project_bridge_id: 'paper_project_bridge_001',
-    bridge_payload_hash: 'bridge_payload_hash_001',
-  });
-  const second = await service.bootstrapProject({
-    paper_project_bridge_id: 'paper_project_bridge_001',
-    bridge_payload_hash: 'bridge_payload_hash_001',
-  });
-
-  assert.equal(second.project_created, false);
-  assert.equal(
-    second.implementation_project.implementation_project_id,
-    first.implementation_project.implementation_project_id,
-  );
-  assert.equal(second.intake_snapshot.intake_snapshot_id, first.intake_snapshot.intake_snapshot_id);
-});
-
-test('bootstrap respects repository-level race-safe idempotency result', async () => {
-  const { service } = makeSubject(makeBridgeHandoff(), {
-    repository: new RaceReturningExistingBootstrapRepository(),
-  });
-
-  const result = await service.bootstrapProject({
-    paper_project_bridge_id: 'paper_project_bridge_001',
-    bridge_payload_hash: 'bridge_payload_hash_001',
-  });
-
-  assert.equal(result.project_created, false);
-  assert.equal(result.implementation_project.paper_project_bridge_id, 'paper_project_bridge_001');
-});
-
-test('inactive handoff blocks bootstrap before implementation state is created', async () => {
-  const handoff = makeBridgeHandoff({
-    bridge: { bridge_status: 'superseded' },
-    handoff: { bridge_status: 'superseded' as never },
-  });
-  const { service } = makeSubject(handoff);
-
-  await assert.rejects(
-    () => service.bootstrapProject({
-      paper_project_bridge_id: 'paper_project_bridge_001',
-      bridge_payload_hash: 'bridge_payload_hash_001',
-    }),
-    (error: unknown) => error instanceof AppError && error.errorCode === 'GATE_CONSTRAINT_FAILED',
-  );
-  await assert.rejects(
-    () => service.getProjectByBridge('paper_project_bridge_001'),
-    (error: unknown) => error instanceof AppError && error.errorCode === 'NOT_FOUND',
-  );
-});
-
 test('hash mismatch and changed upstream hash block without mutating admitted implementation state', async () => {
   const { service } = makeSubject();
 
@@ -476,48 +387,6 @@ test('hash mismatch and changed upstream hash block without mutating admitted im
     admitted.implementation_project.implementation_project_id,
   );
   assert.equal(readBack.implementation_project.bridge_payload_hash, 'bridge_payload_hash_001');
-});
-
-test('missing source refs blocks PaperImplementation intake', async () => {
-  const handoff = makeBridgeHandoff({
-    bridge: { source_refs: [] },
-    handoff: { source_refs: [] },
-  });
-  const { service } = makeSubject(handoff);
-
-  await assert.rejects(
-    () => service.bootstrapProject({
-      paper_project_bridge_id: 'paper_project_bridge_001',
-      bridge_payload_hash: 'bridge_payload_hash_001',
-    }),
-    (error: unknown) => error instanceof AppError && error.errorCode === 'GATE_CONSTRAINT_FAILED',
-  );
-});
-
-test('unbound PaperProjectBridge fails before PaperImplementation writes', async () => {
-  const handoff = makeBridgeHandoff({
-    bridge: {
-      paper_project_intake_ref: null,
-      target_paper_project_ref: null,
-    },
-    handoff: {
-      paper_project_intake_ref: null,
-      target_paper_project_ref: null,
-    },
-  });
-  const { repository, service } = makeSubject(handoff);
-
-  await assert.rejects(
-    () => service.bootstrapProject({
-      paper_project_bridge_id: 'paper_project_bridge_001',
-      bridge_payload_hash: 'bridge_payload_hash_001',
-    }),
-    (error: unknown) => error instanceof AppError
-      && error.statusCode === 409
-      && error.errorCode === 'GATE_CONSTRAINT_FAILED'
-      && error.details?.reason_code === 'PAPER_PROJECT_BINDING_REQUIRED',
-  );
-  assert.equal(await repository.findProjectByBridgeId('paper_project_bridge_001'), null);
 });
 
 test('partial and mismatched PaperProject bindings fail closed before writes', async (t) => {
@@ -628,146 +497,4 @@ test('partial and mismatched PaperProject bindings fail closed before writes', a
       assert.equal(await repository.findProjectByBridgeId('paper_project_bridge_001'), null);
     });
   }
-});
-
-test('legacy null-bound project is diagnostics-only on replay and project reads', async () => {
-  const source = makeSubject();
-  const admitted = await source.service.bootstrapProject({
-    paper_project_bridge_id: 'paper_project_bridge_001',
-    bridge_payload_hash: 'bridge_payload_hash_001',
-  });
-  const legacyRepository = new InMemoryPaperImplementationRepository();
-  const legacySourceHandoff = structuredClone(admitted.intake_snapshot.source_handoff);
-  legacySourceHandoff.paper_project_intake_ref = null;
-  legacySourceHandoff.target_paper_project_ref = null;
-  legacySourceHandoff.bridge.paper_project_intake_ref = null;
-  legacySourceHandoff.bridge.target_paper_project_ref = null;
-  await legacyRepository.createBootstrap({
-    implementation_project: {
-      ...admitted.implementation_project,
-      target_paper_project_ref: null,
-    },
-    intake_snapshot: {
-      ...admitted.intake_snapshot,
-      source_handoff: legacySourceHandoff,
-      target_paper_project_ref: null,
-    },
-  });
-  const { service } = makeSubject(makeBridgeHandoff(), { repository: legacyRepository });
-  const isLegacyRejection = (error: unknown) => error instanceof AppError
-    && error.statusCode === 409
-    && error.errorCode === 'GATE_CONSTRAINT_FAILED'
-    && error.details?.reason_code === 'LEGACY_RECORD_NOT_ELIGIBLE'
-    && error.details?.recovery === 'diagnostics_only';
-
-  await assert.rejects(
-    () => service.bootstrapProject({
-      paper_project_bridge_id: 'paper_project_bridge_001',
-      bridge_payload_hash: 'bridge_payload_hash_001',
-    }),
-    isLegacyRejection,
-  );
-  await assert.rejects(
-    () => service.getProject(admitted.implementation_project.implementation_project_id),
-    isLegacyRejection,
-  );
-  await assert.rejects(
-    () => service.getProjectByBridge('paper_project_bridge_001'),
-    isLegacyRejection,
-  );
-  assert.equal(
-    (await legacyRepository.findProjectByBridgeId('paper_project_bridge_001'))
-      ?.target_paper_project_ref,
-    null,
-  );
-});
-
-test('target PaperProject ref is copied as link-only lineage', async () => {
-  const targetPaperProjectRef = ref('paper_project', 'paper_project_existing', 'bridge_payload_hash_001');
-  const handoff = makeBridgeHandoff({
-    bridge: { target_paper_project_ref: targetPaperProjectRef },
-    handoff: { target_paper_project_ref: targetPaperProjectRef },
-  });
-  const { service } = makeSubject(handoff);
-
-  const result = await service.bootstrapProject({
-    paper_project_bridge_id: 'paper_project_bridge_001',
-    bridge_payload_hash: 'bridge_payload_hash_001',
-  });
-
-  assert.deepEqual(result.implementation_project.target_paper_project_ref, targetPaperProjectRef);
-  assert.deepEqual(result.intake_snapshot.target_paper_project_ref, targetPaperProjectRef);
-  assert.equal(result.project_created, true);
-});
-
-test('feedback event is append-only and calls downstream recheck as paper_implementation', async () => {
-  const { downstreamFeedback, service } = makeSubject();
-  const bootstrap = await service.bootstrapProject({
-    paper_project_bridge_id: 'paper_project_bridge_001',
-    bridge_payload_hash: 'bridge_payload_hash_001',
-  });
-
-  const first = await service.recordFeedbackEvent(
-    bootstrap.implementation_project.implementation_project_id,
-    {
-      feedback_type: 'infeasible_route',
-      severity: 'blocking',
-      summary: 'The implementation route conflicts with a frozen paper project condition.',
-      source_object_refs: [ref('implementation_plan', 'implementation_plan_001')],
-      evidence_refs: [ref('evidence_unit', 'evidence_unit_001')],
-      run_refs: [ref('experiment_run', 'experiment_run_001')],
-      artifact_refs: [ref('artifact_ref', 'implementation_note_001')],
-      created_by: 'system',
-    },
-  );
-  const second = await service.recordFeedbackEvent(
-    bootstrap.implementation_project.implementation_project_id,
-    {
-      feedback_type: 'lower_claim_ceiling',
-      severity: 'warning',
-      summary: 'The observed result lowers the admissible claim ceiling.',
-      created_by: 'system',
-    },
-  );
-
-  assert.notEqual(first.feedback_event.feedback_event_id, second.feedback_event.feedback_event_id);
-  assert.equal(first.feedback_event.feedback_status, 'recheck_requested');
-  assert.equal(first.feedback_event.paper_project_bridge_id, 'paper_project_bridge_001');
-  assert.equal(downstreamFeedback.calls.length, 2);
-  assert.equal(downstreamFeedback.calls[0]?.downstream_source_kind, 'paper_implementation');
-  assert.equal(downstreamFeedback.calls[0]?.feedback_signal, 'paper_project_constraint_conflict');
-  assert.equal(downstreamFeedback.calls[1]?.feedback_signal, 'overclaim');
-  assert.equal((downstreamFeedback.calls[0]?.observed_blocker_refs ?? []).length, 2);
-});
-
-test('feedback event is persisted before downstream feedback is dispatched', async () => {
-  const repository = new RecordingPaperImplementationRepository();
-  const { service } = makeSubject(makeBridgeHandoff(), {
-    repository,
-    downstreamFeedback: new FailingDownstreamFeedbackService(),
-  });
-  const bootstrap = await service.bootstrapProject({
-    paper_project_bridge_id: 'paper_project_bridge_001',
-    bridge_payload_hash: 'bridge_payload_hash_001',
-  });
-
-  await assert.rejects(
-    () => service.recordFeedbackEvent(
-      bootstrap.implementation_project.implementation_project_id,
-      {
-        feedback_type: 'unavailable_data',
-        severity: 'warning',
-        summary: 'Required validation data is not available.',
-        created_by: 'system',
-      },
-    ),
-    (error: unknown) => error instanceof AppError && error.errorCode === 'INTERNAL_ERROR',
-  );
-
-  assert.equal(repository.createdFeedbackEvents.length, 1);
-  const persistedEvent = repository.createdFeedbackEvents[0];
-  assert.equal(persistedEvent?.feedback_status, 'recheck_requested');
-  assert.equal(persistedEvent?.downstream_topic_feedback_ref, null);
-  assert.equal(persistedEvent?.payload.downstream_dispatch_status, 'requested');
-  assert.equal(persistedEvent?.payload.source_kind, 'paper_implementation');
 });

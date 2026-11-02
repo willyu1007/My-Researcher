@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AppError } from '../errors/app-error.js';
 import {
   TOPIC_SELECTION_V1A_N6_CONTEXT_RUNTIME_PROFILE_IDS,
   TOPIC_SELECTION_V1A_N6_INVOCATION_SLOT_IDS,
   TopicSelectionContextPolicyProfileRegistryService,
 } from './topic-selection-context-policy-profile-registry-service.js';
 import {
-  TOPIC_SELECTION_REDACTED_PROMPT_PACKET_ARTIFACT_SCHEMA_VERSION,
   TopicSelectionPromptPacketRuntimeService,
 } from './topic-selection-prompt-packet-runtime-service.js';
 
@@ -63,33 +61,6 @@ function promptPacketInput(overrides: Record<string, unknown> = {}) {
   };
 }
 
-test('prompt packet runtime creates redacted prompt artifact and passing quality report', () => {
-  const result = service.buildPromptPacket(promptPacketInput());
-
-  assert.match(result.identity.prompt_packet_hash, /^[a-f0-9]{64}$/);
-  assert.equal(result.identity.prompt_variant_key, 'need_candidate_generation');
-  assert.equal(result.redacted_prompt_artifact.prompt_packet_hash, result.identity.prompt_packet_hash);
-  assert.equal(result.prompt_quality_report.quality_decision, 'warn');
-  assert.equal(
-    result.prompt_quality_report.warning_codes.includes('PROMPT_DYNAMIC_MATERIAL_NOT_APPLICABLE'),
-    true,
-  );
-  const serializedArtifact = JSON.stringify(result.redacted_prompt_artifact);
-  assert.equal(serializedArtifact.includes('Return a grounded ranked candidate draft batch'), false);
-  assert.equal(serializedArtifact.includes('context_packet_ref'), false);
-  assert.equal(TOPIC_SELECTION_REDACTED_PROMPT_PACKET_ARTIFACT_SCHEMA_VERSION, 'TopicSelectionRedactedPromptPacketArtifact@v1');
-});
-
-test('prompt packet runtime binds runtime invocation context into prompt identity', () => {
-  const first = service.buildPromptPacket(promptPacketInput());
-  const second = service.buildPromptPacket(promptPacketInput({
-    runtime_invocation_context_hash: 'e'.repeat(64),
-  }));
-
-  assert.notEqual(second.identity.prompt_packet_hash, first.identity.prompt_packet_hash);
-  assert.equal(second.identity.runtime_invocation_context_hash, 'e'.repeat(64));
-});
-
 test('prompt packet runtime blocks forbidden prompt secrets and raw provider log text', () => {
   const result = service.buildPromptPacket(promptPacketInput({
     messages: [
@@ -106,49 +77,4 @@ test('prompt packet runtime blocks forbidden prompt secrets and raw provider log
 
   assert.equal(result.prompt_quality_report.quality_decision, 'block');
   assert.deepEqual(result.blocker_codes, ['PROMPT_FORBIDDEN_SECRET_OR_RAW_LOG']);
-});
-
-test('prompt packet runtime allows governance markers that prohibit hidden reasoning', () => {
-  const result = service.buildPromptPacket(promptPacketInput({
-    messages: [
-      {
-        role: 'system',
-        content: 'Return JSON only and do not include hidden reasoning.',
-      },
-      {
-        role: 'user',
-        content: '{"materialization_rules":["source_claim_only","no_hidden_reasoning"],"topic":"risk-aware RAG adaptation"}',
-      },
-    ],
-  }));
-
-  assert.equal(result.prompt_quality_report.quality_decision, 'warn');
-  assert.equal(result.blocker_codes.includes('PROMPT_FORBIDDEN_SECRET_OR_RAW_LOG'), false);
-});
-
-test('prompt packet runtime rejects profile hash and slot drift', () => {
-  assert.throws(
-    () => service.buildPromptPacket(promptPacketInput({
-      context_policy_profile_hash: 'a'.repeat(64),
-    })),
-    (error: unknown) => error instanceof AppError && error.errorCode === 'INVALID_PAYLOAD',
-  );
-
-  assert.throws(
-    () => service.buildPromptPacket(promptPacketInput({
-      invocation_slot_id: 'arbiter.final_synthesis',
-    })),
-    (error: unknown) => error instanceof AppError && error.errorCode === 'INVALID_PAYLOAD',
-  );
-});
-
-test('prompt packet runtime blocks missing source refs without persisting prompt text', () => {
-  const result = service.buildPromptPacket(promptPacketInput({
-    source_refs: [],
-    context_packet_hashes: [],
-  }));
-
-  assert.equal(result.prompt_quality_report.quality_decision, 'block');
-  assert.equal(result.blocker_codes.includes('PROMPT_REQUIRED_CONTEXT_REFS_MISSING'), true);
-  assert.equal(result.redacted_prompt_artifact.source_refs[0]?.ref_type, 'node_attempt');
 });

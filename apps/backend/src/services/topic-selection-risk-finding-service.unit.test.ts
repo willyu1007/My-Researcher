@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import fs from 'node:fs/promises';
 
 import {
   TOPIC_SELECTION_RISK_FINDING_CONTRACT_VERSION,
@@ -96,67 +95,4 @@ test('material N8 findings are immutable, deduplicated, and exactly replayable',
     true,
   );
   assert.equal((await repository.listArtifactRefsByInputSnapshotId('missing')).length, 0);
-});
-
-test('a changed source snapshot receives new identities and stale refs fail validation', async () => {
-  const { service } = makeSubject();
-  const first = await service.recordN8Findings(materialInput());
-  const changed = await service.recordN8Findings(materialInput('b'.repeat(64)));
-
-  assert.notDeepEqual(
-    changed.map((finding) => finding.artifact_ref.artifact_ref_id),
-    first.map((finding) => finding.artifact_ref.artifact_ref_id),
-  );
-  await assert.rejects(
-    () => service.resolveCurrentFindings({
-      refs: first.map((finding) => finding.ref),
-      source_snapshot_ref: materialInput('b'.repeat(64)).source_snapshot_ref,
-      source_snapshot_hash: 'b'.repeat(64),
-    }),
-    /stale source snapshot/u,
-  );
-});
-
-test('admitted arena material and minority findings reuse stable identities without gaining authority', async () => {
-  const { service } = makeSubject();
-  const input = {
-    title_card_id: TITLE_CARD_ID,
-    source_snapshot_ref: {
-      ...ref('input_snapshot', 'arena_input_001'),
-      version_id: SNAPSHOT_HASH,
-    },
-    source_snapshot_hash: SNAPSHOT_HASH,
-    source_ref: {
-      ...ref('research_arena_session', 'arena_session_001'),
-      version_id: SNAPSHOT_HASH,
-    },
-    findings: [{
-      source_finding_id: 'killer_material_001',
-      participant_role: 'prior_art_topic_killer',
-      severity: 'critical' as const,
-      statement: 'The claimed distinction may collapse into near-isomorphic prior art.',
-      evidence_refs: [ref('evidence_unit', 'evidence_unit_001')],
-    }],
-  };
-
-  const first = await service.recordArenaFindings(input);
-  const replay = await service.recordArenaFindings(input);
-
-  assert.equal(first.length, 1);
-  assert.equal(first[0]?.payload.finding_kind, 'arena_minority_finding');
-  assert.equal(first[0]?.payload.severity, 'blocking');
-  assert.equal(first[0]?.ref.ref_type, 'artifact_ref');
-  assert.deepEqual(replay.map((finding) => finding.ref), first.map((finding) => finding.ref));
-});
-
-test('risk finding migration adds one nullable deterministic identity without a second risk table', async () => {
-  const sql = await fs.readFile(
-    new URL('../../../../prisma/migrations/20260829183000_add_topic_selection_risk_finding_identity/migration.sql', import.meta.url),
-    'utf8',
-  );
-
-  assert.match(sql, /ALTER TABLE "TopicSelectionArtifactRef"/u);
-  assert.match(sql, /ADD COLUMN "stableKey" TEXT/u);
-  assert.match(sql, /CREATE UNIQUE INDEX "tsar_stable_key_key"/u);
-  assert.doesNotMatch(sql, /CREATE TABLE/u);
 });

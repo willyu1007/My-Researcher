@@ -2722,7 +2722,6 @@ function runtimeHash(value: unknown): string {
   return createHash('sha256').update(stableStringify(value)).digest('hex');
 }
 
-
 test('HF intake reserves in the attempt transaction, rolls back a later write, and replays without reservations',
   { skip: RUN_REAL_POSTGRES ? false : REAL_POSTGRES_SKIP_REASON, timeout: 240_000 }, async () => {
     const { prisma } = await openPackCPiDatabase();

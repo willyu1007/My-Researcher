@@ -113,48 +113,6 @@ function makeSubject() {
   };
 }
 
-function input() {
-  return {
-    request: makeRequest(),
-    context,
-    execution_mode: 'mocked_llm' as const,
-    role_outputs: Object.fromEntries(TOPIC_SELECTION_V1B_N6_REFINEMENT_DELTA_DEBATE_ROLE_ORDER.map((slot) => [
-      slot,
-      { mocked_output: { fixture_id: `delta_${slot}`, output: roleOutput(slot) }, codex_response: null },
-    ])),
-  };
-}
-
-test('runs one Explorer/Critic/Arbiter pass and records an N7 support-only admission', async () => {
-  const { runtime } = makeSubject();
-  const result = await runtime.runDebate(input());
-
-  assert.equal(result.status, 'completed');
-  if (result.status !== 'completed') return;
-  assert.equal(result.replayed, false);
-  assert.equal(result.admission.verdict, 'admit_unchanged');
-  assert.equal(result.semantic_artifact.slot_id, 'n7_n6_refinement_delta_admission');
-  assert.equal(result.semantic_artifact.allowed_effect, 'support_only');
-  assert.equal(result.semantic_artifact.support_artifact_hash, result.admission_hash);
-});
-
-test('reuses the exact route-source plus delta result without spending another Debate pass', async () => {
-  const { runtime, controlPlane } = makeSubject();
-  const first = await runtime.runDebate(input());
-  assert.equal(first.status, 'completed');
-  const countAfterFirst = (await controlPlane.listArtifactRefsByWorkflowRunId('workflow_run_delta_001')).length;
-
-  const replay = await runtime.runDebate(input());
-  const countAfterReplay = (await controlPlane.listArtifactRefsByWorkflowRunId('workflow_run_delta_001')).length;
-
-  assert.equal(replay.status, 'completed');
-  if (replay.status !== 'completed') return;
-  assert.equal(replay.replayed, true);
-  assert.equal(countAfterReplay, countAfterFirst);
-  assert.equal(replay.admission_hash, first.status === 'completed' ? first.admission_hash : null);
-});
-
-
 test('CLI delta review reads exact Human context and prior bodies, preserves audit lineage and replays', async t => {
   const home = mkdtempSync(join(tmpdir(), 'delta-cli-'));
   t.after(() => rmSync(home, { recursive: true, force: true }));

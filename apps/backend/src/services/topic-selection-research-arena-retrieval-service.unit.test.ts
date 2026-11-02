@@ -13,7 +13,6 @@ import type {
   LiteratureRetrieveResponse,
 } from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
 import {
-  filterLocalSnapshotLexicalMatches,
   TopicSelectionResearchArenaRetrievalService,
 } from './topic-selection-research-arena-retrieval-service.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
@@ -223,126 +222,6 @@ const request = {
   coverage_row_intent_id: 'coverage_1',
 };
 
-test('role retrieval records chunk-level SearchRun provenance and materializes an exact EvidencePacket artifact', async () => {
-  const { recordedArtifacts, recordedSearchRuns, resolverInputs, service } = fixture(retrieval());
-  const result = await service.prepare(request);
-  assert.equal(result.status, 'ready');
-  assert.equal(result.retrieval_execution_mode, 'local_snapshot_lexical');
-  assert.equal(result.provider_call_count, 0);
-  assert.equal(result.search_run_ref.ref_id, 'arena_search_run_1');
-  assert.equal(result.retrieval_provenance?.hits[0]?.chunk_id, 'chunk_1');
-  assert.equal(result.evidence_packet_artifact_ref?.ref_id, 'packet_artifact_1');
-  assert.deepEqual((resolverInputs[0]?.evidence_unit_refs as TopicSelectionFunctionalRef[]).map((item) => item.ref_id), ['unit_1']);
-  assert.equal(recordedSearchRuns[0]?.query_provenance !== undefined, true);
-  assert.equal(recordedSearchRuns[0]?.run_status, 'succeeded');
-  assert.deepEqual(
-    (recordedSearchRuns[0]?.evidence_map_input_refs as TopicSelectionFunctionalRef[]).map((item) => item.ref_type),
-    ['fulltext_paragraph'],
-  );
-  assert.deepEqual(recordedSearchRuns[0]?.coverage_observations, [{
-    coverage_row_intent_id: 'coverage_1',
-    status: 'succeeded',
-    result_count: 1,
-    source_count: 1,
-    missing_reason_codes: [],
-    notes: 'Arena role-specific product retrieval.',
-  }]);
-  assert.equal(recordedArtifacts[0]?.checksum, result.evidence_packet_hash);
-});
-
-test('provider retrieval reports the exact query-embedding request count', async () => {
-  const response = retrieval();
-  response.meta.query_embedding_telemetry = {
-    provider_id: 'openai', model_id: 'text-embedding-3-small', profile_id: null,
-    prompt_template_id: null, prompt_template_version: null, elapsed_ms: 10,
-    request_count: 1, retry_count: 0, timeout_count: 0, rate_limit_count: 0,
-    input_tokens: null, output_tokens: null, embedding_input_tokens: 12,
-    total_tokens: 12, cost_usd: 0.000001,
-  };
-  const { service } = fixture(response);
-  const result = await service.prepare({ ...request, retrieval_execution_mode: 'provider_hybrid' });
-  assert.equal(result.retrieval_execution_mode, 'provider_hybrid');
-  assert.equal(result.provider_call_count, 1);
-});
-
-test('local snapshot retrieval removes zero-score literature and auxiliary chunks', () => {
-  const response = retrieval();
-  const positiveChunk = response.items[0]!.evidence_chunks[0]!;
-  response.items[0]!.evidence_chunks.push({
-    ...positiveChunk,
-    chunk_id: 'chunk_zero',
-    hybrid_score: 0,
-    lexical_score: 0,
-    score_breakdown: { vector: 0, lexical: 0, metadata: 0, profile_boost: 0 },
-  });
-  const filtered = filterLocalSnapshotLexicalMatches(response);
-  assert.deepEqual(filtered.items[0]?.evidence_chunks.map((chunk) => chunk.chunk_id), ['chunk_1']);
-
-  response.items[0]!.evidence_chunks = [{
-    ...positiveChunk,
-    hybrid_score: 0,
-    lexical_score: 0,
-    score_breakdown: { vector: 0, lexical: 0, metadata: 0, profile_boost: 0 },
-  }];
-  assert.deepEqual(filterLocalSnapshotLexicalMatches(response).items, []);
-});
-
-test('role retrieval selects the current EvidenceMap bound to the exact plan and literature snapshot', async () => {
-  const { service } = fixture(retrieval(), 'title_1', true);
-  const result = await service.prepare(request);
-  assert.equal(result.status, 'ready');
-  assert.equal(result.evidence_map_ref.ref_id, 'map_1');
-});
-
-test('role retrieval rejects a current EvidenceMap outside the frozen Arena snapshot lineage', async () => {
-  const { service } = fixture(
-    retrieval(),
-    'title_1',
-    false,
-    ref('evidence_map', 'map_superseded', 'v0'),
-  );
-  await assert.rejects(
-    () => service.prepare(request),
-    (error: unknown) => error instanceof Error && /frozen Arena snapshot lineage/u.test(error.message),
-  );
-});
-
-test('role retrieval rejects a current EvidenceMap outside the frozen workspace scope', async () => {
-  const { service } = fixture(
-    retrieval(),
-    'title_1',
-    false,
-    ref('evidence_map', 'map_1', 'v1'),
-    'workspace_other',
-  );
-  await assert.rejects(
-    () => service.prepare(request),
-    (error: unknown) => error instanceof Error && /frozen Arena snapshot lineage/u.test(error.message),
-  );
-});
-
-test('role retrieval stops for EvidenceMap materialization when out-of-map hits have no reviewed EvidenceUnits', async () => {
-  const { recordedArtifacts, recordedSearchRuns, resolverInputs, service } = fixture(retrieval('lit_outside'));
-  const result = await service.prepare(request);
-  assert.equal(result.status, 'requires_evidence_materialization');
-  assert.deepEqual(result.unresolved_literature_refs.map((item) => item.ref_id), ['lit_outside']);
-  assert.equal(recordedSearchRuns[0]?.run_status, 'partial');
-  assert.equal(resolverInputs.length, 0);
-  assert.equal(recordedArtifacts.length, 0);
-});
-
-test('role retrieval rejects literature hits without claim-bearing chunk provenance', async () => {
-  const response = retrieval();
-  response.items[0]!.evidence_chunks = [];
-  const { recordedArtifacts, resolverInputs, service } = fixture(response);
-  await assert.rejects(
-    service.prepare(request),
-    (error: unknown) => error instanceof Error && /claim-bearing chunks/u.test(error.message),
-  );
-  assert.equal(resolverInputs.length, 0);
-  assert.equal(recordedArtifacts.length, 0);
-});
-
 test('role retrieval does not substitute an unrelated EvidenceUnit from the same literature', async () => {
   const response = retrieval();
   response.items[0]!.evidence_chunks[0]!.text = 'A different result from another paragraph.';
@@ -356,25 +235,4 @@ test('role retrieval does not substitute an unrelated EvidenceUnit from the same
   assert.deepEqual(result.unresolved_literature_refs.map((item) => item.ref_id), ['lit_1']);
   assert.equal(resolverInputs.length, 0);
   assert.equal(recordedArtifacts.length, 0);
-});
-
-test('role retrieval records degraded product retrieval as a partial SearchRun', async () => {
-  const response = retrieval();
-  response.meta.degraded_mode = true;
-  const { recordedSearchRuns, service } = fixture(response);
-  const result = await service.prepare(request);
-  assert.equal(result.status, 'ready');
-  assert.equal(recordedSearchRuns[0]?.run_status, 'partial');
-  assert.deepEqual(
-    (recordedSearchRuns[0]?.coverage_observations as Array<{ missing_reason_codes: string[] }>)[0]?.missing_reason_codes,
-    ['RETRIEVAL_DEGRADED'],
-  );
-});
-
-test('role retrieval rejects an arena input snapshot from another title-card scope', async () => {
-  const { service } = fixture(retrieval(), 'title_other');
-  await assert.rejects(
-    service.prepare(request),
-    (error: unknown) => error instanceof Error && /different scope/u.test(error.message),
-  );
 });

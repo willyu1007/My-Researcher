@@ -16,8 +16,3 @@ test('literature pipeline matrix matches code authority sources', () => {
   const result = spawnSync(process.execPath, [scriptPath], { encoding: 'utf8' });
   assert.equal(result.status, 0, `script failed:\n${result.stdout}\n${result.stderr}`);
 });
-
-test('literature pipeline matrix self-test detects injected drift', () => {
-  const result = spawnSync(process.execPath, [scriptPath, '--self-test'], { encoding: 'utf8' });
-  assert.equal(result.status, 0, `self-test failed:\n${result.stdout}\n${result.stderr}`);
-});

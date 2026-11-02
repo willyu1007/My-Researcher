@@ -9,7 +9,6 @@
     "dev:renderer": "vite",
     "dev:electron": "pnpm build:main && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5173 electron dist/main/main.js",
     "typecheck": "tsc -p tsconfig.renderer.json --noEmit && tsc -p tsconfig.main.json --noEmit",
-    "smoke:e2e": "node scripts/smoke-e2e.mjs",
     "build": "pnpm build:renderer && pnpm build:main",
     "build:renderer": "vite build",
     "build:main": "tsc -p tsconfig.main.json",

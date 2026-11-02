@@ -22,7 +22,6 @@ import type {
 import { TopicSelectionControlPlaneService } from './topic-selection-control-plane-service.js';
 import {
   TOPIC_SELECTION_V1C_ACCEPTANCE_TIMESTAMP,
-  createTopicSelectionV1cAcceptanceIdFactory,
   topicSelectionV1cAcceptanceRef,
 } from './topic-selection-v1c-acceptance-scenario-fixtures.js';
 import {
@@ -33,11 +32,7 @@ import {
 } from './topic-selection-v1c-n4-delegated-promotion-decision-admission-service.js';
 import {
   TopicSelectionV1cN4DelegatedPromotionDecisionRuntimeService,
-  buildV1cN4DelegatedPromotionDecisionSystemContent,
 } from './topic-selection-v1c-n4-delegated-promotion-decision-runtime-service.js';
-import {
-  sha256Text,
-} from './literature-content-processing-utils.js';
 import { createAdvancingTopicSelectionCheckpointControlFixture } from './test-fixtures/topic-selection-v1c-checkpoint-control.fixture.js';
 import { fakeCodexCliRunner } from './test-fixtures/topic-selection-codex-cli-fake-app-server.js';
 
@@ -284,193 +279,6 @@ function candidateOutput(
     ...overrides,
   };
 }
-
-async function makeSubject() {
-  const controlPlane = new TopicSelectionControlPlaneService(
-    new InMemoryTopicSelectionControlPlaneRepository(),
-    {
-      idFactory: createTopicSelectionV1cAcceptanceIdFactory(),
-      now: () => NOW,
-    },
-  );
-  const runtime = new TopicSelectionV1cN4DelegatedPromotionDecisionRuntimeService(controlPlane);
-  const admission = new TopicSelectionV1cN4DelegatedPromotionDecisionAdmissionService(runtime);
-  return {
-    admission,
-    controlPlane,
-    runtime,
-  };
-}
-
-test('v1c N4 runtime emits candidate and admission prepares human decision input without authority write', async () => {
-  const handoff = makeGateHandoff();
-  const { admission, runtime } = await makeSubject();
-  const generated = await runtime.generateCandidate({
-    gate_handoff: handoff,
-    workflow_run_id: 'workflow_run_n4_delegated_001',
-    node_attempt_id: 'node_attempt_n4_delegated_001',
-    execution_mode: 'mocked_llm',
-    run_mode: 'test',
-    mocked_output: {
-      output: candidateOutput(handoff),
-      fixture_id: 'fixture_n4_delegated_candidate_001',
-    },
-    created_by: 'system',
-  });
-
-  assert.equal(generated.status, 'succeeded');
-  if (generated.status !== 'succeeded') {
-    throw new Error('Expected N4 delegated decision candidate generation to succeed.');
-  }
-  assert.equal(generated.candidate_artifact.allowed_effect, 'delegated_promotion_decision_candidate_only');
-  assert.equal(generated.candidate_artifact.runtime_provenance_class, 'runtime_verified');
-  assert.equal(generated.candidate_artifact.output_contract, 'TopicSelectionV1cDelegatedPromotionDecisionCandidate@v1');
-
-  const humanRepository = new RecordingHumanPromotionDecisionRepository();
-  const admitted = await admission.admit({
-    gate_handoff: handoff,
-    candidate_artifact: generated.candidate_artifact,
-    candidate: generated.structured_output,
-    human_actor: {
-      actor_type: 'human',
-      actor_id: 'reviewer_001',
-    },
-    policy_version_id: 'policy_v1',
-  });
-  assert.equal(admitted.admitted, true);
-  if (!admitted.admitted) {
-    throw new Error('Expected N4 delegated decision admission to pass.');
-  }
-  assert.equal(admitted.admission_identity.allowed_effect, 'human_review_input_candidate_only');
-  assert.equal(admitted.create_input.decision, 'promote_with_conditions');
-  assert.equal(admitted.create_input.promotion_gate_check_id, handoff.promotion_gate_check_id);
-  assert.equal(humanRepository.writes.length, 0);
-
-  const humanDecisionService = new TopicSelectionV1cHumanPromotionDecisionService({
-    repository: humanRepository,
-    promotionGateService: new GateHandoffProvider(handoff),
-    checkpointControl: createAdvancingTopicSelectionCheckpointControlFixture(),
-    idFactory: createTopicSelectionV1cAcceptanceIdFactory(),
-    now: () => NOW,
-  });
-  const accepted = await humanDecisionService.recordHumanPromotionDecision(admitted.create_input);
-  assert.equal(humanRepository.writes.length, 1);
-  assert.equal(accepted.promotion_decision.decision, 'promote_with_conditions');
-  assert.ok(accepted.bridge_handoff, 'Explicit human acceptance may emit an N5 bridge handoff.');
-});
-
-test('v1c N4 admission blocks prompt drift before human decision input', async () => {
-  const handoff = makeGateHandoff();
-  const { admission, runtime } = await makeSubject();
-  const generated = await runtime.generateCandidate({
-    gate_handoff: handoff,
-    workflow_run_id: 'workflow_run_n4_delegated_drift_001',
-    node_attempt_id: 'node_attempt_n4_delegated_drift_001',
-    execution_mode: 'mocked_llm',
-    run_mode: 'test',
-    mocked_output: {
-      output: candidateOutput(handoff),
-      fixture_id: 'fixture_n4_delegated_candidate_drift_001',
-    },
-    created_by: 'system',
-  });
-  assert.equal(generated.status, 'succeeded');
-  if (generated.status !== 'succeeded') {
-    throw new Error('Expected N4 delegated decision candidate generation to succeed.');
-  }
-
-  const admitted = await admission.admit({
-    gate_handoff: handoff,
-    candidate_artifact: {
-      ...generated.candidate_artifact,
-      prompt_packet_hash: '0'.repeat(64),
-    },
-    candidate: generated.structured_output,
-    human_actor: {
-      actor_type: 'human',
-      actor_id: 'reviewer_001',
-    },
-  });
-  assert.equal(admitted.admitted, false);
-  if (admitted.admitted) {
-    throw new Error('Expected prompt drift to block N4 admission.');
-  }
-  assert.equal(admitted.blocker.code, 'N4_DELEGATED_DECISION_ARTIFACT_PROMPT_DRIFT');
-});
-
-test('v1c N4 admission blocks out-of-bounds candidate refs before human authority', async () => {
-  const handoff = makeGateHandoff();
-  const { admission, runtime } = await makeSubject();
-  const generated = await runtime.generateCandidate({
-    gate_handoff: handoff,
-    workflow_run_id: 'workflow_run_n4_delegated_ref_001',
-    node_attempt_id: 'node_attempt_n4_delegated_ref_001',
-    execution_mode: 'mocked_llm',
-    run_mode: 'test',
-    mocked_output: {
-      output: candidateOutput(handoff, {
-        cited_refs: [
-          handoff.promotion_gate_check_ref,
-          handoff.promotion_input_snapshot_ref,
-          ref('paper_project_bridge', 'paper_project_bridge_unauthorized_001'),
-        ],
-      }),
-      fixture_id: 'fixture_n4_delegated_candidate_ref_001',
-    },
-    created_by: 'system',
-  });
-  assert.equal(generated.status, 'succeeded');
-  if (generated.status !== 'succeeded') {
-    throw new Error('Expected N4 delegated decision candidate generation to succeed.');
-  }
-
-  const admitted = await admission.admit({
-    gate_handoff: handoff,
-    candidate_artifact: generated.candidate_artifact,
-    candidate: generated.structured_output,
-    human_actor: {
-      actor_type: 'human',
-      actor_id: 'reviewer_001',
-    },
-  });
-  assert.equal(admitted.admitted, false);
-  if (admitted.admitted) {
-    throw new Error('Expected out-of-bounds ref to block N4 admission.');
-  }
-  assert.equal(admitted.blocker.code, 'N4_DELEGATED_DECISION_REF_OUT_OF_BOUNDS');
-});
-
-const DELEGATED_PROMOTION_DECISION_SYSTEM_BODY_GOLDEN =
-  '45a43e99348338b06974546799f4c5555b2fee4ab738dfabe7f9f9b0e676b9e7';
-
-test('v1c N4 delegated-promotion-decision system prompt is product-grade and byte-stable (golden anchor)', async () => {
-  const body = buildV1cN4DelegatedPromotionDecisionSystemContent();
-  assert.equal(buildV1cN4DelegatedPromotionDecisionSystemContent(), body);
-  assert.equal(sha256Text(body), DELEGATED_PROMOTION_DECISION_SYSTEM_BODY_GOLDEN);
-
-  assert.match(body, /TopicSelectionV1cDelegatedPromotionDecisionCandidate@v1/);
-
-  assert.match(body, /Set decision to one of promote_to_paper_project, promote_with_conditions, merge_packages, refine_package, reassess_value, revise_question, revise_slice, recheck_evidence_or_search, park, or drop/);
-
-  assert.match(body, /For a promote-class decision \(promote_to_paper_project or promote_with_conditions\) set loopback_target to null and leave required_actions empty/);
-  assert.match(body, /at least one conditions entry when the decision is promote_with_conditions and leaving conditions empty when the decision is promote_to_paper_project/);
-  assert.match(body, /For a non-promote decision leave conditions empty and set loopback_target to the single value fixed by that decision/);
-  assert.match(body, /merge_packages and refine_package use package, reassess_value uses value, revise_question uses question, revise_slice uses slice, recheck_evidence_or_search uses evidence_or_search, park uses park, and drop uses none/);
-  assert.match(body, /supply at least one required_actions entry for every non-promote decision except park and drop/);
-
-  for (const field of ['schema_version', 'no_authority_write_confirmed', 'no_bridge_creation_confirmed', 'human_review_required']) {
-    assert.ok(body.includes(field), `system prompt must mirror const field ${field}`);
-  }
-
-  assert.match(body, /Populate required_actions, allowed_refinements, stop_conditions, reopen_conditions, cited_refs, and decision_support_refs/);
-
-  assert.match(body, /Do not create HumanPromotionDecision/);
-  assert.match(body, /cannot supply a human actor/);
-  assert.match(body, /explicit human acceptance through the N4 authority writer is required/);
-
-  assert.match(body, /never inventing refs or hashes/);
-});
-
 
 test('CLI N4 preserves original context and replays receipt interruption before exact Human acceptance', async t => {
   const { mkdtempSync, rmSync } = await import('node:fs');

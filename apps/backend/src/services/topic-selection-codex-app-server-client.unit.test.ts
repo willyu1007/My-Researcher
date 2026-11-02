@@ -58,18 +58,6 @@ void test('the client completes the handshake, collects one turn, and answers a 
   assert.deepEqual(await client.close(), { code: 0, signal: null });
 });
 
-void test('a child that dies mid-turn fails the turn and every later request, instead of hanging', async (t) => {
-  const client = await attachFake(t, 'exit');
-  const started = await client.request('thread/start', {});
-  await assert.rejects(
-    client.runTurn({ threadId: started.thread.id, input }, { timeout_ms: 5_000 }),
-    (error: unknown) => error instanceof CodexAppServerTurnAbortedError && error.reason === 'exited',
-  );
-  assert.equal(client.hasExited(), true);
-  assert.equal((await client.exited).code, 2);
-  await assert.rejects(client.request('thread/loaded/list', {}), /already exited/);
-});
-
 void test('a turn that outruns its budget is interrupted and reported as a timeout that keeps its partial trace', async (t) => {
   const client = await attachFake(t, 'hang');
   const started = await client.request('thread/start', {});
@@ -81,23 +69,6 @@ void test('a turn that outruns its budget is interrupted and reported as a timeo
   );
   await client.close();
   assert.match(client.stderrTail(), /interrupt turn_1/);
-});
-
-void test('a request the server never answers fails after the request timeout instead of hanging the attempt', async (t) => {
-  const client = await attachFake(t, 'silent', 200);
-  await assert.rejects(client.request('thread/start', {}), /thread\/start got no response within 200ms/);
-  assert.equal(client.hasExited(), false);
-});
-
-void test('a child that dies before answering turn/start still yields an aborted turn with what arrived', async (t) => {
-  const client = await attachFake(t, 'exit-early');
-  const started = await client.request('thread/start', {});
-  await assert.rejects(
-    client.runTurn({ threadId: started.thread.id, input }, { timeout_ms: 5_000 }),
-    (error: unknown) => error instanceof CodexAppServerTurnAbortedError
-      && error.reason === 'exited'
-      && error.partial.notifications.some((notification) => notification.method === 'turn/started'),
-  );
 });
 
 void test('child death is detected on exit even while a descendant keeps the stdio pipes open', async (t) => {

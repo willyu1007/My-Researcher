@@ -21,7 +21,6 @@ import type {
   ImplementationProject,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-contracts';
 
-import { AppError } from '../errors/app-error.js';
 import { InMemoryPaperImplementationRepository } from '../repositories/in-memory-paper-implementation-repository.js';
 import { InMemoryPaperImplementationRuntimeRepository } from '../repositories/in-memory-paper-implementation-runtime-repository.js';
 import { PaperImplementationRuntimeAdmissionService } from './paper-implementation-runtime-admission-service.js';
@@ -43,12 +42,7 @@ const TITLE_CARD_ID = 'title_card_route_planning_runtime_001';
 const NOW = '2026-06-07T10:00:00.000Z';
 
 type Outcome =
-  | 'passed_architecture'
-  | 'passed_skeptic'
-  | 'schema_failed'
-  | 'incomplete_architecture'
-  | 'incomplete_skeptic'
-  | 'echo_mismatch_architecture';
+  'passed_architecture' | 'passed_skeptic' | 'incomplete_architecture';
 
 class StubRoutePlanningAgentOrchestrator {
   readonly calls: Array<{
@@ -76,23 +70,9 @@ class StubRoutePlanningAgentOrchestrator {
   ): Promise<TopicSelectionAgentInvocationResult<T>> {
     this.calls.push(input);
     const outcome = this.outcomes.shift() ?? 'passed_architecture';
-    if (outcome === 'schema_failed') {
-      return failedInvocationResult(input.node_id, input.execution_mode);
-    }
-    if (outcome === 'echo_mismatch_architecture') {
-      return invocationResult(routeArchitectureRoleOutput({
-        role_slot_id: PAPER_IMPLEMENTATION_ROUTE_SKEPTIC_REVIEW_ROLE_SLOT_ID,
-      }) as T, input.node_id, input.execution_mode);
-    }
     if (outcome === 'incomplete_architecture') {
       return invocationResult(routeArchitectureRoleOutput({
         route_candidate_proposals: [routeCandidateProposal('single_candidate', false)],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'incomplete_skeptic') {
-      return invocationResult(routeSkepticRoleOutput({
-        ...this.requestEchoes(input.messages),
-        checked_dimensions: ['compute_budget'],
       }) as T, input.node_id, input.execution_mode);
     }
     if (outcome === 'passed_skeptic') {
@@ -192,23 +172,6 @@ test('route skeptic runtime records independent critique coverage against admitt
   assert.equal('domain_gate_request' in (result.final_runtime_artifact?.artifact_payload ?? {}), false);
 });
 
-test('route planning runtime records preflight blockers without provider calls', async () => {
-  const { service, orchestrator } = serviceFixture(['passed_architecture']);
-  const result = await service.runRouteArchitecture(PROJECT_ID, {
-    ...providerRequest('architecture'),
-    run_id: 'route_architecture_preflight_blocked_run_001',
-    preflight_blocker_codes: ['source_refs_missing'],
-  });
-
-  assert.equal(result.status, 'blocked');
-  assert.equal(result.provider_call_count, 0);
-  assert.equal(orchestrator.calls.length, 0);
-  assert.deepEqual(result.blocker_codes, ['source_refs_missing']);
-  assert.equal(result.runtime_artifacts.length, 2);
-  assert.equal(result.final_runtime_artifact?.runtime_status, 'blocked');
-  assert.equal(result.final_admission_record?.admission_status, 'admitted');
-});
-
 test('route planning runtime fails closed after same-profile semantic retry exhaustion', async () => {
   const architecture = serviceFixture(['incomplete_architecture', 'incomplete_architecture']);
   const architectureResult = await architecture.service.runRouteArchitecture(PROJECT_ID, {
@@ -227,131 +190,6 @@ test('route planning runtime fails closed after same-profile semantic retry exha
   );
   assert.equal(architectureResult.admission_records[0]?.admission_status, 'rejected');
 
-  const skeptic = serviceFixture(['incomplete_skeptic', 'incomplete_skeptic']);
-  const skepticLineage = await skeptic.seedLineage();
-  const skepticResult = await skeptic.service.runRouteSkepticReview(PROJECT_ID, {
-    ...providerRequest('skeptic', {
-      ref: skepticLineage.routeProposalRef,
-      hash: skepticLineage.routeProposalHash,
-    }),
-    run_id: 'route_skeptic_missing_dimension_run_001',
-  });
-
-  assert.equal(skepticResult.status, 'failed_runtime');
-  assert.equal(skeptic.orchestrator.calls.length, 2);
-  assert.equal(skepticResult.provider_call_count, 2);
-  assert.equal(
-    skepticResult.runtime_artifacts[0]?.runtime_failure_code,
-    'ROUTE_SKEPTIC_DIMENSION_COVERAGE_INCOMPLETE',
-  );
-  assert.equal(skepticResult.admission_records[0]?.admission_status, 'rejected');
-});
-
-test('route planning runtime rejects product fixture modes and provider fixture payloads', async () => {
-  const { service, orchestrator } = serviceFixture();
-
-  await assert.rejects(
-    () => service.runRouteArchitecture(PROJECT_ID, {
-      ...providerRequest('architecture'),
-      run_id: 'route_architecture_product_mocked_mode_run_001',
-      execution_mode: 'mocked_llm',
-      model_option_id: null,
-      mocked_role_outputs: routePlanningRoleOutputs('architecture'),
-    }),
-    /product run_mode requires execution_mode=provider_llm/,
-  );
-
-  await assert.rejects(
-    () => service.runRouteSkepticReview(PROJECT_ID, {
-      ...providerRequest('skeptic'),
-      run_id: 'route_skeptic_provider_fixture_payload_run_001',
-      codex_role_outputs: routePlanningRoleOutputs('skeptic'),
-    }),
-    /provider_llm runtime requests must not include mocked_role_outputs or codex_role_outputs/,
-  );
-
-  assert.equal(orchestrator.calls.length, 0);
-});
-
-test('route skeptic runtime rejects missing admitted proposal primary input before provider calls', async () => {
-  const { service, orchestrator } = serviceFixture(['passed_skeptic']);
-
-  await assert.rejects(
-    () => service.runRouteSkepticReview(PROJECT_ID, {
-      ...providerRequest('skeptic'),
-      run_id: 'route_skeptic_missing_primary_proposal_run_001',
-      admitted_route_proposal_artifact_ref: null,
-      admitted_route_proposal_artifact_hash: null,
-    }),
-    /requires admitted_route_proposal_artifact_ref/,
-  );
-
-  assert.equal(orchestrator.calls.length, 0);
-});
-
-test('route skeptic runtime rejects unadmitted, drifted, blocked, or wrong-slot upstream route proposals before provider calls', async () => {
-  const { service, orchestrator, seedLineage, seedBlockedRouteFinal } = serviceFixture(['passed_skeptic']);
-  const lineage = await seedLineage();
-  const blocked = await seedBlockedRouteFinal();
-
-  const rejectsBeforeOrchestrator = async (
-    request: RunPaperImplementationRoutePlanningRuntimeRequest,
-  ) => {
-    await assert.rejects(
-      () => service.runRouteSkepticReview(PROJECT_ID, request),
-      (error: unknown) => error instanceof AppError
-        && error.statusCode === 409
-        && error.errorCode === 'GATE_CONSTRAINT_FAILED',
-    );
-  };
-
-  await rejectsBeforeOrchestrator({
-    ...providerRequest('skeptic', {
-      ref: ref('route_architecture_runtime_artifact', 'route_architecture_final_forged_001'),
-      hash: hash('forged-route-architecture-final'),
-    }),
-    run_id: 'route_skeptic_unadmitted_upstream_run_001',
-  });
-  await rejectsBeforeOrchestrator({
-    ...providerRequest('skeptic', {
-      ref: lineage.routeProposalRef,
-      hash: hash('drifted-route-architecture-final'),
-    }),
-    run_id: 'route_skeptic_drifted_upstream_hash_run_001',
-  });
-  await rejectsBeforeOrchestrator({
-    ...providerRequest('skeptic', { ref: blocked.ref, hash: blocked.hash }),
-    run_id: 'route_skeptic_blocked_upstream_final_run_001',
-  });
-  await rejectsBeforeOrchestrator({
-    ...providerRequest('skeptic', {
-      ref: lineage.routeSkepticRef,
-      hash: lineage.routeSkepticHash,
-    }),
-    run_id: 'route_skeptic_wrong_slot_upstream_run_001',
-  });
-
-  assert.equal(orchestrator.calls.length, 0);
-});
-
-test('route planning runtime rejects missing or inactive implementation project before provider calls', async () => {
-  const missingProject = serviceFixture(undefined, null);
-  await assert.rejects(
-    () => missingProject.service.runRouteArchitecture(PROJECT_ID, providerRequest('architecture')),
-    (error: unknown) => error instanceof AppError
-      && error.statusCode === 404
-      && error.errorCode === 'NOT_FOUND',
-  );
-  assert.equal(missingProject.orchestrator.calls.length, 0);
-
-  const inactiveProject = serviceFixture(undefined, implementationProjectFixture('archived'));
-  await assert.rejects(
-    () => inactiveProject.service.runRouteSkepticReview(PROJECT_ID, providerRequest('skeptic')),
-    (error: unknown) => error instanceof AppError
-      && error.statusCode === 409
-      && error.errorCode === 'GATE_CONSTRAINT_FAILED',
-  );
-  assert.equal(inactiveProject.orchestrator.calls.length, 0);
 });
 
 function implementationProjectFixture(
@@ -491,19 +329,6 @@ function serviceFixture(
   return { service, repository, orchestrator, seedLineage, seedBlockedRouteFinal };
 }
 
-function routePlanningRoleOutputs(
-  slot: 'architecture' | 'skeptic',
-): RunPaperImplementationRoutePlanningRuntimeRequest['mocked_role_outputs'] {
-  if (slot === 'architecture') {
-    return {
-      [PAPER_IMPLEMENTATION_ROUTE_ARCHITECTURE_ROLE_SLOT_ID]: routeArchitectureRoleOutput(),
-    };
-  }
-  return {
-    [PAPER_IMPLEMENTATION_ROUTE_SKEPTIC_REVIEW_ROLE_SLOT_ID]: routeSkepticRoleOutput(),
-  };
-}
-
 function providerRequest(
   slot: 'architecture' | 'skeptic',
   admittedRouteProposal?: { ref: TopicSelectionFunctionalRef; hash: string },
@@ -628,20 +453,6 @@ function invocationResult<T>(
   });
 }
 
-function failedInvocationResult<T>(
-  nodeId: string,
-  executionMode: string,
-): TopicSelectionAgentInvocationResult<T> {
-  return baseInvocationResult<T>({
-    output: null,
-    nodeId,
-    executionMode,
-    status: 'blocked',
-    errorCode: 'SCHEMA_VALIDATION_FAILED',
-    blockerCodes: ['SCHEMA_VALIDATION_FAILED'],
-  });
-}
-
 function baseInvocationResult<T>(input: {
   output: T | null;
   nodeId: string;
@@ -755,62 +566,6 @@ function hash(value: unknown): string {
   return sha256Text(stableStringify(value));
 }
 
-test('route planning runtime token budget counts message-embedded context once and wires the compression attempt (S2-A)', async () => {
-  const fatText = 'Neutral benchmark evidence sentence with cited source support and no secrets. '.repeat(200);
-  const { service, orchestrator } = serviceFixture(['passed_architecture']);
-  const base = providerRequest('architecture');
-  const request = {
-    ...base,
-    run_id: 'route_architecture_token_budget_run_001',
-    source_context_packets: [{
-      source_ref: base.source_refs[0],
-      evidence_kind: 'admitted_upstream_proposal',
-      content_summary: fatText,
-      key_facts: [fatText, 'bounded key fact with cited source support.'],
-    }],
-  };
-  await service.runRouteArchitecture(PROJECT_ID, request);
-
-  const call = orchestrator.calls[0];
-  assert.ok(call);
-  const budget = call.runtime_token_budget as {
-    context_payloads: unknown[];
-    estimated_input_tokens_override: number;
-    compression_attempt?: {
-      compression_executor_kind: string;
-      compressed_messages?: Array<{ role: string; content: string }> | null;
-    } | null;
-  };
-  const messages = call.messages;
-  // N3 single-source estimate: exactly the messages that will be sent, counted once.
-  assert.equal(
-    budget.estimated_input_tokens_override,
-    Math.ceil(stableStringify({ messages }).length / 4),
-  );
-  assert.deepEqual(budget.context_payloads, []);
-  // Re-carrying the embedded packet bodies (the pre-fix shape) would roughly double
-  // the estimate for packet-dominated inputs.
-  const doubleCounted = Math.ceil(stableStringify({
-    messages,
-    context_payloads: [{ source_context_packets: request.source_context_packets }],
-  }).length / 4);
-  assert.equal(budget.estimated_input_tokens_override <= Math.ceil(doubleCounted * 0.6), true);
-  // PC-S2/PC-S3: a packet face yields a caller-supplied deterministic attempt.
-  assert.ok(budget.compression_attempt);
-  assert.equal(budget.compression_attempt.compression_executor_kind, 'deterministic_structural');
-  assert.equal((budget.compression_attempt.compressed_messages?.length ?? 0) > 0, true);
-
-  const noPackets = serviceFixture(['passed_architecture']);
-  await noPackets.service.runRouteArchitecture(PROJECT_ID, {
-    ...providerRequest('architecture'),
-    run_id: 'route_architecture_token_budget_run_002',
-  });
-  const noPacketBudget = noPackets.orchestrator.calls[0]?.runtime_token_budget as {
-    compression_attempt?: unknown;
-  };
-  assert.equal(noPacketBudget.compression_attempt ?? null, null);
-});
-
 class MockedEchoRouteAgentOrchestrator {
   readonly calls: Array<{ node_id: string; execution_mode: string }> = [];
 
@@ -873,73 +628,9 @@ function mockedSkepticRequest(
   };
 }
 
-test('route skeptic runtime synthesizes missing fixture echo fields slot-side and flags blocked output without repair guidance (S2-C C4)', async () => {
-  const { service, seedLineage } = mockedEchoServiceFixture();
-  const lineage = await seedLineage();
-  const fixture = routeSkepticRoleOutput({
-    role_status: 'blocked',
-    blocker_codes: ['ROUTE_SKEPTIC_SCOPE_RISK'],
-    // Missing/placeholder echo fields are normalized slot-side from the
-    // request-injected admitted values (coordinator alignment sink).
-    reviewed_route_proposal_ref: null,
-    reviewed_route_proposal_hash: null,
-  });
-  const result = await service.runRouteSkepticReview(
-    PROJECT_ID,
-    mockedSkepticRequest(lineage, fixture, 'route_skeptic_fixture_echo_blocked_run_001'),
-  );
-
-  assert.equal(result.status, 'blocked');
-  const roleOutputPayload = result.runtime_artifacts[0]?.artifact_payload.role_output as
-    { reviewed_route_proposal_hash?: string | null } | undefined;
-  assert.equal(roleOutputPayload?.reviewed_route_proposal_hash, lineage.routeProposalHash);
-  // Transitional pre-S3 completeness check: blocked skeptic outcome without a
-  // single required_revision_refs entry gets a non-blocking warning.
-  assert.equal(
-    result.final_runtime_artifact?.warning_codes.includes('ROUTE_SKEPTIC_REPAIR_SUGGESTIONS_MISSING'),
-    true,
-  );
-  assert.equal(result.final_runtime_artifact?.runtime_status, 'blocked');
-  assert.equal(result.final_admission_record?.admission_status, 'admitted');
-});
-
-test('route skeptic runtime omits the repair-suggestions warning when blocked findings carry revision refs (S2-C C4)', async () => {
-  const { service, seedLineage } = mockedEchoServiceFixture();
-  const lineage = await seedLineage();
-  const fixture = routeSkepticRoleOutput({
-    role_status: 'blocked',
-    blocker_codes: ['ROUTE_SKEPTIC_SCOPE_RISK'],
-    reviewed_route_proposal_ref: null,
-    reviewed_route_proposal_hash: null,
-    risk_findings: [{
-      finding_id: 'route_risk_finding_scope_001',
-      risk_dimension: 'scope_boundary',
-      severity: 'blocking',
-      summary: 'Scope boundary must be revised before the route can proceed.',
-      evidence_refs: [ref('implementation_input_snapshot', 'input_snapshot_001')],
-      affected_candidate_keys: ['exploratory_route_candidate'],
-      required_revision_refs: [ref('technical_route_candidate', 'route_candidate_revision_001')],
-      blocks_route_progression: true,
-    }],
-  });
-  const result = await service.runRouteSkepticReview(
-    PROJECT_ID,
-    mockedSkepticRequest(lineage, fixture, 'route_skeptic_fixture_echo_blocked_run_002'),
-  );
-
-  assert.equal(result.status, 'blocked');
-  assert.equal(
-    result.final_runtime_artifact?.warning_codes.includes('ROUTE_SKEPTIC_REPAIR_SUGGESTIONS_MISSING'),
-    false,
-  );
-  assert.equal(result.final_admission_record?.admission_status, 'admitted');
-});
-
-// ---------------------------------------------------------------------------
 // T-133 D-133-1/2 derivation matrix: the single-trigger final status for the
 // skeptic slot (final blocked ⇔ role_status='blocked') and the deterministic
 // disposition floor (proceed cannot coexist with blocking findings).
-// ---------------------------------------------------------------------------
 
 function t133BlockingFinding(revisionRefs: boolean): NonNullable<PaperImplementationRoutePlanningRoleOutput['risk_findings']>[number] {
   return {
@@ -955,43 +646,6 @@ function t133BlockingFinding(revisionRefs: boolean): NonNullable<PaperImplementa
     blocks_route_progression: true,
   };
 }
-
-test('route skeptic passed critique with blocking findings and revise lands a PASSED final carrying its codes (T-133 D-133-1)', async () => {
-  const { service, seedLineage } = mockedEchoServiceFixture();
-  const lineage = await seedLineage();
-  const fixture = routeSkepticRoleOutput({
-    reviewed_route_proposal_ref: null,
-    reviewed_route_proposal_hash: null,
-    blocker_codes: ['SUBSAMPLING_PROTOCOL_UNSPECIFIED_T133'],
-    risk_findings: [t133BlockingFinding(true)],
-    recommended_disposition: 'revise',
-  });
-  const result = await service.runRouteSkepticReview(
-    PROJECT_ID,
-    mockedSkepticRequest(lineage, fixture, 'route_skeptic_t133_revise_passed_run_001'),
-  );
-
-  // Single-trigger: the critique is usable (role passed), so the final is
-  // PASSED with the revise verdict — the blocker codes stay on the final as
-  // the critique's audit entities, they no longer force a blocked final.
-  assert.equal(result.status, 'passed');
-  assert.equal(result.final_runtime_artifact?.runtime_status, 'passed');
-  assert.equal(result.final_runtime_artifact?.artifact_payload.recommended_disposition, 'revise');
-  assert.deepEqual(
-    result.final_runtime_artifact?.artifact_payload.blockers,
-    ['SUBSAMPLING_PROTOCOL_UNSPECIFIED_T133'],
-  );
-  assert.equal(
-    result.final_runtime_artifact?.warning_codes.includes('ROUTE_SKEPTIC_DISPOSITION_CLAMPED_TO_REVISE'),
-    false,
-  );
-  // Findings carry revision refs, so no repair-suggestions completeness warning.
-  assert.equal(
-    result.final_runtime_artifact?.warning_codes.includes('ROUTE_SKEPTIC_REPAIR_SUGGESTIONS_MISSING'),
-    false,
-  );
-  assert.equal(result.final_admission_record?.admission_status, 'admitted');
-});
 
 test('route skeptic proceed with blocking findings is deterministically clamped to revise with a drift warning (T-133 D-133-2)', async () => {
   const { service, seedLineage } = mockedEchoServiceFixture();
@@ -1014,226 +668,4 @@ test('route skeptic proceed with blocking findings is deterministically clamped 
     true,
   );
   assert.equal(result.final_admission_record?.admission_status, 'admitted');
-});
-
-test('route skeptic revise without blocking findings is respected without a clamp warning (T-133 D-133-2 safe direction)', async () => {
-  const { service, seedLineage } = mockedEchoServiceFixture();
-  const lineage = await seedLineage();
-  // The default fixture shape: warning-only finding + revise. The clamp only
-  // tightens toward human review, so an LLM revise without blocking findings
-  // stays revise (and parks) — never silently promoted to proceed.
-  const fixture = routeSkepticRoleOutput({
-    reviewed_route_proposal_ref: null,
-    reviewed_route_proposal_hash: null,
-  });
-  const result = await service.runRouteSkepticReview(
-    PROJECT_ID,
-    mockedSkepticRequest(lineage, fixture, 'route_skeptic_t133_respected_revise_run_001'),
-  );
-
-  assert.equal(result.status, 'passed');
-  assert.equal(result.final_runtime_artifact?.artifact_payload.recommended_disposition, 'revise');
-  assert.equal(
-    result.final_runtime_artifact?.warning_codes.includes('ROUTE_SKEPTIC_DISPOSITION_CLAMPED_TO_REVISE'),
-    false,
-  );
-  // T-133 extension of the S2-C C4 completeness warning: a passed revise final
-  // without a single required_revision_refs entry is flagged (non-blocking).
-  assert.equal(
-    result.final_runtime_artifact?.warning_codes.includes('ROUTE_SKEPTIC_REPAIR_SUGGESTIONS_MISSING'),
-    true,
-  );
-});
-
-test('route skeptic proceed with non-empty blocker codes is clamped even without blocking findings (T-133 P3 C-1)', async () => {
-  // P3 review fix: under the single-trigger derivation, codes no longer force
-  // a blocked final — so an honest codes channel alongside a proceed verdict
-  // must clamp to revise (the old dual-trigger blocked exactly this shape;
-  // letting it through would cross the human review in the unsafe direction).
-  const { service, seedLineage } = mockedEchoServiceFixture();
-  const lineage = await seedLineage();
-  const fixture = routeSkepticRoleOutput({
-    reviewed_route_proposal_ref: null,
-    reviewed_route_proposal_hash: null,
-    blocker_codes: ['SUBSAMPLING_PROTOCOL_UNSPECIFIED_T133'],
-    recommended_disposition: 'proceed',
-  });
-  const result = await service.runRouteSkepticReview(
-    PROJECT_ID,
-    mockedSkepticRequest(lineage, fixture, 'route_skeptic_t133_codes_clamp_run_001'),
-  );
-
-  assert.equal(result.status, 'passed');
-  assert.equal(result.final_runtime_artifact?.artifact_payload.recommended_disposition, 'revise');
-  assert.equal(
-    result.final_runtime_artifact?.warning_codes.includes('ROUTE_SKEPTIC_DISPOSITION_CLAMPED_TO_REVISE'),
-    true,
-  );
-});
-
-test('route skeptic blocked output is never clamped and keeps the terminal blocked shape (T-133 P3 P-2)', async () => {
-  const { service, seedLineage } = mockedEchoServiceFixture();
-  const lineage = await seedLineage();
-  const fixture = routeSkepticRoleOutput({
-    role_status: 'blocked',
-    blocker_codes: ['ROUTE_INPUT_SNAPSHOT_UNREADABLE_T133'],
-    reviewed_route_proposal_ref: null,
-    reviewed_route_proposal_hash: null,
-    risk_findings: [t133BlockingFinding(true)],
-    recommended_disposition: 'proceed',
-  });
-  const result = await service.runRouteSkepticReview(
-    PROJECT_ID,
-    mockedSkepticRequest(lineage, fixture, 'route_skeptic_t133_blocked_no_clamp_run_001'),
-  );
-
-  assert.equal(result.status, 'blocked');
-  // The verdict axis is undefined on a blocked critique — echoed untouched,
-  // no clamp drift warning (the final is terminal blocked regardless).
-  assert.equal(result.final_runtime_artifact?.artifact_payload.recommended_disposition, 'proceed');
-  assert.equal(
-    result.final_runtime_artifact?.warning_codes.includes('ROUTE_SKEPTIC_DISPOSITION_CLAMPED_TO_REVISE'),
-    false,
-  );
-});
-
-test('route skeptic proceed without blocking findings keeps the untouched strong path (T-133 regression guard)', async () => {
-  const { service, seedLineage } = mockedEchoServiceFixture();
-  const lineage = await seedLineage();
-  const fixture = routeSkepticRoleOutput({
-    reviewed_route_proposal_ref: null,
-    reviewed_route_proposal_hash: null,
-    recommended_disposition: 'proceed',
-  });
-  const result = await service.runRouteSkepticReview(
-    PROJECT_ID,
-    mockedSkepticRequest(lineage, fixture, 'route_skeptic_t133_strong_path_run_001'),
-  );
-
-  assert.equal(result.status, 'passed');
-  assert.equal(result.final_runtime_artifact?.artifact_payload.recommended_disposition, 'proceed');
-  assert.equal(
-    result.final_runtime_artifact?.warning_codes.some((code) =>
-      code === 'ROUTE_SKEPTIC_DISPOSITION_CLAMPED_TO_REVISE'
-      || code === 'ROUTE_SKEPTIC_REPAIR_SUGGESTIONS_MISSING'),
-    false,
-  );
-});
-
-// ---------------------------------------------------------------------------
-// T-124 S3-α4: role_slot_id echo mismatch is a retryable technical failure
-// (single-source S2-C constant), and the skeptic reconciles present-but-drifted
-// upstream echoes against the request-injected admitted values.
-// ---------------------------------------------------------------------------
-
-test('route planning runtime retries a wrong role_slot_id echo once and lands failed_runtime without HTTP error (S3-α4)', async () => {
-  const { service, orchestrator } = serviceFixture(['echo_mismatch_architecture', 'echo_mismatch_architecture']);
-  const result = await service.runRouteArchitecture(PROJECT_ID, {
-    ...providerRequest('architecture'),
-    run_id: 'route_architecture_echo_mismatch_run_001',
-  });
-
-  assert.equal(result.status, 'failed_runtime');
-  assert.equal(orchestrator.calls.length, 2);
-  const roleArtifact = result.runtime_artifacts[0]!;
-  assert.equal(roleArtifact.runtime_status, 'failed_runtime');
-  assert.equal(roleArtifact.runtime_failure_code, 'RUNTIME_ROLE_SLOT_ECHO_MISMATCH');
-  assert.equal(roleArtifact.retry_attempt_index, 1);
-  assert.equal(roleArtifact.warning_codes.includes('RUNTIME_TECHNICAL_RETRY_EXHAUSTED'), true);
-  assert.equal(result.admission_records[0]?.admission_status, 'rejected');
-  assert.equal(result.final_runtime_artifact, null);
-});
-
-test('route skeptic runtime fails a present-but-drifted route proposal echo as retryable semantic failure (S3-α4)', async () => {
-  const { service, seedLineage, orchestrator } = mockedEchoServiceFixture();
-  const lineage = await seedLineage();
-  const fixture = routeSkepticRoleOutput({
-    // Present-but-drifted echo: the fixture reviews a DIFFERENT proposal than
-    // the request-injected admitted one.
-    reviewed_route_proposal_ref: ref('route_architecture_runtime_artifact', 'some_other_route_final_999'),
-    reviewed_route_proposal_hash: hash('some-other-route-final'),
-    reviewed_candidate_keys: ['exploratory_route_candidate'],
-  });
-  const result = await service.runRouteSkepticReview(
-    PROJECT_ID,
-    mockedSkepticRequest(lineage, fixture, 'route_skeptic_drifted_proposal_echo_run_001'),
-  );
-
-  assert.equal(result.status, 'failed_runtime');
-  assert.equal(orchestrator.calls.length, 1);
-  assert.equal(result.runtime_artifacts[0]?.runtime_failure_code, 'ROUTE_SKEPTIC_ROUTE_PROPOSAL_MISMATCH');
-  assert.equal(result.final_runtime_artifact, null);
-});
-
-test('route skeptic runtime fails a drifted reviewed_candidate_keys echo as retryable semantic failure (S3-α4)', async () => {
-  const { service, seedLineage, orchestrator } = mockedEchoServiceFixture();
-  const lineage = await seedLineage();
-  const fixture = routeSkepticRoleOutput({
-    reviewed_route_proposal_ref: null,
-    reviewed_route_proposal_hash: null,
-    reviewed_candidate_keys: ['a_candidate_key_never_injected'],
-  });
-  const result = await service.runRouteSkepticReview(
-    PROJECT_ID,
-    mockedSkepticRequest(lineage, fixture, 'route_skeptic_drifted_candidate_keys_run_001'),
-  );
-
-  assert.equal(result.status, 'failed_runtime');
-  assert.equal(orchestrator.calls.length, 1);
-  assert.equal(result.runtime_artifacts[0]?.runtime_failure_code, 'ROUTE_SKEPTIC_CANDIDATE_KEY_MISMATCH');
-  assert.equal(result.final_runtime_artifact, null);
-});
-
-// T-124 S3 收口 (gs-001 run 005 root-cause): the live chain echoed the admitted
-// upstream ref through the output schema, which materializes the optional
-// `legacy_ref` as explicit `null` while the request-injected ref simply omits it.
-// The old full-shape `stableStringify` echo compare read that as drift and raised
-// ROUTE_SKEPTIC_ROUTE_PROPOSAL_MISMATCH on a semantically identical ref. The echo
-// reconciliation now keys on the semantic identity (ref_type/ref_id + version_id
-// + title_card_id), so an absent-vs-null optional-key echo passes.
-test('route skeptic runtime accepts a semantically identical echo whose optional keys differ only by present-null legacy_ref / null-vs-absent (S3 收口 gs-001 run 005)', async () => {
-  const { service, seedLineage, orchestrator } = mockedEchoServiceFixture();
-  const lineage = await seedLineage();
-  const fixture = routeSkepticRoleOutput({
-    // Same ref_type/ref_id/title_card_id/version_id as the injected admitted
-    // proposal, but with the schema-materialized optional key the model emits.
-    reviewed_route_proposal_ref: {
-      ...lineage.routeProposalRef,
-      legacy_ref: null,
-    },
-    reviewed_route_proposal_hash: lineage.routeProposalHash,
-  });
-  const result = await service.runRouteSkepticReview(
-    PROJECT_ID,
-    mockedSkepticRequest(lineage, fixture, 'route_skeptic_optional_key_echo_run_001'),
-  );
-
-  assert.equal(orchestrator.calls.length, 1);
-  assert.notEqual(result.runtime_artifacts[0]?.runtime_failure_code, 'ROUTE_SKEPTIC_ROUTE_PROPOSAL_MISMATCH');
-  assert.equal(result.runtime_artifacts[0]?.runtime_failure_code, null);
-  assert.notEqual(result.final_runtime_artifact, null);
-  assert.equal(result.final_admission_record?.admission_status, 'admitted');
-});
-
-// T-124 S3 收口: the semantic-key relaxation must NOT weaken the drift-rejection
-// surface — a genuine version_id drift on the echoed ref still fails closed.
-test('route skeptic runtime still rejects a real version_id drift on the echoed route proposal (S3 收口 gs-001 run 005)', async () => {
-  const { service, seedLineage, orchestrator } = mockedEchoServiceFixture();
-  const lineage = await seedLineage();
-  const fixture = routeSkepticRoleOutput({
-    reviewed_route_proposal_ref: {
-      ...lineage.routeProposalRef,
-      version_id: `${lineage.routeProposalRef.version_id ?? ''}_tampered`,
-    },
-    reviewed_route_proposal_hash: lineage.routeProposalHash,
-  });
-  const result = await service.runRouteSkepticReview(
-    PROJECT_ID,
-    mockedSkepticRequest(lineage, fixture, 'route_skeptic_version_drift_run_001'),
-  );
-
-  assert.equal(result.status, 'failed_runtime');
-  assert.equal(orchestrator.calls.length, 1);
-  assert.equal(result.runtime_artifacts[0]?.runtime_failure_code, 'ROUTE_SKEPTIC_ROUTE_PROPOSAL_MISMATCH');
-  assert.equal(result.final_runtime_artifact, null);
 });

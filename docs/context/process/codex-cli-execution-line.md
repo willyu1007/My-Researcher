@@ -178,6 +178,6 @@ cd apps/backend && TOPIC_SELECTION_CODEX_LIVE=1 node --test --import tsx --env-f
 ```
 
 `src/services/topic-selection-codex-app-server.live.test.ts`
-is the App Server spike: it re-answers the protocol questions (schema enforcement per turn,
-`config.mcp_servers` reachability, concurrency, what closing an ephemeral thread does) on the
-binary actually installed.
+retains schema enforcement and `config.mcp_servers` reachability against the installed binary.
+The exploratory compaction, request-user-input and concurrent-thread live permutations were
+retired; controlled client tests retain process death/timeout and runner recycling boundaries.

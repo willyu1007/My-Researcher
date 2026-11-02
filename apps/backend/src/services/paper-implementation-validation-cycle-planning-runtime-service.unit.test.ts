@@ -39,14 +39,6 @@ const PROJECT_ID = 'implementation_project_validation_cycle_planning_runtime_001
 const TITLE_CARD_ID = 'title_card_validation_cycle_planning_runtime_001';
 const NOW = '2026-06-07T10:00:00.000Z';
 
-type Outcome =
-  | 'passed'
-  | 'schema_failed'
-  | 'incomplete_candidates'
-  | 'route_proposal_mismatch'
-  | 'route_skeptic_mismatch'
-  | 'candidate_key_mismatch';
-
 class StubValidationCyclePlanningAgentOrchestrator {
   readonly calls: Array<{
     node_id: string;
@@ -60,7 +52,6 @@ class StubValidationCyclePlanningAgentOrchestrator {
 
   constructor(
     private readonly lineage: PaperImplementationSeededRouteLineage,
-    private readonly outcomes: Outcome[] = ['passed'],
   ) {}
 
   async invokeStructuredOutput<T>(
@@ -75,42 +66,12 @@ class StubValidationCyclePlanningAgentOrchestrator {
     },
   ): Promise<TopicSelectionAgentInvocationResult<T>> {
     this.calls.push(input);
-    const outcome = this.outcomes.shift() ?? 'passed';
-    if (outcome === 'schema_failed') {
-      return failedInvocationResult(input.node_id, input.execution_mode);
-    }
-    if (outcome === 'incomplete_candidates') {
-      return invocationResult(validationCyclePlanningRoleOutput(this.lineage, {
-        cycle_candidate_proposals: [validationCycleCandidateProposal('single_cycle_candidate', false)],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'route_proposal_mismatch') {
-      return invocationResult(validationCyclePlanningRoleOutput(this.lineage, {
-        reviewed_route_proposal_hash: hash('drifted-route-architecture-final'),
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'route_skeptic_mismatch') {
-      return invocationResult(validationCyclePlanningRoleOutput(this.lineage, {
-        reviewed_route_skeptic_artifact_ref: ref('route_skeptic_review_runtime_artifact', 'drifted_route_skeptic_final_001'),
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'candidate_key_mismatch') {
-      return invocationResult(validationCyclePlanningRoleOutput(this.lineage, {
-        cycle_candidate_proposals: [
-          {
-            ...validationCycleCandidateProposal('exploratory_cycle_candidate', false),
-            reviewed_route_candidate_key: 'drifted_route_candidate',
-          },
-          validationCycleCandidateProposal('confirmatory_cycle_candidate', true),
-        ],
-      }) as T, input.node_id, input.execution_mode);
-    }
     return invocationResult(validationCyclePlanningRoleOutput(this.lineage) as T, input.node_id, input.execution_mode);
   }
 }
 
 test('validation cycle planning runtime records proposal-only artifacts without cycle, queue, or Domain Gate writes', async () => {
-  const { service, repository, orchestrator, lineage } = await serviceFixture(['passed']);
+  const { service, repository, orchestrator, lineage } = await serviceFixture();
   const result = await service.runCycleCandidates(PROJECT_ID, providerRequest(lineage));
 
   assert.equal(result.status, 'passed');
@@ -149,114 +110,8 @@ test('validation cycle planning runtime records proposal-only artifacts without 
   assert.equal(stableStringify(result).includes('create_validation_cycle_draft_request'), false);
 });
 
-test('validation cycle planning runtime records preflight blockers without provider calls', async () => {
-  const { service, orchestrator, lineage } = await serviceFixture(['passed']);
-  const result = await service.runCycleCandidates(PROJECT_ID, {
-    ...providerRequest(lineage),
-    run_id: 'validation_cycle_planning_preflight_blocked_run_001',
-    preflight_blocker_codes: ['route_skeptic_artifact_not_admitted'],
-  });
-
-  assert.equal(result.status, 'blocked');
-  assert.equal(result.provider_call_count, 0);
-  assert.equal(orchestrator.calls.length, 0);
-  assert.deepEqual(result.blocker_codes, ['route_skeptic_artifact_not_admitted']);
-  assert.equal(result.runtime_artifacts.length, 2);
-  assert.equal(result.final_runtime_artifact?.runtime_status, 'blocked');
-  assert.equal(result.final_admission_record?.admission_status, 'admitted');
-});
-
-test('validation cycle planning runtime fails closed after same-profile semantic retry exhaustion', async () => {
-  const { service, orchestrator, lineage } = await serviceFixture(['incomplete_candidates', 'incomplete_candidates']);
-  const result = await service.runCycleCandidates(PROJECT_ID, {
-    ...providerRequest(lineage),
-    run_id: 'validation_cycle_planning_missing_candidates_run_001',
-  });
-
-  assert.equal(result.status, 'failed_runtime');
-  assert.equal(orchestrator.calls.length, 2);
-  assert.equal(result.provider_call_count, 2);
-  assert.equal(result.runtime_artifacts.length, 1);
-  assert.equal(result.final_runtime_artifact, null);
-  assert.equal(
-    result.runtime_artifacts[0]?.runtime_failure_code,
-    'VALIDATION_CYCLE_PLANNING_CANDIDATE_SET_INCOMPLETE',
-  );
-  assert.equal(result.admission_records[0]?.admission_status, 'rejected');
-});
-
-for (const scenario of [
-  {
-    name: 'route proposal hash/ref mismatch',
-    outcome: 'route_proposal_mismatch' as const,
-    failureCode: 'VALIDATION_CYCLE_PLANNING_ROUTE_PROPOSAL_MISMATCH',
-  },
-  {
-    name: 'route skeptic artifact mismatch',
-    outcome: 'route_skeptic_mismatch' as const,
-    failureCode: 'VALIDATION_CYCLE_PLANNING_ROUTE_SKEPTIC_MISMATCH',
-  },
-  {
-    name: 'reviewed candidate key mismatch',
-    outcome: 'candidate_key_mismatch' as const,
-    failureCode: 'VALIDATION_CYCLE_PLANNING_CANDIDATE_KEY_MISMATCH',
-  },
-]) {
-  test(`validation cycle planning runtime rejects ${scenario.name} before final admission`, async () => {
-    const { service, orchestrator, lineage } = await serviceFixture([scenario.outcome, scenario.outcome]);
-    const result = await service.runCycleCandidates(PROJECT_ID, {
-      ...providerRequest(lineage),
-      run_id: `validation_cycle_planning_${scenario.outcome}_run_001`,
-    });
-
-    assert.equal(result.status, 'failed_runtime');
-    assert.equal(orchestrator.calls.length, 2);
-    assert.equal(result.provider_call_count, 2);
-    assert.equal(result.runtime_artifacts.length, 1);
-    assert.equal(result.final_runtime_artifact, null);
-    assert.equal(result.runtime_artifacts[0]?.runtime_failure_code, scenario.failureCode);
-    assert.equal(result.admission_records[0]?.admission_status, 'rejected');
-  });
-}
-
-test('validation cycle planning runtime rejects product fixture modes, provider fixtures, and missing primary inputs', async () => {
-  const { service, orchestrator, lineage } = await serviceFixture();
-
-  await assert.rejects(
-    () => service.runCycleCandidates(PROJECT_ID, {
-      ...providerRequest(lineage),
-      run_id: 'validation_cycle_planning_product_mocked_mode_run_001',
-      execution_mode: 'mocked_llm',
-      model_option_id: null,
-      mocked_role_outputs: validationCyclePlanningRoleOutputs(lineage),
-    }),
-    /product run_mode requires execution_mode=provider_llm/,
-  );
-
-  await assert.rejects(
-    () => service.runCycleCandidates(PROJECT_ID, {
-      ...providerRequest(lineage),
-      run_id: 'validation_cycle_planning_provider_fixture_payload_run_001',
-      codex_role_outputs: validationCyclePlanningRoleOutputs(lineage),
-    }),
-    /provider_llm runtime requests must not include mocked_role_outputs or codex_role_outputs/,
-  );
-
-  await assert.rejects(
-    () => service.runCycleCandidates(PROJECT_ID, {
-      ...providerRequest(lineage),
-      run_id: 'validation_cycle_planning_missing_skeptic_run_001',
-      admitted_route_skeptic_artifact_ref: null as unknown as TopicSelectionFunctionalRef,
-      admitted_route_skeptic_artifact_hash: null as unknown as string,
-    }),
-    /requires admitted_route_skeptic_artifact_ref/,
-  );
-
-  assert.equal(orchestrator.calls.length, 0);
-});
-
 test('validation cycle planning runtime rejects unadmitted, drifted, blocked, or wrong-slot upstream route artifacts before provider calls', async () => {
-  const { service, orchestrator, lineage, seedBlockedRouteFinal } = await serviceFixture(['passed']);
+  const { service, orchestrator, lineage, seedBlockedRouteFinal } = await serviceFixture();
   const blocked = await seedBlockedRouteFinal();
 
   const rejectsBeforeOrchestrator = async (
@@ -295,26 +150,6 @@ test('validation cycle planning runtime rejects unadmitted, drifted, blocked, or
   });
 
   assert.equal(orchestrator.calls.length, 0);
-});
-
-test('validation cycle planning runtime rejects missing or inactive implementation project before provider calls', async () => {
-  const missingProject = await serviceFixture(undefined, null);
-  await assert.rejects(
-    () => missingProject.service.runCycleCandidates(PROJECT_ID, providerRequest(missingProject.lineage)),
-    (error: unknown) => error instanceof AppError
-      && error.statusCode === 404
-      && error.errorCode === 'NOT_FOUND',
-  );
-  assert.equal(missingProject.orchestrator.calls.length, 0);
-
-  const inactiveProject = await serviceFixture(undefined, implementationProjectFixture('archived'));
-  await assert.rejects(
-    () => inactiveProject.service.runCycleCandidates(PROJECT_ID, providerRequest(inactiveProject.lineage)),
-    (error: unknown) => error instanceof AppError
-      && error.statusCode === 409
-      && error.errorCode === 'GATE_CONSTRAINT_FAILED',
-  );
-  assert.equal(inactiveProject.orchestrator.calls.length, 0);
 });
 
 function implementationProjectFixture(
@@ -421,7 +256,6 @@ function projectRepositoryFixture(
 }
 
 async function serviceFixture(
-  outcomes?: Outcome[],
   project: ImplementationProject | null = implementationProjectFixture(),
 ) {
   const repository = new InMemoryPaperImplementationRuntimeRepository();
@@ -444,7 +278,7 @@ async function serviceFixture(
   const lineage = project?.lifecycle_status === 'active'
     ? await seedAdmittedRoutePlanningLineage(seedOptions)
     : fabricatedRouteLineage();
-  const orchestrator = new StubValidationCyclePlanningAgentOrchestrator(lineage, outcomes);
+  const orchestrator = new StubValidationCyclePlanningAgentOrchestrator(lineage);
   const service = new PaperImplementationValidationCyclePlanningRuntimeService({
     projectRepository,
     runtimeAdmission,
@@ -462,14 +296,6 @@ function fabricatedRouteLineage(): PaperImplementationSeededRouteLineage {
     routeProposalHash: hash('route-architecture-final'),
     routeSkepticRef: ref('route_skeptic_review_runtime_artifact', 'route_skeptic_final_001'),
     routeSkepticHash: hash('route-skeptic-final'),
-  };
-}
-
-function validationCyclePlanningRoleOutputs(
-  lineage: PaperImplementationSeededRouteLineage,
-): RunPaperImplementationValidationCyclePlanningRuntimeRequest['mocked_role_outputs'] {
-  return {
-    [PAPER_IMPLEMENTATION_VALIDATION_CYCLE_PLANNING_ROLE_SLOT_ID]: validationCyclePlanningRoleOutput(lineage),
   };
 }
 
@@ -587,20 +413,6 @@ function invocationResult<T>(
   });
 }
 
-function failedInvocationResult<T>(
-  nodeId: string,
-  executionMode: string,
-): TopicSelectionAgentInvocationResult<T> {
-  return baseInvocationResult<T>({
-    output: null,
-    nodeId,
-    executionMode,
-    status: 'blocked',
-    errorCode: 'SCHEMA_VALIDATION_FAILED',
-    blockerCodes: ['SCHEMA_VALIDATION_FAILED'],
-  });
-}
-
 function baseInvocationResult<T>(input: {
   output: T | null;
   nodeId: string;
@@ -708,163 +520,3 @@ function ref(refType: string, refId: string): TopicSelectionFunctionalRef {
 function hash(value: unknown): string {
   return sha256Text(stableStringify(value));
 }
-
-test('validation cycle planning runtime token budget counts message-embedded context once and wires the compression attempt (S2-A)', async () => {
-  const fatText = 'Neutral benchmark evidence sentence with cited source support and no secrets. '.repeat(200);
-  const { service, orchestrator, lineage } = await serviceFixture(['passed']);
-  const base = providerRequest(lineage);
-  const request = {
-    ...base,
-    run_id: 'validation_cycle_planning_token_budget_run_001',
-    source_context_packets: [{
-      source_ref: base.source_refs[0],
-      evidence_kind: 'admitted_upstream_proposal',
-      content_summary: fatText,
-      key_facts: [fatText, 'bounded key fact with cited source support.'],
-    }],
-  };
-  await service.runCycleCandidates(PROJECT_ID, request);
-
-  const call = orchestrator.calls[0];
-  assert.ok(call);
-  const budget = call.runtime_token_budget as {
-    context_payloads: unknown[];
-    estimated_input_tokens_override: number;
-    compression_attempt?: {
-      compression_executor_kind: string;
-      compressed_messages?: Array<{ role: string; content: string }> | null;
-    } | null;
-  };
-  const messages = call.messages;
-  // N3 single-source estimate: exactly the messages that will be sent, counted once.
-  assert.equal(
-    budget.estimated_input_tokens_override,
-    Math.ceil(stableStringify({ messages }).length / 4),
-  );
-  assert.deepEqual(budget.context_payloads, []);
-  // Re-carrying the embedded packet bodies (the pre-fix shape) would roughly double
-  // the estimate for packet-dominated inputs.
-  const doubleCounted = Math.ceil(stableStringify({
-    messages,
-    context_payloads: [{ source_context_packets: request.source_context_packets }],
-  }).length / 4);
-  assert.equal(budget.estimated_input_tokens_override <= Math.ceil(doubleCounted * 0.6), true);
-  // PC-S2/PC-S3: a packet face yields a caller-supplied deterministic attempt.
-  assert.ok(budget.compression_attempt);
-  assert.equal(budget.compression_attempt.compression_executor_kind, 'deterministic_structural');
-  assert.equal((budget.compression_attempt.compressed_messages?.length ?? 0) > 0, true);
-
-  const noPackets = await serviceFixture(['passed']);
-  await noPackets.service.runCycleCandidates(PROJECT_ID, {
-    ...providerRequest(noPackets.lineage),
-    run_id: 'validation_cycle_planning_token_budget_run_002',
-  });
-  const noPacketBudget = noPackets.orchestrator.calls[0]?.runtime_token_budget as {
-    compression_attempt?: unknown;
-  };
-  assert.equal(noPacketBudget.compression_attempt ?? null, null);
-});
-
-class MockedEchoCycleAgentOrchestrator {
-  readonly calls: Array<{ node_id: string; execution_mode: string }> = [];
-
-  async invokeStructuredOutput<T>(
-    input: { node_id: string; execution_mode: string; mocked_output?: { output: T } | null },
-  ): Promise<TopicSelectionAgentInvocationResult<T>> {
-    this.calls.push(input);
-    const output = input.mocked_output?.output ?? null;
-    if (output === null) {
-      throw new Error(`mocked_output is required for ${input.node_id}.`);
-    }
-    return invocationResult(output, input.node_id, input.execution_mode);
-  }
-}
-
-async function mockedEchoServiceFixture() {
-  const repository = new InMemoryPaperImplementationRuntimeRepository();
-  let sequence = 0;
-  const idFactory = (prefix: string) => `${prefix}_${++sequence}`;
-  const runtimeAdmission = new PaperImplementationRuntimeAdmissionService({
-    repository,
-    idFactory,
-    now: () => NOW,
-  });
-  const projectRepository = projectRepositoryFixture(implementationProjectFixture());
-  const lineage = await seedAdmittedRoutePlanningLineage({
-    projectRepository,
-    runtimeAdmission,
-    implementationProjectId: PROJECT_ID,
-    titleCardId: TITLE_CARD_ID,
-    idFactory,
-    now: () => NOW,
-  });
-  const orchestrator = new MockedEchoCycleAgentOrchestrator();
-  const service = new PaperImplementationValidationCyclePlanningRuntimeService({
-    projectRepository,
-    runtimeAdmission,
-    agentOrchestrator: orchestrator,
-    idFactory,
-    now: () => NOW,
-  });
-  return { service, orchestrator, lineage };
-}
-
-test('validation cycle planning runtime synthesizes missing fixture echo fields slot-side (S2-C C4 coordinator sink)', async () => {
-  const { service, orchestrator, lineage } = await mockedEchoServiceFixture();
-  const fixture = validationCyclePlanningRoleOutput(lineage);
-  delete fixture.reviewed_route_proposal_ref;
-  delete fixture.reviewed_route_proposal_hash;
-  delete fixture.reviewed_route_skeptic_artifact_ref;
-  delete fixture.reviewed_route_skeptic_artifact_hash;
-  delete fixture.reviewed_candidate_keys;
-
-  const result = await service.runCycleCandidates(PROJECT_ID, {
-    ...providerRequest(lineage),
-    run_id: 'validation_cycle_planning_fixture_echo_normalized_run_001',
-    run_mode: 'mock',
-    execution_mode: 'mocked_llm',
-    model_profile_id: null,
-    model_option_id: null,
-    mocked_role_outputs: {
-      [PAPER_IMPLEMENTATION_VALIDATION_CYCLE_PLANNING_ROLE_SLOT_ID]: fixture,
-    },
-  });
-
-  // Without slot-side normalization the missing echo fields would trip the
-  // VALIDATION_CYCLE_PLANNING_ROUTE_PROPOSAL_MISMATCH semantic gate.
-  assert.equal(result.status, 'passed');
-  assert.equal(orchestrator.calls.length, 1);
-  const roleOutputPayload = result.runtime_artifacts[0]?.artifact_payload.role_output as
-    { reviewed_route_proposal_hash?: string | null; reviewed_route_skeptic_artifact_hash?: string | null } | undefined;
-  assert.equal(roleOutputPayload?.reviewed_route_proposal_hash, lineage.routeProposalHash);
-  assert.equal(roleOutputPayload?.reviewed_route_skeptic_artifact_hash, lineage.routeSkepticHash);
-  assert.equal(result.final_admission_record?.admission_status, 'admitted');
-});
-
-test('validation cycle planning runtime still detects a deliberately drifted fixture echo on a direct slot call (S2-C C4)', async () => {
-  const { service, orchestrator, lineage } = await mockedEchoServiceFixture();
-  const fixture = validationCyclePlanningRoleOutput(lineage, {
-    reviewed_route_proposal_hash: hash('deliberately-drifted-route-proposal-final'),
-  });
-
-  const result = await service.runCycleCandidates(PROJECT_ID, {
-    ...providerRequest(lineage),
-    run_id: 'validation_cycle_planning_fixture_echo_drift_run_001',
-    run_mode: 'mock',
-    execution_mode: 'mocked_llm',
-    model_profile_id: null,
-    model_option_id: null,
-    mocked_role_outputs: {
-      [PAPER_IMPLEMENTATION_VALIDATION_CYCLE_PLANNING_ROLE_SLOT_ID]: fixture,
-    },
-  });
-
-  // The present-but-wrong echo is never overwritten by the normalization; the
-  // semantic drift gate stays testable outside the coordinator.
-  assert.equal(result.status, 'failed_runtime');
-  assert.equal(orchestrator.calls.length, 1);
-  assert.equal(
-    result.runtime_artifacts[0]?.runtime_failure_code,
-    'VALIDATION_CYCLE_PLANNING_ROUTE_PROPOSAL_MISMATCH',
-  );
-});

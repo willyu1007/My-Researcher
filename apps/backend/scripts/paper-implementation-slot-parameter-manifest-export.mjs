@@ -26,7 +26,7 @@ const TS_CHILD_ENV_FLAG = 'PAPER_IMPLEMENTATION_SLOT_MANIFEST_EXPORT_TS_CHILD';
 
 if (!process.env[TS_CHILD_ENV_FLAG]) {
   // cwd apps/backend so tsx resolves the backend-local runtime dependency,
-  // matching how the runtime-stress script spawns its TypeScript children.
+  // matching the backend test runner.
   const result = spawnSync(
     process.execPath,
     ['--no-warnings', '--import', 'tsx', SCRIPT_PATH, ...process.argv.slice(2)],

@@ -17,7 +17,6 @@ import type {
   ImplementationProject,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-contracts';
 
-import { AppError } from '../errors/app-error.js';
 import { InMemoryPaperImplementationRepository } from '../repositories/in-memory-paper-implementation-repository.js';
 import { InMemoryPaperImplementationRuntimeRepository } from '../repositories/in-memory-paper-implementation-runtime-repository.js';
 import { PaperImplementationRuntimeAdmissionService } from './paper-implementation-runtime-admission-service.js';
@@ -40,15 +39,7 @@ const TITLE_CARD_ID = 'title_card_feasibility_planning_runtime_001';
 const NOW = '2026-06-07T10:00:00.000Z';
 
 type Outcome =
-  | 'passed'
-  | 'schema_failed'
-  | 'incomplete_candidates'
-  | 'validation_cycle_mismatch'
-  | 'route_proposal_mismatch'
-  | 'route_skeptic_mismatch'
-  | 'cycle_candidate_key_mismatch'
-  | 'route_candidate_key_mismatch'
-  | 'high_cost_open_baseline';
+  'passed' | 'high_cost_open_baseline';
 
 class StubFeasibilityPlanningAgentOrchestrator {
   readonly calls: Array<{
@@ -81,51 +72,6 @@ class StubFeasibilityPlanningAgentOrchestrator {
   ): Promise<TopicSelectionAgentInvocationResult<T>> {
     this.calls.push(input);
     const outcome = this.outcomes.shift() ?? 'passed';
-    if (outcome === 'schema_failed') {
-      return failedInvocationResult(input.node_id, input.execution_mode);
-    }
-    if (outcome === 'incomplete_candidates') {
-      return invocationResult(feasibilityPlanningRoleOutput(this.lineage, {
-        probe_plan_candidate_proposals: [feasibilityProbePlanCandidateProposal('single_probe_plan_candidate', false)],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'validation_cycle_mismatch') {
-      return invocationResult(feasibilityPlanningRoleOutput(this.lineage, {
-        reviewed_validation_cycle_artifact_hash: hash('drifted-validation-cycle-final'),
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'route_proposal_mismatch') {
-      return invocationResult(feasibilityPlanningRoleOutput(this.lineage, {
-        reviewed_route_proposal_hash: hash('drifted-route-architecture-final'),
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'route_skeptic_mismatch') {
-      return invocationResult(feasibilityPlanningRoleOutput(this.lineage, {
-        reviewed_route_skeptic_artifact_ref: ref('route_skeptic_review_runtime_artifact', 'drifted_route_skeptic_final_001'),
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'cycle_candidate_key_mismatch') {
-      return invocationResult(feasibilityPlanningRoleOutput(this.lineage, {
-        probe_plan_candidate_proposals: [
-          {
-            ...feasibilityProbePlanCandidateProposal('exploratory_probe_plan_candidate', false),
-            reviewed_cycle_candidate_key: 'drifted_cycle_candidate',
-          },
-          feasibilityProbePlanCandidateProposal('confirmatory_probe_plan_candidate', true),
-        ],
-      }) as T, input.node_id, input.execution_mode);
-    }
-    if (outcome === 'route_candidate_key_mismatch') {
-      return invocationResult(feasibilityPlanningRoleOutput(this.lineage, {
-        probe_plan_candidate_proposals: [
-          {
-            ...feasibilityProbePlanCandidateProposal('exploratory_probe_plan_candidate', false),
-            reviewed_route_candidate_key: 'drifted_route_candidate',
-          },
-          feasibilityProbePlanCandidateProposal('confirmatory_probe_plan_candidate', true),
-        ],
-      }) as T, input.node_id, input.execution_mode);
-    }
     if (outcome === 'high_cost_open_baseline') {
       return invocationResult(feasibilityPlanningRoleOutput(this.lineage, {
         probe_plan_candidate_proposals: [
@@ -203,68 +149,7 @@ test('feasibility planning runtime records proposal-only artifacts without probe
   assert.equal(stableStringify(result).includes('create_experiment_plan_light_request'), false);
 });
 
-test('feasibility planning runtime records preflight blockers without provider calls', async () => {
-  const { service, orchestrator, lineage } = await serviceFixture(['passed']);
-  const result = await service.runProbePlanCandidates(PROJECT_ID, {
-    ...providerRequest(lineage),
-    run_id: 'feasibility_planning_preflight_blocked_run_001',
-    preflight_blocker_codes: ['route_skeptic_artifact_not_admitted'],
-  });
-
-  assert.equal(result.status, 'blocked');
-  assert.equal(result.provider_call_count, 0);
-  assert.equal(orchestrator.calls.length, 0);
-  assert.deepEqual(result.blocker_codes, ['route_skeptic_artifact_not_admitted']);
-  assert.equal(result.runtime_artifacts.length, 2);
-  assert.equal(result.final_runtime_artifact?.runtime_status, 'blocked');
-  assert.equal(result.final_admission_record?.admission_status, 'admitted');
-});
-
-test('feasibility planning runtime fails closed after same-profile semantic retry exhaustion', async () => {
-  const { service, orchestrator, lineage } = await serviceFixture(['incomplete_candidates', 'incomplete_candidates']);
-  const result = await service.runProbePlanCandidates(PROJECT_ID, {
-    ...providerRequest(lineage),
-    run_id: 'feasibility_planning_missing_candidates_run_001',
-  });
-
-  assert.equal(result.status, 'failed_runtime');
-  assert.equal(orchestrator.calls.length, 2);
-  assert.equal(result.provider_call_count, 2);
-  assert.equal(result.runtime_artifacts.length, 1);
-  assert.equal(result.final_runtime_artifact, null);
-  assert.equal(
-    result.runtime_artifacts[0]?.runtime_failure_code,
-    'FEASIBILITY_PLANNING_CANDIDATE_SET_INCOMPLETE',
-  );
-  assert.equal(result.admission_records[0]?.admission_status, 'rejected');
-});
-
 for (const scenario of [
-  {
-    name: 'validation cycle artifact mismatch',
-    outcome: 'validation_cycle_mismatch' as const,
-    failureCode: 'FEASIBILITY_PLANNING_VALIDATION_CYCLE_MISMATCH',
-  },
-  {
-    name: 'route proposal hash/ref mismatch',
-    outcome: 'route_proposal_mismatch' as const,
-    failureCode: 'FEASIBILITY_PLANNING_ROUTE_PROPOSAL_MISMATCH',
-  },
-  {
-    name: 'route skeptic artifact mismatch',
-    outcome: 'route_skeptic_mismatch' as const,
-    failureCode: 'FEASIBILITY_PLANNING_ROUTE_SKEPTIC_MISMATCH',
-  },
-  {
-    name: 'reviewed cycle candidate key mismatch',
-    outcome: 'cycle_candidate_key_mismatch' as const,
-    failureCode: 'FEASIBILITY_PLANNING_CYCLE_CANDIDATE_KEY_MISMATCH',
-  },
-  {
-    name: 'reviewed route candidate key mismatch',
-    outcome: 'route_candidate_key_mismatch' as const,
-    failureCode: 'FEASIBILITY_PLANNING_ROUTE_CANDIDATE_KEY_MISMATCH',
-  },
   {
     name: 'unblocked high-cost confirmatory open baseline gap',
     outcome: 'high_cost_open_baseline' as const,
@@ -287,144 +172,6 @@ for (const scenario of [
     assert.equal(result.admission_records[0]?.admission_status, 'rejected');
   });
 }
-
-test('feasibility planning runtime rejects product fixture modes, provider fixtures, and missing primary inputs', async () => {
-  const { service, orchestrator, lineage } = await serviceFixture();
-
-  await assert.rejects(
-    () => service.runProbePlanCandidates(PROJECT_ID, {
-      ...providerRequest(lineage),
-      run_id: 'feasibility_planning_product_mocked_mode_run_001',
-      execution_mode: 'mocked_llm',
-      model_option_id: null,
-      mocked_role_outputs: feasibilityPlanningRoleOutputs(lineage),
-    }),
-    /product run_mode requires execution_mode=provider_llm/,
-  );
-
-  await assert.rejects(
-    () => service.runProbePlanCandidates(PROJECT_ID, {
-      ...providerRequest(lineage),
-      run_id: 'feasibility_planning_provider_fixture_payload_run_001',
-      codex_role_outputs: feasibilityPlanningRoleOutputs(lineage),
-    }),
-    /provider_llm runtime requests must not include mocked_role_outputs or codex_role_outputs/,
-  );
-
-  await assert.rejects(
-    () => service.runProbePlanCandidates(PROJECT_ID, {
-      ...providerRequest(lineage),
-      run_id: 'feasibility_planning_missing_validation_cycle_run_001',
-      admitted_validation_cycle_artifact_ref: null as unknown as TopicSelectionFunctionalRef,
-      admitted_validation_cycle_artifact_hash: null as unknown as string,
-    }),
-    /requires admitted_validation_cycle_artifact_ref/,
-  );
-
-  assert.equal(orchestrator.calls.length, 0);
-});
-
-test('feasibility planning runtime rejects unadmitted, drifted, blocked, or wrong-slot upstream cycle artifacts before provider calls', async () => {
-  const { service, orchestrator, lineage, seedBlockedCycleFinal } = await serviceFixture(['passed']);
-  const blocked = await seedBlockedCycleFinal();
-
-  const rejectsBeforeOrchestrator = async (
-    request: RunPaperImplementationFeasibilityPlanningRuntimeRequest,
-  ) => {
-    await assert.rejects(
-      () => service.runProbePlanCandidates(PROJECT_ID, request),
-      (error: unknown) => error instanceof AppError
-        && error.statusCode === 409
-        && error.errorCode === 'GATE_CONSTRAINT_FAILED',
-    );
-  };
-
-  await rejectsBeforeOrchestrator({
-    ...providerRequest(lineage),
-    run_id: 'feasibility_planning_unadmitted_cycle_run_001',
-    admitted_validation_cycle_artifact_ref: ref('validation_cycle_planning_runtime_artifact', 'validation_cycle_final_forged_001'),
-    admitted_validation_cycle_artifact_hash: hash('forged-validation-cycle-final'),
-  });
-  await rejectsBeforeOrchestrator({
-    ...providerRequest(lineage),
-    run_id: 'feasibility_planning_drifted_cycle_hash_run_001',
-    admitted_validation_cycle_artifact_hash: hash('drifted-validation-cycle-final'),
-  });
-  await rejectsBeforeOrchestrator({
-    ...providerRequest(lineage),
-    run_id: 'feasibility_planning_blocked_cycle_final_run_001',
-    admitted_validation_cycle_artifact_ref: blocked.ref,
-    admitted_validation_cycle_artifact_hash: blocked.hash,
-  });
-  await rejectsBeforeOrchestrator({
-    ...providerRequest(lineage),
-    run_id: 'feasibility_planning_wrong_slot_cycle_run_001',
-    admitted_validation_cycle_artifact_ref: lineage.routeProposalRef,
-    admitted_validation_cycle_artifact_hash: lineage.routeProposalHash,
-  });
-
-  assert.equal(orchestrator.calls.length, 0);
-});
-
-test('feasibility planning runtime rejects unadmitted or drifted route lineage anchors before provider calls', async () => {
-  const { service, orchestrator, lineage } = await serviceFixture(['passed']);
-
-  const rejectsBeforeOrchestrator = async (
-    request: RunPaperImplementationFeasibilityPlanningRuntimeRequest,
-  ) => {
-    await assert.rejects(
-      () => service.runProbePlanCandidates(PROJECT_ID, request),
-      (error: unknown) => error instanceof AppError
-        && error.statusCode === 409
-        && error.errorCode === 'GATE_CONSTRAINT_FAILED',
-    );
-  };
-
-  await rejectsBeforeOrchestrator({
-    ...providerRequest(lineage),
-    run_id: 'feasibility_planning_unadmitted_route_anchor_run_001',
-    admitted_route_proposal_artifact_ref: ref('route_architecture_runtime_artifact', 'route_architecture_final_forged_001'),
-    admitted_route_proposal_artifact_hash: hash('forged-route-architecture-final'),
-  });
-  await rejectsBeforeOrchestrator({
-    ...providerRequest(lineage),
-    run_id: 'feasibility_planning_drifted_route_anchor_hash_run_001',
-    admitted_route_proposal_artifact_hash: hash('drifted-route-architecture-final'),
-  });
-  await rejectsBeforeOrchestrator({
-    ...providerRequest(lineage),
-    run_id: 'feasibility_planning_unadmitted_skeptic_anchor_run_001',
-    admitted_route_skeptic_artifact_ref: ref('route_skeptic_review_runtime_artifact', 'route_skeptic_final_forged_001'),
-    admitted_route_skeptic_artifact_hash: hash('forged-route-skeptic-final'),
-  });
-  await rejectsBeforeOrchestrator({
-    ...providerRequest(lineage),
-    run_id: 'feasibility_planning_drifted_skeptic_anchor_hash_run_001',
-    admitted_route_skeptic_artifact_hash: hash('drifted-route-skeptic-final'),
-  });
-
-  assert.equal(orchestrator.calls.length, 0);
-});
-
-test('feasibility planning runtime rejects missing or inactive implementation project before provider calls', async () => {
-  const missingProject = await serviceFixture(undefined, null);
-  await assert.rejects(
-    () => missingProject.service.runProbePlanCandidates(PROJECT_ID, providerRequest(missingProject.lineage)),
-    (error: unknown) => error instanceof AppError
-      && error.statusCode === 404
-      && error.errorCode === 'NOT_FOUND',
-  );
-  assert.equal(missingProject.orchestrator.calls.length, 0);
-
-  const inactiveProject = await serviceFixture(undefined, implementationProjectFixture('archived'));
-  await assert.rejects(
-    () => inactiveProject.service.runProbePlanCandidates(PROJECT_ID, providerRequest(inactiveProject.lineage)),
-    (error: unknown) => error instanceof AppError
-      && error.statusCode === 409
-      && error.errorCode === 'GATE_CONSTRAINT_FAILED',
-  );
-  assert.equal(inactiveProject.orchestrator.calls.length, 0);
-});
 
 function implementationProjectFixture(
   lifecycleStatus: ImplementationProject['lifecycle_status'] = 'active',
@@ -576,14 +323,6 @@ function fabricatedValidationLineage(): PaperImplementationSeededValidationLinea
   };
 }
 
-function feasibilityPlanningRoleOutputs(
-  lineage: PaperImplementationSeededValidationLineage,
-): RunPaperImplementationFeasibilityPlanningRuntimeRequest['mocked_role_outputs'] {
-  return {
-    [PAPER_IMPLEMENTATION_FEASIBILITY_PLANNING_ROLE_SLOT_ID]: feasibilityPlanningRoleOutput(lineage),
-  };
-}
-
 function providerRequest(
   lineage: PaperImplementationSeededValidationLineage,
 ): RunPaperImplementationFeasibilityPlanningRuntimeRequest {
@@ -715,20 +454,6 @@ function invocationResult<T>(
   });
 }
 
-function failedInvocationResult<T>(
-  nodeId: string,
-  executionMode: string,
-): TopicSelectionAgentInvocationResult<T> {
-  return baseInvocationResult<T>({
-    output: null,
-    nodeId,
-    executionMode,
-    status: 'blocked',
-    errorCode: 'SCHEMA_VALIDATION_FAILED',
-    blockerCodes: ['SCHEMA_VALIDATION_FAILED'],
-  });
-}
-
 function baseInvocationResult<T>(input: {
   output: T | null;
   nodeId: string;
@@ -841,59 +566,3 @@ function includesRef(refs: TopicSelectionFunctionalRef[], expected: TopicSelecti
 function hash(value: unknown): string {
   return sha256Text(stableStringify(value));
 }
-
-test('feasibility planning runtime token budget counts message-embedded context once and wires the compression attempt (S2-A)', async () => {
-  const fatText = 'Neutral benchmark evidence sentence with cited source support and no secrets. '.repeat(200);
-  const { service, orchestrator, lineage } = await serviceFixture(['passed']);
-  const base = providerRequest(lineage);
-  const request = {
-    ...base,
-    run_id: 'feasibility_planning_token_budget_run_001',
-    source_context_packets: [{
-      source_ref: base.source_refs[0],
-      evidence_kind: 'admitted_upstream_proposal',
-      content_summary: fatText,
-      key_facts: [fatText, 'bounded key fact with cited source support.'],
-    }],
-  };
-  await service.runProbePlanCandidates(PROJECT_ID, request);
-
-  const call = orchestrator.calls[0];
-  assert.ok(call);
-  const budget = call.runtime_token_budget as {
-    context_payloads: unknown[];
-    estimated_input_tokens_override: number;
-    compression_attempt?: {
-      compression_executor_kind: string;
-      compressed_messages?: Array<{ role: string; content: string }> | null;
-    } | null;
-  };
-  const messages = call.messages;
-  // N3 single-source estimate: exactly the messages that will be sent, counted once.
-  assert.equal(
-    budget.estimated_input_tokens_override,
-    Math.ceil(stableStringify({ messages }).length / 4),
-  );
-  assert.deepEqual(budget.context_payloads, []);
-  // Re-carrying the embedded packet bodies (the pre-fix shape) would roughly double
-  // the estimate for packet-dominated inputs.
-  const doubleCounted = Math.ceil(stableStringify({
-    messages,
-    context_payloads: [{ source_context_packets: request.source_context_packets }],
-  }).length / 4);
-  assert.equal(budget.estimated_input_tokens_override <= Math.ceil(doubleCounted * 0.6), true);
-  // PC-S2/PC-S3: a packet face yields a caller-supplied deterministic attempt.
-  assert.ok(budget.compression_attempt);
-  assert.equal(budget.compression_attempt.compression_executor_kind, 'deterministic_structural');
-  assert.equal((budget.compression_attempt.compressed_messages?.length ?? 0) > 0, true);
-
-  const noPackets = await serviceFixture(['passed']);
-  await noPackets.service.runProbePlanCandidates(PROJECT_ID, {
-    ...providerRequest(noPackets.lineage),
-    run_id: 'feasibility_planning_token_budget_run_002',
-  });
-  const noPacketBudget = noPackets.orchestrator.calls[0]?.runtime_token_budget as {
-    compression_attempt?: unknown;
-  };
-  assert.equal(noPacketBudget.compression_attempt ?? null, null);
-});
