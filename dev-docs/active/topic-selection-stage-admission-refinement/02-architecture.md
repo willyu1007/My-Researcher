@@ -23,6 +23,9 @@ Current N7 completeness checks require an approach/comparison/expected claim, ou
 - N7 owner: `materializeQuestionContractCheckpoint` and question-review validation in the checkpoint service.
 - N7 data: `packages/shared/src/research-lifecycle/topic-selection-v1b-topic-question-contracts.ts` and `topic-selection-research-checkpoint-contracts.ts`.
 - Existing free-text known gaps can describe a proposed completion boundary; they do not establish an enforced typed execution gate. Any missing consumer enforcement must be identified in a later paired implementation plan.
+- The accepted target document contains the source map, five reviewed engineering batches, version/replay rules, verification plan and limited readiness review. Its section8 is the sole engineering sequence; this bundle records decisions and progress. Acceptance does not authorize production execution.
+- Source inspection additionally found candidate_reviews minItems:2 in shared/OpenAPI and both pre-confirmation pool checks, plus the final alternative assertion. N8 total_score<60 and N9 dimension_score<70→RiskFinding requirements are separate direct/indirect score qualifications.
+- Promotion snapshots retain answerability_plan; the bridge's evaluation_plan and early_check_obligations are text. Current topic-context resolution restores prohibited claims only. Existing EF preparation qualifies exact assets and protocol, but this review has not established source/deadline qualification for every N7 deferred obligation. Full N7 migration readiness is therefore not asserted.
 
 ## Migration and operation
 

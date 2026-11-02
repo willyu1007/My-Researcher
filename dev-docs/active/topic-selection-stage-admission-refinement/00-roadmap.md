@@ -28,6 +28,7 @@
 | Single viable candidate | Require an additional viable candidate or keep common substantive standards independent of count | Allow confirmation under the same Need standards plus an honest opportunity-review account; no special waiver | decided | User | Current exact acceptance of the two recommendations | Current viable-alternative hard gate remains active until implementation |
 | N7 maturity | Fully specified execution before review, parallel contract types, or one bounded contract with staged obligations | One N7 authority with a minimum testable question and explicit deferred obligations | decided | User | Current exact acceptance of the two recommendations | No free-form TBD or bypass of execution requirements |
 | Project placement | Inbox or existing governance-core Feature | F-001 Research Lifecycle Governance Core under M-001 | decided | User | Explicit instruction to map T-157 to F-001 | Supported map command applied; no new Feature |
+| Production migration boundary | Start all changes together or qualify a bounded first unit | Single-candidate Need paired implementation first; N7 relaxation is inseparable from its downstream deferred-specification qualification | decided | User | 2026-11-03 researcher accepts the presented migration plan and limited readiness review | Planning only; production/model authorization remains absent |
 
 ### Assumptions
 
@@ -55,7 +56,7 @@
 - Dependencies: T-155 bounded evidence; current native checkpoint and contract source files, read only.
 - Exit criteria: V-admission-draft and V-draft-boundaries pass; detailed recommendations are presented for discussion.
 - Verification: V-admission-draft, V-draft-boundaries.
-- Recovery: Git and uncommitted task bundle plus the sole maintained process draft; no native mutations.
+- Recovery: Git checkpoints and the sole maintained target-process document; no native mutations.
 
 ### Phase 2 — align and consolidate the recommendation
 - Outcome: Researcher-reviewed admission criteria and prompt/gate responsibilities with no competing older draft.
@@ -66,14 +67,14 @@
 ### Phase 3 — paired migration handoff and readiness review
 - Outcome: A bounded, version-aware migration/verification handoff; production implementation requires a new explicit authorization.
 - Approach: Trace real prompt/consumer/gate boundaries, identify minimal paired changes and verification, and conduct implementation readiness review without changing production behavior.
-- Exit criteria: V-handoff-convergence passes.
-- Verification: V-handoff-convergence.
+- Exit criteria: V-handoff-convergence and V-readiness-review-acceptance pass.
+- Verification: V-handoff-convergence, V-readiness-review-acceptance.
 
 ## Kickoff gate
 
 - Status: ready
 - Authorized boundary: through Phase3 documentation convergence, approved task checkpoint, paired migration/verification planning and readiness review only; none for production or model/fee execution.
-- [x] Decisions: The researcher accepted both admission recommendations, task opening and F-001 placement.
+- [x] Decisions: The researcher accepted both admission recommendations, task opening, F-001 placement and the bounded migration/readiness plan.
 - [x] Design: Target principles are accepted; the maintained document explicitly distinguishes them from current runtime behavior.
 - [x] Route: Current documentation and alignment route has explicit outputs and boundaries.
 - [x] Verification: Draft, authority, case and alignment checks are scheduled below.
@@ -88,7 +89,8 @@
 
 ## Phase closeout
 
-- Phase1 closed for source inspection/documentation and Phase2 closed by the researcher's exact acceptance of both recommendations and F-001 placement. V-admission-draft, V-draft-boundaries and V-researcher-alignment pass. Phase3 is current; no model behaviour or scientific result is established.
-- Review: Current recommendations, case judgements, authority boundaries and Feature proposal.
-- Record update: Decisions only from actual researcher answers; verification only for its recorded baseline.
-- Checkpoint: Current user acceptance authorizes the opening/design checkpoint. Commit the accepted scope with its task trailer; further migration/readiness evidence remains documentation-only.
+- Phases1–3 are closed within the documentation-only outcome. V-admission-draft, V-draft-boundaries, V-researcher-alignment, V-handoff-convergence and V-readiness-review-acceptance pass; the researcher's 2026-11-03 acceptance covers the presented migration sequence and readiness limits.
+- Opening/design checkpoint45c953cd records the admission semantics and F-001 mapping; T-155 handoff is isolated in cbea79a8. The accepted Phase3 plan has one engineering sequence in process-document section8; the superseded section7 sequence is removed.
+- Outcome closure: The two admission designs, paired source/consumer/gate map, version/replay rules, verification plan and limited implementation-readiness result are reviewed and recoverable. No in-scope documentation work remains.
+- Quality and semantic convergence: Source/document checks and governance verify this artifact boundary. Current runtime remains unchanged; the target is explicitly undeployed. Full N7 release remains unqualified pending downstream closure evidence in a future implementation scope, not an unfinished deliverable of this documentation task.
+- Checkpoint: Record the accepted plan and documentation closeout with the T-157 trailer. Production implementation requires a separately requested, authorized execution scope; this completion does not start or archive a task.
