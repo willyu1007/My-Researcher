@@ -34,10 +34,22 @@
 
 No unresolved Phase 2 review findings. Real HF/LLM, named-local deployment and writing-client coverage remain bounded by the items below.
 
+## Phase 3 planning source review
+
+| Claim / reference | Check / procedure | Latest result | Baseline / source | Evidence / limitation |
+|---|---|---|---|---|
+| Preparation handoff and remaining gaps | Resume T-156, inspect scientific services/repositories, scheduler/continuation and Closure/Packet owners | observed (read-only) | `54bce413`, 2026-11-02 | Phase 2 已完成、worktree 开始时干净；Result/validation/relay 的原子性和 exact replay 可复用，缺组合扫描和状态分流。没有运行新实现或真实服务。 |
+| Interpretation replay and dispatch | Inspect ResultAnalysis invocation→artifact order, gateway runWithRetry/fetch→curl fallback, live-provider policy | observed (read-only) | `54bce413`, 2026-11-02 | 已确认只加外层命令键不能阻止嵌套再次发送；用户已确认新模式“最多一次实际请求”及显式触发；该条仍只证明源码核对，不是实现通过。 |
+| Explicit research acceptance | Inspect scientific context and native Closure transaction/proposal lookup | observed (read-only) | `54bce413`, 2026-11-02 | `accepted_proposal_id` 校验 product/provider passed/admitted final，不等于 Human 确认；普通 continue 不应自动关闭，原显式 Closure/Packet 权威保留。 |
+| T-154 dependency ownership | Re-read T-154 roadmap/status/verification | unchanged | Main worktree, 2026-11-02 | 两个原真实验收项仍在 T-154；本阶段受控/隔离验证不替代它们，也不新写 T-154 记录。 |
+| Phase 3 planning approval | User confirmation of explicit interpretation activation, at-most-one actual provider request and planning commit | confirmed | Conversation, 2026-11-02 | 两项决策转为 decided，Kickoff ready；仅确认设计和文档提交，实施授权仍 through phase 2；没有扩张真实费用、数据库 apply 或部署授权。 |
+| Phase 3 planning coherence | Scoped governance sync preview/apply/lint and git diff check | passed | `54bce413` + confirmed T-156 planning delta, 2026-11-02 | 四份维护文档与已确认方案一致；本检查点只提交规划，不含源码/schema/环境变化。Phase 3 实现验证继续列在 Outstanding verification。 |
+
 ## Outstanding verification
 
-- `deterministic-result-recovery` — Phase 3，A3/A8；证明 collection → sealed source → Result → batch validation → 既有 relay 可在边界中断/重启后恢复；重放零重复证据/作业。Evidence: 受控 transport 的组合检查与隔离 PostgreSQL 持久化/重启验证。Condition: Phase 2 完成且 Phase 3 获授权；Owner: T-156。
-- `scientific-boundaries-and-review` — Phase 3，A4/A5；证明来源不符、模拟输出、缺单元/规则不支持不获科学资格；正/负/不确定、失败/取消与旧版本保留正确身份；解释和强主张确认不能绕过，已完成调用重用、响应已落库后的记录重放不再调用 provider，dispatch 无响应的歧义不会自动重发。Evidence: Trust Gateway/Closure/Packet/Claim 与真实 runtime consumer 的受控 transport 计数/隔离库重启检查，包含 invocation receipt 唯一占用与 fence；虚构关系仅用于控制测试。Condition: Phase 3 实现与隔离测试环境可用；必要的真实 LLM 资格检查须先具备单独授权/预算；Owner: T-156。
+- `deterministic-result-recovery` — Phase 3 的 3A/3C，A3/A8；以真实领域服务和受控 HF transport，证明 sealed source → Result → report/candidate/outbox → Gateway REU → 显式 Closure/Packet 的恢复；Result、报告和 outbox 提交前后分别中断并重新实例化 owner，重放零重复 canonical 证据/作业。覆盖 prepare_only 后显式运行、现有 terminal report、head 切换竞态、多 Run 阻塞不饥饿、开关关闭保留 relay/control。Evidence: 受控 transport 调用计数 + marked disposable PostgreSQL 17、native 唯一/FK/并发与持久化重启检查；虚构运行只能用于控制验证。Condition: 规划已确认；用户显式授权 Phase 3 实施后，先从 3A 开始；Owner: T-156。
+- `scientific-interpretation-once` — Phase 3 的 3B/3C，A5/A8；证明准备/普通 continue 零 LLM 调用，只有显式科学解释命令可在同 subject/已接受 execution sequence 占用最多一次实际 transport 请求；直接 runtime 入口和改 run ID 不能绕过。并发接受、dispatch 前后、response/role/final/admission 前后中断与恢复均有计数证据；覆盖 runtime retry、gateway retry、fetch→curl、schema 修复和额外压缩调用。已持久响应仅补本地记录，dispatch 无响应/超时/断线及 lease 过期零自动重发；模型/Prompt 变更不隐式开新费用，完整历史可重放，原 invocation/telemetry 身份保留。Evidence: 受控实际 gateway/transport/CLI 边界 + marked disposable PostgreSQL receipt/fence/FK 及新旧 runtime 配对测试；不使用费用真实调用充当幂等测试。Condition: 两项 Phase 3 决策已确认；用户显式授权 Phase 3 实施后运行；Owner: T-156。
+- `scientific-boundaries-and-review` — Phase 3 的 3A/3B/3C，A4/A5；证明错源、simulation、缺单元、未知规则、不完整或过时批次不能获得当前科学资格；协议合规的正/负/不确定均保留正确 relation，failed/unsupported 是报告终态且不生成 Candidate/REU，失败/取消不能伪装成反驳结论。普通 continue 不选择/接受提案或关闭 Cycle；显式 Closure 拒绝过时水位并从唯一冻结主要比较事实导出出口，原 Packet/Claim 限制及强主张 Human 要求不降级。Evidence: native Trust Gateway/readiness/ResultAnalysis/Closure/Packet/Claim 组合与隔离库检查，包含 stale-after-response 和 closed-Cycle/缺 Packet 重放；mocked/Codex 输出不能冒充 product/provider 合格提案。Condition: Phase 3 implementation 可用；实际 LLM 资格/真实 HF 路径仍分别受费用授权及 T-154/Phase 5 条件约束；Owner: T-156。
 - `pi-writing-client-walk` — Phase 4，A6；证明在 shipping-configuration 桌面客户端，从已接受设计/准备预览到阶段/阻塞/下一动作与固定 WritingEntryPacket 可操作，数字/表格数据能反查来源和取数规则。Evidence: 具名客户端候选、后端基线、构建/开关/角色及业务状态的路径记录；受控 transport 与真实科学证据明确区分。Condition: Phase 3 完成、Phase 4 获授权；非平凡 UI 已有 HTML mock 审阅；在该用户路径首次可用阶段执行；Owner: T-156。
 - `integrated-hf-preparation-to-writing` — Phase 5，A7；证明新增准备/接续/客户端链以真实 HF 结果到 WritingEntryPacket，完整回溯到接受设计及输出，并完成增量重放和恢复场景。Evidence: named-local 客户端、代码/配置、用户/项目/Run/结果/交付身份与实际结果；不要求为了验收出现正向研究结果。Condition: T-154 原两个验收项已实际通过并适用于候选基线、Phase 4 完成、本任务真实运行/费用授权及用户 HF 材料具备；Owner: T-156。原 HF 供应商验证仅引用 T-154，不在此重复持有。
 - `named-local-continuity-deploy-confirmation` — Phase 5，A7/A8；确认本任务新增契约、消费者/开关与必要迁移在 named-local 配对部署并验证恢复/关停；不重复 T-154 的原部署项。Evidence: candidate HEAD、配置/客户端配对、schema 与回滚边界；Condition: Phase 1 明确部署增量，实施完成并取得 named-local 部署授权后在既有环境执行；Owner: T-156。当前没有后续任务接管，本项在本任务完成前必须关闭。
@@ -45,9 +57,10 @@ No unresolved Phase 2 review findings. Real HF/LLM, named-local deployment and w
 ## Deployment changes
 
 - 当前实现检查点：准备后端与 shared/HTTP reader 配对已实现；没有执行 named-local 或客户端部署，产品新开关保持默认关闭。
-- 目标环境仍为 named-local；`named-local-continuity-deploy-confirmation` 由 T-156 持有。Phase 2 additive migration `20261102090000_add_experiment_preparation_receipt` 与 DB context 已在 `66fd0c1a` 提交并在一次性 PostgreSQL 验证；named-local 尚未 apply。Phase 3 interpretation invocation receipt 尚未编写。
+- 目标环境仍为 named-local；`named-local-continuity-deploy-confirmation` 由 T-156 持有。Phase 2 additive migration `20261102090000_add_experiment_preparation_receipt` 与 DB context 已在 `66fd0c1a` 提交并在一次性 PostgreSQL 验证；named-local 尚未 apply。Phase 3 invocation receipt 仅为规划：单张 typed receipt，业务 subject/请求 hash、项目/Cycle/preparation 范围、唯一占用、dispatch fence 与响应/完成产物引用约束，实施时从 Prisma 发起 migration 并配对 DB context；本轮不编写 schema/SQL 或 apply。
 - 新能力使用默认关闭的 `PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED`；启用需新表、durable PI/EF composition 、v2 cutover/admission/asset-authoring 配对；实际执行另受既有 HF intake/control/authorization 能力约束。它不替代 HF/LLM 费用授权；无新秘密注入路径，复用 T-154 既有引用。
 - 新 WorkOrder optional preparation binding 与 shared schemas/hash、snapshot readers、OpenAPI/消费者/客户端成对发布；旧无 binding 请求 hash 不变。新记录落库后完整退回旧 reader 可能不兼容：回滚先关新组合能力，保留配对 reader 与 additive tables，不能删除已接受命令/证据。
 - 部署还须包含 `workloads/hf-ag-news-lora-canary/authority/` 版本化模板，准备 semantic hash 会阻断未经重审的 mapper/spec 变化；不单独更换旧 snapshot reader。
 - T-154 两个既有迁移、HF 凭据引用、输出 repo 与原 capability flags 的部署确认继续由 T-154 持有；当前不写秘密、不开户、不充值、不上传代码、不启用开关。
+- Phase 3 计划在既有 ResultAnalysis scientific runtime/gateway 中接入 scoped 一次发送与恢复；生产 Prompt/模型路由不另设配置源，旧 feature 的重试/response policy 不整体更改。新旧 shared/HTTP reader 与 receipt migration 必须配对；开关关闭先停止新组合效果，保留已提交响应、历史 reader 与 relay/control。
 - 后续恢复/回滚要求：保留已存在的作业、预算、不可变结果和历史记录；停用新增自动推进不能剥夺既有取消/恢复能力。若需收窄或破坏性迁移，先重新对齐路线。

@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 2 implementation and verification complete; Phase 3 planning boundary
-- Next step: Review Phase 2 checkpoint, then concretize Phase 3 scientific finalization and interpretation recovery before implementation; current implementation authorization remains through Phase 2.
+- Current phase: Phase 3 plan approved; awaiting implementation instruction
+- Next step: Begin 3A deterministic scientific finalization only after an explicit Phase 3 implementation instruction. The plan and both decisions are confirmed; existing implementation authorization remains through Phase 2.
 - Blocker: none
 
 ## Done when

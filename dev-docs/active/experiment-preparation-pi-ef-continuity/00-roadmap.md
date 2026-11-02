@@ -9,7 +9,7 @@
 - PI 内最小状态、下一动作和证据追溯接入，以及固定 WritingEntryPacket 和交付数字/表格数据的来源关系。
 
 ### Out of scope
-- 当前实施从已具体化的 Phase 2 开始；不进行 named-local 部署、付费 LLM/HF 调用或外部资源变更。后续 provisional 阶段仍须先收口并满足各自审阅/费用边界。
+- Phase 2 已完成；Phase 3 规划及两项收敛决定已获用户确认，本检查点提交文档，第三阶段实施尚未授权，不进行 named-local 部署、真实 LLM/HF 调用或外部资源变更。后续阶段仍须先收口并满足各自审阅/费用边界。
 - 通用工作流引擎、第二套进度数据库、多供应商、自动超参搜索、多节点训练、任意规模实验设计、Hub 资产市场与完整写作/出图系统。
 - 改写 PI 的科学结论语义、绕过人工研究审阅、导入手工/外部运行数值作为科学证据，或将 HF 预算解释为新的 LLM 执行授权。
 - 接管 T-154 原有真实供应商验收、预算账本、传输层或既定部署确认。
@@ -28,10 +28,12 @@
 |---|---|---|---|---|---|---|
 | 首期实验范围 | 两单元模板 / 通用实验编排 | 一个可复用的两单元 HF 模板 | decided | User, 2026-11-02 | 用户“可以，按这两个边界收敛方案” | 控制准备与验收规模，不新增编排平台。 |
 | 自动化与研究权威 | 机械步骤自动 / 自动替代研究决策 | 自动完成机械准备与收尾；研究设计和结论边界显式审阅 | decided | User, 2026-11-02 | 同上，承接上一轮方案的两个边界 | LLM 输出为提案，既有接受与证据保障不可绕过。 |
-| 当前行动边界 | 开立并规划 / 开始实施 | 开立子任务、同步阶段和验收关系；不实施 | decided | User, 2026-11-02 | 用户“先规划对齐，暂不实施” | Authorized boundary 为 none。 |
+| 开立时行动边界 | 开立并规划 / 开始实施 | 开立子任务、同步阶段和验收关系；不实施 | decided | User, 2026-11-02 | 用户“先规划对齐，暂不实施” | Authorized boundary 为 none。 |
 | 项目归属 | F-001 / F-000 暂存 | F-001 Research Lifecycle Governance Core；父任务 T-043 | decided | User, 2026-11-02 | 用户“确认这份规划，归入 F-001” | 治理工具映射至现有 Feature，不新建 Feature。 |
 | 规划检查点与接续 | 仅保留草案 / 提交后继续规划 | 提交已确认文档，继续 Phase 1 契约与恢复梳理，暂不实施 | decided | User, 2026-11-02 | 用户“提交文档后，继续第一阶段的契约与恢复机制梳理” | State 为 in-progress；Authorized boundary 仍为 none。 |
 | Phase 1 收口与开工 | 继续规划 / 从首个可执行阶段开始 | 提交已确认 Phase 1 收口，从 Phase 2 开始实施 | decided | User, 2026-11-02 | 用户“确认这版第一阶段收口，提交文档，然后按计划开始实施” | Phase 2 可实施；不推断 named-local、HF/LLM 费用或 UI mock 的额外授权。 |
+| Phase 3 的解释触发 | 普通继续/后台自动花费 / 显式既有 ResultAnalysis 执行命令 | 普通继续只准备权威上下文；复用现有 scientific ResultAnalysis POST 显式执行一次，HF intent 不授予 LLM 权限 | decided | User, 2026-11-02 | 用户对这两项收敛点及规划提交回复“确认”；HF standing ledger 与 PI token/context gate 分离 | 不另建持续 LLM 预算账本；新模式覆盖该 preparation 的直达 runtime 入口，不能靠换 run ID 绕过回执。 |
+| 新解释模式的实际发送上限 | 延用多层技术重试 / 每次显式命令最多一次 provider 请求 | 首版最多一次实际请求；取消 runtime/gateway 重试和 fetch→curl 隐式再发，只恢复已落库响应后的本地步骤 | decided | User, 2026-11-02 | 用户对这两项收敛点及规划提交回复“确认”；源码已核对三层可能再发送的路径 | 限制只作用于 T-156 新科学解释模式；歧义停留，新的收费尝试须明确区分并重新授权。 |
 
 ### Assumptions
 
@@ -90,15 +92,27 @@
 - Exit criteria: 已接受预览与实际执行规格一致；中断/重放可恢复；变化或缺依赖明确阻断；当前受支持 HF 模板不被旧数量规则误拒。
 - Verification: `prepared-plan-lineage`, `continuation-capability-alignment`。
 - Recovery: 关闭新组合能力并保留配对 reader/migration；从 preparation receipt 与原生 owner 状态恢复，保留已冻结记录。旧历史路径不成为替代证据写入口。
-- Result: completed in `66fd0c1a` after planning checkpoint `50a999b4`：preview/accept/read、typed receipt/FK/lease、原生资产和 bundle 复用、已接受语义图核对、WorkOrder binding、exact continuation 与 HF capability 对齐均已实现。`prepared-plan-lineage` / `continuation-capability-alignment` 的本地和隔离 PostgreSQL 检查通过；真实 HF/LLM、named-local 与客户端写作链不在该结果内。Phase 3 保留 provisional，未实施。
+- Result: completed in `66fd0c1a` after planning checkpoint `50a999b4`：preview/accept/read、typed receipt/FK/lease、原生资产和 bundle 复用、已接受语义图核对、WorkOrder binding、exact continuation 与 HF capability 对齐均已实现。`prepared-plan-lineage` / `continuation-capability-alignment` 的本地和隔离 PostgreSQL 检查通过；真实 HF/LLM、named-local 与客户端写作链不在该结果内。Phase 3 尚未实施。
 
-### Phase 3 — Recoverable scientific finalization and PI handoff (provisional)
-- Outcome: 已收集输出经确定性结果生成与整批验证自动回流，PI 可准备既有解释/收口步骤，并在研究审阅处明确停留。
-- Planned changes: 复用现有后台 drain 扫描补齐 sealed source → Result → batch validation → 既有 evidence relay；从权威上下文准备 ResultAnalysis，通过 typed invocation receipt 在外部调用前占用并保存完成来源；外部效果歧义时明确停留。Closure 与 Packet 保持原权威，研究语义接受不自动化。负/不确定、失败/取消、unsupported 与过时记录分别保留身份。
-- Dependencies: Phase 2；已有 LLM 执行权限及预算仅在需要真实语义调用时使用，缺少时返回待执行动作；受控 transport 和隔离数据库先验证，无真实云费用。
-- Exit criteria: 在 collection/result/validation/relay/closure 边界停止再恢复无重复效果；不完整或不合规来源不能成为证据；既有授权内的语义调用不因重复继续而重复付费。
-- Verification: `deterministic-result-recovery`, `scientific-boundaries-and-review`。
-- Recovery: 停止自动推进，从已有持久化领域记录恢复；不重建 provider Attempt 或改写结果以“修复”收口。
+### Phase 3 — Recoverable scientific finalization and PI handoff
+- Outcome: 已封存的真实两单元输出可恢复地成为 Result/report/可信 REU；研究者可显式取得一次可追溯的解释提案，接受后复用既有 Closure → Packet。事实、解释、审阅与外部调用不混成一项完成状态。
+- Approach: 自动确定性收尾 + 一次显式解释执行 + 显式 Closure 接受；复用既有领域服务与后台唤醒，不引入通用 workflow 或第二证据入口。
+- Planned changes:
+  1. 增加有界 finalizer read port，从完成的 preparation binding 和当前 effective head 取缺失的 source-bound Result/report。复用现有 `generateExperimentResult` / `validateScientificBatch`；逐 source 精确键，batch 键绑定 Run manifest、protocol、按序 Result 与 validator profile。先复用已存报告（包括 failed/unsupported），不因升级 validator 重算旧报告。
+  2. 复用现有 scheduler 补齐本地缺项及原 evidence relay；单 Run 阻塞不饿死其他候选。`prepare_only` 仅限制自动 HF 开始：该 Run 若后来已被显式启动并合法封存，同样可做零新增云费用的确定性收尾；无 binding 的 T-154 手动运行不自动接管。
+  3. 在现有 ResultAnalysis scientific 模式加入窄用途 invocation receipt；准备输入不调用模型。只有显式 runtime 执行命令可以占用一次调用；按项目/Cycle/closure watermark/解释用途绑定稳定 subject，并保存已解析模型/参数、实际 Prompt/schema、上下文及 request hash。调用前占用和 fence，实际 transport 前持久 dispatch，返回后先持久响应，再记录原 role/final/admission。
+  4. 新模式每条显式调用最多发送一次实际 provider 请求，禁用所有会再发送的重试/transport fallback；上下文和输出限制沿用原有 typed gate/native 参数，不创建美元预算承诺。已提交响应只恢复本地记录；dispatch 后无可核对响应为 `ambiguous_external_effect`，不因租约过期或换 run ID 再调用。保持独立调用/费用诊断，失败或新的研究输入不能伪装成旧命令重放。
+  5. 扩展现有 exact continuation/available-actions/read projection，分别报告：等待 collection、科学来源/协议阻塞、等待 evidence relay、可生成解释、解释歧义、提案待审/过时、Closure/Packet 待投影、历史完成。普通 continue 不调用 ResultAnalysis、不自动选择提案关闭 Cycle；显式原 Closure 命令重验 watermark/唯一主要比较事实后，原 relay 自动补齐 Packet。
+  6. 配对 shared/HTTP/readers、typed repository、additive receipt migration、DB context 与默认关闭能力；复用 `.ai/llm` 既有路由/Prompt，不新设模型或 Prompt 权威。保留旧无 binding 请求、控制 drain/取消与完成历史的读取边界。
+- Implementation sequence (one phase, three reversible units):
+  1. **3A — Facts reach PI**：finalizer/read port → 原科学服务 → 既有 relay/Trust Gateway；先验证没有 LLM/HF 创建。
+  2. **3B — One interpretation survives restart**：显式调用契约、receipt/fence、实际 transport 一次发送及响应后本地恢复；失败/歧义与完成重放分开。
+  3. **3C — Reviewed closure remains traceable**：exact continuation/下一动作、人工显式接受与旧 Closure/Packet 恢复；补齐正/负/不确定和所有阻塞出口的组合验证。
+- Affected boundaries / entry points: EF scientific read/generate/validate、PI scoped continuation、现有 ResultAnalysis scientific POST、scientific context/Closure/Packet、feature-local LLM runtime/gateway dispatch 与 relay/scheduler。无桌面布局、真实 provider 操作或新增通用 coordinator lane。
+- Dependencies: Phase 2 已通过；本轮两项决策及规划检查点已由用户确认；实施授权仍到 Phase 2，进入 3A 前需明确 Phase 3 实施指令。实现验证用受控 transport 和隔离 PostgreSQL；真实 LLM/HF 或 named-local 需其各自授权，T-154 两项原验收不转移。
+- Exit criteria: 每个持久边界中断后可从领域 owner 恢复，重复 continue 不增加外部请求或 canonical 证据；新模式正常路径一次实际调用，dispatch 歧义零自动补发，已落响应/role/final 的恢复零再调用；review 只产生提案，不自动接受研究解释。一次通过和失败的报告均忠实保留。
+- Verification: `deterministic-result-recovery`, `scientific-interpretation-once`, `scientific-boundaries-and-review`。
+- Recovery: 关闭新组合能力停止新增收尾/解释效果，既有 HF 控制及已提交 relay 独立 drain；保留 receipt/响应与历史 owner。只在尚未 dispatch 的命令上允许租约接管；不重建 Attempt、不修改结果、不删除失败/歧义记录。
 
 ### Phase 4 — PI operation and writing trace (provisional)
 - Outcome: 研究者在 PI 看到当前阶段、具体阻塞与可执行下一步，并从固定 WritingEntryPacket 检查完整来源。
@@ -120,10 +134,10 @@
 
 - Status: ready
 - Authorized boundary: through phase 2
-- [x] Decisions: 首期两单元 HF 模板、机械步骤自动化与研究/结论显式审阅、Phase 1 收口及开始 Phase 2 已由用户确认。
-- [x] Design: Phase 1 已确定来源映射、只读预览和接受、两类命令回执、领域恢复触发、接口/迁移配对及 UI 审阅门；详见 architecture。
-- [x] Route: 设计收口 → 准备与继续判断 → 结果收尾 → PI/写作交付 → 真实综合验收；后续阶段按证据细化。
-- [x] Verification: 本任务增量验证与 T-154 唯一持有的依赖验收已区分。
+- [x] Decisions: 用户已确认 Phase 3 显式解释触发、一次实际发送策略及规划提交；既有研究审阅/费用边界保留，规划确认不扩大实施授权。
+- [x] Design: Phase 2 已落地；Phase 3 已核对科学 owner、调用前/响应后边界、嵌套重试和 Closure 接受语义，见 architecture 的已确认 Phase 3 设计。
+- [x] Route: Phase 3 按 3A 确定性事实、3B 显式解释一次、3C 审阅后衔接依次实施；Phase 4/5 保留 provisional。
+- [x] Verification: Phase 3 三项验证覆盖实际 transport 计数、隔离库恢复与研究审阅；T-154 原验收仍为其唯一 owner。
 
 ## Risks and recovery
 
@@ -139,4 +153,4 @@
 
 - Review: 检查用户路径、来源映射、跨事务恢复和费用/研究权威边界；只运行影响范围对应的检查。
 - Record update: 状态、当前阶段、架构、验证结果与基线、T-043/T-154 交换边界同步更新；历史未实现边界只有在实现并验证后才标注被取代。
-- Checkpoint: 开立与初步规划已在 `05eca913` 提交；Phase 1 收口已获用户提交确认。实施按阶段验证后形成独立检查点；部署、UI 审阅与费用边界保持独立。
+- Checkpoint: Phase 2 实现在 `66fd0c1a`、验证记录在 `54bce413`。本检查点提交用户已确认的第三阶段规划；实施授权仍为 through phase 2。下一步是取得明确 Phase 3 实施指令后开始 3A，建议实施边界仅延至 through phase 3，仍不含真实费用、部署或 UI。
