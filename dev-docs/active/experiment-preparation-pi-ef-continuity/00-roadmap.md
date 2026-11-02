@@ -90,7 +90,7 @@
 - Exit criteria: 已接受预览与实际执行规格一致；中断/重放可恢复；变化或缺依赖明确阻断；当前受支持 HF 模板不被旧数量规则误拒。
 - Verification: `prepared-plan-lineage`, `continuation-capability-alignment`。
 - Recovery: 关闭新组合能力并保留配对 reader/migration；从 preparation receipt 与原生 owner 状态恢复，保留已冻结记录。旧历史路径不成为替代证据写入口。
-- Result: completed in the Phase 2 implementation delta after `50a999b4`：preview/accept/read、typed receipt/FK/lease、原生资产和 bundle 复用、已接受语义图核对、WorkOrder binding、exact continuation 与 HF capability 对齐均已实现。`prepared-plan-lineage` / `continuation-capability-alignment` 的本地和隔离 PostgreSQL 检查通过；真实 HF/LLM、named-local 与客户端写作链不在该结果内。Phase 3 保留 provisional，未实施。
+- Result: completed in `66fd0c1a` after planning checkpoint `50a999b4`：preview/accept/read、typed receipt/FK/lease、原生资产和 bundle 复用、已接受语义图核对、WorkOrder binding、exact continuation 与 HF capability 对齐均已实现。`prepared-plan-lineage` / `continuation-capability-alignment` 的本地和隔离 PostgreSQL 检查通过；真实 HF/LLM、named-local 与客户端写作链不在该结果内。Phase 3 保留 provisional，未实施。
 
 ### Phase 3 — Recoverable scientific finalization and PI handoff (provisional)
 - Outcome: 已收集输出经确定性结果生成与整批验证自动回流，PI 可准备既有解释/收口步骤，并在研究审阅处明确停留。
