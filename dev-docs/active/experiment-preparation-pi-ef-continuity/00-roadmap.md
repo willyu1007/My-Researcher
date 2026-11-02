@@ -9,7 +9,7 @@
 - PI 内最小状态、下一动作和证据追溯接入，以及固定 WritingEntryPacket 和交付数字/表格数据的来源关系。
 
 ### Out of scope
-- Phase 2 已完成；Phase 3 规划及两项收敛决定已获用户确认，本检查点提交文档，第三阶段实施尚未授权，不进行 named-local 部署、真实 LLM/HF 调用或外部资源变更。后续阶段仍须先收口并满足各自审阅/费用边界。
+- Phase 2 已完成；用户“按照计划开始实施”授权 through phase 3，从 3A 开始。不进行 named-local 部署、真实 LLM/HF 调用或外部资源变更。后续阶段仍须先收口并满足各自审阅/费用边界。
 - 通用工作流引擎、第二套进度数据库、多供应商、自动超参搜索、多节点训练、任意规模实验设计、Hub 资产市场与完整写作/出图系统。
 - 改写 PI 的科学结论语义、绕过人工研究审阅、导入手工/外部运行数值作为科学证据，或将 HF 预算解释为新的 LLM 执行授权。
 - 接管 T-154 原有真实供应商验收、预算账本、传输层或既定部署确认。
@@ -109,7 +109,7 @@
   2. **3B — One interpretation survives restart**：显式调用契约、receipt/fence、实际 transport 一次发送及响应后本地恢复；失败/歧义与完成重放分开。
   3. **3C — Reviewed closure remains traceable**：exact continuation/下一动作、人工显式接受与旧 Closure/Packet 恢复；补齐正/负/不确定和所有阻塞出口的组合验证。
 - Affected boundaries / entry points: EF scientific read/generate/validate、PI scoped continuation、现有 ResultAnalysis scientific POST、scientific context/Closure/Packet、feature-local LLM runtime/gateway dispatch 与 relay/scheduler。无桌面布局、真实 provider 操作或新增通用 coordinator lane。
-- Dependencies: Phase 2 已通过；本轮两项决策及规划检查点已由用户确认；实施授权仍到 Phase 2，进入 3A 前需明确 Phase 3 实施指令。实现验证用受控 transport 和隔离 PostgreSQL；真实 LLM/HF 或 named-local 需其各自授权，T-154 两项原验收不转移。
+- Dependencies: Phase 2 已通过；本轮两项决策及规划检查点已由用户确认；用户已明确授权 through phase 3，从 3A 按序实施。实现验证用受控 transport 和隔离 PostgreSQL；真实 LLM/HF 或 named-local 需其各自授权，T-154 两项原验收不转移。
 - Exit criteria: 每个持久边界中断后可从领域 owner 恢复，重复 continue 不增加外部请求或 canonical 证据；新模式正常路径一次实际调用，dispatch 歧义零自动补发，已落响应/role/final 的恢复零再调用；review 只产生提案，不自动接受研究解释。一次通过和失败的报告均忠实保留。
 - Verification: `deterministic-result-recovery`, `scientific-interpretation-once`, `scientific-boundaries-and-review`。
 - Recovery: 关闭新组合能力停止新增收尾/解释效果，既有 HF 控制及已提交 relay 独立 drain；保留 receipt/响应与历史 owner。只在尚未 dispatch 的命令上允许租约接管；不重建 Attempt、不修改结果、不删除失败/歧义记录。
@@ -133,8 +133,8 @@
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: through phase 2
-- [x] Decisions: 用户已确认 Phase 3 显式解释触发、一次实际发送策略及规划提交；既有研究审阅/费用边界保留，规划确认不扩大实施授权。
+- Authorized boundary: through phase 3
+- [x] Decisions: 用户已确认 Phase 3 显式解释触发、一次实际发送策略及规划提交；既有研究审阅/费用边界保留，本轮“按照计划开始实施”授权实施至 Phase 3。
 - [x] Design: Phase 2 已落地；Phase 3 已核对科学 owner、调用前/响应后边界、嵌套重试和 Closure 接受语义，见 architecture 的已确认 Phase 3 设计。
 - [x] Route: Phase 3 按 3A 确定性事实、3B 显式解释一次、3C 审阅后衔接依次实施；Phase 4/5 保留 provisional。
 - [x] Verification: Phase 3 三项验证覆盖实际 transport 计数、隔离库恢复与研究审阅；T-154 原验收仍为其唯一 owner。
@@ -153,4 +153,4 @@
 
 - Review: 检查用户路径、来源映射、跨事务恢复和费用/研究权威边界；只运行影响范围对应的检查。
 - Record update: 状态、当前阶段、架构、验证结果与基线、T-043/T-154 交换边界同步更新；历史未实现边界只有在实现并验证后才标注被取代。
-- Checkpoint: Phase 2 实现在 `66fd0c1a`、验证记录在 `54bce413`。本检查点提交用户已确认的第三阶段规划；实施授权仍为 through phase 2。下一步是取得明确 Phase 3 实施指令后开始 3A，建议实施边界仅延至 through phase 3，仍不含真实费用、部署或 UI。
+- Checkpoint: Phase 2 实现在 `66fd0c1a`、验证记录在 `54bce413`。第三阶段规划在 `065fe423` 提交；本轮用户明确要求按计划开始，授权边界更新为 through phase 3。3A 先交付确定性收尾，再按顺序实施 3B/3C；仍不含真实费用、部署或 UI。

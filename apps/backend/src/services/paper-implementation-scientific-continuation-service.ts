@@ -1,4 +1,5 @@
 import type { ExperimentPreparationService } from './experiment-preparation-service.js';
+import type { ExperimentScientificFinalizationService } from './experiment-scientific-finalization-service.js';
 import type {
   CreatePaperImplementationScientificContinuationRequest,
   PaperImplementationScientificContinuationEffect,
@@ -31,6 +32,7 @@ export interface PaperImplementationScientificContinuationServiceOptions {
   ownerStateReader: PaperImplementationScientificContinuationStateReader;
   coordinator: PaperImplementationScientificContinuationCoordinator;
   preparations?: ExperimentPreparationService | null;
+  scientificFinalizer?: ExperimentScientificFinalizationService | null;
 }
 
 function uniqueEffects(
@@ -40,10 +42,9 @@ function uniqueEffects(
 }
 
 /**
- * Owner-root continuation command for the agreed thin v1 boundary. It may
- * resume one already-persisted coordinator lane, then always rereads domain
- * owners. It never creates a coordinator run, provider Attempt or scientific
- * authority and persists no continuation state of its own.
+ * Rereads domain owners after resuming an existing lane or an exact accepted
+ * preparation. Only the latter can compose EF execution and deterministic
+ * science; research interpretation and acceptance remain explicit commands.
  */
 export class PaperImplementationScientificContinuationService {
   constructor(
@@ -75,9 +76,12 @@ export class PaperImplementationScientificContinuationService {
         blocker = { code: String(error.details?.reason_code ?? error.errorCode), retryable: false };
       }
       const current = await this.options.preparations.get(implementationProjectId, request.validation_cycle_id, request.preparation_id);
+      const finalized = current.completed_revision_id
+        ? await this.options.scientificFinalizer?.finalize(request.preparation_id) : null;
       const state = await this.options.ownerStateReader.read(implementationProjectId, { validation_cycle_id: request.validation_cycle_id,
         experiment_branch_id: current.completed_branch_id ?? request.experiment_branch_id });
       const response = resolvePaperImplementationScientificContinuationStage(state).response;
+      if (!blocker && response.semantic_stage === 'scientific_validation' && finalized?.blocker) blocker = finalized.blocker;
       return blocker ? { ...response, status: 'blocked', blocker: { ...blocker, message: 'Accepted preparation requires attention.', source: 'domain' } } : response;
     }
     const initialState = await this.options.ownerStateReader.read(implementationProjectId, request);

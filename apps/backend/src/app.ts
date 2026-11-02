@@ -1,4 +1,6 @@
 import { ExperimentPreparationService } from './services/experiment-preparation-service.js';
+import { ExperimentScientificFinalizationService } from './services/experiment-scientific-finalization-service.js';
+import { PrismaExperimentScientificFinalizationReader } from './repositories/prisma/prisma-experiment-scientific-finalization-reader.js';
 import { ExperimentPreparationMaterializer } from './services/experiment-preparation-materializer.js';
 import { PrismaExperimentPreparationRepository } from './repositories/prisma/prisma-experiment-preparation-repository.js';
 import { registerExperimentPreparationRoutes } from './routes/experiment-preparation-routes.js';
@@ -967,6 +969,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         { async drainUntilIdle(options) {
           try { await experimentPreparationService?.drainPending(); }
           catch (error) { app.log.error({ err: error }, 'experiment preparation local recovery failed'); }
+          try { await experimentScientificFinalizationService?.drain(); }
+          catch (error) { app.log.error({ err: error }, 'experiment scientific finalization failed'); }
           return experimentFoundationProviderCommandV2Worker.drainUntilIdle(options);
         } },
         {
@@ -1128,6 +1132,14 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         && experimentV2ScientificValidationEnabled
       ),
     });
+  const experimentScientificFinalizationService = hasDefaultDurableExperimentV2Composition
+    ? new ExperimentScientificFinalizationService({
+      reader: new PrismaExperimentScientificFinalizationReader(getPrismaClient(), paperImplementationExperimentLineageV2Repository,
+        paperImplementationExperimentSpineV2Repository),
+      repository: experimentFoundationScientificValidationV2Repository,
+      scientific: experimentFoundationScientificValidationV2Service,
+      enabled: () => experimentContinuityEnabled && experimentV2ScientificValidationEnabled,
+    }) : null;
   const experimentFoundationScientificValidationV2Controller =
     new ExperimentFoundationScientificValidationV2Controller(
       experimentFoundationScientificValidationV2Service,
@@ -1959,6 +1971,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const paperImplementationScientificContinuationService =
     new PaperImplementationScientificContinuationService({
       preparations: experimentPreparationService,
+      scientificFinalizer: experimentScientificFinalizationService,
       ownerStateReader: paperImplementationScientificContinuationOwnerStateReader,
       coordinator: paperImplementationRunCoordinatorService,
     });

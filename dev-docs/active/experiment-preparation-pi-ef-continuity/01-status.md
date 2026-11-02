@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 3 plan approved; awaiting implementation instruction
-- Next step: Begin 3A deterministic scientific finalization only after an explicit Phase 3 implementation instruction. The plan and both decisions are confirmed; existing implementation authorization remains through Phase 2.
+- Current phase: Phase 3 — 3A deterministic finalization implementation
+- Next step: Verify and checkpoint 3A native source/Result/report/relay recovery, then implement 3B explicit interpretation invocation recovery. User authorized implementation through Phase 3; live calls, named-local deployment and Phase 4/5 remain outside this boundary.
 - Blocker: none
 
 ## Done when

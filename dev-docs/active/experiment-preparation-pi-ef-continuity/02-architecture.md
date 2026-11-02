@@ -103,7 +103,7 @@ Implemented Phase 2 surface (Phase 3 adds scoped next-action/read projections, n
 
 ### Explicit interpretation and invocation receipt (Phase 3 approved design)
 
-The user confirmed explicit interpretation activation and the one-request policy. This design approval does not extend the implementation boundary beyond Phase 2 or grant live-provider spending authority.
+The user confirmed explicit interpretation activation and the one-request policy. The user subsequently authorized implementation through Phase 3; live-provider spending and deployment remain separate boundaries.
 
 - 普通 continue 只读取/准备权威上下文、expected Cycle version/watermark 和可执行下一动作，不调用模型。研究者通过原 `POST /paper-implementation/projects/:project/runtime-slots/result-analysis-scenarios/run` 的 scientific intent 显式请求解释；preparation acceptance / HF `run_when_ready` 不构成 LLM 费用授权。
 - 对来自 T-156 binding 的科学解释，直接调用原 runtime HTTP 同样必须经过新 receipt；不能省略某个 caller flag 或换 `run_id` 回退成无回执的旧路径。无 binding 的既有 T-154/历史调用保留原范围，不被自动接管。依然重建整个 Cycle 的合法 evidence scope，不忽略其他 admitted branch；主比较不唯一、来源不足或 watermark 已变时在外部调用前阻断。
@@ -164,3 +164,9 @@ The user confirmed explicit interpretation activation and the one-request policy
 - 旧 v1/PAI 历史读取/校验与旧无 preparation binding 的精确请求为有界兼容；它们不获新准备审阅资格。T-139 的 D-19 数量限制与 PAI 提示在 Phase 2 被实际 EF readiness/HF 授权读取取代；其其余历史结果不被扩大为本任务写作链验收。
 - UI 继续使用 `ui/styles/ui.css` 与 `data-ui`；不重建旧 renderer styles，不扩展通用工作台。
 - 目标环境仍为 named-local；T-154 的原有 provider/部署项保持其 owner。本任务 Phase 5 验收上述配对升级、增量恢复和客户端路径，既有环境检查在本任务结束前关闭。
+
+## Phase 3 realization
+
+- 3A：`ExperimentScientificFinalizationService` 只组合原科学命令；`PrismaExperimentScientificFinalizationReader` 按 preparation ID 游标分页，并经原 lineage 的 `isEffectiveHead`、完成 revision 和 server-owned binding 核对范围。来源选择读取 EF 已 collected/succeeded real-provider 的 scientific source identities，实际生成服务继续验证 source/hash/protocol。
+- 原 provider-command scheduler 追加有界确定性 drain，exact preparation continuation 同步补缺后重读 owner；不增加持久进度、Attempt 或 REU writer。`prepare_only` 后显式运行可收尾。已有 failed/unsupported/passed 报告在解析新协议或 validator 前重用；多个 source 候选明确阻断，不选 latest。新总开关与 scientific flag 均开启才产生新增效果，原 relay/control 不受其关闭影响。
+- 3B invocation receipt 与 3C 状态/审阅衔接尚未实现；第三阶段整体验证项仍开放。

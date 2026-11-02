@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import type { PrismaClient } from '@prisma/client';
-import { serverHashPaperImplementationExperimentV2WorkOrderRevision } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
+import { canonicalizeExperimentV2Json, serverHashPaperImplementationExperimentV2WorkOrderRevision } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
 import { ExperimentPreparationService } from './experiment-preparation-service.js';
 import { ExperimentPreparationMaterializer } from './experiment-preparation-materializer.js';
 import { ExperimentFoundationV2Service } from './experiment-foundation-v2-service.js';
@@ -17,6 +17,27 @@ import { PrismaPaperImplementationExperimentSpineV2Repository } from '../reposit
 import { openVerifiedDisposablePostgresTestDatabase } from '../test-support/disposable-postgres-test-database.js';
 import { preparationIntent } from '../test-support/experiment-preparation-fixture.js';
 import type { ExperimentPreparationPreview } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
+import { ExperimentScientificFinalizationService } from './experiment-scientific-finalization-service.js';
+import { PrismaExperimentScientificFinalizationReader } from '../repositories/prisma/prisma-experiment-scientific-finalization-reader.js';
+import { PrismaPaperImplementationExperimentLineageV2Repository } from '../repositories/prisma/prisma-paper-implementation-experiment-lineage-v2-repository.js';
+import { PrismaExperimentFoundationScientificValidationV2Repository } from '../repositories/prisma/prisma-experiment-foundation-scientific-validation-v2-repository.js';
+import { ExperimentFoundationV2ScientificValidationService } from './experiment-foundation-v2-scientific-validation-service.js';
+import { PrismaExperimentFoundationSpineV2Repository } from '../repositories/prisma/prisma-experiment-foundation-spine-v2-repository.js';
+import { ExperimentFoundationV2MaterializationService } from './experiment-foundation-v2-materialization-service.js';
+import { PaperImplementationExperimentV2HeadService } from './paper-implementation-experiment-v2-head-service.js';
+import { ExperimentFoundationV2AcknowledgementService } from './experiment-foundation-v2-acknowledgement-service.js';
+import { ExperimentV2IntegrationRelayService } from './experiment-v2-integration-relay-service.js';
+import { PaperImplementationEvidenceTrustGatewayService } from './paper-implementation-evidence-trust-gateway-service.js';
+import { PrismaPaperImplementationEvidenceV2Repository } from '../repositories/prisma/prisma-paper-implementation-evidence-v2-repository.js';
+import { PaperImplementationProjectionFeedV2Consumer } from './paper-implementation-projection-feed-v2-consumer.js';
+import { PrismaExperimentFoundationExecutionV2Repository } from '../repositories/prisma/prisma-experiment-foundation-execution-v2-repository.js';
+import { PrismaExperimentFoundationExecutionAuthorizationV2Repository } from '../repositories/prisma/prisma-experiment-foundation-execution-authorization-v2-repository.js';
+import { ExperimentFoundationRealProviderIntakeV2Service } from './experiment-foundation-real-provider-intake-v2-service.js';
+import { ExperimentFoundationRealProviderCommandV2Worker } from './experiment-foundation-real-provider-command-v2-worker.js';
+import { ExperimentFoundationScientificSourcePreparationServiceV1 } from './experiment-foundation-scientific-source-v1-service.js';
+import { HfJobsHttpFake } from '../test-support/experiment-foundation-hf-jobs-http-fake.js';
+import { ExperimentFoundationHfJobsTransportV1 } from './experiment-foundation-hf-jobs-transport-v1.js';
+import { createHfJobsExecutionFixture } from './experiment-foundation-hf-jobs-v1-test-fixture.js';
 
 const enabled = process.env.PAPER_IMPLEMENTATION_EXPERIMENT_PREPARATION_RELATIONAL_PRISMA === '1';
 const skip = enabled ? false : 'requires explicitly marked randomized disposable PostgreSQL';
@@ -111,7 +132,7 @@ test('durable acceptance, admission rollback and restart converge on one source-
       admitted_by: 'system:paper-implementation-experiment-v2-admission', request: {
         ...preview.semantic_plan.graph.admission as Parameters<typeof fresh.admission.admit>[0]['request'], work_order_revision: snapshot,
       } }), /server-owned/);
-    assert.equal(await prisma.experimentFoundationExecutionAttemptV2.count(), 0, 'prepare_only never creates an Attempt');
+    assert.equal(await prisma.experimentFoundationExecutionAttemptV2.count({ where: { externalPiImplementationProjectId: project } }), 0, 'prepare_only never creates an Attempt');
     const pendingIntent = structuredClone(intent); pendingIntent.branch_key = 'drift';
     const pendingPreview = await fresh.service.preview(project, cycle, pendingIntent);
     const pendingConfirmation = await confirmation(prisma, pendingPreview);
@@ -186,5 +207,112 @@ test('a completed accepted preparation remains replayable after the Cycle closes
     assert.equal(replay.blocker, null);
     assert.equal(replay.preparation.completed_revision_id, accepted.preparation.completed_revision_id);
     await assert.rejects(service.assertExecutionSource(replay.preparation), /blocked/, 'closure still forbids a new first execution');
+  } finally { await prisma.$disconnect(); }
+});
+
+test('prepare_only explicitly run later recovers sealed scientific facts through the native relay without more HF effects', { skip, timeout: 120000 }, async () => {
+  const { prisma } = await openVerifiedDisposablePostgresTestDatabase(process.env, 'd19');
+  try {
+    const { project, cycle, intent } = await scope(prisma);
+    const { service } = compose(prisma);
+    const preview = await service.preview(project, cycle, intent);
+    const reviewed = await confirmation(prisma, preview);
+    const accepted = await service.accept(project, cycle, { intent, expected_preview_hash: preview.preview_hash,
+      confirmation_record_id: reviewed.id, business_idempotency_key: 'scientific' });
+    assert.equal(accepted.blocker, null);
+    const pi = new PrismaPaperImplementationExperimentSpineV2Repository(prisma);
+    const ef = new PrismaExperimentFoundationSpineV2Repository(prisma);
+    const scientificRepository = new PrismaExperimentFoundationScientificValidationV2Repository(prisma);
+    const assets = new ExperimentFoundationV2Service(new PrismaExperimentFoundationV2Repository(prisma));
+    const bundles = new PrismaExperimentFoundationExecutionBundleV2Repository(prisma);
+    const resolver = { async resolveActiveReadyExact(input: { execution_bundle_revision_id: string; content_hash: string }) {
+      const found = await bundles.findActiveReadyExact(input.execution_bundle_revision_id, input.content_hash);
+      assert.ok(found); return { revision: found.revision };
+    } };
+    const cycleLookup = { async isCycleClosed() { return false; } };
+    const relay = () => new ExperimentV2IntegrationRelayService({ paperImplementationRepository: pi, experimentFoundationRepository: ef,
+      materializationConsumer: new ExperimentFoundationV2MaterializationService({ repository: ef, cycleClosureLookup: cycleLookup,
+        executionBundleResolver: resolver, readinessResolver: { async resolvePassedExactReadiness(input) {
+          const ready = await assets.revalidateReadiness({ target: input.target, readiness_attestation_id: input.readiness_attestation_id,
+            expected_dependencies: input.ordered_dependencies });
+          return { attestation: ready.attestation, ordered_dependencies: ready.dependencies.map((row) => row.dependency) };
+        } } }),
+      headConsumer: new PaperImplementationExperimentV2HeadService({ repository: pi, cycleClosureLookup: cycleLookup }),
+      acknowledgementConsumer: new ExperimentFoundationV2AcknowledgementService({ repository: ef }),
+      evidenceTrustGatewayConsumer: new PaperImplementationEvidenceTrustGatewayService({
+        repository: new PrismaPaperImplementationEvidenceV2Repository(prisma), scientificValidationReadRepository: scientificRepository }),
+      runEvidenceProjectionConsumer: new PaperImplementationProjectionFeedV2Consumer({ repository: pi }),
+    });
+    assert.equal((await relay().drainUntilIdle()).failures.length, 0);
+    const reader = new PrismaExperimentScientificFinalizationReader(prisma,
+      new PrismaPaperImplementationExperimentLineageV2Repository(prisma), pi);
+    const finalizer = () => new ExperimentScientificFinalizationService({ reader, repository: scientificRepository,
+      scientific: new ExperimentFoundationV2ScientificValidationService({ repository: scientificRepository, enabled: () => true }), enabled: () => true });
+    const prepId = accepted.preparation.preparation_id;
+    const run = await reader.readPreparationRun(prepId);
+    assert.equal((await finalizer().finalize(prepId)).blocker?.code, 'SCIENTIFIC_SOURCE_PENDING');
+    const execution = new PrismaExperimentFoundationExecutionV2Repository(prisma);
+    const authorization = new PrismaExperimentFoundationExecutionAuthorizationV2Repository(prisma);
+    const now = new Date().toISOString();
+    await authorization.issue({ business_idempotency_key: `test-auth:${project}`, implementation_project_id: project,
+      provider_namespace: 'owner', spend_ceiling_micro_usd: 2_000_000, allowed_flavors: [intent.resources.execution_flavor],
+      max_concurrency: 2, max_timeout_seconds: intent.resources.timeout_seconds,
+      expires_at: new Date(Date.parse(now) + 86400000).toISOString() }, now);
+    const profileResolver = async (prerequisite: NonNullable<Awaited<ReturnType<typeof execution.resolveRealProviderRunPrerequisite>>>,
+      auth: { provider_namespace: string }) => ({ ...createHfJobsExecutionFixture().profile, namespace: auth.provider_namespace,
+        flavor: prerequisite.cells[0]!.task_spec.resource_snapshot.execution_flavor!,
+        timeout_seconds: prerequisite.cells[0]!.task_spec.retry_snapshot.timeout_seconds });
+    await new ExperimentFoundationRealProviderIntakeV2Service({ repository: execution, authorizationRepository: authorization,
+      priceSource: async () => 167, cycleClosureLookup: cycleLookup, executionBundleResolver: resolver,
+      profileResolver, intakeEnabled: () => true }).start(run.run_id, 'explicit-test-start');
+    const hf = new HfJobsHttpFake();
+    const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: hf.tokenProvider, fetch: async (url, init) => {
+      const response = await hf.fetch(url, init);
+      if (String(url).includes('/resolve/')) {
+        const envelope = await response.json() as Record<string, unknown>;
+        return new Response(canonicalizeExperimentV2Json({ ...envelope, outputs: { scientific_result: { schema_version: 'ExperimentFoundationScientificResultPayload@v1',
+          observations: [{ observation_key: 'ag_news_test_exact_match_accuracy_ppm', metric_key: 'exact_match_accuracy_ppm', split_key: 'test',
+            value: envelope.cell_key === 'lora-r8' ? 800000 : 700000, value_type: 'number', unit: 'ppm',
+            statistic: { kind: 'proportion', sample_size: 100 }, uncertainty: { kind: 'none', reason: 'not_required_by_protocol' } }], artifacts: [] } } }));
+      }
+      return response;
+    } });
+    const worker = new ExperimentFoundationRealProviderCommandV2Worker({ repository: execution, authorizationRepository: authorization,
+      executionBundleResolver: resolver, profileResolver, transport, controlDrainEnabled: () => true,
+      scientificSourcePreparationService: new ExperimentFoundationScientificSourcePreparationServiceV1({
+        protocolResolver: (runId) => scientificRepository.resolveEvaluationProtocol(runId) }) });
+    await worker.runOnce(); hf.succeedAll(); await worker.runOnce(); await worker.runOnce();
+    assert.equal(hf.createCount, 2);
+    const sources = await reader.listSourceOutputs(run.run_id);
+    assert.equal(sources.length, 2);
+    // Interrupt after one Result commits; restart from domain records, not a finalizer checkpoint.
+    const scientific = new ExperimentFoundationV2ScientificValidationService({ repository: scientificRepository, enabled: () => true });
+    await scientific.generateExperimentResult({ run_cell_id: sources[0]!.run_cell_id, scientific_source_output_id: sources[0]!.source_output_id,
+      idempotency_key: `${sources[0]!.source_output_id}:generate-scientific-result@v1` });
+    await prisma.$executeRawUnsafe(`CREATE FUNCTION t156_fail_scientific_outbox() RETURNS trigger AS $$
+      BEGIN IF NEW."eventType" = 'EvidenceCandidateQualified' THEN RAISE EXCEPTION 'T156_TEST_INTERRUPTION'; END IF; RETURN NEW; END;
+      $$ LANGUAGE plpgsql`);
+    await prisma.$executeRawUnsafe(`CREATE TRIGGER t156_fail_scientific_outbox BEFORE INSERT ON "ExperimentFoundationIntegrationOutboxV2"
+      FOR EACH ROW EXECUTE FUNCTION t156_fail_scientific_outbox()`);
+    try {
+      assert.equal((await finalizer().finalize(prepId)).blocker?.code, 'SCIENTIFIC_FINALIZATION_RETRYABLE');
+      assert.equal((await scientificRepository.loadSourceBoundRunResults(run.run_id)).length, 2);
+      assert.equal(await scientificRepository.loadValidationByRunId(run.run_id), null, 'report and candidate roll back with outbox');
+    } finally {
+      await prisma.$executeRawUnsafe('DROP TRIGGER t156_fail_scientific_outbox ON "ExperimentFoundationIntegrationOutboxV2"');
+      await prisma.$executeRawUnsafe('DROP FUNCTION t156_fail_scientific_outbox()');
+    }
+    const [finished, concurrent] = await Promise.all([finalizer().finalize(prepId), finalizer().finalize(prepId)]);
+    assert.equal(finished.blocker, null);
+    assert.equal(concurrent.report_id, finished.report_id);
+    assert.equal(finished.validation_status, 'passed');
+    const before = { creates: hf.createCount, tokens: hf.tokenReads };
+    assert.equal((await relay().drainUntilIdle()).failures.length, 0);
+    assert.equal((await finalizer().finalize(prepId)).report_id, finished.report_id);
+    await relay().drainUntilIdle();
+    assert.deepEqual({ creates: hf.createCount, tokens: hf.tokenReads }, before);
+    assert.equal((await scientificRepository.loadSourceBoundRunResults(run.run_id)).length, 2);
+    assert.equal(await prisma.paperImplementationRunEvidenceUnitV2.count({ where: { validationCycleId: cycle } }), 1);
+    assert.equal(await prisma.experimentFoundationScientificValidationReportV2.count({ where: { runId: run.run_id } }), 1);
   } finally { await prisma.$disconnect(); }
 });
