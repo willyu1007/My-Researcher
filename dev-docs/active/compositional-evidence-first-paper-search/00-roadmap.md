@@ -4,7 +4,7 @@
 
 ### In scope
 
-- Current documentation unit (2026-11-03): the researcher accepted reasoned exploration priority, lower exploration-stage maturity requirements, and reason/evidence-led admission instead of a score floor. Detail the node/prompt/gate revision draft and paper-review cases in the maintained process document, remove superseded process prose, and preserve current runtime/scientific authorities. This authorizes documentation, not production prompt/gate or experimental/model/fee execution.
+- The R66 process-document unit delivered the accepted calibration principles and bounded draft. The researcher's subsequent explicit request opens T-157 to own further process/admission refinement; T-155 retains scientific search and evidence. No production prompt/gate or experimental/model/fee execution is inferred.
 - Execute the user's authorized research loop: need formation, independent alternatives, primary-source comparison, reduction audit, challenge and disposition.
 - Seek substantively distinct alternatives for comparison, usually two or three when evidence supports them; do not manufacture a numerical portfolio. Inspect conditions connecting mathematical structure to current-text support, joint bindings and provenance; open another loop only for a recorded evidence, question, constraint or objective change. Current native candidate-pool guards remain binding until migrated.
 - Preserve literature-supported advisory open needs separately from first-paper hypotheses. Recommend a first-paper hypothesis only when it states a concrete, falsifiable non-direct knowledge target; preserve scoped negative conclusions.
@@ -61,7 +61,7 @@
 |---|---|---|---|---|---|---|
 | Long-term scope | Change thesis framework or preserve it | Preserve framework; find a local first-paper question | decided | User | Prior direction reaffirmed by the current 2026-10-26 request | No candidate is promoted into the framework by default |
 | Research-stage calibration | Require a unique winner/completed contribution before exploration, or assess each next action | Permit reasoned exploration priority, stage-appropriate maturity, and reason/evidence-led admission rather than a numerical floor | decided | User | Current exact answer accepts the three directions | Detailed migration remains a draft; no runtime gate is bypassed |
-| Node/prompt/gate migration | Documentation draft or production changes | Maintain one draft in docs/context/process/topic-selection-research-stages.md; pair future prompt/consumer/gate changes | proposed | User review of detailed draft | Current request authorizes refinement and project-document synchronization only | Production implementation and actual model/fee use remain outside this unit |
+| Process-refinement ownership | Continue within scientific search or open an independent task | T-157 owns the maintained node/prompt/gate draft; T-155 retains scientific records and scoped case evidence | decided | User | Explicit request to open a new task package | Detailed acceptance belongs to T-157; no production or scientific authority transfer |
 | C1 disposition | Retain current learning claim or withdraw | Accept withdrawal of current first-paper claim | decided | User | Latest user explicitly accepts C1 rejection | No unchanged C1 repair loop |
 | Research execution | Expired autonomous search versus current attended work | The old ten-hour window has ended; current authorization is bounded analysis and process-draft documentation | decided | User | Historical deadline plus current documentation request | No automatic continuation, model/fee call or production implementation authorization |
 | Admission criterion | Valuable need, first-paper hypothesis, confirmed increment, validated result | Keep the four layers separate; a hypothesis needs a falsifiable distinction, not a prior successful method or experiment | decided | User | Latest instruction accepts the preceding three-cut distinction | Generic applicability alone is insufficient; missing results alone do not reject a need |
@@ -94,7 +94,7 @@
 
 | Task | Relationship from this task | Owned boundary / exchanged contract | Coordination condition |
 |---|---|---|---|
-| None | — | — | — |
+| T-157 | follow-up | T-157 owns process/admission refinement; this task supplies bounded scientific case evidence | Do not duplicate target rules or reinterpret native research decisions; future process implementation needs separate authorization |
 
 ## Implementation plan
 
@@ -308,7 +308,7 @@
 
 ### Phase 24 — target-instance relevance review
 
-- Current bounded documentation unit: derive the stage/node/prompt/gate revision and paper-review boundary cases from this research experience. V-r66-process-draft verifies document authority, 28-node coverage and scoped source consistency only; it does not close the scientific checks below.
+- Completed R66 documentation unit: derived the stage/node/prompt/gate draft and paper cases from this experience. T-157 now owns further process refinement. V-r66-process-draft verifies its recorded document baseline only and does not close the scientific checks below.
 - Outcome: A source-bound target instance connects proposal cues to actual candidate association/scoring/Read/Bind and a specific error/design decision, with the scope of any future actual pilot explicit.
 - Current bounded result: R64 instantiates the D1-k2-J base/live consumer path;194matched archived request pairs,8complete checkpoints and8explicitly constructed source-validator inputs. It closes the protocol/input audit only; natural target-process relevance and actual model responses remain open.
 - Verification: V-r64-protocol-instance passed; V-target-instance-relevance remains partially satisfied/open beyond the controlled D1 instance. No actual pilot is authorized.
@@ -317,7 +317,7 @@
 ## Kickoff gate
 
 - Status: pending
-- Authorized boundary: independent analysis and the current node/prompt/gate draft plus project-document synchronization only; none for revised research or production implementation. The accepted three principles do not confirm detailed contracts or candidate innovation. No model/fees, weights, native scientific/Human changes or confirmation release.
+- Authorized boundary: independent scientific analysis/planning only; process refinement and its documentation are now owned by T-157. None for revised research or production implementation. The accepted three principles do not confirm detailed contracts or candidate innovation. No model/fees, weights, native scientific/Human changes or confirmation release.
 - [x] Decisions: Current user explicitly asks to narrow claims and report insufficient increment honestly while preserving Q-F; no accepted condition is waived.
 - [ ] Design: Current R is not separately identifiable from local endpoint repetition in D1. Strict same-lexical task-location control and a new condition prediction remain to be established.
 - [ ] Route: Resolve control feasibility/strongest-prior distinctness and the revised scientific contract before actual pilot/material admission or claim-dependent implementation.

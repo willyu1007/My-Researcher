@@ -2,7 +2,7 @@
 
 ## Context and current state
 
-The current process-design draft is maintained only in `docs/context/process/topic-selection-research-stages.md` (2026-11-03). It owns the agreed three calibration principles and unimplemented node/prompt/gate proposal; the workflow matrix and typed owners still describe deployed behavior. Its12case reviews are paper reasoning, not model runs, a calibrated corpus or new scientific adjudication. Current work changes documentation only; scientific and native decision states below retain their recorded baselines.
+The process-design draft is maintained only in `docs/context/process/topic-selection-research-stages.md`, now owned by independently opened T-157. T-155's R66 supplied the original12paper cases and accepted principles; later refinements are tracked by T-157, not a second scientific authority. The workflow matrix and typed owners still describe deployed behavior. Scientific and native decisions below retain their recorded baselines; paper cases are not model runs, a calibrated corpus or scientific readjudication.
 
 The doctoral framework is now at `/Users/yurui/Desktop/phd-compositional-evidence/doctoral_framework.md`, SHA256 `785bd9da7b172fc0b54c291828ec6a9068274d2f122d6e26566cbf80f475a9c2`.
 
