@@ -132,6 +132,19 @@ Environment closeout: verified this run’s nonce/comment marker and container o
 
 Test setup limitations: the first relational preflight correctly rejected a URL without explicit public schema; a first CI wrapper attempt reused a database whose vector extension was in public, outside the wrapper's single-schema search path, and failed during migration before any tests. Qualified reruns use explicit public identity for the native matrix and a fresh separate database for the CI wrapper. These setup attempts are excluded from passing counts and comparisons.
 
+## Current retained evidence after repository maintenance
+
+The repository-wide cleanup is separate maintenance, implemented at `f03be5c4` (native CI entry at `058606d0`), not additional T-156 implementation. The preceding pruning counts describe `4e591d97`/`39871b69` only. Current execution boundaries and deliberate detail-coverage exits are maintained in [test-retention.md](../../../docs/context/process/test-retention.md); broad historical matrices are not current guarantees.
+
+| T-156-related evidence | Current result / baseline | Qualification |
+|---|---|---|
+| Native preparation/science/interpretation/Closure/Packet flow | 10/10, zero skipped, within the 60/60 retained PostgreSQL core at `f03be5c4`; disposable pgvector PostgreSQL 16 | Original nine explicit interpretation commands, dispatch ambiguity, local recovery, historical head/watermark, positive/negative/inconclusive exits, frozen-policy Packet and flag-off history remain. Controlled HF/LLM transport; no actual provider spending. |
+| Fast retained preparation/continuation owners | scientific-source 4, template 4, continuation-stage resolver 1, continuation service 2 registered cases | Other field/status/layer permutations exited; native flow and one-action/selection boundaries retain the core. This is physical pruning, not a new broad matrix. |
+| Final default and paired checks | `pnpm test`: 477 total = 407 passed + 70 conditional skipped, 26.53s; workspace typecheck passed, LLM config 2/2, Python 6/6, OpenAPI 2027 refs resolve, DB context and matrix/manifest/governance checks passed | Source `f03be5c4`; macOS arm64. Conditional skips are not passes. The isolated native entry separately executed all 60 cases. No build or desktop-client acceptance was performed. |
+| Existing CI wrapper and migration drift | backend 474 = 404 passed + 70 conditional skipped; wrapper 30.91s; 86 migrations; shadow drift exit 0 at 1.91s | Fresh owned PostgreSQL 16 databases; wrapper schema and both containers removed. Earlier 307.68s wrapper used PG17, so image/preparation differences prevent a pruning-only speedup claim. |
+
+T-156 remains Phase 3 complete with Phase 4 alignment next. This maintenance does not widen the authorized implementation, real HF/LLM budget, named-local deployment or client/writing acceptance boundary; all three outstanding items below remain owned and unclosed as recorded.
+
 ## Outstanding verification
 
 - `pi-writing-client-walk` — Phase 4，A6；证明在 shipping-configuration 桌面客户端，从已接受设计/准备预览到阶段/阻塞/下一动作与固定 WritingEntryPacket 可操作，数字/表格数据能反查来源和取数规则。Evidence: 具名客户端候选、后端基线、构建/开关/角色及业务状态的路径记录；受控 transport 与真实科学证据明确区分。Condition: Phase 3 完成、Phase 4 获授权；非平凡 UI 已有 HTML mock 审阅；在该用户路径首次可用阶段执行；Owner: T-156。
