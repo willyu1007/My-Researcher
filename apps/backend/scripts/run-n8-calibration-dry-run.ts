@@ -98,8 +98,7 @@ function deployedN8Thresholds(): TopicSelectionV1bN8DebateTriggerThresholds {
 
 /**
  * A synthetic 4-band corpus — NOT calibration data. Scores+labels are fabricated to exercise the chain only;
- * mirrors the shape proven in topic-selection-v1b-n8-calibration-runner.unit.test.ts. provenance.derived_from
- * is 'synthetic' so it can never be mistaken for a real labeled topic.
+ * provenance.derived_from is 'synthetic' so it can never be mistaken for a real labeled topic.
  */
 function syntheticEntry(
   id: string,

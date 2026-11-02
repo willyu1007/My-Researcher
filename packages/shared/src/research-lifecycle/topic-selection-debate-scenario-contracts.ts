@@ -530,7 +530,7 @@ export function createTopicSelectionV1aGenerateNeedCandidateDebateScenarioContra
 // 3 stages — N8's repair + V1A's issue-framing fold into the single terminal arbiter, whose
 // `external_structured_output` IS the gate-facing TopicQuestionCandidateSet draft. The slot_ids MUST
 // match TOPIC_SELECTION_V1B_N6_DIVERGENT_DEBATE_ROLE_ORDER (harness-contracts) — the runtime walks
-// runDivergentLoop over them; a cross-check test pins the agreement.
+// runDivergentLoop over them.
 export const TOPIC_SELECTION_V1B_N6_DIVERGENT_DEBATE_SCENARIO_ID =
   'topic-selection.debate.v1b-n6-topic-candidates.v1' as const;
 export const TOPIC_SELECTION_V1B_N6_GENERATE_TOPIC_QUESTION_CANDIDATES_NODE_ID =
@@ -539,7 +539,7 @@ export const TOPIC_SELECTION_V1B_N6_DIVERGENT_DEBATE_POLICY_ID =
   'topic-selection.v1b.n6-divergent-candidate-debate.v1' as const;
 // Single-sourced from the harness role order (the runtime walks runDivergentLoop over ROLE_ORDER, and
 // the scenario's slot_ids MUST equal it) — re-exported so the runtime-order and scenario-config views
-// cannot drift; the schema test still pins role_stage_slots[].slot_id against this.
+// use the same role order.
 export const TOPIC_SELECTION_V1B_N6_DIVERGENT_DEBATE_SLOT_IDS =
   TOPIC_SELECTION_V1B_N6_DIVERGENT_DEBATE_ROLE_ORDER;
 export type TopicSelectionV1bN6DivergentDebateScenarioSlotId =

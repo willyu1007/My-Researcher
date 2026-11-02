@@ -11,7 +11,7 @@ import { PrismaLiteratureRepository } from '../prisma-literature-repository.js';
 // serializes concurrent pipeline-run admission — the in-memory repository proves the
 // semantics with a synchronous body, but only Postgres proves the lock. Env-gated like
 // the other real-DB e2e suites; run with:
-//   RUN_LITERATURE_PIPELINE_LOCK_E2E=1 node --env-file=.env.local --test --loader ts-node/esm \
+//   RUN_LITERATURE_PIPELINE_LOCK_E2E=1 node --env-file=.env.local --test --import tsx \
 //     src/repositories/prisma/literature/prisma-literature-pipeline-lock.e2e.test.ts
 const RUN_LOCK_E2E = process.env.RUN_LITERATURE_PIPELINE_LOCK_E2E === '1';
 

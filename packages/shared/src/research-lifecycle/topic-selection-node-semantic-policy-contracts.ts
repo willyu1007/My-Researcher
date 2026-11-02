@@ -211,8 +211,8 @@ export const TOPIC_SELECTION_RESOURCE_SAMPLING_NODE_SEMANTIC_POLICIES = [
 // exactly those four columns and nothing else, so the runtime-derived checks stay the single
 // authority for their columns (no dual-track).
 //
-// node ids must stay in lockstep with TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_NODE_IDS (schema test
-// pins set equality). Values transcribed from the W-08-verified matrix v1b rows and cross-checked
+// The workflow-matrix consistency checker requires a supplement for every v1b harness node.
+// Values transcribed from the W-08-verified matrix v1b rows and cross-checked
 // against runtime reality (N6 divergent_loop / N8 bounded_sequence debate runtimes; no v1b node is
 // provider-required or a hard human gate — N2/N5 are delegated surfaces, not review gates).
 

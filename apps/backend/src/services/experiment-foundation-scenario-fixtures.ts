@@ -2,18 +2,10 @@ import process from 'node:process';
 import type {
   DataPolicy,
   DatasetAsset,
-  DatasetAssetCandidate,
   DatasetLocation,
   DatasetMirror,
   DatasetVersion,
   EvaluationProtocol,
-  ExperimentAssetCandidateCompletenessCheck,
-  ExperimentAssetCandidateDuplicateCheck,
-  ExperimentAssetCandidatePolicyCheck,
-  ExperimentAssetCandidateRiskAssessment,
-  ExperimentAssetCandidateSourceTrace,
-  ExperimentAssetPromotionRequest,
-  ExperimentAssetPromotionResult,
   ExperimentFoundationAdapterMetadataRef,
   ExperimentFoundationRecordKind,
   ExperimentFoundationRef,
@@ -78,15 +70,6 @@ export type ExperimentFoundationScenarioIds = {
   trainingTaskSpecId: string;
   materializationResultId: string;
   adapterMetadataRefId: string;
-  datasetAssetCandidateId: string;
-  candidateSourceTraceId: string;
-  duplicateCheckId: string;
-  completenessCheckId: string;
-  policyCheckId: string;
-  riskAssessmentId: string;
-  ruleTraceId: string;
-  promotionRequestId: string;
-  promotionResultId: string;
   storageRootRefId: string;
   checksumManifestHash: string;
   splitProtocolHash: string;
@@ -102,10 +85,6 @@ export type ExperimentFoundationScenarioIds = {
   trainingTaskSpecHash: string;
   materializationHash: string;
   adapterMetadataHash: string;
-  datasetAssetCandidateHash: string;
-  triageReportHash: string;
-  promotionRequestHash: string;
-  promotionResultHash: string;
   submitIdempotencyKey: string;
   materializationIdempotencyKey: string;
 };
@@ -139,15 +118,6 @@ export function experimentFoundationScenarioIds(scenarioId = '001'): ExperimentF
     trainingTaskSpecId: `training_task_spec_${suffix}`,
     materializationResultId: `materialization_result_${suffix}`,
     adapterMetadataRefId: `adapter_metadata_ref_${suffix}_materialization`,
-    datasetAssetCandidateId: `dataset_asset_candidate_${suffix}`,
-    candidateSourceTraceId: `candidate_source_trace_${suffix}`,
-    duplicateCheckId: `duplicate_check_${suffix}`,
-    completenessCheckId: `completeness_check_${suffix}`,
-    policyCheckId: `policy_check_${suffix}`,
-    riskAssessmentId: `risk_assessment_${suffix}`,
-    ruleTraceId: `candidate_rule_trace_${suffix}`,
-    promotionRequestId: `promotion_request_${suffix}`,
-    promotionResultId: `promotion_result_${suffix}`,
     storageRootRefId: `storage_root_${suffix}`,
     checksumManifestHash: `sha256:${suffix}-checksum-manifest`,
     splitProtocolHash: `sha256:${suffix}-split-protocol`,
@@ -163,10 +133,6 @@ export function experimentFoundationScenarioIds(scenarioId = '001'): ExperimentF
     trainingTaskSpecHash: `sha256:${suffix}-training-task-spec`,
     materializationHash: `sha256:${suffix}-materialization`,
     adapterMetadataHash: `sha256:${suffix}-adapter-metadata`,
-    datasetAssetCandidateHash: `sha256:${suffix}-asset-candidate`,
-    triageReportHash: `sha256:${suffix}-candidate-triage-report`,
-    promotionRequestHash: `sha256:${suffix}-auto-promote-request`,
-    promotionResultHash: `sha256:${suffix}-promotion-result`,
     submitIdempotencyKey: `submit-${suffix}-key`,
     materializationIdempotencyKey: `materialization-${suffix}-key`,
   };
@@ -566,176 +532,6 @@ export function adapterMetadataRefFixture(
     schema_version: 'experiment-foundation-adapter-metadata-v1',
     created_at: EXPERIMENT_FOUNDATION_SCENARIO_TIMESTAMP,
     source_refs: [experimentFoundationRef('test_fixture', 'materialization')],
-  };
-}
-
-export function candidateSourceTraceFixture(
-  overrides: Partial<ExperimentAssetCandidateSourceTrace> = {},
-  ids = experimentFoundationScenarioIds(),
-): ExperimentAssetCandidateSourceTrace {
-  return {
-    source_trace_id: ids.candidateSourceTraceId,
-    source_kind: 'literature_key_content',
-    source_ref: experimentFoundationRef('literature_key_content', `${ids.suffix}_key_content`),
-    extraction_ref: experimentFoundationRef('candidate_extraction', `${ids.suffix}_extraction`),
-    evidence_locator_snapshot: { quote: 'Capability Harness Dataset' },
-    confidence_score: 0.92,
-    extracted_at: EXPERIMENT_FOUNDATION_SCENARIO_TIMESTAMP,
-    created_at: EXPERIMENT_FOUNDATION_SCENARIO_TIMESTAMP,
-    ...overrides,
-  };
-}
-
-export function duplicateCheckFixture(
-  overrides: Partial<ExperimentAssetCandidateDuplicateCheck> = {},
-  ids = experimentFoundationScenarioIds(),
-): ExperimentAssetCandidateDuplicateCheck {
-  return {
-    duplicate_check_id: ids.duplicateCheckId,
-    duplicate_status: 'no_duplicate',
-    checked_refs: [experimentFoundationRef('dataset_asset', ids.datasetAssetId)],
-    possible_duplicate_refs: [],
-    rationale: 'Checked normalized name and source refs.',
-    checked_at: EXPERIMENT_FOUNDATION_SCENARIO_TIMESTAMP,
-    ...overrides,
-  };
-}
-
-export function completenessCheckFixture(
-  overrides: Partial<ExperimentAssetCandidateCompletenessCheck> = {},
-  ids = experimentFoundationScenarioIds(),
-): ExperimentAssetCandidateCompletenessCheck {
-  return {
-    completeness_check_id: ids.completenessCheckId,
-    completeness_status: 'complete',
-    required_fields: ['canonical_name', 'source_refs', 'policy_check'],
-    missing_fields: [],
-    checked_at: EXPERIMENT_FOUNDATION_SCENARIO_TIMESTAMP,
-    ...overrides,
-  };
-}
-
-export function policyCheckFixture(
-  overrides: Partial<ExperimentAssetCandidatePolicyCheck> = {},
-  ids = experimentFoundationScenarioIds(),
-): ExperimentAssetCandidatePolicyCheck {
-  return {
-    policy_check_id: ids.policyCheckId,
-    policy_status: 'clear',
-    license: 'CC BY 4.0',
-    policy_ref: experimentFoundationRef('data_policy', ids.dataPolicyId),
-    policy_hash: ids.dataPolicyHash,
-    restricted_reasons: [],
-    checked_at: EXPERIMENT_FOUNDATION_SCENARIO_TIMESTAMP,
-    ...overrides,
-  };
-}
-
-export function riskAssessmentFixture(
-  overrides: Partial<ExperimentAssetCandidateRiskAssessment> = {},
-  ids = experimentFoundationScenarioIds(),
-): ExperimentAssetCandidateRiskAssessment {
-  return {
-    risk_assessment_id: ids.riskAssessmentId,
-    risk_level: 'low',
-    risk_reasons: [],
-    privacy_sensitive: false,
-    model_weight_sensitive: false,
-    requires_manual_review: false,
-    assessed_at: EXPERIMENT_FOUNDATION_SCENARIO_TIMESTAMP,
-    ...overrides,
-  };
-}
-
-export function datasetAssetCandidateFixture(
-  overrides: Partial<DatasetAssetCandidate> = {},
-  ids = experimentFoundationScenarioIds(),
-): DatasetAssetCandidate {
-  return {
-    dataset_asset_candidate_id: ids.datasetAssetCandidateId,
-    candidate_family: 'dataset',
-    candidate_status: 'ready_for_promotion',
-    canonical_name: 'Capability Harness Dataset',
-    aliases: ['capability_harness_dataset'],
-    description: 'Extracted dataset candidate used by capability tests.',
-    dataset_usage: 'benchmark_dataset',
-    source_refs: [experimentFoundationRef('literature_key_content', `${ids.suffix}_key_content`)],
-    source_traces: [candidateSourceTraceFixture({}, ids)],
-    extraction_provenance_refs: [experimentFoundationRef('candidate_extraction', `${ids.suffix}_extraction`)],
-    confidence_score: 0.92,
-    duplicate_check: duplicateCheckFixture({}, ids),
-    completeness_check: completenessCheckFixture({}, ids),
-    policy_check: policyCheckFixture({}, ids),
-    risk_assessment: riskAssessmentFixture({}, ids),
-    deterministic_rule_trace_refs: [experimentFoundationRef('candidate_rule_trace', ids.ruleTraceId)],
-    existing_canonical_refs: [],
-    task_types: ['text_classification'],
-    schema_summary: { columns: ['text', 'label'], row_count: 2 },
-    version_label: 'candidate-v1',
-    proposed_version_refs: [experimentFoundationRef('dataset_version', ids.datasetVersionId)],
-    proposed_policy_refs: [experimentFoundationRef('data_policy', ids.dataPolicyId)],
-    proposed_location_refs: [experimentFoundationRef('dataset_location', ids.datasetLocationId)],
-    candidate_hash: ids.datasetAssetCandidateHash,
-    created_at: EXPERIMENT_FOUNDATION_SCENARIO_TIMESTAMP,
-    updated_at: EXPERIMENT_FOUNDATION_SCENARIO_TIMESTAMP,
-    ...overrides,
-  };
-}
-
-export function promotionRequestFixture(
-  overrides: Partial<ExperimentAssetPromotionRequest> = {},
-  ids = experimentFoundationScenarioIds(),
-): ExperimentAssetPromotionRequest {
-  return {
-    promotion_request_id: ids.promotionRequestId,
-    candidate_ref: experimentFoundationRef('dataset_asset_candidate', ids.datasetAssetCandidateId),
-    candidate_hash: ids.datasetAssetCandidateHash,
-    candidate_family: 'dataset',
-    decision_kind: 'auto_promote',
-    candidate_status: 'ready_for_promotion',
-    confidence_score: 0.92,
-    duplicate_status: 'no_duplicate',
-    completeness_status: 'complete',
-    policy_status: 'clear',
-    risk_level: 'low',
-    source_refs: [experimentFoundationRef('literature_key_content', `${ids.suffix}_key_content`)],
-    provenance_refs: [experimentFoundationRef('candidate_extraction', `${ids.suffix}_extraction`)],
-    deterministic_rule_trace_refs: [experimentFoundationRef('candidate_rule_trace', ids.ruleTraceId)],
-    required_version_refs: [experimentFoundationRef('dataset_version', ids.datasetVersionId)],
-    required_policy_refs: [experimentFoundationRef('data_policy', ids.dataPolicyId)],
-    required_protocol_refs: [experimentFoundationRef('evaluation_protocol', ids.evaluationProtocolId)],
-    triage_report_ref: experimentFoundationRef('asset_candidate_triage_report', `asset_candidate_triage_report_${ids.suffix}`),
-    triage_report_hash: ids.triageReportHash,
-    reviewer_ref: null,
-    requested_by_ref: experimentFoundationRef('user', 'capability_tester'),
-    requested_at: EXPERIMENT_FOUNDATION_SCENARIO_TIMESTAMP,
-    request_hash: ids.promotionRequestHash,
-    ...overrides,
-  };
-}
-
-export function promotionResultFixture(
-  overrides: Partial<ExperimentAssetPromotionResult> = {},
-  ids = experimentFoundationScenarioIds(),
-): ExperimentAssetPromotionResult {
-  return {
-    promotion_result_id: ids.promotionResultId,
-    promotion_request_id: ids.promotionRequestId,
-    candidate_ref: experimentFoundationRef('dataset_asset_candidate', ids.datasetAssetCandidateId),
-    candidate_hash: ids.datasetAssetCandidateHash,
-    candidate_family: 'dataset',
-    result_status: 'promoted',
-    canonical_asset_refs: [experimentFoundationRef('dataset_asset', ids.datasetAssetId)],
-    canonical_version_refs: [experimentFoundationRef('dataset_version', ids.datasetVersionId)],
-    canonical_protocol_refs: [experimentFoundationRef('evaluation_protocol', ids.evaluationProtocolId)],
-    canonical_policy_refs: [experimentFoundationRef('data_policy', ids.dataPolicyId)],
-    blockers: [],
-    warnings: [],
-    source_refs: [experimentFoundationRef('literature_key_content', `${ids.suffix}_key_content`)],
-    provenance_refs: [experimentFoundationRef('candidate_extraction', `${ids.suffix}_extraction`)],
-    promotion_hash: ids.promotionResultHash,
-    created_at: EXPERIMENT_FOUNDATION_SCENARIO_TIMESTAMP,
-    ...overrides,
   };
 }
 
