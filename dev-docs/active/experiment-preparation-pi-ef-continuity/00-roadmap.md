@@ -114,7 +114,7 @@
 - Verification: `deterministic-result-recovery`, `scientific-interpretation-once`, `scientific-boundaries-and-review`。
 - Recovery: 关闭新组合能力停止新增收尾/解释效果，既有 HF 控制及已提交 relay 独立 drain；保留 receipt/响应与历史 owner。只在尚未 dispatch 的命令上允许租约接管；不重建 Attempt、不修改结果、不删除失败/歧义记录。
 
-- Result: 3A 在 `7aa77734`、3B 在 `16459feb` 提交；3C 实现、联合复核及 `deterministic-result-recovery` / `scientific-interpretation-once` / `scientific-boundaries-and-review` 的受控与隔离 PostgreSQL 验证通过。普通 continue 零 LLM/零新增 HF 创建；显式提案接受后原 Closure/Packet 恢复，正/负/不确定和过时身份保留。真实费用、客户端写作链与 named-local 尚未验收。
+- Result: 3A 在 `7aa77734`、3B 在 `16459feb`、3C 在 `f4ade57e` 提交；联合复核及 `deterministic-result-recovery` / `scientific-interpretation-once` / `scientific-boundaries-and-review` 的受控与隔离 PostgreSQL 验证通过。普通 continue 零 LLM/零新增 HF 创建；显式提案接受后原 Closure/Packet 恢复，正/负/不确定和过时身份保留。真实费用、客户端写作链与 named-local 尚未验收。
 
 ### Phase 4 — PI operation and writing trace (provisional)
 - Outcome: 研究者在 PI 看到当前阶段、具体阻塞与可执行下一步，并从固定 WritingEntryPacket 检查完整来源。

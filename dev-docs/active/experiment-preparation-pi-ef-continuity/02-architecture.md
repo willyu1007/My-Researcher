@@ -2,7 +2,7 @@
 
 ## Context and current state
 
-Current source baseline: Phase 2 `66fd0c1a`, 3A `7aa77734`, 3B `16459feb` plus the verified 3C checkpoint. Preparation, deterministic scientific finalization, explicit interpretation invocation recovery and native Closure/Packet handoff are implemented. Real-provider acceptance and the Phase 4/5 writing-client path remain open.
+Current source baseline: Phase 2 `66fd0c1a`, 3A `7aa77734`, 3B `16459feb`, 3C `f4ade57e`. Preparation, deterministic scientific finalization, explicit interpretation invocation recovery and native Closure/Packet handoff are implemented. Real-provider acceptance and the Phase 4/5 writing-client path remain open.
 
 | Boundary | Implemented authority / contract | Remaining boundary |
 |---|---|---|
