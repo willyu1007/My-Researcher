@@ -89,12 +89,17 @@ jobs:
           # 2-core run blow past any reasonable job timeout
           TS_NODE_TRANSPILE_ONLY: '1'
 
+      - name: Retained PostgreSQL transaction and recovery core
+        run: pnpm test:postgres -- --image pgvector/pgvector:pg16 --artifacts-dir artifacts/retained-postgres
+
       - name: Upload backend Prisma test artifacts
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: artifacts-backend-prisma-smoke
-          path: artifacts/prisma-smoke
+          path: |
+            artifacts/prisma-smoke
+            artifacts/retained-postgres
 
   prisma-drift:
     name: Prisma Migrate Drift

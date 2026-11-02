@@ -76,12 +76,14 @@ function makeFulltextBundle(input: {
   paragraphId: string;
   anchorId: string;
 }): LiteratureFulltextExtractionBundle {
+  const counterEvidence = 'Curated workflows can already preserve traceability under a bounded setting.';
+  const normalizedText = `Reviewer-aligned evidence workflows need stronger traceability. Baselines often miss provenance. ${counterEvidence}`;
   return {
     document: {
       id: input.documentId,
       literatureId: input.literatureId,
       sourceAssetId: input.assetId,
-      normalizedText: 'Reviewer-aligned evidence workflows need stronger traceability. Baselines often miss provenance.',
+      normalizedText,
       normalizedTextPath: null,
       normalizedTextChecksum: `doc-${input.documentId}`,
       parserName: 'fixture',
@@ -102,7 +104,7 @@ function makeFulltextBundle(input: {
         level: 1,
         orderIndex: 1,
         startOffset: 0,
-        endOffset: 63,
+        endOffset: normalizedText.length,
         pageStart: 1,
         pageEnd: 1,
         checksum: `section-${input.sectionId}`,
@@ -117,9 +119,9 @@ function makeFulltextBundle(input: {
         paragraphId: 'para:intro:1',
         sectionId: 'sec:intro',
         orderIndex: 1,
-        text: 'Reviewer-aligned evidence workflows need stronger traceability.',
-        startOffset: 0,
-        endOffset: 63,
+        text: counterEvidence,
+        startOffset: normalizedText.indexOf(counterEvidence),
+        endOffset: normalizedText.length,
         pageNumber: 1,
         checksum: `paragraph-${input.paragraphId}`,
         confidence: 0.98,
@@ -291,11 +293,13 @@ test('v1a Prisma E2E smoke creates a traced human-confirmed ValidatedNeed and re
       topic_seed_id: topicSeed.topic_seed_id,
       literature_resource_pool_snapshot_id: literatureSnapshot.literature_resource_pool_snapshot_id,
       query_intents: [
+        'counter-example for reviewer-aligned traceability need',
         'support reviewer-aligned traceability need',
         'baseline provenance misses',
         'context CS paper engineering workflow',
       ],
       coverage_intents: [
+        { coverage_key: 'counter-example', intent_type: 'challenge', query: 'curated workflows can already preserve traceability', expected_evidence_role: 'challenge' },
         {
           coverage_key: 'support-traceability-gap',
           intent_type: 'support',
@@ -317,7 +321,8 @@ test('v1a Prisma E2E smoke creates a traced human-confirmed ValidatedNeed and re
       ],
       created_by: 'system',
     });
-    const [supportRow, baselineRow, contextRow] = searchPlan.coverage_row_intents;
+    const [challengeRow, supportRow, baselineRow, contextRow] = searchPlan.coverage_row_intents;
+    assert.ok(challengeRow);
     assert.ok(supportRow);
     assert.ok(baselineRow);
     assert.ok(contextRow);
@@ -331,7 +336,7 @@ test('v1a Prisma E2E smoke creates a traced human-confirmed ValidatedNeed and re
       title_card_id: titleCardId,
       search_plan_id: searchPlan.search_plan.search_plan_id,
       result_accounting: {
-        total_result_count: 3,
+        total_result_count: 4,
         unique_literature_count: 1,
         duplicate_result_count: 0,
         failed_source_count: 0,
@@ -378,12 +383,17 @@ test('v1a Prisma E2E smoke creates a traced human-confirmed ValidatedNeed and re
       created_by: 'system',
     });
     const coverageMatrix = await searchService.getCoverageMatrix(searchPlan.search_plan.search_plan_id);
-    assert.equal(coverageMatrix.summary.satisfied_count, 3);
+    assert.equal(coverageMatrix.summary.satisfied_count, 4);
 
     const evidenceMap = await evidenceService.createEvidenceMapFromSearchRun({
       title_card_id: titleCardId,
       search_run_id: searchRun.search_run.search_run_id,
       evidence_units: [
+        { client_unit_key: 'challenge', coverage_row_intent_id: challengeRow.coverage_row_intent_id,
+          evidence_role: 'challenge', literature_ref: ref('literature_record', literatureId, titleCardId),
+          source_refs: [ref('literature_source', sourceId, titleCardId)],
+          locator: locator('paragraph', ref('fulltext_paragraph', paragraphId, titleCardId), titleCardId, literatureId, sourceId),
+          source_statement: 'Curated workflows can already preserve traceability under a bounded setting.' },
         {
           client_unit_key: 'support',
           coverage_row_intent_id: supportRow.coverage_row_intent_id,
@@ -435,7 +445,7 @@ test('v1a Prisma E2E smoke creates a traced human-confirmed ValidatedNeed and re
       need_candidate_id: candidate.need_candidate_id,
       assessed_by: 'system',
     });
-    assert.equal(readiness.recommendation, 'ready_for_validation');
+    assert.equal(readiness.recommendation, 'ready_for_validation', JSON.stringify(readiness));
     assert.equal(readiness.blockers.length, 0);
 
     const packet = await needService.createValidationDecisionSupportPacket({

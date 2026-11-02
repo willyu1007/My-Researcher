@@ -34,7 +34,8 @@
     "topic-selection:v1c-provider-canary": "cd apps/backend && BACKEND_TEST_PRESERVE_REAL_ENV=1 node --env-file=../../.env.local --test --import tsx src/services/topic-selection-provider-canary-service.unit.test.ts",
     "topic-selection:v1b-provider-canary": "cd apps/backend && BACKEND_TEST_PRESERVE_REAL_ENV=1 T112_V1B_N4_PROVIDER_CANARY_LIVE=1 T112_V1B_N6_PROVIDER_CANARY_LIVE=1 T112_V1B_N8_PROVIDER_CANARY_LIVE=1 node --env-file=../../.env.local --test --import tsx src/services/topic-selection-provider-canary-service.unit.test.ts",
     "topic-selection:workflow-matrix-consistency": "node apps/backend/scripts/topic-selection-workflow-matrix-consistency.mjs",
-    "typecheck": "pnpm --filter @paper-engineering-assistant/shared typecheck && pnpm --filter @paper-engineering-assistant/backend typecheck && node ci/scripts/db-context-constraints.mjs check && pnpm --filter @paper-engineering-assistant/desktop typecheck"
+    "typecheck": "pnpm --filter @paper-engineering-assistant/shared typecheck && pnpm --filter @paper-engineering-assistant/backend typecheck && node ci/scripts/db-context-constraints.mjs check && pnpm --filter @paper-engineering-assistant/desktop typecheck",
+    "test:postgres": "node ci/scripts/retained-postgres-tests.mjs"
   },
   "devDependencies": {
     "prisma": "5.22.0",
