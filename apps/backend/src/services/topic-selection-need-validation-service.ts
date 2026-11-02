@@ -939,7 +939,8 @@ export class TopicSelectionNeedValidationService {
       output_validated_need_ref: validatedNeedRef,
       confirmation_input: confirmationInput,
     });
-    await this.refreshGapSelectionCheckpoint(candidate, input.policy_version_id ?? null);
+    // Exact retries of a completed Human decision must not replace its frozen gap policy or hash.
+    if (!existing) await this.refreshGapSelectionCheckpoint(candidate, input.policy_version_id ?? null);
     const gapReviewRequired = Boolean(this.checkpointGuard?.assertGapSelectionConfirmation);
     if (gapReviewRequired && !confirmationInput.gap_selection_review) {
       throw new AppError(400, 'INVALID_PAYLOAD', 'HumanConfirmNeed requires gap_selection_review bound to the frozen candidate arena.');

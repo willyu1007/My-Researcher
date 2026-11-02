@@ -51,6 +51,7 @@ import type {
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-topic-question-contracts';
 import {
   TOPIC_SELECTION_RESEARCH_CHECKPOINT_CONTRACT_VERSION,
+  TOPIC_SELECTION_GAP_SELECTION_POLICY_VERSION,
   TOPIC_SELECTION_RESEARCH_CHECKPOINT_KINDS,
   TOPIC_SELECTION_RESEARCH_CONFIRMATION_EFFECT_CLASSES,
   TOPIC_SELECTION_RESEARCH_ARENA_ADVISORY_REVIEW_REASON_CODES,
@@ -705,20 +706,15 @@ export class TopicSelectionResearchCheckpointService {
       };
     });
     const viableEntries = entries.filter((entry) => entry.machine_viable);
-    const viableSemanticGroups = new Set(viableEntries.map((entry) => entry.semantic_group_key));
-    const issueCodes = [
-      ...(viableEntries.length < 2 ? ['COMPETING_CANDIDATE_REQUIRED'] : []),
-      ...(viableSemanticGroups.size < 2 ? ['GENUINELY_DISTINCT_ALTERNATIVE_REQUIRED'] : []),
-    ];
+    const issueCodes = viableEntries.length === 0 ? ['VIABLE_CANDIDATE_REQUIRED'] : [];
     const policyIssues = issueCodes.map((code) => ({
       code,
-      message: code === 'COMPETING_CANDIDATE_REQUIRED'
-        ? 'Return to candidate discovery and retain at least one additional academically viable candidate.'
-        : 'Return to candidate discovery; wording or parameter changes do not count as a distinct alternative.',
+      message: 'Return to candidate discovery or evidence review; no current candidate meets the substantive eligibility requirements.',
       recommended_loopback: 'generate_need_candidate',
     }));
     const arenaProjection = await this.projectGapArenaAdvisory(input.title_card_id, candidates);
     const snapshotPayload = {
+      policy_version_id: TOPIC_SELECTION_GAP_SELECTION_POLICY_VERSION,
       evidence_map_ref: input.evidence_map_ref,
       candidate_entries: entries,
       rejected_alternatives: rejectedFramings.map((framing) => ({
@@ -734,7 +730,7 @@ export class TopicSelectionResearchCheckpointService {
       arena_advisory: arenaProjection.advisory,
       arena_advisory_issue_codes: arenaProjection.issueCodes,
       distinctness_axes: ['research_object', 'mechanism', 'intervention', 'comparison', 'outcome'],
-      policy_note: 'Candidate counts and semantic groups are tripwires only; human review must identify an academically viable alternative and its substantive distinctness axes.',
+      policy_note: '单候选与多候选适用相同的需求实质标准。逐项审阅冻结池，在审阅理由中说明实际机会审查范围、最强先例、剩余有意义的问题及下一项有界检查。区分只检查过一个框架与审查后仅一个有依据；不制造备选、不宣称全局唯一最好。此次确认研究需要，不确认创新或机制效果。',
     };
     const targetSnapshotHash = this.hash(snapshotPayload);
     const targetRef = this.ref(
@@ -747,7 +743,8 @@ export class TopicSelectionResearchCheckpointService {
       workspace_id: input.workspace_id ?? null,
       title_card_id: input.title_card_id,
       checkpoint_kind: 'gap_selection',
-      policy_version_id: input.policy_version_id ?? 'topic-selection-gap-selection@v1',
+      // The gap owner selects its admission policy; an upstream policy label cannot downgrade it.
+      policy_version_id: TOPIC_SELECTION_GAP_SELECTION_POLICY_VERSION,
       target_ref: targetRef,
       target_snapshot_hash: targetSnapshotHash,
       source_refs: this.uniqueRefs([
@@ -1534,6 +1531,13 @@ export class TopicSelectionResearchCheckpointService {
     if (input.review.confirmed_candidate_pool_hash !== checkpoint.target_snapshot_hash) {
       throw new AppError(409, 'VERSION_CONFLICT', 'Gap selection candidate-pool snapshot is stale.');
     }
+    const currentPolicy = checkpoint.policy_version_id === TOPIC_SELECTION_GAP_SELECTION_POLICY_VERSION;
+    const legacyPolicy = checkpoint.policy_version_id == null
+      || checkpoint.policy_version_id === 'v1'
+      || checkpoint.policy_version_id === 'topic-selection-gap-selection@v1';
+    if (!currentPolicy && (!legacyPolicy || checkpoint.status !== 'decided')) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Gap policy is unsupported or pending under a legacy policy; rematerialize the current pool and review its new snapshot.');
+    }
     if (!checkpoint.allowed_actions.includes('advance') || checkpoint.required_action_refs.length > 0) {
       throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Gap selection arena is not eligible for human advancement.');
     }
@@ -1545,6 +1549,9 @@ export class TopicSelectionResearchCheckpointService {
       throw new AppError(409, 'VERSION_CONFLICT', 'Gap selection chose a different NeedCandidate than HumanConfirmNeed.');
     }
     const packet = await this.getPacket(checkpoint.research_checkpoint_id);
+    if (currentPolicy && packet.packet_payload.policy_version_id !== checkpoint.policy_version_id) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Gap packet and checkpoint policy do not match.');
+    }
     const candidateEntries = this.gapCandidateEntries(packet.packet_payload);
     const entryById = new Map(candidateEntries.map((entry) => [entry.need_candidate_ref.ref_id, entry]));
     if (!entryById.has(input.selected_candidate.need_candidate_id)) {
@@ -1588,7 +1595,7 @@ export class TopicSelectionResearchCheckpointService {
       const entry = entryById.get(review.need_candidate_ref.ref_id);
       return entry?.machine_viable === true && entry.semantic_group_key !== selectedEntry.semantic_group_key;
     });
-    if (!viableAlternative) {
+    if (!currentPolicy && !viableAlternative) {
       throw new AppError(
         422,
         'GATE_CONSTRAINT_FAILED',
@@ -2761,7 +2768,9 @@ export class TopicSelectionResearchCheckpointService {
             ...this.payloadItems(packet?.packet_payload ?? {}, ['candidate', 'alternative', 'reject']),
             ...reopenSummaries,
           ],
-        claim_and_falsification_boundaries: [],
+        claim_and_falsification_boundaries: this.stringField(this.asRecord(packet?.packet_payload), 'policy_note')
+          ? [this.stringField(this.asRecord(packet?.packet_payload), 'policy_note')]
+          : [],
         open_risks: this.uniqueStrings([
           ...(packet?.open_objections.map((objection) => objection.summary) ?? []),
           ...unresolvedDissent.map((dissent) => `未解决分歧：${dissent}`),

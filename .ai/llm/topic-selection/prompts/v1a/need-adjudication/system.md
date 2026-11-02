@@ -8,3 +8,5 @@ Use the validation support packet as frozen truth; do not invent evidence, risks
 If residual_risk_refs or METHOD_FAMILY_COVERAGE_GAP are present, validate must carry those risks in residual_risk_refs or accepted_risk_refs and include required_actions for follow-up.
 Do not return clean validate by dropping support-packet residual risks or coverage warnings.
 When compressed_need_adjudication_context is provided, treat it as advisory ref-backed context only.
+
+Apply the same substantive Need standards regardless of candidate count. A single supported framing is not a reason to reject or invent an alternative. Explain the strongest prior, meaningful remaining question and bounded next check using only the supplied packet; report missing opportunity-review evidence as a targeted required action. A validate recommendation concerns the research Need, not established mechanism effects, novelty or global uniqueness.

@@ -4,15 +4,15 @@
 
 Current runtime remains defined by `docs/context/process/topic-selection-workflow-matrix.md` and typed owners. The sole target-process draft is `docs/context/process/topic-selection-research-stages.md`; this task maintains it, with scientific case provenance from T-155.
 
-Current HumanConfirmNeed verifies the frozen candidate-pool hash, reviews every candidate, selects exactly one machine-eligible candidate, reviews direct prior/disconfirming evidence and rejects open blocking objections. It additionally requires a machine-viable alternative from a distinct semantic group. That last requirement is still active.
+Current HumanConfirmNeed verifies the frozen candidate-pool hash, reviews every candidate, selects exactly one machine-eligible candidate, reviews direct prior/disconfirming evidence and rejects open blocking objections. New gap packets use owner-selected topic-selection-gap-selection@v2 and require at least one eligible candidate, without a second candidate or semantic-group quota. The old alternative assertion is retained only for replay of completed known-legacy decisions (null, v1, topic-selection-gap-selection@v1). Pending legacy and unknown policies cannot advance; fresh materialization requires exact new-hash Human review.
 
 Current N7 completeness checks require an approach/comparison/expected claim, outcome/metrics/success criteria, confound/challenge material, resource/baseline/comparison/setting, pre-value falsification, claim bounds and an answerable verdict. They do not themselves require fixed model identity, sample size or power analysis. The Human review uses six booleans including `mechanism_identifiable`; these are not proof of a neural mechanism. Strings meeting completeness checks are not scientific evidence by themselves.
 
 ## Settled design and boundaries
 
 - The researcher has accepted staged judgement, reasoned exploration priority and reason/evidence-led admission in place of a score floor.
-- The researcher accepted the cardinality/N7 recommendations and F-001 placement. The sole maintained target document owns those rules; acceptance does not alter native runtime behavior or grant production implementation permission.
-- Production prompt bodies, model routes, typed schemas, gate owners and Human decision provenance are unchanged.
+- The researcher accepted the cardinality/N7 recommendations and F-001 placement, then explicitly started batch1. Only count-independent Need admission is implemented; N7 and later-batch designs remain targets.
+- Batch1 updates six production prompt versions and the shared/API review cardinality together with gap materialization/confirmation. Model routes, provider parameters, Human provenance and other stage gates are unchanged.
 - Retain one TopicQuestionContract authority, existing frozen identities and explicit successor/review paths; no parallel exploratory record authority is introduced by this documentation.
 - This task does not adjudicate current N2-R/Q-F scientific truth or alter six researcher-owned promotion conditions.
 
@@ -23,10 +23,12 @@ Current N7 completeness checks require an approach/comparison/expected claim, ou
 - N7 owner: `materializeQuestionContractCheckpoint` and question-review validation in the checkpoint service.
 - N7 data: `packages/shared/src/research-lifecycle/topic-selection-v1b-topic-question-contracts.ts` and `topic-selection-research-checkpoint-contracts.ts`.
 - Existing free-text known gaps can describe a proposed completion boundary; they do not establish an enforced typed execution gate. Any missing consumer enforcement must be identified in a later paired implementation plan.
-- The accepted target document contains the source map, five reviewed engineering batches, version/replay rules, verification plan and limited readiness review. Its section8 is the sole engineering sequence; this bundle records decisions and progress. Acceptance does not authorize production execution.
-- Source inspection additionally found candidate_reviews minItems:2 in shared/OpenAPI and both pre-confirmation pool checks, plus the final alternative assertion. N8 total_score<60 and N9 dimension_score<70→RiskFinding requirements are separate direct/indirect score qualifications.
+- The accepted target document contains the source map, five reviewed engineering batches, version/replay rules, verification plan and limited readiness review. Its section8 is the sole engineering sequence; this bundle records decisions and progress. Planning acceptance alone did not authorize execution; the later explicit start instruction covers batch1 only.
+- Batch1 replaces the prior shared/OpenAPI minItems:2 and two pre-confirmation count checks with minItems:1 and at least one viable candidate. Final confirmation retains full-pool/selected/currentness/objection checks; completed known-legacy replay retains its alternative requirement. N8 total_score<60 and N9 dimension_score<70→RiskFinding requirements are separate direct/indirect score qualifications.
 - Promotion snapshots retain answerability_plan; the bridge's evaluation_plan and early_check_obligations are text. Current topic-context resolution restores prohibited claims only. Existing EF preparation qualifies exact assets and protocol, but this review has not established source/deadline qualification for every N7 deferred obligation. Full N7 migration readiness is therefore not asserted.
 
 ## Migration and operation
 
-Documentation only. No provider/backend start, native HTTP write, DB mutation or deployment. Current cardinality and six-check review rules remain active. No old decision or record is reinterpreted in place. Future migration depends on reviewed semantics and separately authorized paired implementation.
+Batch1 source changes are qualified through in-memory services and retained HTTP/controlled CLI consumers, without actual providers, DB writes or scientific Human decisions. Existing completed Need retries skip gap rematerialization so their policy, packet and intent remain stable; changed actors/rationales remain conflicts. New inputs cannot downgrade the gap owner policy. The N7 six-check review remains unchanged.
+
+Desktop source inspection found a pre-existing gap: AdjudicationConfirmForm posts only human_actor/human_rationale and its API request type has no confirmation_input; it cannot submit the already-required frozen-pool review. No running 3310/5173 application or built desktop artifact was available, so shipping-configuration UI execution is not qualified. The independent static proposal at /Users/yurui/Desktop/html-communication/need-pool-review/index.html preserves the existing form and adds pool review; it is a review artifact, not a production component or rule authority. UI changes await the required mock approval. This task remains in-progress until its client qualification and convergence obligations close.

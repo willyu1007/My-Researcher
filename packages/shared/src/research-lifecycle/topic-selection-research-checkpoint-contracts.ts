@@ -17,6 +17,7 @@ import type {
 } from './topic-selection-research-arena-contracts.js';
 
 export const TOPIC_SELECTION_RESEARCH_CHECKPOINT_CONTRACT_VERSION = 'v1' as const;
+export const TOPIC_SELECTION_GAP_SELECTION_POLICY_VERSION = 'topic-selection-gap-selection@v2' as const;
 
 export const TOPIC_SELECTION_RESEARCH_CHECKPOINT_KINDS = [
   'evidence_landscape',

@@ -1374,7 +1374,7 @@ function scenarioInput(
   };
 }
 
-test('checkpoint-bound source extraction enforces evidence review and substantive candidate alternatives', async t => {
+test('checkpoint-bound source extraction enforces evidence review without a candidate-count gate', async t => {
   const sources = [{ title: 'Controlled QA study', url: 'https://example.test/qa', text: 'Middle-position answers fail. The baseline uses edge positions. The finding is limited to tested models.' },
     { title: 'Controlled retrieval study', url: 'https://example.test/retrieval', text: 'Cross-domain retrieval degrades. A separate source paragraph.', paragraphs: ['Cross-domain retrieval degrades.', 'A separate source paragraph.'] }];
   const ctx = await seedNeedValidationSearchRuntime({ sources, productCheckpoints: true });
@@ -1448,7 +1448,7 @@ test('checkpoint-bound source extraction enforces evidence review and substantiv
   await ctx.needService.createNeedCandidateFromEvidenceMap({ ...input, candidate_need: 'Reliable QA reworded', unmet_need_statement: 'The same source-tested position failure.' });
   const duplicateCheckpoint = await ctx.checkpointRepository.findCurrentCheckpoint(title, 'gap_selection');
   assert.ok(duplicateCheckpoint);
-  assert.equal(duplicateCheckpoint.allowed_actions.includes('advance'), false, 'Two empty mechanism payloads cannot establish distinct alternatives.');
+  assert.equal(duplicateCheckpoint.allowed_actions.includes('advance'), true, 'Semantic similarity cannot impose a viable-alternative quota; Human still reviews every frozen entry.');
   await ctx.needService.createNeedCandidateFromEvidenceMap({ ...input, candidate_need: 'Reliable cross-domain retrieval',
     unmet_need_statement: 'Source-tested cross-domain retrieval degrades.', mechanism_payload: { research_object: 'retrieval', comparison: 'across domains', outcome: 'relevance' } });
   const gap = await ctx.checkpointRepository.findCurrentCheckpoint(title, 'gap_selection');

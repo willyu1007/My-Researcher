@@ -1601,9 +1601,9 @@ async function createV1bInputBundle(app: FastifyInstance, suffix: string, prepar
     const evidenceBundle = evidence.json<{ strength_assessment_refs: TopicSelectionFunctionalRef[]; conflict_set_refs: TopicSelectionFunctionalRef[] }>();
     n6StrengthRef = evidenceBundle.strength_assessment_refs[0]!;
     const batch = buildV1aNativeRankedBatch({ titleCardId, nodeAttemptId: n6AttemptId, evidenceMapRecords: n5.scenario_result.node_result.evidence_map_records, strengthRef: n6StrengthRef });
-    const drafts = batch.drafts.map((draft, index) => ({ ...draft, conflict_refs: evidenceBundle.conflict_set_refs, mechanism_payload: { research_object: 'evidence workflows',
-      mechanism: index ? 'adaptive review routing' : 'evidence-linked replay', intervention: index ? 'prioritize unresolved objections' : 'link every decision to evidence',
-      comparison: 'final-decision-only records', outcome: index ? 'objection resolution' : 'replay completeness' } }));
+    const drafts = batch.drafts.slice(0, 1).map(draft => ({ ...draft, conflict_refs: evidenceBundle.conflict_set_refs, mechanism_payload: { research_object: 'evidence workflows',
+      mechanism: 'evidence-linked replay', intervention: 'link every decision to evidence',
+      comparison: 'final-decision-only records', outcome: 'replay completeness' } }));
     const evidenceRefs = uniqueRefs(drafts.flatMap(draft => Object.values(draft.evidence_role_bundle).flat()));
     cliReplies.push({ ...batch, drafts, portfolio_disposition: { outcome: 'selected', rationale: 'Controlled comparative priority.', confidence: 0.8,
       evidence_refs: evidenceRefs, rejection_reasons: [], reopening_conditions: [], candidate_dispositions: drafts.map((draft, index) => ({
@@ -1658,8 +1658,8 @@ async function createV1bInputBundle(app: FastifyInstance, suffix: string, prepar
       expectations: {
         status: 'succeeded',
         routing_decision: 'finalize_with_admitted_batch',
-        admitted_draft_count: 2,
-        persisted_candidate_count: 2,
+        admitted_draft_count: cliReplies ? 1 : 2,
+        persisted_candidate_count: cliReplies ? 1 : 2,
         persistence: 'required',
       },
       created_by: 'system',
@@ -1672,7 +1672,8 @@ async function createV1bInputBundle(app: FastifyInstance, suffix: string, prepar
   );
   const candidate = n6.scenario_result.adapter_result.persist_need_candidate_batch_result.persisted_candidates[0];
   const alternativeCandidate = n6.scenario_result.adapter_result.persist_need_candidate_batch_result.persisted_candidates[1];
-  assert.ok(alternativeCandidate);
+  if (!cliReplies) assert.ok(alternativeCandidate);
+  else assert.equal(alternativeCandidate, undefined);
   const candidateRef = ref('need_candidate', candidate.need_candidate_id, titleCardId, candidate.candidate_version);
   if (cliReplies) cliReplies.push(nativeAdjudicationReply);
   const n7 = await invokeV1aNativeHarnessNode(
@@ -1735,7 +1736,7 @@ async function createV1bInputBundle(app: FastifyInstance, suffix: string, prepar
         schema_version: TOPIC_SELECTION_HUMAN_CONFIRMATION_INPUT_SCHEMA_VERSION,
         actor_mode: 'human',
         accountable_human_ref: { actor_type: 'human', actor_id: 'v1b-harness-runner' },
-        rationale: 'Native v1a runner confirms the validated need for v1b intake.',
+        rationale: 'Reviewed the supplied nearest work, opportunity scope and alternative framings. This bounded evidence-linked replay need is supported; actual effectiveness remains unknown and the next check compares replay completeness. No global uniqueness is claimed.',
         accepted_risk_refs: n7.scenario_result.node_result.residual_risk_refs,
         required_check_results: [
           'confirm_unmet_need',
@@ -1758,7 +1759,7 @@ async function createV1bInputBundle(app: FastifyInstance, suffix: string, prepar
               distinct_from_selected_axes: [],
               rationale: 'Most identifiable gap for the scoped study.',
             },
-            {
+            ...(alternativeCandidate ? [{
               need_candidate_ref: ref(
                 'need_candidate',
                 alternativeCandidate.need_candidate_id,
@@ -1768,7 +1769,7 @@ async function createV1bInputBundle(app: FastifyInstance, suffix: string, prepar
               disposition: 'viable_alternative',
               distinct_from_selected_axes: ['intervention'],
               rationale: 'Changes the intervention and outcome rather than only wording or top-k.',
-            },
+            }] : []),
           ],
         },
       },
@@ -1849,7 +1850,7 @@ async function createV1bInputBundle(app: FastifyInstance, suffix: string, prepar
 }
 
 // One API-only composition: controlled external CLI replies, production app owners and Human inputs.
-test('T-153 CLI product HTTP composes managed sources through intake and feedback without caller role answers', async t => {
+test('CLI product HTTP composes one supported Need through intake and feedback without caller role answers', async t => {
   const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
   const { tmpdir } = await import('node:os');
   const { join } = await import('node:path');
@@ -1869,6 +1870,16 @@ test('T-153 CLI product HTTP composes managed sources through intake and feedbac
   let calls = 0;
   const runner = fakeCodexCliRunner({ codex_home: home, model: 'gpt-6-astra', reasoning_effort: 'high' }, async ({ prompt }) => {
     assert.ok(replies.length, 'Unexpected model execution or unprotected replay.');
+    if (prompt.includes('v1a need-candidate drafting agent')) {
+      assert.ok(prompt.includes('same substantive Need standards'));
+      assert.ok(prompt.includes('actual opportunity-review scope'));
+    }
+    if (prompt.includes('advisory semantic reviewer for v1a human-confirm-need')) {
+      const payload = JSON.parse(prompt.split('[user]\n')[1]!);
+      assert.equal(payload.context_packet.confirmation_input.gap_selection_review.candidate_reviews.length, 1);
+      assert.ok(prompt.includes('A single viable candidate and a larger pool use the same Need standards'));
+      assert.ok(prompt.includes('A reference is not source text'));
+    }
     calls++;
     const reply = replies.shift();
     const output: unknown = typeof reply === 'function' ? reply(JSON.parse(prompt.split('[user]\n')[1]!)) : reply;

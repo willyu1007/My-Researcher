@@ -29,7 +29,7 @@ const roles = ['opportunity_scout', 'prior_art_topic_killer'] as const;
 const now = () => '2026-09-10T00:00:00.000Z';
 const hash = (value: unknown) => sha256Text(stableStringify(value));
 
-for (const caseId of ['success', 'invalid_ref', 'timeout', 'source_drift', 'interrupted_receipt', 'live', 'live_insufficient'] as const) {
+for (const caseId of ['success', 'single_priority', 'invalid_ref', 'timeout', 'source_drift', 'interrupted_receipt', 'live', 'live_insufficient'] as const) {
 test(`Arena CLI ${caseId} preserves original evidence, independent roles and recovery`, {
   skip: caseId.startsWith('live') && process.env.TOPIC_SELECTION_CODEX_ARENA_QUALIFICATION !== 'live',
 }, async t => {
@@ -156,6 +156,7 @@ test(`Arena CLI ${caseId} preserves original evidence, independent roles and rec
     assert.equal(context.candidates[0].candidate_need, candidate.candidate_need);
     assert.equal(context.evidence_packet.items[0].resolved_excerpt, sourceText);
     assert.equal(context.prior_role_outputs, undefined);
+    assert.ok(prompt.includes('same substantive Need standards'), 'The loaded role prompt must not require a second viable candidate.');
     const role = context.participant_role as TopicSelectionResearchArenaShadowRole;
     const output: TopicSelectionResearchArenaRoleOutput = { schema_version: 'TopicSelectionResearchArenaRoleOutput@v1', participant_role: role,
       semantic_position: { recommended_set_outcome: 'evidence_expansion_required', summary: `${role}: insufficient comparative evidence`, confidence: 0.8 },
@@ -164,6 +165,11 @@ test(`Arena CLI ${caseId} preserves original evidence, independent roles and rec
       findings: [{ finding_id: `${role}:position`, kind: 'coverage', severity: 'material', statement: 'No position-invariant repair is established.',
         evidence_unit_refs: [unitRef], literature_refs: [ref('literature_record', 'lit_1')] }],
       new_candidate_proposals: [], concessions: [], unresolved_minority_report: null };
+    if (caseId === 'single_priority') {
+      output.semantic_position.recommended_set_outcome = 'selected';
+      output.semantic_position.summary = `${role}: prioritize the supported bounded evaluation need; effects remain unknown`;
+      output.candidate_reviews[0]!.recommended_disposition = 'selected';
+    }
     if (caseId === 'invalid_ref') output.candidate_reviews[0]!.candidate_ref.legacy_ref = { id: 'wrong-identity' };
     return JSON.stringify(output);
   });
@@ -210,7 +216,7 @@ test(`Arena CLI ${caseId} preserves original evidence, independent roles and rec
     assert.ok(original);
     await literature.upsertAbstractProfile({ ...original, abstractText: 'The original source was replaced.', checksum: sha256Text('replaced') });
   }
-  if (caseId !== 'success' && !live) {
+  if (caseId !== 'success' && caseId !== 'single_priority' && !live) {
     await assert.rejects(() => service().run(input));
     const expectedCalls = caseId === 'source_drift' ? 0 : caseId === 'interrupted_receipt' ? 2 : 1;
     assert.equal(calls, expectedCalls);
@@ -228,13 +234,18 @@ test(`Arena CLI ${caseId} preserves original evidence, independent roles and rec
   const actualCalls = () => liveBudget ? liveBudget.snapshot().attempts.filter(attempt => attempt.id.startsWith(workflow)).length : calls;
   assert.equal(actualCalls(), 2);
   assert.equal(result.support_only, true);
-  if (!live) assert.equal(result.advisory_synthesis.outcome, 'evidence_expansion_required');
+  if (!live) assert.equal(result.advisory_synthesis.outcome, caseId === 'single_priority' ? 'selected' : 'evidence_expansion_required');
   assert.equal(result.role_executions.length, 2);
   if (!live) assert.equal(result.risk_finding_refs?.length, 2);
   assert.equal((await arena.getSession(session.arena_session_id)).status, 'synthesized');
   const checkpoint = await checkpointRepository.findCurrentCheckpoint(title, 'gap_selection');
   assert.ok(checkpoint);
   assert.equal(checkpoint.status, 'pending');
+  if (caseId === 'single_priority') {
+    assert.equal(checkpoint.policy_version_id, 'topic-selection-gap-selection@v2');
+    assert.ok(checkpoint.allowed_actions.includes('advance'));
+    assert.equal(checkpoint.decision_authority_ref, null, 'Arena priority cannot become Human authority.');
+  }
   if (liveDirectory) await fs.writeFile(join(liveDirectory, `${workflow}-result.json`), JSON.stringify({ result, checkpoint }, null, 2), { mode: 0o600 });
   assert.deepEqual(await service().run(input), result);
   assert.equal(actualCalls(), 2);

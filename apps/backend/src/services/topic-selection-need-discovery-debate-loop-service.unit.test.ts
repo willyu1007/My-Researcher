@@ -385,13 +385,7 @@ function debateMockedOutputs(
   };
 }
 
-// T-128 W-04 — prompt-body byte-identity drift anchors. Pin the rendered [system,user] message
-// bytes for all four need-discovery debate roles (explorer, deep_critic, arbiter issue_framing,
-// arbiter final_synthesis) so any change to a prompt body is a LOUD, intentional re-baseline rather
-// than silent rendered_prompt_hash drift. No harness/replay/e2e guard pins these v1a prompt bodies,
-// so these are their only drift coverage. The explorer/deep_critic anchors additionally prove the
-// roleMessages role-branch did not silently collapse the two roles' bodies.
-// Re-baseline ONLY for a deliberate, separately-justified wording change — NOT for mechanical edits.
+// Exercise rendered role inputs and the configured final prompt through the actual Debate consumer.
 test('need-discovery packets carry exact role identity and actual Explorer outputs to the Critic', async () => {
   const ctx = await makeRuntime({ llmGateway: new ProviderDebateGateway(), executionMode: 'provider_llm' });
   const result = await ctx.debateLoop.runNeedDiscoveryDebate({ node_input: { ...nodeInput(ctx.compiledContext), execution_mode: 'provider_llm' },
@@ -404,6 +398,9 @@ test('need-discovery packets carry exact role identity and actual Explorer outpu
   const critic = lastUserPayload(ctx.llmGateway.calls[2]!);
   assert.deepEqual(critic.explorer_outputs, result.role_invocation_results.slice(0, 2).map(result => result.structured_output));
   assert.equal((lastUserPayload(ctx.llmGateway.calls[3]!).role_identity as Record<string, unknown>).stage, 'issue_framing');
+  const finalPrompt = ctx.llmGateway.calls[4]!.messages.find(message => message.role === 'system')?.content ?? '';
+  assert.ok(finalPrompt.includes('same substantive Need standards'));
+  assert.ok(finalPrompt.includes('actual opportunity-review scope'));
 });
 
 test('need-discovery stops after the first required worker fails schema admission', async () => {

@@ -14912,7 +14912,7 @@ components:
         disconfirming_evidence_reviewed: { type: boolean }
         candidate_reviews:
           type: array
-          minItems: 2
+          minItems: 1
           items:
             $ref: '#/components/schemas/TopicSelectionGapCandidateReview'
 

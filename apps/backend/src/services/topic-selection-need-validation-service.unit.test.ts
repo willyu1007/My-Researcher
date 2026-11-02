@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import type { TopicSelectionEvidenceSourceLocator } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-evidence-map-contracts';
-import type { HumanConfirmationInput } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-need-validation-contracts';
+import type { HumanConfirmationInput, TopicSelectionGapSelectionReview } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-need-validation-contracts';
 import { AppError } from '../errors/app-error.js';
 import { InMemoryLiteratureRepository } from '../repositories/in-memory-literature-repository.js';
 import { InMemoryTitleCardManagementRepository } from '../repositories/title-card-management.repository.js';
@@ -483,6 +483,201 @@ test('support packet carries challenge and conflict refs as default residual ris
   assert.deepEqual(explicitPacket.residual_risk_refs, []);
 });
 
+test('a single evidence-grounded candidate reaches exact Human confirmation without an invented alternative', async () => {
+  const ctx = await createReadyPacketFixture();
+  const checkpoints = new TopicSelectionResearchCheckpointService(
+    new InMemoryTopicSelectionResearchCheckpointRepository(), ctx.controlPlane,
+  );
+  const adjudication = await ctx.needService.adjudicateNeed({
+    need_candidate_id: ctx.candidate.need_candidate_id,
+    support_packet_id: ctx.packet.validation_support_packet_id,
+    final_decision: 'validate',
+    rationale: 'The source-grounded need survives the strongest prior and counter-evidence review.',
+    adjudicated_by: { actor_type: 'human', actor_id: 'reviewer_1' },
+  });
+  const candidate = adjudication.need_candidate;
+  const checkpoint = await checkpoints.materializeGapSelectionCheckpoint({
+    title_card_id: candidate.title_card_id,
+    evidence_map_ref: candidate.evidence_map_ref,
+    candidates: [candidate],
+  });
+  assert.ok(checkpoint.allowed_actions.includes('advance'), 'One viable candidate is sufficient for Human review.');
+  assert.equal(checkpoint.policy_version_id, 'topic-selection-gap-selection@v2');
+  const humanView = await checkpoints.getStageView(candidate.title_card_id, 'research_gap', 'human');
+  assert.match(humanView.markdown, /单候选与多候选适用相同的需求实质标准/);
+  const candidateRef = { ...ref('need_candidate', candidate.need_candidate_id, candidate.title_card_id),
+    version_id: candidate.candidate_version };
+  const confirmation: HumanConfirmationInput = {
+    schema_version: 'HumanConfirmationInput@v1',
+    actor_mode: 'human',
+    accountable_human_ref: { actor_type: 'human', actor_id: 'reviewer_1' },
+    rationale: 'Reviewed supplied nearest work and alternative framings; only this bounded need has support. Mechanism effects remain unknown; next check tests that uncertainty.',
+    accepted_risk_refs: ctx.packet.residual_risk_refs,
+    required_check_results: ctx.packet.required_human_checks.map(check_id => ({ check_id, result: 'accepted' })),
+    gap_selection_review: {
+      research_checkpoint_id: checkpoint.research_checkpoint_id,
+      confirmed_candidate_pool_hash: checkpoint.target_snapshot_hash,
+      selected_candidate_ref: candidateRef,
+      direct_prior_art_pressure_reviewed: true,
+      disconfirming_evidence_reviewed: true,
+      candidate_reviews: [{ need_candidate_ref: candidateRef, disposition: 'selected',
+        distinct_from_selected_axes: [], rationale: 'Only supported framing after the documented opportunity review; not a claim of global uniqueness.' }],
+    },
+  };
+  const needService = new TopicSelectionNeedValidationService(
+    ctx.needValidationRepository, ctx.controlPlane, ctx.evidenceService, ctx.searchService,
+    { checkpointGuard: {
+      assertTransitionAllowed: input => checkpoints.assertTransitionAllowed(input),
+      materializeGapSelectionCheckpoint: input => checkpoints.materializeGapSelectionCheckpoint(input),
+      assertGapSelectionConfirmation: input => checkpoints.assertGapSelectionConfirmation(input),
+      assertGapArenaAdvisoryReviewBinding: input => checkpoints.assertGapArenaAdvisoryReviewBinding(input),
+      adaptExistingStageDecision: (id, input) => checkpoints.adaptExistingStageDecision(id, input),
+    } },
+  );
+  const input = { adjudication_result_id: adjudication.adjudication_result.adjudication_result_id,
+    confirmation_input: confirmation };
+  const confirmed = await needService.confirmValidatedNeed(input);
+  assert.equal(confirmed.validated_need.source_need_candidate_id, candidate.need_candidate_id);
+  assert.deepEqual(await needService.confirmValidatedNeed(input), confirmed);
+  await assert.rejects(needService.confirmValidatedNeed({ ...input, confirmation_input: {
+    ...confirmation, rationale: 'Changed after confirmation.',
+  } }), /different|conflict|match/i);
+});
+
+test('count-independent gap review preserves eligibility, full-pool review and policy boundaries', async t => {
+  const ctx = await createCandidateFixture();
+  const checkpoints = new TopicSelectionResearchCheckpointService(
+    new InMemoryTopicSelectionResearchCheckpointRepository(), ctx.controlPlane,
+  );
+  const candidate = ctx.candidate;
+  const materialize = (candidates: typeof candidate[]) => checkpoints.materializeGapSelectionCheckpoint({
+    title_card_id: candidate.title_card_id, evidence_map_ref: candidate.evidence_map_ref, candidates,
+    policy_version_id: 'topic-selection-gap-selection@v1', // Upstream labels cannot select the old gate.
+  });
+  const blockedPools: [string, typeof candidate[]][] = [
+    ['empty', []], ['speculative', [{ ...candidate, speculative: true }]],
+    ['solved', [{ ...candidate, prior_art_status: 'already_solved' as const }]],
+    ['stale', [{ ...candidate, freshness_status: 'stale' as const }]],
+    ['pseudo-gap', [{ ...candidate, gap_codes: ['PSEUDO_GAP_RISK'] }]],
+  ];
+  for (const [name, candidates] of blockedPools) {
+    await t.test(name, async () => {
+      const checkpoint = await materialize([...candidates]);
+      assert.equal(checkpoint.policy_version_id, 'topic-selection-gap-selection@v2');
+      assert.equal(checkpoint.allowed_actions.includes('advance'), false);
+      assert.deepEqual((await checkpoints.getPacket(checkpoint.research_checkpoint_id)).packet_payload.policy_issue_codes,
+        ['VIABLE_CANDIDATE_REQUIRED']);
+    });
+  }
+  const candidateRef = { ...ref('need_candidate', candidate.need_candidate_id, candidate.title_card_id), version_id: candidate.candidate_version };
+  const checkpoint = await materialize([candidate]);
+  const review: TopicSelectionGapSelectionReview = { research_checkpoint_id: checkpoint.research_checkpoint_id, confirmed_candidate_pool_hash: checkpoint.target_snapshot_hash,
+    selected_candidate_ref: candidateRef, direct_prior_art_pressure_reviewed: true, disconfirming_evidence_reviewed: true,
+    candidate_reviews: [{ need_candidate_ref: candidateRef, disposition: 'selected' as const, distinct_from_selected_axes: [],
+      rationale: 'Reviewed actual alternatives and strongest prior; retain this bounded question without claiming uniqueness.' }] };
+  const confirm = (r = review) => checkpoints.assertGapSelectionConfirmation({ title_card_id: candidate.title_card_id, selected_candidate: candidate, review: r });
+  assert.equal((await confirm()).research_checkpoint_id, checkpoint.research_checkpoint_id);
+  await assert.rejects(confirm({ ...review, candidate_reviews: [] }), /every candidate/);
+  await assert.rejects(confirm({ ...review, candidate_reviews: [...review.candidate_reviews, ...review.candidate_reviews] }), /duplicate/);
+  await assert.rejects(confirm({ ...review, disconfirming_evidence_reviewed: false }), /disconfirming/);
+  await assert.rejects(confirm({ ...review, confirmed_candidate_pool_hash: 'f'.repeat(64) }), /stale/);
+  await assert.rejects(confirm({ ...review, candidate_reviews: [{ ...review.candidate_reviews[0]!, need_candidate_ref: {
+    ...candidateRef, version_id: 'stale-version',
+  } }] }), /stale version/);
+  const sameFrame = { ...candidate, need_candidate_id: 'same_frame_reworded' };
+  const largerPool = await materialize([candidate, sameFrame]);
+  assert.ok(largerPool.allowed_actions.includes('advance'), 'Semantic groups describe alternatives, not a count gate.');
+  const largerReview = { ...review, research_checkpoint_id: largerPool.research_checkpoint_id, confirmed_candidate_pool_hash: largerPool.target_snapshot_hash };
+  await assert.rejects(confirm(largerReview), /every candidate/);
+  const rejectedReview = { ...largerReview, candidate_reviews: [...largerReview.candidate_reviews, {
+    need_candidate_ref: { ...candidateRef, ref_id: sameFrame.need_candidate_id }, disposition: 'rejected' as const,
+    distinct_from_selected_axes: [], rationale: 'Cosmetic duplicate.', rejection_reason: 'Same question under rewording.',
+  }] };
+  assert.equal((await confirm(rejectedReview)).research_checkpoint_id, largerPool.research_checkpoint_id);
+  await assert.rejects(confirm({ ...largerReview, candidate_reviews: [largerReview.candidate_reviews[0]!, {
+    ...largerReview.candidate_reviews[0]!, need_candidate_ref: { ...candidateRef, ref_id: sameFrame.need_candidate_id },
+  }] }), /exactly one selected/);
+  await checkpoints.recordObjection(largerPool.research_checkpoint_id, {
+    objection_key: 'direct-coverage', severity: 'critical', summary: 'The claimed Need is directly answered by prior work.',
+    rationale: 'The supplied theorem covers this exact question under matching assumptions.', required_loopback: 'gap_selection',
+    actor: { actor_type: 'human', actor_id: 'reviewer_1' }, confirmed_snapshot_hash: largerPool.target_snapshot_hash,
+  });
+  await assert.rejects(confirm(rejectedReview), /blocking objections/);
+  for (const policy of ['topic-selection-gap-selection@v1', 'unknown-policy']) {
+    const old = await checkpoints.materializeCheckpoint({ title_card_id: candidate.title_card_id, checkpoint_kind: 'gap_selection',
+      policy_version_id: policy, target_ref: checkpoint.target_ref, target_snapshot_hash: checkpoint.target_snapshot_hash,
+      source_refs: [candidateRef], allowed_actions: ['advance'], packet_payload: { candidate_entries: [
+        { need_candidate_ref: candidateRef, semantic_group_key: 'one', machine_viable: true },
+      ] } });
+    await assert.rejects(confirm({ ...review, research_checkpoint_id: old.research_checkpoint_id }), /policy|legacy/);
+  }
+  const mismatched = await checkpoints.materializeCheckpoint({ title_card_id: candidate.title_card_id, checkpoint_kind: 'gap_selection',
+    policy_version_id: 'topic-selection-gap-selection@v2', target_ref: checkpoint.target_ref, target_snapshot_hash: checkpoint.target_snapshot_hash,
+    source_refs: [candidateRef], allowed_actions: ['advance'], packet_payload: { policy_version_id: 'topic-selection-gap-selection@v1' } });
+  await assert.rejects(confirm({ ...review, research_checkpoint_id: mismatched.research_checkpoint_id }), /policy do not match/);
+});
+
+test('completed legacy Human confirmation replays its original policy, hash and full intent', async () => {
+  const ctx = await createReadyPacketFixture();
+  const checkpoints = new TopicSelectionResearchCheckpointService(
+    new InMemoryTopicSelectionResearchCheckpointRepository(), ctx.controlPlane,
+  );
+  const adjudication = await ctx.needService.adjudicateNeed({ need_candidate_id: ctx.candidate.need_candidate_id,
+    support_packet_id: ctx.packet.validation_support_packet_id, final_decision: 'validate',
+    rationale: 'Historical prior-art and counter-evidence review.', adjudicated_by: { actor_type: 'human', actor_id: 'reviewer_1' } });
+  const candidate = adjudication.need_candidate;
+  const candidateRef = { ...ref('need_candidate', candidate.need_candidate_id, candidate.title_card_id), version_id: candidate.candidate_version };
+  const alternativeRef = { ...candidateRef, ref_id: 'legacy_alternative' };
+  const checkpoint = await checkpoints.materializeCheckpoint({ title_card_id: candidate.title_card_id, checkpoint_kind: 'gap_selection',
+    policy_version_id: 'v1', target_ref: ref('need_candidate_arena', 'legacy_pool', candidate.title_card_id),
+    target_snapshot_hash: 'e'.repeat(64), source_refs: [candidateRef, alternativeRef], allowed_actions: ['advance'],
+    packet_payload: { candidate_entries: [
+      { need_candidate_ref: candidateRef, semantic_group_key: 'selected', machine_viable: true },
+      { need_candidate_ref: alternativeRef, semantic_group_key: 'alternative', machine_viable: true },
+    ] } });
+  const confirmation: HumanConfirmationInput = { schema_version: 'HumanConfirmationInput@v1', actor_mode: 'human',
+    accountable_human_ref: { actor_type: 'human', actor_id: 'reviewer_1' }, rationale: 'Historical Human comparison of two viable framings.',
+    accepted_risk_refs: ctx.packet.residual_risk_refs,
+    required_check_results: ctx.packet.required_human_checks.map(check_id => ({ check_id, result: 'accepted' })),
+    gap_selection_review: { research_checkpoint_id: checkpoint.research_checkpoint_id, confirmed_candidate_pool_hash: checkpoint.target_snapshot_hash,
+      selected_candidate_ref: candidateRef, direct_prior_art_pressure_reviewed: true, disconfirming_evidence_reviewed: true,
+      candidate_reviews: [
+        { need_candidate_ref: candidateRef, disposition: 'selected', distinct_from_selected_axes: [], rationale: 'Historical priority.' },
+        { need_candidate_ref: alternativeRef, disposition: 'viable_alternative', distinct_from_selected_axes: ['mechanism'], rationale: 'Historical different mechanism.' },
+      ] } };
+  const input = { adjudication_result_id: adjudication.adjudication_result.adjudication_result_id, confirmation_input: confirmation };
+  const intent = buildTopicSelectionHumanConfirmNeedIntent({ schema_version: 'TopicSelectionHumanConfirmNeedIntent@v1',
+    adjudication_result_ref: ref('validate_need_adjudication_result', input.adjudication_result_id, candidate.title_card_id),
+    output_validated_need_ref: ref('validated_need', adjudication.adjudication_result.output_validated_need_id!, candidate.title_card_id),
+    confirmation_input: confirmation });
+  await checkpoints.adaptExistingStageDecision(checkpoint.research_checkpoint_id, {
+    decision_authority_ref: ref('human_confirmed_decision', topicSelectionHumanConfirmedDecisionId(intent), candidate.title_card_id),
+    confirmed_snapshot_hash: checkpoint.target_snapshot_hash,
+  });
+  const legacyNeedService = new TopicSelectionNeedValidationService(ctx.needValidationRepository, ctx.controlPlane, ctx.evidenceService, ctx.searchService,
+    { checkpointGuard: {
+      assertTransitionAllowed: input => checkpoints.assertTransitionAllowed(input),
+      assertGapSelectionConfirmation: input => checkpoints.assertGapSelectionConfirmation(input),
+      assertGapArenaAdvisoryReviewBinding: input => checkpoints.assertGapArenaAdvisoryReviewBinding(input),
+      adaptExistingStageDecision: (id, input) => checkpoints.adaptExistingStageDecision(id, input),
+    } });
+  const original = await legacyNeedService.confirmValidatedNeed(input);
+  const before = await checkpoints.getPacket(checkpoint.research_checkpoint_id);
+  const needService = new TopicSelectionNeedValidationService(ctx.needValidationRepository, ctx.controlPlane, ctx.evidenceService, ctx.searchService,
+    { checkpointGuard: {
+      assertTransitionAllowed: input => checkpoints.assertTransitionAllowed(input),
+      materializeGapSelectionCheckpoint: input => checkpoints.materializeGapSelectionCheckpoint(input),
+      assertGapSelectionConfirmation: input => checkpoints.assertGapSelectionConfirmation(input),
+      assertGapArenaAdvisoryReviewBinding: input => checkpoints.assertGapArenaAdvisoryReviewBinding(input),
+      adaptExistingStageDecision: (id, input) => checkpoints.adaptExistingStageDecision(id, input),
+    } });
+  assert.deepEqual(await needService.confirmValidatedNeed(input), original);
+  assert.deepEqual(await checkpoints.getPacket(checkpoint.research_checkpoint_id), before);
+  await assert.rejects(needService.confirmValidatedNeed({ ...input, confirmation_input: {
+    ...confirmation, accountable_human_ref: { actor_type: 'human', actor_id: 'another_human' },
+  } }), /different|match|conflict/i);
+});
+
 test('HumanConfirmNeed advances only the reviewed current candidate-pool checkpoint', async () => {
   const ctx = await createReadyPacketFixture();
   const adjudication = await ctx.needService.adjudicateNeed({
@@ -561,10 +756,12 @@ test('HumanConfirmNeed advances only the reviewed current candidate-pool checkpo
     title_card_id: ctx.titleCard.title_card_id,
     checkpoint_kind: 'gap_selection',
     target_ref: ref('need_candidate_arena', 'arena_target_1', ctx.titleCard.title_card_id),
+    policy_version_id: 'topic-selection-gap-selection@v2',
     target_snapshot_hash: 'a'.repeat(64),
     source_refs: [selectedCandidate.evidence_map_ref, candidateRef, alternativeRef],
     allowed_actions: ['advance', 'hold', 'loopback', 'reject'],
     packet_payload: {
+      policy_version_id: 'topic-selection-gap-selection@v2',
       candidate_entries: [
         { need_candidate_ref: candidateRef, semantic_group_key: selectedCandidate.semantic_group_key, machine_viable: true },
         { need_candidate_ref: alternativeRef, semantic_group_key: alternative.semantic_group_key, machine_viable: true },

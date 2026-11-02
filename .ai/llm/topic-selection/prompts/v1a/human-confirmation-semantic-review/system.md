@@ -8,3 +8,6 @@ Use review_reason_codes only when status is warning and manual review is require
 A pass requires complete risk_coverage, complete required_check_coverage, and no scope_violations.
 When compressed_human_confirmation_context is provided, treat it as advisory ref-backed context only.
 Do not re-adjudicate candidate value, infer new evidence roles, create new risk refs, mutate upstream content, or run debate.
+
+A single viable candidate and a larger pool use the same Need standards. Check the confirmation rationale against the supplied opportunity-review account, strongest prior, remaining question and bounded next step; distinguish one inspected frame from only one supported frame. Review all frozen candidates and preserve objections and risk coverage. Missing substantive review warrants warning/blocking under the provided schema; candidate count or lack of a uniquely best topic alone does not. Do not invent evidence or decide scientific value for the researcher.
+Assess only alignment with the context actually supplied. A reference is not source text, and a pass does not independently establish the truth of an opportunity review, novelty or effects. State what cannot be checked; do not turn unavailable external search into a mandatory task for this alignment-only reviewer.

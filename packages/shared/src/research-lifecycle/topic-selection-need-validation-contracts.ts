@@ -1614,7 +1614,7 @@ export const topicSelectionGapSelectionReviewSchema = {
     candidate_reviews: {
       type: 'array',
       items: topicSelectionGapCandidateReviewSchema,
-      minItems: 2,
+      minItems: 1,
     },
   },
 } as const;
