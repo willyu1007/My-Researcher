@@ -4365,6 +4365,8 @@ model PaperImplementationTraceGateResult {
 }
 
 model PaperImplementationHumanConfirmationRecord {
+  preparationReceipts PaperImplementationExperimentPreparationReceipt[]
+
   id                         String    @id
   implementationProjectId    String
   confirmationScope          String
@@ -4384,6 +4386,7 @@ model PaperImplementationHumanConfirmationRecord {
   createdAt                  DateTime  @db.Timestamptz(6)
   updatedAt                  DateTime? @db.Timestamptz(6)
 
+  @@unique([id, implementationProjectId], map: "pihcr_owner_exact_unique")
   @@index([implementationProjectId, status, createdAt(sort: Desc)], map: "pihcr_project_status_idx")
   @@index([confirmationScope], map: "pihcr_scope_idx")
 }
@@ -4722,6 +4725,8 @@ model PaperImplementationValidationCycleInputSnapshot {
 }
 
 model PaperImplementationValidationCycle {
+  preparationReceipts PaperImplementationExperimentPreparationReceipt[]
+
   id                         String    @id
   implementationProjectId    String
   inputSnapshotId            String
@@ -4758,6 +4763,7 @@ model PaperImplementationValidationCycle {
   admittedAt                 DateTime? @db.Timestamptz(6)
   completedAt                DateTime? @db.Timestamptz(6)
 
+  @@unique([id, implementationProjectId], map: "pivc_owner_exact_unique")
   @@index([implementationProjectId, createdAt(sort: Desc)], map: "pivc_project_created_idx")
   @@index([inputSnapshotId], map: "pivc_input_snapshot_idx")
   @@index([targetRefType, targetRefId, targetVersionId], map: "pivc_target_idx")
@@ -6430,6 +6436,8 @@ model PaperImplementationExperimentWorkOrderBranchV2 {
 }
 
 model PaperImplementationExperimentWorkOrderRevisionV2 {
+  preparationReceipts PaperImplementationExperimentPreparationReceipt[]
+
   id                             String   @id
   branchId                       String
   revisionSequence               Int
@@ -7750,4 +7758,31 @@ model ExperimentFoundationExecutionAuthorizationCommandReceiptV2 {
   createdAt              DateTime @db.Timestamptz(6)
 
   authorization ExperimentFoundationExecutionAuthorizationV2 @relation(fields: [authorizationId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "ef_execution_auth_receipt_v2_authorization_fkey")
+}
+
+// T-156: accepted preparation command, not a duplicate experiment progress authority.
+model PaperImplementationExperimentPreparationReceipt {
+  id                      String    @id(map: "pi_preparation_receipt_pkey")
+  implementationProjectId String
+  validationCycleId       String
+  branchKey               String
+  businessIdempotencyKey  String
+  commandHash             String
+  confirmationRecordId    String    @unique(map: "pi_preparation_confirmation_unique")
+  previewJson             Json
+  sourceHash              String
+  completedBranchId       String?
+  completedRevisionId     String?   @unique(map: "pi_preparation_revision_unique")
+  leaseOwner              String?
+  leaseVersion            Int       @default(0)
+  leaseExpiresAt          DateTime? @db.Timestamptz(6)
+  lastErrorCode           String?
+  acceptedAt              DateTime  @db.Timestamptz(6)
+
+  cycle        PaperImplementationValidationCycle                @relation(fields: [validationCycleId, implementationProjectId], references: [id, implementationProjectId], onDelete: Restrict, onUpdate: Restrict, map: "pi_preparation_cycle_fkey")
+  confirmation PaperImplementationHumanConfirmationRecord        @relation(fields: [confirmationRecordId, implementationProjectId], references: [id, implementationProjectId], onDelete: Restrict, onUpdate: Restrict, map: "pi_preparation_confirmation_fkey")
+  revision     PaperImplementationExperimentWorkOrderRevisionV2? @relation(fields: [completedBranchId, completedRevisionId], references: [branchId, id], onDelete: Restrict, onUpdate: Restrict, map: "pi_preparation_revision_fkey")
+
+  @@unique([implementationProjectId, validationCycleId, branchKey, businessIdempotencyKey], map: "pi_preparation_business_unique")
+  @@index([completedRevisionId, leaseExpiresAt, acceptedAt], map: "pi_preparation_pending_idx")
 }

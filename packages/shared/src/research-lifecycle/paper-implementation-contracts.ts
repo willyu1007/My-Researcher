@@ -264,6 +264,9 @@ export const PAPER_IMPLEMENTATION_SCIENTIFIC_CONTINUATION_RESUME_POLICY =
  */
 export interface CreatePaperImplementationScientificContinuationRequest {
   implementation_project_id: string;
+  validation_cycle_id?: string;
+  experiment_branch_id?: string;
+  preparation_id?: string;
 }
 
 export interface PaperImplementationScientificContinuationBlocker {
@@ -759,6 +762,9 @@ export const createPaperImplementationScientificContinuationRequestSchema = {
   required: ['implementation_project_id'],
   properties: {
     implementation_project_id: stringId,
+    validation_cycle_id: stringId,
+    experiment_branch_id: stringId,
+    preparation_id: stringId,
   },
 } as const;
 

@@ -1,3 +1,4 @@
+import { mapPreparationReceipt, assertPreparationAcceptedSource, preparationConflict } from './prisma-experiment-preparation-repository.js';
 import {
   Prisma,
   type PaperImplementationExperimentIntegrationInboxV2 as PiInboxRow,
@@ -87,6 +88,7 @@ type SpineClient = PrismaClient | Prisma.TransactionClient;
 export interface PrismaPaperImplementationExperimentSpineV2RepositoryOptions {
   /** Test-only fault fence inside the atomic attachment transaction. */
   attachmentFailpoint?: (point: 'after-attachment') => void;
+  preparationFailpoint?: () => void;
 }
 
 export class PrismaPaperImplementationExperimentSpineV2Repository
@@ -191,6 +193,10 @@ PaperImplementationExplorationAttachmentV2Repository {
     input: PaperImplementationExperimentV2CommitAdmissionInput,
     serializationRetry = 0,
   ): Promise<PaperImplementationExperimentV2AdmissionBundle> {
+    if (input.revision.work_order_revision.work_order_schema_version === 'v2'
+      && input.revision.work_order_revision.preparation_binding && !input.preparation_completion) {
+      throw preparationConflict('PREPARATION_BINDING_CONFLICT');
+    }
     try {
       return await this.prisma.$transaction(async (transaction) => {
         const branchRow = await transaction.paperImplementationExperimentWorkOrderBranchV2.findFirst({
@@ -257,6 +263,25 @@ PaperImplementationExplorationAttachmentV2Repository {
           );
         }
         await assertCycleOpen(transaction, input.branch.validation_cycle_id);
+        if (input.preparation_completion) {
+          const completion = input.preparation_completion;
+          const row = await transaction.paperImplementationExperimentPreparationReceipt.findUnique({ where: { id: completion.preparation_id } });
+          const binding = input.revision.work_order_revision.work_order_schema_version === 'v2'
+            ? input.revision.work_order_revision.preparation_binding : undefined;
+          if (!row || !binding || row.leaseOwner !== completion.lease_owner || row.leaseVersion !== completion.lease_version
+            || !row.leaseExpiresAt || row.leaseExpiresAt <= new Date() || row.completedRevisionId !== null) {
+            throw preparationConflict('PREPARATION_LEASE_CONFLICT');
+          }
+          const receipt = mapPreparationReceipt(row);
+          if (binding.preparation_id !== row.id || binding.confirmation_record_id !== row.confirmationRecordId
+            || binding.preview_hash !== receipt.preview.preview_hash || binding.source_hash !== row.sourceHash
+            || completion.source_hash !== row.sourceHash || row.implementationProjectId !== input.branch.implementation_project_id
+            || row.validationCycleId !== input.branch.validation_cycle_id || row.branchKey !== input.branch.branch_key) {
+            throw preparationConflict('PREPARATION_BINDING_CONFLICT');
+          }
+          await assertPreparationAcceptedSource(transaction, receipt);
+        }
+
         assertAdmissionScope(input, branchRow);
 
         let persistedBranch = branchRow;
@@ -385,6 +410,18 @@ PaperImplementationExplorationAttachmentV2Repository {
           });
         }
 
+
+        if (input.preparation_completion) {
+          const completion = input.preparation_completion;
+          const finished = await transaction.paperImplementationExperimentPreparationReceipt.updateMany({ where: {
+            id: completion.preparation_id, leaseOwner: completion.lease_owner, leaseVersion: completion.lease_version,
+            completedRevisionId: null, leaseExpiresAt: { gt: new Date() },
+          }, data: { completedBranchId: input.branch.branch_id, completedRevisionId: input.revision.work_order_revision_id,
+            leaseOwner: null, leaseExpiresAt: null, lastErrorCode: null } });
+          if (finished.count !== 1) throw preparationConflict('PREPARATION_LEASE_CONFLICT');
+        }
+
+        if (input.preparation_completion) this.options.preparationFailpoint?.();
         const committed = await loadAdmissionBundleByRevision(
           transaction,
           input.branch.branch_id,

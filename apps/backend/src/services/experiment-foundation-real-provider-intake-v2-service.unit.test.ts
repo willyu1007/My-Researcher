@@ -1,3 +1,4 @@
+import { ExperimentFoundationExecutionBundleV2ConstraintError } from '../repositories/experiment-foundation-execution-bundle-v2.repository.js';
 import { createHfJobsExecutionFixture, issueHfJobsTestAuthorization } from './experiment-foundation-hf-jobs-v1-test-fixture.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -208,3 +209,35 @@ async function startWithProductionDefaultIds() {
   await service.start(prerequisite.run.run_id, 'qr-2-production-default-intake');
   return repository.snapshot();
 }
+
+test('HF start capability reads the standing batch budget without reserving or resolving credentials', async () => {
+  const { prerequisite, bundle } = createHfJobsExecutionFixture();
+  const repository = new InMemoryExperimentFoundationExecutionV2Repository({ realProviderPrerequisites: [prerequisite] });
+  let enabled = true;
+  let bundleReady = true;
+  let sourceCurrent = true;
+  const service = new ExperimentFoundationRealProviderIntakeV2Service({ repository,
+    authorizationRepository: repository.authorizationRepository, priceSource: async () => 167,
+    cycleClosureLookup: { isCycleClosed: async () => false },
+    executionBundleResolver: { resolveActiveReadyExact: async () => {
+      if (!bundleReady) throw new ExperimentFoundationExecutionBundleV2ConstraintError('EXECUTION_BUNDLE_NOT_READY', 'Inactive');
+      return { revision: bundle };
+    } },
+    profileResolver: async () => { throw new Error('capability must not resolve credentials'); },
+    intakeEnabled: () => enabled, canStartSource: async () => sourceCurrent, now: () => REAL_PROVIDER_TEST_NOW,
+  });
+  assert.equal((await service.inspectStart(prerequisite.run.run_id)).reason_code, 'EXECUTION_AUTHORIZATION_NOT_FOUND');
+  await issueHfJobsTestAuthorization(repository.authorizationRepository);
+  assert.deepEqual(await service.inspectStart(prerequisite.run.run_id), { available: true, reason_code: null });
+  assert.equal(repository.snapshot().attempts.length, 0);
+  const [authorization] = await repository.authorizationRepository.listByImplementationProject(prerequisite.implementation_project_id);
+  assert.equal(authorization?.usage.active_reservation_count, 0);
+  sourceCurrent = false;
+  assert.equal((await service.inspectStart(prerequisite.run.run_id)).reason_code, 'EXECUTION_SCOPE_DRIFT');
+  await assert.rejects(service.start(prerequisite.run.run_id, 'withdrawn-source'), (error) => error instanceof ExperimentFoundationRealProviderIntakeV2Error && error.reasonCode === 'EXECUTION_SCOPE_DRIFT');
+  sourceCurrent = true;
+  bundleReady = false;
+  assert.equal((await service.inspectStart(prerequisite.run.run_id)).reason_code, 'EXECUTION_BUNDLE_NOT_READY');
+  enabled = false;
+  assert.equal((await service.inspectStart('missing-run')).reason_code, 'EF_V2_REAL_PROVIDER_INTAKE_DISABLED');
+});

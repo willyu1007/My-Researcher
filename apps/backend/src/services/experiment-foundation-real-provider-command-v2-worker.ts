@@ -56,6 +56,7 @@ interface ExperimentFoundationRealProviderCommandV2WorkerOptions {
   authorizationRepository: ExperimentFoundationExecutionAuthorizationV2Repository;
   profileResolver: ExperimentFoundationRealProviderIntakeV2ServiceOptions['profileResolver'];
   controlDrainEnabled: () => boolean;
+  canSubmitSource?: (attempt: ExperimentFoundationExecutionAttemptV2Record) => Promise<boolean>;
   payloadService?: ExperimentFoundationHfJobsPayloadV1Service;
   scientificSourcePreparationService?: Pick<
     ExperimentFoundationScientificSourcePreparationServiceV1,
@@ -90,6 +91,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
   private readonly executionBundleResolver: ExperimentFoundationRealProviderExecutionBundleResolverV2;
   private readonly profileResolver: ExperimentFoundationRealProviderCommandV2WorkerOptions['profileResolver'];
   private readonly controlDrainEnabled: () => boolean;
+  private readonly canSubmitSource: ExperimentFoundationRealProviderCommandV2WorkerOptions['canSubmitSource'];
   private readonly payloadService: ExperimentFoundationHfJobsPayloadV1Service;
   private readonly scientificSourcePreparationService:
     Pick<ExperimentFoundationScientificSourcePreparationServiceV1, 'prepare'> | undefined;
@@ -109,6 +111,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
     this.executionBundleResolver = options.executionBundleResolver;
     this.profileResolver = options.profileResolver;
     this.controlDrainEnabled = options.controlDrainEnabled;
+    this.canSubmitSource = options.canSubmitSource;
     this.payloadService = options.payloadService
       ?? new ExperimentFoundationHfJobsPayloadV1Service();
     this.scientificSourcePreparationService = options.scientificSourcePreparationService;
@@ -205,6 +208,10 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       return 'terminal';
     }
     if (command.operation === 'submit' && command.attempt_count === 1) {
+      if (this.canSubmitSource && !await this.canSubmitSource(attempt)) {
+        await this.commitFailure(command, attempt, 'EXECUTION_SCOPE_DRIFT', null, 'real_provider_failed', undefined, undefined, true);
+        return 'terminal';
+      }
       try {
         assertExecutionReservationStillAuthorizedV2({ ...admission, now: this.now() });
       } catch (error) {

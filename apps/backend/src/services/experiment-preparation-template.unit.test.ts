@@ -1,0 +1,85 @@
+import { AppError } from '../errors/app-error.js';
+import { PREPARATION_RETRYABLE_REASONS } from '../repositories/experiment-preparation.repository.js';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Ajv } from 'ajv';
+import {
+  experimentPreparationIntentSchema, hashExperimentPreparation,
+  type ExperimentPreparationIntent,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
+import { preparationTemplateBindings, preparationTemplateHash, preparationSemanticPlan, preparationAssets } from './experiment-preparation-template.js';
+import { preparationIntent } from '../test-support/experiment-preparation-fixture.js';
+import { InMemoryExperimentFoundationV2Repository } from '../repositories/in-memory-experiment-foundation-v2-repository.js';
+import { InMemoryExperimentFoundationExecutionBundleV2Repository } from '../repositories/in-memory-experiment-foundation-execution-bundle-v2-repository.js';
+import { ExperimentFoundationV2Service } from './experiment-foundation-v2-service.js';
+import { ExperimentFoundationExecutionBundleV2Service } from './experiment-foundation-execution-bundle-v2-service.js';
+import { ExperimentPreparationMaterializer } from './experiment-preparation-materializer.js';
+
+test('the bounded template binds immutable inputs and its own version; mutable revisions are refused', () => {
+  const intent = preparationIntent();
+  const validate = new Ajv({ strict: false }).compile<ExperimentPreparationIntent>(experimentPreparationIntentSchema);
+  assert.ok(validate(intent), JSON.stringify(validate.errors));
+  const bindings = preparationTemplateBindings(intent);
+  assert.equal(bindings.CODE_REPO_ID, 'research/canary');
+  assert.equal(bindings.AG_NEWS_COMMIT, 'a'.repeat(40));
+  assert.match(preparationTemplateHash(), /^sha256:[a-f0-9]{64}$/);
+  assert.equal(preparationTemplateHash(), preparationTemplateHash());
+  const changed = structuredClone(intent); changed.materials.ag_news_commit = 'main';
+  assert.equal(validate(changed), false);
+  assert.notEqual(hashExperimentPreparation(intent), hashExperimentPreparation({ ...intent, execution_intent: 'run_when_ready' }));
+});
+
+test('preparation uses real asset services and replays their exact graph without duplicate revisions', async () => {
+  const repository = new InMemoryExperimentFoundationV2Repository();
+  const assets = new ExperimentFoundationV2Service(repository);
+  const materializer = new ExperimentPreparationMaterializer({ assetRepository: repository,
+    assets,
+    bundles: new ExperimentFoundationExecutionBundleV2Service({ repository: new InMemoryExperimentFoundationExecutionBundleV2Repository() }) });
+  const intent = preparationIntent();
+  if (intent.source.kind !== 'human_authored') throw new Error('manual test source expected');
+  const first = await materializer.materialize(intent, intent.source.design, 'accept-1', preparationSemanticPlan(intent, intent.source.design).hash, async () => {});
+  const replay = await materializer.materialize(intent, intent.source.design, 'accept-1', preparationSemanticPlan(intent, intent.source.design).hash, async () => {});
+  assert.deepEqual(replay, first);
+  const changed = structuredClone(intent); changed.resources.timeout_seconds += 60;
+  let steps = 0;
+  await assert.rejects(materializer.materialize(changed, intent.source.design, 'old-accepted-plan',
+    preparationSemanticPlan(intent, intent.source.design).hash, async () => { steps += 1; }), /cannot continue/);
+  assert.equal(steps, 0, 'a changed mapper/plan cannot resume an older human-reviewed semantic graph');
+  const policy = first.request.work_order_revision.asset_dependencies.find((ref) => ref.asset_type === 'DataPolicy'); assert.ok(policy);
+  const projection = await repository.runInTransaction((tx) => tx.findLifecycleProjection(policy)); assert.ok(projection);
+  await assets.appendLifecycleEvent({ asset: policy, expected_projection_state_version: projection.projection_state_version,
+    event_type: 'revoked', reason_code: 'withdrawn' });
+  await assert.rejects(materializer.materialize(intent, intent.source.design, 'after-revocation',
+    preparationSemanticPlan(intent, intent.source.design).hash, async () => {}), (error) => error instanceof AppError && error.details?.reason_code === 'ASSET_REVISION_REVOKED');
+});
+
+test('shared native assets converge after an actual concurrent lifecycle CAS conflict', async () => {
+  const repository = new InMemoryExperimentFoundationV2Repository();
+  const materializer = new ExperimentPreparationMaterializer({ assetRepository: repository, assets: new ExperimentFoundationV2Service(repository),
+    bundles: new ExperimentFoundationExecutionBundleV2Service({ repository: new InMemoryExperimentFoundationExecutionBundleV2Repository() }) });
+  const intent = preparationIntent(); if (intent.source.kind !== 'human_authored') throw new Error('manual source required');
+  const design = intent.source.design; const hash = preparationSemanticPlan(intent, design).hash;
+  const outcomes = await Promise.allSettled(['left', 'right'].map((key) => materializer.materialize(intent, design, key, hash, async () => {})));
+  const failed = outcomes.find((outcome) => outcome.status === 'rejected'); assert.ok(failed?.status === 'rejected');
+  assert.ok(failed.reason instanceof AppError);
+  assert.equal(failed.reason.details?.reason_code, 'ASSET_LIFECYCLE_PROJECTION_CAS_CONFLICT');
+  assert.ok(PREPARATION_RETRYABLE_REASONS.some((code) => code === failed.reason.details?.reason_code));
+  const recovered = await materializer.materialize(intent, design, 'right', hash, async () => {});
+  const winner = outcomes.find((outcome) => outcome.status === 'fulfilled'); assert.ok(winner?.status === 'fulfilled');
+  assert.deepEqual(recovered.request.work_order_revision, winner.value.request.work_order_revision);
+});
+
+test('preparation refuses a foreign draft without overwriting its content', async () => {
+  const intent = preparationIntent(); if (intent.source.kind !== 'human_authored') throw new Error('manual source required');
+  const repository = new InMemoryExperimentFoundationV2Repository(); const assets = new ExperimentFoundationV2Service(repository);
+  const [expected] = preparationAssets('data-policies.json', preparationTemplateBindings(intent), intent); assert.ok(expected);
+  if (expected.asset_type !== 'DataPolicy') throw new Error('policy template required');
+  const foreign = { ...expected, draft_content: { ...expected.draft_content, display_name: 'Foreign researcher draft' } };
+  await assets.createAssetDraft(foreign);
+  const materializer = new ExperimentPreparationMaterializer({ assetRepository: repository, assets,
+    bundles: new ExperimentFoundationExecutionBundleV2Service({ repository: new InMemoryExperimentFoundationExecutionBundleV2Repository() }) });
+  await assert.rejects(materializer.materialize(intent, intent.source.design, 'foreign', preparationSemanticPlan(intent, intent.source.design).hash,
+    async () => {}), (error) => error instanceof AppError && error.details?.reason_code === 'PREPARATION_ASSET_CONFLICT');
+  const stored = await repository.runInTransaction((tx) => tx.findAssetIdentity('DataPolicy', expected.logical_id));
+  assert.equal(stored?.asset_type === 'DataPolicy' && stored.asset.data_policy_draft?.display_name, 'Foreign researcher draft');
+});

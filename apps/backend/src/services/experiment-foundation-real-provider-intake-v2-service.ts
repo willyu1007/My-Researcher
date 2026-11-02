@@ -1,3 +1,5 @@
+import { ExperimentFoundationExecutionBundleV2ConstraintError } from '../repositories/experiment-foundation-execution-bundle-v2.repository.js';
+import { evaluateExecutionAuthorizationAdmissionV2 } from './experiment-foundation-execution-authorization-v2-admission.js';
 import type { HfJobsRealProviderProfileV1, HfJobsProviderPayloadV1 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-hf-jobs-provider-v1-contracts';
 import type { ExperimentFoundationExecutionAuthorizationV2 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-execution-authorization-v2-contracts';
 import type { ExperimentFoundationExecutionAuthorizationV2Repository, ExecutionAuthorizationConstraintReasonV2 } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
@@ -61,6 +63,7 @@ export interface ExperimentFoundationRealProviderIntakeV2ServiceOptions {
     authorization: ExperimentFoundationExecutionAuthorizationV2,
   ) => Promise<HfJobsRealProviderProfileV1>;
   intakeEnabled: () => boolean;
+  canStartSource?: (input: { implementation_project_id: string; validation_cycle_id: string; branch_id: string; work_order_revision_id: string }) => Promise<boolean>;
   /** Gates attempt controls (cancel); default off. Independent of intake so running jobs stay stoppable. */
   controlEnabled?: () => boolean;
   payloadService?: ExperimentFoundationHfJobsPayloadV1Service;
@@ -98,6 +101,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
   private readonly cycleClosureLookup: PaperImplementationValidationCycleClosureV2Lookup;
   private readonly executionBundleResolver: ExperimentFoundationRealProviderExecutionBundleResolverV2;
   private readonly profileResolver: ExperimentFoundationRealProviderIntakeV2ServiceOptions['profileResolver'];
+  private readonly canStartSource: ExperimentFoundationRealProviderIntakeV2ServiceOptions['canStartSource'];
   private readonly intakeEnabled: () => boolean;
   private readonly controlEnabled: () => boolean;
   private readonly payloadService: ExperimentFoundationHfJobsPayloadV1Service;
@@ -113,11 +117,48 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     this.executionBundleResolver = options.executionBundleResolver;
     this.profileResolver = options.profileResolver;
     this.intakeEnabled = options.intakeEnabled;
+    this.canStartSource = options.canStartSource;
     this.controlEnabled = options.controlEnabled ?? (() => false);
     this.payloadService = options.payloadService
       ?? new ExperimentFoundationHfJobsPayloadV1Service();
     this.now = options.now ?? (() => new Date().toISOString());
     this.idGenerator = options.idGenerator;
+  }
+
+  /** Read-only projection of the same exact tuple and standing budget gates used by intake. */
+  async inspectStart(runId: string): Promise<{ available: boolean; reason_code: string | null }> {
+    if (!this.intakeEnabled()) return { available: false, reason_code: 'EF_V2_REAL_PROVIDER_INTAKE_DISABLED' };
+    try {
+      const prerequisite = await this.repository.resolveRealProviderRunPrerequisite(runId);
+      if (!prerequisite) throw intakeError('EXECUTION_SCOPE_DRIFT', 'Exact Run prerequisite missing.');
+      assertExactPrerequisite(prerequisite);
+      await this.assertSource(prerequisite);
+      if (await this.cycleClosureLookup.isCycleClosed(prerequisite.validation_cycle_id)) throw intakeError('EXECUTION_ATTEMPT_STATE_CONFLICT', 'Cycle closed.');
+      const ref = prerequisite.cells[0]!.task_spec.execution_bundle;
+      await this.executionBundleResolver.resolveActiveReadyExact({ execution_bundle_revision_id: ref.execution_bundle_revision_id, content_hash: ref.content_hash });
+      const authorizations = (await this.authorizationRepository.listByImplementationProject(prerequisite.implementation_project_id))
+        .filter((item) => item.authorization.provider === 'hf_jobs' && item.authorization.revoked_at === null);
+      if (authorizations.length !== 1) throw intakeError(authorizations.length ? 'EXECUTION_AUTHORIZATION_AMBIGUOUS' : 'EXECUTION_AUTHORIZATION_NOT_FOUND', 'One active authorization required.');
+      const { authorization, usage } = authorizations[0]!;
+      const projected = { ...usage };
+      const cells = selectAttemptCells(prerequisite, await this.repository.listRunAttempts(runId));
+      if (!cells.length) throw intakeError('EXECUTION_ATTEMPT_STATE_CONFLICT', 'No unexecuted cells.');
+      for (const cell of cells) {
+        const flavor = cell.task_spec.resource_snapshot.execution_flavor ?? 'cpu-basic';
+        const price = flavor ? await this.priceSource(flavor) : null;
+        if (!flavor || price == null) throw intakeError('EXECUTION_FLAVOR_PRICE_UNKNOWN', 'Price missing.');
+        const result = evaluateExecutionAuthorizationAdmissionV2({ authorization, usage: projected,
+          request: { flavor, unit_cost_micro_usd_per_minute: price, timeout_seconds: cell.task_spec.retry_snapshot.timeout_seconds }, now: this.now() });
+        if (!result.admitted) return { available: false, reason_code: result.reason_code };
+        projected.committed_micro_usd += result.reserved_micro_usd;
+        projected.active_reservation_count += 1;
+      }
+      return { available: true, reason_code: null };
+    } catch (error) {
+      if (error instanceof ExperimentFoundationExecutionBundleV2ConstraintError || error instanceof ExperimentFoundationRealProviderIntakeV2Error || error instanceof ExperimentFoundationExecutionV2ConstraintError
+        || error instanceof ExperimentFoundationExecutionAuthorizationV2RepositoryConstraintError) return { available: false, reason_code: error.reasonCode };
+      throw error;
+    }
   }
 
   async startForApi(
@@ -212,6 +253,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       );
     }
     assertExactPrerequisite(prerequisite);
+    await this.assertSource(prerequisite);
     if (await this.cycleClosureLookup.isCycleClosed(prerequisite.validation_cycle_id)) {
       throw intakeError(
         'EXECUTION_ATTEMPT_STATE_CONFLICT',
@@ -403,6 +445,14 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         );
       }
       throw error;
+    }
+  }
+
+  private async assertSource(prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite) {
+    if (this.canStartSource && !await this.canStartSource({ implementation_project_id: prerequisite.implementation_project_id,
+      validation_cycle_id: prerequisite.validation_cycle_id, branch_id: prerequisite.external_pi_branch_id,
+      work_order_revision_id: prerequisite.run.external_pi_work_order_revision_id })) {
+      throw intakeError('EXECUTION_SCOPE_DRIFT', 'Accepted preparation source is no longer eligible.');
     }
   }
 

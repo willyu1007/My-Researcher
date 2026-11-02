@@ -1,3 +1,4 @@
+import type { PreparationCompletion } from './experiment-preparation.repository.js';
 import type {
   ExperimentFoundationV2ExactAssetRevisionRef,
   ExperimentFoundationRunCellV2,
@@ -117,6 +118,7 @@ export interface PaperImplementationExperimentV2AdmissionBundle {
 export interface PaperImplementationExperimentV2CommitAdmissionInput
   extends PaperImplementationExperimentV2AdmissionBundle {
   expected_branch_state_version: number | null;
+  preparation_completion?: PreparationCompletion;
   exploration_attachment?: PaperImplementationExplorationAttachmentV2Commit;
 }
 

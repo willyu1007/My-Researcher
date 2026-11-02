@@ -25,6 +25,8 @@ export interface PaperImplementationAgentActionsV2LineageUseCase {
 export interface PaperImplementationAgentActionsV2ServiceOptions {
   readiness: PaperImplementationAgentActionsV2ReadinessUseCase;
   lineage: PaperImplementationAgentActionsV2LineageUseCase;
+  executionCapability?: (runId: string) => Promise<{ available: boolean; reason_code: string | null }>;
+  simulationEnabled?: () => boolean;
 }
 
 const NONTERMINAL_ATTEMPT_STATES = new Set([
@@ -174,7 +176,7 @@ export class PaperImplementationAgentActionsV2Service {
       return head.run_cell_ids.some((runCellId) => !succeededCellIds.has(runCellId));
     });
     const simulationActions: PaperImplementationAvailableActionV2[] =
-      headsMissingSucceededCells.map((head) => ({
+      headsMissingSucceededCells.filter(() => this.options.simulationEnabled?.() ?? true).map((head) => ({
         action_kind: 'start_workflow_simulation',
         method: 'POST',
         path: `/experiment-foundation/v2/runs/${encodePathId(head.run_id)}/workflow-simulations`,
@@ -185,8 +187,12 @@ export class PaperImplementationAgentActionsV2Service {
           run_id: head.run_id,
         },
       }));
+    const realProviderHeads = this.options.executionCapability
+      ? (await Promise.all(headsMissingSucceededCells.map(async (head) =>
+        (await this.options.executionCapability!(head.run_id)).available ? head : null))).filter((head) => head !== null)
+      : headsMissingSucceededCells;
     const realProviderActions: PaperImplementationAvailableActionV2[] =
-      headsMissingSucceededCells.map((head) => ({
+      realProviderHeads.map((head) => ({
         action_kind: 'start_real_provider_execution',
         method: 'POST',
         path: `/experiment-foundation/v2/runs/${encodePathId(head.run_id)}/real-provider-executions`,

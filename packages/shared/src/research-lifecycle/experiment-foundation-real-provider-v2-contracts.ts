@@ -1,3 +1,4 @@
+import { experimentPreparationBindingSchema, type ExperimentPreparationBinding } from './paper-implementation-experiment-preparation-contracts.js';
 import type {
   ExperimentFoundationV2ExactAssetRevisionRef,
 } from './experiment-foundation-v2-contracts.js';
@@ -237,6 +238,7 @@ export interface ExperimentFoundationExecutionBundleReadinessV2 {
 }
 
 export interface PaperImplementationExecutableWorkOrderRevisionSnapshotV2 {
+  preparation_binding?: ExperimentPreparationBinding;
   work_order_schema_version: 'v2';
   title: string;
   objective: string;
@@ -929,6 +931,7 @@ export const paperImplementationExecutableWorkOrderRevisionSnapshotV2Schema = {
   ],
   properties: {
     work_order_schema_version: { type: 'string', const: 'v2' },
+    preparation_binding: experimentPreparationBindingSchema,
     title: nonEmptyString,
     objective: nonEmptyString,
     readiness_attestation_id: nonEmptyString,

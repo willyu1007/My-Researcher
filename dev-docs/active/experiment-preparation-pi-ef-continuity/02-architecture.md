@@ -93,7 +93,7 @@ Planned HTTP surface (not yet implemented):
 - 准备不创建云作业；部分完成资产保留可定位来源且按需复用，不在失败回滚中删除可能已被引用的资产。
 - provider 提交继续走 T-154 的 start/intake 与预算账本。只有已接受 intent 包含 `run_when_ready`、回执仍有效且现有 HF 授权足够时，继续入口才提交首轮；`prepare_only` 返回下一动作。单元执行失败后的重试或扩大资源不由普通继续请求默默产生。
 
-### Scientific finalization and semantic calls
+### Scientific finalization and semantic calls (Phase 3, planned)
 
 - EF 新增有界 finalizer read port，只扫描带有效 preparation binding、已接受接续意图的 Run 的已收集 real-provider scientific sources 与缺少的 Result/report；不自动接管旧 T-154 手动运行。复用既有 provider scheduler 的持久 drain 周期装配，不增设外部队列或另一工作流表。collect 完成后的即时唤醒仅用于降低等待，重启/下一 tick 的 owner 扫描负责补齐。
 - 每个 source 的结果生成使用现有精确键 `${source_output_id}:generate-scientific-result@v1`。整批按 run ID、manifest hash 和冻结协议形成稳定 validation key；缺单元、重复/歧义来源、非 current head、来源不合规或未知规则返回具体阻塞。
@@ -113,13 +113,24 @@ Planned HTTP surface (not yet implemented):
 - PI 复用现有项目页增加准备预览/接受、阶段/阻塞/下一动作与 trace detail；这是非平凡面板，Phase 4 生产 UI 前需要仓库外 standalone HTML mock 审阅。准备入口出现的第一阶段即在 shipping-configuration 客户端走查。
 - WritingEntryPacket 继续固定 Dossier ID/version/hash 与 claim trace。新增表格来源清单由 owner 结果生成并随固定导出引用；调用方 `packet_payload` 不能变成新的科学数字权威。
 
+## Phase 2 realization
+
+- Shared contract：`paper-implementation-experiment-preparation-contracts.ts` 定义 intent、preview/semantic graph、acceptance、receipt 与 server-owned binding。调用方明确传入 `prepare_only` 或 `run_when_ready`；提供 commit、image digest 和 checksum manifest，不在 preview 中读取 HF token、解析移动分支或调用 LLM。
+- `ExperimentPreparationService` / `PrismaExperimentPreparationRepository` 在 RepeatableRead 中取来源，在 Serializable 中原子消费 Human 确认和写接受回执。确认同时覆盖 Cycle、preview target，`reviewed_sources` 分别以 `experiment_preparation_preview:<preview_hash>` / `experiment_preparation_source:<cycle_id>` 绑定对应 hash。runtime admission 单独不算 Human acceptance；预览显示设计 runtime provenance。
+- `experiment-preparation-template.ts` 给出带符号引用的完整准备语义图；materializer 在任何资产写入前及实际冻结图形成后，均与**已接受**的 semantic plan hash 比较。实际 exact refs、bundle 和来源 hash 留在 WorkOrder binding；旧无 binding 的 canonical hash 逻辑不变。所有 admission 路径和 raw HTTP 拒绝自行注入 binding。
+- Materializer 依原生 dependency 顺序 create/read → freeze → lifecycle CAS → readiness → bundle freeze。稳定内容 logical ID 与 native content/freeze receipts 支持复用；逐依赖 readiness，不覆盖异内容 draft、不复活 revoked/deprecated。相同内容并发的本地 CAS 失败保留可重试码；pending 扫描排除未过期 lease。每步 fence 检查并续期，旧 holder 不能完成 admission。
+- 完成 receipt 与 v2 revision/cells/admission/outbox 在同一个 PI transaction 提交。后台复用现有 provider-command scheduler，只补齐本地准备；准备恢复错误不阻断既有 command drain。首轮云执行由 exact preparation continuation 触发，必须已接受 `run_when_ready`；准备 accept 不建 Attempt，失败/取消后的普通 continue 不隐式重试。
+- `isEffectiveHead` 由现有 lineage service、continuation reader 和自动首次 start 共用；新 revision 尚未 relay 时不能借旧 Run/result。exact Cycle/branch 选择不会推进没有该范围证明的项目级 coordinator lane。
+- HF capability/available-actions 与实际 intake 共用来源和 standing authorization 读取门；首次 submit 再查来源、Human 状态、模板与当前 revision，拒绝发生在凭据/provider 调用前并零额结算预留。已存在 batch/已关闭 Cycle 的历史重放、discovery-only 恢复和取消不受新效果门误伤。`prepare_only`、开关关闭及缺少预算均不产生隐式云执行。
+- GET 返回不可变接受事实、原生完成身份与本地诊断；完整 Writing trace、自动科学 finalization、interpretation dispatch receipt 和桌面入口属于后续阶段，当前不宣称具备。
+
 ## Migration and operation
 
-- 当前仅提交文档；未写 schema/migration、配置、Prompt、环境开关或外部资源，T-154 授权保持不变。
-- Phase 2 的计划持久化增量是一张 PI preparation receipt 表及相应唯一/FK/范围约束；Phase 3 的增量是一张 interpretation invocation receipt 表。只保存命令接受/调用/完成事实，不保存推导阶段。未来 migration 从 Prisma 发起，并同步 DB context；本轮不编写或 apply。
+- Phase 2 已实现准备组合入口与配对读取契约；新增 Prisma receipt migration、DB context 和默认关闭的 env contract。仅在独立一次性 PostgreSQL 验证，没有 apply 到 named-local、启用产品开关、修改生产 Prompt 或调用真实 provider；T-154 授权与验收 owner 保持不变。
+- Phase 2 持久化增量为 `PaperImplementationExperimentPreparationReceipt`，migration `20261102090000_add_experiment_preparation_receipt`；含业务键/确认/完成 revision 唯一约束、项目/Cycle 与确认范围 FK、完成 branch/revision FK、lease 和完成形态 CHECK。全迁移链在一次性 PostgreSQL 17 重放，shadow drift 为零。Phase 3 interpretation invocation receipt 尚未实现；receipt 不存推导业务阶段。
 - 新准备 binding 存在现有 WorkOrder JSON snapshot，旧记录缺字段时 canonical bytes/hash 保持原样。shared schemas、存取校验、服务端 hash、事件消费者、OpenAPI 与客户端必须成对升级；不能让新字段被 AJV 丢弃后仍报告接受成功。
-- 新总开关 `PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED` 计划默认 false，控制新准备接受、自动本地接续和语义调用装配。启用要求 durable PI/EF composition、所需新表和 T-154 已有能力就绪；禁用不读取秘密、不创建新效果，现有 HF intake/control/scientific flags 仍各自约束。
+- 新总开关 `PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED` 默认 false，当前控制新准备与本地接续；Phase 3 语义调用尚未装配。启用要求 durable PI/EF composition、所需新表和 T-154 已有能力就绪；禁用不读取秘密、不创建新效果，现有 HF intake/control/scientific flags 仍各自约束。
 - 关停自动化不撤销已接受设计或抹去历史；HF 作业与预算按原控制入口处理。新记录已落库后，完整退回不认识新 snapshot/receipt 的旧二进制并不安全：优先关新开关并保留配对 reader/migration，不做破坏性 down migration。
-- 旧 v1/PAI 历史读取/校验与旧无 preparation binding 的精确请求为有界兼容；它们不获新准备审阅资格。T-139 的历史受限说明在对应实现与验证落地时再标注被取代，不提前宣称旧路径已移除。
+- 旧 v1/PAI 历史读取/校验与旧无 preparation binding 的精确请求为有界兼容；它们不获新准备审阅资格。T-139 的 D-19 数量限制与 PAI 提示在 Phase 2 被实际 EF readiness/HF 授权读取取代；其其余历史结果不被扩大为本任务写作链验收。
 - UI 继续使用 `ui/styles/ui.css` 与 `data-ui`；不重建旧 renderer styles，不扩展通用工作台。
 - 目标环境仍为 named-local；T-154 的原有 provider/部署项保持其 owner。本任务 Phase 5 验收上述配对升级、增量恢复和客户端路径，既有环境检查在本任务结束前关闭。

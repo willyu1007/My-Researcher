@@ -66,7 +66,7 @@ function compareText(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-function isEffectiveHead(
+export function isEffectiveHead(
   branch: PaperImplementationExperimentLineageV2BranchRecord,
   run: PaperImplementationExperimentLineageV2HeadRunRecord | null,
 ): run is PaperImplementationExperimentLineageV2HeadRunRecord {

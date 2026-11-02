@@ -384,11 +384,11 @@ test('CoreMotive handoff accepts one owner root and proposal remains semantic-on
   ), 200);
 });
 
-test('scientific continuation accepts only one owner-root input', async () => {
+test('scientific continuation accepts the owner root with optional exact persisted selections', async () => {
   const schema =
     paperImplementationContracts.createPaperImplementationScientificContinuationRequestSchema;
   assert.equal(schema.additionalProperties, false);
-  assert.deepEqual(Object.keys(schema.properties), ['implementation_project_id']);
+  assert.deepEqual(schema.required, ['implementation_project_id']);
   assert.equal(
     await validateWithSchema(schema, {
       implementation_project_id: 'implementation_project_001',
@@ -396,6 +396,8 @@ test('scientific continuation accepts only one owner-root input', async () => {
     200,
   );
   assert.equal(await validateWithSchema(schema, {}), 400);
+  assert.equal(await validateWithSchema(schema, { implementation_project_id: 'project', validation_cycle_id: 'cycle',
+    experiment_branch_id: 'branch', preparation_id: 'accepted-preparation' }), 200);
 });
 
 test('scientific continuation response separates stage, action, blocker, and lineage', async () => {

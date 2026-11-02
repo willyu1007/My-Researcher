@@ -792,3 +792,14 @@ test('Pack B simulation controls refuse real-provider Attempts before any write'
   }
   assert.deepEqual(harness.repository.snapshot(), before);
 });
+
+test('a withdrawn preparation source refuses first submit before credentials and settles the reservation at zero', async () => {
+  const harness = await createHarness();
+  const result = await harness.worker({ canSubmitSource: async () => false }).runOnce();
+  assert.equal(result.terminal_count, 2);
+  assert.equal(harness.client.tokenReads, 0);
+  assert.equal(harness.client.createCount, 0);
+  const [authorization] = await harness.repository.authorizationRepository.listByImplementationProject('project-1');
+  assert.equal(authorization?.usage.active_reservation_count, 0);
+  assert.equal(authorization?.usage.committed_micro_usd, 0);
+});

@@ -33,3 +33,5 @@ The retired Requirement objects are provenance only; they were not promoted into
 ## Recovery and migration note
 
 The complete pre-conversion bundle, including detailed decisions, verification, tools, and historical artifacts, is recoverable from Git at `5cf904fb:dev-docs/archive/paper-implementation-to-scientific-dossier-semantic-continuation/`. During T-145 the archive was compressed only after live fixtures and maintained contracts had moved to supported owners. Historical paths and commands in that snapshot are evidence, not current operational interfaces.
+
+T-156 Phase 2 supersedes the original D-19 dependency-count restriction and PAI continuation wording with exact EF readiness and HF authorization projections. It adds exact Cycle/branch/preparation selection and accepted local preparation recovery; project-only continuation retains its existing coordinator boundary. This does not extend T-139's historical verification to T-156 scientific finalization, writing-client, or real-HF acceptance.

@@ -1,3 +1,5 @@
+import { isEffectiveHead } from './paper-implementation-experiment-lineage-v2-service.js';
+import { AppError } from '../errors/app-error.js';
 import type { PaperImplementationRepository } from '../repositories/paper-implementation.repository.js';
 import type { PaperImplementationMotiveRepository } from '../repositories/paper-implementation-motive.repository.js';
 import type { PaperImplementationValidationRepository } from '../repositories/paper-implementation-validation.repository.js';
@@ -37,6 +39,8 @@ export interface PaperImplementationScientificContinuationOwnerStateReaderOption
     ExperimentFoundationScientificValidationV2Repository,
     'loadSourceBoundRunResults' | 'loadValidationByRunId'
   >;
+  supportsEnvelope?: (bundle: NonNullable<Awaited<ReturnType<PaperImplementationExperimentSpineV2Repository['findRevisionBundle']>>>) => Promise<boolean>;
+  executionCapability?: (runId: string) => Promise<{ available: boolean; reason_code: string | null }>;
   closureReader: PaperImplementationExactClosureReader;
   resultClaimDossierRepository: Pick<
     PaperImplementationResultClaimDossierRepository,
@@ -46,14 +50,6 @@ export interface PaperImplementationScientificContinuationOwnerStateReaderOption
 
 const ACTIVE_CYCLE_STATUSES = new Set(['proposed', 'admitted', 'running', 'interpreting']);
 const ACTIVE_ATTEMPT_STATUSES = new Set(['prepared', 'submitted', 'running']);
-const D19_DEPENDENCY_COUNTS = new Map<string, number>([
-  ['Dataset', 2],
-  ['DataPolicy', 2],
-  ['MetricDefinition', 17],
-  ['Benchmark', 1],
-  ['EvaluationProtocol', 1],
-]);
-
 function descendingByCreatedAt<T extends { created_at: string }>(left: T, right: T): number {
   const byTime = right.created_at.localeCompare(left.created_at);
   return byTime || JSON.stringify(right).localeCompare(JSON.stringify(left));
@@ -65,17 +61,8 @@ function supportsCurrentScientificEnvelope(
   if (!bundle) return null;
   const snapshot = bundle.revision.work_order_revision;
   if (snapshot.work_order_schema_version !== 'v2') return false;
-  if (snapshot.asset_dependencies.length !== 23 || bundle.cells.length !== 2) return false;
-  if (new Set(bundle.cells.map((cell) => cell.cell_key)).size !== 2) return false;
-
-  const counts = new Map<string, number>();
-  for (const dependency of snapshot.asset_dependencies) {
-    counts.set(dependency.asset_type, (counts.get(dependency.asset_type) ?? 0) + 1);
-  }
-  if (counts.size !== D19_DEPENDENCY_COUNTS.size) return false;
-  for (const [assetType, expectedCount] of D19_DEPENDENCY_COUNTS) {
-    if (counts.get(assetType) !== expectedCount) return false;
-  }
+  if (bundle.cells.length !== 2 || new Set(bundle.cells.map((cell) => cell.cell_key)).size !== 2) return false;
+  if (snapshot.asset_dependencies.filter((dependency) => dependency.asset_type === 'EvaluationProtocol').length !== 1) return false;
   return true;
 }
 
@@ -113,6 +100,7 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
 
   async read(
     implementationProjectId: string,
+    selection?: { validation_cycle_id?: string; experiment_branch_id?: string },
   ): Promise<PaperImplementationScientificContinuationOwnerState> {
     const project = await this.options.projectRepository.findProjectById(implementationProjectId);
     if (!project) return emptyOwnerState(implementationProjectId);
@@ -147,13 +135,19 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
     const activeCycles = usableCycles.filter((cycle) => (
       ACTIVE_CYCLE_STATUSES.has(cycle.lifecycle_status)
     ));
-    const selectedCycle = activeCycles[0] ?? usableCycles[0] ?? null;
+    const selectedCycle = selection?.validation_cycle_id
+      ? usableCycles.find((cycle) => cycle.validation_cycle_id === selection.validation_cycle_id) ?? null
+      : activeCycles[0] ?? usableCycles[0] ?? null;
+    if (selection?.validation_cycle_id && !selectedCycle) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Selected Cycle is not current in this project.');
     const cycleLineage = selectedCycle
       ? semanticLineage?.cycle_lineages.find((candidate) => (
         candidate.validation_cycle_id === selectedCycle.validation_cycle_id
       )) ?? null
       : null;
-    const selectedBranch = cycleLineage?.branches[0] ?? null;
+    const selectedBranch = selection?.experiment_branch_id
+      ? cycleLineage?.branches.find((branch) => branch.branch_id === selection.experiment_branch_id) ?? null
+      : cycleLineage?.branches[0] ?? null;
+    if (selection?.experiment_branch_id && !selectedBranch) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Selected branch is not in this Cycle.');
     const revisionBundle = selectedBranch
       ? await this.options.experimentSpineRepository.findRevisionBundle(
         selectedBranch.branch_id,
@@ -162,7 +156,7 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
       : null;
 
     const experiment = await this.readExperiment(
-      cycleLineage?.branches.length ?? 0,
+      selection?.experiment_branch_id ? 1 : cycleLineage?.branches.length ?? 0,
       selectedBranch,
       revisionBundle,
     );
@@ -205,12 +199,12 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
       implementation_project_id: implementationProjectId,
       project_lifecycle_status: project.lifecycle_status,
       has_admitted_motive: (motiveSet?.active_motive_count ?? 0) > 0,
-      coordinator_runs: coordinatorRuns.map((run) => ({
+      coordinator_runs: (selection?.validation_cycle_id ? [] : coordinatorRuns).map((run) => ({
         coordinator_run_id: run.coordinator_run_id,
         lane_id: run.lane_id,
         run_status: run.run_status,
       })),
-      active_validation_cycle_count: activeCycles.length,
+      active_validation_cycle_count: selection?.validation_cycle_id ? 1 : activeCycles.length,
       validation_cycle_id: selectedCycle?.validation_cycle_id ?? null,
       validation_cycle_status: selectedCycle?.lifecycle_status ?? null,
       experiment,
@@ -240,7 +234,7 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
   ): Promise<ScientificContinuationExperimentState | null> {
     if (admittedBranchCount === 0 || !branch) return null;
 
-    const headRun = branch.head_run;
+    const headRun = isEffectiveHead(branch, branch.head_run) ? branch.head_run : null;
     const realAttempts = headRun?.attempts.filter((attempt) => (
       attempt.execution_mode === 'real_provider'
     )) ?? [];
@@ -276,7 +270,11 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
       admitted_branch_count: admittedBranchCount,
       branch_id: branch.branch_id,
       work_order_revision_id: branch.current_admitted_revision_id,
-      supported_envelope: supportsCurrentScientificEnvelope(revisionBundle),
+      supported_envelope: supportsCurrentScientificEnvelope(revisionBundle) && revisionBundle
+        ? await this.options.supportsEnvelope?.(revisionBundle) ?? true
+        : supportsCurrentScientificEnvelope(revisionBundle),
+      execution_capability: headRun && this.options.executionCapability
+        ? await this.options.executionCapability(headRun.run_id) : undefined,
       run_id: headRun?.run_id ?? null,
       cell_count: headRun?.cells.length ?? revisionBundle?.cells.length ?? 0,
       attempt_count: realAttempts.length,

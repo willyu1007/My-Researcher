@@ -1,3 +1,8 @@
+import { ExperimentPreparationService } from './services/experiment-preparation-service.js';
+import { ExperimentPreparationMaterializer } from './services/experiment-preparation-materializer.js';
+import { PrismaExperimentPreparationRepository } from './repositories/prisma/prisma-experiment-preparation-repository.js';
+import { registerExperimentPreparationRoutes } from './routes/experiment-preparation-routes.js';
+import { AppError } from './errors/app-error.js';
 import { InMemoryExperimentFoundationExecutionBundleV2Repository } from './repositories/in-memory-experiment-foundation-execution-bundle-v2-repository.js';
 import { ExperimentFoundationAssetAuthoringV2Controller } from './controllers/experiment-foundation-asset-authoring-v2-controller.js';
 import { registerExperimentFoundationAssetAuthoringV2Routes } from './routes/experiment-foundation-asset-authoring-v2-routes.js';
@@ -289,7 +294,7 @@ import {
 import { PaperImplementationExperimentV2HeadService } from './services/paper-implementation-experiment-v2-head-service.js';
 import { PaperImplementationAgentActionsV2Service } from './services/paper-implementation-agent-actions-v2-service.js';
 import { PaperImplementationCycleReadinessV2Service } from './services/paper-implementation-cycle-readiness-v2-service.js';
-import { PaperImplementationExperimentLineageV2Service } from './services/paper-implementation-experiment-lineage-v2-service.js';
+import { PaperImplementationExperimentLineageV2Service, isEffectiveHead } from './services/paper-implementation-experiment-lineage-v2-service.js';
 import { PaperImplementationSemanticCandidateV2Service } from './services/paper-implementation-semantic-candidate-v2-service.js';
 import { PaperImplementationSemanticEmbeddingV2Adapter } from './services/paper-implementation-semantic-embedding-v2-adapter.js';
 import { PaperImplementationSemanticV2Service } from './services/paper-implementation-semantic-v2-service.js';
@@ -477,6 +482,7 @@ export type BuildAppOptions = {
   experimentFoundationV2PromotionEnabled?: () => boolean;
   experimentFoundationV2ExplorationSpecEnabled?: () => boolean;
   experimentFoundationV2ExecutionAuthorizationEnabled?: () => boolean;
+  paperImplementationExperimentContinuityEnabled?: () => boolean;
   backgroundWorkEnabled?: boolean;
   paperImplementationBridgeService?: TopicSelectionPaperProjectBridgeHandoffProvider;
   paperImplementationPromotionInputReader?: PaperImplementationTopicScopeReader;
@@ -538,6 +544,8 @@ export function resolveTitleCardManagementStoreConfig(): {
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const backgroundWorkEnabled = options.backgroundWorkEnabled ?? true;
+  const experimentContinuityEnabled = options.paperImplementationExperimentContinuityEnabled?.()
+    ?? parseExperimentV2BooleanEnvironmentVariable('PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED');
   const experimentV2AdmissionEnabled =
     options.paperImplementationExperimentV2AdmissionEnabled?.()
     ?? isPaperImplementationExperimentV2AdmissionEnabled();
@@ -736,6 +744,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     && options.paperImplementationCycleReadinessV2Repository === undefined
     && options.paperImplementationEvidenceV2Repository === undefined
     && options.experimentFoundationScientificValidationV2Repository === undefined;
+  if (experimentContinuityEnabled && (!hasDefaultDurableExperimentV2Composition || !experimentV2AdmissionEnabled || !experimentV2AssetAuthoringEnabled)) {
+    throw new Error('Experiment continuity requires durable PI/EF repositories and v2 admission/asset authoring capabilities.');
+  }
   const paperImplementationWorkOrderRepository = options.paperImplementationWorkOrderRepository
     ?? createPaperImplementationWorkOrderRepository(storeConfig.paperImplementationStrategy);
   const closedCycleSnapshotReader = {
@@ -905,9 +916,26 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const unavailableRealProviderDependency = async (): Promise<never> => {
     throw new Error('M7 real-provider dependency is not configured.');
   };
+  const canStartPreparationSource: NonNullable<ConstructorParameters<typeof ExperimentFoundationRealProviderIntakeV2Service>[0]['canStartSource']> = async (input) => {
+    const bundle = await paperImplementationExperimentSpineV2Repository.findRevisionBundle(input.branch_id, input.work_order_revision_id);
+    const snapshot = bundle?.revision.work_order_revision;
+    const binding = snapshot?.work_order_schema_version === 'v2' ? snapshot.preparation_binding : undefined;
+    if (!binding) return true;
+    if (!experimentContinuityEnabled || !experimentPreparationService) return false;
+    try {
+      const receipt = await experimentPreparationService.get(input.implementation_project_id, input.validation_cycle_id, binding.preparation_id);
+      if (receipt.completed_revision_id !== input.work_order_revision_id || receipt.completed_branch_id !== input.branch_id
+        || binding.confirmation_record_id !== receipt.confirmation_record_id || binding.preview_hash !== receipt.preview.preview_hash
+        || binding.source_hash !== receipt.preview.source_hash) return false;
+      await experimentPreparationService.assertExecutionSource(receipt);
+      const branch = await paperImplementationExperimentSpineV2Repository.findBranch(input.implementation_project_id, input.validation_cycle_id, receipt.branch_key);
+      return branch?.current_admitted_revision_id === receipt.completed_revision_id;
+    } catch (error) { if (error instanceof AppError) return false; throw error; }
+  };
   const experimentFoundationRealProviderIntakeV2Service =
     new ExperimentFoundationRealProviderIntakeV2Service({
       repository: experimentFoundationExecutionV2Repository,
+      canStartSource: canStartPreparationSource,
       cycleClosureLookup: paperImplementationValidationCycleClosureV2Repository,
       executionBundleResolver: experimentFoundationV2ExecutionBundleResolver ?? {
         resolveActiveReadyExact: unavailableRealProviderDependency,
@@ -929,13 +957,18 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     new ExperimentFoundationRealProviderV2Controller(
       experimentFoundationRealProviderIntakeV2Service,
     );
+  const experimentFoundationProviderCommandV2Worker = new ExperimentFoundationProviderCommandV2Worker({
+    repository: experimentFoundationExecutionV2Repository,
+    transport: new DeterministicFakeAliyunPaiDlcTransport(),
+  });
   const experimentFoundationProviderCommandV2Scheduler =
     hasDefaultDurableExperimentV2Composition
       ? new ExperimentFoundationProviderCommandV2Scheduler(
-        new ExperimentFoundationProviderCommandV2Worker({
-          repository: experimentFoundationExecutionV2Repository,
-          transport: new DeterministicFakeAliyunPaiDlcTransport(),
-        }),
+        { async drainUntilIdle(options) {
+          try { await experimentPreparationService?.drainPending(); }
+          catch (error) { app.log.error({ err: error }, 'experiment preparation local recovery failed'); }
+          return experimentFoundationProviderCommandV2Worker.drainUntilIdle(options);
+        } },
         {
           onError: (error) => app.log.error(
             { err: error },
@@ -957,6 +990,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           executionBundleResolver: experimentFoundationV2ExecutionBundleResolver,
           profileResolver: hfJobs.profileResolver,
           controlDrainEnabled: () => experimentV2RealProviderControlDrainEnabled,
+          canSubmitSource: (attempt) => canStartPreparationSource({ implementation_project_id: attempt.implementation_project_id,
+            validation_cycle_id: attempt.validation_cycle_id, branch_id: attempt.external_pi_branch_id,
+            work_order_revision_id: attempt.external_pi_work_order_revision_id }),
           scientificSourcePreparationService: experimentV2ScientificValidationEnabled
             ? new ExperimentFoundationScientificSourcePreparationServiceV1({
               protocolResolver: (runId) => (
@@ -995,6 +1031,30 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       ),
       cycleClosureLookup: paperImplementationValidationCycleClosureV2Repository,
     });
+  const experimentPreparationService = hasDefaultDurableExperimentV2Composition
+    ? new ExperimentPreparationService({
+      repository: new PrismaExperimentPreparationRepository(getPrismaClient()),
+      materializer: new ExperimentPreparationMaterializer({ assets: experimentFoundationV2Service,
+        assetRepository: experimentFoundationV2Repository, bundles: experimentFoundationAssetAuthoringV2BundleService }),
+      admission: paperImplementationExperimentV2AdmissionService,
+      enabled: () => experimentContinuityEnabled,
+      async startWhenReady(receipt) {
+        const lineage = await paperImplementationExperimentLineageV2Repository.findProjectSemanticLineageSnapshot(receipt.implementation_project_id);
+        const cycle = lineage?.cycle_lineages.find((item) => item.validation_cycle_id === receipt.validation_cycle_id);
+        if (cycle?.closure.closed) return;
+        const branch = cycle?.branches.find((candidate) => candidate.branch_id === receipt.completed_branch_id);
+        if (!branch || branch.current_admitted_revision_id !== receipt.completed_revision_id) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Preparation is no longer the branch head.', { reason_code: 'PREPARATION_HEAD_DRIFT' });
+        const run = branch.head_run;
+        if (!isEffectiveHead(branch, run)) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Waiting for the existing materialization relay.', { reason_code: 'EXPERIMENT_MATERIALIZATION_PENDING' });
+        // Accepted intent covers the initial batch only; failures/cancellation never cause automatic retries.
+        if (run.attempts.length) return;
+        try { await experimentFoundationRealProviderIntakeV2Service.start(run.run_id, `preparation:${receipt.preparation_id}:initial`); }
+        catch (error) {
+          if (error && typeof error === 'object' && 'reasonCode' in error) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'HF execution is blocked.', { reason_code: String(error.reasonCode) });
+          throw error;
+        }
+      },
+    }) : null;
   const paperImplementationExplorationAttachmentV2Service =
     new PaperImplementationExplorationAttachmentV2Service({
       specReader: experimentFoundationExplorationSpecV2Repository,
@@ -1047,6 +1107,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       new PaperImplementationAgentActionsV2Service({
         readiness: paperImplementationCycleReadinessV2Service,
         lineage: paperImplementationExperimentLineageV2Service,
+        executionCapability: (runId) => experimentFoundationRealProviderIntakeV2Service.inspectStart(runId),
+        simulationEnabled: () => hasDefaultDurableExperimentV2Composition && experimentV2WorkflowSimulationEnabled,
       }),
     );
   const paperImplementationExperimentV2Controller =
@@ -1878,11 +1940,25 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       experimentLineageRepository: paperImplementationExperimentLineageV2Repository,
       experimentSpineRepository: paperImplementationExperimentSpineV2Repository,
       scientificValidationRepository: experimentFoundationScientificValidationV2Repository,
+      executionCapability: (runId) => experimentFoundationRealProviderIntakeV2Service.inspectStart(runId),
+      async supportsEnvelope(bundle) {
+        const snapshot = bundle.revision.work_order_revision;
+        const target = snapshot.asset_dependencies.find((ref) => ref.asset_type === 'EvaluationProtocol');
+        if (!target || snapshot.work_order_schema_version !== 'v2') return false;
+        try {
+          const result = await experimentFoundationV2Service.revalidateReadiness({ target,
+            readiness_attestation_id: snapshot.readiness_attestation_id,
+            expected_dependencies: snapshot.asset_dependencies.filter((ref) => ref !== target) });
+          return result.attestation.status === 'passed' && result.attestation.attestation_hash === snapshot.readiness_attestation_hash
+            && result.attestation.qualification_snapshot.all_required_rules_supported;
+        } catch (error) { if (error instanceof AppError) return false; throw error; }
+      },
       closureReader: closedCycleSnapshotReader,
       resultClaimDossierRepository: paperImplementationResultClaimDossierRepository,
     });
   const paperImplementationScientificContinuationService =
     new PaperImplementationScientificContinuationService({
+      preparations: experimentPreparationService,
       ownerStateReader: paperImplementationScientificContinuationOwnerStateReader,
       coordinator: paperImplementationRunCoordinatorService,
     });
@@ -2259,6 +2335,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         runtimeTelemetry: paperImplementationRuntimeTelemetryService,
       },
     );
+    await registerExperimentPreparationRoutes(instance, experimentPreparationService, () => experimentContinuityEnabled);
     await registerPaperImplementationExperimentV2Routes(
       instance,
       paperImplementationExperimentV2Controller,
@@ -2996,6 +3073,7 @@ function isExplorationAttachmentRepository(
 }
 
 type ExperimentV2BooleanEnvironmentVariable =
+  | 'PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED'
   | 'PAPER_IMPLEMENTATION_EXPERIMENT_V2_ADMISSION_ENABLED'
   | 'PAPER_IMPLEMENTATION_EXPERIMENT_V2_EXPLORATION_ATTACHMENT_ENABLED'
   | 'PAPER_IMPLEMENTATION_EXPERIMENT_V2_CUTOVER_COMMITTED'

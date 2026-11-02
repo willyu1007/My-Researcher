@@ -23,6 +23,7 @@ export interface ScientificContinuationExperimentState {
   branch_id: string | null;
   work_order_revision_id: string | null;
   supported_envelope: boolean | null;
+  execution_capability?: { available: boolean; reason_code: string | null };
   run_id: string | null;
   cell_count: number;
   attempt_count: number;
@@ -360,13 +361,13 @@ export function resolvePaperImplementationScientificContinuationStage(
       semantic_stage: 'experiment_specification',
       next_action: {
         action: 'resolve_blocker',
-        description: 'Use the current D-19 exact two-cell envelope or implement a separately governed envelope extension.',
+        description: 'Resolve the exact EF protocol, readiness and two-cell executable plan before continuing.',
         requires_paid_authorization: false,
         requires_human_confirmation: false,
       },
       blocker: {
         code: 'UNSUPPORTED_EXPERIMENT_ENVELOPE',
-        message: 'T-139 v1 supports only the existing D-19 dependency shape and exactly two executable cells.',
+        message: 'The exact protocol or executable two-cell plan is unsupported or no longer ready.',
         source: 'continuation',
         retryable: false,
       },
@@ -393,16 +394,24 @@ export function resolvePaperImplementationScientificContinuationStage(
   }
 
   if (experiment.attempt_count === 0) {
+    const capability = experiment.execution_capability;
+    const authorizationRequired = !capability || (capability.reason_code?.startsWith('EXECUTION_AUTHORIZATION_') ?? false);
     return resolution(state, {
-      status: 'waiting_for_paid_execution_authorization',
+      status: authorizationRequired ? 'waiting_for_paid_execution_authorization' : 'blocked',
       semantic_stage: 'paid_execution',
       next_action: {
-        action: 'authorize_paid_execution',
-        description: 'Authorize one real PAI execution through the existing credential-and-cost-gated API.',
-        requires_paid_authorization: true,
+        action: authorizationRequired ? 'authorize_paid_execution' : 'resolve_blocker',
+        description: capability?.available
+          ? 'Start HF through the existing API, or continue an accepted preparation with run_when_ready intent.'
+          : 'Resolve the current HF capability and standing cost authorization through the existing API.',
+        requires_paid_authorization: authorizationRequired,
         requires_human_confirmation: false,
       },
-      blocker: null,
+      blocker: capability ? {
+        code: capability.reason_code ?? 'HF_EXECUTION_REQUIRES_EXPLICIT_START',
+        message: capability.available ? 'The batch is eligible; an explicit execution command or accepted run_when_ready intent is required.' : 'The HF batch cannot start under the current capability and authorization.',
+        source: 'provider', retryable: false,
+      } : null,
     });
   }
   if (experiment.active_attempt_count > 0) {

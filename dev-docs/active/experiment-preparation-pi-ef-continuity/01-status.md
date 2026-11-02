@@ -5,13 +5,13 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 1 approved; Phase 2 accepted-design preparation implementation starting
-- Next step: Implement and verify Phase 2 preview/accept/recovery contracts and continuation capability alignment; no named-local or paid provider operation.
+- Current phase: Phase 2 implementation and verification complete; Phase 3 planning boundary
+- Next step: Review Phase 2 checkpoint, then concretize Phase 3 scientific finalization and interpretation recovery before implementation; current implementation authorization remains through Phase 2.
 - Blocker: none
 
 ## Done when
-- [ ] A1: 已接受的 PI 设计、待检验 assertion、验证周期和具体 v2 WorkOrder 之间有经核对的来源与版本映射；人工设计与 LLM 提案均经过相同的接受边界。
-- [ ] A2: 两单元模板能复用或准备实际所需资产、协议和执行包，给出可审阅预览；接受后生成现有权威对象，重复请求与中途恢复不产生重复效果，实质变化要求重新审阅。
+- [x] A1: 已接受的 PI 设计、待检验 assertion、验证周期和具体 v2 WorkOrder 之间有经核对的来源与版本映射；人工设计与 LLM 提案均经过相同的接受边界。
+- [x] A2: 两单元模板能复用或准备实际所需资产、协议和执行包，给出可审阅预览；接受后生成现有权威对象，重复请求与中途恢复不产生重复效果，实质变化要求重新审阅。
 - [ ] A3: PI 继续入口依据 EF 实际能力和 HF 授权状态推进；已收集输出可恢复地生成科学结果、完成整批验证并经唯一证据接收路径回流，不再被旧 D-19 数量规则阻断。
 - [ ] A4: 执行成功、协议合规和研究结论分别判定；缺依赖、版本漂移、来源不符、模拟输出、规则不支持及不完整批次均不能绕过保障；预算、取消和创建去重约束保持有效。
 - [ ] A5: 解释与收口复用既有 PI runtime 和接受机制；负结果、不确定结果、失败/取消及过时证据保留正确身份，Claim 强度与禁止过度声明随 Dossier 传递；不重复付费调用或推断新的研究/费用授权。

@@ -177,6 +177,11 @@ variables:
     required: false
     default: false
     description: Enable only immutable ExperimentFoundation v2 exploration-specification revision intake; this switch grants no execution or evidence authority and requires the committed v2 cutover.
+  PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED:
+    type: bool
+    required: false
+    default: false
+    description: Enable accepted PI experiment preparation and local recovery; requires durable PI/EF, v2 cutover, admission and asset authoring. Default off; grants no HF or LLM budget.
   EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED:
     type: bool
     required: false

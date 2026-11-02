@@ -83,6 +83,8 @@ function createService(options: {
     execution_mode?: 'simulation' | 'real_provider';
   }>;
   readiness?: ValidationCycleReadinessEvaluationV2;
+  executionCapability?: (runId: string) => Promise<{ available: boolean; reason_code: string | null }>;
+  simulationEnabled?: () => boolean;
 }) {
   const closure = options.closure ?? OPEN_CLOSURE;
   const repository = new InMemoryPaperImplementationExperimentLineageV2Repository({
@@ -139,6 +141,8 @@ function createService(options: {
     }],
   });
   return new PaperImplementationAgentActionsV2Service({
+    executionCapability: options.executionCapability,
+    simulationEnabled: options.simulationEnabled,
     lineage: new PaperImplementationExperimentLineageV2Service({ repository }),
     readiness: {
       async evaluate(validationCycleId) {
@@ -315,4 +319,13 @@ test('available actions preserve opaque A1 not-found semantics for project scope
       && error.reasonCode === 'VALIDATION_CYCLE_NOT_FOUND'
     ),
   );
+});
+
+test('capability-off hides new starts while retaining cancellation of an existing paid attempt', async () => {
+  const service = createService({ attempts: [{ execution_attempt_id: 'paid-active', lifecycle_state: 'running' }],
+    executionCapability: async () => ({ available: false, reason_code: 'EF_V2_REAL_PROVIDER_INTAKE_DISABLED' }),
+    simulationEnabled: () => false });
+  const result = await service.listValidationCycleAvailableActions(PROJECT_ID, CYCLE_ID);
+  assert.equal(result.actions.some((action) => action.action_kind.startsWith('start_')), false);
+  assert.ok(result.actions.some((action) => action.action_kind === 'cancel_execution_attempt' && action.path.endsWith('/real-provider-cancel')));
 });

@@ -1,0 +1,156 @@
+import { createHash } from 'node:crypto';
+import { canonicalizeExperimentV2Json } from './experiment-v2-canonical-hash.js';
+import {
+  experimentFoundationV2ChecksumManifestSnapshotV1Schema,
+  experimentFoundationV2DataPolicyDraftContentV1Schema,
+  type ExperimentFoundationV2ChecksumManifestSnapshotV1,
+  type ExperimentFoundationV2DataPolicyDraftContentV1,
+} from './experiment-foundation-v2-contracts.js';
+import { topicSelectionFunctionalRefSchema, type TopicSelectionFunctionalRef } from './topic-selection-control-plane-contracts.js';
+
+export interface PreparationDesign {
+  title: string;
+  objective: string;
+  scientific_intent: string;
+}
+export type PreparationSource = { kind: 'human_authored'; design: PreparationDesign } | {
+  kind: 'admitted_experiment_design'; runtime_artifact_id: string; artifact_hash: string; candidate_id: string;
+};
+export interface ExperimentPreparationIntent {
+  template_id: 'hf-ag-news-lora@v1';
+  branch_key: string;
+  source: PreparationSource;
+  assertion_refs: TopicSelectionFunctionalRef[];
+  execution_intent: 'prepare_only' | 'run_when_ready';
+  materials: {
+    ag_news_commit: string; qwen_commit: string; code_repo_id: string; code_commit: string; image_ref: string;
+    training_checksum_manifest: ExperimentFoundationV2ChecksumManifestSnapshotV1;
+    evaluation_checksum_manifest: ExperimentFoundationV2ChecksumManifestSnapshotV1;
+    data_policy: ExperimentFoundationV2DataPolicyDraftContentV1;
+  };
+  resources: { execution_flavor: 't4-small' | 'l4x1' | 'a10g-small'; timeout_seconds: number };
+}
+export interface ExperimentPreparationPreview {
+  implementation_project_id: string;
+  validation_cycle_id: string;
+  intent: ExperimentPreparationIntent;
+  design: PreparationDesign;
+  source_hash: string;
+  template_hash: string;
+  preview_hash: string;
+  limitations: string[];
+  semantic_plan: { hash: string; graph: Record<string, unknown> };
+}
+export interface AcceptExperimentPreparationRequest {
+  intent: ExperimentPreparationIntent;
+  expected_preview_hash: string;
+  business_idempotency_key: string;
+  confirmation_record_id: string;
+}
+export interface ExperimentPreparationBinding {
+  schema_version: 'preparation_binding@v1';
+  preparation_id: string;
+  confirmation_record_id: string;
+  preview_hash: string;
+  source_hash: string;
+  resolved_materials_hash: string;
+}
+export interface ExperimentPreparationReceipt {
+  preparation_id: string;
+  implementation_project_id: string;
+  validation_cycle_id: string;
+  branch_key: string;
+  business_idempotency_key: string;
+  command_hash: string;
+  confirmation_record_id: string;
+  preview: ExperimentPreparationPreview;
+  completed_branch_id: string | null;
+  completed_revision_id: string | null;
+  lease_owner: string | null;
+  lease_version: number;
+  lease_expires_at: string | null;
+  last_error_code: string | null;
+  accepted_at: string;
+}
+
+const text = { type: 'string', minLength: 1, maxLength: 4096 } as const;
+const hash = { type: 'string', pattern: '^sha256:[a-f0-9]{64}$' } as const;
+const commit = { type: 'string', pattern: '^[a-f0-9]{40}$' } as const;
+const designSchema = { type: 'object', additionalProperties: false,
+  required: ['title', 'objective', 'scientific_intent'],
+  properties: { title: text, objective: text, scientific_intent: text } } as const;
+export const experimentPreparationIntentSchema = {
+  type: 'object', additionalProperties: false,
+  required: ['template_id', 'branch_key', 'source', 'assertion_refs', 'execution_intent', 'materials', 'resources'],
+  properties: {
+    template_id: { const: 'hf-ag-news-lora@v1' },
+    branch_key: { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$' },
+    source: { anyOf: [
+      { type: 'object', additionalProperties: false, required: ['kind', 'design'],
+        properties: { kind: { const: 'human_authored' }, design: designSchema } },
+      { type: 'object', additionalProperties: false,
+        required: ['kind', 'runtime_artifact_id', 'artifact_hash', 'candidate_id'],
+        properties: { kind: { const: 'admitted_experiment_design' }, runtime_artifact_id: text,
+          artifact_hash: { type: 'string', pattern: '^(sha256:)?[a-f0-9]{64}$' }, candidate_id: text } },
+    ] },
+    assertion_refs: { type: 'array', minItems: 1, maxItems: 32, items: topicSelectionFunctionalRefSchema },
+    execution_intent: { enum: ['prepare_only', 'run_when_ready'] },
+    materials: { type: 'object', additionalProperties: false,
+      required: ['ag_news_commit', 'qwen_commit', 'code_repo_id', 'code_commit', 'image_ref',
+        'training_checksum_manifest', 'evaluation_checksum_manifest', 'data_policy'],
+      properties: { ag_news_commit: commit, qwen_commit: commit, code_commit: commit,
+        code_repo_id: { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9_.-]*/[a-zA-Z0-9][a-zA-Z0-9_.-]*$' },
+        image_ref: { type: 'string', pattern: '^\\S+@sha256:[a-f0-9]{64}$' },
+        training_checksum_manifest: experimentFoundationV2ChecksumManifestSnapshotV1Schema,
+        evaluation_checksum_manifest: experimentFoundationV2ChecksumManifestSnapshotV1Schema,
+        data_policy: experimentFoundationV2DataPolicyDraftContentV1Schema } },
+    resources: { type: 'object', additionalProperties: false, required: ['execution_flavor', 'timeout_seconds'],
+      properties: { execution_flavor: { enum: ['t4-small', 'l4x1', 'a10g-small'] },
+        timeout_seconds: { type: 'integer', minimum: 60, maximum: 14400 } } },
+  },
+} as const;
+export const experimentPreparationPreviewSchema = {
+  type: 'object', additionalProperties: false,
+  required: ['implementation_project_id', 'validation_cycle_id', 'intent', 'design', 'source_hash', 'template_hash', 'preview_hash', 'limitations', 'semantic_plan'],
+  properties: { implementation_project_id: text, validation_cycle_id: text, intent: experimentPreparationIntentSchema,
+    design: designSchema, source_hash: hash, template_hash: hash, preview_hash: hash,
+    limitations: { type: 'array', items: text }, semantic_plan: { type: 'object', additionalProperties: false,
+      required: ['hash', 'graph'], properties: { hash, graph: { type: 'object' } } } },
+} as const;
+export const acceptExperimentPreparationRequestSchema = {
+  type: 'object', additionalProperties: false,
+  required: ['intent', 'expected_preview_hash', 'business_idempotency_key', 'confirmation_record_id'],
+  properties: { intent: experimentPreparationIntentSchema, expected_preview_hash: hash,
+    business_idempotency_key: text, confirmation_record_id: text },
+} as const;
+export const experimentPreparationBindingSchema = {
+  type: 'object', additionalProperties: false,
+  required: ['schema_version', 'preparation_id', 'confirmation_record_id', 'preview_hash', 'source_hash', 'resolved_materials_hash'],
+  properties: { schema_version: { const: 'preparation_binding@v1' }, preparation_id: text,
+    confirmation_record_id: text, preview_hash: hash, source_hash: hash, resolved_materials_hash: hash },
+} as const;
+
+const nullableText = { anyOf: [text, { type: 'null' }] } as const;
+export const experimentPreparationReceiptSchema = {
+  type: 'object', additionalProperties: false,
+  required: ['preparation_id', 'implementation_project_id', 'validation_cycle_id', 'branch_key', 'business_idempotency_key',
+    'command_hash', 'confirmation_record_id', 'preview', 'completed_branch_id', 'completed_revision_id', 'lease_owner',
+    'lease_version', 'lease_expires_at', 'last_error_code', 'accepted_at'],
+  properties: { preparation_id: text, implementation_project_id: text, validation_cycle_id: text, branch_key: text,
+    business_idempotency_key: text, command_hash: hash, confirmation_record_id: text, preview: experimentPreparationPreviewSchema,
+    completed_branch_id: nullableText, completed_revision_id: nullableText, lease_owner: nullableText,
+    lease_version: { type: 'integer', minimum: 0 }, lease_expires_at: nullableText, last_error_code: nullableText, accepted_at: text },
+} as const;
+export const experimentPreparationOutcomeSchema = {
+  type: 'object', additionalProperties: false, required: ['preparation', 'blocker'], properties: {
+    preparation: experimentPreparationReceiptSchema,
+    blocker: { anyOf: [{ type: 'null' }, { type: 'object', additionalProperties: false, required: ['code', 'retryable'],
+      properties: { code: text, retryable: { type: 'boolean' } } }] },
+  },
+} as const;
+
+export function hashExperimentPreparation(value: unknown): string {
+  return `sha256:${createHash('sha256').update(canonicalizeExperimentV2Json({
+    hash_profile: 'pi-experiment-preparation-json@v1', content: value,
+  }), 'utf8').digest('hex')}`;
+}

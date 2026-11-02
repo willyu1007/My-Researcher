@@ -28,6 +28,7 @@ import { findForbiddenNestedField } from './experiment-v2-route-validation.js';
 // derive and persist, so Fastify must reject them before its AJV configuration
 // can silently remove unknown properties.
 const callerAuthoredAuthorityFields = new Set([
+  'preparation_binding',
   'approved_plan_hash',
   'attestation_hash',
   'branch_frame_hash',

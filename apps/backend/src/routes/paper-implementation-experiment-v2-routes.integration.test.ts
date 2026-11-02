@@ -490,6 +490,15 @@ test('v2 admission route rejects caller-authored authority fields before the ser
 
   assert.equal(nestedResponse.statusCode, 400);
   assert.equal(calls, 0);
+  const boundRequest = executableRequestFixture();
+  if (boundRequest.work_order_revision.work_order_schema_version !== 'v2') throw new Error('v2 fixture required');
+  boundRequest.work_order_revision.preparation_binding = { schema_version: 'preparation_binding@v1',
+    preparation_id: 'forged', confirmation_record_id: 'unreviewed', preview_hash: HASH, source_hash: HASH, resolved_materials_hash: HASH };
+  const forgedBinding = await app.inject({ method: 'POST',
+    url: '/paper-implementation/projects/project-1/validation-cycles/cycle-1/experiment-work-orders/v2/admissions', payload: boundRequest });
+  assert.equal(forgedBinding.statusCode, 400);
+  assert.equal(calls, 0);
+
   await app.close();
 });
 

@@ -184,3 +184,12 @@ test('blank owner root fails before owner or coordinator access', async () => {
   assert.equal(reader.reads, 0);
   assert.equal(coordinator.advances.length, 0);
 });
+
+test('an exact Cycle continuation never advances an unrelated project coordinator lane', async () => {
+  const coordinator = countingCoordinator();
+  const service = new PaperImplementationScientificContinuationService({ coordinator,
+    ownerStateReader: sequenceReader([ownerState({ coordinator_runs: [{ coordinator_run_id: 'other-cycle-lane', lane_id: 'experiment', run_status: 'created' }] })]) });
+  const result = await service.continue({ implementation_project_id: PROJECT_ID, validation_cycle_id: 'validation_cycle_001' });
+  assert.equal(coordinator.advances.length, 0);
+  assert.equal(result.effects.llm_lane_id, null);
+});

@@ -67,6 +67,7 @@ function readerOptions(overrides: {
   packets?: Packets;
   claims?: Claims;
   dossiers?: Dossiers;
+  staleHead?: boolean;
 } = {}): PaperImplementationScientificContinuationOwnerStateReaderOptions {
   const project = overrides.project === undefined
     ? ({
@@ -115,8 +116,13 @@ function readerOptions(overrides: {
           branches: [{
             branch_id: 'branch_001',
             current_admitted_revision_id: 'revision_001',
+            current_admitted_revision_hash: 'hash_001', current_admitted_revision_sequence: 1,
+            head_revision_id: overrides.staleHead ? 'revision_older' : 'revision_001', head_revision_sequence: 1,
+            head_run_id: 'run_001', head_run_manifest_hash: 'manifest_001',
             head_run: {
-              run_id: 'run_001',
+              run_id: 'run_001', head_acknowledged: true, run_manifest_hash: 'manifest_001',
+              external_pi_branch_id: 'branch_001', external_pi_work_order_revision_id: 'revision_001',
+              external_pi_work_order_revision_hash: 'hash_001', external_pi_revision_sequence: 1,
               cells: [
                 { run_cell_id: 'cell_001' },
                 { run_cell_id: 'cell_002' },
@@ -279,4 +285,25 @@ test('owner reader never treats a historical Cycle Dossier as the current termin
   assert.equal(state.claim_id, null);
   assert.equal(state.dossier_id, null);
   assert.equal(state.dossier_status, null);
+});
+
+
+test('HF two-cell preparation is not rejected by the historical D-19 dependency census', async () => {
+  const options = readerOptions();
+  const original = await options.experimentSpineRepository.findRevisionBundle('branch_001', 'revision_001');
+  if (!original) throw new Error('test revision missing');
+  const bundle = structuredClone(original);
+  bundle.revision.work_order_revision.asset_dependencies = assetDependencies().filter((ref) =>
+    ref.asset_type !== 'MetricDefinition' || ref.logical_id === 'metricdefinition_1');
+  bundle.revision.work_order_revision.asset_dependencies = bundle.revision.work_order_revision.asset_dependencies.filter((ref) =>
+    ref.asset_type !== 'DataPolicy' || ref.logical_id === 'datapolicy_1');
+  const state = await new PaperImplementationScientificContinuationOwnerStateReader(readerOptions({ revisionBundle: bundle })).read(PROJECT_ID);
+  assert.equal(state.experiment?.supported_envelope, true);
+});
+
+test('a previous revision head cannot supply Run/results while the current preparation awaits relay', async () => {
+  const state = await new PaperImplementationScientificContinuationOwnerStateReader(readerOptions({ staleHead: true })).read(PROJECT_ID);
+  assert.equal(state.experiment?.work_order_revision_id, 'revision_001');
+  assert.equal(state.experiment?.run_id, null);
+  assert.deepEqual(state.experiment?.scientific_result_ids, []);
 });

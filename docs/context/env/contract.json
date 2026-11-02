@@ -825,6 +825,23 @@
       "secret_ref": null,
       "state": "active",
       "type": "string"
+    },
+    "PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED": {
+      "default": false,
+      "deprecate_after": null,
+      "description": "Enable accepted PI experiment preparation and local recovery; requires durable PI/EF, v2 cutover, admission and asset authoring. Default off; grants no HF or LLM budget.",
+      "legacy": {
+        "deprecated": false,
+        "replaced_by": null
+      },
+      "migration": null,
+      "replacement": null,
+      "required": false,
+      "scopes": null,
+      "secret": false,
+      "secret_ref": null,
+      "state": "active",
+      "type": "bool"
     }
   }
 }

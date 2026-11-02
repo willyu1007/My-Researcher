@@ -1,3 +1,4 @@
+import type { PreparationCompletion } from '../repositories/experiment-preparation.repository.js';
 import { randomUUID } from 'node:crypto';
 
 import {
@@ -189,6 +190,9 @@ export class PaperImplementationExperimentV2AdmissionService {
         reason_code: 'PI_EXPERIMENT_V2_ADMISSION_DISABLED',
       });
     }
+    if (input.request.work_order_revision.work_order_schema_version === 'v2' && input.request.work_order_revision.preparation_binding) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'Preparation binding is server-owned.');
+    }
     try {
       return await this.admitEnabled(input);
     } catch (error) {
@@ -197,6 +201,16 @@ export class PaperImplementationExperimentV2AdmissionService {
       }
       throw error;
     }
+  }
+
+  async admitPrepared(input: PaperImplementationExperimentV2AdmissionInput, completion: PreparationCompletion) {
+    this.assertAdmissionEnabled();
+    const binding = input.request.work_order_revision.work_order_schema_version === 'v2'
+      ? input.request.work_order_revision.preparation_binding : undefined;
+    if (!binding || binding.preparation_id !== completion.preparation_id || binding.source_hash !== completion.source_hash) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Preparation completion and source binding differ.');
+    }
+    return this.admitEnabled(input, undefined, completion);
   }
 
   async replayExplorationAttachment(
@@ -280,7 +294,12 @@ export class PaperImplementationExperimentV2AdmissionService {
   private async admitEnabled(
     input: PaperImplementationExperimentV2AdmissionInput,
     explorationAttachment?: PaperImplementationExplorationAttachmentV2AdmissionInput,
+    preparationCompletion?: PreparationCompletion,
   ): Promise<PaperImplementationExperimentV2AdmissionResponse> {
+    if (input.request.work_order_revision.work_order_schema_version === 'v2'
+      && input.request.work_order_revision.preparation_binding && !preparationCompletion) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'Preparation binding is server-owned.');
+    }
     this.assertServerActor(input.admitted_by);
 
     const resolvedScope = await this.scopeReader.resolveExactScope(
@@ -481,6 +500,7 @@ export class PaperImplementationExperimentV2AdmissionService {
     };
 
     const stored = await this.repository.commitAdmission({
+      preparation_completion: preparationCompletion,
       expected_branch_state_version: existingBranch?.state_version ?? null,
       branch,
       revision,
