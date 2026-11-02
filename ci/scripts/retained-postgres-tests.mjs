@@ -42,7 +42,11 @@ const groups = {
   t153_p5: {
     environmentPrefix: 'T153_PRODUCT_HTTP',
     marker: 't153-product-http-disposable',
-    files: ['routes/topic-selection-v1b-routes.integration.test.ts'],
+    files: [
+      'routes/topic-selection-v1b-routes.integration.test.ts',
+      'routes/title-card-management.routes.integration.test.ts',
+      'routes/paper-implementation-runtime-routes.integration.test.ts',
+    ],
   },
   packb: {
     environmentPrefix: 'EXPERIMENT_FOUNDATION_PACKB',
@@ -161,12 +165,27 @@ try {
           IF names IS NOT NULL THEN EXECUTE 'TRUNCATE TABLE ' || names || ' RESTART IDENTITY CASCADE'; END IF;
         END $$;`]);
       const logFile = path.join(artifacts, `${prefix}-${path.basename(file)}.tap`);
-      const command = await run('pnpm', ['exec', 'node', '--test', '--test-reporter=tap', '--import', 'tsx', `src/${file}`], env, backend)
+      // This mixed file also declares paid canaries. Select only its retained DB lane;
+      // the default suite still discovers every case; preserve the exact selection and raw counts.
+      const selectedCase = file === 'routes/paper-implementation-runtime-routes.integration.test.ts'
+        ? 'T-114 Prisma runtime HTTP smoke persists P1 runtime and admission rows' : null;
+      const escapePattern = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const pattern = selectedCase ? [`--test-name-pattern=^${escapePattern(selectedCase)}$`] : [];
+      const fileEnv = selectedCase ? { ...env, T114_RUNTIME_PRISMA_SMOKE: '1' } : env;
+      const command = await run('pnpm', ['exec', 'node', '--test', '--test-reporter=tap', ...pattern, '--import', 'tsx', `src/${file}`], fileEnv, backend)
         .then((output) => ({ output, exitCode: 0 }), (error) => ({ output: error.output ?? String(error), exitCode: error.exitCode ?? 1 }));
       const { output } = command;
       await writeFile(logFile, output);
       const count = (name) => Number(output.match(new RegExp(`^# ${name} (\\d+)$`, 'm'))?.[1] ?? NaN);
       const executed = { file, exit_code: command.exitCode, tests: count('tests'), passed: count('pass'), failed: count('fail'), skipped: count('skipped') };
+      if (selectedCase) {
+        const raw = { tests: executed.tests, passed: executed.passed, failed: executed.failed, skipped: executed.skipped };
+        const passed = raw.tests > 0 && raw.passed === 1 && raw.failed === 0
+          && raw.skipped === raw.tests - 1
+          && new RegExp(`^ok [0-9]+ - ${escapePattern(selectedCase)}$`, 'm').test(output);
+        Object.assign(executed, { selected_case: selectedCase, raw,
+          tests: 1, passed: passed ? 1 : 0, failed: passed ? 0 : 1, skipped: 0 });
+      }
       (result.files ??= []).push(executed);
       if (executed.exit_code !== 0 || !executed.tests || executed.passed !== executed.tests || executed.failed !== 0 || executed.skipped !== 0) {
         result.status = 'failed';

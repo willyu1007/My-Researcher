@@ -8,7 +8,7 @@
 | 入口 | 执行范围与证据能力 |
 | --- | --- |
 | `pnpm test` | shared 与 backend 的全部现存 `*.test.ts`；不通过 skip、改名或 discovery 排除来隐藏退出矩阵。默认隔离产品凭据。条件项必须另外核对。 |
-| `pnpm test:postgres -- --image pgvector/pgvector:pg16` | CI 同款镜像；5 类自有随机数据库，21 文件、60 项原生检查，零跳过门禁；含完整选题 HTTP、应用重建、回读和重放。nonce/COMMENT 校验后才清理，每文件隔离业务数据。受控 CLI/HF/LLM 回复不是真实供应商验收。 |
+| `pnpm test:postgres -- --image pgvector/pgvector:pg16` | CI 同款镜像；5 类自有随机数据库，23 文件、62 项原生检查，零跳过门禁；含完整选题 HTTP、应用重建、回读和重放。nonce/COMMENT 校验后才清理，每文件隔离业务数据。含 title-card Prisma 回读及 P1 runtime/admission 的 Prisma HTTP。混合 runtime 文件只精确选中该数据库 case，原始计数/目标另存；其余声明仍由默认入口发现，费用 canary 不在 native 范围。受控 CLI/HF/LLM 回复不是真实供应商验收。 |
 | `pnpm ci:prisma-smoke` | 在调用方明确提供的一次性数据库中建 schema、重放迁移、执行默认 backend、删除 schema；不代表其所有业务断言都使用 Prisma。原生事务依据上一入口。 |
 | `pnpm ci:prisma-drift` | 必须指定一次性 shadow DB；迁移重放与 Prisma schema 无漂移。 |
 | `python3 -B -m unittest discover -s workloads/hf-ag-news-lora-canary -p test_entrypoint.py` | 原 6 项 stdlib 评测：seed/split、标签、整数 ppm、绑定、canonical bytes、合成 fixture。CI 显式运行；不进行模型训练或真实测量。 |
@@ -16,7 +16,7 @@
 | 两个 process matrix checker、slot manifest exporter `--check` | 词汇/场景归属/绑定一致性；不把源码扫描、快照或类型检查当成业务验收。默认只跑必要一致性，显式 self-test 不复制业务矩阵。 |
 
 CI 保留原 4 jobs、runner、镜像、checkout/install/cache 及发布策略。backend job 增加 shared、Python 和原生数据库核心。
-默认 suite 与 Prisma wrapper 重复的 backend 次数单列；native 60 项与默认的条件注册/部分内存路径也有重叠，不能相加宣称独立行为数。
+默认 suite 与 Prisma wrapper 重复的 backend 次数单列；native 62 项与默认的条件注册/部分内存路径也有重叠，不能相加宣称独立行为数。
 
 ## 保留的 41 类行为
 
