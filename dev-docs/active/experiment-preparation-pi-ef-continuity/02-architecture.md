@@ -160,7 +160,7 @@ The user confirmed explicit interpretation activation and the one-request policy
 - Phase 2 持久化增量为 `PaperImplementationExperimentPreparationReceipt`，migration `20261102090000_add_experiment_preparation_receipt`；含业务键/确认/完成 revision 唯一约束、项目/Cycle 与确认范围 FK、完成 branch/revision FK、lease 和完成形态 CHECK。全迁移链在一次性 PostgreSQL 17 重放，shadow drift 为零。Phase 3 invocation receipt 已在 migration `20261102140000_add_scientific_interpretation_invocation_receipt` 和 DB context 配对，含 scoped FK/unique/CHECK 与 exact owner indexes；同样仅在隔离 PostgreSQL 重放验证，named-local 尚未 apply。两类 receipt 均不存推导业务阶段。
 - 新准备 binding 存在现有 WorkOrder JSON snapshot，旧记录缺字段时 canonical bytes/hash 保持原样。shared schemas、存取校验、服务端 hash、事件消费者、OpenAPI 与客户端必须成对升级；不能让新字段被 AJV 丢弃后仍报告接受成功。
 - 新总开关 `PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED` 默认 false，控制新准备、本地收尾和 T-156 显式解释的新效果；完成历史仍可读取，原 relay/control 独立。启用要求 durable PI/EF composition、所需新表和 T-154 已有能力就绪；禁用不读取秘密、不创建新效果，现有 HF intake/control/scientific flags 仍各自约束。
-- 关停自动化不撤销已接受设计或抹去历史；HF 作业与预算按原控制入口处理。新记录已落库后，完整退回不认识新 snapshot/receipt 的旧二进制并不安全：优先关新开关并保留配对 reader/migration，不做破坏性 down migration。
+- 关停自动化不撤销已接受设计或抹去历史；GET 按 project/Cycle 读取已有回执，accept 精确匹配已完成命令可重用，completed resume/advance 不再触发 HF start。新接受及 pending 物化仍在领取 lease/写入前拒绝；HF 作业与预算按原控制入口处理。新记录已落库后，完整退回不认识新 snapshot/receipt 的旧二进制并不安全：优先关新开关并保留配对 reader/migration，不做破坏性 down migration。
 - 旧 v1/PAI 历史读取/校验与旧无 preparation binding 的精确请求为有界兼容；它们不获新准备审阅资格。T-139 的 D-19 数量限制与 PAI 提示在 Phase 2 被实际 EF readiness/HF 授权读取取代；其其余历史结果不被扩大为本任务写作链验收。
 - UI 继续使用 `ui/styles/ui.css` 与 `data-ui`；不重建旧 renderer styles，不扩展通用工作台。
 - 目标环境仍为 named-local；T-154 的原有 provider/部署项保持其 owner。本任务 Phase 5 验收上述配对升级、增量恢复和客户端路径，既有环境检查在本任务结束前关闭。

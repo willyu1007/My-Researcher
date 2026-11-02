@@ -41,7 +41,6 @@ export class ExperimentPreparationService {
     return { ...body, preview_hash: hashExperimentPreparation(body) };
   }
   async accept(project: string, cycle: string, request: AcceptExperimentPreparationRequest) {
-    this.assertEnabled();
     if (!acceptValidator(request)) throw invalid('Invalid preparation acceptance.');
     const existing = await this.options.repository.findByBusinessKey(project, cycle, request.intent.branch_key, request.business_idempotency_key);
     if (existing) {
@@ -49,13 +48,13 @@ export class ExperimentPreparationService {
         || hashExperimentPreparation(existing.preview.intent) !== hashExperimentPreparation(request.intent)) throw blocked('PREPARATION_IDEMPOTENCY_CONFLICT');
       return this.resume(project, cycle, existing.preparation_id);
     }
+    this.assertEnabled();
     const preview = await this.preview(project, cycle, request.intent);
     if (preview.preview_hash !== request.expected_preview_hash) throw blocked('PREPARATION_PREVIEW_STALE');
     const receipt = await this.options.repository.accept(preview, request.business_idempotency_key, request.confirmation_record_id);
     return this.resume(project, cycle, receipt.preparation_id);
   }
   async get(project: string, cycle: string, id: string) {
-    this.assertEnabled();
     const receipt = await this.options.repository.find(id);
     if (!receipt || receipt.implementation_project_id !== project || receipt.validation_cycle_id !== cycle) {
       throw new AppError(404, 'NOT_FOUND', 'Preparation not found in this project/cycle.');
@@ -63,9 +62,9 @@ export class ExperimentPreparationService {
     return receipt;
   }
   async resume(project: string, cycle: string, id: string) {
-    this.assertEnabled();
     const existing = await this.get(project, cycle, id);
     if (existing.completed_revision_id) return { preparation: existing, blocker: null };
+    this.assertEnabled();
     const receipt = await this.options.repository.claim(id, `preparation-worker:${randomUUID()}`, this.now());
     if (!receipt.lease_owner) throw blocked('PREPARATION_LEASE_CONFLICT');
     const completion: PreparationCompletion = { preparation_id: id, lease_owner: receipt.lease_owner,
@@ -99,6 +98,7 @@ export class ExperimentPreparationService {
   }
   async advance(project: string, cycle: string, id: string) {
     const result = await this.resume(project, cycle, id);
+    if (!this.options.enabled()) return result;
     if (!result.blocker && result.preparation.completed_revision_id
       && result.preparation.preview.intent.execution_intent === 'run_when_ready') {
       await this.options.startWhenReady?.(result.preparation);

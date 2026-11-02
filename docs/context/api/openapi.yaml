@@ -125,7 +125,7 @@ paths:
     post:
       operationId: acceptExperimentPreparation
       tags: [paper-implementation-experiments]
-      description: Default-off accepted preparation composition; requires durable PI/EF and paired migration. Preview and read are read-only. Acceptance creates no HF Attempt.
+      description: Requires durable PI/EF and paired migration. New acceptance and pending recovery require continuity enabled and create no HF Attempt. An identical completed command remains replayable when continuity is disabled.
       parameters:
         - { in: path, name: project, required: true, schema: { type: string, minLength: 1 } }
         - { in: path, name: cycle, required: true, schema: { type: string, minLength: 1 } }
@@ -147,7 +147,7 @@ paths:
     get:
       operationId: readExperimentPreparation
       tags: [paper-implementation-experiments]
-      description: Default-off accepted preparation composition; requires durable PI/EF and paired migration. Preview and read are read-only. Acceptance creates no HF Attempt.
+      description: Read a stored preparation receipt in its exact project and Cycle. Requires durable owners and paired migration; remains read-only and available when continuity is disabled.
       parameters:
         - { in: path, name: project, required: true, schema: { type: string, minLength: 1 } }
         - { in: path, name: cycle, required: true, schema: { type: string, minLength: 1 } }
@@ -159,6 +159,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ExperimentPreparationReceipt' }
         '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '409': { $ref: '#/components/responses/Conflict' }
 
   /paper-implementation/scientific-continuations:

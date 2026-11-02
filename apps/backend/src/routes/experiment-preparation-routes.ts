@@ -22,6 +22,7 @@ export async function registerExperimentPreparationRoutes(app: FastifyInstance, 
   const onRequest = async () => {
     if (!enabled() || !service) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Experiment preparation is disabled.', { reason_code: 'EXPERIMENT_CONTINUITY_DISABLED' });
   };
+  const onReadOrReplay = async () => { if (!service) await onRequest(); };
   const errorHandler = (error: Error, request: FastifyRequest, reply: FastifyReply) => {
     if (error instanceof AppError) return reply.status(error.statusCode).send({ error: { code: error.errorCode, message: error.message, details: error.details } });
     if ('statusCode' in error && typeof error.statusCode === 'number' && error.statusCode >= 400 && error.statusCode < 500) {
@@ -35,10 +36,12 @@ export async function registerExperimentPreparationRoutes(app: FastifyInstance, 
     preValidation: validateBeforeStripping(experimentPreparationIntentSchema),
   }, async (request) => service!.preview(request.params.project, request.params.cycle, request.body));
   app.post<{ Params: Scope; Body: AcceptExperimentPreparationRequest }>(base, {
-    onRequest, errorHandler, schema: { params: scopeSchema, body: acceptExperimentPreparationRequestSchema },
+    onRequest: onReadOrReplay, errorHandler, schema: { params: scopeSchema, body: acceptExperimentPreparationRequestSchema },
     preValidation: validateBeforeStripping(acceptExperimentPreparationRequestSchema),
   }, async (request, reply) => reply.code(201).send(await service!.accept(request.params.project, request.params.cycle, request.body)));
-  app.get<{ Params: Scope & { id: string } }>(`${base}/:id`, { onRequest, errorHandler,
+  // Stored receipts stay readable when new preparation effects are disabled.
+  app.get<{ Params: Scope & { id: string } }>(`${base}/:id`, {
+    onRequest: onReadOrReplay, errorHandler,
     schema: { params: { ...scopeSchema, required: ['project', 'cycle', 'id'] } },
   }, async (request) => service!.get(request.params.project, request.params.cycle, request.params.id));
 }

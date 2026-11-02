@@ -3,6 +3,8 @@ import { AppError } from '../errors/app-error.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
+import Fastify from 'fastify';
+import { registerExperimentPreparationRoutes } from '../routes/experiment-preparation-routes.js';
 import type { PrismaClient } from '@prisma/client';
 import { Ajv } from 'ajv';
 import { paperImplementationScientificContinuationResponseSchema } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-contracts';
@@ -73,7 +75,7 @@ import { PaperImplementationExperimentLineageV2Service } from './paper-implement
 const enabled = process.env.PAPER_IMPLEMENTATION_EXPERIMENT_PREPARATION_RELATIONAL_PRISMA === '1';
 const skip = enabled ? false : 'requires explicitly marked randomized disposable PostgreSQL';
 
-function compose(prisma: PrismaClient, fail?: () => void) {
+function compose(prisma: PrismaClient, fail?: () => void, enabled: () => boolean = () => true) {
   const assets = new PrismaExperimentFoundationV2Repository(prisma);
   const repository = new PrismaExperimentPreparationRepository(prisma);
   const admission = new PaperImplementationExperimentV2AdmissionService({
@@ -86,7 +88,8 @@ function compose(prisma: PrismaClient, fail?: () => void) {
         implementation_project_lifecycle_status: 'active', validation_cycle_lifecycle_status: 'admitted' } : null;
     } },
   });
-  return { repository, admission, service: new ExperimentPreparationService({ repository, admission, enabled: () => true,
+  return { repository, admission, service: new ExperimentPreparationService({ repository, admission, enabled,
+    startWhenReady: async () => { assert.ok(enabled(), 'disabled preparation cannot invoke the HF start callback'); },
     materializer: new ExperimentPreparationMaterializer({ assetRepository: assets, assets: new ExperimentFoundationV2Service(assets),
       bundles: new ExperimentFoundationExecutionBundleV2Service({ repository: new PrismaExperimentFoundationExecutionBundleV2Repository(prisma) }) }) }) };
 }
@@ -174,6 +177,10 @@ test('durable acceptance, admission rollback and restart converge on one source-
     await prisma.paperImplementationMotiveAssertion.update({ where: { id: intent.assertion_refs[0]!.ref_id }, data: { assertionText: 'Changed research assertion' } });
     assert.equal((await fresh.service.resume(project, cycle, pending.preparation_id)).blocker?.code, 'PREPARATION_SOURCE_DRIFT');
     assert.equal((await fresh.repository.find(pending.preparation_id))?.completed_revision_id, null);
+    const disabled = compose(prisma, undefined, () => false).service;
+    const pendingHistory = await disabled.get(project, cycle, pending.preparation_id);
+    await assert.rejects(disabled.resume(project, cycle, pending.preparation_id), /blocked/);
+    assert.equal((await disabled.get(project, cycle, pending.preparation_id)).lease_version, pendingHistory.lease_version);
   } finally { await prisma.$disconnect(); }
 });
 
@@ -240,13 +247,17 @@ test('a completed accepted preparation remains replayable after the Cycle closes
     const replay = await service.advance(project, cycle, accepted.preparation.preparation_id);
     assert.equal(replay.blocker, null);
     assert.equal(replay.preparation.completed_revision_id, accepted.preparation.completed_revision_id);
+    const disabled = compose(prisma, undefined, () => false).service;
+    assert.equal((await disabled.advance(project, cycle, accepted.preparation.preparation_id)).preparation.completed_revision_id,
+      accepted.preparation.completed_revision_id, 'a completed run_when_ready command replays without invoking HF start');
     await assert.rejects(service.assertExecutionSource(replay.preparation), /blocked/, 'closure still forbids a new first execution');
   } finally { await prisma.$disconnect(); }
 });
 
 async function readyScientificPreparation(prisma: PrismaClient, options: { finalize?: boolean; loraValue?: number } = {}) {
   const { project, cycle, intent } = await scope(prisma);
-  const { service } = compose(prisma);
+  let continuityEnabled = true;
+  const { service } = compose(prisma, undefined, () => continuityEnabled);
   const preview = await service.preview(project, cycle, intent);
   const reviewed = await confirmation(prisma, preview);
   const accepted = await service.accept(project, cycle, { intent, expected_preview_hash: preview.preview_hash,
@@ -283,7 +294,6 @@ async function readyScientificPreparation(prisma: PrismaClient, options: { final
   assert.equal((await relay().drainUntilIdle()).failures.length, 0);
   const reader = new PrismaExperimentScientificFinalizationReader(prisma,
     new PrismaPaperImplementationExperimentLineageV2Repository(prisma), pi);
-  let continuityEnabled = true;
   const invocations = new PrismaScientificInterpretationInvocationRepository(prisma);
   const context = new PaperImplementationScientificClosureContextService(closureRepository);
   const handoff = () => new PaperImplementationScientificHandoffReader({ invocations, context,
@@ -293,7 +303,7 @@ async function readyScientificPreparation(prisma: PrismaClient, options: { final
     packets: packetRepository, enabled: () => continuityEnabled });
   const finalizer = () => new ExperimentScientificFinalizationService({ reader, repository: scientificRepository,
     recoverClosedPacket: (scope) => packetMaterializer().recoverClosedCycle(scope.implementation_project_id, scope.validation_cycle_id),
-    scientific: new ExperimentFoundationV2ScientificValidationService({ repository: scientificRepository, enabled: () => true }), enabled: () => true });
+    scientific: new ExperimentFoundationV2ScientificValidationService({ repository: scientificRepository, enabled: () => true }), enabled: () => continuityEnabled });
   const prepId = accepted.preparation.preparation_id;
   const run = await reader.readPreparationRun(prepId);
   assert.equal((await finalizer().finalize(prepId)).blocker?.code, 'SCIENTIFIC_SOURCE_PENDING');
@@ -611,6 +621,28 @@ test('prepare_only explicitly run later recovers sealed scientific facts through
     assert.equal(deliveredState.scientific_handoff?.state, 'historical_complete');
     assert.equal(deliveredState.lineage.result_packet_id, packets[0]!.result_interpretation_packet_id);
     setContinuityEnabled(false);
+    const historyApp = Fastify();
+    await registerExperimentPreparationRoutes(historyApp, service, () => false);
+    try {
+      const path = `/paper-implementation/projects/${project}/validation-cycles/${cycle}/experiment-preparations`;
+      const history = await historyApp.inject({ method: 'GET', url: `${path}/${prepId}` });
+      assert.equal(history.statusCode, 200, 'disabling new effects must preserve the original preparation receipt');
+      assert.equal(history.json().preparation_id, prepId);
+      assert.equal((await historyApp.inject({ method: 'GET', url: `${path}/${prepId}`.replace(project, 'another-project') })).statusCode, 404);
+      const receipt = await service.get(project, cycle, prepId);
+      const replay = { intent, expected_preview_hash: receipt.preview.preview_hash,
+        confirmation_record_id: receipt.confirmation_record_id, business_idempotency_key: 'scientific' };
+      const receiptCount = await prisma.paperImplementationExperimentPreparationReceipt.count();
+      const acceptedHistory = await historyApp.inject({ method: 'POST', url: path, payload: replay });
+      assert.equal(acceptedHistory.statusCode, 201, 'the original completed command replays without new effects');
+      assert.equal(acceptedHistory.json().preparation.preparation_id, prepId);
+      assert.equal((await historyApp.inject({ method: 'POST', url: path, payload: { ...replay, business_idempotency_key: 'new-disabled-command' } })).statusCode, 409);
+      assert.equal(await prisma.paperImplementationExperimentPreparationReceipt.count(), receiptCount);
+      const disabledContinuation = await continuation().continue(continueRequest);
+      assert.equal(disabledContinuation.scientific_handoff?.state, 'historical_complete');
+      assert.equal(disabledContinuation.lineage.result_packet_id, packets[0]!.result_interpretation_packet_id);
+      assert.equal(hf.createCount, 2);
+    } finally { await historyApp.close(); }
     assert.equal((await handoff().read(project, cycle))?.state, 'historical_complete');
     assert.deepEqual(await runtime().runInterpretationScenarios(project, interpretation.request), recovered, 'completed history precedes current Cycle validation');
     assert.equal(modelSends, 9);
