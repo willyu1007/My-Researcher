@@ -45,10 +45,28 @@ No unresolved Phase 2 review findings. Real HF/LLM, named-local deployment and w
 | Phase 3 planning approval | User confirmation of explicit interpretation activation, at-most-one actual provider request and planning commit | confirmed | Conversation, 2026-11-02 | 两项决策转为 decided，Kickoff ready；仅确认设计和文档提交，实施授权仍 through phase 2；没有扩张真实费用、数据库 apply 或部署授权。 |
 | Phase 3 planning coherence | Scoped governance sync preview/apply/lint and git diff check | passed | `54bce413` + confirmed T-156 planning delta, 2026-11-02 | 四份维护文档与已确认方案一致；本检查点只提交规划，不含源码/schema/环境变化。Phase 3 实现验证继续列在 Outstanding verification。 |
 
+## Phase 3 implementation evidence
+
+| Claim / reference | Check / procedure | Latest result | Baseline / source | Evidence / limitation |
+|---|---|---|---|---|
+| 3A deterministic composition | Native scientific service, exact preparation reader, original EF/PI relay; PostgreSQL report/outbox rollback and concurrent restart | passed for 3A slice | `7aa77734`; marked disposable PostgreSQL 17, 2026-11-02 | prepare_only 后显式 HF transport 执行封存；部分 Result 与 report/candidate/outbox 回滚后重启恢复；1 REU / 1 report，零新增 HF 创建/凭据读取。19 focused unit checks passed；6 relational checks include later 3B delta. 原 phase-wide `deterministic-result-recovery` 仍待 3C Closure/Packet。 |
+| 3B explicit once + durable local recovery | Actual gateway/HTTP guard and native product/provider runtime; disposable PostgreSQL failpoints | passed for 3B slice | `7aa77734` + reviewed 3B delta, 2026-11-02 | 受控 provider 9 次请求分别属于显式命令，各命令最多一次；并发只发送一次、过期旧 fence 不发送；dispatch 前失败可恢复，response/role/admission/final/completion 边界恢复零补发；response 未提交与断线停留歧义，schema 错误不重试/修复。FK/CHECK、关闭 Cycle 历史重放和原 telemetry 单身份核对通过。不是实际 provider 费用/论文科学结论。 |
+| 3B transport / paired runtime | Focused gateway/orchestrator/ResultAnalysis/telemetry checks, backend TypeScript and DB context | passed | Same reviewed 3B delta, 2026-11-02 | 90 focused tests passed；实际 localhost 307 只接收一次 POST，旧 feature 重试/fallback 保留。86 migrations 重放与迁移→Prisma drift = 0；未 apply named-local。 |
+
+### Phase 3 review disposition
+
+| Issue / evidence | Severity | Status | Resolution | Verification |
+|---|---|---|---|---|
+| Clamp 后使用原 limit 重置 finalizer cursor | Should fix | fixed | 查询/结束判断共用 pageSize | 小页推进及 101 个候选的上限测试 |
+| fetch 307/308 自动补发绕过一次 fence | Must fix | fixed | scoped request 设置 redirect:error，禁用 fallback/retry | 真实 localhost HTTP POST 计数；reviewer 独立 21/21 gateway checks |
+| 未发送错误命令固定 inputHash 后无合法恢复 | Must fix | fixed | 保留原输入，失败且无 holder 时可由显式关联命令申请后继 | 无效 model 零发送，合法新命令恢复；PostgreSQL 路径通过 |
+
+Root 与一次只读 reviewer 已复核 3A/3B，无已知未解决的代码发现；3C 尚未实施，phase-wide claims 不在此提前关闭。
+
 ## Outstanding verification
 
-- `deterministic-result-recovery` — Phase 3 的 3A/3C，A3/A8；以真实领域服务和受控 HF transport，证明 sealed source → Result → report/candidate/outbox → Gateway REU → 显式 Closure/Packet 的恢复；Result、报告和 outbox 提交前后分别中断并重新实例化 owner，重放零重复 canonical 证据/作业。覆盖 prepare_only 后显式运行、现有 terminal report、head 切换竞态、多 Run 阻塞不饥饿、开关关闭保留 relay/control。Evidence: 受控 transport 调用计数 + marked disposable PostgreSQL 17、native 唯一/FK/并发与持久化重启检查；虚构运行只能用于控制验证。Condition: 规划已确认；用户显式授权 Phase 3 实施后，先从 3A 开始；Owner: T-156。
-- `scientific-interpretation-once` — Phase 3 的 3B/3C，A5/A8；证明准备/普通 continue 零 LLM 调用，只有显式科学解释命令可在同 subject/已接受 execution sequence 占用最多一次实际 transport 请求；直接 runtime 入口和改 run ID 不能绕过。并发接受、dispatch 前后、response/role/final/admission 前后中断与恢复均有计数证据；覆盖 runtime retry、gateway retry、fetch→curl、schema 修复和额外压缩调用。已持久响应仅补本地记录，dispatch 无响应/超时/断线及 lease 过期零自动重发；模型/Prompt 变更不隐式开新费用，完整历史可重放，原 invocation/telemetry 身份保留。Evidence: 受控实际 gateway/transport/CLI 边界 + marked disposable PostgreSQL receipt/fence/FK 及新旧 runtime 配对测试；不使用费用真实调用充当幂等测试。Condition: 两项 Phase 3 决策已确认；用户显式授权 Phase 3 实施后运行；Owner: T-156。
+- `deterministic-result-recovery` — Phase 3 的 3A/3C，A3/A8；以真实领域服务和受控 HF transport，证明 sealed source → Result → report/candidate/outbox → Gateway REU → 显式 Closure/Packet 的恢复；Result、报告和 outbox 提交前后分别中断并重新实例化 owner，重放零重复 canonical 证据/作业。覆盖 prepare_only 后显式运行、现有 terminal report、head 切换竞态、多 Run 阻塞不饥饿、开关关闭保留 relay/control。Evidence: 受控 transport 调用计数 + marked disposable PostgreSQL 17、native 唯一/FK/并发与持久化重启检查；虚构运行只能用于控制验证。Condition: Phase 3 已获授权，3A 已实现，待 3C Closure/Packet 组合验证；Owner: T-156。
+- `scientific-interpretation-once` — Phase 3 的 3B/3C，A5/A8；证明准备/普通 continue 零 LLM 调用，只有显式科学解释命令可在同 subject/已接受 execution sequence 占用最多一次实际 transport 请求；直接 runtime 入口和改 run ID 不能绕过。并发接受、dispatch 前后、response/role/final/admission 前后中断与恢复均有计数证据；覆盖 runtime retry、gateway retry、fetch→curl、schema 修复和额外压缩调用。已持久响应仅补本地记录，dispatch 无响应/超时/断线及 lease 过期零自动重发；模型/Prompt 变更不隐式开新费用，完整历史可重放，原 invocation/telemetry 身份保留。Evidence: 受控实际 gateway/transport/CLI 边界 + marked disposable PostgreSQL receipt/fence/FK 及新旧 runtime 配对测试；不使用费用真实调用充当幂等测试。Condition: Phase 3 已获授权，3B 恢复矩阵已通过，待 3C 读状态/接受边界与最终配对复核；Owner: T-156。
 - `scientific-boundaries-and-review` — Phase 3 的 3A/3B/3C，A4/A5；证明错源、simulation、缺单元、未知规则、不完整或过时批次不能获得当前科学资格；协议合规的正/负/不确定均保留正确 relation，failed/unsupported 是报告终态且不生成 Candidate/REU，失败/取消不能伪装成反驳结论。普通 continue 不选择/接受提案或关闭 Cycle；显式 Closure 拒绝过时水位并从唯一冻结主要比较事实导出出口，原 Packet/Claim 限制及强主张 Human 要求不降级。Evidence: native Trust Gateway/readiness/ResultAnalysis/Closure/Packet/Claim 组合与隔离库检查，包含 stale-after-response 和 closed-Cycle/缺 Packet 重放；mocked/Codex 输出不能冒充 product/provider 合格提案。Condition: Phase 3 implementation 可用；实际 LLM 资格/真实 HF 路径仍分别受费用授权及 T-154/Phase 5 条件约束；Owner: T-156。
 - `pi-writing-client-walk` — Phase 4，A6；证明在 shipping-configuration 桌面客户端，从已接受设计/准备预览到阶段/阻塞/下一动作与固定 WritingEntryPacket 可操作，数字/表格数据能反查来源和取数规则。Evidence: 具名客户端候选、后端基线、构建/开关/角色及业务状态的路径记录；受控 transport 与真实科学证据明确区分。Condition: Phase 3 完成、Phase 4 获授权；非平凡 UI 已有 HTML mock 审阅；在该用户路径首次可用阶段执行；Owner: T-156。
 - `integrated-hf-preparation-to-writing` — Phase 5，A7；证明新增准备/接续/客户端链以真实 HF 结果到 WritingEntryPacket，完整回溯到接受设计及输出，并完成增量重放和恢复场景。Evidence: named-local 客户端、代码/配置、用户/项目/Run/结果/交付身份与实际结果；不要求为了验收出现正向研究结果。Condition: T-154 原两个验收项已实际通过并适用于候选基线、Phase 4 完成、本任务真实运行/费用授权及用户 HF 材料具备；Owner: T-156。原 HF 供应商验证仅引用 T-154，不在此重复持有。
@@ -57,7 +75,7 @@ No unresolved Phase 2 review findings. Real HF/LLM, named-local deployment and w
 ## Deployment changes
 
 - 当前实现检查点：准备后端与 shared/HTTP reader 配对已实现；没有执行 named-local 或客户端部署，产品新开关保持默认关闭。
-- 目标环境仍为 named-local；`named-local-continuity-deploy-confirmation` 由 T-156 持有。Phase 2 additive migration `20261102090000_add_experiment_preparation_receipt` 与 DB context 已在 `66fd0c1a` 提交并在一次性 PostgreSQL 验证；named-local 尚未 apply。Phase 3 invocation receipt 仅为规划：单张 typed receipt，业务 subject/请求 hash、项目/Cycle/preparation 范围、唯一占用、dispatch fence 与响应/完成产物引用约束，实施时从 Prisma 发起 migration 并配对 DB context；本轮不编写 schema/SQL 或 apply。
+- 目标环境仍为 named-local；`named-local-continuity-deploy-confirmation` 由 T-156 持有。Phase 2 additive migration `20261102090000_add_experiment_preparation_receipt` 与 DB context 已在 `66fd0c1a` 提交并在一次性 PostgreSQL 验证；named-local 尚未 apply。Phase 3 additive migration `20261102140000_add_scientific_interpretation_invocation_receipt` 增加 typed invocation receipt、scoped FK/unique/CHECK 和配套 exact owner indexes；已配对 DB context，并仅在隔离 PostgreSQL 17 重放验证。named-local 尚未 apply；无需初始化数据。
 - 新能力使用默认关闭的 `PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED`；启用需新表、durable PI/EF composition 、v2 cutover/admission/asset-authoring 配对；实际执行另受既有 HF intake/control/authorization 能力约束。它不替代 HF/LLM 费用授权；无新秘密注入路径，复用 T-154 既有引用。
 - 新 WorkOrder optional preparation binding 与 shared schemas/hash、snapshot readers、OpenAPI/消费者/客户端成对发布；旧无 binding 请求 hash 不变。新记录落库后完整退回旧 reader 可能不兼容：回滚先关新组合能力，保留配对 reader 与 additive tables，不能删除已接受命令/证据。
 - 部署还须包含 `workloads/hf-ag-news-lora-canary/authority/` 版本化模板，准备 semantic hash 会阻断未经重审的 mapper/spec 变化；不单独更换旧 snapshot reader。

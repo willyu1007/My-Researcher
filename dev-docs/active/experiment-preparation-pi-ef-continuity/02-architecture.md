@@ -169,4 +169,7 @@ The user confirmed explicit interpretation activation and the one-request policy
 
 - 3A：`ExperimentScientificFinalizationService` 只组合原科学命令；`PrismaExperimentScientificFinalizationReader` 按 preparation ID 游标分页，并经原 lineage 的 `isEffectiveHead`、完成 revision 和 server-owned binding 核对范围。来源选择读取 EF 已 collected/succeeded real-provider 的 scientific source identities，实际生成服务继续验证 source/hash/protocol。
 - 原 provider-command scheduler 追加有界确定性 drain，exact preparation continuation 同步补缺后重读 owner；不增加持久进度、Attempt 或 REU writer。`prepare_only` 后显式运行可收尾。已有 failed/unsupported/passed 报告在解析新协议或 validator 前重用；多个 source 候选明确阻断，不选 latest。新总开关与 scientific flag 均开启才产生新增效果，原 relay/control 不受其关闭影响。
-- 3B invocation receipt 与 3C 状态/审阅衔接尚未实现；第三阶段整体验证项仍开放。
+- 3B：单张 `PaperImplementationScientificInterpretationInvocationReceipt` 保留原始接受命令、frozen runtime/request/messages、有效 wire payload hash、dispatch、完整 invocation/audit、role/final plan、admission 引用与完成结果。subject 由 project/Cycle/watermark/purpose/sequence 唯一约束，run ID 仅为 trace；显式 `new_execution` 通过 prior receipt 和稳定 business key 申请唯一后继，已知未发送失败也可显式修正，旧输入不改写。
+- runtime 在当前 Cycle/model/Prompt 检查前读取完整历史；response 已提交后只恢复本地原身份。发送前复验完整 Cycle，实际 transport 前写 fence，限定单请求、禁用 gateway/runtime 重试、curl fallback 和 redirect，禁止该模式的 CLI/assisted compression。发送后无 durable invocation 停留歧义，响应落库失败同样停留；未发送错误可重试同命令或显式修正。
+- role/final plan 先持久，再按原 ID/hash 核对已有原生 artifact；admission 使用原唯一 identity。实际调用 telemetry 固定 receipt identity，原响应后的恢复不记为新付费调用。scientific 模式只输出 native Closure proposal，不再依赖调用方预填旧 Packet/trace，也不产生旧 Domain Gate Packet 写入请求；普通模式保留原行为。
+- 3C 状态/审阅衔接尚未实现；第三阶段整体验证项仍开放。

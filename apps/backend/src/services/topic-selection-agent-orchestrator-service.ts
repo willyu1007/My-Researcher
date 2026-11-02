@@ -164,6 +164,8 @@ export type TopicSelectionAgentRuntimeCompressionAttemptInput = {
 };
 
 export type TopicSelectionAgentInvocationRequest<T> = {
+  /** Scoped scientific command: one guarded provider send, no CLI/compression call. */
+  single_request?: import('./llm-gateway.js').LlmSingleRequestGuard;
   workspace_id?: string | null;
   feature_id?: string | null;
   title_card_id?: string | null;
@@ -311,6 +313,10 @@ export class TopicSelectionAgentOrchestratorService {
     input: TopicSelectionAgentInvocationRequest<T>,
   ): Promise<TopicSelectionAgentInvocationResult<T>> {
     const effectiveInput = this.effectiveInvocationInput(input);
+    if (effectiveInput.single_request && (effectiveInput.execution_mode !== 'provider_llm'
+      || effectiveInput.runtime_token_budget?.compression_attempt)) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Single-request scientific interpretation requires provider execution without assisted compression.');
+    }
     this.assertInvocationInput(effectiveInput);
     const resolvedProfile = this.resolveInvocationProfile(effectiveInput);
     const preparedPromptPacket = await this.preparePromptPacket(effectiveInput, resolvedProfile);
@@ -679,6 +685,7 @@ export class TopicSelectionAgentOrchestratorService {
         policy: requestPolicy,
         normalizedParams: resolvedProfile.selected_model_option?.normalized_params,
         providerOverrides: resolvedProfile.selected_model_option?.provider_overrides,
+        singleRequest: input.single_request,
       };
       const response = await this.llmGateway.createStructuredOutput<T>(request);
       const responseHash = this.hash(response.parsed);

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 
 import {
   PAPER_IMPLEMENTATION_RUNTIME_TELEMETRY_RECORD_SCHEMA_VERSION,
@@ -46,6 +47,8 @@ export interface PaperImplementationRuntimeProviderCallResultLike {
 }
 
 export interface RecordPaperImplementationRuntimeProviderCallInput {
+  recordId?: string;
+  recordedAt?: string;
   implementationProjectId: string;
   runId: string;
   slotId: string;
@@ -111,6 +114,15 @@ implements PaperImplementationRuntimeTelemetryCollector {
   ): Promise<void> {
     try {
       const record = this.buildRecord(input);
+      if (input.recordId) {
+        const existing = (await this.repository.listRuntimeTelemetryRecordsByRun(input.implementationProjectId, input.runId))
+          .find((item) => item.record_id === input.recordId);
+        if (existing) {
+          const comparable = { ...existing, tier_mode: derivePaperImplementationRuntimeTelemetryTierMode(existing.slot_id, existing.shadow_tier) };
+          if (!isDeepStrictEqual(comparable, record)) throw new Error('Scientific invocation telemetry identity conflicts with the original call.');
+          return;
+        }
+      }
       await this.repository.appendRuntimeTelemetryRecord(record);
     } catch (error) {
       // Fail-open: telemetry must never affect a run.
@@ -130,8 +142,8 @@ implements PaperImplementationRuntimeTelemetryCollector {
     const isProvider = input.executionMode === 'provider_llm';
     return {
       schema_version: PAPER_IMPLEMENTATION_RUNTIME_TELEMETRY_RECORD_SCHEMA_VERSION,
-      record_id: this.idFactory('pi_runtime_telemetry'),
-      created_at: this.now(),
+      record_id: input.recordId ?? this.idFactory('pi_runtime_telemetry'),
+      created_at: input.recordedAt ?? this.now(),
       implementation_project_id: input.implementationProjectId,
       run_id: input.runId,
       slot_id: input.slotId,

@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 3 — 3A deterministic finalization implementation
-- Next step: Verify and checkpoint 3A native source/Result/report/relay recovery, then implement 3B explicit interpretation invocation recovery. User authorized implementation through Phase 3; live calls, named-local deployment and Phase 4/5 remain outside this boundary.
+- Current phase: Phase 3 — 3B invocation recovery verified; 3C next
+- Next step: Implement 3C scientific handoff/read/available-actions and explicit Closure/Packet recovery, then close the three Phase 3 verification items. User authorized implementation through Phase 3; live calls, named-local deployment and Phase 4/5 remain outside this boundary.
 - Blocker: none
 
 ## Done when

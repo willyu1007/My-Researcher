@@ -1,6 +1,7 @@
 import { ExperimentPreparationService } from './services/experiment-preparation-service.js';
 import { ExperimentScientificFinalizationService } from './services/experiment-scientific-finalization-service.js';
 import { PrismaExperimentScientificFinalizationReader } from './repositories/prisma/prisma-experiment-scientific-finalization-reader.js';
+import { PrismaScientificInterpretationInvocationRepository } from './repositories/prisma/prisma-scientific-interpretation-invocation-repository.js';
 import { ExperimentPreparationMaterializer } from './services/experiment-preparation-materializer.js';
 import { PrismaExperimentPreparationRepository } from './repositories/prisma/prisma-experiment-preparation-repository.js';
 import { registerExperimentPreparationRoutes } from './routes/experiment-preparation-routes.js';
@@ -1703,6 +1704,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   });
   const paperImplementationResultAnalysisRuntimeService =
     new PaperImplementationResultAnalysisRuntimeService({
+      scientificInvocations: hasDefaultDurableExperimentV2Composition ? new PrismaScientificInterpretationInvocationRepository(getPrismaClient()) : null,
+      scientificContinuityEnabled: () => experimentContinuityEnabled,
       projectRepository: paperImplementationRepository,
       runtimeAdmission: paperImplementationRuntimeAdmissionService,
       agentOrchestrator: paperImplementationResultAnalysisAgentOrchestratorService,

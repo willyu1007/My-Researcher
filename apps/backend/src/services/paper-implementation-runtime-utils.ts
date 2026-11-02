@@ -295,6 +295,8 @@ export interface PaperImplementationSlotProviderCallResultLike {
 }
 
 export interface RecordSlotProviderCallTelemetryInput {
+  recordId?: string;
+  recordedAt?: string;
   implementationProjectId: string;
   runId: string;
   slotId: string;
@@ -377,6 +379,8 @@ export async function recordSlotProviderCallTelemetry(
     return;
   }
   await collector.recordProviderCall({
+    recordId: input.recordId,
+    recordedAt: input.recordedAt,
     implementationProjectId: input.implementationProjectId,
     runId: input.runId,
     slotId: input.slotId,

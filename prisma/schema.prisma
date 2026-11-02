@@ -4725,7 +4725,8 @@ model PaperImplementationValidationCycleInputSnapshot {
 }
 
 model PaperImplementationValidationCycle {
-  preparationReceipts PaperImplementationExperimentPreparationReceipt[]
+  scientificInvocations PaperImplementationScientificInterpretationInvocationReceipt[]
+  preparationReceipts   PaperImplementationExperimentPreparationReceipt[]
 
   id                         String    @id
   implementationProjectId    String
@@ -5386,7 +5387,9 @@ model PaperImplementationInputSnapshot {
 }
 
 model PaperImplementationRuntimeArtifact {
-  id                           String   @id
+  scientificRoleInvocations    PaperImplementationScientificInterpretationInvocationReceipt[] @relation("ScientificInvocationRole")
+  scientificFinalInvocations   PaperImplementationScientificInterpretationInvocationReceipt[] @relation("ScientificInvocationFinal")
+  id                           String                                                         @id
   artifactIdentityHash         String
   runtimeIdentityHash          String
   implementationProjectId      String
@@ -5398,16 +5401,16 @@ model PaperImplementationRuntimeArtifact {
   targetRefType                String
   targetRefId                  String
   targetVersionId              String?
-  targetRef                    Json     @default("{}")
-  inputSnapshotRef             Json     @default("{}")
+  targetRef                    Json                                                           @default("{}")
+  inputSnapshotRef             Json                                                           @default("{}")
   inputSnapshotHash            String
   sourceHashBundleHash         String
   createdBy                    String
-  createdAt                    DateTime @db.Timestamptz(6)
+  createdAt                    DateTime                                                       @db.Timestamptz(6)
   roleSlotId                   String?
   callIndex                    Int?
-  priorRoleArtifactRefs        Json     @default("[]")
-  priorRoleArtifactHashes      String[] @default([])
+  priorRoleArtifactRefs        Json                                                           @default("[]")
+  priorRoleArtifactHashes      String[]                                                       @default([])
   roleChainHash                String
   finalArtifactRef             Json?
   finalArtifactHash            String?
@@ -5423,19 +5426,19 @@ model PaperImplementationRuntimeArtifact {
   responseReuseStatus          String
   responseReuseDecisionRef     Json?
   responseReuseDecisionHash    String?
-  allowedSideEffects           String[] @default([])
+  allowedSideEffects           String[]                                                       @default([])
   retrievalPacketRef           Json?
   retrievalPacketHash          String?
   reviewedStatementPacketRef   Json?
   reviewedStatementPacketHash  String?
-  contextPacketRef             Json     @default("{}")
+  contextPacketRef             Json                                                           @default("{}")
   contextPacketHash            String
   runtimeInvocationContextHash String
   contextPolicyProfileHash     String
   cachePolicyProfileHash       String
-  sourceRefs                   Json     @default("[]")
-  sourceHashes                 String[] @default([])
-  promptPacketRef              Json     @default("{}")
+  sourceRefs                   Json                                                           @default("[]")
+  sourceHashes                 String[]                                                       @default([])
+  promptPacketRef              Json                                                           @default("{}")
   promptPacketHash             String
   promptTemplateId             String
   promptTemplateVersionId      String
@@ -5450,7 +5453,7 @@ model PaperImplementationRuntimeArtifact {
   promptPacketCacheStatus      String
   promptPacketCacheResultRef   Json?
   promptPacketCacheResultHash  String?
-  tokenBudgetGateResultRef     Json     @default("{}")
+  tokenBudgetGateResultRef     Json                                                           @default("{}")
   tokenBudgetGateResultHash    String
   compressionPolicyProfileHash String
   compressionStatus            String
@@ -5458,16 +5461,17 @@ model PaperImplementationRuntimeArtifact {
   compressionReportHash        String?
   compressedContextPacketRef   Json?
   compressedContextPacketHash  String?
-  artifactPayloadRef           Json     @default("{}")
+  artifactPayloadRef           Json                                                           @default("{}")
   artifactPayloadHash          String
   outputHash                   String
-  runtimeAuditRef              Json     @default("{}")
+  runtimeAuditRef              Json                                                           @default("{}")
   runtimeAuditHash             String
-  blockerCodes                 String[] @default([])
-  warningCodes                 String[] @default([])
-  envelope                     Json     @default("{}")
+  blockerCodes                 String[]                                                       @default([])
+  warningCodes                 String[]                                                       @default([])
+  envelope                     Json                                                           @default("{}")
 
   @@unique([runtimeIdentityHash], map: "pi_runtime_artifact_identity_idx")
+  @@unique([id, implementationProjectId], map: "pi_runtime_artifact_owner_unique")
   @@index([implementationProjectId, createdAt(sort: Desc)], map: "pi_runtime_artifact_project_created_idx")
   @@index([implementationProjectId, slotId, artifactScope], map: "pi_runtime_artifact_slot_scope_idx")
   @@index([workflowType, runtimeStatus], map: "pi_runtime_artifact_workflow_status_idx")
@@ -5480,46 +5484,49 @@ model PaperImplementationRuntimeArtifact {
 }
 
 model PaperImplementationRuntimeAdmissionRecord {
-  id                              String   @id
+  scientificRoleInvocations       PaperImplementationScientificInterpretationInvocationReceipt[] @relation("ScientificInvocationRoleAdmission")
+  scientificFinalInvocations      PaperImplementationScientificInterpretationInvocationReceipt[] @relation("ScientificInvocationFinalAdmission")
+  id                              String                                                         @id
   implementationProjectId         String
   workflowType                    String
   slotId                          String
   admissionScope                  String
   admissionPolicyId               String
   admissionPolicyVersion          String
-  runtimeArtifactRef              Json     @default("{}")
+  runtimeArtifactRef              Json                                                           @default("{}")
   runtimeArtifactHash             String
   runtimeArtifactId               String
   artifactContractId              String
   targetRefType                   String
   targetRefId                     String
   targetVersionId                 String?
-  targetRef                       Json     @default("{}")
-  createdAt                       DateTime @db.Timestamptz(6)
+  targetRef                       Json                                                           @default("{}")
+  createdAt                       DateTime                                                       @db.Timestamptz(6)
   expectedRuntimeIdentityHash     String
   expectedSourceHashBundleHash    String
   expectedRetrievalPacketHash     String?
   expectedPromptPacketHash        String
   expectedOutputSchemaId          String
-  expectedPriorRoleArtifactHashes String[] @default([])
+  expectedPriorRoleArtifactHashes String[]                                                       @default([])
   expectedFinalArtifactHash       String?
   observedRuntimeIdentityHash     String
   observedSourceHashBundleHash    String
   observedRetrievalPacketHash     String?
   observedPromptPacketHash        String
   observedOutputSchemaId          String
-  observedPriorRoleArtifactHashes String[] @default([])
+  observedPriorRoleArtifactHashes String[]                                                       @default([])
   observedOutputHash              String
   admissionStatus                 String
-  admissionIdentity               Json     @default("{}")
+  admissionIdentity               Json                                                           @default("{}")
   admissionIdentityHash           String
   admittedArtifactRef             Json?
   admittedArtifactHash            String?
-  issueCodes                      String[] @default([])
-  warningCodes                    String[] @default([])
-  recordPayload                   Json     @default("{}")
+  issueCodes                      String[]                                                       @default([])
+  warningCodes                    String[]                                                       @default([])
+  recordPayload                   Json                                                           @default("{}")
 
   @@unique([implementationProjectId, admissionIdentityHash], map: "pi_runtime_admission_identity_unique")
+  @@unique([id, implementationProjectId, runtimeArtifactId], map: "pi_runtime_admission_invocation_scope_unique")
   @@index([implementationProjectId, createdAt(sort: Desc)], map: "pi_runtime_admission_project_created_idx")
   @@index([implementationProjectId, admissionScope, admissionStatus], map: "pi_runtime_admission_scope_status_idx")
   @@index([runtimeArtifactId], map: "pi_runtime_admission_artifact_idx")
@@ -7762,27 +7769,81 @@ model ExperimentFoundationExecutionAuthorizationCommandReceiptV2 {
 
 // T-156: accepted preparation command, not a duplicate experiment progress authority.
 model PaperImplementationExperimentPreparationReceipt {
-  id                      String    @id(map: "pi_preparation_receipt_pkey")
+  scientificInvocations   PaperImplementationScientificInterpretationInvocationReceipt[]
+  id                      String                                                         @id(map: "pi_preparation_receipt_pkey")
   implementationProjectId String
   validationCycleId       String
   branchKey               String
   businessIdempotencyKey  String
   commandHash             String
-  confirmationRecordId    String    @unique(map: "pi_preparation_confirmation_unique")
+  confirmationRecordId    String                                                         @unique(map: "pi_preparation_confirmation_unique")
   previewJson             Json
   sourceHash              String
   completedBranchId       String?
-  completedRevisionId     String?   @unique(map: "pi_preparation_revision_unique")
+  completedRevisionId     String?                                                        @unique(map: "pi_preparation_revision_unique")
   leaseOwner              String?
-  leaseVersion            Int       @default(0)
-  leaseExpiresAt          DateTime? @db.Timestamptz(6)
+  leaseVersion            Int                                                            @default(0)
+  leaseExpiresAt          DateTime?                                                      @db.Timestamptz(6)
   lastErrorCode           String?
-  acceptedAt              DateTime  @db.Timestamptz(6)
+  acceptedAt              DateTime                                                       @db.Timestamptz(6)
 
   cycle        PaperImplementationValidationCycle                @relation(fields: [validationCycleId, implementationProjectId], references: [id, implementationProjectId], onDelete: Restrict, onUpdate: Restrict, map: "pi_preparation_cycle_fkey")
   confirmation PaperImplementationHumanConfirmationRecord        @relation(fields: [confirmationRecordId, implementationProjectId], references: [id, implementationProjectId], onDelete: Restrict, onUpdate: Restrict, map: "pi_preparation_confirmation_fkey")
   revision     PaperImplementationExperimentWorkOrderRevisionV2? @relation(fields: [completedBranchId, completedRevisionId], references: [branchId, id], onDelete: Restrict, onUpdate: Restrict, map: "pi_preparation_revision_fkey")
 
   @@unique([implementationProjectId, validationCycleId, branchKey, businessIdempotencyKey], map: "pi_preparation_business_unique")
+  @@unique([id, implementationProjectId, validationCycleId], map: "pi_preparation_invocation_scope_unique")
   @@index([completedRevisionId, leaseExpiresAt, acceptedAt], map: "pi_preparation_pending_idx")
+}
+
+// One explicit scientific interpretation command. No paper/workflow stage is stored here.
+model PaperImplementationScientificInterpretationInvocationReceipt {
+  id                      String    @id(map: "pi_scientific_invocation_pkey")
+  implementationProjectId String
+  validationCycleId       String
+  preparationId           String
+  watermarkHash           String
+  purpose                 String
+  executionSequence       Int
+  businessIdempotencyKey  String
+  previousReceiptId       String?   @unique(map: "pi_scientific_invocation_successor_unique")
+  inputHash               String
+  inputJson               Json
+  runtimeRunId            String    @unique(map: "pi_scientific_invocation_runtime_unique")
+  acceptedAt              DateTime  @db.Timestamptz(6)
+  leaseOwner              String?
+  leaseVersion            Int       @default(0)
+  leaseExpiresAt          DateTime? @db.Timestamptz(6)
+  snapshotJson            Json?
+  snapshotHash            String?
+  dispatchedAt            DateTime? @db.Timestamptz(6)
+  requestJson             Json?
+  requestHash             String?
+  invocationJson          Json?
+  invocationHash          String?
+  rolePlanJson            Json?
+  rolePlanHash            String?
+  finalPlanJson           Json?
+  finalPlanHash           String?
+  roleArtifactId          String?
+  roleAdmissionId         String?
+  finalArtifactId         String?
+  finalAdmissionId        String?
+  resultJson              Json?
+  resultHash              String?
+  lastErrorCode           String?
+
+  cycle          PaperImplementationValidationCycle                             @relation(fields: [validationCycleId, implementationProjectId], references: [id, implementationProjectId], onDelete: Restrict, onUpdate: Restrict, map: "pi_scientific_invocation_cycle_fkey")
+  preparation    PaperImplementationExperimentPreparationReceipt                @relation(fields: [preparationId, implementationProjectId, validationCycleId], references: [id, implementationProjectId, validationCycleId], onDelete: Restrict, onUpdate: Restrict, map: "pi_scientific_invocation_preparation_fkey")
+  previous       PaperImplementationScientificInterpretationInvocationReceipt?  @relation("ScientificInvocationRetry", fields: [previousReceiptId, implementationProjectId, validationCycleId, watermarkHash, purpose], references: [id, implementationProjectId, validationCycleId, watermarkHash, purpose], onDelete: Restrict, onUpdate: Restrict, map: "pi_scientific_invocation_previous_fkey")
+  successor      PaperImplementationScientificInterpretationInvocationReceipt[] @relation("ScientificInvocationRetry")
+  roleArtifact   PaperImplementationRuntimeArtifact?                            @relation("ScientificInvocationRole", fields: [roleArtifactId, implementationProjectId], references: [id, implementationProjectId], onDelete: Restrict, onUpdate: Restrict, map: "pi_scientific_invocation_role_fkey")
+  finalArtifact  PaperImplementationRuntimeArtifact?                            @relation("ScientificInvocationFinal", fields: [finalArtifactId, implementationProjectId], references: [id, implementationProjectId], onDelete: Restrict, onUpdate: Restrict, map: "pi_scientific_invocation_final_fkey")
+  roleAdmission  PaperImplementationRuntimeAdmissionRecord?                     @relation("ScientificInvocationRoleAdmission", fields: [roleAdmissionId, implementationProjectId, roleArtifactId], references: [id, implementationProjectId, runtimeArtifactId], onDelete: Restrict, onUpdate: Restrict, map: "pi_scientific_invocation_role_admission_fkey")
+  finalAdmission PaperImplementationRuntimeAdmissionRecord?                     @relation("ScientificInvocationFinalAdmission", fields: [finalAdmissionId, implementationProjectId, finalArtifactId], references: [id, implementationProjectId, runtimeArtifactId], onDelete: Restrict, onUpdate: Restrict, map: "pi_scientific_invocation_final_admission_fkey")
+
+  @@unique([implementationProjectId, validationCycleId, watermarkHash, purpose, executionSequence], map: "pi_scientific_invocation_subject_unique")
+  @@unique([implementationProjectId, validationCycleId, businessIdempotencyKey], map: "pi_scientific_invocation_command_unique")
+  @@unique([id, implementationProjectId, validationCycleId, watermarkHash, purpose], map: "pi_scientific_invocation_retry_scope_unique")
+  @@index([validationCycleId, acceptedAt], map: "pi_scientific_invocation_cycle_idx")
 }

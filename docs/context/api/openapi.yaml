@@ -10017,6 +10017,13 @@ components:
         expected_closure_watermark_hash:
           type: string
           pattern: '^sha256:[0-9a-f]{64}$'
+        new_execution:
+          type: object
+          additionalProperties: false
+          required: [previous_receipt_id, business_idempotency_key]
+          properties:
+            previous_receipt_id: { type: string, minLength: 1 }
+            business_idempotency_key: { type: string, minLength: 1 }
 
     PaperImplementationResultAnalysisRuntimeRunRequest:
       type: object
@@ -10085,6 +10092,13 @@ components:
       additionalProperties: false
       required: [run_id, slot_id, workflow_type, status, provider_call_count, runtime_artifacts, admission_records, final_runtime_artifact, final_admission_record, blocker_codes, warning_codes, operational_telemetry]
       properties:
+        scientific_interpretation:
+          type: object
+          additionalProperties: false
+          required: [receipt_id, execution_sequence]
+          properties:
+            receipt_id: { type: string, minLength: 1 }
+            execution_sequence: { type: integer, minimum: 1 }
         run_id: { type: string, minLength: 1 }
         slot_id: { type: string, const: result_analysis.interpretation_scenarios }
         workflow_type: { type: string, const: result_analysis }

@@ -1157,6 +1157,8 @@ export interface PaperImplementationScientificClosureContextV1 {
 export interface PaperImplementationScientificClosureIntentV1 {
   schema_version: 'PaperImplementationScientificClosureIntent@v1';
   expected_closure_watermark_hash: string;
+  /** Explicit new paid attempt; same command key replays the allocated sequence. */
+  new_execution?: { previous_receipt_id: string; business_idempotency_key: string };
 }
 
 export interface PaperImplementationScientificClosureProposalV1
@@ -4930,6 +4932,10 @@ export const paperImplementationScientificClosureIntentV1Schema = {
   properties: {
     schema_version: { const: 'PaperImplementationScientificClosureIntent@v1' },
     expected_closure_watermark_hash: scientificCanonicalHashString,
+    new_execution: {
+      type: 'object', additionalProperties: false, required: ['previous_receipt_id', 'business_idempotency_key'],
+      properties: { previous_receipt_id: stringId, business_idempotency_key: stringId },
+    },
   },
 } as const;
 
@@ -5054,6 +5060,11 @@ export const paperImplementationResultAnalysisScientificClosureArtifactSchema = 
       anyOf: [paperImplementationScientificClosureProposalV1Schema, { type: 'null' }],
     },
   },
+  allOf: [{
+    if: { properties: { status: { const: 'passed' } }, required: ['status'] },
+    then: { properties: { scientific_closure_proposal: paperImplementationScientificClosureProposalV1Schema,
+      scenario_outputs: completeResultAnalysisScenarioOutputsSchema } },
+  }],
 } as const;
 
 export const paperImplementationExperimentPlanningArtifactSchema = {

@@ -23792,6 +23792,15 @@
             "branchId",
             "id"
           ]
+        },
+        {
+          "field": "scientificInvocations",
+          "to": "PaperImplementationScientificInterpretationInvocationReceipt",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperImplementationExperimentPreparationReceiptToPaperImplementationScientificInterpretationInvocationReceipt",
+          "fields": [],
+          "references": []
         }
       ],
       "indexes": [
@@ -23831,6 +23840,16 @@
           ],
           "name": null,
           "map": "pi_preparation_pending_idx"
+        },
+        {
+          "type": "unique",
+          "fields": [
+            "id",
+            "implementationProjectId",
+            "validationCycleId"
+          ],
+          "name": null,
+          "map": "pi_preparation_invocation_scope_unique"
         }
       ]
     },
@@ -32262,7 +32281,26 @@
           "unique": false
         }
       ],
-      "relations": [],
+      "relations": [
+        {
+          "field": "scientificFinalInvocations",
+          "to": "PaperImplementationScientificInterpretationInvocationReceipt",
+          "optional": false,
+          "list": true,
+          "relationName": "ScientificInvocationFinalAdmission",
+          "fields": [],
+          "references": []
+        },
+        {
+          "field": "scientificRoleInvocations",
+          "to": "PaperImplementationScientificInterpretationInvocationReceipt",
+          "optional": false,
+          "list": true,
+          "relationName": "ScientificInvocationRoleAdmission",
+          "fields": [],
+          "references": []
+        }
+      ],
       "indexes": [
         {
           "type": "index",
@@ -32350,6 +32388,16 @@
           ],
           "name": null,
           "map": "pi_runtime_admission_identity_unique"
+        },
+        {
+          "type": "unique",
+          "fields": [
+            "id",
+            "implementationProjectId",
+            "runtimeArtifactId"
+          ],
+          "name": null,
+          "map": "pi_runtime_admission_invocation_scope_unique"
         }
       ]
     },
@@ -33239,7 +33287,26 @@
           "unique": false
         }
       ],
-      "relations": [],
+      "relations": [
+        {
+          "field": "scientificFinalInvocations",
+          "to": "PaperImplementationScientificInterpretationInvocationReceipt",
+          "optional": false,
+          "list": true,
+          "relationName": "ScientificInvocationFinal",
+          "fields": [],
+          "references": []
+        },
+        {
+          "field": "scientificRoleInvocations",
+          "to": "PaperImplementationScientificInterpretationInvocationReceipt",
+          "optional": false,
+          "list": true,
+          "relationName": "ScientificInvocationRole",
+          "fields": [],
+          "references": []
+        }
+      ],
       "indexes": [
         {
           "type": "index",
@@ -33326,6 +33393,15 @@
           ],
           "name": null,
           "map": "pi_runtime_artifact_identity_idx"
+        },
+        {
+          "type": "unique",
+          "fields": [
+            "id",
+            "implementationProjectId"
+          ],
+          "name": null,
+          "map": "pi_runtime_artifact_owner_unique"
         }
       ]
     },
@@ -33563,6 +33639,576 @@
           ],
           "name": null,
           "map": "pi_runtime_telemetry_project_run_idx"
+        }
+      ]
+    },
+    {
+      "name": "PaperImplementationScientificInterpretationInvocationReceipt",
+      "dbName": null,
+      "schema": null,
+      "columns": [
+        {
+          "name": "acceptedAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "businessIdempotencyKey",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "dispatchedAt",
+          "type": "DateTime",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "executionSequence",
+          "type": "Int",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "finalAdmissionId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "finalArtifactId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "finalPlanHash",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "finalPlanJson",
+          "type": "Json",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "id",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": true,
+          "unique": false
+        },
+        {
+          "name": "implementationProjectId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "inputHash",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "inputJson",
+          "type": "Json",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "invocationHash",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "invocationJson",
+          "type": "Json",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "lastErrorCode",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "leaseExpiresAt",
+          "type": "DateTime",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "leaseOwner",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "leaseVersion",
+          "type": "Int",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": 0,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "preparationId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "previousReceiptId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": true
+        },
+        {
+          "name": "purpose",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "requestHash",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "requestJson",
+          "type": "Json",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "resultHash",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "resultJson",
+          "type": "Json",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "roleAdmissionId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "roleArtifactId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "rolePlanHash",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "rolePlanJson",
+          "type": "Json",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "runtimeRunId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": true
+        },
+        {
+          "name": "snapshotHash",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "snapshotJson",
+          "type": "Json",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "validationCycleId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "watermarkHash",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        }
+      ],
+      "relations": [
+        {
+          "field": "cycle",
+          "to": "PaperImplementationValidationCycle",
+          "optional": false,
+          "list": false,
+          "relationName": "PaperImplementationScientificInterpretationInvocationReceiptToPaperImplementationValidationCycle",
+          "fields": [
+            "validationCycleId",
+            "implementationProjectId"
+          ],
+          "references": [
+            "id",
+            "implementationProjectId"
+          ]
+        },
+        {
+          "field": "finalAdmission",
+          "to": "PaperImplementationRuntimeAdmissionRecord",
+          "optional": true,
+          "list": false,
+          "relationName": "ScientificInvocationFinalAdmission",
+          "fields": [
+            "finalAdmissionId",
+            "implementationProjectId",
+            "finalArtifactId"
+          ],
+          "references": [
+            "id",
+            "implementationProjectId",
+            "runtimeArtifactId"
+          ]
+        },
+        {
+          "field": "finalArtifact",
+          "to": "PaperImplementationRuntimeArtifact",
+          "optional": true,
+          "list": false,
+          "relationName": "ScientificInvocationFinal",
+          "fields": [
+            "finalArtifactId",
+            "implementationProjectId"
+          ],
+          "references": [
+            "id",
+            "implementationProjectId"
+          ]
+        },
+        {
+          "field": "preparation",
+          "to": "PaperImplementationExperimentPreparationReceipt",
+          "optional": false,
+          "list": false,
+          "relationName": "PaperImplementationExperimentPreparationReceiptToPaperImplementationScientificInterpretationInvocationReceipt",
+          "fields": [
+            "preparationId",
+            "implementationProjectId",
+            "validationCycleId"
+          ],
+          "references": [
+            "id",
+            "implementationProjectId",
+            "validationCycleId"
+          ]
+        },
+        {
+          "field": "previous",
+          "to": "PaperImplementationScientificInterpretationInvocationReceipt",
+          "optional": true,
+          "list": false,
+          "relationName": "ScientificInvocationRetry",
+          "fields": [
+            "previousReceiptId",
+            "implementationProjectId",
+            "validationCycleId",
+            "watermarkHash",
+            "purpose"
+          ],
+          "references": [
+            "id",
+            "implementationProjectId",
+            "validationCycleId",
+            "watermarkHash",
+            "purpose"
+          ]
+        },
+        {
+          "field": "roleAdmission",
+          "to": "PaperImplementationRuntimeAdmissionRecord",
+          "optional": true,
+          "list": false,
+          "relationName": "ScientificInvocationRoleAdmission",
+          "fields": [
+            "roleAdmissionId",
+            "implementationProjectId",
+            "roleArtifactId"
+          ],
+          "references": [
+            "id",
+            "implementationProjectId",
+            "runtimeArtifactId"
+          ]
+        },
+        {
+          "field": "roleArtifact",
+          "to": "PaperImplementationRuntimeArtifact",
+          "optional": true,
+          "list": false,
+          "relationName": "ScientificInvocationRole",
+          "fields": [
+            "roleArtifactId",
+            "implementationProjectId"
+          ],
+          "references": [
+            "id",
+            "implementationProjectId"
+          ]
+        },
+        {
+          "field": "successor",
+          "to": "PaperImplementationScientificInterpretationInvocationReceipt",
+          "optional": false,
+          "list": true,
+          "relationName": "ScientificInvocationRetry",
+          "fields": [],
+          "references": []
+        }
+      ],
+      "indexes": [
+        {
+          "type": "unique",
+          "fields": [
+            "implementationProjectId",
+            "validationCycleId",
+            "watermarkHash",
+            "purpose",
+            "executionSequence"
+          ],
+          "name": null,
+          "map": "pi_scientific_invocation_subject_unique"
+        },
+        {
+          "type": "unique",
+          "fields": [
+            "implementationProjectId",
+            "validationCycleId",
+            "businessIdempotencyKey"
+          ],
+          "name": null,
+          "map": "pi_scientific_invocation_command_unique"
+        },
+        {
+          "type": "unique",
+          "fields": [
+            "id",
+            "implementationProjectId",
+            "validationCycleId",
+            "watermarkHash",
+            "purpose"
+          ],
+          "name": null,
+          "map": "pi_scientific_invocation_retry_scope_unique"
+        },
+        {
+          "type": "index",
+          "fields": [
+            "validationCycleId",
+            "acceptedAt"
+          ],
+          "name": null,
+          "map": "pi_scientific_invocation_cycle_idx"
+        },
+        {
+          "type": "unique",
+          "fields": [
+            "previousReceiptId"
+          ],
+          "name": null,
+          "map": "pi_scientific_invocation_successor_unique"
+        },
+        {
+          "type": "unique",
+          "fields": [
+            "runtimeRunId"
+          ],
+          "name": null,
+          "map": "pi_scientific_invocation_runtime_unique"
         }
       ]
     },
@@ -35629,6 +36275,15 @@
           "optional": false,
           "list": true,
           "relationName": null,
+          "fields": [],
+          "references": []
+        },
+        {
+          "field": "scientificInvocations",
+          "to": "PaperImplementationScientificInterpretationInvocationReceipt",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperImplementationScientificInterpretationInvocationReceiptToPaperImplementationValidationCycle",
           "fields": [],
           "references": []
         }

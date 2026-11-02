@@ -3,6 +3,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { createServer } from 'node:http';
+import { defaultLlmConfig } from './llm-config-loader.js';
 import type { LiteratureContentProcessingSettingsService } from './literature-content-processing-settings-service.js';
 import { BackendLlmGateway, LlmGatewayError } from './llm-gateway.js';
 import { AppError } from '../errors/app-error.js';
@@ -15,6 +17,50 @@ function createSettingsService(): LiteratureContentProcessingSettingsService {
     resolveDeepSeekProviderApiKey: async () => 'sk-deepseek-test',
   } as unknown as LiteratureContentProcessingSettingsService;
 }
+
+test('single-request execution fences the effective wire request and disables retries and curl fallback', async () => {
+  const originalFetch = globalThis.fetch;
+  let sends = 0; let fenced = 0;
+  globalThis.fetch = async () => { sends += 1; assert.equal(fenced, 1); throw new TypeError('fetch failed'); };
+  try {
+    const gateway = new BackendLlmGateway({ settingsService: createSettingsService(), defaultMaxRetries: 3,
+      curlCommand: { command: '/does-not-exist/t156-curl-must-not-run' } });
+    await assert.rejects(gateway.createStructuredOutput({
+      executionContext: { feature: 'test', operation: 'single-request' }, model: { providerId: 'openai', modelId: 'gpt-test' },
+      prompt: { promptTemplateId: 'test-prompt', version: 'v1' }, messages: [{ role: 'user', content: 'return ok' }],
+      schemaName: 'ok', schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false },
+      singleRequest: { async beforeDispatch(snapshot) { fenced += 1; assert.equal(snapshot.body.model, 'gpt-test');
+        assert.equal(JSON.stringify(snapshot).includes('sk-test'), false); } },
+    }), (error: unknown) => error instanceof LlmGatewayError && error.telemetry?.request_count === 1 && error.telemetry.retry_count === 0);
+    assert.equal(sends, 1);
+    assert.equal(fenced, 1);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('single-request execution never follows a provider redirect that would send a second POST', async () => {
+  let posts = 0; let fences = 0;
+  const server = createServer((request, response) => {
+    if (request.method === 'POST') posts += 1;
+    if (request.url === '/responses') { response.writeHead(307, { location: '/redirected' }); response.end(); }
+    else { response.setHeader('Content-Type', 'application/json'); response.end(JSON.stringify({ output_text: '{"ok":true}' })); }
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = server.address(); assert.ok(address && typeof address === 'object');
+    const config = defaultLlmConfig();
+    const gateway = new BackendLlmGateway({ llmConfig: {
+      getProvider: config.getProvider.bind(config), getCall: config.getCall.bind(config), getPrompt: config.getPrompt.bind(config),
+      resolveProviderApiKey: () => 'sk_TEST_ONLY', resolveProviderBaseUrl: () => `http://127.0.0.1:${address.port}`,
+    } });
+    await assert.rejects(gateway.createStructuredOutput({ executionContext: { feature: 'test', operation: 'redirect' },
+      model: { providerId: 'openai', modelId: 'gpt-test' }, prompt: { promptTemplateId: 'test-prompt', version: 'v1' },
+      messages: [{ role: 'user', content: 'return ok' }], schemaName: 'ok',
+      schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false },
+      singleRequest: { async beforeDispatch() { fences += 1; } },
+    }));
+    assert.equal(posts, 1); assert.equal(fences, 1);
+  } finally { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); }
+});
 
 test('LLM gateway maps structured Responses output and telemetry', async () => {
   const calls: Array<Record<string, unknown>> = [];

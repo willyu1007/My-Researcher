@@ -124,7 +124,21 @@ export type LlmStructuredOutputRequest = {
   tools?: readonly unknown[];
   normalizedParams?: TopicSelectionModelProfileNormalizedParams | object;
   providerOverrides?: TopicSelectionProviderOverrides | Record<string, unknown>;
+  /** Typed command fence, never accepted from a product HTTP payload. */
+  singleRequest?: LlmSingleRequestGuard;
 };
+
+export interface LlmSingleRequestSnapshot {
+  endpoint: string;
+  body: Record<string, unknown>;
+  model: LlmModelRef;
+  prompt: LlmPromptRef;
+  executionContext: LlmExecutionContext;
+}
+export interface LlmSingleRequestGuard {
+  beforeDispatch(snapshot: LlmSingleRequestSnapshot): Promise<void>;
+  responseObserved?(): void;
+}
 
 export type LlmStructuredOutputResponse<T> = {
   parsed: T;
@@ -373,12 +387,13 @@ export class BackendLlmGateway {
       model: request.model,
       prompt: request.prompt,
       executionContext: request.executionContext,
-      policy: request.policy,
+      policy: request.singleRequest ? { ...request.policy, maxRetries: 0 } : request.policy,
       state,
       startedAt,
       operation: async (signal) => this.requestStructuredOutput(request, apiKey, signal),
     });
 
+    request.singleRequest?.responseObserved?.();
     const parsed = this.readStructuredPayload(raw);
     if (!parsed) {
       throw new LlmGatewayError(
@@ -714,7 +729,7 @@ export class BackendLlmGateway {
       // T-124 S3 复审 F5-2: reject strict-mode-degenerate schemas before they are
       // silently collapsed to always-empty objects (see the function comment).
       assertOpenAiStructuredOutputSchemaEncodable(request.schema);
-      const response = await this.fetchProvider(`${this.llmConfig.resolveProviderBaseUrl(provider.id)}/responses`, {
+      const response = await this.fetchStructuredProvider(request, `${this.llmConfig.resolveProviderBaseUrl(provider.id)}/responses`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -742,7 +757,7 @@ export class BackendLlmGateway {
 
     if (provider.protocol === 'openai-compatible-chat-completions' && request.model.providerId === 'dashscope') {
       const dashScopeRuntimeOptions = this.dashScopeRuntimeOptions(request);
-      const response = await this.fetchProvider(`${this.llmConfig.resolveProviderBaseUrl(provider.id)}/chat/completions`, {
+      const response = await this.fetchStructuredProvider(request, `${this.llmConfig.resolveProviderBaseUrl(provider.id)}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -767,7 +782,7 @@ export class BackendLlmGateway {
 
     if (provider.protocol === 'openai-compatible-chat-completions' && request.model.providerId === 'deepseek') {
       const deepSeekRuntimeOptions = this.deepSeekRuntimeOptions(request);
-      const response = await this.fetchProvider(`${this.llmConfig.resolveProviderBaseUrl(provider.id)}/chat/completions`, {
+      const response = await this.fetchStructuredProvider(request, `${this.llmConfig.resolveProviderBaseUrl(provider.id)}/chat/completions`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -791,6 +806,14 @@ export class BackendLlmGateway {
     throw new LlmGatewayError('InvalidRequestError', `Structured output is not implemented for provider ${request.model.providerId}.`, {
       retryable: false,
     });
+  }
+
+  private async fetchStructuredProvider(request: LlmStructuredOutputRequest, endpoint: string, init: RequestInit): Promise<Response> {
+    if (!request.singleRequest) return this.fetchProvider(endpoint, init);
+    // Persist the effective wire payload (no auth headers) immediately before the only send.
+    await request.singleRequest.beforeDispatch({ endpoint, body: JSON.parse(String(init.body)) as Record<string, unknown>,
+      model: request.model, prompt: request.prompt, executionContext: request.executionContext });
+    return (this.options.fetchImpl ?? globalThis.fetch)(endpoint, { ...init, redirect: 'error' });
   }
 
   private openAiRuntimeOptions(request: LlmStructuredOutputRequest): Record<string, unknown> {

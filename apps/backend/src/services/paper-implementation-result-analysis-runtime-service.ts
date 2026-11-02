@@ -79,8 +79,12 @@ import type {
   PaperImplementationScientificClosureContextResolver,
 } from './paper-implementation-scientific-closure-context-service.js';
 import { paperImplementationPrompt } from './paper-implementation-prompt-config.js';
+import type { ScientificInterpretationInvocationRepository, ScientificInterpretationInvocationReceipt } from '../repositories/scientific-interpretation-invocation.repository.js';
+import { invocationConflict } from '../repositories/scientific-interpretation-invocation.repository.js';
+import type { LlmSingleRequestGuard } from './llm-gateway.js';
 
 export interface PaperImplementationResultAnalysisRuntimeResult {
+  scientific_interpretation?: { receipt_id: string; execution_sequence: number };
   run_id: string;
   slot_id: typeof PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID;
   workflow_type: 'result_analysis';
@@ -99,6 +103,8 @@ export type PaperImplementationResultAnalysisAgentOrchestrator =
   Pick<TopicSelectionAgentOrchestratorService, 'invokeStructuredOutput'>;
 
 interface RuntimeServiceOptions {
+  scientificInvocations?: ScientificInterpretationInvocationRepository | null;
+  scientificContinuityEnabled?: () => boolean;
   projectRepository: PaperImplementationRepository;
   runtimeAdmission: PaperImplementationRuntimeAdmissionService;
   agentOrchestrator: PaperImplementationResultAnalysisAgentOrchestrator;
@@ -108,7 +114,7 @@ interface RuntimeServiceOptions {
   now?: () => string;
 }
 
-type ResolvedResultAnalysisRuntimeRequest =
+export type ResolvedResultAnalysisRuntimeRequest =
   RunPaperImplementationResultAnalysisRuntimeRequest & {
     scientific_closure_context?: PaperImplementationScientificClosureContextV1;
   };
@@ -140,13 +146,14 @@ interface RecordedRuntimeArtifact {
   output: PaperImplementationResultAnalysisRoleOutput | null;
 }
 
-interface RoleInvocationOutcome {
+export interface RoleInvocationOutcome {
   result: TopicSelectionAgentInvocationResult<PaperImplementationResultAnalysisRoleOutput>;
   retryAttemptIndex: number;
   providerCallCount: number;
 }
 
 interface RuntimeBase {
+  scientificCommand?: { receipt_id: string; accepted_at: string };
   implementationProjectId: string;
   runId: string;
   titleCardId: string | null;
@@ -159,6 +166,17 @@ interface RuntimeBase {
   cachePolicyProfileHash: string;
   promptRedactionPolicyHash: string;
   compressionPolicyProfileHash: string;
+}
+
+export interface ResultAnalysisScientificInvocationSnapshot {
+  request: ResolvedResultAnalysisRuntimeRequest;
+  runtime_base: RuntimeBase;
+  role_messages: Array<{ role: 'system' | 'user'; content: string }>;
+}
+interface ScientificInvocationSession {
+  repository: ScientificInterpretationInvocationRepository;
+  receipt: ScientificInterpretationInvocationReceipt;
+  responseObserved: boolean;
 }
 
 interface BuildArtifactInput {
@@ -255,6 +273,8 @@ const RESULT_ANALYSIS_FORBIDDEN_ASSERTION_REF_TYPES = new Set([
 ]);
 
 export class PaperImplementationResultAnalysisRuntimeService {
+  private readonly scientificInvocations: ScientificInterpretationInvocationRepository | null;
+  private readonly scientificContinuityEnabled: () => boolean;
   private readonly projectRepository: PaperImplementationRepository;
   private readonly runtimeAdmission: PaperImplementationRuntimeAdmissionService;
   private readonly agentOrchestrator: PaperImplementationResultAnalysisAgentOrchestrator;
@@ -270,6 +290,8 @@ export class PaperImplementationResultAnalysisRuntimeService {
   private readonly domainGateRequestValidator: ValidateFunction;
 
   constructor(options: RuntimeServiceOptions) {
+    this.scientificInvocations = options.scientificInvocations ?? null;
+    this.scientificContinuityEnabled = options.scientificContinuityEnabled ?? (() => false);
     this.projectRepository = options.projectRepository;
     this.runtimeAdmission = options.runtimeAdmission;
     this.agentOrchestrator = options.agentOrchestrator;
@@ -286,6 +308,56 @@ export class PaperImplementationResultAnalysisRuntimeService {
     request: RunPaperImplementationResultAnalysisRuntimeRequest,
   ): Promise<PaperImplementationResultAnalysisRuntimeResult> {
     this.assertRequest(request);
+    const repository = this.scientificInvocations;
+    const cycleTarget = normalizedPaperImplementationRefType(request.target_ref.ref_type) === 'validationcycle';
+    if (repository && cycleTarget) {
+      const intent = request.scientific_closure_intent;
+      const subject = intent ? { implementation_project_id: implementationProjectId, validation_cycle_id: request.target_ref.ref_id,
+        watermark_hash: intent.expected_closure_watermark_hash, new_execution: intent.new_execution } : null;
+      const existing = subject ? await repository.find(subject) : null;
+      const preparationIds = existing ? [existing.preparation_id] : await repository.listPreparationIds(implementationProjectId, request.target_ref.ref_id);
+      if (preparationIds.length) {
+        if (!subject) throw invocationConflict('SCIENTIFIC_INTERPRETATION_INTENT_REQUIRED');
+        const { run_id: _traceRunId, ...commandInput } = request;
+        const inputHash = this.hash(commandInput);
+        if (existing && existing.input_hash !== inputHash) throw invocationConflict('SCIENTIFIC_INVOCATION_INPUT_CONFLICT');
+        // Historical command replay precedes current Cycle, model and Prompt checks.
+        if (existing?.result) return existing.result;
+        if (!this.scientificContinuityEnabled()) throw invocationConflict('EXPERIMENT_CONTINUITY_DISABLED');
+        const accepted = existing ?? await repository.accept(subject, preparationIds, commandInput, inputHash);
+        const receipt = await repository.claim(accepted.id, crypto.randomUUID());
+        const session: ScientificInvocationSession = { repository, receipt, responseObserved: false };
+        try {
+          let snapshot = receipt.snapshot;
+          if (!receipt.invocation) {
+            await requireActiveImplementationProject(this.projectRepository, implementationProjectId);
+            const resolved = await this.resolveScientificClosureRequest(implementationProjectId, request);
+            this.assertResolvedRequest(resolved);
+            if (!snapshot) {
+              const runtimeBase = this.runtimeBase(implementationProjectId, resolved, receipt.runtime_run_id);
+              runtimeBase.scientificCommand = { receipt_id: receipt.id, accepted_at: receipt.accepted_at };
+              snapshot = { request: resolved, runtime_base: runtimeBase, role_messages: this.roleMessages(runtimeBase, resolved) };
+              await repository.saveSnapshot(receipt, snapshot);
+              receipt.snapshot = snapshot;
+            }
+          }
+          if (!snapshot) throw invocationConflict('SCIENTIFIC_INVOCATION_SNAPSHOT_MISSING');
+          const result = await this.runPrepared(snapshot.request, snapshot.runtime_base, session);
+          const decorated = { ...result, scientific_interpretation: { receipt_id: receipt.id, execution_sequence: receipt.execution_sequence } };
+          await repository.complete(receipt, decorated);
+          return decorated;
+        } catch (error) {
+          const reason = receipt.dispatched_at && !receipt.invocation ? 'SCIENTIFIC_INTERPRETATION_AMBIGUOUS_EXTERNAL_EFFECT'
+            : error instanceof AppError ? String(error.details?.reason_code ?? error.errorCode) : 'SCIENTIFIC_INVOCATION_LOCAL_RECOVERY_REQUIRED';
+          await repository.release(receipt, reason);
+          if (reason === 'SCIENTIFIC_INTERPRETATION_AMBIGUOUS_EXTERNAL_EFFECT') throw invocationConflict(reason, receipt.id);
+          if (error instanceof AppError) throw new AppError(error.statusCode, error.errorCode, error.message,
+            { ...error.details, invocation_receipt_id: receipt.id });
+          throw error;
+        }
+      }
+      if (intent?.new_execution) throw invocationConflict('SCIENTIFIC_INVOCATION_PREPARATION_REQUIRED');
+    }
     await requireActiveImplementationProject(this.projectRepository, implementationProjectId);
     const resolvedRequest = await this.resolveScientificClosureRequest(
       implementationProjectId,
@@ -295,6 +367,11 @@ export class PaperImplementationResultAnalysisRuntimeService {
     const runId = resolvedRequest.run_id?.trim()
       || this.idFactory('pi_result_analysis_runtime_run');
     const runtimeBase = this.runtimeBase(implementationProjectId, resolvedRequest, runId);
+    return this.runPrepared(resolvedRequest, runtimeBase);
+  }
+
+  private async runPrepared(resolvedRequest: ResolvedResultAnalysisRuntimeRequest, runtimeBase: RuntimeBase,
+    session?: ScientificInvocationSession): Promise<PaperImplementationResultAnalysisRuntimeResult> {
     const artifacts: PaperImplementationRuntimeArtifactEnvelope[] = [];
     const admissions: PaperImplementationRuntimeAdmissionRecord[] = [];
     const preflightBlockerCodes = this.uniqueStrings(
@@ -306,6 +383,7 @@ export class PaperImplementationResultAnalysisRuntimeService {
         runtimeBase,
         resolvedRequest,
         preflightBlockerCodes,
+        session,
       );
       artifacts.push(preflight.artifact);
       admissions.push(preflight.admission);
@@ -316,17 +394,19 @@ export class PaperImplementationResultAnalysisRuntimeService {
         providerCallCount: 0,
         blockerCodes: preflightBlockerCodes,
         warningCodes: [],
-      });
+      }, session);
       artifacts.push(final.artifact);
       admissions.push(final.admission);
       return this.result(runtimeBase, 'blocked', 0, artifacts, admissions, final.artifact, final.admission);
     }
 
-    const roleInvocation = await this.invokeRoleWithBoundedRetry(runtimeBase, resolvedRequest);
+    const roleInvocation = session?.receipt.invocation ?? await this.invokeRoleWithBoundedRetry(runtimeBase, resolvedRequest, session);
+    if (session?.receipt.dispatched_at) await this.recordScientificTelemetry(runtimeBase, resolvedRequest, roleInvocation, session);
     const roleArtifact = await this.recordRoleArtifact(
       runtimeBase,
       resolvedRequest,
       roleInvocation,
+      session,
     );
     artifacts.push(roleArtifact.artifact);
     admissions.push(roleArtifact.admission);
@@ -364,7 +444,7 @@ export class PaperImplementationResultAnalysisRuntimeService {
       providerCallCount: roleArtifact.artifact.provider_call_count,
       blockerCodes,
       warningCodes,
-    });
+    }, session);
     artifacts.push(final.artifact);
     admissions.push(final.admission);
     return this.result(
@@ -381,17 +461,29 @@ export class PaperImplementationResultAnalysisRuntimeService {
   private async invokeRoleWithBoundedRetry(
     runtimeBase: RuntimeBase,
     request: ResolvedResultAnalysisRuntimeRequest,
+    session?: ScientificInvocationSession,
   ): Promise<RoleInvocationOutcome> {
     let providerCallCount = 0;
-    for (let retryAttemptIndex = 0; retryAttemptIndex <= MAX_TECHNICAL_RETRY_ATTEMPT_INDEX; retryAttemptIndex += 1) {
-      const result = await this.invokeRole(runtimeBase, request, retryAttemptIndex);
+    const retryLimit = session ? 0 : MAX_TECHNICAL_RETRY_ATTEMPT_INDEX;
+    for (let retryAttemptIndex = 0; retryAttemptIndex <= retryLimit; retryAttemptIndex += 1) {
+      const result = await this.invokeRole(runtimeBase, request, retryAttemptIndex, session);
       providerCallCount += this.providerCallCount(result);
       const runtimeFailureCode = this.roleInvocationFailureCode(request, result);
       const shouldRetry = request.execution_mode === 'provider_llm'
-        && retryAttemptIndex < MAX_TECHNICAL_RETRY_ATTEMPT_INDEX
+        && retryAttemptIndex < retryLimit
         && runtimeFailureCode !== null
         && RETRYABLE_RUNTIME_FAILURE_CODES.has(runtimeFailureCode);
-      await recordSlotProviderCallTelemetry(this.telemetryCollector, {
+      if (session) {
+        const outcome = { result, retryAttemptIndex, providerCallCount };
+        if (!session.receipt.dispatched_at) throw invocationConflict(`SCIENTIFIC_INVOCATION_PREDISPATCH_${result.error_code ?? 'GUARD_NOT_USED'}`);
+        if (session.receipt.dispatched_at && !session.responseObserved) {
+          await this.recordScientificTelemetry(runtimeBase, request, outcome, session);
+          throw invocationConflict('SCIENTIFIC_INTERPRETATION_AMBIGUOUS_EXTERNAL_EFFECT');
+        }
+        await session.repository.saveInvocation(session.receipt, outcome);
+        session.receipt.invocation = outcome;
+      }
+      if (!session) await recordSlotProviderCallTelemetry(this.telemetryCollector, {
         implementationProjectId: runtimeBase.implementationProjectId,
         runId: runtimeBase.runId,
         slotId: SLOT_PROFILE.slotId,
@@ -410,18 +502,37 @@ export class PaperImplementationResultAnalysisRuntimeService {
     throw new AppError(500, 'INTERNAL_ERROR', 'Result analysis runtime retry loop exhausted unexpectedly.');
   }
 
+  private async recordScientificTelemetry(runtimeBase: RuntimeBase, request: ResolvedResultAnalysisRuntimeRequest,
+    outcome: RoleInvocationOutcome, session: ScientificInvocationSession) {
+    await recordSlotProviderCallTelemetry(this.telemetryCollector, { implementationProjectId: runtimeBase.implementationProjectId,
+      runId: runtimeBase.runId, slotId: SLOT_PROFILE.slotId, roleSlotId: SLOT_PROFILE.roleSlotId,
+      retryAttemptIndex: 0, executionMode: request.execution_mode, result: outcome.result, shouldRetry: false,
+      runtimeFailureCode: this.roleInvocationFailureCode(request, outcome.result), shadowTier: null,
+      recordId: `${session.receipt.id}.provider-call`, recordedAt: session.receipt.accepted_at });
+  }
+
   private async invokeRole(
     runtimeBase: RuntimeBase,
     request: ResolvedResultAnalysisRuntimeRequest,
     retryAttemptIndex: number,
+    session?: ScientificInvocationSession,
   ): Promise<TopicSelectionAgentInvocationResult<PaperImplementationResultAnalysisRoleOutput>> {
     const output = this.fixtureOutputForMode(request);
-    const messages = this.roleMessages(runtimeBase, request);
+    const messages = session?.receipt.snapshot?.role_messages ?? this.roleMessages(runtimeBase, request);
+    const guard: LlmSingleRequestGuard | undefined = session ? {
+      beforeDispatch: async (snapshot) => {
+        // Recheck the full Cycle scope immediately before the durable dispatch marker.
+        await this.resolveScientificClosureRequest(runtimeBase.implementationProjectId, request);
+        await session.repository.dispatch(session.receipt, snapshot);
+        session.receipt.dispatched_at = new Date().toISOString();
+      }, responseObserved: () => { session.responseObserved = true; },
+    } : undefined;
     const baseInvocationAttemptId = `${runtimeBase.runId}.${this.safeId(SLOT_PROFILE.roleSlotId)}.call-1`;
     const invocationAttemptId = retryAttemptIndex === 0
       ? baseInvocationAttemptId
       : `${baseInvocationAttemptId}.retry-${retryAttemptIndex}`;
     const invocationResult = await this.agentOrchestrator.invokeStructuredOutput<PaperImplementationResultAnalysisRoleOutput>({
+      single_request: guard,
       title_card_id: runtimeBase.titleCardId,
       feature_id: 'paper_implementation',
       node_id: SLOT_PROFILE.roleSlotId,
@@ -480,6 +591,7 @@ export class PaperImplementationResultAnalysisRuntimeService {
     runtimeBase: RuntimeBase,
     request: ResolvedResultAnalysisRuntimeRequest,
     blockerCodes: string[],
+    session?: ScientificInvocationSession,
   ): Promise<RecordedRuntimeArtifact> {
     const output: PaperImplementationResultAnalysisRoleOutput = {
       role_slot_id: SLOT_PROFILE.roleSlotId,
@@ -519,8 +631,9 @@ export class PaperImplementationResultAnalysisRuntimeService {
       artifactPayload,
       priorRoleArtifacts: [],
     });
-    const stored = await this.runtimeAdmission.recordRuntimeArtifact(artifact);
+    const stored = await this.recordCommandArtifact(artifact, session);
     const admission = await this.admit(stored, 'role');
+    if (session) await session.repository.markArtifact(session.receipt, stored, admission);
     return { artifact: stored, admission, output };
   }
 
@@ -528,6 +641,7 @@ export class PaperImplementationResultAnalysisRuntimeService {
     runtimeBase: RuntimeBase,
     request: ResolvedResultAnalysisRuntimeRequest,
     roleInvocation: RoleInvocationOutcome,
+    session?: ScientificInvocationSession,
   ): Promise<RecordedRuntimeArtifact> {
     const roleResult = roleInvocation.result;
     const output = roleResult.structured_output;
@@ -586,8 +700,9 @@ export class PaperImplementationResultAnalysisRuntimeService {
       compressedContextHash: roleResult.provenance.compressed_context_hash,
       auditHash: this.hash(roleResult.audit_snapshot),
     });
-    const stored = await this.runtimeAdmission.recordRuntimeArtifact(artifact);
+    const stored = await this.recordCommandArtifact(artifact, session);
     const admission = await this.admit(stored, 'role');
+    if (session) await session.repository.markArtifact(session.receipt, stored, admission);
     return { artifact: stored, admission, output: runtimeFailureCode ? null : output ?? null };
   }
 
@@ -602,6 +717,7 @@ export class PaperImplementationResultAnalysisRuntimeService {
       blockerCodes: string[];
       warningCodes: string[];
     },
+    session?: ScientificInvocationSession,
   ): Promise<{ artifact: PaperImplementationRuntimeArtifactEnvelope; admission: PaperImplementationRuntimeAdmissionRecord }> {
     const finalPayload = this.finalPayload(runtimeBase, request, input);
     const scientificClosureArtifact = request.scientific_closure_context !== undefined;
@@ -637,9 +753,22 @@ export class PaperImplementationResultAnalysisRuntimeService {
         role_artifact_hash: input.roleArtifact.artifact.artifact_payload_hash,
       }),
     });
-    const stored = await this.runtimeAdmission.recordRuntimeArtifact(finalArtifact);
+    const stored = await this.recordCommandArtifact(finalArtifact, session);
     const admission = await this.admit(stored, 'final');
+    if (session) await session.repository.markArtifact(session.receipt, stored, admission);
     return { artifact: stored, admission };
+  }
+
+  private async recordCommandArtifact(artifact: PaperImplementationRuntimeArtifactEnvelope, session?: ScientificInvocationSession) {
+    if (!session) return this.runtimeAdmission.recordRuntimeArtifact(artifact);
+    const planned = await session.repository.planArtifact(session.receipt, artifact);
+    const existing = await this.runtimeAdmission.findRuntimeArtifact(planned.implementation_project_id, planned.runtime_artifact_id);
+    if (existing) {
+      if (existing.artifact_identity_hash !== planned.artifact_identity_hash
+        || this.hash(existing) !== this.hash(planned)) throw invocationConflict('SCIENTIFIC_INVOCATION_ARTIFACT_CONFLICT');
+      return existing;
+    }
+    return this.runtimeAdmission.recordRuntimeArtifact(planned);
   }
 
   private buildRuntimeArtifact(
@@ -704,7 +833,8 @@ export class PaperImplementationResultAnalysisRuntimeService {
     const compressionApplied = Boolean(input.compressionReportRef && input.compressionReportHash && input.compressedContextHash);
     const artifactWithoutIdentity: Omit<PaperImplementationRuntimeArtifactEnvelope, 'artifact_identity_hash'> = {
       schema_version: PAPER_IMPLEMENTATION_RUNTIME_ARTIFACT_ENVELOPE_SCHEMA_VERSION,
-      runtime_artifact_id: this.idFactory(`pi_runtime_${input.artifactScope}`),
+      runtime_artifact_id: runtimeBase.scientificCommand ? `${runtimeBase.scientificCommand.receipt_id}.${input.artifactScope}`
+        : this.idFactory(`pi_runtime_${input.artifactScope}`),
       runtime_identity_hash: runtimeIdentityHash,
       implementation_project_id: runtimeBase.implementationProjectId,
       workflow_type: SLOT_PROFILE.workflowType,
@@ -718,7 +848,7 @@ export class PaperImplementationResultAnalysisRuntimeService {
       input_snapshot_hash: request.input_snapshot_hash,
       source_hash_bundle_hash: runtimeBase.sourceHashBundleHash,
       created_by: this.createdBy(request.execution_mode),
-      created_at: this.now(),
+      created_at: runtimeBase.scientificCommand?.accepted_at ?? this.now(),
       role_slot_id: input.roleSlotId,
       call_index: input.callIndex,
       prior_role_artifact_refs: input.priorRoleArtifacts.map((item) => item.artifact.artifact_payload_ref),
@@ -834,7 +964,7 @@ export class PaperImplementationResultAnalysisRuntimeService {
       // T-124 G4.6: the recorded domain_gate_request is SERVICE-ASSEMBLED (pure,
       // replayable) from the request context + the role's semantic content —
       // field semantics unchanged, source of truth moved off the LLM.
-      domain_gate_request: input.status === 'passed' && roleOutput
+      domain_gate_request: !request.scientific_closure_context && input.status === 'passed' && roleOutput
         ? (this.assembleDomainGateRequest(request, roleOutput) as unknown as Record<string, unknown> | null)
         : null,
       scenario_outputs: roleOutput?.scenario_outputs ?? [],
@@ -1300,6 +1430,9 @@ export class PaperImplementationResultAnalysisRuntimeService {
           'Server-resolved scientific closure context drifted from its authoritative source bundle.',
         );
       }
+      // Scientific Packet creation belongs to explicit native Closure + relay;
+      // this proposal must not require caller-invented legacy Packet/trace IDs.
+      return;
     }
     // Structural Domain Gate readiness is checked after authoritative sources
     // have been merged so scientific requests need not guess server-owned REUs.
@@ -1450,6 +1583,7 @@ export class PaperImplementationResultAnalysisRuntimeService {
     if (missingKind) {
       return 'RESULT_ANALYSIS_SCENARIO_SET_INCOMPLETE';
     }
+    if (request.scientific_closure_context) return null;
     const assembled = this.assembleDomainGateRequest(request, output);
     if (!assembled || !this.domainGateRequestValidator(assembled)) {
       return 'RESULT_ANALYSIS_DOMAIN_GATE_REQUEST_MALFORMED';
