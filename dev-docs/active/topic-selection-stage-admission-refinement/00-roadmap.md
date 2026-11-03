@@ -88,14 +88,27 @@
 - Approach: Pair prompt semantics with deterministic guards, reproduce the failed handoff, and bind each draft variant to its actual template.
 - Verification: V-batch2-qualification.
 
+### Phase 7 — batch3 source audit and readiness
+- Outcome: Audit the eight minimum items and bind D1–D7 to the affected action, evidence and owning node in the process authority.
+- Approach: Identify actual first confirmatory access and offline measurement owners and verify that one source-bound representation can reach each consumer.
+- Verification: V-batch3-source-review, V-batch3-entry-coverage.
+
+### Phase 8 — downstream enforcement (provisional)
+- Outcome: Prove source-bound execution, confirmation access and claim checks without changing N7 admission.
+- Verification: V-batch3-downstream.
+
+### Phase 9 — paired N7 migration (provisional)
+- Outcome: Align N7 prompt, Human review and currentness rules once Phase 8 closes.
+- Verification: V-batch3-paired.
+
 ## Kickoff gate
 
-- Status: ready
-- Authorized boundary: Researcher explicitly authorized batch2 v1a flag, prompts and two guards; N6 reproduction, handoff repair, ordinary/memory version binding and backend/API regression. No UI, batch3+, or model/fee execution.
-- [x] Decisions: The researcher accepted both admission recommendations, task opening, F-001 placement and the bounded migration/readiness plan.
-- [x] Design: Batch1 backend semantics are accepted and implemented; desktop compatibility is explicitly excluded from acceptance and not represented as passing.
-- [x] Route: Backend/API implementation and bounded acceptance are complete; no pending UI approval remains on this route.
-- [x] Verification: Bounded consumer evidence remains valid; scope, source/docs and governance checks pass; desktop qualification is explicitly excluded.
+- Status: pending
+- Authorized boundary: none. Current batch3 request covers the N7 minimum and deferred-specification mapping plus readiness review. N7 admission remains fixed until downstream verification passes.
+- [x] Decisions: The researcher accepted both admission recommendations, task opening, F-001 placement, and the D1–D7 owner/evidence mapping.
+- [ ] Design: Validate the proposed N7 source binding and first-access authority for affected confirmation data.
+- [ ] Route: Prove coverage of the located offline and hosted confirmation entry points, including access outside hosted Jobs, before paired release.
+- [ ] Verification: Establish executable coverage for deferred duties, exact source and history, and confirmation access timing.
 
 ## Risks and recovery
 

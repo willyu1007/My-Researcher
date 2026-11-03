@@ -1301,8 +1301,8 @@
     {
       "id": "T-157",
       "slug": "topic-selection-stage-admission-refinement",
-      "status": "done",
-      "updated": "2026-11-03",
+      "status": "in-progress",
+      "updated": "2026-11-04",
       "dev_docs_path": "dev-docs/active/topic-selection-stage-admission-refinement",
       "feature_id": "F-001"
     }

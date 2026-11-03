@@ -1,13 +1,13 @@
 # Status
 
 ## Goal
-Align stage-appropriate topic-selection admission through concrete single-candidate Need and minimum N7 exploratory-contract recommendations, paired prompt/gate responsibilities and research-case checks, and deliver the authorized single-candidate Need closure within the backend/API acceptance boundary while preserving evidence, Human authority and historical replay; exclude desktop UI and defer N7 and batches 3–5. Batch2 covers Need grounding and N6 handoff.
+Align stage-appropriate topic-selection admission through concrete single-candidate Need and minimum N7 exploratory-contract recommendations, paired prompt/gate responsibilities and research-case checks, and deliver the authorized single-candidate Need closure within the backend/API acceptance boundary while preserving evidence, Human authority and historical replay; exclude desktop UI. Batch2 covers Need grounding and N6 handoff. Batch3 first maps and verifies downstream execution obligations for the N7 exploration contract.
 
 ## Progress
-- State: done
-- Current phase: Phase 6 closed with batch2 backend/API regression. Batch1 retains its confirmed backend/API acceptance.
-- Next step: Next planned batch is N7 minimum agreement and downstream deferred-specification enforcement; it still lacks the typed mapping identified in readiness review.
-- Blocker: none within the accepted backend/API outcome. Desktop frozen-pool review remains a pre-existing unqualified compatibility gap; no desktop usability, real model behavior or persistent DB recovery is claimed.
+- State: in-progress
+- Current phase: Phase 7 batch3 source audit and implementation readiness review. Phases 1–6 retain their recorded outcomes.
+- Next step: Confirm the coverage boundary for controlled confirmation and offline evidence. The first proposed implementation unit binds the N7 source to preparation and both hosted execution checks.
+- Blocker: Batch3 production kickoff is pending end-to-end source binding and coverage of the actual execution and confirmation access paths.
 
 ## Done when
 - [x] A1: One valid independent task identity and clear T-155 relationship exist; target-process rules have one maintained location.
@@ -19,3 +19,4 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 - [x] A7: Prompt/catalog, shared/API, checkpoint/intent/label consumers and runtime documentation agree; exact historical decisions/retries remain protected with fail-closed policy handling.
 - [x] A8: Relevant deterministic/controlled-HTTP, type/configuration/governance evidence establishes the implemented backend/API boundary. The researcher excludes UI design and shipping-client acceptance; the desktop omission is recorded as unqualified, not passed, with no provider/fee execution.
 - [x] A9: Batch2 preserves Need grounding blockers, prevents empty N6 handoff, and binds both draft variants to their actual templates; see V-batch2-qualification.
+- [ ] A10: Batch3 downstream paths enforce source-bound deferred obligations before affected actions, and N7 pairs any admission change with that proven enforcement.

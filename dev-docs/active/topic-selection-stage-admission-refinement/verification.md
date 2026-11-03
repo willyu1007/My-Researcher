@@ -23,11 +23,18 @@
 | V-backend-scope-acceptance / A7,A8 | Record the researcher-confirmed backend/API acceptance boundary; remove UI-design approval from the task, preserve the desktop finding and reconcile current process docs | passed for scope/acceptance only | User reply “确认建议” after the explicit backend/API-only recommendation;7074d736 production baseline unchanged through8391796f | Does not repair or accept the desktop path, create a UI task, or authorize batch2/N7/model execution |
 | V-runtime-convergence / A7,A8 | Check confirmed scope across task/process/matrix docs;28node/14case coverage, local links/tables, unchanged production baseline, focused regression, supported scoped sync/apply/lint | passed for backend/API closeout |8391796f plus this documentation-only checkpoint; prior implementation7074d736 unchanged; unrelated registry/task content preserved | Desktop finding remains unqualified and outside acceptance; no UI, model, fee or later-batch execution |
 | V-batch2-qualification / A9 | Reproduce selected blocker + parked fallback; verify honest-unknown Need, actual memory identity and empty-draft route, plus retained HTTP flow | passed | Batch2 source in this checkpoint; old N6 returned invoke_next, repaired N6 loops back; 58 tests across 8 files, config 2 tests, shared/backend no-emit, matrix consistency | Controlled/in-memory backend and HTTP only; no model, fees, desktop, or DB recovery qualification |
+| V-batch3-source-review | Audit N7 checkpoint, promotion source, PI context, preparation, actual EF intake/worker, confirmatory work order and claims | passed for source review | b0cf10f0; D1–D7 mapped in the process authority | Existing asset/permission checks do not establish closure of N7 duties. First-access coverage remains open |
+| V-batch3-entry-audit | Locate hosted input release and result collection, local replay reads, and trace current preparation source into intake and worker | passed for source audit and existing consumers | b0cf10f0; 8 controlled tests across HF payload and worker, including withdrawn preparation source before first submit | No typed N7 closure or confirmatory access audit is exercised |
 
 ## Outstanding verification
 
-- None within the accepted backend/API scope. V-client-path is withdrawn as an in-scope completion condition by explicit researcher scope confirmation; it is not marked passed, transferred, or silently waived. The desktop omission remains in Evidence and the current workflow matrix as an unqualified compatibility limitation.
-- Actual model behavior, persistent DB recovery and batches 3–5 are outside the delivered qualification; no passing result or future task ownership is inferred.
+- V-batch3-entry-coverage (T-157, Phase 7): Verify coverage for confirmation access outside hosted Jobs and source-bound qualification for the located offline paths. Trace proposed typed fields through exact snapshot propagation.
+- V-batch3-downstream (T-157, Phase 8): With controlled fixtures, show missing, stale or wrong-scope evidence prevents affected execution/confirmation/claim adoption. Verify source drift at queue and worker boundaries, confirmatory access order and recovery of historic actions. Run after the entry-point audit and downstream implementation.
+- V-batch3-paired (T-157, Phase 9): After downstream checks pass, verify examples 13/14 against currentness and Human review, with retained API and replay tests. Qualify only the covered runtime paths.
+
+
+- No open checks within the already delivered batches 1–2. V-client-path is withdrawn as an in-scope completion condition by explicit researcher scope confirmation; it is not marked passed, transferred, or silently waived. The desktop omission remains in Evidence and the current workflow matrix as an unqualified compatibility limitation.
+- Actual model behavior, persistent DB recovery and batches 3–5 runtime behavior is outside the delivered qualification; no passing result or future task ownership is inferred.
 
 ## Deployment changes
 
