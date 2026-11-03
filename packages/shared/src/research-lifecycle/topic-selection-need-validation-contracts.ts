@@ -451,6 +451,7 @@ export interface TopicSelectionNeedCandidateDraft {
   strength_assessment_refs: TopicSelectionFunctionalRef[];
   accepted_risk_refs: TopicSelectionFunctionalRef[];
   gap_codes: string[];
+  /** True when the unmet need itself lacks sufficient evidence. */
   speculative: boolean;
   confidence?: number | null;
 }
@@ -615,6 +616,7 @@ export interface TopicSelectionPersistNeedCandidateBatchDraft {
   strength_assessment_refs: TopicSelectionFunctionalRef[];
   accepted_risk_refs: TopicSelectionFunctionalRef[];
   gap_codes: string[];
+  /** True when the unmet need itself lacks sufficient evidence. */
   speculative: boolean;
   confidence?: number | null;
   normalized_candidate_key: string;
@@ -915,6 +917,7 @@ export interface TopicSelectionNeedCandidateRecord {
   unresolved_challenge_refs: TopicSelectionFunctionalRef[];
   accepted_risk_refs: TopicSelectionFunctionalRef[];
   gap_codes: string[];
+  /** True when the unmet need itself lacks sufficient evidence. */
   speculative: boolean;
   confidence?: number | null;
   input_snapshot_id?: string | null;

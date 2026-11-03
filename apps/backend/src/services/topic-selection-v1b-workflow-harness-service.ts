@@ -11112,7 +11112,19 @@ export class TopicSelectionV1bWorkflowHarnessService {
         created_at: now,
       });
     }
-    if (candidates.length === 0) {
+    const candidateRefs = candidates.map((candidate) =>
+      buildRef('topic_question_candidate', candidate.topic_question_candidate_id, candidate.title_card_id),
+    );
+    const candidateHashes = candidates.map((candidate) => hashN6CandidateAuthority(candidate));
+    const admissibleCandidateIndexes = candidates
+      .map((candidate, index) => ({ candidate, index }))
+      .filter(({ candidate }) =>
+        candidate.status !== 'parked'
+        && candidate.status !== 'rejected'
+        && candidate.status !== 'blocked'
+      )
+      .map(({ index }) => index);
+    if (admissibleCandidateIndexes.length === 0) {
       return {
         ok: false,
         blockedCandidateContexts,
@@ -11128,18 +11140,6 @@ export class TopicSelectionV1bWorkflowHarnessService {
         ],
       };
     }
-    const candidateRefs = candidates.map((candidate) =>
-      buildRef('topic_question_candidate', candidate.topic_question_candidate_id, candidate.title_card_id),
-    );
-    const candidateHashes = candidates.map((candidate) => hashN6CandidateAuthority(candidate));
-    const admissibleCandidateIndexes = candidates
-      .map((candidate, index) => ({ candidate, index }))
-      .filter(({ candidate }) =>
-        candidate.status !== 'parked'
-        && candidate.status !== 'rejected'
-        && candidate.status !== 'blocked'
-      )
-      .map(({ index }) => index);
     const admissibleCandidateRefs = admissibleCandidateIndexes.map((index) => candidateRefs[index]!);
     const admissibleCandidateHashes = admissibleCandidateIndexes.map((index) => candidateHashes[index]!);
     const recommendedCandidateIds = draft.recommended_candidate_keys

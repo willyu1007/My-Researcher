@@ -6,11 +6,11 @@
 - Open the independently tracked process-refinement task explicitly requested by the researcher.
 - Maintain the sole target-process draft in `docs/context/process/topic-selection-research-stages.md`, derived from T-155's research experience.
 - Refine the conditions for single-viable-candidate Need confirmation and the minimum N7 exploratory contract, including deferred specifications, prompt responsibilities, paired gate impacts and paper-review cases.
-- Preserve the accepted planning handoff and deliver batch1 within the confirmed backend/API boundary: count-independent Need confirmation, paired prompts/contracts/consumers, replay and deterministic qualification.
+- Preserve the accepted planning handoff and deliver batch1 within the confirmed backend/API boundary: count-independent Need confirmation, paired prompts/contracts/consumers, replay and deterministic qualification. Batch2 adds honest Need grounding and safe N6 draft handoff.
 
 ### Out of scope
 - Desktop UI design, implementation and shipping-client acceptance. The pre-existing missing frozen-pool review remains an explicit compatibility limitation, not a prerequisite for this backend/API unit.
-- N7 relaxation, speculative-flag semantics, N6, N8/N9 value gates, DB changes, model routing and execution-provider changes; other migration batches remain future work.
+- N7 relaxation, N8/N9 value gates, DB changes, model routing and execution-provider changes; other migration batches remain future work.
 - Model/fee execution, empirical claim validation, new topic promotion or rewriting existing Human research decisions.
 - Reopening T-155's scoped rejections or replacing the doctoral framework and Q-F backup.
 
@@ -83,10 +83,15 @@
 - Approach: Use retained HTTP and service evidence for the actual backend/API path. Keep desktop source-audit findings separate from passing evidence; no UI design or shipping-client acceptance is required for this confirmed outcome.
 - Verification: V-batch1-qualification, V-backend-scope-acceptance, V-runtime-convergence.
 
+### Phase 6 — batch2 Need grounding and N6 handoff
+- Outcome: Need grounding is distinguished from unknown research results; N6 hands off only admissible candidates.
+- Approach: Pair prompt semantics with deterministic guards, reproduce the failed handoff, and bind each draft variant to its actual template.
+- Verification: V-batch2-qualification.
+
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: none for further implementation after the confirmed scope correction. This request authorizes documentation convergence and the backend/API acceptance checkpoint. The previously authorized batch1 backend unit is committed at7074d736; no UI, later-batch or model/fee execution follows from this closeout.
+- Authorized boundary: Researcher explicitly authorized batch2 v1a flag, prompts and two guards; N6 reproduction, handoff repair, ordinary/memory version binding and backend/API regression. No UI, batch3+, or model/fee execution.
 - [x] Decisions: The researcher accepted both admission recommendations, task opening, F-001 placement and the bounded migration/readiness plan.
 - [x] Design: Batch1 backend semantics are accepted and implemented; desktop compatibility is explicitly excluded from acceptance and not represented as passing.
 - [x] Route: Backend/API implementation and bounded acceptance are complete; no pending UI approval remains on this route.
@@ -105,5 +110,5 @@
 - Phases1–3 are closed within the documentation-only outcome. V-admission-draft, V-draft-boundaries, V-researcher-alignment, V-handoff-convergence and V-readiness-review-acceptance pass; the researcher's 2026-11-03 acceptance covers the presented migration sequence and readiness limits.
 - Opening/design checkpoint45c953cd records the admission semantics and F-001 mapping; T-155 handoff is isolated in cbea79a8. The accepted Phase3 plan has one engineering sequence in process-document section8; the superseded section7 sequence is removed.
 - Phases4–5 close at the researcher-confirmed backend/API boundary. Implementation7074d736 passes the count/policy/prompt checks; the later scope confirmation removes the unrequested UI-design dependency. V-backend-scope-acceptance records this boundary change, not a passed desktop test.
-- Outcome, quality and semantic convergence: The backend/API unit, paired contracts/prompts, replay protections and current runtime documentation agree on the qualified result. No in-scope work remains. The desktop omission is preserved as a compatibility limitation; it is not repaired, accepted as working, or assigned to an invented follow-up task. N7 and all other batches remain outside this closeout.
+- Outcome, quality and semantic convergence: The backend/API unit, paired contracts/prompts, replay protections and current runtime documentation agree on the qualified result. No in-scope work remains. The desktop omission is preserved as a compatibility limitation; it is not repaired, accepted as working, or assigned to an invented follow-up task. Phase 6 closes with V-batch2-qualification; N7 and batches 3–5 remain outside the implementation.
 - Checkpoint: Record the accepted backend/API outcome and withdrawn UI dependency with the T-157 trailer. Preserve unrelated concurrent changes. Further process migration requires its own explicit execution boundary; no new production work starts from this acceptance.

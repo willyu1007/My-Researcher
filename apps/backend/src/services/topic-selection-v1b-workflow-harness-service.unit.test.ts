@@ -110,6 +110,7 @@ import type {
   TopicSelectionV1bN7SupportSlotId,
 } from './topic-selection-v1b-n7-support-admission-service.js';
 import { TopicSelectionV1bN6RefinementDeltaDebateRuntimeService } from './topic-selection-v1b-n6-refinement-delta-debate-runtime-service.js';
+import { TopicSelectionV1bN6DraftRuntimeService } from './topic-selection-v1b-n6-draft-runtime-service.js';
 import { canonicalHash } from './topic-selection-v1b-harness-authority-hash.js';
 import { classifyTopicSelectionV1bRefinementDelta } from './topic-selection-v1b-refinement-delta-service.js';
 import {
@@ -3044,6 +3045,107 @@ test('v1b workflow harness N4 successfully stops an evidence-grounded no-viable 
   assert.equal(replay.replay_provenance?.replayed, true);
   assert.equal(replay.route_decision, 'stop_v1b_complete');
   assert.equal(replay.authority_ref, null);
+});
+
+test('N6 admits an empty evidence-grounded portfolio using the bound memory prompt', async () => {
+  const ctx = await seedHarnessV1aBundle();
+  const { n5 } = await runReadyN5(ctx);
+  const input = await n6Request(ctx, n5);
+  const packet = {
+    schema_version: 'TopicSelectionDecisionMemoryPacket@v1',
+    title_card_id: TITLE_CARD_ID,
+    scope: 'title_card',
+    entries: [],
+    entry_counts_by_source: {},
+    truncated: false,
+    non_authority: true,
+    evidence_policy: 'not_evidence',
+  };
+  const memory = await ctx.controlPlane.recordArtifactRef({
+    title_card_id: TITLE_CARD_ID,
+    artifact_kind: 'diagnostic',
+    storage_kind: 'inline',
+    payload: packet,
+    checksum: canonicalHash(packet),
+    created_by: 'system',
+  });
+  input.frozen_input.source_refs.push(ref('artifact_ref', memory.artifact_ref_id, TITLE_CARD_ID));
+  input.frozen_input.frozen_input_hash = frozenInputHash(input.frozen_input);
+  const draft = await n6Draft(ctx, input, { candidates: [], recommended_candidate_keys: [] });
+  const evidenceRefs = draft.question_frame.evidence_refs;
+  draft.portfolio_disposition = {
+    outcome: 'evidence_expansion_required',
+    rationale: 'The visible evidence does not establish a comparison that isolates the proposed effect.',
+    confidence: 0.8,
+    evidence_refs: evidenceRefs,
+    rejection_reasons: [{
+      reason_code: 'claim_defeating_data_or_evaluation',
+      summary: 'The current comparison confounds retrieval and verification.',
+      evidence_refs: evidenceRefs,
+    }],
+    reopening_conditions: ['Supply a comparison that holds verification fixed.'],
+    candidate_dispositions: [],
+  };
+  const runtime = new TopicSelectionV1bN6DraftRuntimeService(ctx.controlPlane);
+  const generated = await runtime.generateDraftArtifact({
+    request: input,
+    generation_mode: 'initial_from_n5',
+    execution_mode: 'codex_assisted',
+    run_mode: 'acceptance',
+    codex_response: { output: draft, operator_label: 'test-operator' },
+  });
+  assert.equal(generated.status, 'succeeded');
+  if (generated.status !== 'succeeded') throw new Error('Expected an admitted draft artifact.');
+  const provenance = generated.invocation_result.provenance;
+  assert.equal(provenance.prompt_template_id, 'topic-selection.v1b.n6.question-candidate-draft.runtime-initial.with-decision-memory');
+  assert.equal(provenance.prompt_template_version, 'v2');
+
+  const result = await ctx.service.invokeNode({
+    ...input,
+    semantic_artifacts: [generated.semantic_artifact],
+  });
+  assert.equal(result.route_decision, 'expand_evidence');
+  assert.equal(result.authority_ref, null);
+  assert.equal(result.handoff_ref, null);
+});
+
+test('N6 loops back when the selected candidate fails and only a parked candidate remains', async () => {
+  const ctx = await seedHarnessV1aBundle();
+  const { n5 } = await runReadyN5(ctx);
+  const input = await n6Request(ctx, n5);
+  const draft = await n6Draft(ctx, input);
+  const selected = draft.candidates[0]!;
+  const evidenceRefs = draft.question_frame.evidence_refs;
+  draft.candidates = [
+    { ...selected, blockers: ['The comparison cannot isolate the proposed mechanism.'] },
+    { ...selected, candidate_key: 'parked_alternative',
+      main_question: 'How can an evidence-only comparison separate the effect of reviewer feedback?' },
+  ];
+  draft.portfolio_disposition = {
+    outcome: 'selected',
+    rationale: 'Prioritize the mechanism comparison and reserve the evidence-only comparison.',
+    confidence: 0.8,
+    evidence_refs: evidenceRefs,
+    rejection_reasons: [],
+    reopening_conditions: [],
+    candidate_dispositions: [
+      { candidate_key: selected.candidate_key, disposition: 'selected',
+        rationale: 'Directly addresses the mechanism.', evidence_refs: evidenceRefs,
+        drop_reason_code: null, reopening_conditions: [] },
+      { candidate_key: 'parked_alternative', disposition: 'parked',
+        rationale: 'Reserve for a different comparison.', evidence_refs: evidenceRefs,
+        drop_reason_code: null, reopening_conditions: ['Revisit after revising the primary comparison.'] },
+    ],
+  };
+  const result = await ctx.service.invokeNode({
+    ...input,
+    semantic_artifacts: [await recordN6DraftArtifact(ctx, input, draft)],
+  });
+
+  assert.equal(result.route_decision, 'loopback');
+  assert.equal(result.error_code, 'N6_NO_ADMISSIBLE_TOPIC_QUESTION_CANDIDATE');
+  assert.equal(result.authority_ref, null);
+  assert.equal(result.handoff_ref, null);
 });
 
 // ---- T-127 W-07 loop closure (the SINGLE spanning end-to-end test): the v1b N6 divergent debate is

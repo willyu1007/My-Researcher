@@ -544,6 +544,13 @@ test('a single evidence-grounded candidate reaches exact Human confirmation with
   } }), /different|conflict|match/i);
 });
 
+test('a speculative Need asks for evidence before validation', async () => {
+  const { candidate, needService } = await createCandidateFixture({ speculative: true });
+  const readiness = await needService.assessCandidateReadiness({ need_candidate_id: candidate.need_candidate_id });
+  const blocker = readiness.blockers.find(issue => issue.code === 'SPECULATIVE_CANDIDATE_SCOPE_REVISION_REQUIRED');
+  assert.match(blocker?.message ?? '', /unmet need lacks sufficient evidence/);
+});
+
 test('count-independent gap review preserves eligibility, full-pool review and policy boundaries', async t => {
   const ctx = await createCandidateFixture();
   const checkpoints = new TopicSelectionResearchCheckpointService(

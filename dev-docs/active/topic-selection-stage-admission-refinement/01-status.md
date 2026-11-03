@@ -1,12 +1,12 @@
 # Status
 
 ## Goal
-Align stage-appropriate topic-selection admission through concrete single-candidate Need and minimum N7 exploratory-contract recommendations, paired prompt/gate responsibilities and research-case checks, and deliver the authorized single-candidate Need closure within the backend/API acceptance boundary while preserving evidence, Human authority and historical replay; exclude desktop UI and defer N7 and other batches.
+Align stage-appropriate topic-selection admission through concrete single-candidate Need and minimum N7 exploratory-contract recommendations, paired prompt/gate responsibilities and research-case checks, and deliver the authorized single-candidate Need closure within the backend/API acceptance boundary while preserving evidence, Human authority and historical replay; exclude desktop UI and defer N7 and batches 3–5. Batch2 covers Need grounding and N6 handoff.
 
 ## Progress
 - State: done
-- Current phase: Phase5 closed at the researcher-confirmed backend/API boundary. Batch1 implementation7074d736 and its deterministic/controlled-HTTP qualification are accepted; the added UI-design dependency is withdrawn.
-- Next step: For any later migration, return to the accepted batch sequence and establish its bounded scope; batch2 honest-unknown semantics is the next planned technical unit. No UI approval request or further implementation is pending in this completed task.
+- Current phase: Phase 6 closed with batch2 backend/API regression. Batch1 retains its confirmed backend/API acceptance.
+- Next step: Next planned batch is N7 minimum agreement and downstream deferred-specification enforcement; it still lacks the typed mapping identified in readiness review.
 - Blocker: none within the accepted backend/API outcome. Desktop frozen-pool review remains a pre-existing unqualified compatibility gap; no desktop usability, real model behavior or persistent DB recovery is claimed.
 
 ## Done when
@@ -18,3 +18,4 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 - [x] A6: A genuinely reviewed single viable candidate can reach Human confirmation under the common standards; zero viable, omitted candidates, stale inputs and unsupported claims remain blocked.
 - [x] A7: Prompt/catalog, shared/API, checkpoint/intent/label consumers and runtime documentation agree; exact historical decisions/retries remain protected with fail-closed policy handling.
 - [x] A8: Relevant deterministic/controlled-HTTP, type/configuration/governance evidence establishes the implemented backend/API boundary. The researcher excludes UI design and shipping-client acceptance; the desktop omission is recorded as unqualified, not passed, with no provider/fee execution.
+- [x] A9: Batch2 preserves Need grounding blockers, prevents empty N6 handoff, and binds both draft variants to their actual templates; see V-batch2-qualification.

@@ -37,6 +37,7 @@ export const TOPIC_SELECTION_PROMPT_TEMPLATE_IDS = new Set<string>([
   'topic-selection.v1b.n4.research-slice-options.runtime-draft',
   'topic-selection.v1b.n5.slice-selection.runtime-support',
   'topic-selection.v1b.n6.question-candidate-draft.runtime-initial',
+  'topic-selection.v1b.n6.question-candidate-draft.runtime-initial.with-decision-memory',
   'topic-selection.v1b.n6.loopback-triage.runtime-support',
   'topic-selection.v1b.n7.candidate-grouping.runtime-support',
   'topic-selection.v1b.n7.failed-trial-synthesis.runtime-support',

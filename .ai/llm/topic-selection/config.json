@@ -82,11 +82,11 @@
       "system": "prompts/v1b/n5-slice-selection-support/system.md"
     },
     "topic-selection.v1b.n6.question-candidate-draft.runtime-initial": {
-      "version": "v1",
+      "version": "v2",
       "system": "prompts/v1b/n6-question-candidate-draft/system.md"
     },
     "topic-selection.v1b.n6.question-candidate-draft.runtime-initial.with-decision-memory": {
-      "version": "v1",
+      "version": "v2",
       "system": "prompts/v1b/n6-question-candidate-draft-with-decision-memory/system.md"
     },
     "topic-selection.v1b.n6.loopback-triage.runtime-support": {
@@ -150,7 +150,7 @@
       "system": "prompts/v1c/n6-feedback-normalization/system.md"
     },
     "topic-selection-generate-need-candidate": {
-      "version": "v6",
+      "version": "v7",
       "system": "prompts/v1a/generate-need-candidate/system.md"
     },
     "topic-selection-need-discovery-explorer": {
@@ -166,7 +166,7 @@
       "system": "prompts/v1a/need-discovery-arbiter-issue-frame/system.md"
     },
     "topic-selection-need-discovery-arbiter-final": {
-      "version": "v5",
+      "version": "v6",
       "system": "prompts/v1a/need-discovery-arbiter-final/system.md"
     },
     "topic-selection-resource-sampling-classification": {

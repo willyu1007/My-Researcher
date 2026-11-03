@@ -145,6 +145,7 @@ type N6RuntimeSlotBinding = {
   model_profile_id: string;
   prompt_template_id: string;
   prompt_template_version: string;
+  system_prompt: string;
   prompt_variant_key: string;
   schema: Record<string, unknown>;
 };
@@ -153,18 +154,6 @@ const NODE_ID = 'topic-selection.v1b.generate-topic-question-candidates.v1' as c
 const PROMPT_TEMPLATE_ID = 'topic-selection.v1b.n6.question-candidate-draft.runtime-initial' as const;
 const PROMPT_TEMPLATE_WITH_DECISION_MEMORY_ID =
   'topic-selection.v1b.n6.question-candidate-draft.runtime-initial.with-decision-memory' as const;
-// Product-grade v1b N6 topic-question candidate-set draft system prompt (T-128 W-05 Commit 3). N6
-// has a single dedicated slot, so this is exported as a config-backed renderer (drift-anchored directly
-// in the unit test) that selects the decision-memory prompt variant when the packet is present. The
-// output is a NON-AUTHORITY candidate-set draft — a
-// downstream deterministic N6 gate + human reviewer admit/merge/park/reject; it never writes authority.
-export function buildV1bN6DraftSystemContent(hasDecisionMemory: boolean): string {
-  return defaultLlmConfig().getPrompt(
-    'topic-selection',
-    hasDecisionMemory ? PROMPT_TEMPLATE_WITH_DECISION_MEMORY_ID : PROMPT_TEMPLATE_ID,
-  ).system;
-}
-
 export class TopicSelectionV1bN6DraftRuntimeService {
   private readonly contextPolicyProfileRegistry: TopicSelectionContextPolicyProfileRegistryService;
   private readonly modelProfileRegistry: TopicSelectionModelProfileRegistryService;
@@ -222,7 +211,7 @@ export class TopicSelectionV1bN6DraftRuntimeService {
   ): Promise<TopicSelectionV1bN6RuntimeDraftGenerationResult> {
     const shared = await this.resolveSharedN6RuntimeContext(input.request, input.generation_mode);
     const frozenPayload = shared.frozenPayload;
-    const binding = this.slotBinding(input.generation_mode);
+    const binding = this.slotBinding(input.generation_mode, Boolean(shared.decisionMemory));
     const runMode = input.run_mode ?? input.request.run_mode ?? this.defaultRunMode(input.execution_mode);
     const modeContext = shared.modeContext;
     const decisionMemory = shared.decisionMemory;
@@ -327,7 +316,8 @@ export class TopicSelectionV1bN6DraftRuntimeService {
     profileId: string;
     modelOptionId: string | null;
   }): Promise<TopicSelectionV1bN6DraftAdmissionExpectedIdentity> {
-    const binding = this.slotBinding(input.generationMode);
+    const decisionMemory = await this.resolveDecisionMemoryPacket(input.request);
+    const binding = this.slotBinding(input.generationMode, Boolean(decisionMemory));
     if (input.profileId !== binding.model_profile_id) {
       throw new AppError(400, 'INVALID_PAYLOAD', 'v1b N6 draft profile does not match runtime slot binding.');
     }
@@ -335,7 +325,6 @@ export class TopicSelectionV1bN6DraftRuntimeService {
       throw new AppError(400, 'INVALID_PAYLOAD', 'v1b N6 draft first slice does not allow provider model options.');
     }
     const modeContext = await this.resolveModeContext(input.request, input.frozenPayload, input.generationMode);
-    const decisionMemory = await this.resolveDecisionMemoryPacket(input.request);
     const sourceHashes = this.sourceHashes(input.request, input.frozenPayload, modeContext, decisionMemory?.hash ?? null);
     const runtimeProfile = this.resolveRuntimeProfile(binding);
     const runtimeInvocationContextHash = this.runtimeInvocationContextHash(binding, sourceHashes, modeContext);
@@ -500,7 +489,7 @@ export class TopicSelectionV1bN6DraftRuntimeService {
     return [
       {
         role: 'system',
-        content: buildV1bN6DraftSystemContent(Boolean(contextPacket.decision_memory)),
+        content: binding.system_prompt,
       },
       {
         role: 'user',
@@ -690,11 +679,14 @@ export class TopicSelectionV1bN6DraftRuntimeService {
     });
   }
 
-  private slotBinding(generationMode: TopicSelectionV1bN6DraftGenerationMode): N6RuntimeSlotBinding {
+  private slotBinding(
+    generationMode: TopicSelectionV1bN6DraftGenerationMode,
+    hasDecisionMemory: boolean,
+  ): N6RuntimeSlotBinding {
     const slot = this.slotPolicy();
     const prompt = defaultLlmConfig().getPrompt(
       'topic-selection',
-      PROMPT_TEMPLATE_ID,
+      hasDecisionMemory ? PROMPT_TEMPLATE_WITH_DECISION_MEMORY_ID : PROMPT_TEMPLATE_ID,
     );
     return {
       slot_id: 'n6_question_candidate_draft',
@@ -705,6 +697,7 @@ export class TopicSelectionV1bN6DraftRuntimeService {
       model_profile_id: slot.default_profile_id,
       prompt_template_id: prompt.id,
       prompt_template_version: prompt.version,
+      system_prompt: prompt.system,
       prompt_variant_key: `n6_question_candidate_draft.${generationMode}`,
       schema: topicSelectionV1bTopicQuestionCandidateSetDraftPayloadSchema as unknown as Record<string, unknown>,
     };

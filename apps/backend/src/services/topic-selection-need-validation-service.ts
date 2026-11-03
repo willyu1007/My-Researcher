@@ -1720,7 +1720,7 @@ export class TopicSelectionNeedValidationService {
       blockers.push(this.blocker('EVIDENCE_MAP_CURRENT_REQUIRED', 'NeedCandidate readiness requires a current EvidenceMap.'));
     }
     if (candidate.speculative) {
-      blockers.push(this.blocker('SPECULATIVE_CANDIDATE_SCOPE_REVISION_REQUIRED', 'Speculative candidates require scope revision before validation.'));
+      blockers.push(this.blocker('SPECULATIVE_CANDIDATE_SCOPE_REVISION_REQUIRED', 'The unmet need lacks sufficient evidence. Supply supporting evidence or narrow the need before validation.'));
     }
     if (openRecheckRefs.length > 0) {
       blockers.push(this.blocker('OPEN_HIGH_PRIORITY_RECHECK', 'Open high-priority SearchPlan recheck must be resolved first.', openRecheckRefs));

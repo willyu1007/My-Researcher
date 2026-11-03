@@ -971,7 +971,6 @@ export class TopicSelectionGenerateNeedCandidateOrchestratorAdapterService {
             generation_source: 'evidence signals and refs, not pre-existing candidate pool entries',
             readiness_required_fields: {
               scope_notes: 'required non-empty string for every draft',
-              speculative: 'false unless evidence explicitly requires uncertainty',
             },
             role_bundle_ref_rule: 'support/challenge/baseline/context_unit_refs accept only evidence_unit refs whose EvidenceMap role matches the field name',
             role_ref_constraints: this.roleRefConstraints(arbiterContext),

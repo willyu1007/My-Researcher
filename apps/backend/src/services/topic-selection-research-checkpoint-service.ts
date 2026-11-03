@@ -684,6 +684,7 @@ export class TopicSelectionResearchCheckpointService {
     const entries = candidates.map((candidate) => {
       const semanticGroupKey = this.gapSemanticGroupKey(candidate);
       const machineBlockerCodes = [
+        // A speculative Need lacks evidence for the gap itself. Keep its frozen blocker code stable.
         ...(candidate.speculative ? ['SPECULATIVE_CANDIDATE'] : []),
         ...(['already_solved', 'falsified'].includes(candidate.prior_art_status) ? ['PRIOR_ART_BLOCKED'] : []),
         ...(candidate.freshness_status !== 'current' ? ['STALE_CANDIDATE'] : []),
@@ -1588,7 +1589,10 @@ export class TopicSelectionResearchCheckpointService {
     const selectedEntry = entryById.get(input.selected_candidate.need_candidate_id);
     if (!selectedEntry) throw new AppError(409, 'VERSION_CONFLICT', 'Selected candidate arena entry is missing.');
     if (!selectedEntry.machine_viable) {
-      throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Selected NeedCandidate is not machine-eligible for gap confirmation.');
+      const message = input.selected_candidate.speculative
+        ? 'The selected unmet need lacks sufficient evidence for gap confirmation.'
+        : 'Selected NeedCandidate is not machine-eligible for gap confirmation.';
+      throw new AppError(422, 'GATE_CONSTRAINT_FAILED', message);
     }
     const viableAlternative = [...reviewById.values()].find((review) => {
       if (review.disposition !== 'viable_alternative' || review.distinct_from_selected_axes.length === 0) return false;
