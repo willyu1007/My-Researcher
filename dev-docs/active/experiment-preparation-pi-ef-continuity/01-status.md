@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5A initial read-only review recorded. Readiness gaps remain open.
-- Next step: Complete the 5A input and authorization gaps listed in verification.md, including T-154 evidence applicability, pinned HF materials and the named-local deployment checklist. Deployment, flag changes and real HF/LLM execution await separate authorization. Authorized boundary remains through phase 4.
+- Current phase: Phase 5A. HF repositories and credential preparation recorded. Runtime readiness remains open.
+- Next step: Align separate credential use with T-154, complete pinned HF inputs, and verify the named-local recovery procedure. T-154 acceptance evidence still gates T-156. Deployment, flag changes and real HF/LLM execution await separate authorization. Authorized boundary remains through phase 4.
 - Blocker: none
 
 ## Done when
