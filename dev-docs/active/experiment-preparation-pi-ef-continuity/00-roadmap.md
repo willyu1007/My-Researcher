@@ -37,6 +37,7 @@
 | Phase 4 产品交付边界 | 当前阶段同时做 UI / 先闭合后端与 API，UI 统一设计 | T-156 负责规范 API、固定写作交付和逐数字追溯；UI/mock/客户端操作入口排除 | decided | User, 2026-11-03 | 用户最新指令“先不做UI，后面UI会统一设计”，取代 `8391796f` 的客户端/mock 范围 | 保留 Human 与科学门、固定来源和恢复要求；不再要求客户端按钮或禁止 HTTP 验收。路线收窄时先重置实施授权；随后用户明确授权 through phase 4。 |
 | Phase 4 与真实验收的分工 | 等待统一 UI / 无 UI 的受控 API 验证先行 | Phase 4 用实际 HTTP 入口、隔离持久化后端与受控 provider；Phase 5 用真实 HF API 及 named-local 验收 | decided | User, 2026-11-03 | 同上，结合已确认的 Phase 4/5 真实运行分工 | 两阶段均不等待统一 UI；T-154 原供应商/部署验收仍由其唯一持有，受控结果不冒充真实科学证据。 |
 | Phase 4 后端/API 开工 | 仅规划 / 实施第四阶段 | 按调整后的 4A/4B/4C 实施并在验证通过后提交；不做 UI | decided | User, 2026-11-03 | 用户明确“开始实施 T-156 第四阶段，只做后端/API、固定写作交付和证据追溯，不做 UI，验证通过后提交” | Authorized boundary 更新为 through phase 4；不授权 Phase 5、真实费用或 named-local 部署。 |
+| Phase 5 验收路线 | 就绪核对、配对部署、真实链路与恢复 | 一次有界的两格真实运行与一次显式解释，完成两个 T-156 验收项 | decided | User, 2026-11-04 | 用户认可方案并要求提交规划 | T-154 保有原两项验收。此次授权限规划，实施授权仍为 through phase 4。 |
 
 ### Assumptions
 
@@ -60,7 +61,7 @@
 | Task | Relationship from this task | Owned boundary / exchanged contract | Coordination condition |
 |---|---|---|---|
 | T-043 | derived-from (child) | 父任务保留 EF 总边界；本任务负责本次准备与 PI 衔接切片 | 同步父任务的子任务关系，不从历史 V1 概念表直接开工。 |
-| T-154 | sibling; depends-on for Phase 5 | T-154 负责 HF 执行核心、原有 `real-canary-acceptance` 与 `named-local-deploy-confirmation`；本任务负责新增准备、继续、PI 入口与写作交付 | Phase 5 使用两个原验收项的实际通过结果。结果受新基线影响时由 T-154 重核；同一真实运行可分别支撑两任务不同验收事实，不复制开放项或默认为通过。 |
+| T-154 | sibling; depends-on for Phase 5 | T-154 负责 HF 执行核心、原有 `real-canary-acceptance` 与 `named-local-deploy-confirmation`；本任务负责新增准备、继续、PI 入口与写作交付 | Phase 5 使用两个原验收项的实际通过结果。结果受新基线影响时由 T-154 重核；两任务可引用共同的底层证据，按各自通过标准记录。T-156 的真实链要求本次设计绑定及完整准备路径。 |
 | T-136 | derived-from (archived) | EF 科学验证 → 可信 REU → Closure → Packet/Claim/Dossier 的既有权威边界 | 保留事实、解释和主张的分工；受影响的历史说明在实施阶段标注适用边界。 |
 | T-139 | follow-up (archived) | 既有 owner-root 科学继续入口及其显式受限边界 | 扩展现有入口；旧 D-19/PAI 判断和未组合阶段在本任务实现并验证后再更新为已取代。 |
 | T-158 | sibling; supplies contracts to later unified UI | T-156 提供准备/接续、只读状态、固定交付及追溯 API；统一 UI 的布局、接入、mock 和客户端验收不属本任务 | 统一 UI 规划须将对旧 `pi-writing-client-walk` 的依赖改为本任务的后端/API 交付，并在自己的验收中接入客户端范围；实际接管以其记录为准。本轮不修改对方并行草稿，不声称客户端通过或已完成接管；T-156 不反向等待 UI。 |
@@ -140,13 +141,15 @@
 - Recovery: 关闭新增组合效果后保留历史查询/固定交付和既有取消、原回执恢复能力；缺失或不匹配来源明确阻断新交付，不回退 legacy scientific writer。
 - Result: 4A/4B/4C 在 `04740f25` 已实现并通过 `pi-writing-api-delivery`；实际 HTTP 的负结果闭环、精确范围拒绝、只读零效果、并发交付、同项目后续 Run/新 head 与独立进程重启重放均验证。A6 关闭；A8 的源码/shared/HTTP/文档部分通过，仍随 Phase 5 的 named-local 配对部署/全任务收敛保持开放。无 UI、真实费用或目标环境改动。
 
-### Phase 5 — Real integrated acceptance and convergence (provisional)
-- Outcome: 在 named-local 通过规范 API，用真实 HF 结果证明新增准备/接续链到 WritingEntryPacket 可用，核对部署并收敛文档；不等待统一 UI。
-- Planned changes: 使用 T-154 已验收的供应商路径运行本任务增量 API 路径；记录重放、一个决定性的恢复场景与可回溯取数；按结果如实形成结论和审阅材料；核对影响范围并更新 T-043/相关记录。
-- Dependencies: T-154 的 `real-canary-acceptance`、`named-local-deploy-confirmation` 实际通过且适用于候选基线；取得本任务及 named-local 真实执行/费用授权；Phase 4 完成。
-- Exit criteria: 增量 API 验收和本任务部署确认通过；固定交付 API 可追溯到接受设计与原始输出；无平行权威或未关闭的范围内缺陷。该结果不宣称桌面客户端通过。
-- Verification: `integrated-hf-preparation-to-writing`, `named-local-continuity-deploy-confirmation`；依赖 T-154 上述两项，不在本任务重复登记其原测试。
-- Recovery: 关停新增组合能力，已有 HF 作业按 T-154 取消/恢复规约处理；保留历史证据，不通过重跑抹去负结果或失败记录。
+### Phase 5 — Real integrated acceptance and convergence
+- Outcome: 在 named-local 通过规范 HTTP 完成一条从已接受设计到固定 WritingEntryPacket 的真实 HF 路径，验证恢复和部署配对，收口 A7/A8。范围限定 AG News base/LoRA 两格与现有后端/API。
+- 5A — 就绪核对：固定候选 commit、目标环境和验收业务起点。逐项核对 T-154 两项证据对候选版本的适用性，以及 HF 账户、材料、预算、部署清单与恢复方案。产出可审阅的执行条件和待补项。
+- 5B — named-local 配对部署：取得目标环境变更授权后，确认 PostgreSQL 17.x、pgvector、数据库身份、备份和迁移状态。配对后端、shared/API、两项 receipt 迁移、运行配置、`.ai/llm` 和版本化模板，回读实际运行进程和加载配置。部署确认同时要求验证历史读取与关停边界。
+- 5C — 真实链路与恢复：完成 5B 配对部署后，待 T-154 两项实际通过且适用于候选版本，且取得 T-156 真实执行授权，再完成一条两格 HF 路径和一次显式 ResultAnalysis。首选在 HF Job 外部 ID 已落库、作业尚未结束时受控重启后端，恢复原 Attempt/Job 并继续收集。交付后重放原命令并核对 JSON/CSV 和调用计数。验收收口时同步 T-043 的相关事实。
+- Dependencies: Phase 4 已通过。T-154 独立持有 `real-canary-acceptance` 和 `named-local-deploy-confirmation`，结果受候选变更影响时由 T-154 补证。共用部署窗口或底层记录时分别确认各项事实。T-156 的真实链从本次接受的设计绑定开始。环境变更、开关、HF 和 LLM 费用按各自授权执行。
+- Exit criteria: 两个 T-156 验收项均通过。固定交付的每个数字可回溯到合格 Result、协议和原始 HF 输出身份。重启、查询及重放保持原身份与交付，零新增外部调用或重复 canonical 证据。执行状态、协议资格和结论分别记录。负结果或不确定结果可通过链路验收，前提是原科学及写作门均满足。
+- Verification: `integrated-hf-preparation-to-writing`、`named-local-continuity-deploy-confirmation`，以及上述 T-154 依赖。
+- Recovery: 先关新增 intake/continuity，保持历史读回及现有取消、收集、结算和 relay。已有作业和命令按原 owner 恢复到终态，保留迁移和证据。
 
 ## Kickoff gate
 
@@ -154,7 +157,7 @@
 - Authorized boundary: through phase 4
 - [x] Decisions: 用户明确当前不做 UI、后续统一设计；T-156 按后端/API、固定交付和来源链收敛，真实运行/目标环境仍属 Phase 5。
 - [x] Design: 只读查询与有副作用命令分离，复用原生 owner/回执、固定写作包和 observation/comparison fact；不需要当前任务的 UI/mock 或新工作流权威。
-- [x] Route: Phase 3 已完成；Phase 4 按 4A 契约/只读追溯、4B 固定交付、4C API 集成/恢复推进；Phase 5 继续 provisional，不依赖统一 UI。
+- [x] Route: Phase 3 已完成；Phase 4 按 4A 契约/只读追溯、4B 固定交付、4C API 集成/恢复推进；Phase 5 的 5A/5B/5C 已确认。实际执行仍取决于分段前置条件和另行授权。
 - [x] Verification: 新 `pi-writing-api-delivery` 的受控 HTTP/native PostgreSQL 验证已通过；T-154 原真实验收保持唯一 owner。旧 UI 走查未通过，也不作为本任务前置。
 
 ## Risks and recovery
@@ -171,4 +174,4 @@
 
 - Review: 检查用户路径、来源映射、跨事务恢复和费用/研究权威边界；只运行影响范围对应的检查。
 - Record update: 状态、当前阶段、架构、验证结果与基线、T-043/T-154 交换边界同步更新；历史未实现边界只有在实现并验证后才标注被取代。
-- Checkpoint: Phase 4 后端/API、固定 JSON/CSV 和证据追溯已完成实现、独立只读复核及隔离验证；通过后提交，不包含外部 T-158/hub 草稿。`pi-writing-api-delivery` 关闭；旧 UI/mock/client-walk 因用户排除范围而撤出，仍不是客户端通过。当前 kickoff ready、Authorized boundary through phase 4；下一步仅对齐 Phase 5 的真实 HF/目标环境条件，未授权其执行。T-154 两项原验收未通过，仍为 Phase 5 依赖。
+- Checkpoint: Phase 4 的 `pi-writing-api-delivery` 已通过。2026-11-04 用户确认 Phase 5 规划并授权提交文档。实施授权为 through phase 4。下一步为 5A 就绪核对，T-154 两项验收仍待实际通过，部署和真实调用尚未获本轮授权。

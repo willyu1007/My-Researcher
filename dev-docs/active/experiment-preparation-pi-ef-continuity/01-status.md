@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 4 complete — backend/API fixed writing delivery and trace qualified; Phase 5 alignment remains
-- Next step: Align Phase 5 against T-154's still-open real-canary/deployment evidence, required materials and separate real execution/named-local authorization. Current implementation authorization ends at Phase 4; no UI dependency or real operation is implied.
+- Current phase: Phase 5 plan confirmed. Phase 4 acceptance is complete.
+- Next step: 5A readiness review of the candidate baseline, T-154 evidence, HF materials, budgets, business inputs and deployment prerequisites. Deployment, flag changes and real HF/LLM execution await separate authorization. Authorized boundary remains through phase 4.
 - Blocker: none
 
 ## Done when

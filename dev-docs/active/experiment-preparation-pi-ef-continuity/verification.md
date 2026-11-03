@@ -182,6 +182,21 @@ Environment closeout: verified the owned container label/nonce and live database
 - `integrated-hf-preparation-to-writing` — Phase 5，A7；证明 named-local 的新增准备/接续 API 链以真实 HF 结果到固定 WritingEntryPacket，可完整回溯接受设计与封存输出，并完成增量重放和决定性恢复。Evidence: 后端/契约/配置基线、用户/项目/Run/结果/交付身份、实际 HTTP 与 provider/数据库记录；不要求正向研究结果，也不声称客户端通过。Condition: T-154 原两个验收项已实际通过并适用于候选基线、Phase 4 完成、本任务真实运行/费用及 named-local 授权和 HF 材料具备；不等待统一 UI。Owner: T-156；原 HF 供应商验证只依赖 T-154，不重复持有。
 - `named-local-continuity-deploy-confirmation` — Phase 5，A7/A8；确认本任务新增后端/shared/HTTP、配置与必要迁移在 named-local 配对部署，验证恢复/关停；不重复 T-154 的原部署项。Evidence: candidate HEAD、契约/配置/schema 配对及回滚边界；Condition: 实施完成并取得 named-local 部署授权后在既有环境执行，不要求新 UI；Owner: T-156。当前没有后续任务接管，本项在本任务完成前必须关闭。
 
+## Phase 5 acceptance and evidence plan
+
+用户于 2026-11-04 确认 5A/5B/5C 路线及 T-154 归属，授权提交规划。以下是验收条件，当前两个 T-156 验收项均开放。
+
+| 边界 | 进入条件与通过证据 |
+|---|---|
+| 5A 候选与授权 | 记录候选 commit、T-154 两项证据及适用性、实际目标身份、各自操作授权和待补项。真实运行前分别核对 HF 预算和一次显式 LLM 解释费用。 |
+| 5A HF 材料与业务起点 | 个人 namespace 与 token owner 一致，核验 Jobs 管理、固定输入读取、既有私有输出 dataset repo 写权限及可用额度。固定数据、模型和代码 commit、镜像 digest、依赖锁、分片 checksum manifest 和数据策略。按执行时报价核定 flavor、timeout、并发、额度、期限和撤销方式。记录有效项目、Cycle、assertion、设计与 Human 确认。凭据只记录脱敏引用。 |
+| 5B 部署确认 | 核对授权目标的 PostgreSQL 17.x、pgvector、备份恢复方案和实际迁移状态。保留候选 commit、运行进程、持久化仓储、实际配置、两项 receipt migration、shared/HTTP、`.ai/llm` 及模板版本证据。验证关停 intake/continuity 后历史可读、原 control/relay 可继续处理已提交工作。 |
+| 5C 真实运行与交付 | 一条真实 HTTP 链从 preview/accept 生成绑定 WorkOrder，正常路径两个 HF Job 加一次显式 ResultAnalysis。原收集、验证、信任接收和显式审阅生成 Closure/ResultInterpretationPacket，再经 Claim/Dossier 交付固定 JSON/CSV。记录实际调用和账本结算。 |
+| 5C 恢复与重放 | 首选外部 Job ID 落库后、尚未结束时受控重启后端，核对原 Attempt/Job 继续收集。按原 key 重放并核对原 packet、JSON/CSV hash、外部调用和 canonical 对象计数。结果不明时保留原回执并停在既有发现或人工判断边界。 |
+| 5C 科学资格与收口 | 分别记录执行、协议资格和研究结论。协议合格且原审阅门满足的负结果、不确定结果可完成交付。failed/unsupported 保留失败身份。两个 T-156 验收项及依赖证据齐备后关闭 A7/A8，完成质量和语义收敛。 |
+
+固定 WritingEntryPacket 作为两条追溯链的交点。研究接受链保留设计/确认、preview/receipt、WorkOrder/Run、可信 REU、invocation/提案、Closure、ResultInterpretationPacket 和 Claim/Dossier 的原身份。逐数字链保留 observation/comparison、Result/report、协议、Run cell/Attempt/HF Job、封存 manifest 和生成规则。实际 HTTP、数据库及 provider 记录以同一运行身份关联。原始 HF 输出 commit/path 在受限验收记录中与封存身份核对，API 使用脱敏 `result-manifest://hash`。验收范围为已保存的 aggregate 输出。
+
 ## Phase 4 API acceptance — `pi-writing-api-delivery`
 
 | Criterion | Observable acceptance evidence |
