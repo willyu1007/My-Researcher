@@ -2,9 +2,9 @@
 
 ## Context and current state
 
-Current source baseline: Phase 2 `66fd0c1a`, 3A `7aa77734`, 3B `16459feb`, 3C `f4ade57e`, disabled-history correction `c1f570cd` and retained-suite checkpoint `4e591d97`. Preparation, deterministic scientific finalization, explicit interpretation invocation recovery and native Closure/Packet handoff are implemented. Real-provider acceptance and the Phase 4/5 writing-client path remain open.
+Current source baseline: Phase 2 `66fd0c1a`, 3A `7aa77734`, 3B `16459feb`, 3C `f4ade57e`, disabled-history correction `c1f570cd` and retained-suite checkpoint `4e591d97`. Preparation, deterministic scientific finalization, explicit interpretation invocation recovery and native Closure/Packet handoff are implemented. Backend/API fixed writing delivery and real-provider acceptance remain open. UI is excluded from T-156 by the user's latest instruction.
 
-Phase 4 scope, acceptance and evidence contracts were confirmed on 2026-11-03. The client operation/trace and fixed numeric export described below are settled design, not implemented behavior; the external HTML mock has not been produced or approved. Implementation authorization remains through Phase 3.
+On 2026-11-03 the user explicitly deferred UI to unified design, superseding the UI/mock/client qualification in `8391796f`. Phase 4 now covers backend/API read-only trace and fixed numeric delivery; Phase 5 qualifies the real HF API path. No UI, mock, renderer work or client build is required here. This material route change resets Authorized boundary to none; no new implementation has begun.
 
 | Boundary | Implemented authority / contract | Remaining boundary |
 |---|---|---|
@@ -13,7 +13,7 @@ Phase 4 scope, acceptance and evidence contracts were confirmed on 2026-11-03. T
 | Complete Result → PI evidence | Native report/candidate/outbox transaction and original Trust Gateway; failed/unsupported remain terminal without eligible evidence | No direct REU writer or inference from execution success. |
 | PI context → interpretation | Explicit existing scientific runtime command, invocation receipt/dispatch fence, immutable request and response/audit, same-command local recovery | One actual request; ambiguity stops. HF intent is not LLM authority. |
 | Interpretation → Closure | Read-only handoff exposes all proposal IDs/hashes/currentness; researcher explicitly selects through native Closure | Runtime admission is not a separate Human confirmation; no automatic latest-proposal selection. |
-| Closure → Packet → writing | Stable server-owned Packet target/native trace; original typed proposal data and materializer recover from immutable Closure | Claim/Dossier/strong-claim Human/WritingEntryPacket retain their owners; client and real integrated writing-path verification belong to Phase 4/5. |
+| Closure → Packet → writing | Stable server-owned Packet target/native trace; original typed proposal data and materializer recover from immutable Closure | Claim/Dossier/strong-claim Human/WritingEntryPacket retain their owners; fixed delivery/trace API and real integrated API verification belong to Phase 4/5. Unified UI consumes these contracts separately. |
 
 Maintained implementation owners are under `apps/backend/src/services/`, shared contracts under `packages/shared/src/research-lifecycle/`, and desktop consumers under `apps/desktop/src/renderer/modules/`. T-154 and the live source supersede historical broad EF V1 designs where they disagree.
 
@@ -137,23 +137,24 @@ The user confirmed explicit interpretation activation and the one-request policy
 | Closure 已提交，Packet relay 未完成 | 从原 Closure/outbox 恢复 Packet；不再生成解释或再次接受。 |
 | 已完成历史 / 关闭新能力 | 历史只读/同命令重用；关闭停止新组合效果，已提交 relay/control 继续。 |
 
-### Template, client and writing trace
+### Template and writing trace
 
 - 第一模板沿用固定 AG News 数据划分/抽样、seed、base/LoRA 对照、exact-match normalization 与整数 ppm 结果。准备明确显示训练/评估分离、基线与微调差异、主要比较方向、三种出口和代码/环境 pins；缺少这些信息即 blocker。
 - 保留模板的有界评测资格检查：固定输入的 normalization/accuracy 黄金结果、抽样/划分与两单元映射一致性、产物 schema/source binding。当前样例未要求 CI 或逐样本预测 artifact，只能支持其已声明的有界结论；要求额外统计/工件时必须另立协议版本并具备 validator，不得隐式降级。
 - 首期交付的数字表为两单元指标和已验证差值：附 observation/result/protocol/closure/Packet refs、单位/精度、选取/聚合规则和导出器版本/hash。它提供精确取数来源，不宣称能从未保留的逐样本输出独立重算训练结果。
-- PI 复用现有项目页增加准备预览/接受、阶段/阻塞/下一动作与 trace detail；这是非平凡面板，Phase 4 生产 UI 前需要仓库外 standalone HTML mock 审阅。准备入口出现的第一阶段即在 shipping-configuration 客户端走查。
+- PI 通过规范 API 提供准备、阶段/阻塞/可用动作和 trace；只读请求不触发 continuation 或其他命令。统一 UI 后续消费这些契约，本任务不设计页面、制作 HTML mock 或安排客户端走查。
 - WritingEntryPacket 继续固定 Dossier ID/version/hash 与 claim trace。新增表格来源清单由 owner 结果生成并随固定导出引用；调用方 `packet_payload` 不能变成新的科学数字权威。
 
-### Confirmed Phase 4 client and delivery contract
+### Phase 4 backend/API delivery contract
 
-- Surface: 在现有 PI 项目页增加准备、操作、固定写作包预览/下载与 trace detail；不重构当前只读引用型写作中心。操作范围明确到 project/Cycle/preparation/branch；当前阶段、阻塞和下一动作消费原 lineage/available-actions/handoff，renderer 不持久化另一套流程状态，也不默选最新 Run 或提案。
-- Commands: 预览/Human 接受、exact continue、显式 ResultAnalysis 与原命令本地恢复、提案 ID/hash 选择与 Closure，以及已有 Claim/Dossier/WritingEntryPacket 所需的最小客户端动作都复用原 owner。默认 prepare_only、已接受的 run_when_ready、HF standing authorization、显式 LLM 执行、强主张 Human 和 ready-only gate 保持分离。不得借手工 HTTP 或预置完成 Packet 代替客户端闭环。
+- Read boundary: 后端提供明确 project/Cycle/preparation/branch 范围的阶段、阻塞、可用动作、提案 currentness、固定交付与 trace 查询，全部来自既有 owner，不存另一套进度或默选最新 Run/提案。查询不得调用有副作用的 scientific-continuations POST，不启动准备/收尾、HF/LLM 或消费 Human 确认；查询前后的对象/调用计数应不变。
+- Commands: preview/Human accept、exact continue、显式 ResultAnalysis 与原命令本地恢复、提案 ID/hash 选择与 Closure，以及既有 Claim/Dossier/WritingEntryPacket 都通过原领域服务的规范 HTTP 命令和读取接口衔接。prepare_only/run_when_ready、HF standing authorization、显式 LLM 执行、强主张 Human 和 ready-only gate 保持分离。API 验收允许直接调用这些命令；不得绕过 owner 写数据库、注入科学数字或预置完成 Packet 来伪装闭环。不新增通用 CLI 或桌面客户端。
 - Research/acceptance lineage: 已接受设计及来源 hash → preview semantic hash/接受回执 → WorkOrder revision/binding → Run → Result/report/可信 REU → invocation receipt/解释提案及显式审阅 → Closure → ResultInterpretationPacket → Claim/Dossier → WritingEntryPacket。当前资格由 owner 单独判断，已固定交付不随新 head、Run 或 Dossier 的出现替换来源。
-- Numeric lineage: 每个表格单元格 → 固定 observation 或 comparison fact → Result 内容 hash → Run cell/Attempt → 已封存输出的版本/位置/内容身份。服务端从固定范围内的既有结果生成数字及来源清单，随固定交付绑定；记录为何选中该值、协议/单位/精度、筛选或转换规则及生成版本/hash。原始输出位置与身份可查询；引用缺失或不匹配明确展示并阻断受影响的新交付，不从最新结果补空。
-- Table: 首期仅 base、LoRA 的指标和既有已验证差值；差值以 comparison fact 为来源，不在 renderer 重算结论。ppm 转百分比、差值转百分点等只作明确的确定性呈现转换，不能混成相对提升；不从解释文本或自由 payload 取数。当前 aggregate 工件的限制继续保留，不承诺未保存的逐样本重算或额外统计。
-- Semantics and recovery: 分别呈现执行终态、科学协议验证状态及支持/反驳/不确定结论；失败、取消、过时和调用结果不明保留其身份。刷新、客户端重开与后端重启后读取原回执/响应/交付；普通恢复不新建云作业、不重发解释、不自动接受。功能关闭仍可读固定历史，既有取消/控制和合法原命令恢复服从原服务边界。
-- Qualification: 本阶段用具名 shipping-configuration 客户端、配对的隔离持久化后端和受控 provider；受控来源必须明确标识，不能计为真实科学证据。固定交付链和取数链在 `pi-writing-client-walk` 中共同验证。真实 HF/收费 LLM 与 named-local 部署/综合验收仍属 Phase 5，依赖 T-154 原验收实际通过；不新增一个等待 T-154 才能做的 Phase 4 门。
+- Numeric lineage: 每个表格单元格 → 固定 observation 或 comparison fact → Result 内容 hash → Run cell/Attempt → 已封存输出的版本/位置/内容身份。服务端从固定范围内的既有结果生成数字及来源清单，随固定交付绑定；返回选取原因、协议/单位/精度、筛选或转换规则及生成版本/hash。原始输出位置与身份可查询；引用缺失或不匹配明确返回并阻断受影响的新交付，不从最新结果补空。
+- Table: 首期仅 base、LoRA 的指标和既有已验证差值；差值以 comparison fact 为来源，不由展示方重算结论。ppm 转百分比、差值转百分点等只作明确的确定性呈现转换，不能混成相对提升；不从解释文本或自由 payload 取数。当前 aggregate 工件的限制继续保留，不承诺未保存的逐样本重算或额外统计。
+- Semantics and recovery: API 分别返回执行终态、科学协议验证状态及支持/反驳/不确定结论；失败、取消、过时和调用结果不明保留其身份。新请求进程及后端重启后按原 ID/key 读取和重放，恢复原回执/响应/交付；普通恢复不新建云作业、不重发解释、不自动接受。功能关闭仍可读固定历史，既有取消/控制和合法原命令恢复服从原服务边界。
+- Qualification: `pi-writing-api-delivery` 用真实 HTTP 入口、配对的隔离持久化后端和受控 provider，同时核对固定交付链与取数链。受控来源明确标识，不计为真实科学证据。Phase 5 的真实 HF API/费用与 named-local 综合验收仍依赖 T-154 原项实际通过；两阶段均不等待 UI，也不宣称已验收客户端。
+- UI handoff: T-158 的统一 UI 规划消费这些只读/命令契约、精确来源及错误语义；其布局、mock、客户端映射/恢复和实际走查需独立规划验证。实际 UI 验收归属及接入范围以统一 UI 任务自己的规划为准；本任务不冒称客户端已通过或接管完成，也不把 UI 留作隐含完成门。
 
 ## Phase 2 realization
 
@@ -164,19 +165,19 @@ The user confirmed explicit interpretation activation and the one-request policy
 - 完成 receipt 与 v2 revision/cells/admission/outbox 在同一个 PI transaction 提交。后台复用现有 provider-command scheduler，只补齐本地准备；准备恢复错误不阻断既有 command drain。首轮云执行由 exact preparation continuation 触发，必须已接受 `run_when_ready`；准备 accept 不建 Attempt，失败/取消后的普通 continue 不隐式重试。
 - `isEffectiveHead` 由现有 lineage service、continuation reader 和自动首次 start 共用；新 revision 尚未 relay 时不能借旧 Run/result。exact Cycle/branch 选择不会推进没有该范围证明的项目级 coordinator lane。
 - HF capability/available-actions 与实际 intake 共用来源和 standing authorization 读取门；首次 submit 再查来源、Human 状态、模板与当前 revision，拒绝发生在凭据/provider 调用前并零额结算预留。已存在 batch/已关闭 Cycle 的历史重放、discovery-only 恢复和取消不受新效果门误伤。`prepare_only`、开关关闭及缺少预算均不产生隐式云执行。
-- GET 返回不可变接受事实、原生完成身份与本地诊断；自动科学 finalization 和 interpretation dispatch receipt 已在 Phase 3 实现，完整 Writing trace 与桌面入口仍属 Phase 4/5。
+- GET 返回不可变接受事实、原生完成身份与本地诊断；自动科学 finalization 和 interpretation dispatch receipt 已在 Phase 3 实现，固定写作交付/完整 trace API 属 Phase 4，真实 API 综合验收属 Phase 5；桌面入口不属本任务。
 
 ## Migration and operation
 
 - Phase 2 已实现准备组合入口与配对读取契约；新增 Prisma receipt migration、DB context 和默认关闭的 env contract。仅在独立一次性 PostgreSQL 验证，没有 apply 到 named-local、启用产品开关、修改生产 Prompt 或调用真实 provider；T-154 授权与验收 owner 保持不变。
 - Phase 2 持久化增量为 `PaperImplementationExperimentPreparationReceipt`，migration `20261102090000_add_experiment_preparation_receipt`；含业务键/确认/完成 revision 唯一约束、项目/Cycle 与确认范围 FK、完成 branch/revision FK、lease 和完成形态 CHECK。全迁移链在一次性 PostgreSQL 17 重放，shadow drift 为零。Phase 3 invocation receipt 已在 migration `20261102140000_add_scientific_interpretation_invocation_receipt` 和 DB context 配对，含 scoped FK/unique/CHECK 与 exact owner indexes；同样仅在隔离 PostgreSQL 重放验证，named-local 尚未 apply。两类 receipt 均不存推导业务阶段。
-- 新准备 binding 存在现有 WorkOrder JSON snapshot，旧记录缺字段时 canonical bytes/hash 保持原样。shared schemas、存取校验、服务端 hash、事件消费者、OpenAPI 与客户端必须成对升级；不能让新字段被 AJV 丢弃后仍报告接受成功。
+- 新准备 binding 存在现有 WorkOrder JSON snapshot，旧记录缺字段时 canonical bytes/hash 保持原样。shared schemas、存取校验、服务端 hash、事件消费者、OpenAPI 与实际 API 消费者必须配对；统一 UI 后续按契约接入。不能让新字段被 AJV 丢弃后仍报告接受成功。
 - 新总开关 `PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED` 默认 false，控制新准备、本地收尾和 T-156 显式解释的新效果；完成历史仍可读取，原 relay/control 独立。启用要求 durable PI/EF composition、所需新表和 T-154 已有能力就绪；禁用不读取秘密、不创建新效果，现有 HF intake/control/scientific flags 仍各自约束。
 - 关停自动化不撤销已接受设计或抹去历史；GET 按 project/Cycle 读取已有回执，accept 精确匹配已完成命令可重用，completed resume/advance 不再触发 HF start。新接受及 pending 物化仍在领取 lease/写入前拒绝；HF 作业与预算按原控制入口处理。新记录已落库后，完整退回不认识新 snapshot/receipt 的旧二进制并不安全：优先关新开关并保留配对 reader/migration，不做破坏性 down migration。
 - 旧 v1/PAI 历史读取/校验与旧无 preparation binding 的精确请求为有界兼容；它们不获新准备审阅资格。T-139 的 D-19 数量限制与 PAI 提示在 Phase 2 被实际 EF readiness/HF 授权读取取代；其其余历史结果不被扩大为本任务写作链验收。
-- UI 继续使用 `ui/styles/ui.css` 与 `data-ui`；不重建旧 renderer styles，不扩展通用工作台。
-- Phase 4 已确认的增量将配对桌面消费者与必要的 owner-backed trace/固定导出契约；本规划没有增加迁移、开关或秘密路径。未来实现若需要新增持久交付工件或迁移，须明确其不可变绑定和配对升级，并纳入本任务现有 named-local 部署确认；不预设通用进度/科学事实表。
-- 目标环境仍为 named-local；T-154 的原有 provider/部署项保持其 owner。本任务 Phase 5 验收上述配对升级、增量恢复和客户端路径，既有环境检查在本任务结束前关闭。
+- 本任务不修改桌面 UI、样式入口或 renderer；统一 UI 的设计与客户端升级另行处理，不作为当前部署确认的前置。
+- Phase 4 的增量为 owner-backed read/trace/固定导出及必要 shared/HTTP 配对；本规划没有增加迁移、开关或秘密路径。未来实现若需要新增持久交付工件或迁移，须明确其不可变绑定和配对升级，并纳入本任务现有 named-local 部署确认；不预设通用进度/科学事实表。
+- 目标环境仍为 named-local；T-154 的原有 provider/部署项保持其 owner。本任务 Phase 5 验收上述后端/API 配对升级和真实增量恢复，既有环境检查在本任务结束前关闭；客户端设计/路径验证归后续统一 UI。
 
 ## Phase 3 realization
 

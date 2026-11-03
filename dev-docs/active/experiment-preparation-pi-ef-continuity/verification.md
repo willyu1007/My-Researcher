@@ -79,7 +79,7 @@ Root 与一次只读 reviewer 对各实现切片联合复核；所有发现已�
 
 隔离环境收尾：核对本轮随机数据库 nonce/comment marker 与容器归属后，已销毁一次性 PostgreSQL 容器；删除本轮临时连接信息、shadow drift 产物与原始测试日志。上述结果和基线保留在本文件，无 named-local 环境变更。
 
-Limits: 本阶段证明产品控制/恢复与权威衔接，不代表真实模型给出有效研究解释或 HF 样例支持论文结论。未调用真实 HF/LLM、未 apply named-local、未启用产品开关，也未完成桌面客户端到 WritingEntryPacket 的实际交付；这些仍由后续开放项和 T-154 的原验收约束。
+Limits: 本阶段证明产品控制/恢复与权威衔接，不代表真实模型给出有效研究解释或 HF 样例支持论文结论。未调用真实 HF/LLM、未 apply named-local、未启用产品开关，也未完成桌面客户端到 WritingEntryPacket 的实际交付。真实运行/环境仍受后续开放项和 T-154 原验收约束；用户后续把 UI 移出本任务，不把这些历史结果解释为客户端已通过。
 
 
 ## Phase 3 quality review and retained tests
@@ -143,48 +143,48 @@ The repository-wide cleanup is separate maintenance, implemented at `f03be5c4` (
 | Final default and paired checks | `pnpm test`: 477 total = 407 passed + 70 conditional skipped, 26.53s; workspace typecheck passed, LLM config 2/2, Python 6/6, OpenAPI 2027 refs resolve, DB context and matrix/manifest/governance checks passed | Source `f03be5c4`; macOS arm64. Conditional skips are not passes. The isolated native entry separately executed all 62 selected cases; the mixed runtime file selects its exact Prisma HTTP case and retains raw counts, so non-target paid canaries are not claimed or executed. No build or desktop-client acceptance was performed. |
 | Existing CI wrapper and migration drift | backend 474 = 404 passed + 70 conditional skipped; wrapper 30.91s; 86 migrations; shadow drift exit 0 at 1.91s | Fresh owned PostgreSQL 16 databases; wrapper schema and both containers removed. Earlier 307.68s wrapper used PG17, so image/preparation differences prevent a pruning-only speedup claim. |
 
-This maintenance qualifies the recorded Phase 3 slice only. It does not widen the authorized implementation, real HF/LLM budget, named-local deployment or client/writing acceptance boundary; all three outstanding items below remain owned and unclosed as recorded. The subsequently confirmed Phase 4 planning contract follows.
+This maintenance qualifies the recorded Phase 3 slice only. It does not widen implementation, real HF/LLM budgets or named-local deployment, and does not prove a writing-client path. The user's subsequent UI exclusion and the current backend/API acceptance items follow; the old client item is superseded, not passed.
 
-## Phase 4 planning checkpoint
+## Phase 4 scope correction — backend/API first
 
 | Claim / reference | Check / procedure | Latest result | Baseline / source | Evidence / limitation |
 |---|---|---|---|---|
-| Phase 4 scope and acceptance | User approved the PI operation/fixed-writing-delivery boundary and Phase 5 real-run/deployment boundary | confirmed | Conversation and source baseline `464e5b06`, 2026-11-03 | 三块产品范围、五项客户端验收、研究接受链和数字取数链已确认；未授权 Phase 4 实施，未制作或批准 HTML mock，A6/A8 不因此关闭。 |
-| Remaining client/trace gap | Inspect PI renderer/API, existing WritingModule, WritingEntryPacket owner and scientific comparison/output contracts | observed (read-only) | `464e5b06`, 2026-11-03 | API 读取 writingEntryPackets 但无对应交付呈现，现有写作中心仅展示引用；Packet 固定 Dossier/trace，逐项数字来源清单及客户端准备/科学交接消费仍待补齐。协议已有 observation/comparison fact 可作为取数来源；自由 packet_payload 不是科学数字权威。 |
-| Real acceptance ownership | Re-read T-154 status/verification and query both task IDs | unchanged | Main worktree, `464e5b06`, 2026-11-03 | T-154 原 `real-canary-acceptance`、`named-local-deploy-confirmation` 仍由其持有。Phase 4 受控客户端验证可独立开展；Phase 5 依赖原验收适用基线的实际通过，不重复登记或推断通过。 |
-| Planning coherence | Scoped T-156 sync dry-run/apply/lint; global sync dry-run/strict lint; acceptance/ownership/local-link invariants and git diff check | passed (documents only) | `464e5b06` plus this confirmed planning delta, 2026-11-03 | 仅四份 T-156 任务文档变化，投影无额外改动；A6/A7/A8 与三个开放项保留，mock gate pending、实施授权 through phase 3。未运行应用/测试/构建，不扩大旧结果的适用基线。 |
+| Current scope | User explicitly requested no UI now and unified UI design later | confirmed | Conversation; `2aac2dc1`, 2026-11-03 | T-156 改为后端/API、固定写作交付与逐数字追溯；UI/mock/renderer/客户端构建走查退出当前任务，不能再作为开工或完成前置。仅规划修订，未授权新实施。 |
+| Superseded UI qualification | Inspect `8391796f` and reconcile the original client acceptance label | superseded, not passed | `8391796f` → current planning delta, 2026-11-03 | 旧 `pi-writing-client-walk` 未执行，因用户明确收窄任务 outcome 而撤出本任务，不是通过或用 API 测试冒充客户端。新的 `pi-writing-api-delivery` 尚未执行。 |
+| Source and authority gap | Read-only inspection of PI writing owner, scientific observation/comparison contracts and continuation entry | observed | `2aac2dc1`, 2026-11-03 | 固定数字表/来源清单和完整 trace API 仍待补齐。scientific-continuations POST 有副作用，不能作为只读状态查询；数字必须从 owner 结果派生，自由 payload 不是科学数字权威。 |
+| UI coordination boundary | Read T-158 opening records and query task identity; preserve foreign worktree changes | observed, coordination open | `2aac2dc1` plus T-158 uncommitted opening draft, 2026-11-03 | T-158 是唯一有效的统一 UI 任务；其草稿仍引用 T-156 的旧 client-walk，需在其规划收口时改为后端/API 依赖并明确客户端验收。本轮未修改/提交对方草稿，不声称范围接管已完成；T-156 不等待 UI。 |
+| Real acceptance ownership | Re-read T-154 verification | unchanged | Main worktree, `2aac2dc1`, 2026-11-03 | T-154 原 real-canary-acceptance/named-local-deploy-confirmation 仍为唯一 owner；Phase 5 等待其适用基线的实际结果，改为真实 API 综合链，不增加 UI 前置。 |
+| T-156 planning consistency | Scoped sync preview/apply/lint; global sync preview/strict lint; acceptance/ownership/link invariants and diff check | passed (documents only) | `2aac2dc1` plus current replan, 2026-11-03 | 仅修改四份 T-156 任务文档；scoped sync 前后对外部 hub/T-158 草稿逐文件核对，字节不变。API 开放项未通过、A6–A8 保持开放、kickoff ready/Authorized boundary none；结构检查不代表 T-158 的旧依赖已完成语义同步。未运行应用、测试、构建或真实费用操作。 |
 
-Only the planning documents change in this checkpoint. The Phase 4 client build/path, controlled-provider integration and numeric export have not been run or implemented. Kickoff is pending the external non-trivial UI mock review; authorized implementation remains through Phase 3. Historical results above keep their recorded baselines, not a newly qualified whole-repository result at `464e5b06`.
+本检查点仅修订规划。Phase 4 API、固定导出及其新验收没有实施或执行。后端路线无 UI/mock 前置，kickoff ready；因阶段 outcome 发生实质收窄，Authorized boundary 重置为 none，已完成 Phase 1–3 代码与原证据保持其记录基线。旧结果不扩大为当前整仓或客户端通过。
 
 ## Outstanding verification
 
-- `pi-writing-client-walk` — Phase 4，A6 及受影响的 A8；证明 PI 最小操作与固定写作交付，满足下节五项验收。Evidence: 具名 shipping-configuration 客户端构建及后端 commit/契约/迁移基线、隔离持久化环境、实际配置/开关/角色/权限与业务身份、客户端操作记录，以及恢复前后外部调用/权威对象计数；受控 provider 和真实科学证据明确区分。Condition: Phase 3 完成、Phase 4 获实施及所需构建/验收授权、非平凡 UI 的外部 HTML mock 已审阅；在路径首次可用时执行，不等待 T-154 真实验收，不使用 named-local 或真实付费调用；Owner: T-156。当前未执行，不由源码扫描、截图或 typecheck 单独销项。
-- `integrated-hf-preparation-to-writing` — Phase 5，A7；证明新增准备/接续/客户端链以真实 HF 结果到 WritingEntryPacket，完整回溯到接受设计及输出，并完成增量重放和恢复场景。Evidence: named-local 客户端、代码/配置、用户/项目/Run/结果/交付身份与实际结果；不要求为了验收出现正向研究结果。Condition: T-154 原两个验收项已实际通过并适用于候选基线、Phase 4 完成、本任务真实运行/费用授权及用户 HF 材料具备；Owner: T-156。原 HF 供应商验证仅引用 T-154，不在此重复持有。
-- `named-local-continuity-deploy-confirmation` — Phase 5，A7/A8；确认本任务新增契约、消费者/开关与必要迁移在 named-local 配对部署并验证恢复/关停；不重复 T-154 的原部署项。Evidence: candidate HEAD、配置/客户端配对、schema 与回滚边界；Condition: Phase 1 明确部署增量，实施完成并取得 named-local 部署授权后在既有环境执行；Owner: T-156。当前没有后续任务接管，本项在本任务完成前必须关闭。
+- `pi-writing-api-delivery` — Phase 4，A6 及受影响的 A8；证明规范 HTTP 命令/无副作用查询、固定写作交付、逐项取数及恢复，满足下节五项标准。Evidence: 后端 commit、shared/HTTP 契约、配置/开关/角色/权限、隔离持久化环境与业务对象身份；实际 HTTP 请求/响应及数据库提交、重启/重放和前后调用/权威对象计数。Condition: Phase 3 完成并取得新版 Phase 4 实施请求；用受控 provider 和隔离数据库，不等待 UI/mock/客户端构建或 T-154 真实验收，不使用 named-local 或真实费用。Owner: T-156。当前未执行；不能只用 mock 收到调用、保存 payload 或 source-string 检查证明闭环。
+- `integrated-hf-preparation-to-writing` — Phase 5，A7；证明 named-local 的新增准备/接续 API 链以真实 HF 结果到固定 WritingEntryPacket，可完整回溯接受设计与封存输出，并完成增量重放和决定性恢复。Evidence: 后端/契约/配置基线、用户/项目/Run/结果/交付身份、实际 HTTP 与 provider/数据库记录；不要求正向研究结果，也不声称客户端通过。Condition: T-154 原两个验收项已实际通过并适用于候选基线、Phase 4 完成、本任务真实运行/费用及 named-local 授权和 HF 材料具备；不等待统一 UI。Owner: T-156；原 HF 供应商验证只依赖 T-154，不重复持有。
+- `named-local-continuity-deploy-confirmation` — Phase 5，A7/A8；确认本任务新增后端/shared/HTTP、配置与必要迁移在 named-local 配对部署，验证恢复/关停；不重复 T-154 的原部署项。Evidence: candidate HEAD、契约/配置/schema 配对及回滚边界；Condition: 实施完成并取得 named-local 部署授权后在既有环境执行，不要求新 UI；Owner: T-156。当前没有后续任务接管，本项在本任务完成前必须关闭。
 
-## Phase 4 client acceptance — `pi-writing-client-walk`
-
-以下五项是同一开放项的验收标准，不新建重复 owner 或独立状态表。
+## Phase 4 API acceptance — `pi-writing-api-delivery`
 
 | Criterion | Observable acceptance evidence |
 |---|---|
-| 完整客户端路径 | 从已接受设计开始，在客户端完成准备预览/接受、推进、显式解释/提案审阅、Closure 及既有 Claim/Dossier/WritingEntryPacket 必要动作，取得固定写作包预览与数字表；不靠手工 HTTP 补齐本阶段操作，不预置完成 Packet。角色、执行意图及每次显式接受可核对。 |
-| 恢复与重放 | 页面刷新、客户端重开及一次后端重启后，原接受记录、解释回执/响应、提案和交付身份可恢复。比较恢复前后的 provider 请求、Attempt、canonical 证据、Closure 与 Packet 身份/计数；恢复不增加外部调用或重复权威记录。 |
-| 关键阻断 | 少量固定场景验证过时提案/head 漂移、实际权限/授权不足、外部结果不明、功能关闭时的准确原因与合法下一动作；不自动重发、不自动接受、不冒用旧来源；历史读取及原控制能力保持其原服务边界。 |
-| 固定交付与取数 | 交付固定 Dossier ID/version/hash 与 claim trace；每个 base/LoRA 指标及差值都可反查 exact observation/comparison fact、Result hash、Run cell/Attempt、封存输出和协议。取数/转换规则、单位/精度、生成版本/hash 与交付绑定；缺失/不匹配来源不静默补成最新结果，新 Run 出现后旧交付仍指原版本。 |
-| 科学语义 | 执行成功、协议通过和研究支持/反驳/不确定分别展示；负结果/不确定结果可在符合原门的情况下完成审阅与交付，failed/unsupported 不能获合格科学证据身份，强主张和 ready-only 保障保留。样例及受控 provider 不宣称论文获得支持。 |
+| 完整 HTTP 路径 | 从已接受设计开始，经规范 API 完成 preview/accept、推进、显式解释/提案审阅、Closure 及既有 Claim/Dossier/WritingEntryPacket 命令，回读固定写作包与数字表。显式 Human/费用边界可核对；不绕过领域 owner 直接写 DB，不预置完成 Packet。 |
+| 只读与恢复 | 阶段/阻塞/可用动作/trace 查询不消费确认、不启动准备/收尾、不创建 HF 或 LLM 效果；查询前后对象/调用计数不变。新调用进程与后端重启后能按原 ID/key 读取和重放，复用回执/响应/交付，不增加外部调用或重复 canonical 证据/Closure/Packet。 |
+| 关键拒绝 | 少量固定场景验证过时提案/head 漂移、实际权限/授权不足、外部结果不明、功能关闭时的结构化原因与合法动作；不自动重发/接受或借旧来源冒充当前资格。历史查询与既有控制保持原服务边界。 |
+| 固定交付与取数 | 固定 Dossier ID/version/hash 与 claim trace；每个 base/LoRA 指标和已验证差值可反查 exact observation/comparison fact、Result hash、Run cell/Attempt、封存输出与协议。单位/精度、取数/转换规则及生成版本/hash 随交付固定；缺失/不匹配来源不静默补成最新值，新 Run 出现后旧交付仍指原版本。 |
+| 科学语义 | API 分别返回执行状态、协议资格与支持/反驳/不确定结论；负结果/不确定结果在原门允许时可以完成审阅与交付，failed/unsupported 不获合格证据身份，强主张 Human 和 ready-only 保障保持。受控样例不证明真实 HF 或论文获得支持。 |
 
-最小验证取一条完整路径（优先负结果或不确定结果）、一次决定性恢复与少量关键拒绝；其余科学语义复用已有 Phase 3 核心并检查客户端映射，不再复制全层状态/字段排列。证据包保留候选构建/后端基线、配置与对象身份、操作记录及必要计数；截图仅辅助说明，不单独证明提交或恢复。
+最小验证为一条完整 API 路径（优先负结果或不确定结果）、一次决定性重启/重放、无副作用查询和少量关键拒绝；其余领域保障复用 Phase 3 核心，不复制全层状态矩阵。证据由实际 HTTP、原生持久化/回读和调用计数共同支撑，不要求 UI、截图或桌面构建。
 
-研究/接受链与逐数字取数链按 architecture 的 Confirmed Phase 4 contract 核对，必须在同一固定 WritingEntryPacket 汇合。模板只有 aggregate 工件，验收不要求或宣称独立重算未保存的逐样本预测。真实 provider 或 named-local 的事实由 Phase 5 和 T-154 对应开放项分别持有。
+研究/接受链与逐数字取数链按 architecture 的 Phase 4 backend/API delivery contract 核对，在同一固定 WritingEntryPacket 汇合。模板只有 aggregate 工件，不要求或宣称独立重算未保存的逐样本预测。客户端设计/走查属于统一 UI 工作，其依赖记录待自身规划收口，不能记为本任务已通过；真实 provider 和 named-local 事实仍分别由 Phase 5 与 T-154 对应项持有。
 
 ## Deployment changes
 
 - 当前实现检查点：准备、确定性收尾、显式 invocation、handoff reader/actions 和原 Closure/Packet 恢复已实现并与 shared/HTTP 配对；没有执行 named-local 或客户端部署，产品新开关保持默认关闭。
-- Phase 4 当前仅确认消费者、trace 与固定导出的规划；未来 shared/HTTP/客户端配对及必要持久交付增量继续由 `named-local-continuity-deploy-confirmation` 持有，不把隔离客户端验收算作 named-local 部署。本次未引入新迁移/开关/秘密，也未执行构建或费用操作。
+- Phase 4 当前仅规划后端 trace/固定导出及必要 shared/HTTP 配对；其持久交付/迁移增量继续由 `named-local-continuity-deploy-confirmation` 持有，不把隔离 API 验收算作 named-local 部署。本任务不变更 UI，不把桌面构建或统一 UI 就绪作为部署前置；本次未引入迁移/开关/秘密、未构建或真实运行。
 - 目标环境仍为 named-local；`named-local-continuity-deploy-confirmation` 由 T-156 持有。Phase 2 additive migration `20261102090000_add_experiment_preparation_receipt` 与 DB context 已在 `66fd0c1a` 提交并在一次性 PostgreSQL 验证；named-local 尚未 apply。Phase 3 additive migration `20261102140000_add_scientific_interpretation_invocation_receipt` 增加 typed invocation receipt、scoped FK/unique/CHECK 和配套 exact owner indexes；已配对 DB context，并仅在隔离 PostgreSQL 17 重放验证。named-local 尚未 apply；无需初始化数据。
 - 新能力使用默认关闭的 `PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED`；启用需新表、durable PI/EF composition 、v2 cutover/admission/asset-authoring 配对；实际执行另受既有 HF intake/control/authorization 能力约束。它不替代 HF/LLM 费用授权；无新秘密注入路径，复用 T-154 既有引用。
-- 新 WorkOrder optional preparation binding 与 shared schemas/hash、snapshot readers、OpenAPI/消费者/客户端成对发布；旧无 binding 请求 hash 不变。新记录落库后完整退回旧 reader 可能不兼容：回滚先关新组合能力，保留配对 reader 与 additive tables，不能删除已接受命令/证据。
+- 新 WorkOrder optional preparation binding 与 shared schemas/hash、snapshot readers、OpenAPI 与实际 API 消费者配对发布；统一 UI 后续按契约接入；旧无 binding 请求 hash 不变。新记录落库后完整退回旧 reader 可能不兼容：回滚先关新组合能力，保留配对 reader 与 additive tables，不能删除已接受命令/证据。
 - 部署还须包含 `workloads/hf-ag-news-lora-canary/authority/` 版本化模板，准备 semantic hash 会阻断未经重审的 mapper/spec 变化；不单独更换旧 snapshot reader。
 - T-154 两个既有迁移、HF 凭据引用、输出 repo 与原 capability flags 的部署确认继续由 T-154 持有；当前不写秘密、不开户、不充值、不上传代码、不启用开关。
 - Phase 3 已在既有 ResultAnalysis scientific runtime/gateway 接入 scoped 一次发送与恢复；生产 Prompt/模型路由不另设配置源，旧 feature 的重试/response policy 不整体更改。新旧 shared/HTTP reader 与 receipt migration 必须配对；开关关闭先停止新组合效果，保留已提交响应、历史 reader 与 relay/control。
