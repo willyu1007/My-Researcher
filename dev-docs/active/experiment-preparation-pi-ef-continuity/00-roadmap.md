@@ -138,7 +138,7 @@
 - Exit criteria: `pi-writing-api-delivery` 的五项标准全部通过：完整 HTTP 路径、只读与恢复、关键拒绝、固定交付/取数、科学语义。不以仅存 payload 或预置完成 Packet 证明闭环；实际 HTTP/数据库记录、配置和基线明确。受控结果不计为真实 HF 或论文结论证据；客户端未验收不能标成通过。
 - Verification: `pi-writing-api-delivery`，对应 A6 及受影响的 A8；原 `pi-writing-client-walk` 因 UI 明确出范围而撤出本任务，不是通过或简单更名为 API 通过。
 - Recovery: 关闭新增组合效果后保留历史查询/固定交付和既有取消、原回执恢复能力；缺失或不匹配来源明确阻断新交付，不回退 legacy scientific writer。
-- Result: 4A/4B/4C 已实现并通过 `pi-writing-api-delivery`；实际 HTTP 的负结果闭环、精确范围拒绝、只读零效果、并发交付、同项目后续 Run/新 head 与独立进程重启重放均验证。A6 关闭；A8 的源码/shared/HTTP/文档部分通过，仍随 Phase 5 的 named-local 配对部署/全任务收敛保持开放。无 UI、真实费用或目标环境改动。
+- Result: 4A/4B/4C 在 `04740f25` 已实现并通过 `pi-writing-api-delivery`；实际 HTTP 的负结果闭环、精确范围拒绝、只读零效果、并发交付、同项目后续 Run/新 head 与独立进程重启重放均验证。A6 关闭；A8 的源码/shared/HTTP/文档部分通过，仍随 Phase 5 的 named-local 配对部署/全任务收敛保持开放。无 UI、真实费用或目标环境改动。
 
 ### Phase 5 — Real integrated acceptance and convergence (provisional)
 - Outcome: 在 named-local 通过规范 API，用真实 HF 结果证明新增准备/接续链到 WritingEntryPacket 可用，核对部署并收敛文档；不等待统一 UI。

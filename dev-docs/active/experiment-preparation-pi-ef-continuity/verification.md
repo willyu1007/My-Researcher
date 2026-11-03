@@ -160,7 +160,7 @@ This maintenance qualifies the recorded Phase 3 slice only. It does not widen im
 
 ## Phase 4 implementation and API qualification
 
-Baseline: `892e844a` plus this isolated T-156 Phase 4 implementation checkpoint (code hash written back after commit), macOS arm64 / Node / pgvector PostgreSQL 16. User explicitly authorized implementation, verification and commit through Phase 4 on 2026-11-03. This replaces the preceding planning-only boundary; no UI, production build, real HF/LLM fees or named-local deployment was authorized or performed.
+Baseline: Phase 4 implementation `04740f25` (comparison `892e844a..04740f25`), macOS arm64 / Node / pgvector PostgreSQL 16. User explicitly authorized implementation, verification and commit through Phase 4 on 2026-11-03. This replaces the preceding planning-only boundary; no UI, production build, real HF/LLM fees or named-local deployment was authorized or performed.
 
 | Claim / reference | Decisive check / result | Qualification and limitation |
 |---|---|---|
@@ -175,7 +175,7 @@ Baseline: `892e844a` plus this isolated T-156 Phase 4 implementation checkpoint 
 
 Environment closeout: verified the owned container label/nonce and live database COMMENT marker, then removed the disposable container (native preparation, smoke and shadow databases), private connection/test logs and CI artifacts. The retained runner independently removed its five owned databases/container. No named-local schema, product flag, credential or provider resource was changed.
 
-`pi-writing-api-delivery` is passed: Phase 4 closes and A6 is checked. A8 remains open for target-environment pairing and task convergence; A7, Phase 5 and both target-environment items below remain open. T-154's original `real-canary-acceptance` and `named-local-deploy-confirmation` are still outstanding on re-read; no ownership transfer or real acceptance is claimed. Foreign T-158/hub drafts are preserved; its UI dependency alignment remains for that task's own planning.
+`pi-writing-api-delivery` is passed at `04740f25`: Phase 4 closes and A6 is checked. A8 remains open for target-environment pairing and task convergence; A7, Phase 5 and both target-environment items below remain open. T-154's original `real-canary-acceptance` and `named-local-deploy-confirmation` are still outstanding on re-read; no ownership transfer or real acceptance is claimed. Foreign T-158/hub drafts are preserved; its UI dependency alignment remains for that task's own planning.
 
 ## Outstanding verification
 

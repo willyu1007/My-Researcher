@@ -2,7 +2,7 @@
 
 ## Context and current state
 
-Current source baseline: Phase 2 `66fd0c1a`, 3A `7aa77734`, 3B `16459feb`, 3C `f4ade57e`, disabled-history correction `c1f570cd` and retained-suite checkpoint `4e591d97`. Preparation, deterministic scientific finalization, explicit interpretation invocation recovery and native Closure/Packet handoff are implemented. Backend/API fixed writing delivery is implemented in Phase 4; real-provider and named-local acceptance remain open in Phase 5. UI is excluded from T-156 by the user's latest instruction.
+Current source baseline: Phase 2 `66fd0c1a`, 3A `7aa77734`, 3B `16459feb`, 3C `f4ade57e`, disabled-history correction `c1f570cd` and retained-suite checkpoint `4e591d97`. Preparation, deterministic scientific finalization, explicit interpretation invocation recovery and native Closure/Packet handoff are implemented. Backend/API fixed writing delivery is implemented in Phase 4 `04740f25`; real-provider and named-local acceptance remain open in Phase 5. UI is excluded from T-156 by the user's latest instruction.
 
 On 2026-11-03 the user explicitly deferred UI to unified design, superseding the UI/mock/client qualification in `8391796f`. Phase 4 now covers backend/API read-only trace and fixed numeric delivery; Phase 5 qualifies the real HF API path. No UI, mock, renderer work or client build is required here. The user subsequently authorized implementation through Phase 4. Read-only inspection and immutable JSON/CSV delivery now use the original owners; Phase 5 is not authorized.
 
