@@ -61,7 +61,7 @@
 | Task | Relationship from this task | Owned boundary / exchanged contract | Coordination condition |
 |---|---|---|---|
 | T-043 | derived-from (child) | 父任务保留 EF 总边界；本任务负责本次准备与 PI 衔接切片 | 同步父任务的子任务关系，不从历史 V1 概念表直接开工。 |
-| T-154 | sibling; depends-on for Phase 5 | T-154 负责 HF 执行核心、原有 `real-canary-acceptance` 与 `named-local-deploy-confirmation`；本任务负责新增准备、继续、PI 入口与写作交付 | Phase 5 使用两个原验收项的实际通过结果。结果受新基线影响时由 T-154 重核；两任务可引用共同的底层证据，按各自通过标准记录。T-156 的真实链要求本次设计绑定及完整准备路径。 |
+| T-154 | sibling; depends-on for Phase 5 | T-154 负责 HF 执行核心、原有 `real-canary-acceptance` 与 `named-local-deploy-confirmation`；本任务负责新增准备、继续、PI 入口与写作交付 | Phase 5 使用两个原验收项在双 token 接线基线上的实际通过结果。T-154 先完成其离线凭据分流与恢复验收，再推进部署和真实验收。结果受新基线影响时由 T-154 重核；两任务可引用共同的底层证据，按各自通过标准记录。T-156 的真实链要求本次设计绑定及完整准备路径。 |
 | T-136 | derived-from (archived) | EF 科学验证 → 可信 REU → Closure → Packet/Claim/Dossier 的既有权威边界 | 保留事实、解释和主张的分工；受影响的历史说明在实施阶段标注适用边界。 |
 | T-139 | follow-up (archived) | 既有 owner-root 科学继续入口及其显式受限边界 | 扩展现有入口；旧 D-19/PAI 判断和未组合阶段在本任务实现并验证后再更新为已取代。 |
 | T-158 | sibling; supplies contracts to later unified UI | T-156 提供准备/接续、只读状态、固定交付及追溯 API；统一 UI 的布局、接入、mock 和客户端验收不属本任务 | 统一 UI 规划须将对旧 `pi-writing-client-walk` 的依赖改为本任务的后端/API 交付，并在自己的验收中接入客户端范围；实际接管以其记录为准。本轮不修改对方并行草稿，不声称客户端通过或已完成接管；T-156 不反向等待 UI。 |

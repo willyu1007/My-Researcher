@@ -6,7 +6,7 @@
 ## Progress
 - State: in-progress
 - Current phase: Phase 5A. HF repositories and credential preparation recorded. Runtime readiness remains open.
-- Next step: Align separate credential use with T-154, complete pinned HF inputs, and verify the named-local recovery procedure. T-154 acceptance evidence still gates T-156. Deployment, flag changes and real HF/LLM execution await separate authorization. Authorized boundary remains through phase 4.
+- Next step: Complete pinned HF inputs and verify the named-local recovery procedure. T-154 owns dual-token implementation and offline verification. Its deployment and real canary evidence must apply to the T-156 candidate before integrated acceptance. Deployment, flag changes and real HF/LLM execution await separate authorization. Authorized boundary remains through phase 4.
 - Blocker: none
 
 ## Done when
