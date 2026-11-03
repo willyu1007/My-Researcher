@@ -119,10 +119,13 @@
 - Recovery: flag stays off; revert the commit.
 - Result: done. Review fixes on top of Codex: the materializer's fixed D-19 dependency counts (23 assets / 17 metrics) were replaced by exact protocol-readiness parity, without which no non-D-19 protocol could reach a Run; the orphan Qwen DataPolicy was dropped (EF v2 has no base-model asset); the lock became the full hashed Linux closure minus the image's torch stack, installed with `--no-deps --require-hashes` over `--system-site-packages`; both cells load fp32 (fp16 LoRA weights cannot be unscaled), determinism is warn-only, and evaluation inputs follow `model.device`.
 
-### Phase 5 — Real acceptance (provisional)
-- Outcome: After top-up, a `cpu-basic` smoke job, then the two-cell canary reaches Claim/Dossier inside the envelope; replay creates zero rows; an out-of-envelope submit is refused.
-- Verification: `real-canary-acceptance`, `named-local-deploy-confirmation`.
-
+### Phase 5 — Dual-token readiness and real acceptance
+- Outcome: The existing HF adapter uses separate Jobs and private Dataset credentials. A `cpu-basic` smoke proves the private code mount and exact result round trip, then the two-cell canary reaches Claim/Dossier inside the envelope.
+- 5A — Implement and verify credential routing offline. Keep the current Jobs credential lookup and add a separate, explicit named-local writer secret reference. Reuse the existing payload, volume pins and result paths. Close `hf-dual-token-offline` before deployment.
+- 5B (provisional) — After separate authorization, confirm the paired named-local deployment and enable only the approved capabilities. Rotate the previously exposed Jobs token before live use. Close `named-local-deploy-confirmation`.
+- 5C (provisional) — With the approved spend envelope and pinned inputs, run the smoke and then the two-cell canary. Close `real-canary-acceptance`.
+- Recovery: A missing writer pauses a fresh submission before the durable create opportunity is consumed. Restoring the reference resumes the same intent under current authorization. An ambiguous send remains discovery-only. Existing Jobs controls remain available with the Jobs credential.
+- Dependency: T-156 consumes the applicable real acceptance and deployment evidence from this task. Its additional preparation-to-writing path has its own acceptance.
 
 ### Quality review (Phases 2–4)
 - Claude primary review plus a supplemental Codex review of `1493e6f7..9378d9e3`; every finding verified against the code and fixed with a test: billing counts from HF `createdAt` (Starting is billed before `startedAt`); the output repo must already exist as a private dataset before any create; revocation blocks only a submit that can still create, so discovery-only recovery adopts an already-accepted job; exact job matching rejects HF `retry` > 0; authorization issuance requires the verified HF token owner; results pin the commit that last changed the result path; inputs mount by ordinal; never-dispatched cancellations settle at zero; orphaned Aliyun submission contracts removed.
@@ -135,6 +138,7 @@
 
 - Status: ready
 - Authorized boundary: through phase 4
+- Phase 5 dual-token direction and documentation checkpoint approved by the user. Phase 5A implementation, named-local deployment and real Jobs execution require their respective authorization.
 - [x] Decisions: provider, identity/billing, D1, D3, D4 and output store are decided.
 - [x] Design: transport contract, envelope enforcement, token handling and result location are settled in `02-architecture.md`.
 - [x] Route: Phases 2–5 connect the goal to completion and Phase 2 is executable with exit, verification and recovery criteria.
