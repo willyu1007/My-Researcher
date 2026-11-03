@@ -5,8 +5,8 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5A dual-token plan confirmed. Phases 2–4 and quality follow-ups landed.
-- Next step: After Phase 5A implementation authorization, wire and verify the two credential roles offline, including recovery from an unavailable writer. Named-local deployment and real HF execution have separate gates.
+- Current phase: Phase 5A implemented and offline acceptance passed.
+- Next step: Prepare the 5B candidate and separate local secret references, then obtain named-local deployment authorization. Rotate the exposed Jobs credential before live use. Real HF execution has a separate gate.
 - Blocker: none
 
 ## Done when
