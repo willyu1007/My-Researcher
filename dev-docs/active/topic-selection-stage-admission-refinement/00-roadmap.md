@@ -6,9 +6,10 @@
 - Open the independently tracked process-refinement task explicitly requested by the researcher.
 - Maintain the sole target-process draft in `docs/context/process/topic-selection-research-stages.md`, derived from T-155's research experience.
 - Refine the conditions for single-viable-candidate Need confirmation and the minimum N7 exploratory contract, including deferred specifications, prompt responsibilities, paired gate impacts and paper-review cases.
-- Preserve the accepted planning handoff and implement only batch1: count-independent Need confirmation, its paired prompts/contracts/consumers, replay and qualification.
+- Preserve the accepted planning handoff and deliver batch1 within the confirmed backend/API boundary: count-independent Need confirmation, paired prompts/contracts/consumers, replay and deterministic qualification.
 
 ### Out of scope
+- Desktop UI design, implementation and shipping-client acceptance. The pre-existing missing frozen-pool review remains an explicit compatibility limitation, not a prerequisite for this backend/API unit.
 - N7 relaxation, speculative-flag semantics, N6, N8/N9 value gates, DB changes, model routing and execution-provider changes; other migration batches remain future work.
 - Model/fee execution, empirical claim validation, new topic promotion or rewriting existing Human research decisions.
 - Reopening T-155's scoped rejections or replacing the doctoral framework and Q-F backup.
@@ -29,7 +30,7 @@
 | N7 maturity | Fully specified execution before review, parallel contract types, or one bounded contract with staged obligations | One N7 authority with a minimum testable question and explicit deferred obligations | decided | User | Current exact acceptance of the two recommendations | No free-form TBD or bypass of execution requirements |
 | Project placement | Inbox or existing governance-core Feature | F-001 Research Lifecycle Governance Core under M-001 | decided | User | Explicit instruction to map T-157 to F-001 | Supported map command applied; no new Feature |
 | Production migration boundary | Start all changes together or qualify a bounded first unit | Single-candidate Need paired implementation first; N7 relaxation is inseparable from its downstream deferred-specification qualification | decided | User | 2026-11-03 researcher accepts the presented migration plan and limited readiness review | Batch1 implementation explicitly authorized by the subsequent start instruction; model/fee execution remains unauthorized |
-| Desktop confirmation repair | Bypass missing inputs, leave the desktop path unqualified, or extend the existing form | Preserve the six-section form; add exact frozen-pool review and stale-input handling; see the static mock | proposed | User approval required by repository UI change gate | Source audit and /Users/yurui/Desktop/html-communication/need-pool-review/index.html | Backend verified unit may land; no production UI edit before approval, no whole-batch completion |
+| Batch1 acceptance boundary | Make a pre-existing desktop omission a new UI-design gate, or accept the backend/API unit with an explicit compatibility limit | Accept the backend/API unit; retain the desktop omission as unqualified and outside scope; withdraw the UI mock approval request | decided | User | User confirms the recommendation after asking why interface design was introduced | No UI prerequisite or inferred desktop acceptance; no authority for later migration batches |
 
 ### Assumptions
 
@@ -72,24 +73,24 @@
 - Verification: V-handoff-convergence, V-readiness-review-acceptance.
 
 ### Phase 4 — single-candidate Need closure
-- Outcome: Count-independent Need admission works end to end across shared/API, current checkpoint, actual prompt/context and Human confirmation, without weakening substantive eligibility or exact review.
+- Outcome: Count-independent Need admission works across shared/API, current checkpoint, rendered prompt/context and exact Human confirmation in the qualified deterministic/controlled-HTTP boundary; substantive eligibility and review remain protected.
 - Approach: One behavioral red/green slice first; owner-bound gap policy and frozen packet semantics; retain full-pool review, source/prior/disconfirming checks, objections and exact Human intent/Arena binding.
 - Verification: V-single-candidate, V-policy-replay, V-prompt-pairing.
 - Recovery:38352a84 is the known-green planning rollback point. Preserve immutable scientific records; old pending packets require rematerialization and exact new-hash review, completed records retain exact replay.
 
 ### Phase 5 — batch1 qualification and convergence
-- Outcome: The first batch has qualified consumer/type/configuration and client-path evidence, with current docs and project records consistent.
-- Approach: Extend retained HTTP and service tests at the earliest affected seam; inspect shipping-config client path without builds or model calls, record any actual environment limit truthfully.
-- Verification: V-batch1-qualification, V-client-path, V-runtime-convergence.
+- Outcome: The backend/API first batch is accepted with qualified consumer/type/configuration evidence, explicit unqualified desktop compatibility and consistent docs/project records.
+- Approach: Use retained HTTP and service evidence for the actual backend/API path. Keep desktop source-audit findings separate from passing evidence; no UI design or shipping-client acceptance is required for this confirmed outcome.
+- Verification: V-batch1-qualification, V-backend-scope-acceptance, V-runtime-convergence.
 
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: through Phase5 for batch1 single-candidate Need paired implementation, no-provider qualification and checkpoints, explicitly requested 2026-11-03. The verified backend unit may land; production UI repair must first satisfy the repository mock-approval gate. No N7/other-batch implementation or model/fee execution.
+- Authorized boundary: none for further implementation after the confirmed scope correction. This request authorizes documentation convergence and the backend/API acceptance checkpoint. The previously authorized batch1 backend unit is committed at7074d736; no UI, later-batch or model/fee execution follows from this closeout.
 - [x] Decisions: The researcher accepted both admission recommendations, task opening, F-001 placement and the bounded migration/readiness plan.
-- [x] Design: Batch1 backend semantics are accepted and implemented; readiness covers this bounded unit, not approval of the newly proposed desktop composition or full-batch release.
-- [x] Route: Current documentation and alignment route has explicit outputs and boundaries.
-- [x] Verification: Draft, authority, case and alignment checks are scheduled below.
+- [x] Design: Batch1 backend semantics are accepted and implemented; desktop compatibility is explicitly excluded from acceptance and not represented as passing.
+- [x] Route: Backend/API implementation and bounded acceptance are complete; no pending UI approval remains on this route.
+- [x] Verification: Bounded consumer evidence remains valid; scope, source/docs and governance checks pass; desktop qualification is explicitly excluded.
 
 ## Risks and recovery
 
@@ -103,6 +104,6 @@
 
 - Phases1–3 are closed within the documentation-only outcome. V-admission-draft, V-draft-boundaries, V-researcher-alignment, V-handoff-convergence and V-readiness-review-acceptance pass; the researcher's 2026-11-03 acceptance covers the presented migration sequence and readiness limits.
 - Opening/design checkpoint45c953cd records the admission semantics and F-001 mapping; T-155 handoff is isolated in cbea79a8. The accepted Phase3 plan has one engineering sequence in process-document section8; the superseded section7 sequence is removed.
-- Phases1–3 closed at38352a84. The subsequent start instruction reopens T-157 for the bounded batch1 outcome. Phase4 backend implementation at7074d736 passes the count/policy/prompt checks; Phase5 remains open for client repair/qualification and final convergence. A6 holds for service/HTTP consumers; A7/A8 do not yet hold end to end.
-- Planning baseline quality/convergence at38352a84 remains historical evidence. Batch1 now changes source/runtime data and is verified without actual providers; its desktop path is unqualified. Full N7 release remains unqualified pending downstream closure evidence in a future implementation scope, outside the current authorized batch1 outcome.
-- Checkpoint: The researcher has now requested the bounded implementation. Preserve the accepted design and checkpoint verified units with the T-157 trailer; do not treat this as authorization for later migration batches.
+- Phases4–5 close at the researcher-confirmed backend/API boundary. Implementation7074d736 passes the count/policy/prompt checks; the later scope confirmation removes the unrequested UI-design dependency. V-backend-scope-acceptance records this boundary change, not a passed desktop test.
+- Outcome, quality and semantic convergence: The backend/API unit, paired contracts/prompts, replay protections and current runtime documentation agree on the qualified result. No in-scope work remains. The desktop omission is preserved as a compatibility limitation; it is not repaired, accepted as working, or assigned to an invented follow-up task. N7 and all other batches remain outside this closeout.
+- Checkpoint: Record the accepted backend/API outcome and withdrawn UI dependency with the T-157 trailer. Preserve unrelated concurrent changes. Further process migration requires its own explicit execution boundary; no new production work starts from this acceptance.

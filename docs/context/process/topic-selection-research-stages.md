@@ -2,7 +2,7 @@
 
 ## 状态与权威
 
-2026-11-03，来自 T-155 本轮选题复盘，由独立任务 [T-157](../../../dev-docs/active/topic-selection-stage-admission-refinement/00-roadmap.md)（F-001）完成本轮流程设计与迁移规划；T-155 继续维护科学选题与证据。研究者已接受三项方向、单候选共同准入标准、同一 N7 契约分时完成规格，以及第八、九节的工程顺序和有限 readiness 结论。本文件是已接受目标原则与逐节点**迁移方案的唯一维护位置**。研究者随后明确启动批次1；单候选 Need 的生产源码与无 provider 消费者验证已完成，桌面确认入口仍待补齐和验收。其余批次尚未实施。
+2026-11-03，来自 T-155 本轮选题复盘，由独立任务 [T-157](../../../dev-docs/active/topic-selection-stage-admission-refinement/00-roadmap.md)（F-001）完成本轮流程设计与迁移规划；T-155 继续维护科学选题与证据。研究者已接受三项方向、单候选共同准入标准、同一 N7 契约分时完成规格，以及第八、九节的工程顺序和有限 readiness 结论。本文件是已接受目标原则与逐节点**迁移方案的唯一维护位置**。研究者随后明确启动批次1；单候选 Need 的生产源码与无 provider 消费者验证已完成；研究者确认按后端/API范围验收。桌面缺口作为独立且未验收的兼容性限制保留，不再等待界面设计或阻塞主线。其余批次尚未实施。
 
 - **当前运行行为**：见 [workflow matrix](topic-selection-workflow-matrix.md)、现行 typed contracts、生产 prompt 和代码。本文件不覆盖其权限、路由、字段和冻结关系。
 - **目标研究判断**：由本文件定义阶段、准入尺度、未知分类、节点修订和案例预期；其他项目文档引用，不另写一套尺度。
@@ -59,7 +59,7 @@ A/B 的推进不授予模型调用权限，D 不等于 E。C 可在选题期间�
 | v1a.human-confirm-need.v1 | 保留研究者决定；B | 审阅需求、比较理由、未知和后续行动 | 确认 Need 不确认创新或效果。新 gap policy已允许有依据的单一可行候选；须说明真实机会审查并审阅全池。桌面表单尚未补齐，不能绕过缺失输入 |
 | v1a.publish-v1b-input-bundle.v1 | 保留机械移交 | 完整继承需求、否定范围与待验项 | 保留决定/引用/当前性护栏，不新作一次价值裁判 |
 
-### 单候选进入需求确认：共同标准（批次1源码已实现，桌面待验收）
+### 单候选进入需求确认：共同标准（批次1后端/API已验收）
 
 推荐：**候选数量不作为 Need 的科学准入条件；单候选与多候选适用相同实质标准。** 单候选不是豁免通道，也不增加一次额外审批。沿用 gap selection 与 HumanConfirmNeed，新 gap policy已取消必须有另一项可行候选的硬要求，由研究者基于完整材料决定。
 
@@ -243,7 +243,7 @@ E 由既有 PaperImplementation 的验证、证据和主张链承担，不在这
 
 ## 七、后续实施与验证边界
 
-两项准入设计和迁移计划获接受后，研究者明确启动批次1。工程顺序仅以第八节五批次表为准：先完成单候选 Need 闭环；N7 放宽须与下游延期约束配对交付。批次1后端已完成受控验证，桌面缺失的冻结池审阅需要界面草案审阅及实际入口验收；其余批次与模型/费用调用仍无授权。
+两项准入设计和迁移计划获接受后，研究者明确启动批次1。工程顺序仅以第八节五批次表为准：先完成单候选 Need 闭环；N7 放宽须与下游延期约束配对交付。批次1后端已完成受控验证，研究者已明确按后端/API范围验收；桌面缺失的冻结池审阅作为兼容性限制记录，不增加UI设计、审批或实操验收前置。其余批次与模型/费用调用仍无授权。
 
 验证必须区分：文档/引用/28节点覆盖与案例纸面审查；确定性消费者和路由测试；真实模型行为检查。前两者不能证明第三者。对批次1新准入语义，已完成前两类中列明的 service/HTTP消费者验证；桌面实操、真实模型及持久 DB 验证未完成。旧实现的基线测试不算新消费者验证。未来实际运行需有授权、可见原文、真实返回和消费者验收；重复换措辞的 prompt 快照测试不足以证明不误杀/不放行。单个纸面案例通过也不能授权批量改分或解除科研条件。
 
@@ -269,11 +269,11 @@ E 由既有 PaperImplementation 的验证、证据和主张链承担，不在这
 
 | 批次 | Prompt 配对 | 消费者、schema 与门控配对 | 独立出口与当前评审 |
 |---|---|---|---|
-| 1 单候选 Need 闭环 | Need generate/arbiter/adjudication、Human semantic review、Arena 两角色；说明同标准与机会审查，不要求新发现先成立 | shared review schema、OpenAPI、池构建、最终确认、Human intent/Arena label、packet prose 一起迁移；保留来源/资格/全池/反证/Human/当前性检查 | 后端源码与正负例、版本、受控HTTP/CLI验证通过；桌面现有表单缺冻结池审阅字段，入口未验收。只改变 Need 确认，不降低 N7 或实际执行资格；暂不宣称整批上线 |
+| 1 单候选 Need 闭环 | Need generate/arbiter/adjudication、Human semantic review、Arena 两角色；说明同标准与机会审查，不要求新发现先成立 | shared review schema、OpenAPI、池构建、最终确认、Human intent/Arena label、packet prose 一起迁移；保留来源/资格/全池/反证/Human/当前性检查 | 后端源码与正负例、版本、受控HTTP/CLI验证通过，按研究者确认的后端/API范围验收完成。桌面表单缺字段，独立保留为未验收兼容限制，不阻塞本批。只改变 Need 确认，不降低 N7 或实际执行资格，不宣称桌面或真实模型已通过 |
 | 2 诚实未知与问题形成 | v1a speculative 语义、N4、N6 普通/memory/explorer/critic/arbiter/refinement；同步 adapter 重复指导 | Need readiness 两处 speculative 消费保持一致；N6 empty/parked/blocker 真实路径、traceability 与 trial-memory 消费配对 | 先证实失败出口可达；不能单独发布“隐藏 blocker”式 prompt 修订，不以改写 historical flag 回填支持 |
 | 3 N7 最低约定与延期闭环 | N7 support、N8 各变体、promotion support：声明现在审什么、什么仍未知 | 六项审阅、N7 completeness、冻结/后继、package/bridge/topic-context 以及首次受影响执行/确认 owner 配对 | 与下游延期约束作为同一发布条件；目前缺少端到端 typed 资格映射，整体尚未就绪。不得先放宽 N7 再靠备注补执行门 |
 | 4 理由型价值准入 | N8 普通/memory/bounded critic/repair/final，风险解释及 promotion | N8 <60 硬线、N9 <70 间接资格、RiskFinding 来源分类、N9 ready/blocker 与路由阈值逐一对账；不改分数范围或模型路由 | 可单独设计回归；发布前须证明低分有理由可推进、高分有真实阻断不可推进、数值本身不生成 material risk |
-| 5 记忆与实际入口收敛 | 记忆各变体和反馈：精确否定范围/重开条件、来源正文可见 | CLI/assisted、普通/Debate、后继/refinement、HTTP 和实际客户端共用新语义；完整移交限制 | 依赖受影响批次。配置、版本、UI 文案、当前文档与 typed owners 同批收敛，不能留下可任选的新旧科学准入标准 |
+| 5 记忆与实际入口收敛 | 记忆各变体和反馈：精确否定范围/重开条件、来源正文可见 | CLI/assisted、普通/Debate、后继/refinement、HTTP 和实际客户端共用新语义；完整移交限制 | 依赖受影响批次。配置、版本、受影响的既有消费者、当前文档与 typed owners 在已确认范围内收敛；必要的客户端变更另明确范围，不能自动扩大为UI重构或留下可任选的新旧科学准入标准 |
 
 每批 prompt 正文仍只维护在 `.ai/llm/topic-selection/prompts/**`，语义变化同步现有 catalog 的 prompt version，并核对模型可见消息、实际输出 schema 和 reader；不改变 provider/model/native parameters，不从本文生成第二套 prompt catalog。固定 schema、身份、重试、权限与结果提交继续归 typed runtime。
 
@@ -294,11 +294,11 @@ E 由既有 PaperImplementation 的验证、证据和主张链承担，不在这
 | N7 正负边界 | 例13缺语义/指标/主比较不能 advance；例14八项明确但精确型号/功效未定可审阅；矛盾 R 控制不能延期；理论题不强套因果模板 | 不能用 true、空字符串或假型号填齐；无效测量不是反证结果 |
 | 延期与执行 | 每条延期从源契约到执行/确认 owner 能追踪；缺证明/已过期/错误来源使相应行动 fail closed；无关独立推导仍可行；未关闭确认项不能读取确认结果后补冻结 | 当前 source-bound 禁止主张恢复、typed condition 或 EF readiness 单独存在均不足证明闭环 |
 | 价值与风险 | 低于旧60但有来源理由且无实质阻断可推进；高分且直接覆盖仍阻断；维度<70单独不造 material risk；有真实来源异议仍保留并按人审规则处置 | 不给结果概率、不删真实 dissent，也不借路由阈值恢复科学硬线 |
-| 跨层与使用路径 | 在 retained HTTP flow 中用 controlled CLI replies 走 schema→checkpoint→Human→package→bridge/intake 及读回；代码实现的首个可行阶段安排 shipping 配置客户端路径检查 | 受控回复/内存路由测试不是实际 provider、真实模型效果或持久 DB 证明；Prisma 验证须单列 |
+| 跨层与使用路径 | 在 retained HTTP flow 中用 controlled CLI replies 走 schema→checkpoint→Human→package→bridge/intake 及读回；按该批确认的实际消费入口验收，不由后端/API工作自动生成UI重构前置 | 受控回复/内存路由测试不是实际 provider、真实模型效果或持久 DB 证明；Prisma 验证须单列 |
 
 本轮14个纸面案例继续作为语义边界样例；不要给所有无关平台/模型/排列加笛卡尔测试。后续实现优先扩展现有 `topic-selection-need-validation-service.unit.test.ts`、`topic-selection-research-checkpoint-service.unit.test.ts`、N6/N8 runtime tests 和 `topic-selection-v1b-routes.integration.test.ts` 的代表边界。延期闭环涉及实际 owner 后，再扩展对应 preparation/relational 测试。无需为本次文档工作新建镜像实现的测试脚本。
 
-实际实现后必须跑受影响检查：`pnpm llm:config:check`、matrix consistency、shared/backend 类型检查及对应消费者测试；涉及 DB schema 时另按 Prisma 规则处理。shipping 配置客户端检查由本批T-157继续拥有；源码审计已发现桌面旧表单缺少冻结池审阅，不能用HTTP替身冒充客户端通过。未为此启动应用、build或生产UI修改，界面草案须先获接受。模型行为 qualification 在明确授权之后，使用可见正文和实际返回；当前禁止模型/费用调用继续有效，不能用 mocked/assisted 工件冒充已完成。
+实际实现后必须跑受影响检查：`pnpm llm:config:check`、matrix consistency、shared/backend 类型检查及对应消费者测试；涉及 DB schema 时另按 Prisma 规则处理。本批T-157按后端/API范围完成验收，原加上的桌面UI修补与实操验收条件经研究者确认撤出，未被标记为通过或转交给虚构任务。桌面旧表单缺少冻结池审阅的事实继续保留，不能用HTTP替身冒充客户端通过。若后续明确开展桌面工作，再处理该缺口及其适用的UI规范。模型行为 qualification 在明确授权之后，使用可见正文和实际返回；当前禁止模型/费用调用继续有效，不能用 mocked/assisted 工件冒充已完成。
 
 ## 九、Implementation readiness review — 2026-11-03（实施前评审基线）
 
