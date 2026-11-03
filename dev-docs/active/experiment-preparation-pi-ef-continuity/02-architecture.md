@@ -4,6 +4,8 @@
 
 Current source baseline: Phase 2 `66fd0c1a`, 3A `7aa77734`, 3B `16459feb`, 3C `f4ade57e`, disabled-history correction `c1f570cd` and retained-suite checkpoint `4e591d97`. Preparation, deterministic scientific finalization, explicit interpretation invocation recovery and native Closure/Packet handoff are implemented. Real-provider acceptance and the Phase 4/5 writing-client path remain open.
 
+Phase 4 scope, acceptance and evidence contracts were confirmed on 2026-11-03. The client operation/trace and fixed numeric export described below are settled design, not implemented behavior; the external HTML mock has not been produced or approved. Implementation authorization remains through Phase 3.
+
 | Boundary | Implemented authority / contract | Remaining boundary |
 |---|---|---|
 | Accepted design → prepared WorkOrder | Preview/Human acceptance/receipt/materializer/binding reuse native owners | No second plan; new designs require exact acceptance. |
@@ -143,6 +145,16 @@ The user confirmed explicit interpretation activation and the one-request policy
 - PI 复用现有项目页增加准备预览/接受、阶段/阻塞/下一动作与 trace detail；这是非平凡面板，Phase 4 生产 UI 前需要仓库外 standalone HTML mock 审阅。准备入口出现的第一阶段即在 shipping-configuration 客户端走查。
 - WritingEntryPacket 继续固定 Dossier ID/version/hash 与 claim trace。新增表格来源清单由 owner 结果生成并随固定导出引用；调用方 `packet_payload` 不能变成新的科学数字权威。
 
+### Confirmed Phase 4 client and delivery contract
+
+- Surface: 在现有 PI 项目页增加准备、操作、固定写作包预览/下载与 trace detail；不重构当前只读引用型写作中心。操作范围明确到 project/Cycle/preparation/branch；当前阶段、阻塞和下一动作消费原 lineage/available-actions/handoff，renderer 不持久化另一套流程状态，也不默选最新 Run 或提案。
+- Commands: 预览/Human 接受、exact continue、显式 ResultAnalysis 与原命令本地恢复、提案 ID/hash 选择与 Closure，以及已有 Claim/Dossier/WritingEntryPacket 所需的最小客户端动作都复用原 owner。默认 prepare_only、已接受的 run_when_ready、HF standing authorization、显式 LLM 执行、强主张 Human 和 ready-only gate 保持分离。不得借手工 HTTP 或预置完成 Packet 代替客户端闭环。
+- Research/acceptance lineage: 已接受设计及来源 hash → preview semantic hash/接受回执 → WorkOrder revision/binding → Run → Result/report/可信 REU → invocation receipt/解释提案及显式审阅 → Closure → ResultInterpretationPacket → Claim/Dossier → WritingEntryPacket。当前资格由 owner 单独判断，已固定交付不随新 head、Run 或 Dossier 的出现替换来源。
+- Numeric lineage: 每个表格单元格 → 固定 observation 或 comparison fact → Result 内容 hash → Run cell/Attempt → 已封存输出的版本/位置/内容身份。服务端从固定范围内的既有结果生成数字及来源清单，随固定交付绑定；记录为何选中该值、协议/单位/精度、筛选或转换规则及生成版本/hash。原始输出位置与身份可查询；引用缺失或不匹配明确展示并阻断受影响的新交付，不从最新结果补空。
+- Table: 首期仅 base、LoRA 的指标和既有已验证差值；差值以 comparison fact 为来源，不在 renderer 重算结论。ppm 转百分比、差值转百分点等只作明确的确定性呈现转换，不能混成相对提升；不从解释文本或自由 payload 取数。当前 aggregate 工件的限制继续保留，不承诺未保存的逐样本重算或额外统计。
+- Semantics and recovery: 分别呈现执行终态、科学协议验证状态及支持/反驳/不确定结论；失败、取消、过时和调用结果不明保留其身份。刷新、客户端重开与后端重启后读取原回执/响应/交付；普通恢复不新建云作业、不重发解释、不自动接受。功能关闭仍可读固定历史，既有取消/控制和合法原命令恢复服从原服务边界。
+- Qualification: 本阶段用具名 shipping-configuration 客户端、配对的隔离持久化后端和受控 provider；受控来源必须明确标识，不能计为真实科学证据。固定交付链和取数链在 `pi-writing-client-walk` 中共同验证。真实 HF/收费 LLM 与 named-local 部署/综合验收仍属 Phase 5，依赖 T-154 原验收实际通过；不新增一个等待 T-154 才能做的 Phase 4 门。
+
 ## Phase 2 realization
 
 - Shared contract：`paper-implementation-experiment-preparation-contracts.ts` 定义 intent、preview/semantic graph、acceptance、receipt 与 server-owned binding。调用方明确传入 `prepare_only` 或 `run_when_ready`；提供 commit、image digest 和 checksum manifest，不在 preview 中读取 HF token、解析移动分支或调用 LLM。
@@ -163,6 +175,7 @@ The user confirmed explicit interpretation activation and the one-request policy
 - 关停自动化不撤销已接受设计或抹去历史；GET 按 project/Cycle 读取已有回执，accept 精确匹配已完成命令可重用，completed resume/advance 不再触发 HF start。新接受及 pending 物化仍在领取 lease/写入前拒绝；HF 作业与预算按原控制入口处理。新记录已落库后，完整退回不认识新 snapshot/receipt 的旧二进制并不安全：优先关新开关并保留配对 reader/migration，不做破坏性 down migration。
 - 旧 v1/PAI 历史读取/校验与旧无 preparation binding 的精确请求为有界兼容；它们不获新准备审阅资格。T-139 的 D-19 数量限制与 PAI 提示在 Phase 2 被实际 EF readiness/HF 授权读取取代；其其余历史结果不被扩大为本任务写作链验收。
 - UI 继续使用 `ui/styles/ui.css` 与 `data-ui`；不重建旧 renderer styles，不扩展通用工作台。
+- Phase 4 已确认的增量将配对桌面消费者与必要的 owner-backed trace/固定导出契约；本规划没有增加迁移、开关或秘密路径。未来实现若需要新增持久交付工件或迁移，须明确其不可变绑定和配对升级，并纳入本任务现有 named-local 部署确认；不预设通用进度/科学事实表。
 - 目标环境仍为 named-local；T-154 的原有 provider/部署项保持其 owner。本任务 Phase 5 验收上述配对升级、增量恢复和客户端路径，既有环境检查在本任务结束前关闭。
 
 ## Phase 3 realization

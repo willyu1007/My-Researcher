@@ -9,7 +9,7 @@
 - PI 内最小状态、下一动作和证据追溯接入，以及固定 WritingEntryPacket 和交付数字/表格数据的来源关系。
 
 ### Out of scope
-- Phase 2 已完成；用户“按照计划开始实施”授权 through phase 3，从 3A 开始。不进行 named-local 部署、真实 LLM/HF 调用或外部资源变更。后续阶段仍须先收口并满足各自审阅/费用边界。
+- 实施授权仍为 through phase 3；本轮仅确认 Phase 4 范围、验收和证据链，不开始 HTML mock、源码实现、客户端构建验收、named-local 部署或真实 LLM/HF 调用。后续执行仍需对应请求及审阅/费用边界。
 - 通用工作流引擎、第二套进度数据库、多供应商、自动超参搜索、多节点训练、任意规模实验设计、Hub 资产市场与完整写作/出图系统。
 - 改写 PI 的科学结论语义、绕过人工研究审阅、导入手工/外部运行数值作为科学证据，或将 HF 预算解释为新的 LLM 执行授权。
 - 接管 T-154 原有真实供应商验收、预算账本、传输层或既定部署确认。
@@ -34,6 +34,8 @@
 | Phase 1 收口与开工 | 继续规划 / 从首个可执行阶段开始 | 提交已确认 Phase 1 收口，从 Phase 2 开始实施 | decided | User, 2026-11-02 | 用户“确认这版第一阶段收口，提交文档，然后按计划开始实施” | Phase 2 可实施；不推断 named-local、HF/LLM 费用或 UI mock 的额外授权。 |
 | Phase 3 的解释触发 | 普通继续/后台自动花费 / 显式既有 ResultAnalysis 执行命令 | 普通继续只准备权威上下文；复用现有 scientific ResultAnalysis POST 显式执行一次，HF intent 不授予 LLM 权限 | decided | User, 2026-11-02 | 用户对这两项收敛点及规划提交回复“确认”；HF standing ledger 与 PI token/context gate 分离 | 不另建持续 LLM 预算账本；新模式覆盖该 preparation 的直达 runtime 入口，不能靠换 run ID 绕过回执。 |
 | 新解释模式的实际发送上限 | 延用多层技术重试 / 每次显式命令最多一次 provider 请求 | 首版最多一次实际请求；取消 runtime/gateway 重试和 fetch→curl 隐式再发，只恢复已落库响应后的本地步骤 | decided | User, 2026-11-02 | 用户对这两项收敛点及规划提交回复“确认”；源码已核对三层可能再发送的路径 | 限制只作用于 T-156 新科学解释模式；歧义停留，新的收费尝试须明确区分并重新授权。 |
+| Phase 4 产品交付边界 | 仅展示状态 / PI 内最小操作与固定写作交付 / 扩展写作中心 | PI 内完成最小操作闭环、写作包预览与数字表导出；暂不重构现有写作中心 | decided | User, 2026-11-03 | 用户对第四阶段两项收口点回复“认可” | 包含既有 Claim/Dossier/WritingEntryPacket 的必要客户端动作；不以预置完成 Packet 代替完整路径，不新增通用编辑器或工作流状态。 |
+| Phase 4 与真实验收的分工 | 等待真实 HF / 受控客户端验收先行 | Phase 4 使用具名 shipping-configuration 客户端、隔离持久化后端和受控 provider；真实运行及 named-local 验收由 Phase 5 承接 | decided | User, 2026-11-03 | 同上，认可真实运行与目标环境验收继续留在第五阶段 | Phase 4 无需等待 T-154 两项真实验收，不替它销项；本次规划确认不扩大 through phase 3 的实施授权。 |
 
 ### Assumptions
 
@@ -116,13 +118,25 @@
 
 - Result: 3A 在 `7aa77734`、3B 在 `16459feb`、3C 在 `f4ade57e` 提交；联合复核及 `deterministic-result-recovery` / `scientific-interpretation-once` / `scientific-boundaries-and-review` 的受控与隔离 PostgreSQL 验证通过。普通 continue 零 LLM/零新增 HF 创建；显式提案接受后原 Closure/Packet 恢复，正/负/不确定和过时身份保留。实施质量复核在 `c1f570cd` 修正关停时的历史读取/重放门，`4e591d97` 精简重复测试并保留原生恢复核心；对应最终检查见 verification。真实费用、客户端写作链与 named-local 尚未验收。
 
-### Phase 4 — PI operation and writing trace (provisional)
-- Outcome: 研究者在 PI 看到当前阶段、具体阻塞与可执行下一步，并从固定 WritingEntryPacket 检查完整来源。
-- Planned changes: 复用 lineage/available-actions 的最小客户端接入；已有协议/运行/结果的逐段查看；交付数字或表格数据的源结果、筛选/聚合规则和生成版本。非平凡布局先完成仓库要求的独立 HTML mock 审阅，产物存于仓库外。
-- Dependencies: Phase 3；PI 准备预览/trace detail 已判定为非平凡面板，先在仓库外审阅 HTML mock；不新增通用出图器或写作编辑器。
-- Exit criteria: 在本任务首次具备该路径的 shipping-configuration 客户端上走查；角色、开关和真实业务状态已说明，受控运行不冒充真实科学证据。
-- Verification: `pi-writing-client-walk`。
-- Recovery: 关闭新增组合入口并保留后端证据查询；不可退回 legacy scientific writer。
+### Phase 4 — PI operation and writing trace
+- Outcome: 研究者在现有 PI 项目页完成最小操作闭环，取得来源固定、数字可追溯的 WritingEntryPacket；执行成功、协议通过与研究结论分别可见。
+- Approach: 客户端消费原 lineage/available-actions 和领域 owner；补齐必要操作、只读追溯与确定性导出，不建立第二套进度或科学事实权威。
+- Planned changes:
+  1. 以明确 project/Cycle/preparation/branch 为范围，接入准备预览与 Human 接受、当前阶段/阻塞/下一动作；区分 prepare_only、已有 HF 授权内的执行意图和独立显式 LLM 命令，不自动选择 latest 或扩大费用权限。
+  2. 接入显式解释及原命令恢复、提案选择/审阅、Closure 和既有 Claim/Dossier/WritingEntryPacket 所需的最小动作。保留强主张 Human、ready-only 与 currentness 门；写作包预览/下载留在 PI 内，现有写作中心不重构。
+  3. 以固定 WritingEntryPacket 为根展示接受设计、协议、WorkOrder revision、Run/Attempt、封存输出、Result/report/可信 REU、解释回执/提案、Closure 与 Claim/Dossier 的 exact 身份及限制；引用缺失明确显示，不能替换为最新结果。
+  4. 从既有 owner 生成两单元指标及已验证差值表和来源清单，绑定 observation/comparison fact、Result 内容 hash、单位/精度、选取与转换规则、生成版本/hash。不得从 LLM 文本或调用方 packet_payload 产生科学数字；不扩展逐样本重算、通用统计或出图平台。
+  5. 完成最早可行的 shipping-configuration 客户端走查：具名候选构建、隔离持久化后端及受控 provider，记录配置/开关/角色和业务状态；覆盖完整路径、一次决定性恢复及少量关键阻断，复用现有领域测试，不复制状态全排列。
+- Implementation sequence (one phase, three reversible units):
+  1. **4A — Review the operation and evidence surface**：仓库外 standalone HTML mock 审阅，确认操作范围、固定交付与数字来源的查看方式；审阅通过前不实施非平凡 UI。
+  2. **4B — Operate and inspect a fixed writing delivery**：最小客户端动作、必要的领域读取/确定性导出配对完成；不新增平行科学 writer 或通用进度表。
+  3. **4C — Qualify the client path and recovery**：完整路径、刷新/客户端重开/一次后端重启后的原身份恢复、关键拒绝与旧交付不漂移得到实际证据。
+- Affected boundaries / entry points: 现有 PI renderer/API、准备与科学 continuation/handoff、原 Closure/Claim/Dossier/WritingEntryPacket 服务、owner-backed trace 与固定导出；仅补足该路径需要的 shared/HTTP 契约，不重构通用写作模块。
+- Dependencies: Phase 3 已完成；Phase 4 范围于 2026-11-03 获认可，但 implementation authorization 仍为 through phase 3。后续开始前需执行请求；非平凡 UI 需独立 HTML mock 审阅。受控验收不依赖 T-154 原真实验收，不触碰 named-local 或真实费用。
+- Exit criteria: `pi-writing-client-walk` 的五项标准全部通过：完整客户端路径、恢复与重放、关键阻断、固定交付与取数、科学语义；不能用手工 HTTP 补齐本阶段操作或预置完成 Packet 冒充走通。实际候选构建/配对后端及基线明确；受控运行不计为真实 HF 或论文结论证据。
+- Verification: `pi-writing-client-walk`，对应 A6 及受影响的 A8；详细标准与证据资格由 verification 维护。
+- Recovery: 关闭新增组合效果后保留历史查询/固定交付和既有取消、原回执恢复能力；缺失或不匹配来源明确阻断新交付，不回退 legacy scientific writer。
+- Planning result: 用户已确认本阶段范围、验收与双向证据链。仅规划收口；HTML mock、实现和客户端验收尚未执行，A6/A8 保持开放。
 
 ### Phase 5 — Real integrated acceptance and convergence (provisional)
 - Outcome: 在 named-local 用真实 HF 结果证明新增准备/接续链到 WritingEntryPacket 可用，核对部署并收敛文档。
@@ -134,12 +148,12 @@
 
 ## Kickoff gate
 
-- Status: ready
+- Status: pending
 - Authorized boundary: through phase 3
-- [x] Decisions: 用户已确认 Phase 3 显式解释触发、一次实际发送策略及规划提交；既有研究审阅/费用边界保留，本轮“按照计划开始实施”授权实施至 Phase 3。
-- [x] Design: Phase 2 已落地；Phase 3 已核对科学 owner、调用前/响应后边界、嵌套重试和 Closure 接受语义，见 architecture 的已确认 Phase 3 设计。
-- [x] Route: Phase 3 按 3A 确定性事实、3B 显式解释一次、3C 审阅后衔接依次实施；Phase 4/5 保留 provisional。
-- [x] Verification: Phase 3 三项验证覆盖实际 transport 计数、隔离库恢复与研究审阅；T-154 原验收仍为其唯一 owner。
+- [x] Decisions: 用户已认可 Phase 4 的 PI 最小操作/固定写作交付，以及 Phase 5 承接真实运行/目标环境验收；既有研究审阅和费用边界保留，不推断实施授权。
+- [ ] Design: 非平凡准备/操作/trace 面板的仓库外 standalone HTML mock 尚未制作与审阅；通过后再开始生产 UI，消费既有 owner 而非定义新工作流。
+- [x] Route: Phase 3 已完成；Phase 4 按 4A mock 审阅、4B 最小操作与固定交付、4C 实际客户端验收推进；Phase 5 继续 provisional。
+- [x] Verification: `pi-writing-client-walk` 的五项标准及基线/调用/身份资格已明确，尚未执行；T-154 原真实验收保持唯一 owner，Phase 5 依赖其实际通过。
 
 ## Risks and recovery
 
@@ -155,4 +169,4 @@
 
 - Review: 检查用户路径、来源映射、跨事务恢复和费用/研究权威边界；只运行影响范围对应的检查。
 - Record update: 状态、当前阶段、架构、验证结果与基线、T-043/T-154 交换边界同步更新；历史未实现边界只有在实现并验证后才标注被取代。
-- Checkpoint: Phase 2 实现在 `66fd0c1a`、验证记录在 `54bce413`。第三阶段规划在 `065fe423` 提交；本轮用户明确要求按计划开始，授权边界更新为 through phase 3。第三阶段 3A/3B/3C 已完成本地实现及对应验证；下一步只对齐 provisional Phase 4 和独立 HTML mock，不越过 through phase 3 的实施授权；仍不含真实费用、部署或 UI。
+- Checkpoint: Phase 2 实现在 `66fd0c1a`、验证记录在 `54bce413`；Phase 3 在 `065fe423` 规划后获 through phase 3 实施授权，3A/3B/3C 及质量复核已完成。2026-11-03 用户认可 Phase 4 范围/验收/证据链，本次只提交规划；下一动作是按后续请求制作并审阅独立 HTML mock。当前 kickoff pending、实施授权仍为 through phase 3，不含 Phase 4 实现、实际构建验收、真实费用或部署。
