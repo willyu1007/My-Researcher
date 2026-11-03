@@ -147,6 +147,7 @@ async function createHarness(options: { now?: () => string; controlEnabled?: () 
     repository,
     intake,
     client,
+    transport,
     worker: (overrides: Partial<ConstructorParameters<
       typeof ExperimentFoundationRealProviderCommandV2Worker
     >[0]> = {}) => new ExperimentFoundationRealProviderCommandV2Worker({
@@ -341,4 +342,19 @@ test('hosted source binding is required before queueing and revalidated before t
   const [authorization] = await harness.repository.authorizationRepository.listByImplementationProject('project-1');
   assert.equal(authorization?.usage.active_reservation_count, 0);
   assert.equal(authorization?.usage.committed_micro_usd, 0);
+});
+
+test('a hosted result without confirmation access qualification stops before collection', async () => {
+  const harness = await createHarness();
+  let reads = 0;
+  const collect = harness.transport.collect.bind(harness.transport);
+  harness.transport.collect = (input) => { reads += 1; return collect(input); };
+  const worker = harness.worker({ canCollectResult: async () => false });
+  assert.equal((await worker.runOnce()).completed_count, 2);
+  harness.client.succeedAll();
+  assert.equal((await worker.runOnce()).completed_count, 2);
+  harness.client.writerAvailable = false;
+  assert.equal((await worker.runOnce()).terminal_count, 2);
+  assert.equal(reads, 0);
+  assert.ok(harness.repository.snapshot().collections.every((item) => item.collection_state === 'failed'));
 });

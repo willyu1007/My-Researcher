@@ -5,8 +5,8 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Batch3 hosted source binding unit qualified. Phase 8 downstream enforcement remains open.
-- Next step: Qualify the controlled first-access and offline measurement boundaries, then verify action-specific closure evidence and claim checks.
+- Current phase: Batch3 hosted source binding and managed offline access units qualified. Phase 8 downstream enforcement remains open.
+- Next step: Prove hosted confirmation access coverage and enforce result-adoption evidence and claim boundaries.
 - Blocker: Paired N7 release is pending action-specific obligation evidence, controlled confirmation access and offline measurement coverage.
 
 ## Done when

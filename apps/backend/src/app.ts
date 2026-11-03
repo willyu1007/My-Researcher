@@ -921,7 +921,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const unavailableRealProviderDependency = async (): Promise<never> => {
     throw new Error('M7 real-provider dependency is not configured.');
   };
+  // The local N7 access journal cannot attest to reads from a hosted repository.
+  const hasHostedConfirmatoryPlan = async (projectId: string, cycleId: string) => Boolean(
+    await getPrismaClient().paperImplementationExperimentPlanLight.findFirst({
+      where: { implementationProjectId: projectId, validationCycleId: cycleId,
+        OR: [{ confirmatoryMarker: true }, { runMode: 'confirmatory' }] },
+      select: { id: true },
+    }),
+  );
   const canStartPreparationSource: NonNullable<ConstructorParameters<typeof ExperimentFoundationRealProviderIntakeV2Service>[0]['canStartSource']> = async (input) => {
+    if (await hasHostedConfirmatoryPlan(input.implementation_project_id, input.validation_cycle_id)) return false;
     const bundle = await paperImplementationExperimentSpineV2Repository.findRevisionBundle(input.branch_id, input.work_order_revision_id);
     const snapshot = bundle?.revision.work_order_revision;
     const binding = snapshot?.work_order_schema_version === 'v2' ? snapshot.preparation_binding : undefined;
@@ -995,6 +1004,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           executionBundleResolver: experimentFoundationV2ExecutionBundleResolver,
           profileResolver: hfJobs.profileResolver,
           controlDrainEnabled: () => experimentV2RealProviderControlDrainEnabled,
+          canCollectResult: async (attempt) => !await hasHostedConfirmatoryPlan(
+            attempt.implementation_project_id, attempt.validation_cycle_id,
+          ),
           canSubmitSource: (attempt) => canStartPreparationSource({ implementation_project_id: attempt.implementation_project_id,
             validation_cycle_id: attempt.validation_cycle_id, branch_id: attempt.external_pi_branch_id,
             work_order_revision_id: attempt.external_pi_work_order_revision_id }),

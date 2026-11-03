@@ -56,6 +56,7 @@ interface ExperimentFoundationRealProviderCommandV2WorkerOptions {
   authorizationRepository: ExperimentFoundationExecutionAuthorizationV2Repository;
   profileResolver: ExperimentFoundationRealProviderIntakeV2ServiceOptions['profileResolver'];
   controlDrainEnabled: () => boolean;
+  canCollectResult?: (attempt: ExperimentFoundationExecutionAttemptV2Record) => Promise<boolean>;
   canSubmitSource?: (attempt: ExperimentFoundationExecutionAttemptV2Record) => Promise<boolean>;
   payloadService?: ExperimentFoundationHfJobsPayloadV1Service;
   scientificSourcePreparationService?: Pick<
@@ -92,6 +93,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
   private readonly profileResolver: ExperimentFoundationRealProviderCommandV2WorkerOptions['profileResolver'];
   private readonly controlDrainEnabled: () => boolean;
   private readonly canSubmitSource: ExperimentFoundationRealProviderCommandV2WorkerOptions['canSubmitSource'];
+  private readonly canCollectResult: ExperimentFoundationRealProviderCommandV2WorkerOptions['canCollectResult'];
   private readonly payloadService: ExperimentFoundationHfJobsPayloadV1Service;
   private readonly scientificSourcePreparationService:
     Pick<ExperimentFoundationScientificSourcePreparationServiceV1, 'prepare'> | undefined;
@@ -112,6 +114,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
     this.profileResolver = options.profileResolver;
     this.controlDrainEnabled = options.controlDrainEnabled;
     this.canSubmitSource = options.canSubmitSource;
+    this.canCollectResult = options.canCollectResult;
     this.payloadService = options.payloadService
       ?? new ExperimentFoundationHfJobsPayloadV1Service();
     this.scientificSourcePreparationService = options.scientificSourcePreparationService;
@@ -221,6 +224,11 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
         await this.commitFailure(command, attempt, error.reasonCode, error, 'real_provider_failed', undefined, undefined, true);
         return 'terminal';
       }
+    }
+
+    if (command.operation === 'collect' && this.canCollectResult && !await this.canCollectResult(attempt)) {
+      await this.commitFailure(command, attempt, 'N7_CONFIRMATION_ACCESS_UNVERIFIED', null);
+      return 'terminal';
     }
 
     let exact: Awaited<ReturnType<ExperimentFoundationRealProviderCommandV2Worker['resolveExact']>>;
