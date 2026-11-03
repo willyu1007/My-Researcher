@@ -298,6 +298,13 @@ test('scientific continuation route reports and replays the bare-project semanti
     const projectId = (bootstrap.json() as BootstrapImplementationProjectResponse)
       .implementation_project.implementation_project_id;
 
+    const inspection = await app.inject({ method: 'GET',
+      url: `/paper-implementation/projects/${projectId}/scientific-state` });
+    assertStatus(inspection, 200);
+    assert.deepEqual(inspection.json().effects.performed, []);
+    assertStatus(await app.inject({ method: 'GET',
+      url: `/paper-implementation/projects/${projectId}/scientific-state?experiment_branch_id=unscoped` }), 400);
+
     const command = {
       method: 'POST' as const,
       url: '/paper-implementation/scientific-continuations',
@@ -311,6 +318,7 @@ test('scientific continuation route reports and replays the bare-project semanti
     assert.equal(firstBody.blocker?.code, 'CORE_MOTIVE_BOOTSTRAP_NOT_COMPOSED');
     assert.deepEqual(firstBody.effects.performed, []);
     assert.equal(firstBody.effects.llm_lane_id, null);
+    assert.deepEqual(inspection.json(), firstBody, 'inspection reports owners without running a continuation');
 
     const replay = await app.inject(command);
     assertStatus(replay, 200);

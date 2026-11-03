@@ -47,6 +47,187 @@ tags:
     description: Default-off typed Candidate catalog promotion with server-owned canonicalization and atomic decision/outbox persistence.
 
 paths:
+  /paper-implementation/projects/{implementation_project_id}/writing-entry-packets:
+    get:
+      operationId: listPaperImplementationWritingEntryPackets
+      tags: [paper-implementation-writing]
+      parameters:
+        - { in: path, name: implementation_project_id, required: true, schema: { type: string, minLength: 1 } }
+      responses:
+        '200':
+          description: Existing project writing projections; requires an active project.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/PaperImplementationWritingEntryPacket' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /paper-implementation/projects/{implementation_project_id}/scientific-state:
+    get:
+      operationId: inspectPaperImplementationScientificState
+      tags:
+      - paper-implementation-handoff
+      description: Pure read of durable owners. Never advances preparation, finalization, a coordinator or providers;
+        live-price authorization remains an explicit execution preflight. Select an exact Cycle for a branch or preparation.
+        Ambiguous scope is refused. Historical reads remain available when continuity is disabled.
+      parameters:
+      - in: path
+        name: implementation_project_id
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - in: query
+        name: validation_cycle_id
+        required: false
+        schema:
+          type: string
+          minLength: 1
+      - in: query
+        name: experiment_branch_id
+        required: false
+        schema:
+          type: string
+          minLength: 1
+      - in: query
+        name: preparation_id
+        required: false
+        schema:
+          type: string
+          minLength: 1
+      responses:
+        '200':
+          description: Immutable stored owner projection.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaperImplementationScientificContinuationResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+  /paper-implementation/projects/{implementation_project_id}/implementation-dossiers/{dossier_id}/writing-entry-packets:
+    post:
+      operationId: createPaperImplementationWritingEntryPacket
+      tags:
+      - paper-implementation-writing
+      description: A ready dossier and matching projection policy are required. With scientific_delivery, generates
+        a source-verified immutable two-cell snapshot. Only validation_cycle_id is caller-authored scientific input.
+        Identical normalized commands reuse the original packet before live feature/source checks; no evidence, proposal
+        or Closure is generated. Existing generic projections remain supported.
+      parameters:
+      - in: path
+        name: implementation_project_id
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - in: path
+        name: dossier_id
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePaperImplementationWritingEntryPacketRequest'
+      responses:
+        '201':
+          description: Immutable stored owner projection.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaperImplementationWritingEntryPacket'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /paper-implementation/projects/{implementation_project_id}/writing-entry-packets/{writing_entry_packet_id}:
+    get:
+      operationId: readPaperImplementationWritingEntryPacket
+      tags:
+      - paper-implementation-writing
+      parameters:
+      - in: path
+        name: implementation_project_id
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - in: path
+        name: writing_entry_packet_id
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      responses:
+        '200':
+          description: Immutable stored owner projection.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaperImplementationWritingEntryPacket'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /paper-implementation/projects/{implementation_project_id}/writing-entry-packets/{writing_entry_packet_id}/delivery:
+    get:
+      operationId: readPaperImplementationScientificWritingDelivery
+      tags:
+      - paper-implementation-writing
+      description: Reads the committed snapshot without selecting a new head or reaggregating. Legacy generic packets
+        have no scientific delivery (409). CSV uses the frozen ppm values, four-decimal percent/percentage-point displays
+        and delivery hash, fixed row order and CRLF. Full JSON retains Dossier, preparation, Closure, invocation,
+        Result, comparison and sealed aggregate manifest. Upstream locator is the preserved redacted result-manifest
+        hash, not per-sample predictions or a raw HF download URL.
+      parameters:
+      - in: path
+        name: implementation_project_id
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - in: path
+        name: writing_entry_packet_id
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - in: query
+        name: format
+        schema:
+          enum:
+          - json
+          - csv
+      responses:
+        '200':
+          description: Immutable stored owner projection.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PaperImplementationScientificWritingDelivery'
+            text/csv:
+              schema:
+                type: string
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
   /health:
     get:
       operationId: getHealth
@@ -28581,3 +28762,1899 @@ components:
           }
         }
       }
+
+    PaperImplementationScientificWritingDelivery:
+      type: object
+      additionalProperties: false
+      required:
+      - schema_version
+      - writing_entry_packet_id
+      - dossier
+      - preparation_binding
+      - accepted_preview
+      - closure
+      - result_packet_ref
+      - validation_report_ref
+      - invocation
+      - sources
+      - comparison
+      - rows
+      - generator
+      - content_hash
+      properties:
+        schema_version:
+          const: PaperImplementationScientificWritingDelivery@v1
+        writing_entry_packet_id:
+          type: string
+          minLength: 1
+        dossier:
+          $ref: '#/components/schemas/PaperImplementationDossier'
+        preparation_binding:
+          $ref: '#/components/schemas/ExperimentPreparationBinding'
+        accepted_preview:
+          type: object
+          additionalProperties: false
+          required:
+          - implementation_project_id
+          - validation_cycle_id
+          - intent
+          - design
+          - source_hash
+          - template_hash
+          - preview_hash
+          - limitations
+          - semantic_plan
+          properties:
+            implementation_project_id:
+              type: string
+              minLength: 1
+              maxLength: 4096
+            validation_cycle_id:
+              type: string
+              minLength: 1
+              maxLength: 4096
+            intent:
+              $ref: '#/components/schemas/ExperimentPreparationIntent'
+            design:
+              type: object
+              additionalProperties: false
+              required:
+              - title
+              - objective
+              - scientific_intent
+              properties:
+                title:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+                objective:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+                scientific_intent:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+            source_hash:
+              type: string
+              pattern: ^sha256:[a-f0-9]{64}$
+            template_hash:
+              type: string
+              pattern: ^sha256:[a-f0-9]{64}$
+            preview_hash:
+              type: string
+              pattern: ^sha256:[a-f0-9]{64}$
+            limitations:
+              type: array
+              items:
+                type: string
+                minLength: 1
+                maxLength: 4096
+            semantic_plan:
+              type: object
+              additionalProperties: false
+              required:
+              - hash
+              - graph
+              properties:
+                hash:
+                  type: string
+                  pattern: ^sha256:[a-f0-9]{64}$
+                graph:
+                  type: object
+        closure:
+          $ref: '#/components/schemas/PaperImplementationValidationCycleClosureV2Response/properties/closure'
+        result_packet_ref:
+          type: object
+          additionalProperties: false
+          required:
+          - ref_type
+          - ref_id
+          properties:
+            ref_type:
+              type: string
+              minLength: 1
+            ref_id:
+              type: string
+              minLength: 1
+            version_id:
+              anyOf:
+              - type: string
+                minLength: 1
+              - type: 'null'
+            title_card_id:
+              anyOf:
+              - type: string
+                minLength: 1
+              - type: 'null'
+            legacy_ref:
+              anyOf:
+              - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+              - type: 'null'
+        validation_report_ref:
+          $ref: '#/components/schemas/PaperImplementationScientificWritingDelivery/properties/result_packet_ref'
+        invocation:
+          type: object
+          additionalProperties: false
+          required:
+          - receipt_id
+          - input_hash
+          - watermark_hash
+          - model_option_id
+          - proposal_id
+          - proposal_hash
+          properties:
+            receipt_id:
+              type: string
+              minLength: 1
+            input_hash:
+              type: string
+              pattern: ^(sha256:)?[a-f0-9]{64}$
+            watermark_hash:
+              type: string
+              pattern: ^sha256:[a-f0-9]{64}$
+            model_option_id:
+              type: string
+              minLength: 1
+            proposal_id:
+              type: string
+              minLength: 1
+            proposal_hash:
+              type: string
+              minLength: 1
+        sources:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - result
+            - manifest
+            - provider_result_locator
+            properties:
+              result:
+                type: object
+                additionalProperties: false
+                required:
+                - result_id
+                - schema_version
+                - run_id
+                - run_manifest_hash
+                - run_cell_id
+                - cell_key
+                - training_task_spec_id
+                - training_task_spec_hash
+                - execution_attempt_id
+                - collection_attempt_id
+                - source_output_id
+                - source_output_hash
+                - source_output_kind
+                - source_output_class
+                - parser_profile_version
+                - parser_profile_hash
+                - evaluation_protocol
+                - provenance
+                - metric_observations
+                - artifact_observations
+                - derivation_hash
+                - content_hash
+                properties:
+                  result_id:
+                    type: string
+                    minLength: 1
+                  schema_version:
+                    type: string
+                    const: v2
+                  run_id:
+                    type: string
+                    minLength: 1
+                  run_manifest_hash:
+                    type: string
+                    pattern: ^sha256:[0-9a-f]{64}$
+                  run_cell_id:
+                    type: string
+                    minLength: 1
+                  cell_key:
+                    type: string
+                    minLength: 1
+                  training_task_spec_id:
+                    type: string
+                    minLength: 1
+                  training_task_spec_hash:
+                    type: string
+                    pattern: ^sha256:[0-9a-f]{64}$
+                  execution_attempt_id:
+                    type: string
+                    minLength: 1
+                  collection_attempt_id:
+                    type: string
+                    minLength: 1
+                  source_output_id:
+                    type: string
+                    minLength: 1
+                  source_output_hash:
+                    type: string
+                    pattern: ^sha256:[0-9a-f]{64}$
+                  source_output_kind:
+                    type: string
+                    const: scientific_result_manifest
+                  source_output_class:
+                    type: string
+                    const: scientific_source
+                  parser_profile_version:
+                    type: string
+                    minLength: 1
+                  parser_profile_hash:
+                    type: string
+                    pattern: ^sha256:[0-9a-f]{64}$
+                  evaluation_protocol:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - asset_type
+                    - logical_id
+                    - revision_id
+                    - revision_sequence
+                    - content_hash
+                    properties:
+                      asset_type:
+                        type: string
+                        const: EvaluationProtocol
+                      logical_id:
+                        type: string
+                        minLength: 1
+                      revision_id:
+                        type: string
+                        minLength: 1
+                      revision_sequence:
+                        type: integer
+                        minimum: 1
+                        maximum: 2147483647
+                      content_hash:
+                        type: string
+                        pattern: ^sha256:[0-9a-f]{64}$
+                  provenance:
+                    type: string
+                    const: real_provider
+                  metric_observations:
+                    type: array
+                    minItems: 1
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required:
+                      - observation_id
+                      - ordinal
+                      - observation_key
+                      - metric_key
+                      - split_key
+                      - value
+                      - value_type
+                      - unit
+                      - statistic
+                      - uncertainty
+                      properties:
+                        observation_id:
+                          type: string
+                          minLength: 1
+                        ordinal:
+                          type: integer
+                          minimum: 1
+                          maximum: 2147483647
+                        observation_key:
+                          type: string
+                          minLength: 1
+                        metric_key:
+                          type: string
+                          minLength: 1
+                        split_key:
+                          type: string
+                          minLength: 1
+                        value:
+                          type: number
+                        value_type:
+                          type: string
+                          enum:
+                          - number
+                          - percentage
+                          - duration_ns
+                          - count
+                        unit:
+                          type: string
+                          minLength: 1
+                        statistic:
+                          oneOf:
+                          - type: object
+                            additionalProperties: false
+                            required:
+                            - kind
+                            - sample_size
+                            properties:
+                              kind:
+                                type: string
+                                const: point
+                              sample_size:
+                                type: integer
+                                const: 1
+                          - type: object
+                            additionalProperties: false
+                            required:
+                            - kind
+                            - sample_size
+                            properties:
+                              kind:
+                                type: string
+                                enum:
+                                - mean
+                                - median
+                                - proportion
+                                - minimum
+                                - maximum
+                                - sum
+                              sample_size:
+                                type: integer
+                                minimum: 1
+                                maximum: 2147483647
+                          - type: object
+                            additionalProperties: false
+                            required:
+                            - kind
+                            - sample_size
+                            - probability
+                            properties:
+                              kind:
+                                type: string
+                                const: quantile
+                              sample_size:
+                                type: integer
+                                minimum: 1
+                                maximum: 2147483647
+                              probability:
+                                type: number
+                                exclusiveMinimum: 0
+                                exclusiveMaximum: 1
+                        uncertainty:
+                          oneOf:
+                          - type: object
+                            additionalProperties: false
+                            required:
+                            - kind
+                            - reason
+                            properties:
+                              kind:
+                                type: string
+                                const: none
+                              reason:
+                                type: string
+                                const: not_required_by_protocol
+                          - type: object
+                            additionalProperties: false
+                            required:
+                            - kind
+                            - value
+                            properties:
+                              kind:
+                                type: string
+                                enum:
+                                - standard_deviation
+                                - standard_error
+                              value:
+                                type: number
+                                minimum: 0
+                          - type: object
+                            additionalProperties: false
+                            required:
+                            - kind
+                            - level
+                            - lower
+                            - upper
+                            - method_key
+                            properties:
+                              kind:
+                                type: string
+                                const: confidence_interval
+                              level:
+                                type: number
+                                exclusiveMinimum: 0
+                                exclusiveMaximum: 1
+                              lower:
+                                type: number
+                              upper:
+                                type: number
+                              method_key:
+                                type: string
+                                minLength: 1
+                  artifact_observations:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required:
+                      - ordinal
+                      - artifact_key
+                      - artifact_kind
+                      - content_hash
+                      - byte_size
+                      - media_type
+                      properties:
+                        ordinal:
+                          type: integer
+                          minimum: 1
+                          maximum: 2147483647
+                        artifact_key:
+                          type: string
+                          minLength: 1
+                        artifact_kind:
+                          type: string
+                          minLength: 1
+                        content_hash:
+                          type: string
+                          pattern: ^sha256:[0-9a-f]{64}$
+                        byte_size:
+                          type: integer
+                          minimum: 0
+                          maximum: 2147483647
+                        media_type:
+                          type: string
+                          minLength: 1
+                  derivation_hash:
+                    type: string
+                    pattern: ^sha256:[0-9a-f]{64}$
+                  content_hash:
+                    type: string
+                    pattern: ^sha256:[0-9a-f]{64}$
+              manifest:
+                type: object
+                additionalProperties: false
+                required:
+                - manifest_schema_version
+                - output_kind
+                - output_class
+                - authority
+                - execution_lineage
+                - evaluation_protocol
+                - interpretation_binding
+                - upstream
+                - ordered_observations
+                - ordered_artifacts
+                properties:
+                  manifest_schema_version:
+                    type: string
+                    const: ExperimentFoundationScientificSourceManifest@v1
+                  output_kind:
+                    type: string
+                    const: scientific_result_manifest
+                  output_class:
+                    type: string
+                    const: scientific_source
+                  authority:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - collection_attempt_id
+                    - execution_attempt_id
+                    - provenance
+                    properties:
+                      collection_attempt_id:
+                        type: string
+                        minLength: 1
+                      execution_attempt_id:
+                        type: string
+                        minLength: 1
+                      provenance:
+                        type: string
+                        const: real_provider
+                  execution_lineage:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - execution_bundle_revision_id
+                    - execution_bundle_revision_hash
+                    - run_id
+                    - run_manifest_hash
+                    - run_cell_id
+                    - cell_key
+                    - cell_ordinal
+                    - training_task_spec_id
+                    - training_task_spec_hash
+                    properties:
+                      execution_bundle_revision_id:
+                        type: string
+                        minLength: 1
+                      execution_bundle_revision_hash:
+                        type: string
+                        pattern: ^sha256:[0-9a-f]{64}$
+                      run_id:
+                        type: string
+                        minLength: 1
+                      run_manifest_hash:
+                        type: string
+                        pattern: ^sha256:[0-9a-f]{64}$
+                      run_cell_id:
+                        type: string
+                        minLength: 1
+                      cell_key:
+                        type: string
+                        minLength: 1
+                      cell_ordinal:
+                        type: integer
+                        minimum: 1
+                        maximum: 2147483647
+                      training_task_spec_id:
+                        type: string
+                        minLength: 1
+                      training_task_spec_hash:
+                        type: string
+                        pattern: ^sha256:[0-9a-f]{64}$
+                  evaluation_protocol:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - evaluation_protocol_id
+                    - revision_id
+                    - revision_sequence
+                    - content_hash
+                    properties:
+                      evaluation_protocol_id:
+                        type: string
+                        minLength: 1
+                      revision_id:
+                        type: string
+                        minLength: 1
+                      revision_sequence:
+                        type: integer
+                        minimum: 1
+                        maximum: 2147483647
+                      content_hash:
+                        type: string
+                        pattern: ^sha256:[0-9a-f]{64}$
+                  interpretation_binding:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - provider_result_envelope_schema
+                    - parser_profile_version
+                    - parser_profile_hash
+                    - scientific_result_schema_version
+                    - scientific_result_schema_hash
+                    properties:
+                      provider_result_envelope_schema:
+                        type: string
+                        minLength: 1
+                      parser_profile_version:
+                        type: string
+                        minLength: 1
+                      parser_profile_hash:
+                        type: string
+                        pattern: ^sha256:[0-9a-f]{64}$
+                      scientific_result_schema_version:
+                        type: string
+                        minLength: 1
+                      scientific_result_schema_hash:
+                        type: string
+                        pattern: ^sha256:[0-9a-f]{64}$
+                  upstream:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - provider_result_manifest_hash
+                    properties:
+                      provider_result_manifest_hash:
+                        type: string
+                        pattern: ^sha256:[0-9a-f]{64}$
+                  ordered_observations:
+                    type: array
+                    minItems: 1
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required:
+                      - observation_id
+                      - ordinal
+                      - observation_key
+                      - metric_key
+                      - split_key
+                      - value
+                      - value_type
+                      - unit
+                      - statistic
+                      - uncertainty
+                      properties:
+                        observation_id:
+                          type: string
+                          minLength: 1
+                        ordinal:
+                          type: integer
+                          minimum: 1
+                          maximum: 2147483647
+                        observation_key:
+                          type: string
+                          minLength: 1
+                        metric_key:
+                          type: string
+                          minLength: 1
+                        split_key:
+                          type: string
+                          minLength: 1
+                        value:
+                          type: number
+                        value_type:
+                          type: string
+                          enum:
+                          - number
+                          - percentage
+                          - duration_ns
+                          - count
+                        unit:
+                          type: string
+                          minLength: 1
+                        statistic:
+                          oneOf:
+                          - type: object
+                            additionalProperties: false
+                            required:
+                            - kind
+                            - sample_size
+                            properties:
+                              kind:
+                                type: string
+                                const: point
+                              sample_size:
+                                type: integer
+                                const: 1
+                          - type: object
+                            additionalProperties: false
+                            required:
+                            - kind
+                            - sample_size
+                            properties:
+                              kind:
+                                type: string
+                                enum:
+                                - mean
+                                - median
+                                - proportion
+                                - minimum
+                                - maximum
+                                - sum
+                              sample_size:
+                                type: integer
+                                minimum: 1
+                                maximum: 2147483647
+                          - type: object
+                            additionalProperties: false
+                            required:
+                            - kind
+                            - sample_size
+                            - probability
+                            properties:
+                              kind:
+                                type: string
+                                const: quantile
+                              sample_size:
+                                type: integer
+                                minimum: 1
+                                maximum: 2147483647
+                              probability:
+                                type: number
+                                exclusiveMinimum: 0
+                                exclusiveMaximum: 1
+                        uncertainty:
+                          oneOf:
+                          - type: object
+                            additionalProperties: false
+                            required:
+                            - kind
+                            - reason
+                            properties:
+                              kind:
+                                type: string
+                                const: none
+                              reason:
+                                type: string
+                                const: not_required_by_protocol
+                          - type: object
+                            additionalProperties: false
+                            required:
+                            - kind
+                            - value
+                            properties:
+                              kind:
+                                type: string
+                                enum:
+                                - standard_deviation
+                                - standard_error
+                              value:
+                                type: number
+                                minimum: 0
+                          - type: object
+                            additionalProperties: false
+                            required:
+                            - kind
+                            - level
+                            - lower
+                            - upper
+                            - method_key
+                            properties:
+                              kind:
+                                type: string
+                                const: confidence_interval
+                              level:
+                                type: number
+                                exclusiveMinimum: 0
+                                exclusiveMaximum: 1
+                              lower:
+                                type: number
+                              upper:
+                                type: number
+                              method_key:
+                                type: string
+                                minLength: 1
+                  ordered_artifacts:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required:
+                      - ordinal
+                      - artifact_key
+                      - artifact_kind
+                      - content_hash
+                      - byte_size
+                      - media_type
+                      properties:
+                        ordinal:
+                          type: integer
+                          minimum: 1
+                          maximum: 2147483647
+                        artifact_key:
+                          type: string
+                          minLength: 1
+                        artifact_kind:
+                          type: string
+                          minLength: 1
+                        content_hash:
+                          type: string
+                          pattern: ^sha256:[0-9a-f]{64}$
+                        byte_size:
+                          type: integer
+                          minimum: 0
+                          maximum: 2147483647
+                        media_type:
+                          type: string
+                          minLength: 1
+              provider_result_locator:
+                type: string
+                minLength: 1
+        comparison:
+          type: object
+          additionalProperties: false
+          required:
+          - schema_version
+          - comparison_fact_id
+          - ordinal
+          - comparison_key
+          - evaluation_protocol_revision_hash
+          - rule_hash
+          - rule_projection
+          - left_observation_ref
+          - right_observation_ref
+          - raw_effect
+          - raw_effect_interval
+          - registered_relation
+          - relation_reason
+          - comparison_fact_hash
+          properties:
+            schema_version:
+              type: string
+              const: ExperimentFoundationScientificComparisonFact@v1
+            comparison_fact_id:
+              type: string
+              minLength: 1
+            ordinal:
+              type: integer
+              minimum: 1
+              maximum: 2147483647
+            comparison_key:
+              type: string
+              minLength: 1
+            evaluation_protocol_revision_hash:
+              type: string
+              pattern: ^sha256:[0-9a-f]{64}$
+            rule_hash:
+              type: string
+              pattern: ^sha256:[0-9a-f]{64}$
+            rule_projection:
+              type: object
+              additionalProperties: false
+              required:
+              - effect_kind
+              - direction
+              - support_min
+              - contradiction_max
+              - uncertainty_policy
+              properties:
+                effect_kind:
+                  type: string
+                  const: absolute_difference
+                direction:
+                  type: string
+                  enum:
+                  - higher_is_support
+                  - lower_is_support
+                support_min:
+                  type: number
+                contradiction_max:
+                  type: number
+                uncertainty_policy:
+                  oneOf:
+                  - type: object
+                    additionalProperties: false
+                    required:
+                    - kind
+                    properties:
+                      kind:
+                        type: string
+                        const: not_required_by_protocol
+                  - type: object
+                    additionalProperties: false
+                    required:
+                    - kind
+                    - confidence_level
+                    - method_key
+                    properties:
+                      kind:
+                        type: string
+                        const: confidence_interval_guard
+                      confidence_level:
+                        type: number
+                        exclusiveMinimum: 0
+                        exclusiveMaximum: 1
+                      method_key:
+                        type: string
+                        minLength: 1
+            left_observation_ref:
+              type: object
+              additionalProperties: false
+              required:
+              - run_cell_id
+              - result_id
+              - result_content_hash
+              - observation_id
+              - observation_ordinal
+              - observation_key
+              - observation_hash
+              properties:
+                run_cell_id:
+                  type: string
+                  minLength: 1
+                result_id:
+                  type: string
+                  minLength: 1
+                result_content_hash:
+                  type: string
+                  pattern: ^sha256:[0-9a-f]{64}$
+                observation_id:
+                  type: string
+                  minLength: 1
+                observation_ordinal:
+                  type: integer
+                  minimum: 1
+                  maximum: 2147483647
+                observation_key:
+                  type: string
+                  minLength: 1
+                observation_hash:
+                  type: string
+                  pattern: ^sha256:[0-9a-f]{64}$
+            right_observation_ref:
+              type: object
+              additionalProperties: false
+              required:
+              - run_cell_id
+              - result_id
+              - result_content_hash
+              - observation_id
+              - observation_ordinal
+              - observation_key
+              - observation_hash
+              properties:
+                run_cell_id:
+                  type: string
+                  minLength: 1
+                result_id:
+                  type: string
+                  minLength: 1
+                result_content_hash:
+                  type: string
+                  pattern: ^sha256:[0-9a-f]{64}$
+                observation_id:
+                  type: string
+                  minLength: 1
+                observation_ordinal:
+                  type: integer
+                  minimum: 1
+                  maximum: 2147483647
+                observation_key:
+                  type: string
+                  minLength: 1
+                observation_hash:
+                  type: string
+                  pattern: ^sha256:[0-9a-f]{64}$
+            raw_effect:
+              type: object
+              additionalProperties: false
+              required:
+              - kind
+              - value
+              - unit
+              properties:
+                kind:
+                  type: string
+                  const: absolute_difference
+                value:
+                  type: number
+                unit:
+                  type: string
+                  minLength: 1
+            raw_effect_interval:
+              anyOf:
+              - type: object
+                additionalProperties: false
+                required:
+                - lower
+                - upper
+                - unit
+                properties:
+                  lower:
+                    type: number
+                  upper:
+                    type: number
+                  unit:
+                    type: string
+                    minLength: 1
+              - type: 'null'
+            registered_relation:
+              type: string
+              enum:
+              - supports_registered_expectation
+              - contradicts_registered_expectation
+              - indeterminate
+            relation_reason:
+              type: string
+              enum:
+              - support_band_met
+              - contradiction_band_met
+              - decision_gap
+              - uncertainty_interval_not_decisive
+            comparison_fact_hash:
+              type: string
+              pattern: ^sha256:[0-9a-f]{64}$
+          oneOf:
+          - properties:
+              registered_relation:
+                type: string
+                const: supports_registered_expectation
+              relation_reason:
+                type: string
+                const: support_band_met
+          - properties:
+              registered_relation:
+                type: string
+                const: contradicts_registered_expectation
+              relation_reason:
+                type: string
+                const: contradiction_band_met
+          - properties:
+              registered_relation:
+                type: string
+                const: indeterminate
+              relation_reason:
+                type: string
+                enum:
+                - decision_gap
+                - uncertainty_interval_not_decisive
+        rows:
+          type: array
+          minItems: 3
+          maxItems: 3
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - row_key
+            - value
+            - unit
+            - display_value
+            - display_unit
+            - observation_refs
+            properties:
+              row_key:
+                enum:
+                - base-zero-shot
+                - lora-r8
+                - difference
+              value:
+                type: integer
+              unit:
+                const: ppm
+              display_value:
+                type: string
+                minLength: 1
+              display_unit:
+                enum:
+                - percent
+                - percentage_points
+              observation_refs:
+                type: array
+                minItems: 1
+                maxItems: 2
+                items:
+                  type: object
+                  additionalProperties: false
+                  required:
+                  - run_cell_id
+                  - result_id
+                  - result_content_hash
+                  - observation_id
+                  - observation_ordinal
+                  - observation_key
+                  - observation_hash
+                  properties:
+                    run_cell_id:
+                      type: string
+                      minLength: 1
+                    result_id:
+                      type: string
+                      minLength: 1
+                    result_content_hash:
+                      type: string
+                      pattern: ^sha256:[0-9a-f]{64}$
+                    observation_id:
+                      type: string
+                      minLength: 1
+                    observation_ordinal:
+                      type: integer
+                      minimum: 1
+                      maximum: 2147483647
+                    observation_key:
+                      type: string
+                      minLength: 1
+                    observation_hash:
+                      type: string
+                      pattern: ^sha256:[0-9a-f]{64}$
+        generator:
+          type: object
+          additionalProperties: false
+          required:
+          - version
+          - profile_hash
+          - selection_rule
+          - conversion_rule
+          - decimal_places
+          properties:
+            version:
+              type: string
+              minLength: 1
+            profile_hash:
+              type: string
+              pattern: ^sha256:[a-f0-9]{64}$
+            selection_rule:
+              type: string
+              minLength: 1
+            conversion_rule:
+              type: string
+              minLength: 1
+            decimal_places:
+              const: 4
+        content_hash:
+          type: string
+          pattern: ^sha256:[a-f0-9]{64}$
+    PaperImplementationWritingEntryPacket:
+      type: object
+      additionalProperties: false
+      required:
+      - writing_entry_packet_id
+      - implementation_project_id
+      - dossier_id
+      - dossier_version
+      - dossier_hash
+      - dossier_status
+      - readiness_gate_result_id
+      - trace_manifest_ref
+      - trace_manifest_id
+      - projection_policy_version_id
+      - packet_status
+      - packet_payload
+      - created_by
+      - created_at
+      properties:
+        writing_entry_packet_id:
+          type: string
+          minLength: 1
+        implementation_project_id:
+          type: string
+          minLength: 1
+        dossier_id:
+          type: string
+          minLength: 1
+        dossier_version:
+          type: integer
+          minimum: 1
+        dossier_hash:
+          type: string
+          minLength: 1
+        dossier_status:
+          enum:
+          - draft
+          - trace_partial
+          - experiment_partial
+          - claim_partial
+          - ready_for_writing
+          - parked_with_reopen_condition
+          - abandoned_with_trace
+          - blocked
+        readiness_gate_result_id:
+          type: string
+          minLength: 1
+        trace_manifest_ref:
+          type: object
+          additionalProperties: false
+          required:
+          - ref_type
+          - ref_id
+          properties:
+            ref_type:
+              type: string
+              minLength: 1
+            ref_id:
+              type: string
+              minLength: 1
+            version_id:
+              anyOf:
+              - type: string
+                minLength: 1
+              - type: 'null'
+            title_card_id:
+              anyOf:
+              - type: string
+                minLength: 1
+              - type: 'null'
+            legacy_ref:
+              anyOf:
+              - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+              - type: 'null'
+        trace_manifest_id:
+          type: string
+          minLength: 1
+        projection_policy_version_id:
+          type: string
+          minLength: 1
+        packet_status:
+          enum:
+          - current
+          - stale
+          - blocked
+        writing_target_ref:
+          anyOf:
+          - type: object
+            additionalProperties: false
+            required:
+            - ref_type
+            - ref_id
+            properties:
+              ref_type:
+                type: string
+                minLength: 1
+              ref_id:
+                type: string
+                minLength: 1
+              version_id:
+                anyOf:
+                - type: string
+                  minLength: 1
+                - type: 'null'
+              title_card_id:
+                anyOf:
+                - type: string
+                  minLength: 1
+                - type: 'null'
+              legacy_ref:
+                anyOf:
+                - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+                - type: 'null'
+          - type: 'null'
+        packet_payload:
+          $ref: '#/components/schemas/TopicSelectionV1cRecord'
+        created_by:
+          enum:
+          - human
+          - llm
+          - system
+          - hybrid
+        created_at:
+          type: string
+          minLength: 1
+    CreatePaperImplementationWritingEntryPacketRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        scientific_delivery:
+          type: object
+          additionalProperties: false
+          required:
+          - validation_cycle_id
+          properties:
+            validation_cycle_id:
+              type: string
+              minLength: 1
+        projection_policy_version_id:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+        writing_target_ref:
+          anyOf:
+          - type: object
+            additionalProperties: false
+            required:
+            - ref_type
+            - ref_id
+            properties:
+              ref_type:
+                type: string
+                minLength: 1
+              ref_id:
+                type: string
+                minLength: 1
+              version_id:
+                anyOf:
+                - type: string
+                  minLength: 1
+                - type: 'null'
+              title_card_id:
+                anyOf:
+                - type: string
+                  minLength: 1
+                - type: 'null'
+              legacy_ref:
+                anyOf:
+                - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+                - type: 'null'
+          - type: 'null'
+        packet_payload:
+          $ref: '#/components/schemas/TopicSelectionV1cRecord'
+        created_by:
+          enum:
+          - human
+          - llm
+          - system
+          - hybrid
+    PaperImplementationDossier:
+      type: object
+      additionalProperties: false
+      required:
+      - dossier_id
+      - implementation_project_id
+      - dossier_version
+      - dossier_status
+      - dossier_trace_status
+      - source
+      - experiment_section
+      - claim_section
+      - readiness
+      - trace_manifest_ref
+      - trace_manifest_id
+      - failed_run_count
+      - forbidden_overclaim_count
+      - dossier_hash
+      - created_by
+      - created_at
+      properties:
+        dossier_id:
+          type: string
+          minLength: 1
+        implementation_project_id:
+          type: string
+          minLength: 1
+        dossier_version:
+          type: integer
+          minimum: 1
+        dossier_status:
+          enum:
+          - draft
+          - trace_partial
+          - experiment_partial
+          - claim_partial
+          - ready_for_writing
+          - parked_with_reopen_condition
+          - abandoned_with_trace
+          - blocked
+        dossier_trace_status:
+          enum:
+          - complete
+          - partial
+          - blocked
+        source:
+          type: object
+          additionalProperties: false
+          required:
+          - result_interpretation_packet_refs
+          - claim_candidate_refs
+          - claim_trace_packet_refs
+          - run_evidence_refs
+          - validation_cycle_refs
+          - trace_manifest_refs
+          properties:
+            result_interpretation_packet_refs:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - ref_type
+                - ref_id
+                properties:
+                  ref_type:
+                    type: string
+                    minLength: 1
+                  ref_id:
+                    type: string
+                    minLength: 1
+                  version_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  title_card_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  legacy_ref:
+                    anyOf:
+                    - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+                    - type: 'null'
+            claim_candidate_refs:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - ref_type
+                - ref_id
+                properties:
+                  ref_type:
+                    type: string
+                    minLength: 1
+                  ref_id:
+                    type: string
+                    minLength: 1
+                  version_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  title_card_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  legacy_ref:
+                    anyOf:
+                    - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+                    - type: 'null'
+            claim_trace_packet_refs:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - ref_type
+                - ref_id
+                properties:
+                  ref_type:
+                    type: string
+                    minLength: 1
+                  ref_id:
+                    type: string
+                    minLength: 1
+                  version_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  title_card_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  legacy_ref:
+                    anyOf:
+                    - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+                    - type: 'null'
+            run_evidence_refs:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - ref_type
+                - ref_id
+                properties:
+                  ref_type:
+                    type: string
+                    minLength: 1
+                  ref_id:
+                    type: string
+                    minLength: 1
+                  version_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  title_card_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  legacy_ref:
+                    anyOf:
+                    - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+                    - type: 'null'
+            validation_cycle_refs:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - ref_type
+                - ref_id
+                properties:
+                  ref_type:
+                    type: string
+                    minLength: 1
+                  ref_id:
+                    type: string
+                    minLength: 1
+                  version_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  title_card_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  legacy_ref:
+                    anyOf:
+                    - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+                    - type: 'null'
+            trace_manifest_refs:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - ref_type
+                - ref_id
+                properties:
+                  ref_type:
+                    type: string
+                    minLength: 1
+                  ref_id:
+                    type: string
+                    minLength: 1
+                  version_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  title_card_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  legacy_ref:
+                    anyOf:
+                    - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+                    - type: 'null'
+            closed_validation_cycle_snapshot_refs:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - validation_cycle_id
+                - closure_id
+                - closure_snapshot_hash
+                properties:
+                  validation_cycle_id:
+                    type: string
+                    minLength: 1
+                  closure_id:
+                    type: string
+                    minLength: 1
+                  closure_snapshot_hash:
+                    type: string
+                    minLength: 1
+        experiment_section:
+          type: object
+          additionalProperties: false
+          required:
+          - failed_run_refs
+          - inconclusive_run_refs
+          - negative_result_refs
+          - excluded_stale_or_invalidated_evidence_refs
+          - experiment_limitations
+          properties:
+            failed_run_refs:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - ref_type
+                - ref_id
+                properties:
+                  ref_type:
+                    type: string
+                    minLength: 1
+                  ref_id:
+                    type: string
+                    minLength: 1
+                  version_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  title_card_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  legacy_ref:
+                    anyOf:
+                    - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+                    - type: 'null'
+            inconclusive_run_refs:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - ref_type
+                - ref_id
+                properties:
+                  ref_type:
+                    type: string
+                    minLength: 1
+                  ref_id:
+                    type: string
+                    minLength: 1
+                  version_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  title_card_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  legacy_ref:
+                    anyOf:
+                    - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+                    - type: 'null'
+            negative_result_refs:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - ref_type
+                - ref_id
+                properties:
+                  ref_type:
+                    type: string
+                    minLength: 1
+                  ref_id:
+                    type: string
+                    minLength: 1
+                  version_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  title_card_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  legacy_ref:
+                    anyOf:
+                    - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+                    - type: 'null'
+            excluded_stale_or_invalidated_evidence_refs:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - ref_type
+                - ref_id
+                properties:
+                  ref_type:
+                    type: string
+                    minLength: 1
+                  ref_id:
+                    type: string
+                    minLength: 1
+                  version_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  title_card_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  legacy_ref:
+                    anyOf:
+                    - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+                    - type: 'null'
+            experiment_limitations:
+              type: array
+              items:
+                type: string
+                minLength: 1
+        claim_section:
+          type: object
+          additionalProperties: false
+          required:
+          - admitted_claim_refs
+          - rejected_claim_refs
+          - forbidden_overclaims
+          - claim_ceiling
+          properties:
+            admitted_claim_refs:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - ref_type
+                - ref_id
+                properties:
+                  ref_type:
+                    type: string
+                    minLength: 1
+                  ref_id:
+                    type: string
+                    minLength: 1
+                  version_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  title_card_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  legacy_ref:
+                    anyOf:
+                    - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+                    - type: 'null'
+            rejected_claim_refs:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - ref_type
+                - ref_id
+                properties:
+                  ref_type:
+                    type: string
+                    minLength: 1
+                  ref_id:
+                    type: string
+                    minLength: 1
+                  version_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  title_card_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  legacy_ref:
+                    anyOf:
+                    - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+                    - type: 'null'
+            forbidden_overclaims:
+              type: array
+              items:
+                type: string
+                minLength: 1
+            claim_ceiling:
+              enum:
+              - tentative
+              - moderate
+              - strong
+        readiness:
+          type: object
+          additionalProperties: false
+          required:
+          - blocker_refs
+          - warning_refs
+          - readiness_notes
+          properties:
+            readiness_gate_result_id:
+              anyOf:
+              - type: string
+                minLength: 1
+              - type: 'null'
+            blocker_refs:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - ref_type
+                - ref_id
+                properties:
+                  ref_type:
+                    type: string
+                    minLength: 1
+                  ref_id:
+                    type: string
+                    minLength: 1
+                  version_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  title_card_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  legacy_ref:
+                    anyOf:
+                    - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+                    - type: 'null'
+            warning_refs:
+              type: array
+              items:
+                type: object
+                additionalProperties: false
+                required:
+                - ref_type
+                - ref_id
+                properties:
+                  ref_type:
+                    type: string
+                    minLength: 1
+                  ref_id:
+                    type: string
+                    minLength: 1
+                  version_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  title_card_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  legacy_ref:
+                    anyOf:
+                    - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+                    - type: 'null'
+            readiness_notes:
+              type: array
+              items:
+                type: string
+                minLength: 1
+        trace_manifest_ref:
+          type: object
+          additionalProperties: false
+          required:
+          - ref_type
+          - ref_id
+          properties:
+            ref_type:
+              type: string
+              minLength: 1
+            ref_id:
+              type: string
+              minLength: 1
+            version_id:
+              anyOf:
+              - type: string
+                minLength: 1
+              - type: 'null'
+            title_card_id:
+              anyOf:
+              - type: string
+                minLength: 1
+              - type: 'null'
+            legacy_ref:
+              anyOf:
+              - $ref: '#/components/schemas/TopicSelectionV1cRecord'
+              - type: 'null'
+        trace_manifest_id:
+          type: string
+          minLength: 1
+        failed_run_count:
+          type: integer
+          minimum: 0
+        forbidden_overclaim_count:
+          type: integer
+          minimum: 0
+        readiness_gate_result_id:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+        projection_policy_version_id:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+        dossier_hash:
+          type: string
+          minLength: 1
+        reopen_condition:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+        abandon_reason:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+        policy_version_id:
+          anyOf:
+          - type: string
+            minLength: 1
+          - type: 'null'
+        created_by:
+          enum:
+          - human
+          - llm
+          - system
+          - hybrid
+        created_at:
+          type: string
+          minLength: 1

@@ -16,7 +16,7 @@ import {
 export interface PaperImplementationScientificContinuationStateReader {
   read(
     implementationProjectId: string,
-    selection?: { validation_cycle_id?: string; experiment_branch_id?: string },
+    selection?: { validation_cycle_id?: string; experiment_branch_id?: string; read_only?: boolean },
   ): Promise<PaperImplementationScientificContinuationOwnerState>;
 }
 
@@ -50,6 +50,37 @@ export class PaperImplementationScientificContinuationService {
   constructor(
     private readonly options: PaperImplementationScientificContinuationServiceOptions,
   ) {}
+
+  /** Inspect durable owners without advancing a lane, preparation or provider. */
+  async inspect(request: CreatePaperImplementationScientificContinuationRequest): Promise<PaperImplementationScientificContinuationResponse> {
+    if (request.experiment_branch_id && !request.validation_cycle_id) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'Exact branch selection requires validation_cycle_id.');
+    }
+    let branch = request.experiment_branch_id;
+    let preparationRevision: string | null = null;
+    if (request.preparation_id) {
+      if (!request.validation_cycle_id) throw new AppError(400, 'INVALID_PAYLOAD', 'Preparation inspection requires validation_cycle_id.');
+      if (!this.options.preparations) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Preparation reader is unavailable.');
+      const receipt = await this.options.preparations.get(request.implementation_project_id, request.validation_cycle_id, request.preparation_id);
+      if (branch && receipt.completed_branch_id !== branch) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Preparation branch differs from selection.');
+      if (!receipt.completed_branch_id || !receipt.completed_revision_id) throw new AppError(409, 'GATE_CONSTRAINT_FAILED',
+        'Selected preparation has no admitted branch yet.', { reason_code: 'EXPERIMENT_PREPARATION_PENDING', preparation_id: receipt.preparation_id,
+          last_error_code: receipt.last_error_code });
+      branch = receipt.completed_branch_id;
+      preparationRevision = receipt.completed_revision_id;
+    }
+    const state = await this.options.ownerStateReader.read(request.implementation_project_id, {
+      validation_cycle_id: request.validation_cycle_id, experiment_branch_id: branch, read_only: true,
+    });
+    if (state.project_lifecycle_status === 'missing') throw new AppError(404, 'NOT_FOUND', 'ImplementationProject not found.');
+    if (preparationRevision && state.experiment?.work_order_revision_id !== preparationRevision) throw new AppError(409, 'GATE_CONSTRAINT_FAILED',
+      'Selected preparation is no longer the admitted branch head.', { reason_code: 'PREPARATION_HEAD_DRIFT', preparation_id: request.preparation_id });
+    if ((!request.validation_cycle_id && state.active_validation_cycle_count > 1)
+      || (!branch && (state.experiment?.admitted_branch_count ?? 0) > 1)) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Select an exact Cycle and branch before inspection.', { reason_code: 'SCIENTIFIC_SCOPE_AMBIGUOUS' });
+    }
+    return resolvePaperImplementationScientificContinuationStage(state).response;
+  }
 
   async continue(
     request: CreatePaperImplementationScientificContinuationRequest,

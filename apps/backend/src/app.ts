@@ -1,3 +1,4 @@
+import { PaperImplementationWritingDeliveryService } from './services/paper-implementation-writing-delivery-service.js';
 import { ExperimentPreparationService } from './services/experiment-preparation-service.js';
 import { ExperimentScientificFinalizationService } from './services/experiment-scientific-finalization-service.js';
 import { PrismaExperimentScientificFinalizationReader } from './repositories/prisma/prisma-experiment-scientific-finalization-reader.js';
@@ -1037,9 +1038,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       ),
       cycleClosureLookup: paperImplementationValidationCycleClosureV2Repository,
     });
-  const experimentPreparationService = hasDefaultDurableExperimentV2Composition
+  const experimentPreparationRepository = hasDefaultDurableExperimentV2Composition ? new PrismaExperimentPreparationRepository(getPrismaClient()) : null;
+  const experimentPreparationService = experimentPreparationRepository
     ? new ExperimentPreparationService({
-      repository: new PrismaExperimentPreparationRepository(getPrismaClient()),
+      repository: experimentPreparationRepository,
       materializer: new ExperimentPreparationMaterializer({ assets: experimentFoundationV2Service,
         assetRepository: experimentFoundationV2Repository, bundles: experimentFoundationAssetAuthoringV2BundleService }),
       admission: paperImplementationExperimentV2AdmissionService,
@@ -1663,6 +1665,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     feedbackRecorder: paperImplementationIntakeBootstrapService,
     closedCycleSnapshotReader,
     closedPacketViewReader: paperImplementationResultPacketV2Materializer,
+    writingDelivery: experimentPreparationRepository && scientificInvocationRepository ? new PaperImplementationWritingDeliveryService({
+      closedPackets: paperImplementationResultPacketV2Materializer, scientific: experimentFoundationScientificValidationV2Repository,
+      spine: paperImplementationExperimentSpineV2Repository, preparations: experimentPreparationRepository,
+      invocations: scientificInvocationRepository, enabled: () => experimentContinuityEnabled,
+    }) : null,
   });
   const paperImplementationHumanConfirmationService = new PaperImplementationHumanConfirmationService({
     projectRepository: paperImplementationRepository,
@@ -1968,7 +1975,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       experimentLineageRepository: paperImplementationExperimentLineageV2Repository,
       experimentSpineRepository: paperImplementationExperimentSpineV2Repository,
       scientificValidationRepository: experimentFoundationScientificValidationV2Repository,
-      executionCapability: (runId) => experimentFoundationRealProviderIntakeV2Service.inspectStart(runId),
+      executionCapability: (runId, readOnly) => experimentFoundationRealProviderIntakeV2Service.inspectStart(runId, { readOnly }),
       async supportsEnvelope(bundle) {
         const snapshot = bundle.revision.work_order_revision;
         const target = snapshot.asset_dependencies.find((ref) => ref.asset_type === 'EvaluationProtocol');

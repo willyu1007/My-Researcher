@@ -1,9 +1,17 @@
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { scientificWritingDeliverySchema, type ScientificWritingDelivery } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-writing-delivery-contracts';
 import { seedPreparationDesign } from '../test-support/experiment-preparation-design-fixture.js';
 import { AppError } from '../errors/app-error.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
 import Fastify from 'fastify';
+import { buildApp } from '../app.js';
+import { getPrismaClient } from '../repositories/prisma/prisma-client.js';
+import type { PaperImplementationWritingEntryPacket, ResultInterpretationPacket, ClaimCandidate, ImplementationDossier } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-result-claim-dossier-contracts';
+import type { TraceManifest, TraceGateResult, ClaimTracePacket } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-trace-contracts';
+import type { PaperImplementationResultAnalysisRuntimeResult } from './paper-implementation-result-analysis-runtime-service.js';
 import { registerExperimentPreparationRoutes } from '../routes/experiment-preparation-routes.js';
 import type { PrismaClient } from '@prisma/client';
 import { Ajv } from 'ajv';
@@ -38,7 +46,7 @@ import { PrismaPaperImplementationEvidenceV2Repository } from '../repositories/p
 import { PaperImplementationProjectionFeedV2Consumer } from './paper-implementation-projection-feed-v2-consumer.js';
 import { PrismaExperimentFoundationExecutionV2Repository } from '../repositories/prisma/prisma-experiment-foundation-execution-v2-repository.js';
 import { PrismaExperimentFoundationExecutionAuthorizationV2Repository } from '../repositories/prisma/prisma-experiment-foundation-execution-authorization-v2-repository.js';
-import { ExperimentFoundationRealProviderIntakeV2Service } from './experiment-foundation-real-provider-intake-v2-service.js';
+import { ExperimentFoundationRealProviderIntakeV2Service, type ExperimentFoundationRealProviderIntakeV2ServiceOptions } from './experiment-foundation-real-provider-intake-v2-service.js';
 import { ExperimentFoundationRealProviderCommandV2Worker } from './experiment-foundation-real-provider-command-v2-worker.js';
 import { ExperimentFoundationScientificSourcePreparationServiceV1 } from './experiment-foundation-scientific-source-v1-service.js';
 import { HfJobsHttpFake } from '../test-support/experiment-foundation-hf-jobs-http-fake.js';
@@ -94,18 +102,18 @@ function compose(prisma: PrismaClient, fail?: () => void, enabled: () => boolean
       bundles: new ExperimentFoundationExecutionBundleV2Service({ repository: new PrismaExperimentFoundationExecutionBundleV2Repository(prisma) }) }) }) };
 }
 
-async function scope(prisma: PrismaClient) {
-  const project = `prep-project-${randomUUID()}`; const cycle = `prep-cycle-${randomUUID()}`;
+async function scope(prisma: PrismaClient, existingProject?: string) {
+  const project = existingProject ?? `prep-project-${randomUUID()}`; const cycle = `prep-cycle-${randomUUID()}`;
   const intent = preparationIntent(); intent.assertion_refs[0]!.ref_id = `assertion-${randomUUID()}`;
   const now = new Date();
-  await prisma.paperImplementationProject.create({ data: { id: project, intakeSnapshotId: project, titleCardId: project,
+  if (!existingProject) await prisma.paperImplementationProject.create({ data: { id: project, intakeSnapshotId: project, titleCardId: project,
     paperProjectBridgeId: project, bridgePayloadHash: `sha256:${'a'.repeat(64)}`, lifecycleStatus: 'active',
     freshnessStatus: 'fresh', sourceStatus: 'active', versionNumber: 1, createdBy: 'test', createdAt: now, updatedAt: now } });
   await prisma.paperImplementationMotiveAssertion.create({ data: { id: intent.assertion_refs[0]!.ref_id,
     implementationProjectId: project, motiveId: 'motive', coreMotiveVersionId: 'motive-v1', assertionType: 'mechanism',
     assertionText: 'A bounded comparison', importanceRole: 'central', mustHoldForMotiveToContinue: true,
     minimumSupportLevel: 'preliminary', status: 'active', createdBy: 'test', createdAt: now } });
-  await prisma.paperImplementationCoreMotiveSet.create({ data: { id: `${project}.motives`, implementationProjectId: project,
+  if (!existingProject) await prisma.paperImplementationCoreMotiveSet.create({ data: { id: `${project}.motives`, implementationProjectId: project,
     activeMotiveIds: ['motive'], primaryMotiveIds: ['motive'], activeMotiveCount: 1, maxActiveMotives: 3,
     maxPrimaryMotives: 1, maxParallelRoutes: 2, createdAt: now, updatedAt: now } });
   await prisma.paperImplementationValidationCycle.create({ data: { id: cycle, implementationProjectId: project,
@@ -254,14 +262,33 @@ test('a completed accepted preparation remains replayable after the Cycle closes
   } finally { await prisma.$disconnect(); }
 });
 
-async function readyScientificPreparation(prisma: PrismaClient, options: { finalize?: boolean; loraValue?: number } = {}) {
-  const { project, cycle, intent } = await scope(prisma);
+type ScientificHttp = (method: 'GET' | 'POST', path: string, payload?: object) => Promise<{ statusCode: number; body: string; json<T>(): T }>;
+const scientificTestProfileResolver: ExperimentFoundationRealProviderIntakeV2ServiceOptions['profileResolver'] = async (prerequisite, auth) => ({
+  ...createHfJobsExecutionFixture().profile, namespace: auth.provider_namespace,
+  flavor: prerequisite.cells[0]!.task_spec.resource_snapshot.execution_flavor!,
+  timeout_seconds: prerequisite.cells[0]!.task_spec.retry_snapshot.timeout_seconds,
+});
+async function readyScientificPreparation(prisma: PrismaClient, options: { finalize?: boolean; loraValue?: number; http?: ScientificHttp; projectId?: string } = {}) {
+  const { project, cycle, intent } = await scope(prisma, options.projectId);
   let continuityEnabled = true;
   const { service } = compose(prisma, undefined, () => continuityEnabled);
-  const preview = await service.preview(project, cycle, intent);
-  const reviewed = await confirmation(prisma, preview);
-  const accepted = await service.accept(project, cycle, { intent, expected_preview_hash: preview.preview_hash,
-    confirmation_record_id: reviewed.id, business_idempotency_key: 'scientific' });
+  const base = `/paper-implementation/projects/${project}`;
+  const prepPath = `${base}/validation-cycles/${cycle}/experiment-preparations`;
+  const post = async <T>(path: string, payload: object, expected = 201) => {
+    const response = await options.http!('POST', path, payload);
+    assert.equal(response.statusCode, expected, response.body.slice(0, 1000)); return response.json<T>();
+  };
+  const preview = options.http ? await post<ExperimentPreparationPreview>(`${prepPath}/preview`, intent, 200) : await service.preview(project, cycle, intent);
+  const reviewed = options.http ? await post<{ confirmation_record_id: string }>(`${base}/human-confirmations`, {
+    confirmation_scope: 'work_order_admission', target_refs: [{ ref_type: 'validation_cycle', ref_id: cycle },
+      { ref_type: 'experiment_preparation_preview', ref_id: preview.preview_hash }],
+    reviewed_sources: [{ source_ref: { ref_type: 'experiment_preparation_preview', ref_id: preview.preview_hash }, source_hash: preview.preview_hash },
+      { source_ref: { ref_type: 'experiment_preparation_source', ref_id: cycle }, source_hash: preview.source_hash }],
+    rationale: 'Human reviewed the exact bounded plan', confirmed_by_actor_type: 'human',
+  }) : { confirmation_record_id: (await confirmation(prisma, preview)).id };
+  const acceptRequest = { intent, expected_preview_hash: preview.preview_hash,
+    confirmation_record_id: reviewed.confirmation_record_id, business_idempotency_key: 'scientific' };
+  const accepted = options.http ? await post<Awaited<ReturnType<typeof service.accept>>>(prepPath, acceptRequest) : await service.accept(project, cycle, acceptRequest);
   assert.equal(accepted.blocker, null);
   const pi = new PrismaPaperImplementationExperimentSpineV2Repository(prisma);
   const ef = new PrismaExperimentFoundationSpineV2Repository(prisma);
@@ -310,17 +337,24 @@ async function readyScientificPreparation(prisma: PrismaClient, options: { final
   const execution = new PrismaExperimentFoundationExecutionV2Repository(prisma);
   const authorization = new PrismaExperimentFoundationExecutionAuthorizationV2Repository(prisma);
   const now = new Date().toISOString();
-  await authorization.issue({ business_idempotency_key: `test-auth:${project}`, implementation_project_id: project,
+  const authorizationRequest = { business_idempotency_key: `test-auth:${project}`, implementation_project_id: project,
     provider_namespace: 'owner', spend_ceiling_micro_usd: 2_000_000, allowed_flavors: [intent.resources.execution_flavor],
     max_concurrency: 2, max_timeout_seconds: intent.resources.timeout_seconds,
-    expires_at: new Date(Date.parse(now) + 86400000).toISOString() }, now);
-  const profileResolver = async (prerequisite: NonNullable<Awaited<ReturnType<typeof execution.resolveRealProviderRunPrerequisite>>>,
-    auth: { provider_namespace: string }) => ({ ...createHfJobsExecutionFixture().profile, namespace: auth.provider_namespace,
-      flavor: prerequisite.cells[0]!.task_spec.resource_snapshot.execution_flavor!,
-      timeout_seconds: prerequisite.cells[0]!.task_spec.retry_snapshot.timeout_seconds });
-  await new ExperimentFoundationRealProviderIntakeV2Service({ repository: execution, authorizationRepository: authorization,
-    priceSource: async () => 167, cycleClosureLookup: cycleLookup, executionBundleResolver: resolver,
-    profileResolver, intakeEnabled: () => true }).start(run.run_id, 'explicit-test-start');
+    expires_at: new Date(Date.parse(now) + 86400000).toISOString() };
+  const profileResolver = scientificTestProfileResolver;
+  if (options.http) {
+    const statePath = `${base}/scientific-state?validation_cycle_id=${cycle}&preparation_id=${prepId}`;
+    const blocked = await options.http('POST', `/experiment-foundation/v2/runs/${run.run_id}/real-provider-executions`, { business_idempotency_key: 'no-standing-budget' });
+    assert.equal(blocked.statusCode, 422, blocked.body); assert.ok(blocked.body.includes('EXECUTION_AUTHORIZATION'));
+    await post('/experiment-foundation/v2/execution-authorizations', authorizationRequest);
+    assert.equal((await options.http('GET', statePath)).statusCode, 200);
+    await post(`/experiment-foundation/v2/runs/${run.run_id}/real-provider-executions`, { business_idempotency_key: 'explicit-test-start' });
+  } else {
+    if (!options.projectId) await authorization.issue(authorizationRequest, now);
+    await new ExperimentFoundationRealProviderIntakeV2Service({ repository: execution, authorizationRepository: authorization,
+      priceSource: async () => 167, cycleClosureLookup: cycleLookup, executionBundleResolver: resolver,
+      profileResolver, intakeEnabled: () => true }).start(run.run_id, 'explicit-test-start');
+  }
   const hf = new HfJobsHttpFake();
   const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: hf.tokenProvider, fetch: async (url, init) => {
     const response = await hf.fetch(url, init);
@@ -341,7 +375,12 @@ async function readyScientificPreparation(prisma: PrismaClient, options: { final
   assert.equal(hf.createCount, 2);
   const sources = await reader.listSourceOutputs(run.run_id);
   assert.equal(sources.length, 2);
-  if (options.finalize !== false) {
+  if (options.http) {
+    const pending = await options.http('GET', `${base}/scientific-state?validation_cycle_id=${cycle}&preparation_id=${prepId}`);
+    assert.equal(pending.statusCode, 200);
+    await post('/paper-implementation/scientific-continuations', { implementation_project_id: project, validation_cycle_id: cycle, preparation_id: prepId }, 200);
+    assert.equal((await relay().drainUntilIdle()).failures.length, 0);
+  } else if (options.finalize !== false) {
     // Interrupt after one Result commits; restart from domain records, not a finalizer checkpoint.
     const scientific = new ExperimentFoundationV2ScientificValidationService({ repository: scientificRepository, enabled: () => true });
     await scientific.generateExperimentResult({ run_cell_id: sources[0]!.run_cell_id, scientific_source_output_id: sources[0]!.source_output_id,
@@ -750,3 +789,220 @@ for (const example of [{ disposition: 'negative', value: 600000 }, { disposition
     } finally { await prisma.$disconnect(); }
   });
 }
+
+
+test('fixed scientific writing delivery survives HTTP replay and restart without new provider effects', { skip, timeout: 120000 }, async () => {
+  const { prisma } = await openVerifiedDisposablePostgresTestDatabase(process.env, 'd19');
+  const keys = ['TITLE_CARD_REPOSITORY', 'RESEARCH_LIFECYCLE_REPOSITORY', 'APPLICATION_SETTINGS_REPOSITORY',
+    'AUTO_PULL_REPOSITORY', 'EXPERIMENT_FOUNDATION_REPOSITORY', 'PAPER_IMPLEMENTATION_REPOSITORY'] as const;
+  const saved = keys.map((key) => process.env[key]);
+  for (const key of keys) process.env[key] = 'prisma';
+  let app: ReturnType<typeof buildApp> | undefined;
+  try {
+    let output: ReturnType<typeof scientificInterpretationFixture>['output'] | undefined;
+    let sends = 0; let priceReads = 0; let enabled = true; let loseResponse = false;
+    let origin = '';
+    const stateCounts = () => Promise.all([
+      prisma.paperImplementationExperimentPreparationReceipt.count(), prisma.paperImplementationHumanConfirmationRecord.count({ where: { consumedAt: { not: null } } }),
+      prisma.experimentFoundationExecutionAttemptV2.count(), prisma.experimentFoundationExperimentResultV2.count(),
+      prisma.experimentFoundationScientificValidationReportV2.count(), prisma.paperImplementationRunEvidenceUnitV2.count(),
+      prisma.paperImplementationScientificInterpretationInvocationReceipt.count(), prisma.paperImplementationValidationCycleClosureV2.count(),
+      prisma.paperImplementationResultInterpretationPacket.count(), prisma.paperImplementationWritingEntryPacket.count(),
+    ]);
+    const http: ScientificHttp = async (method, path, payload) => {
+      const before = method === 'GET' ? { counts: await stateCounts(), sends, priceReads } : null;
+      const response = await fetch(`${origin}${path}`, { method, ...(payload ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload) } : {}) });
+      const body = await response.text();
+      if (before) assert.deepEqual({ counts: await stateCounts(), sends, priceReads }, before, `GET ${path} must have no domain or external effects`);
+      return { statusCode: response.status, body, json: <T>() => JSON.parse(body) as T };
+    };
+    const createApp = () => buildApp({ backgroundWorkEnabled: false,
+      paperImplementationExperimentContinuityEnabled: () => enabled,
+      paperImplementationExperimentV2AdmissionEnabled: () => true, experimentFoundationV2AssetAuthoringEnabled: () => true,
+      paperImplementationExperimentV2CutoverCommitted: () => true, paperImplementationValidationCycleClosureV2Enabled: () => true,
+      experimentFoundationV2ScientificValidationEnabled: () => true,
+      experimentFoundationV2RealProviderIntakeEnabled: () => true, experimentFoundationV2RealProviderControlDrainEnabled: () => true, experimentFoundationV2ExecutionAuthorizationEnabled: () => true,
+      experimentFoundationV2HfJobsIdentityResolver: async () => ({ name: 'owner' }),
+      experimentFoundationV2HfJobsPriceSource: async () => { priceReads += 1; return 167; },
+      experimentFoundationV2RealProviderProfileResolver: scientificTestProfileResolver,
+      paperImplementationResultAnalysisLlmGateway: new BackendLlmGateway({
+        settingsService: { resolveOpenAIProviderApiKey: async () => 'sk_TEST_ONLY' } as unknown as LiteratureContentProcessingSettingsService,
+        fetchImpl: async () => { sends += 1; if (loseResponse) throw new TypeError('controlled response lost'); return Response.json({ output_text: JSON.stringify(output), usage: { input_tokens: 11, output_tokens: 20, total_tokens: 31 } }); },
+      }),
+    });
+    app = createApp(); origin = await app.listen({ port: 0, host: '127.0.0.1' });
+    const fixture = await readyScientificPreparation(prisma, { loraValue: 600000, http });
+    const ready = (await fixture.handoff().read(fixture.project, fixture.cycle))!;
+    assert.equal(ready.state, 'interpretation_ready');
+    const resolution = await fixture.context.resolve({ implementation_project_id: fixture.project,
+      validation_cycle_id: fixture.cycle, expected_closure_watermark_hash: ready.expected_closure_watermark_hash!, title_card_id: null });
+    output = scientificInterpretationFixture(fixture.cycle, fixture.intent.assertion_refs[0]!.ref_id, resolution).output;
+    output.interpretation!.supports_assertion_refs = [];
+    output.interpretation!.challenges_assertion_refs = [{ ref_type: 'motive_assertion', ref_id: fixture.intent.assertion_refs[0]!.ref_id }];
+    const base = `/paper-implementation/projects/${fixture.project}`;
+    const post = async <T>(path: string, payload: object, status = 201): Promise<T> => {
+      const response = await http('POST', path, payload);
+      assert.equal(response.statusCode, status, `${path}: ${response.body.slice(0, 1200)}`); return response.json<T>();
+    };
+    assert.equal((await http('GET', `${base}/scientific-state?validation_cycle_id=${fixture.cycle}&preparation_id=foreign-preparation`)).statusCode, 404);
+    assert.equal((await http('GET', `${base}/scientific-state?experiment_branch_id=unscoped`)).statusCode, 400);
+    const pendingIntent = structuredClone(fixture.intent); pendingIntent.branch_key = 'pending-secondary';
+    const pendingPreview = await fixture.service.preview(fixture.project, fixture.cycle, pendingIntent);
+    const pendingConfirmation = await confirmation(prisma, pendingPreview);
+    const pendingReceipt = await new PrismaExperimentPreparationRepository(prisma).accept(pendingPreview, 'pending-read-only', pendingConfirmation.id);
+    const pendingState = await http('GET', `${base}/scientific-state?validation_cycle_id=${fixture.cycle}&preparation_id=${pendingReceipt.preparation_id}`);
+    assert.equal(pendingState.statusCode, 409); assert.ok(pendingState.body.includes('EXPERIMENT_PREPARATION_PENDING'));
+
+    const interpreted = await post<PaperImplementationResultAnalysisRuntimeResult>(`${base}/runtime-slots/result-analysis-scenarios/run`, ready.interpretation_request!, 201);
+    assert.equal(interpreted.status, 'passed');
+    assert.equal(sends, 1);
+    const continuationPath = '/paper-implementation/scientific-continuations';
+    const continuationRequest = { implementation_project_id: fixture.project, validation_cycle_id: fixture.cycle, preparation_id: fixture.prepId };
+    const waiting = await post<{ status: string }>(continuationPath, continuationRequest, 200);
+    assert.equal(waiting.status, 'waiting_for_interpretation_review');
+    assert.equal(await fixture.closureRepository.isCycleClosed(fixture.cycle), false, 'ordinary continuation never accepts a research conclusion');
+    const proposal = interpreted.final_runtime_artifact!;
+    const stale = await http('POST', `/paper-implementation/validation-cycles/${fixture.cycle}/closure/v2`, {
+      expected_cycle_version: ready.expected_cycle_version, expected_closure_input_hash: `sha256:${'0'.repeat(64)}`,
+      closure_kind: 'scientific_evidence_assessed', accepted_proposal_id: proposal.runtime_artifact_id,
+      expected_proposal_hash: proposal.final_artifact_hash, idempotency_key: `stale:${fixture.cycle}` });
+    assert.equal(stale.statusCode, 409); assert.ok(stale.body.includes('CYCLE_CLOSURE_SCOPE_DRIFT'));
+    const closed = await post<{ closure: import('@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-evidence-v2-contracts').ValidationCycleClosureV2 }>(
+      `/paper-implementation/validation-cycles/${fixture.cycle}/closure/v2`, { expected_cycle_version: ready.expected_cycle_version,
+        expected_closure_input_hash: ready.expected_closure_watermark_hash, closure_kind: 'scientific_evidence_assessed',
+        accepted_proposal_id: proposal.runtime_artifact_id, expected_proposal_hash: proposal.final_artifact_hash, idempotency_key: `explicit-api-review:${fixture.cycle}` });
+    assert.equal(closed.closure.scientific_disposition, 'negative');
+    await fixture.relay().drainUntilIdle();
+    const packets = (await http('GET', `${base}/result-interpretation-packets`)).json<{ items: ResultInterpretationPacket[] }>();
+    const packet = packets.items[0]!;
+    const originalTrace = (await http('GET', `${base}/trace-manifests/${packet.trace_manifest_id}`)).json<TraceManifest>();
+    const lineage = structuredClone(originalTrace.lineage);
+    // Accepted research-context input; scientific claim support below is the actual native REU.
+    lineage.literature.literature_evidence_refs = [{ ref_type: 'literature_evidence', ref_id: 'accepted-design-context' }];
+    lineage.experiment.result_packet_refs = [{ ref_type: 'result_interpretation_packet', ref_id: packet.result_interpretation_packet_id, version_id: packet.packet_content_hash }];
+    const claimId = `claim-${fixture.cycle}`, dossierId = `dossier-${fixture.cycle}`;
+    const claimTrace = await post<TraceManifest>(`${base}/trace-manifests`, { target_ref: { ref_type: 'claim_candidate', ref_id: claimId }, lineage });
+    const statement = 'On the registered fixed test subset, the LoRA metric is lower than the base metric.';
+    const forbidden = packet.claim_implications.forbidden_overclaims;
+    const tracePacket = await post<ClaimTracePacket>(`${base}/claim-trace-packets`, {
+      claim_ref: { ref_type: 'claim_candidate', ref_id: claimId }, claim_statement: statement,
+      trace_manifest_id: claimTrace.trace_manifest_id, lineage,
+      challenge: { challenging_result_refs: [], counter_evidence_refs: [], unresolved_objections: [] },
+      scope: { dataset_scope: 'The fixed registered AG News test subset only.' },
+      boundary: { forbidden_overclaims: forbidden, claim_strength: 'moderate', human_confirmation_required: false },
+    });
+    const claim = await post<ClaimCandidate>(`${base}/claim-candidates`, { claim_candidate_id: claimId,
+      claim_type: 'empirical_finding', claim_statement: statement, claim_strength: 'moderate',
+      result_interpretation_packet_ids: [packet.result_interpretation_packet_id], support_refs: packet.source.run_evidence_refs,
+      scope: { population_scope: 'Registered subset', method_scope: 'Two fixed cells', dataset_scope: 'Pinned AG News',
+        metric_scope: 'Exact match ppm', negative_scope_notes: ['No support for improvement'], excluded_scope_notes: [] },
+      boundary: { rationale: 'Only the measured negative comparison.', forbidden_overclaims: forbidden,
+        hidden_counter_evidence_refs: [], required_followup_refs: [] },
+      trace_manifest_id: claimTrace.trace_manifest_id, claim_trace_packet_id: tracePacket.claim_trace_packet_id });
+    const dossierTrace = await post<TraceManifest>(`${base}/trace-manifests`, { target_ref: { ref_type: 'implementation_dossier', ref_id: dossierId }, lineage });
+    const gate = await post<TraceGateResult>(`${base}/trace-gates/evaluate`, { trace_manifest_id: dossierTrace.trace_manifest_id }, 200);
+    const authority = closed.closure.scientific_authority!;
+    const dossier = await post<ImplementationDossier>(`${base}/implementation-dossiers`, { dossier_id: dossierId,
+      dossier_status: 'ready_for_writing', result_interpretation_packet_ids: [packet.result_interpretation_packet_id],
+      claim_candidate_ids: [claim.claim_candidate_id], claim_trace_packet_ids: [tracePacket.claim_trace_packet_id],
+      closed_validation_cycle_snapshot_refs: [{ validation_cycle_id: fixture.cycle, closure_id: closed.closure.closure_id, closure_snapshot_hash: closed.closure.closure_snapshot_hash }],
+      experiment_section: { failed_run_refs: packet.source.failed_run_refs, inconclusive_run_refs: packet.source.inconclusive_run_refs,
+        negative_result_refs: [{ ref_type: 'scientific_comparison_fact', ref_id: authority.primary_comparison_fact_id, version_id: authority.primary_comparison_fact_hash }],
+        excluded_stale_or_invalidated_evidence_refs: packet.source.stale_or_invalidated_evidence_refs, experiment_limitations: ['One registered aggregate comparison; controlled providers.'] },
+      claim_section: { admitted_claim_refs: [{ ref_type: 'claim_candidate', ref_id: claimId }], rejected_claim_refs: [], forbidden_overclaims: forbidden, claim_ceiling: 'moderate' },
+      readiness: { readiness_gate_result_id: gate.gate_result_id, blocker_refs: [], warning_refs: [], readiness_notes: [] },
+      trace_manifest_id: dossierTrace.trace_manifest_id, projection_policy_version_id: 'writing@v1' });
+    const request = { scientific_delivery: { validation_cycle_id: fixture.cycle } };
+    const path = `${base}/implementation-dossiers/${dossier.dossier_id}/writing-entry-packets`;
+    const [created, concurrent] = await Promise.all([post<PaperImplementationWritingEntryPacket>(path, request), post<PaperImplementationWritingEntryPacket>(path, request)]);
+    assert.deepEqual(concurrent, created);
+    const delivery = created.packet_payload.scientific_delivery as unknown as ScientificWritingDelivery;
+    assert.ok(new Ajv({ strict: false }).compile(scientificWritingDeliverySchema)(delivery));
+    assert.deepEqual(delivery.rows.map((row) => [row.row_key, row.value, row.display_value, row.display_unit]), [
+      ['base-zero-shot', 700000, '70.0000', 'percent'], ['lora-r8', 600000, '60.0000', 'percent'], ['difference', -100000, '-10.0000', 'percentage_points'],
+    ]);
+    assert.deepEqual(delivery.dossier, dossier);
+    assert.equal(delivery.closure.scientific_disposition, 'negative');
+    assert.equal(delivery.comparison.comparison_fact_hash, authority.primary_comparison_fact_hash);
+    const report = (await fixture.scientificRepository.loadValidationByRunId(fixture.run.run_id))!.report;
+    assert.equal(delivery.validation_report_ref.ref_id, report.report_id);
+    assert.equal(delivery.validation_report_ref.version_id, report.validation_hash);
+    assert.equal(delivery.invocation.proposal_hash, proposal.final_artifact_hash);
+    for (const source of delivery.sources) {
+      const row = delivery.rows.find((item) => item.row_key === source.result.cell_key)!;
+      assert.equal(row.observation_refs[0]!.result_content_hash, source.result.content_hash);
+      assert.ok(source.manifest.ordered_observations.some((observation) => observation.value === row.value));
+      assert.equal(source.provider_result_locator, `result-manifest://${source.manifest.upstream.provider_result_manifest_hash}`);
+    }
+    const deliveryPath = `${base}/writing-entry-packets/${created.writing_entry_packet_id}/delivery`;
+    const json = await http('GET', deliveryPath); assert.equal(json.statusCode, 200); assert.deepEqual(json.json(), delivery);
+    const csv = await http('GET', `${deliveryPath}?format=csv`); assert.equal(csv.statusCode, 200);
+    assert.ok(csv.body.includes('"difference","-100000","ppm","-10.0000","percentage_points"'));
+    assert.equal((await http('POST', path, { scientific_delivery: { validation_cycle_id: fixture.cycle, value: 999999 } })).statusCode, 400);
+    const missing = await http('POST', path, { scientific_delivery: { validation_cycle_id: 'foreign-cycle' } });
+    assert.equal(missing.statusCode, 409); assert.ok(missing.body.includes('WRITING_CYCLE_NOT_IN_DOSSIER'));
+    assert.equal((await http('GET', deliveryPath.replace(fixture.project, 'foreign-project'))).statusCode, 404);
+    const replayed = await Promise.all([post<PaperImplementationWritingEntryPacket>(path, request), post<PaperImplementationWritingEntryPacket>(path, request)]);
+    replayed.forEach((replay) => assert.deepEqual(replay, created));
+    // A later native Run and changed authoring input cannot retarget the committed delivery.
+    const later = await readyScientificPreparation(prisma, { loraValue: 900000, projectId: fixture.project });
+    assert.notEqual(later.run.run_id, fixture.run.run_id);
+
+    const laterReady = (await later.handoff().read(later.project, later.cycle))!;
+    const laterPath = `${base}/runtime-slots/result-analysis-scenarios/run`;
+    loseResponse = true;
+    const ambiguous = await http('POST', laterPath, laterReady.interpretation_request!);
+    assert.equal(ambiguous.statusCode, 409); assert.ok(ambiguous.body.includes('SCIENTIFIC_INTERPRETATION_AMBIGUOUS_EXTERNAL_EFFECT'));
+    assert.equal((await http('POST', laterPath, laterReady.interpretation_request!)).statusCode, 409);
+    assert.equal(sends, 2, 'unknown external results never dispatch again through HTTP replay');
+    const ambiguousState = await http('GET', `${base}/scientific-state?validation_cycle_id=${later.cycle}&preparation_id=${later.prepId}`);
+    assert.equal(ambiguousState.statusCode, 200); assert.ok(ambiguousState.body.includes('AMBIGUOUS_EXTERNAL_EFFECT'));
+    await replacePreparationHead(prisma, later);
+    const stalePreparation = await http('GET', `${base}/scientific-state?validation_cycle_id=${later.cycle}&preparation_id=${later.prepId}`);
+    assert.equal(stalePreparation.statusCode, 409); assert.ok(stalePreparation.body.includes('PREPARATION_HEAD_DRIFT'));
+    await prisma.paperImplementationMotiveAssertion.update({ where: { id: fixture.intent.assertion_refs[0]!.ref_id }, data: { assertionText: 'Later authoring version' } });
+    enabled = false;
+    await app.close(); await getPrismaClient().$disconnect();
+    app = createApp(); origin = await app.listen({ port: 0, host: '127.0.0.1' });
+    assert.deepEqual(await post<PaperImplementationWritingEntryPacket>(path, request), created);
+    assert.equal((await http('GET', deliveryPath)).body, json.body);
+    assert.equal((await http('GET', `${deliveryPath}?format=csv`)).body, csv.body);
+    assert.deepEqual((await http('GET', `${base}/writing-entry-packets/${created.writing_entry_packet_id}`)).json(), created);
+    const disabled = await http('POST', path, { ...request, packet_payload: { new_projection: true } });
+    assert.equal(disabled.statusCode, 409); assert.ok(disabled.body.includes('EXPERIMENT_CONTINUITY_DISABLED'));
+    assert.deepEqual(await post<PaperImplementationResultAnalysisRuntimeResult>(`${base}/runtime-slots/result-analysis-scenarios/run`, ready.interpretation_request!), interpreted);
+    // Fresh OS process: reconstruct the backend and caller without inherited JS services or caches.
+    const script = `
+      import {buildApp} from './src/app.ts';
+      import {getPrismaClient} from './src/repositories/prisma/prisma-client.ts';
+      const app=buildApp({backgroundWorkEnabled:false,paperImplementationExperimentContinuityEnabled:()=>false,
+        paperImplementationExperimentV2AdmissionEnabled:()=>true,experimentFoundationV2AssetAuthoringEnabled:()=>true,
+        paperImplementationExperimentV2CutoverCommitted:()=>true,paperImplementationValidationCycleClosureV2Enabled:()=>true,
+        experimentFoundationV2ScientificValidationEnabled:()=>true});
+      try { const origin=await app.listen({port:0,host:'127.0.0.1'}); const results=[];
+        for (const command of JSON.parse(process.argv[1])) {
+          const response=await fetch(origin+command.path,{method:command.method,
+            ...(command.payload?{headers:{'content-type':'application/json'},body:JSON.stringify(command.payload)}:{})});
+          results.push({status:response.status,body:await response.text()});
+        }
+        console.log(JSON.stringify(results));
+      } finally {await app.close();await getPrismaClient().$disconnect();}
+    `;
+    const beforeRestart = { counts: await stateCounts(), sends, tokens: fixture.hf.tokenReads, creates: fixture.hf.createCount };
+    const child = await promisify(execFile)(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', script, JSON.stringify([
+      { method: 'GET', path: deliveryPath }, { method: 'GET', path: `${deliveryPath}?format=csv` }, { method: 'POST', path, payload: request },
+    ])], { timeout: 30000, maxBuffer: 2_000_000 });
+    const restarted = JSON.parse(child.stdout) as Array<{ status: number; body: string }>;
+    assert.equal(restarted[0]!.status, 200); assert.equal(restarted[0]!.body, json.body);
+    assert.equal(restarted[1]!.status, 200); assert.equal(restarted[1]!.body, csv.body);
+    assert.equal(restarted[2]!.status, 201); assert.deepEqual(JSON.parse(restarted[2]!.body), created);
+    assert.deepEqual({ counts: await stateCounts(), sends, tokens: fixture.hf.tokenReads, creates: fixture.hf.createCount }, beforeRestart);
+    assert.equal(sends, 2); assert.equal(fixture.hf.createCount, 2);
+    assert.equal(await prisma.paperImplementationWritingEntryPacket.count({ where: { implementationProjectId: fixture.project } }), 1);
+    assert.equal(await prisma.paperImplementationValidationCycleClosureV2.count({ where: { validationCycleId: fixture.cycle } }), 1);
+    assert.equal(await prisma.paperImplementationRunEvidenceUnitV2.count({ where: { validationCycleId: fixture.cycle } }), 1);
+  } finally {
+    await app?.close(); await getPrismaClient().$disconnect(); await prisma.$disconnect();
+    keys.forEach((key, i) => { if (saved[i] === undefined) delete process.env[key]; else process.env[key] = saved[i]; });
+  }
+});

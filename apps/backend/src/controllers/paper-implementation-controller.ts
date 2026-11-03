@@ -1,3 +1,4 @@
+import { readScientificWritingDelivery, scientificWritingDeliveryCsv } from '../services/paper-implementation-writing-delivery-service.js';
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type { PaperImplementationTopicContextService } from '../services/paper-implementation-topic-context-service.js';
 import type {
@@ -305,6 +306,17 @@ export class PaperImplementationController {
     } catch (error) {
       return handleError(reply, error);
     }
+  };
+
+  inspectScientificState = async (
+    request: FastifyRequest<{ Params: { implementation_project_id: string };
+      Querystring: Omit<CreatePaperImplementationScientificContinuationRequest, 'implementation_project_id'> }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      return reply.send(await this.requireScientificContinuation().inspect({ ...request.query,
+        implementation_project_id: request.params.implementation_project_id }));
+    } catch (error) { return handleError(reply, error); }
   };
 
   continueScientificDossier = async (
@@ -1560,6 +1572,24 @@ export class PaperImplementationController {
     } catch (error) {
       return handleError(reply, error);
     }
+  };
+
+  getWritingEntryPacket = async (
+    request: ParamsRequest<{ implementation_project_id: string; writing_entry_packet_id: string }>, reply: FastifyReply,
+  ) => {
+    try { return reply.send(await this.resultClaimDossier.getWritingEntryPacket(request.params.implementation_project_id, request.params.writing_entry_packet_id)); }
+    catch (error) { return handleError(reply, error); }
+  };
+
+  getWritingDelivery = async (
+    request: FastifyRequest<{ Params: { implementation_project_id: string; writing_entry_packet_id: string }; Querystring: { format?: 'json' | 'csv' } }>, reply: FastifyReply,
+  ) => {
+    try {
+      const packet = await this.resultClaimDossier.getWritingEntryPacket(request.params.implementation_project_id, request.params.writing_entry_packet_id);
+      const delivery = readScientificWritingDelivery(packet);
+      if (request.query.format === 'csv') return reply.type('text/csv; charset=utf-8').send(scientificWritingDeliveryCsv(delivery));
+      return reply.send(delivery);
+    } catch (error) { return handleError(reply, error); }
   };
 
   listWritingEntryPackets = async (

@@ -9,7 +9,7 @@
 - 规范 API 的只读阶段/阻塞/下一动作与证据追溯，以及固定 WritingEntryPacket、数字表和来源清单的确定性交付，供后续统一 UI 消费。
 
 ### Out of scope
-- 用户明确先不做 UI、后续统一设计。本任务不做界面、HTML mock、renderer 接入、桌面构建或客户端走查；这些不再作为本任务开工或完成的前置。收窄后的路线重置 Authorized boundary 为 none，本轮只改规划，不实施源码、named-local 部署或真实 LLM/HF 调用。
+- 用户明确先不做 UI、后续统一设计。本任务不做界面、HTML mock、renderer 接入、桌面构建或客户端走查；这些不再作为本任务开工或完成的前置。用户随后明确授权实施 through phase 4；本轮仅做后端/API，不部署 named-local、不产生真实 LLM/HF 费用。
 - 通用工作流引擎、第二套进度数据库、多供应商、自动超参搜索、多节点训练、任意规模实验设计、Hub 资产市场与完整写作/出图系统。
 - 改写 PI 的科学结论语义、绕过人工研究审阅、导入手工/外部运行数值作为科学证据，或将 HF 预算解释为新的 LLM 执行授权。
 - 接管 T-154 原有真实供应商验收、预算账本、传输层或既定部署确认。
@@ -34,8 +34,9 @@
 | Phase 1 收口与开工 | 继续规划 / 从首个可执行阶段开始 | 提交已确认 Phase 1 收口，从 Phase 2 开始实施 | decided | User, 2026-11-02 | 用户“确认这版第一阶段收口，提交文档，然后按计划开始实施” | Phase 2 可实施；不推断 named-local、HF/LLM 费用或 UI mock 的额外授权。 |
 | Phase 3 的解释触发 | 普通继续/后台自动花费 / 显式既有 ResultAnalysis 执行命令 | 普通继续只准备权威上下文；复用现有 scientific ResultAnalysis POST 显式执行一次，HF intent 不授予 LLM 权限 | decided | User, 2026-11-02 | 用户对这两项收敛点及规划提交回复“确认”；HF standing ledger 与 PI token/context gate 分离 | 不另建持续 LLM 预算账本；新模式覆盖该 preparation 的直达 runtime 入口，不能靠换 run ID 绕过回执。 |
 | 新解释模式的实际发送上限 | 延用多层技术重试 / 每次显式命令最多一次 provider 请求 | 首版最多一次实际请求；取消 runtime/gateway 重试和 fetch→curl 隐式再发，只恢复已落库响应后的本地步骤 | decided | User, 2026-11-02 | 用户对这两项收敛点及规划提交回复“确认”；源码已核对三层可能再发送的路径 | 限制只作用于 T-156 新科学解释模式；歧义停留，新的收费尝试须明确区分并重新授权。 |
-| Phase 4 产品交付边界 | 当前阶段同时做 UI / 先闭合后端与 API，UI 统一设计 | T-156 负责规范 API、固定写作交付和逐数字追溯；UI/mock/客户端操作入口排除 | decided | User, 2026-11-03 | 用户最新指令“先不做UI，后面UI会统一设计”，取代 `8391796f` 的客户端/mock 范围 | 保留 Human 与科学门、固定来源和恢复要求；不再要求客户端按钮或禁止 HTTP 验收。路线发生实质收窄，实施授权重置为 none。 |
+| Phase 4 产品交付边界 | 当前阶段同时做 UI / 先闭合后端与 API，UI 统一设计 | T-156 负责规范 API、固定写作交付和逐数字追溯；UI/mock/客户端操作入口排除 | decided | User, 2026-11-03 | 用户最新指令“先不做UI，后面UI会统一设计”，取代 `8391796f` 的客户端/mock 范围 | 保留 Human 与科学门、固定来源和恢复要求；不再要求客户端按钮或禁止 HTTP 验收。路线收窄时先重置实施授权；随后用户明确授权 through phase 4。 |
 | Phase 4 与真实验收的分工 | 等待统一 UI / 无 UI 的受控 API 验证先行 | Phase 4 用实际 HTTP 入口、隔离持久化后端与受控 provider；Phase 5 用真实 HF API 及 named-local 验收 | decided | User, 2026-11-03 | 同上，结合已确认的 Phase 4/5 真实运行分工 | 两阶段均不等待统一 UI；T-154 原供应商/部署验收仍由其唯一持有，受控结果不冒充真实科学证据。 |
+| Phase 4 后端/API 开工 | 仅规划 / 实施第四阶段 | 按调整后的 4A/4B/4C 实施并在验证通过后提交；不做 UI | decided | User, 2026-11-03 | 用户明确“开始实施 T-156 第四阶段，只做后端/API、固定写作交付和证据追溯，不做 UI，验证通过后提交” | Authorized boundary 更新为 through phase 4；不授权 Phase 5、真实费用或 named-local 部署。 |
 
 ### Assumptions
 
@@ -133,11 +134,11 @@
   2. **4B — Fixed writing delivery**：补齐 owner-backed 数字表/来源清单及固定交付 API；保留不可变身份和版本，拒绝来源替换。
   3. **4C — Qualify the API path and recovery**：用实际 HTTP 入口与隔离持久化证明完整路径、重启/重放、关键拒绝、无副作用查询及旧交付不漂移。
 - Affected boundaries / entry points: 后端准备/科学 continuation/handoff、原 Closure/Claim/Dossier/WritingEntryPacket 服务、owner-backed trace/固定导出、必要 shared/HTTP 契约；不改 desktop/UI、样式或生产 Prompt/模型路由。
-- Dependencies: Phase 3 已完成；用户明确 UI 后续统一设计，本次路线不需要 HTML mock/客户端构建或 T-154 原真实验收。Implementation authorization 重置为 none，后续开工仍需明确实施请求；不触碰 named-local 或真实费用。
+- Dependencies: Phase 3 已完成；用户明确 UI 后续统一设计，本次路线不需要 HTML mock/客户端构建或 T-154 原真实验收。用户现已授权实施至 Phase 4；不触碰 named-local 或真实费用。
 - Exit criteria: `pi-writing-api-delivery` 的五项标准全部通过：完整 HTTP 路径、只读与恢复、关键拒绝、固定交付/取数、科学语义。不以仅存 payload 或预置完成 Packet 证明闭环；实际 HTTP/数据库记录、配置和基线明确。受控结果不计为真实 HF 或论文结论证据；客户端未验收不能标成通过。
 - Verification: `pi-writing-api-delivery`，对应 A6 及受影响的 A8；原 `pi-writing-client-walk` 因 UI 明确出范围而撤出本任务，不是通过或简单更名为 API 通过。
 - Recovery: 关闭新增组合效果后保留历史查询/固定交付和既有取消、原回执恢复能力；缺失或不匹配来源明确阻断新交付，不回退 legacy scientific writer。
-- Planning result: 本次按用户“先不做UI，后面UI会统一设计”修订规划，保留研究接受链与逐数字取数链，移除 UI 前置；未实施、未执行新 API 验收，A6/A8 保持开放。
+- Result: 4A/4B/4C 已实现并通过 `pi-writing-api-delivery`；实际 HTTP 的负结果闭环、精确范围拒绝、只读零效果、并发交付、同项目后续 Run/新 head 与独立进程重启重放均验证。A6 关闭；A8 的源码/shared/HTTP/文档部分通过，仍随 Phase 5 的 named-local 配对部署/全任务收敛保持开放。无 UI、真实费用或目标环境改动。
 
 ### Phase 5 — Real integrated acceptance and convergence (provisional)
 - Outcome: 在 named-local 通过规范 API，用真实 HF 结果证明新增准备/接续链到 WritingEntryPacket 可用，核对部署并收敛文档；不等待统一 UI。
@@ -150,11 +151,11 @@
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: none
+- Authorized boundary: through phase 4
 - [x] Decisions: 用户明确当前不做 UI、后续统一设计；T-156 按后端/API、固定交付和来源链收敛，真实运行/目标环境仍属 Phase 5。
 - [x] Design: 只读查询与有副作用命令分离，复用原生 owner/回执、固定写作包和 observation/comparison fact；不需要当前任务的 UI/mock 或新工作流权威。
 - [x] Route: Phase 3 已完成；Phase 4 按 4A 契约/只读追溯、4B 固定交付、4C API 集成/恢复推进；Phase 5 继续 provisional，不依赖统一 UI。
-- [x] Verification: 新 `pi-writing-api-delivery` 证明后端/API 而非客户端，尚未执行；T-154 原真实验收保持唯一 owner。旧 UI 走查未通过，也不作为本任务前置。
+- [x] Verification: 新 `pi-writing-api-delivery` 的受控 HTTP/native PostgreSQL 验证已通过；T-154 原真实验收保持唯一 owner。旧 UI 走查未通过，也不作为本任务前置。
 
 ## Risks and recovery
 
@@ -170,4 +171,4 @@
 
 - Review: 检查用户路径、来源映射、跨事务恢复和费用/研究权威边界；只运行影响范围对应的检查。
 - Record update: 状态、当前阶段、架构、验证结果与基线、T-043/T-154 交换边界同步更新；历史未实现边界只有在实现并验证后才标注被取代。
-- Checkpoint: Phase 2/3 实现及质量证据保持原基线。`8391796f` 的 Phase 4 UI/mock 路线被用户最新“先不做UI，后面UI会统一设计”取代；本轮仅修订后端/API 范围与证据验收，当前 kickoff ready、Authorized boundary none。下一步在另行请求实施后开展 4A；不制作 UI/mock，不构建、不真实运行或部署。
+- Checkpoint: Phase 4 后端/API、固定 JSON/CSV 和证据追溯已完成实现、独立只读复核及隔离验证；通过后提交，不包含外部 T-158/hub 草稿。`pi-writing-api-delivery` 关闭；旧 UI/mock/client-walk 因用户排除范围而撤出，仍不是客户端通过。当前 kickoff ready、Authorized boundary through phase 4；下一步仅对齐 Phase 5 的真实 HF/目标环境条件，未授权其执行。T-154 两项原验收未通过，仍为 Phase 5 依赖。

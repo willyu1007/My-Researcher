@@ -109,6 +109,7 @@ export const EXPERIMENT_V2_HASH_PROFILES = Object.freeze([
   'pi-cycle-closure-watermark-json@v1',
   'pi-cycle-closure-json@v1',
   'pi-result-interpretation-packet-json@v2',
+  'pi-scientific-writing-json@v1',
   'm0-sci-p5-execution-package-json@v3',
   'm0-sci-p5-control-plane-session-policy-json@v1',
   'm0-sci-p5-credential-qualification-json@v1',

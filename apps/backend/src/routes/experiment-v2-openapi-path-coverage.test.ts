@@ -23,6 +23,8 @@ const COVERED_V2_MARKERS = [
   '/experiment-lineage',
   '/revision-history',
   '/available-actions',
+  '/scientific-state',
+  '/writing-entry-packets',
 ] as const;
 
 function isCoveredServedRoute(routePath: string): boolean {

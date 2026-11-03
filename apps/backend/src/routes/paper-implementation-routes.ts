@@ -1,3 +1,4 @@
+import { Ajv } from 'ajv';
 import type { FastifyInstance } from 'fastify';
 import {
   bootstrapImplementationProjectRequestSchema,
@@ -102,6 +103,8 @@ import {
   legacyExperimentMutationOnRequest,
   type LegacyExperimentMutationRouteOptions,
 } from './experiment-v2-cutover-guard.js';
+
+const validateWritingCommand = new Ajv({ strict: false, removeAdditional: false }).compile(createWritingEntryPacketRequestSchema);
 
 const stringId = { type: 'string', minLength: 1 } as const;
 
@@ -214,6 +217,12 @@ export async function registerPaperImplementationRoutes(
   options: PaperImplementationRouteOptions = {},
 ): Promise<void> {
   const legacyMutationOnRequest = legacyExperimentMutationOnRequest(options);
+
+  fastify.get('/paper-implementation/projects/:implementation_project_id/scientific-state', {
+    schema: { ...implementationProjectParams, querystring: { type: 'object', additionalProperties: false,
+      properties: { validation_cycle_id: { type: 'string', minLength: 1 },
+        experiment_branch_id: { type: 'string', minLength: 1 }, preparation_id: { type: 'string', minLength: 1 } } } },
+  }, controller.inspectScientificState);
 
   fastify.post(
     '/paper-implementation/projects/bootstrap',
@@ -1096,9 +1105,21 @@ export async function registerPaperImplementationRoutes(
         ...implementationDossierParams,
         body: createWritingEntryPacketRequestSchema,
       },
+      preValidation: async (request, reply) => {
+        if (!validateWritingCommand(request.body)) return reply.status(400).send({ error: { code: 'INVALID_PAYLOAD', message: 'Writing projection command contains invalid or unknown fields.' } });
+      },
     },
     controller.createWritingEntryPacket,
   );
+  const writingEntryPacketParams = { params: { type: 'object', additionalProperties: false,
+    required: ['implementation_project_id', 'writing_entry_packet_id'], properties: {
+      implementation_project_id: { type: 'string', minLength: 1 }, writing_entry_packet_id: { type: 'string', minLength: 1 },
+    } } } as const;
+  fastify.get('/paper-implementation/projects/:implementation_project_id/writing-entry-packets/:writing_entry_packet_id',
+    { schema: writingEntryPacketParams }, controller.getWritingEntryPacket);
+  fastify.get('/paper-implementation/projects/:implementation_project_id/writing-entry-packets/:writing_entry_packet_id/delivery',
+    { schema: { ...writingEntryPacketParams, querystring: { type: 'object', additionalProperties: false,
+      properties: { format: { enum: ['json', 'csv'] } } } } }, controller.getWritingDelivery);
   fastify.get(
     '/paper-implementation/projects/:implementation_project_id/writing-entry-packets',
     { schema: implementationProjectParams },

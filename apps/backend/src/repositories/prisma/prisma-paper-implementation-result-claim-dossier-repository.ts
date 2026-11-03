@@ -528,6 +528,22 @@ PaperImplementationTerminalPacketRecoveryV1Repository {
     return toWritingEntryPacket(row);
   }
 
+  async materializeWritingEntryPacket(packet: PaperImplementationWritingEntryPacket): Promise<PaperImplementationWritingEntryPacket> {
+    try { return await this.createWritingEntryPacket(packet); }
+    catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const existing = await this.findWritingEntryPacketById(packet.implementation_project_id, packet.writing_entry_packet_id);
+        if (existing) return existing;
+      }
+      throw error;
+    }
+  }
+
+  async findWritingEntryPacketById(projectId: string, packetId: string): Promise<PaperImplementationWritingEntryPacket | null> {
+    const row = await this.prisma.paperImplementationWritingEntryPacket.findFirst({ where: { id: packetId, implementationProjectId: projectId } });
+    return row ? toWritingEntryPacket(row) : null;
+  }
+
   async listWritingEntryPackets(
     implementationProjectId: string,
   ): Promise<PaperImplementationWritingEntryPacket[]> {

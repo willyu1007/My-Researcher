@@ -195,6 +195,16 @@ implements PaperImplementationResultClaimDossierRepository {
     return structuredClone(packet);
   }
 
+  async materializeWritingEntryPacket(packet: PaperImplementationWritingEntryPacket): Promise<PaperImplementationWritingEntryPacket> {
+    const existing = this.writingEntryPackets.get(packet.writing_entry_packet_id);
+    return existing ? structuredClone(existing) : this.createWritingEntryPacket(packet);
+  }
+
+  async findWritingEntryPacketById(projectId: string, packetId: string): Promise<PaperImplementationWritingEntryPacket | null> {
+    const packet = this.writingEntryPackets.get(packetId);
+    return packet?.implementation_project_id === projectId ? structuredClone(packet) : null;
+  }
+
   async listWritingEntryPackets(
     implementationProjectId: string,
   ): Promise<PaperImplementationWritingEntryPacket[]> {

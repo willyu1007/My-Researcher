@@ -338,6 +338,8 @@ export interface PaperImplementationWritingEntryPacket {
 }
 
 export interface CreateWritingEntryPacketRequest {
+  /** Exact closed Cycle only; scientific numbers are always server-derived. */
+  scientific_delivery?: { validation_cycle_id: string };
   projection_policy_version_id?: string | null;
   writing_target_ref?: TopicSelectionFunctionalRef | null;
   packet_payload?: Record<string, unknown>;
@@ -886,6 +888,8 @@ export const createWritingEntryPacketRequestSchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
+    scientific_delivery: { type: 'object', additionalProperties: false, required: ['validation_cycle_id'],
+      properties: { validation_cycle_id: stringId } },
     projection_policy_version_id: nullableStringId,
     writing_target_ref: nullableFunctionalRef,
     packet_payload: objectPayload,

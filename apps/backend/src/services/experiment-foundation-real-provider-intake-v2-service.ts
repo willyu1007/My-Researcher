@@ -126,7 +126,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
   }
 
   /** Read-only projection of the same exact tuple and standing budget gates used by intake. */
-  async inspectStart(runId: string): Promise<{ available: boolean; reason_code: string | null }> {
+  async inspectStart(runId: string, options: { readOnly?: boolean } = {}): Promise<{ available: boolean; reason_code: string | null }> {
     if (!this.intakeEnabled()) return { available: false, reason_code: 'EF_V2_REAL_PROVIDER_INTAKE_DISABLED' };
     try {
       const prerequisite = await this.repository.resolveRealProviderRunPrerequisite(runId);
@@ -145,6 +145,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       if (!cells.length) throw intakeError('EXECUTION_ATTEMPT_STATE_CONFLICT', 'No unexecuted cells.');
       for (const cell of cells) {
         const flavor = cell.task_spec.resource_snapshot.execution_flavor ?? 'cpu-basic';
+        if (options.readOnly) return { available: false, reason_code: 'EXECUTION_FLAVOR_PRICE_RECHECK_REQUIRED' };
         const price = flavor ? await this.priceSource(flavor) : null;
         if (!flavor || price == null) throw intakeError('EXECUTION_FLAVOR_PRICE_UNKNOWN', 'Price missing.');
         const result = evaluateExecutionAuthorizationAdmissionV2({ authorization, usage: projected,

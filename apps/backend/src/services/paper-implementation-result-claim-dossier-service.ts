@@ -1,3 +1,5 @@
+import { serverHashExperimentV2SemanticContent } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
+import { readScientificWritingDelivery, type PaperImplementationWritingDeliveryService } from './paper-implementation-writing-delivery-service.js';
 import crypto from 'node:crypto';
 
 import {
@@ -87,6 +89,7 @@ export type PaperImplementationResultClaimDossierServiceOptions = {
   feedbackRecorder: PaperImplementationResultClaimDossierFeedbackRecorder;
   closedCycleSnapshotReader: PaperImplementationClosedCycleSnapshotReader;
   closedPacketViewReader: PaperImplementationClosedInterpretationPacketViewReader;
+  writingDelivery?: PaperImplementationWritingDeliveryService | null;
   idFactory?: IdFactory;
   now?: () => string;
 };
@@ -174,6 +177,7 @@ export class PaperImplementationResultClaimDossierService {
   private readonly feedbackRecorder: PaperImplementationResultClaimDossierFeedbackRecorder;
   private readonly closedCycleSnapshotReader: PaperImplementationClosedCycleSnapshotReader;
   private readonly closedPacketViewReader: PaperImplementationClosedInterpretationPacketViewReader;
+  private readonly writingDelivery: PaperImplementationWritingDeliveryService | null;
   private readonly idFactory: IdFactory;
   private readonly now: () => string;
 
@@ -186,6 +190,7 @@ export class PaperImplementationResultClaimDossierService {
     this.feedbackRecorder = options.feedbackRecorder;
     this.closedCycleSnapshotReader = options.closedCycleSnapshotReader;
     this.closedPacketViewReader = options.closedPacketViewReader;
+    this.writingDelivery = options.writingDelivery ?? null;
     this.idFactory = options.idFactory ?? ((prefix) => `${prefix}_${crypto.randomUUID()}`);
     this.now = options.now ?? (() => new Date().toISOString());
   }
@@ -406,8 +411,21 @@ export class PaperImplementationResultClaimDossierService {
     dossierId: string,
     request: CreateWritingEntryPacketRequest,
   ): Promise<PaperImplementationWritingEntryPacket> {
+    // Command identity depends on the requested frozen dossier and normalized input, never the live head.
+    const dossier = await this.requireDossier(implementationProjectId, dossierId);
+    const commandHash = request.scientific_delivery ? serverHashExperimentV2SemanticContent({
+      record_kind: 'PaperImplementationScientificWritingCommand', schema_version: 'v1', hash_profile: 'pi-scientific-writing-json@v1',
+      content: { implementation_project_id: implementationProjectId, dossier_id: dossierId, dossier_version: dossier.dossier_version,
+        dossier_hash: dossier.dossier_hash, scientific_delivery: request.scientific_delivery,
+        projection_policy_version_id: request.projection_policy_version_id ?? null, writing_target_ref: request.writing_target_ref ?? null,
+        projection_payload: request.packet_payload ?? {}, created_by: request.created_by ?? 'system' },
+    }) : null;
+    const packetId = commandHash ? `writing_entry_packet_${commandHash.slice(7)}` : this.idFactory('writing_entry_packet');
+    if (commandHash) {
+      const existing = await this.resultClaimRepository.findWritingEntryPacketById(implementationProjectId, packetId);
+      if (existing) { readScientificWritingDelivery(existing); return existing; }
+    }
     const project = await this.requireActiveProject(implementationProjectId);
-    const dossier = await this.requireDossier(project.implementation_project_id, dossierId);
     if (dossier.dossier_status !== 'ready_for_writing') {
       throw new AppError(
         409,
@@ -441,7 +459,7 @@ export class PaperImplementationResultClaimDossierService {
     }
     const createdAt = this.now();
     const packet: PaperImplementationWritingEntryPacket = {
-      writing_entry_packet_id: this.idFactory('writing_entry_packet'),
+      writing_entry_packet_id: packetId,
       implementation_project_id: project.implementation_project_id,
       dossier_id: dossier.dossier_id,
       dossier_version: dossier.dossier_version,
@@ -464,7 +482,20 @@ export class PaperImplementationResultClaimDossierService {
       created_by: request.created_by ?? 'system',
       created_at: createdAt,
     };
-    return this.resultClaimRepository.createWritingEntryPacket(packet);
+    if (!request.scientific_delivery) return this.resultClaimRepository.createWritingEntryPacket(packet);
+    if (!this.writingDelivery) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Scientific writing delivery requires the durable scientific composition.');
+    packet.packet_payload.scientific_delivery = await this.writingDelivery.assemble(packetId, dossier, request.scientific_delivery.validation_cycle_id);
+    const stored = await this.resultClaimRepository.materializeWritingEntryPacket(packet);
+    if (readScientificWritingDelivery(stored).content_hash !== readScientificWritingDelivery(packet).content_hash) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Writing delivery identity already has different immutable content.');
+    }
+    return stored;
+  }
+
+  async getWritingEntryPacket(projectId: string, packetId: string): Promise<PaperImplementationWritingEntryPacket> {
+    const packet = await this.resultClaimRepository.findWritingEntryPacketById(projectId, packetId);
+    if (!packet) throw new AppError(404, 'NOT_FOUND', `WritingEntryPacket ${packetId} not found in this project.`);
+    return packet;
   }
 
   async listWritingEntryPackets(

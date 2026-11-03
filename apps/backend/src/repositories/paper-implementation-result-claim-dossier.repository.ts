@@ -119,6 +119,11 @@ export interface PaperImplementationResultClaimDossierRepository {
     packet: PaperImplementationWritingEntryPacket,
   ): Promise<PaperImplementationWritingEntryPacket>;
 
+  /** Insert an immutable deterministic projection, or return the original on replay. */
+  materializeWritingEntryPacket(packet: PaperImplementationWritingEntryPacket): Promise<PaperImplementationWritingEntryPacket>;
+
+  findWritingEntryPacketById(implementationProjectId: string, packetId: string): Promise<PaperImplementationWritingEntryPacket | null>;
+
   listWritingEntryPackets(
     implementationProjectId: string,
   ): Promise<PaperImplementationWritingEntryPacket[]>;

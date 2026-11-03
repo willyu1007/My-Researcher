@@ -42,7 +42,7 @@ export interface PaperImplementationScientificContinuationOwnerStateReaderOption
     'loadSourceBoundRunResults' | 'loadValidationByRunId'
   >;
   supportsEnvelope?: (bundle: NonNullable<Awaited<ReturnType<PaperImplementationExperimentSpineV2Repository['findRevisionBundle']>>>) => Promise<boolean>;
-  executionCapability?: (runId: string) => Promise<{ available: boolean; reason_code: string | null }>;
+  executionCapability?: (runId: string, readOnly?: boolean) => Promise<{ available: boolean; reason_code: string | null }>;
   closureReader: PaperImplementationExactClosureReader;
   resultClaimDossierRepository: Pick<
     PaperImplementationResultClaimDossierRepository,
@@ -102,7 +102,7 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
 
   async read(
     implementationProjectId: string,
-    selection?: { validation_cycle_id?: string; experiment_branch_id?: string },
+    selection?: { validation_cycle_id?: string; experiment_branch_id?: string; read_only?: boolean },
   ): Promise<PaperImplementationScientificContinuationOwnerState> {
     const project = await this.options.projectRepository.findProjectById(implementationProjectId);
     if (!project) return emptyOwnerState(implementationProjectId);
@@ -161,6 +161,7 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
       selection?.experiment_branch_id ? 1 : cycleLineage?.branches.length ?? 0,
       selectedBranch,
       revisionBundle,
+      selection?.read_only ?? false,
     );
     const closure = selectedCycle
       ? await this.options.closureReader.findStoredClosureByCycle(
@@ -234,6 +235,7 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
     revisionBundle: Awaited<
       ReturnType<PaperImplementationExperimentSpineV2Repository['findRevisionBundle']>
     >,
+    readOnly = false,
   ): Promise<ScientificContinuationExperimentState | null> {
     if (admittedBranchCount === 0 || !branch) return null;
 
@@ -277,7 +279,7 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
         ? await this.options.supportsEnvelope?.(revisionBundle) ?? true
         : supportsCurrentScientificEnvelope(revisionBundle),
       execution_capability: headRun && !realAttempts.length && this.options.executionCapability
-        ? await this.options.executionCapability(headRun.run_id) : undefined,
+        ? await this.options.executionCapability(headRun.run_id, readOnly) : undefined,
       run_id: headRun?.run_id ?? null,
       cell_count: headRun?.cells.length ?? revisionBundle?.cells.length ?? 0,
       attempt_count: realAttempts.length,
