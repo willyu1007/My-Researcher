@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5 plan confirmed. Phase 4 acceptance is complete.
-- Next step: 5A readiness review of the candidate baseline, T-154 evidence, HF materials, budgets, business inputs and deployment prerequisites. Deployment, flag changes and real HF/LLM execution await separate authorization. Authorized boundary remains through phase 4.
+- Current phase: Phase 5A initial read-only review recorded. Readiness gaps remain open.
+- Next step: Complete the 5A input and authorization gaps listed in verification.md, including T-154 evidence applicability, pinned HF materials and the named-local deployment checklist. Deployment, flag changes and real HF/LLM execution await separate authorization. Authorized boundary remains through phase 4.
 - Blocker: none
 
 ## Done when

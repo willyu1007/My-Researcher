@@ -182,6 +182,36 @@ Environment closeout: verified the owned container label/nonce and live database
 - `integrated-hf-preparation-to-writing` — Phase 5，A7；证明 named-local 的新增准备/接续 API 链以真实 HF 结果到固定 WritingEntryPacket，可完整回溯接受设计与封存输出，并完成增量重放和决定性恢复。Evidence: 后端/契约/配置基线、用户/项目/Run/结果/交付身份、实际 HTTP 与 provider/数据库记录；不要求正向研究结果，也不声称客户端通过。Condition: T-154 原两个验收项已实际通过并适用于候选基线、Phase 4 完成、本任务真实运行/费用及 named-local 授权和 HF 材料具备；不等待统一 UI。Owner: T-156；原 HF 供应商验证只依赖 T-154，不重复持有。
 - `named-local-continuity-deploy-confirmation` — Phase 5，A7/A8；确认本任务新增后端/shared/HTTP、配置与必要迁移在 named-local 配对部署，验证恢复/关停；不重复 T-154 的原部署项。Evidence: candidate HEAD、契约/配置/schema 配对及回滚边界；Condition: 实施完成并取得 named-local 部署授权后在既有环境执行，不要求新 UI；Owner: T-156。当前没有后续任务接管，本项在本任务完成前必须关闭。
 
+## Phase 5A readiness record — 2026-11-04
+
+Initial read-only review recorded. Candidate `main@4591c1f7` carries Phase 4 code and acceptance at `04740f25`. The intervening commits are task documentation. The candidate identifies repository source. Runtime deployment has its own read-back requirement.
+
+| Check | Observed | Gap |
+|---|---|---|
+| T-154 dependency | `real-canary-acceptance` and `named-local-deploy-confirmation` remain open in T-154. | Obtain actual passing evidence from T-154 and compare its provider, schema and configuration baseline with the candidate. |
+| Database | Read-only session on the configured loopback PostgreSQL target, database `postgres`, schema `my_researcher_dev`. PostgreSQL 17.7 and installed pgvector 0.8.1. 82 of 86 repository migrations applied, zero unfinished entries and no database-only migrations. | Four pending migrations listed below. Backup and restore procedure still to be verified. |
+| Runtime configuration | Checked local file: cutover true, PI admission false, continuity and HF intake unset. Repository strategy falls back to the Prisma title-card setting for PI/EF. Configured port 3000 had no listener. | Verify the candidate process, effective settings and actual durable PI/EF composition after authorized deployment. |
+| HF access | Checked local config, shell and default token location. No token reference/value or configured output repo was found in those locations. | Account resources and permissions remain unverified. Establish secret reference and output repo, then verify scope and available credits under the approved access boundary. |
+| Business scope | Aggregate read-back found four admitted Cycles under active projects. | Choose one eligible project/Cycle/assertion/design tuple, verify currentness and source binding, then obtain the applicable Human confirmation. |
+
+The candidate materials below separate repository facts from inputs that require a choice or external evidence.
+
+| Material | Read-only verification available | Input or authorization needed |
+|---|---|---|
+| Dataset and model | Templates name `fancyzhx/ag_news` and `Qwen/Qwen2.5-0.5B-Instruct`. Verify supplied pins and compute the train/test shard manifests from the pinned bytes. | Exact commits and agreed data-use policy. If pins or bytes are sourced externally, verify them within the permitted access scope. |
+| Code and container | Workload and authority files are versioned in the candidate. Compare the published code commit with those files and check the image digest and platform. Local `requirements.lock` SHA-256 matches the bundle at `fb71bcc0e6cd683c147b48302abf011e9eaa0c53c4a361345efb0676f860d205`. | HF code repo ID and published commit, compatible image digest, or authorization to publish the candidate workload if needed. |
+| Identity and output | Check the namespace, output repo type/privacy and effective input/output scopes when the account and access are available. | Personal namespace, credential reference supplied through the approved secret path, and an existing private output dataset repo ID. |
+| Execution envelope | Checked-in WorkOrder suggests `t4-small` and 3,600 seconds. Use execution-time pricing to calculate the reservation and compare it with the ledger. | HF spending ceiling, allowed flavor, timeout, concurrency, expiry and separate authorization for the single real ResultAnalysis call. |
+
+The named-local deployment checklist is ordered by dependency.
+
+1. Reconfirm the candidate and exact database target. Verify the backup and restore procedure and compare migration history before changing the target.
+2. Apply only the approved migration set in repository order. Current pending entries are `20261023120000_add_execution_authorization_v2` and `20261023130000_add_experiment_foundation_hf_jobs_provider_v1` (T-154), followed by `20261102090000_add_experiment_preparation_receipt` and `20261102140000_add_scientific_interpretation_invocation_receipt` (T-156). Read back the ledger after application.
+3. Pair backend/shared/OpenAPI, generated Prisma client, `.ai/llm` and authority templates. Verify the running process and effective settings. Check the v2 cutover, admission, asset authoring, closure, scientific validation, standing authorization, continuity, and HF intake/control-drain dependencies against `env/contract.yaml` and runtime composition. Record effective values before and after any authorized flag change.
+4. Verify historical and scoped reads, approved shutdown behavior, and the recovery path. Preserve readers, existing reservations and control/relay processing until committed work is terminal.
+
+The migration and runtime checks above are future execution steps. For 5B the user must authorize the named-local target, schema/configuration changes and flag scope. For 5C both T-154 evidence items must apply, and the user must authorize real HF and LLM execution. This 5A record leaves both T-156 acceptance items open.
+
 ## Phase 5 acceptance and evidence plan
 
 用户于 2026-11-04 确认 5A/5B/5C 路线及 T-154 归属，授权提交规划。以下是验收条件，当前两个 T-156 验收项均开放。
