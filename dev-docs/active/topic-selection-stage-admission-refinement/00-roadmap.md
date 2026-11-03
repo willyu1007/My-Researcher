@@ -93,9 +93,10 @@
 - Approach: Identify actual first confirmatory access and offline measurement owners and verify that one source-bound representation can reach each consumer.
 - Verification: V-batch3-source-review, V-batch3-entry-coverage.
 
-### Phase 8 — downstream enforcement (provisional)
+### Phase 8 — downstream enforcement
 - Outcome: Prove source-bound execution, confirmation access and claim checks without changing N7 admission.
-- Verification: V-batch3-downstream.
+- First authorized unit: Bind current N7 source into preparation and revalidate it at hosted queue and first submit. V-batch3-hosted-source qualifies this unit only.
+- Verification: V-batch3-hosted-source, V-batch3-downstream.
 
 ### Phase 9 — paired N7 migration (provisional)
 - Outcome: Align N7 prompt, Human review and currentness rules once Phase 8 closes.
@@ -103,12 +104,12 @@
 
 ## Kickoff gate
 
-- Status: pending
-- Authorized boundary: none. Current batch3 request covers the N7 minimum and deferred-specification mapping plus readiness review. N7 admission remains fixed until downstream verification passes.
+- Status: ready
+- Authorized boundary: Hosted N7 preparation source binding, intake/first-submit revalidation and controlled regression, explicitly authorized. This unit is complete. The remaining downstream checks and paired N7 release are pending.
 - [x] Decisions: The researcher accepted both admission recommendations, task opening, F-001 placement, and the D1–D7 owner/evidence mapping.
-- [ ] Design: Validate the proposed N7 source binding and first-access authority for affected confirmation data.
-- [ ] Route: Prove coverage of the located offline and hosted confirmation entry points, including access outside hosted Jobs, before paired release.
-- [ ] Verification: Establish executable coverage for deferred duties, exact source and history, and confirmation access timing.
+- [x] Design: The hosted unit resolves N7 through current authority and frozen source, without changing N7 admission.
+- [x] Route: The hosted unit uses the same preparation-source check at queue and first submit. Offline and confirmatory access are separate pending checks.
+- [x] Verification: Controlled coverage passes for the authorized hosted unit. V-batch3-downstream remains a release prerequisite.
 
 ## Risks and recovery
 

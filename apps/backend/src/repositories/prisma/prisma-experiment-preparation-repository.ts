@@ -11,6 +11,7 @@ import {
   paperImplementationExperimentPlanningArtifactSchema, type PaperImplementationRuntimeArtifactEnvelope,
   type PaperImplementationRuntimeAdmissionRecord, type PaperImplementationExperimentPlanningArtifact,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
+import { resolvePreparationN7Source } from './experiment-preparation-n7-source.js';
 import { AppError } from '../../errors/app-error.js';
 import { assertAdmittedPassedFinal } from '../../services/paper-implementation-runtime-artifact-consumption.js';
 import { PREPARATION_RETRYABLE_REASONS, type ExperimentPreparationRepository, type PreparationCompletion, type PreparationContext } from '../experiment-preparation.repository.js';
@@ -29,7 +30,7 @@ export function preparationConflict(reason: string): AppError {
 
 /** Shared by preview, acceptance and the admission transaction; no network or LLM operations. */
 export async function readPreparationContext(client: Client, projectId: string, cycleId: string,
-  intent: ExperimentPreparationIntent): Promise<PreparationContext> {
+  intent: ExperimentPreparationIntent, options?: { requireN7Source: boolean }): Promise<PreparationContext> {
   const [project, cycle, closed] = await Promise.all([
     client.paperImplementationProject.findUnique({ where: { id: projectId } }),
     client.paperImplementationValidationCycle.findFirst({ where: { id: cycleId, implementationProjectId: projectId } }),
@@ -98,7 +99,27 @@ export async function readPreparationContext(client: Client, projectId: string, 
     sourceBody = { artifact: artifact.artifact_payload, admission: admitted.admission_identity_hash, critique: critique ?? null };
     warnings = [...plan.warnings, ...plan.role_warning_codes, `Design runtime provenance: ${artifact.execution_mode}/${artifact.run_mode}; runtime admission does not replace Human acceptance.`];
   }
+  const intake = await client.paperImplementationIntakeSnapshot.findUnique({ where: { implementationProjectId: projectId } });
+  if (!intake && options?.requireN7Source) throw preparationConflict('PREPARATION_N7_SOURCE_INVALID');
+  let n7Source;
+  if (intake) {
+    if (intake.id !== project.intakeSnapshotId || intake.titleCardId !== project.titleCardId
+      || intake.paperProjectBridgeId !== project.paperProjectBridgeId || intake.bridgePayloadHash !== project.bridgePayloadHash
+      || project.freshnessStatus !== 'fresh' || project.sourceStatus !== 'active') {
+      throw preparationConflict('PREPARATION_N7_SOURCE_INVALID');
+    }
+    const [promotion, checkpoint] = await Promise.all([
+      client.topicSelectionPromotionInputSnapshot.findUnique({ where: { id: intake.promotionInputSnapshotId } }),
+      client.topicSelectionResearchCheckpoint.findUnique({ where: { currentCheckpointKey: `${intake.titleCardId}:question_contract` } }),
+    ]);
+    const [decision, frozen] = checkpoint ? await Promise.all([
+      client.topicSelectionResearchCheckpointDecision.findUnique({ where: { researchCheckpointId: checkpoint.id } }),
+      client.topicSelectionInputSnapshot.findUnique({ where: { id: checkpoint.inputSnapshotId }, select: { payload: true } }),
+    ]) : [null, null];
+    n7Source = resolvePreparationN7Source(intake, promotion, checkpoint, decision, frozen);
+  }
   const source_hash = hashExperimentPreparation({ project: projectId, cycle: cycleId,
+    ...(n7Source ? { n7_source: n7Source } : {}),
     frame, context: cycle.context, criteria: cycle.criteria, policy: cycle.policyVersionId,
     assertions: assertions.map((row) => ({ id: row.id, version: row.coreMotiveVersionId, text: row.assertionText,
       type: row.assertionType, status: row.status, requirements: row.validationRequirements, falsification: row.falsification })), source: sourceBody });
@@ -127,8 +148,8 @@ function preparationCommandHash(preview: ExperimentPreparationPreview, key: stri
   return hashExperimentPreparation({ preview_hash: preview.preview_hash, key, confirmation_record_id: confirmationId });
 }
 
-export async function assertPreparationAcceptedSource(client: Client, receipt: ExperimentPreparationReceipt) {
-    const context = await readPreparationContext(client, receipt.implementation_project_id, receipt.validation_cycle_id, receipt.preview.intent);
+export async function assertPreparationAcceptedSource(client: Client, receipt: ExperimentPreparationReceipt, options?: { requireN7Source: boolean }) {
+    const context = await readPreparationContext(client, receipt.implementation_project_id, receipt.validation_cycle_id, receipt.preview.intent, options);
     const row = await client.paperImplementationHumanConfirmationRecord.findUnique({ where: { id: receipt.confirmation_record_id } });
     const consumedBy = row?.consumedByRef;
     if (context.source_hash !== receipt.preview.source_hash || !row || row.status !== 'active' || !row.consumedAt
@@ -142,8 +163,8 @@ export class PrismaExperimentPreparationRepository implements ExperimentPreparat
     return this.prisma.$transaction((tx) => readPreparationContext(tx, project, cycle, intent),
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
-  assertAcceptedSource(receipt: ExperimentPreparationReceipt) {
-    return this.prisma.$transaction((tx) => assertPreparationAcceptedSource(tx, receipt), { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  assertAcceptedSource(receipt: ExperimentPreparationReceipt, options?: { requireN7Source: boolean }) {
+    return this.prisma.$transaction((tx) => assertPreparationAcceptedSource(tx, receipt, options), { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
   async find(id: string) {
     const row = await this.prisma.paperImplementationExperimentPreparationReceipt.findUnique({ where: { id } });

@@ -1,5 +1,5 @@
 import { PaperImplementationWritingDeliveryService } from './services/paper-implementation-writing-delivery-service.js';
-import { ExperimentPreparationService } from './services/experiment-preparation-service.js';
+import { ExperimentPreparationService, verifyHostedPreparationSource } from './services/experiment-preparation-service.js';
 import { ExperimentScientificFinalizationService } from './services/experiment-scientific-finalization-service.js';
 import { PrismaExperimentScientificFinalizationReader } from './repositories/prisma/prisma-experiment-scientific-finalization-reader.js';
 import { PrismaScientificInterpretationInvocationRepository } from './repositories/prisma/prisma-scientific-interpretation-invocation-repository.js';
@@ -925,17 +925,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     const bundle = await paperImplementationExperimentSpineV2Repository.findRevisionBundle(input.branch_id, input.work_order_revision_id);
     const snapshot = bundle?.revision.work_order_revision;
     const binding = snapshot?.work_order_schema_version === 'v2' ? snapshot.preparation_binding : undefined;
-    if (!binding) return true;
-    if (!experimentContinuityEnabled || !experimentPreparationService) return false;
-    try {
-      const receipt = await experimentPreparationService.get(input.implementation_project_id, input.validation_cycle_id, binding.preparation_id);
-      if (receipt.completed_revision_id !== input.work_order_revision_id || receipt.completed_branch_id !== input.branch_id
-        || binding.confirmation_record_id !== receipt.confirmation_record_id || binding.preview_hash !== receipt.preview.preview_hash
-        || binding.source_hash !== receipt.preview.source_hash) return false;
-      await experimentPreparationService.assertExecutionSource(receipt);
-      const branch = await paperImplementationExperimentSpineV2Repository.findBranch(input.implementation_project_id, input.validation_cycle_id, receipt.branch_key);
-      return branch?.current_admitted_revision_id === receipt.completed_revision_id;
-    } catch (error) { if (error instanceof AppError) return false; throw error; }
+    const preparation = experimentPreparationService;
+    if (!experimentContinuityEnabled || !preparation) return false;
+    return verifyHostedPreparationSource(
+      { branchId: input.branch_id, revisionId: input.work_order_revision_id, binding },
+      (id) => preparation.get(input.implementation_project_id, input.validation_cycle_id, id),
+      (receipt) => preparation.assertExecutionSource(receipt, { requireN7Source: true }),
+      async (branchKey) => (await paperImplementationExperimentSpineV2Repository
+        .findBranch(input.implementation_project_id, input.validation_cycle_id, branchKey))?.current_admitted_revision_id,
+    );
   };
   const experimentFoundationRealProviderIntakeV2Service =
     new ExperimentFoundationRealProviderIntakeV2Service({

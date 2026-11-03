@@ -3,7 +3,7 @@ import { Ajv } from 'ajv';
 import {
   experimentPreparationIntentSchema, acceptExperimentPreparationRequestSchema, hashExperimentPreparation,
   type AcceptExperimentPreparationRequest, type ExperimentPreparationIntent, type ExperimentPreparationPreview,
-  type ExperimentPreparationReceipt,
+  type ExperimentPreparationReceipt, type ExperimentPreparationBinding,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
 import { PREPARATION_RETRYABLE_REASONS, type ExperimentPreparationRepository, type PreparationCompletion } from '../repositories/experiment-preparation.repository.js';
 import type { ExperimentPreparationMaterializer } from './experiment-preparation-materializer.js';
@@ -21,6 +21,31 @@ interface Options {
   enabled: () => boolean;
   now?: () => string;
   startWhenReady?: (receipt: ExperimentPreparationReceipt) => Promise<void>;
+}
+
+/** Shared by hosted intake and the first provider submit. */
+export async function verifyHostedPreparationSource<T extends Pick<ExperimentPreparationReceipt,
+  'completed_revision_id' | 'completed_branch_id' | 'confirmation_record_id' | 'branch_key'> & {
+    preview: Pick<ExperimentPreparationPreview, 'preview_hash' | 'source_hash'>;
+  }>(
+  input: { branchId: string; revisionId: string; binding?: ExperimentPreparationBinding },
+  read: (id: string) => Promise<T>,
+  revalidate: (receipt: T) => Promise<void>,
+  currentRevision: (branchKey: string) => Promise<string | null | undefined>,
+): Promise<boolean> {
+  const { binding } = input;
+  if (!binding) return false;
+  try {
+    const receipt = await read(binding.preparation_id);
+    if (receipt.completed_revision_id !== input.revisionId || receipt.completed_branch_id !== input.branchId
+      || binding.confirmation_record_id !== receipt.confirmation_record_id || binding.preview_hash !== receipt.preview.preview_hash
+      || binding.source_hash !== receipt.preview.source_hash) return false;
+    await revalidate(receipt);
+    return await currentRevision(receipt.branch_key) === input.revisionId;
+  } catch (error) {
+    if (error instanceof AppError) return false;
+    throw error;
+  }
 }
 
 /** Composition owns no experiment stage: every response is rebuilt from durable owners. */
@@ -90,9 +115,9 @@ export class ExperimentPreparationService {
       return { preparation: await this.get(project, cycle, id), blocker: { code: reason, retryable: PREPARATION_RETRYABLE_REASONS.some((code) => code === reason) } };
     }
   }
-  async assertExecutionSource(receipt: ExperimentPreparationReceipt) {
+  async assertExecutionSource(receipt: ExperimentPreparationReceipt, options?: { requireN7Source: boolean }) {
     this.assertEnabled();
-    await this.options.repository.assertAcceptedSource(receipt);
+    await this.options.repository.assertAcceptedSource(receipt, options);
     if (preparationTemplateHash() !== receipt.preview.template_hash
       || preparationSemanticPlan(receipt.preview.intent, receipt.preview.design).hash !== receipt.preview.semantic_plan.hash) throw blocked('PREPARATION_SOURCE_DRIFT');
   }

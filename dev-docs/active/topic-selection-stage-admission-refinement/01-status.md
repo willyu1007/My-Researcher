@@ -5,9 +5,9 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 7 batch3 source audit and implementation readiness review. Phases 1–6 retain their recorded outcomes.
-- Next step: Confirm the coverage boundary for controlled confirmation and offline evidence. The first proposed implementation unit binds the N7 source to preparation and both hosted execution checks.
-- Blocker: Batch3 production kickoff is pending end-to-end source binding and coverage of the actual execution and confirmation access paths.
+- Current phase: Batch3 hosted source binding unit qualified. Phase 8 downstream enforcement remains open.
+- Next step: Qualify the controlled first-access and offline measurement boundaries, then verify action-specific closure evidence and claim checks.
+- Blocker: Paired N7 release is pending action-specific obligation evidence, controlled confirmation access and offline measurement coverage.
 
 ## Done when
 - [x] A1: One valid independent task identity and clear T-155 relationship exist; target-process rules have one maintained location.

@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { AppError } from '../errors/app-error.js';
+import { verifyHostedPreparationSource } from './experiment-preparation-service.js';
 
 import {
   InMemoryExperimentFoundationExecutionV2Repository,
@@ -99,7 +101,10 @@ test('M7-14 disabling intake does not stop the control drain for already committ
   assert.equal(harness.client.createCount, 2);
 });
 
-async function createHarness(options: { now?: () => string; controlEnabled?: () => boolean } = {}) {
+async function createHarness(options: { now?: () => string; controlEnabled?: () => boolean;
+  canStartSource?: ConstructorParameters<typeof ExperimentFoundationRealProviderIntakeV2Service>[0]['canStartSource'];
+  start?: boolean;
+} = {}) {
   const fixture = createHfJobsExecutionFixture();
   const repository = new InMemoryExperimentFoundationExecutionV2Repository({
     realProviderPrerequisites: [fixture.prerequisite],
@@ -131,9 +136,10 @@ async function createHarness(options: { now?: () => string; controlEnabled?: () 
     intakeEnabled: () => true,
     controlEnabled: options.controlEnabled ?? (() => true),
     now,
+    canStartSource: options.canStartSource,
     idGenerator: intakeIdGenerator,
   });
-  await intake.start(fixture.prerequisite.run.run_id, 'real-worker-test');
+  if (options.start !== false) await intake.start(fixture.prerequisite.run.run_id, 'real-worker-test');
   const client = new HfJobsHttpFake();
   const transport = new ExperimentFoundationHfJobsTransportV1({ fetch: client.fetch, tokenProvider: client.tokenProvider });
   return {
@@ -239,6 +245,50 @@ test('HF submit outcome losing its command sequence to a cancel on its last allo
 test('a withdrawn preparation source refuses first submit before credentials and settles the reservation at zero', async () => {
   const harness = await createHarness();
   const result = await harness.worker({ canSubmitSource: async () => false }).runOnce();
+  assert.equal(result.terminal_count, 2);
+  assert.equal(harness.client.tokenReads, 0);
+  assert.equal(harness.client.createCount, 0);
+  const [authorization] = await harness.repository.authorizationRepository.listByImplementationProject('project-1');
+  assert.equal(authorization?.usage.active_reservation_count, 0);
+  assert.equal(authorization?.usage.committed_micro_usd, 0);
+});
+
+
+test('hosted source binding is required before queueing and revalidated before the first submit', async () => {
+  const binding = {
+    schema_version: 'preparation_binding@v1' as const, preparation_id: 'prepared', confirmation_record_id: 'confirmation',
+    preview_hash: 'preview', source_hash: 'n7-bound-source', resolved_materials_hash: 'materials',
+  };
+  let hasBinding = false;
+  let currentSourceHash = binding.source_hash;
+  type Source = Parameters<NonNullable<ConstructorParameters<typeof ExperimentFoundationRealProviderIntakeV2Service>[0]['canStartSource']>>[0];
+  const canStartSource = (source: Source) => verifyHostedPreparationSource(
+    { branchId: source.branch_id, revisionId: source.work_order_revision_id, binding: hasBinding ? binding : undefined },
+    async () => ({ completed_revision_id: source.work_order_revision_id, completed_branch_id: source.branch_id,
+      confirmation_record_id: 'confirmation', branch_key: 'experiment',
+      preview: { preview_hash: 'preview', source_hash: 'n7-bound-source' } }),
+    async (receipt) => {
+      if (receipt.preview.source_hash !== currentSourceHash) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Preparation source drifted.');
+      }
+    },
+    async () => source.work_order_revision_id,
+  );
+  const harness = await createHarness({ start: false, canStartSource });
+  const run = harness.fixture.prerequisite.run.run_id;
+  await assert.rejects(harness.intake.start(run, 'missing-binding'), { reasonCode: 'EXECUTION_SCOPE_DRIFT' });
+  assert.equal(harness.repository.snapshot().attempts.length, 0);
+  hasBinding = true;
+  currentSourceHash = 'new-n7-source';
+  await assert.rejects(harness.intake.start(run, 'drift-before-queue'), { reasonCode: 'EXECUTION_SCOPE_DRIFT' });
+  assert.equal(harness.repository.snapshot().attempts.length, 0);
+  currentSourceHash = binding.source_hash;
+  await harness.intake.start(run, 'source-matches');
+  currentSourceHash = 'new-n7-source';
+  const result = await harness.worker({ canSubmitSource: (attempt) => canStartSource({
+    implementation_project_id: attempt.implementation_project_id, validation_cycle_id: attempt.validation_cycle_id,
+    branch_id: attempt.external_pi_branch_id, work_order_revision_id: attempt.external_pi_work_order_revision_id,
+  }) }).runOnce();
   assert.equal(result.terminal_count, 2);
   assert.equal(harness.client.tokenReads, 0);
   assert.equal(harness.client.createCount, 0);

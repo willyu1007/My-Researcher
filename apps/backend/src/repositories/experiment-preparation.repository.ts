@@ -12,7 +12,7 @@ export interface PreparationCompletion {
 }
 export interface ExperimentPreparationRepository {
   readContext(project: string, cycle: string, intent: ExperimentPreparationIntent): Promise<PreparationContext>;
-  assertAcceptedSource(receipt: ExperimentPreparationReceipt): Promise<void>;
+  assertAcceptedSource(receipt: ExperimentPreparationReceipt, options?: { requireN7Source: boolean }): Promise<void>;
   find(id: string): Promise<ExperimentPreparationReceipt | null>;
   findByBusinessKey(project: string, cycle: string, branch: string, key: string): Promise<ExperimentPreparationReceipt | null>;
   accept(preview: ExperimentPreparationPreview, key: string, confirmationId: string): Promise<ExperimentPreparationReceipt>;
