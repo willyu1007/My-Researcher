@@ -17,7 +17,7 @@ export class HfJobsHttpV1 {
     }
   }
 
-  async request(path: string, options: { method?: 'POST'; body?: unknown; form?: URLSearchParams; resolveSecret?: boolean; resultRead?: boolean; allowNotFound?: boolean } = {}): Promise<Response> {
+  async request(path: string, options: { method?: 'POST'; body?: unknown; form?: URLSearchParams; writerSecret?: string; resultRead?: boolean; allowNotFound?: boolean } = {}): Promise<Response> {
     let token: string;
     try { token = await this.options.tokenProvider.getToken(); }
     catch { throw new ExperimentFoundationHfJobsErrorV1('REAL_PROVIDER_PAYLOAD_INVALID', false, 'HF token is unavailable.'); }
@@ -26,8 +26,8 @@ export class HfJobsHttpV1 {
       response = await this.options.fetch(new URL(path, this.baseUrl), {
         method: options.method ?? 'GET', headers: { Authorization: `Bearer ${token}`, ...(options.form ? { 'Content-Type': 'application/x-www-form-urlencoded' }
           : options.body ? { 'Content-Type': 'application/json' } : {}) },
-        ...(options.form ? { body: options.form } : options.body ? { body: JSON.stringify(options.resolveSecret
-          ? { ...asObject(options.body), secrets: { HF_TOKEN: token } } : options.body) } : {}),
+        ...(options.form ? { body: options.form } : options.body ? { body: JSON.stringify(options.writerSecret
+          ? { ...asObject(options.body), secrets: { HF_TOKEN: options.writerSecret } } : options.body) } : {}),
         redirect: options.resultRead ? 'follow' : 'error', signal: AbortSignal.timeout(15_000),
       });
     } catch {

@@ -785,6 +785,8 @@ implements ExperimentFoundationExecutionV2Repository {
           leaseExpiresAt: null,
           heartbeatAt: null,
           nextAttemptAt: new Date(input.next_attempt_at),
+          ...(input.restore_unsent_submit && current.operation === 'submit' && current.attemptCount === 1
+            ? { attemptCount: 0 } : {}),
           lastErrorCode: input.error_code,
           updatedAt: releasedAt,
         },

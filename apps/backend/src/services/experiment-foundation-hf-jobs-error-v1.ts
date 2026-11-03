@@ -11,3 +11,10 @@ export class ExperimentFoundationHfJobsErrorV1 extends Error {
     this.name = 'ExperimentFoundationHfJobsErrorV1';
   }
 }
+
+/** A local credential failure before any create request or result read. */
+export class HfJobsWriterUnavailableV1 extends ExperimentFoundationHfJobsErrorV1 {
+  constructor() {
+    super('REAL_PROVIDER_PAYLOAD_INVALID', true, 'HF Dataset writer credential is unavailable.');
+  }
+}

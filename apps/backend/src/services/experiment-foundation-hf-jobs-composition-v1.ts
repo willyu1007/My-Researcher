@@ -39,7 +39,9 @@ export function composeHfJobsRealProviderV1(options: {
     priceSource: options.priceSource ?? createHfJobsPriceSourceV1(fetcher),
     transport: options.transport ?? new ExperimentFoundationHfJobsTransportV1({
       fetch: fetcher, baseUrl: 'https://huggingface.co',
-      tokenProvider: new ExperimentFoundationHfJobsTokenProviderV1({ env }), clock: options.clock ?? Date.now,
+      tokenProvider: new ExperimentFoundationHfJobsTokenProviderV1({ env }),
+      writerTokenProvider: new ExperimentFoundationHfJobsTokenProviderV1({ env, writer: true }),
+      clock: options.clock ?? Date.now,
     }),
   };
 }

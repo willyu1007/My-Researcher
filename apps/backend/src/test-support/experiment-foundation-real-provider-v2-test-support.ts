@@ -110,7 +110,7 @@ export async function runSucceededRealProviderExecutionV2(input: {
     now: () => input.now,
   }).start(input.runId, input.businessIdempotencyKey);
   const client = new HfJobsHttpFake();
-  const transport = new ExperimentFoundationHfJobsTransportV1({ fetch: client.fetch, tokenProvider: client.tokenProvider });
+  const transport = new ExperimentFoundationHfJobsTransportV1({ fetch: client.fetch, tokenProvider: client.tokenProvider, writerTokenProvider: client.writerTokenProvider });
   const worker = new ExperimentFoundationRealProviderCommandV2Worker({
     repository: input.repository,
     transport,

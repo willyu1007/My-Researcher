@@ -12,3 +12,16 @@ test('unreadable or invalid HF token errors never include credential contents or
       && !error.message.includes('hf_PRIVATE') && !error.message.includes('/secret-location'));
   }
 });
+
+test('writer resolves only its explicit file and can recover after the file is restored', async () => {
+  const env: NodeJS.ProcessEnv = { HF_TOKEN: 'hf_JOBS', HF_TOKEN_PATH: '/jobs' };
+  const provider = new ExperimentFoundationHfJobsTokenProviderV1({
+    env, writer: true, readFile: async (path) => {
+      assert.equal(path, '/writer');
+      return 'hf_WRITER\n';
+    },
+  });
+  await assert.rejects(provider.getToken(), /unavailable or invalid/u);
+  env.EXPERIMENT_FOUNDATION_V2_HF_JOBS_WRITER_TOKEN_PATH = '/writer';
+  assert.equal(await provider.getToken(), 'hf_WRITER');
+});

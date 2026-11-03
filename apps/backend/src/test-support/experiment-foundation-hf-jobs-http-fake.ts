@@ -16,15 +16,26 @@ export class HfJobsHttpFake {
   listCount = 0;
   tokenReads = 0;
   loseCreateResponse = false;
+  writerAvailable = true;
   visibleAfterListCount = 0;
   failGetJobBodies = 0;
   initialStatus: HfJobsStageV1 = 'SCHEDULING';
   readonly jobs = new Map<string, StoredJob>();
   readonly tokenProvider = { getToken: async () => { this.tokenReads += 1; return 'hf_TEST_ONLY'; } };
 
+  readonly writerTokenProvider = { getToken: async () => {
+    if (!this.writerAvailable) throw new Error('hf_TEST_WRITER unavailable');
+    return 'hf_TEST_WRITER';
+  } };
+
   readonly fetch: typeof fetch = async (url, init) => {
     const parsed = new URL(String(url));
     const path = parsed.pathname;
+    const jobsRequest = path.startsWith('/api/jobs/') || path === '/api/whoami-v2';
+    const expected = jobsRequest ? 'hf_TEST_ONLY' : 'hf_TEST_WRITER';
+    if (new Headers(init?.headers).get('Authorization') !== `Bearer ${expected}`) {
+      return new Response(null, { status: 403 });
+    }
     if (path === '/api/datasets/owner/results') return Response.json({ private: true });
     if (path === '/api/whoami-v2') return Response.json({ name: 'owner' });
     if (path.endsWith('/cancel')) {
@@ -35,6 +46,7 @@ export class HfJobsHttpFake {
     }
     if (path === '/api/jobs/owner' && init?.method === 'POST') {
       const request = JSON.parse(String(init.body)) as HfJobsCreateJobPayloadV1;
+      if (request.secrets.HF_TOKEN as string !== 'hf_TEST_WRITER') return new Response(null, { status: 403 });
       const id = `job-${++this.createCount}`;
       const job = { ...request, id, stage: this.initialStatus };
       this.jobs.set(id, job);

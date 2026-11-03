@@ -21,7 +21,7 @@ test('lost create response recovers by label and never creates twice', async () 
   let accepted = false;
   let creates = 0;
   const job = { ...input.materialized.create_job_request, id: 'job-1', status: { stage: 'SCHEDULING' } };
-  const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' },
+  const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' }, writerTokenProvider: { getToken: async () => 'hf_WRITER' },
     fetch: async (url, init) => {
       const path = new URL(String(url)).pathname;
       if (path === '/api/datasets/owner/results') return Response.json({ private: true });
@@ -47,7 +47,7 @@ function completedFixture(options: { stage?: HfJobsStageV1; result?: string; mis
   let pathReads = 0;
   let canceled = false;
   const urls: string[] = [];
-  const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' },
+  const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' }, writerTokenProvider: { getToken: async () => 'hf_WRITER' },
     clock: () => 0, fetch: async (url, init) => {
       const parsed = new URL(String(url));
       urls.push(parsed.pathname);
@@ -65,7 +65,7 @@ function completedFixture(options: { stage?: HfJobsStageV1; result?: string; mis
           path: input.materialized.record.redacted_manifest.result_path, lastCommit: { id: options.sha ?? 'c'.repeat(40) },
         }]);
       }
-      assert.equal(init?.headers && new Headers(init.headers).get('Authorization'), 'Bearer hf_PRIVATE');
+      assert.equal(init?.headers && new Headers(init.headers).get('Authorization'), 'Bearer hf_WRITER');
       reads += 1;
       if (reads <= (options.missing ?? 0)) return new Response('missing', { status: 404 });
       return new Response(options.result ?? canonicalizeExperimentV2Json(envelope));
@@ -76,7 +76,7 @@ function completedFixture(options: { stage?: HfJobsStageV1; result?: string; mis
 test('an uncertain create stays fenced even when discovery remains empty', async () => {
   const { input } = setup();
   let creates = 0;
-  const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' },
+  const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' }, writerTokenProvider: { getToken: async () => 'hf_WRITER' },
     fetch: async (url, init) => {
       if (String(url).endsWith('/api/datasets/owner/results')) return Response.json({ private: true });
       if (String(url).endsWith('/whoami-v2')) return Response.json({ name: 'owner' });
@@ -124,7 +124,7 @@ test('HF collect rejects missing, oversized, noncanonical, invalid-schema and dr
 test('HF HTTP status and network errors are classified without exposing tokens', async () => {
   for (const status of [400, 401, 403, 404, 429, 500, 503, 0]) {
     const { input } = setup();
-    const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' },
+    const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' }, writerTokenProvider: { getToken: async () => 'hf_WRITER' },
       fetch: async () => { if (status === 0) throw new Error('hf_PRIVATE'); return new Response('hf_PRIVATE', { status }); } });
     await assert.rejects(transport.submit(input), reason('REAL_PROVIDER_RESPONSE_INVALID', status === 0 || status === 429 || status >= 500));
   }
@@ -134,14 +134,14 @@ test('HF label recovery follows bounded same-origin pagination and refuses spec 
   const { input } = setup();
   let lists = 0;
   const job = { ...input.materialized.create_job_request, id: 'job-1', status: { stage: 'RUNNING' } };
-  const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' }, fetch: async (url) => {
+  const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' }, writerTokenProvider: { getToken: async () => 'hf_WRITER' }, fetch: async (url) => {
     if (new URL(String(url)).pathname.endsWith('/job-1')) return Response.json(job);
     lists += 1;
     return lists === 1 ? Response.json([], { headers: { link: `<https://huggingface.co/api/jobs/owner?label=ef-attempt%3D${input.materialized.deterministic_label_value}&page=2>; rel="next"` } }) : Response.json([job]);
   } });
   assert.equal((await transport.reconcile({ ...input, create_permitted: false })).external_job_ref.job_id, 'job-1');
   assert.equal(lists, 2);
-  const mismatch = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' }, fetch: async () => Response.json({ ...job, environment: {} }) });
+  const mismatch = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' }, writerTokenProvider: { getToken: async () => 'hf_WRITER' }, fetch: async () => Response.json({ ...job, environment: {} }) });
   await assert.rejects(mismatch.sync({ ...input, external_job_ref: { ref_type: 'hf_jobs_job', job_id: 'job-1', namespace_hash: input.materialized.record.redacted_manifest.namespace_hash } }), reason('REAL_PROVIDER_PAYLOAD_CONFLICT', false));
 });
 
@@ -151,7 +151,7 @@ test('concurrent submits share an atomic create fence across asynchronous identi
   let lookups = 0;
   let release: (() => void) | undefined;
   const bothLookups = new Promise<void>((resolve) => { release = resolve; });
-  const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' }, fetch: async (url, init) => {
+  const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' }, writerTokenProvider: { getToken: async () => 'hf_WRITER' }, fetch: async (url, init) => {
     if (String(url).endsWith('/api/datasets/owner/results')) return Response.json({ private: true });
     if (String(url).endsWith('/whoami-v2')) {
       lookups += 1;
@@ -175,7 +175,7 @@ test('HF discovery refuses malformed or foreign pagination before creating, and 
     const { input } = setup();
     let creates = 0;
     const job = { ...input.materialized.create_job_request, attempts: 2, id: 'job-1', status: { stage: 'RUNNING' } };
-    const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' }, fetch: async (url, init) => {
+    const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: { getToken: async () => 'hf_PRIVATE' }, writerTokenProvider: { getToken: async () => 'hf_WRITER' }, fetch: async (url, init) => {
       if (init?.method === 'POST') creates += 1;
       if (String(url).includes('/job-1')) return Response.json(mode === 'retry' ? { ...job, attempts: undefined, retry: 2 } : job);
       if (mode === 'attempts' || mode === 'retry') return Response.json([job]);

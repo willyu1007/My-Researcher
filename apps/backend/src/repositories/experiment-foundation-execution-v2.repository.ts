@@ -339,6 +339,8 @@ export interface ExperimentFoundationExecutionV2ReleaseCommandInput {
   lease_owner: string;
   expected_lease_version: number;
   released_at: string;
+  /** Restore the first dispatch only when the caller proved no create was sent. */
+  restore_unsent_submit?: true;
   next_attempt_at: string;
   error_code: string;
 }

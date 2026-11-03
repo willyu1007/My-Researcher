@@ -268,7 +268,7 @@ const scientificTestProfileResolver: ExperimentFoundationRealProviderIntakeV2Ser
   flavor: prerequisite.cells[0]!.task_spec.resource_snapshot.execution_flavor!,
   timeout_seconds: prerequisite.cells[0]!.task_spec.retry_snapshot.timeout_seconds,
 });
-async function readyScientificPreparation(prisma: PrismaClient, options: { finalize?: boolean; loraValue?: number; http?: ScientificHttp; projectId?: string } = {}) {
+async function readyScientificPreparation(prisma: PrismaClient, options: { finalize?: boolean; loraValue?: number; http?: ScientificHttp; projectId?: string; exerciseWriterRecovery?: boolean } = {}) {
   const { project, cycle, intent } = await scope(prisma, options.projectId);
   let continuityEnabled = true;
   const { service } = compose(prisma, undefined, () => continuityEnabled);
@@ -356,7 +356,7 @@ async function readyScientificPreparation(prisma: PrismaClient, options: { final
       profileResolver, intakeEnabled: () => true }).start(run.run_id, 'explicit-test-start');
   }
   const hf = new HfJobsHttpFake();
-  const transport = new ExperimentFoundationHfJobsTransportV1({ tokenProvider: hf.tokenProvider, fetch: async (url, init) => {
+  const makeTransport = () => new ExperimentFoundationHfJobsTransportV1({ tokenProvider: hf.tokenProvider, writerTokenProvider: hf.writerTokenProvider, fetch: async (url, init) => {
     const response = await hf.fetch(url, init);
     if (String(url).includes('/resolve/')) {
       const envelope = await response.json() as Record<string, unknown>;
@@ -367,11 +367,48 @@ async function readyScientificPreparation(prisma: PrismaClient, options: { final
     }
     return response;
   } });
-  const worker = new ExperimentFoundationRealProviderCommandV2Worker({ repository: execution, authorizationRepository: authorization,
-    executionBundleResolver: resolver, profileResolver, transport, controlDrainEnabled: () => true,
+  let workerTime = new Date().toISOString();
+  const makeWorker = () => new ExperimentFoundationRealProviderCommandV2Worker({
+    repository: execution, authorizationRepository: authorization,
+    executionBundleResolver: resolver, profileResolver, transport: makeTransport(),
+    controlDrainEnabled: () => true, now: () => workerTime,
     scientificSourcePreparationService: new ExperimentFoundationScientificSourcePreparationServiceV1({
       protocolResolver: (runId) => scientificRepository.resolveEvaluationProtocol(runId) }) });
-  await worker.runOnce(); hf.succeedAll(); await worker.runOnce(); await worker.runOnce();
+  if (options.exerciseWriterRecovery) {
+    hf.writerAvailable = false;
+    assert.equal((await makeWorker().runOnce()).released_count, 2);
+    assert.equal(hf.createCount, 0);
+    const attempts = await prisma.experimentFoundationExecutionAttemptV2.findMany({ where: { runId: run.run_id } });
+    const submits = () => prisma.experimentFoundationProviderCommandV2.findMany({
+      where: { executionAttemptId: { in: attempts.map((attempt) => attempt.id) }, operation: 'submit' },
+      orderBy: { id: 'asc' },
+    });
+    const before = await submits();
+    assert.equal(before.length, 2);
+    assert.ok(before.every((command) => command.commandState === 'pending' && command.attemptCount === 0));
+    hf.writerAvailable = true;
+    hf.loseCreateResponse = true;
+    hf.visibleAfterListCount = Number.MAX_SAFE_INTEGER;
+    workerTime = new Date(Date.parse(workerTime) + 2_000).toISOString();
+    assert.equal((await makeWorker().runOnce()).released_count, 2);
+    assert.equal(hf.createCount, 2);
+    hf.visibleAfterListCount = 0;
+    workerTime = new Date(Date.parse(workerTime) + 2_000).toISOString();
+    assert.equal((await makeWorker().runOnce()).completed_count, 2);
+    assert.equal(hf.createCount, 2);
+    const after = await submits();
+    assert.deepEqual(after.map((command) => command.id), before.map((command) => command.id));
+    assert.deepEqual(after.map((command) => command.executionAttemptId), before.map((command) => command.executionAttemptId));
+    assert.deepEqual(after.map((command) => command.providerPayloadHash), before.map((command) => command.providerPayloadHash));
+    const payloads = await prisma.experimentFoundationProviderPayloadV2.findMany({ where: { runId: run.run_id } });
+    assert.equal(payloads.length, 2);
+    assert.doesNotMatch(JSON.stringify({ before, after, attempts, payloads }), /hf_TEST_ONLY|hf_TEST_WRITER/u);
+  }
+  const worker = makeWorker();
+  if (!options.exerciseWriterRecovery) await worker.runOnce();
+  hf.succeedAll();
+  await worker.runOnce();
+  await worker.runOnce();
   assert.equal(hf.createCount, 2);
   const sources = await reader.listSourceOutputs(run.run_id);
   assert.equal(sources.length, 2);
@@ -433,7 +470,7 @@ function scientificRuntime(prisma: PrismaClient, context: PaperImplementationSci
 test('prepare_only explicitly run later recovers sealed scientific facts through the native relay without more HF effects', { skip, timeout: 120000 }, async () => {
   const { prisma } = await openVerifiedDisposablePostgresTestDatabase(process.env, 'd19');
   try {
-    const { project, cycle, intent, service, pi, closureRepository, packetRepository, scientificRepository, relay, invocations, context, handoff, finalizer, prepId, hf, setContinuityEnabled } = await readyScientificPreparation(prisma);
+    const { project, cycle, intent, service, pi, closureRepository, packetRepository, scientificRepository, relay, invocations, context, handoff, finalizer, prepId, hf, setContinuityEnabled } = await readyScientificPreparation(prisma, { exerciseWriterRecovery: true });
     const readiness = await closureRepository.withTransaction((tx) => new PaperImplementationCycleReadinessV2Service({ repository: tx }).evaluate(cycle));
     assert.equal(readiness.status, 'ready_with_evidence');
     const resolution = await context.resolve({ implementation_project_id: project, validation_cycle_id: cycle,

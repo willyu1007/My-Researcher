@@ -141,7 +141,7 @@ async function createHarness(options: { now?: () => string; controlEnabled?: () 
   });
   if (options.start !== false) await intake.start(fixture.prerequisite.run.run_id, 'real-worker-test');
   const client = new HfJobsHttpFake();
-  const transport = new ExperimentFoundationHfJobsTransportV1({ fetch: client.fetch, tokenProvider: client.tokenProvider });
+  const transport = new ExperimentFoundationHfJobsTransportV1({ fetch: client.fetch, tokenProvider: client.tokenProvider, writerTokenProvider: client.writerTokenProvider });
   return {
     fixture,
     repository,
@@ -164,6 +164,52 @@ async function createHarness(options: { now?: () => string; controlEnabled?: () 
     }),
   };
 }
+
+test('writer outage pauses fresh submit and collection without blocking Jobs control', async () => {
+  let clock = REAL_PROVIDER_TEST_NOW;
+  const harness = await createHarness({ now: () => clock });
+  const { client, repository } = harness;
+  const worker = harness.worker();
+  client.writerAvailable = false;
+  assert.equal((await worker.runOnce()).released_count, 2);
+  assert.equal(client.createCount, 0);
+  const before = repository.snapshot();
+  assert.ok(before.commands.every((command) => command.state === 'pending' && command.attempt_count === 0));
+  assert.doesNotMatch(JSON.stringify(before), /hf_TEST_ONLY|hf_TEST_WRITER/u);
+
+  client.writerAvailable = true;
+  clock = new Date(Date.parse(clock) + 2_000).toISOString();
+  assert.equal((await harness.worker().runOnce()).completed_count, 2);
+  assert.equal(client.createCount, 2);
+  assert.deepEqual(repository.snapshot().attempts.map((attempt) => attempt.id), before.attempts.map((attempt) => attempt.id));
+
+  client.writerAvailable = false;
+  client.succeedAll();
+  assert.equal((await worker.runOnce()).completed_count, 2);
+  assert.equal((await worker.runOnce()).released_count, 2);
+  client.writerAvailable = true;
+  clock = new Date(Date.parse(clock) + 2_000).toISOString();
+  assert.equal((await harness.worker().runOnce()).completed_count, 2);
+  assert.equal(client.createCount, 2);
+  assert.doesNotMatch(JSON.stringify(repository.snapshot()), /hf_TEST_ONLY|hf_TEST_WRITER/u);
+});
+
+test('restoring a missing writer does not bypass revocation of the same Attempt', async () => {
+  let clock = REAL_PROVIDER_TEST_NOW;
+  const harness = await createHarness({ now: () => clock });
+  harness.client.writerAvailable = false;
+  assert.equal((await harness.worker().runOnce()).released_count, 2);
+  const ledger = harness.repository.authorizationRepository;
+  const [current] = await ledger.listByImplementationProject('project-1');
+  assert.ok(current);
+  await ledger.revoke(current.authorization.authorization_id, {
+    business_idempotency_key: 'revoke-writer-wait', reason: 'stop new spend',
+  }, clock);
+  harness.client.writerAvailable = true;
+  clock = new Date(Date.parse(clock) + 2_000).toISOString();
+  assert.equal((await harness.worker().runOnce()).terminal_count, 2);
+  assert.equal(harness.client.createCount, 0);
+});
 
 test('HF revocation permits cancellation and collection of jobs already submitted', async () => {
   const harness = await createHarness();

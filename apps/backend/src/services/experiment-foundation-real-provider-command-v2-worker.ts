@@ -25,7 +25,7 @@ import {
   type ExperimentFoundationProvisionalOutputV2Record,
   type ExperimentFoundationRealProviderExecutionV2Prerequisite,
 } from '../repositories/experiment-foundation-execution-v2.repository.js';
-import { ExperimentFoundationHfJobsErrorV1 } from './experiment-foundation-hf-jobs-error-v1.js';
+import { ExperimentFoundationHfJobsErrorV1, HfJobsWriterUnavailableV1 } from './experiment-foundation-hf-jobs-error-v1.js';
 import type { HfJobsCollectSuccessV1, HfJobsTransportInputV1, HfJobsTransportV1,
   HfJobsTransportOutcomeV1 } from './experiment-foundation-hf-jobs-transport-v1.js';
 import {
@@ -249,6 +249,14 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
         outcome = await this.transport[command.operation](transportInput);
       }
     } catch (error) {
+      if (error instanceof HfJobsWriterUnavailableV1) {
+        try {
+          await this.release(command, error.reasonCode, transportInput.create_permitted);
+        } catch (releaseError) {
+          if (!isLeaseConflict(releaseError)) throw releaseError;
+        }
+        return 'released';
+      }
       if (
         error instanceof ExperimentFoundationHfJobsErrorV1
         && error.retryable
@@ -842,7 +850,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
     });
   }
 
-  private async release(command: ExperimentFoundationProviderCommandV2Record, errorCode: string) {
+  private async release(command: ExperimentFoundationProviderCommandV2Record, errorCode: string, restoreUnsentSubmit = false) {
     const now = this.now();
     await this.repository.releaseCommand({
       command_id: command.id,
@@ -850,6 +858,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       expected_lease_version: command.lease_version,
       released_at: now,
       next_attempt_at: addMilliseconds(now, retryDelayMs(command.attempt_count)),
+      ...(restoreUnsentSubmit ? { restore_unsent_submit: true } : {}),
       error_code: errorCode,
     });
   }

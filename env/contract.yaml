@@ -158,6 +158,10 @@ variables:
     required: false
     default: false
     description: Enable the separately composed real-provider command drain; this must remain enabled until every committed real-provider submit, sync, reconcile, cancel and collect command is terminal.
+  EXPERIMENT_FOUNDATION_V2_HF_JOBS_WRITER_TOKEN_PATH:
+    type: string
+    required: false
+    description: Local file containing only the private output Dataset writer token. Required for fresh HF Jobs submissions and result collection.
   EXPERIMENT_FOUNDATION_V2_HF_JOBS_OUTPUT_REPO:
     type: string
     required: false

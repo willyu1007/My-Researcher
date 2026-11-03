@@ -11,11 +11,12 @@ import {
 import { canonicalizeExperimentV2Json, serverHashExperimentV2SemanticContent } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
 import { COLLECTED_RESULT_ENVELOPE_RECORD_KIND_V1, ExperimentFoundationTransientExactResultReadErrorV2,
   type ExperimentFoundationValidatedProviderResultEnvelopeV1 } from './experiment-foundation-provider-result-v1.js';
-import { ExperimentFoundationHfJobsErrorV1 } from './experiment-foundation-hf-jobs-error-v1.js';
+import { ExperimentFoundationHfJobsErrorV1, HfJobsWriterUnavailableV1 } from './experiment-foundation-hf-jobs-error-v1.js';
 import { ExperimentFoundationHfJobsExactResultReaderV1 } from './experiment-foundation-hf-jobs-exact-result-reader-v1.js';
 import { HfJobsHttpV1, isHfObjectV1, type HfJobsHttpOptionsV1 } from './experiment-foundation-hf-jobs-http-v1.js';
 import { hashHfJobsPayloadV1, hfJobsAttemptLabelV1, hfJobsNamespaceHashV1,
   type MaterializedHfJobsPayloadV1 } from './experiment-foundation-hf-jobs-payload-v1-service.js';
+import type { HfJobsTokenProviderV1 } from './experiment-foundation-hf-jobs-token-v1.js';
 
 export interface HfJobsTransportInputV1 {
   materialized: MaterializedHfJobsPayloadV1;
@@ -42,20 +43,28 @@ const stageStates = { SCHEDULING: 'submitted', RUNNING: 'running', COMPLETED: 's
 
 export class ExperimentFoundationHfJobsTransportV1 {
   private readonly http: HfJobsHttpV1;
+  private readonly datasetHttp: HfJobsHttpV1;
   private readonly reader: ExperimentFoundationHfJobsExactResultReaderV1;
   private readonly sent = new Set<string>();
   private readonly clock: () => number;
   private readonly maximumRecoveryPolls: number;
-  constructor(options: HfJobsHttpOptionsV1 & {
+  constructor(private readonly options: HfJobsHttpOptionsV1 & {
+    writerTokenProvider: HfJobsTokenProviderV1;
     clock?: () => number; maximumRecoveryPolls?: number; maximumResultReadAttempts?: number;
   }) {
     this.http = new HfJobsHttpV1(options);
-    this.reader = new ExperimentFoundationHfJobsExactResultReaderV1(this.http, options.maximumResultReadAttempts);
+    this.datasetHttp = new HfJobsHttpV1({ ...options, tokenProvider: options.writerTokenProvider });
+    this.reader = new ExperimentFoundationHfJobsExactResultReaderV1(this.datasetHttp, options.maximumResultReadAttempts);
     this.clock = options.clock ?? Date.now;
     this.maximumRecoveryPolls = Math.max(1, Math.min(5, Math.floor(options.maximumRecoveryPolls ?? 3)));
   }
 
   whoami(): Promise<{ name: string }> { return this.http.whoami(); }
+
+  private async getWriterToken(): Promise<string> {
+    try { return await this.options.writerTokenProvider.getToken(); }
+    catch { throw new HfJobsWriterUnavailableV1(); }
+  }
 
   async submit(input: HfJobsTransportInputV1): Promise<HfJobsTransportOutcomeV1> {
     assertInput(input);
@@ -65,8 +74,9 @@ export class ExperimentFoundationHfJobsTransportV1 {
     if ((await this.whoami()).name !== input.materialized.namespace) {
       throw failure('REAL_PROVIDER_PAYLOAD_CONFLICT', false, 'HF token owner does not match the admitted namespace.');
     }
+    const writerSecret = await this.getWriterToken();
     const repo = input.materialized.create_job_request.environment.EXPERIMENT_FOUNDATION_OUTPUT_REPO_ID!;
-    const response = await this.http.request(`/api/datasets/${repo.split('/').map(encodeURIComponent).join('/')}`, { allowNotFound: true });
+    const response = await this.datasetHttp.request(`/api/datasets/${repo.split('/').map(encodeURIComponent).join('/')}`, { allowNotFound: true });
     if (response.status !== 200) {
       await response.body?.cancel().catch(() => undefined);
       throw failure('REAL_PROVIDER_OUTPUT_REPO_NOT_PRIVATE', false, 'HF output dataset must already exist and be private.');
@@ -81,7 +91,7 @@ export class ExperimentFoundationHfJobsTransportV1 {
     this.sent.add(input.provider_idempotency_key);
     try {
       const response = await this.http.json(jobsPath(input), {
-        method: 'POST', body: input.materialized.create_job_request, resolveSecret: true,
+        method: 'POST', body: input.materialized.create_job_request, writerSecret,
       });
       return this.outcome('submit', input, exactJob(response, input), null);
     } catch (error) {
@@ -119,6 +129,7 @@ export class ExperimentFoundationHfJobsTransportV1 {
     assertInput(input);
     const exact = await this.getExact(input);
     if (exact.stage !== 'COMPLETED') throw failure('REAL_PROVIDER_RESULT_INVALID', false, 'HF collection requires a COMPLETED job.');
+    await this.getWriterToken();
     let result: Awaited<ReturnType<ExperimentFoundationHfJobsExactResultReaderV1['readExactResult']>>;
     const environment = input.materialized.create_job_request.environment;
     try {
