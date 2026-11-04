@@ -89,17 +89,13 @@
 - Verification: V-batch2-qualification.
 
 ### Phase 7 — batch3 source audit and readiness
-- Outcome: Audit the eight minimum items and bind D1–D7 to the affected action, evidence and owning node in the process authority.
-- Approach: Identify actual first confirmatory access and offline measurement owners and verify that one source-bound representation can reach each consumer.
-- Verification: V-batch3-source-review, V-batch3-entry-coverage.
+- Outcome: Audit the eight minimum items and map D1–D7 to the affected action, owner and evidence.
+- Verification: V-batch3-source-review.
 
-### Phase 8 — downstream enforcement
-- Outcome: Prove source-bound execution, confirmation access and claim checks without changing N7 admission.
-- First authorized unit: Bind current N7 source into preparation and revalidate it at hosted queue and first submit. V-batch3-hosted-source qualifies this unit only.
-- Second authorized unit: Bind managed offline reads and local confirmation access to frozen N7, evidence pins and pre-access history. Block marked hosted confirmation before start and collection pending an authoritative hosted access path.
-- Third authorized unit: Audit hosted first-access authority and exercise the refusal, reconcile the managed replay ledger, and gate declared scope expansion in the ClaimCandidate owner.
-- Hosted decision checkpoint: Trace ACL, mount and result-read authority. Current HF path cannot qualify. Compare an isolated execution owner with an independent access broker retaining HF compute.
-- Verification: V-batch3-hosted-source, V-batch3-managed-access, V-batch3-adoption, V-batch3-hf-authority, V-batch3-downstream.
+### Phase 8 — downstream obligation handoff
+- Outcome: Preserve source-bound obligations through package, bridge and PI. Verify per-action receipts from execution, confirmation, result adoption and claim owners.
+- Approach: Use accepted, pending and blocked receipts with evidence and reasons. Prior execution work and platform constraints remain in the [execution qualification record](../../../docs/context/process/experiment-execution-n7-qualification.md).
+- Verification: V-batch3-handoff-design, V-batch3-downstream.
 
 ### Phase 9 — paired N7 migration (provisional)
 - Outcome: Align N7 prompt, Human review and currentness rules once Phase 8 closes.
@@ -107,12 +103,12 @@
 
 ## Kickoff gate
 
-- Status: ready
-- Authorized boundary: Hosted N7 source binding, managed offline/confirmation access, D1–D7 evidence specification, hosted first-access audit, managed ledger adoption, D7 claim admission and controlled regression are authorized. Paired N7 release awaits the remaining downstream checks.
-- [x] Decisions: The researcher accepted both admission recommendations, task opening, F-001 placement, and the D1–D7 owner/evidence mapping.
-- [x] Design: The hosted unit resolves N7 through current authority and frozen source, without changing N7 admission.
-- [x] Route: The hosted unit uses the same preparation-source check at queue and first submit. Offline and confirmatory access are separate pending checks.
-- [x] Verification: Controlled coverage passes for the authorized hosted unit. V-batch3-downstream remains a release prerequisite.
+- Status: pending
+- Authorized boundary: none for further implementation. The current request authorizes the provider-independent handoff and readiness documentation. Keep current N7 admission through downstream verification.
+- [x] Decisions: The researcher accepted the eight minimum items, D1–D7 ownership and the provider-independent scope.
+- [x] Design: Specify owner, evidence, deadline and receipt semantics in the process authority.
+- [ ] Route: Confirm the exact typed source and receipt carriers through package, bridge, PI and each action owner.
+- [ ] Verification: Demonstrate controlled downstream receipts and case 13/14 behavior before paired N7 release.
 
 ## Risks and recovery
 
@@ -127,5 +123,5 @@
 - Phases1–3 are closed within the documentation-only outcome. V-admission-draft, V-draft-boundaries, V-researcher-alignment, V-handoff-convergence and V-readiness-review-acceptance pass; the researcher's 2026-11-03 acceptance covers the presented migration sequence and readiness limits.
 - Opening/design checkpoint45c953cd records the admission semantics and F-001 mapping; T-155 handoff is isolated in cbea79a8. The accepted Phase3 plan has one engineering sequence in process-document section8; the superseded section7 sequence is removed.
 - Phases4–5 close at the researcher-confirmed backend/API boundary. Implementation7074d736 passes the count/policy/prompt checks; the later scope confirmation removes the unrequested UI-design dependency. V-backend-scope-acceptance records this boundary change, not a passed desktop test.
-- Outcome, quality and semantic convergence: The backend/API unit, paired contracts/prompts, replay protections and current runtime documentation agree on the qualified result. No in-scope work remains. The desktop omission is preserved as a compatibility limitation; it is not repaired, accepted as working, or assigned to an invented follow-up task. Phase 6 closes with V-batch2-qualification; N7 and batches 3–5 remain outside the implementation.
+- Phase 6 closes with V-batch2-qualification. Phase 7 closes with V-batch3-source-review. Phase 8 remains open on typed handoff and action receipt verification. Desktop compatibility remains documented under batch1.
 - Checkpoint: Record the accepted backend/API outcome and withdrawn UI dependency with the T-157 trailer. Preserve unrelated concurrent changes. Further process migration requires its own explicit execution boundary; no new production work starts from this acceptance.

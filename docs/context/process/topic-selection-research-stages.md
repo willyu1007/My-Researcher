@@ -119,7 +119,7 @@ A/B 的推进不授予模型调用权限，D 不等于 E。C 可在选题期间�
 
 理论贡献的主比较可以是已有命题，观察可以是推导与反例；不强套经验因果模板。N2-R 若研究合法证据组合，必须先定义完整见证/身份/来源合法性；仅有答案字符串准确率不能支持该主张。保持全部终点重数又改变 R 的矛盾设计，是当前实质阻断，不能作为延后规格。
 
-| 可延期规格与 N7 保留内容 | 截止行动与负责节点 | 关闭义务的证据 | 实质阻断 |
+| 可延期规格与 N7 保留内容 | 截止行动与验收节点 | 关闭义务的证据 | 实质阻断 |
 |---|---|---|---|
 | D1 最终模型、权重、硬件、调用参数。N7 保留适用范围、资源假设及可核实路径 | 首次真实调用。PI ExperimentPreparation 固定选择，EF real-provider intake 排队前核验，worker 首次允许创建外部作业前复核 | 精确模型/权重及配置、硬件与镜像版本，绑定 ExecutionBundle、RunCell/task spec 与有效授权；无法精确标识时保留具体限制 | 缺可验证版本、资源不可用、所选条件越出范围、授权失效或目标版本漂移，阻断受影响调用 |
 | D2 最终材料、来源解析器与生成器。N7 保留任务语义、来源路径和必须成立的不变量 | 首次使用该材料产生研究测量前。PI ExperimentPreparation / EF 资产 readiness 核验；离线测量也在其实际输入入口检查 | Dataset/材料 manifest 的版本与哈希、来源定位、生成/解析器版本，绑定同一材料的语义检查报告与 EvaluationProtocol | 证据缺失、来源不可复核、材料不变量失败或检查报告来自别的材料，阻断测量及其结果采用 |
@@ -259,7 +259,7 @@ E 由既有 PaperImplementation 的验证、证据和主张链承担，不在这
 | N6/N7/N8 上下文 | `topic-selection-v1b-n6-draft-runtime-service.ts`、N6 divergent/refinement runtime；`topic-selection-v1b-n8-value-assessment-runtime-service.ts`、N8 bounded runtime；checkpoint N7 materialization/review | 批次2的普通与 memory 草案按实际模板绑定生成和准入；N6 只在存在可移交候选时进入 N7，真实空/暂存/阻断走既有非推进路径。N7 原有完整性与六项人审映射留待批次3 |
 | 数值的直接与间接门槛 | `topic-selection-v1b-workflow-harness-service.ts` 的 n8DraftGateBlocker、N8→N9 snapshot/risk 路径及 n9AdvanceBlocker；shared harness 的 debate_trigger_thresholds | 已核实 N8 <60 硬阻断，以及 N9 将任一维 <70 归入必须有 stable RiskFinding refs 的条件。仅去掉第一处不足；纯数值低分不得伪装成科学 material finding。真实有来源异议仍必须保留；T1/T3 的60等路由值不因字面相同而一起删除 |
 | 延期规格的下游承接 | promotion input 保存 answerability_plan；bridge working copy 的 evaluation_plan 是文本，conditions 有 typed owner/action、但 early_check_obligations 是字符串；`paper-implementation-topic-context-service.ts` 当前仅源绑定恢复 prohibited_claims | 原始资料可恢复不等于延期义务已经被机器执行。不能仅加 known_gaps 字符串就宣称真实调用前提已关闭；须证明完整源绑定及执行 owner 的检查 |
-| 实际执行资格 | `experiment-preparation-materializer.ts` 的精确资产/readiness；`paper-implementation-experiment-v2-admission-service.ts` 的 prepared admission；workorder/bundle 及确认协议 | 已有 Dataset、MetricDefinition、EvaluationProtocol 和 readiness attestation 可复用。当前审查未建立每项 N7 延期与资产/证据、截止行动的精确映射；资产 readiness 通过不能自动算全部 N7 义务已验收 |
+| 实际执行资格 | `experiment-preparation-materializer.ts` 的精确资产/readiness；`paper-implementation-experiment-v2-admission-service.ts` 的 prepared admission；workorder/bundle 及确认协议 | 已有 Dataset、MetricDefinition、EvaluationProtocol 和 readiness attestation 可复用。已定义各项证据、期限和验收节点，仍需验证逐项回执的生产消费；资产 readiness 只证明其核验范围 |
 
 上述 TS 文件路径默认位于 `apps/backend/src/services/`，shared 文件位于 `packages/shared/src/research-lifecycle/`；实际目录/入口以矩阵和本任务 architecture 的 source map 为准，不在 prompt 中复制代码实现。
 
@@ -269,7 +269,7 @@ E 由既有 PaperImplementation 的验证、证据和主张链承担，不在这
 |---|---|---|---|
 | 1 单候选 Need 闭环 | Need generate/arbiter/adjudication、Human semantic review、Arena 两角色；说明同标准与机会审查，不要求新发现先成立 | shared review schema、OpenAPI、池构建、最终确认、Human intent/Arena label、packet prose 一起迁移；保留来源/资格/全池/反证/Human/当前性检查 | 后端源码与正负例、版本、受控HTTP/CLI验证通过，按研究者确认的后端/API范围验收完成。桌面表单缺字段，独立保留为未验收兼容限制，不阻塞本批。只改变 Need 确认，不降低 N7 或实际执行资格，不宣称桌面或真实模型已通过 |
 | 2 诚实未知与问题形成 | v1a generate/arbiter-final 与 adapter；N6 普通/memory 草案；N4 沿用已有非选择路径 | Need readiness 与缺口池消费一致；N6 可移交候选检查、模板 ID 与版本准入配对 | 已复现并修复仅剩暂存项仍推进的问题；受控回归覆盖 blocker 回流、空草案补证与记忆模板身份。未改写历史 flag，未改 N6 Debate 角色模板 |
-| 3 N7 最低约定与延期闭环 | N7 support、N8 各变体、promotion support：声明现在审什么、什么仍未知 | 六项审阅、N7 completeness、冻结/后继、package/bridge/topic-context 以及首次受影响执行/确认 owner 配对 | 与下游延期约束作为同一发布条件；责任、证据和阻断已逐项映射，来源传递与确认访问门仍未闭环。不得先放宽 N7 再靠备注补执行门 |
+| 3 N7 最低约定与延期闭环 | N7 support、N8 各变体、promotion support：声明现在审什么、什么仍未知 | 六项审阅、N7 completeness、冻结/后继、package/bridge/topic-context 以及首次受影响执行/确认 owner 配对 | 与下游延期约束作为同一发布条件；责任、证据和三态回执已定义，义务从移交到下游验收仍待验证。不得先放宽 N7 再靠备注补执行门 |
 | 4 理由型价值准入 | N8 普通/memory/bounded critic/repair/final，风险解释及 promotion | N8 <60 硬线、N9 <70 间接资格、RiskFinding 来源分类、N9 ready/blocker 与路由阈值逐一对账；不改分数范围或模型路由 | 可单独设计回归；发布前须证明低分有理由可推进、高分有真实阻断不可推进、数值本身不生成 material risk |
 | 5 记忆与实际入口收敛 | 记忆各变体和反馈：精确否定范围/重开条件、来源正文可见 | CLI/assisted、普通/Debate、后继/refinement、HTTP 和实际客户端共用新语义；完整移交限制 | 依赖受影响批次。配置、版本、受影响的既有消费者、当前文档与 typed owners 在已确认范围内收敛；必要的客户端变更另明确范围，不能自动扩大为UI重构或留下可任选的新旧科学准入标准 |
 
@@ -277,75 +277,30 @@ E 由既有 PaperImplementation 的验证、证据和主张链承担，不在这
 
 ### 批次 3 实施就绪审查
 
-上表是经确认的责任映射。下表区分当前覆盖与待闭合检查。入口审计以 `b0cf10f0` 为原始基线，托管来源绑定已在随后实施单元更新。
+本节规定选题管理的移交和回执。八项最低要求用于判断问题能否开展有界探索。D1–D7 用于约束特定后继行动。两者沿同一个 N7 契约及其冻结来源传递。现行 N7 准入与六项人审继续适用。[实验执行资格记录](experiment-execution-n7-qualification.md)
 
-| 路径 | 可复用的当前检查 | 实施前仍需闭合 |
+#### 移交清单与验收回执
+
+- **移交方**：N7 负责节点在冻结的 answerability plan 登记适用义务。每项记录稳定义务 ID、D 类别、适用范围、截止行动、验收节点和预期证据类型，附 N7 契约 ID、版本和冻结快照哈希。经 package、bridge、PI intake 保留同一身份。未登记的强制项仍由目标行动的规则检查。无法确定适用性时，阻断受影响行动。
+- **验收方**：实际消费证据的节点核验并签发回执。研究者批准确认协议和扩大主张，行动节点复核批准是否与实际对象一致。上游审阅与模型建议可辅助判断，验收权由实际节点持有。
+- **回执内容**：义务 ID、N7 契约 ID/版本及快照哈希、目标行动及其修订/批次/分区/范围、签发节点和时间、状态、稳定原因、证据引用与版本或哈希、下一动作。缺证时明确缺哪一项。回执沿现有行动结果或审阅记录返回，选题侧读回同一回执或引用。执行授权由执行节点另行核验。
+
+| 回执状态 | 判定 | 对后续行动的影响 |
 |---|---|---|
-| N7 → v1c → PI（D1–D7） | `materializeQuestionContractCheckpoint` 校验同一契约归属、现行状态、观察、可行路径、反证与主张边界。Promotion input 保留 answerability plan 引用，PI topic-context 可按源恢复禁止主张 | 已从已确认 N7 版本、检查点冻结包和晋升快照解析并绑定原生延期条目。D1–D7 的行动级完成证据仍待实现 |
-| 准备 → 真实提交（D1–D4） | `ExperimentPreparationMaterializer.materialize` 对精确 EvaluationProtocol 创建 readiness。`canStartPreparationSource` 通过同一校验器要求准备绑定，并复核当前 WorkOrder 和 N7 来源。EF intake 检查授权、bundle 与预算，worker 首次创建前复核 source 与 authorization | 已受控验证无绑定、入队前漂移和入队后漂移。仍需把行动级完成证据及直接离线测量纳入检查 |
-| PI 确认计划 → 数据访问（D5–D6） | ValidationCycle 计划有人工确认要求。WorkOrder bridge 对 confirmatory 要求版本锁、配置哈希并禁用主证据 autotune。其 `submitHarnessRun` 登记外部作业，发生时数据可能已被读过 | 目前未定位覆盖所有在范围内数据/结果首次访问的入口。须在发放材料、挂载或解封结果的真实入口用协议哈希与可审计访问边界实施检查。外部不可观测访问的材料不能获得独立确认资格 |
-| 结果采用 → 主张（D3、D5–D7） | PI `createClaimCandidate` 与 dossier 路径检查结果追踪、证据支持和强主张授权 | 把实际账本、确认冻结记录及扩展范围证据纳入检查。更广主张的受影响操作须明确，不能让 D7 成为所有探索的通用门槛 |
+| 已验收 | 有权节点核验了证据，证据、冻结来源与目标行动精确匹配 | 该义务对这个动作关闭。动作仍须满足其余义务和权限 |
+| 待验 | 截止动作尚未请求，缺项有已记录的补齐路径，或正在等待有权方审核 | 允许继续独立工作。到截止动作时仍缺证，该次请求返回阻断 |
+| 阻断 | 到期未验、存在实质冲突、证据失效或漂移、适用性无法核实，或确认访问顺序失效 | 拒绝对应动作并返回原因和恢复路径。先访问后冻结时，该分区失去本协议的独立确认资格，需新分区 |
 
-研究者已确认 D1–D7 映射。下表保留已定位的入口及当前实现状态：
+D 类别可对应多个义务实例。D3 的执行前接口预检与结果采用时的实际账本核验各有回执。D5/D6 共用冻结确认协议，两项都验收后才可放行首次确认访问。旧回执保留为历史，来源、目标或证据变化后按现行版本重新验收。
 
-| 实际路径 | 最早可控边界 | 当前结论 |
+| 验收时点 | 回执签发方 | 当前覆盖与待验 |
 |---|---|---|
-| 托管确认输入 | EF real-provider worker 首次允许创建作业前。HF payload 将固定 revision 的输入构造成只读 volumes，创建作业即把材料交给外部环境。现有 AG News canary 在 `entrypoint.py::main → load_rows` 读取 Parquet | pin 证明输入版本，不证明访问发生在确认协议冻结之后。若执行使用外部可独立访问的副本，必须另有可信访问证据，不能据作业记录追认。Canary 仅定位托管通道，不是 N2-R 确认实验 |
-| 托管确认结果 | worker `collect → HfJobsExactResultReaderV1.readExactResult` 是本地管控下的实际结果读取；作业产出的原始文件也可存在于外部结果仓库 | 输入、结果两侧都需受同一确认协议约束。收集前再验冻结及数据版本，不能用收集时间替代首次数据访问。已提交作业仍允许安全回收，审计不合格的结果不得取得确认资格 |
-| N2-R 离线测量 | 现有桌面 query-margin 的 `check-readiness.py::audit` 和 `reader-replay.py` 在首次读取 `d1-cases.json` 与审计/真值前；后者加载后运行 scripted consumer 与账本检查 | 当前是诊断回放，fixture 和真值直接可读，不能作为独立确认。受管 CLI 把 D2–D4 检查置于装载前，并绑定材料、运行批次及账本合同。确认用途须另用可审计隔离分区。产品内 TopicSelection OfflineEvaluationReplay 衡量流程回放，非这条科研测量入口 |
-| N7 → 准备 | Prisma preparation context 从项目 intake、晋升快照和当前 N7 检查点重建来源。核对契约 ID/版本、冻结包与人审目标哈希、answerability plan 归属及冻结的依赖/缺口 | 现行原生条目（未解依赖、已知缺口、依赖风险、早期检查）与 N7 版本及快照哈希一起进入准备来源哈希。它们仍是源事实，D1–D7 的行动级证据验收另行闭合 |
-| 准备 → 入队 → 首次提交 | Preparation receipt 将来源哈希带入 `admitPrepared`。托管 intake 和 worker 首次创建共用准备检查，重新解析 N7 并比对凭据及当前分支 | 缺绑定、缺当前 N7 来源或来源漂移会阻断新入队或首次创建。旧凭据若未包含该来源，需要重新准备并获现有流程确认。已登记启动的幂等重放及已有作业的收集、取消和恢复沿原路径 |
+| N7 冻结到 PI 接收 | N7 登记，PI intake 核对来源与义务完整性 | 冻结来源及原生延期条目已可重建。待验证逐项 ID、范围和期限经过移交仍完整 |
+| 执行或离线测量前（D1–D4） | 准备节点验收资产与计划，执行或测量节点复核对应动作 | 来源漂移拦截已有受控证据。待验证实际入口消费三态回执 |
+| 确认材料或结果首次访问前（D5/D6） | 研究者批准协议，控制实际放行的节点核对冻结和访问顺序 | 已验证受管本地边界。每条确认路径须返回与该动作绑定的访问证据 |
+| 结果采用或扩大主张前（D3/D5–D7） | 结果采用节点验收账本和确认身份，主张节点验收范围、追踪及批准 | 受控回放和显式 D7 写入已有核验。待验证逐项回执及其对结果采用的约束 |
 
-**受管离线入口。** `apps/backend/scripts/run-n7-offline-access.ts` 从已接受的准备凭据重算当前 N7 来源。操作人使用既有 Human confirmation 记录确认 `n7_access_protocol` 的确切摘要、目标项目和协议 ID。协议列明分区、各动作的文件、输入内容摘要及证据文件摘要。操作人预置由受管读取者独占的访问账本，账本应覆盖分区自建立以来的访问。诊断回放只接收经过核验的副本，在临时目录运行既有 `check-readiness.py` 或 `reader-replay.py`。桌面的直接执行只具诊断用途。
-
-受管回放调用方式如下。确认数据和结果分别使用 `confirmation_data`、`confirmation_result`，省略回放根目录和脚本参数。读取结果使用 Base64 JSON 数组输出，由调用者按受管边界保存。
-
-```sh
-N7_MANAGED_ACCESS_JOURNAL=/managed/access.jsonl pnpm --dir apps/backend exec tsx   scripts/run-n7-offline-access.ts offline_measurement /managed/protocol.json HUMAN_CONFIRMATION_ID   /managed/replay-source reader-replay.py
-```
-
-首次读取前，受管入口在账本锁内复核人工冻结时间、现行准备来源、访问顺序及证据文件。读取前先落盘记录。结果入口还要求同一协议下的确认数据已通过内容摘要核验并成功释放。协议在冻结时限定结果位置，结果产出的实际评分账本及产物来源仍须在采用结果前核验。旧访问早于或等于冻结、协议切换、或已用于探索的同一材料都会阻断确认释放。对未纳入账本的共享目录、外部副本和历史访问，仍不能授予独立确认资格。
-
-| 义务 | 完成证据与本单元覆盖 |
-|---|---|
-| D1 模型与环境 | 模型/权重、容器、硬件及参数的精确清单与有效授权。适用于托管模型启动。现有 EF 资产和授权检查可复用，N7 逐项关闭尚未接入托管端 |
-| D2 材料 | 来源、材料清单、语义检查及生成/解析器版本。受管离线测量和确认数据释放要求人工冻结的 D2 文件摘要，实际读取时校验材料摘要 |
-| D3 接口与账本 | 冻结 I/O、来源校验、缓存隔离、计量与预算的合同及离线回放。受管读要求 D3 文件摘要。受管 N2-R 回放在交付输出前从逐调用 trace 重建分数和用量。真实模型或通用托管结果的采用仍需专属账本契约 |
-| D4 探索批次 | 样本/种子、资源上限、停止与失败计入规则。受管离线测量要求确切 D4 批次证据，后续批次走新协议 |
-| D5 确认采样 | 独立分区、样本及停止规则、功效或精度与实用阈值依据。受管确认读取要求确切 D5 文件摘要及早于访问的人工冻结 |
-| D6 确认分析 | 估计量、比较族、错误率、控制及缺失/排除规则。与 D5 共用冻结，确认数据和结果访问均核验摘要和顺序 |
-| D7 扩大主张 | 扩展域的对照结果、追踪链和批准的主张边界。ClaimCandidate 写入前核验扩展证据及人工批准的精确范围 |
-
-托管端对 PI 周期中已有 confirmatory 标记的计划拒绝新入队和首次创建，并在收集前阻断结果读取。当前本地账本不能证明 HF 输入卷或结果仓库的首次访问，因此托管确认尚无合格放行路径。取消和状态控制沿现有路径。D1–D7 的文件摘要与人工冻结绑定，只证明受审文件的身份。检查员仍需判断文件内容是否足以完成该义务。
-
-**托管首次访问审计。** 现有 HF Jobs 提交只钉住输入 repo/revision/path，结果读取只钉住结果对象版本。它们无法确认外部副本、其他读者或同一分区历史访问的覆盖。已通过受控验证的审计合同要求可信访问 owner 提供从分区建立开始的完整历史，并绑定准备来源、冻结协议、run/cell、数据 pin 和结果位置。事件须连续且严格晚于冻结，先释放数据再读结果。托管 worker 回归验证了冻结前已访问时不会调用结果传输。生产仍以缺权威账本拒绝放行。启用前须由实际管理输入挂载和结果读权限的 owner 原子记录并放行，单独的摘要、工单时间或用户自报历史均不足。
-
-**托管权限核查与路线选择。** 当前 HF 路径的权限和 N7 审计分别由不同节点掌握：
-
-| 边界 | 实际掌权节点 | 原子放行核查 |
-|---|---|---|
-| 确认数据 | HF Hub 仓库 ACL 决定谁能直接读取。Jobs 服务按创建请求授权挂载，容器按需取文件。My-Researcher worker 可拦截本产品的创建请求 | 创建时间只能界定这条路径授予访问的时点。它既无法代表挂载后首次取字节，也无法覆盖此前由其他获权主体访问 |
-| 确认结果 | 容器用 Dataset writer 上传。HF Hub 仓库 ACL 决定谁能读取；本地 result reader 用同一 writer 凭据定位 commit 并下载 | 私有仓库限制读者集合。当前 writer 与其他获权主体可以在本地 collect 之外访问结果。固定 commit 证明结果版本 |
-| 平台记录 | HF 组织管理员可导出官方 Audit Logs，Download Analytics 提供下载流量统计 | 公开事件清单覆盖 Job 创建/取消和仓库管理，未列出逐对象首次下载或挂载读取。Download Analytics 明确不记录 repo/revision/file 且只覆盖 CDN 流量。两者均不足以在 N7 协议约束下校验、记账并放行 |
-
-源码核对使用 `experiment-foundation-hf-jobs-payload-v1-service.ts` 的 `volumes` 和 writer 上传、`experiment-foundation-hf-jobs-transport-v1.ts` 的凭据路由，以及 `experiment-foundation-hf-jobs-exact-result-reader-v1.ts` 的 `paths-info → resolve/{commit}`。外部依据见 [HF Jobs 挂载](https://huggingface.co/docs/hub/en/jobs-configuration#volumes)、[组织仓库 ACL](https://huggingface.co/docs/hub/organizations-security)、[Audit Logs](https://huggingface.co/docs/hub/audit-logs) 和 [Download Analytics](https://huggingface.co/docs/hub/download-analytics)。本结论限定于当前接线与公开接口，未以账号特权或现场测量验证平台内部遥测。
-
-| 可选路线 | 确认数据与结果权威 | 适用条件 |
-|---|---|---|
-| 首选：隔离受管执行器 | 独立的分区保管进程是明文和读取权限的唯一持有方。复用本地冻结与账本语义，在隔离 runner 启动或首次读取前由保管进程发放数据。结果先入受管目录，由同一进程放行给分析者 | 小规模确认且可控的本地或专用机器。须证明 runner、分析用户、缓存和备份的权限隔离。现有 CLI 能复用校验，不能替代隔离 |
-| 保留 HF 算力：独立访问代理 | 数据明文保留在受管存储，由独立代理在协议校验后向单个已认证的 run/cell 释放。HF 只持不具直接明文访问能力的输入引用或密文。结果交到受管存储，或在写入 HF 前加密且解密权留在代理 | 需要托管算力。改用单次授权，移除确认性明文 HF volume 和可绕过读门的明文结果上传，证明作业日志、缓存及临时文件也不暴露确认内容 |
-
-原子边界应设在独占控制的**授权发放**。在同一事务内读取当前来源和冻结协议、核验分区历史和精确 pin、以唯一键记录 release/read intent，再发放字节或可解密能力。返回后独立记录成功交付。若提交后响应丢失，保留原事件和同一动作身份，对不确定交付按可能已接触处理。不能承诺把远端实际收到第一个字节与数据库写入做成跨系统原子事务。进入实现验证的前提是定位唯一保管节点及新隔离分区，验收并发或重试只发一份授权、旧协议与错 pin 零放行、失败发放不解锁结果、数据先于结果，并证明直读/日志/缓存不可绕过。当前 HF 生产路径继续拒绝确认性放行。
-
-**评分账本采用。** 受管 `reader-replay.py` 执行结束后，CLI 从冻结的用例及预算推导应有单元，从压缩逐调用记录重建分数、原始 notes、读出所见账本、缓存和计费 token。缺帧、汇总或读出漂移、未知用量、预算违规或失败单元会阻断合格输出。当前只接受该回放格式，输出明确标记为脚本诊断。现有材料核验为 32 个单元、776 帧，输入/输出 token 合计 1,015,038/32,792。实际模型、来源真值、设备计量及效应结论仍由各自的权威证据承担。
-
-**D7 写入门。** 扩大主张通过 `boundary.scope_change=expanded` 和 `scope_extension_evidence_refs` 显式声明。现有入口也拦截部分明确扩展措辞。扩展证据须为版本固定、已闭环且绑定结果包的运行证据，并匹配 ClaimTrace 的范围及表述。Human confirmation 的 `reviewed_sources` 要包含 `n7_claim_expansion`、候选 ID 和 `hashClaimExpansionReview` 的摘要。摘要同时绑定措辞、强度、范围、结果包、扩展及支持证据和追踪引用。范围或证据变化必须重新确认。显式范围声明仍承担语义责任，自然语言规则只覆盖有限措辞。原有主张上限和禁止主张仍由现有门控执行。
-
-推荐复用冻结快照、精确资产引用及 WorkOrder 版本。在现有表示无法承载时，给冻结的 answerability plan 增加最小机器可读义务：义务 ID、规格分类、适用行动及范围、所需证据类别。由服务端从来源解析截止行动和负责节点。完成证据须引用具体版本及哈希，关联 N7 契约版本、冻结包哈希、目标修订及实际消耗对象。下游从可信源重建并在行动时核验，不接受客户端传来的“已完成”。D5/D6 共用冻结确认协议。无需新的平行契约或状态机。实现前需核实 typed 字段可沿现有后继、包和 bridge 完整传递。
-
-判定规则按行动生效。适用但未关闭、证据漂移或不能判定适用性的受控行动拒绝推进并给出义务 ID 与原因。已完成历史动作按原绑定重放，新动作走当前准入策略。版本过旧的源可沿既有后继补齐，禁止静默回填历史哈希。正常的取消、状态查询和外部作业回收可继续，避免把安全回收当作新执行。确认数据若已访问，后补协议不能追认。
-
-**就绪结论：托管来源绑定和受管离线访问已通过受控验证。N7 配对发布仍未就绪。** 当前 HF 路径的权限与审计不构成同一放行边界。剩余出口包括选定并验证独占访问的执行路径、真实模型账本及尚未覆盖的行动级证据消费。受管回放账本与显式 D7 写入已完成受控验证。最后用例13验证当前实质缺项仍阻断，用例14验证允许未定规格进入探索审阅但真实行动仍受门控。前三条消费者路径闭合后才实施 N7 prompt、检查与冻结策略的配对迁移。
+**就绪结论：移交与回执规则已定义，生产闭环待验证。** 下一步用同一冻结来源贯通 package、bridge、PI 与下游回执。用例13验证主观察和主比较等当前缺项不能延期。用例14验证可延期规格在探索规划中为待验，到期无证会阻断，补证后只验收对应动作。再验证旧回执不可用于新修订，被阻断的动作不会中断独立探索。闭环后再评审 N7 提示词、人审与门控的配对迁移。平台选型由实验执行流程承担。
 
 ### 版本、重放与回滚
 

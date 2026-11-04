@@ -5,9 +5,9 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Batch3 hosted source binding, managed offline access, replay ledger and D7 explicit scope gate qualified in controlled tests. Phase 8 downstream enforcement remains open.
-- Next step: Select and qualify an isolated custodian path for confirmation release. Current HF volume and Hub reads cannot provide the required atomic audit. Qualify a real-model ledger separately.
-- Blocker: Paired N7 release is pending action-specific obligation evidence, controlled confirmation access and offline measurement coverage.
+- Current phase: Phase 8, provider-independent N7 obligation handoff and downstream receipt design.
+- Next step: Trace one frozen obligation set through package, bridge, PI and the action owner. Verify accepted, pending and blocked receipts with cases 13/14.
+- Blocker: Paired N7 release requires source-bound obligations and action-specific receipts at the affected consumers. Existing N7 admission remains in force.
 
 ## Done when
 - [x] A1: One valid independent task identity and clear T-155 relationship exist; target-process rules have one maintained location.
