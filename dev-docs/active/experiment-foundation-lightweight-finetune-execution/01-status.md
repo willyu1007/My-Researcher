@@ -5,8 +5,8 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5A implemented and offline acceptance passed.
-- Next step: Prepare the 5B candidate and separate local secret references, then obtain named-local deployment authorization. Rotate the exposed Jobs credential before live use. Real HF execution has a separate gate.
+- Current phase: Phase 5A passed. Phase 5B read-only checks and deployment scope confirmed.
+- Next step: Receive the writer file path and confirm the backup destination and deployment window for candidate a3d17f16. Obtain separate authorization before backup rehearsal, migration, configuration changes and backend startup. Rotate the exposed Jobs credential before live use.
 - Blocker: none
 
 ## Done when
