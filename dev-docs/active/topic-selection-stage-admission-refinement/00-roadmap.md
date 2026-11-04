@@ -96,7 +96,7 @@
 - Outcome: Preserve source-bound obligations through package, bridge and PI. Verify per-action receipts from execution, confirmation, result adoption and claim owners.
 - Approach: Use accepted, pending and blocked receipts with evidence and reasons. Prior execution work and platform constraints remain in the [execution qualification record](../../../docs/context/process/experiment-execution-n7-qualification.md).
 - First bounded implementation: Derive mandatory D5/D6 identities at the managed confirmation-data consumer from the exact N7 source already available at PI. Qualify receipts at that entry point.
-- Verification: V-batch3-handoff-design, V-batch3-source-carrier, V-batch3-d5-d6-receipts, V-batch3-downstream.
+- Verification: V-batch3-handoff-design, V-batch3-source-carrier, V-batch3-d5-d6-receipts, V-batch3-result-adoption, V-batch3-downstream.
 
 ### Phase 9 — paired N7 migration (provisional)
 - Outcome: Align N7 prompt, Human review and currentness rules once Phase 8 closes.
@@ -105,11 +105,11 @@
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: Managed confirmation-data D5/D6 receipt slice and controlled verification are authorized. Paired N7 admission remains outside this slice.
+- Authorized boundary: Managed confirmation-data D5/D6 and confirmation-result adoption slices and controlled verification are authorized. Paired N7 admission remains outside this slice.
 - [x] Decisions: The researcher accepted the eight minimum items, D1–D7 ownership and the provider-independent scope.
 - [x] Design: Specify owner, evidence, deadline and receipt semantics in the process authority.
 - [x] Route: Source lineage through package, bridge and PI feeds the managed D5/D6 receipt check.
-- [x] Verification: Managed D5/D6 behavior has controlled qualification. V-batch3-downstream remains open for wider coverage.
+- [x] Verification: Managed release and result adoption have controlled qualification. V-batch3-downstream remains open for wider coverage.
 
 ## Risks and recovery
 

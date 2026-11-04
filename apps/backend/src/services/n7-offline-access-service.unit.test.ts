@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { stableStringify } from './literature-content-processing-utils.js';
 import { digestN7Bytes, N7OfflineAccessService, type N7OfflineProtocol } from './n7-offline-access-service.js';
 
 test('managed offline and confirmation reads fail before release on absent evidence, source drift and prior access', async () => {
@@ -97,6 +98,90 @@ test('managed offline and confirmation reads fail before release on absent evide
     frozenAt = priorFreeze;
     assert.deepEqual(await access.read(exploration, 'offline_measurement'), [Buffer.from('held-out data')]);
     await assert.rejects(access.read(protocol, 'confirmation_data'), /N7_ACCESS_BEFORE_FREEZE_OR_PROTOCOL_CHANGED/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('confirmation result adoption requires a matching release and reconciled actual ledger', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'n7-adoption-'));
+  try {
+    const pin = async (name: string, value: string) => {
+      const path = join(dir, name);
+      await writeFile(path, value);
+      return { path, sha256: digestN7Bytes(value) };
+    };
+    const journal = join(dir, 'journal');
+    await writeFile(journal, '');
+    const data = await pin('data', 'confirmation sample');
+    const plan = await pin('analysis', JSON.stringify({
+      schema_version: 'N7ConfirmationScoringPlan@v1', unit_ids: ['sample-A'], max_input_tokens: 100, max_output_tokens: 20,
+    }));
+    const resultPath = join(dir, 'result.json');
+    const protocol: N7OfflineProtocol = {
+      protocol_id: 'protocol', preparation_id: 'prep', source_hash: 'source', partition_id: 'holdout',
+      targets: { confirmation_data: [data], confirmation_result: [{ path: resultPath }] },
+      evidence: { D2: await pin('materials', 'validated'), D3: await pin('accounting', 'cost policy'),
+        D5: await pin('sampling', 'sample plan'), D6: plan },
+    };
+    const n7Source = { contract: { ref_id: 'question', version_id: 'v3' }, confirmed_snapshot_hash: 'snapshot' };
+    const frozenAt = '2026-11-05T10:00:00.000Z';
+    let now = '2026-11-05T11:00:00.000Z';
+    let approvedResult = '';
+    const access = new N7OfflineAccessService(journal, {
+      resolve: async () => ({ sourceHash: 'source', frozenAt, n7Source }),
+      verifyResultAdoption: async ({ result_sha256 }) => result_sha256 === approvedResult ? '2026-11-05T11:00:30.000Z' : null,
+      now: () => now,
+    });
+    const envelope = {
+      schema_version: 'N7ConfirmationScoredResult@v1',
+      source: { n7: n7Source, preparation_source_hash: 'source', partition_id: 'holdout',
+        protocol_hash: digestN7Bytes(stableStringify(protocol)), released_data_sha256: [data.sha256] },
+      scores: [{ unit_id: 'sample-A', score: 0.75 }],
+      actual_ledger: [{ unit_id: 'sample-A', status: 'completed', score: 0.75, input_tokens: 64, output_tokens: 10 }],
+      usage: { input_tokens: 64, output_tokens: 10 },
+    };
+    const writeResult = async (value: unknown, approve = true) => {
+      const body = JSON.stringify(value);
+      await writeFile(resultPath, body);
+      approvedResult = approve ? digestN7Bytes(body) : '';
+    };
+    await writeResult(envelope);
+    assert.equal((await access.adoptConfirmationResult(protocol)).adopted, false);
+    assert.equal(await readFile(journal, 'utf8'), '');
+    assert.equal((await access.confirmationData(protocol, 'release')).released, true);
+    now = '2026-11-05T11:01:00.000Z';
+    await writeResult({ ...envelope, actual_ledger: [] });
+    const missingLedger = await access.adoptConfirmationResult(protocol);
+    assert.equal(missingLedger.adopted, false);
+    assert.equal(missingLedger.receipts.find(({ category }) => category === 'D3')?.status, 'blocked');
+    await writeResult({ ...envelope, actual_ledger: [{ ...envelope.actual_ledger[0], status: 'failed' }] });
+    assert.equal((await access.adoptConfirmationResult(protocol)).adopted, false);
+    await writeResult({ ...envelope, usage: { ...envelope.usage, input_tokens: 63 } });
+    assert.equal((await access.adoptConfirmationResult(protocol)).adopted, false);
+    await writeResult({ ...envelope, source: { ...envelope.source, partition_id: 'other' } });
+    assert.equal((await access.adoptConfirmationResult(protocol)).adopted, false);
+    await writeResult({ ...envelope, schema_version: 'N2RExecutableConsumerReplayR62' });
+    assert.equal((await access.adoptConfirmationResult(protocol)).adopted, false);
+    await writeResult(envelope, false);
+    assert.equal((await access.adoptConfirmationResult(protocol)).adopted, false);
+    await writeResult(envelope);
+    const accepted = await access.adoptConfirmationResult(protocol);
+    assert.equal(accepted.adopted, true);
+    assert.deepEqual(accepted.receipts.map(({ category, status }) => [category, status]),
+      [['D3', 'accepted'], ['D5', 'accepted'], ['D6', 'accepted']]);
+    assert.equal(accepted.result_sha256, approvedResult);
+    const validHistory = await readFile(journal, 'utf8');
+    const prematureRead = JSON.stringify({
+      partition: 'holdout', action: 'confirmation_result', target: resultPath,
+      protocol: envelope.source.protocol_hash, at: '2026-11-05T10:59:59.000Z',
+    });
+    await writeFile(journal, prematureRead + '\n' + validHistory);
+    const badOrder = await access.adoptConfirmationResult(protocol);
+    assert.equal(badOrder.adopted, false);
+    assert.ok(badOrder.receipts.every(({ reason_code }) => reason_code === 'N7_ACCESS_ORDER_UNVERIFIED'));
+    assert.equal(await readFile(journal, 'utf8'), prematureRead + '\n' + validHistory);
+
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

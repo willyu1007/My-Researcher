@@ -132,3 +132,54 @@ export function assertN7ScoreLedger(input: {
     || totalOutput > integer(caps.generated_tokens)) invalid('BUDGET_EXCEEDED');
   return { cells: seen.size, frames: frameCount, calls: totalCalls, inputTokens: totalInput, outputTokens: totalOutput };
 }
+
+/** The pinned D6 document determines the expected units and limits. */
+export function readN7ConfirmationScoringPlan(bytes: Uint8Array) {
+  try {
+    const plan = record(JSON.parse(Buffer.from(bytes).toString('utf8')));
+    const units = list(plan.unit_ids).map(text);
+    if (plan.schema_version !== 'N7ConfirmationScoringPlan@v1'
+      || !units.length || new Set(units).size !== units.length) invalid('CONFIRMATION_PLAN_INVALID');
+    return { units, maxInputTokens: integer(plan.max_input_tokens), maxOutputTokens: integer(plan.max_output_tokens) };
+  } catch {
+    invalid('CONFIRMATION_PLAN_INVALID');
+  }
+}
+
+export function assertN7ConfirmationScoreLedger(input: {
+  plan: ReturnType<typeof readN7ConfirmationScoringPlan>; result: unknown; expectedSource: unknown;
+}) {
+  const result = record(input.result);
+  if (result.schema_version !== 'N7ConfirmationScoredResult@v1') invalid('CONFIRMATION_FORMAT');
+  if (!equal(result.source, input.expectedSource)) invalid('CONFIRMATION_SOURCE_DRIFT');
+  const remaining = new Set(input.plan.units);
+
+  const scores = new Map<string, number>();
+  for (const item of list(result.scores)) {
+    const row = record(item);
+    const unit = text(row.unit_id);
+    if (!remaining.has(unit) || scores.has(unit) || typeof row.score !== 'number' || !Number.isFinite(row.score)) {
+      invalid('CONFIRMATION_SCORE_DRIFT');
+    }
+    scores.set(unit, row.score);
+  }
+  let inputTokens = 0;
+  let outputTokens = 0;
+  for (const item of list(result.actual_ledger)) {
+    const row = record(item);
+    const unit = text(row.unit_id);
+    if (row.status !== 'completed') invalid('CONFIRMATION_CELL_INCOMPLETE');
+    if (!remaining.delete(unit) || !scores.has(unit) || scores.get(unit) !== row.score) invalid('CONFIRMATION_SCORE_DRIFT');
+    const tokensIn = integer(row.input_tokens);
+    const tokensOut = integer(row.output_tokens);
+    if (!tokensIn || !tokensOut) invalid('USAGE_INVALID');
+    inputTokens += tokensIn;
+    outputTokens += tokensOut;
+  }
+  if (remaining.size) invalid('CONFIRMATION_LEDGER_GAP');
+  const usage = record(result.usage);
+  if (integer(usage.input_tokens) !== inputTokens || integer(usage.output_tokens) !== outputTokens
+    || inputTokens > input.plan.maxInputTokens || outputTokens > input.plan.maxOutputTokens) {
+    invalid('CONFIRMATION_USAGE_DRIFT');
+  }
+}

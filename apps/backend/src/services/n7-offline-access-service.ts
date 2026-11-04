@@ -3,6 +3,7 @@ import { lstat, mkdir, open, readFile, realpath, rmdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path';
 import { AppError } from '../errors/app-error.js';
 import { stableStringify } from './literature-content-processing-utils.js';
+import { assertN7ConfirmationScoreLedger, readN7ConfirmationScoringPlan } from './n7-score-ledger.js';
 
 export const N7_REQUIRED_EVIDENCE = {
   offline_measurement: ['D2', 'D3', 'D4'],
@@ -30,11 +31,15 @@ export type N7ConfirmationSource = {
 };
 
 const CONFIRMATION_OBLIGATIONS = ['D5', 'D6'] as const;
-type ConfirmationObligation = (typeof CONFIRMATION_OBLIGATIONS)[number];
+const ADOPTION_OBLIGATIONS = ['D3', ...CONFIRMATION_OBLIGATIONS] as const;
+type ConfirmationObligation = (typeof ADOPTION_OBLIGATIONS)[number];
+type ConfirmationAction = 'confirmation_data' | 'confirmation_result_adoption';
 type ConfirmationMode = 'preview' | 'release';
 type Review = {
+  action: ConfirmationAction;
   mode: ConfirmationMode;
   source: N7ConfirmationSource | null;
+  resultHash?: string;
   status: Map<ConfirmationObligation, { status: 'accepted' | 'pending' | 'blocked'; reason_code: string }>;
 };
 
@@ -42,6 +47,8 @@ type Access = { partition: string; action: Action; target: string; protocol: str
 type Authority = {
   resolve: (preparationId: string, protocolId: string, protocolHash: string) =>
     Promise<{ sourceHash: string; frozenAt: string | null; n7Source?: N7ConfirmationSource }>;
+  verifyResultAdoption?: (input: { preparation_id: string; protocol_id: string; result_sha256: string }) =>
+    Promise<string | null>;
   now?: () => string;
 };
 
@@ -81,19 +88,28 @@ export class N7OfflineAccessService {
   constructor(private readonly journal: string, private readonly authority: Authority) {}
 
   async confirmationData(protocol: N7OfflineProtocol, mode: ConfirmationMode) {
-    const review: Review = {
-      mode, source: null, status: new Map(),
-    };
+    const result = await this.reviewConfirmation(protocol, 'confirmation_data', mode);
+    return { released: result.bytes !== null, bytes: result.bytes, receipts: result.receipts };
+  }
+
+  async adoptConfirmationResult(protocol: N7OfflineProtocol) {
+    const result = await this.reviewConfirmation(protocol, 'confirmation_result_adoption', 'release');
+    return { adopted: result.bytes !== null, result_sha256: result.resultHash, receipts: result.receipts };
+  }
+
+  private async reviewConfirmation(protocol: N7OfflineProtocol, action: ConfirmationAction, mode: ConfirmationMode) {
+    const review: Review = { action, mode, source: null, status: new Map() };
     let bytes: Buffer[] | null = null;
     let failure: string | null = null;
     try {
-      bytes = await this.readScoped(protocol, 'confirmation_data', review);
+      bytes = await this.readScoped(protocol, action === 'confirmation_data' ? action : 'confirmation_result', review);
     } catch (error) {
       failure = reasonCode(error);
       review.status.clear();
     }
     const checkedAt = (this.authority.now ?? (() => new Date().toISOString()))();
-    const receipts = CONFIRMATION_OBLIGATIONS.map((category) => {
+    const adopting = action === 'confirmation_result_adoption';
+    const receipts = (adopting ? ADOPTION_OBLIGATIONS : CONFIRMATION_OBLIGATIONS).map((category) => {
       const pin = protocol.evidence?.[category];
       const check = review.status.get(category) ?? {
         status: 'blocked' as const, reason_code: failure ?? 'N7_ACCESS_UNVERIFIED',
@@ -102,12 +118,13 @@ export class N7OfflineAccessService {
         obligation_id: review.source
           ? `n7:${encodeURIComponent(review.source.contract.ref_id)}:${encodeURIComponent(review.source.contract.version_id)}:${category}`
           : null,
-        policy: 'n7-confirmation-release@v1' as const,
+        policy: adopting ? 'n7-confirmation-adoption@v1' as const : 'n7-confirmation-release@v1' as const,
         category, source: review.source, owner: 'managed_confirmation_access' as const,
-        action: 'confirmation_data' as const, mode, partition_id: protocol.partition_id,
+        action, mode, partition_id: protocol.partition_id,
         protocol_id: protocol.protocol_id, protocol_hash: digestN7Bytes(stableStringify(protocol)),
         preparation_source_hash: review.source ? protocol.source_hash : null, checked_at: checkedAt,
-        evidence_sha256: check.status === 'accepted' ? pin?.sha256 ?? null : null,
+        evidence_sha256: check.status !== 'accepted' ? null
+          : adopting && category === 'D3' ? review.resultHash ?? null : pin?.sha256 ?? null,
         next_action: check.status === 'accepted' ? null
           : check.reason_code === 'N7_PROTOCOL_NOT_FROZEN' ? 'freeze_confirmation_protocol'
             : check.reason_code === 'N7_EVIDENCE_MISSING' ? 'supply_obligation_evidence'
@@ -116,7 +133,7 @@ export class N7OfflineAccessService {
         ...check,
       };
     });
-    return { released: bytes !== null, bytes, receipts };
+    return { bytes, receipts, resultHash: bytes ? review.resultHash ?? null : null };
   }
 
   async read(protocol: N7OfflineProtocol, action: Action): Promise<Buffer[]> {
@@ -195,6 +212,9 @@ export class N7OfflineAccessService {
         time(event.at) <= frozenTime || event.protocol !== hash || event.action === 'offline_measurement')) {
         throw new Error('N7_ACCESS_BEFORE_FREEZE_OR_PROTOCOL_CHANGED');
       }
+      const adopting = review?.action === 'confirmation_result_adoption';
+      let releasedData: FilePin[] = [];
+      let lastReleaseTime = 0;
       if (action === 'confirmation_result') {
         const data = protocol.targets.confirmation_data;
         if (!Array.isArray(data) || !data.length) throw new Error('N7_CONFIRMATION_DATA_NOT_RELEASED');
@@ -203,6 +223,22 @@ export class N7OfflineAccessService {
         if (paths.some((path) => dataPaths.includes(path)) || !dataPaths.every((path) => related.some((event) =>
           event.action === 'confirmation_data' && event.released === true && event.protocol === hash && event.target === path))) {
           throw new Error('N7_CONFIRMATION_DATA_NOT_RELEASED');
+        }
+        if (adopting) {
+          if (paths.length !== 1) throw new Error('N7_CONFIRMATION_RESULT_SCOPE_UNSUPPORTED');
+          releasedData = data;
+          const firstReleases = data.map((pin, index) => {
+            const release = related.find((event) => event.action === 'confirmation_data' && event.released === true
+              && event.partition === protocol.partition_id && event.protocol === hash
+              && event.target === dataPaths[index] && event.content_pin === pin.sha256);
+            if (!release) throw new Error('N7_CONFIRMATION_DATA_NOT_RELEASED');
+            return time(release.at);
+          });
+          lastReleaseTime = Math.max(...firstReleases);
+          if (time(now) <= lastReleaseTime || related.some((event) =>
+            event.action === 'confirmation_result' && time(event.at) <= lastReleaseTime)) {
+            throw new Error('N7_ACCESS_ORDER_UNVERIFIED');
+          }
         }
       }
       // Evidence files are metadata/review records, separate from the protected material and results.
@@ -213,12 +249,14 @@ export class N7OfflineAccessService {
           return realpath(dirname(pin.path)).then((parent) => join(parent, basename(pin.path)));
         });
       })));
+      let scoringPlan: ReturnType<typeof readN7ConfirmationScoringPlan> | undefined;
       for (const obligation of N7_REQUIRED_EVIDENCE[action]) {
         const pin = protocol.evidence?.[obligation];
         try {
           requirePin(pin);
           if (protectedPaths.has(await realpath(pin.path))) throw new Error('N7_EVIDENCE_ALIASES_PROTECTED_INPUT');
-          await exactBytes(pin);
+          const evidence = await exactBytes(pin);
+          if (adopting && obligation === 'D6') scoringPlan = readN7ConfirmationScoringPlan(evidence);
           if (review && (obligation === 'D5' || obligation === 'D6')) {
             review.status.set(obligation, { status: 'accepted', reason_code: 'N7_EVIDENCE_VERIFIED' });
           }
@@ -247,6 +285,37 @@ export class N7OfflineAccessService {
         ? readFile(paths[i]!) : exactBytes({ sha256: (pin as FilePin).sha256, path: paths[i]! })));
       if (action === 'confirmation_data') {
         await this.append(events.map((event) => ({ ...event, released: true })));
+      }
+      if (adopting) {
+        if (!scoringPlan || !review.source) throw new Error('N7_ADOPTION_SOURCE_MISSING');
+        const resultHash = digestN7Bytes(bytes[0]!);
+        try {
+          assertN7ConfirmationScoreLedger({
+            plan: scoringPlan,
+            result: JSON.parse(bytes[0]!.toString('utf8')),
+            expectedSource: { n7: review.source, preparation_source_hash: protocol.source_hash,
+              partition_id: protocol.partition_id, protocol_hash: hash,
+              released_data_sha256: releasedData.map((pin) => pin.sha256) },
+          });
+          const approval = await this.authority.verifyResultAdoption?.({
+            preparation_id: protocol.preparation_id, protocol_id: protocol.protocol_id, result_sha256: resultHash,
+          });
+          if (!approval || time(approval) <= lastReleaseTime || time(approval) > time(now)) {
+            throw new Error('N7_RESULT_REVIEW_MISSING_OR_STALE');
+          }
+        } catch (error) {
+          const reason = reasonCode(error);
+          if (reason === 'N7_SCORE_LEDGER_CONFIRMATION_SOURCE_DRIFT') throw error;
+          review.status.set('D3', { status: 'blocked', reason_code: reason });
+          return null;
+        }
+        const finalSource = await this.authority.resolve(protocol.preparation_id, protocol.protocol_id, hash);
+        if (finalSource.sourceHash !== confirmed.sourceHash || finalSource.frozenAt !== confirmed.frozenAt
+          || stableStringify(finalSource.n7Source) !== stableStringify(confirmed.n7Source)) {
+          throw new Error('N7_SOURCE_DRIFT');
+        }
+        review.resultHash = resultHash;
+        review.status.set('D3', { status: 'accepted', reason_code: 'N7_ACTUAL_LEDGER_VERIFIED' });
       }
       return bytes;
     } finally {

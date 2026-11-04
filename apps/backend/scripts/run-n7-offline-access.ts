@@ -7,16 +7,38 @@ import { PrismaExperimentPreparationRepository } from '../src/repositories/prism
 import { assertN7ScoreLedger } from '../src/services/n7-score-ledger.js';
 import { digestN7Bytes, N7OfflineAccessService, type N7OfflineProtocol } from '../src/services/n7-offline-access-service.js';
 
-const [action, protocolFile, confirmationId, replayRoot, replayScript] = process.argv.slice(2);
+const [action, protocolFile, confirmationId, actionArgument, replayScript] = process.argv.slice(2);
+const replayRoot = action === 'offline_measurement' ? actionArgument : undefined;
+const resultReviewId = action === 'confirmation_result_adoption' ? actionArgument : undefined;
 const journal = process.env.N7_MANAGED_ACCESS_JOURNAL;
 if (!journal || !isAbsolute(journal) || !protocolFile || !confirmationId
   || (action !== 'offline_measurement' && action !== 'confirmation_data' && action !== 'confirmation_result'
-    && action !== 'confirmation_data_preview')
+    && action !== 'confirmation_data_preview' && action !== 'confirmation_result_adoption')
+  || (action === 'confirmation_result_adoption' && !resultReviewId)
   || (action === 'offline_measurement' && (!replayRoot || (replayScript !== 'reader-replay.py' && replayScript !== 'check-readiness.py')))) {
-  throw new Error('Usage: set N7_MANAGED_ACCESS_JOURNAL to the provisioned absolute journal path, then pass action, protocol JSON, Human confirmation ID, and for offline_measurement the replay root and runner filename.');
+  throw new Error('Usage: set N7_MANAGED_ACCESS_JOURNAL to the provisioned absolute journal path, then pass action, protocol JSON, Human confirmation ID, and for offline_measurement the replay root and runner filename. For confirmation_result_adoption, pass the result review ID after the protocol approval ID.');
 }
 
 const prisma = getPrismaClient();
+type HumanApproval = Awaited<ReturnType<typeof prisma.paperImplementationHumanConfirmationRecord.findUnique>>;
+function exactHumanApproval(
+  confirmation: HumanApproval, projectId: string, type: string, id: string, hash: string,
+) {
+  if (!confirmation || confirmation.implementationProjectId !== projectId
+    || confirmation.status !== 'active' || confirmation.confirmedByActorType !== 'human'
+    || confirmation.confirmationScope !== 'work_order_admission') return null;
+  const matches = (ref: unknown) => {
+    if (!ref || typeof ref !== 'object' || !('ref_type' in ref) || !('ref_id' in ref)) return false;
+    return ref.ref_type === type && ref.ref_id === id;
+  };
+  if (!Array.isArray(confirmation.targetRefs) || !confirmation.targetRefs.some(matches)
+    || !Array.isArray(confirmation.reviewedSources) || !confirmation.reviewedSources.some((entry) =>
+      entry && typeof entry === 'object' && !Array.isArray(entry) && entry.source_hash === hash && matches(entry.source_ref))) {
+    return null;
+  }
+  return confirmation.createdAt.toISOString();
+}
+
 try {
   const protocol: N7OfflineProtocol = JSON.parse(await readFile(protocolFile, 'utf8'));
   const preparations = new PrismaExperimentPreparationRepository(prisma);
@@ -30,19 +52,20 @@ try {
       if (!receipt) throw new Error('N7_CONFIRMED_SOURCE_MISSING');
       const n7Source = await preparations.readAcceptedN7Source(receipt);
       if (confirmationId === '-') return { sourceHash: receipt.preview.source_hash, frozenAt: null, n7Source };
-      if (!confirmation || confirmation.implementationProjectId !== receipt.implementation_project_id
-        || confirmation.status !== 'active' || confirmation.confirmedByActorType !== 'human'
-        || confirmation.confirmationScope !== 'work_order_admission'
-        || !Array.isArray(confirmation.targetRefs) || !confirmation.targetRefs.some((ref) =>
-          ref && typeof ref === 'object' && !Array.isArray(ref)
-          && ref.ref_type === 'n7_access_protocol' && ref.ref_id === protocolId)
-        || !Array.isArray(confirmation.reviewedSources) || !confirmation.reviewedSources.some((entry) => {
-          if (!entry || typeof entry !== 'object' || Array.isArray(entry) || entry.source_hash !== protocolHash) return false;
-          const ref = entry.source_ref;
-          return ref && typeof ref === 'object' && !Array.isArray(ref)
-            && ref.ref_type === 'n7_access_protocol' && ref.ref_id === protocolId;
-        })) throw new Error('N7_PROTOCOL_NOT_FROZEN');
-      return { sourceHash: receipt.preview.source_hash, frozenAt: confirmation.createdAt.toISOString(), n7Source };
+      const frozenAt = exactHumanApproval(confirmation, receipt.implementation_project_id, 'n7_access_protocol', protocolId, protocolHash);
+      if (!frozenAt) throw new Error('N7_PROTOCOL_NOT_FROZEN');
+      return { sourceHash: receipt.preview.source_hash, frozenAt, n7Source };
+    },
+    verifyResultAdoption: async ({ preparation_id, protocol_id, result_sha256 }) => {
+      if (!resultReviewId) return null;
+      const [receipt, confirmation] = await Promise.all([
+        preparations.find(preparation_id),
+        prisma.paperImplementationHumanConfirmationRecord.findUnique({ where: { id: resultReviewId } }),
+      ]);
+      if (!receipt) return null;
+      return exactHumanApproval(
+        confirmation, receipt.implementation_project_id, 'n7_confirmation_result', protocol_id, result_sha256,
+      );
     },
   });
 
@@ -90,6 +113,10 @@ try {
       released: result.released, receipts: result.receipts, files: result.bytes?.map((file) => file.toString('base64')) ?? null,
     }) + '\n');
     if (action === 'confirmation_data' && !result.bytes) process.exitCode = 1;
+  } else if (action === 'confirmation_result_adoption') {
+    const result = await access.adoptConfirmationResult(protocol);
+    process.stdout.write(JSON.stringify(result) + '\n');
+    if (!result.adopted) process.exitCode = 1;
   } else {
     const files = await access.read(protocol, action);
     process.stdout.write(JSON.stringify(files.map((file) => file.toString('base64'))) + '\n');
