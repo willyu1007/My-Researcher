@@ -29,4 +29,25 @@ T-154 owns the following checks. T-156 consumes the applicable deployment and re
 
 ## Deployment changes
 
-- Expected, fixed in Phase 1: an additive Prisma migration for the authorization envelope and reservations plus the adapter-identity check extension; new default-off capability flags for the HF provider; separate Jobs and output Dataset credential references for the local user. The writer file path is configured via `EXPERIMENT_FOUNDATION_V2_HF_JOBS_WRITER_TOKEN_PATH`. Phase 5A adds no migration or new capability switch. The Jobs credential carries code-read and Jobs scope. The writer is scoped to the existing private output Dataset. Target environment: named-local.
+### Phase 5B named-local preflight and approved planning scope
+
+- Candidate `a3d17f1636f586da2471f64fb3be9cdce707ee7e` contains offline-verified implementation `7c5fbcd5` and its documentation. Later main commits change the worker's collection gate and are outside this candidate. Pair the backend, shared contracts, generated Prisma client and runtime configuration from the selected candidate.
+- The read-only target is loopback `127.0.0.1:5432`, database `postgres`, schema `my_researcher_dev`, PostgreSQL 17.7 with pgvector 0.8.1. The local ledger had 82 of 86 migrations applied, with no unfinished or database-only migrations. Four historical checksum differences matched Git versions with the same SQL. The configured port 3000 had no listener. Observed real-provider Attempts and commands were terminal.
+- Jobs secret: retain the existing `HF_TOKEN` then `HF_TOKEN_PATH` / HF cache lookup. The default cache file was present with mode `0600`. Rotation of the exposed Jobs credential remains a gate before live use. This role uses Jobs management and pinned private code read access.
+- Dataset secret: set `EXPERIMENT_FOUNDATION_V2_HF_JOBS_WRITER_TOKEN_PATH` to a separate, owner-readable `0600` file outside the repository. The user has the writer in a password manager. The file path is pending and the config reference was unset at preflight. The writer handles Dataset metadata, upload and exact readback. Set `EXPERIMENT_FOUNDATION_V2_HF_JOBS_OUTPUT_REPO` to `WillYu1007/my-researcher-canary-results` during authorized configuration. Keep credential values out of task records, repository files and logs.
+
+The candidate's standard `prisma migrate deploy` applies all four pending migrations in order. Their inclusion in the 5B plan does not transfer T-156 acceptance ownership.
+
+1. T-154 `20261023120000_add_execution_authorization_v2`
+2. T-154 `20261023130000_add_experiment_foundation_hf_jobs_provider_v1`
+3. T-156 `20261102090000_add_experiment_preparation_receipt`
+4. T-156 `20261102140000_add_scientific_interpretation_invocation_receipt`
+
+### Backup, deployment readback and rollback
+
+1. After separate deployment authorization, identify the previous application and configuration baseline, reconfirm the schema, migration ledger and terminal command state, and stop writers. Confirm an owner-restricted backup destination with sufficient free space for the archive and restore rehearsal. The schema's tables and indexes measured about 17.3 GiB.
+2. Use PostgreSQL 17.7 `pg_dump` and `pg_restore` explicitly from `/opt/homebrew/opt/postgresql@17/bin`. The default PATH resolved PostgreSQL 14 tools. Create a restricted archive covering the target schema, its data and migration ledger. Rehearse restore in a disposable database with the required pgvector version and verify the restored ledger, schema and representative reads before migrating.
+3. Apply the four pending migrations using the pinned candidate. Read back the ledger and start the paired backend with HF intake, control drain, execution authorization and T-156 continuity kept off for the first deployment check. Confirm process identity, effective configuration and historical reads. Any later flag enablement or HF operation requires its own authorization.
+4. If verification fails, restore the prior application and configuration first. If schema rollback is required, use the rehearsed snapshot restore while writers remain stopped and verify the restored ledger and reads before reopening. When real jobs exist, close intake first and retain drain and required credentials until committed commands are terminal.
+
+The user confirmed the candidate and documentation scope only. The backup location and restore rehearsal, target changes, flag enablement and live acceptance remain open. Phase 5A added no migration or capability switch.
