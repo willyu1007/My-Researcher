@@ -98,7 +98,8 @@
 - First authorized unit: Bind current N7 source into preparation and revalidate it at hosted queue and first submit. V-batch3-hosted-source qualifies this unit only.
 - Second authorized unit: Bind managed offline reads and local confirmation access to frozen N7, evidence pins and pre-access history. Block marked hosted confirmation before start and collection pending an authoritative hosted access path.
 - Third authorized unit: Audit hosted first-access authority and exercise the refusal, reconcile the managed replay ledger, and gate declared scope expansion in the ClaimCandidate owner.
-- Verification: V-batch3-hosted-source, V-batch3-managed-access, V-batch3-adoption, V-batch3-downstream.
+- Hosted decision checkpoint: Trace ACL, mount and result-read authority. Current HF path cannot qualify. Compare an isolated execution owner with an independent access broker retaining HF compute.
+- Verification: V-batch3-hosted-source, V-batch3-managed-access, V-batch3-adoption, V-batch3-hf-authority, V-batch3-downstream.
 
 ### Phase 9 — paired N7 migration (provisional)
 - Outcome: Align N7 prompt, Human review and currentness rules once Phase 8 closes.
