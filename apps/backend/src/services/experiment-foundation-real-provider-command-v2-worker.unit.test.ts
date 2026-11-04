@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import Fastify from 'fastify';
+import { ExperimentFoundationRealProviderV2Controller } from '../controllers/experiment-foundation-real-provider-v2-controller.js';
+import { registerExperimentFoundationRealProviderV2Routes } from '../routes/experiment-foundation-real-provider-v2-routes.js';
 import { assertN7HostedFirstAccess } from './n7-hosted-first-access.js';
 import { AppError } from '../errors/app-error.js';
 import { verifyHostedPreparationSource } from './experiment-preparation-service.js';
@@ -17,7 +20,7 @@ import {
   ExperimentFoundationRealProviderCommandV2Worker,
 } from './experiment-foundation-real-provider-command-v2-worker.js';
 import {
-  ExperimentFoundationRealProviderIntakeV2Service,
+  ExperimentFoundationRealProviderIntakeV2Error, ExperimentFoundationRealProviderIntakeV2Service,
 } from './experiment-foundation-real-provider-intake-v2-service.js';
 import {
   REAL_PROVIDER_TEST_NOW,
@@ -324,14 +327,25 @@ test('hosted source binding is required before queueing and revalidated before t
   );
   const harness = await createHarness({ start: false, canStartSource });
   const run = harness.fixture.prerequisite.run.run_id;
-  await assert.rejects(harness.intake.start(run, 'missing-binding'), { reasonCode: 'EXECUTION_SCOPE_DRIFT' });
+  await assert.rejects(harness.intake.startForApi(run, { business_idempotency_key: 'missing-binding' }),
+    (error: unknown) => error instanceof ExperimentFoundationRealProviderIntakeV2Error
+      && error.obligationReceipts?.some(({ category, status }) => category === 'D1' && status === 'blocked') === true);
   assert.equal(harness.repository.snapshot().attempts.length, 0);
   hasBinding = true;
   currentSourceHash = 'new-n7-source';
-  await assert.rejects(harness.intake.start(run, 'drift-before-queue'), { reasonCode: 'EXECUTION_SCOPE_DRIFT' });
+  await assert.rejects(harness.intake.startForApi(run, { business_idempotency_key: 'drift-before-queue' }),
+    (error: unknown) => error instanceof ExperimentFoundationRealProviderIntakeV2Error
+      && error.obligationReceipts?.some(({ category, status, reason_code }) =>
+        category === 'D1' && status === 'blocked' && reason_code === 'EXECUTION_SCOPE_DRIFT') === true);
   assert.equal(harness.repository.snapshot().attempts.length, 0);
   currentSourceHash = binding.source_hash;
-  await harness.intake.start(run, 'source-matches');
+  const queued = await harness.intake.startForApi(run, { business_idempotency_key: 'source-matches' });
+  assert.deepEqual(queued.obligation_receipts?.map(({ category, status }) => [category, status]),
+    [['D1', 'accepted'], ['D3', 'accepted']]);
+  const replay = await harness.intake.startForApi(run, { business_idempotency_key: 'source-matches' });
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.obligation_receipts, undefined);
+
   currentSourceHash = 'new-n7-source';
   const result = await harness.worker({ canSubmitSource: (attempt) => canStartSource({
     implementation_project_id: attempt.implementation_project_id, validation_cycle_id: attempt.validation_cycle_id,
@@ -343,6 +357,32 @@ test('hosted source binding is required before queueing and revalidated before t
   const [authorization] = await harness.repository.authorizationRepository.listByImplementationProject('project-1');
   assert.equal(authorization?.usage.active_reservation_count, 0);
   assert.equal(authorization?.usage.committed_micro_usd, 0);
+});
+
+test('queue admission returns a blocked D3 receipt when standing budget authority is absent', async () => {
+  const harness = await createHarness({ start: false, canStartSource: async () => true });
+  const ledger = harness.repository.authorizationRepository;
+  const [current] = await ledger.listByImplementationProject('project-1');
+  assert.ok(current);
+  await ledger.revoke(current.authorization.authorization_id, {
+    business_idempotency_key: 'withdraw-queue-approval', reason: 'Do not reserve more funds',
+  }, REAL_PROVIDER_TEST_NOW);
+  const app = Fastify();
+  try {
+    await registerExperimentFoundationRealProviderV2Routes(app, new ExperimentFoundationRealProviderV2Controller(harness.intake));
+    const response = await app.inject({
+      method: 'POST', url: `/experiment-foundation/v2/runs/${harness.fixture.prerequisite.run.run_id}/real-provider-executions`,
+      payload: { business_idempotency_key: 'no-budget' },
+    });
+    assert.equal(response.statusCode, 422, response.body);
+    assert.deepEqual(response.json().error.details.obligation_receipts.map(
+      ({ category, status, reason_code }: { category: string; status: string; reason_code: string }) =>
+        [category, status, reason_code]), [['D3', 'blocked', 'EXECUTION_AUTHORIZATION_NOT_FOUND']]);
+  } finally {
+    await app.close();
+  }
+  assert.equal(harness.repository.snapshot().attempts.length, 0);
+  assert.equal(harness.client.createCount, 0);
 });
 
 test('a hosted result without confirmation access qualification stops before collection', async () => {

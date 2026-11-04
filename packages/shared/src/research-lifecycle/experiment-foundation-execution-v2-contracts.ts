@@ -1,3 +1,4 @@
+import { n7ActionObligationReceiptSchema, type N7ActionObligationReceipt } from './n7-action-receipt-contracts.js';
 import { hfJobsProviderPayloadV1Schema, hfJobsExternalJobRefV1Schema,
   type HfJobsProviderPayloadV1, type HfJobsExternalJobRefV1,
 } from './experiment-foundation-hf-jobs-provider-v1-contracts.js';
@@ -385,6 +386,7 @@ export interface StartRealProviderExecutionV2Request {
 }
 
 export interface StartRealProviderExecutionV2Response {
+  obligation_receipts?: N7ActionObligationReceipt[];
   run_id: string;
   run_manifest_hash: string;
   business_idempotency_key: string;
@@ -1078,6 +1080,7 @@ export const startRealProviderExecutionV2ResponseSchema = {
     'replayed',
   ],
   properties: {
+    obligation_receipts: { type: 'array', items: n7ActionObligationReceiptSchema },
     run_id: stringId,
     run_manifest_hash: hashSchema,
     business_idempotency_key: stringId,

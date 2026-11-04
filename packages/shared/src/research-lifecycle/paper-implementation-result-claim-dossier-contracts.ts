@@ -1,3 +1,4 @@
+import { n7ActionObligationReceiptSchema, type N7ActionObligationReceipt } from './n7-action-receipt-contracts.js';
 import {
   TOPIC_SELECTION_ACTOR_TYPES,
   topicSelectionFunctionalRefSchema,
@@ -200,6 +201,7 @@ export interface ClaimBoundaryAssessment {
 }
 
 export interface ClaimCandidate {
+  obligation_receipts?: N7ActionObligationReceipt[];
   claim_candidate_id: string;
   implementation_project_id: string;
   claim_type: PaperImplementationClaimType;
@@ -707,6 +709,7 @@ export const claimCandidateSchema = {
     'created_at',
   ],
   properties: {
+    obligation_receipts: { type: 'array', items: n7ActionObligationReceiptSchema },
     claim_candidate_id: stringId,
     implementation_project_id: stringId,
     claim_type: claimTypeSchema,

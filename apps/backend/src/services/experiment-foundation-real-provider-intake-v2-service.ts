@@ -1,3 +1,5 @@
+import type { N7ActionObligationReceipt } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
+import { ExperimentFoundationHfJobsErrorV1 } from './experiment-foundation-hf-jobs-error-v1.js';
 import { ExperimentFoundationExecutionBundleV2ConstraintError } from '../repositories/experiment-foundation-execution-bundle-v2.repository.js';
 import { evaluateExecutionAuthorizationAdmissionV2 } from './experiment-foundation-execution-authorization-v2-admission.js';
 import type { HfJobsRealProviderProfileV1, HfJobsProviderPayloadV1 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-hf-jobs-provider-v1-contracts';
@@ -88,6 +90,7 @@ export class ExperimentFoundationRealProviderIntakeV2Error extends Error {
   constructor(
     public readonly reasonCode: ExperimentFoundationRealProviderIntakeV2ReasonCode,
     message: string,
+    public readonly obligationReceipts?: N7ActionObligationReceipt[],
   ) {
     super(message);
     this.name = 'ExperimentFoundationRealProviderIntakeV2Error';
@@ -166,15 +169,61 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     runId: string,
     request: StartRealProviderExecutionV2Request,
   ): Promise<StartRealProviderExecutionV2Response> {
-    const outcome = await this.start(runId, request.business_idempotency_key);
-    return {
-      run_id: outcome.prerequisite.run.run_id,
-      run_manifest_hash: outcome.prerequisite.run.run_manifest_hash,
-      business_idempotency_key: request.business_idempotency_key,
-      provider_payloads: outcome.payloads.map(toRealProviderPayload),
-      execution_attempts: outcome.attempts.map(toRealProviderAttempt),
-      replayed: outcome.replayed,
-    };
+    const target = { ref_type: 'experiment_run', ref_id: runId };
+    const obligationId = (category: 'D1' | 'D3') => `n7:queue_execution:${encodeURIComponent(runId)}:${category}`;
+    try {
+      const outcome = await this.start(runId, request.business_idempotency_key);
+      const run = outcome.prerequisite.run;
+      const response: StartRealProviderExecutionV2Response = {
+        run_id: run.run_id,
+        run_manifest_hash: run.run_manifest_hash,
+        business_idempotency_key: request.business_idempotency_key,
+        provider_payloads: outcome.payloads.map(toRealProviderPayload),
+        execution_attempts: outcome.attempts.map(toRealProviderAttempt),
+        replayed: outcome.replayed,
+      };
+      if (this.canStartSource && !outcome.replayed) {
+        const scope = { ...target, version_id: run.run_manifest_hash };
+        const checkedAt = outcome.attempts[0]?.created_at ?? this.now();
+        response.obligation_receipts = [{
+          obligation_id: obligationId('D1'), checked_at: checkedAt, next_action: null,
+          category: 'D1', owner: 'execution_intake', action: 'queue_execution', target_ref: scope,
+          status: 'accepted', reason_code: 'N7_D1_EXECUTION_TUPLE_VERIFIED',
+          evidence_refs: [
+            { ref_type: 'work_order_revision', ref_id: run.external_pi_work_order_revision_id,
+              version_id: run.external_pi_work_order_revision_hash },
+            ...outcome.payloads.map((payload) => ({ ref_type: 'provider_payload', ref_id: payload.id, version_id: payload.payload_hash })),
+          ],
+        }, {
+          obligation_id: obligationId('D3'), checked_at: checkedAt, next_action: null,
+          category: 'D3', owner: 'execution_intake', action: 'queue_execution', target_ref: scope,
+          status: 'accepted', reason_code: 'N7_D3_QUEUE_RESERVATIONS_VERIFIED',
+          evidence_refs: outcome.attempts.map((attempt) => ({
+            ref_type: 'execution_attempt', ref_id: attempt.id, version_id: attempt.workflow_request_hash,
+          })),
+        }];
+      }
+      return response;
+    } catch (error) {
+      if (!this.canStartSource) throw error;
+      const mapped = error instanceof ExperimentFoundationRealProviderIntakeV2Error ? error
+        : error instanceof ExperimentFoundationExecutionBundleV2ConstraintError
+          ? intakeError('EXECUTION_SCOPE_DRIFT', error.message)
+          : error instanceof ExperimentFoundationHfJobsErrorV1 && error.reasonCode === 'REAL_PROVIDER_PAYLOAD_INVALID'
+            ? intakeError('REAL_PROVIDER_TUPLE_INVALID', error.message) : null;
+      if (!mapped) throw error;
+      const reason = mapped.reasonCode;
+      const category = reason === 'EXECUTION_SCOPE_DRIFT' || reason === 'REAL_PROVIDER_TUPLE_INVALID'
+        || reason === 'EXECUTION_AUTHORIZATION_FLAVOR_NOT_ALLOWED' ? 'D1'
+        : /^EXECUTION_(AUTHORIZATION|RESERVATION|FLAVOR_PRICE)_/u.test(reason) ? 'D3' : null;
+      if (!category) throw mapped;
+      throw new ExperimentFoundationRealProviderIntakeV2Error(reason, mapped.message, [{
+        obligation_id: obligationId(category), checked_at: this.now(),
+        next_action: category === 'D1' ? 'recheck_execution_source' : 'recheck_budget_authority',
+        category, owner: 'execution_intake', action: 'queue_execution', target_ref: target,
+        status: 'blocked', reason_code: mapped.reasonCode, evidence_refs: [],
+      }]);
+    }
   }
 
   /**

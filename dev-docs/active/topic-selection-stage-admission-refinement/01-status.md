@@ -5,8 +5,8 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 8, existing N7 source lineage qualified in controlled HTTP and owner tests. Managed D5/D6 data release and managed D3/D5/D6 confirmation result adoption are qualified with controlled tests.
-- Next step: Use the D1–D4/D7 inventory to pair remaining action owners with exact receipts before paired N7 release.
+- Current phase: Phase 8, existing N7 source lineage qualified in controlled HTTP and owner tests. Managed release and adoption plus D1–D4 and D7 receipts at the covered existing action owners are qualified with controlled tests.
+- Next step: Verify receipt readback and remaining entry coverage against the frozen N7 obligation source before paired N7 release.
 - Blocker: Paired N7 release requires source-bound obligations and action-specific receipts at the affected consumers. Existing N7 admission remains in force.
 
 ## Done when

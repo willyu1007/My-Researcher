@@ -1,3 +1,4 @@
+import type { N7ActionObligationReceipt } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
 import { serverHashExperimentV2SemanticContent } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
 import { readScientificWritingDelivery, type PaperImplementationWritingDeliveryService } from './paper-implementation-writing-delivery-service.js';
 import crypto from 'node:crypto';
@@ -244,6 +245,30 @@ export class PaperImplementationResultClaimDossierService {
     implementationProjectId: string,
     request: CreateClaimCandidateRequest,
   ): Promise<ClaimCandidate> {
+    const expansion = request.boundary.scope_change === 'expanded'
+      || (request.boundary.scope_extension_evidence_refs?.length ?? 0) > 0
+      || /\b(generalizes? across|applies beyond|transfers? across)\b|(?:泛化|推广)到/u.test(this.normalizeText(request.claim_statement));
+    try {
+      return await this.writeClaimCandidate(implementationProjectId, request, expansion);
+    } catch (error) {
+      if (!expansion || !(error instanceof AppError)) throw error;
+      const receipt: N7ActionObligationReceipt = {
+        obligation_id: `n7:claim_expansion:${encodeURIComponent(request.claim_candidate_id)}:D7`,
+        checked_at: this.now(), next_action: 'recheck_expanded_claim_scope_and_evidence',
+        category: 'D7', owner: 'claim_boundary', action: 'claim_expansion', status: 'blocked',
+        target_ref: { ref_type: 'claim_candidate', ref_id: request.claim_candidate_id },
+        reason_code: typeof error.details?.reason_code === 'string'
+          ? error.details.reason_code : 'N7_D7_EXPANSION_UNVERIFIED',
+        evidence_refs: [],
+      };
+      throw new AppError(error.statusCode, error.errorCode, error.message,
+        { ...error.details, obligation_receipts: [receipt] });
+    }
+  }
+
+  private async writeClaimCandidate(
+    implementationProjectId: string, request: CreateClaimCandidateRequest, expansion: boolean,
+  ): Promise<ClaimCandidate> {
     const project = await this.requireActiveProject(implementationProjectId);
     const manifest = await this.requireCompleteTraceManifest(
       project.implementation_project_id,
@@ -259,9 +284,6 @@ export class PaperImplementationResultClaimDossierService {
     const resultPackets = resultPacketViews.map((view) => view.packet);
     await this.assertClaimSupport(project.implementation_project_id, request, resultPackets);
     this.assertClaimBoundary(request, resultPackets);
-    const expansion = request.boundary.scope_change === 'expanded'
-      || (request.boundary.scope_extension_evidence_refs?.length ?? 0) > 0
-      || /\b(generalizes? across|applies beyond|transfers? across)\b|(?:泛化|推广)到/u.test(this.normalizeText(request.claim_statement));
     await this.assertClaimConfirmation(project, request, expansion, resultPackets);
     const claimTracePacket = request.claim_trace_packet_id
       ? await this.requireClaimTracePacket(project.implementation_project_id, request.claim_trace_packet_id)
@@ -318,7 +340,21 @@ export class PaperImplementationResultClaimDossierService {
     // Consume-before-write: the confirmation is single-use and burnt right
     // before the authoritative write so a racing duplicate fails here first.
     await this.consumeClaimConfirmation(project, request, createdAt, expansion);
-    return this.resultClaimRepository.createClaimCandidate(candidate);
+    const stored = await this.resultClaimRepository.createClaimCandidate(candidate);
+    if (!expansion) return stored;
+    return { ...stored, obligation_receipts: [{
+      obligation_id: `n7:claim_expansion:${encodeURIComponent(request.claim_candidate_id)}:D7`,
+      checked_at: createdAt, next_action: null,
+      category: 'D7', owner: 'claim_boundary', action: 'claim_expansion', status: 'accepted',
+      reason_code: 'N7_D7_SCOPE_AND_EVIDENCE_VERIFIED',
+      target_ref: this.ref('claim_candidate', request.claim_candidate_id, project.title_card_id,
+        hashClaimExpansionReview(request, resultPackets)),
+      evidence_refs: [
+        ...candidate.result_interpretation_packet_refs,
+        ...(request.boundary.scope_extension_evidence_refs ?? []),
+        ...(request.boundary.human_confirmation_ref ? [request.boundary.human_confirmation_ref] : []),
+      ],
+    }] };
   }
 
   async listClaimCandidates(implementationProjectId: string): Promise<ClaimCandidate[]> {

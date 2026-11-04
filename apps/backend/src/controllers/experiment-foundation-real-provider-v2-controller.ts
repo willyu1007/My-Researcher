@@ -85,23 +85,17 @@ function handleError(reply: FastifyReply, error: unknown) {
 }
 
 function mapIntakeError(error: ExperimentFoundationRealProviderIntakeV2Error): AppError {
+  const details = { reason_code: error.reasonCode,
+    ...(error.obligationReceipts ? { obligation_receipts: error.obligationReceipts } : {}) };
   switch (error.reasonCode) {
     case 'EF_V2_REAL_PROVIDER_INTAKE_DISABLED':
     case 'EF_V2_REAL_PROVIDER_CONTROL_DISABLED':
-      return new AppError(409, 'VERSION_CONFLICT', error.message, {
-        reason_code: error.reasonCode,
-      });
+      return new AppError(409, 'VERSION_CONFLICT', error.message, details);
     case 'REAL_PROVIDER_TUPLE_INVALID':
-      return new AppError(400, 'INVALID_PAYLOAD', error.message, {
-        reason_code: error.reasonCode,
-      });
+      return new AppError(400, 'INVALID_PAYLOAD', error.message, details);
     default:
-      return new AppError(422, 'GATE_CONSTRAINT_FAILED', error.message, {
-        reason_code: error.reasonCode,
-      });
+      return new AppError(422, 'GATE_CONSTRAINT_FAILED', error.message, details);
     case 'EXECUTION_ATTEMPT_STATE_CONFLICT':
-      return new AppError(409, 'VERSION_CONFLICT', error.message, {
-        reason_code: error.reasonCode,
-      });
+      return new AppError(409, 'VERSION_CONFLICT', error.message, details);
   }
 }

@@ -34,6 +34,15 @@ test('managed offline and confirmation reads fail before release on absent evide
       resolve: async () => ({ sourceHash, frozenAt, n7Source }), now: () => '2026-11-04T11:00:00.000Z',
     });
     const exploration = { ...protocol, targets: { offline_measurement: [data] } };
+    const missingBatch = { ...exploration, evidence: { ...evidence, D4: undefined } };
+    const planned = await access.offlineMeasurement(missingBatch, 'preview');
+    assert.deepEqual(planned.receipts.map(({ category, status }) => [category, status]),
+      [['D2', 'accepted'], ['D3', 'accepted'], ['D4', 'pending']]);
+    const denied = await access.offlineMeasurement(missingBatch, 'release');
+    assert.equal(denied.released, false);
+    assert.equal(denied.receipts.find(({ category }) => category === 'D4')?.status, 'blocked');
+    assert.equal(await readFile(journal, 'utf8'), '');
+
     const missingD6 = { ...protocol, evidence: { ...evidence, D6: undefined } };
     const pending = await access.confirmationData(missingD6, 'preview');
     assert.equal(pending.released, false);
@@ -98,6 +107,61 @@ test('managed offline and confirmation reads fail before release on absent evide
     frozenAt = priorFreeze;
     assert.deepEqual(await access.read(exploration, 'offline_measurement'), [Buffer.from('held-out data')]);
     await assert.rejects(access.read(protocol, 'confirmation_data'), /N7_ACCESS_BEFORE_FREEZE_OR_PROTOCOL_CHANGED/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+
+test('offline receipts are confined to the reviewed material, interface evidence and batch', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'n7-offline-scope-'));
+  try {
+    const pin = async (name: string, value: string) => {
+      const path = join(dir, name);
+      await writeFile(path, value);
+      return { path, sha256: digestN7Bytes(value) };
+    };
+    const journal = join(dir, 'journal');
+    await writeFile(journal, '');
+    const approved = await pin('approved', 'approved batch');
+    const extra = await pin('extra', 'out of scope');
+    const evidence = { D2: await pin('material-review', 'source and semantic checks'),
+      D3: await pin('interface-review', 'interface and accounting checks'), D4: await pin('batch-review', 'sample and stop rules') };
+    const protocol: N7OfflineProtocol = {
+      protocol_id: 'exploration', preparation_id: 'prep', source_hash: 'source', partition_id: 'exploration-batch',
+      targets: { offline_measurement: [approved] }, evidence,
+    };
+    const approvedHash = digestN7Bytes(stableStringify(protocol));
+    const access = new N7OfflineAccessService(journal, {
+      resolve: async (_id, _protocolId, hash) => ({
+        sourceHash: 'source', frozenAt: hash === approvedHash ? '2026-11-05T10:00:00Z' : null,
+        n7Source: { contract: { ref_id: 'question', version_id: 'v4' }, confirmed_snapshot_hash: 'snapshot' },
+      }),
+      now: () => '2026-11-05T11:00:00Z',
+    });
+    for (const category of ['D2', 'D3', 'D4'] as const) {
+      const pin = evidence[category];
+      const content = await readFile(pin.path);
+      await writeFile(pin.path, 'changed version');
+      const drift = await access.offlineMeasurement(protocol, 'release');
+      assert.equal(drift.released, false);
+      assert.deepEqual(drift.receipts.filter((receipt) => receipt.status === 'blocked')
+        .map((receipt) => [receipt.category, receipt.reason_code]), [[category, 'N7_ARTIFACT_DRIFT']]);
+      await writeFile(pin.path, content);
+    }
+    const denied = await access.offlineMeasurement({ ...protocol, targets: { offline_measurement: [approved, extra] } }, 'release');
+    assert.equal(denied.released, false);
+    assert.ok(denied.receipts.every(({ status }) => status === 'blocked'));
+    assert.equal(await readFile(journal, 'utf8'), '');
+    await writeFile(approved.path, 'changed material');
+    const changedMaterial = await access.offlineMeasurement(protocol, 'release');
+    assert.equal(changedMaterial.released, false);
+    assert.deepEqual(changedMaterial.receipts.filter(({ status }) => status === 'blocked').map(({ category }) => category), ['D2']);
+    await writeFile(approved.path, 'approved batch');
+    const accepted = await access.offlineMeasurement(protocol, 'release');
+    assert.deepEqual(accepted.bytes, [Buffer.from('approved batch')]);
+    assert.deepEqual(accepted.receipts.map(({ category, status }) => [category, status]),
+      [['D2', 'accepted'], ['D3', 'accepted'], ['D4', 'accepted']]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

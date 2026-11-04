@@ -13,7 +13,8 @@ const resultReviewId = action === 'confirmation_result_adoption' ? actionArgumen
 const journal = process.env.N7_MANAGED_ACCESS_JOURNAL;
 if (!journal || !isAbsolute(journal) || !protocolFile || !confirmationId
   || (action !== 'offline_measurement' && action !== 'confirmation_data' && action !== 'confirmation_result'
-    && action !== 'confirmation_data_preview' && action !== 'confirmation_result_adoption')
+    && action !== 'confirmation_data_preview' && action !== 'confirmation_result_adoption'
+    && action !== 'offline_measurement_preview')
   || (action === 'confirmation_result_adoption' && !resultReviewId)
   || (action === 'offline_measurement' && (!replayRoot || (replayScript !== 'reader-replay.py' && replayScript !== 'check-readiness.py')))) {
   throw new Error('Usage: set N7_MANAGED_ACCESS_JOURNAL to the provisioned absolute journal path, then pass action, protocol JSON, Human confirmation ID, and for offline_measurement the replay root and runner filename. For confirmation_result_adoption, pass the result review ID after the protocol approval ID.');
@@ -69,43 +70,51 @@ try {
     },
   });
 
-  if (action === 'offline_measurement') {
+  if (action === 'offline_measurement_preview') {
+    const { receipts } = await access.offlineMeasurement(protocol, 'preview');
+    process.stdout.write(JSON.stringify({ released: false, receipts }) + '\n');
+  } else if (action === 'offline_measurement') {
     const root = resolve(replayRoot!);
     const paths = (protocol.targets?.offline_measurement ?? []).map(({ path }) => relative(root, resolve(path)));
     if (!paths.includes(replayScript!) || new Set(paths).size !== paths.length
       || paths.some((path) => !path || isAbsolute(path) || path === '..' || path.startsWith(`..${sep}`))) {
       throw new Error('N7_REPLAY_FILES_OUTSIDE_SCOPE');
     }
-    const files = await access.read(protocol, action);
-    const staging = await mkdtemp(join(tmpdir(), 'n7-replay-'));
-    try {
-      for (const [index, path] of paths.entries()) {
-        const target = join(staging, path);
-        await mkdir(dirname(target), { recursive: true });
-        await writeFile(target, files[index]!);
+    const { bytes: files, receipts } = await access.offlineMeasurement(protocol, 'release');
+    if (!files) {
+      process.stdout.write(JSON.stringify({ released: false, receipts }) + '\n');
+      process.exitCode = 1;
+    } else {
+      const staging = await mkdtemp(join(tmpdir(), 'n7-replay-'));
+      try {
+        for (const [index, path] of paths.entries()) {
+          const target = join(staging, path);
+          await mkdir(dirname(target), { recursive: true });
+          await writeFile(target, files[index]!);
+        }
+        const result = spawnSync('python3', [replayScript!], { cwd: staging, encoding: 'utf8' });
+        if (result.error) throw result.error;
+        if (result.status !== 0) throw new Error('N7_OFFLINE_REPLAY_FAILED');
+        if (replayScript === 'reader-replay.py') {
+          const summaryBytes = await readFile(join(staging, 'reader-replay.json'));
+          const trace = await readFile(join(staging, 'replay-traces.jsonl.gz'));
+          const pinnedJson = (name: string): unknown => {
+            const index = paths.indexOf(name);
+            if (index < 0) throw new Error('N7_SCORE_LEDGER_FROZEN_INPUT_MISSING');
+            return JSON.parse(files[index]!.toString('utf8'));
+          };
+          const ledger = assertN7ScoreLedger({
+            contract: pinnedJson('execution-contract.json'), fixtures: pinnedJson('d1-cases.json'),
+            summary: JSON.parse(summaryBytes.toString('utf8')), trace,
+          });
+          process.stdout.write(JSON.stringify({
+            qualification: 'scripted_diagnostic', preparation_source_hash: protocol.source_hash,
+            protocol_id: protocol.protocol_id, receipts, summary_sha256: digestN7Bytes(summaryBytes), trace_sha256: digestN7Bytes(trace), ledger,
+          }) + '\n');
+        } else process.stdout.write(JSON.stringify({ receipts, diagnostic_output: result.stdout }) + '\n');
+      } finally {
+        await rm(staging, { recursive: true, force: true });
       }
-      const result = spawnSync('python3', [replayScript!], { cwd: staging, encoding: 'utf8' });
-      if (result.error) throw result.error;
-      if (result.status !== 0) throw new Error('N7_OFFLINE_REPLAY_FAILED');
-      if (replayScript === 'reader-replay.py') {
-        const summaryBytes = await readFile(join(staging, 'reader-replay.json'));
-        const trace = await readFile(join(staging, 'replay-traces.jsonl.gz'));
-        const pinnedJson = (name: string): unknown => {
-          const index = paths.indexOf(name);
-          if (index < 0) throw new Error('N7_SCORE_LEDGER_FROZEN_INPUT_MISSING');
-          return JSON.parse(files[index]!.toString('utf8'));
-        };
-        const ledger = assertN7ScoreLedger({
-          contract: pinnedJson('execution-contract.json'), fixtures: pinnedJson('d1-cases.json'),
-          summary: JSON.parse(summaryBytes.toString('utf8')), trace,
-        });
-        process.stdout.write(JSON.stringify({
-          qualification: 'scripted_diagnostic', preparation_source_hash: protocol.source_hash,
-          protocol_id: protocol.protocol_id, summary_sha256: digestN7Bytes(summaryBytes), trace_sha256: digestN7Bytes(trace), ledger,
-        }) + '\n');
-      } else process.stdout.write(result.stdout);
-    } finally {
-      await rm(staging, { recursive: true, force: true });
     }
   } else if (action === 'confirmation_data_preview' || action === 'confirmation_data') {
     const result = await access.confirmationData(protocol, action === 'confirmation_data_preview' ? 'preview' : 'release');

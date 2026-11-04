@@ -22830,11 +22830,36 @@ components:
           type: string
           minLength: 1
 
+    N7ActionObligationReceipt:
+      type: object
+      additionalProperties: false
+      required: [obligation_id, checked_at, next_action, category, owner, action, target_ref, status, reason_code, evidence_refs]
+      properties:
+        obligation_id: { type: string, minLength: 1 }
+        checked_at: { type: string, minLength: 1 }
+        next_action: { type: [string, 'null'] }
+        category: { enum: [D1, D3, D7] }
+        owner: { enum: [execution_intake, claim_boundary] }
+        action: { enum: [queue_execution, claim_expansion] }
+        target_ref:
+          $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+        status: { enum: [accepted, blocked] }
+        reason_code: { type: string, minLength: 1 }
+        evidence_refs:
+          type: array
+          items:
+            $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+
     ExperimentFoundationRealProviderExecutionV2StartResponse:
       type: "object"
       additionalProperties: false
       required: ["run_id","run_manifest_hash","business_idempotency_key","provider_payloads","execution_attempts","replayed"]
       properties:
+        obligation_receipts:
+          description: D1 execution tuple and D3 budget reservation receipts for fresh N7-bound queue admission.
+          type: array
+          items:
+            $ref: '#/components/schemas/N7ActionObligationReceipt'
         run_id:
           type: "string"
           minLength: 1

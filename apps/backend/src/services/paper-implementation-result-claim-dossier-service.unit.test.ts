@@ -978,7 +978,8 @@ test('D7 expansion requires exact Human approval of the expanded scope and versi
   const { service, confirmationRepository } = await setup();
   const request = validClaimRequest();
   request.boundary.scope_change = 'expanded';
-  await assert.rejects(service.createClaimCandidate(PROJECT_ID, request), /D7 expanded claim/);
+  await assert.rejects(service.createClaimCandidate(PROJECT_ID, request), (error) =>
+    error instanceof AppError && JSON.stringify(error.details?.obligation_receipts ?? []).includes('N7_D7_EXPANSION_UNVERIFIED'));
   request.boundary.human_confirmation_ref = ref('human_confirmation_record', 'd7-review');
   request.boundary.scope_extension_evidence_refs = [...request.support_refs];
   const packet = historicalResultPacket('moderate');
@@ -1001,7 +1002,11 @@ test('D7 expansion requires exact Human approval of the expanded scope and versi
   }), /D7 expanded claim lacks/);
   await assert.rejects(service.createClaimCandidate(PROJECT_ID, {
     ...request, scope: { ...request.scope, dataset_scope: 'All datasets' },
-  }), /D7 expanded claim lacks/);
+  }), (error) => error instanceof AppError
+    && JSON.stringify(error.details?.obligation_receipts ?? []).includes('N7_D7_EXPANSION_UNVERIFIED'));
   const claim = await service.createClaimCandidate(PROJECT_ID, request);
   assert.equal(claim.human_confirmation_required, true);
+  assert.deepEqual(claim.obligation_receipts?.map(({ category, status, target_ref }) =>
+    [category, status, target_ref.version_id]), [['D7', 'accepted', hash]]);
+
 });
