@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { getPrismaClient } from '../src/repositories/prisma/prisma-client.js';
 import { PrismaExperimentPreparationRepository } from '../src/repositories/prisma/prisma-experiment-preparation-repository.js';
-import { N7OfflineAccessService, type N7OfflineProtocol } from '../src/services/n7-offline-access-service.js';
+import { assertN7ScoreLedger } from '../src/services/n7-score-ledger.js';
+import { digestN7Bytes, N7OfflineAccessService, type N7OfflineProtocol } from '../src/services/n7-offline-access-service.js';
 
 const [action, protocolFile, confirmationId, replayRoot, replayScript] = process.argv.slice(2);
 const journal = process.env.N7_MANAGED_ACCESS_JOURNAL;
@@ -56,9 +57,26 @@ try {
         await mkdir(dirname(target), { recursive: true });
         await writeFile(target, files[index]!);
       }
-      const result = spawnSync('python3', [replayScript!], { cwd: staging, stdio: 'inherit' });
+      const result = spawnSync('python3', [replayScript!], { cwd: staging, encoding: 'utf8' });
       if (result.error) throw result.error;
       if (result.status !== 0) throw new Error('N7_OFFLINE_REPLAY_FAILED');
+      if (replayScript === 'reader-replay.py') {
+        const summaryBytes = await readFile(join(staging, 'reader-replay.json'));
+        const trace = await readFile(join(staging, 'replay-traces.jsonl.gz'));
+        const pinnedJson = (name: string): unknown => {
+          const index = paths.indexOf(name);
+          if (index < 0) throw new Error('N7_SCORE_LEDGER_FROZEN_INPUT_MISSING');
+          return JSON.parse(files[index]!.toString('utf8'));
+        };
+        const ledger = assertN7ScoreLedger({
+          contract: pinnedJson('execution-contract.json'), fixtures: pinnedJson('d1-cases.json'),
+          summary: JSON.parse(summaryBytes.toString('utf8')), trace,
+        });
+        process.stdout.write(JSON.stringify({
+          qualification: 'scripted_diagnostic', preparation_source_hash: protocol.source_hash,
+          protocol_id: protocol.protocol_id, summary_sha256: digestN7Bytes(summaryBytes), trace_sha256: digestN7Bytes(trace), ledger,
+        }) + '\n');
+      } else process.stdout.write(result.stdout);
     } finally {
       await rm(staging, { recursive: true, force: true });
     }

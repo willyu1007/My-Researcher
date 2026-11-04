@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { assertN7HostedFirstAccess } from './n7-hosted-first-access.js';
 import { AppError } from '../errors/app-error.js';
 import { verifyHostedPreparationSource } from './experiment-preparation-service.js';
 
@@ -349,7 +350,21 @@ test('a hosted result without confirmation access qualification stops before col
   let reads = 0;
   const collect = harness.transport.collect.bind(harness.transport);
   harness.transport.collect = (input) => { reads += 1; return collect(input); };
-  const worker = harness.worker({ canCollectResult: async () => false });
+  const worker = harness.worker({ canCollectResult: async (attempt) => {
+    const scope = {
+      preparation_source_hash: 'source', protocol_hash: 'frozen-protocol', run_manifest_hash: attempt.run_manifest_hash,
+      run_cell_id: attempt.run_cell_id, partition_id: 'holdout', input_pin_hash: 'input', result_slot: 'results',
+    };
+    try {
+      assertN7HostedFirstAccess(scope, {
+        scope, complete_from_provisioning: true, frozen_at: '2026-07-22T12:00:00Z',
+        events: [{ sequence: 1, at: '2026-07-22T11:59:59Z', action: 'data_release' }],
+      }, 'result_read', REAL_PROVIDER_TEST_NOW);
+      return true;
+    } catch {
+      return false;
+    }
+  } });
   assert.equal((await worker.runOnce()).completed_count, 2);
   harness.client.succeedAll();
   assert.equal((await worker.runOnce()).completed_count, 2);

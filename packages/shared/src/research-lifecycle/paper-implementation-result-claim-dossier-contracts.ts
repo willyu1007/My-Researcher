@@ -189,6 +189,8 @@ export interface ClaimCandidateScope {
 }
 
 export interface ClaimBoundaryAssessment {
+  scope_change?: 'expanded';
+  scope_extension_evidence_refs?: TopicSelectionFunctionalRef[];
   boundary_gate_result_id?: string | null;
   rationale: string;
   forbidden_overclaims: string[];
@@ -639,6 +641,8 @@ export const claimBoundaryAssessmentSchema = {
     'required_followup_refs',
   ],
   properties: {
+    scope_change: { const: 'expanded' },
+    scope_extension_evidence_refs: functionalRefArray,
     boundary_gate_result_id: nullableStringId,
     rationale: stringId,
     forbidden_overclaims: stringArray,

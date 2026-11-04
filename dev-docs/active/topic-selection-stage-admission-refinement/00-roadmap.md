@@ -97,7 +97,8 @@
 - Outcome: Prove source-bound execution, confirmation access and claim checks without changing N7 admission.
 - First authorized unit: Bind current N7 source into preparation and revalidate it at hosted queue and first submit. V-batch3-hosted-source qualifies this unit only.
 - Second authorized unit: Bind managed offline reads and local confirmation access to frozen N7, evidence pins and pre-access history. Block marked hosted confirmation before start and collection pending an authoritative hosted access path.
-- Verification: V-batch3-hosted-source, V-batch3-managed-access, V-batch3-downstream.
+- Third authorized unit: Audit hosted first-access authority and exercise the refusal, reconcile the managed replay ledger, and gate declared scope expansion in the ClaimCandidate owner.
+- Verification: V-batch3-hosted-source, V-batch3-managed-access, V-batch3-adoption, V-batch3-downstream.
 
 ### Phase 9 — paired N7 migration (provisional)
 - Outcome: Align N7 prompt, Human review and currentness rules once Phase 8 closes.
@@ -106,7 +107,7 @@
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: Hosted N7 source binding, managed offline/confirmation access, D1–D7 evidence specification and controlled regression are authorized. Paired N7 release awaits the remaining downstream checks.
+- Authorized boundary: Hosted N7 source binding, managed offline/confirmation access, D1–D7 evidence specification, hosted first-access audit, managed ledger adoption, D7 claim admission and controlled regression are authorized. Paired N7 release awaits the remaining downstream checks.
 - [x] Decisions: The researcher accepted both admission recommendations, task opening, F-001 placement, and the D1–D7 owner/evidence mapping.
 - [x] Design: The hosted unit resolves N7 through current authority and frozen source, without changing N7 admission.
 - [x] Route: The hosted unit uses the same preparation-source check at queue and first submit. Offline and confirmatory access are separate pending checks.

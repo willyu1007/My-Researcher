@@ -5,8 +5,8 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Batch3 hosted source binding and managed offline access units qualified. Phase 8 downstream enforcement remains open.
-- Next step: Prove hosted confirmation access coverage and enforce result-adoption evidence and claim boundaries.
+- Current phase: Batch3 hosted source binding, managed offline access, replay ledger and D7 explicit scope gate qualified in controlled tests. Phase 8 downstream enforcement remains open.
+- Next step: Locate a trusted hosted owner for auditable first data release/result access. Qualify a real-model ledger separately from the scripted replay and continue action-level evidence closure.
 - Blocker: Paired N7 release is pending action-specific obligation evidence, controlled confirmation access and offline measurement coverage.
 
 ## Done when

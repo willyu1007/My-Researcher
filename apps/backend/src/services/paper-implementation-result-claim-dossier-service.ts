@@ -38,7 +38,7 @@ import type {
 
 import { AppError } from '../errors/app-error.js';
 import { normalizedPaperImplementationRefType } from './paper-implementation-runtime-utils.js';
-import { sha256Text } from './literature-content-processing-utils.js';
+import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
 import type { PaperImplementationRepository } from '../repositories/paper-implementation.repository.js';
 import type {
   PaperImplementationResultClaimDossierRepository,
@@ -168,6 +168,24 @@ export const MEMO_OR_SUMMARY_REF_TYPES = new Set([
   'summary',
 ]);
 
+/** Exact review identity for D7: scope, wording and trace-bound evidence move together. */
+export function hashClaimExpansionReview(
+  request: CreateClaimCandidateRequest, packets: ResultInterpretationPacket[],
+): string {
+  return sha256Text(stableStringify({
+    claim_id: request.claim_candidate_id,
+    statement: request.claim_statement.trim(),
+    strength: request.claim_strength,
+    scope: request.scope,
+    extension_evidence: request.boundary.scope_extension_evidence_refs ?? [],
+    support: request.support_refs,
+    challenges: request.challenge_refs ?? [],
+    packet_hashes: packets.map((packet) => packet.packet_content_hash),
+    trace_manifest_id: request.trace_manifest_id,
+    claim_trace_packet_id: request.claim_trace_packet_id ?? null,
+  }));
+}
+
 export class PaperImplementationResultClaimDossierService {
   private readonly projectRepository: PaperImplementationRepository;
   private readonly resultClaimRepository: PaperImplementationResultClaimDossierRepository;
@@ -240,15 +258,26 @@ export class PaperImplementationResultClaimDossierService {
     );
     const resultPackets = resultPacketViews.map((view) => view.packet);
     await this.assertClaimSupport(project.implementation_project_id, request, resultPackets);
-    await this.assertStrongClaimConfirmation(project, request);
     this.assertClaimBoundary(request, resultPackets);
+    const expansion = request.boundary.scope_change === 'expanded'
+      || (request.boundary.scope_extension_evidence_refs?.length ?? 0) > 0
+      || /\b(generalizes? across|applies beyond|transfers? across)\b|(?:泛化|推广)到/u.test(this.normalizeText(request.claim_statement));
+    await this.assertClaimConfirmation(project, request, expansion, resultPackets);
     const claimTracePacket = request.claim_trace_packet_id
       ? await this.requireClaimTracePacket(project.implementation_project_id, request.claim_trace_packet_id)
       : null;
     if (claimTracePacket) {
       this.assertClaimTracePacketTargetsCandidate(claimTracePacket, request.claim_candidate_id);
+      if (expansion && (claimTracePacket.trace_manifest_id !== request.trace_manifest_id
+        || claimTracePacket.claim_statement.trim() !== request.claim_statement.trim()
+        || claimTracePacket.scope.task_scope !== request.scope.population_scope
+        || claimTracePacket.scope.method_scope !== request.scope.method_scope
+        || claimTracePacket.scope.dataset_scope !== request.scope.dataset_scope
+        || claimTracePacket.scope.evaluation_scope !== request.scope.metric_scope)) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'D7 expanded claim trace does not match the reviewed wording and scope.');
+      }
     }
-    const humanConfirmationRequired = request.claim_strength === 'strong';
+    const humanConfirmationRequired = request.claim_strength === 'strong' || expansion;
     const boundaryGateStatus = request.claim_strength === 'strong'
       ? 'allow_strong_with_confirmation'
       : request.claim_strength === 'moderate'
@@ -288,7 +317,7 @@ export class PaperImplementationResultClaimDossierService {
     };
     // Consume-before-write: the confirmation is single-use and burnt right
     // before the authoritative write so a racing duplicate fails here first.
-    await this.consumeStrongClaimConfirmation(project, request, createdAt);
+    await this.consumeClaimConfirmation(project, request, createdAt, expansion);
     return this.resultClaimRepository.createClaimCandidate(candidate);
   }
 
@@ -726,22 +755,26 @@ export class PaperImplementationResultClaimDossierService {
     }
   }
 
-  private strongClaimConfirmationTarget(
+  private claimConfirmationTarget(
     project: ImplementationProject,
     request: CreateClaimCandidateRequest,
   ): TopicSelectionFunctionalRef {
     return this.ref('claim_candidate', request.claim_candidate_id, project.title_card_id);
   }
 
-  private async assertStrongClaimConfirmation(
+  private async assertClaimConfirmation(
     project: ImplementationProject,
     request: CreateClaimCandidateRequest,
+    expansion: boolean,
+    packets: ResultInterpretationPacket[],
   ): Promise<void> {
-    if (request.claim_strength !== 'strong') {
+    if (!expansion && request.claim_strength !== 'strong') {
       return;
     }
     const confirmationRef = request.boundary.human_confirmation_ref;
     if (!confirmationRef) {
+      if (expansion) throw new AppError(409, 'GATE_CONSTRAINT_FAILED',
+        'D7 expanded claim requires exact human review and extension evidence.');
       return;
     }
     const record = await requireActiveHumanConfirmation(
@@ -749,9 +782,25 @@ export class PaperImplementationResultClaimDossierService {
       project.implementation_project_id,
       confirmationRef.ref_id,
       'strong_claim_acceptance',
-      'Strong ClaimCandidate',
-      this.strongClaimConfirmationTarget(project, request),
+      expansion ? 'D7 expanded ClaimCandidate' : 'Strong ClaimCandidate',
+      this.claimConfirmationTarget(project, request),
     );
+    if (expansion) {
+      const expected = hashClaimExpansionReview(request, packets);
+      const extensionEvidence = request.boundary.scope_extension_evidence_refs ?? [];
+      const support = new Set(request.support_refs.map((ref) => this.refKey(ref)));
+      if (packets.length === 0 || packets.some((packet) => !this.hasText(packet.packet_content_hash))
+        || extensionEvidence.length === 0 || !request.claim_trace_packet_id
+        || extensionEvidence.some((ref) => this.normalizedRefType(ref.ref_type) !== 'runevidenceunit'
+          || !this.hasText(ref.version_id) || !support.has(this.refKey(ref)))
+        || !record.reviewed_sources.some(({ source_ref, source_hash }) =>
+          source_ref.ref_type === 'n7_claim_expansion' && source_ref.ref_id === request.claim_candidate_id
+          && source_hash === expected)) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED',
+          'D7 expanded claim lacks trace-bound extension evidence or its reviewed scope has drifted.',
+          { reason_code: 'N7_D7_EXPANSION_UNVERIFIED' });
+      }
+    }
     // T-124 G5 FIX-A item 9: content binding. When the confirmation carries the
     // sha256 of the exact claim_statement the reviewer approved, it must equal
     // the sha256 of the claim being written — the reviewer authorized THAT
@@ -776,25 +825,26 @@ export class PaperImplementationResultClaimDossierService {
     }
   }
 
-  private async consumeStrongClaimConfirmation(
+  private async consumeClaimConfirmation(
     project: ImplementationProject,
     request: CreateClaimCandidateRequest,
     consumedAt: string,
+    expansion: boolean,
   ): Promise<void> {
-    if (request.claim_strength !== 'strong') {
+    if (!expansion && request.claim_strength !== 'strong') {
       return;
     }
     const confirmationRef = request.boundary.human_confirmation_ref;
     if (!confirmationRef) {
       return;
     }
-    const target = this.strongClaimConfirmationTarget(project, request);
+    const target = this.claimConfirmationTarget(project, request);
     await consumeHumanConfirmation(
       this.confirmationRepository,
       project.implementation_project_id,
       confirmationRef.ref_id,
       'strong_claim_acceptance',
-      'Strong ClaimCandidate',
+      expansion ? 'D7 expanded ClaimCandidate' : 'Strong ClaimCandidate',
       target,
       target,
       consumedAt,

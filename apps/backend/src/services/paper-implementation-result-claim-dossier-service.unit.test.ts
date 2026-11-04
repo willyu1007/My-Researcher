@@ -51,7 +51,7 @@ import type {
   PaperImplementationEvidenceV2ClaimSupportReader,
 } from '../repositories/paper-implementation-evidence-v2.repository.js';
 import type { PaperImplementationStoredValidationCycleClosureV2 } from '../repositories/paper-implementation-validation-cycle-closure-v2.repository.js';
-import { PaperImplementationResultClaimDossierService } from './paper-implementation-result-claim-dossier-service.js';
+import { hashClaimExpansionReview, PaperImplementationResultClaimDossierService } from './paper-implementation-result-claim-dossier-service.js';
 import { sha256Text } from './literature-content-processing-utils.js';
 
 const NOW = '2026-05-21T00:00:00.000Z';
@@ -972,4 +972,36 @@ test('strong claim confirmation is target-bound and consumed exactly once', asyn
       && error.errorCode === 'GATE_CONSTRAINT_FAILED'
       && error.message.includes('already been consumed'),
   );
+});
+
+test('D7 expansion requires exact Human approval of the expanded scope and versioned extension evidence', async () => {
+  const { service, confirmationRepository } = await setup();
+  const request = validClaimRequest();
+  request.boundary.scope_change = 'expanded';
+  await assert.rejects(service.createClaimCandidate(PROJECT_ID, request), /D7 expanded claim/);
+  request.boundary.human_confirmation_ref = ref('human_confirmation_record', 'd7-review');
+  request.boundary.scope_extension_evidence_refs = [...request.support_refs];
+  const packet = historicalResultPacket('moderate');
+  const hash = hashClaimExpansionReview(request, [packet]);
+  await confirmationRepository.createHumanConfirmationRecord({
+    confirmation_record_id: 'd7-review',
+    implementation_project_id: PROJECT_ID,
+    confirmation_scope: 'strong_claim_acceptance',
+    target_refs: [ref('claim_candidate', request.claim_candidate_id)],
+    reviewed_sources: [{ source_ref: ref('n7_claim_expansion', request.claim_candidate_id), source_hash: hash }],
+    gate_result_refs: [],
+    rationale: 'Reviewed the extension scope and exact closed results.',
+    confirmed_by_actor_type: 'human',
+    confirmed_by_actor_id: 'reviewer',
+    status: 'active',
+    created_at: NOW,
+  });
+  await assert.rejects(service.createClaimCandidate(PROJECT_ID, {
+    ...request, boundary: { ...request.boundary, scope_extension_evidence_refs: [] },
+  }), /D7 expanded claim lacks/);
+  await assert.rejects(service.createClaimCandidate(PROJECT_ID, {
+    ...request, scope: { ...request.scope, dataset_scope: 'All datasets' },
+  }), /D7 expanded claim lacks/);
+  const claim = await service.createClaimCandidate(PROJECT_ID, request);
+  assert.equal(claim.human_confirmation_required, true);
 });
