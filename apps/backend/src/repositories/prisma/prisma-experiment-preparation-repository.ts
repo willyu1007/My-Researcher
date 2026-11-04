@@ -30,7 +30,9 @@ export function preparationConflict(reason: string): AppError {
 
 /** Shared by preview, acceptance and the admission transaction; no network or LLM operations. */
 export async function readPreparationContext(client: Client, projectId: string, cycleId: string,
-  intent: ExperimentPreparationIntent, options?: { requireN7Source: boolean }): Promise<PreparationContext> {
+  intent: ExperimentPreparationIntent, options?: { requireN7Source: boolean }): Promise<PreparationContext & {
+    n7Source?: ReturnType<typeof resolvePreparationN7Source>;
+  }> {
   const [project, cycle, closed] = await Promise.all([
     client.paperImplementationProject.findUnique({ where: { id: projectId } }),
     client.paperImplementationValidationCycle.findFirst({ where: { id: cycleId, implementationProjectId: projectId } }),
@@ -123,7 +125,7 @@ export async function readPreparationContext(client: Client, projectId: string, 
     frame, context: cycle.context, criteria: cycle.criteria, policy: cycle.policyVersionId,
     assertions: assertions.map((row) => ({ id: row.id, version: row.coreMotiveVersionId, text: row.assertionText,
       type: row.assertionType, status: row.status, requirements: row.validationRequirements, falsification: row.falsification })), source: sourceBody });
-  return { design, source_hash, limitations: warnings };
+  return { design, source_hash, limitations: warnings, n7Source };
 }
 
 export function mapPreparationReceipt(row: ReceiptRow): ExperimentPreparationReceipt {
@@ -155,6 +157,7 @@ export async function assertPreparationAcceptedSource(client: Client, receipt: E
     if (context.source_hash !== receipt.preview.source_hash || !row || row.status !== 'active' || !row.consumedAt
       || !consumedBy || typeof consumedBy !== 'object' || Array.isArray(consumedBy)
       || consumedBy.ref_id !== receipt.preparation_id || consumedBy.ref_type !== 'experiment_preparation') throw preparationConflict('PREPARATION_SOURCE_DRIFT');
+    return context.n7Source;
 }
 
 export class PrismaExperimentPreparationRepository implements ExperimentPreparationRepository {
@@ -163,8 +166,13 @@ export class PrismaExperimentPreparationRepository implements ExperimentPreparat
     return this.prisma.$transaction((tx) => readPreparationContext(tx, project, cycle, intent),
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
-  assertAcceptedSource(receipt: ExperimentPreparationReceipt, options?: { requireN7Source: boolean }) {
-    return this.prisma.$transaction((tx) => assertPreparationAcceptedSource(tx, receipt, options), { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  async assertAcceptedSource(receipt: ExperimentPreparationReceipt, options?: { requireN7Source: boolean }) {
+    await this.prisma.$transaction((tx) => assertPreparationAcceptedSource(tx, receipt, options),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  }
+  readAcceptedN7Source(receipt: ExperimentPreparationReceipt) {
+    return this.prisma.$transaction((tx) => assertPreparationAcceptedSource(tx, receipt, { requireN7Source: true }),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
   async find(id: string) {
     const row = await this.prisma.paperImplementationExperimentPreparationReceipt.findUnique({ where: { id } });

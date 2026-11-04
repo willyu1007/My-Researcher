@@ -14,7 +14,7 @@
 
 **受管离线入口。** `apps/backend/scripts/run-n7-offline-access.ts` 从已接受的准备凭据重算当前 N7 来源。操作人使用既有 Human confirmation 记录确认 `n7_access_protocol` 的确切摘要、目标项目和协议 ID。协议列明分区、各动作的文件、输入内容摘要及证据文件摘要。操作人预置由受管读取者独占的访问账本，账本应覆盖分区自建立以来的访问。诊断回放只接收经过核验的副本，在临时目录运行既有 `check-readiness.py` 或 `reader-replay.py`。桌面的直接执行只具诊断用途。
 
-受管回放调用方式如下。确认数据和结果分别使用 `confirmation_data`、`confirmation_result`，省略回放根目录和脚本参数。读取结果使用 Base64 JSON 数组输出，由调用者按受管边界保存。
+受管回放调用方式如下。确认数据和结果分别使用 `confirmation_data`、`confirmation_result`，省略回放根目录和脚本参数。确认数据返回含 released、D5/D6 回执及 Base64 files 的 JSON。阻断时 files 为 null，退出码为 1。预检可用 confirmation_data_preview，未冻结时将 Human confirmation 参数设为 -。确认结果仍返回 Base64 JSON 数组。
 
 ```sh
 N7_MANAGED_ACCESS_JOURNAL=/managed/access.jsonl pnpm --dir apps/backend exec tsx   scripts/run-n7-offline-access.ts offline_measurement /managed/protocol.json HUMAN_CONFIRMATION_ID   /managed/replay-source reader-replay.py

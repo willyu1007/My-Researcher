@@ -10,7 +10,8 @@ import { digestN7Bytes, N7OfflineAccessService, type N7OfflineProtocol } from '.
 const [action, protocolFile, confirmationId, replayRoot, replayScript] = process.argv.slice(2);
 const journal = process.env.N7_MANAGED_ACCESS_JOURNAL;
 if (!journal || !isAbsolute(journal) || !protocolFile || !confirmationId
-  || (action !== 'offline_measurement' && action !== 'confirmation_data' && action !== 'confirmation_result')
+  || (action !== 'offline_measurement' && action !== 'confirmation_data' && action !== 'confirmation_result'
+    && action !== 'confirmation_data_preview')
   || (action === 'offline_measurement' && (!replayRoot || (replayScript !== 'reader-replay.py' && replayScript !== 'check-readiness.py')))) {
   throw new Error('Usage: set N7_MANAGED_ACCESS_JOURNAL to the provisioned absolute journal path, then pass action, protocol JSON, Human confirmation ID, and for offline_measurement the replay root and runner filename.');
 }
@@ -23,9 +24,13 @@ try {
     resolve: async (preparationId, protocolId, protocolHash) => {
       const [receipt, confirmation] = await Promise.all([
         preparations.find(preparationId),
-        prisma.paperImplementationHumanConfirmationRecord.findUnique({ where: { id: confirmationId } }),
+        confirmationId === '-' ? null
+          : prisma.paperImplementationHumanConfirmationRecord.findUnique({ where: { id: confirmationId } }),
       ]);
-      if (!receipt || !confirmation || confirmation.implementationProjectId !== receipt.implementation_project_id
+      if (!receipt) throw new Error('N7_CONFIRMED_SOURCE_MISSING');
+      const n7Source = await preparations.readAcceptedN7Source(receipt);
+      if (confirmationId === '-') return { sourceHash: receipt.preview.source_hash, frozenAt: null, n7Source };
+      if (!confirmation || confirmation.implementationProjectId !== receipt.implementation_project_id
         || confirmation.status !== 'active' || confirmation.confirmedByActorType !== 'human'
         || confirmation.confirmationScope !== 'work_order_admission'
         || !Array.isArray(confirmation.targetRefs) || !confirmation.targetRefs.some((ref) =>
@@ -37,8 +42,7 @@ try {
           return ref && typeof ref === 'object' && !Array.isArray(ref)
             && ref.ref_type === 'n7_access_protocol' && ref.ref_id === protocolId;
         })) throw new Error('N7_PROTOCOL_NOT_FROZEN');
-      await preparations.assertAcceptedSource(receipt, { requireN7Source: true });
-      return { sourceHash: receipt.preview.source_hash, frozenAt: confirmation.createdAt.toISOString() };
+      return { sourceHash: receipt.preview.source_hash, frozenAt: confirmation.createdAt.toISOString(), n7Source };
     },
   });
 
@@ -80,6 +84,12 @@ try {
     } finally {
       await rm(staging, { recursive: true, force: true });
     }
+  } else if (action === 'confirmation_data_preview' || action === 'confirmation_data') {
+    const result = await access.confirmationData(protocol, action === 'confirmation_data_preview' ? 'preview' : 'release');
+    process.stdout.write(JSON.stringify({
+      released: result.released, receipts: result.receipts, files: result.bytes?.map((file) => file.toString('base64')) ?? null,
+    }) + '\n');
+    if (action === 'confirmation_data' && !result.bytes) process.exitCode = 1;
   } else {
     const files = await access.read(protocol, action);
     process.stdout.write(JSON.stringify(files.map((file) => file.toString('base64'))) + '\n');
