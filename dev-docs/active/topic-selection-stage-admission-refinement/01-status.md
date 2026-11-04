@@ -5,8 +5,8 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 8, provider-independent N7 obligation handoff and downstream receipt design.
-- Next step: Trace one frozen obligation set through package, bridge, PI and the action owner. Verify accepted, pending and blocked receipts with cases 13/14.
+- Current phase: Phase 8, existing N7 source lineage qualified in controlled HTTP and owner tests. Typed obligation and action-receipt implementation remains pending.
+- Next step: Review the proposed minimal typed plan carrier and D5/D6 receipt cut, then verify missing, matching and stale action receipts.
 - Blocker: Paired N7 release requires source-bound obligations and action-specific receipts at the affected consumers. Existing N7 admission remains in force.
 
 ## Done when

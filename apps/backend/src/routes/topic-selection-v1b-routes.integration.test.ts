@@ -618,6 +618,9 @@ function n6CodexDebateRoles(draft: ReturnType<typeof v1bHarnessN6Draft>) {
   };
 }
 
+const HANDOFF_OPEN_DEPENDENCY = 'Choose the exact model revision before a real run.';
+const HANDOFF_KNOWN_GAP = 'Estimate confirmatory sample size before releasing the holdout.';
+
 function v1bHarnessN6Draft(
   bundle: TopicSelectionV1aToV1bInputBundleRecord,
   input: TopicSelectionV1bWorkflowHarnessRunRequest,
@@ -654,8 +657,8 @@ function v1bHarnessN6Draft(
         ablations_or_comparisons: ['without frozen semantic artifact admission'],
         evaluation_setting: 'local deterministic harness acceptance tests',
         dependency_risks: ['provider canary behavior is not exercised in this fixture'],
-        open_dependencies: [],
-        known_gaps: [],
+        open_dependencies: [HANDOFF_OPEN_DEPENDENCY],
+        known_gaps: [HANDOFF_KNOWN_GAP],
         required_evidence_refs: [evidenceRef],
       },
       answerability_verdict: 'answerable',
@@ -1988,6 +1991,16 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
   assert.deepEqual({ ...await invokeV1bHarnessNode(app, n6Input), replay_provenance: null }, { ...n6, replay_provenance: null });
   assert.equal(calls, upstreamCalls + 5);
   const n7 = await invokeV1bHarnessNode(app, await v1bHarnessN7Request(app, n6, suffix));
+  const questionCheckpoint = await researchCheckpoint(app, bundle.title_card_id, 'question_contract');
+  const questionPacket = await app.inject({
+    method: 'GET', url: `/topic-selection/checkpoints/${questionCheckpoint.research_checkpoint_id}/packet`,
+  });
+  assertStatus(questionPacket, 200);
+  const { evaluation_design: frozenPlan } = questionPacket.json<{ packet_payload: {
+    evaluation_design: { open_dependencies: string[]; known_gaps: string[] };
+  } }>().packet_payload;
+  assert.ok(frozenPlan.open_dependencies.includes(HANDOFF_OPEN_DEPENDENCY));
+  assert.ok(frozenPlan.known_gaps.includes(HANDOFF_KNOWN_GAP));
   const n8Input = cli(await v1bHarnessN8Request(app, n7, suffix));
   const beforeHuman = await app.inject({ method: 'POST', url: `/topic-selection/v1b/workflow-harness/nodes/${n8Input.node_id}/invocations`, payload: n8Input });
   assert.equal(beforeHuman.statusCode, 409, beforeHuman.body);
@@ -2012,6 +2025,10 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
     v1b_to_v1c_input_bundle_id: n11.authority_ref!.ref_id,
   })).json<TopicSelectionPromotionInputSnapshotRecord>();
   assert.equal(snapshot.closure_status, 'ready_for_gate');
+  assert.deepEqual(snapshot.topic_question_contract_ref, questionCheckpoint.target_ref);
+  assert.deepEqual(snapshot.package_draft_input_snapshot.answerability_plan.open_dependencies, frozenPlan.open_dependencies);
+  assert.deepEqual(snapshot.package_draft_input_snapshot.answerability_plan.known_gaps, frozenPlan.known_gaps);
+
   const outputs = promotionDebateRoleOutputs({ ...snapshot, closure_status: 'ready_for_gate', snapshot,
     snapshot_hashes: { bundle_hash: snapshot.bundle_hash, package_snapshot_hash: snapshot.package_snapshot_hash,
       package_draft_input_snapshot_hash: snapshot.package_draft_input_snapshot_hash, promotion_input_snapshot_hash: snapshot.promotion_input_snapshot_hash } });
@@ -2075,6 +2092,21 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
   assertStatus(project, 200);
   const replayIntake = (await post(intakeUrl, intakeInput, 200)).json<typeof intake>();
   assert.equal(replayIntake.paper_project_id, intake.paper_project_id); assert.equal(replayIntake.paper_project_created, false);
+  const { intake_snapshot: implementationIntake, implementation_project: implementationProject } =
+    (await post('/paper-implementation/projects/bootstrap', {
+      paper_project_bridge_id: bridge.paper_project_bridge_id, bridge_payload_hash: bridge.bridge_payload_hash,
+    })).json<import('@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-contracts').BootstrapImplementationProjectResponse>();
+  assert.equal(implementationIntake.promotion_input_snapshot_hash, snapshot.promotion_input_snapshot_hash);
+  assert.equal(implementationIntake.snapshot_hashes.package_draft_input_snapshot_hash, snapshot.package_draft_input_snapshot_hash);
+  assert.ok(implementationIntake.source_refs.some((source) =>
+    source.ref_id === snapshot.topic_question_contract_ref.ref_id
+    && source.version_id === snapshot.topic_question_contract_ref.version_id));
+  const topicContext = await app.inject({
+    method: 'GET', url: `/paper-implementation/projects/${implementationProject.implementation_project_id}/topic-context`,
+  });
+  assertStatus(topicContext, 200);
+  assert.deepEqual(topicContext.json().source_contract_ref, snapshot.topic_question_contract_ref);
+
   replies.push(({ context_packet: p }: { context_packet: Record<string, unknown> }) => ({
     schema_version: 'topic-selection-v1c-downstream-feedback-candidate.v1', paper_project_bridge_id: p.paper_project_bridge_id,
     downstream_source_kind: p.downstream_source_kind, downstream_source_ref: p.downstream_source_ref,

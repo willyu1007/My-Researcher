@@ -95,7 +95,8 @@
 ### Phase 8 — downstream obligation handoff
 - Outcome: Preserve source-bound obligations through package, bridge and PI. Verify per-action receipts from execution, confirmation, result adoption and claim owners.
 - Approach: Use accepted, pending and blocked receipts with evidence and reasons. Prior execution work and platform constraints remain in the [execution qualification record](../../../docs/context/process/experiment-execution-n7-qualification.md).
-- Verification: V-batch3-handoff-design, V-batch3-downstream.
+- First bounded implementation proposal: Reuse the exact promotion snapshot reference at PI, add typed plan obligations bound at N7 freeze, and qualify one D5/D6 confirmation release receipt path before expanding to the other consumers.
+- Verification: V-batch3-handoff-design, V-batch3-source-carrier, V-batch3-downstream.
 
 ### Phase 9 — paired N7 migration (provisional)
 - Outcome: Align N7 prompt, Human review and currentness rules once Phase 8 closes.
@@ -104,10 +105,10 @@
 ## Kickoff gate
 
 - Status: pending
-- Authorized boundary: none for further implementation. The current request authorizes the provider-independent handoff and readiness documentation. Keep current N7 admission through downstream verification.
+- Authorized boundary: none for further implementation. The current request authorizes provider-independent lineage and regression verification and readiness documentation. Keep current N7 admission through downstream verification.
 - [x] Decisions: The researcher accepted the eight minimum items, D1–D7 ownership and the provider-independent scope.
 - [x] Design: Specify owner, evidence, deadline and receipt semantics in the process authority.
-- [ ] Route: Confirm the exact typed source and receipt carriers through package, bridge, PI and each action owner.
+- [ ] Route: Source lineage through package, bridge and PI is verified. The proposed typed obligation and action receipt route remains to be implemented.
 - [ ] Verification: Demonstrate controlled downstream receipts and case 13/14 behavior before paired N7 release.
 
 ## Risks and recovery

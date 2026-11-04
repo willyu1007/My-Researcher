@@ -3170,6 +3170,46 @@ test('v1b workflow harness N8 cannot begin before strict-human question confirma
   assert.deepEqual(await ctx.valueAssessmentRepository.listAssessmentsByTitleCardId(TITLE_CARD_ID), []);
 });
 
+test('N7 does not allow missing primary observation and comparison to be deferred', async () => {
+  const ctx = await seedHarnessV1aBundle();
+  const { n7 } = await runReadyN7(ctx);
+  const repo = ctx.topicQuestionRepository;
+  const contract = await repo.findTopicQuestionContractById(n7.authority_ref!.ref_id);
+  assert.ok(contract);
+  const id = contract.topic_question_contract_id;
+  const [question, candidate, plan, evidence, boundaries, assumptions, falsification] = await Promise.all([
+    repo.findTopicQuestionById(contract.topic_question_id),
+    repo.findCandidateById(contract.source_candidate_id),
+    repo.findAnswerabilityPlanByContractId(id),
+    repo.listEvidenceRefsByContractId(id),
+    repo.listBoundaryRefsByContractId(id),
+    repo.listAssumptionRefsByContractId(id),
+    repo.listFalsificationConditionsByContractId(id),
+  ]);
+  assert.ok(question && candidate && plan);
+  const frame = await repo.findQuestionFrameById(candidate.question_frame_id);
+  assert.ok(frame);
+
+  const checkpoint = await ctx.researchCheckpointService.materializeQuestionContractCheckpoint({
+    contract,
+    question: { ...question, main_question: 'Is structure useful?' },
+    candidate,
+    question_frame: { ...frame, comparison_baseline: '', observable_outcome: '' },
+    answerability_plan: {
+      ...plan, metrics: [], baselines: [],
+      known_gaps: ['Specify the primary observation and comparison after review.'],
+    },
+    evidence_refs: evidence, boundary_refs: boundaries, assumption_refs: assumptions,
+    falsification_conditions: falsification,
+  });
+  const { packet_payload: packet } = await ctx.researchCheckpointService.getPacket(checkpoint.research_checkpoint_id);
+  assert.ok(!checkpoint.allowed_actions.includes('advance'));
+  assert.equal(packet.policy_result, 'loopback_required');
+  assert.ok(Array.isArray(packet.policy_issue_codes));
+  assert.ok(packet.policy_issue_codes.includes('OPERATIONAL_PROXY_REQUIRED'));
+  assert.ok(packet.policy_issue_codes.includes('MECHANISM_IDENTIFIABILITY_REQUIRED'));
+});
+
 // Local mirror of the divergent-debate test's mockedRole (that helper lives in the runtime test file).
 
 test('v1b workflow harness N9 rejects material N8 narrative when stable findings are missing', async () => {
