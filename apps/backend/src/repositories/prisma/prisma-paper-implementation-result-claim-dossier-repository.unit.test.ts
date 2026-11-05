@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { type PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import type {
+  ClaimCandidate,
   ClosedResultInterpretationPacketV2,
   ResultInterpretationPacket,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-result-claim-dossier-contracts';
@@ -14,6 +15,8 @@ import type {
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 
 import { PrismaPaperImplementationResultClaimDossierRepository } from './prisma-paper-implementation-result-claim-dossier-repository.js';
+import { pinN7ClaimReceiptSnapshot } from '../../services/n7-claim-receipt-snapshot.js';
+import { AppError } from '../../errors/app-error.js';
 
 const NOW = '2026-05-21T00:00:00.000Z';
 const PROJECT_ID = 'implementation_project_001';
@@ -76,8 +79,12 @@ function makeResultPacket(): ResultInterpretationPacket {
 function normalizeRow(row: StoredRow): StoredRow {
   const normalized: StoredRow = { ...row };
   for (const [key, value] of Object.entries(normalized)) {
-    if (key.endsWith('At') && typeof value === 'string') {
+    if (value === Prisma.JsonNull || value === Prisma.DbNull) {
+      normalized[key] = null;
+    } else if (key.endsWith('At') && typeof value === 'string') {
       normalized[key] = new Date(value);
+    } else {
+      normalized[key] = structuredClone(value);
     }
   }
   return normalized;
@@ -229,4 +236,66 @@ test('Packet-only recovery atomically materializes Packet and directly delivers 
   assert.equal(fake.packetRows.length, 1);
   assert.equal(fake.outboxRows[0]?.relayStatus, 'delivered');
   assert.equal(fake.outboxRows[0]?.lastRelayErrorCode, null);
+});
+
+test('Claim persistence retains the original D7 receipt and stable reference across reconstruction', async () => {
+  const rows: StoredRow[] = [];
+  const client = { paperImplementationClaimCandidate: makeModel(rows) } as unknown as PrismaClient;
+  const candidate = pinN7ClaimReceiptSnapshot({
+    claim_candidate_id: 'claim_001', implementation_project_id: PROJECT_ID,
+    claim_type: 'empirical_finding', claim_statement: 'The comparison extends to the reviewed second domain.',
+    claim_strength: 'moderate', claim_status: 'support_pending_trace', boundary_gate_status: 'allow_moderate',
+    result_interpretation_packet_refs: [ref('result_interpretation_packet', 'packet_001', 'packet-hash')],
+    support_refs: [ref('run_evidence_unit', 'run_001', 'run-hash')], challenge_refs: [],
+    scope: { population_scope: 'Two reviewed domains', method_scope: 'Configured method', dataset_scope: 'Reviewed v1',
+      metric_scope: 'Primary score', negative_scope_notes: [], excluded_scope_notes: [] },
+    boundary: { scope_change: 'expanded', rationale: 'Reviewed extension', forbidden_overclaims: [],
+      hidden_counter_evidence_refs: [], required_followup_refs: [],
+      human_confirmation_ref: ref('human_confirmation_record', 'review_001') },
+    trace_manifest_ref: ref('trace_manifest', 'trace_001'), trace_manifest_id: 'trace_001',
+    human_confirmation_required: true, forbidden_overclaim_count: 0, created_by: 'system', created_at: NOW,
+    obligation_receipts: [{
+      obligation_id: 'n7:claim_expansion:claim_001:D7', checked_at: NOW, next_action: null,
+      source: { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen-question' },
+      category: 'D7', owner: 'claim_boundary', action: 'claim_expansion',
+      target_ref: ref('claim_candidate', 'claim_001', 'reviewed-claim-hash'), status: 'accepted',
+      reason_code: 'N7_D7_SCOPE_AND_EVIDENCE_VERIFIED', evidence_refs: [ref('human_confirmation_record', 'review_001')],
+    }],
+  } satisfies ClaimCandidate);
+  const repository = new PrismaPaperImplementationResultClaimDossierRepository(client);
+  assert.deepEqual(await repository.createClaimCandidate(candidate), candidate);
+  const reconstructed = new PrismaPaperImplementationResultClaimDossierRepository(client);
+  assert.deepEqual(await reconstructed.findClaimCandidateById(PROJECT_ID, 'claim_001'), candidate);
+  assert.deepEqual(await reconstructed.listClaimCandidates(PROJECT_ID), [candidate]);
+  assert.equal(await reconstructed.findClaimCandidateById('another-project', 'claim_001'), null);
+  const row = rows[0]!;
+  const storedBoundary = structuredClone(row.boundary);
+  const invalidReceipt = (error: unknown) => error instanceof AppError
+    && error.details?.reason_code === 'N7_RECEIPT_SNAPSHOT_INVALID';
+  row.claimStatement = 'A broader statement added after review.';
+  await assert.rejects(reconstructed.findClaimCandidateById(PROJECT_ID, 'claim_001'), invalidReceipt);
+  await assert.rejects(reconstructed.listClaimCandidates(PROJECT_ID), invalidReceipt);
+  row.claimStatement = candidate.claim_statement;
+  row.boundary = { ...candidate.boundary, _n7_obligation_receipt: {
+    schema_version: 'n7_claim_receipt_snapshot@v1', receipt_ref: candidate.obligation_receipt_ref,
+    receipts: candidate.obligation_receipts?.map((receipt) => ({ ...receipt, source: {
+      ...receipt.source, confirmed_snapshot_hash: 'different-freeze',
+    } })),
+  } };
+  await assert.rejects(reconstructed.findClaimCandidateById(PROJECT_ID, 'claim_001'), invalidReceipt);
+  row.boundary = { ...candidate.boundary, _n7_obligation_receipt: { schema_version: 'unknown' } };
+  await assert.rejects(reconstructed.findClaimCandidateById(PROJECT_ID, 'claim_001'), invalidReceipt);
+  row.boundary = storedBoundary;
+  assert.deepEqual((await reconstructed.findClaimCandidateById(PROJECT_ID, 'claim_001'))?.obligation_receipt_ref,
+    candidate.obligation_receipt_ref);
+  // Legacy rows remain readable without fabricating an old acceptance.
+  row.boundary = candidate.boundary;
+  const legacy = await reconstructed.findClaimCandidateById(PROJECT_ID, 'claim_001');
+  assert.equal(legacy?.obligation_receipts, undefined);
+  assert.equal(legacy?.obligation_receipt_ref, undefined);
+  const injectedCandidate = { ...candidate, boundary: {
+    ...candidate.boundary, _n7_obligation_receipt: {},
+  } };
+  await assert.rejects(repository.createClaimCandidate(injectedCandidate), invalidReceipt);
+  assert.equal(rows.length, 1, 'Reserved receipt metadata is refused before the database write.');
 });

@@ -1023,5 +1023,15 @@ test('D7 expansion requires exact Human approval of the expanded scope and versi
   assert.deepEqual(claim.obligation_receipts?.map(({ category, status, target_ref }) =>
     [category, status, target_ref.version_id]), [['D7', 'accepted', hash]]);
   assert.deepEqual(claim.obligation_receipts?.map((receipt) => receipt.source), [N7_SOURCE]);
-
+  const history = await service.getClaimCandidate(PROJECT_ID, request.claim_candidate_id);
+  assert.deepEqual(history.obligation_receipts, claim.obligation_receipts);
+  assert.equal(history.obligation_receipt_ref?.ref_type, 'n7_claim_obligation_receipt');
+  assert.equal(history.obligation_receipt_ref?.ref_id, request.claim_candidate_id);
+  assert.match(history.obligation_receipt_ref?.version_id ?? '', /^[a-f0-9]{64}$/u);
+  assert.deepEqual(history.obligation_receipt_ref, claim.obligation_receipt_ref);
+  const beforeRead = reads;
+  drift = true;
+  assert.deepEqual((await service.getClaimCandidate(PROJECT_ID, request.claim_candidate_id)).obligation_receipts,
+    claim.obligation_receipts, 'Historical readback keeps the original source and acceptance time.');
+  assert.equal(reads, beforeRead, 'Readback does not revalidate or reissue an approval.');
 });

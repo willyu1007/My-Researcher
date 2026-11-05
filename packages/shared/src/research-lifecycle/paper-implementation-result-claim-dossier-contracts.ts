@@ -202,6 +202,7 @@ export interface ClaimBoundaryAssessment {
 
 export interface ClaimCandidate {
   obligation_receipts?: N7ActionObligationReceipt[];
+  obligation_receipt_ref?: TopicSelectionFunctionalRef;
   claim_candidate_id: string;
   implementation_project_id: string;
   claim_type: PaperImplementationClaimType;
@@ -710,6 +711,7 @@ export const claimCandidateSchema = {
   ],
   properties: {
     obligation_receipts: { type: 'array', items: n7ActionObligationReceiptSchema },
+    obligation_receipt_ref: topicSelectionFunctionalRefSchema,
     claim_candidate_id: stringId,
     implementation_project_id: stringId,
     claim_type: claimTypeSchema,

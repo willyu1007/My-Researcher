@@ -404,6 +404,48 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
 
+  /paper-implementation/projects/{implementation_project_id}/claim-candidates/{claim_candidate_id}:
+    get:
+      operationId: getPaperImplementationClaimCandidate
+      summary: Read an existing Claim and its recorded obligation receipt, when present.
+      description: |
+        Historical read only. New source-bound D7 Claims preserve the original owner receipt and
+        obligation_receipt_ref. Legacy Claims have neither field; reads do not backfill or reissue
+        acceptance. The reference pins the stored Claim and receipt snapshot, not authority for a
+        new action. Invalid or drifted receipt metadata is rejected.
+      tags: [paper-implementation-handoff]
+      parameters:
+        - name: implementation_project_id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: claim_candidate_id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Existing Claim with optional historical D7 receipt fields.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [claim_candidate_id, implementation_project_id]
+                additionalProperties: true
+                properties:
+                  claim_candidate_id: {type: string}
+                  implementation_project_id: {type: string}
+                  obligation_receipts:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/N7ActionObligationReceipt'
+                  obligation_receipt_ref:
+                    $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
   /paper-implementation/core-motive-handoffs:
     post:
       operationId: createPaperImplementationCoreMotiveHandoff

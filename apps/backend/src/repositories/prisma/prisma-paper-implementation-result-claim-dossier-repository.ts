@@ -39,6 +39,23 @@ import type {
 import {
   PaperImplementationResultPacketV2RepositoryError,
 } from '../paper-implementation-result-claim-dossier.repository.js';
+import { assertN7ClaimReceiptSnapshot } from '../../services/n7-claim-receipt-snapshot.js';
+import { AppError } from '../../errors/app-error.js';
+
+const N7_RECEIPT_STORAGE_KEY = '_n7_obligation_receipt';
+
+function storedClaimBoundary(candidate: ClaimCandidate) {
+  if (Object.hasOwn(candidate.boundary, N7_RECEIPT_STORAGE_KEY)) {
+    throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Claim boundary contains reserved receipt metadata.',
+      { reason_code: 'N7_RECEIPT_SNAPSHOT_INVALID' });
+  }
+  if (!candidate.obligation_receipts && !candidate.obligation_receipt_ref) return candidate.boundary;
+  assertN7ClaimReceiptSnapshot(candidate);
+  return { ...candidate.boundary, [N7_RECEIPT_STORAGE_KEY]: {
+    schema_version: 'n7_claim_receipt_snapshot@v1',
+    receipts: candidate.obligation_receipts, receipt_ref: candidate.obligation_receipt_ref,
+  } };
+}
 
 function toJsonValue(value: unknown): Prisma.InputJsonValue {
   return value as Prisma.InputJsonValue;
@@ -118,7 +135,8 @@ function toResultInterpretationPacket(row: ResultPacketRow): ResultInterpretatio
 }
 
 function toClaimCandidate(row: ClaimCandidateRow): ClaimCandidate {
-  return {
+  const { [N7_RECEIPT_STORAGE_KEY]: storedReceipt, ...boundary } = asRecord(row.boundary);
+  const candidate: ClaimCandidate = {
     claim_candidate_id: row.id,
     implementation_project_id: row.implementationProjectId,
     claim_type: row.claimType as ClaimCandidate['claim_type'],
@@ -132,7 +150,7 @@ function toClaimCandidate(row: ClaimCandidateRow): ClaimCandidate {
     support_refs: asArray<TopicSelectionFunctionalRef>(row.supportRefPayloads),
     challenge_refs: asArray<TopicSelectionFunctionalRef>(row.challengeRefPayloads),
     scope: asRecord(row.scope) as unknown as ClaimCandidateScope,
-    boundary: asRecord(row.boundary) as unknown as ClaimBoundaryAssessment,
+    boundary: boundary as unknown as ClaimBoundaryAssessment,
     trace_manifest_ref: asFunctionalRef(row.traceManifestRef),
     trace_manifest_id: row.traceManifestId,
     claim_trace_packet_ref: asNullableFunctionalRef(row.claimTracePacketRef),
@@ -143,6 +161,16 @@ function toClaimCandidate(row: ClaimCandidateRow): ClaimCandidate {
     created_by: row.createdBy as ClaimCandidate['created_by'],
     created_at: row.createdAt.toISOString(),
   };
+  if (!Object.hasOwn(asRecord(row.boundary), N7_RECEIPT_STORAGE_KEY)) return candidate;
+  const metadata = asRecord(storedReceipt);
+  if (metadata.schema_version !== 'n7_claim_receipt_snapshot@v1') {
+    throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Unknown stored N7 claim receipt snapshot version.',
+      { reason_code: 'N7_RECEIPT_SNAPSHOT_INVALID' });
+  }
+  const snapshot: unknown = { ...candidate, obligation_receipts: metadata.receipts,
+    obligation_receipt_ref: metadata.receipt_ref };
+  assertN7ClaimReceiptSnapshot(snapshot);
+  return snapshot;
 }
 
 function toDossier(row: DossierRow): ImplementationDossier {
@@ -615,7 +643,7 @@ PaperImplementationTerminalPacketRecoveryV1Repository {
       challengeRefs: refKeys(candidate.challenge_refs),
       challengeRefPayloads: toJsonValue(candidate.challenge_refs),
       scope: toJsonValue(candidate.scope),
-      boundary: toJsonValue(candidate.boundary),
+      boundary: toJsonValue(storedClaimBoundary(candidate)),
       traceManifestId: candidate.trace_manifest_id,
       traceManifestRef: toJsonValue(candidate.trace_manifest_ref),
       claimTracePacketId: candidate.claim_trace_packet_id ?? null,

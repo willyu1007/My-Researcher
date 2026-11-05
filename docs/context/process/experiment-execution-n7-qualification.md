@@ -60,3 +60,5 @@ N7_MANAGED_ACCESS_JOURNAL=/managed/access.jsonl pnpm --dir apps/backend exec tsx
 **评分账本采用。** 受管 `reader-replay.py` 执行结束后，CLI 从冻结的用例及预算推导应有单元，从压缩逐调用记录重建分数、原始 notes、读出所见账本、缓存和计费 token。缺帧、汇总或读出漂移、未知用量、预算违规或失败单元会阻断合格输出。当前只接受该回放格式，输出明确标记为脚本诊断。现有材料核验为 32 个单元、776 帧，输入/输出 token 合计 1,015,038/32,792。实际模型、来源真值、设备计量及效应结论仍由各自的权威证据承担。
 
 **D7 写入门。** 扩大主张通过 `boundary.scope_change=expanded` 和 `scope_extension_evidence_refs` 显式声明。现有入口也拦截部分明确扩展措辞。扩展证据须为版本固定、已闭环且绑定结果包的运行证据，并匹配 ClaimTrace 的范围及表述。Human confirmation 的 `reviewed_sources` 要包含 `n7_claim_expansion`、候选 ID 和 `hashClaimExpansionReview` 的摘要。摘要同时绑定措辞、强度、范围、结果包、扩展及支持证据和追踪引用。范围或证据变化必须重新确认。显式范围声明仍承担语义责任，自然语言规则只覆盖有限措辞。原有主张上限和禁止主张仍由现有门控执行。
+
+新的 D7 回执在同一次 Claim 写入中保存于已有 boundary JSON 的版本化内部元数据，公开读取时恢复为原回执和固定摘要引用。读回不会复核后补签当前来源；原时间、来源和证据保持原样。旧 Claim 不补回执，快照摘要漂移则拒绝读回有效回执。该序列化边界已受控验证，未进行实际数据库恢复或新的科研执行。

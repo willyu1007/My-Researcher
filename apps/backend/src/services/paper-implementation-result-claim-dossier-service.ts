@@ -40,6 +40,7 @@ import type {
 import { AppError } from '../errors/app-error.js';
 import { normalizedPaperImplementationRefType } from './paper-implementation-runtime-utils.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
+import { assertN7ClaimReceiptSnapshot, pinN7ClaimReceiptSnapshot } from './n7-claim-receipt-snapshot.js';
 import type { PaperImplementationRepository } from '../repositories/paper-implementation.repository.js';
 import type {
   PaperImplementationResultClaimDossierRepository,
@@ -342,16 +343,7 @@ export class PaperImplementationResultClaimDossierService {
       created_by: request.created_by ?? 'system',
       created_at: createdAt,
     };
-    // Consume-before-write: the confirmation is single-use and burnt right
-    // before the authoritative write so a racing duplicate fails here first.
-    if (n7Source && !matchesN7ReceiptSource(await this.readN7ReceiptSource?.(implementationProjectId), n7Source)) {
-      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 source changed before claim write.',
-        { reason_code: 'N7_SOURCE_DRIFT' });
-    }
-    await this.consumeClaimConfirmation(project, request, createdAt, expansion);
-    const stored = await this.resultClaimRepository.createClaimCandidate(candidate);
-    if (!expansion || !n7Source) return stored;
-    return { ...stored, obligation_receipts: [{
+    if (expansion && n7Source) candidate.obligation_receipts = [{
       obligation_id: `n7:claim_expansion:${encodeURIComponent(request.claim_candidate_id)}:D7`,
       checked_at: createdAt, next_action: null,
       source: n7Source,
@@ -364,7 +356,17 @@ export class PaperImplementationResultClaimDossierService {
         ...(request.boundary.scope_extension_evidence_refs ?? []),
         ...(request.boundary.human_confirmation_ref ? [request.boundary.human_confirmation_ref] : []),
       ],
-    }] };
+    }];
+    const storedCandidate = candidate.obligation_receipts ? pinN7ClaimReceiptSnapshot(candidate) : candidate;
+    if (candidate.obligation_receipts) assertN7ClaimReceiptSnapshot(storedCandidate);
+    // Consume-before-write: the confirmation is single-use and burnt right
+    // before the authoritative write so a racing duplicate fails here first.
+    if (n7Source && !matchesN7ReceiptSource(await this.readN7ReceiptSource?.(implementationProjectId), n7Source)) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 source changed before claim write.',
+        { reason_code: 'N7_SOURCE_DRIFT' });
+    }
+    await this.consumeClaimConfirmation(project, request, createdAt, expansion);
+    return this.resultClaimRepository.createClaimCandidate(storedCandidate);
   }
 
   async listClaimCandidates(implementationProjectId: string): Promise<ClaimCandidate[]> {
