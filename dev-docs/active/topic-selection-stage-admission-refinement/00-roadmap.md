@@ -95,8 +95,8 @@
 ### Phase 8 — downstream obligation handoff
 - Outcome: Preserve source-bound obligations through package, bridge and PI. Verify per-action receipts from execution, confirmation, result adoption and claim owners.
 - Approach: Use accepted, pending and blocked receipts with evidence and reasons. Prior execution work and platform constraints remain in the [execution qualification record](../../../docs/context/process/experiment-execution-n7-qualification.md).
-- Current bounded implementation: Retain D7 owner receipts in the existing Claim record and expose a pinned historical reference through existing reads. Do not reissue approvals on read or backfill legacy rows. Other receipt history and explicit native deferred-item mapping remain open.
-- Verification: V-batch3-handoff-design, V-batch3-source-carrier, V-batch3-d5-d6-receipts, V-batch3-result-adoption, V-batch3-remaining-owner-receipts, V-batch3-source-readback, V-batch3-d7-history, V-batch3-downstream.
+- Current bounded implementation: Retain covered receipts through existing Claim/queue records and managed journal. History does not reissue approvals or backfill legacy records; queue history is exact-key replay subject to its existing prerequisites. Native deferred-item mapping and remaining entry coverage stay open.
+- Verification: V-batch3-handoff-design, V-batch3-source-carrier, V-batch3-d5-d6-receipts, V-batch3-result-adoption, V-batch3-remaining-owner-receipts, V-batch3-source-readback, V-batch3-d7-history, V-batch3-owner-history, V-batch3-downstream.
 
 ### Phase 9 — paired N7 migration (provisional)
 - Outcome: Align N7 prompt, Human review and currentness rules once Phase 8 closes.
@@ -105,11 +105,11 @@
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: Managed confirmation release/adoption, D1–D4/D7 receipts at existing owners, source-identity and historical D7 readback through existing records, and controlled coverage checks are authorized. Paired N7 admission remains outside this slice.
+- Authorized boundary: Managed confirmation release/adoption, D1–D4/D7 receipts at existing owners, source-identity and covered historical readback through existing records/journal, and controlled coverage checks are authorized. Paired N7 admission remains outside this slice.
 - [x] Decisions: The researcher accepted the eight minimum items, D1–D7 ownership and the provider-independent scope.
 - [x] Design: Specify owner, evidence, deadline and receipt semantics in the process authority.
 - [x] Route: Source lineage through package, bridge and PI feeds the managed D5/D6 receipt check.
-- [x] Verification: Managed release/adoption and first result reads, execution queue, offline measurement and expanded claims have controlled qualification. Common source and D7 historical readback are qualified; V-batch3-downstream remains open for other receipt history, per-item obligation mapping and wider coverage.
+- [x] Verification: Common source, covered action gates and their D7/queue/managed historical paths have controlled qualification. V-batch3-downstream remains open for native per-item obligation mapping and wider coverage; history qualifications keep their documented prerequisites.
 
 ## Risks and recovery
 
@@ -124,5 +124,5 @@
 - Phases1–3 are closed within the documentation-only outcome. V-admission-draft, V-draft-boundaries, V-researcher-alignment, V-handoff-convergence and V-readiness-review-acceptance pass; the researcher's 2026-11-03 acceptance covers the presented migration sequence and readiness limits.
 - Opening/design checkpoint45c953cd records the admission semantics and F-001 mapping; T-155 handoff is isolated in cbea79a8. The accepted Phase3 plan has one engineering sequence in process-document section8; the superseded section7 sequence is removed.
 - Phases4–5 close at the researcher-confirmed backend/API boundary. Implementation7074d736 passes the count/policy/prompt checks; the later scope confirmation removes the unrequested UI-design dependency. V-backend-scope-acceptance records this boundary change, not a passed desktop test.
-- Phase 6 closes with V-batch2-qualification. Phase 7 closes with V-batch3-source-review. Phase 8 remains open on historical receipt retrieval, per-item identity/scope/deadline mapping and remaining action coverage. Common source readback does not close those items. Desktop compatibility remains documented under batch1.
+- Phase 6 closes with V-batch2-qualification. Phase 7 closes with V-batch3-source-review. Phase 8 remains open on native per-item identity/scope/deadline mapping and remaining action coverage. Qualified historical paths do not close those items. Desktop compatibility remains documented under batch1.
 - Checkpoint: Record the accepted backend/API outcome and withdrawn UI dependency with the T-157 trailer. Preserve unrelated concurrent changes. Further process migration requires its own explicit execution boundary; no new production work starts from this acceptance.
