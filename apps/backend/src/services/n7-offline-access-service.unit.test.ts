@@ -3,8 +3,10 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { stableStringify } from './literature-content-processing-utils.js';
-import { digestN7Bytes, N7OfflineAccessService, type N7OfflineProtocol } from './n7-offline-access-service.js';
+import { digestN7Bytes, N7OfflineAccessService, readN7ManagedReceiptSnapshot, type N7OfflineProtocol } from './n7-offline-access-service.js';
 
 test('managed offline and confirmation reads fail before release on absent evidence, source drift and prior access', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'n7-access-'));
@@ -79,6 +81,7 @@ test('managed offline and confirmation reads fail before release on absent evide
     const preview = await access.confirmationData(protocol, 'preview');
     assert.ok(preview.receipts.every(({ status }) => status === 'accepted'));
     assert.equal(preview.released, false);
+    assert.equal(preview.recorded_obligation_receipt, null);
     assert.equal(await readFile(journal, 'utf8'), '');
     const accepted = await access.confirmationData(protocol, 'release');
     assert.equal(accepted.released, true);
@@ -87,6 +90,9 @@ test('managed offline and confirmation reads fail before release on absent evide
       [['accepted', evidence.D5.sha256], ['accepted', evidence.D6.sha256]]);
     assert.deepEqual(accepted.receipts[0]?.source, n7Source);
     assert.equal(accepted.receipts[0]?.partition_id, 'split');
+    const recorded = accepted.recorded_obligation_receipt;
+    assert.ok(recorded, 'Successful release persists its original receipt before returning material.');
+    assert.deepEqual(await readN7ManagedReceiptSnapshot(journal, protocol, recorded.receipt_ref.version_id!), recorded);
     const unbound = new N7OfflineAccessService(journal, {
       resolve: async () => ({ sourceHash, frozenAt }), now: () => '2026-11-04T11:00:01.000Z',
     });
@@ -102,8 +108,15 @@ test('managed offline and confirmation reads fail before release on absent evide
     assert.deepEqual(firstResult.receipts.map(({ category, action, status, source }) => [category, action, status, source]), [
       ['D5', 'confirmation_result', 'accepted', n7Source], ['D6', 'confirmation_result', 'accepted', n7Source],
     ]);
+    await writeFile(result.path, 'another result version');
+    const secondResult = await access.confirmationResult(protocol);
+    assert.equal(secondResult.released, true);
+    assert.notEqual(secondResult.recorded_obligation_receipt?.receipt_ref.version_id,
+      firstResult.recorded_obligation_receipt?.receipt_ref.version_id);
     const history = await readFile(journal, 'utf8');
-    assert.equal(history.trim().split('\n').length, 3);
+    assert.equal(history.trim().split('\n').length, 6, 'Each read retains intent and completion events.');
+    assert.deepEqual(await readN7ManagedReceiptSnapshot(journal, protocol, firstResult.recorded_obligation_receipt!.receipt_ref.version_id!),
+      firstResult.recorded_obligation_receipt);
     await assert.rejects(access.read({ ...protocol, protocol_id: 'revised' }, 'confirmation_data'), /N7_ACCESS_BEFORE_FREEZE_OR_PROTOCOL_CHANGED/);
     const early = JSON.stringify({ partition: 'split', target: data.path, action: 'confirmation_data',
       protocol: digestN7Bytes('earlier version'), at: '2026-11-04T09:59:59.000Z' });
@@ -174,6 +187,49 @@ test('offline receipts are confined to the reviewed material, interface evidence
     assert.deepEqual(accepted.bytes, [Buffer.from('approved batch')]);
     assert.deepEqual(accepted.receipts.map(({ category, status }) => [category, status]),
       [['D2', 'accepted'], ['D3', 'accepted'], ['D4', 'accepted']]);
+    const recorded = accepted.recorded_obligation_receipt;
+    assert.ok(recorded);
+    const snapshotHash = recorded.receipt_ref.version_id!;
+    const originalJournal = await readFile(journal, 'utf8');
+    await rm(approved.path);
+    for (const pin of Object.values(evidence)) await rm(pin.path);
+    assert.deepEqual(await readN7ManagedReceiptSnapshot(journal, protocol, snapshotHash), recorded,
+      'Historical readback never reads the original materials or evidence.');
+    const protocolFile = join(dir, 'protocol.json');
+    await writeFile(protocolFile, JSON.stringify(protocol));
+    const cli = spawnSync(process.execPath, ['--import', 'tsx',
+      fileURLToPath(new URL('../../scripts/run-n7-offline-access.ts', import.meta.url)), 'receipt_readback', protocolFile, snapshotHash],
+    { encoding: 'utf8', env: { ...process.env, N7_MANAGED_ACCESS_JOURNAL: journal,
+      DATABASE_URL: 'postgresql://unreachable.invalid/unused' } });
+    assert.equal(cli.status, 0, cli.stderr);
+    assert.deepEqual(JSON.parse(cli.stdout), recorded);
+    assert.equal(await readFile(journal, 'utf8'), originalJournal);
+    await assert.rejects(readN7ManagedReceiptSnapshot(journal, { ...protocol, partition_id: 'another' }, snapshotHash), /SCOPE_DRIFT/);
+    await assert.rejects(readN7ManagedReceiptSnapshot(journal, protocol, 'a'.repeat(64)), /NOT_FOUND/);
+    const events: Array<Record<string, unknown>> = originalJournal.trim().split('\n').map((line) => JSON.parse(line));
+    const completion = events.find((event) => event.receipt_snapshot);
+    assert.ok(completion);
+    const originalTarget = completion.target;
+    completion.target = '/different-material';
+    await writeFile(journal, events.map((event) => JSON.stringify(event)).join('\n') + '\n');
+    await assert.rejects(readN7ManagedReceiptSnapshot(journal, protocol, snapshotHash), /SNAPSHOT_INVALID/);
+    completion.target = originalTarget;
+    completion.receipt_snapshot = { ...recorded, schema_version: 'unknown' };
+    await writeFile(journal, events.map((event) => JSON.stringify(event)).join('\n') + '\n');
+    await assert.rejects(readN7ManagedReceiptSnapshot(journal, protocol, snapshotHash), /SNAPSHOT_INVALID/);
+    completion.receipt_snapshot = { ...recorded, receipts: recorded.receipts.map((receipt) => ({
+      ...receipt, source: { ...receipt.source, confirmed_snapshot_hash: 'another-freeze' },
+    })) };
+    await writeFile(journal, events.map((event) => JSON.stringify(event)).join('\n') + '\n');
+    await assert.rejects(readN7ManagedReceiptSnapshot(journal, protocol, snapshotHash), /SNAPSHOT_INVALID/);
+    const blocked = await access.offlineMeasurement(protocol, 'release');
+    assert.equal(blocked.released, false);
+    assert.equal(blocked.recorded_obligation_receipt, null);
+    delete completion.receipt_snapshot;
+    delete completion.receipt_snapshot_hash;
+    await writeFile(journal, events.map((event) => JSON.stringify(event)).join('\n') + '\n');
+    await assert.rejects(readN7ManagedReceiptSnapshot(journal, protocol, snapshotHash), /NOT_FOUND/,
+      'Legacy completion events do not mint historical receipts.');
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -247,6 +303,8 @@ test('confirmation result adoption requires a matching release and reconciled ac
     assert.deepEqual(accepted.receipts.map(({ category, status }) => [category, status]),
       [['D3', 'accepted'], ['D5', 'accepted'], ['D6', 'accepted']]);
     assert.equal(accepted.result_sha256, approvedResult);
+    assert.deepEqual(await readN7ManagedReceiptSnapshot(journal, protocol, accepted.recorded_obligation_receipt!.receipt_ref.version_id!),
+      accepted.recorded_obligation_receipt);
     const validHistory = await readFile(journal, 'utf8');
     const prematureRead = JSON.stringify({
       partition: 'holdout', action: 'confirmation_result', target: resultPath,
@@ -262,6 +320,42 @@ test('confirmation result adoption requires a matching release and reconciled ac
     assert.ok(badOrder.receipts.every(({ reason_code }) => reason_code === 'N7_ACCESS_ORDER_UNVERIFIED'));
     assert.equal(await readFile(journal, 'utf8'), prematureRead + '\n' + validHistory);
 
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('managed history requires every pinned completion and rejects scope drift without opening materials', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'n7-history-completion-'));
+  try {
+    const pin = async (name: string) => {
+      const path = join(dir, name);
+      await writeFile(path, name);
+      return { path, sha256: digestN7Bytes(name) };
+    };
+    const journal = join(dir, 'journal');
+    await writeFile(journal, '');
+    const protocol: N7OfflineProtocol = {
+      protocol_id: 'batch', preparation_id: 'prep', source_hash: 'source', partition_id: 'batch',
+      targets: { offline_measurement: [await pin('first'), await pin('second')] },
+      evidence: { D2: await pin('materials'), D3: await pin('interface'), D4: await pin('plan') },
+    };
+    const access = new N7OfflineAccessService(journal, {
+      resolve: async () => ({ sourceHash: 'source', frozenAt: '2026-11-05T10:00:00Z',
+        n7Source: { contract: { ref_id: 'question', version_id: 'v1' }, confirmed_snapshot_hash: 'frozen' } }),
+      now: () => '2026-11-05T11:00:00Z',
+    });
+    const release = await access.offlineMeasurement(protocol, 'release');
+    assert.ok(release.recorded_obligation_receipt);
+    const hash = release.recorded_obligation_receipt.receipt_ref.version_id!;
+    const lines = (await readFile(journal, 'utf8')).trim().split('\n');
+    await writeFile(journal, lines.slice(0, -1).join('\n') + '\n');
+    await assert.rejects(readN7ManagedReceiptSnapshot(journal, protocol, hash), /SNAPSHOT_INVALID/);
+    const extra = { ...JSON.parse(lines.at(-1)!) as Record<string, unknown>, target: '/unapproved-extra' };
+    await writeFile(journal, [...lines, JSON.stringify(extra)].join('\n') + '\n');
+    await assert.rejects(readN7ManagedReceiptSnapshot(journal, protocol, hash), /SNAPSHOT_INVALID/);
+    await writeFile(journal, lines.join('\n') + '\n');
+    assert.deepEqual(await readN7ManagedReceiptSnapshot(journal, protocol, hash), release.recorded_obligation_receipt);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -22918,11 +22918,32 @@ components:
           items:
             $ref: '#/components/schemas/TopicSelectionFunctionalRef'
 
+    N7QueueReceiptSnapshot:
+      type: object
+      additionalProperties: false
+      required: [schema_version, run_id, run_manifest_hash, business_idempotency_key, receipts, receipt_ref]
+      properties:
+        schema_version: {const: 'n7_queue_receipt_snapshot@v1'}
+        run_id: {type: string, minLength: 1}
+        run_manifest_hash: {type: string, minLength: 1}
+        business_idempotency_key: {type: string, minLength: 1}
+        receipts:
+          type: array
+          minItems: 2
+          maxItems: 2
+          items:
+            $ref: '#/components/schemas/N7ActionObligationReceipt'
+        receipt_ref:
+          $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+
     ExperimentFoundationRealProviderExecutionV2StartResponse:
       type: "object"
       additionalProperties: false
       required: ["run_id","run_manifest_hash","business_idempotency_key","provider_payloads","execution_attempts","replayed"]
       properties:
+        recorded_obligation_receipt:
+          description: Original event-bound queue receipt on fresh admission or exact known-command replay. Replay issues no new acceptance and still requires the existing intake switch and Run prerequisites.
+          $ref: '#/components/schemas/N7QueueReceiptSnapshot'
         obligation_receipts:
           description: D1 execution tuple and D3 budget reservation receipts for fresh N7-bound queue admission.
           type: array

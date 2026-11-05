@@ -36,6 +36,10 @@ N7_MANAGED_ACCESS_JOURNAL=/managed/access.jsonl pnpm --dir apps/backend exec tsx
 
 **已有执行节点回执。** 受管 offline_measurement_preview 可读 D2/D3/D4 待验状态。执行前重新核验经审阅的证据与材料，CLI 输出回执。采用动作另验实际账本。新入队的 D1/D3 由现有 API 返回，错误响应保留阻断原因。D1 绑定当前执行元组，D3 绑定原子预留动作。真实执行前继续使用原有来源、配置和授权复核。
 
+**历史读回。** 新入队将原 D1/D3 回执快照随 created 尝试事件与预算预留一同提交。同 Run/原业务键重放返回 `recorded_obligation_receipt`，不新增验收回执或预算；仍受 intake 开关及 Run prerequisite 约束。旧事件不补快照。受管访问成功时将原回执、实际目标和已读字节摘要保存于完成事件，以快照摘要分组核验全目标，防止目标漂移、缺完成记录和同时间混组。预检/失败不保存已验收快照。
+
+受管 CLI 可传 `receipt_readback /managed/protocol.json ORIGINAL_SNAPSHOT_SHA256`。第三个参数在此模式是原快照摘要，无须人工批准 ID。它只读取既有账本和原协议元数据，不连接数据库、读取材料或追加访问事件；返回原快照，不为当前行动授权。没有快照的旧账本不回填。账本须由可信访问 owner 独占维护；哈希不替代权限隔离或科学审阅。当前没有真实数据库重启或外部存储独占性验证。
+
 **受管确认结果采用。** 使用 confirmation_result_adoption，传入协议 JSON、协议批准 ID、结果复核 ID。确认记录须在数据成功放行后由研究者签发，使用现有 work_order_admission 范围，目标和 reviewed source 指向 n7_confirmation_result（协议 ID），并绑定确切结果 SHA-256。结果格式和验收条件见选题管理过程记录。CLI 输出采用状态、回执和摘要，失败退出码为 1。原确认结果读取仍是访问行为。
 
 **托管首次访问审计。** 现有 HF Jobs 提交只钉住输入 repo/revision/path，结果读取只钉住结果对象版本。它们无法确认外部副本、其他读者或同一分区历史访问的覆盖。已通过受控验证的审计合同要求可信访问 owner 提供从分区建立开始的完整历史，并绑定准备来源、冻结协议、run/cell、数据 pin 和结果位置。事件须连续且严格晚于冻结，先释放数据再读结果。托管 worker 回归验证了冻结前已访问时不会调用结果传输。生产仍以缺权威账本拒绝放行。启用前须由实际管理输入挂载和结果读权限的 owner 原子记录并放行，单独的摘要、工单时间或用户自报历史均不足。

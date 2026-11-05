@@ -6,6 +6,7 @@ import { registerExperimentFoundationRealProviderV2Routes } from '../routes/expe
 import { assertN7HostedFirstAccess } from './n7-hosted-first-access.js';
 import { AppError } from '../errors/app-error.js';
 import { verifyHostedPreparationSource } from './experiment-preparation-service.js';
+import { readN7QueueReceiptSnapshot } from './n7-queue-receipt-snapshot.js';
 
 import {
   InMemoryExperimentFoundationExecutionV2Repository,
@@ -345,11 +346,39 @@ test('hosted source binding is required before queueing and revalidated before t
   assert.deepEqual(queued.obligation_receipts?.map(({ category, status }) => [category, status]),
     [['D1', 'accepted'], ['D3', 'accepted']]);
   assert.deepEqual(queued.obligation_receipts?.map((receipt) => receipt.source), [n7Source, n7Source]);
+  assert.ok(queued.recorded_obligation_receipt);
   const replay = await harness.intake.startForApi(run, { business_idempotency_key: 'source-matches' });
   assert.equal(replay.replayed, true);
   assert.equal(replay.obligation_receipts, undefined);
+  assert.deepEqual(replay.recorded_obligation_receipt, queued.recorded_obligation_receipt);
 
   currentSourceHash = 'new-n7-source';
+  const beforeRead = harness.repository.snapshot();
+  const app = Fastify();
+  try {
+    await registerExperimentFoundationRealProviderV2Routes(app, new ExperimentFoundationRealProviderV2Controller(harness.intake));
+    const history = await app.inject({ method: 'POST', url: `/experiment-foundation/v2/runs/${run}/real-provider-executions`,
+      payload: { business_idempotency_key: 'source-matches' } });
+    assert.equal(history.statusCode, 200, history.body);
+    assert.equal(history.json().obligation_receipts, undefined);
+    assert.deepEqual(history.json().recorded_obligation_receipt, queued.recorded_obligation_receipt);
+  } finally {
+    await app.close();
+  }
+  assert.deepEqual(harness.repository.snapshot(), beforeRead, 'Historical replay performs no queue writes.');
+  const outcome = await harness.repository.findRealProviderExecutionStart(run, 'source-matches');
+  assert.ok(outcome);
+  assert.throws(() => readN7QueueReceiptSnapshot(outcome, 'another-key'), /snapshot is invalid/);
+  const corrupted = structuredClone(outcome);
+  const anchor = corrupted.events.find((event) => event.event_snapshot.n7_queue_receipt);
+  assert.ok(anchor);
+  anchor.event_hash = 'invalid-event-hash';
+  assert.throws(() => readN7QueueReceiptSnapshot(corrupted, 'source-matches'), /snapshot is invalid/);
+  anchor.event_hash = outcome.events.find((event) => event.id === anchor.id)!.event_hash;
+  anchor.event_snapshot = { ...anchor.event_snapshot, n7_queue_receipt: {
+    ...queued.recorded_obligation_receipt, run_manifest_hash: 'changed-run',
+  } };
+  assert.throws(() => readN7QueueReceiptSnapshot(corrupted, 'source-matches'), /snapshot is invalid/);
   const result = await harness.worker({ canSubmitSource: async (attempt) => Boolean(await canStartSource({
     implementation_project_id: attempt.implementation_project_id, validation_cycle_id: attempt.validation_cycle_id,
     branch_id: attempt.external_pi_branch_id, work_order_revision_id: attempt.external_pi_work_order_revision_id,
@@ -360,6 +389,15 @@ test('hosted source binding is required before queueing and revalidated before t
   const [authorization] = await harness.repository.authorizationRepository.listByImplementationProject('project-1');
   assert.equal(authorization?.usage.active_reservation_count, 0);
   assert.equal(authorization?.usage.committed_micro_usd, 0);
+});
+
+test('legacy queue replay does not manufacture an N7 receipt snapshot', async () => {
+  const harness = await createHarness();
+  const replay = await harness.intake.startForApi(harness.fixture.prerequisite.run.run_id,
+    { business_idempotency_key: 'real-worker-test' });
+  assert.equal(replay.replayed, true);
+  assert.equal(replay.obligation_receipts, undefined);
+  assert.equal(replay.recorded_obligation_receipt, undefined);
 });
 
 test('queue admission returns a blocked D3 receipt when standing budget authority is absent', async () => {

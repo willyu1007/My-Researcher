@@ -1,4 +1,5 @@
-import { n7ActionObligationReceiptSchema, type N7ActionObligationReceipt } from './n7-action-receipt-contracts.js';
+import { n7ActionObligationReceiptSchema, n7QueueReceiptSnapshotSchema,
+  type N7ActionObligationReceipt, type N7QueueReceiptSnapshot } from './n7-action-receipt-contracts.js';
 import { hfJobsProviderPayloadV1Schema, hfJobsExternalJobRefV1Schema,
   type HfJobsProviderPayloadV1, type HfJobsExternalJobRefV1,
 } from './experiment-foundation-hf-jobs-provider-v1-contracts.js';
@@ -249,6 +250,7 @@ export interface ExecutionAttemptV2 {
 }
 
 export interface AttemptEventSnapshotV2 {
+  n7_queue_receipt?: N7QueueReceiptSnapshot;
   snapshot_schema_version: 'v1';
   reason_code: string | null;
   observed_provider_state: string | null;
@@ -387,6 +389,7 @@ export interface StartRealProviderExecutionV2Request {
 
 export interface StartRealProviderExecutionV2Response {
   obligation_receipts?: N7ActionObligationReceipt[];
+  recorded_obligation_receipt?: N7QueueReceiptSnapshot;
   run_id: string;
   run_manifest_hash: string;
   business_idempotency_key: string;
@@ -730,6 +733,7 @@ export const attemptEventSnapshotV2Schema = {
   additionalProperties: false,
   required: ['snapshot_schema_version', 'reason_code', 'observed_provider_state', 'note'],
   properties: {
+    n7_queue_receipt: n7QueueReceiptSnapshotSchema,
     snapshot_schema_version: { type: 'string', const: 'v1' },
     reason_code: nullableStringId,
     observed_provider_state: nullableStringId,
@@ -1081,6 +1085,7 @@ export const startRealProviderExecutionV2ResponseSchema = {
   ],
   properties: {
     obligation_receipts: { type: 'array', items: n7ActionObligationReceiptSchema },
+    recorded_obligation_receipt: n7QueueReceiptSnapshotSchema,
     run_id: stringId,
     run_manifest_hash: hashSchema,
     business_idempotency_key: stringId,

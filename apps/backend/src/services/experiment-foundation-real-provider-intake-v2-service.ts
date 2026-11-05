@@ -1,4 +1,5 @@
 import { matchesN7ReceiptSource, type N7ActionObligationReceipt, type N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
+import { createN7QueueReceiptSnapshot, readN7QueueReceiptSnapshot } from './n7-queue-receipt-snapshot.js';
 import { ExperimentFoundationHfJobsErrorV1 } from './experiment-foundation-hf-jobs-error-v1.js';
 import { ExperimentFoundationExecutionBundleV2ConstraintError } from '../repositories/experiment-foundation-execution-bundle-v2.repository.js';
 import { evaluateExecutionAuthorizationAdmissionV2 } from './experiment-foundation-execution-authorization-v2-admission.js';
@@ -182,26 +183,10 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         execution_attempts: outcome.attempts.map(toRealProviderAttempt),
         replayed: outcome.replayed,
       };
-      if (outcome.n7_source && !outcome.replayed) {
-        const scope = { ...target, version_id: run.run_manifest_hash };
-        const checkedAt = outcome.attempts[0]?.created_at ?? this.now();
-        response.obligation_receipts = [{
-          obligation_id: obligationId('D1'), checked_at: checkedAt, next_action: null, source: outcome.n7_source,
-          category: 'D1', owner: 'execution_intake', action: 'queue_execution', target_ref: scope,
-          status: 'accepted', reason_code: 'N7_D1_EXECUTION_TUPLE_VERIFIED',
-          evidence_refs: [
-            { ref_type: 'work_order_revision', ref_id: run.external_pi_work_order_revision_id,
-              version_id: run.external_pi_work_order_revision_hash },
-            ...outcome.payloads.map((payload) => ({ ref_type: 'provider_payload', ref_id: payload.id, version_id: payload.payload_hash })),
-          ],
-        }, {
-          obligation_id: obligationId('D3'), checked_at: checkedAt, next_action: null, source: outcome.n7_source,
-          category: 'D3', owner: 'execution_intake', action: 'queue_execution', target_ref: scope,
-          status: 'accepted', reason_code: 'N7_D3_QUEUE_RESERVATIONS_VERIFIED',
-          evidence_refs: outcome.attempts.map((attempt) => ({
-            ref_type: 'execution_attempt', ref_id: attempt.id, version_id: attempt.workflow_request_hash,
-          })),
-        }];
+      const recorded = readN7QueueReceiptSnapshot(outcome, request.business_idempotency_key);
+      if (recorded) {
+        response.recorded_obligation_receipt = recorded;
+        if (!outcome.replayed) response.obligation_receipts = recorded.receipts;
       }
       return response;
     } catch (error) {
@@ -279,7 +264,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     businessIdempotencyKey: string,
   ): Promise<ExperimentFoundationExecutionV2StartOutcome<
     ExperimentFoundationRealProviderExecutionV2Prerequisite
-  > & { n7_source?: N7ReceiptSource | null }> {
+  >> {
     assertId(runId, 'run_id');
     assertId(businessIdempotencyKey, 'business_idempotency_key');
     // This check is intentionally first: capability-off performs zero
@@ -471,6 +456,16 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       if (n7Source && !matchesN7ReceiptSource(latestSource, n7Source)) {
         throw intakeError('EXECUTION_SCOPE_DRIFT', 'N7 source changed before queue admission.');
       }
+      if (n7Source) {
+        const first = events[0]!;
+        events[0] = createExecutionAttemptEventV2Record({
+          id: first.id, attempt: attempts[0]!, sequence: 1, eventType: 'created', priorState: null,
+          nextState: 'prepared', commandId: null, reasonCode: null, observedProviderState: null,
+          occurredAt: first.occurred_at,
+          n7QueueReceipt: createN7QueueReceiptSnapshot({ prerequisite, payloads, attempts }, n7Source,
+            businessIdempotencyKey, first.occurred_at),
+        });
+      }
       const outcome = await this.repository.startRealProviderExecution({
         run_id: runId,
         business_idempotency_key: businessIdempotencyKey,
@@ -487,7 +482,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         events,
         commands,
       });
-      return { ...outcome, n7_source: n7Source };
+      return outcome;
     } catch (error) {
       if (error instanceof ExperimentFoundationExecutionAuthorizationV2RepositoryConstraintError) {
         throw intakeError(error.reasonCode, error.message);
