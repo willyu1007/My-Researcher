@@ -258,7 +258,7 @@ E 由既有 PaperImplementation 的验证、证据和主张链承担，不在这
 | 机会比较 | `prompts/research-arena/opportunity-scout`、`prior-art-topic-killer`；`topic-selection-research-arena-shadow-runner-service.ts` 和 Arena synthesis | selected 仍是一个优先推荐，不要求证明唯一赢家；保留真实备选/反对意见及完整覆盖；角色数、角色证据隔离和权限不变 |
 | N6/N7/N8 上下文 | `topic-selection-v1b-n6-draft-runtime-service.ts`、N6 divergent/refinement runtime；`topic-selection-v1b-n8-value-assessment-runtime-service.ts`、N8 bounded runtime；checkpoint N7 materialization/review | 批次2的普通与 memory 草案按实际模板绑定生成和准入；N6 只在存在可移交候选时进入 N7，真实空/暂存/阻断走既有非推进路径。N7 原有完整性与六项人审映射留待批次3 |
 | 数值的直接与间接门槛 | `topic-selection-v1b-workflow-harness-service.ts` 的 n8DraftGateBlocker、N8→N9 snapshot/risk 路径及 n9AdvanceBlocker；shared harness 的 debate_trigger_thresholds | 已核实 N8 <60 硬阻断，以及 N9 将任一维 <70 归入必须有 stable RiskFinding refs 的条件。仅去掉第一处不足；纯数值低分不得伪装成科学 material finding。真实有来源异议仍必须保留；T1/T3 的60等路由值不因字面相同而一起删除 |
-| 延期规格的下游承接 | promotion input 保存 answerability_plan；bridge working copy 的 evaluation_plan 是文本，conditions 有 typed owner/action、但 early_check_obligations 是字符串；`paper-implementation-topic-context-service.ts` 当前仅源绑定恢复 prohibited_claims | 原始资料可恢复不等于延期义务已经被机器执行。不能仅加 known_gaps 字符串就宣称真实调用前提已关闭；须证明完整源绑定及执行 owner 的检查 |
+| 延期规格的下游承接 | promotion input 保存 answerability_plan；bridge working copy 的 evaluation_plan 是文本，conditions 有 typed owner/action、但 early_check_obligations 是字符串；topic-context 恢复禁止主张，并回读经当前 N7 人审及冻结包核验的共同来源身份 | 共同来源身份可比对不等于逐项义务已关闭。不能仅加 known_gaps 字符串就宣称真实调用前提已关闭；须证明完整源绑定及执行 owner 的检查 |
 | 实际执行资格 | `experiment-preparation-materializer.ts` 的精确资产/readiness；`paper-implementation-experiment-v2-admission-service.ts` 的 prepared admission；workorder/bundle 及确认协议 | 已有 Dataset、MetricDefinition、EvaluationProtocol 和 readiness attestation 可复用。已定义各项证据、期限和验收节点，仍需验证逐项回执的生产消费；资产 readiness 只证明其核验范围 |
 
 上述 TS 文件路径默认位于 `apps/backend/src/services/`，shared 文件位于 `packages/shared/src/research-lifecycle/`；实际目录/入口以矩阵和本任务 architecture 的 source map 为准，不在 prompt 中复制代码实现。
@@ -296,9 +296,9 @@ D 类别可对应多个义务实例。D3 的执行前接口预检与结果采用
 | 验收时点 | 回执签发方 | 当前覆盖与待验 |
 |---|---|---|
 | N7 冻结到 PI 接收 | N7 登记，PI intake 核对来源与义务完整性 | 冻结来源及原生延期条目已可重建。待验证逐项 ID、范围和期限经过移交仍完整 |
-| 执行或离线测量前（D1–D4） | 准备节点验收资产与计划，执行或测量节点复核对应动作 | 来源漂移拦截已有受控证据。待验证实际入口消费三态回执 |
+| 执行或离线测量前（D1–D4） | 准备节点验收资产与计划，执行或测量节点复核对应动作 | 表列入队与受管测量入口已返回相应回执。托管真实调用的 D2/D4 逐项验收及其他测量入口仍未由这些结果证明 |
 | 确认材料或结果首次访问前（D5/D6） | 研究者批准协议，控制实际放行的节点核对冻结和访问顺序 | 已验证受管本地边界。每条确认路径须返回与该动作绑定的访问证据 |
-| 结果采用或扩大主张前（D3/D5–D7） | 结果采用节点验收账本和确认身份，主张节点验收范围、追踪及批准 | 受控回放和显式 D7 写入已有核验。待验证逐项回执及其对结果采用的约束 |
+| 结果采用或扩大主张前（D3/D5–D7） | 结果采用节点验收账本和确认身份，主张节点验收范围、追踪及批准 | 受管确认结果采用与显式 D7 写入已有逐项回执；D7 写入前复核共同 N7 来源。其他结果采用入口不得据此视为已验收 |
 
 #### 来源链核查与首个实施切口
 
@@ -306,8 +306,8 @@ D 类别可对应多个义务实例。D3 的执行前接口预检与结果采用
 |---|---|---|
 | N7 冻结 | 题目契约版本与 checkpoint 目标哈希。evaluation_design 保存 open_dependencies 与 known_gaps | 说明可追溯，尚无逐项义务 ID、期限或验收节点 |
 | Package 与 v1c | package draft input 保存完整 answerability plan，晋升快照对其计算摘要 | 能承载精确来源。当前快照只能保真地携带已有字段 |
-| Bridge 与 PI intake | 保留契约来源引用、晋升快照引用和摘要；early_check_obligations 仍是字符串 | 通过精确来源回读原计划，无须将义务复制到 working copy。当前 topic-context 只返回来源并恢复禁止主张 |
-| 下游 | 准备节点已重建当前 N7 来源，并拒绝快照或条目漂移 | 受管确认数据入口在绑定一致后签发 D5/D6 回执。其他行动尚无统一逐项回执 |
+| Bridge 与 PI intake | 保留契约来源引用、晋升快照引用和摘要；early_check_obligations 仍是字符串 | 通过精确来源回读原计划，无须将义务复制到 working copy。topic-context 返回共同冻结身份供回执来源比对，并恢复禁止主张 |
+| 下游 | 准备节点重建当前 N7 来源，并拒绝快照或条目漂移 | 表列 owner 返回行动回执。各回执的共同来源身份已统一；历史回执检索及原生文本义务到逐项 ID/范围/期限的完整映射仍待验证 |
 
 D5/D6 是首次确认数据放行的固定前提。最小实现由现有受管访问节点通过 `n7-confirmation-release@v1` 从已核验的 N7 契约及快照生成义务身份。回执绑定契约 ID、版本、快照哈希、准备来源、协议哈希、分区与验收动作。旧计划及其冻结哈希保持原样。自由文本继续供审阅。其他类别及非固定的义务仍需设计 typed plan 载体。
 
@@ -326,15 +326,19 @@ D5/D6 是首次确认数据放行的固定前提。最小实现由现有受管�
 
 | 义务 | 当前回执签发点 | 证据和适用边界 |
 |---|---|---|
-| D1 | 真实执行入队入口 | 绑定实际 Run manifest、WorkOrder 修订和服务端物化的执行载荷。缺准备来源或版本漂移阻断入队。回执只验收此次入队的精确配置，首次执行继续独立复核 |
+| D1 | 真实执行入队入口 | 绑定实际 Run manifest、WorkOrder 修订、服务端物化的执行载荷及共同 N7 来源；入队准备完成后再次核验来源。缺准备来源或版本漂移阻断入队。回执只验收此次入队的精确配置，首次执行继续独立复核 |
 | D2 | 受管离线测量入口 | 核验人工冻结协议所引用的材料证据和实际材料摘要。来源证据文件或材料字节漂移时阻断输出 |
 | D3 | 入队预算预留、受管测量预检、受管确认结果采用 | 入队成功证明相应执行尝试已预留预算。测量预检核验批准的接口与账本证据。结果采用另外核对实际账本，三个动作的回执不能互相替用 |
 | D4 | 受管离线测量入口 | 核验经审阅的批次证据与同一协议内的目标列表。缺批次证据、证据漂移或加进未批准材料时阻断测量 |
-| D7 | ClaimCandidate 扩大主张写入入口 | 只在扩大主张时回执。已验收回执绑定审阅过的主张摘要及版本固定的结果、扩展证据和人工决定。缺证、漂移或超范围时由原有拒绝路径返回阻断 |
+| D7 | ClaimCandidate 扩大主张写入入口 | 只在扩大主张时回执。生产组合核验当前共同 N7 来源，并在消费人工批准及写入前复核；回执绑定审阅过的主张摘要、固定版本的结果和扩展证据及人工决定。缺证、漂移或超范围时返回阻断 |
 
-受管测量预检可返回待验，申请测量时必须逐项通过才交付材料给 runner。D2–D4 在该路径验证已审阅的精确证据和动作范围，文件摘要不能代替报告的科学判断。入队和 D7 写入是已请求的动作，直接返回已验收或阻断。入队的历史幂等重放不签发新的验收回执。D1 与 D7 目前通过现有 Run 和 Claim 的不可变引用绑定回执，跨节点统一投影仍待验证。
+受管测量预检可返回待验，申请测量时必须逐项通过才交付材料给 runner。D2–D4 在该路径验证已审阅的精确证据和动作范围，文件摘要不能代替报告的科学判断。入队和 D7 写入是已请求的动作，直接返回已验收或阻断。入队的历史幂等重放不签发新的验收回执。只有 Boolean 来源检查、未返回冻结身份的内部组合不签发新的已验收 N7 回执。
 
-**就绪结论：移交与回执规则已定义，生产闭环待验证。** 受控 HTTP 已验证两条延期说明从 N7 到晋升快照原样保留，以及 PI 接收同一契约和快照摘要。首个受管 D5/D6 消费点已通过预检、实际放行、分区漂移和提前访问的受控验证。受管确认结果采用已取得 D3/D5/D6 的受控证据。D1–D4、D7 已在表列现有动作提供逐项回执并通过受控验证。选题侧统一读回、其他行动入口和真实来源的验收仍待验证。闭环后再评审 N7 提示词、人审与门控的配对迁移。平台选型由实验执行流程承担。
+共同来源采用 shared `N7ReceiptSource`：契约 ID、版本及 `confirmed_snapshot_hash`。已有 `GET /paper-implementation/projects/:id/topic-context` 的 `n7_receipt_source` 回读同一身份。缺失、漂移、未通过人审或冻结包失效时返回空身份和原因，保留独立冻结上下文可读；需要该来源的动作由严格读取方法拒绝。`matchesN7ReceiptSource` 仅比较身份，不验证回执签发者，不授予执行权，也不以一个动作的验收代替另一个动作。现有 Run、Claim 或受管协议的精确目标及证据仍须独立核对。
+
+原始 `confirmation_result` 的首次读取也通过受管回执入口；包括兼容 `read` 调用和 CLI。入口要求共同 N7 来源、精确分区和材料 pin 已成功放行，且任何结果读取均晚于数据放行。缺来源或先读后放行时不读取结果、不追加事件，D5/D6 返回阻断。此访问回执不关闭结果采用时的 D3 实际账本和事后人审义务。CLI 的结果读取输出现在是 `{released, receipts, files}`，不再只输出文件数组。
+
+**就绪结论：共同冻结身份读回及表列动作已受控验证，完整下游闭环尚未完成。** 受控 HTTP 已验证两条延期说明原样移交及 PI 的共同冻结身份读回。表列动作的 D1–D7 相应回执、结果首次读取的来源与顺序、入队和 D7 写入前的来源漂移均有受控证据。仍需核验历史行动回执的检索或稳定引用、原生延期条目到逐项义务身份/范围/期限的映射，以及尚未覆盖的行动入口；不得以共同身份相同宣布全部义务已验收。闭环后再评审 N7 提示词、人审与门控的配对迁移。平台选型由实验执行流程承担。
 
 ### 版本、重放与回滚
 
@@ -368,7 +372,7 @@ D5/D6 是首次确认数据放行的固定前提。最小实现由现有受管�
 | 需求与设计决策 | 已对齐 | 单候选共同标准、同一 N7 分时规格及 F-001 已获研究者接受；未确认任何科学创新 |
 | 首批入口和变更范围 | 批次1具备有界开工条件 | schema/OpenAPI、池构建、最终断言、prompt/context、intent 和测试落点已识别；首先写单候选应通过而旧代码拒绝的代表用例，随后配对修改，不删除来源及 Human 护栏 |
 | 无 provider 基线 | 通过 | 两个 Need/Checkpoint service 测试文件通过；LLM config 两项测试通过；不包含新语义实现或真实模型行为 |
-| N7 下游延期闭环 | 整体实施前仍待补齐 | 需确定最小 typed 延期描述如何绑定既有 N7/source snapshot、精确 qualification 证据与各截止行动；当前 bridge 文本/conditions 和 EF readiness 尚未证明该绑定。先做源到执行的代表字段审计，再决定是否需要最小 typed 扩展；不先造新数据库/状态机 |
+| N7 下游延期闭环 | 部分动作已受控验证，整体仍未闭环 | 共同冻结身份读回和表列 owner 回执已有证据；历史回执检索、原生延期条目到逐项身份/范围/期限的映射及其他受影响入口仍待验。共同身份匹配不关闭义务，不新造数据库或状态机来替代这些验收 |
 | 风险型间接数值门 | 已定位，尚未迁移 | N8 <60 与 N9 <70 RiskFinding 依赖需同批清理科学含义；删除一行或只改 prompt 不足 |
 | 全入口/真实模型/客户端 | 待实现后验证 | 当前检索在 desktop/UI 未命中这些字段字面量，不证明不存在通用消费者；实际客户端路径与 rendered prompt/response 必须在后续验证。模型 qualification 仍无授权 |
 | 当前授权 | 规划、文档与检查点 | 不能执行生产 prompt、消费者或门控修改；不能执行模型/费用调用 |

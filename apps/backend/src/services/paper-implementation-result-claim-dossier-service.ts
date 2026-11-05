@@ -1,4 +1,4 @@
-import type { N7ActionObligationReceipt } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
+import { matchesN7ReceiptSource, type N7ActionObligationReceipt, type N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
 import { serverHashExperimentV2SemanticContent } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
 import { readScientificWritingDelivery, type PaperImplementationWritingDeliveryService } from './paper-implementation-writing-delivery-service.js';
 import crypto from 'node:crypto';
@@ -91,6 +91,7 @@ export type PaperImplementationResultClaimDossierServiceOptions = {
   closedCycleSnapshotReader: PaperImplementationClosedCycleSnapshotReader;
   closedPacketViewReader: PaperImplementationClosedInterpretationPacketViewReader;
   writingDelivery?: PaperImplementationWritingDeliveryService | null;
+  readN7ReceiptSource?: (implementationProjectId: string) => Promise<N7ReceiptSource>;
   idFactory?: IdFactory;
   now?: () => string;
 };
@@ -197,6 +198,7 @@ export class PaperImplementationResultClaimDossierService {
   private readonly closedCycleSnapshotReader: PaperImplementationClosedCycleSnapshotReader;
   private readonly closedPacketViewReader: PaperImplementationClosedInterpretationPacketViewReader;
   private readonly writingDelivery: PaperImplementationWritingDeliveryService | null;
+  private readonly readN7ReceiptSource: PaperImplementationResultClaimDossierServiceOptions['readN7ReceiptSource'];
   private readonly idFactory: IdFactory;
   private readonly now: () => string;
 
@@ -210,6 +212,7 @@ export class PaperImplementationResultClaimDossierService {
     this.closedCycleSnapshotReader = options.closedCycleSnapshotReader;
     this.closedPacketViewReader = options.closedPacketViewReader;
     this.writingDelivery = options.writingDelivery ?? null;
+    this.readN7ReceiptSource = options.readN7ReceiptSource;
     this.idFactory = options.idFactory ?? ((prefix) => `${prefix}_${crypto.randomUUID()}`);
     this.now = options.now ?? (() => new Date().toISOString());
   }
@@ -255,6 +258,7 @@ export class PaperImplementationResultClaimDossierService {
       const receipt: N7ActionObligationReceipt = {
         obligation_id: `n7:claim_expansion:${encodeURIComponent(request.claim_candidate_id)}:D7`,
         checked_at: this.now(), next_action: 'recheck_expanded_claim_scope_and_evidence',
+        source: null,
         category: 'D7', owner: 'claim_boundary', action: 'claim_expansion', status: 'blocked',
         target_ref: { ref_type: 'claim_candidate', ref_id: request.claim_candidate_id },
         reason_code: typeof error.details?.reason_code === 'string'
@@ -270,6 +274,7 @@ export class PaperImplementationResultClaimDossierService {
     implementationProjectId: string, request: CreateClaimCandidateRequest, expansion: boolean,
   ): Promise<ClaimCandidate> {
     const project = await this.requireActiveProject(implementationProjectId);
+    const n7Source = expansion ? await this.readN7ReceiptSource?.(implementationProjectId) : null;
     const manifest = await this.requireCompleteTraceManifest(
       project.implementation_project_id,
       request.trace_manifest_id,
@@ -339,12 +344,17 @@ export class PaperImplementationResultClaimDossierService {
     };
     // Consume-before-write: the confirmation is single-use and burnt right
     // before the authoritative write so a racing duplicate fails here first.
+    if (n7Source && !matchesN7ReceiptSource(await this.readN7ReceiptSource?.(implementationProjectId), n7Source)) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 source changed before claim write.',
+        { reason_code: 'N7_SOURCE_DRIFT' });
+    }
     await this.consumeClaimConfirmation(project, request, createdAt, expansion);
     const stored = await this.resultClaimRepository.createClaimCandidate(candidate);
-    if (!expansion) return stored;
+    if (!expansion || !n7Source) return stored;
     return { ...stored, obligation_receipts: [{
       obligation_id: `n7:claim_expansion:${encodeURIComponent(request.claim_candidate_id)}:D7`,
       checked_at: createdAt, next_action: null,
+      source: n7Source,
       category: 'D7', owner: 'claim_boundary', action: 'claim_expansion', status: 'accepted',
       reason_code: 'N7_D7_SCOPE_AND_EVIDENCE_VERIFIED',
       target_ref: this.ref('claim_candidate', request.claim_candidate_id, project.title_card_id,

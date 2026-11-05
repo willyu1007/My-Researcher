@@ -30,8 +30,9 @@ test('managed offline and confirmation reads fail before release on absent evide
     let frozenAt: string | null = '2026-11-04T10:00:00.000Z';
     const n7Source = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'snapshot' };
     let sourceHash = 'current';
+    let now = '2026-11-04T11:00:00.000Z';
     const access = new N7OfflineAccessService(journal, {
-      resolve: async () => ({ sourceHash, frozenAt, n7Source }), now: () => '2026-11-04T11:00:00.000Z',
+      resolve: async () => ({ sourceHash, frozenAt, n7Source }), now: () => now,
     });
     const exploration = { ...protocol, targets: { offline_measurement: [data] } };
     const missingBatch = { ...exploration, evidence: { ...evidence, D4: undefined } };
@@ -86,10 +87,21 @@ test('managed offline and confirmation reads fail before release on absent evide
       [['accepted', evidence.D5.sha256], ['accepted', evidence.D6.sha256]]);
     assert.deepEqual(accepted.receipts[0]?.source, n7Source);
     assert.equal(accepted.receipts[0]?.partition_id, 'split');
+    const unbound = new N7OfflineAccessService(journal, {
+      resolve: async () => ({ sourceHash, frozenAt }), now: () => '2026-11-04T11:00:01.000Z',
+    });
+    const beforeUnboundRead = await readFile(journal, 'utf8');
+    await assert.rejects(unbound.read(protocol, 'confirmation_result'), /N7_CONFIRMED_SOURCE_MISSING/);
+    assert.equal(await readFile(journal, 'utf8'), beforeUnboundRead);
     const otherPartition = await access.confirmationData({ ...protocol, partition_id: 'other' }, 'release');
     assert.equal(otherPartition.bytes, null);
     assert.ok(otherPartition.receipts.every(({ status }) => status === 'blocked'));
-    assert.deepEqual(await access.read(protocol, 'confirmation_result'), [Buffer.from('held-out result')]);
+    now = '2026-11-04T11:00:01.000Z';
+    const firstResult = await access.confirmationResult(protocol);
+    assert.deepEqual(firstResult.bytes, [Buffer.from('held-out result')]);
+    assert.deepEqual(firstResult.receipts.map(({ category, action, status, source }) => [category, action, status, source]), [
+      ['D5', 'confirmation_result', 'accepted', n7Source], ['D6', 'confirmation_result', 'accepted', n7Source],
+    ]);
     const history = await readFile(journal, 'utf8');
     assert.equal(history.trim().split('\n').length, 3);
     await assert.rejects(access.read({ ...protocol, protocol_id: 'revised' }, 'confirmation_data'), /N7_ACCESS_BEFORE_FREEZE_OR_PROTOCOL_CHANGED/);
@@ -241,6 +253,10 @@ test('confirmation result adoption requires a matching release and reconciled ac
       protocol: envelope.source.protocol_hash, at: '2026-11-05T10:59:59.000Z',
     });
     await writeFile(journal, prematureRead + '\n' + validHistory);
+    const badRead = await access.confirmationResult(protocol);
+    assert.equal(badRead.released, false);
+    assert.ok(badRead.receipts.every(({ reason_code }) => reason_code === 'N7_ACCESS_ORDER_UNVERIFIED'));
+    assert.equal(await readFile(journal, 'utf8'), prematureRead + '\n' + validHistory);
     const badOrder = await access.adoptConfirmationResult(protocol);
     assert.equal(badOrder.adopted, false);
     assert.ok(badOrder.receipts.every(({ reason_code }) => reason_code === 'N7_ACCESS_ORDER_UNVERIFIED'));

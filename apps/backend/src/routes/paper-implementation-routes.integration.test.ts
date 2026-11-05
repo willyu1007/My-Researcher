@@ -30,6 +30,11 @@ import { InMemoryPaperImplementationMotiveRepository } from '../repositories/in-
 import { InMemoryPaperImplementationRuntimeRepository } from '../repositories/in-memory-paper-implementation-runtime-repository.js';
 import { InMemoryPaperImplementationCoordinatorRepository } from '../repositories/in-memory-paper-implementation-coordinator-repository.js';
 import { InMemoryPaperImplementationTraceRepository } from '../repositories/in-memory-paper-implementation-trace-repository.js';
+import { InMemoryTopicSelectionResearchCheckpointRepository } from '../repositories/in-memory-topic-selection-research-checkpoint-repository.js';
+import { InMemoryTopicSelectionControlPlaneRepository } from '../repositories/in-memory-topic-selection-control-plane-repository.js';
+import { TopicSelectionControlPlaneService } from '../services/topic-selection-control-plane-service.js';
+import { TopicSelectionResearchCheckpointService } from '../services/topic-selection-research-checkpoint-service.js';
+import { PaperImplementationTopicContextService } from '../services/paper-implementation-topic-context-service.js';
 
 const NOW = '2026-05-20T00:00:00.000Z';
 
@@ -347,6 +352,17 @@ test('CoreMotive handoff route creates, replays, and exposes the T-139 validatio
   const contractRef = ref('topic_question_contract', 'contract_001', 'v1');
   handoff.source_refs.push(contractRef);
   const prohibitedClaims = ['No full thesis implementation.', 'No universal retrieval advantage.', 'A standard join is not new.'];
+  const promotionInput = { getPromotionInputSnapshot: async () => ({
+    promotion_input_snapshot_id: handoff.promotion_input_snapshot_id,
+    promotion_input_snapshot_hash: handoff.promotion_input_snapshot_hash,
+    title_card_id: handoff.bridge.title_card_id,
+    topic_package_id: handoff.topic_package_id,
+    package_version: handoff.package_version,
+    topic_question_contract_ref: contractRef,
+    package_draft_input_snapshot: {
+      question_contract: { topic_question_contract_id: contractRef.ref_id, prohibited_claims: prohibitedClaims },
+    },
+  }) };
   const app = buildApp({
     paperImplementationRepository: projectRepository,
     paperImplementationMotiveRepository: motiveRepository,
@@ -354,17 +370,7 @@ test('CoreMotive handoff route creates, replays, and exposes the T-139 validatio
     paperImplementationRuntimeRepository: runtimeRepository,
     paperImplementationCoordinatorRepository: coordinatorRepository,
     paperImplementationBridgeService: new StubBridgeService(handoff),
-    paperImplementationPromotionInputReader: { getPromotionInputSnapshot: async () => ({
-      promotion_input_snapshot_id: handoff.promotion_input_snapshot_id,
-      promotion_input_snapshot_hash: handoff.promotion_input_snapshot_hash,
-      title_card_id: handoff.bridge.title_card_id,
-      topic_package_id: handoff.topic_package_id,
-      package_version: handoff.package_version,
-      topic_question_contract_ref: contractRef,
-      package_draft_input_snapshot: {
-        question_contract: { topic_question_contract_id: contractRef.ref_id, prohibited_claims: prohibitedClaims },
-      },
-    }) },
+    paperImplementationPromotionInputReader: promotionInput,
     paperImplementationCoreMotiveBootstrapLlmGateway: gateway,
   });
   try {
@@ -382,7 +388,26 @@ test('CoreMotive handoff route creates, replays, and exposes the T-139 validatio
     const context = await app.inject({ method: 'GET', url: `/paper-implementation/projects/${projectId}/topic-context` });
     assertStatus(context, 200);
     assert.deepEqual(context.json().working_copy_payload.prohibited_claims, prohibitedClaims);
+    assert.equal(context.json().n7_receipt_source, null);
     assert.equal(gateway.calls.length, 0);
+    const checkpoints = new InMemoryTopicSelectionResearchCheckpointRepository();
+    const checkpointControl = new TopicSelectionResearchCheckpointService(checkpoints,
+      new TopicSelectionControlPlaneService(new InMemoryTopicSelectionControlPlaneRepository()));
+    await checkpoints.replaceCurrentCheckpoint({
+      research_checkpoint_id: 'missing-packet', checkpoint_key: 'missing-packet',
+      current_checkpoint_key: 'title_card_001:question_contract', title_card_id: 'title_card_001',
+      checkpoint_kind: 'question_contract', contract_version: 'v1',
+      provenance_class: 'native', target_ref: contractRef, target_snapshot_hash: 'frozen-hash',
+      packet_hash: 'packet-hash', input_snapshot_id: 'missing-snapshot', source_refs: [contractRef],
+      allowed_actions: ['advance'], required_action_refs: [], status: 'decided', created_at: NOW, updated_at: NOW,
+    });
+    const resolver = new PaperImplementationTopicContextService({ projectRepository, promotionInput, checkpoints, checkpointControl });
+    const unavailableSource = await resolver.get(projectId);
+    assert.equal(unavailableSource.n7_receipt_source, null);
+    assert.equal(unavailableSource.n7_receipt_source_reason_code, 'N7_SOURCE_DRIFT');
+    assert.deepEqual(unavailableSource.working_copy_payload, context.json().working_copy_payload);
+    await assert.rejects(resolver.getConfirmedN7ReceiptSource(projectId),
+      (error) => error instanceof AppError && error.details?.reason_code === 'N7_SOURCE_DRIFT');
     const command = {
       method: 'POST' as const,
       url: '/paper-implementation/core-motive-handoffs',

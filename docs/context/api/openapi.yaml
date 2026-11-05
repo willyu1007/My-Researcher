@@ -9582,7 +9582,7 @@ components:
     PaperImplementationResolvedTopicContext:
       type: object
       additionalProperties: false
-      required: [implementation_project_id, intake_snapshot_id, promotion_input_snapshot_id, promotion_input_snapshot_hash, intake_working_copy_payload_hash, source_contract_ref, resolution_mode, restored_prohibited_claims, working_copy_payload, working_copy_payload_hash]
+      required: [implementation_project_id, intake_snapshot_id, promotion_input_snapshot_id, promotion_input_snapshot_hash, intake_working_copy_payload_hash, source_contract_ref, n7_receipt_source, n7_receipt_source_reason_code, resolution_mode, restored_prohibited_claims, working_copy_payload, working_copy_payload_hash]
       properties:
         implementation_project_id: {type: string}
         intake_snapshot_id: {type: string}
@@ -9591,6 +9591,14 @@ components:
         intake_working_copy_payload_hash: {type: string}
         source_contract_ref:
           $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+        n7_receipt_source:
+          description: Current confirmed N7 identity for reading back owner-issued receipts; null when no confirmed source is available. This is not an execution authorization.
+          anyOf:
+            - $ref: '#/components/schemas/N7ReceiptSource'
+            - type: 'null'
+        n7_receipt_source_reason_code:
+          description: Why no current N7 receipt source can be established; independent frozen context remains readable.
+          type: [string, 'null']
         resolution_mode: {type: string, const: frozen_question_contract}
         restored_prohibited_claims:
           type: array
@@ -22830,14 +22838,32 @@ components:
           type: string
           minLength: 1
 
+    N7ReceiptSource:
+      type: object
+      additionalProperties: false
+      required: [contract, confirmed_snapshot_hash]
+      properties:
+        contract:
+          type: object
+          additionalProperties: false
+          required: [ref_id, version_id]
+          properties:
+            ref_id: { type: string, minLength: 1 }
+            version_id: { type: string, minLength: 1 }
+        confirmed_snapshot_hash: { type: string, minLength: 1 }
+
     N7ActionObligationReceipt:
       type: object
       additionalProperties: false
-      required: [obligation_id, checked_at, next_action, category, owner, action, target_ref, status, reason_code, evidence_refs]
+      required: [obligation_id, checked_at, next_action, source, category, owner, action, target_ref, status, reason_code, evidence_refs]
       properties:
         obligation_id: { type: string, minLength: 1 }
         checked_at: { type: string, minLength: 1 }
         next_action: { type: [string, 'null'] }
+        source:
+          anyOf:
+            - $ref: '#/components/schemas/N7ReceiptSource'
+            - type: 'null'
         category: { enum: [D1, D3, D7] }
         owner: { enum: [execution_intake, claim_boundary] }
         action: { enum: [queue_execution, claim_expansion] }

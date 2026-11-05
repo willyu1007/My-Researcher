@@ -1,4 +1,4 @@
-import type { N7ActionObligationReceipt } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
+import { matchesN7ReceiptSource, type N7ActionObligationReceipt, type N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
 import { ExperimentFoundationHfJobsErrorV1 } from './experiment-foundation-hf-jobs-error-v1.js';
 import { ExperimentFoundationExecutionBundleV2ConstraintError } from '../repositories/experiment-foundation-execution-bundle-v2.repository.js';
 import { evaluateExecutionAuthorizationAdmissionV2 } from './experiment-foundation-execution-authorization-v2-admission.js';
@@ -65,7 +65,7 @@ export interface ExperimentFoundationRealProviderIntakeV2ServiceOptions {
     authorization: ExperimentFoundationExecutionAuthorizationV2,
   ) => Promise<HfJobsRealProviderProfileV1>;
   intakeEnabled: () => boolean;
-  canStartSource?: (input: { implementation_project_id: string; validation_cycle_id: string; branch_id: string; work_order_revision_id: string }) => Promise<boolean>;
+  canStartSource?: (input: { implementation_project_id: string; validation_cycle_id: string; branch_id: string; work_order_revision_id: string }) => Promise<boolean | N7ReceiptSource>;
   /** Gates attempt controls (cancel); default off. Independent of intake so running jobs stay stoppable. */
   controlEnabled?: () => boolean;
   payloadService?: ExperimentFoundationHfJobsPayloadV1Service;
@@ -182,11 +182,11 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         execution_attempts: outcome.attempts.map(toRealProviderAttempt),
         replayed: outcome.replayed,
       };
-      if (this.canStartSource && !outcome.replayed) {
+      if (outcome.n7_source && !outcome.replayed) {
         const scope = { ...target, version_id: run.run_manifest_hash };
         const checkedAt = outcome.attempts[0]?.created_at ?? this.now();
         response.obligation_receipts = [{
-          obligation_id: obligationId('D1'), checked_at: checkedAt, next_action: null,
+          obligation_id: obligationId('D1'), checked_at: checkedAt, next_action: null, source: outcome.n7_source,
           category: 'D1', owner: 'execution_intake', action: 'queue_execution', target_ref: scope,
           status: 'accepted', reason_code: 'N7_D1_EXECUTION_TUPLE_VERIFIED',
           evidence_refs: [
@@ -195,7 +195,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
             ...outcome.payloads.map((payload) => ({ ref_type: 'provider_payload', ref_id: payload.id, version_id: payload.payload_hash })),
           ],
         }, {
-          obligation_id: obligationId('D3'), checked_at: checkedAt, next_action: null,
+          obligation_id: obligationId('D3'), checked_at: checkedAt, next_action: null, source: outcome.n7_source,
           category: 'D3', owner: 'execution_intake', action: 'queue_execution', target_ref: scope,
           status: 'accepted', reason_code: 'N7_D3_QUEUE_RESERVATIONS_VERIFIED',
           evidence_refs: outcome.attempts.map((attempt) => ({
@@ -219,6 +219,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       if (!category) throw mapped;
       throw new ExperimentFoundationRealProviderIntakeV2Error(reason, mapped.message, [{
         obligation_id: obligationId(category), checked_at: this.now(),
+        source: null,
         next_action: category === 'D1' ? 'recheck_execution_source' : 'recheck_budget_authority',
         category, owner: 'execution_intake', action: 'queue_execution', target_ref: target,
         status: 'blocked', reason_code: mapped.reasonCode, evidence_refs: [],
@@ -278,7 +279,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     businessIdempotencyKey: string,
   ): Promise<ExperimentFoundationExecutionV2StartOutcome<
     ExperimentFoundationRealProviderExecutionV2Prerequisite
-  >> {
+  > & { n7_source?: N7ReceiptSource | null }> {
     assertId(runId, 'run_id');
     assertId(businessIdempotencyKey, 'business_idempotency_key');
     // This check is intentionally first: capability-off performs zero
@@ -303,7 +304,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       );
     }
     assertExactPrerequisite(prerequisite);
-    await this.assertSource(prerequisite);
+    const n7Source = await this.assertSource(prerequisite);
     if (await this.cycleClosureLookup.isCycleClosed(prerequisite.validation_cycle_id)) {
       throw intakeError(
         'EXECUTION_ATTEMPT_STATE_CONFLICT',
@@ -466,7 +467,11 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     }
 
     try {
-      return await this.repository.startRealProviderExecution({
+      const latestSource = await this.assertSource(prerequisite);
+      if (n7Source && !matchesN7ReceiptSource(latestSource, n7Source)) {
+        throw intakeError('EXECUTION_SCOPE_DRIFT', 'N7 source changed before queue admission.');
+      }
+      const outcome = await this.repository.startRealProviderExecution({
         run_id: runId,
         business_idempotency_key: businessIdempotencyKey,
         request_hash: requestHash,
@@ -482,6 +487,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         events,
         commands,
       });
+      return { ...outcome, n7_source: n7Source };
     } catch (error) {
       if (error instanceof ExperimentFoundationExecutionAuthorizationV2RepositoryConstraintError) {
         throw intakeError(error.reasonCode, error.message);
@@ -499,11 +505,13 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
   }
 
   private async assertSource(prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite) {
-    if (this.canStartSource && !await this.canStartSource({ implementation_project_id: prerequisite.implementation_project_id,
+    const source = await this.canStartSource?.({ implementation_project_id: prerequisite.implementation_project_id,
       validation_cycle_id: prerequisite.validation_cycle_id, branch_id: prerequisite.external_pi_branch_id,
-      work_order_revision_id: prerequisite.run.external_pi_work_order_revision_id })) {
+      work_order_revision_id: prerequisite.run.external_pi_work_order_revision_id });
+    if (this.canStartSource && !source) {
       throw intakeError('EXECUTION_SCOPE_DRIFT', 'Accepted preparation source is no longer eligible.');
     }
+    return source && typeof source === 'object' ? structuredClone(source) : null;
   }
 
   private generateId(

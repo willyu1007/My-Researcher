@@ -4,6 +4,10 @@ import { AppError } from '../errors/app-error.js';
 import type { PaperImplementationRepository } from '../repositories/paper-implementation.repository.js';
 import type { TopicSelectionPromotionInputSnapshotRecord } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1c-promotion-input-contracts';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
+import type { N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
+import type { TopicSelectionResearchCheckpointRepository } from '../repositories/topic-selection-research-checkpoint.repository.js';
+import type { TopicSelectionResearchCheckpointService } from './topic-selection-research-checkpoint-service.js';
+import type { TopicSelectionResearchCheckpointPacket } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
 
 interface FrozenTopicScope {
   promotion_input_snapshot_id: string;
@@ -64,7 +68,16 @@ export class PaperImplementationTopicContextService {
   constructor(private readonly options: {
     projectRepository: Pick<PaperImplementationRepository, 'findProjectById' | 'findIntakeSnapshotByProjectId'>;
     promotionInput: PaperImplementationTopicScopeReader;
+    checkpoints?: Pick<TopicSelectionResearchCheckpointRepository, 'findCurrentCheckpoint'>;
+    checkpointControl?: Pick<TopicSelectionResearchCheckpointService, 'getPacket'>;
   }) {}
+
+  async getConfirmedN7ReceiptSource(implementationProjectId: string): Promise<N7ReceiptSource> {
+    const context = await this.get(implementationProjectId);
+    if (!context.n7_receipt_source) throw new AppError(409, 'GATE_CONSTRAINT_FAILED',
+      'A current confirmed N7 receipt source is required.', { reason_code: context.n7_receipt_source_reason_code });
+    return context.n7_receipt_source;
+  }
 
   async get(implementationProjectId: string) {
     const project = await this.options.projectRepository.findProjectById(implementationProjectId);
@@ -84,7 +97,7 @@ export class PaperImplementationTopicContextService {
     if (source.topic_question_contract_ref.ref_id !== source.package_draft_input_snapshot.question_contract.topic_question_contract_id) {
       throw new AppError(409, 'VERSION_CONFLICT', 'Frozen question contract lineage does not match its source ref.');
     }
-    return resolvePaperImplementationTopicContext(intake, {
+    const context = resolvePaperImplementationTopicContext(intake, {
       promotion_input_snapshot_id: source.promotion_input_snapshot_id,
       promotion_input_snapshot_hash: source.promotion_input_snapshot_hash,
       title_card_id: source.title_card_id,
@@ -93,5 +106,41 @@ export class PaperImplementationTopicContextService {
       contract_ref: source.topic_question_contract_ref,
       prohibited_claims: source.package_draft_input_snapshot.question_contract.prohibited_claims,
     });
+    let n7Source: N7ReceiptSource | null = null;
+    let sourceReason: string | null = 'N7_CONFIRMED_SOURCE_MISSING';
+    if (this.options.checkpoints && this.options.checkpointControl) {
+      const checkpoint = await this.options.checkpoints.findCurrentCheckpoint(intake.title_card_id, 'question_contract');
+      if (checkpoint) {
+        let packet: TopicSelectionResearchCheckpointPacket;
+        try {
+          packet = await this.options.checkpointControl.getPacket(checkpoint.research_checkpoint_id);
+        } catch (error) {
+          if (!(error instanceof AppError) || (error.errorCode !== 'VERSION_CONFLICT' && error.errorCode !== 'NOT_FOUND')) throw error;
+          return { ...context, n7_receipt_source: null, n7_receipt_source_reason_code: 'N7_SOURCE_DRIFT' };
+        }
+        const ref = source.topic_question_contract_ref;
+        if (checkpoint.status !== 'decided' || checkpoint.target_ref.ref_type !== 'topic_question_contract'
+          || checkpoint.target_ref.ref_id !== ref.ref_id || checkpoint.target_ref.version_id !== ref.version_id
+          || checkpoint.title_card_id !== intake.title_card_id || !ref.version_id
+          || packet.decision?.decision !== 'advance'
+          || packet.required_action_refs.length !== 0 || !packet.allowed_actions.includes('advance')
+          || packet.target_snapshot_hash !== checkpoint.target_snapshot_hash
+          || packet.decision.confirmed_snapshot_hash !== checkpoint.target_snapshot_hash
+          || sha256Text(stableStringify(packet.packet_payload)) !== checkpoint.target_snapshot_hash) {
+          sourceReason = 'N7_SOURCE_DRIFT';
+        } else {
+          const latest = await this.options.checkpoints.findCurrentCheckpoint(intake.title_card_id, 'question_contract');
+          if (latest?.research_checkpoint_id !== checkpoint.research_checkpoint_id || latest.status !== 'decided'
+            || latest.target_snapshot_hash !== checkpoint.target_snapshot_hash) {
+            sourceReason = 'N7_SOURCE_DRIFT';
+          } else {
+            n7Source = { contract: { ref_id: ref.ref_id, version_id: ref.version_id },
+              confirmed_snapshot_hash: checkpoint.target_snapshot_hash };
+            sourceReason = null;
+          }
+        }
+      }
+    }
+    return { ...context, n7_receipt_source: n7Source, n7_receipt_source_reason_code: sourceReason };
   }
 }

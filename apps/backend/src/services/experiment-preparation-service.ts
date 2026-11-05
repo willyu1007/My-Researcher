@@ -10,6 +10,7 @@ import type { ExperimentPreparationMaterializer } from './experiment-preparation
 import type { PaperImplementationExperimentV2AdmissionService } from './paper-implementation-experiment-v2-admission-service.js';
 import { preparationTemplateHash, preparationSemanticPlan } from './experiment-preparation-template.js';
 import { AppError } from '../errors/app-error.js';
+import type { N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
 
 const ajv = new Ajv({ strict: false, allErrors: true, removeAdditional: false });
 const intentValidator = ajv.compile<ExperimentPreparationIntent>(experimentPreparationIntentSchema);
@@ -30,9 +31,9 @@ export async function verifyHostedPreparationSource<T extends Pick<ExperimentPre
   }>(
   input: { branchId: string; revisionId: string; binding?: ExperimentPreparationBinding },
   read: (id: string) => Promise<T>,
-  revalidate: (receipt: T) => Promise<void>,
+  revalidate: (receipt: T) => Promise<void | N7ReceiptSource>,
   currentRevision: (branchKey: string) => Promise<string | null | undefined>,
-): Promise<boolean> {
+): Promise<boolean | N7ReceiptSource> {
   const { binding } = input;
   if (!binding) return false;
   try {
@@ -40,8 +41,9 @@ export async function verifyHostedPreparationSource<T extends Pick<ExperimentPre
     if (receipt.completed_revision_id !== input.revisionId || receipt.completed_branch_id !== input.branchId
       || binding.confirmation_record_id !== receipt.confirmation_record_id || binding.preview_hash !== receipt.preview.preview_hash
       || binding.source_hash !== receipt.preview.source_hash) return false;
-    await revalidate(receipt);
-    return await currentRevision(receipt.branch_key) === input.revisionId;
+    const source = await revalidate(receipt);
+    if (await currentRevision(receipt.branch_key) !== input.revisionId) return false;
+    return source ? { contract: source.contract, confirmed_snapshot_hash: source.confirmed_snapshot_hash } : true;
   } catch (error) {
     if (error instanceof AppError) return false;
     throw error;

@@ -2106,6 +2106,10 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
   });
   assertStatus(topicContext, 200);
   assert.deepEqual(topicContext.json().source_contract_ref, snapshot.topic_question_contract_ref);
+  assert.deepEqual(topicContext.json().n7_receipt_source, {
+    contract: { ref_id: questionCheckpoint.target_ref.ref_id, version_id: questionCheckpoint.target_ref.version_id },
+    confirmed_snapshot_hash: questionCheckpoint.target_snapshot_hash,
+  });
 
   replies.push(({ context_packet: p }: { context_packet: Record<string, unknown> }) => ({
     schema_version: 'topic-selection-v1c-downstream-feedback-candidate.v1', paper_project_bridge_id: p.paper_project_bridge_id,
@@ -2122,4 +2126,18 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
   assert.deepEqual((await post('/topic-selection/v1c/downstream-feedback/normalize', feedbackInput)).json(), feedback);
   assert.equal(calls, upstreamCalls + 12); assert.equal(replies.length, 0);
   assert.equal(gateway.calls.length, 0);
+  await post(`/topic-selection/checkpoints/${questionCheckpoint.research_checkpoint_id}/objections`, {
+    objection_key: `receipt-source-blocked-${suffix}`, actor: human,
+    confirmed_snapshot_hash: questionCheckpoint.target_snapshot_hash,
+    severity: 'blocking', required_loopback: 'question_contract',
+    summary: 'Controlled readback check: the frozen question needs review.', rationale: 'Do not reuse the former receipt source.',
+  });
+  const blockedContext = await app.inject({
+    method: 'GET', url: `/paper-implementation/projects/${implementationProject.implementation_project_id}/topic-context`,
+  });
+  assertStatus(blockedContext, 200);
+  assert.equal(blockedContext.json().n7_receipt_source, null);
+  assert.equal(blockedContext.json().n7_receipt_source_reason_code, 'N7_SOURCE_DRIFT');
+  assert.deepEqual(blockedContext.json().working_copy_payload, topicContext.json().working_copy_payload,
+    'Source-bound actions stop while the independent frozen context remains readable.');
 });

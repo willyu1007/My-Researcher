@@ -306,6 +306,7 @@ test('a withdrawn preparation source refuses first submit before credentials and
 
 
 test('hosted source binding is required before queueing and revalidated before the first submit', async () => {
+  const n7Source = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen-question' };
   const binding = {
     schema_version: 'preparation_binding@v1' as const, preparation_id: 'prepared', confirmation_record_id: 'confirmation',
     preview_hash: 'preview', source_hash: 'n7-bound-source', resolved_materials_hash: 'materials',
@@ -322,6 +323,7 @@ test('hosted source binding is required before queueing and revalidated before t
       if (receipt.preview.source_hash !== currentSourceHash) {
         throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Preparation source drifted.');
       }
+      return n7Source;
     },
     async () => source.work_order_revision_id,
   );
@@ -342,15 +344,16 @@ test('hosted source binding is required before queueing and revalidated before t
   const queued = await harness.intake.startForApi(run, { business_idempotency_key: 'source-matches' });
   assert.deepEqual(queued.obligation_receipts?.map(({ category, status }) => [category, status]),
     [['D1', 'accepted'], ['D3', 'accepted']]);
+  assert.deepEqual(queued.obligation_receipts?.map((receipt) => receipt.source), [n7Source, n7Source]);
   const replay = await harness.intake.startForApi(run, { business_idempotency_key: 'source-matches' });
   assert.equal(replay.replayed, true);
   assert.equal(replay.obligation_receipts, undefined);
 
   currentSourceHash = 'new-n7-source';
-  const result = await harness.worker({ canSubmitSource: (attempt) => canStartSource({
+  const result = await harness.worker({ canSubmitSource: async (attempt) => Boolean(await canStartSource({
     implementation_project_id: attempt.implementation_project_id, validation_cycle_id: attempt.validation_cycle_id,
     branch_id: attempt.external_pi_branch_id, work_order_revision_id: attempt.external_pi_work_order_revision_id,
-  }) }).runOnce();
+  })) }).runOnce();
   assert.equal(result.terminal_count, 2);
   assert.equal(harness.client.tokenReads, 0);
   assert.equal(harness.client.createCount, 0);
@@ -382,6 +385,21 @@ test('queue admission returns a blocked D3 receipt when standing budget authorit
     await app.close();
   }
   assert.equal(harness.repository.snapshot().attempts.length, 0);
+  assert.equal(harness.client.createCount, 0);
+});
+
+test('N7 contract drift during queue preparation refuses all attempts and reservations', async () => {
+  let checks = 0;
+  const harness = await createHarness({ start: false, canStartSource: async () => ({
+    contract: { ref_id: 'question', version_id: ++checks === 1 ? 'v2' : 'v3' }, confirmed_snapshot_hash: 'snapshot',
+  }) });
+  await assert.rejects(harness.intake.startForApi(harness.fixture.prerequisite.run.run_id, {
+    business_idempotency_key: 'contract-changed-during-preparation',
+  }), (error) => error instanceof ExperimentFoundationRealProviderIntakeV2Error
+    && error.obligationReceipts?.some(({ category, status }) => category === 'D1' && status === 'blocked') === true);
+  assert.equal(harness.repository.snapshot().attempts.length, 0);
+  const [authorization] = await harness.repository.authorizationRepository.listByImplementationProject('project-1');
+  assert.equal(authorization?.usage.active_reservation_count, 0);
   assert.equal(harness.client.createCount, 0);
 });
 

@@ -939,7 +939,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     return verifyHostedPreparationSource(
       { branchId: input.branch_id, revisionId: input.work_order_revision_id, binding },
       (id) => preparation.get(input.implementation_project_id, input.validation_cycle_id, id),
-      (receipt) => preparation.assertExecutionSource(receipt, { requireN7Source: true }),
+      async (receipt) => {
+        await preparation.assertExecutionSource(receipt, { requireN7Source: true });
+        return experimentPreparationRepository?.readAcceptedN7Source(receipt);
+      },
       async (branchKey) => (await paperImplementationExperimentSpineV2Repository
         .findBranch(input.implementation_project_id, input.validation_cycle_id, branchKey))?.current_admitted_revision_id,
     );
@@ -1007,9 +1010,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           canCollectResult: async (attempt) => !await hasHostedConfirmatoryPlan(
             attempt.implementation_project_id, attempt.validation_cycle_id,
           ),
-          canSubmitSource: (attempt) => canStartPreparationSource({ implementation_project_id: attempt.implementation_project_id,
+          canSubmitSource: async (attempt) => Boolean(await canStartPreparationSource({ implementation_project_id: attempt.implementation_project_id,
             validation_cycle_id: attempt.validation_cycle_id, branch_id: attempt.external_pi_branch_id,
-            work_order_revision_id: attempt.external_pi_work_order_revision_id }),
+            work_order_revision_id: attempt.external_pi_work_order_revision_id })),
           scientificSourcePreparationService: experimentV2ScientificValidationEnabled
             ? new ExperimentFoundationScientificSourcePreparationServiceV1({
               protocolResolver: (runId) => (
@@ -1619,6 +1622,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const paperImplementationTopicContextService = new PaperImplementationTopicContextService({
     projectRepository: paperImplementationRepository,
     promotionInput: options.paperImplementationPromotionInputReader ?? topicSelectionV1cPromotionInputService,
+    checkpoints: topicSelectionResearchCheckpointRepository,
+    checkpointControl: topicSelectionResearchCheckpointService,
   });
   const paperImplementationIntakeBootstrapService = new PaperImplementationIntakeBootstrapService({
     repository: paperImplementationRepository,
@@ -1680,6 +1685,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       spine: paperImplementationExperimentSpineV2Repository, preparations: experimentPreparationRepository,
       invocations: scientificInvocationRepository, enabled: () => experimentContinuityEnabled,
     }) : null,
+    readN7ReceiptSource: (projectId) => paperImplementationTopicContextService.getConfirmedN7ReceiptSource(projectId),
   });
   const paperImplementationHumanConfirmationService = new PaperImplementationHumanConfirmationService({
     projectRepository: paperImplementationRepository,

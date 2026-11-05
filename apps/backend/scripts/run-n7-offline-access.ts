@@ -126,9 +126,12 @@ try {
     const result = await access.adoptConfirmationResult(protocol);
     process.stdout.write(JSON.stringify(result) + '\n');
     if (!result.adopted) process.exitCode = 1;
-  } else {
-    const files = await access.read(protocol, action);
-    process.stdout.write(JSON.stringify(files.map((file) => file.toString('base64'))) + '\n');
+  } else if (action === 'confirmation_result') {
+    const result = await access.confirmationResult(protocol);
+    process.stdout.write(JSON.stringify({
+      released: result.released, receipts: result.receipts, files: result.bytes?.map((file) => file.toString('base64')) ?? null,
+    }) + '\n');
+    if (!result.released) process.exitCode = 1;
   }
 } finally {
   await prisma.$disconnect();

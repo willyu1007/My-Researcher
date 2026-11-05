@@ -4,6 +4,7 @@ import { basename, dirname, join } from 'node:path';
 import { AppError } from '../errors/app-error.js';
 import { stableStringify } from './literature-content-processing-utils.js';
 import { assertN7ConfirmationScoreLedger, readN7ConfirmationScoringPlan } from './n7-score-ledger.js';
+import type { N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
 
 export const N7_REQUIRED_EVIDENCE = {
   offline_measurement: ['D2', 'D3', 'D4'],
@@ -25,15 +26,13 @@ export interface N7OfflineProtocol {
     & { confirmation_result?: { path: string }[] };
   evidence: Partial<Record<Obligation, FilePin>>;
 }
-export type N7ConfirmationSource = {
-  contract: { ref_id: string; version_id: string };
-  confirmed_snapshot_hash: string;
-};
+export type N7ConfirmationSource = N7ReceiptSource;
 
 const CONFIRMATION_OBLIGATIONS = ['D5', 'D6'] as const;
 const ADOPTION_OBLIGATIONS = ['D3', ...CONFIRMATION_OBLIGATIONS] as const;
 const REVIEW_OBLIGATIONS = {
   confirmation_data: CONFIRMATION_OBLIGATIONS,
+  confirmation_result: CONFIRMATION_OBLIGATIONS,
   confirmation_result_adoption: ADOPTION_OBLIGATIONS,
   offline_measurement: N7_REQUIRED_EVIDENCE.offline_measurement,
 } as const;
@@ -101,6 +100,11 @@ export class N7OfflineAccessService {
     return { released: result.bytes !== null, bytes: result.bytes, receipts: result.receipts };
   }
 
+  async confirmationResult(protocol: N7OfflineProtocol) {
+    const result = await this.reviewAction(protocol, 'confirmation_result', 'release');
+    return { released: result.bytes !== null, bytes: result.bytes, receipts: result.receipts };
+  }
+
   async adoptConfirmationResult(protocol: N7OfflineProtocol) {
     const result = await this.reviewAction(protocol, 'confirmation_result_adoption', 'release');
     return { adopted: result.bytes !== null, result_sha256: result.resultHash, receipts: result.receipts };
@@ -148,7 +152,7 @@ export class N7OfflineAccessService {
   }
 
   async read(protocol: N7OfflineProtocol, action: Action): Promise<Buffer[]> {
-    if (action === 'confirmation_data' || action === 'offline_measurement') {
+    if (action === 'confirmation_data' || action === 'confirmation_result' || action === 'offline_measurement') {
       const result = await this.reviewAction(protocol, action, 'release');
       if (!result.bytes) throw new Error(result.receipts.find(({ status }) => status === 'blocked')?.reason_code);
       return result.bytes;
@@ -235,21 +239,19 @@ export class N7OfflineAccessService {
           event.action === 'confirmation_data' && event.released === true && event.protocol === hash && event.target === path))) {
           throw new Error('N7_CONFIRMATION_DATA_NOT_RELEASED');
         }
-        if (adopting) {
-          if (paths.length !== 1) throw new Error('N7_CONFIRMATION_RESULT_SCOPE_UNSUPPORTED');
-          releasedData = data;
-          const firstReleases = data.map((pin, index) => {
-            const release = related.find((event) => event.action === 'confirmation_data' && event.released === true
-              && event.partition === protocol.partition_id && event.protocol === hash
-              && event.target === dataPaths[index] && event.content_pin === pin.sha256);
-            if (!release) throw new Error('N7_CONFIRMATION_DATA_NOT_RELEASED');
-            return time(release.at);
-          });
-          lastReleaseTime = Math.max(...firstReleases);
-          if (time(now) <= lastReleaseTime || related.some((event) =>
-            event.action === 'confirmation_result' && time(event.at) <= lastReleaseTime)) {
-            throw new Error('N7_ACCESS_ORDER_UNVERIFIED');
-          }
+        if (adopting && paths.length !== 1) throw new Error('N7_CONFIRMATION_RESULT_SCOPE_UNSUPPORTED');
+        releasedData = data;
+        const firstReleases = data.map((pin, index) => {
+          const release = related.find((event) => event.action === 'confirmation_data' && event.released === true
+            && event.partition === protocol.partition_id && event.protocol === hash
+            && event.target === dataPaths[index] && event.content_pin === pin.sha256);
+          if (!release) throw new Error('N7_CONFIRMATION_DATA_NOT_RELEASED');
+          return time(release.at);
+        });
+        lastReleaseTime = Math.max(...firstReleases);
+        if (time(now) <= lastReleaseTime || related.some((event) =>
+          event.action === 'confirmation_result' && time(event.at) <= lastReleaseTime)) {
+          throw new Error('N7_ACCESS_ORDER_UNVERIFIED');
         }
       }
       // Evidence files are metadata/review records, separate from the protected material and results.

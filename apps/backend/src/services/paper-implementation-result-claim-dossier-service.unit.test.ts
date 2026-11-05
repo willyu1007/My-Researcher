@@ -53,8 +53,10 @@ import type {
 import type { PaperImplementationStoredValidationCycleClosureV2 } from '../repositories/paper-implementation-validation-cycle-closure-v2.repository.js';
 import { hashClaimExpansionReview, PaperImplementationResultClaimDossierService } from './paper-implementation-result-claim-dossier-service.js';
 import { sha256Text } from './literature-content-processing-utils.js';
+import type { N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
 
 const NOW = '2026-05-21T00:00:00.000Z';
+const N7_SOURCE = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen-question' };
 const PROJECT_ID = 'implementation_project_001';
 const VALIDATION_CYCLE_ID = 'validation_cycle_001';
 const RUN_EVIDENCE_ID = 'run_evidence_unit_001';
@@ -559,6 +561,7 @@ async function setup(
     closure_id: CLOSURE_ID,
   },
   packetClaimCeiling: 'tentative' | 'moderate' | 'strong' = 'moderate',
+  readN7ReceiptSource: () => Promise<N7ReceiptSource> = async () => N7_SOURCE,
 ) {
   const traceRepository = new InMemoryPaperImplementationTraceRepository();
   const resultClaimRepository = new InMemoryPaperImplementationResultClaimDossierRepository();
@@ -649,6 +652,7 @@ async function setup(
       },
     },
     now: () => NOW,
+    readN7ReceiptSource,
     idFactory: (prefix) => `${prefix}_001`,
   });
   return {
@@ -975,7 +979,11 @@ test('strong claim confirmation is target-bound and consumed exactly once', asyn
 });
 
 test('D7 expansion requires exact Human approval of the expanded scope and versioned extension evidence', async () => {
-  const { service, confirmationRepository } = await setup();
+  let drift = false;
+  let reads = 0;
+  const { service, confirmationRepository, resultClaimRepository } = await setup(undefined, undefined, undefined, async () => ({
+    ...N7_SOURCE, confirmed_snapshot_hash: drift && reads++ > 0 ? 'new-freeze' : N7_SOURCE.confirmed_snapshot_hash,
+  }));
   const request = validClaimRequest();
   request.boundary.scope_change = 'expanded';
   await assert.rejects(service.createClaimCandidate(PROJECT_ID, request), (error) =>
@@ -1004,9 +1012,16 @@ test('D7 expansion requires exact Human approval of the expanded scope and versi
     ...request, scope: { ...request.scope, dataset_scope: 'All datasets' },
   }), (error) => error instanceof AppError
     && JSON.stringify(error.details?.obligation_receipts ?? []).includes('N7_D7_EXPANSION_UNVERIFIED'));
+  drift = true;
+  await assert.rejects(service.createClaimCandidate(PROJECT_ID, request), (error) =>
+    error instanceof AppError && error.details?.reason_code === 'N7_SOURCE_DRIFT');
+  assert.equal((await confirmationRepository.findHumanConfirmationRecordById(PROJECT_ID, 'd7-review'))?.consumed_at ?? null, null);
+  assert.equal(await resultClaimRepository.findClaimCandidateById(PROJECT_ID, request.claim_candidate_id), null);
+  drift = false;
   const claim = await service.createClaimCandidate(PROJECT_ID, request);
   assert.equal(claim.human_confirmation_required, true);
   assert.deepEqual(claim.obligation_receipts?.map(({ category, status, target_ref }) =>
     [category, status, target_ref.version_id]), [['D7', 'accepted', hash]]);
+  assert.deepEqual(claim.obligation_receipts?.map((receipt) => receipt.source), [N7_SOURCE]);
 
 });
