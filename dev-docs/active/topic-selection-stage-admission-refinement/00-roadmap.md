@@ -95,8 +95,8 @@
 ### Phase 8 — downstream obligation handoff
 - Outcome: Preserve source-bound obligations through package, bridge and PI. Verify per-action receipts from execution, confirmation, result adoption and claim owners.
 - Approach: Use accepted, pending and blocked receipts with evidence and reasons. Prior execution work and platform constraints remain in the [execution qualification record](../../../docs/context/process/experiment-execution-n7-qualification.md).
-- Current bounded implementation: Read back the common frozen identity through existing topic-context, bind queue/claim receipts to that identity, and cover raw confirmation-result access. Preserve independent frozen-context reads when the N7 source is unavailable; source-bound actions remain refused.
-- Verification: V-batch3-handoff-design, V-batch3-source-carrier, V-batch3-d5-d6-receipts, V-batch3-result-adoption, V-batch3-remaining-owner-receipts, V-batch3-source-readback, V-batch3-downstream.
+- Current bounded implementation: Retain D7 owner receipts in the existing Claim record and expose a pinned historical reference through existing reads. Do not reissue approvals on read or backfill legacy rows. Other receipt history and explicit native deferred-item mapping remain open.
+- Verification: V-batch3-handoff-design, V-batch3-source-carrier, V-batch3-d5-d6-receipts, V-batch3-result-adoption, V-batch3-remaining-owner-receipts, V-batch3-source-readback, V-batch3-d7-history, V-batch3-downstream.
 
 ### Phase 9 — paired N7 migration (provisional)
 - Outcome: Align N7 prompt, Human review and currentness rules once Phase 8 closes.
@@ -105,11 +105,11 @@
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: Managed confirmation release/adoption, D1–D4/D7 receipts at existing owners, source-identity readback through existing topic-context and controlled coverage checks are authorized. Paired N7 admission remains outside this slice.
+- Authorized boundary: Managed confirmation release/adoption, D1–D4/D7 receipts at existing owners, source-identity and historical D7 readback through existing records, and controlled coverage checks are authorized. Paired N7 admission remains outside this slice.
 - [x] Decisions: The researcher accepted the eight minimum items, D1–D7 ownership and the provider-independent scope.
 - [x] Design: Specify owner, evidence, deadline and receipt semantics in the process authority.
 - [x] Route: Source lineage through package, bridge and PI feeds the managed D5/D6 receipt check.
-- [x] Verification: Managed release/adoption and first result reads, execution queue, offline measurement and expanded claims have controlled qualification. Common source readback is qualified; V-batch3-downstream remains open for historical receipt retrieval, per-item obligation mapping and wider coverage.
+- [x] Verification: Managed release/adoption and first result reads, execution queue, offline measurement and expanded claims have controlled qualification. Common source and D7 historical readback are qualified; V-batch3-downstream remains open for other receipt history, per-item obligation mapping and wider coverage.
 
 ## Risks and recovery
 

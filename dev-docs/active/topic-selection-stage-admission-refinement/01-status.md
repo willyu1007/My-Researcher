@@ -5,8 +5,8 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 8, common frozen N7 identity readback and covered owner receipts are qualified with controlled tests. Raw confirmation-result reads now return source-bound access receipts and enforce exact data-release order; queue and D7 claim write recheck the bound source before committing.
-- Next step: Close historical receipt retrieval or stable references and per-item obligation identity/scope/deadline mapping; qualify remaining affected action entries before paired N7 release.
+- Current phase: Phase 8, common frozen N7 identity and covered owner receipts are qualified with controlled tests. D7 original receipts and stable references now survive service reads and the Prisma serialization adapter; legacy records are not backfilled, and drifted snapshots are refused.
+- Next step: Qualify queue/managed-action historical receipts and explicit native deferred-item identity/scope/deadline mapping; complete remaining affected-entry coverage before paired N7 release.
 - Blocker: Paired N7 release requires source-bound obligations and action-specific receipts at the affected consumers. Existing N7 admission remains in force.
 
 ## Done when
