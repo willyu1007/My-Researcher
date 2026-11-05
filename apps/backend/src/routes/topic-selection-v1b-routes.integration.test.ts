@@ -2110,6 +2110,18 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
     contract: { ref_id: questionCheckpoint.target_ref.ref_id, version_id: questionCheckpoint.target_ref.version_id },
     confirmed_snapshot_hash: questionCheckpoint.target_snapshot_hash,
   });
+  const deferredCatalogue = topicContext.json().n7_deferred_catalogue;
+  assert.ok(deferredCatalogue, 'PI exposes the exact frozen native items for explicit mapping.');
+  assert.ok(deferredCatalogue.items.some((item: { text: string; source_field: string }) =>
+    item.text === HANDOFF_OPEN_DEPENDENCY && item.source_field === 'open_dependencies'));
+  assert.ok(deferredCatalogue.items.some((item: { text: string; source_field: string }) =>
+    item.text === HANDOFF_KNOWN_GAP && item.source_field === 'known_gaps'));
+  assert.equal(new Set(deferredCatalogue.items.map((item: { item_id: string }) => item.item_id)).size, deferredCatalogue.items.length);
+  const repeatedContext = await app.inject({
+    method: 'GET', url: `/paper-implementation/projects/${implementationProject.implementation_project_id}/topic-context`,
+  });
+  assert.deepEqual(repeatedContext.json().n7_deferred_catalogue, deferredCatalogue);
+  assert.equal(repeatedContext.json().intake_working_copy_payload_hash, implementationIntake.working_copy_payload_hash);
 
   replies.push(({ context_packet: p }: { context_packet: Record<string, unknown> }) => ({
     schema_version: 'topic-selection-v1c-downstream-feedback-candidate.v1', paper_project_bridge_id: p.paper_project_bridge_id,
@@ -2138,6 +2150,8 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
   assertStatus(blockedContext, 200);
   assert.equal(blockedContext.json().n7_receipt_source, null);
   assert.equal(blockedContext.json().n7_receipt_source_reason_code, 'N7_SOURCE_DRIFT');
+  assert.equal(blockedContext.json().n7_deferred_catalogue, null);
+  assert.equal(blockedContext.json().n7_deferred_catalogue_reason_code, 'N7_SOURCE_DRIFT');
   assert.deepEqual(blockedContext.json().working_copy_payload, topicContext.json().working_copy_payload,
     'Source-bound actions stop while the independent frozen context remains readable.');
 });

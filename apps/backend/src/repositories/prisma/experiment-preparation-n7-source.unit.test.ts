@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sha256Text, stableStringify } from '../../services/literature-content-processing-utils.js';
 import { resolvePreparationN7Source } from './experiment-preparation-n7-source.js';
+import { createN7DeferredCatalogue } from '../../services/n7-deferred-obligation-service.js';
 
 test('preparation requires the confirmed N7 source and hashes its frozen deferred obligations', () => {
   const ref = { ref_type: 'topic_question_contract', ref_id: 'question', title_card_id: 'title', version_id: 'v1' };
@@ -30,6 +31,13 @@ test('preparation requires the confirmed N7 source and hashes its frozen deferre
   assert.equal(accepted.contract.version_id, 'v1');
   assert.equal(accepted.confirmed_snapshot_hash, confirmedHash);
   assert.deepEqual(accepted.deferred.open_dependencies, ['Freeze confirmatory protocol']);
+  const originalSource = structuredClone(accepted);
+  const originalHash = sha256Text(stableStringify(accepted));
+  const catalogue = createN7DeferredCatalogue(accepted);
+  assert.deepEqual(catalogue.items.map(({ text }) => text),
+    ['Freeze confirmatory protocol', 'Model revision unresolved', 'Review exact materials']);
+  assert.deepEqual(accepted, originalSource);
+  assert.equal(sha256Text(stableStringify(accepted)), originalHash, 'Derived identity must not rewrite preparation source hashes.');
   const updated = { ...draft, answerability_plan: { ...plan, open_dependencies: ['Verify holdout isolation'] } };
   const rejects = (action: () => unknown) => assert.throws(action, { errorCode: 'GATE_CONSTRAINT_FAILED', details: { reason_code: 'PREPARATION_N7_SOURCE_INVALID' } });
   rejects(() => resolvePreparationN7Source(intake, {

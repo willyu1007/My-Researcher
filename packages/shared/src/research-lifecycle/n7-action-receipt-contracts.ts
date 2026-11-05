@@ -60,6 +60,8 @@ export const n7ActionObligationReceiptSchema = {
 } as const;
 
 export interface N7ManagedObligationReceipt {
+  native_catalogue_hash?: string;
+  native_obligation_ids?: string[];
   obligation_id: string | null;
   policy: 'n7-confirmation-adoption@v1' | 'n7-offline-measurement@v1' | 'n7-confirmation-release@v1';
   category: 'D2' | 'D3' | 'D4' | 'D5' | 'D6';
@@ -82,9 +84,11 @@ const text = { type: 'string', minLength: 1 } as const;
 const nullableText = { anyOf: [text, { type: 'null' }] } as const;
 export const n7ManagedObligationReceiptSchema = {
   type: 'object', additionalProperties: false,
+  dependencies: { native_catalogue_hash: ['native_obligation_ids'], native_obligation_ids: ['native_catalogue_hash'] },
   required: ['obligation_id', 'policy', 'category', 'source', 'owner', 'action', 'mode', 'partition_id',
     'protocol_id', 'protocol_hash', 'preparation_source_hash', 'checked_at', 'evidence_sha256', 'next_action', 'status', 'reason_code'],
   properties: {
+    native_catalogue_hash: text, native_obligation_ids: { type: 'array', items: text },
     obligation_id: nullableText,
     policy: { enum: ['n7-confirmation-adoption@v1', 'n7-offline-measurement@v1', 'n7-confirmation-release@v1'] },
     category: { enum: ['D2', 'D3', 'D4', 'D5', 'D6'] }, source: { anyOf: [n7ReceiptSourceSchema, { type: 'null' }] },

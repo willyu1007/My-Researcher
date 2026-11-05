@@ -7,13 +7,16 @@ import { stableStringify } from './literature-content-processing-utils.js';
 import { assertN7ConfirmationScoreLedger, readN7ConfirmationScoringPlan } from './n7-score-ledger.js';
 import { n7ManagedReceiptSnapshotSchema, type N7ReceiptSource, type N7ManagedObligationReceipt,
   type N7ManagedReceiptSnapshot } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
+import { N7_DEFERRED_ACTION_POLICIES, type N7DeferredMapping, type N7DeferredMappingReview,
+  type N7DeferredCatalogue, type N7NativeDeferredSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
+import { createN7DeferredCatalogue, reviewN7DeferredMapping } from './n7-deferred-obligation-service.js';
 
 export const N7_REQUIRED_EVIDENCE = {
-  offline_measurement: ['D2', 'D3', 'D4'],
-  hosted_model_start: ['D1', 'D2', 'D3', 'D4'],
-  confirmation_data: ['D2', 'D3', 'D5', 'D6'],
-  confirmation_result: ['D3', 'D5', 'D6'],
-  claim_expansion: ['D7'],
+  offline_measurement: N7_DEFERRED_ACTION_POLICIES.offline_measurement.categories,
+  hosted_model_start: N7_DEFERRED_ACTION_POLICIES.queue_execution.categories,
+  confirmation_data: N7_DEFERRED_ACTION_POLICIES.confirmation_data.categories,
+  confirmation_result: N7_DEFERRED_ACTION_POLICIES.confirmation_result.categories,
+  claim_expansion: N7_DEFERRED_ACTION_POLICIES.claim_expansion.categories,
 } as const;
 
 type Action = keyof typeof N7_REQUIRED_EVIDENCE;
@@ -27,6 +30,7 @@ export interface N7OfflineProtocol {
   targets: Partial<Record<Exclude<Action, 'confirmation_result'>, FilePin[]>>
     & { confirmation_result?: { path: string }[] };
   evidence: Partial<Record<Obligation, FilePin>>;
+  deferred_mapping?: N7DeferredMapping;
 }
 export type N7ConfirmationSource = N7ReceiptSource;
 
@@ -46,14 +50,22 @@ type Review = {
   source: N7ConfirmationSource | null;
   resultHash?: string;
   recorded?: N7ManagedReceiptSnapshot;
+  catalogue?: N7DeferredCatalogue;
+  mapping?: N7DeferredMappingReview;
   status: Map<Obligation, { status: 'accepted' | 'pending' | 'blocked'; reason_code: string }>;
 };
+
+function reviewCategories(review: Review): N7ManagedObligationReceipt['category'][] {
+  return [...new Set<Obligation>([...REVIEW_OBLIGATIONS[review.action],
+    ...(review.mapping?.due_obligations.map(({ category }) => category) ?? [])])]
+    .filter((category): category is N7ManagedObligationReceipt['category'] => category !== 'D1' && category !== 'D7');
+}
 
 type Access = { partition: string; action: Action; target: string; protocol: string; at: string;
   content_pin?: string; released?: true; receipt_snapshot_hash?: string; receipt_snapshot?: N7ManagedReceiptSnapshot };
 type Authority = {
   resolve: (preparationId: string, protocolId: string, protocolHash: string) =>
-    Promise<{ sourceHash: string; frozenAt: string | null; n7Source?: N7ConfirmationSource }>;
+    Promise<{ sourceHash: string; frozenAt: string | null; n7Source?: N7NativeDeferredSource }>;
   verifyResultAdoption?: (input: { preparation_id: string; protocol_id: string; result_sha256: string }) =>
     Promise<string | null>;
   now?: () => string;
@@ -85,6 +97,7 @@ function reasonCode(error: unknown): string {
   if (error instanceof AppError) {
     if (error.details?.reason_code === 'PREPARATION_SOURCE_DRIFT') return 'N7_SOURCE_DRIFT';
     if (error.details?.reason_code === 'PREPARATION_N7_SOURCE_INVALID') return 'N7_CONFIRMED_SOURCE_MISSING';
+    if (typeof error.details?.reason_code === 'string' && /^N7_[A-Z_]+$/u.test(error.details.reason_code)) return error.details.reason_code;
   }
   if (error instanceof Error && /^N7_[A-Z0-9_]+$/u.test(error.message)) return error.message;
   return 'N7_ACCESS_UNVERIFIED';
@@ -97,25 +110,25 @@ export class N7OfflineAccessService {
   async offlineMeasurement(protocol: N7OfflineProtocol, mode: ReviewMode) {
     const result = await this.reviewAction(protocol, 'offline_measurement', mode);
     return { released: result.bytes !== null, bytes: result.bytes, receipts: result.receipts,
-      recorded_obligation_receipt: result.recorded };
+      recorded_obligation_receipt: result.recorded, deferred_mapping_review: result.mapping };
   }
 
   async confirmationData(protocol: N7OfflineProtocol, mode: ReviewMode) {
     const result = await this.reviewAction(protocol, 'confirmation_data', mode);
     return { released: result.bytes !== null, bytes: result.bytes, receipts: result.receipts,
-      recorded_obligation_receipt: result.recorded };
+      recorded_obligation_receipt: result.recorded, deferred_mapping_review: result.mapping };
   }
 
   async confirmationResult(protocol: N7OfflineProtocol) {
     const result = await this.reviewAction(protocol, 'confirmation_result', 'release');
     return { released: result.bytes !== null, bytes: result.bytes, receipts: result.receipts,
-      recorded_obligation_receipt: result.recorded };
+      recorded_obligation_receipt: result.recorded, deferred_mapping_review: result.mapping };
   }
 
   async adoptConfirmationResult(protocol: N7OfflineProtocol) {
     const result = await this.reviewAction(protocol, 'confirmation_result_adoption', 'release');
     return { adopted: result.bytes !== null, result_sha256: result.resultHash, receipts: result.receipts,
-      recorded_obligation_receipt: result.recorded };
+      recorded_obligation_receipt: result.recorded, deferred_mapping_review: result.mapping };
   }
 
   private async reviewAction(protocol: N7OfflineProtocol, action: ReviewAction, mode: ReviewMode) {
@@ -130,7 +143,8 @@ export class N7OfflineAccessService {
     }
     const receipts = review.recorded?.receipts ?? managedReceipts(protocol, review,
       (this.authority.now ?? (() => new Date().toISOString()))(), failure);
-    return { bytes, receipts, resultHash: bytes ? review.resultHash ?? null : null, recorded: review.recorded ?? null };
+    return { bytes, receipts, resultHash: bytes ? review.resultHash ?? null : null,
+      recorded: review.recorded ?? null, mapping: review.mapping ?? null };
   }
 
   async read(protocol: N7OfflineProtocol, action: Action): Promise<Buffer[]> {
@@ -168,6 +182,10 @@ export class N7OfflineAccessService {
         review.source = {
           contract: confirmed.n7Source.contract, confirmed_snapshot_hash: confirmed.n7Source.confirmed_snapshot_hash,
         };
+        review.catalogue = createN7DeferredCatalogue(confirmed.n7Source);
+        review.mapping = reviewN7DeferredMapping(review.catalogue, protocol.deferred_mapping, review.action,
+          { ref_type: 'n7_access_partition', ref_id: protocol.partition_id }, review.mode);
+        if (review.mapping.status === 'blocked') throw new Error(review.mapping.reason_code);
       }
       if (confirmed.frozenAt === null) {
         if (review?.mode === 'preview') {
@@ -175,8 +193,9 @@ export class N7OfflineAccessService {
             target.path === event.target || ('sha256' in target && target.sha256 === event.content_pin)))) {
             throw new Error('N7_ACCESS_BEFORE_FREEZE_OR_PROTOCOL_CHANGED');
           }
-          for (const obligation of REVIEW_OBLIGATIONS[review.action]) {
-            review.status.set(obligation, { status: 'pending', reason_code: 'N7_PROTOCOL_NOT_FROZEN' });
+          for (const obligation of reviewCategories(review)) {
+            review.status.set(obligation, { status: 'pending', reason_code: review.mapping?.status === 'pending'
+              ? review.mapping.reason_code : 'N7_PROTOCOL_NOT_FROZEN' });
           }
           return null;
         }
@@ -229,6 +248,11 @@ export class N7OfflineAccessService {
           throw new Error('N7_ACCESS_ORDER_UNVERIFIED');
         }
       }
+      if (review?.mapping?.status === 'pending') {
+        for (const category of reviewCategories(review)) review.status.set(category,
+          { status: 'pending', reason_code: review.mapping.reason_code });
+        return null;
+      }
       // Evidence files are metadata/review records, separate from the protected material and results.
       const protectedPaths = new Set(await Promise.all(Object.values(protocol.targets).flat().map(async (pin) => {
         if (!pin || typeof pin.path !== 'string' || !pin.path) throw new Error('N7_ACCESS_SCOPE_MISSING');
@@ -241,13 +265,20 @@ export class N7OfflineAccessService {
       for (const obligation of N7_REQUIRED_EVIDENCE[action]) {
         const pin = protocol.evidence?.[obligation];
         // D3 for result adoption is only accepted after the actual ledger check.
-        const receiptCheck = review && (REVIEW_OBLIGATIONS[review.action] as readonly Obligation[]).includes(obligation)
+        const receiptCheck = review && reviewCategories(review).includes(obligation)
           && !(adopting && obligation === 'D3');
         try {
           requirePin(pin);
           if (protectedPaths.has(await realpath(pin.path))) throw new Error('N7_EVIDENCE_ALIASES_PROTECTED_INPUT');
           const evidence = await exactBytes(pin);
           if (adopting && obligation === 'D6') scoringPlan = readN7ConfirmationScoringPlan(evidence);
+          for (const native of review?.mapping?.due_obligations.filter(({ category }) => category === obligation) ?? []) {
+            for (const required of native.required_evidence) {
+              requirePin(required);
+              if (protectedPaths.has(await realpath(required.path))) throw new Error('N7_EVIDENCE_ALIASES_PROTECTED_INPUT');
+              await exactBytes(required);
+            }
+          }
           if (receiptCheck) {
             review.status.set(obligation, { status: 'accepted', reason_code: 'N7_EVIDENCE_VERIFIED' });
           }
@@ -266,7 +297,7 @@ export class N7OfflineAccessService {
         throw new Error('N7_SOURCE_DRIFT');
       }
       if (review && (review.mode === 'preview'
-        || REVIEW_OBLIGATIONS[review.action].some((obligation) =>
+        || reviewCategories(review).some((obligation) =>
           !(adopting && obligation === 'D3') && review.status.get(obligation)?.status !== 'accepted'))) return null;
       const events = paths.map((target, index): Access => ({
         partition: protocol.partition_id, action, target, protocol: hash, at: now,
@@ -345,12 +376,17 @@ export class N7OfflineAccessService {
 function managedReceipts(protocol: N7OfflineProtocol, review: Review, checkedAt: string, failure: string | null): N7ManagedObligationReceipt[] {
   const { action, mode } = review;
   const adopting = action === 'confirmation_result_adoption';
-  return REVIEW_OBLIGATIONS[action].map((category) => {
+  return reviewCategories(review).map((category) => {
     const pin = protocol.evidence?.[category];
     const check = review.status.get(category) ?? {
       status: 'blocked' as const, reason_code: failure ?? 'N7_ACCESS_UNVERIFIED',
     };
     return {
+      ...(review.catalogue?.items.length ? {
+        native_catalogue_hash: review.catalogue.catalogue_hash,
+        native_obligation_ids: review.mapping?.due_obligations.filter((item) => item.category === category)
+          .map((item) => item.obligation_id) ?? [],
+      } : {}),
       obligation_id: review.source
         ? `n7:${encodeURIComponent(review.source.contract.ref_id)}:${encodeURIComponent(review.source.contract.version_id)}:${category}` : null,
       policy: adopting ? 'n7-confirmation-adoption@v1'
@@ -363,6 +399,7 @@ function managedReceipts(protocol: N7OfflineProtocol, review: Review, checkedAt:
       evidence_sha256: check.status !== 'accepted' ? null
         : adopting && category === 'D3' ? review.resultHash ?? null : pin?.sha256 ?? null,
       next_action: check.status === 'accepted' ? null
+        : check.reason_code.startsWith('N7_DEFERRED_MAPPING_') ? 'review_native_mapping_and_refreeze_protocol'
         : check.reason_code === 'N7_PROTOCOL_NOT_FROZEN'
           ? (action === 'offline_measurement' ? 'freeze_measurement_protocol' : 'freeze_confirmation_protocol')
           : check.reason_code === 'N7_EVIDENCE_MISSING' ? 'supply_obligation_evidence'
@@ -385,11 +422,17 @@ function pinManagedReceiptSnapshot(preparationId: string, receipts: N7ManagedObl
 function assertManagedReceiptSnapshot(value: unknown): asserts value is N7ManagedReceiptSnapshot {
   if (!validateManagedSnapshot(value)) throw new Error('N7_RECEIPT_SNAPSHOT_INVALID');
   const first = value.receipts[0]!;
-  if (stableStringify(value.receipts.map(({ category }) => category)) !== stableStringify(REVIEW_OBLIGATIONS[first.action])
+  const baseCategories: readonly N7ManagedObligationReceipt['category'][] = REVIEW_OBLIGATIONS[first.action];
+  const categories = value.receipts.map(({ category }) => category);
+  if (new Set(categories).size !== categories.length || !baseCategories.every((category) => categories.includes(category))
+    || value.receipts.some((receipt) => !baseCategories.includes(receipt.category)
+      && (!receipt.native_obligation_ids?.length
+        || !(N7_DEFERRED_ACTION_POLICIES[first.action].categories as readonly string[]).includes(receipt.category)))
     || value.receipts.some((receipt) => receipt.status !== 'accepted' || receipt.mode !== 'release' || !receipt.source
       || !receipt.obligation_id || !receipt.evidence_sha256 || !receipt.preparation_source_hash
       || receipt.action !== first.action || receipt.protocol_id !== first.protocol_id || receipt.protocol_hash !== first.protocol_hash
       || receipt.partition_id !== first.partition_id || receipt.checked_at !== first.checked_at
+      || receipt.native_catalogue_hash !== first.native_catalogue_hash
       || stableStringify(receipt.source) !== stableStringify(first.source))
     || stableStringify(value.receipt_ref) !== stableStringify(pinManagedReceiptSnapshot(value.preparation_id, value.receipts, value.targets).receipt_ref)) {
     throw new Error('N7_RECEIPT_SNAPSHOT_INVALID');

@@ -5,6 +5,13 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import type { N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
+import { createN7DeferredCatalogue } from './n7-deferred-obligation-service.js';
+
+function emptyNativeSource(source: N7ReceiptSource) {
+  return { ...source, promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan',
+    deferred: { open_dependencies: [], known_gaps: [], dependency_risks: [], early_check_obligations: [] } };
+}
 import { stableStringify } from './literature-content-processing-utils.js';
 import { digestN7Bytes, N7OfflineAccessService, readN7ManagedReceiptSnapshot, type N7OfflineProtocol } from './n7-offline-access-service.js';
 
@@ -34,7 +41,7 @@ test('managed offline and confirmation reads fail before release on absent evide
     let sourceHash = 'current';
     let now = '2026-11-04T11:00:00.000Z';
     const access = new N7OfflineAccessService(journal, {
-      resolve: async () => ({ sourceHash, frozenAt, n7Source }), now: () => now,
+      resolve: async () => ({ sourceHash, frozenAt, n7Source: emptyNativeSource(n7Source) }), now: () => now,
     });
     const exploration = { ...protocol, targets: { offline_measurement: [data] } };
     const missingBatch = { ...exploration, evidence: { ...evidence, D4: undefined } };
@@ -160,7 +167,7 @@ test('offline receipts are confined to the reviewed material, interface evidence
     const access = new N7OfflineAccessService(journal, {
       resolve: async (_id, _protocolId, hash) => ({
         sourceHash: 'source', frozenAt: hash === approvedHash ? '2026-11-05T10:00:00Z' : null,
-        n7Source: { contract: { ref_id: 'question', version_id: 'v4' }, confirmed_snapshot_hash: 'snapshot' },
+        n7Source: emptyNativeSource({ contract: { ref_id: 'question', version_id: 'v4' }, confirmed_snapshot_hash: 'snapshot' }),
       }),
       now: () => '2026-11-05T11:00:00Z',
     });
@@ -261,7 +268,7 @@ test('confirmation result adoption requires a matching release and reconciled ac
     let now = '2026-11-05T11:00:00.000Z';
     let approvedResult = '';
     const access = new N7OfflineAccessService(journal, {
-      resolve: async () => ({ sourceHash: 'source', frozenAt, n7Source }),
+      resolve: async () => ({ sourceHash: 'source', frozenAt, n7Source: emptyNativeSource(n7Source) }),
       verifyResultAdoption: async ({ result_sha256 }) => result_sha256 === approvedResult ? '2026-11-05T11:00:30.000Z' : null,
       now: () => now,
     });
@@ -342,7 +349,7 @@ test('managed history requires every pinned completion and rejects scope drift w
     };
     const access = new N7OfflineAccessService(journal, {
       resolve: async () => ({ sourceHash: 'source', frozenAt: '2026-11-05T10:00:00Z',
-        n7Source: { contract: { ref_id: 'question', version_id: 'v1' }, confirmed_snapshot_hash: 'frozen' } }),
+        n7Source: emptyNativeSource({ contract: { ref_id: 'question', version_id: 'v1' }, confirmed_snapshot_hash: 'frozen' }) }),
       now: () => '2026-11-05T11:00:00Z',
     });
     const release = await access.offlineMeasurement(protocol, 'release');
@@ -356,6 +363,104 @@ test('managed history requires every pinned completion and rejects scope drift w
     await assert.rejects(readN7ManagedReceiptSnapshot(journal, protocol, hash), /SNAPSHOT_INVALID/);
     await writeFile(journal, lines.join('\n') + '\n');
     assert.deepEqual(await readN7ManagedReceiptSnapshot(journal, protocol, hash), release.recorded_obligation_receipt);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('a frozen native deferred item needs explicit mapping before managed measurement', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'n7-native-mapping-'));
+  try {
+    const pin = async (name: string) => {
+      const path = join(dir, name);
+      await writeFile(path, name);
+      return { path, sha256: digestN7Bytes(name) };
+    };
+    const journal = join(dir, 'journal');
+    await writeFile(journal, '');
+    const protocol: N7OfflineProtocol = {
+      protocol_id: 'mapped-batch', preparation_id: 'prep', source_hash: 'source', partition_id: 'batch',
+      targets: { offline_measurement: [await pin('material')] },
+      evidence: { D2: await pin('semantics'), D3: await pin('interface'), D4: await pin('batch-plan') },
+    };
+    const nativeSource = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen',
+      promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan',
+      deferred: { open_dependencies: ['Freeze the material semantic checks'], known_gaps: [], dependency_risks: [], early_check_obligations: [] } };
+    let approvedHash = digestN7Bytes(stableStringify(protocol));
+    const access = new N7OfflineAccessService(journal, {
+      resolve: async (_id, _protocolId, hash) => ({ sourceHash: 'source',
+        frozenAt: hash === approvedHash ? '2026-11-05T10:00:00Z' : null, n7Source: nativeSource }),
+      now: () => '2026-11-05T11:00:00Z',
+    });
+    const denied = await access.offlineMeasurement(protocol, 'release');
+    assert.equal(denied.released, false, 'A category evidence file alone cannot classify the native text.');
+    assert.ok(denied.receipts.every(({ reason_code }) => reason_code === 'N7_DEFERRED_MAPPING_REQUIRED'));
+    assert.equal(await readFile(journal, 'utf8'), '');
+    const pending = await access.offlineMeasurement(protocol, 'preview');
+    assert.equal(pending.deferred_mapping_review?.status, 'pending');
+    const priorJournal = join(dir, 'prior-journal');
+    await writeFile(priorJournal, JSON.stringify({ partition: 'exposed', action: 'confirmation_data', target: '/prior-data',
+      protocol: 'old', at: '2026-11-05T09:00:00Z' }) + '\n');
+    const exposedAccess = new N7OfflineAccessService(priorJournal, {
+      resolve: async () => ({ sourceHash: 'source', frozenAt: null, n7Source: nativeSource }),
+      now: () => '2026-11-05T11:00:00Z',
+    });
+    const exposedPreview = await exposedAccess.confirmationData({ ...protocol, partition_id: 'exposed',
+      targets: { confirmation_data: protocol.targets.offline_measurement } }, 'preview');
+    assert.ok(exposedPreview.receipts.every(({ status, reason_code }) => status === 'blocked'
+      && reason_code === 'N7_ACCESS_BEFORE_FREEZE_OR_PROTOCOL_CHANGED'), 'Missing mapping must not downgrade prior access to pending.');
+    const catalogue = createN7DeferredCatalogue(nativeSource);
+    assert.deepEqual(pending.deferred_mapping_review?.unresolved_item_ids, [catalogue.items[0]!.item_id]);
+    protocol.deferred_mapping = { schema_version: 'n7_deferred_mapping@v1', catalogue_hash: catalogue.catalogue_hash,
+      entries: [{ item_id: catalogue.items[0]!.item_id, disposition: 'deferred_spec',
+        rationale: 'The material semantic report must precede this batch.', bindings: [{ category: 'D2',
+          action: 'offline_measurement', target_ref: { ref_type: 'n7_access_partition', ref_id: 'batch' },
+          required_evidence: [await pin('item-review')] }] }] };
+    const notFrozen = await access.offlineMeasurement(protocol, 'release');
+    assert.equal(notFrozen.released, false);
+    assert.ok(notFrozen.receipts.every(({ reason_code }) => reason_code === 'N7_PROTOCOL_NOT_FROZEN'));
+    assert.equal(await readFile(journal, 'utf8'), '');
+    approvedHash = digestN7Bytes(stableStringify(protocol));
+    await writeFile(join(dir, 'item-review'), 'changed-after-freeze');
+    const driftedEvidence = await access.offlineMeasurement(protocol, 'release');
+    assert.equal(driftedEvidence.released, false);
+    assert.equal(driftedEvidence.receipts.find(({ category }) => category === 'D2')?.reason_code, 'N7_ARTIFACT_DRIFT');
+    assert.equal(await readFile(journal, 'utf8'), '');
+    await writeFile(join(dir, 'item-review'), 'item-review');
+    const admitted = await access.offlineMeasurement(protocol, 'release');
+    assert.equal(admitted.released, true);
+    assert.equal(admitted.deferred_mapping_review?.status, 'complete');
+    const obligation = admitted.deferred_mapping_review!.due_obligations[0]!;
+    assert.equal(obligation.owner, 'managed_offline_measurement');
+    assert.equal(obligation.deadline, 'before_offline_measurement');
+    assert.deepEqual(admitted.receipts.find(({ category }) => category === 'D2')?.native_obligation_ids, [obligation.obligation_id]);
+    assert.deepEqual(await readN7ManagedReceiptSnapshot(journal, protocol,
+      admitted.recorded_obligation_receipt!.receipt_ref.version_id!), admitted.recorded_obligation_receipt);
+    const confirmation: N7OfflineProtocol = { ...protocol, protocol_id: 'confirmation', partition_id: 'confirmation',
+      targets: { confirmation_data: [await pin('holdout-data')] },
+      evidence: { ...protocol.evidence, D5: await pin('freeze'), D6: await pin('scoring') },
+      deferred_mapping: { schema_version: 'n7_deferred_mapping@v1', catalogue_hash: catalogue.catalogue_hash,
+        entries: [{ item_id: catalogue.items[0]!.item_id, disposition: 'deferred_spec',
+          rationale: 'This material report is also due before this confirmation partition.', bindings: [{ category: 'D2',
+            action: 'confirmation_data', target_ref: { ref_type: 'n7_access_partition', ref_id: 'confirmation' },
+            required_evidence: [{ path: join(dir, 'confirmation-review'), sha256: digestN7Bytes('reviewed') }] }] }] },
+    };
+    approvedHash = digestN7Bytes(stableStringify(confirmation));
+    const historyBefore = await readFile(journal, 'utf8');
+    const missingItemEvidence = await access.confirmationData(confirmation, 'preview');
+    assert.equal(missingItemEvidence.released, false);
+    assert.equal(missingItemEvidence.receipts.find(({ category }) => category === 'D2')?.status, 'pending');
+    assert.equal(await readFile(journal, 'utf8'), historyBefore);
+    const blockedItemEvidence = await access.confirmationData(confirmation, 'release');
+    assert.equal(blockedItemEvidence.released, false);
+    assert.equal(blockedItemEvidence.receipts.find(({ category }) => category === 'D2')?.status, 'blocked');
+    assert.equal(await readFile(journal, 'utf8'), historyBefore, 'Missing native evidence must stop before access intent or protected reads.');
+    await writeFile(join(dir, 'confirmation-review'), 'reviewed');
+    const confirmedData = await access.confirmationData(confirmation, 'release');
+    assert.equal(confirmedData.released, true);
+    assert.ok(confirmedData.receipts.find(({ category }) => category === 'D2')?.native_obligation_ids?.length);
+    assert.deepEqual(await readN7ManagedReceiptSnapshot(journal, confirmation,
+      confirmedData.recorded_obligation_receipt!.receipt_ref.version_id!), confirmedData.recorded_obligation_receipt);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -8,6 +8,9 @@ import type { N7ReceiptSource } from '@paper-engineering-assistant/shared/resear
 import type { TopicSelectionResearchCheckpointRepository } from '../repositories/topic-selection-research-checkpoint.repository.js';
 import type { TopicSelectionResearchCheckpointService } from './topic-selection-research-checkpoint-service.js';
 import type { TopicSelectionResearchCheckpointPacket } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
+import type { N7DeferredCatalogue } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
+import { createN7DeferredCatalogue } from './n7-deferred-obligation-service.js';
+import { hashImplementationIntakeSnapshot } from './paper-implementation-intake-bootstrap-service.js';
 
 interface FrozenTopicScope {
   promotion_input_snapshot_id: string;
@@ -20,13 +23,46 @@ interface FrozenTopicScope {
 }
 
 type FrozenQuestionContract = TopicSelectionPromotionInputSnapshotRecord['package_draft_input_snapshot']['question_contract'];
+type FrozenAnswerabilityPlan = TopicSelectionPromotionInputSnapshotRecord['package_draft_input_snapshot']['answerability_plan'];
 export interface PaperImplementationTopicScopeReader {
   getPromotionInputSnapshot(id: string): Promise<Pick<TopicSelectionPromotionInputSnapshotRecord,
     'promotion_input_snapshot_id' | 'promotion_input_snapshot_hash' | 'title_card_id' | 'topic_package_id' | 'package_version' | 'topic_question_contract_ref'> & {
+      package_draft_input_snapshot_hash?: string;
       package_draft_input_snapshot: {
         question_contract: Pick<FrozenQuestionContract, 'topic_question_contract_id' | 'prohibited_claims'>;
+        answerability_plan?: Pick<FrozenAnswerabilityPlan, 'topic_question_answerability_plan_id' | 'topic_question_contract_id'
+          | 'title_card_id' | 'open_dependencies' | 'known_gaps' | 'dependency_risks'>;
       };
     }>;
+}
+
+function resolveDeferredCatalogue(
+  source: Awaited<ReturnType<PaperImplementationTopicScopeReader['getPromotionInputSnapshot']>>,
+  packet: TopicSelectionResearchCheckpointPacket, intake: ImplementationIntakeSnapshot, n7Source: N7ReceiptSource,
+): { catalogue: N7DeferredCatalogue | null; reason: string | null } {
+  const plan = source.package_draft_input_snapshot.answerability_plan;
+  if (!plan) return { catalogue: null, reason: 'N7_DEFERRED_SOURCE_UNAVAILABLE' };
+  const frozenEvaluation = packet.packet_payload.evaluation_design;
+  if (plan.topic_question_contract_id !== n7Source.contract.ref_id || plan.title_card_id !== intake.title_card_id
+    || sha256Text(stableStringify(source.package_draft_input_snapshot)) !== source.package_draft_input_snapshot_hash
+    || hashImplementationIntakeSnapshot(intake) !== intake.intake_snapshot_hash
+    || !packet.source_refs.some((item) => item.ref_type === 'topic_question_answerability_plan'
+      && item.ref_id === plan.topic_question_answerability_plan_id && item.title_card_id === intake.title_card_id)
+    || !frozenEvaluation || typeof frozenEvaluation !== 'object' || Array.isArray(frozenEvaluation)
+    || !('open_dependencies' in frozenEvaluation) || !('known_gaps' in frozenEvaluation)
+    || stableStringify(frozenEvaluation.open_dependencies) !== stableStringify(plan.open_dependencies)
+    || stableStringify(frozenEvaluation.known_gaps) !== stableStringify(plan.known_gaps)) {
+    return { catalogue: null, reason: 'N7_DEFERRED_SOURCE_INVALID' };
+  }
+  try {
+    return { catalogue: createN7DeferredCatalogue({ ...n7Source,
+      promotion_snapshot_hash: source.promotion_input_snapshot_hash, answerability_plan_id: plan.topic_question_answerability_plan_id,
+      deferred: { open_dependencies: plan.open_dependencies, known_gaps: plan.known_gaps,
+        dependency_risks: plan.dependency_risks, early_check_obligations: intake.early_check_obligations } }), reason: null };
+  } catch (error) {
+    if (!(error instanceof AppError) || error.details?.reason_code !== 'N7_DEFERRED_SOURCE_INVALID') throw error;
+    return { catalogue: null, reason: 'N7_DEFERRED_SOURCE_INVALID' };
+  }
 }
 
 /** A derived consumer view; the admitted intake and its hashes remain immutable. */
@@ -108,6 +144,8 @@ export class PaperImplementationTopicContextService {
     });
     let n7Source: N7ReceiptSource | null = null;
     let sourceReason: string | null = 'N7_CONFIRMED_SOURCE_MISSING';
+    let catalogue: N7DeferredCatalogue | null = null;
+    let catalogueReason: string | null = 'N7_DEFERRED_SOURCE_UNAVAILABLE';
     if (this.options.checkpoints && this.options.checkpointControl) {
       const checkpoint = await this.options.checkpoints.findCurrentCheckpoint(intake.title_card_id, 'question_contract');
       if (checkpoint) {
@@ -116,7 +154,8 @@ export class PaperImplementationTopicContextService {
           packet = await this.options.checkpointControl.getPacket(checkpoint.research_checkpoint_id);
         } catch (error) {
           if (!(error instanceof AppError) || (error.errorCode !== 'VERSION_CONFLICT' && error.errorCode !== 'NOT_FOUND')) throw error;
-          return { ...context, n7_receipt_source: null, n7_receipt_source_reason_code: 'N7_SOURCE_DRIFT' };
+          return { ...context, n7_receipt_source: null, n7_receipt_source_reason_code: 'N7_SOURCE_DRIFT',
+            n7_deferred_catalogue: null, n7_deferred_catalogue_reason_code: 'N7_SOURCE_DRIFT' };
         }
         const ref = source.topic_question_contract_ref;
         if (checkpoint.status !== 'decided' || checkpoint.target_ref.ref_type !== 'topic_question_contract'
@@ -137,10 +176,14 @@ export class PaperImplementationTopicContextService {
             n7Source = { contract: { ref_id: ref.ref_id, version_id: ref.version_id },
               confirmed_snapshot_hash: checkpoint.target_snapshot_hash };
             sourceReason = null;
+            const deferred = resolveDeferredCatalogue(source, packet, intake, n7Source);
+            catalogue = deferred.catalogue;
+            catalogueReason = deferred.reason;
           }
         }
       }
     }
-    return { ...context, n7_receipt_source: n7Source, n7_receipt_source_reason_code: sourceReason };
+    return { ...context, n7_receipt_source: n7Source, n7_receipt_source_reason_code: sourceReason,
+      n7_deferred_catalogue: catalogue, n7_deferred_catalogue_reason_code: sourceReason ?? catalogueReason };
   }
 }

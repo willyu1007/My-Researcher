@@ -75,8 +75,8 @@ if (action === 'receipt_readback') {
     });
 
     if (action === 'offline_measurement_preview') {
-      const { receipts, recorded_obligation_receipt } = await access.offlineMeasurement(protocol, 'preview');
-      process.stdout.write(JSON.stringify({ released: false, receipts, recorded_obligation_receipt }) + '\n');
+      const { receipts, recorded_obligation_receipt, deferred_mapping_review } = await access.offlineMeasurement(protocol, 'preview');
+      process.stdout.write(JSON.stringify({ released: false, receipts, recorded_obligation_receipt, deferred_mapping_review }) + '\n');
     } else if (action === 'offline_measurement') {
       const root = resolve(replayRoot!);
       const paths = (protocol.targets?.offline_measurement ?? []).map(({ path }) => relative(root, resolve(path)));
@@ -84,9 +84,9 @@ if (action === 'receipt_readback') {
         || paths.some((path) => !path || isAbsolute(path) || path === '..' || path.startsWith(`..${sep}`))) {
         throw new Error('N7_REPLAY_FILES_OUTSIDE_SCOPE');
       }
-      const { bytes: files, receipts, recorded_obligation_receipt } = await access.offlineMeasurement(protocol, 'release');
+      const { bytes: files, receipts, recorded_obligation_receipt, deferred_mapping_review } = await access.offlineMeasurement(protocol, 'release');
       if (!files) {
-        process.stdout.write(JSON.stringify({ released: false, receipts, recorded_obligation_receipt }) + '\n');
+        process.stdout.write(JSON.stringify({ released: false, receipts, recorded_obligation_receipt, deferred_mapping_review }) + '\n');
         process.exitCode = 1;
       } else {
         const staging = await mkdtemp(join(tmpdir(), 'n7-replay-'));
@@ -113,10 +113,10 @@ if (action === 'receipt_readback') {
             });
             process.stdout.write(JSON.stringify({
               qualification: 'scripted_diagnostic', preparation_source_hash: protocol.source_hash,
-              protocol_id: protocol.protocol_id, receipts, recorded_obligation_receipt,
+              protocol_id: protocol.protocol_id, receipts, recorded_obligation_receipt, deferred_mapping_review,
               summary_sha256: digestN7Bytes(summaryBytes), trace_sha256: digestN7Bytes(trace), ledger,
             }) + '\n');
-          } else process.stdout.write(JSON.stringify({ receipts, recorded_obligation_receipt, diagnostic_output: result.stdout }) + '\n');
+          } else process.stdout.write(JSON.stringify({ receipts, recorded_obligation_receipt, deferred_mapping_review, diagnostic_output: result.stdout }) + '\n');
         } finally {
           await rm(staging, { recursive: true, force: true });
         }
@@ -125,6 +125,7 @@ if (action === 'receipt_readback') {
       const result = await access.confirmationData(protocol, action === 'confirmation_data_preview' ? 'preview' : 'release');
       process.stdout.write(JSON.stringify({
         released: result.released, receipts: result.receipts, recorded_obligation_receipt: result.recorded_obligation_receipt,
+        deferred_mapping_review: result.deferred_mapping_review,
         files: result.bytes?.map((file) => file.toString('base64')) ?? null,
       }) + '\n');
       if (action === 'confirmation_data' && !result.bytes) process.exitCode = 1;
@@ -136,6 +137,7 @@ if (action === 'receipt_readback') {
       const result = await access.confirmationResult(protocol);
       process.stdout.write(JSON.stringify({
         released: result.released, receipts: result.receipts, recorded_obligation_receipt: result.recorded_obligation_receipt,
+        deferred_mapping_review: result.deferred_mapping_review,
         files: result.bytes?.map((file) => file.toString('base64')) ?? null,
       }) + '\n');
       if (!result.released) process.exitCode = 1;

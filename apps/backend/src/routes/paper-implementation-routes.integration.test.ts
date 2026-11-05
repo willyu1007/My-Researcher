@@ -389,6 +389,7 @@ test('CoreMotive handoff route creates, replays, and exposes the T-139 validatio
     assertStatus(context, 200);
     assert.deepEqual(context.json().working_copy_payload.prohibited_claims, prohibitedClaims);
     assert.equal(context.json().n7_receipt_source, null);
+    assert.equal(context.json().n7_deferred_catalogue, null);
     assert.equal(gateway.calls.length, 0);
     const checkpoints = new InMemoryTopicSelectionResearchCheckpointRepository();
     const checkpointControl = new TopicSelectionResearchCheckpointService(checkpoints,
@@ -405,6 +406,8 @@ test('CoreMotive handoff route creates, replays, and exposes the T-139 validatio
     const unavailableSource = await resolver.get(projectId);
     assert.equal(unavailableSource.n7_receipt_source, null);
     assert.equal(unavailableSource.n7_receipt_source_reason_code, 'N7_SOURCE_DRIFT');
+    assert.equal(unavailableSource.n7_deferred_catalogue, null);
+    assert.equal(unavailableSource.n7_deferred_catalogue_reason_code, 'N7_SOURCE_DRIFT');
     assert.deepEqual(unavailableSource.working_copy_payload, context.json().working_copy_payload);
     await assert.rejects(resolver.getConfirmedN7ReceiptSource(projectId),
       (error) => error instanceof AppError && error.details?.reason_code === 'N7_SOURCE_DRIFT');

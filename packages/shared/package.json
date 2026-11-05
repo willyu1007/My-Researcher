@@ -6,6 +6,7 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "exports": {
+    "./research-lifecycle/n7-deferred-obligation-contracts": "./src/research-lifecycle/n7-deferred-obligation-contracts.ts",
     "./research-lifecycle/paper-implementation-scientific-handoff-contracts": "./src/research-lifecycle/paper-implementation-scientific-handoff-contracts.ts",
     ".": "./src/index.ts",
     "./research-lifecycle": "./src/research-lifecycle/index.ts",

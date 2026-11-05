@@ -9621,10 +9621,34 @@ components:
         legacy_ref:
           $ref: '#/components/schemas/JsonObject'
 
+    N7DeferredCatalogue:
+      description: Derived occurrence catalogue of frozen native text; classification and action authorization require separate owner review.
+      type: object
+      additionalProperties: false
+      required: [schema_version, source, promotion_snapshot_hash, answerability_plan_id, items, catalogue_hash]
+      properties:
+        schema_version: {type: string, const: 'n7_deferred_catalogue@v1'}
+        source:
+          $ref: '#/components/schemas/N7ReceiptSource'
+        promotion_snapshot_hash: {type: string, minLength: 1}
+        answerability_plan_id: {type: string, minLength: 1}
+        catalogue_hash: {type: string, minLength: 1}
+        items:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [item_id, source_field, source_index, text]
+            properties:
+              item_id: {type: string, minLength: 1}
+              source_field: {type: string, enum: [open_dependencies, known_gaps, dependency_risks, early_check_obligations]}
+              source_index: {type: integer, minimum: 0}
+              text: {type: string, minLength: 1}
+
     PaperImplementationResolvedTopicContext:
       type: object
       additionalProperties: false
-      required: [implementation_project_id, intake_snapshot_id, promotion_input_snapshot_id, promotion_input_snapshot_hash, intake_working_copy_payload_hash, source_contract_ref, n7_receipt_source, n7_receipt_source_reason_code, resolution_mode, restored_prohibited_claims, working_copy_payload, working_copy_payload_hash]
+      required: [implementation_project_id, intake_snapshot_id, promotion_input_snapshot_id, promotion_input_snapshot_hash, intake_working_copy_payload_hash, source_contract_ref, n7_receipt_source, n7_receipt_source_reason_code, n7_deferred_catalogue, n7_deferred_catalogue_reason_code, resolution_mode, restored_prohibited_claims, working_copy_payload, working_copy_payload_hash]
       properties:
         implementation_project_id: {type: string}
         intake_snapshot_id: {type: string}
@@ -9640,6 +9664,13 @@ components:
             - type: 'null'
         n7_receipt_source_reason_code:
           description: Why no current N7 receipt source can be established; independent frozen context remains readable.
+          type: [string, 'null']
+        n7_deferred_catalogue:
+          description: Exact frozen text occurrences with stable identities for explicit mapping. Null if the native source cannot be authenticated; independent context remains readable.
+          anyOf:
+            - $ref: '#/components/schemas/N7DeferredCatalogue'
+            - type: 'null'
+        n7_deferred_catalogue_reason_code:
           type: [string, 'null']
         resolution_mode: {type: string, const: frozen_question_contract}
         restored_prohibited_claims:

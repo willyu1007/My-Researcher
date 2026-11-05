@@ -124,7 +124,7 @@ export class PaperImplementationIntakeBootstrapService {
     const implementationProjectId = this.idFactory('implementation_project');
     const intakeSnapshotId = this.idFactory('implementation_intake_snapshot');
     const conditionRefs = this.conditionRefs(handoff);
-    const snapshotHash = this.intakeSnapshotHash({
+    const snapshotHash = hashImplementationIntakeSnapshot({
       implementation_project_id: implementationProjectId,
       paper_project_bridge_id: handoff.paper_project_bridge_id,
       bridge_payload_hash: handoff.bridge_payload_hash,
@@ -621,10 +621,6 @@ export class PaperImplementationIntakeBootstrapService {
     return condition.condition_code || `condition_${index + 1}`;
   }
 
-  private intakeSnapshotHash(payload: Record<string, unknown>): string {
-    return sha256Text(stableStringify(payload));
-  }
-
   private resolveRecommendedAction(
     action: ImplementationUpstreamAction | null | undefined,
   ): ImplementationUpstreamAction {
@@ -669,4 +665,14 @@ export class PaperImplementationIntakeBootstrapService {
       && (left.title_card_id ?? null) === (right.title_card_id ?? null)
       && (left.version_id ?? null) === (right.version_id ?? null);
   }
+}
+
+const INTAKE_IDENTITY_FIELDS = ['implementation_project_id', 'paper_project_bridge_id', 'bridge_payload_hash',
+  'promotion_decision_id', 'promotion_commitment_profile_id', 'promotion_input_snapshot_id', 'promotion_input_snapshot_hash',
+  'topic_package_id', 'package_version', 'snapshot_hashes', 'source_refs', 'accepted_risk_refs', 'condition_refs',
+  'early_check_obligations', 'working_copy_payload_hash', 'target_paper_project_ref'] as const;
+
+/** The same identity projection is used at creation and when reading frozen native obligations. */
+export function hashImplementationIntakeSnapshot(snapshot: Pick<ImplementationIntakeSnapshot, typeof INTAKE_IDENTITY_FIELDS[number]>): string {
+  return sha256Text(stableStringify(Object.fromEntries(INTAKE_IDENTITY_FIELDS.map((field) => [field, snapshot[field]]))));
 }
