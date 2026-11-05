@@ -5,8 +5,8 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 8, covered owner history is qualified through D7 reads, exact-key queue replay and the managed receipt-readback CLI. Original snapshots survive without reapproval or legacy backfill; target/pin drift, incomplete groups and scope mismatch are refused. Queue replay retains its intake/Run prerequisite limits.
-- Next step: Form and validate explicit native deferred-item mappings to obligation identity, scope, owner and deadline against the frozen source; complete remaining affected-entry coverage before paired N7 release.
+- Current phase: Phase 8, native frozen-text catalogue and explicit per-protocol mapping are qualified at the managed actions. Due evidence pins, owner/deadline, dynamic category receipts and original history are checked before protected access; source hashes and legacy snapshots remain unchanged. The full downstream closure is still open.
+- Next step: Connect native item mappings to the existing queue and claim acceptance owners, preserving exact scopes and historical replay; then inventory and qualify remaining affected entries, including hosted D2/D4 and other result-adoption paths, before paired N7 release.
 - Blocker: Paired N7 release requires source-bound obligations and action-specific receipts at the affected consumers. Existing N7 admission remains in force.
 
 ## Done when
