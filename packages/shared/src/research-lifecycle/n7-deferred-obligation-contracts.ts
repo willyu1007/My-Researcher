@@ -29,12 +29,15 @@ export interface N7DeferredCatalogue {
   items: Array<{ item_id: string; source_field: N7NativeDeferredField; source_index: number; text: string }>;
   catalogue_hash: string;
 }
-export interface N7DeferredBinding {
+interface N7DeferredBindingScope {
   category: N7DeferredCategory;
   action: N7DeferredAction;
   target_ref: TopicSelectionFunctionalRef;
-  required_evidence: Array<{ path: string; sha256: string }>;
 }
+export type N7DeferredBinding = N7DeferredBindingScope & (
+  | { required_evidence: Array<{ path: string; sha256: string }>; required_evidence_refs?: never }
+  | { required_evidence_refs: TopicSelectionFunctionalRef[]; required_evidence?: never }
+);
 export type N7DeferredMappingEntry = { item_id: string; rationale: string } & (
   { disposition: 'deferred_spec'; bindings: N7DeferredBinding[] }
   | { disposition: 'research_unknown' | 'unresolved' }
@@ -62,7 +65,8 @@ export const n7NativeDeferredSourceSchema = {
   },
 } as const;
 const bindingSchema = {
-  type: 'object', additionalProperties: false, required: ['category', 'action', 'target_ref', 'required_evidence'],
+  type: 'object', additionalProperties: false, required: ['category', 'action', 'target_ref'],
+  oneOf: [{ required: ['required_evidence'] }, { required: ['required_evidence_refs'] }],
   properties: {
     category: { enum: ['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7'] },
     action: { enum: Object.keys(N7_DEFERRED_ACTION_POLICIES) }, target_ref: topicSelectionFunctionalRefSchema,
@@ -70,6 +74,7 @@ const bindingSchema = {
       type: 'object', additionalProperties: false, required: ['path', 'sha256'],
       properties: { path: text, sha256: { type: 'string', pattern: '^[a-f0-9]{64}$' } },
     } },
+    required_evidence_refs: { type: 'array', minItems: 1, items: topicSelectionFunctionalRefSchema },
   },
 } as const;
 const entryProperties = { item_id: text, rationale: text } as const;

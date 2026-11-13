@@ -411,6 +411,8 @@ test('CoreMotive handoff route creates, replays, and exposes the T-139 validatio
     assert.deepEqual(unavailableSource.working_copy_payload, context.json().working_copy_payload);
     await assert.rejects(resolver.getConfirmedN7ReceiptSource(projectId),
       (error) => error instanceof AppError && error.details?.reason_code === 'N7_SOURCE_DRIFT');
+    await assert.rejects(resolver.getConfirmedN7DeferredCatalogue(projectId),
+      (error) => error instanceof AppError && error.details?.reason_code === 'N7_SOURCE_DRIFT');
     const command = {
       method: 'POST' as const,
       url: '/paper-implementation/core-motive-handoffs',

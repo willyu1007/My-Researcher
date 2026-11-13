@@ -1,4 +1,5 @@
 import { n7ActionObligationReceiptSchema, type N7ActionObligationReceipt } from './n7-action-receipt-contracts.js';
+import { n7DeferredMappingSchema, type N7DeferredMapping } from './n7-deferred-obligation-contracts.js';
 import {
   TOPIC_SELECTION_ACTOR_TYPES,
   topicSelectionFunctionalRefSchema,
@@ -190,6 +191,7 @@ export interface ClaimCandidateScope {
 }
 
 export interface ClaimBoundaryAssessment {
+  n7_deferred_mapping?: N7DeferredMapping;
   scope_change?: 'expanded';
   scope_extension_evidence_refs?: TopicSelectionFunctionalRef[];
   boundary_gate_result_id?: string | null;
@@ -644,6 +646,7 @@ export const claimBoundaryAssessmentSchema = {
     'required_followup_refs',
   ],
   properties: {
+    n7_deferred_mapping: n7DeferredMappingSchema,
     scope_change: { const: 'expanded' },
     scope_extension_evidence_refs: functionalRefArray,
     boundary_gate_result_id: nullableStringId,

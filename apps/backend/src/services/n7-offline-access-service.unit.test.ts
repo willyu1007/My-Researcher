@@ -421,6 +421,16 @@ test('a frozen native deferred item needs explicit mapping before managed measur
     assert.ok(notFrozen.receipts.every(({ reason_code }) => reason_code === 'N7_PROTOCOL_NOT_FROZEN'));
     assert.equal(await readFile(journal, 'utf8'), '');
     approvedHash = digestN7Bytes(stableStringify(protocol));
+    const projectRefProtocol: N7OfflineProtocol = { ...protocol, deferred_mapping: { ...protocol.deferred_mapping,
+      entries: [{ item_id: catalogue.items[0]!.item_id, disposition: 'deferred_spec', rationale: 'Unsupported evidence form for local managed access.',
+        bindings: [{ category: 'D2', action: 'offline_measurement', target_ref: { ref_type: 'n7_access_partition', ref_id: 'batch' },
+          required_evidence_refs: [{ ref_type: 'run_evidence_unit', ref_id: 'reu', version_id: 'hash' }] }] }] } };
+    approvedHash = digestN7Bytes(stableStringify(projectRefProtocol));
+    const unsupportedEvidence = await access.offlineMeasurement(projectRefProtocol, 'release');
+    assert.equal(unsupportedEvidence.released, false);
+    assert.equal(unsupportedEvidence.receipts.find(({ category }) => category === 'D2')?.reason_code, 'N7_DEFERRED_EVIDENCE_UNVERIFIED');
+    assert.equal(await readFile(journal, 'utf8'), '');
+    approvedHash = digestN7Bytes(stableStringify(protocol));
     await writeFile(join(dir, 'item-review'), 'changed-after-freeze');
     const driftedEvidence = await access.offlineMeasurement(protocol, 'release');
     assert.equal(driftedEvidence.released, false);

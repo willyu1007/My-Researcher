@@ -115,6 +115,13 @@ export class PaperImplementationTopicContextService {
     return context.n7_receipt_source;
   }
 
+  async getConfirmedN7DeferredCatalogue(implementationProjectId: string): Promise<N7DeferredCatalogue> {
+    const context = await this.get(implementationProjectId);
+    if (!context.n7_deferred_catalogue) throw new AppError(409, 'GATE_CONSTRAINT_FAILED',
+      'A current frozen native N7 catalogue is required.', { reason_code: context.n7_deferred_catalogue_reason_code });
+    return context.n7_deferred_catalogue;
+  }
+
   async get(implementationProjectId: string) {
     const project = await this.options.projectRepository.findProjectById(implementationProjectId);
     const intake = await this.options.projectRepository.findIntakeSnapshotByProjectId(implementationProjectId);

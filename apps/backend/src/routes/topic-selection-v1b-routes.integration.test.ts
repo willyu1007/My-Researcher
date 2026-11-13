@@ -2122,6 +2122,20 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
   });
   assert.deepEqual(repeatedContext.json().n7_deferred_catalogue, deferredCatalogue);
   assert.equal(repeatedContext.json().intake_working_copy_payload_hash, implementationIntake.working_copy_payload_hash);
+  const claimUrl = `/paper-implementation/projects/${implementationProject.implementation_project_id}/claim-candidates`;
+  const claimRequest = { claim_candidate_id: `native-claim-${suffix}`, claim_type: 'empirical_finding',
+    claim_statement: 'A bounded extension needs native obligation review.', claim_strength: 'moderate',
+    result_interpretation_packet_ids: ['pending-packet'], support_refs: [{ ref_type: 'run_evidence_unit', ref_id: 'pending-evidence', version_id: 'hash' }],
+    scope: { population_scope: 'Reviewed extension', method_scope: 'Configured method', dataset_scope: 'Reviewed dataset',
+      metric_scope: 'Primary metric', negative_scope_notes: [], excluded_scope_notes: [] },
+    boundary: { scope_change: 'expanded', rationale: 'Controlled API mapping check.', forbidden_overclaims: [],
+      hidden_counter_evidence_refs: [], required_followup_refs: [] }, trace_manifest_id: 'pending-trace' };
+  const missingClaimMapping = await post(claimUrl, claimRequest, 409);
+  assert.equal(missingClaimMapping.json().error.details.reason_code, 'N7_DEFERRED_MAPPING_REQUIRED');
+  const staleClaimMapping = await post(claimUrl, { ...claimRequest, boundary: { ...claimRequest.boundary,
+    n7_deferred_mapping: { schema_version: 'n7_deferred_mapping@v1', catalogue_hash: 'old-catalogue', entries: [] } } }, 409);
+  assert.equal(staleClaimMapping.json().error.details.reason_code, 'N7_DEFERRED_MAPPING_SOURCE_DRIFT');
+  assertStatus(await app.inject({ method: 'GET', url: `${claimUrl}/${claimRequest.claim_candidate_id}` }), 404);
 
   replies.push(({ context_packet: p }: { context_packet: Record<string, unknown> }) => ({
     schema_version: 'topic-selection-v1c-downstream-feedback-candidate.v1', paper_project_bridge_id: p.paper_project_bridge_id,

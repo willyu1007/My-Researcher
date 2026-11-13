@@ -27,6 +27,8 @@ export const n7ReceiptSourceSchema = {
 } as const;
 
 export interface N7ActionObligationReceipt {
+  native_catalogue_hash?: string;
+  native_obligation_ids?: string[];
   obligation_id: string;
   checked_at: string;
   next_action: string | null;
@@ -43,8 +45,11 @@ export interface N7ActionObligationReceipt {
 export const n7ActionObligationReceiptSchema = {
   type: 'object',
   additionalProperties: false,
+  dependencies: { native_catalogue_hash: ['native_obligation_ids'], native_obligation_ids: ['native_catalogue_hash'] },
   required: ['obligation_id', 'checked_at', 'next_action', 'source', 'category', 'owner', 'action', 'target_ref', 'status', 'reason_code', 'evidence_refs'],
   properties: {
+    native_catalogue_hash: { type: 'string', minLength: 1 },
+    native_obligation_ids: { type: 'array', items: { type: 'string', minLength: 1 } },
     obligation_id: { type: 'string', minLength: 1 },
     checked_at: { type: 'string', minLength: 1 },
     next_action: { type: ['string', 'null'] },

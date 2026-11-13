@@ -273,6 +273,7 @@ export class N7OfflineAccessService {
           const evidence = await exactBytes(pin);
           if (adopting && obligation === 'D6') scoringPlan = readN7ConfirmationScoringPlan(evidence);
           for (const native of review?.mapping?.due_obligations.filter(({ category }) => category === obligation) ?? []) {
+            if (!native.required_evidence) throw new Error('N7_DEFERRED_EVIDENCE_UNVERIFIED');
             for (const required of native.required_evidence) {
               requirePin(required);
               if (protectedPaths.has(await realpath(required.path))) throw new Error('N7_EVIDENCE_ALIASES_PROTECTED_INPUT');

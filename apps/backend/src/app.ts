@@ -1686,6 +1686,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       invocations: scientificInvocationRepository, enabled: () => experimentContinuityEnabled,
     }) : null,
     readN7ReceiptSource: (projectId) => paperImplementationTopicContextService.getConfirmedN7ReceiptSource(projectId),
+    readN7DeferredCatalogue: (projectId) => paperImplementationTopicContextService.getConfirmedN7DeferredCatalogue(projectId),
   });
   const paperImplementationHumanConfirmationService = new PaperImplementationHumanConfirmationService({
     projectRepository: paperImplementationRepository,

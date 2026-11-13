@@ -404,6 +404,42 @@ paths:
         '409':
           $ref: '#/components/responses/Conflict'
 
+  /paper-implementation/projects/{implementation_project_id}/claim-candidates:
+    post:
+      operationId: createPaperImplementationClaimCandidate
+      summary: Create a scoped Claim with exact evidence and required Human review.
+      description: |
+        Expanded Claims require a current authenticated native N7 catalogue. Nonempty catalogues
+        require boundary.n7_deferred_mapping covering every occurrence. D7 due bindings use exact
+        required_evidence_refs drawn from verified, versioned extension RunEvidenceUnits in closed
+        result Packets; local file pins are refused for this action. The mapping participates in
+        the existing n7_claim_expansion Human review hash. Source is rechecked before approval
+        consumption and write. This does not authorize execution or confirm scientific sufficiency.
+      tags: [paper-implementation-handoff]
+      parameters:
+        - name: implementation_project_id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePaperImplementationClaimCandidateRequest'
+      responses:
+        '201':
+          description: Created Claim; source-bound D7 includes original obligation receipts and a historical snapshot reference.
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
   /paper-implementation/projects/{implementation_project_id}/claim-candidates/{claim_candidate_id}:
     get:
       operationId: getPaperImplementationClaimCandidate
@@ -9644,6 +9680,132 @@ components:
               source_field: {type: string, enum: [open_dependencies, known_gaps, dependency_risks, early_check_obligations]}
               source_index: {type: integer, minimum: 0}
               text: {type: string, minLength: 1}
+
+    N7DeferredBinding:
+      type: object
+      additionalProperties: false
+      required: [category, action, target_ref]
+      oneOf:
+        - required: [required_evidence]
+        - required: [required_evidence_refs]
+      properties:
+        category: {enum: [D1, D2, D3, D4, D5, D6, D7]}
+        action: {enum: [queue_execution, offline_measurement, confirmation_data, confirmation_result, confirmation_result_adoption, claim_expansion]}
+        target_ref:
+          $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+        required_evidence:
+          description: Actual file pins for managed local actions; not read by the Claim HTTP action.
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: false
+            required: [path, sha256]
+            properties:
+              path: {type: string, minLength: 1, pattern: '\S'}
+              sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
+        required_evidence_refs:
+          description: Project evidence references for Claim actions; consumer verifies exact closed evidence rather than trusting caller metadata.
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+
+    N7DeferredMapping:
+      type: object
+      additionalProperties: false
+      required: [schema_version, catalogue_hash, entries]
+      properties:
+        schema_version: {const: 'n7_deferred_mapping@v1'}
+        catalogue_hash: {type: string, minLength: 1, pattern: '\S'}
+        entries:
+          type: array
+          items:
+            oneOf:
+              - type: object
+                additionalProperties: false
+                required: [item_id, rationale, disposition, bindings]
+                properties:
+                  item_id: {type: string, minLength: 1, pattern: '\S'}
+                  rationale: {type: string, minLength: 1, pattern: '\S'}
+                  disposition: {const: deferred_spec}
+                  bindings:
+                    type: array
+                    minItems: 1
+                    items:
+                      $ref: '#/components/schemas/N7DeferredBinding'
+              - type: object
+                additionalProperties: false
+                required: [item_id, rationale, disposition]
+                properties:
+                  item_id: {type: string, minLength: 1, pattern: '\S'}
+                  rationale: {type: string, minLength: 1, pattern: '\S'}
+                  disposition: {enum: [research_unknown, unresolved]}
+
+    PaperImplementationClaimBoundary:
+      type: object
+      additionalProperties: false
+      required: [rationale, forbidden_overclaims, hidden_counter_evidence_refs, required_followup_refs]
+      properties:
+        scope_change: {const: expanded}
+        n7_deferred_mapping:
+          $ref: '#/components/schemas/N7DeferredMapping'
+        scope_extension_evidence_refs:
+          type: array
+          items:
+            $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+        boundary_gate_result_id: {type: [string, 'null'], minLength: 1}
+        rationale: {type: string, minLength: 1}
+        forbidden_overclaims: {type: array, items: {type: string, minLength: 1}}
+        hidden_counter_evidence_refs:
+          type: array
+          items:
+            $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+        required_followup_refs:
+          type: array
+          items:
+            $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+        human_confirmation_ref:
+          anyOf:
+            - $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+            - type: 'null'
+
+    CreatePaperImplementationClaimCandidateRequest:
+      type: object
+      additionalProperties: false
+      required: [claim_candidate_id, claim_type, claim_statement, claim_strength, result_interpretation_packet_ids, support_refs, scope, boundary, trace_manifest_id]
+      properties:
+        claim_candidate_id: {type: string, minLength: 1}
+        claim_type: {enum: [method_claim, empirical_finding, resource_claim, analysis_claim, negative_result_claim, system_claim]}
+        claim_statement: {type: string, minLength: 1}
+        claim_strength: {enum: [tentative, moderate, strong]}
+        result_interpretation_packet_ids: {type: array, minItems: 1, items: {type: string, minLength: 1}}
+        support_refs:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+        challenge_refs:
+          type: array
+          items:
+            $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+        scope:
+          type: object
+          additionalProperties: false
+          required: [population_scope, method_scope, dataset_scope, metric_scope, negative_scope_notes, excluded_scope_notes]
+          properties:
+            population_scope: {type: string, minLength: 1}
+            method_scope: {type: string, minLength: 1}
+            dataset_scope: {type: string, minLength: 1}
+            metric_scope: {type: string, minLength: 1}
+            negative_scope_notes: {type: array, items: {type: string, minLength: 1}}
+            excluded_scope_notes: {type: array, items: {type: string, minLength: 1}}
+        boundary:
+          $ref: '#/components/schemas/PaperImplementationClaimBoundary'
+        trace_manifest_id: {type: string, minLength: 1}
+        claim_trace_packet_id: {type: [string, 'null'], minLength: 1}
+        policy_version_id: {type: [string, 'null'], minLength: 1}
+        created_by: {enum: [human, llm, system, hybrid]}
 
     PaperImplementationResolvedTopicContext:
       type: object
@@ -22928,8 +23090,13 @@ components:
     N7ActionObligationReceipt:
       type: object
       additionalProperties: false
+      dependentRequired:
+        native_catalogue_hash: [native_obligation_ids]
+        native_obligation_ids: [native_catalogue_hash]
       required: [obligation_id, checked_at, next_action, source, category, owner, action, target_ref, status, reason_code, evidence_refs]
       properties:
+        native_catalogue_hash: {type: string, minLength: 1}
+        native_obligation_ids: {type: array, items: {type: string, minLength: 1}}
         obligation_id: { type: string, minLength: 1 }
         checked_at: { type: string, minLength: 1 }
         next_action: { type: [string, 'null'] }

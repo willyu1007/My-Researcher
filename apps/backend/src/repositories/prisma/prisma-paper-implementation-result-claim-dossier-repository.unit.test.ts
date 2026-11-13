@@ -17,6 +17,8 @@ import type {
 import { PrismaPaperImplementationResultClaimDossierRepository } from './prisma-paper-implementation-result-claim-dossier-repository.js';
 import { pinN7ClaimReceiptSnapshot } from '../../services/n7-claim-receipt-snapshot.js';
 import { AppError } from '../../errors/app-error.js';
+import { createN7DeferredCatalogue } from '../../services/n7-deferred-obligation-service.js';
+import type { N7DeferredMapping } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
 
 const NOW = '2026-05-21T00:00:00.000Z';
 const PROJECT_ID = 'implementation_project_001';
@@ -298,4 +300,23 @@ test('Claim persistence retains the original D7 receipt and stable reference acr
   } };
   await assert.rejects(repository.createClaimCandidate(injectedCandidate), invalidReceipt);
   assert.equal(rows.length, 1, 'Reserved receipt metadata is refused before the database write.');
+  const catalogue = createN7DeferredCatalogue({ contract: { ref_id: 'question', version_id: 'v2' },
+    confirmed_snapshot_hash: 'frozen-question', promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan',
+    deferred: { open_dependencies: ['Review the extended domain'], known_gaps: [], dependency_risks: [], early_check_obligations: [] } });
+  const mapping: N7DeferredMapping = { schema_version: 'n7_deferred_mapping@v1', catalogue_hash: catalogue.catalogue_hash,
+    entries: [{ item_id: catalogue.items[0]!.item_id, disposition: 'deferred_spec', rationale: 'Reviewed at claim expansion.',
+      bindings: [{ category: 'D7', action: 'claim_expansion', target_ref: ref('claim_candidate', 'claim_native'),
+        required_evidence_refs: candidate.support_refs }] }] };
+  const native = pinN7ClaimReceiptSnapshot({ ...candidate, claim_candidate_id: 'claim_native',
+    boundary: { ...candidate.boundary, n7_deferred_mapping: mapping },
+    obligation_receipts: candidate.obligation_receipts!.map((receipt) => ({ ...receipt,
+      target_ref: { ...receipt.target_ref, ref_id: 'claim_native' }, native_catalogue_hash: catalogue.catalogue_hash,
+      native_obligation_ids: ['n7-obligation:reviewed-native-item'] })) });
+  await repository.createClaimCandidate(native);
+  const nativeRead = await new PrismaPaperImplementationResultClaimDossierRepository(client)
+    .findClaimCandidateById(PROJECT_ID, 'claim_native');
+  assert.deepEqual(nativeRead, native, 'Reconstruction retains both mapping and original native receipt IDs.');
+  rows[1]!.boundary = { ...native.boundary, n7_deferred_mapping: { ...mapping, catalogue_hash: 'changed-after-write' },
+    _n7_obligation_receipt: (rows[1]!.boundary as Record<string, unknown>)._n7_obligation_receipt };
+  await assert.rejects(reconstructed.findClaimCandidateById(PROJECT_ID, 'claim_native'), invalidReceipt);
 });

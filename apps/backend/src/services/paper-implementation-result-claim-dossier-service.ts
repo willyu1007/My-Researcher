@@ -1,4 +1,6 @@
 import { matchesN7ReceiptSource, type N7ActionObligationReceipt, type N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
+import type { N7DeferredCatalogue } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
+import { reviewN7DeferredMapping } from './n7-deferred-obligation-service.js';
 import { serverHashExperimentV2SemanticContent } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
 import { readScientificWritingDelivery, type PaperImplementationWritingDeliveryService } from './paper-implementation-writing-delivery-service.js';
 import crypto from 'node:crypto';
@@ -93,6 +95,7 @@ export type PaperImplementationResultClaimDossierServiceOptions = {
   closedPacketViewReader: PaperImplementationClosedInterpretationPacketViewReader;
   writingDelivery?: PaperImplementationWritingDeliveryService | null;
   readN7ReceiptSource?: (implementationProjectId: string) => Promise<N7ReceiptSource>;
+  readN7DeferredCatalogue?: (implementationProjectId: string) => Promise<N7DeferredCatalogue>;
   idFactory?: IdFactory;
   now?: () => string;
 };
@@ -176,6 +179,7 @@ export function hashClaimExpansionReview(
   request: CreateClaimCandidateRequest, packets: ResultInterpretationPacket[],
 ): string {
   return sha256Text(stableStringify({
+    ...(request.boundary.n7_deferred_mapping ? { n7_deferred_mapping: request.boundary.n7_deferred_mapping } : {}),
     claim_id: request.claim_candidate_id,
     statement: request.claim_statement.trim(),
     strength: request.claim_strength,
@@ -200,6 +204,7 @@ export class PaperImplementationResultClaimDossierService {
   private readonly closedPacketViewReader: PaperImplementationClosedInterpretationPacketViewReader;
   private readonly writingDelivery: PaperImplementationWritingDeliveryService | null;
   private readonly readN7ReceiptSource: PaperImplementationResultClaimDossierServiceOptions['readN7ReceiptSource'];
+  private readonly readN7DeferredCatalogue: PaperImplementationResultClaimDossierServiceOptions['readN7DeferredCatalogue'];
   private readonly idFactory: IdFactory;
   private readonly now: () => string;
 
@@ -214,6 +219,7 @@ export class PaperImplementationResultClaimDossierService {
     this.closedPacketViewReader = options.closedPacketViewReader;
     this.writingDelivery = options.writingDelivery ?? null;
     this.readN7ReceiptSource = options.readN7ReceiptSource;
+    this.readN7DeferredCatalogue = options.readN7DeferredCatalogue;
     this.idFactory = options.idFactory ?? ((prefix) => `${prefix}_${crypto.randomUUID()}`);
     this.now = options.now ?? (() => new Date().toISOString());
   }
@@ -249,7 +255,7 @@ export class PaperImplementationResultClaimDossierService {
     implementationProjectId: string,
     request: CreateClaimCandidateRequest,
   ): Promise<ClaimCandidate> {
-    const expansion = request.boundary.scope_change === 'expanded'
+    const expansion = request.boundary.n7_deferred_mapping !== undefined || request.boundary.scope_change === 'expanded'
       || (request.boundary.scope_extension_evidence_refs?.length ?? 0) > 0
       || /\b(generalizes? across|applies beyond|transfers? across)\b|(?:泛化|推广)到/u.test(this.normalizeText(request.claim_statement));
     try {
@@ -275,7 +281,14 @@ export class PaperImplementationResultClaimDossierService {
     implementationProjectId: string, request: CreateClaimCandidateRequest, expansion: boolean,
   ): Promise<ClaimCandidate> {
     const project = await this.requireActiveProject(implementationProjectId);
-    const n7Source = expansion ? await this.readN7ReceiptSource?.(implementationProjectId) : null;
+    const catalogue = expansion ? await this.readN7DeferredCatalogue?.(implementationProjectId) : null;
+    const n7Source = catalogue?.source ?? (expansion ? await this.readN7ReceiptSource?.(implementationProjectId) : null);
+    if (request.boundary.n7_deferred_mapping && !catalogue) throw new AppError(409, 'GATE_CONSTRAINT_FAILED',
+      'Native claim obligations require an authenticated catalogue.', { reason_code: 'N7_DEFERRED_SOURCE_UNAVAILABLE' });
+    const native = catalogue ? reviewN7DeferredMapping(catalogue, request.boundary.n7_deferred_mapping, 'claim_expansion',
+      this.ref('claim_candidate', request.claim_candidate_id, project.title_card_id), 'release') : null;
+    if (native && native.status !== 'complete') throw new AppError(409, 'GATE_CONSTRAINT_FAILED',
+      'Native claim obligations are unresolved or drifted.', { reason_code: native.reason_code, deferred_mapping_review: native });
     const manifest = await this.requireCompleteTraceManifest(
       project.implementation_project_id,
       request.trace_manifest_id,
@@ -289,6 +302,17 @@ export class PaperImplementationResultClaimDossierService {
     );
     const resultPackets = resultPacketViews.map((view) => view.packet);
     await this.assertClaimSupport(project.implementation_project_id, request, resultPackets);
+    const extension = new Set((request.boundary.scope_extension_evidence_refs ?? []).map((ref) => this.refKey(ref)));
+    const support = new Set(request.support_refs.map((ref) => this.refKey(ref)));
+    for (const obligation of native?.due_obligations ?? []) {
+      const evidence = obligation.required_evidence_refs;
+      if (!evidence?.length || evidence.some((ref) => this.normalizedRefType(ref.ref_type) !== 'runevidenceunit'
+        || (ref.title_card_id != null && ref.title_card_id !== project.title_card_id)
+        || !this.hasText(ref.version_id) || !support.has(this.refKey(ref)) || !extension.has(this.refKey(ref)))) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Native D7 evidence must be exact verified extension support.',
+          { reason_code: 'N7_DEFERRED_EVIDENCE_UNVERIFIED', obligation_id: obligation.obligation_id });
+      }
+    }
     this.assertClaimBoundary(request, resultPackets);
     await this.assertClaimConfirmation(project, request, expansion, resultPackets);
     const claimTracePacket = request.claim_trace_packet_id
@@ -344,6 +368,8 @@ export class PaperImplementationResultClaimDossierService {
       created_at: createdAt,
     };
     if (expansion && n7Source) candidate.obligation_receipts = [{
+      ...(catalogue?.items.length ? { native_catalogue_hash: catalogue.catalogue_hash,
+        native_obligation_ids: native!.due_obligations.map(({ obligation_id }) => obligation_id) } : {}),
       obligation_id: `n7:claim_expansion:${encodeURIComponent(request.claim_candidate_id)}:D7`,
       checked_at: createdAt, next_action: null,
       source: n7Source,
@@ -361,7 +387,8 @@ export class PaperImplementationResultClaimDossierService {
     if (candidate.obligation_receipts) assertN7ClaimReceiptSnapshot(storedCandidate);
     // Consume-before-write: the confirmation is single-use and burnt right
     // before the authoritative write so a racing duplicate fails here first.
-    if (n7Source && !matchesN7ReceiptSource(await this.readN7ReceiptSource?.(implementationProjectId), n7Source)) {
+    if (catalogue ? (await this.readN7DeferredCatalogue!(implementationProjectId)).catalogue_hash !== catalogue.catalogue_hash
+      : n7Source && !matchesN7ReceiptSource(await this.readN7ReceiptSource?.(implementationProjectId), n7Source)) {
       throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 source changed before claim write.',
         { reason_code: 'N7_SOURCE_DRIFT' });
     }

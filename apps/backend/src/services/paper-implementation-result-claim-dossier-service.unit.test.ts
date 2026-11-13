@@ -54,6 +54,8 @@ import type { PaperImplementationStoredValidationCycleClosureV2 } from '../repos
 import { hashClaimExpansionReview, PaperImplementationResultClaimDossierService } from './paper-implementation-result-claim-dossier-service.js';
 import { sha256Text } from './literature-content-processing-utils.js';
 import type { N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
+import type { N7DeferredCatalogue } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
+import { createN7DeferredCatalogue } from './n7-deferred-obligation-service.js';
 
 const NOW = '2026-05-21T00:00:00.000Z';
 const N7_SOURCE = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen-question' };
@@ -562,6 +564,7 @@ async function setup(
   },
   packetClaimCeiling: 'tentative' | 'moderate' | 'strong' = 'moderate',
   readN7ReceiptSource: () => Promise<N7ReceiptSource> = async () => N7_SOURCE,
+  readN7DeferredCatalogue?: () => Promise<N7DeferredCatalogue>,
 ) {
   const traceRepository = new InMemoryPaperImplementationTraceRepository();
   const resultClaimRepository = new InMemoryPaperImplementationResultClaimDossierRepository();
@@ -653,6 +656,7 @@ async function setup(
     },
     now: () => NOW,
     readN7ReceiptSource,
+    readN7DeferredCatalogue,
     idFactory: (prefix) => `${prefix}_001`,
   });
   return {
@@ -976,6 +980,87 @@ test('strong claim confirmation is target-bound and consumed exactly once', asyn
       && error.errorCode === 'GATE_CONSTRAINT_FAILED'
       && error.message.includes('already been consumed'),
   );
+});
+
+test('a bounded Claim does not require native claim-expansion closure', async () => {
+  const { service } = await setup(undefined, undefined, undefined, undefined, async () => {
+    throw new Error('Unrelated expansion source must not be read.');
+  });
+  const claim = await service.createClaimCandidate(PROJECT_ID, validClaimRequest());
+  assert.equal(claim.obligation_receipts, undefined);
+  assert.equal(claim.human_confirmation_required, false);
+});
+
+test('D7 native obligations require explicit mapping, verified evidence and exact Human review before write', async () => {
+  const catalogue = createN7DeferredCatalogue({ ...N7_SOURCE, promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan',
+    deferred: { open_dependencies: ['Check evidence in the extended domain before expanding the claim'],
+      known_gaps: ['Whether the effect transfers further remains an open scientific question'], dependency_risks: [], early_check_obligations: [] } });
+  let currentCatalogue = catalogue;
+  let reads = 0;
+  let race = false;
+  const laterCatalogue = createN7DeferredCatalogue({ ...N7_SOURCE, promotion_snapshot_hash: 'later', answerability_plan_id: 'plan',
+    deferred: { open_dependencies: [], known_gaps: [], dependency_risks: [], early_check_obligations: [] } });
+  const { service, confirmationRepository, resultClaimRepository } = await setup(undefined, undefined, undefined, undefined,
+    async () => { reads++; return structuredClone(race && reads > 1 ? laterCatalogue : currentCatalogue); });
+  const request = validClaimRequest();
+  request.boundary.scope_change = 'expanded';
+  request.boundary.scope_extension_evidence_refs = [...request.support_refs];
+  request.boundary.human_confirmation_ref = ref('human_confirmation_record', 'old-review');
+  const packet = historicalResultPacket('moderate');
+  await confirmationRepository.createHumanConfirmationRecord({ confirmation_record_id: 'old-review', implementation_project_id: PROJECT_ID,
+    confirmation_scope: 'strong_claim_acceptance', target_refs: [ref('claim_candidate', request.claim_candidate_id)],
+    reviewed_sources: [{ source_ref: ref('n7_claim_expansion', request.claim_candidate_id), source_hash: hashClaimExpansionReview(request, [packet]) }],
+    gate_result_refs: [], rationale: 'Old review did not classify native obligations.', confirmed_by_actor_type: 'human',
+    confirmed_by_actor_id: 'reviewer', status: 'active', created_at: NOW });
+  const rejected = (reason: string) => (error: unknown) => error instanceof AppError && error.details?.reason_code === reason;
+  await assert.rejects(service.createClaimCandidate(PROJECT_ID, request), rejected('N7_DEFERRED_MAPPING_REQUIRED'));
+  assert.equal(await resultClaimRepository.findClaimCandidateById(PROJECT_ID, request.claim_candidate_id), null);
+  request.boundary.n7_deferred_mapping = { schema_version: 'n7_deferred_mapping@v1', catalogue_hash: catalogue.catalogue_hash,
+    entries: [{ item_id: catalogue.items[0]!.item_id, disposition: 'deferred_spec', rationale: 'The reviewed extension evidence is due at this claim.',
+      bindings: [{ category: 'D7', action: 'claim_expansion', target_ref: ref('claim_candidate', request.claim_candidate_id),
+        required_evidence_refs: [...request.support_refs] }] }, { item_id: catalogue.items[1]!.item_id,
+      disposition: 'research_unknown', rationale: 'This outcome is not required to validate the currently bounded extension.' }] };
+  request.boundary.human_confirmation_ref = ref('human_confirmation_record', 'native-review');
+  await confirmationRepository.createHumanConfirmationRecord({ confirmation_record_id: 'native-review', implementation_project_id: PROJECT_ID,
+    confirmation_scope: 'strong_claim_acceptance', target_refs: [ref('claim_candidate', request.claim_candidate_id)],
+    reviewed_sources: [{ source_ref: ref('n7_claim_expansion', request.claim_candidate_id), source_hash: hashClaimExpansionReview(request, [packet]) }],
+    gate_result_refs: [], rationale: 'Reviewed native mapping and extension evidence together.', confirmed_by_actor_type: 'human',
+    confirmed_by_actor_id: 'reviewer', status: 'active', created_at: NOW });
+  const badScope = structuredClone(request);
+  const binding = badScope.boundary.n7_deferred_mapping!.entries[0]!;
+  if (binding.disposition !== 'deferred_spec') throw new Error('Expected binding.');
+  binding.bindings[0]!.target_ref.ref_id = 'another-claim';
+  await assert.rejects(service.createClaimCandidate(PROJECT_ID, badScope), rejected('N7_DEFERRED_MAPPING_SCOPE_DRIFT'));
+  const staleEvidence = structuredClone(request);
+  const entry = staleEvidence.boundary.n7_deferred_mapping!.entries[0]!;
+  if (entry.disposition !== 'deferred_spec') throw new Error('Expected binding.');
+  entry.bindings[0]!.required_evidence_refs = [ref('run_evidence_unit', RUN_EVIDENCE_ID, 'stale-version')];
+  await assert.rejects(service.createClaimCandidate(PROJECT_ID, staleEvidence), rejected('N7_DEFERRED_EVIDENCE_UNVERIFIED'));
+  const wrongEvidenceTitle = structuredClone(request);
+  const wrongTitleEntry = wrongEvidenceTitle.boundary.n7_deferred_mapping!.entries[0]!;
+  if (wrongTitleEntry.disposition !== 'deferred_spec') throw new Error('Expected binding.');
+  wrongTitleEntry.bindings[0]!.required_evidence_refs = [{ ...request.support_refs[0]!, title_card_id: 'another-title' }];
+  await assert.rejects(service.createClaimCandidate(PROJECT_ID, wrongEvidenceTitle), rejected('N7_DEFERRED_EVIDENCE_UNVERIFIED'));
+  const changedRationale = structuredClone(request);
+  changedRationale.boundary.n7_deferred_mapping!.entries[0]!.rationale = 'A different classification review.';
+  await assert.rejects(service.createClaimCandidate(PROJECT_ID, changedRationale), rejected('N7_D7_EXPANSION_UNVERIFIED'));
+  const staleCatalogue = structuredClone(request);
+  staleCatalogue.boundary.n7_deferred_mapping!.catalogue_hash = 'old-catalogue';
+  await assert.rejects(service.createClaimCandidate(PROJECT_ID, staleCatalogue), rejected('N7_DEFERRED_MAPPING_SOURCE_DRIFT'));
+  race = true;
+  reads = 0;
+  await assert.rejects(service.createClaimCandidate(PROJECT_ID, request), rejected('N7_SOURCE_DRIFT'));
+  assert.equal(await resultClaimRepository.findClaimCandidateById(PROJECT_ID, request.claim_candidate_id), null);
+  assert.equal((await confirmationRepository.findHumanConfirmationRecordById(PROJECT_ID, 'native-review'))?.consumed_at ?? null, null);
+  race = false;
+  const claim = await service.createClaimCandidate(PROJECT_ID, request);
+  assert.equal(claim.obligation_receipts?.[0]?.native_catalogue_hash, catalogue.catalogue_hash);
+  assert.equal(claim.obligation_receipts?.[0]?.native_obligation_ids?.length, 1);
+  assert.deepEqual(claim.boundary.n7_deferred_mapping, request.boundary.n7_deferred_mapping);
+  const readCount = reads;
+  currentCatalogue = laterCatalogue;
+  assert.deepEqual((await service.getClaimCandidate(PROJECT_ID, request.claim_candidate_id)).obligation_receipts, claim.obligation_receipts);
+  assert.equal(reads, readCount, 'History must not revalidate current native obligations.');
 });
 
 test('D7 expansion requires exact Human approval of the expanded scope and versioned extension evidence', async () => {
