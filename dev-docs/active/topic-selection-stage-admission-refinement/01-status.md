@@ -5,8 +5,8 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 8, native frozen-text catalogue and explicit per-protocol mapping are qualified at the managed actions. Due evidence pins, owner/deadline, dynamic category receipts and original history are checked before protected access; source hashes and legacy snapshots remain unchanged. The full downstream closure is still open.
-- Next step: Connect native item mappings to the existing queue and claim acceptance owners, preserving exact scopes and historical replay; then inventory and qualify remaining affected entries, including hosted D2/D4 and other result-adoption paths, before paired N7 release.
+- Current phase: Phase 8, native mappings are qualified at managed actions and the production D7 Claim owner. D7 verifies exact closed project evidence, binds the mapping to existing Human review and rechecks the complete catalogue before consuming approval or writing. Original mappings/receipts survive historical readback; full downstream closure is still open.
+- Next step: Connect native item mappings to the existing queue acceptance owner, pairing its frozen review carrier, due evidence and exact historical replay; then inventory and qualify remaining affected entries, including hosted D2/D4 and other result-adoption paths, before paired N7 release.
 - Blocker: Paired N7 release requires source-bound obligations and action-specific receipts at the affected consumers. Existing N7 admission remains in force.
 
 ## Done when
