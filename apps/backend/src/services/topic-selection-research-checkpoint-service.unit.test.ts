@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import Fastify from 'fastify';
+import { TopicSelectionResearchCheckpointController } from '../controllers/topic-selection-research-checkpoint-controller.js';
+import { registerTopicSelectionResearchCheckpointRoutes } from '../routes/topic-selection-research-checkpoint-routes.js';
 import type {
   TopicSelectionEvidenceMapRecord,
   TopicSelectionEvidenceUnitRecord,
@@ -344,6 +347,63 @@ function questionDecision(snapshotHash: string, decisionKey: string) {
     },
   };
 }
+
+function questionReviewV2() {
+  return {
+    review_kind: 'question_contract' as const,
+    review_version: 'topic-selection-question-review@v2' as const,
+    relation_testability_reviewed: true,
+    proxy_operationalized: true,
+    confounds_reviewed: true,
+    falsification_reviewed: true,
+    claim_ceiling_reviewed: true,
+    objections_reviewed: true,
+    deferred_obligations_reviewed: true,
+    deferred_item_reviews: [],
+    review_notes: ['Review testability, without asserting an established effect.'],
+  };
+}
+
+test('v2 Human review cannot reinterpret a legacy question checkpoint, including hold', async () => {
+  const { service } = createService();
+  const checkpoint = await materializeQuestion(service, {
+    snapshotHash: HASH_A, contractId: 'legacy_contract', sliceVersion: 'v1',
+  });
+  await assert.rejects(service.recordDecision(checkpoint.research_checkpoint_id, {
+    ...questionDecision(HASH_A, 'mismatched_v2_review'),
+    decision: 'hold',
+    review_payload: questionReviewV2(),
+  }), /review version.*policy/u);
+  assert.equal((await service.getCheckpoint(checkpoint.research_checkpoint_id)).status, 'pending');
+});
+
+test('checkpoint HTTP review keeps v2 fields intact and rejects hybrid or unknown versions', async t => {
+  const { service } = createService();
+  const checkpoint = await materializeQuestion(service, {
+    snapshotHash: HASH_A, contractId: 'http_legacy_contract', sliceVersion: 'v1',
+  });
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+  await registerTopicSelectionResearchCheckpointRoutes(app, new TopicSelectionResearchCheckpointController(service));
+  const payload = {
+    ...questionDecision(HASH_A, 'http_v2_hold'), decision: 'hold', review_payload: questionReviewV2(),
+  };
+  const submit = (body: object) => app.inject({
+    method: 'POST', url: `/topic-selection/checkpoints/${checkpoint.research_checkpoint_id}/decisions`, payload: body,
+  });
+  assert.equal((await submit(payload)).statusCode, 409);
+  assert.equal((await submit({ ...payload, review_payload: {
+    ...questionDecision(HASH_A, 'hybrid').review_payload, ...questionReviewV2(),
+  } })).statusCode, 400);
+  assert.equal((await submit({ ...payload, review_payload: {
+    ...questionReviewV2(), review_version: 'topic-selection-question-review@v999',
+  } })).statusCode, 400);
+  assert.equal((await submit({ ...payload, review_payload: {
+    ...questionReviewV2(), relation_testability_reviewed: undefined,
+  } })).statusCode, 400);
+  assert.equal((await service.getCheckpoint(checkpoint.research_checkpoint_id)).status, 'pending');
+  assert.equal((await submit(questionDecision(HASH_A, 'http_legacy_exact'))).statusCode, 201);
+});
 
 test('checkpoint lifecycle is recoverable, snapshot-bound, and fail-closed', async () => {
   const { service } = createService();

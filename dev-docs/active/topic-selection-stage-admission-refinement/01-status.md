@@ -5,9 +5,9 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 8 A quality/cleanup is committed. Phase 9 review is researcher-accepted; the planning checkpoint is ready to commit before the authorized first implementation unit.
-- Next step: Commit the accepted Phase 9 plan, then implement and qualify unit 1: v2 packet/review, seven Human checks, exact deferred-item review and version/replay rules. Current native N7 admission is unchanged until full pairing.
-- Blocker: None for unit 1. Later downstream v2 propagation/prompt cutover and release are not covered by this execution boundary. Local A adoption stays positive and PI independent confirmation remains blocked.
+- Current phase: Phase 9 unit 1 is implemented and controlled-qualified after accepted planning checkpoint c63063a9: typed v2 frozen preparation, strict seven-check Human union, per-occurrence deferred review and version/replay isolation. Native N7 still uses its existing admission and policy; no new v2 authority can advance.
+- Next step: Present the verified first-unit result and the next source/consumer pairing boundary: carry the exact v2 review identity and intent into promotion/native catalogue/preparation before any native or prompt cutover. Later implementation needs its own execution boundary.
+- Blocker: None in unit 1. Full v2 source propagation, production prompt/default changes and V-batch3-paired remain unfinished and outside this unit. Local A adoption stays positive; PI independent confirmation remains blocked.
 
 ## Done when
 - [x] A1: One valid independent task identity and clear T-155 relationship exist; target-process rules have one maintained location.

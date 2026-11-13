@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { Ajv } from 'ajv';
 import { topicSelectionArtifactRefRecordSchema } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import {
   TOPIC_SELECTION_RESEARCH_STAGE_VIEW_STAGES,
@@ -17,6 +18,8 @@ import {
 import type { TopicSelectionResearchCheckpointController } from '../controllers/topic-selection-research-checkpoint-controller.js';
 
 const stringId = { type: 'string', minLength: 1 } as const;
+// Human review unions must reject extra fields rather than strip a v2/hybrid into legacy authority.
+const reviewAjv = new Ajv({ strict: false, removeAdditional: false, coerceTypes: false });
 
 function paramsSchema(properties: Record<string, typeof stringId>) {
   return {
@@ -51,7 +54,10 @@ export async function registerTopicSelectionResearchCheckpointRoutes(
   );
   fastify.post(
     '/topic-selection/checkpoints/:checkpointId/decisions',
-    { schema: { params: checkpointParams, body: topicSelectionResearchCheckpointDecisionInputSchema } },
+    {
+      schema: { params: checkpointParams, body: topicSelectionResearchCheckpointDecisionInputSchema },
+      validatorCompiler: ({ schema }) => reviewAjv.compile(schema),
+    },
     controller.recordDecision,
   );
   fastify.post(

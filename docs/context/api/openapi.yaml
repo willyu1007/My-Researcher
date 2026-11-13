@@ -10725,6 +10725,11 @@ components:
             - type: 'null'
 
     TopicSelectionQuestionContractReview:
+      oneOf:
+        - $ref: '#/components/schemas/TopicSelectionQuestionContractReviewV1'
+        - $ref: '#/components/schemas/TopicSelectionQuestionContractReviewV2'
+
+    TopicSelectionQuestionContractReviewV1:
       type: object
       additionalProperties: false
       required: [review_kind, mechanism_identifiable, proxy_operationalized, confounds_reviewed, falsification_reviewed, claim_ceiling_reviewed, objections_reviewed, review_notes]
@@ -10739,6 +10744,188 @@ components:
         review_notes:
           type: array
           items: { type: string, minLength: 1 }
+
+    TopicSelectionQuestionContractReviewV2:
+      type: object
+      additionalProperties: false
+      required:
+      - review_kind
+      - review_version
+      - relation_testability_reviewed
+      - proxy_operationalized
+      - confounds_reviewed
+      - falsification_reviewed
+      - claim_ceiling_reviewed
+      - objections_reviewed
+      - deferred_obligations_reviewed
+      - deferred_item_reviews
+      - review_notes
+      properties:
+        review_kind:
+          const: question_contract
+        review_version:
+          const: topic-selection-question-review@v2
+        relation_testability_reviewed:
+          type: boolean
+        proxy_operationalized:
+          type: boolean
+        confounds_reviewed:
+          type: boolean
+        falsification_reviewed:
+          type: boolean
+        claim_ceiling_reviewed:
+          type: boolean
+        objections_reviewed:
+          type: boolean
+        deferred_obligations_reviewed:
+          type: boolean
+        deferred_item_reviews:
+          type: array
+          items:
+            oneOf:
+            - type: object
+              additionalProperties: false
+              required:
+              - source_field
+              - source_index
+              - exact_text
+              - rationale
+              - disposition
+              properties:
+                source_field:
+                  enum:
+                  - open_dependencies
+                  - known_gaps
+                  - dependency_risks
+                source_index:
+                  type: integer
+                  minimum: 0
+                exact_text:
+                  type: string
+                  minLength: 1
+                  pattern: \S
+                rationale:
+                  type: string
+                  minLength: 1
+                  pattern: \S
+                disposition:
+                  enum:
+                  - research_unknown
+                  - unresolved
+            - type: object
+              additionalProperties: false
+              required:
+              - source_field
+              - source_index
+              - exact_text
+              - rationale
+              - disposition
+              - bindings
+              properties:
+                source_field:
+                  enum:
+                  - open_dependencies
+                  - known_gaps
+                  - dependency_risks
+                source_index:
+                  type: integer
+                  minimum: 0
+                exact_text:
+                  type: string
+                  minLength: 1
+                  pattern: \S
+                rationale:
+                  type: string
+                  minLength: 1
+                  pattern: \S
+                disposition:
+                  const: deferred_spec
+                bindings:
+                  type: array
+                  minItems: 1
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - category
+                    - action
+                    - completion_evidence_description
+                    properties:
+                      category:
+                        enum:
+                        - D1
+                        - D2
+                        - D3
+                        - D4
+                        - D5
+                        - D6
+                        - D7
+                      action:
+                        enum:
+                        - queue_execution
+                        - offline_measurement
+                        - confirmation_data
+                        - confirmation_result
+                        - confirmation_result_adoption
+                        - claim_expansion
+                      completion_evidence_description:
+                        type: string
+                        minLength: 1
+                        pattern: \S
+                    oneOf:
+                    - properties:
+                        action:
+                          const: queue_execution
+                        category:
+                          enum:
+                          - D1
+                          - D2
+                          - D3
+                          - D4
+                    - properties:
+                        action:
+                          const: offline_measurement
+                        category:
+                          enum:
+                          - D2
+                          - D3
+                          - D4
+                    - properties:
+                        action:
+                          const: confirmation_data
+                        category:
+                          enum:
+                          - D2
+                          - D3
+                          - D5
+                          - D6
+                    - properties:
+                        action:
+                          const: confirmation_result
+                        category:
+                          enum:
+                          - D3
+                          - D5
+                          - D6
+                    - properties:
+                        action:
+                          const: confirmation_result_adoption
+                        category:
+                          enum:
+                          - D3
+                          - D5
+                          - D6
+                    - properties:
+                        action:
+                          const: claim_expansion
+                        category:
+                          enum:
+                          - D7
+        review_notes:
+          type: array
+          items:
+            type: string
+            minLength: 1
 
     TopicSelectionResearchCheckpointDecisionInput:
       type: object

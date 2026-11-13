@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { Ajv } from 'ajv';
 import type {
   TopicSelectionArtifactRefRecord,
   TopicSelectionFunctionalRef,
@@ -52,6 +53,9 @@ import type {
 import {
   TOPIC_SELECTION_RESEARCH_CHECKPOINT_CONTRACT_VERSION,
   TOPIC_SELECTION_GAP_SELECTION_POLICY_VERSION,
+  TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2,
+  TOPIC_SELECTION_QUESTION_REVIEW_VERSION_V2,
+  topicSelectionTopicQuestionReviewPayloadSchema,
   TOPIC_SELECTION_RESEARCH_CHECKPOINT_KINDS,
   TOPIC_SELECTION_RESEARCH_CONFIRMATION_EFFECT_CLASSES,
   TOPIC_SELECTION_RESEARCH_ARENA_ADVISORY_REVIEW_REASON_CODES,
@@ -60,6 +64,8 @@ import {
   TOPIC_SELECTION_RESEARCH_ROUTINE_EFFECT_CLASSES,
   TOPIC_SELECTION_RESEARCH_TRANSITIONS_BY_CHECKPOINT,
   type TopicSelectionResearchCheckpointAction,
+  type TopicSelectionQuestionContractPacketV2,
+  type TopicSelectionTopicQuestionReviewPayload,
   type TopicSelectionResearchArenaAdvisoryReviewInput,
   type TopicSelectionResearchArenaAdvisoryReviewHistory,
   type TopicSelectionResearchArenaAdvisoryReviewProjectionIssueCode,
@@ -113,6 +119,10 @@ import {
   buildTopicSelectionHumanConfirmNeedIntent,
   normalizeTopicSelectionGapSelectionReview,
 } from './topic-selection-human-confirm-need-intent.js';
+import { evaluatePreparedQuestionReviewV2 } from './topic-selection-question-review-v2.js';
+
+const validQuestionReview = new Ajv({ strict: false, removeAdditional: false, coerceTypes: false })
+  .compile<TopicSelectionTopicQuestionReviewPayload>(topicSelectionTopicQuestionReviewPayloadSchema);
 
 type IdFactory = (prefix: string) => string;
 
@@ -205,6 +215,10 @@ export type MaterializeQuestionContractCheckpointInput = {
   falsification_conditions: TopicSelectionTopicQuestionFalsificationConditionRecord[];
   upstream_refs?: TopicSelectionFunctionalRef[];
   policy_version_id?: string | null;
+};
+export type PreparedQuestionContractCheckpointV2 = MaterializeResearchCheckpointInput & {
+  policy_version_id: typeof TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2;
+  packet_payload: TopicSelectionQuestionContractPacketV2;
 };
 
 export type TopicSelectionPromotionCheckpointFinding = {
@@ -345,6 +359,20 @@ export class TopicSelectionResearchCheckpointService {
   async materializeCheckpoint(
     input: MaterializeResearchCheckpointInput,
   ): Promise<TopicSelectionResearchCheckpointRecord> {
+    if (input.checkpoint_kind === 'question_contract'
+      && (input.packet_payload?.policy_version_id === TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2
+        || input.packet_payload?.review_version === TOPIC_SELECTION_QUESTION_REVIEW_VERSION_V2
+        || input.packet_payload?.schema_version === 'topic-selection-question-contract-packet@v2')
+      && input.policy_version_id !== TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Question packet and owner policy do not match.');
+    }
+    const questionPolicyBlock = input.checkpoint_kind === 'question_contract'
+      ? this.questionPolicyUnavailableReason(input.policy_version_id) : null;
+    if (questionPolicyBlock) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 v2 writes require complete consumer pairing.', {
+        reason_code: questionPolicyBlock,
+      });
+    }
     this.assertHash(input.target_snapshot_hash, 'target_snapshot_hash');
     this.assertTarget(input.title_card_id, input.target_ref);
     const checkpointIndex = TOPIC_SELECTION_RESEARCH_CHECKPOINT_KINDS.indexOf(input.checkpoint_kind);
@@ -766,6 +794,94 @@ export class TopicSelectionResearchCheckpointService {
   async materializeQuestionContractCheckpoint(
     input: MaterializeQuestionContractCheckpointInput,
   ): Promise<TopicSelectionResearchCheckpointRecord> {
+    return this.materializeCheckpoint(this.questionContractCheckpointInput(input));
+  }
+
+  /** Prepare the next policy without replacing a current head or granting advancement. */
+  prepareQuestionContractCheckpointV2(
+    input: Omit<MaterializeQuestionContractCheckpointInput, 'policy_version_id'> & { workflow_policy_version?: string },
+  ): PreparedQuestionContractCheckpointV2 {
+    const baseline = this.questionContractCheckpointInput(input);
+    const { contract, candidate, question_frame: frame, answerability_plan: plan } = input;
+    if (contract.answerability_plan_id !== plan.topic_question_answerability_plan_id
+      || input.question.active_question_contract_id !== contract.topic_question_contract_id
+      || input.question.main_question !== contract.main_question
+      || input.question.question_type !== contract.question_type
+      || input.question.contribution_hypothesis !== contract.contribution_hypothesis
+      || [candidate, frame, input.question].some(record =>
+        record.research_slice_id !== contract.source_research_slice_id
+        || record.research_slice_version !== contract.source_research_slice_version)) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'N7 v2 preparation inputs identify different source versions or question meanings.');
+    }
+    const baselinePayload = baseline.packet_payload ?? {};
+    const legacyIssues = Array.isArray(baselinePayload.policy_issue_codes)
+      ? baselinePayload.policy_issue_codes.filter((code): code is string => typeof code === 'string') : [];
+    const validText = (value: string) => value.trim().length > 0;
+    const nonempty = (items: string[]) => items.length > 0 && items.every(validText);
+    const issues = this.uniqueStrings([
+      ...legacyIssues.map((code) => code === 'MECHANISM_IDENTIFIABILITY_REQUIRED' ? 'RELATION_TESTABILITY_REQUIRED' : code),
+      ...(![contract.main_question, frame.object_scope, frame.task_scope].every(validText)
+        ? ['SEMANTIC_INTERFACE_REQUIRED'] : []),
+      ...(!nonempty(plan.metrics) || !nonempty(candidate.observable_success_criteria)
+        ? ['OPERATIONAL_PROXY_REQUIRED'] : []),
+      ...(!nonempty(plan.datasets_or_resources) || !nonempty(plan.baselines) || !nonempty(plan.ablations_or_comparisons)
+        ? ['FEASIBLE_EVALUATION_ROUTE_REQUIRED'] : []),
+      ...(candidate.status === 'blocked' || candidate.blockers.length > 0 ? ['CANDIDATE_ADMISSION_BLOCKED'] : []),
+      ...(candidate.boundary_check_payload.boundary_violations.length > 0
+        ? ['RESEARCH_BOUNDARY_VIOLATION'] : []),
+      ...(['not_answerable', 'needs_slice_refinement'].includes(candidate.answerability_verdict)
+        ? ['QUESTION_NOT_ANSWERABLE'] : []),
+      ...(candidate.source_validated_need_refs.length === 0 ? ['NEED_SOURCE_REQUIRED'] : []),
+    ]);
+    const packet: TopicSelectionQuestionContractPacketV2 = structuredClone({
+      ...baselinePayload,
+      schema_version: 'topic-selection-question-contract-packet@v2',
+      policy_version_id: TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2,
+      review_version: TOPIC_SELECTION_QUESTION_REVIEW_VERSION_V2,
+      support_scope: 'phase8_a',
+      review_release_status: 'pairing_pending',
+      workflow_policy_version: input.workflow_policy_version ?? null,
+      semantic_basis: {
+        main_question: contract.main_question,
+        question_type: contract.question_type,
+        contribution_hypothesis: contract.contribution_hypothesis,
+        evaluation_route: contract.evaluation_route,
+        target_setting: contract.target_setting,
+        target_community: contract.target_community,
+        allowed_refinements: contract.allowed_refinements,
+        stop_reopen_conditions: contract.stop_reopen_conditions,
+        accepted_risk_refs: contract.accepted_risk_refs,
+        question_frame: frame,
+        source_validated_need_refs: candidate.source_validated_need_refs,
+        traceability_check: candidate.traceability_check_payload,
+        assumptions: input.assumption_refs,
+        boundaries: input.boundary_refs,
+        falsification_conditions: input.falsification_conditions,
+      },
+      deferred_source: {
+        open_dependencies: plan.open_dependencies,
+        known_gaps: plan.known_gaps,
+        dependency_risks: plan.dependency_risks,
+      },
+      answerability_plan: plan,
+      policy_result: issues.length === 0 ? 'eligible_for_human_review' : 'loopback_required',
+      policy_issue_codes: issues,
+      policy_issues: issues.map((code) => ({ code, message: this.questionPolicyIssueMessage(code),
+        recommended_loopback: this.questionPolicyLoopback(code) })),
+      policy_note: 'Review a bounded testable question, not an established effect. Full consumer pairing is required before v2 advancement.',
+    });
+    return { ...baseline, policy_version_id: TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2,
+      target_snapshot_hash: this.hash(packet), packet_payload: packet,
+      allowed_actions: ['loopback', 'reject', 'hold'],
+      required_action_refs: [...issues, 'N7_V2_PAIRING_PENDING'].map((code) =>
+        this.requiredActionRef(contract.title_card_id, baseline.target_ref, code)) };
+  }
+
+  evaluateQuestionContractReviewV2(prepared: MaterializeResearchCheckpointInput, review: unknown) {
+    return evaluatePreparedQuestionReviewV2(prepared, review);
+  }
+
+  private questionContractCheckpointInput(input: MaterializeQuestionContractCheckpointInput): MaterializeResearchCheckpointInput {
     const { contract, question, candidate, question_frame: frame, answerability_plan: plan } = input;
     const titleCardId = contract.title_card_id;
     if (question.title_card_id !== titleCardId
@@ -911,7 +1027,7 @@ export class TopicSelectionResearchCheckpointService {
       policy_note: 'Question advancement is semantic and snapshot-bound; wording changes do not resolve blocking objections.',
     };
     const targetSnapshotHash = this.hash(snapshotPayload);
-    return this.materializeCheckpoint({
+    return {
       workspace_id: contract.workspace_id ?? null,
       title_card_id: titleCardId,
       checkpoint_kind: 'question_contract',
@@ -938,7 +1054,7 @@ export class TopicSelectionResearchCheckpointService {
         : ['loopback', 'reject', 'hold'],
       required_action_refs: issueCodes.map((code) => this.requiredActionRef(titleCardId, contractRef, code)),
       packet_payload: snapshotPayload,
-    });
+    };
   }
 
   async materializePromotionCheckpoint(
@@ -1434,7 +1550,7 @@ export class TopicSelectionResearchCheckpointService {
         `Checkpoint ${checkpoint.checkpoint_kind} must use its stage-specific human decision authority.`,
       );
     }
-    this.assertReviewPayload(checkpoint.checkpoint_kind, input);
+    await this.assertReviewPayload(checkpoint, input);
     await this.assertRequiredCoverageAcceptance(checkpoint, input);
     if (input.decision === 'advance') {
       const objections = await this.listOpenObjectionsForTitleCard(checkpoint.title_card_id);
@@ -1829,6 +1945,13 @@ export class TopicSelectionResearchCheckpointService {
     const checkpoint = await this.repository.findCurrentCheckpoint(input.title_card_id, input.checkpoint_kind);
     if (!checkpoint) {
       throw new AppError(409, 'GATE_CONSTRAINT_FAILED', `Current ${input.checkpoint_kind} checkpoint is required.`);
+    }
+    const policyBlock = checkpoint.checkpoint_kind === 'question_contract'
+      ? this.questionPolicyUnavailableReason(checkpoint.policy_version_id) : null;
+    if (policyBlock) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Question policy is unavailable before complete v2 pairing.', {
+        reason_code: policyBlock,
+      });
     }
     if (input.target_ref && !this.refsEqual(input.target_ref, checkpoint.target_ref)) {
       throw new AppError(409, 'VERSION_CONFLICT', 'ResearchCheckpoint target authority is stale.');
@@ -3255,7 +3378,10 @@ export class TopicSelectionResearchCheckpointService {
       }
       const localDecision = await this.repository.findDecisionByCheckpointId(checkpoint.research_checkpoint_id);
       const predecessorRef = predecessor ? this.checkpointRef(predecessor) : null;
+      const questionPolicyBlock = kind === 'question_contract'
+        ? this.questionPolicyUnavailableReason(checkpoint.policy_version_id) : null;
       const issueCodes = this.uniqueStrings([
+        ...(questionPolicyBlock ? [questionPolicyBlock] : []),
         ...(checkpoint.provenance_class !== 'native' ? ['NATIVE_REVIEW_REQUIRED'] : []),
         ...(checkpoint.status !== 'decided' || !checkpoint.decision_authority_ref
           ? ['CHECKPOINT_NOT_ADVANCED'] : []),
@@ -3305,15 +3431,38 @@ export class TopicSelectionResearchCheckpointService {
     }
   }
 
-  private assertReviewPayload(
-    checkpointKind: TopicSelectionResearchCheckpointKind,
+  private async assertReviewPayload(
+    checkpoint: TopicSelectionResearchCheckpointRecord,
     input: TopicSelectionResearchCheckpointDecisionInput,
-  ): void {
-    if (checkpointKind !== input.review_payload.review_kind) {
+  ): Promise<void> {
+    if (checkpoint.checkpoint_kind !== input.review_payload.review_kind) {
       throw new AppError(400, 'INVALID_PAYLOAD', 'Review payload does not match checkpoint kind.');
     }
-    if (input.decision !== 'advance') return;
     const payload = input.review_payload;
+    if (payload.review_kind === 'question_contract') {
+      if (this.questionPolicyUnavailableReason(checkpoint.policy_version_id) === 'N7_QUESTION_POLICY_UNSUPPORTED') {
+        throw new AppError(409, 'VERSION_CONFLICT', 'Question review policy is unsupported.');
+      }
+      if (!validQuestionReview(payload)) {
+        throw new AppError(400, 'INVALID_PAYLOAD', 'Question Human review schema is invalid.');
+      }
+      const v2Policy = checkpoint.policy_version_id === TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2;
+      const v2Review = payload.review_version === TOPIC_SELECTION_QUESTION_REVIEW_VERSION_V2;
+      if (v2Policy !== v2Review || (payload.review_version !== undefined && !v2Review)) {
+        throw new AppError(409, 'VERSION_CONFLICT', 'Question review version does not match checkpoint policy.');
+      }
+      if (payload.review_version === TOPIC_SELECTION_QUESTION_REVIEW_VERSION_V2) {
+        const packet = await this.getPacket(checkpoint.research_checkpoint_id);
+        const evaluation = this.evaluateQuestionContractReviewV2({ ...checkpoint, packet_payload: packet.packet_payload }, payload);
+        if (input.decision === 'advance') {
+          throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 v2 advancement requires complete consumer pairing.', {
+            reason_code: 'N7_V2_PAIRING_PENDING', review_issue_codes: evaluation.issue_codes,
+          });
+        }
+        return;
+      }
+    }
+    if (input.decision !== 'advance') return;
     if (payload.review_kind === 'question_contract' && !payload.objections_reviewed) {
       throw new AppError(
         422,
@@ -4321,6 +4470,10 @@ export class TopicSelectionResearchCheckpointService {
     const messages: Record<string, string> = {
       QUESTION_AUTHORITY_NOT_CURRENT: 'The question and contract must both be current active authorities.',
       MECHANISM_IDENTIFIABILITY_REQUIRED: 'Name the intervention or mechanism, direct comparison, and expected causal or behavioral claim.',
+      RELATION_TESTABILITY_REQUIRED: 'Name the proposed relation, direct comparison, and conditional claim to test or prove.',
+      SEMANTIC_INTERFACE_REQUIRED: 'Define the question, task objects, and semantic scope before review.',
+      NEED_SOURCE_REQUIRED: 'Bind the question to a validated research need.',
+      CANDIDATE_ADMISSION_BLOCKED: 'Resolve the active candidate admission blocker before question review.',
       OPERATIONAL_PROXY_REQUIRED: 'Operationalize the outcome with explicit metrics and observable success criteria.',
       MATERIAL_CONFOUND_REVIEW_REQUIRED: 'Record material confounds, dependency risks, or alternative explanations before review.',
       ALTERNATIVE_EXPLANATION_PRESSURE_REQUIRED: 'Bind at least one challenge evidence source to the question design.',
@@ -4331,6 +4484,14 @@ export class TopicSelectionResearchCheckpointService {
       QUESTION_NOT_ANSWERABLE: 'Revise the question or slice until the answerability verdict permits evaluation.',
     };
     return messages[code] ?? `Resolve question policy issue ${code}.`;
+  }
+
+  private questionPolicyUnavailableReason(policy: string | null | undefined): string | null {
+    if (policy === TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2) return 'N7_V2_PAIRING_PENDING';
+    if (policy?.startsWith('topic-selection-question-contract@') && policy !== 'topic-selection-question-contract@v1') {
+      return 'N7_QUESTION_POLICY_UNSUPPORTED';
+    }
+    return null;
   }
 
   private promotionPolicyIssueMessage(code: string): string {
