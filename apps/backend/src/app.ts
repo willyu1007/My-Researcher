@@ -584,8 +584,6 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const experimentV2ExecutionAuthorizationEnabled =
     options.experimentFoundationV2ExecutionAuthorizationEnabled?.()
     ?? isExperimentFoundationV2ExecutionAuthorizationEnabled();
-  // TODO(T-132 C-PI env follow-up): replace this test/composition injection
-  // with the reviewed env-contract key. Env-contract changes are out of this slice.
   const validationCycleClosureV2Enabled =
     options.paperImplementationValidationCycleClosureV2Enabled?.()
     ?? isPaperImplementationExperimentV2CycleClosureEnabled();

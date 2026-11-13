@@ -5,8 +5,8 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 8 closed within researcher-selected A at source commit ed5f4bf6. The 19 inventoried groups have a bounded disposition (13 accepted, six unsupported-use blocks); local confirmation adoption remains positive, PI independent confirmation remains blocked, and current N7 admission is unchanged. Phase 9 remains provisional and has not started.
-- Next step: Review the Phase 9 N7 prompt/Human/currentness migration against the A-supported downstream scope before authorizing or implementing it.
+- Current phase: Phase 8 closed within researcher-selected A at ed5f4bf6, with quality repairs dbb56f8a and scoped implementation cleanup verified. The 19 inventoried groups have a bounded disposition (13 accepted, six unsupported-use blocks); local confirmation adoption remains positive, PI independent confirmation remains blocked, and current N7 admission is unchanged. Phase 9 remains provisional and has not started.
+- Next step: Begin the user-requested Phase 9 paired-migration review: refine the N7 minimum, prompt, Human and version/currentness plan in the sole process document; do not implement admission changes.
 - Blocker: None within the closed Phase 8 A scope. Positive U01→EF scientific conversion is excluded, not proved; it cannot be unlocked by hashes, sidecars or the Phase 8 closure. Phase 9 implementation is outside the current authorization.
 
 ## Done when
