@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { lstat, mkdir, open, readFile, realpath, rmdir } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, realpath, rmdir, stat } from 'node:fs/promises';
 import { basename, dirname, join, isAbsolute } from 'node:path';
 import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import { Ajv } from 'ajv';
@@ -88,10 +88,17 @@ function time(iso: string) {
   return value;
 }
 
-async function exactBytes(pin: FilePin) {
-  const content = await readFile(pin.path);
-  if (digestN7Bytes(content) !== pin.sha256) throw new Error('N7_ARTIFACT_DRIFT');
-  return content;
+async function exactBytes(pin: FilePin, protectedFileIds?: ReadonlySet<string>) {
+  const file = await open(pin.path, 'r');
+  try {
+    if (protectedFileIds) {
+      const info = await file.stat({ bigint: true });
+      if (protectedFileIds.has(`${info.dev}:${info.ino}`)) throw new Error('N7_EVIDENCE_ALIASES_PROTECTED_INPUT');
+    }
+    const content = await file.readFile();
+    if (digestN7Bytes(content) !== pin.sha256) throw new Error('N7_ARTIFACT_DRIFT');
+    return content;
+  } finally { await file.close(); }
 }
 
 function reasonCode(error: unknown): string {
@@ -255,13 +262,29 @@ export class N7OfflineAccessService {
         return null;
       }
       // Evidence files are metadata/review records, separate from the protected material and results.
-      const protectedPaths = new Set(await Promise.all(Object.values(protocol.targets).flat().map(async (pin) => {
+      const protectedFiles = await Promise.all(Object.values(protocol.targets).flat().map(async (pin) => {
         if (!pin || typeof pin.path !== 'string' || !pin.path) throw new Error('N7_ACCESS_SCOPE_MISSING');
-        return realpath(pin.path).catch((error: NodeJS.ErrnoException) => {
+        const path = await realpath(pin.path).catch((error: NodeJS.ErrnoException) => {
           if (error.code !== 'ENOENT') throw error;
           return realpath(dirname(pin.path)).then((parent) => join(parent, basename(pin.path)));
         });
-      })));
+        let fileId: string | null = null;
+        try {
+          const info = await stat(path, { bigint: true });
+          fileId = `${info.dev}:${info.ino}`;
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+        }
+        return { target: pin.path, path, fileId }; // Future result files may not exist yet.
+      }));
+      const protectedPaths = new Set(protectedFiles.map((file) => file.path));
+      const protectedFileIds = new Set(protectedFiles.map((file) => file.fileId).filter((id) => id !== null));
+      const inputFileIds = new Set(protectedFiles.filter((file) =>
+        protocol.targets.confirmation_data?.some((pin) => pin.path === file.target)).map((file) => file.fileId));
+      if (action !== 'offline_measurement' && protectedFiles.some((file) => file.fileId && inputFileIds.has(file.fileId)
+        && protocol.targets.confirmation_result?.some((pin) => pin.path === file.target))) {
+        throw new Error('N7_CONFIRMATION_TARGET_ALIAS');
+      }
       let scoringPlan: ReturnType<typeof readN7ConfirmationScoringPlan> | undefined;
       for (const obligation of N7_REQUIRED_EVIDENCE[action]) {
         const pin = protocol.evidence?.[obligation];
@@ -271,14 +294,14 @@ export class N7OfflineAccessService {
         try {
           requirePin(pin);
           if (protectedPaths.has(await realpath(pin.path))) throw new Error('N7_EVIDENCE_ALIASES_PROTECTED_INPUT');
-          const evidence = await exactBytes(pin);
+          const evidence = await exactBytes(pin, protectedFileIds);
           if (adopting && obligation === 'D6') scoringPlan = readN7ConfirmationScoringPlan(evidence);
           for (const native of review?.mapping?.due_obligations.filter(({ category }) => category === obligation) ?? []) {
             if (!native.required_evidence) throw new Error('N7_DEFERRED_EVIDENCE_UNVERIFIED');
             for (const required of native.required_evidence) {
               requirePin(required);
               if (protectedPaths.has(await realpath(required.path))) throw new Error('N7_EVIDENCE_ALIASES_PROTECTED_INPUT');
-              await exactBytes(required);
+              await exactBytes(required, protectedFileIds);
             }
           }
           if (receiptCheck) {

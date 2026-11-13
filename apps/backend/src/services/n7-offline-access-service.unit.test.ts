@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -14,6 +14,81 @@ function emptyNativeSource(source: N7ReceiptSource) {
 }
 import { stableStringify } from './literature-content-processing-utils.js';
 import { digestN7Bytes, N7OfflineAccessService, readN7ManagedReceiptSnapshot, type N7OfflineProtocol } from './n7-offline-access-service.js';
+
+test('hard-linked evidence cannot read protected bytes before an access intent', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'n7-evidence-alias-'));
+  try {
+    const journal = join(dir, 'journal');
+    await writeFile(journal, '');
+    const data = { path: join(dir, 'heldout'), sha256: digestN7Bytes('held-out data') };
+    await writeFile(data.path, 'held-out data');
+    const evidence = { path: join(dir, 'review'), sha256: digestN7Bytes('reviewed protocol') };
+    await writeFile(evidence.path, 'reviewed protocol');
+    const alias = { path: join(dir, 'evidence-alias'), sha256: data.sha256 };
+    await link(data.path, alias.path);
+    const source = emptyNativeSource({ contract: { ref_id: 'question', version_id: 'v1' }, confirmed_snapshot_hash: 'snapshot' });
+    const service = new N7OfflineAccessService(journal, { resolve: async () => ({ sourceHash: 'source',
+      frozenAt: '2026-11-04T10:00:00Z', n7Source: source }), now: () => '2026-11-04T11:00:00Z' });
+    const protocol: N7OfflineProtocol = { protocol_id: 'protocol', preparation_id: 'prep', source_hash: 'source', partition_id: 'partition',
+      targets: { confirmation_data: [data] }, evidence: { D2: evidence, D3: evidence, D5: alias, D6: evidence } };
+    for (const mode of ['preview', 'release'] as const) {
+      const result = await service.confirmationData(protocol, mode);
+      assert.equal(result.released, false);
+      assert.equal(result.bytes, null);
+      assert.equal(result.receipts.find((receipt) => receipt.category === 'D5')?.reason_code, 'N7_EVIDENCE_ALIASES_PROTECTED_INPUT');
+      assert.equal(await readFile(journal, 'utf8'), '', 'Alias refusal precedes protected access intent.');
+    }
+    const nativeSource = { ...source, deferred: { ...source.deferred, known_gaps: ['Verify material before confirmation access'] } };
+    const catalogue = createN7DeferredCatalogue(nativeSource);
+    const nativeProtocol: N7OfflineProtocol = { ...protocol, evidence: { ...protocol.evidence, D5: evidence },
+      deferred_mapping: { schema_version: 'n7_deferred_mapping@v1', catalogue_hash: catalogue.catalogue_hash,
+        entries: [{ item_id: catalogue.items[0]!.item_id, disposition: 'deferred_spec', rationale: 'Material evidence is due now.',
+          bindings: [{ category: 'D2', action: 'confirmation_data', target_ref: { ref_type: 'n7_access_partition', ref_id: 'partition' },
+            required_evidence: [alias] }] }] } };
+    const nativeAccess = new N7OfflineAccessService(journal, { resolve: async () => ({ sourceHash: 'source',
+      frozenAt: '2026-11-04T10:00:00Z', n7Source: nativeSource }), now: () => '2026-11-04T11:00:00Z' });
+    for (const mode of ['preview', 'release'] as const) {
+      const result = await nativeAccess.confirmationData(nativeProtocol, mode);
+      assert.equal(result.released, false);
+      assert.equal(result.receipts.find((receipt) => receipt.category === 'D2')?.reason_code, 'N7_EVIDENCE_ALIASES_PROTECTED_INPUT');
+      assert.equal(await readFile(journal, 'utf8'), '');
+    }
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('confirmation result access rejects a hard link to the released input', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'n7-result-alias-'));
+  try {
+    const journal = join(dir, 'journal');
+    await writeFile(journal, '');
+    const data = { path: join(dir, 'data'), sha256: digestN7Bytes('protected input') };
+    await writeFile(data.path, 'protected input');
+    const result = join(dir, 'result');
+    await link(data.path, result);
+    const proof = { path: join(dir, 'evidence'), sha256: digestN7Bytes('reviewed') };
+    await writeFile(proof.path, 'reviewed');
+    const source = emptyNativeSource({ contract: { ref_id: 'question', version_id: 'v1' }, confirmed_snapshot_hash: 'snapshot' });
+    let now = '2026-11-04T11:00:00Z';
+    const service = new N7OfflineAccessService(journal, { resolve: async () => ({ sourceHash: 'source',
+      frozenAt: '2026-11-04T10:00:00Z', n7Source: source }), now: () => now });
+    const protocol: N7OfflineProtocol = { protocol_id: 'protocol', preparation_id: 'prep', source_hash: 'source', partition_id: 'partition',
+      targets: { confirmation_data: [data], confirmation_result: [{ path: result }] },
+      evidence: { D2: proof, D3: proof, D5: proof, D6: proof } };
+    const aliasedInput = await service.confirmationData(protocol, 'release');
+    assert.equal(aliasedInput.released, false);
+    assert.equal(aliasedInput.receipts[0]?.reason_code, 'N7_CONFIRMATION_TARGET_ALIAS');
+    assert.equal(await readFile(journal, 'utf8'), '');
+    await rm(result);
+    assert.equal((await service.confirmationData(protocol, 'release')).released, true);
+    const history = await readFile(journal, 'utf8');
+    await link(data.path, result);
+    now = '2026-11-04T11:00:01Z';
+    const denied = await service.confirmationResult(protocol);
+    assert.equal(denied.released, false);
+    assert.equal(denied.receipts[0]?.reason_code, 'N7_CONFIRMATION_TARGET_ALIAS');
+    assert.equal(await readFile(journal, 'utf8'), history);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});
 
 test('managed offline and confirmation reads fail before release on absent evidence, source drift and prior access', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'n7-access-'));

@@ -1006,6 +1006,34 @@ test('PI adoption refuses independent-confirmation use without a qualified bridg
   assert.equal(exploratory.claim_status, 'supported');
 });
 
+test('dossier preserves rejected confirmation claims without adopting their unsupported purpose', async () => {
+  const { service, resultClaimRepository, traceRepository } = await setup();
+  const claim = await service.createClaimCandidate(PROJECT_ID, validClaimRequest());
+  const rejected = { ...claim, claim_candidate_id: 'historical-confirmation',
+    boundary: { ...claim.boundary, evidence_use: 'independent_confirmation' as const },
+    claim_trace_packet_id: 'historical-trace', claim_trace_packet_ref: ref('claim_trace_packet', 'historical-trace') };
+  await resultClaimRepository.createClaimCandidate(rejected);
+  const [trace] = await traceRepository.listClaimTracePackets(PROJECT_ID);
+  assert.ok(trace);
+  await traceRepository.createClaimTracePacket({ ...trace, claim_trace_packet_id: 'historical-trace',
+    claim_ref: ref('claim_candidate', rejected.claim_candidate_id) });
+  const request = validDossierRequest();
+  request.claim_candidate_ids.push(rejected.claim_candidate_id);
+  request.claim_trace_packet_ids.push('historical-trace');
+  request.claim_section.rejected_claim_refs.push(ref('claim_candidate', rejected.claim_candidate_id));
+  request.experiment_section.failed_run_refs = [ref('run_evidence_unit', RUN_EVIDENCE_ID)];
+  const adopting = structuredClone(request);
+  adopting.claim_section.rejected_claim_refs = [];
+  adopting.claim_section.admitted_claim_refs.push(ref('claim_candidate', rejected.claim_candidate_id));
+  await assert.rejects(service.createImplementationDossier(PROJECT_ID, adopting), (error) =>
+    error instanceof AppError && error.details?.reason_code === 'N7_CONFIRMATION_ADOPTION_UNVERIFIED');
+  const dossier = await service.createImplementationDossier(PROJECT_ID, request);
+  assert.deepEqual(dossier.claim_section.rejected_claim_refs, request.claim_section.rejected_claim_refs);
+  const packet = await service.createWritingEntryPacket(PROJECT_ID, dossier.dossier_id, {});
+  assert.equal(packet.packet_payload.n7_confirmation_qualification, 'not_established');
+  assert.deepEqual(packet.packet_payload.admitted_claim_refs, request.claim_section.admitted_claim_refs);
+});
+
 test('D7 native obligations require explicit mapping, verified evidence and exact Human review before write', async () => {
   const catalogue = createN7DeferredCatalogue({ ...N7_SOURCE, promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan',
     deferred: { open_dependencies: ['Check evidence in the extended domain before expanding the claim'],

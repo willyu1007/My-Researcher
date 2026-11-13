@@ -437,7 +437,10 @@ export class PaperImplementationResultClaimDossierService {
       request.claim_candidate_ids.map((id) =>
         this.requireClaimCandidate(project.implementation_project_id, id)),
     );
-    for (const claim of claimCandidates) assertN7ExploratoryClaimUse(claim.boundary);
+    const admittedIds = new Set(request.claim_section.admitted_claim_refs.map((ref) => ref.ref_id));
+    for (const claim of claimCandidates) {
+      if (admittedIds.has(claim.claim_candidate_id)) assertN7ExploratoryClaimUse(claim.boundary);
+    }
     const claimTracePackets = await Promise.all(
       request.claim_trace_packet_ids.map((id) =>
         this.requireClaimTracePacket(project.implementation_project_id, id)),
