@@ -142,7 +142,8 @@ export function readScientificWritingDelivery(packet: PaperImplementationWriting
 
 export function scientificWritingDeliveryCsv(delivery: ScientificWritingDelivery): string {
   const quote = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`;
-  return [['row', 'value', 'unit', 'display_value', 'display_unit', 'delivery_hash'],
-    ...delivery.rows.map((row) => [row.row_key, row.value, row.unit, row.display_value, row.display_unit, delivery.content_hash])]
+  return [['row', 'value', 'unit', 'display_value', 'display_unit', 'delivery_hash', 'n7_confirmation_qualification'],
+    ...delivery.rows.map((row) => [row.row_key, row.value, row.unit, row.display_value, row.display_unit, delivery.content_hash,
+      delivery.closure.scientific_authority?.n7_confirmation_qualification ?? 'not_established'])]
     .map((row) => row.map(quote).join(',')).join('\r\n') + '\r\n';
 }

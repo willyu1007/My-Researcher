@@ -37,6 +37,7 @@ import { PaperImplementationP1RuntimeReviewService } from './paper-implementatio
 import { PaperImplementationResultAnalysisRuntimeService } from './paper-implementation-result-analysis-runtime-service.js';
 import { PaperImplementationRuntimeAdmissionService } from './paper-implementation-runtime-admission-service.js';
 import { PaperImplementationRuntimeDomainGateService } from './paper-implementation-runtime-domain-gate-service.js';
+import { assembleCreateClaimCandidateRequest, extractClaimBoundaryDomainGateContext } from './paper-implementation-domain-gate-assembly.js';
 import {
   buildClaimCandidateProposal,
   buildDossierReadinessProposal,
@@ -238,6 +239,61 @@ test('runtime Domain Gate materializes an admitted claim final artifact idempote
   const second = await domainGate.materializeFinalRuntimeArtifact(PROJECT_ID, finalArtifact.runtime_artifact_id);
   assert.equal(second.status, 'already_materialized');
   assert.equal(resultService.createClaimCalls, 1);
+});
+
+test('automatic Claim preserves expansion boundaries and rejects changed or omitted same-ID replay', async () => {
+  const { runtime, domainGate, resultService } = fixture();
+  const request = mockedRequest('claim');
+  const context = extractClaimBoundaryDomainGateContext(request.source_refs);
+  assert.ok(context.ok);
+  const expansion = {
+    scope_change: 'expanded' as const,
+    scope_extension_evidence_refs: [ref('run_evidence_unit', 'run_evidence_unit_001')],
+    n7_deferred_mapping: { schema_version: 'n7_deferred_mapping@v1' as const, catalogue_hash: 'catalogue', entries: [
+      { item_id: 'native-1', disposition: 'research_unknown' as const, rationale: 'Transfer remains unknown.' },
+    ] },
+  };
+  const proposal = { ...claimProposal(), ...expansion };
+  const assembled = assembleCreateClaimCandidateRequest({ context: context.context, proposal, createdBy: 'llm' });
+  for (const key of ['scope_change', 'scope_extension_evidence_refs', 'n7_deferred_mapping'] as const) {
+    assert.deepEqual(assembled.boundary[key], expansion[key]);
+  }
+  // This seam qualifies assembly/replay only; the real D7 owner has separate evidence/Human tests.
+  const expandedRequest = mockedRequest('claim', { final_claim_proposal: proposal });
+  expandedRequest.source_refs.push(ref('human_confirmation_record', 'native-review'));
+  expandedRequest.source_hashes.push(hash('native-review'));
+  const run = await runtime.runClaimBoundaryDebate(PROJECT_ID, expandedRequest);
+  const artifact = run.final_runtime_artifact;
+  assert.ok(artifact);
+  await domainGate.materializeFinalRuntimeArtifact(PROJECT_ID, artifact.runtime_artifact_id);
+  assert.equal((await domainGate.materializeFinalRuntimeArtifact(PROJECT_ID, artifact.runtime_artifact_id)).status, 'already_materialized');
+  const stored = resultService.claimCandidates.get('claim_candidate_001')!;
+  const original = structuredClone(stored.boundary);
+  for (const key of ['scope_change', 'scope_extension_evidence_refs', 'n7_deferred_mapping'] as const) {
+    stored.boundary = structuredClone(original);
+    delete stored.boundary[key];
+    await assert.rejects(domainGate.materializeFinalRuntimeArtifact(PROJECT_ID, artifact.runtime_artifact_id),
+      (error) => error instanceof AppError && error.errorCode === 'VERSION_CONFLICT');
+  }
+  stored.boundary = structuredClone(original);
+  stored.boundary.n7_deferred_mapping!.entries[0]!.rationale = 'Different classification';
+  await assert.rejects(domainGate.materializeFinalRuntimeArtifact(PROJECT_ID, artifact.runtime_artifact_id),
+    (error) => error instanceof AppError && error.errorCode === 'VERSION_CONFLICT');
+  assert.equal(resultService.createClaimCalls, 1);
+});
+
+test('automatic Claim cannot admit undeclared extension evidence, missing expansion review or confirmation use', async () => {
+  for (const fault of ['evidence', 'review', 'confirmation'] as const) {
+    const { runtime, resultService } = fixture();
+    const proposal = claimProposal();
+    if (fault === 'confirmation') proposal.evidence_use = 'independent_confirmation';
+    else proposal.scope_change = 'expanded';
+    if (fault === 'evidence') proposal.scope_extension_evidence_refs = [ref('run_evidence_unit', 'invented')];
+    const run = await runtime.runClaimBoundaryDebate(PROJECT_ID, mockedRequest('claim', { final_claim_proposal: proposal }));
+    assert.equal(run.status, 'failed_runtime', fault);
+    assert.equal(run.final_runtime_artifact, null, fault);
+    assert.equal(resultService.createClaimCalls, 0);
+  }
 });
 
 test('runtime Domain Gate materializes an admitted dossier final artifact idempotently', async () => {

@@ -440,6 +440,10 @@ export class PaperImplementationRuntimeDomainGateService {
 
   private boundaryIdentity(value: CreateClaimCandidateRequest['boundary']): Record<string, unknown> {
     return {
+      scope_change: value.scope_change ?? null,
+      evidence_use: value.evidence_use ?? 'exploratory',
+      scope_extension_evidence_refs: this.dedupeRefs(value.scope_extension_evidence_refs ?? []),
+      n7_deferred_mapping: value.n7_deferred_mapping ?? null,
       boundary_gate_result_id: value.boundary_gate_result_id ?? null,
       rationale: value.rationale,
       forbidden_overclaims: [...value.forbidden_overclaims],

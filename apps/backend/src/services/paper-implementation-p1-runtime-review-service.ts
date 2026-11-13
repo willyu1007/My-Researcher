@@ -1695,9 +1695,13 @@ export class PaperImplementationP1RuntimeReviewService {
     request: RunPaperImplementationP1RuntimeReviewRequest,
     proposal: NonNullable<PaperImplementationP1RuntimeReviewRoleOutput['claim_proposal']>,
   ): string | null {
+    if (proposal.evidence_use === 'independent_confirmation') return 'N7_CONFIRMATION_ADOPTION_UNVERIFIED';
     if (
       !refsWithinDeclaredSet(proposal.support_refs, request.source_refs)
       || !refsWithinDeclaredSet(proposal.challenge_refs, request.source_refs)
+      || !refsWithinDeclaredSet(proposal.scope_extension_evidence_refs ?? [], request.source_refs)
+      || !refsWithinDeclaredSet(proposal.n7_deferred_mapping?.entries.flatMap((entry) => entry.disposition === 'deferred_spec'
+        ? entry.bindings.flatMap((binding) => binding.required_evidence_refs ?? []) : []) ?? [], request.source_refs)
     ) {
       return P1_CLAIM_PROPOSAL_REFS_UNFENCED;
     }
@@ -1709,7 +1713,8 @@ export class PaperImplementationP1RuntimeReviewService {
     const extraction = extractClaimBoundaryDomainGateContext(request.source_refs);
     if (
       extraction.ok
-      && proposal.claim_strength === 'strong'
+      && (proposal.claim_strength === 'strong' || proposal.scope_change === 'expanded'
+        || proposal.n7_deferred_mapping !== undefined || (proposal.scope_extension_evidence_refs?.length ?? 0) > 0)
       && extraction.context.human_confirmation_ref === null
     ) {
       return P1_CLAIM_STRENGTH_CONFIRMATION_MISSING;

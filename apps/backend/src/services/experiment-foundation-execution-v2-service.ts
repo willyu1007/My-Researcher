@@ -31,6 +31,7 @@ import {
   type ExperimentFoundationProviderPayloadV2Record,
 } from '../repositories/experiment-foundation-execution-v2.repository.js';
 import type { N7QueueReceiptSnapshot } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
+import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import type {
   PaperImplementationValidationCycleClosureV2Lookup,
 } from '../repositories/paper-implementation-validation-cycle-closure-v2-lookup.js';
@@ -921,6 +922,7 @@ async function enqueueExecutionAttemptCancelUnmapped({
 
 export function createExecutionAttemptEventV2Record(input: {
   n7QueueReceipt?: N7QueueReceiptSnapshot;
+  n7QueueAcceptanceRef?: TopicSelectionFunctionalRef;
   id: string;
   attempt: ExperimentFoundationExecutionAttemptV2Record;
   sequence: number;
@@ -938,6 +940,7 @@ export function createExecutionAttemptEventV2Record(input: {
     observed_provider_state: input.observedProviderState,
     note: null,
     ...(input.n7QueueReceipt ? { n7_queue_receipt: input.n7QueueReceipt } : {}),
+    ...(input.n7QueueAcceptanceRef ? { n7_queue_acceptance_ref: input.n7QueueAcceptanceRef } : {}),
   };
   const content = {
     execution_attempt_id: input.attempt.id,

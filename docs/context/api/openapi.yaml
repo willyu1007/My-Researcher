@@ -9757,6 +9757,9 @@ components:
       additionalProperties: false
       required: [rationale, forbidden_overclaims, hidden_counter_evidence_refs, required_followup_refs]
       properties:
+        evidence_use:
+          description: PI supports exploratory use only; independent_confirmation remains blocked. Local managed confirmation adoption does not grant PI confirmation qualification. Absent means exploratory.
+          enum: [exploratory, independent_confirmation]
         scope_change: {const: expanded}
         n7_deferred_mapping:
           $ref: '#/components/schemas/N7DeferredMapping'
@@ -21451,6 +21454,8 @@ components:
                     - primary_comparison_key
                     - registered_relation
                   properties:
+                    n7_confirmation_qualification:
+                      const: not_established
                     schema_version:
                       type: string
                       const: PaperImplementationValidationCycleScientificAuthority@v1

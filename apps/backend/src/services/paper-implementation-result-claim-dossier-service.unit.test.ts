@@ -728,6 +728,7 @@ test('closure-bound packet, claim, closed-Cycle dossier, and writing packet pres
   });
   assert.equal(packet.dossier_hash, dossier.dossier_hash);
   assert.equal(packet.packet_status, 'current');
+  assert.equal(packet.packet_payload.n7_confirmation_qualification, 'not_established');
 });
 
 test('ready dossier preserves Packet lineage, claim ceilings, and forbidden overclaims', async () => {
@@ -989,6 +990,20 @@ test('a bounded Claim does not require native claim-expansion closure', async ()
   const claim = await service.createClaimCandidate(PROJECT_ID, validClaimRequest());
   assert.equal(claim.obligation_receipts, undefined);
   assert.equal(claim.human_confirmation_required, false);
+});
+
+test('PI adoption refuses independent-confirmation use without a qualified bridge while preserving exploration', async () => {
+  const { service, resultClaimRepository } = await setup();
+  const request = validClaimRequest();
+  request.boundary.evidence_use = 'independent_confirmation';
+  await assert.rejects(service.createClaimCandidate(PROJECT_ID, request), (error) =>
+    error instanceof AppError && error.details?.reason_code === 'N7_CONFIRMATION_ADOPTION_UNVERIFIED'
+      && error.details.next_action === 'use_exploratory_scope_or_managed_confirmation_adoption');
+  assert.equal(await resultClaimRepository.findClaimCandidateById(PROJECT_ID, request.claim_candidate_id), null);
+  request.boundary.evidence_use = 'exploratory';
+  request.claim_statement = 'This result is not independent confirmatory evidence. 尚未形成独立确认结果。';
+  const exploratory = await service.createClaimCandidate(PROJECT_ID, request);
+  assert.equal(exploratory.claim_status, 'supported');
 });
 
 test('D7 native obligations require explicit mapping, verified evidence and exact Human review before write', async () => {

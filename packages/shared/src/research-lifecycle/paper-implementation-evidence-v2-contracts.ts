@@ -209,6 +209,8 @@ export interface ValidationCycleClosureV2 {
 }
 
 export interface ValidationCycleClosureScientificAuthorityV1 {
+  /** Access/actual-ledger adoption has not been bridged into PI scientific authority. */
+  n7_confirmation_qualification?: 'not_established';
   schema_version: 'PaperImplementationValidationCycleScientificAuthority@v1';
   evaluation_protocol_revision_id: string;
   evaluation_protocol_content_hash: string;
@@ -575,6 +577,7 @@ export const validationCycleClosureV2Schema = {
             'registered_relation',
           ],
           properties: {
+            n7_confirmation_qualification: { const: 'not_established' },
             schema_version: {
               type: 'string',
               const: 'PaperImplementationValidationCycleScientificAuthority@v1',

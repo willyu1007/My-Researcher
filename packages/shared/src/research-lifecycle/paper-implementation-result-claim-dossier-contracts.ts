@@ -98,6 +98,7 @@ export type PaperImplementationResultFeedbackTrigger =
   (typeof PAPER_IMPLEMENTATION_RESULT_FEEDBACK_TRIGGERS)[number];
 
 export interface ResultInterpretationSourceBundle {
+  n7_confirmation_qualification?: 'not_established';
   run_evidence_refs: TopicSelectionFunctionalRef[];
   validation_report_refs: TopicSelectionFunctionalRef[];
   metric_refs: TopicSelectionFunctionalRef[];
@@ -191,6 +192,7 @@ export interface ClaimCandidateScope {
 }
 
 export interface ClaimBoundaryAssessment {
+  evidence_use?: 'exploratory' | 'independent_confirmation';
   n7_deferred_mapping?: N7DeferredMapping;
   scope_change?: 'expanded';
   scope_extension_evidence_refs?: TopicSelectionFunctionalRef[];
@@ -437,6 +439,7 @@ export const resultInterpretationSourceBundleSchema = {
     'stale_or_invalidated_evidence_refs',
   ],
   properties: {
+    n7_confirmation_qualification: { const: 'not_established' },
     run_evidence_refs: functionalRefArrayNonEmpty,
     validation_report_refs: functionalRefArray,
     metric_refs: functionalRefArray,
@@ -646,6 +649,7 @@ export const claimBoundaryAssessmentSchema = {
     'required_followup_refs',
   ],
   properties: {
+    evidence_use: { enum: ['exploratory', 'independent_confirmation'] },
     n7_deferred_mapping: n7DeferredMappingSchema,
     scope_change: { const: 'expanded' },
     scope_extension_evidence_refs: functionalRefArray,

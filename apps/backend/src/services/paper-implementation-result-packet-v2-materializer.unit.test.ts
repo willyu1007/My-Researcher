@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import test from 'node:test';
+import type { Prisma, PrismaClient } from '@prisma/client';
 
 import {
   serverHashExperimentV2EventPayload,
+  serverHashPaperImplementationV2ClosureWatermark,
+  serverHashPaperImplementationV2CycleClosure,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
 import type {
   ValidationCycleClosedEventV1,
@@ -33,6 +36,7 @@ import {
 import {
   PaperImplementationResultPacketV2Materializer,
 } from './paper-implementation-result-packet-v2-materializer.js';
+import { PrismaPaperImplementationValidationCycleClosureV2Repository } from '../repositories/prisma/prisma-paper-implementation-validation-cycle-closure-v2-repository.js';
 
 const NOW = '2026-08-08T08:00:00.000Z';
 const PROJECT_ID = 'project-p4';
@@ -354,4 +358,44 @@ test('P4 inconclusive Closure preserves every REU in the inconclusive ledger', a
     [REU_ID],
   );
   assert.equal(packet?.interpretation_gate_status, 'passed_with_risk');
+});
+
+test('Packet inherits the closed N7 non-qualification without upgrading ordinary scientific evidence', async () => {
+  const stored = closure();
+  stored.closure.scientific_authority!.n7_confirmation_qualification = 'not_established';
+  const { materializer } = fixture({ stored });
+  const packet = await materializer.consume(event(stored));
+  assert.equal(packet?.source.n7_confirmation_qualification, 'not_established');
+  const view = await materializer.findClosedInterpretationPacketView(PROJECT_ID, PACKET_ID);
+  assert.equal(view?.closure.scientific_authority?.n7_confirmation_qualification, 'not_established');
+  assert.equal(view?.packet.packet_content_hash, packet?.packet_content_hash);
+  const corrupted = closure();
+  Object.assign(corrupted.closure.scientific_authority!, { n7_confirmation_qualification: 'accepted' });
+  const invalid = fixture({ stored: corrupted });
+  await assert.rejects(invalid.materializer.consume(event(corrupted)), /Unknown N7 confirmation qualification/);
+});
+
+test('Prisma Closure reconstruction preserves original qualification and rejects unknown states', async () => {
+  for (const qualification of [undefined, 'not_established', 'accepted']) {
+    const original = closure().closure;
+    if (qualification !== undefined) Object.assign(original.scientific_authority!, { n7_confirmation_qualification: qualification });
+    const { closure_input_hash: _oldInput, ...watermark } = original.closure_watermark;
+    original.closure_watermark.closure_input_hash = serverHashPaperImplementationV2ClosureWatermark(watermark);
+    const { closure_snapshot_hash: _oldSnapshot, ...content } = original;
+    original.closure_snapshot_hash = serverHashPaperImplementationV2CycleClosure(content);
+    const row = { id: original.closure_id, schemaVersion: 'v1', validationCycleId: CYCLE_ID,
+      implementationProjectId: PROJECT_ID, cycleVersionAtClosure: original.cycle_version_at_closure,
+      closureKind: original.closure_kind, scientificDisposition: original.scientific_disposition,
+      selectedExitKey: original.selected_exit_key, acceptedProposalId: original.accepted_proposal_id,
+      acceptedProposalHash: original.accepted_proposal_hash, closureInputHash: original.closure_watermark.closure_input_hash,
+      closureSnapshotHash: original.closure_snapshot_hash, orderedBranchCount: 1, idempotencyKey: 'close-p4', createdAt: new Date(NOW),
+      closureWatermarkJson: { closure_watermark: original.closure_watermark, scientific_authority: original.scientific_authority } };
+    const transaction = { paperImplementationValidationCycleClosureV2: { findUnique: async () => structuredClone(row) } };
+    const client = { $transaction: async <T>(operation: (tx: Prisma.TransactionClient) => Promise<T>) =>
+      operation(transaction as unknown as Prisma.TransactionClient) };
+    const repository = new PrismaPaperImplementationValidationCycleClosureV2Repository(client as unknown as PrismaClient);
+    const read = () => repository.withTransaction((tx) => tx.findStoredClosureByCycle(CYCLE_ID));
+    if (qualification === 'accepted') await assert.rejects(read(), /authority drifted/);
+    else assert.deepEqual((await read())?.closure, original);
+  }
 });

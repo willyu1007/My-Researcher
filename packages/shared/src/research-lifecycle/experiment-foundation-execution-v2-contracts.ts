@@ -1,6 +1,7 @@
 import { n7ActionObligationReceiptSchema, n7QueueReceiptSnapshotSchema,
   type N7ActionObligationReceipt, type N7QueueReceiptSnapshot } from './n7-action-receipt-contracts.js';
 import { n7QueueDeferredReviewSchema, type N7QueueDeferredReview } from './n7-deferred-obligation-contracts.js';
+import { topicSelectionFunctionalRefSchema, type TopicSelectionFunctionalRef } from './topic-selection-control-plane-contracts.js';
 import { hfJobsProviderPayloadV1Schema, hfJobsExternalJobRefV1Schema,
   type HfJobsProviderPayloadV1, type HfJobsExternalJobRefV1,
 } from './experiment-foundation-hf-jobs-provider-v1-contracts.js';
@@ -252,6 +253,7 @@ export interface ExecutionAttemptV2 {
 
 export interface AttemptEventSnapshotV2 {
   n7_queue_receipt?: N7QueueReceiptSnapshot;
+  n7_queue_acceptance_ref?: TopicSelectionFunctionalRef;
   snapshot_schema_version: 'v1';
   reason_code: string | null;
   observed_provider_state: string | null;
@@ -736,6 +738,7 @@ export const attemptEventSnapshotV2Schema = {
   required: ['snapshot_schema_version', 'reason_code', 'observed_provider_state', 'note'],
   properties: {
     n7_queue_receipt: n7QueueReceiptSnapshotSchema,
+    n7_queue_acceptance_ref: topicSelectionFunctionalRefSchema,
     snapshot_schema_version: { type: 'string', const: 'v1' },
     reason_code: nullableStringId,
     observed_provider_state: nullableStringId,

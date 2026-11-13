@@ -39,6 +39,8 @@ import {
 import {
   PAPER_IMPLEMENTATION_CLAIM_TYPES,
   PAPER_IMPLEMENTATION_DOSSIER_STATUSES,
+  claimBoundaryAssessmentSchema,
+  type ClaimBoundaryAssessment,
   type PaperImplementationClaimType,
   type PaperImplementationDossierStatus,
 } from './paper-implementation-result-claim-dossier-contracts.js';
@@ -278,7 +280,8 @@ export const PAPER_IMPLEMENTATION_CORE_MOTIVE_BOOTSTRAP_PROMPT_TEMPLATE_ID =
 // (reopen_condition / abandon_reason), and the result-analysis assertion-ref
 // discipline (supports/challenges_assertion_refs carry argument-assertion refs,
 // never source-bundle evidence refs).
-export const PAPER_IMPLEMENTATION_P1_REVIEW_PROMPT_TEMPLATE_VERSION = 'v4' as const;
+// P1 v5 preserves D7 expansion proposals and limits PI evidence use to exploratory scope.
+export const PAPER_IMPLEMENTATION_P1_REVIEW_PROMPT_TEMPLATE_VERSION = 'v5' as const;
 export const PAPER_IMPLEMENTATION_RESULT_ANALYSIS_PROMPT_TEMPLATE_VERSION = 'v4' as const;
 export const PAPER_IMPLEMENTATION_EXPERIMENT_PLANNING_PROMPT_TEMPLATE_VERSION = 'v1' as const;
 // v2 (T-133 D-133-1): the skeptic system prompt teaches the role_status vs
@@ -878,7 +881,8 @@ export interface PaperImplementationClaimCandidateProposalScope {
   excluded_scope_notes: string[];
 }
 
-export interface PaperImplementationClaimCandidateProposal {
+export interface PaperImplementationClaimCandidateProposal extends Pick<ClaimBoundaryAssessment,
+  'scope_change' | 'scope_extension_evidence_refs' | 'n7_deferred_mapping' | 'evidence_use'> {
   claim_type: PaperImplementationClaimType;
   claim_statement: string;
   claim_strength: PaperImplementationClaimStrength;
@@ -3393,6 +3397,10 @@ export const paperImplementationClaimCandidateProposalSchema = {
     forbidden_overclaims: stringArray,
     hidden_counter_evidence_refs: nonLegacyFunctionalRefArray,
     required_followup_refs: nonLegacyFunctionalRefArray,
+    scope_change: claimBoundaryAssessmentSchema.properties.scope_change,
+    evidence_use: claimBoundaryAssessmentSchema.properties.evidence_use,
+    scope_extension_evidence_refs: claimBoundaryAssessmentSchema.properties.scope_extension_evidence_refs,
+    n7_deferred_mapping: claimBoundaryAssessmentSchema.properties.n7_deferred_mapping,
   },
 } as const;
 

@@ -1,6 +1,7 @@
 import { matchesN7ReceiptSource, type N7ActionObligationReceipt, type N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
 import type { N7DeferredCatalogue } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
 import { reviewN7DeferredMapping } from './n7-deferred-obligation-service.js';
+import { assertN7ExploratoryClaimUse } from './n7-scientific-adoption.js';
 import { serverHashExperimentV2SemanticContent } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
 import { readScientificWritingDelivery, type PaperImplementationWritingDeliveryService } from './paper-implementation-writing-delivery-service.js';
 import crypto from 'node:crypto';
@@ -280,6 +281,7 @@ export class PaperImplementationResultClaimDossierService {
   private async writeClaimCandidate(
     implementationProjectId: string, request: CreateClaimCandidateRequest, expansion: boolean,
   ): Promise<ClaimCandidate> {
+    assertN7ExploratoryClaimUse(request.boundary);
     const project = await this.requireActiveProject(implementationProjectId);
     const catalogue = expansion ? await this.readN7DeferredCatalogue?.(implementationProjectId) : null;
     const n7Source = catalogue?.source ?? (expansion ? await this.readN7ReceiptSource?.(implementationProjectId) : null);
@@ -435,6 +437,7 @@ export class PaperImplementationResultClaimDossierService {
       request.claim_candidate_ids.map((id) =>
         this.requireClaimCandidate(project.implementation_project_id, id)),
     );
+    for (const claim of claimCandidates) assertN7ExploratoryClaimUse(claim.boundary);
     const claimTracePackets = await Promise.all(
       request.claim_trace_packet_ids.map((id) =>
         this.requireClaimTracePacket(project.implementation_project_id, id)),
@@ -544,6 +547,10 @@ export class PaperImplementationResultClaimDossierService {
         'WritingEntryPacket requires a dossier readiness gate result.',
       );
     }
+    for (const claimRef of dossier.claim_section.admitted_claim_refs) {
+      const claim = await this.requireClaimCandidate(project.implementation_project_id, claimRef.ref_id);
+      assertN7ExploratoryClaimUse(claim.boundary);
+    }
     const requestedPolicy = request.projection_policy_version_id ?? null;
     const dossierPolicy = dossier.projection_policy_version_id ?? project.policy_version_id ?? null;
     if (requestedPolicy && dossierPolicy && requestedPolicy !== dossierPolicy) {
@@ -576,6 +583,7 @@ export class PaperImplementationResultClaimDossierService {
       packet_status: 'current',
       writing_target_ref: request.writing_target_ref ?? null,
       packet_payload: {
+        n7_confirmation_qualification: 'not_established',
         dossier_ref: this.ref('implementation_dossier', dossier.dossier_id, project.title_card_id, dossier.dossier_hash),
         admitted_claim_refs: dossier.claim_section.admitted_claim_refs,
         claim_trace_packet_refs: dossier.source.claim_trace_packet_refs,

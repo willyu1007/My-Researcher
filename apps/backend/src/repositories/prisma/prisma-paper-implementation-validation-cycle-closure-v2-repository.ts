@@ -869,6 +869,7 @@ function isScientificAuthority(
   if (!isRecord(value)) return false;
   const canonicalHash = /^sha256:[0-9a-f]{64}$/;
   return value.schema_version === 'PaperImplementationValidationCycleScientificAuthority@v1'
+    && (value.n7_confirmation_qualification === undefined || value.n7_confirmation_qualification === 'not_established')
     && typeof value.evaluation_protocol_revision_id === 'string'
     && value.evaluation_protocol_revision_id.length > 0
     && typeof value.evaluation_protocol_content_hash === 'string'

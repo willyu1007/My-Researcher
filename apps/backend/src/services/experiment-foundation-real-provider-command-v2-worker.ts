@@ -3,6 +3,13 @@ import type { ExperimentFoundationExecutionAuthorizationV2 } from '@paper-engine
 import type { ExperimentFoundationExecutionAuthorizationV2Repository } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
 import { assertExecutionReservationStillAuthorizedV2, ExecutionAuthorizationAdmissionErrorV2 } from './experiment-foundation-execution-authorization-v2-admission.js';
 import { randomUUID } from 'node:crypto';
+import type { N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
+import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
+import { matchesN7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
+import { AppError } from '../errors/app-error.js';
+import { readN7QueueReceiptSnapshot, readN7QueueNativeSource, n7QueueAuthorizationRef } from './n7-queue-receipt-snapshot.js';
+import { stableStringify } from './literature-content-processing-utils.js';
+import { createN7DeferredCatalogue } from './n7-deferred-obligation-service.js';
 
 import {
   EXPERIMENT_FOUNDATION_REAL_PROVIDER_CONTROL_HASH_PROFILE_V2,
@@ -57,7 +64,7 @@ interface ExperimentFoundationRealProviderCommandV2WorkerOptions {
   profileResolver: ExperimentFoundationRealProviderIntakeV2ServiceOptions['profileResolver'];
   controlDrainEnabled: () => boolean;
   canCollectResult?: (attempt: ExperimentFoundationExecutionAttemptV2Record) => Promise<boolean>;
-  canSubmitSource?: (attempt: ExperimentFoundationExecutionAttemptV2Record) => Promise<boolean>;
+  canSubmitSource?: (attempt: ExperimentFoundationExecutionAttemptV2Record) => Promise<boolean | N7ReceiptSource>;
   payloadService?: ExperimentFoundationHfJobsPayloadV1Service;
   scientificSourcePreparationService?: Pick<
     ExperimentFoundationScientificSourcePreparationServiceV1,
@@ -210,8 +217,10 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       await this.commitFailure(command, attempt, 'EXECUTION_RESERVATION_NOT_FOUND', null);
       return 'terminal';
     }
+    let currentSource: boolean | N7ReceiptSource | undefined;
     if (command.operation === 'submit' && command.attempt_count === 1) {
-      if (this.canSubmitSource && !await this.canSubmitSource(attempt)) {
+      currentSource = await this.canSubmitSource?.(attempt);
+      if (this.canSubmitSource && !currentSource) {
         await this.commitFailure(command, attempt, 'EXECUTION_SCOPE_DRIFT', null, 'real_provider_failed', undefined, undefined, true);
         return 'terminal';
       }
@@ -223,6 +232,22 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
         // the exact authorization reason remains on the terminal command and event.
         await this.commitFailure(command, attempt, error.reasonCode, error, 'real_provider_failed', undefined, undefined, true);
         return 'terminal';
+      }
+    }
+
+    let queueAcceptance: { receipt_ref?: TopicSelectionFunctionalRef; reason_code?: string } | undefined;
+    if (command.operation === 'submit') {
+      try {
+        queueAcceptance = { receipt_ref: await this.readQueueAcceptance(attempt, admission.authorization,
+          currentSource, command.attempt_count === 1) };
+      } catch (error) {
+        if (command.attempt_count === 1) {
+          await this.commitFailure(command, attempt, 'N7_QUEUE_ACCEPTANCE_UNVERIFIED', error,
+            'real_provider_failed', undefined, undefined, true);
+          return 'terminal';
+        }
+        // Discovery/cleanup must recover an existing remote identity even when its N7 metadata is invalid.
+        queueAcceptance = { reason_code: 'N7_QUEUE_ACCEPTANCE_UNVERIFIED' };
       }
     }
 
@@ -336,7 +361,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       // observation is represented as running. Both paths converge through a
       // reconcile command, which alone may freeze successful collection.
       const nextState = command.operation === 'submit' ? 'submitted' : 'running';
-      await this.commitTransition(command, attempt, outcome, nextState, 'reconcile');
+      await this.commitTransition(command, attempt, outcome, nextState, 'reconcile', queueAcceptance);
       return 'completed';
     } catch (error) {
       if (isLeaseConflict(error)) return 'released';
@@ -428,12 +453,36 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
     return { prerequisite, cell, materialized };
   }
 
+  /** Reuse the consumed queue review; only a new create needs a current source recheck. */
+  private async readQueueAcceptance(attempt: ExperimentFoundationExecutionAttemptV2Record,
+    authorization: ExperimentFoundationExecutionAuthorizationV2, current: boolean | N7ReceiptSource | undefined, first: boolean) {
+    const original = await this.repository.findRealProviderExecutionStart(attempt.run_id, attempt.workflow_business_key);
+    const snapshot = original ? readN7QueueReceiptSnapshot(original, attempt.workflow_business_key) : null;
+    if (!snapshot && !(first && current && typeof current === 'object')) return undefined; // receipt-free legacy execution
+    if (!snapshot || !original?.attempts.some((item) => item.id === attempt.id
+      && item.provider_payload_hash === attempt.provider_payload_hash && item.workflow_request_hash === attempt.workflow_request_hash)) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Original queue acceptance is missing or outside this Attempt.');
+    }
+    if (first && current && typeof current === 'object' && 'deferred' in current && !snapshot.native_review
+      && createN7DeferredCatalogue(readN7QueueNativeSource(current)).items.length > 0) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Legacy queue acceptance cannot authorize current native obligations.');
+    }
+    if (first && (!snapshot.receipts[0]!.source || !current || typeof current !== 'object'
+      || !matchesN7ReceiptSource(current, snapshot.receipts[0]!.source)
+      || (snapshot.native_review && (stableStringify(readN7QueueNativeSource(current)) !== stableStringify(snapshot.native_review.source)
+        || stableStringify(n7QueueAuthorizationRef(authorization)) !== stableStringify(snapshot.native_review.authorization_ref))))) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Current execution source or authority differs from original queue acceptance.');
+    }
+    return snapshot.receipt_ref;
+  }
+
   private async commitTransition(
     command: ExperimentFoundationProviderCommandV2Record,
     attempt: ExperimentFoundationExecutionAttemptV2Record,
     outcome: HfJobsTransportOutcomeV1,
     nextState: 'submitted' | 'running' | 'cancelled',
     nextOperation: 'reconcile' | null,
+    queueAcceptance?: { receipt_ref?: TopicSelectionFunctionalRef; reason_code?: string },
   ): Promise<void> {
     const now = this.now();
     const [events, commands] = await Promise.all([
@@ -456,9 +505,10 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       priorState: attempt.lifecycle_state,
       nextState,
       commandId: command.id,
-      reasonCode: nextState === 'cancelled' ? 'operator_cancelled' : null,
+      reasonCode: nextState === 'cancelled' ? 'operator_cancelled' : queueAcceptance?.reason_code ?? null,
       observedProviderState: outcome.provider_stage,
       occurredAt: now,
+      n7QueueAcceptanceRef: queueAcceptance?.receipt_ref,
     });
     const commandSequence = nextOperation
       ? nextSequence(commands.map((item) => item.command_sequence), 'command')

@@ -205,6 +205,10 @@ PaperImplementationClosedInterpretationPacketViewReader {
       ) {
         throw packetAuthorityError('Scientific Closure is missing proposal or comparison authority.');
       }
+      if (closure.scientific_authority.n7_confirmation_qualification !== undefined
+        && closure.scientific_authority.n7_confirmation_qualification !== 'not_established') {
+        throw packetAuthorityError('Unknown N7 confirmation qualification cannot be projected.');
+      }
       const admittedProposal = await transaction.findAdmittedScientificClosureProposal(
         closure.accepted_proposal_id,
         closure.accepted_proposal_hash,
@@ -335,6 +339,8 @@ PaperImplementationClosedInterpretationPacketViewReader {
       closure_snapshot_hash: closure.closure_snapshot_hash,
       experiment_plan_light_id: request.experiment_plan_light_id ?? null,
       source: {
+        ...(scientificAuthority.n7_confirmation_qualification
+          ? { n7_confirmation_qualification: scientificAuthority.n7_confirmation_qualification } : {}),
         run_evidence_refs: runEvidenceRefs,
         validation_report_refs: validationReportRefs,
         metric_refs: [comparisonRef],

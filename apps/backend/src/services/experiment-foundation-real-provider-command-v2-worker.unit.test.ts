@@ -413,12 +413,93 @@ test('native queue obligations cannot be skipped by an otherwise executable Run'
     assert.equal(conflict.json().error.details.reason_code, 'N7_QUEUE_REPLAY_CONFLICT');
   } finally { await app.close(); }
   assert.deepEqual(harness.repository.snapshot(), beforeReplay);
+  withdrawn = false;
+  harness.client.loseCreateResponse = true;
+  harness.client.visibleAfterListCount = Number.MAX_SAFE_INTEGER;
+  assert.equal((await harness.worker({ canSubmitSource: async () => source }).runOnce()).released_count, 2);
+  assert.equal(harness.client.createCount, 2);
+  harness.client.visibleAfterListCount = 0;
+  const submitted = await harness.worker({ now: () => '2026-07-23T00:00:10.000Z',
+    canSubmitSource: async () => { throw new Error('Discovery must not demand a new source or approval.'); } }).runOnce();
+  assert.equal(submitted.completed_count, 2, 'Consumed queue approval authorizes exact first execution without reapproval.');
+  assert.equal(harness.client.createCount, 2, 'Recovery does not create again.');
+  for (const attempt of harness.repository.snapshot().attempts) {
+    const event = (await harness.repository.listAttemptEvents(attempt.id)).find((item) => item.event_type === 'submitted');
+    assert.deepEqual(event?.event_snapshot.n7_queue_acceptance_ref, queued.recorded_obligation_receipt?.receipt_ref);
+  }
   const outcome = await harness.repository.findRealProviderExecutionStart(run.run_id, request.business_idempotency_key);
   assert.ok(outcome);
   const anchor = outcome.events.find((event) => event.event_snapshot.n7_queue_receipt)!;
   const snapshot = anchor.event_snapshot.n7_queue_receipt as import('@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts').N7QueueReceiptSnapshot;
   snapshot.native_review!.review.mapping.entries[0]!.rationale = 'Changed history';
   assert.throws(() => readN7QueueReceiptSnapshot(outcome, request.business_idempotency_key), /snapshot is invalid/);
+});
+
+test('first submit refuses missing, drifted or wrong-scope queue acceptance before any provider access', async () => {
+  const source = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen',
+    promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan', preparation_id: 'prep', preparation_source_hash: 'source',
+    deferred: { open_dependencies: ['Effect remains unknown'], known_gaps: [], dependency_risks: [], early_check_obligations: [] } };
+  for (const fault of ['missing', 'source', 'preparation', 'authorization', 'wrong-attempt', 'recovery'] as const) {
+    const confirmations = new InMemoryPaperImplementationHumanConfirmationRepository();
+    const harness = await createHarness({ start: false, canStartSource: async () => source, n7QueueReview: { confirmations } });
+    const run = harness.fixture.prerequisite.run;
+    const authorization = (await harness.repository.authorizationRepository.listByImplementationProject('project-1'))[0]!.authorization;
+    const catalogue = createN7DeferredCatalogue(source);
+    const review: N7QueueDeferredReview = { confirmation_record_id: 'review', mapping: {
+      schema_version: 'n7_deferred_mapping@v1', catalogue_hash: catalogue.catalogue_hash,
+      entries: catalogue.items.map((item) => ({ item_id: item.item_id, disposition: 'research_unknown', rationale: 'Outcome is unknown.' })) } };
+    await confirmations.createHumanConfirmationRecord({ confirmation_record_id: 'review', implementation_project_id: 'project-1',
+      confirmation_scope: 'work_order_admission', target_refs: [{ ref_type: 'experiment_run', ref_id: run.run_id, version_id: run.run_manifest_hash }],
+      reviewed_sources: [{ source_ref: { ref_type: 'n7_queue_execution', ref_id: run.run_id },
+        source_hash: hashN7QueueReview(run, 'first-submit', { source, review, authorization_ref: n7QueueAuthorizationRef(authorization) }) }],
+      gate_result_refs: [], rationale: 'Reviewed execution.', confirmed_by_actor_type: 'human', confirmed_by_actor_id: 'reviewer',
+      status: 'active', created_at: REAL_PROVIDER_TEST_NOW });
+    await harness.intake.startForApi(run.run_id, { business_idempotency_key: 'first-submit', n7_deferred_review: review });
+    if (fault === 'recovery') {
+      harness.client.loseCreateResponse = true;
+      harness.client.visibleAfterListCount = Number.MAX_SAFE_INTEGER;
+      assert.equal((await harness.worker({ canSubmitSource: async () => source }).runOnce()).released_count, 2);
+      harness.client.visibleAfterListCount = 0;
+    }
+    const find = harness.repository.findRealProviderExecutionStart.bind(harness.repository);
+    harness.repository.findRealProviderExecutionStart = async (...args) => {
+      const outcome = await find(...args);
+      assert.ok(outcome);
+      if (fault === 'missing') outcome.events = outcome.events.filter((event) => !event.event_snapshot.n7_queue_receipt);
+      if (fault === 'recovery') outcome.events.find((event) => event.event_snapshot.n7_queue_receipt)!.event_hash = 'drifted';
+      if (fault === 'wrong-attempt') outcome.attempts[0]!.workflow_request_hash = 'another-request';
+      if (fault === 'authorization') {
+        const snapshot = readN7QueueReceiptSnapshot(outcome, 'first-submit');
+        assert.ok(snapshot?.native_review);
+        snapshot.native_review.authorization_ref.version_id = 'old-budget';
+        const anchor = outcome.events.find((event) => event.event_snapshot.n7_queue_receipt)!;
+        anchor.event_snapshot = { ...anchor.event_snapshot, n7_queue_receipt: snapshot };
+      }
+      return outcome;
+    };
+    const current = { ...source, ...(fault === 'source' ? { promotion_snapshot_hash: 'changed' } : {}),
+      ...(fault === 'preparation' ? { preparation_id: 'other-prep' } : {}) };
+    const worker = harness.worker({ canSubmitSource: async () => current, now: () => '2026-07-23T00:00:10.000Z' });
+    const result = await worker.runOnce();
+    if (fault === 'recovery') {
+      assert.equal(result.completed_count, 2);
+      assert.equal(harness.client.createCount, 2);
+      for (const attempt of harness.repository.snapshot().attempts) {
+        const submitted = (await harness.repository.listAttemptEvents(attempt.id)).find((event) => event.event_type === 'submitted');
+        assert.equal(submitted?.event_snapshot.n7_queue_acceptance_ref, undefined);
+        assert.equal(submitted?.event_snapshot.reason_code, 'N7_QUEUE_ACCEPTANCE_UNVERIFIED');
+        await harness.intake.cancelForApi(attempt.id, { business_idempotency_key: `cancel-${attempt.id}` });
+      }
+      await worker.runOnce();
+      assert.equal(harness.client.stopCount, 2);
+      assert.equal(harness.client.createCount, 2);
+      continue;
+    }
+    assert.equal(result.terminal_count, 2, fault);
+    assert.equal(harness.client.tokenReads, 0, fault);
+    assert.equal(harness.client.createCount, 0, fault);
+    assert.ok(harness.repository.snapshot().attempts.every((attempt) => attempt.terminal_reason_code === 'real_provider_failed'));
+  }
 });
 
 test('native D2 and D4 queue duties require original managed evidence bound to the preparation', async () => {
@@ -578,6 +659,18 @@ test('legacy queue replay does not manufacture an N7 receipt snapshot', async ()
   assert.equal(replay.replayed, true);
   assert.equal(replay.obligation_receipts, undefined);
   assert.equal(replay.recorded_obligation_receipt, undefined);
+});
+
+test('a legacy queue acceptance cannot authorize newly applicable native obligations at first create', async () => {
+  const source = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen' };
+  const harness = await createHarness({ start: false, canStartSource: async () => source });
+  await harness.intake.startForApi(harness.fixture.prerequisite.run.run_id, { business_idempotency_key: 'legacy-native' });
+  const full = { ...source, promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan',
+    preparation_id: 'prep', preparation_source_hash: 'source',
+    deferred: { open_dependencies: ['Review the execution configuration'], known_gaps: [], dependency_risks: [], early_check_obligations: [] } };
+  assert.equal((await harness.worker({ canSubmitSource: async () => full }).runOnce()).terminal_count, 2);
+  assert.equal(harness.client.createCount, 0);
+  assert.equal(harness.client.tokenReads, 0);
 });
 
 test('queue admission returns a blocked D3 receipt when standing budget authority is absent', async () => {

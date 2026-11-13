@@ -510,6 +510,10 @@ export function assembleCreateClaimCandidateRequest(input: {
       excluded_scope_notes: [...proposal.scope.excluded_scope_notes],
     },
     boundary: {
+      ...(proposal.evidence_use ? { evidence_use: proposal.evidence_use } : {}),
+      ...(proposal.scope_change ? { scope_change: proposal.scope_change } : {}),
+      ...(proposal.scope_extension_evidence_refs ? { scope_extension_evidence_refs: cloneRefs(proposal.scope_extension_evidence_refs) } : {}),
+      ...(proposal.n7_deferred_mapping ? { n7_deferred_mapping: structuredClone(proposal.n7_deferred_mapping) } : {}),
       rationale: proposal.boundary_rationale,
       forbidden_overclaims: [...proposal.forbidden_overclaims],
       hidden_counter_evidence_refs: cloneRefs(proposal.hidden_counter_evidence_refs),

@@ -381,6 +381,7 @@ export class PaperImplementationValidationCycleClosureV2Service {
     return {
       ...projection,
       scientific_authority: {
+        n7_confirmation_qualification: 'not_established',
         schema_version: 'PaperImplementationValidationCycleScientificAuthority@v1',
         evaluation_protocol_revision_id: authority.evaluation_protocol_revision_id,
         evaluation_protocol_content_hash: authority.evaluation_protocol_content_hash,

@@ -66,11 +66,11 @@
       "system": "prompts/route-planning/skeptic-review/system.md"
     },
     "paper-implementation-claim-boundary-debate": {
-      "version": "v4",
+      "version": "v5",
       "system": "prompts/p1-review/claim-boundary/system.md"
     },
     "paper-implementation-dossier-readiness-audit": {
-      "version": "v4",
+      "version": "v5",
       "system": "prompts/p1-review/dossier-readiness/system.md"
     },
     "paper-implementation-trace-integrity-boundary-debate": {
