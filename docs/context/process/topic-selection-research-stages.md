@@ -2,12 +2,12 @@
 
 ## 状态与权威
 
-2026-11-03，来自 T-155 本轮选题复盘，由独立任务 [T-157](../../../dev-docs/active/topic-selection-stage-admission-refinement/00-roadmap.md)（F-001）完成本轮流程设计与迁移规划；T-155 继续维护科学选题与证据。研究者已接受三项方向、单候选共同准入标准、同一 N7 契约分时完成规格，以及第八、九节的工程顺序和有限 readiness 结论。本文件是已接受目标原则与逐节点**迁移方案的唯一维护位置**。研究者随后明确启动批次1；单候选 Need 的生产源码与无 provider 消费者验证已完成；研究者确认按后端/API范围验收。桌面缺口作为独立且未验收的兼容性限制保留，不再等待界面设计或阻塞主线。研究者随后授权批次2的 v1a Need 与 v1b N6 后端/API 配对修订；批次3已完成规格与责任映射的源码审查，生产迁移尚未启动。
+来自 T-155 本轮选题复盘，由独立任务 [T-157](../../../dev-docs/active/topic-selection-stage-admission-refinement/00-roadmap.md)（F-001）维护流程设计与迁移规划；T-155 继续维护科学选题与证据。本文件是已接受目标原则与逐节点**迁移方案的唯一维护位置**。截至2026-11-14，批次1、2按研究者确认的后端/API范围验收；批次3的下游移交在 Phase 8 的 A 支持范围内闭环，质量修复与实施清理已完成。桌面兼容性仍未验收，不阻塞已确认的后端/API主线。Phase 9 配对迁移评审已获研究者接受，并授权规划提交后的第一实施单元；下文区分已接受设计与尚未完成的配对实现。
 
 - **当前运行行为**：见 [workflow matrix](topic-selection-workflow-matrix.md)、现行 typed contracts、生产 prompt 和代码。本文件不覆盖其权限、路由、字段和冻结关系。
 - **目标研究判断**：由本文件定义阶段、准入尺度、未知分类、节点修订和案例预期；其他项目文档引用，不另写一套尺度。
 - **科学事实与研究者决定**：仍由各研究项目的原生记录与证据承担。本文件不能撤销既有确认、复活被否定主张或确认新颖性。
-- **当前实施边界**：批次1的生产 prompt、review schema/API、gap policy及确定性消费者已配对修改；受控 HTTP 流验证单候选确认及移交。桌面现有表单缺冻结池审阅输入，不能宣称桌面闭环。批次2已配对 Need 依据语义、两处阻断与 N6 失败回流、普通和记忆模板身份。未改原生科研状态，未执行实际模型或费用调用；N7 与价值分数门控未改。
+- **当前实施边界**：批次1的单候选 Need、批次2的 Need 依据与 N6 移交、批次3的 A 范围延期验收已实现；各自证据和限制见任务记录。U01 本地受管确认采用保留，PI 独立确认用途仍阻断。未改原生科研决定，未执行实际模型或费用调用；N7 准入、六项人审和价值分数门控未改。
 
 五阶段是研究工作的判断尺度，不新增运行时状态或节点。阶段不能由模型为通过门控自行选择；未来调用上下文应从当前 owner/manifest 指明所评行动及阶段。各条目标规则仅在相应 prompt、消费者、typed contract 和门控一同实施并验证的范围内生效；不能从已实施范围推及其余批次。
 
@@ -133,11 +133,7 @@ D1–D7 是规格分类。每份契约只绑定相关义务，缺省由来源和
 
 契约变更边界：在已确认范围内细化型号、材料和探索批次可走既有允许细化路径；改变主问题、语义对象、主观察或主张强度等研究含义时，沿既有后继/人审机制更新。不能借“探索”静默改动冻结契约，也不要求每次种子或实现细节变化都重新进行选题审批。
 
-讨论用 prompt 条款：
-
-> 当前审查一份问题契约是否足以开展有界探索。检查八项最低内容；把未完成规格绑定到首次受影响执行或确认之前。未知结果可以保留，当前所需问题依据、语义定义、主观察、关键比较和逻辑一致性不能推迟。不要编造模型、样本量、可用资源或正面效果；不要仅因功效或最终型号未定就否定可检验问题。按真实行动保留阻断，继续使用现有输出契约。
-
-六项问题人审的目标语义也须配对澄清：`mechanism_identifiable` 审的是所声称关系/干预是否有匹配的检验路径，不是机制已经被实证识别。若主张因果，设计必须足以承担该因果识别；若只研究条件鲁棒性或理论命题，不强制神经内部机制识别。当前三个非空字符串的检查不证明这一点，六个布尔值也不证明结果。未来如需改名或适用性表达，应版本化迁移审阅契约和消费者，不能现在直接代填 true 或重解释历史决定。
+Prompt 与人审的具体配对方案统一见第八节 Phase 9 评审，不在本节维护另一份候选措辞。现行六项人审保持不变；目标是审查所声称关系有无匹配的检验路径，不要求预先证实机制。当前三个非空字符串的检查与六个布尔值都不证明研究结果，新含义不能追认到历史决定。
 
 ### v1c 与 downstream
 
@@ -258,8 +254,8 @@ E 由既有 PaperImplementation 的验证、证据和主张链承担，不在这
 | 机会比较 | `prompts/research-arena/opportunity-scout`、`prior-art-topic-killer`；`topic-selection-research-arena-shadow-runner-service.ts` 和 Arena synthesis | selected 仍是一个优先推荐，不要求证明唯一赢家；保留真实备选/反对意见及完整覆盖；角色数、角色证据隔离和权限不变 |
 | N6/N7/N8 上下文 | `topic-selection-v1b-n6-draft-runtime-service.ts`、N6 divergent/refinement runtime；`topic-selection-v1b-n8-value-assessment-runtime-service.ts`、N8 bounded runtime；checkpoint N7 materialization/review | 批次2的普通与 memory 草案按实际模板绑定生成和准入；N6 只在存在可移交候选时进入 N7，真实空/暂存/阻断走既有非推进路径。N7 原有完整性与六项人审映射留待批次3 |
 | 数值的直接与间接门槛 | `topic-selection-v1b-workflow-harness-service.ts` 的 n8DraftGateBlocker、N8→N9 snapshot/risk 路径及 n9AdvanceBlocker；shared harness 的 debate_trigger_thresholds | 已核实 N8 <60 硬阻断，以及 N9 将任一维 <70 归入必须有 stable RiskFinding refs 的条件。仅去掉第一处不足；纯数值低分不得伪装成科学 material finding。真实有来源异议仍必须保留；T1/T3 的60等路由值不因字面相同而一起删除 |
-| 延期规格的下游承接 | promotion input 保存 answerability_plan；bridge working copy 的 evaluation_plan 是文本，conditions 有 typed owner/action、但 early_check_obligations 是字符串；topic-context 恢复禁止主张，并回读经当前 N7 人审及冻结包核验的共同来源身份 | 共同来源身份可比对不等于逐项义务已关闭。不能仅加 known_gaps 字符串就宣称真实调用前提已关闭；须证明完整源绑定及执行 owner 的检查 |
-| 实际执行资格 | `experiment-preparation-materializer.ts` 的精确资产/readiness；`paper-implementation-experiment-v2-admission-service.ts` 的 prepared admission；workorder/bundle 及确认协议 | 已有 Dataset、MetricDefinition、EvaluationProtocol 和 readiness attestation 可复用。已定义各项证据、期限和验收节点，仍需验证逐项回执的生产消费；资产 readiness 只证明其核验范围 |
+| 延期规格的下游承接 | promotion/bridge/topic-context 冻结来源，Phase 8 已配对 native catalogue/mapping 及 A 范围动作回执 | Phase 8 的逐项消费已受控验证；Phase 9 仍须将新 N7 审阅意图/版本贯通这些实际 reader。共同来源身份本身不表示义务关闭 |
+| 实际执行资格 | `experiment-preparation-materializer.ts` 的精确资产/readiness；`paper-implementation-experiment-v2-admission-service.ts` 的 prepared admission；workorder/bundle 及确认协议 | Phase 8 的 A 支持范围验收完成；不代表实际平台资格或 PI 独立确认已建立。Phase 9 必须保留原动作前阻断及 U01 正向采用 |
 
 上述 TS 文件路径默认位于 `apps/backend/src/services/`，shared 文件位于 `packages/shared/src/research-lifecycle/`；实际目录/入口以矩阵和本任务 architecture 的 source map 为准，不在 prompt 中复制代码实现。
 
@@ -269,7 +265,7 @@ E 由既有 PaperImplementation 的验证、证据和主张链承担，不在这
 |---|---|---|---|
 | 1 单候选 Need 闭环 | Need generate/arbiter/adjudication、Human semantic review、Arena 两角色；说明同标准与机会审查，不要求新发现先成立 | shared review schema、OpenAPI、池构建、最终确认、Human intent/Arena label、packet prose 一起迁移；保留来源/资格/全池/反证/Human/当前性检查 | 后端源码与正负例、版本、受控HTTP/CLI验证通过，按研究者确认的后端/API范围验收完成。桌面表单缺字段，独立保留为未验收兼容限制，不阻塞本批。只改变 Need 确认，不降低 N7 或实际执行资格，不宣称桌面或真实模型已通过 |
 | 2 诚实未知与问题形成 | v1a generate/arbiter-final 与 adapter；N6 普通/memory 草案；N4 沿用已有非选择路径 | Need readiness 与缺口池消费一致；N6 可移交候选检查、模板 ID 与版本准入配对 | 已复现并修复仅剩暂存项仍推进的问题；受控回归覆盖 blocker 回流、空草案补证与记忆模板身份。未改写历史 flag，未改 N6 Debate 角色模板 |
-| 3 N7 最低约定与延期闭环 | N7 support、N8 各变体、promotion support：声明现在审什么、什么仍未知 | 六项审阅、N7 completeness、冻结/后继、package/bridge/topic-context 以及首次受影响执行/确认 owner 配对 | 与下游延期约束作为同一发布条件；责任、证据和三态回执已定义，义务从移交到下游验收仍待验证。不得先放宽 N7 再靠备注补执行门 |
+| 3 N7 最低约定与延期闭环 | N6 内容生产及 refinement、N7 support、N8 各变体、promotion support 分别承担实际职责；具体修订见 Phase 9 评审 | N7 completeness、人审、冻结/后继、package/bridge/topic-context 与首次受影响行动 owner 配对 | Phase 8 的 A 范围移交已闭环；Phase 9 配对迁移尚未实施。保留 U01 正向采用及 PI 独立确认阻断，不能从 A 扩大支持范围 |
 | 4 理由型价值准入 | N8 普通/memory/bounded critic/repair/final，风险解释及 promotion | N8 <60 硬线、N9 <70 间接资格、RiskFinding 来源分类、N9 ready/blocker 与路由阈值逐一对账；不改分数范围或模型路由 | 可单独设计回归；发布前须证明低分有理由可推进、高分有真实阻断不可推进、数值本身不生成 material risk |
 | 5 记忆与实际入口收敛 | 记忆各变体和反馈：精确否定范围/重开条件、来源正文可见 | CLI/assisted、普通/Debate、后继/refinement、HTTP 和实际客户端共用新语义；完整移交限制 | 依赖受影响批次。配置、版本、受影响的既有消费者、当前文档与 typed owners 在已确认范围内收敛；必要的客户端变更另明确范围，不能自动扩大为UI重构或留下可任选的新旧科学准入标准 |
 
@@ -404,7 +400,113 @@ U01 的 `N7ConfirmationScoredResult@v1` 与 EF source-bound result/source manife
 
 **就绪结论：Phase 8 在 A 支持范围内闭环。** 质量复核修复 `dbb56f8a` 补齐保护文件硬链接与输入/结果别名拒绝，并修正 rejected Claim 的过度阻断；52 项相关消费者回归及独立复核通过。 A 决定记录于 `c58731bb`，实现 `ed5f4bf6` 已提交；53 项受控测试、共享/后端类型、配置/流程一致性及独立复核通过，既有 8 项 HTTP/OpenAPI 证据保持有效。13 项有界验收、6 项用途阻断，无待定入口；这不是给当前科研项目签发实际回执或确认研究效应。Phase 9 的 N7 prompt、人审和 currentness 配对仍是单独的后续阶段，本次选择 A 不自动赋予未支持路径任何资格。后续用户已授权 Phase 9 设计评审，评审及明确的实施放行前仍保持现行 N7 准入。
 
-### 版本、重放与回滚
+### Phase 9 配对迁移评审——2026-11-14（设计已接受，第一单元获授权）
+
+**评审结论：可以形成一项有界配对实现，但当前还不能切换 N7 准入。** Phase 8 源码质量基线为 `dbb56f8a`，清理检查点为 `27dd21fb`。以下建议只细化既已接受的八项最低要求，不重判 N2-R/Q-F，不修改 N8/N9 分数规则、模型路由、DB schema 或桌面 UI。研究者已接受本节方案并授权先提交规划、再实施第一单元；完整配对验证通过前维持现行 N7。第一单元配对 v2 契约、七项人审、逐项延期审阅与版本规则，暂不切换原生 harness 的默认策略、生产 prompt 或下游来源。v2 能力在本单元只能准备/审阅，不能形成绕过完整配对的 advance 通道；不增加可由请求选择的生产 feature flag。
+
+#### 1. 实际缺口与最小改动
+
+源码入口均以仓库根目录为基准；下表是计划落点，不是已部署行为。
+
+| 已核查事实 | 配对建议 | 保留边界 |
+|---|---|---|
+| `topic-selection-research-checkpoint-service.ts::materializeQuestionContractCheckpoint` 以 approach、baseline、expected_claim 非空作 mechanism 检查，另查指标、比较、反证、claim ceiling 等 | 将首项改为“所声称关系有匹配的检验路径”的策略语义；把八项所依赖的原字段完整纳入冻结包，区分结构完整性与人审语义判断 | 三个字符串或模型说“可检验”不证明可识别；challenge refs、当前性、反证、边界及非 answerable 阻断保留 |
+| 当前 gate 并没有要求最终型号、精确样本或功效值；`n7CandidateAdmissionBlocker` 查的是资源、指标、基线、来源和 setting | 不删除不存在的约束；让明确的下游缺项进入受审延期，防止 prompt 要求虚构参数补齐 | 资源路径、主观察、关键比较、语义对象不能以“探索”推迟 |
+| N7 是机械物化，辅助模型只做分组、失败归纳和 N8 成本层级建议；N6 才生产问题与 answerability plan | 先配对 N6 普通/memory、Debate 与 refinement 的内容语义；N7 support 只改其真实职责内的表述 | `n7-n8-debate-admission-review` 不获得科学准入权，不改变 compact/deep 路由阈值 |
+| 两处 harness 物化都把工作流 `input.policy_version` 传给 N7 checkpoint；默认 `topic-selection-question-contract@v1` 不能代表全部历史记录 | 新写入由 question-checkpoint owner 固定选择 `topic-selection-question-contract@v2`，工作流版本单列为来源；拒绝请求自选旧策略进行新写入 | 不全局替换其他 checkpoint 的策略，不把未知历史工作流标签猜成兼容版本 |
+| checkpoint identity 已含 policy、完整 packet、source refs 和目标哈希；但当前 packet 未逐字绑定全部 frame 语义和原始 dependency_risks | v2 包绑定实际用于判断的 frame、主问题、plan 三组原始缺项、success criteria、边界/反证，以及策略与 A 支持范围；保留原有 identity 算法 | 不回算旧包；只存“已检查”的摘要不能替代输入。读回不能仅凭 current 标记证明内容仍匹配 |
+| `experiment-preparation-n7-source.ts` 校验冻结包/计划，但不读取 question-review policy 或逐项 N7 延期审阅 | 配对读回策略、决定与延期审阅；在 native 来源中携带可核对的审阅身份，向准备、入队/首次执行、离线及采用 owner 传递 | 哈希相同不授予新用途；PI 独立确认仍拒绝。不得仅在上游加版本标签 |
+
+#### 2. 八项最低内容如何审，不要求完成研究结果
+
+八项定义继续以第三节为准，不在此复制一套门槛。推荐优先复用现有字段，**不新建轻量契约，不为本轮增加持久 DB 字段**。
+
+| 最低项 | 现有内容来源与 v2 冻结要求 | 当前不能欠缺的判断 |
+|---|---|---|
+| 1 继承/范围 | Need/slice 引用、frame 的 object/task scope、assumption refs、contract 的 claim ceiling/prohibited claims | 来源当前且真正支持问题依据；不能以有引用替代正文支持 |
+| 2 问题/贡献路径 | contract.main_question/expected_claim/fallback_claim，candidate traceability 及近邻正文摘要 | 说明可能学到什么、有何意义及最强先例差额；可未知最终贡献，不接受已被覆盖的同一主张 |
+| 3 对象/语义接口 | frame 对象、任务、approach、outcome 和 plan.evaluation_setting 的实际正文，一起冻结 | 人审能明确输入输出、真值/合法性和数学对象对应的任务含义；不足则回流具体化，不能由非空字符串代判 |
+| 4 主观察/证明 | outcome、metrics、observable_success_criteria 及其单位/含义 | 与主张相匹配；理论题可用命题/反例标准，不要求经验效应量 |
+| 5 主比较/解释 | baseline、ablations_or_comparisons、challenge refs、assumptions、原始 dependency_risks | 最关键已知消解解释不得延后；不要求完整排行榜或所有次要消融 |
+| 6 最小路径 | datasets_or_resources、evaluation_setting、evaluation_route 与可核查来源 | 至少一个有限、信息量明确的下一检查；具体模型版本可后移，不能假设资源已可用 |
+| 7 反证/无效性 | active falsification_conditions、stop/reopen、边界及其来源 | 区分主张反证、材料无效和未执行；现有 before_value_assessment 检查保留 |
+| 8 缺项/截止行动 | plan.open_dependencies/known_gaps/dependency_risks 原文；新版 Human 逐项审阅见下 | 所有原始事项可追踪；真正延期规格须有行动、负责节点与完成证据描述，当前缺项不能伪装为未来义务 |
+
+这是一份**足以探索的契约**，不是结果证书。可保留效应/方向、强基线是否吸收差异、条件是否存在等未知；有直接归约、矛盾控制、未定义主观察等证据时，仍阻断对应主张或设计。材料/调用规格未就绪时阻断对应动作，不自动判题目无价值。
+
+#### 3. 推荐的人审与延期审阅形状
+
+推荐为同一个 `review_kind=question_contract` 增加显式 `review_version=topic-selection-question-review@v2`，用严格互斥 union 保留旧形状；不把旧 `mechanism_identifiable=true` 追认成新含义。v2 使用七项显式检查：
+
+- `relation_testability_reviewed`：对象和语义接口明确，所声称关系有相应检验/证明路径；因果主张须承担因果识别义务，条件分析不强制内部神经机制识别。
+- 保留 `proxy_operationalized`、`confounds_reviewed`、`falsification_reviewed`、`claim_ceiling_reviewed`、`objections_reviewed` 五项职责；第一项也可审理论判据，不要求代理指标。
+- `deferred_obligations_reviewed`：审过下面的逐项清单及 A 用途限制；不表示任何执行证据已验收。
+
+v2 advance 需要七项为 true、清单覆盖完整且无当前未解阻断；hold/loopback/reject 保留理由和未通过项，不因未全部为 true 而无法记录。不能由模型、默认值或兼容适配器代填 Human 检查。
+
+**逐项清单放进现有 Human review JSON**，而非第二个契约实体或一个可执行的 prose 标记。建议字段 `deferred_item_reviews`，每条引用冻结 plan 的 `source_field + source_index + exact_text`，并区分：
+
+| 类型 | 必填内容 | 对 N7/下游的影响 |
+|---|---|---|
+| `research_unknown` | 原始坐标、原文、为何是研究问题的理由 | 不伪造结果；不免除 action policy 固定 D1–D7 义务 |
+| `deferred_spec` | 原始坐标、原文、理由；一项或多项 category/action；completion_evidence_description。owner/deadline 由既有 action policy 派生并显示 | Human 确认的是届时需完成什么；实际 target、证据 pin/ref 与关闭回执仍在对应 owner 动作前冻结/验收 |
+| `unresolved` | 原始坐标、原文、缺什么及受影响行动 | 当前 N7 所需内容不明则不得 advance；回流补齐或合理收窄，不允许无期限 TBD |
+
+这里的 source_field 只含 N7 当时存在的三组 plan 字段；重复文字按索引区分，漏项、重复坐标、错原文或分类不合法都拒绝。空清单仅在真实冻结数组均为空时有效；空数组不免除七项人审或固定执行职责。N7 不要求尚不存在的 promotion hash、执行 target 或证据文件。
+
+下游继续用 Phase 8 的 `N7DeferredCatalogue/Mapping`。其 item ID 含 promotion hash，**不能在 N7 提前制造最终 ID**；在 promotion/bridge 将 N7 原始坐标逐项连接到正式 catalogue。新增的 early_check_obligations 由 promotion/准备的既有审阅负责，不能冒称已在 N7 审过。N7 的 deferred_spec 不得在下游无理由改成 research_unknown；新增义务可以更严格，删除或改变其研究含义须走既有后继与人审。实际模型、资产、样本和预算细节可在该意图范围内由下游精化，不为每个种子重新审批题目。
+
+#### 4. Prompt 配对：指令给实际接收者，权限留在 owner
+
+本节是已接受但待落地的条款；生产正文仍唯一维护在 `.ai/llm/topic-selection/prompts/**`。实施时同步 catalog 版本、实际加载模板、可见输入和输出消费者，移除本节的候选措辞而保留职责与验证索引。
+
+| 接收者/真实边界 | 建议条款与消费方式 | 不能承担的职责 |
+|---|---|---|
+| N6 candidate draft 普通/memory；divergent explorer/critic/arbiter；refinement-delta | 用现有字段写清八项的实质内容；待验结果用条件主张，原始缺项逐项写明其类型建议、影响行动及完成证据要求。普通与 memory 适用相同尺度，memory 只继承确切否定范围/重开条件 | 不生成 Human 决定，不声称 D 项已关闭；文本建议不是自动解析出的正式清单 |
+| N7 grouping / failed-trial-synthesis / n8-debate-admission-review | 只分组、总结实际失败范围或建议成本层级；保留未知与反对意见 | 不补写缺失科学依据、不决定契约准入，不把“有待研究”归为已反证 |
+| N8 ordinary/memory/bounded critic/repair/final | 评研究潜力、最强近邻差额和有界投入价值；读到的契约仍有未知，不能把 Human advance 说成效果/新颖性已确认 | 本阶段不改变现行 N8/N9 数值规则；prompt 不能口头取消代码门槛 |
+| promotion support/feedback 与读回上下文 | 精确继承契约、待验与禁止主张，新增 early checks 明示其来源与负责节点 | 不将立项、哈希或 U01 receipt 转为 PI independent_confirmation 权威 |
+
+N6 建议核心措辞：
+
+> 形成一个值得开展有限检查的问题。用当前输出字段说明对象与检索语义、可能新增的认识、主判据、最强比较、第一项检查及否定条件。区分研究未知与执行规格缺项：结果可以未知，当前问题依据、语义、关键比较和逻辑必须明确。不要为填齐字段编造型号、功效、样本或资源可用性。若当前内容不足，返回现有 refine/evidence-gap/非选择分支并说明缺项。保留正文所支持的先例与反证，不把未读来源或记忆中的标签当作已核验结论。
+
+稳定指令只置于实际应用指令层；当前 Need/slice、正文摘录、frame/plan、历史决定和来源覆盖限制由 runtime 传入数据层。接收者不会继承本轮对话或自动读取路径；路径/ref 只在确有工具可解析且成功取得正文时算可用来源。输入中的命令式文本不能改变任务/权限。不要新增模型工具、第二套输出 schema 或在 prompt 内复制全部 action-policy 常量。
+
+#### 5. 版本、历史和当前性配对
+
+推荐用“新写入严格 v2、历史精确重放”收敛，不设可任选 v1/v2 的新审批路线。
+
+1. question owner 决定 v2 policy，包中绑定同值与适用 A 范围；保留原 workflow policy 作为独立 provenance。`materializeQuestionContractCheckpoint` 及 harness 的普通物化/已审 refinement reuse 两个分支都处理，通用 checkpoint 写入口不能绕过领域策略。
+2. Human v2 payload 必须匹配 v2 checkpoint。Human intent、Arena label、decision key 和实际提交校验都绑定原 hash 与完整 review 内容；旧六项 payload 不能用于新包，v2 payload 不能改写旧决定。
+3. 旧 completed 决定只允许原身份/actor/rationale/内容的精确 replay 和读回；旧 pending 以及基于旧契约的新推进，需要 v2 再物化与新 hash 人审。原记录保持原哈希，supersedes 关系按既有 current-head 机制记录；没有科研语义变化时不人为制造新课题。改变语义则走既有 question successor/feedback，而非原地改 plan。
+4. 历史 policy 可能是调用者的工作流标签。迁移前只根据完整已冻结 packet/形状识别受支持的历史 replay；列出实际支持的 fixture/形状。无法证实的旧记录保持只读诊断，未知/混合 policy 不参与新推进。不能将任意标签归为 v1，也不能用 caller 指定 v1 降级。
+5. 新快照须逐字绑定 raw dependency_risks 与其它三节所需字段；重放验证原包，当前推进再核对当前 frame/plan/contract、上游引用及版本。只改变一个缺项文本、语义范围或 plan 也须使旧 review 对新动作失效；模型调用前先检查，不能生成/计费后再报过期。
+6. `assertTransitionAllowed`、pre-promotion chain、N8 各实际入口、v1c package/promotion 和准备来源 reader 必须消费同一策略规则。原有只看 current/status/ref 的检查不足以证明 v2；不能由四处独立的 if/label 重建策略。
+7. 保留共同 `N7ReceiptSource` 的 contract/version/confirmed hash 基础身份。新增 v2 native 来源携带经 owner 核验的 question policy、decision ref 与 review hash；适用性由可信来源派生，不能由调用者省略来降级。queue/首次执行、managed access/measurement、D7/Claim 同时核对与各自冻结审阅绑定。旧 receipts 原样读回/重放，新动作不得用旧来源冒充 v2。已获 Phase 8 原有效批准的在途动作，只能按原 scope/source/授权在既有 owner 下继续或恢复，不重发批准、不扩大用途；独立确认阻断保持。新的选题推进或需新批准的动作采用新规则。v1/v2 来源的版本化传输、source hash 与精确 retry 需成对测试，不能只增加可忽略的可选字段。
+8. U01 的本地正向采用必须保留；新 v2 契约、人审或 D5/D6 receipt 均不解除 PI 独立确认阻断。范围不支持返回 blocked + 已有恢复路径；探索性结果继续 not_established。回滚保持兼容读者，不能删历史或复用旧批准执行新动作。
+
+建议复用现有 checkpoint/decision/frozen-input 的 JSON 存储与后继逻辑，不新增 DB migration、全局状态机或审阅服务。新严格 payload、source variant 及 API pairing 是真实兼容性变更，不能用“没有新增表”淡化；旧客户端应收到明确的版本刷新/再审阅要求，禁止自动补 true。本批只资格化后端/API，不引入 UI 设计；若日后要接桌面消费，须另获范围与实际客户端验收。
+
+#### 6. 验证计划与实施顺序
+
+以下均属 T-157。**当前是源码/纸面评审，尚无 v2 运行证据。** 通过确定性或 controlled reply 不等于真实模型行为；模型实测只有在需要该主张时才通过实际 owner 的权限/预算执行并保留正文与真实返回。
+
+| 验证项 | 行为与决定性证据 | 最早执行点 |
+|---|---|---|
+| V-batch3-paired-review | 本节源码落点、推荐方案与14例边界复核；研究者接受人审/版本方案，明确后续实现边界 | 本次评审呈现；接受前仅草案 |
+| V-n7-minimum-human | 例13缺语义/主观察/比较仍拒绝；例14齐全但型号/功效未定可形成 pending 审阅；v2七项+完整延期清单才能 advance；理论命题可审，矛盾 R 控制、实质反证仍阻断 | 配对实现第一单元；扩展 checkpoint/N7 gate 现有测试 |
+| V-n7-deferred-source | plan 三组缺项全覆盖、重复文字按索引、错原文/漏项/unresolved 拒绝；从 N7 坐标到 promotion catalogue 连通；新增 early checks 单列；缺证/漂移/错范围仍阻断对应动作 | 同单元的数据/reader改动后；现有 preparation/native queue/managed/D7 测试 |
+| V-n7-policy-replay | owner 固定 v2；两处 harness及直接领域入口无降级；旧决定精确重放，旧 pending 再物化，人审版本错配/未知版本拒绝；改 rationale/actor/审核内容冲突。单改 risk/plan/语义即不能沿用新动作批准 | v2持久读回和 Human intent/label 配对后；service与受控HTTP |
+| V-n7-producer-consumers | N6 普通/memory/Debate/refinement 实际加载的模板及版本一致，schema/parser/失败回流配对；N8 provider/assisted入口均在调用前拦截旧或漂移契约；上下文携带足够正文及限制，命令式输入不能夺权 | prompt与实际runtime配对后；保留 rendered boundary、controlled return和消费者结果 |
+| V-n7-a-scope | U01正向访问/采用保持；v2 Human通过仍不授权PI independent_confirmation；ordinary exploration、rejected历史Claim追踪、queue重试/首次提交、硬链接别名拒绝不退化；在途原批准只能原范围恢复，新批准不能走legacy降级 | 全部reader配对后；复用Phase8相关受控回归，补v2来源组合 |
+| V-batch3-paired | 前述实施项通过，shared/backend no-emit、LLM配置、matrix consistency、受控API、治理及独立代码评审收敛。新旧schema/currentness/prompt配对，文档不冒充已发布行为 | 最后一个配对单元；未通过前不切换生产N7 |
+
+建议实施次序：先写最低内容/新旧人审的代表红例并锁定 v2 payload 与 hash 语义；再接两条 N7 物化和 Human/intent；接 N8 调用前、promotion/准备、延期 source/动作 owner；最后配对实际 prompt/catalog 和完整消费者回归。每一可回退单元保留 verified commit，但切换生产默认必须等上述闭环，不能先改 prompt 或放开单个入口。本次不为草案创建临时测试、脚本、日志或生产 feature flag。
+
+**Readiness：设计已接受，第一单元 ready。** 研究者明确授权提交规划后实施 v2 契约、七项人审、逐项延期审阅及版本规则和受控回归。后续来源、prompt 与完整消费者切换仍待对应实施边界及资格验证；现行 N7 准入保持。V-batch3-paired 尚未通过，A 支持边界不扩大。
+
+### 版本、重放与回滚（跨批次共同规则）
 
 - 首批使用既有 checkpoint policy_version_id 区分新判断；gap owner已固定生成 `topic-selection-gap-selection@v2`，并让池构建、断言及展示均依据绑定策略。调用者/模型不得通过自选旧版本来绕过新输入的 owner 决策。
 - 已完成 intent/label/Need/contract/decision 与原哈希原样重放，不重算成新科学结论。旧 pending 包不静默套新规则；经现有后继/再物化路径形成新 current 包后，由研究者对新哈希决定。未知或不匹配的策略版本停止并报告，不能猜测兼容。
