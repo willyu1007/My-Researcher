@@ -5,9 +5,9 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 8, verified worktree implementation of U06 Claim boundary/replay and I01→E01 first-submit acceptance. The inventory has 13 bounded accepted groups, three pending positive-adoption edges and three deliberately blocked groups. No-upgrade guards are verified; original positive adoption closure remains open.
-- Next step: Researcher chooses process-authority route A (supported local confirmation plus blocked PI confirmation) or B (new authoritative managed-to-scientific source ingress). Complete/checkpoint the selected contract before Phase 8 closeout; Phase 9 is not authorized.
-- Blocker: The original positive confirmation/access/actual-ledger inheritance requirement cannot be satisfied by the current U01 and EF result formats/ingress. IDs/hashes or a post-collection sidecar cannot establish original protected-byte access. Kickoff is pending; route-dependent implementation and final Phase 8 acceptance pause. Verified worktree changes remain uncommitted until readiness is restored.
+- Current phase: Phase 8 A closeout. The researcher selected the supported-scope outcome: local managed confirmation adoption remains accepted; PI independent-confirmation use remains blocked. All 19 groups have a disposition (13 bounded accepted, six blocked for the specified unsupported use); source/receipt and non-upgrade checks are controlled.
+- Next step: Commit the verified A implementation, complete independent A/readiness reconciliation, and record Phase 8 closure without starting Phase 9.
+- Blocker: None within the accepted A scope. Positive U01→EF scientific conversion is excluded, not proved; new independent-confirmation use cannot be unlocked by hashes or later sidecars. Current N7 admission remains unchanged.
 
 ## Done when
 - [x] A1: One valid independent task identity and clear T-155 relationship exist; target-process rules have one maintained location.
@@ -19,4 +19,5 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 - [x] A7: Prompt/catalog, shared/API, checkpoint/intent/label consumers and runtime documentation agree; exact historical decisions/retries remain protected with fail-closed policy handling.
 - [x] A8: Relevant deterministic/controlled-HTTP, type/configuration/governance evidence establishes the implemented backend/API boundary. The researcher excludes UI design and shipping-client acceptance; the desktop omission is recorded as unqualified, not passed, with no provider/fee execution.
 - [x] A9: Batch2 preserves Need grounding blockers, prevents empty N6 handoff, and binds both draft variants to their actual templates; see V-batch2-qualification.
-- [ ] A10: Batch3 downstream paths enforce source-bound deferred obligations before affected actions, and N7 pairs any admission change with that proven enforcement.
+- [ ] A10: Phase 8 A closes every inventoried action within the supported scope: source-bound receipts for supported actions, explicit unsupported confirmation blocks, ordinary exploration/recovery and immutable history preserved; local confirmation adoption remains positive, PI confirmation conversion is excluded rather than claimed.
+- [ ] A11: Phase 9 pairs any N7 admission/prompt/Human/currentness changes with the proven supported downstream scope and retained API/replay evidence; current N7 admission remains unchanged until that separately authorized unit.
