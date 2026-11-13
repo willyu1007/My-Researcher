@@ -8,6 +8,7 @@ import { ExperimentPreparationMaterializer } from './services/experiment-prepara
 import { PrismaExperimentPreparationRepository } from './repositories/prisma/prisma-experiment-preparation-repository.js';
 import { registerExperimentPreparationRoutes } from './routes/experiment-preparation-routes.js';
 import { AppError } from './errors/app-error.js';
+import { readN7ManagedReceiptByReference } from './services/n7-offline-access-service.js';
 import { InMemoryExperimentFoundationExecutionBundleV2Repository } from './repositories/in-memory-experiment-foundation-execution-bundle-v2-repository.js';
 import { ExperimentFoundationAssetAuthoringV2Controller } from './controllers/experiment-foundation-asset-authoring-v2-controller.js';
 import { registerExperimentFoundationAssetAuthoringV2Routes } from './routes/experiment-foundation-asset-authoring-v2-routes.js';
@@ -951,6 +952,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     new ExperimentFoundationRealProviderIntakeV2Service({
       repository: experimentFoundationExecutionV2Repository,
       canStartSource: canStartPreparationSource,
+      n7QueueReview: { confirmations: paperImplementationHumanConfirmationRepository,
+        readManagedReceipt: async (ref) => {
+          const journal = process.env.N7_MANAGED_ACCESS_JOURNAL;
+          if (!journal) throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Managed N7 evidence owner is unavailable.',
+            { reason_code: 'N7_DEFERRED_EVIDENCE_UNVERIFIED' });
+          return readN7ManagedReceiptByReference(journal, ref);
+        } },
       cycleClosureLookup: paperImplementationValidationCycleClosureV2Repository,
       executionBundleResolver: experimentFoundationV2ExecutionBundleResolver ?? {
         resolveActiveReadyExact: unavailableRealProviderDependency,

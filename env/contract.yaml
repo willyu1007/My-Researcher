@@ -110,6 +110,11 @@ variables:
     default: artifacts/experiment-foundation-local-execution
     scopes: [dev]
     description: LocalScript execution root for experiment-foundation smoke runs; all working directories and outputs must stay inside this root.
+  N7_MANAGED_ACCESS_JOURNAL:
+    type: string
+    required: false
+    scopes: [dev]
+    description: Absolute path to the trusted managed N7 access journal shared by the offline CLI and queue evidence reader. Unset or invalid means due D2/D4 queue evidence is unavailable; caller-supplied paths are never used.
   EXPERIMENT_FOUNDATION_LOCAL_EXECUTION_ENABLED:
     type: enum
     enum: ['true', 'false']

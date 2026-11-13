@@ -2135,6 +2135,13 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
   const staleClaimMapping = await post(claimUrl, { ...claimRequest, boundary: { ...claimRequest.boundary,
     n7_deferred_mapping: { schema_version: 'n7_deferred_mapping@v1', catalogue_hash: 'old-catalogue', entries: [] } } }, 409);
   assert.equal(staleClaimMapping.json().error.details.reason_code, 'N7_DEFERRED_MAPPING_SOURCE_DRIFT');
+  await post(claimUrl, { ...claimRequest, boundary: { ...claimRequest.boundary, n7_deferred_mapping: {
+    schema_version: 'n7_deferred_mapping@v1', catalogue_hash: deferredCatalogue.catalogue_hash,
+    entries: deferredCatalogue.items.map((item: { item_id: string }) => ({ item_id: item.item_id, disposition: 'deferred_spec',
+      rationale: 'Transport must preserve this complete binding before later evidence checks.', bindings: [{ category: 'D7',
+        action: 'claim_expansion', target_ref: { ref_type: 'claim_candidate', ref_id: claimRequest.claim_candidate_id,
+          title_card_id: bundle.title_card_id }, required_evidence_refs: claimRequest.support_refs }] })),
+  } } }, 404); // The missing TraceManifest is the next owner check after an intact mapping.
   assertStatus(await app.inject({ method: 'GET', url: `${claimUrl}/${claimRequest.claim_candidate_id}` }), 404);
 
   replies.push(({ context_packet: p }: { context_packet: Record<string, unknown> }) => ({

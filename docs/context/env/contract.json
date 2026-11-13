@@ -559,6 +559,25 @@
       "state": "active",
       "type": "enum"
     },
+    "N7_MANAGED_ACCESS_JOURNAL": {
+      "default": null,
+      "deprecate_after": null,
+      "description": "Absolute path to the trusted managed N7 access journal shared by the offline CLI and queue evidence reader. Unset or invalid means due D2/D4 queue evidence is unavailable; caller-supplied paths are never used.",
+      "legacy": {
+        "deprecated": false,
+        "replaced_by": null
+      },
+      "migration": null,
+      "replacement": null,
+      "required": false,
+      "scopes": [
+        "dev"
+      ],
+      "secret": false,
+      "secret_ref": null,
+      "state": "active",
+      "type": "string"
+    },
     "OPENAI_API_KEY": {
       "default": null,
       "deprecate_after": null,

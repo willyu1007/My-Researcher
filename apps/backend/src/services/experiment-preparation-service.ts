@@ -28,12 +28,12 @@ interface Options {
 export async function verifyHostedPreparationSource<T extends Pick<ExperimentPreparationReceipt,
   'completed_revision_id' | 'completed_branch_id' | 'confirmation_record_id' | 'branch_key'> & {
     preview: Pick<ExperimentPreparationPreview, 'preview_hash' | 'source_hash'>;
-  }>(
+  }, S extends N7ReceiptSource = N7ReceiptSource>(
   input: { branchId: string; revisionId: string; binding?: ExperimentPreparationBinding },
   read: (id: string) => Promise<T>,
-  revalidate: (receipt: T) => Promise<void | N7ReceiptSource>,
+  revalidate: (receipt: T) => Promise<void | S>,
   currentRevision: (branchKey: string) => Promise<string | null | undefined>,
-): Promise<boolean | N7ReceiptSource> {
+): Promise<boolean | (S & { preparation_id: string; preparation_source_hash: string })> {
   const { binding } = input;
   if (!binding) return false;
   try {
@@ -43,7 +43,7 @@ export async function verifyHostedPreparationSource<T extends Pick<ExperimentPre
       || binding.source_hash !== receipt.preview.source_hash) return false;
     const source = await revalidate(receipt);
     if (await currentRevision(receipt.branch_key) !== input.revisionId) return false;
-    return source ? { contract: source.contract, confirmed_snapshot_hash: source.confirmed_snapshot_hash } : true;
+    return source ? { ...source, preparation_id: binding.preparation_id, preparation_source_hash: binding.source_hash } : true;
   } catch (error) {
     if (error instanceof AppError) return false;
     throw error;

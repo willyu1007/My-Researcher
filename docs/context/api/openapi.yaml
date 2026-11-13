@@ -1350,6 +1350,15 @@ paths:
         Requires the exact current head acknowledgement, an active exact ExecutionBundle revision, and
         the default-off real-provider intake capability. Provider payloads are server-materialized and
         redacted; provisional outputs are diagnostic-only and cannot become scientific evidence.
+        Nonempty native N7 catalogues require n7_deferred_review under an exact existing Human
+        work_order_admission record. The review binds Run manifest, business key, complete catalogue,
+        preparation source, mapping and budget authority. D1/D3 use exact configuration/authorization
+        refs; D2/D4 require original managed receipts from the trusted configured journal and same
+        preparation source. Source, evidence and review are rechecked before consuming approval and
+        queueing. Exact-key replay returns original history without current reapproval; changing or
+        omitting the recorded native review conflicts. A post-consumption transaction failure may
+        require a new confirmation before retry. This is queue acceptance, not first execution or
+        confirmatory access qualification.
       tags: [experiment-foundation-execution-v2]
       parameters:
         - name: run_id
@@ -9694,7 +9703,7 @@ components:
         target_ref:
           $ref: '#/components/schemas/TopicSelectionFunctionalRef'
         required_evidence:
-          description: Actual file pins for managed local actions; not read by the Claim HTTP action.
+          description: Actual file pins for managed local actions; not read by queue or Claim HTTP actions.
           type: array
           minItems: 1
           items:
@@ -9705,7 +9714,7 @@ components:
               path: {type: string, minLength: 1, pattern: '\S'}
               sha256: {type: string, pattern: '^[a-f0-9]{64}$'}
         required_evidence_refs:
-          description: Project evidence references for Claim actions; consumer verifies exact closed evidence rather than trusting caller metadata.
+          description: Authority references for queue or Claim actions; each consumer verifies the exact owner result rather than trusting caller metadata.
           type: array
           minItems: 1
           items:
@@ -9721,25 +9730,26 @@ components:
         entries:
           type: array
           items:
+            type: object
+            additionalProperties: false
+            required: [item_id, rationale, disposition]
+            properties:
+              item_id: {type: string, minLength: 1, pattern: '\S'}
+              rationale: {type: string, minLength: 1, pattern: '\S'}
+              disposition: {enum: [deferred_spec, research_unknown, unresolved]}
+              bindings:
+                type: array
+                minItems: 1
+                items:
+                  $ref: '#/components/schemas/N7DeferredBinding'
             oneOf:
               - type: object
-                additionalProperties: false
-                required: [item_id, rationale, disposition, bindings]
+                required: [bindings]
                 properties:
-                  item_id: {type: string, minLength: 1, pattern: '\S'}
-                  rationale: {type: string, minLength: 1, pattern: '\S'}
                   disposition: {const: deferred_spec}
-                  bindings:
-                    type: array
-                    minItems: 1
-                    items:
-                      $ref: '#/components/schemas/N7DeferredBinding'
               - type: object
-                additionalProperties: false
-                required: [item_id, rationale, disposition]
+                not: {type: object, required: [bindings]}
                 properties:
-                  item_id: {type: string, minLength: 1, pattern: '\S'}
-                  rationale: {type: string, minLength: 1, pattern: '\S'}
                   disposition: {enum: [research_unknown, unresolved]}
 
     PaperImplementationClaimBoundary:
@@ -23069,6 +23079,8 @@ components:
       required:
         - business_idempotency_key
       properties:
+        n7_deferred_review:
+          $ref: '#/components/schemas/N7QueueDeferredReview'
         business_idempotency_key:
           type: string
           minLength: 1
@@ -23104,7 +23116,7 @@ components:
           anyOf:
             - $ref: '#/components/schemas/N7ReceiptSource'
             - type: 'null'
-        category: { enum: [D1, D3, D7] }
+        category: { enum: [D1, D2, D3, D4, D7] }
         owner: { enum: [execution_intake, claim_boundary] }
         action: { enum: [queue_execution, claim_expansion] }
         target_ref:
@@ -23116,11 +23128,61 @@ components:
           items:
             $ref: '#/components/schemas/TopicSelectionFunctionalRef'
 
+    N7QueueNativeSource:
+      type: object
+      required: [contract, confirmed_snapshot_hash, promotion_snapshot_hash, answerability_plan_id, preparation_id, preparation_source_hash, deferred]
+      properties:
+        contract:
+          type: object
+          additionalProperties: false
+          required: [ref_id, version_id]
+          properties:
+            ref_id: {type: string, minLength: 1}
+            version_id: {type: string, minLength: 1}
+        confirmed_snapshot_hash: {type: string, minLength: 1}
+        promotion_snapshot_hash: {type: string, minLength: 1, pattern: '\S'}
+        answerability_plan_id: {type: string, minLength: 1, pattern: '\S'}
+        preparation_id: {type: string, minLength: 1, pattern: '\S'}
+        preparation_source_hash: {type: string, minLength: 1, pattern: '\S'}
+        deferred:
+          type: object
+          additionalProperties: false
+          required: [open_dependencies, known_gaps, dependency_risks, early_check_obligations]
+          properties:
+            open_dependencies: {type: array, items: {type: string, minLength: 1, pattern: '\S'}}
+            known_gaps: {type: array, items: {type: string, minLength: 1, pattern: '\S'}}
+            dependency_risks: {type: array, items: {type: string, minLength: 1, pattern: '\S'}}
+            early_check_obligations: {type: array, items: {type: string, minLength: 1, pattern: '\S'}}
+
+    N7QueueDeferredReview:
+      type: object
+      additionalProperties: false
+      required: [mapping, confirmation_record_id]
+      properties:
+        mapping:
+          $ref: '#/components/schemas/N7DeferredMapping'
+        confirmation_record_id: {type: string, minLength: 1, pattern: '\S'}
+
+    N7QueueNativeSnapshot:
+      type: object
+      additionalProperties: false
+      required: [source, review, authorization_ref, reviewed_hash]
+      properties:
+        source:
+          $ref: '#/components/schemas/N7QueueNativeSource'
+        review:
+          $ref: '#/components/schemas/N7QueueDeferredReview'
+        authorization_ref:
+          $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+        reviewed_hash: {type: string, minLength: 1, pattern: '\S'}
+
     N7QueueReceiptSnapshot:
       type: object
       additionalProperties: false
       required: [schema_version, run_id, run_manifest_hash, business_idempotency_key, receipts, receipt_ref]
       properties:
+        native_review:
+          $ref: '#/components/schemas/N7QueueNativeSnapshot'
         schema_version: {const: 'n7_queue_receipt_snapshot@v1'}
         run_id: {type: string, minLength: 1}
         run_manifest_hash: {type: string, minLength: 1}
@@ -23128,7 +23190,7 @@ components:
         receipts:
           type: array
           minItems: 2
-          maxItems: 2
+          maxItems: 4
           items:
             $ref: '#/components/schemas/N7ActionObligationReceipt'
         receipt_ref:
@@ -23143,7 +23205,7 @@ components:
           description: Original event-bound queue receipt on fresh admission or exact known-command replay. Replay issues no new acceptance and still requires the existing intake switch and Run prerequisites.
           $ref: '#/components/schemas/N7QueueReceiptSnapshot'
         obligation_receipts:
-          description: D1 execution tuple and D3 budget reservation receipts for fresh N7-bound queue admission.
+          description: D1 execution tuple and D3 budget reservation receipts for fresh N7-bound queue admission, plus applicable native D2/D4 receipts. History returns recorded_obligation_receipt instead of minting fresh acceptance.
           type: array
           items:
             $ref: '#/components/schemas/N7ActionObligationReceipt'

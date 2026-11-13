@@ -1,5 +1,14 @@
 import { matchesN7ReceiptSource, type N7ActionObligationReceipt, type N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
-import { createN7QueueReceiptSnapshot, readN7QueueReceiptSnapshot } from './n7-queue-receipt-snapshot.js';
+import type { N7ManagedReceiptSnapshot } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
+import type { N7QueueDeferredReview, N7QueueNativeSnapshot } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
+import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
+import type { PaperImplementationHumanConfirmationRepository } from '../repositories/paper-implementation-human-confirmation.repository.js';
+import { createN7DeferredCatalogue, reviewN7DeferredMapping } from './n7-deferred-obligation-service.js';
+import { AppError } from '../errors/app-error.js';
+import { createN7QueueReceiptSnapshot, readN7QueueReceiptSnapshot, readN7QueueNativeSource,
+  n7QueueAuthorizationRef, hashN7QueueReview } from './n7-queue-receipt-snapshot.js';
+import { stableStringify } from './literature-content-processing-utils.js';
+import { consumeHumanConfirmation } from './paper-implementation-governance-gate-refs.js';
 import { ExperimentFoundationHfJobsErrorV1 } from './experiment-foundation-hf-jobs-error-v1.js';
 import { ExperimentFoundationExecutionBundleV2ConstraintError } from '../repositories/experiment-foundation-execution-bundle-v2.repository.js';
 import { evaluateExecutionAuthorizationAdmissionV2 } from './experiment-foundation-execution-authorization-v2-admission.js';
@@ -67,6 +76,8 @@ export interface ExperimentFoundationRealProviderIntakeV2ServiceOptions {
   ) => Promise<HfJobsRealProviderProfileV1>;
   intakeEnabled: () => boolean;
   canStartSource?: (input: { implementation_project_id: string; validation_cycle_id: string; branch_id: string; work_order_revision_id: string }) => Promise<boolean | N7ReceiptSource>;
+  n7QueueReview?: { confirmations: PaperImplementationHumanConfirmationRepository;
+    readManagedReceipt?: (ref: TopicSelectionFunctionalRef) => Promise<N7ManagedReceiptSnapshot> };
   /** Gates attempt controls (cancel); default off. Independent of intake so running jobs stay stoppable. */
   controlEnabled?: () => boolean;
   payloadService?: ExperimentFoundationHfJobsPayloadV1Service;
@@ -106,6 +117,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
   private readonly executionBundleResolver: ExperimentFoundationRealProviderExecutionBundleResolverV2;
   private readonly profileResolver: ExperimentFoundationRealProviderIntakeV2ServiceOptions['profileResolver'];
   private readonly canStartSource: ExperimentFoundationRealProviderIntakeV2ServiceOptions['canStartSource'];
+  private readonly n7QueueReview: ExperimentFoundationRealProviderIntakeV2ServiceOptions['n7QueueReview'];
   private readonly intakeEnabled: () => boolean;
   private readonly controlEnabled: () => boolean;
   private readonly payloadService: ExperimentFoundationHfJobsPayloadV1Service;
@@ -122,6 +134,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     this.profileResolver = options.profileResolver;
     this.intakeEnabled = options.intakeEnabled;
     this.canStartSource = options.canStartSource;
+    this.n7QueueReview = options.n7QueueReview;
     this.controlEnabled = options.controlEnabled ?? (() => false);
     this.payloadService = options.payloadService
       ?? new ExperimentFoundationHfJobsPayloadV1Service();
@@ -136,7 +149,10 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       const prerequisite = await this.repository.resolveRealProviderRunPrerequisite(runId);
       if (!prerequisite) throw intakeError('EXECUTION_SCOPE_DRIFT', 'Exact Run prerequisite missing.');
       assertExactPrerequisite(prerequisite);
-      await this.assertSource(prerequisite);
+      const source = await this.assertSource(prerequisite);
+      if (this.n7QueueReview && createN7DeferredCatalogue(readN7QueueNativeSource(source)).items.length) {
+        return { available: false, reason_code: 'N7_QUEUE_REVIEW_REQUIRED' };
+      }
       if (await this.cycleClosureLookup.isCycleClosed(prerequisite.validation_cycle_id)) throw intakeError('EXECUTION_ATTEMPT_STATE_CONFLICT', 'Cycle closed.');
       const ref = prerequisite.cells[0]!.task_spec.execution_bundle;
       await this.executionBundleResolver.resolveActiveReadyExact({ execution_bundle_revision_id: ref.execution_bundle_revision_id, content_hash: ref.content_hash });
@@ -160,6 +176,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       }
       return { available: true, reason_code: null };
     } catch (error) {
+      if (error instanceof AppError && typeof error.details?.reason_code === 'string') return { available: false, reason_code: error.details.reason_code };
       if (error instanceof ExperimentFoundationExecutionBundleV2ConstraintError || error instanceof ExperimentFoundationRealProviderIntakeV2Error || error instanceof ExperimentFoundationExecutionV2ConstraintError
         || error instanceof ExperimentFoundationExecutionAuthorizationV2RepositoryConstraintError) return { available: false, reason_code: error.reasonCode };
       throw error;
@@ -173,7 +190,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     const target = { ref_type: 'experiment_run', ref_id: runId };
     const obligationId = (category: 'D1' | 'D3') => `n7:queue_execution:${encodeURIComponent(runId)}:${category}`;
     try {
-      const outcome = await this.start(runId, request.business_idempotency_key);
+      const outcome = await this.start(runId, request.business_idempotency_key, request.n7_deferred_review);
       const run = outcome.prerequisite.run;
       const response: StartRealProviderExecutionV2Response = {
         run_id: run.run_id,
@@ -262,11 +279,13 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
   async start(
     runId: string,
     businessIdempotencyKey: string,
+    deferredReview?: N7QueueDeferredReview,
   ): Promise<ExperimentFoundationExecutionV2StartOutcome<
     ExperimentFoundationRealProviderExecutionV2Prerequisite
   >> {
     assertId(runId, 'run_id');
     assertId(businessIdempotencyKey, 'business_idempotency_key');
+    deferredReview = deferredReview ? structuredClone(deferredReview) : undefined;
     // This check is intentionally first: capability-off performs zero
     // repository writes, prerequisite reads, bundle reads, or provider calls.
     if (!this.intakeEnabled()) {
@@ -279,7 +298,14 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       runId,
       businessIdempotencyKey,
     );
-    if (replay) return replay;
+    if (replay) {
+      const snapshot = readN7QueueReceiptSnapshot(replay, businessIdempotencyKey);
+      if (stableStringify(snapshot?.native_review?.review ?? null) !== stableStringify(deferredReview ?? null)) {
+        throw new AppError(409, 'VERSION_CONFLICT', 'The queue business key belongs to another reviewed request.',
+          { reason_code: 'N7_QUEUE_REPLAY_CONFLICT' });
+      }
+      return replay;
+    }
 
     const prerequisite = await this.repository.resolveRealProviderRunPrerequisite(runId);
     if (!prerequisite) {
@@ -290,6 +316,15 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     }
     assertExactPrerequisite(prerequisite);
     const n7Source = await this.assertSource(prerequisite);
+    if (!this.n7QueueReview && (deferredReview || (n7Source && 'deferred' in n7Source))) throw new AppError(422,
+      'GATE_CONSTRAINT_FAILED', 'Native queue review owner is unavailable.', { reason_code: 'N7_QUEUE_REVIEW_UNAVAILABLE' });
+    if (this.n7QueueReview) {
+      const catalogue = createN7DeferredCatalogue(readN7QueueNativeSource(n7Source));
+      const review = reviewN7DeferredMapping(catalogue, deferredReview?.mapping, 'queue_execution',
+        { ref_type: 'experiment_run', ref_id: runId, version_id: prerequisite.run.run_manifest_hash }, 'release');
+      if (review.status !== 'complete') throw new AppError(422, 'GATE_CONSTRAINT_FAILED',
+        'Native queue obligations require a complete current mapping.', { reason_code: review.reason_code, deferred_mapping_review: review });
+    }
     if (await this.cycleClosureLookup.isCycleClosed(prerequisite.validation_cycle_id)) {
       throw intakeError(
         'EXECUTION_ATTEMPT_STATE_CONFLICT',
@@ -307,6 +342,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       'Intake requires exactly one non-revoked HF Jobs execution authorization.');
     }
     const authorization = authorizations[0]!;
+    const native = await this.reviewNativeQueue(prerequisite, n7Source, businessIdempotencyKey, deferredReview, authorization);
     const exactBundleRef = prerequisite.cells[0]!.task_spec.execution_bundle;
     const frozenBundle = await this.executionBundleResolver.resolveActiveReadyExact({
       execution_bundle_revision_id: exactBundleRef.execution_bundle_revision_id,
@@ -325,6 +361,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         readiness_attestation_hash: prerequisite.readiness.readiness_attestation_hash,
         execution_bundle: exactBundleRef,
         provider_profile_schema: 'HfJobsRealProviderProfile@v1',
+        ...(native ? { n7_deferred_review: native.review, n7_reviewed_hash: native.reviewed_hash } : {}),
       },
     );
     const existing = await this.repository.listRunAttempts(runId);
@@ -456,16 +493,32 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       if (n7Source && !matchesN7ReceiptSource(latestSource, n7Source)) {
         throw intakeError('EXECUTION_SCOPE_DRIFT', 'N7 source changed before queue admission.');
       }
+      if (this.n7QueueReview && stableStringify(readN7QueueNativeSource(latestSource)) !== stableStringify(readN7QueueNativeSource(n7Source))) {
+        throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Native preparation source changed before queue admission.', { reason_code: 'N7_SOURCE_DRIFT' });
+      }
+      if (native) {
+        const current = (await this.authorizationRepository.listByImplementationProject(prerequisite.implementation_project_id))
+          .find((item) => item.authorization.authorization_id === authorization.authorization_id)?.authorization;
+        if (!current || stableStringify(n7QueueAuthorizationRef(current)) !== stableStringify(native.authorization_ref)) {
+          throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Reviewed budget authority changed.', { reason_code: 'N7_QUEUE_REVIEW_DRIFT' });
+        }
+        await this.reviewNativeQueue(prerequisite, latestSource, businessIdempotencyKey, deferredReview, current);
+      }
       if (n7Source) {
         const first = events[0]!;
         events[0] = createExecutionAttemptEventV2Record({
           id: first.id, attempt: attempts[0]!, sequence: 1, eventType: 'created', priorState: null,
           nextState: 'prepared', commandId: null, reasonCode: null, observedProviderState: null,
           occurredAt: first.occurred_at,
-          n7QueueReceipt: createN7QueueReceiptSnapshot({ prerequisite, payloads, attempts }, n7Source,
-            businessIdempotencyKey, first.occurred_at),
+          n7QueueReceipt: createN7QueueReceiptSnapshot({ prerequisite, payloads, attempts },
+            { contract: n7Source.contract, confirmed_snapshot_hash: n7Source.confirmed_snapshot_hash },
+            businessIdempotencyKey, first.occurred_at, native),
         });
       }
+      if (native) await consumeHumanConfirmation(this.n7QueueReview!.confirmations, prerequisite.implementation_project_id,
+        native.review.confirmation_record_id, 'work_order_admission', 'N7 queue review',
+        { ref_type: 'experiment_run', ref_id: runId },
+        { ref_type: 'n7_queue_execution', ref_id: runId, version_id: native.reviewed_hash }, this.now());
       const outcome = await this.repository.startRealProviderExecution({
         run_id: runId,
         business_idempotency_key: businessIdempotencyKey,
@@ -507,6 +560,56 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       throw intakeError('EXECUTION_SCOPE_DRIFT', 'Accepted preparation source is no longer eligible.');
     }
     return source && typeof source === 'object' ? structuredClone(source) : null;
+  }
+
+  private async reviewNativeQueue(prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite, rawSource: unknown,
+    businessKey: string, review: N7QueueDeferredReview | undefined, authorization: ExperimentFoundationExecutionAuthorizationV2): Promise<N7QueueNativeSnapshot | undefined> {
+    if (!this.n7QueueReview) return undefined;
+    const source = readN7QueueNativeSource(rawSource);
+    const catalogue = createN7DeferredCatalogue(source);
+    if (!catalogue.items.length && !review) return undefined;
+    const run = prerequisite.run;
+    const target = { ref_type: 'experiment_run', ref_id: run.run_id, version_id: run.run_manifest_hash };
+    const mapped = reviewN7DeferredMapping(catalogue, review?.mapping, 'queue_execution', target, 'release');
+    if (!review || mapped.status !== 'complete') throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Native queue mapping is incomplete.',
+      { reason_code: mapped.reason_code, deferred_mapping_review: mapped });
+    const authorization_ref = n7QueueAuthorizationRef(authorization);
+    const known = { D1: [target, { ref_type: 'work_order_revision', ref_id: run.external_pi_work_order_revision_id,
+      version_id: run.external_pi_work_order_revision_hash }], D3: [authorization_ref] };
+    const refKey = (ref: TopicSelectionFunctionalRef) => stableStringify({ ref_type: ref.ref_type, ref_id: ref.ref_id,
+      version_id: ref.version_id ?? null, title_card_id: ref.title_card_id ?? null });
+    for (const due of mapped.due_obligations) {
+      const fail = () => new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Due native queue evidence is unavailable, stale or out of scope.',
+        { reason_code: 'N7_DEFERRED_EVIDENCE_UNVERIFIED', obligation_id: due.obligation_id,
+          obligation_receipts: [{ obligation_id: due.obligation_id, checked_at: this.now(), next_action: 'supply_exact_queue_evidence',
+            source: catalogue.source, category: due.category, owner: 'execution_intake', action: 'queue_execution', target_ref: target,
+            status: 'blocked', reason_code: 'N7_DEFERRED_EVIDENCE_UNVERIFIED', evidence_refs: due.required_evidence_refs ?? [] }] });
+      if (!due.required_evidence_refs?.length) throw fail();
+      for (const ref of due.required_evidence_refs) {
+        if (due.category === 'D1' || due.category === 'D3') {
+          if (!known[due.category].some((item) => refKey(item) === refKey(ref))) throw fail();
+        } else {
+          if (ref.ref_type !== 'n7_managed_obligation_receipt' || !this.n7QueueReview.readManagedReceipt) throw fail();
+          let receipt: N7ManagedReceiptSnapshot;
+          try { receipt = await this.n7QueueReview.readManagedReceipt(ref); } catch { throw fail(); }
+          if (refKey(receipt.receipt_ref) !== refKey(ref) || receipt.preparation_id !== source.preparation_id
+            || !receipt.receipts.some((item) => item.category === due.category && item.action === 'offline_measurement'
+              && item.owner === 'managed_offline_measurement' && item.status === 'accepted' && item.mode === 'release'
+              && item.preparation_source_hash === source.preparation_source_hash && matchesN7ReceiptSource(item.source, catalogue.source))) throw fail();
+        }
+      }
+    }
+    const reviewed_hash = hashN7QueueReview(run, businessKey, { source, review, authorization_ref });
+    const record = await this.n7QueueReview.confirmations.findHumanConfirmationRecordById(prerequisite.implementation_project_id, review.confirmation_record_id);
+    if (!record || record.confirmed_by_actor_type !== 'human' || record.status !== 'active' || record.consumed_at
+      || record.confirmation_scope !== 'work_order_admission' || !Number.isFinite(Date.parse(record.created_at))
+      || Date.parse(record.created_at) > Date.parse(this.now())
+      || !record.target_refs.some((ref) => refKey(ref) === refKey(target))
+      || !record.reviewed_sources.some(({ source_ref, source_hash }) => source_ref.ref_type === 'n7_queue_execution'
+        && source_ref.ref_id === run.run_id && source_hash === reviewed_hash)) {
+      throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Exact native queue Human review is required.', { reason_code: 'N7_QUEUE_REVIEW_REQUIRED' });
+    }
+    return { source, review, authorization_ref, reviewed_hash };
   }
 
   private generateId(

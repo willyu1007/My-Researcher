@@ -1,5 +1,5 @@
 import { topicSelectionFunctionalRefSchema, type TopicSelectionFunctionalRef } from './topic-selection-control-plane-contracts.js';
-import { n7ReceiptSourceSchema, type N7ReceiptSource } from './n7-action-receipt-contracts.js';
+import { n7ReceiptSourceSchema, type N7ReceiptSource } from './n7-receipt-source-contracts.js';
 
 export const N7_NATIVE_DEFERRED_FIELDS = ['open_dependencies', 'known_gaps', 'dependency_risks', 'early_check_obligations'] as const;
 export type N7NativeDeferredField = typeof N7_NATIVE_DEFERRED_FIELDS[number];
@@ -7,6 +7,20 @@ export interface N7NativeDeferredSource extends N7ReceiptSource {
   promotion_snapshot_hash: string;
   answerability_plan_id: string;
   deferred: Record<N7NativeDeferredField, string[]>;
+}
+export interface N7QueueNativeSource extends N7NativeDeferredSource {
+  preparation_id: string;
+  preparation_source_hash: string;
+}
+export interface N7QueueDeferredReview {
+  mapping: N7DeferredMapping;
+  confirmation_record_id: string;
+}
+export interface N7QueueNativeSnapshot {
+  source: N7QueueNativeSource;
+  review: N7QueueDeferredReview;
+  authorization_ref: TopicSelectionFunctionalRef;
+  reviewed_hash: string;
 }
 
 // Fixed consumer duties remain mandatory regardless of the Human's text classification.
@@ -66,7 +80,7 @@ export const n7NativeDeferredSourceSchema = {
 } as const;
 const bindingSchema = {
   type: 'object', additionalProperties: false, required: ['category', 'action', 'target_ref'],
-  oneOf: [{ required: ['required_evidence'] }, { required: ['required_evidence_refs'] }],
+  oneOf: [{ type: 'object', required: ['required_evidence'] }, { type: 'object', required: ['required_evidence_refs'] }],
   properties: {
     category: { enum: ['D1', 'D2', 'D3', 'D4', 'D5', 'D6', 'D7'] },
     action: { enum: Object.keys(N7_DEFERRED_ACTION_POLICIES) }, target_ref: topicSelectionFunctionalRefSchema,
@@ -82,13 +96,29 @@ export const n7DeferredMappingSchema = {
   type: 'object', additionalProperties: false, required: ['schema_version', 'catalogue_hash', 'entries'],
   properties: {
     schema_version: { const: 'n7_deferred_mapping@v1' }, catalogue_hash: text,
-    entries: { type: 'array', items: { oneOf: [{
-      type: 'object', additionalProperties: false, required: ['item_id', 'rationale', 'disposition', 'bindings'],
-      properties: { ...entryProperties, disposition: { const: 'deferred_spec' },
-        bindings: { type: 'array', minItems: 1, items: bindingSchema } },
-    }, {
+    entries: { type: 'array', items: {
       type: 'object', additionalProperties: false, required: ['item_id', 'rationale', 'disposition'],
-      properties: { ...entryProperties, disposition: { enum: ['research_unknown', 'unresolved'] } },
-    }] } },
+      properties: { ...entryProperties, disposition: { enum: ['deferred_spec', 'research_unknown', 'unresolved'] },
+        bindings: { type: 'array', minItems: 1, items: bindingSchema } },
+      oneOf: [
+        { type: 'object', properties: { disposition: { const: 'deferred_spec' } }, required: ['bindings'] },
+        { type: 'object', properties: { disposition: { enum: ['research_unknown', 'unresolved'] } }, not: { type: 'object', required: ['bindings'] } },
+      ],
+    } },
   },
+} as const;
+
+export const n7QueueNativeSourceSchema = {
+  ...n7NativeDeferredSourceSchema,
+  required: [...n7NativeDeferredSourceSchema.required, 'preparation_id', 'preparation_source_hash'],
+  properties: { ...n7NativeDeferredSourceSchema.properties, preparation_id: text, preparation_source_hash: text },
+} as const;
+export const n7QueueDeferredReviewSchema = {
+  type: 'object', additionalProperties: false, required: ['mapping', 'confirmation_record_id'],
+  properties: { mapping: n7DeferredMappingSchema, confirmation_record_id: text },
+} as const;
+export const n7QueueNativeSnapshotSchema = {
+  type: 'object', additionalProperties: false, required: ['source', 'review', 'authorization_ref', 'reviewed_hash'],
+  properties: { source: n7QueueNativeSourceSchema, review: n7QueueDeferredReviewSchema,
+    authorization_ref: topicSelectionFunctionalRefSchema, reviewed_hash: text },
 } as const;

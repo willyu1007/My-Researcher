@@ -2,29 +2,9 @@ import {
   topicSelectionFunctionalRefSchema, type TopicSelectionFunctionalRef,
 } from './topic-selection-control-plane-contracts.js';
 
-export interface N7ReceiptSource {
-  contract: { ref_id: string; version_id: string };
-  confirmed_snapshot_hash: string;
-}
-
-/** Compare owner-issued receipts to the frozen question; matching does not authorize another action. */
-export function matchesN7ReceiptSource(actual: N7ReceiptSource | null | undefined, expected: N7ReceiptSource): boolean {
-  return actual?.contract.ref_id === expected.contract.ref_id
-    && actual.contract.version_id === expected.contract.version_id
-    && actual.confirmed_snapshot_hash === expected.confirmed_snapshot_hash;
-}
-
-export const n7ReceiptSourceSchema = {
-  type: 'object', additionalProperties: false,
-  required: ['contract', 'confirmed_snapshot_hash'],
-  properties: {
-    contract: {
-      type: 'object', additionalProperties: false, required: ['ref_id', 'version_id'],
-      properties: { ref_id: { type: 'string', minLength: 1 }, version_id: { type: 'string', minLength: 1 } },
-    },
-    confirmed_snapshot_hash: { type: 'string', minLength: 1 },
-  },
-} as const;
+import { n7ReceiptSourceSchema, type N7ReceiptSource } from './n7-receipt-source-contracts.js';
+export { n7ReceiptSourceSchema, matchesN7ReceiptSource, type N7ReceiptSource } from './n7-receipt-source-contracts.js';
+import { n7QueueNativeSnapshotSchema, type N7QueueNativeSnapshot } from './n7-deferred-obligation-contracts.js';
 
 export interface N7ActionObligationReceipt {
   native_catalogue_hash?: string;
@@ -33,7 +13,7 @@ export interface N7ActionObligationReceipt {
   checked_at: string;
   next_action: string | null;
   source: N7ReceiptSource | null;
-  category: 'D1' | 'D3' | 'D7';
+  category: 'D1' | 'D2' | 'D3' | 'D4' | 'D7';
   owner: 'execution_intake' | 'claim_boundary';
   action: 'queue_execution' | 'claim_expansion';
   target_ref: TopicSelectionFunctionalRef;
@@ -54,7 +34,7 @@ export const n7ActionObligationReceiptSchema = {
     checked_at: { type: 'string', minLength: 1 },
     next_action: { type: ['string', 'null'] },
     source: { anyOf: [n7ReceiptSourceSchema, { type: 'null' }] },
-    category: { enum: ['D1', 'D3', 'D7'] },
+    category: { enum: ['D1', 'D2', 'D3', 'D4', 'D7'] },
     owner: { enum: ['execution_intake', 'claim_boundary'] },
     action: { enum: ['queue_execution', 'claim_expansion'] },
     target_ref: topicSelectionFunctionalRefSchema,
@@ -127,6 +107,7 @@ export const n7ManagedReceiptSnapshotSchema = {
 } as const;
 
 export interface N7QueueReceiptSnapshot {
+  native_review?: N7QueueNativeSnapshot;
   schema_version: 'n7_queue_receipt_snapshot@v1';
   run_id: string;
   run_manifest_hash: string;
@@ -139,8 +120,9 @@ export const n7QueueReceiptSnapshotSchema = {
   type: 'object', additionalProperties: false,
   required: ['schema_version', 'run_id', 'run_manifest_hash', 'business_idempotency_key', 'receipts', 'receipt_ref'],
   properties: {
+    native_review: n7QueueNativeSnapshotSchema,
     schema_version: { const: 'n7_queue_receipt_snapshot@v1' }, run_id: text, run_manifest_hash: text,
-    business_idempotency_key: text, receipts: { type: 'array', minItems: 2, maxItems: 2, items: n7ActionObligationReceiptSchema },
+    business_idempotency_key: text, receipts: { type: 'array', minItems: 2, maxItems: 4, items: n7ActionObligationReceiptSchema },
     receipt_ref: topicSelectionFunctionalRefSchema,
   },
 } as const;

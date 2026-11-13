@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, open, readFile, realpath, rmdir } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { basename, dirname, join, isAbsolute } from 'node:path';
+import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import { Ajv } from 'ajv';
 import { AppError } from '../errors/app-error.js';
 import { stableStringify } from './literature-content-processing-utils.js';
@@ -490,6 +491,22 @@ export async function readN7ManagedReceiptSnapshot(journal: string, protocol: N7
       || receipt.partition_id !== protocol.partition_id || receipt.preparation_source_hash !== protocol.source_hash)) {
       throw new Error('N7_RECEIPT_SCOPE_DRIFT');
     }
+    return structuredClone(snapshot);
+  } finally {
+    await rmdir(lock);
+  }
+}
+
+/** Trusted owner handoff by reference: journal metadata only, never caller-selected files or current approval. */
+export async function readN7ManagedReceiptByReference(journal: string, ref: TopicSelectionFunctionalRef) {
+  if (!isAbsolute(journal) || ref.ref_type !== 'n7_managed_obligation_receipt'
+    || !ref.version_id || !/^[a-f0-9]{64}$/u.test(ref.version_id) || ref.title_card_id != null) throw new Error('N7_RECEIPT_REFERENCE_INVALID');
+  const lock = join(dirname(journal), `.${basename(journal)}.lock`);
+  await mkdir(lock, { mode: 0o700 });
+  try {
+    const history = await readManagedHistory(journal);
+    const snapshot = history.find((event) => event.receipt_snapshot?.receipt_ref.version_id === ref.version_id)?.receipt_snapshot;
+    if (!snapshot || snapshot.receipt_ref.ref_id !== ref.ref_id) throw new Error('N7_RECEIPT_SNAPSHOT_NOT_FOUND');
     return structuredClone(snapshot);
   } finally {
     await rmdir(lock);

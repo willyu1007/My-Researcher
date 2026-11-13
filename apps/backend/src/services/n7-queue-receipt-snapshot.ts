@@ -6,15 +6,47 @@ import type { ExperimentFoundationExecutionV2StartOutcome,
   ExperimentFoundationRealProviderExecutionV2Prerequisite } from '../repositories/experiment-foundation-execution-v2.repository.js';
 import { AppError } from '../errors/app-error.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
+import { n7QueueNativeSourceSchema, type N7QueueNativeSource, type N7QueueNativeSnapshot } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
+import type { ExperimentFoundationExecutionAuthorizationV2 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-execution-authorization-v2-contracts';
+import { createN7DeferredCatalogue, reviewN7DeferredMapping } from './n7-deferred-obligation-service.js';
 
 type Outcome = ExperimentFoundationExecutionV2StartOutcome<ExperimentFoundationRealProviderExecutionV2Prerequisite>;
 type QueueFacts = Pick<Outcome, 'prerequisite' | 'payloads' | 'attempts'>;
 const validate = new Ajv({ strict: false }).compile<N7QueueReceiptSnapshot>(n7QueueReceiptSnapshotSchema);
+const validateSource = new Ajv({ strict: false }).compile<N7QueueNativeSource>(n7QueueNativeSourceSchema);
+
+export function readN7QueueNativeSource(value: unknown): N7QueueNativeSource {
+  if (!validateSource(value)) throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Frozen queue preparation source is missing.',
+    { reason_code: 'N7_DEFERRED_SOURCE_INVALID' });
+  return structuredClone({ contract: value.contract, confirmed_snapshot_hash: value.confirmed_snapshot_hash,
+    promotion_snapshot_hash: value.promotion_snapshot_hash, answerability_plan_id: value.answerability_plan_id,
+    deferred: value.deferred, preparation_id: value.preparation_id, preparation_source_hash: value.preparation_source_hash });
+}
+
+export function n7QueueAuthorizationRef(authorization: ExperimentFoundationExecutionAuthorizationV2) {
+  return { ref_type: 'execution_authorization', ref_id: authorization.authorization_id,
+    version_id: sha256Text(stableStringify(authorization)) };
+}
+
+/** Human freezes this exact request; reservation success remains the queue transaction's responsibility. */
+export function hashN7QueueReview(run: QueueFacts['prerequisite']['run'], businessKey: string,
+  native: Omit<N7QueueNativeSnapshot, 'reviewed_hash'>): string {
+  return sha256Text(stableStringify({ schema_version: 'n7_queue_review@v1', run_id: run.run_id,
+    run_manifest_hash: run.run_manifest_hash, business_idempotency_key: businessKey,
+    catalogue_hash: createN7DeferredCatalogue(native.source).catalogue_hash,
+    preparation_id: native.source.preparation_id, preparation_source_hash: native.source.preparation_source_hash,
+    mapping: native.review.mapping, authorization_ref: native.authorization_ref }));
+}
 
 /** This snapshot is committed only together with the attempts and budget reservations. */
 export function createN7QueueReceiptSnapshot(facts: QueueFacts, source: N7ReceiptSource,
-  businessKey: string, checkedAt: string): N7QueueReceiptSnapshot {
+  businessKey: string, checkedAt: string, native?: N7QueueNativeSnapshot): N7QueueReceiptSnapshot {
   const run = facts.prerequisite.run;
+  const catalogue = native ? createN7DeferredCatalogue(native.source) : null;
+  const mapped = catalogue && native ? reviewN7DeferredMapping(catalogue, native.review.mapping, 'queue_execution',
+    { ref_type: 'experiment_run', ref_id: run.run_id, version_id: run.run_manifest_hash }, 'release') : null;
+  if (native && (mapped?.status !== 'complete' || hashN7QueueReview(run, businessKey, native) !== native.reviewed_hash
+    || stableStringify(source) !== stableStringify(catalogue!.source))) throw invalidSnapshot();
   const common = { checked_at: checkedAt, next_action: null, source, owner: 'execution_intake' as const,
     action: 'queue_execution' as const, target_ref: { ref_type: 'experiment_run', ref_id: run.run_id,
       version_id: run.run_manifest_hash }, status: 'accepted' as const };
@@ -29,8 +61,23 @@ export function createN7QueueReceiptSnapshot(facts: QueueFacts, source: N7Receip
     evidence_refs: facts.attempts.map((attempt) => ({ ref_type: 'execution_attempt', ref_id: attempt.id,
       version_id: attempt.workflow_request_hash })),
   }];
+  if (native && catalogue && mapped) {
+    for (const category of ['D2', 'D4'] as const) {
+      if (mapped.due_obligations.some((item) => item.category === category)) receipts.push({
+        ...common, obligation_id: id(category), category, reason_code: 'N7_NATIVE_QUEUE_EVIDENCE_VERIFIED', evidence_refs: [],
+      });
+    }
+    for (const receipt of receipts) {
+      receipt.native_catalogue_hash = catalogue.catalogue_hash;
+      const due = mapped.due_obligations.filter((item) => item.category === receipt.category);
+      receipt.native_obligation_ids = due.map((item) => item.obligation_id);
+      receipt.evidence_refs.push(...due.flatMap((item) => item.required_evidence_refs ?? []),
+        { ref_type: 'human_confirmation_record', ref_id: native.review.confirmation_record_id, version_id: native.reviewed_hash });
+    }
+  }
   return pin({ schema_version: 'n7_queue_receipt_snapshot@v1', run_id: run.run_id,
-    run_manifest_hash: run.run_manifest_hash, business_idempotency_key: businessKey, receipts });
+    run_manifest_hash: run.run_manifest_hash, business_idempotency_key: businessKey, receipts,
+    ...(native ? { native_review: native } : {}) });
 }
 
 function pin(body: Omit<N7QueueReceiptSnapshot, 'receipt_ref'>): N7QueueReceiptSnapshot {
@@ -50,7 +97,7 @@ export function readN7QueueReceiptSnapshot(outcome: Outcome, businessKey: string
   if (!source || event.event_type !== 'created' || event.event_sequence !== 1
     || !outcome.attempts.some((attempt) => attempt.id === event.execution_attempt_id)
     || outcome.attempts.some((attempt) => attempt.workflow_business_key !== businessKey)) throw invalidSnapshot();
-  const expected = createN7QueueReceiptSnapshot(outcome, source, businessKey, event.occurred_at);
+  const expected = createN7QueueReceiptSnapshot(outcome, source, businessKey, event.occurred_at, snapshot.native_review);
   const { receipt_ref, ...body } = snapshot;
   const normalized = (receipts: N7ActionObligationReceipt[]) => receipts.map((receipt) => ({ ...receipt,
     evidence_refs: [...receipt.evidence_refs].sort((a, b) => stableStringify(a).localeCompare(stableStringify(b))) }));

@@ -1,5 +1,6 @@
 import { n7ActionObligationReceiptSchema, n7QueueReceiptSnapshotSchema,
   type N7ActionObligationReceipt, type N7QueueReceiptSnapshot } from './n7-action-receipt-contracts.js';
+import { n7QueueDeferredReviewSchema, type N7QueueDeferredReview } from './n7-deferred-obligation-contracts.js';
 import { hfJobsProviderPayloadV1Schema, hfJobsExternalJobRefV1Schema,
   type HfJobsProviderPayloadV1, type HfJobsExternalJobRefV1,
 } from './experiment-foundation-hf-jobs-provider-v1-contracts.js';
@@ -384,6 +385,7 @@ export interface StartWorkflowSimulationV2Response {
 }
 
 export interface StartRealProviderExecutionV2Request {
+  n7_deferred_review?: N7QueueDeferredReview;
   business_idempotency_key: string;
 }
 
@@ -1068,6 +1070,7 @@ export const startRealProviderExecutionV2RequestSchema = {
   additionalProperties: false,
   required: ['business_idempotency_key'],
   properties: {
+    n7_deferred_review: n7QueueDeferredReviewSchema,
     business_idempotency_key: stringId,
   },
 } as const;
