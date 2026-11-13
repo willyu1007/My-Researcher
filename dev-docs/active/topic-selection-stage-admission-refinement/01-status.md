@@ -5,9 +5,9 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 8, managed, D7 and queue native mappings have controlled qualification. Queue freezes Run/key/source/mapping/budget under the existing Human record, verifies due D1–D4 evidence and rechecks before consuming approval or writing. Exact HTTP replay retains the original snapshot after source withdrawal without new writes or reapproval. Full downstream closure remains open.
-- Next step: Complete the affected-entry inventory, separating qualified admission from first execution, hosted confirmation access and other result-adoption consumers; identify each remaining owner, evidence and blocking condition before paired N7 readiness review. Keep current N7 admission.
-- Blocker: Paired N7 release requires source-bound obligations and action-specific receipts at the affected consumers. Existing N7 admission remains in force.
+- Current phase: Phase 8, affected-entry inventory completed at the current source baseline: 19 action groups have explicit owners, evidence, blockers and return paths in the process authority. Nine have bounded controlled/historical acceptance, seven remain pending, and three remain blocked. These are engineering qualifications, not live research receipts. Full downstream closure remains open.
+- Next step: Reproduce and pair U06 automatic Claim generation/replay with the added D7 boundary fields; then qualify I01→E01 receipt consumption and one actual result-adoption inheritance chain. Keep unsupported confirmation/writer paths closed and current N7 admission unchanged.
+- Blocker: N7 paired release still lacks U06 field/replay pairing, first-execution native receipt handoff and N7 confirmation/adoption inheritance at the actual downstream consumers. Source audit and conditional model/fee permission do not close those contracts.
 
 ## Done when
 - [x] A1: One valid independent task identity and clear T-155 relationship exist; target-process rules have one maintained location.

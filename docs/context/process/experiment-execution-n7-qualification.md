@@ -69,6 +69,10 @@ N7_MANAGED_ACCESS_JOURNAL=/managed/access.jsonl pnpm --dir apps/backend exec tsx
 
 **D7 写入门。** 扩大主张通过 `boundary.scope_change=expanded` 和 `scope_extension_evidence_refs` 显式声明。现有入口也拦截部分明确扩展措辞。扩展证据须为版本固定、已闭环且绑定结果包的运行证据，并匹配 ClaimTrace 的范围及表述。Human confirmation 的 `reviewed_sources` 要包含 `n7_claim_expansion`、候选 ID 和 `hashClaimExpansionReview` 的摘要。摘要同时绑定措辞、强度、范围、结果包、扩展及支持证据和追踪引用。范围或证据变化必须重新确认。显式范围声明仍承担语义责任，自然语言规则只覆盖有限措辞。原有主张上限和禁止主张仍由现有门控执行。
 
-当前生产主张入口还从严格 topic-context 读取原生目录，要求 `boundary.n7_deferred_mapping` 对非空目录逐项给出理由和处置；到期 D7 的 `required_evidence_refs` 只接受当前项目、固定内容哈希、v2 已闭环且绑定所列结果包的扩展 RunEvidenceUnit。映射包含在同一人工批准摘要中，写入前复核完整目录哈希。缺项、错范围、证据或目录漂移会在消耗批准及写入前阻断。引用形态不让 HTTP 读取任意本地路径，也不证明研究者的科学判断正确。原生 ID 与映射一起保存在既有 Claim 历史；普通有界主张不受无关 D7 阻断。入队原生映射仍待接通。
+当前生产主张入口还从严格 topic-context 读取原生目录，要求 `boundary.n7_deferred_mapping` 对非空目录逐项给出理由和处置；到期 D7 的 `required_evidence_refs` 只接受当前项目、固定内容哈希、v2 已闭环且绑定所列结果包的扩展 RunEvidenceUnit。映射包含在同一人工批准摘要中，写入前复核完整目录哈希。缺项、错范围、证据或目录漂移会在消耗批准及写入前阻断。引用形态不让 HTTP 读取任意本地路径，也不证明研究者的科学判断正确。原生 ID 与映射一起保存在既有 Claim 历史；普通有界主张不受无关 D7 阻断。入队原生映射已按上文承接，自动 Claim 生成与回放的资格另见入口清单 U06。
 
 新的 D7 回执在同一次 Claim 写入中保存于已有 boundary JSON 的版本化内部元数据，公开读取时恢复为原回执和固定摘要引用。读回不会复核后补签当前来源；原时间、来源和证据保持原样。旧 Claim 不补回执，快照摘要漂移则拒绝读回有效回执。该序列化边界已受控验证，未进行实际数据库恢复或新的科研执行。
+
+**2026-11-13 入口审计补充。** 逐项状态、证据及回执路径只维护在[选题管理入口清单](topic-selection-research-stages.md#剩余受影响入口清单2026-11-13)。实际首次 submit 在 `attempt_count=1` 时核验当前准备、授权/预留和 exact payload，但未消费原生入队快照或签发首次执行原生引用；响应丢失后的发现与取消不属于新的执行许可。旧 LocalScript 的白名单/目录/readiness 护栏不能作为原生 N7 证据，旧科学 collect 继续封闭。
+
+生产组合对标记为 confirmatory 的计划拒绝创建及结果收集；`assertN7HostedFirstAccess` 当前只是受控测试覆盖的校验合同，源码中没有生产消费点，不能把它算成已部署的权威访问 owner。此处只核对本地接线，没有重新验证平台公开接口或现场权限；既有 HF 平台审查仍受其原基线限制。U02/U03/U07 具有来源、协议、watermark 与 closure 约束，但尚未接通 N7 确认访问及实际采用回执；模型调用不能补上缺失的引用／身份合同。本轮未执行模型或费用调用，未改生产消费者或门控。

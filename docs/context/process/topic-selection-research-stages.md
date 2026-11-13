@@ -368,7 +368,37 @@ CLI 返回 `deferred_mapping_review`（目录摘要、结构状态、未决条�
 
 原始 `confirmation_result` 的首次读取也通过受管回执入口；包括兼容 `read` 调用和 CLI。入口要求共同 N7 来源、精确分区和材料 pin 已成功放行，且任何结果读取均晚于数据放行。缺来源或先读后放行时不读取结果、不追加事件，D5/D6 返回阻断。此访问回执不关闭结果采用时的 D3 实际账本和事后人审义务。CLI 的结果读取输出现在是 `{released, receipts, files}`，不再只输出文件数组。
 
-**就绪结论：受管、入队与 D7 原生映射及表列历史路径有受控证据，完整下游闭环尚未完成。** 共同冻结身份、原生目录、逐协议受管映射、逐 Run 的入队映射、逐 Claim 的 D7 映射及各自历史已受控验证。下一步清点剩余受影响入口，核查首次真实执行与其他结果采用的责任边界；托管确认访问仍缺合格权威入口，入队历史仍受既有开关及 Run 前提限制。未验证实际数据库重启恢复或外部存储访问独占性。不得以目录结构完整或历史验收宣布全部义务已关闭。现行 N7 准入保持不变，闭环后再评审提示词、人审与门控的配对迁移。平台选型由实验执行流程承担。
+#### 剩余受影响入口清单（2026-11-13）
+
+审计基线为 `f5725883`（运行代码 `354ebe97`）。下列状态是**对指定入口与动作的工程验收状态**，不是给任何当前科研项目签发回执，也不确认效应或创新。已验收限于已有受控证据；待验表示承接尚未证明，不能写成运行时已经阻断；阻断表示已封闭的入口或确认资格不可放行。普通探索、状态查询和安全取消仍依既有规则进行，不要求先完成无关确认义务。源码 owner 均在 `apps/backend/src/services/`，组合在 `app.ts`，受管 CLI 为 `apps/backend/scripts/run-n7-offline-access.ts`。
+
+| ID／动作 | 状态 | 负责节点／源码 owner | 所需证据及验收时点 | 当前阻断或待补检查 | 回执／返回路径 |
+|---|---|---|---|---|---|
+| I01 新入队，D1–D4 | 已验收，受控 | `experiment-foundation-real-provider-intake-v2-service.ts::startForApi/start` | 入队前的完整原生来源、Run/manifest、同业务键人工审阅、精确配置/预算及到期受管证据 | 缺映射/批准/证据、错范围、来源或预算版本漂移均拒绝；预算事务仍独立验资 | 现有 real-provider-executions API 返回 `obligation_receipts` 与原 `recorded_obligation_receipt`；错误含原因和适用阻断回执 |
+| I02 已提交入队的精确同键重放 | 已验收，历史 | 同一 intake 与 `n7-queue-receipt-snapshot.ts` | 原业务键、完整原审阅、事件与快照摘要；无新批准 | 改/漏原生审阅、事件或证据引用漂移拒绝；仍受 intake 开关及仓储 Run 前提限制 | 同 API 返回原快照，`replayed=true`，无新回执、尝试或预算 |
+| E01 provider 首次创建作业，D1–D4 | 待验，已有部分护栏 | `experiment-foundation-real-provider-command-v2-worker.ts::process/resolveExact`；`app.ts::canSubmitSource` | 真实创建前的当前准备来源、精确 Attempt/TaskSpec/payload/bundle、未撤销预留；还需证明与原入队原生验收相接 | 当前首个 submit 会核验来源、授权和精确载荷，拒绝失效时零 create；未读取/比对 `native_review`，也未返回首次执行的原生验收引用，不能用 I01 代替本项证明 | 当前是 AttemptEvent、ProviderCommand、失败原因及预算结算；原生执行回执返回路径待定于这些现有记录 |
+| E02 响应丢失后的发现、sync/reconcile/cancel | 已验收，仅恢复控制 | 同 worker 与 `experiment-foundation-hf-jobs-transport-v1.ts` | 原 Attempt、provider 幂等身份、command sequence/lease；新 create 仅首个 submit 允许 | 重试仅发现既有作业；不因 intake 关闭或失去新建资格而阻止取消。不签发新的执行/确认资格 | 现有命令与事件、原作业身份；已测丢响应不二次创建 |
+| E03 旧 Live adapter／LocalScript 首次执行 | 待验，非原生入队链 | `paper-implementation-live-experiment-adapter-service.ts::submitLiveExperimentRun` → `experiment-foundation-execution-service.ts::submitJob` → `experiment-foundation-execution-adapters.ts::LocalScriptAdapter` | 既有 WorkOrder、task/materialization 哈希、readiness、命令白名单及执行目录；若承接 N7 延期还需有对应原生验收 | 当前有上述执行护栏，未接 I01 的原生映射。不得声称已关闭 N7 的真实调用前提；可维持独立诊断用途，无须重开旧科研写入 | ExternalTrainingJob、HarnessRun、monitor facts；没有 N7 行动回执 |
+| A01 受管离线材料交付，D2–D4 | 已验收，受控 | `n7-offline-access-service.ts::offlineMeasurement` | runner 装载前的源、完整映射、冻结协议、材料/报告 pin 和批次 | 缺证、错分区/目标、原生证据或文件漂移拒绝；preview 不交付。该快照不证明 runner 成功 | CLI 的逐类回执、`deferred_mapping_review`、完成快照；可由 I01 只读承接 |
+| A02 直接运行研究目录审计／reader 脚本 | 待验，未受管路径 | 研究目录 `check-readiness.py/reader-replay.py` 的直接读取；执行细节见实验资格记录 | 首次装载前应有 A01 或同等 owner 的源、材料及范围验收 | 直接脚本未经过 CLI 时仍可读 fixture/真值；现有脚本输出只能作诊断，不能推定为独立确认或合格实际模型结果 | 脚本 JSON、trace/汇总；无可信 N7 放行回执 |
+| A03 受管确认数据首次访问，D5/D6 及到期项 | 已验收，受控本地边界 | `n7-offline-access-service.ts::confirmationData` | 访问前冻结的精确协议、独立分区、源、证据 pin、从分区建立起的可信历史 | 先访问后冻结、缺证/映射、源或范围漂移拒绝；待验 preview 不读取/记放行 | CLI 返回 D5/D6 及适用原生类别回执、完成快照、实际放行数据摘要 |
+| A04 受管确认结果首次读取 | 已验收，仅访问 | 同 owner 的 `confirmationResult`／兼容 `read` | A03 所有 data pin 已成功交付，结果读取严格晚于数据放行，源和协议一致 | 未先放行数据、早读结果或协议/分区改变拒绝；访问回执不关闭采用账本义务 | 原结果访问回执和固定快照；需另经 U01 采用 |
+| A05 托管确认输入的授权／首次访问 | 阻断确认资格 | `app.ts::hasHostedConfirmatoryPlan/canStartPreparationSource`、worker；外部保管权见实验资格记录 | 放行前须有同协议约束的独占输入访问 owner、冻结、独立分区、精确 pin 与原子访问记录 | 标记 confirmatory 的计划当前拒绝新入队和首次创建；本地 journal 不覆盖外部卷/其他读者。未标记执行不因此取得确认身份 | 当前入队 scope 拒绝／Attempt 失败事件；无合格确认放行回执。不在本清单另建平台 |
+| A06 托管确认结果首次收集 | 阻断确认资格 | `app.ts::canCollectResult` → worker `collect` → exact result reader | A05 的可信数据访问链及结果版本、冻结和读取顺序 | 标记确认计划在 transport collect 前拒绝，原因 `N7_CONFIRMATION_ACCESS_UNVERIFIED`；未证明外部结果仓库的其他访问 | 失败命令/AttemptEvent，无结果传输及确认接受回执 |
+| U01 受管确认结果采用，D3/D5/D6 | 已验收，受控 | `n7-offline-access-service.ts::adoptConfirmationResult`、`n7-score-ledger.ts` | 采用前的 A03/A04 链、冻结单元/预算、完整实际评分与用量账本、精确结果摘要的事后人工复核 | 账本缺单元/分数不符/未知用量、来源/结果漂移、缺复核或诊断结果冒用拒绝 | CLI 返回 adopted、结果摘要、逐项回执及原完成快照；尚非自动 PI adopted receipt |
+| U02 source output → Result → scientific validation | 待验 N7 确认承接 | `experiment-foundation-v2-scientific-validation-service.ts`；`experiment-scientific-finalization-service.ts` | 既有 exact RunCell、封存真实来源、EvaluationProtocol、完整对照与 validation report；若作为独立确认还需合格访问/采用引用 | 现有来源、协议、provenance 和规则检查仍生效；未消费 U01 或同等 N7 确认回执，report passed 不等于独立确认已合格 | 原 Result、report／evidence candidate、finalization blocker；无通用 N7 采用回执 |
+| U03 LLM 解释提案 → Cycle closure → v2 Packet | 待验 N7 确认承接 | `paper-implementation-result-analysis-runtime-service.ts`、`paper-implementation-validation-cycle-closure-v2-service.ts`、`paper-implementation-result-packet-v2-materializer.ts` | dispatch 前来源/输入快照与 watermark；close 前已准入提案、精确 evidence 顺序/对照事实；Packet 绑定不可变 closure | 现有来源重核、调用记录、闭环和投影校验不等于 N7 确认访问/实际账本已验收。需在真实采用边界继承已验收引用，避免每层重复读取数据或另建审阅 | invocation receipt、closure、`ValidationCycleClosed@v1`、Packet；当前没有 N7 采用状态的完整贯通 |
+| U04 旧科研 collect／直接 Packet 创建 | 阻断，保留封闭 | `experiment-foundation-execution-service.ts::collectJob`；`paper-implementation-result-claim-dossier-service.ts::createResultInterpretationPacket`，含 Domain Gate 调用 | 不接收新的调用者手写科学结果；Packet 仅由有效 closure 投影 | 分别返回 `LEGACY_SCIENTIFIC_WRITER_CLOSED`／`RESULT_INTERPRETATION_PACKET_MATERIALIZATION_CLOSED`；无需为凑全已验收重开 | 原 409 与原因；合法科研结果走 U02/U03 |
+| U05 直接 Claim 写入／D7 扩大主张 | 已验收，受控直接入口 | `paper-implementation-result-claim-dossier-service.ts::createClaimCandidate` | 普通 Claim 的闭环包/证据与上限；扩大时另需原生映射、精确扩展证据及 Human 审阅 | 普通有界 Claim 不读无关 D7；扩大主张缺证、源/范围/映射漂移拒绝。自然语言检测只覆盖有限措辞，显式边界仍有语义责任 | HTTP／service 返回 Claim、D7 原回执和固定引用；GET/list 不补签 |
+| U06 自动 Claim 生成及 Domain Gate 同 ID 回放 | 待验，已定位字段缺口 | `paper-implementation-domain-gate-assembly.ts`、`paper-implementation-runtime-domain-gate-service.ts`、runtime proposal contract | 自动生成需保留 `scope_change`、扩展证据、原生映射；回放身份应绑定同一完整边界 | 当前 assembly 未生成这些新增字段，`boundaryIdentity` 未比较三项。新建仍调用 U05，不应称绕过；但自动扩大可用性与带这些差异的同 ID 回放未证明，须命题明确的确定性回归 | 现有 Domain Gate materialized/already_materialized 或错误；本路径原生 D7 资格待验，不能拿普通 stub 幂等测试冒充 |
+| U07 Dossier → WritingEntryPacket／科学导出 | 待验 N7 资格继承 | result-claim-dossier owner、`paper-implementation-writing-delivery-service.ts` | 闭环结果/Claim/trace、readiness、失败/负结果账本；科学导出另核准备、协议、真实源、解释调用及 closure | 既有范围、readiness、source/closure 哈希和禁止主张检查保留；尚未证明 N7 确认/采用资格沿链继承。应携原验收引用，不新签更强科学结论 | 原 dossier、writing packet／固定 scientific delivery；导出不自动升级确认身份 |
+| H01 受管／Claim 历史读取 | 已验收，仅历史 | managed `receipt_readback/readN7ManagedReceiptByReference`、Claim GET/list | 原协议/快照或既有 Claim 的完整历史摘要 | 无快照旧数据不补签；内容、目标、完成组或摘要漂移拒绝；读取不授予新动作 | 原回执或固定引用，不查当前批准，不读取保护材料；队列重放另见 I02 |
+
+清单给出的关键边是 `I01 → E01`、`A03/A04 → U01`、`U01或同等确认资格 → U02/U03 → U05/U07`，另有自动 Claim 的 `U06 → U05`。同一来源 ID 或哈希只能比对身份，不能代替某条边的验收。已封闭入口继续阻断即可；后续重点是补确有消费关系的承接，不把所有旧接口改造为新的选题门。
+
+**下一实施顺序。** 先在 U06 复现并配对自动生成／同 ID 回放的新增 D7 边界字段；随后明确 E01 如何消费原 I01 接受快照并返回首次执行引用，继续保留无重复 create 的恢复语义；再选择一个实际结果采用入口，证明确认资格和实际账本一次验收后能沿 closure/Packet/Claim 继承。A05/A06 维持阻断，不因本次清单而开启新平台工程。各项先以确定性或受控回归证明结构；模型或费用调用仅在能消解具体剩余不确定性时使用，不以花费代替缺失合同。本轮审计未执行模型／费用调用，未修改生产 prompt 或门控。
+
+**就绪结论：入口清点已完成，Phase 8 的承接验证尚未闭环。** I01/I02、E02、A01/A03/A04、U01/U05、H01 的受控边界已有证据；A05/A06/U04 继续明确阻断；E01/E03/A02/U02/U03/U06/U07 仍待相应资格核查，其中 U06 已定位具体字段缺口。未验证实际数据库重启恢复或外部存储访问独占性。现行 N7 准入保持不变，完成受影响边的闭环后再评审提示词、人审与门控的配对迁移。
 
 ### 版本、重放与回滚
 
@@ -391,7 +421,7 @@ CLI 返回 `deferred_mapping_review`（目录摘要、结构状态、未决条�
 
 本轮14个纸面案例继续作为语义边界样例；不要给所有无关平台/模型/排列加笛卡尔测试。后续实现优先扩展现有 `topic-selection-need-validation-service.unit.test.ts`、`topic-selection-research-checkpoint-service.unit.test.ts`、N6/N8 runtime tests 和 `topic-selection-v1b-routes.integration.test.ts` 的代表边界。延期闭环涉及实际 owner 后，再扩展对应 preparation/relational 测试。无需为本次文档工作新建镜像实现的测试脚本。
 
-实际实现后必须跑受影响检查：`pnpm llm:config:check`、matrix consistency、shared/backend 类型检查及对应消费者测试；涉及 DB schema 时另按 Prisma 规则处理。本批T-157按后端/API范围完成验收，原加上的桌面UI修补与实操验收条件经研究者确认撤出，未被标记为通过或转交给虚构任务。桌面旧表单缺少冻结池审阅的事实继续保留，不能用HTTP替身冒充客户端通过。若后续明确开展桌面工作，再处理该缺口及其适用的UI规范。模型行为 qualification 在明确授权之后，使用可见正文和实际返回；当前禁止模型/费用调用继续有效，不能用 mocked/assisted 工件冒充已完成。
+实际实现后必须跑受影响检查：`pnpm llm:config:check`、matrix consistency、shared/backend 类型检查及对应消费者测试；涉及 DB schema 时另按 Prisma 规则处理。本批T-157按后端/API范围完成验收，原加上的桌面UI修补与实操验收条件经研究者确认撤出，未被标记为通过或转交给虚构任务。桌面旧表单缺少冻结池审阅的事实继续保留，不能用HTTP替身冒充客户端通过。若后续明确开展桌面工作，再处理该缺口及其适用的UI规范。研究者于本次入口清点请求中授权必要的模型／费用调用；使用时仍须经实际执行 owner 的权限、预算与记录，不能代写科研 Human 决定。本轮结构审计无需此类调用，未执行。模型行为 qualification 必须保留可见正文与实际返回，不能用 mocked/assisted 工件冒充。
 
 ## 九、Implementation readiness review — 2026-11-03（实施前评审基线）
 
@@ -404,7 +434,7 @@ CLI 返回 `deferred_mapping_review`（目录摘要、结构状态、未决条�
 | 无 provider 基线 | 通过 | 两个 Need/Checkpoint service 测试文件通过；LLM config 两项测试通过；不包含新语义实现或真实模型行为 |
 | N7 下游延期闭环 | 此实施前基线尚未验证 | 说明文字不能代替行动 owner 的验收。需后续逐项证明来源、范围、证据、期限及动作前阻断；当前结果见上文下游移交的就绪结论，不回写为本基线已通过 |
 | 风险型间接数值门 | 已定位，尚未迁移 | N8 <60 与 N9 <70 RiskFinding 依赖需同批清理科学含义；删除一行或只改 prompt 不足 |
-| 全入口/真实模型/客户端 | 待实现后验证 | 当前检索在 desktop/UI 未命中这些字段字面量，不证明不存在通用消费者；实际客户端路径与 rendered prompt/response 必须在后续验证。模型 qualification 仍无授权 |
+| 全入口/真实模型/客户端 | 待实现后验证 | 当时检索在 desktop/UI 未命中这些字段字面量，不证明不存在通用消费者；实际客户端路径与 rendered prompt/response 须后续验证。该基线尚无模型 qualification 授权 |
 | 基线授权 | 规划、文档与检查点 | 不能执行生产 prompt、消费者或门控修改；不能执行模型/费用调用 |
 
 **已接受结论：首批仅推进“单候选 Need 闭环”的配对实现与无 provider 回归；N7 放宽与下游延期执行闭环绑定为下一道交付条件。整套迁移尚不具备上线结论。** 研究者于2026-11-03接受此执行顺序和 readiness 限制；本次仅确认计划，不授权或自动启动生产实施。
