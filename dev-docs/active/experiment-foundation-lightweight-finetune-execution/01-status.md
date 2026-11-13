@@ -5,8 +5,8 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5A passed. Phase 5B read-only checks and deployment scope confirmed.
-- Next step: Receive the writer file path and confirm the backup destination and deployment window for candidate a3d17f16. Obtain separate authorization before backup rehearsal, migration, configuration changes and backend startup. Rotate the exposed Jobs credential before live use.
+- Current phase: Phase 5B backup and isolated restore rehearsal passed on 2026-11-14. Target deployment remains open.
+- Next step: Obtain authorization for the four-migration named-local deployment of candidate a3d17f16 and the initial backend check with HF capabilities off. Recheck the target against the verified backup before migration. The writer file is verified locally and its runtime reference awaits configuration. Rotate the exposed Jobs credential before live use.
 - Blocker: none
 
 ## Done when

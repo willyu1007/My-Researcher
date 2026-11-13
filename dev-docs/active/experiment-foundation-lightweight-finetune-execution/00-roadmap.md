@@ -123,6 +123,7 @@
 - Outcome: The existing HF adapter uses separate Jobs and private Dataset credentials. A `cpu-basic` smoke proves the private code mount and exact result round trip, then the two-cell canary reaches Claim/Dossier inside the envelope.
 - 5A — Implement and verify credential routing offline. Keep the current Jobs credential lookup and add a separate, explicit named-local writer secret reference. Reuse the existing payload, volume pins and result paths. `hf-dual-token-offline` passed at `7c5fbcd5` before deployment.
 - 5B — Candidate `a3d17f16` and the four-migration scope are confirmed for planning. Follow the backup, restore rehearsal and rollback sequence in `verification.md`. Deployment and any capability enablement require separate authorization. Close `named-local-deploy-confirmation` after actual readback.
+- 5B prerequisite result — The user authorized backup and isolated restore rehearsal on 2026-11-14. `named-local-backup-restore` passed for the pre-deployment 82-migration schema. Target migration, configuration and backend startup remain outside that authorization.
 - 5C (provisional) — With the approved spend envelope and pinned inputs, run the smoke and then the two-cell canary. Close `real-canary-acceptance`.
 - Recovery: A missing writer pauses a fresh submission before the durable create opportunity is consumed. Restoring the reference resumes the same intent under current authorization. An ambiguous send remains discovery-only. Existing Jobs controls remain available with the Jobs credential.
 - Dependency: T-156 consumes the applicable real acceptance and deployment evidence from this task. Its additional preparation-to-writing path has its own acceptance.
@@ -137,7 +138,7 @@
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: through phase 5A
+- Authorized boundary: through phase 5A, plus Phase 5B backup and isolated restore rehearsal only
 - Phase 5A implementation and commit were explicitly authorized. Named-local deployment and real Jobs execution require separate authorization.
 - [x] Decisions: provider, identity/billing, D1, D3, D4 and output store are decided.
 - [x] Design: transport contract, envelope enforcement, token handling and result location are settled in `02-architecture.md`.
