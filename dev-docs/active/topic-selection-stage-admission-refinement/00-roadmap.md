@@ -8,7 +8,7 @@
 - Refine the conditions for single-viable-candidate Need confirmation and the minimum N7 exploratory contract, including deferred specifications, prompt responsibilities, paired gate impacts and paper-review cases.
 - Preserve the accepted planning handoff and deliver batch1 within the confirmed backend/API boundary: count-independent Need confirmation, paired prompts/contracts/consumers, replay and deterministic qualification. Batch2 adds honest Need grounding and safe N6 draft handoff.
 - Batch3 qualifies source-bound deferred obligations at existing action owners, including native-item identity, explicit scope/evidence mapping and covered historical readback.
-- The latest instruction authorizes affected-entry inventory/readiness updates and necessary model/fee calls for a concrete remaining check. This audit uses source and controlled evidence only; runtime permission, budget and Human authority remain with existing owners.
+- The latest instruction authorizes implementation through Phase 8 closeout, retaining conditional necessary model/fee calls for a concrete remaining check. This unit uses controlled evidence only; runtime permission, budget and Human authority remain with existing owners.
 
 ### Out of scope
 - Desktop UI design, implementation and shipping-client acceptance. The pre-existing missing frozen-pool review remains an explicit compatibility limitation, not a prerequisite for this backend/API unit.
@@ -34,6 +34,7 @@
 | Production migration boundary | Start all changes together or qualify a bounded first unit | Single-candidate Need paired implementation first; N7 relaxation is inseparable from its downstream deferred-specification qualification | decided | User | 2026-11-03 researcher accepts the presented migration plan and limited readiness review | Batch1 implementation explicitly authorized later. Model/fee calls were excluded at that baseline; current conditional permission is recorded below |
 | Batch1 acceptance boundary | Make a pre-existing desktop omission a new UI-design gate, or accept the backend/API unit with an explicit compatibility limit | Accept the backend/API unit; retain the desktop omission as unqualified and outside scope; withdraw the UI mock approval request | decided | User | User confirms the recommendation after asking why interface design was introduced | No UI prerequisite or inferred desktop acceptance; no authority for later migration batches |
 | Entry inventory and conditional calls | Confuse admission with execution/adoption, or audit each actual consumer | Inventory current owners/statuses and preserve N7; use paid/model checks only when needed | decided | User | Latest explicit request for this inventory and permission to call models/pay if necessary | Source defects can be audited without calls; no model use or scientific Human decision is inferred from permission |
+| Phase 8 positive adoption completion boundary | A: close supported local adoption/exploratory PI scope with explicit unsupported-use blocks; B: retain positive PI adoption and design a new authoritative ingress | Recommend A; original positive requirement remains open until chosen | proposed | User | Source/controlled audit proves no current U01→EF authoritative byte/ledger/access conversion; explicit A/B question pending | No automatic rewrite of acceptance, no Phase 8/9 release inferred |
 
 ### Assumptions
 
@@ -98,7 +99,7 @@
 ### Phase 8 — downstream obligation handoff
 - Outcome: Preserve source-bound obligations through package, bridge and PI. Verify per-action receipts from execution, confirmation, result adoption and claim owners.
 - Approach: Use accepted, pending and blocked receipts with evidence and reasons. Prior execution work and platform constraints remain in the [execution qualification record](../../../docs/context/process/experiment-execution-n7-qualification.md).
-- Current bounded implementation: Managed, D7 and queue owners consume explicit native mappings and retain original receipts in existing records/journal. The process authority now inventories 19 action groups across admission, first execution, access, adoption and history. Pending gaps are U06 automatic Claim fields/replay, I01→E01 first-submit handoff, actual adoption inheritance and the disposition of unmanaged/legacy paths. Marked hosted confirmation and retired scientific writers remain closed; there is no new platform implementation requirement in this slice.
+- Current bounded implementation: Managed, D7 and queue owners consume explicit native mappings and retain original receipts in existing records/journal. The process authority now inventories 19 action groups across admission, first execution, access, adoption and history. U06 automatic Claim fields/replay and I01→E01 first-submit handoff are implemented in the worktree; unmanaged/legacy confirmation use is excluded at adoption. Positive managed-to-scientific adoption inheritance remains unproved. A proposed supported-scope closeout versus new-ingress route awaits researcher choice; no Phase 8 closure is inferred. Marked hosted confirmation and retired scientific writers remain closed; there is no new platform implementation requirement in this slice.
 - Verification: V-batch3-handoff-design, V-batch3-source-carrier, V-batch3-d5-d6-receipts, V-batch3-result-adoption, V-batch3-remaining-owner-receipts, V-batch3-source-readback, V-batch3-d7-history, V-batch3-owner-history, V-batch3-native-managed, V-batch3-native-claim, V-batch3-native-queue, V-batch3-entry-inventory, V-batch3-auto-claim-boundary, V-batch3-first-submit-handoff, V-batch3-adoption-inheritance, V-batch3-entry-disposition, V-batch3-downstream.
 
 ### Phase 9 — paired N7 migration (provisional)
@@ -107,12 +108,12 @@
 
 ## Kickoff gate
 
-- Status: ready
-- Authorized boundary: Retain the previously authorized managed/D1–D4/D7 owner mapping, source/history and controlled coverage scope. The latest instruction explicitly covers remaining-entry inventory, three-state owner/evidence/blocker/return mapping and readiness/task documentation, with model/fee calls permitted if needed for a concrete check. No call was needed or made in this audit. Paired N7 admission, new platform engineering and scientific Human decisions remain outside this slice.
+- Status: pending
+- Authorized boundary: through phase 8 under the previously accepted route; Phase 9 is excluded. The user explicitly authorizes Phase 8 closeout. The discovered positive-adoption ingress gap requires the A/B route choice in the sole process authority before dependent bridge work or closeout. The completed independent U06/first-submit/non-upgrade unit is verified but uncommitted while kickoff is pending. Necessary model/fee calls remain conditionally authorized; none was needed or made.
 - [x] Decisions: The researcher accepted the eight minimum items, D1–D7 ownership and the provider-independent scope.
 - [x] Design: Specify owner, evidence, deadline and receipt semantics in the process authority.
-- [x] Route: The source/owner map is now explicit in the 19-row process inventory; pending contract links stay separate from qualified or intentionally blocked paths.
-- [x] Verification: Common source, covered action gates/history and managed/D7/queue mappings remain qualified. V-batch3-entry-inventory closes the audit only; the four named consumer/disposition checks and V-batch3-downstream remain open.
+- [ ] Route: U06 and first-submit links are implemented; positive managed confirmation → EF scientific source adoption requires either an explicitly accepted supported-scope outcome (A) or a new qualified ingress (B). Neither route is inferred from permission to finish Phase 8.
+- [ ] Verification: Currentness/replay/first-submit and no-upgrade evidence is controlled. V-batch3-adoption-inheritance and V-batch3-downstream retain the original positive requirement until the researcher chooses a route.
 
 ## Risks and recovery
 
@@ -127,5 +128,5 @@
 - Phases1–3 are closed within the documentation-only outcome. V-admission-draft, V-draft-boundaries, V-researcher-alignment, V-handoff-convergence and V-readiness-review-acceptance pass; the researcher's 2026-11-03 acceptance covers the presented migration sequence and readiness limits.
 - Opening/design checkpoint45c953cd records the admission semantics and F-001 mapping; T-155 handoff is isolated in cbea79a8. The accepted Phase3 plan has one engineering sequence in process-document section8; the superseded section7 sequence is removed.
 - Phases4–5 close at the researcher-confirmed backend/API boundary. Implementation7074d736 passes the count/policy/prompt checks; the later scope confirmation removes the unrequested UI-design dependency. V-backend-scope-acceptance records this boundary change, not a passed desktop test.
-- Phase 6 closes with V-batch2-qualification. Phase 7 closes with V-batch3-source-review. Phase 8 entry inventory is complete, but consumer inheritance/disposition checks remain open. Existing blocked paths need no reopening merely to fill an acceptance table. Desktop compatibility remains documented under batch1.
-- Checkpoint: Record the accepted backend/API outcome and withdrawn UI dependency with the T-157 trailer. Preserve unrelated concurrent changes. Further process migration requires its own explicit execution boundary; no new production work starts from this acceptance.
+- Phase 6 closes with V-batch2-qualification. Phase 7 closes with V-batch3-source-review. Phase 8 U06, first-submit and diagnostic disposition checks pass in the worktree; the original positive adoption-inheritance and umbrella closure checks remain open pending the A/B researcher choice. Existing blocked paths need no reopening merely to fill an acceptance table. Desktop compatibility remains documented under batch1.
+- Checkpoint: Retain the completed backend/API outcome and withdrawn UI dependency. Current authorization reaches Phase 8, but its unresolved adoption route is pending; preserve verified uncommitted implementation and checkpoint records without declaring closure. Preserve unrelated concurrent changes. Phase 9 is not authorized.

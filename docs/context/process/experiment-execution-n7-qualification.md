@@ -73,6 +73,8 @@ N7_MANAGED_ACCESS_JOURNAL=/managed/access.jsonl pnpm --dir apps/backend exec tsx
 
 新的 D7 回执在同一次 Claim 写入中保存于已有 boundary JSON 的版本化内部元数据，公开读取时恢复为原回执和固定摘要引用。读回不会复核后补签当前来源；原时间、来源和证据保持原样。旧 Claim 不补回执，快照摘要漂移则拒绝读回有效回执。该序列化边界已受控验证，未进行实际数据库恢复或新的科研执行。
 
-**2026-11-13 入口审计补充。** 逐项状态、证据及回执路径只维护在[选题管理入口清单](topic-selection-research-stages.md#剩余受影响入口清单2026-11-13)。实际首次 submit 在 `attempt_count=1` 时核验当前准备、授权/预留和 exact payload，但未消费原生入队快照或签发首次执行原生引用；响应丢失后的发现与取消不属于新的执行许可。旧 LocalScript 的白名单/目录/readiness 护栏不能作为原生 N7 证据，旧科学 collect 继续封闭。
+**2026-11-13 入口审计及本轮实施。** 逐项状态、证据及回执路径只维护在[选题管理入口清单](topic-selection-research-stages.md#剩余受影响入口清单2026-11-13)。首次 submit 现消费原入队快照并重核当前完整准备来源、目录及授权/预留，仍验证 exact payload/bundle。缺失、漂移、错范围，或当前非空目录仅有旧无 native_review 快照时，首次 create 前拒绝。原 Human 入队批准已消费时不重审。submitted 事件保存固定 `n7_queue_acceptance_ref`；丢响应后的纯发现/取消不产生新 create，元数据无效时保留恢复控制并记录未验证原因，不签接受引用。旧 LocalScript/直接研究脚本仅作诊断，不能借这些控制记录取得确认资格，旧科学 collect 继续封闭。
 
-生产组合对标记为 confirmatory 的计划拒绝创建及结果收集；`assertN7HostedFirstAccess` 当前只是受控测试覆盖的校验合同，源码中没有生产消费点，不能把它算成已部署的权威访问 owner。此处只核对本地接线，没有重新验证平台公开接口或现场权限；既有 HF 平台审查仍受其原基线限制。U02/U03/U07 具有来源、协议、watermark 与 closure 约束，但尚未接通 N7 确认访问及实际采用回执；模型调用不能补上缺失的引用／身份合同。本轮未执行模型或费用调用，未改生产消费者或门控。
+生产组合仍对标记为 confirmatory 的计划拒绝创建及结果收集；`assertN7HostedFirstAccess` 只有受控校验测试，未接生产访问放行 owner。未重新核查平台接口或现场权限，既有 HF 审查受原基线限制。
+
+U01 的 `N7ConfirmationScoredResult@v1` 与 EF 的科学来源字节/结果格式尚无权威转换。新闭环及写作链保留 not_established，显式 independent_confirmation 用途拒绝；这证明不升级未验结果，不能证明正向采用已贯通。事后 Run/协议/结果哈希侧车不能倒补已发生的 provider collect 首次访问。原 Phase 8 正向继承检查保持开放；是否改为支持范围闭环，按选题过程文件的 A/B 方案由研究者决定。本轮仅受控测试，无模型、费用、实际数据访问或部署；现行 N7 准入不变。

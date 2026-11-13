@@ -5,9 +5,9 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 8, affected-entry inventory completed at the current source baseline: 19 action groups have explicit owners, evidence, blockers and return paths in the process authority. Nine have bounded controlled/historical acceptance, seven remain pending, and three remain blocked. These are engineering qualifications, not live research receipts. Full downstream closure remains open.
-- Next step: Reproduce and pair U06 automatic Claim generation/replay with the added D7 boundary fields; then qualify I01→E01 receipt consumption and one actual result-adoption inheritance chain. Keep unsupported confirmation/writer paths closed and current N7 admission unchanged.
-- Blocker: N7 paired release still lacks U06 field/replay pairing, first-execution native receipt handoff and N7 confirmation/adoption inheritance at the actual downstream consumers. Source audit and conditional model/fee permission do not close those contracts.
+- Current phase: Phase 8, verified worktree implementation of U06 Claim boundary/replay and I01→E01 first-submit acceptance. The inventory has 13 bounded accepted groups, three pending positive-adoption edges and three deliberately blocked groups. No-upgrade guards are verified; original positive adoption closure remains open.
+- Next step: Researcher chooses process-authority route A (supported local confirmation plus blocked PI confirmation) or B (new authoritative managed-to-scientific source ingress). Complete/checkpoint the selected contract before Phase 8 closeout; Phase 9 is not authorized.
+- Blocker: The original positive confirmation/access/actual-ledger inheritance requirement cannot be satisfied by the current U01 and EF result formats/ingress. IDs/hashes or a post-collection sidecar cannot establish original protected-byte access. Kickoff is pending; route-dependent implementation and final Phase 8 acceptance pause. Verified worktree changes remain uncommitted until readiness is restored.
 
 ## Done when
 - [x] A1: One valid independent task identity and clear T-155 relationship exist; target-process rules have one maintained location.
