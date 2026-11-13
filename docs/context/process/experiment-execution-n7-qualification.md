@@ -77,4 +77,4 @@ N7_MANAGED_ACCESS_JOURNAL=/managed/access.jsonl pnpm --dir apps/backend exec tsx
 
 生产组合仍对标记为 confirmatory 的计划拒绝创建及结果收集；`assertN7HostedFirstAccess` 只有受控校验测试，未接生产访问放行 owner。未重新核查平台接口或现场权限，既有 HF 审查受原基线限制。
 
-U01 的 `N7ConfirmationScoredResult@v1` 与 EF 的科学来源字节/结果格式尚无权威转换。新闭环及写作链保留 not_established，显式 independent_confirmation 用途拒绝；这证明不升级未验结果，不能证明正向采用已贯通。事后 Run/协议/结果哈希侧车不能倒补已发生的 provider collect 首次访问。研究者于 2026-11-14 选择 A：按现有支持范围闭环，保留本地正向采用，PI 独立确认仍阻断。原正向 PI 桥接要求退出本批范围，未标为通过；不另开科学源接入工程。选题过程文件是这一边界的唯一维护位置。本轮仅受控测试，无模型、费用、实际数据访问或部署；现行 N7 准入不变。
+U01 的 `N7ConfirmationScoredResult@v1` 与 EF 的科学来源字节/结果格式尚无权威转换。新闭环及写作链保留 not_established，显式 independent_confirmation 用途拒绝；这证明不升级未验结果，不能证明正向采用已贯通。事后 Run/协议/结果哈希侧车不能倒补已发生的 provider collect 首次访问。研究者于 2026-11-14 选择 A：按现有支持范围闭环，保留本地正向采用，PI 独立确认仍阻断。原正向 PI 桥接要求退出本批范围，未标为通过；不另开科学源接入工程。实现 `ed5f4bf6` 已提交，Phase 8 只在这个支持范围内闭环，N7 配对迁移尚未启动。选题过程文件是这一边界的唯一维护位置。本轮仅受控测试，无模型、费用、真实科研数据访问或部署；现行 N7 准入不变。

@@ -113,7 +113,7 @@
 - [x] Decisions: Eight minimum items, D1–D7 ownership and the A completion boundary are researcher-confirmed.
 - [x] Design: Existing owner/evidence/return contracts support local positive adoption and explicit unsupported PI confirmation use; no second receipt registry or scientific writer.
 - [x] Route: U06 and first-submit are paired, ordinary exploration/recovery preserved, and each unsupported confirmation path has an explicit disposition in the inventory.
-- [x] Verification: Existing controlled proof and the final A review cover the supported unit; V-batch3-downstream schedules the final commit/readiness reconciliation, without resurrecting the withdrawn positive bridge requirement.
+- [x] Verification: Existing controlled proof and the final A review cover the supported unit; V-batch3-downstream closes the supported unit at ed5f4bf6, without resurrecting the withdrawn positive bridge requirement.
 
 ## Risks and recovery
 
@@ -128,5 +128,5 @@
 - Phases1–3 are closed within the documentation-only outcome. V-admission-draft, V-draft-boundaries, V-researcher-alignment, V-handoff-convergence and V-readiness-review-acceptance pass; the researcher's 2026-11-03 acceptance covers the presented migration sequence and readiness limits.
 - Opening/design checkpoint45c953cd records the admission semantics and F-001 mapping; T-155 handoff is isolated in cbea79a8. The accepted Phase3 plan has one engineering sequence in process-document section8; the superseded section7 sequence is removed.
 - Phases4–5 close at the researcher-confirmed backend/API boundary. Implementation7074d736 passes the count/policy/prompt checks; the later scope confirmation removes the unrequested UI-design dependency. V-backend-scope-acceptance records this boundary change, not a passed desktop test.
-- Phase 6 closes with V-batch2-qualification. Phase 7 closes with V-batch3-source-review. Phase 8 follows the accepted A boundary. U06, first-submit and non-upgrade checks pass; final source commit and V-batch3-downstream closeout are the remaining current actions. The old positive-inheritance requirement is withdrawn, not passed. Existing blocked paths need no reopening merely to fill an acceptance table. Desktop compatibility remains documented under batch1.
-- Checkpoint: Land the verified A implementation, then record its exact commit and close Phase 8 with V-batch3-downstream. Preserve unrelated concurrent changes. Phase 9 is not authorized and remains provisional.
+- Phase 6 closes with V-batch2-qualification. Phase 7 closes with V-batch3-source-review. Phase 8 closes under researcher-selected A at ed5f4bf6: all named items pass for the supported scope, including V-batch3-downstream. U06, first-submit, local managed adoption, explicit unsupported-use blocks and non-upgrade history/return semantics are qualified within the controlled boundary. The old positive-inheritance requirement is withdrawn, not passed. Existing blocked paths need no reopening merely to fill an acceptance table. Desktop compatibility remains documented under batch1.
+- Checkpoint: A scope decision c58731bb and verified implementation ed5f4bf6 are landed; this record binds Phase 8 closure to that source. Unrelated concurrent changes are preserved. T-157 remains in-progress because Phase 9 is provisional, not started and not authorized.
