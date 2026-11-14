@@ -37,7 +37,8 @@
 | Phase 4 产品交付边界 | 当前阶段同时做 UI / 先闭合后端与 API，UI 统一设计 | T-156 负责规范 API、固定写作交付和逐数字追溯；UI/mock/客户端操作入口排除 | decided | User, 2026-11-03 | 用户最新指令“先不做UI，后面UI会统一设计”，取代 `8391796f` 的客户端/mock 范围 | 保留 Human 与科学门、固定来源和恢复要求；不再要求客户端按钮或禁止 HTTP 验收。路线收窄时先重置实施授权；随后用户明确授权 through phase 4。 |
 | Phase 4 与真实验收的分工 | 等待统一 UI / 无 UI 的受控 API 验证先行 | Phase 4 用实际 HTTP 入口、隔离持久化后端与受控 provider；Phase 5 用真实 HF API 及 named-local 验收 | decided | User, 2026-11-03 | 同上，结合已确认的 Phase 4/5 真实运行分工 | 两阶段均不等待统一 UI；T-154 原供应商/部署验收仍由其唯一持有，受控结果不冒充真实科学证据。 |
 | Phase 4 后端/API 开工 | 仅规划 / 实施第四阶段 | 按调整后的 4A/4B/4C 实施并在验证通过后提交；不做 UI | decided | User, 2026-11-03 | 用户明确“开始实施 T-156 第四阶段，只做后端/API、固定写作交付和证据追溯，不做 UI，验证通过后提交” | Authorized boundary 更新为 through phase 4；不授权 Phase 5、真实费用或 named-local 部署。 |
-| Phase 5 验收路线 | 就绪核对、配对部署、真实链路与恢复 | 一次有界的两格真实运行与一次显式解释，完成两个 T-156 验收项 | decided | User, 2026-11-04 | 用户认可方案并要求提交规划 | T-154 保有原两项验收。此次授权限规划，实施授权仍为 through phase 4。 |
+| Phase 5 验收路线与费用 | 就绪核对、配对部署、真实链路与恢复 | 独立 AG News 两格真实运行和一次显式解释；累计 HF $3 / LLM $1；Jobs 轮换暂缓 | decided | User, 2026-11-14，承接 2026-11-04 规划 | 用户授权真实综合验收，并确认费用、独立验收线及先做功能闭环 | T-154 保有原两项验收；具体 Human 接受、真实源及费用资格仍须满足，不以运行授权代替。 |
+| 原生输出约束与候选 | 延用 a3 / 最小隔离补齐后重固定 | 默认 ResultAnalysis max_output_tokens=8192、标准计费档；实际冻结输入/报价/剩余额度核对，保留 once fence | decided | User, 2026-11-14 | 用户明确“同意最小补齐并重新固定候选”；隔离后续候选已固定为 ffb4d4b4 | 原生约束离线通过；真实输入费用资格与 paired deployment 未通过，不能借其他模型选项放行。 |
 
 ### Assumptions
 
@@ -146,7 +147,7 @@
 - 5A — 就绪核对：固定候选 commit、目标环境和验收业务起点。逐项核对 T-154 两项证据对候选版本的适用性，以及 HF 账户、材料、预算、部署清单与恢复方案。产出可审阅的执行条件和待补项。
 - 5B — named-local 配对部署：取得目标环境变更授权后，确认 PostgreSQL 17.x、pgvector、数据库身份、备份和迁移状态。配对后端、shared/API、两项 receipt 迁移、运行配置、`.ai/llm` 和版本化模板，回读实际运行进程和加载配置。部署确认同时要求验证历史读取与关停边界。
 - 5C — 真实链路与恢复：真实综合验收已获授权；先建立独立 AG News 的真实来源/接受链及本任务的 continuity/preparation 输入，不等待 T-154 完成后才创建其必需来源。T-154 随后验证原供应商/Claim-Dossier 项；本任务消费其适用结果并完成固定 WritingEntryPacket，尽量复用同一条合格两格 Run 和一次显式 ResultAnalysis。首选在 HF Job 外部 ID 已落库、作业尚未结束时重启，恢复原 Attempt/Job；交付后重放原命令并核对 JSON/CSV 与实际调用计数。验收收口再同步 T-043。
-- 5C 费用前置 — `llm-acceptance-cost-bound`：a3d17f16 只有抽象 output_budget，没有传入原生输出 token 上限，不能证明本次累计 $1。用户已确认的最小补齐是在现有 OpenAI override 类型/schema/允许字段及 `.ai/llm/paper-implementation` 配置中支持明确 `max_output_tokens`，固定 8,192；不新建全局费用系统。以冻结输入的保守 token 上界、执行时报价和已发生 embedding 费用证明一次请求最坏成本低于剩余额度，保留现有一次发送 fence；未知报价/超界/歧义不发送或不补发。先审阅配置影响并固定新候选，再做离线 wire/拒绝核对及真实解释。用户已明确同意最小补齐并重新固定候选；本检查点记录批准，尚未改代码或切换候选。
+- 5C 解释费用前置 — `llm-acceptance-cost-bound`：a3d17f16 只有抽象 output_budget，没有传入原生输出 token 上限，不能证明本次累计 $1。用户已确认的最小补齐是在现有 OpenAI override 类型/schema/允许字段及 `.ai/llm/paper-implementation` 配置中支持明确 `max_output_tokens`，固定 8,192；不新建全局费用系统。以冻结输入的保守 token 上界、执行时报价和已发生 embedding 费用证明一次请求最坏成本低于剩余额度，保留现有一次发送 fence；未知报价/超界/歧义不发送或不补发。先审阅配置影响并固定新候选，再做离线 wire/拒绝核对及真实解释。原生约束已在隔离 a3 基线上通过离线验证并固定候选 `ffb4d4b4`：默认 ResultAnalysis 使用独立 named call，max_output_tokens=8192、service_tier=default；其他模型选项/PI 调用不获得此约束。gateway 与 once fence 不变。实际输入在 EF 合格结果封存后冻结，按当前报价和剩余额度核对后才发送 ResultAnalysis；该核对不前置到首个 HF Job。此项仍开放，不把输出上限或 fixture 当成 $1 整体验收；named-local 尚未切换。
 - Dependencies: Phase 4 已通过。T-154 独立持有 `real-canary-acceptance` 和 `named-local-deploy-confirmation`，结果受候选变更影响时由 T-154 补证。共用部署窗口或底层记录时分别确认各项事实。T-156 的真实链从本次接受的设计绑定开始。环境变更、开关、HF 和 LLM 费用按各自授权执行。
 - Exit criteria: 两个 T-156 验收项均通过。固定交付的每个数字可回溯到合格 Result、协议和原始 HF 输出身份。重启、查询及重放保持原身份与交付，零新增外部调用或重复 canonical 证据。执行状态、协议资格和结论分别记录。负结果或不确定结果可通过链路验收，前提是原科学及写作门均满足。
 - Verification: `llm-acceptance-cost-bound`、`integrated-hf-preparation-to-writing`、`named-local-continuity-deploy-confirmation`，以及上述 T-154 依赖。

@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5 readiness at named-local a3d17f16. Real integrated acceptance is authorized, but the fresh AG News source and enforceable LLM cost bound are not ready; continuity and fixed writing acceptance remain open.
-- Next step: Resume the independent draft TitleCard/TopicSeed recorded in verification; prepare a truthful source basket and complete native need/N7/promotion/PI design acceptance. Implement and offline-verify the user-approved native output-limit/cost preflight on an isolated a3d17f16 base, then re-pin the candidate. Then qualify continuity/preparation, consume T-154’s original real-canary result and deliver the fixed writing packet. User permits real integration, HF $3 / LLM $1; Jobs rotation is deferred. No duplicate paid Run is implied.
+- Current phase: Phase 5 native output-bound follow-up passed offline; isolated candidate ffb4d4b4 is fixed and integrated into main. Named-local still runs a3d17f16 with capabilities off. The fresh AG News source, actual-input cost qualification and live delivery remain open.
+- Next step: Continue the three parsed sources through curated-content/required retrieval qualification and native need/N7/promotion/PI acceptance. Qualify deployment/recovery of ffb4d4b4, then complete preparation and T-154’s bounded HF path. After EF seals qualified results, freeze actual ResultAnalysis input and qualify its remaining $1 allowance before the explicit send, Human closure and fixed writing delivery. HF $3 / LLM $1 remain authorized; Jobs rotation is deferred. No duplicate paid Run is implied.
 - Blocker: none
 
 ## Done when
