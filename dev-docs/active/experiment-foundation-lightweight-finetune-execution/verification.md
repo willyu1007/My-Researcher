@@ -84,6 +84,12 @@
 - Configuration SHA-256 remains `4c211f0f4e5c2d0ce147b4129854975a7727a8040dce628d100d7a20a4f6072c`; HF intake/drain/authorization, continuity, autopull, simulation/v2 admission and background remain off. Legacy local-execution configuration is unchanged. Secret file references were not replaced. Candidate/client/OpenAPI/process source pairing is retained in the external export; main’s unrelated N7/N8 development is excluded.
 - Restricted evidence: `state/phase5c/quality-review-candidate-deployment.json`, `source-quality-human-contexts.json`, frozen pre-switch research readback and existing PID/deployment metadata. Private operations now references 72dfaa7c. Retain adcdb4b5/a3 exports and use application rollback with unchanged schema; the old 82-migration archive is not a current-source recovery qualification. Original real-canary/backup checks remain open, and T-156 still owns continuity plus the exact source Human decision. HF $3 / application-side LLM $1 caps, prior usage and reserve are unchanged; no new external HF/LLM request occurred.
 
+## Source-quality result and upstream literal-source dependency — 2026-11-14
+
+- T-156 records the user-accepted exact packet `6ae91455` and three successful canonical confirmations/readbacks: existing assessment/source identities preserved, manual_review/high_confidence, score=null, review_current=true. These are paper-level quality decisions, not provider or claim-level evidence acceptance.
+- Its unchanged frozen N7 retry reached the next guard and returned quote-integrity 422. Six original source_statement fields contain paraphrases; all six individual native read-only resolve checks failed despite matching original paragraph/document identities and checksums. Candidate 72dfaa7c, configuration and schema are unchanged. No new N7 support, bounded N8 review, HF Job or application LLM request was created; cost/reserve unchanged.
+- Depends on T-156 `literal-source-quote-repair` and then `value-review-recovery`, as described in its [versioned repair preparation](../experiment-preparation-pi-ef-continuity/artifacts/phase5c-source-quote-integrity-review.md). A literal draft is prepared but unsent; new source identity/Human currentness consequences await alignment. This task does not duplicate or take over those checks, and retains its original provider/deployment/backup acceptance ownership.
+
 ## Outstanding verification
 
 T-154 owns the following checks. T-156 consumes the applicable deployment and real canary results for its own preparation-to-writing acceptance.
