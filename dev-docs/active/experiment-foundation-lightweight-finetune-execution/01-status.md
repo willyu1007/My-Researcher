@@ -5,8 +5,8 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5C capability-off paired deployment passed for adcdb4b5 under the user's exact switch authorization. N7 readmission reached the original source gate and returned QUALITY_NOT_ACTIVE before new workflow effects; N8 bounded review was not submitted. Real canary acceptance remains open.
-- Next step: Consume T-156's source-quality recovery decision and later native N7/N8 recovery/promotion/PI preparation; no legacy Topic scope or fabricated quality score may substitute. Current-source backup/restore and the project-scoped $3 HF envelope remain required before live execution. Actual-input LLM qualification follows EF results, before interpretation within cumulative $1. Reported $0.00908427 and $0.15 reserve remain held. All relevant HF/continuity/autopull switches and background work remain off; Jobs rotation stays deferred.
+- Current phase: Phase 5C capability-off paired deployment now passed for 72dfaa7c under the approved source-quality implementation boundary. New GET confirms three sources remain needs_review/null; exact Human source-quality acceptance is pending. No quality POST, N7 retry or N8 bounded review was submitted. Real canary acceptance remains open.
+- Next step: Consume T-156's exact three-source Human quality acceptance and later native N7/N8 recovery/promotion/PI preparation; no legacy Topic scope or fabricated quality score may substitute. Current-source backup/restore and the project-scoped $3 HF envelope remain required before live execution. Actual-input LLM qualification follows EF results, before interpretation within cumulative $1. Reported $0.00908427 and $0.15 reserve remain held. All relevant HF/continuity/autopull switches and background work remain off; Jobs rotation stays deferred.
 - Blocker: T-156 source-quality gate blocks native N7 readmission and accepted downstream preparation; T-154 provider acceptance remains dependent on that result.
 
 ## Done when

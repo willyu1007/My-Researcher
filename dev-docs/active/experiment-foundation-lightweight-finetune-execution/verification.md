@@ -76,6 +76,14 @@
 - Evidence is restricted to named-local `state/phase5c/n7-http-candidate-deployment.json`, `n7-http-candidate-history-readback.json`, pre/post-switch readbacks and the existing deployment/PID record. The private operations document now points to the new candidate. Application rollback retains the a3d17f16 release and unchanged runtime configuration; schema was not touched. Do not restore the old 82-migration backup over current research data merely to roll back this application switch.
 - This closes only the original T-154 candidate deployment item. T-156 still owns source-quality/value recovery and its capability/continuity confirmation; current-source backup and real HF/provider acceptance are open. No HF Job or external LLM/model request occurred, and no new cost was incurred.
 
+## 72dfaa7c source-quality candidate deployment — 2026-11-14
+
+- **`named-local-deploy-confirmation` passed** for `72dfaa7c0b4f6e4345691ddef05ac6228eba1223` under the user-approved implementation/offline/commit/re-pin/capability-off deployment boundary, stopping before actual Human review. T-156 records its 13-file quality-entry implementation and offline evidence. HF provider/envelope/credential/workload, schema/all migrations and `.ai/llm` are identical to adcdb4b5; prior source-qualified transport evidence and native output-limit wire remain applicable, without claiming actual provider/scientific acceptance.
+- All 2,354 exported blobs matched; locked dependencies installed offline and paired Prisma client generation passed. Live ledger remains 86/86 with zero unfinished/rolled-back entries; no migration or initialization ran. Actual Prisma connection metadata confirms `my_researcher_dev` and the expected parent relation before future quality writes. New source-bound review metadata uses the existing nullable assessment/JSON owner; no business records were seeded.
+- The candidate process/cwd and effective startup metadata match. Graceful restart passed; 30 historical GET contracts and four unchanged original research projections matched before/after. Three new quality GET contexts matched repeated reads and restart, exposing needs_review/null/content_processing with no source-bound Human receipt for all three. Original EvidenceUnit document checksums and source digests were retained. No real quality POST, N7 retry or N8 advancement was performed.
+- Configuration SHA-256 remains `4c211f0f4e5c2d0ce147b4129854975a7727a8040dce628d100d7a20a4f6072c`; HF intake/drain/authorization, continuity, autopull, simulation/v2 admission and background remain off. Legacy local-execution configuration is unchanged. Secret file references were not replaced. Candidate/client/OpenAPI/process source pairing is retained in the external export; main’s unrelated N7/N8 development is excluded.
+- Restricted evidence: `state/phase5c/quality-review-candidate-deployment.json`, `source-quality-human-contexts.json`, frozen pre-switch research readback and existing PID/deployment metadata. Private operations now references 72dfaa7c. Retain adcdb4b5/a3 exports and use application rollback with unchanged schema; the old 82-migration archive is not a current-source recovery qualification. Original real-canary/backup checks remain open, and T-156 still owns continuity plus the exact source Human decision. HF $3 / application-side LLM $1 caps, prior usage and reserve are unchanged; no new external HF/LLM request occurred.
+
 ## Outstanding verification
 
 T-154 owns the following checks. T-156 consumes the applicable deployment and real canary results for its own preparation-to-writing acceptance.
@@ -86,7 +94,7 @@ T-154 owns the following checks. T-156 consumes the applicable deployment and re
 
 ## Deployment changes
 
-Current target is adcdb4b5 under the explicit capability-off switch authorization; its confirmation is recorded above. Dual references, flags and schema remain paired and unchanged. The following 5B facts describe the original a3 deployment and its rollback qualification.
+Current target is 72dfaa7c under the explicit pre-Human capability-off implementation/deployment authorization; its confirmation is recorded above. Dual references, flags and schema remain paired and unchanged. The following 5B facts describe the original a3 deployment and its rollback qualification.
 
 ### Phase 5B named-local preflight and approved planning scope
 
