@@ -5,9 +5,9 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5 N7 HTTP bridge passed offline and is committed at isolated candidate adcdb4b5. N7 remains Human-accepted; native N8 T1/T3 feedback is retained. Named-local remains a3d17f16 with capabilities off; live N7 readmission/N8 bounded recovery is not yet qualified.
-- Next step: Await the user’s precise capability-off named-local switch decision (a3d17f16 → adcdb4b5) because the latest bridge unit excluded deployment. N7 readmission and four sequential Codex-authored N8 bounded-review outputs are prepared, schema-checked and not sent. On approval, qualify paired deployment and execute the exact frozen requests from the original feedback. Keep original scoring/risks and stop at returned source or Human gates. HF $3 / LLM $1, reported $0.00908427 and held $0.15 reserve stay unchanged; no real jobs or paid model requests were made during the completed bridge unit.
-- Blocker: none
+- Current phase: Phase 5 adcdb4b5 capability-off deployment/restart/history reads passed under the user's exact switch authorization. One frozen N7 readmission HTTP request returned 422 QUALITY_NOT_ACTIVE before any new workflow effect. N7 remains Human-accepted; the original N8 loopback and scores are retained, and bounded N8 review is not sent.
+- Next step: Align the source-quality recovery route before further implementation or N7 retry. The existing manual activation API requires a separate collection Topic scope and defaults an absent quality score to 100; no matching AG News collection scope exists. Do not borrow an unrelated topic, fabricate a score or treat accepted evidence_landscape as source-quality activation. Keep the same N7 logical attempt for an unchanged retry only after canonical quality readiness is legitimately established. HF $3 / LLM $1, reported $0.00908427 and held $0.15 reserve are unchanged.
+- Blocker: QUALITY_NOT_ACTIVE for LIT-2514 stops canonical N7 context resolution; source-quality review route is not yet aligned. Other two sources' quality assessments are not exposed by the present standalone read APIs; their seven processing stages are complete, which does not qualify quality.
 
 ## Done when
 - [x] A1: 已接受的 PI 设计、待检验 assertion、验证周期和具体 v2 WorkOrder 之间有经核对的来源与版本映射；人工设计与 LLM 提案均经过相同的接受边界。

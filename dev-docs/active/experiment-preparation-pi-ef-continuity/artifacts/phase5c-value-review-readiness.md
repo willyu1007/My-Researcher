@@ -1,6 +1,6 @@
 # Phase 5C 价值复评就绪与 N7 HTTP 补齐
 
-状态：**N7 已 Human-接受；N8 首轮真实产品检查返回有界复评，价值评估未通过，尚无 ValueAssessment/TopicPackage/promotion**。最小 HTTP 桥已完成离线验收并提交：实现 `820d228d`，兼容性收口 `adcdb4b5`；新唯一候选 `adcdb4b5512feab8d160bf36c135fba7b6bda4d1`，基于 `ffb4d4b4`。named-local 仍 `a3d17f16`；真实 N7 readmission/N8 复评未执行。
+状态：**N7 已 Human-接受；N8 首轮真实产品检查返回有界复评，价值评估未通过，尚无 ValueAssessment/TopicPackage/promotion**。最小 HTTP 桥已完成离线验收并提交：实现 `820d228d`，兼容性收口 `adcdb4b5`；新唯一候选 `adcdb4b5512feab8d160bf36c135fba7b6bda4d1`，基于 `ffb4d4b4`。named-local 已获授权切换到 `adcdb4b5` 并通过关闭能力的启动/重启/历史读取。真实 N7 readmission 的一次请求在来源质量门 422 拒绝；N8 复评未执行。
 
 ## 当前结果
 
@@ -54,4 +54,10 @@ N7 request 与 N8 四角色输出保存在既有私有 `state/phase5c` 回执目
 
 批评与修复针对五件事：工程贴合不能替代新颖性；准备建议不能替代真实执行就绪；三篇来源不能证明实际结果/完整近邻/权利；替代解释和单 seed 限制仍在；四角色不等于独立审阅。修复仅收窄表述、明确未过的门，保留所有维度分、总分 61.1111/confidence 0.65、原创性 5、两条原风险与未知结果。真实来源/执行风险仍开放，不因措辞修复标成已解决。只有 N7 原生 readmission 成功且返回合同/准入上下文核对后，才可发送 N8 `max_steps=1` 请求；不顺带推进 N9/promotion。
 
-真实 N8 暂未执行：仍需明确新候选的 capability-off 运行切换边界。当前 backend/launcher/config 未变；用户的补齐期间禁部署边界得到遵守。
+真实 N8 暂未执行。用户随后明确批准新候选 capability-off 切换；backend/launcher 已按该授权更新，runtime.env 未变。N7 的冻结请求已发送一次，422 QUALITY_NOT_ACTIVE；原工作流/N7 接受不变，N8 请求仍 not_sent。补齐期间禁部署和后续单独授权切换是两个已分别核对的单元。
+
+## 实际来源质量阻塞
+
+候选 `adcdb4b5` 的原 N7 context resolver 对 `evidence_unit_8b5c21ef…` 所属 `LIT-2514` 返回 `QUALITY_NOT_ACTIVE`。N7 logical attempt `t154-agnews-n7-readmission-47c90528-0292-4efd-b67e-8857e9f804c4` 的 API 回执为 422；N7 attempt count 仍 2、N8 仍 1，原生工作流投影完全不变。它没有消费新的完成效果；不得为绕过失败另建尝试或跳到 N8。
+
+三篇的七个处理阶段都为 SUCCEEDED。当前公开的单文献 metadata/content-processing 读取不包含质量 assessment；现有人工激活仅挂在 `/topics/{topicId}/literature-activation`，`active` 会写全局 `manual_review/high_confidence`，缺分数时默认 100。产品中的四个采集 Topic 均不属于本 AG News 研究线；没有创建或借用它们。第一篇未激活是实测，其余两篇的独立质量状态尚未逐项公开回读，不能仅据处理成功推定。合法的质量审阅恢复路线须另行对齐，不能改掉原门或将景观接受冒充质量激活。

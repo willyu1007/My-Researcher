@@ -173,7 +173,7 @@ Candidate `adcdb4b5` extends the existing `codex-assisted-invocations` operation
 
 Stable request and support receipts pin exact input/response bytes. Completed exact replay reuses the original effect; changed same-attempt content conflicts. A saved support receipt without completion must revalidate original sources before resuming. The original protected commit claim also covers this N7 lane: an interrupted claim without final trace stays at the existing inspection boundary, rather than blindly repeating an ambiguous commit. This is deliberately narrower than automatic recovery of every process crash.
 
-The candidate is retained on `codex/t156-n7-support-http`, independently of main's later T-157 N7 v2 work. Offline evidence does not qualify that integration or target deployment. Named-local is still a3d17f16 until paired qualification; original T-154 deployment/provider ownership is unchanged.
+The candidate is retained on `codex/t156-n7-support-http`, independently of main's later T-157 N7 v2 work. Offline evidence does not qualify that integration or target deployment. Named-local is now paired at adcdb4b5 under the user’s exact switch authorization, with relevant switches/background off. Original T-154 deployment/provider ownership is unchanged. The N7 context resolver retains the original direct-evidence quality gate; its live QUALITY_NOT_ACTIVE refusal is an unresolved source-quality recovery boundary, not permission to elevate processing completion or Codex support to Human review.
 
 ## Migration and operation
 
