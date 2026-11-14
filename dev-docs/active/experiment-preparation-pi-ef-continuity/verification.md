@@ -235,6 +235,8 @@ On candidate adcdb4b5, the exact original N8 feedback full-record hash matched n
 
 ## Outstanding verification
 
+- `source-quality-review-entry` — Phase 5C，owner T-156。只读质量/来源审阅上下文零效果；明确 Human、无评分保留 null、旧来源 hash 拒绝、原质量 owner 持久化/重启重放、合法确认后恢复同一 N7 request。Condition: 用户已确认新增路线并授权至真实 Human 审阅前；隔离于 adcdb4b5 实施，离线 HTTP/native 和配对类型/OpenAPI 验证通过，再依实际授权更新目标。真实质量接受另等精确 Human 决定，不能由提案批准代替。证据与验收归属不转移到 T-154。
+
 - `value-review-recovery` — Phase 5C，owner T-156。沿实际 T1/T3 feedback 完成原生 N7 readmission 与 N8 bounded reassessment，保留精确合同/Human 接受、原 challenge 风险、真实评分与 product provenance；不能改用 fixture、伪造审计或提高分数跳过复评。Condition: 最小 HTTP 补齐已离线通过并固定 adcdb4b5；T-154 新候选 capability-off 配对部署已通过；先合法完成独立来源质量审阅/回读，再以同逻辑 Attempt 恢复原反馈 readmission/复评；在 value disposition/package/promotion 前执行。Evidence: 规范 API 精确回读、复评角色/回执、零重复效果和原接受仍适用；真实部署仍消费 T-154 的原项，不转移 owner。
 
 - `integrated-hf-preparation-to-writing` — Phase 5，A7；证明 named-local 的新增准备/接续 API 链以真实 HF 结果到固定 WritingEntryPacket，可完整回溯接受设计与封存输出，并完成增量重放和决定性恢复。Evidence: 后端/契约/配置基线、用户/项目/Run/结果/交付身份、实际 HTTP 与 provider/数据库记录；不要求正向研究结果，也不声称客户端通过。Condition: Phase 4 完成、接受的独立研究源/准备具备、`llm-acceptance-cost-bound` 通过；T-154 先在本任务提供的准备输入上验证并记录其原验收，再消费适用结果完成固定交付。2026-11-14 本次真实综合验收已授权，仍不等待统一 UI。Owner: T-156；原 HF 供应商验证只依赖 T-154，不重复持有。
