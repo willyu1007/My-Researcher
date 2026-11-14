@@ -5,8 +5,8 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5C source preparation reached the pending native evidence-landscape Human checkpoint recorded by T-156. Candidate ffb4d4b4 remains fixed; named-local still runs a3d17f16, capabilities off. Real canary acceptance remains open.
-- Next step: Consume the exact Human landscape decision and subsequent source-quality/need/N7/PI acceptance before hosted execution. Qualify ffb4d4b4 paired deployment/current-source recovery, issue the cumulative $3 HF envelope, then enable its bounded run/drain scope. T-156 qualifies actual interpretation input after EF results and before ResultAnalysis within the cumulative LLM $1 cap; source preparation already reports $0.00908427. No HF Job or generation was submitted. Jobs rotation remains deferred.
+- Current phase: Phase 5C evidence landscape is Human-accepted; T-156 prepared a ready project-specific measurement-gap candidate whose native Human need/gap decision remains pending. Candidate ffb4d4b4 is fixed; named-local still runs a3d17f16, capabilities off. Real canary acceptance remains open.
+- Next step: Consume T-156’s accepted need and subsequent source-quality/N7/PI preparation before hosted execution. Qualify ffb4d4b4 paired deployment/current-source recovery, issue the cumulative $3 HF envelope, then enable its bounded run/drain scope. Actual LLM input qualification follows EF results and precedes interpretation within the cumulative $1 cap; reported usage stays $0.00908427, with $0.15 conservatively reserved. This follow-up made no provider call or deployment. Jobs rotation remains deferred.
 - Blocker: none
 
 ## Done when
