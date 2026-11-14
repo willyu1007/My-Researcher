@@ -5,8 +5,8 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5C landscape, Need, N5 slice and exact N7 question/evaluation are Human-accepted in T-156’s independent AG News line. Value/promotion and accepted PI preparation remain open. Candidate ffb4d4b4 is fixed; named-local still runs a3d17f16, capabilities off. Real canary acceptance remains open.
-- Next step: Consume T-156’s accepted N7 and subsequent source-quality/value/promotion/PI preparation before hosted execution. Qualify ffb4d4b4 paired deployment/current-source recovery, issue the cumulative $3 HF envelope, then enable its bounded run/drain scope. Actual LLM input qualification follows EF results and precedes interpretation within the cumulative $1 cap; reported usage stays $0.00908427, with $0.15 conservatively reserved. This preparation follow-up made no provider call or deployment. Jobs rotation remains deferred.
+- Current phase: Phase 5C landscape, Need, N5 slice and exact N7 question/evaluation are Human-accepted in T-156’s AG News line. Native N8 requires bounded review; value/promotion and accepted PI preparation remain open. Candidate ffb4d4b4 is fixed; named-local still runs a3d17f16, capabilities off. Real canary acceptance remains open.
+- Next step: Consume T-156’s bounded value-review recovery decision and later source-quality/promotion/PI preparation. Its proposed N7 HTTP bridge would require an approved new candidate; no candidate change is inferred. Then qualify paired deployment/current-source recovery, issue the cumulative $3 HF envelope and enable the bounded run/drain scope. Actual LLM input qualification follows EF results, before interpretation within cumulative $1; reported usage $0.00908427 and $0.15 reserve remain held. No new provider model call or deployment. Jobs rotation is deferred.
 - Blocker: none
 
 ## Done when
