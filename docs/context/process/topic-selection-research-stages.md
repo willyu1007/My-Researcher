@@ -2,7 +2,7 @@
 
 ## 状态与权威
 
-来自 T-155 本轮选题复盘，由 [T-157](../../../dev-docs/active/topic-selection-stage-admission-refinement/00-roadmap.md)（F-001）维护流程与配对实施；T-155 继续维护科学选题与证据。本文件是逐节点流程与迁移规则的唯一维护位置。批次1、2和批次3的 Phase 8/9 在研究者确认的后端/API及 A 范围内验收；N7 源码默认为 v2。桌面兼容、真实模型/数据库/部署均未被本轮资格化。批次4配对方案已获研究者接受，现授权第一单元来源/契约/策略绑定及受控验证；具体规则见第八节“批次4：理由型价值准入”。完整配对前现行 N8/N9 门控、生产 prompt 和默认策略均不改变。
+来自 T-155 本轮选题复盘，由 [T-157](../../../dev-docs/active/topic-selection-stage-admission-refinement/00-roadmap.md)（F-001）维护流程与配对实施；T-155 继续维护科学选题与证据。本文件是逐节点流程与迁移规则的唯一维护位置。批次1、2和批次3的 Phase 8/9 在研究者确认的后端/API及 A 范围内验收；N7 源码默认为 v2。桌面兼容、真实模型/数据库/部署均未被本轮资格化。批次4配对方案已获研究者接受，第一单元来源/契约/策略绑定已通过受控资格；具体规则见第八节“批次4：理由型价值准入”。完整配对前现行 N8/N9 门控、生产 prompt 和默认策略均不改变。
 
 - **当前运行行为**：见 [workflow matrix](topic-selection-workflow-matrix.md)、现行 typed contracts、生产 prompt 和代码。本文件不覆盖其权限、路由、字段和冻结关系。
 - **目标研究判断**：由本文件定义阶段、准入尺度、未知分类、节点修订和案例预期；其他项目文档引用，不另写一套尺度。
@@ -266,7 +266,7 @@ E 由既有 PaperImplementation 的验证、证据和主张链承担，不在这
 | 1 单候选 Need 闭环 | Need generate/arbiter/adjudication、Human semantic review、Arena 两角色；说明同标准与机会审查，不要求新发现先成立 | shared review schema、OpenAPI、池构建、最终确认、Human intent/Arena label、packet prose 一起迁移；保留来源/资格/全池/反证/Human/当前性检查 | 后端源码与正负例、版本、受控HTTP/CLI验证通过，按研究者确认的后端/API范围验收完成。桌面表单缺字段，独立保留为未验收兼容限制，不阻塞本批。只改变 Need 确认，不降低 N7 或实际执行资格，不宣称桌面或真实模型已通过 |
 | 2 诚实未知与问题形成 | v1a generate/arbiter-final 与 adapter；N6 普通/memory 草案；N4 沿用已有非选择路径 | Need readiness 与缺口池消费一致；N6 可移交候选检查、模板 ID 与版本准入配对 | 已复现并修复仅剩暂存项仍推进的问题；受控回归覆盖 blocker 回流、空草案补证与记忆模板身份。未改写历史 flag，未改 N6 Debate 角色模板 |
 | 3 N7 最低约定与延期闭环 | N6 内容生产及 refinement、N7 support、N8 各变体、promotion support 分别承担实际职责；具体修订见 Phase 9 评审 | N7 completeness、人审、冻结/后继、package/bridge/topic-context 与首次受影响行动 owner 配对 | Phase 8 的 A 范围移交及 Phase 9 的 N7 来源/人审/版本配对已通过受控回归。保留 U01 正向采用及 PI 独立确认阻断，不能从 A 扩大支持范围 |
-| 4 理由型价值准入 | N8 普通/memory/bounded critic/repair/final，风险解释及 promotion | N8 <60 硬线、N9 <70 间接资格、RiskFinding 来源分类、N9 ready/blocker 与路由阈值逐一对账；不改分数范围或模型路由 | 规划已接受、第一单元已授权；以下批次4章节是唯一细化位置，当前默认尚未切换。须证明低分有理由可推进、高分有真实阻断不可推进、数值本身不生成 material risk，并验证完整风险承接和新旧版本边界 |
+| 4 理由型价值准入 | N8 普通/memory/bounded critic/repair/final，风险解释及 promotion | N8 <60 硬线、N9 <70 间接资格、RiskFinding 来源分类、N9 ready/blocker 与路由阈值逐一对账；不改分数范围或模型路由 | 规划及第一单元来源/读者资格已完成；以下批次4章节是唯一细化位置，生产 fresh/default 仍未切换。须证明低分有理由可推进、高分有真实阻断不可推进、数值本身不生成 material risk，并验证完整风险承接和新旧版本边界 |
 | 5 记忆与实际入口收敛 | 记忆各变体和反馈：精确否定范围/重开条件、来源正文可见 | CLI/assisted、普通/Debate、后继/refinement、HTTP 和实际客户端共用新语义；完整移交限制 | 依赖受影响批次。配置、版本、受影响的既有消费者、当前文档与 typed owners 在已确认范围内收敛；必要的客户端变更另明确范围，不能自动扩大为UI重构或留下可任选的新旧科学准入标准 |
 
 每批 prompt 正文仍只维护在 `.ai/llm/topic-selection/prompts/**`，语义变化同步现有 catalog 的 prompt version，并核对模型可见消息、实际输出 schema 和 reader；不改变 provider/model/native parameters，不从本文生成第二套 prompt catalog。固定 schema、身份、重试、权限与结果提交继续归 typed runtime。
@@ -595,11 +595,15 @@ bounded critic/repair/final 再配对：
 
 #### 6. 就绪审查与建议实施单元
 
-静态核查和独立复核已覆盖上表实际链路、数值的间接 promotion 影响及 stable-key 风险。本轮47项现行受控测试通过、2项 opt-in live 跳过；这只保持现行基线，不证明 B4-01 等新行为已实现。决定性结果统一记录在 T-157 verification，不在这里维护测试日志。
+静态核查和独立复核已覆盖上表实际链路、数值的间接 promotion 影响及 stable-key 风险。规划评审基线的47项现行受控测试通过、2项 opt-in live 跳过；该结果只保持当时基线，不证明 B4-01 等新行为已实现。决定性结果统一记录在 T-157 verification，不在这里维护测试日志。
 
 研究者已接受以下两项，并授权先提交规划检查点再实施第一单元：①分数保留诊断/路由用途，三处科学数值条件及纯诊断风险来源一并迁移，真实 material/Human 规则保留；②采用最小逐项来源关联和 owner policy binding，并承受相应 strict schema/历史兼容配对成本。当前 implementation kickoff=`ready`，授权仅到第一单元；最终 fresh gate/prompt 切换仍未授权。
 
 实施分两单元，当前仅第一单元已授权：先完成新旧 schema/reader、来源归类和 owner pin 的受控往返，现行默认保持；再配对 fresh N8/N9、实际 prompt/版本、package/promotion及所有受影响入口，完成 B4-01至08、配置/类型/API/matrix检查和独立复审后统一切换。不能先发布宽松 prompt 或去掉一处硬线，也不允许新旧可选科学标准并存。批次5的更广记忆和真实客户端收敛、部署、真实模型行为验证及 PI 正向确认继续另定范围。
+
+**第一单元当前实现。** 原生 harness 提供内部 `prepareN8ValueAdmissionV2`、当前重验和纯历史读回；严格 v1/v2 draft、来源清单、projection/binding 与四个新 API schema 已配对。P 保存实际 N7 review/item intent、完整来源/hash 和当前 catalog 身份，采用现有 InputSnapshot JSON；真实 Prisma adapter 的受控往返已验证。新 finding 只从 material/blocker 来源生成，使用各自 refs/索引及新策略身份，旧 v1 诊断原样保留。准备 snapshot 不是 N9 的 value input authority，所有 binding 固定为 `pairing_pending` 且 `generation_qualified=false`，不能推进或冒称模型已按新 prompt 生成。当前数值门控、生产 prompt/slot/HTTP 输入均未切换。
+
+实际 N8 ordinary/memory/bounded/CLI/assisted 的模型上下文传输、producer/role 版本、v2 authority/completion/handoff 和 N9/package/promotion 新推进属于下一配对单元，仍须完成 B4-01至08；本单元提供已核验的 N7 视图，不声称已注入所有实际模型接收者。192项受控回归及独立审查的资格和限制统一见 T-157 的 V-b4-source-pairing，不将准备/历史读回当作完整 fresh 链或真实模型行为证据。
 
 ### 版本、重放与回滚（跨批次共同规则）
 

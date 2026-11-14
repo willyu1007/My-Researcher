@@ -1,10 +1,14 @@
 import {
   TOPIC_SELECTION_RISK_FINDING_CONTRACT_VERSION,
+  topicSelectionRiskFindingPayloadSchema,
   type TopicSelectionArtifactRefRecord,
   type TopicSelectionFunctionalRef,
   type TopicSelectionRiskFindingKind,
   type TopicSelectionRiskFindingPayload,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
+import { Ajv } from 'ajv';
+import { TOPIC_SELECTION_MATERIALITY_POLICY_V2 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-value-assessment-contracts';
+import { readValueAdmissionPreparation, readValueAdmissionProjection, readTopicValueAssessmentDraft } from './topic-selection-value-admission.js';
 import { AppError } from '../errors/app-error.js';
 import {
   sha256Text,
@@ -14,6 +18,7 @@ import { TopicSelectionControlPlaneService } from './topic-selection-control-pla
 
 const MATERIALITY_POLICY_VERSION = 'topic-selection.material-risk.v1';
 const CAPPED_DIMENSION_SCORE = 70;
+const validFinding = new Ajv({ strict: false }).compile<TopicSelectionRiskFindingPayload>(topicSelectionRiskFindingPayloadSchema);
 
 type N8RiskGate = {
   gate_key: string;
@@ -96,6 +101,33 @@ export class TopicSelectionRiskFindingService {
     return Promise.all(drafts.map((draft) => this.recordFinding(input, draft)));
   }
 
+  /** Non-authorizing unit1 qualification, bound to its native preparation snapshot, not an N9 assessment. */
+  async recordPreparedN8FindingsV2(snapshotId: string): Promise<TopicSelectionRiskFindingRecord[]> {
+    const snapshot = await this.controlPlane.getInputSnapshot(snapshotId);
+    if (!snapshot) throw new AppError(409, 'VERSION_CONFLICT', 'Prepared value source is missing.');
+    const projection = readValueAdmissionProjection(snapshot.payload.value_admission);
+    const artifact = await this.controlPlane.getArtifactRef(projection.draft_ref.ref_id);
+    if (!artifact || artifact.checksum !== sha256Text(stableStringify(artifact.payload))
+      || artifact.checksum !== projection.draft_hash || artifact.title_card_id !== snapshot.title_card_id) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Prepared value source draft is missing or drifted.');
+    }
+    readValueAdmissionPreparation(snapshot, artifact.payload);
+    const parsed = readTopicValueAssessmentDraft('TopicValueAssessmentDraft@v2', artifact.payload);
+    if (parsed.version !== 'v2') throw new AppError(409, 'VERSION_CONFLICT', 'Prepared value source is not v2.');
+    const source: RiskFindingSource = {
+      workspace_id: snapshot.workspace_id, title_card_id: snapshot.title_card_id!,
+      source_snapshot_ref: { ref_type: 'input_snapshot', ref_id: snapshot.input_snapshot_id, title_card_id: snapshot.title_card_id },
+      source_snapshot_hash: snapshot.snapshot_hash, source_ref: projection.contract_ref, created_by: 'system',
+    };
+    return Promise.all(parsed.draft.risk_source_reviews
+      .filter(item => item.classification === 'material_risk' || item.classification === 'current_blocker')
+      .map(item => this.recordFinding(source, {
+        finding_kind: item.source_field === 'hard_gates' && item.classification === 'material_risk' ? 'pass_with_risk_gate' : 'value_risk',
+        severity: item.classification === 'current_blocker' ? 'blocking' : 'warning', summary: item.exact_text,
+        evidence_refs: item.refs, source_fields: [`${item.source_field}[${item.source_index}]`],
+      }, TOPIC_SELECTION_MATERIALITY_POLICY_V2)));
+  }
+
   async recordArenaFindings(
     input: RecordArenaRiskFindingsInput,
   ): Promise<TopicSelectionRiskFindingRecord[]> {
@@ -125,7 +157,8 @@ export class TopicSelectionRiskFindingService {
       }
       const artifact = await this.controlPlane.getArtifactRef(ref.ref_id);
       const payload = this.parsePayload(artifact?.payload);
-      if (!artifact || !payload) {
+      if (!artifact || !payload || artifact.checksum !== sha256Text(stableStringify(artifact.payload))
+        || artifact.title_card_id !== payload.title_card_id || ref.title_card_id !== payload.title_card_id) {
         throw new AppError(409, 'VERSION_CONFLICT', `Risk finding ${ref.ref_id} is missing or malformed.`);
       }
       if (!this.refsEqual(payload.source_snapshot_ref, input.source_snapshot_ref)
@@ -140,8 +173,10 @@ export class TopicSelectionRiskFindingService {
   private async recordFinding(
     input: RiskFindingSource,
     draft: Omit<FindingDraft, 'source_field'> & { source_fields: string[] },
+    materialityPolicy: string = MATERIALITY_POLICY_VERSION,
   ): Promise<TopicSelectionRiskFindingRecord> {
     const identity = {
+      ...(materialityPolicy === MATERIALITY_POLICY_VERSION ? {} : { materiality_policy_version: materialityPolicy }),
       evidence_refs: this.sortedRefs(draft.evidence_refs),
       finding_kind: draft.finding_kind,
       severity: draft.severity,
@@ -166,7 +201,7 @@ export class TopicSelectionRiskFindingService {
       summary: draft.summary,
       evidence_refs: this.sortedRefs(draft.evidence_refs),
       source_fields: [...draft.source_fields].sort(),
-      materiality_policy_version: MATERIALITY_POLICY_VERSION,
+      materiality_policy_version: materialityPolicy,
     };
     const artifact = await this.controlPlane.recordArtifactRef({
       stable_key: `topic-selection-risk-finding:${identityHash}`,
@@ -273,14 +308,10 @@ export class TopicSelectionRiskFindingService {
   }
 
   private parsePayload(value: Record<string, unknown> | null | undefined): TopicSelectionRiskFindingPayload | null {
-    if (!value
-      || value.schema_version !== TOPIC_SELECTION_RISK_FINDING_CONTRACT_VERSION
-      || typeof value.finding_id !== 'string'
-      || typeof value.summary !== 'string'
-      || typeof value.source_snapshot_hash !== 'string') {
+    if (!validFinding(value) || ![MATERIALITY_POLICY_VERSION, TOPIC_SELECTION_MATERIALITY_POLICY_V2].includes(value.materiality_policy_version)) {
       return null;
     }
-    return value as unknown as TopicSelectionRiskFindingPayload;
+    return value;
   }
 
   private assertSource(input: RecordN8RiskFindingsInput): void {

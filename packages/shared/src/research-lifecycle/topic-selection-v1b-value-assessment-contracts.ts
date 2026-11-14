@@ -3,6 +3,12 @@ import {
   type TopicSelectionActorType,
   type TopicSelectionFunctionalRef,
 } from './topic-selection-control-plane-contracts.js';
+import {
+  n7QuestionReviewBindingV2Schema,
+  TOPIC_SELECTION_QUESTION_DEFERRED_FIELDS,
+  type N7QuestionReviewBindingV2,
+  type TopicSelectionQuestionDeferredField,
+} from './topic-selection-question-review-contracts.js';
 import type {
   TopicSelectionTopicQuestionAnswerabilityPlanRecord,
   TopicSelectionTopicQuestionAssumptionRefRecord,
@@ -874,4 +880,104 @@ export const topicSelectionAssessTopicValueLlmOutputSchema = {
       },
     },
   },
+} as const;
+
+/** Source preparation only. These contracts do not change the current N8/N9 admission. */
+export const TOPIC_SELECTION_VALUE_ADMISSION_POLICY_V2 = 'topic-selection.value-admission@v2' as const;
+export const TOPIC_SELECTION_MATERIALITY_POLICY_V2 = 'topic-selection.material-risk.v2' as const;
+export const TOPIC_SELECTION_VALUE_DRAFT_V2 = 'TopicValueAssessmentDraft@v2' as const;
+export const TOPIC_SELECTION_VALUE_RISK_FIELDS = [
+  'risk_notes', 'reviewer_objections', 'reasoning_memo.reviewer_risks', 'reasoning_memo.top_objections', 'hard_gates',
+] as const;
+export type TopicSelectionValueRiskSourceReview = {
+  source_field: typeof TOPIC_SELECTION_VALUE_RISK_FIELDS[number];
+  source_index: number;
+  exact_text: string;
+  rationale: string;
+  refs: TopicSelectionFunctionalRef[];
+} & (
+  | { classification: 'research_unknown' | 'material_risk' | 'current_blocker'; deferred_item?: never }
+  | { classification: 'deferred_spec'; deferred_item: {
+      review_hash: string; source_field: TopicSelectionQuestionDeferredField; source_index: number; exact_text: string;
+    } }
+);
+export type TopicSelectionValueAssessmentDraftV2 = TopicSelectionAssessTopicValueLlmOutput & {
+  risk_source_reviews: TopicSelectionValueRiskSourceReview[];
+};
+export interface N8ValueAdmissionProjectionV2 {
+  schema_version: 'n8_value_admission_projection@v2';
+  policy_version_id: typeof TOPIC_SELECTION_VALUE_ADMISSION_POLICY_V2;
+  materiality_policy_version: typeof TOPIC_SELECTION_MATERIALITY_POLICY_V2;
+  support_scope: 'phase8_a';
+  release_status: 'pairing_pending';
+  generation_qualified: false;
+  contract_ref: TopicSelectionFunctionalRef;
+  draft_ref: TopicSelectionFunctionalRef;
+  draft_hash: string;
+  prompt_identity: { template_id: string; template_version: string };
+  n7_review: N7QuestionReviewBindingV2;
+  admissible_refs: TopicSelectionFunctionalRef[];
+  source_hashes: Record<string, string>;
+  risk_source_reviews_hash: string;
+}
+export type N8ValueAdmissionBindingV2 = Pick<N8ValueAdmissionProjectionV2,
+  'policy_version_id' | 'materiality_policy_version' | 'support_scope' | 'release_status'> & {
+  schema_version: 'n8_value_admission_binding@v2'; projection_hash: string;
+};
+const valueReviewText = { type: 'string', minLength: 1, pattern: '\\S' } as const;
+const valueReviewHash = { type: 'string', pattern: '^[a-f0-9]{64}$' } as const;
+const valueRiskProperties = {
+  source_field: { enum: [...TOPIC_SELECTION_VALUE_RISK_FIELDS] },
+  source_index: { type: 'integer', minimum: 0 }, exact_text: valueReviewText, rationale: valueReviewText,
+  refs: { type: 'array', items: topicSelectionFunctionalRefSchema },
+} as const;
+const valueRiskRequired = ['source_field', 'source_index', 'exact_text', 'rationale', 'refs', 'classification'];
+export const topicSelectionValueRiskSourceReviewSchema = {
+  oneOf: [
+    { type: 'object', additionalProperties: false, required: valueRiskRequired,
+      properties: { ...valueRiskProperties, classification: { enum: ['research_unknown', 'material_risk', 'current_blocker'] } } },
+    { type: 'object', additionalProperties: false, required: [...valueRiskRequired, 'deferred_item'],
+      properties: { ...valueRiskProperties, classification: { const: 'deferred_spec' }, deferred_item: {
+        type: 'object', additionalProperties: false,
+        required: ['review_hash', 'source_field', 'source_index', 'exact_text'],
+        properties: { review_hash: valueReviewHash, source_field: { enum: [...TOPIC_SELECTION_QUESTION_DEFERRED_FIELDS] },
+          source_index: { type: 'integer', minimum: 0 }, exact_text: valueReviewText },
+      } } },
+  ],
+} as const;
+export const topicSelectionValueAssessmentDraftV2Schema = {
+  ...topicSelectionAssessTopicValueLlmOutputSchema,
+  required: [...topicSelectionAssessTopicValueLlmOutputSchema.required, 'risk_source_reviews'],
+  properties: { ...topicSelectionAssessTopicValueLlmOutputSchema.properties,
+    risk_source_reviews: { type: 'array', items: topicSelectionValueRiskSourceReviewSchema } },
+} as const;
+const valuePolicyProperties = {
+  policy_version_id: { const: TOPIC_SELECTION_VALUE_ADMISSION_POLICY_V2 },
+  materiality_policy_version: { const: TOPIC_SELECTION_MATERIALITY_POLICY_V2 },
+  support_scope: { const: 'phase8_a' }, release_status: { const: 'pairing_pending' },
+} as const;
+export const n8ValueAdmissionProjectionV2Schema = {
+  type: 'object', additionalProperties: false,
+  required: ['schema_version', ...Object.keys(valuePolicyProperties), 'generation_qualified', 'contract_ref', 'draft_ref',
+    'draft_hash', 'prompt_identity', 'n7_review', 'admissible_refs', 'source_hashes', 'risk_source_reviews_hash'],
+  properties: {
+    schema_version: { const: 'n8_value_admission_projection@v2' }, ...valuePolicyProperties,
+    generation_qualified: { const: false }, contract_ref: topicSelectionFunctionalRefSchema,
+    draft_ref: topicSelectionFunctionalRefSchema, draft_hash: valueReviewHash,
+    prompt_identity: { type: 'object', additionalProperties: false, required: ['template_id', 'template_version'],
+      properties: { template_id: valueReviewText, template_version: valueReviewText } },
+    n7_review: n7QuestionReviewBindingV2Schema,
+    admissible_refs: { type: 'array', minItems: 1, items: topicSelectionFunctionalRefSchema },
+    source_hashes: { type: 'object', additionalProperties: false,
+      required: ['frozen_input', 'n7_handoff', 'domain', 'admissible_refs'],
+      properties: { frozen_input: valueReviewHash, n7_handoff: valueReviewHash,
+        domain: valueReviewHash, admissible_refs: valueReviewHash } },
+    risk_source_reviews_hash: valueReviewHash,
+  },
+} as const;
+export const n8ValueAdmissionBindingV2Schema = {
+  type: 'object', additionalProperties: false,
+  required: ['schema_version', ...Object.keys(valuePolicyProperties), 'projection_hash'],
+  properties: { schema_version: { const: 'n8_value_admission_binding@v2' }, ...valuePolicyProperties,
+    projection_hash: valueReviewHash },
 } as const;

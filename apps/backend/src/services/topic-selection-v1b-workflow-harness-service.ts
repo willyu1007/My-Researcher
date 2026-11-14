@@ -1,4 +1,7 @@
 import { stableStringify } from './literature-content-processing-utils.js';
+import { defaultLlmConfig } from './llm-config-loader.js';
+import { prepareValueAdmissionProjection, readTopicValueAssessmentDraft, readValueAdmissionPreparation,
+  readValueAdmissionProjection } from './topic-selection-value-admission.js';
 import { verifyRefinementDeltaCliDerivation } from './topic-selection-v1b-n6-refinement-delta-debate-runtime-service.js';
 import type { TopicSelectionAgentOrchestratorService } from './topic-selection-agent-orchestrator-service.js';
 import type { TopicSelectionResearchEvidencePacketService } from './topic-selection-research-evidence-packet-service.js';
@@ -76,6 +79,7 @@ import type {
 import {
   TOPIC_SELECTION_VALUE_DIMENSIONS,
   TOPIC_SELECTION_VALUE_GATE_KEYS,
+  TOPIC_SELECTION_VALUE_DRAFT_V2,
   type TopicSelectionAssessTopicValueLlmOutput,
   type TopicSelectionTopicValueAssessmentInputSnapshotRecord,
   type TopicSelectionTopicValueAssessmentRecord,
@@ -863,6 +867,87 @@ export class TopicSelectionV1bWorkflowHarnessService {
       throw new AppError(400, 'INVALID_PAYLOAD', `Unknown v1b workflow harness node_id: ${nodeId}.`);
     }
     return policy;
+  }
+
+  /** Unit1 source qualification only: no HTTP writer, value authority, handoff or advancement. */
+  async prepareN8ValueAdmissionV2(input: {
+    request: TopicSelectionV1bWorkflowHarnessRunRequest; draft_ref: TopicSelectionFunctionalRef;
+  }) {
+    const { projection, draft } = await this.resolveN8ValueSourceV2(input);
+    const projectionHash = canonicalHash(projection);
+    const snapshot = await this.controlPlane.compileInputSnapshot({
+      input_snapshot_id: `n8_value_source_${projectionHash}`, workspace_id: input.request.workspace_id,
+      title_card_id: projection.contract_ref.title_card_id, target_ref: projection.contract_ref,
+      source_refs: [projection.contract_ref, projection.draft_ref, projection.n7_review.checkpoint_ref, projection.n7_review.decision_ref],
+      policy_version: projection.policy_version_id, created_by: 'system',
+      payload: { schema_version: 'n8_value_source_preparation@v2', value_admission: projection, projection_hash: projectionHash },
+    });
+    return readValueAdmissionPreparation(snapshot, draft);
+  }
+
+  /** Reuse requires the same live source; historical readback below never grants reuse. */
+  async readN8ValueAdmissionV2(input: { request: TopicSelectionV1bWorkflowHarnessRunRequest; snapshot_id: string }) {
+    const recorded = await this.readN8ValueAdmissionHistoryV2(input.snapshot_id);
+    const current = await this.resolveN8ValueSourceV2({ request: input.request, draft_ref: recorded.projection.draft_ref });
+    if (canonicalHash(current.projection) !== recorded.binding.projection_hash) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Prepared N8 value source no longer matches the current native source.');
+    }
+    return recorded;
+  }
+
+  async readN8ValueAdmissionHistoryV2(snapshotId: string) {
+    const snapshot = await this.controlPlane.getInputSnapshot(snapshotId);
+    if (!snapshot) throw new AppError(409, 'VERSION_CONFLICT', 'N8 value source snapshot is missing.');
+    const projection = readValueAdmissionProjection(snapshot.payload.value_admission);
+    const artifact = await this.controlPlane.getArtifactRef(projection.draft_ref.ref_id);
+    if (!artifact || artifact.checksum !== canonicalHash(artifact.payload) || artifact.checksum !== projection.draft_hash
+      || artifact.title_card_id !== projection.contract_ref.title_card_id) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'N8 prepared draft is missing, outside its scope or drifted.');
+    }
+    return readValueAdmissionPreparation(snapshot, artifact.payload);
+  }
+
+  private async resolveN8ValueSourceV2(input: {
+    request: TopicSelectionV1bWorkflowHarnessRunRequest; draft_ref: TopicSelectionFunctionalRef;
+  }) {
+    this.assertRequest(input.request);
+    if (input.request.node_id !== 'topic-selection.v1b.assess-topic-value.v1') {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'Value source preparation requires N8.');
+    }
+    const parsed = parseN8Payload(input.request.frozen_input.payload);
+    if (!parsed.ok) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', parsed.message);
+    const loaded = await this.loadN8Context(input.request, parsed.value);
+    if (!loaded.ok) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', loaded.message);
+    const lineage = this.n8LineageBlocker(parsed.value, loaded.value);
+    if (lineage) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', lineage.message);
+    await this.assertN8QuestionCheckpoint(loaded.value);
+    const n7Review = await this.runnerDependencies.researchCheckpointService!.getQuestionReviewBinding(
+      loaded.value.contract.title_card_id, parsed.value.topic_question_contract_ref);
+    if (!n7Review) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Value v2 preparation requires native v2 Human intent.');
+    const artifact = await this.controlPlane.getArtifactRef(input.draft_ref.ref_id);
+    if (!artifact || artifact.artifact_kind !== 'structured_output' || artifact.title_card_id !== loaded.value.contract.title_card_id
+      || artifact.checksum !== canonicalHash(artifact.payload) || input.draft_ref.version_id !== TOPIC_SELECTION_VALUE_DRAFT_V2) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Value source preparation requires the exact stored v2 draft.');
+    }
+    const value = readTopicValueAssessmentDraft(TOPIC_SELECTION_VALUE_DRAFT_V2, artifact.payload);
+    if (value.version !== 'v2') throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Value source is not v2.');
+    const issue = this.n8DraftGateBlocker({ draft: value.draft }, loaded.value, 'source_preparation');
+    if (issue) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', issue.message);
+    const prompt = defaultLlmConfig().getPrompt('topic-selection', 'topic-selection.v1b.n8.topic-value-assessment.runtime-draft');
+    const refs = this.n8KnownRefs(loaded.value).sort((a, b) => refKey(a).localeCompare(refKey(b)));
+    const ordered = <T>(rows: readonly T[]) => [...rows].sort((a, b) => stableStringify(a).localeCompare(stableStringify(b)));
+    const { n7Handoff: _handoff, ...domain } = loaded.value;
+    const projection = prepareValueAdmissionProjection({ contract_ref: parsed.value.topic_question_contract_ref,
+      draft_ref: input.draft_ref, draft: value.draft, n7_review: n7Review, admissible_refs: refs,
+      // Pin today's catalogue, without claiming that its v1 prompt generated this v2 diagnostic draft.
+      prompt_identity: { template_id: prompt.id, template_version: prompt.version },
+      source_hashes: { frozen_input: canonicalHash(input.request.frozen_input), n7_handoff: parsed.value.n7_handoff_hash,
+        domain: canonicalHash({ ...domain, assumptionRefs: ordered(domain.assumptionRefs), boundaryRefs: ordered(domain.boundaryRefs),
+          evidenceRefs: ordered(domain.evidenceRefs), needRefs: ordered(domain.needRefs),
+          falsificationConditions: ordered(domain.falsificationConditions) }),
+        admissible_refs: canonicalHash(refs) },
+    });
+    return { projection, draft: value.draft };
   }
 
   /**
@@ -8173,8 +8258,9 @@ export class TopicSelectionV1bWorkflowHarnessService {
   }
 
   private n8DraftGateBlocker(
-    draftResolution: N8DraftResolution,
+    draftResolution: Pick<N8DraftResolution, 'draft'>,
     loaded: N8LoadedContext,
+    mode: 'current_action' | 'source_preparation' = 'current_action',
   ): { code: string; message: string } | null {
     const draft = draftResolution.draft;
     const gateKeys = draft.hard_gates.map((gate) => gate.gate_key);
@@ -8241,7 +8327,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
         message: 'N8 cannot recommend advance_to_package unless value readiness is ready or ready_with_accepted_risk.',
       };
     }
-    if (draft.recommended_disposition === 'advance_to_package' && draft.total_score < 60) {
+    if (mode === 'current_action' && draft.recommended_disposition === 'advance_to_package' && draft.total_score < 60) {
       return {
         code: 'N8_ADVANCE_SCORE_TOO_LOW',
         message: 'N8 cannot recommend advance_to_package below the deterministic value score floor.',

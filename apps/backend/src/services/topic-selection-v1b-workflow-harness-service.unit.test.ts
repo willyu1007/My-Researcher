@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import type { PrismaClient } from '@prisma/client';
+import { PrismaTopicSelectionControlPlaneRepository } from '../repositories/prisma/prisma-topic-selection-control-plane-repository.js';
+import { readTopicValueAssessmentDraft, readValueAdmissionProjection, assertValueAdmissionActionAvailable } from './topic-selection-value-admission.js';
 import { createN7DeferredCatalogue } from './n7-deferred-obligation-service.js';
 import { N7OfflineAccessService, digestN7Bytes, readN7ManagedReceiptSnapshot } from './n7-offline-access-service.js';
 import type { N7DeferredMappingEntry } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
@@ -59,6 +62,7 @@ import {
   type TopicSelectionActorRef,
   type TopicSelectionFunctionalRef,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
+import { TopicSelectionRiskFindingService } from './topic-selection-risk-finding-service.js';
 import type {
   TopicSelectionEvidenceMapRecord,
   TopicSelectionEvidenceRoleBundle,
@@ -3207,6 +3211,10 @@ test('v1b workflow harness N8 cannot begin before strict-human question confirma
   assert.equal(result.error_code, 'N8_QUESTION_CHECKPOINT_NOT_ADVANCED');
   assert.equal(result.authority_ref, null);
   assert.deepEqual(await ctx.valueAssessmentRepository.listAssessmentsByTitleCardId(TITLE_CARD_ID), []);
+  await assert.rejects(ctx.service.prepareN8ValueAdmissionV2({ request: input, draft_ref: {
+    ref_type: 'artifact_ref', ref_id: 'unread-before-Human-review', title_card_id: TITLE_CARD_ID,
+    version_id: 'TopicValueAssessmentDraft@v2',
+  } }), /decision|advance|Human/iu);
 });
 
 async function questionCheckpointInput(
@@ -3745,6 +3753,167 @@ test('N7 does not allow missing primary observation and comparison to be deferre
 });
 
 // Local mirror of the divergent-debate test's mockedRole (that helper lives in the runtime test file).
+
+test('N8 v2 source preparation binds native Human intent and replays without changing admission', async () => {
+  const ctx = await seedHarnessV1aBundle();
+  const { n7 } = await runReadyN7(ctx);
+  const input = await n8Request(ctx, n7);
+  const legacy = n8ValueDraft(input, { total_score: 55, reviewer_objections: [],
+    risk_notes: ['The nearest baseline may absorb the bounded claim.'] });
+  legacy.reasoning_memo.reviewer_risks = [];
+  legacy.reasoning_memo.top_objections = [];
+  const draft = { ...legacy, risk_source_reviews: [{ source_field: 'risk_notes' as const, source_index: 0,
+    exact_text: legacy.risk_notes[0]!, classification: 'material_risk' as const,
+    rationale: 'Check the existing baseline before expanding the claim.', refs: legacy.reasoning_memo.cited_refs }] };
+  const artifact = await ctx.controlPlane.recordArtifactRef({ title_card_id: TITLE_CARD_ID,
+    artifact_kind: 'structured_output', payload: draft, created_by: 'system' });
+  const draft_ref = { ref_type: 'artifact_ref', ref_id: artifact.artifact_ref_id,
+    version_id: 'TopicValueAssessmentDraft@v2', title_card_id: TITLE_CARD_ID };
+  const prepared = await ctx.service.prepareN8ValueAdmissionV2({ request: input, draft_ref });
+  assert.equal(prepared.projection.policy_version_id, 'topic-selection.value-admission@v2');
+  assert.equal(prepared.projection.release_status, 'pairing_pending');
+  assert.equal(prepared.projection.n7_review.review_payload.review_version, 'topic-selection-question-review@v2');
+  assert.deepEqual(prepared.projection.n7_review.review_payload.deferred_item_reviews,
+    (await ctx.researchCheckpointService.getQuestionReviewBinding(TITLE_CARD_ID,
+      (input.frozen_input.payload as unknown as TopicSelectionV1bN8HarnessFrozenInputPayload).topic_question_contract_ref))!.review_payload.deferred_item_reviews);
+  assert.equal((await ctx.service.prepareN8ValueAdmissionV2({ request: input, draft_ref })).snapshot.input_snapshot_id,
+    prepared.snapshot.input_snapshot_id);
+  assert.deepEqual(await ctx.service.readN8ValueAdmissionV2({ request: input,
+    snapshot_id: prepared.snapshot.input_snapshot_id }), prepared);
+  // Real Prisma adapter over a controlled database boundary; JSON fields cross a serialization boundary.
+  const rows = new Map<string, Record<string, unknown>>();
+  const prisma = { topicSelectionInputSnapshot: {
+    create: async ({ data }: { data: Record<string, unknown> }) => {
+      const row = { ...data, sourceRefs: JSON.parse(JSON.stringify(data.sourceRefs)),
+        permissionRefs: JSON.parse(JSON.stringify(data.permissionRefs)), payload: JSON.parse(JSON.stringify(data.payload)) };
+      rows.set(String(data.id), row);
+      return row;
+    },
+    findUnique: async ({ where }: { where: { id: string } }) => rows.get(where.id) ?? null,
+  } } as unknown as PrismaClient;
+  const adapter = new PrismaTopicSelectionControlPlaneRepository(prisma);
+  assert.deepEqual(await adapter.createInputSnapshot(prepared.snapshot), prepared.snapshot);
+  const restored = await adapter.findInputSnapshotById(prepared.snapshot.input_snapshot_id);
+  assert.deepEqual(restored, prepared.snapshot);
+  assert.equal(readTopicValueAssessmentDraft('TopicValueAssessmentDraft@v1', legacy).version, 'legacy');
+  assert.throws(() => readTopicValueAssessmentDraft('TopicValueAssessmentDraft@v1', draft), /contract|payload/iu);
+  assert.throws(() => readTopicValueAssessmentDraft('TopicValueAssessmentDraft@v2', legacy), /contract|payload/iu);
+  assert.throws(() => assertValueAdmissionActionAvailable(prepared.binding), /complete pairing/iu);
+  const { domain: _domain, ...missingDomain } = prepared.projection.source_hashes;
+  assert.throws(() => readValueAdmissionProjection({ ...prepared.projection, source_hashes: missingDomain }), /projection/iu);
+  assert.throws(() => readValueAdmissionProjection({ ...prepared.projection, policy_version_id: 'caller-selected' }), /projection/iu);
+  const unchanged = await ctx.service.invokeNode({ ...input,
+    semantic_artifacts: [await recordN8ValueDraftArtifact(ctx, input, legacy)] });
+  assert.equal(unchanged.gate_status, 'blocked');
+  assert.equal(unchanged.error_code, 'N8_ADVANCE_SCORE_TOO_LOW');
+  const frame = await questionCheckpointInput(ctx, n7);
+  frame.question_frame.observable_outcome = 'A different outcome after source preparation.';
+  await assert.rejects(ctx.service.readN8ValueAdmissionV2({ request: input,
+    snapshot_id: prepared.snapshot.input_snapshot_id }), /drift|snapshot|current/iu);
+  assert.deepEqual(await ctx.service.readN8ValueAdmissionHistoryV2(prepared.snapshot.input_snapshot_id), prepared);
+});
+
+test('N8 v2 source preparation refuses an omitted blocker and invalid per-occurrence support', async () => {
+  const ctx = await seedHarnessV1aBundle();
+  const { n7 } = await runReadyN7(ctx);
+  const input = await n8Request(ctx, n7);
+  const value = n8ValueDraft(input, { reviewer_objections: [], risk_notes: ['Baseline absorption remains material.'] });
+  value.reasoning_memo.reviewer_risks = [];
+  value.reasoning_memo.top_objections = [];
+  const review = { source_field: 'risk_notes' as const, source_index: 0, exact_text: value.risk_notes[0]!,
+    classification: 'material_risk' as const, rationale: 'Resolve the exact near-work comparison.', refs: value.reasoning_memo.cited_refs };
+  const prepare = async (payload: object) => {
+    const artifact = await ctx.controlPlane.recordArtifactRef({ title_card_id: TITLE_CARD_ID,
+      artifact_kind: 'structured_output', payload: { ...payload }, created_by: 'system' });
+    return ctx.service.prepareN8ValueAdmissionV2({ request: input, draft_ref: { ref_type: 'artifact_ref',
+      ref_id: artifact.artifact_ref_id, title_card_id: TITLE_CARD_ID, version_id: 'TopicValueAssessmentDraft@v2' } });
+  };
+  await assert.rejects(prepare({ ...value, blocker_refs: review.refs, risk_source_reviews: [review] }), /blocker/iu);
+  await assert.rejects(prepare({ ...value, total_score: 55,
+    reasoning_memo: { ...value.reasoning_memo, cited_refs: [] }, risk_source_reviews: [review] }), /cite/iu);
+  for (const risk_source_reviews of [[], [review, review], [{ ...review, exact_text: 'Different source.' }],
+    [{ ...review, refs: [] }], [{ ...review, refs: [{ ...review.refs[0]!, ref_id: 'invented' }] }],
+    [{ ...review, classification: 'research_unknown', deferred_item: { review_hash: 'a'.repeat(64) } }]]) {
+    await assert.rejects(prepare({ ...value, risk_source_reviews }), /source|review|reference|shape|contract/iu);
+  }
+  const binding = await ctx.researchCheckpointService.getQuestionReviewBinding(TITLE_CARD_ID,
+    (input.frozen_input.payload as unknown as TopicSelectionV1bN8HarnessFrozenInputPayload).topic_question_contract_ref);
+  assert.ok(binding);
+  const deferred = binding.review_payload.deferred_item_reviews.find(item => item.disposition === 'deferred_spec');
+  assert.ok(deferred);
+  const deferredReview = { ...review, classification: 'deferred_spec' as const, deferred_item: {
+    review_hash: binding.review_hash, source_field: deferred.source_field,
+    source_index: deferred.source_index, exact_text: deferred.exact_text,
+  } };
+  assert.equal((await prepare({ ...value, risk_source_reviews: [deferredReview] })).projection.release_status, 'pairing_pending');
+  for (const deferred_item of [{ ...deferredReview.deferred_item, review_hash: 'a'.repeat(64) },
+    { ...deferredReview.deferred_item, source_index: 999 }, { ...deferredReview.deferred_item, exact_text: 'Invented intent.' }]) {
+    await assert.rejects(prepare({ ...value, risk_source_reviews: [{ ...deferredReview, deferred_item }] }), /Human-reviewed N7/iu);
+  }
+  const failedGate = { ...value.hard_gates[0]!, verdict: 'fail', severity: 'blocking' };
+  await assert.rejects(prepare({ ...value, total_score: 95, hard_gates: [failedGate, ...value.hard_gates.slice(1)],
+    risk_source_reviews: [review, { ...review, source_field: 'hard_gates', exact_text: failedGate.rationale,
+      classification: 'research_unknown' }] }), /blocking/iu);
+  const blocked = await prepare({ ...value, total_score: 95, readiness_status: 'blocked', recommended_disposition: 'park',
+    reasoning_memo: { ...value.reasoning_memo, recommendation: 'park' },
+    hard_gates: [failedGate, ...value.hard_gates.slice(1)], risk_source_reviews: [review,
+      { ...review, source_field: 'hard_gates', exact_text: failedGate.rationale, classification: 'current_blocker' }] });
+  assert.equal(blocked.projection.generation_qualified, false);
+  const highInput = { ...input, node_attempt_id: 'high-score-real-blocker' };
+  const highDraft = { ...value, total_score: 95, hard_gates: [
+    { ...value.hard_gates[0]!, verdict: 'fail' as const, severity: 'blocking' as const }, ...value.hard_gates.slice(1)] };
+  const result = await ctx.service.invokeNode({ ...highInput,
+    semantic_artifacts: [await recordN8ValueDraftArtifact(ctx, highInput, highDraft)] });
+  assert.equal(result.error_code, 'N8_ADVANCE_WITH_BLOCKING_GATE');
+});
+
+test('N8 prepared v2 findings retain exact support and coexist with immutable v1 diagnostics', async () => {
+  const ctx = await seedHarnessV1aBundle();
+  const { n7 } = await runReadyN7(ctx);
+  const input = await n8Request(ctx, n7);
+  const value = n8ValueDraft(input, { reviewer_objections: [], total_score: 55,
+    risk_notes: ['The nearest baseline may absorb the claim.', 'The effect remains unknown.'] });
+  value.dimension_scores[0]!.score = 45;
+  value.reasoning_memo.reviewer_risks = [];
+  value.reasoning_memo.top_objections = [];
+  value.reasoning_memo.requires_critic_review = true;
+  value.reasoning_memo.critic_triggers = ['Run the configured routing review.'];
+  value.risk_penalty = { penalty_summary: 'Uncalibrated numeric diagnostic.' };
+  const draft = { ...value, risk_source_reviews: value.risk_notes.map((exact_text, source_index) => ({
+    source_field: 'risk_notes' as const, source_index, exact_text,
+    classification: source_index === 0 ? 'material_risk' as const : 'research_unknown' as const,
+    rationale: source_index === 0 ? 'Compare the bounded baseline.' : 'This is the question to investigate.',
+    refs: source_index === 0 ? value.reasoning_memo.cited_refs : [],
+  })) };
+  const artifact = await ctx.controlPlane.recordArtifactRef({ title_card_id: TITLE_CARD_ID,
+    artifact_kind: 'structured_output', payload: draft, created_by: 'system' });
+  const prepared = await ctx.service.prepareN8ValueAdmissionV2({ request: input,
+    draft_ref: { ref_type: 'artifact_ref', ref_id: artifact.artifact_ref_id, title_card_id: TITLE_CARD_ID,
+      version_id: 'TopicValueAssessmentDraft@v2' } });
+  const service = new TopicSelectionRiskFindingService(ctx.controlPlane);
+  const first = await service.recordPreparedN8FindingsV2(prepared.snapshot.input_snapshot_id);
+  assert.equal(first.length, 1);
+  assert.equal(first[0]!.payload.materiality_policy_version, 'topic-selection.material-risk.v2');
+  assert.deepEqual(first[0]!.payload.source_fields, ['risk_notes[0]']);
+  assert.deepEqual(first[0]!.payload.evidence_refs, value.reasoning_memo.cited_refs);
+  assert.deepEqual(await service.recordPreparedN8FindingsV2(prepared.snapshot.input_snapshot_id), first);
+  assert.deepEqual((await service.resolveCurrentFindings({ refs: first.map(row => row.ref),
+    source_snapshot_ref: first[0]!.payload.source_snapshot_ref,
+    source_snapshot_hash: prepared.snapshot.snapshot_hash })).map(row => row.ref), first.map(row => row.ref));
+  await assert.rejects(service.resolveCurrentFindings({ refs: first.map(row => row.ref),
+    source_snapshot_ref: { ...first[0]!.payload.source_snapshot_ref, ref_type: 'topic_value_input_snapshot' },
+    source_snapshot_hash: prepared.snapshot.snapshot_hash }), /stale/iu);
+  const legacy = await service.recordN8Findings({ title_card_id: TITLE_CARD_ID,
+    source_snapshot_ref: { ref_type: 'input_snapshot', ref_id: prepared.snapshot.input_snapshot_id, title_card_id: TITLE_CARD_ID },
+    source_snapshot_hash: prepared.snapshot.snapshot_hash, source_ref: prepared.projection.contract_ref,
+    evidence_refs: value.reasoning_memo.cited_refs, risk_notes: value.risk_notes, reviewer_objections: [],
+    reviewer_risks: [], top_objections: [], critic_triggers: value.reasoning_memo.critic_triggers,
+    requires_critic_review: true, hard_gates: value.hard_gates, dimension_scores: value.dimension_scores });
+  assert.ok(legacy.some(finding => finding.payload.finding_kind === 'capped_dimension'));
+  assert.ok(legacy.every(finding => finding.payload.materiality_policy_version === 'topic-selection.material-risk.v1'));
+  assert.ok(legacy.every(finding => finding.ref.ref_id !== first[0]!.ref.ref_id));
+  assert.deepEqual(await service.recordPreparedN8FindingsV2(prepared.snapshot.input_snapshot_id), first);
+});
 
 test('v1b workflow harness N9 rejects material N8 narrative when stable findings are missing', async () => {
   const ctx = await seedHarnessV1aBundle();

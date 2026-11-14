@@ -5,8 +5,8 @@ Align stage-appropriate topic-selection admission with paired prompt/consumer/ga
 
 ## Progress
 - State: in-progress
-- Current phase: Phase10 planning acceptance/checkpoint, then Phase11 unit1. The researcher accepted both recommendations and authorized source/schema/owner-binding implementation with current numerical gates retained. Source review and 47 current tests are baseline evidence, not new behavior qualification.
-- Next step: Synchronize and commit the accepted planning checkpoint, then implement and qualify V-b4-source-pairing. Keep current gates/prompt versions; final paired cutover needs separate authorization.
+- Current phase: Phase11 unit1 complete within non-authorizing source preparation/readback. Planning checkpoint 31a8e4a6 is landed. V-b4-source-pairing qualifies exact risk linkage, native N7 intent/policy projection, strict new/legacy readers, immutable diagnostics and controlled JSON persistence; 192 controlled tests pass with five opt-in live skips. Production admission remains unchanged.
+- Next step: Review the unit1 checkpoint, then separately authorize the next paired unit: actual N8 context/producer/role/prompt, v2 authority/handoff and N9/package/promotion consumers, followed by B4-01–08/default qualification. Keep current gates and prompt versions until complete pairing passes.
 - Blocker: None within the authorized first unit. Kickoff is ready; final fresh-policy cutover remains unauthorized. A and PI independent_confirmation refusal remain; no model/fee/live DB/build/UI/deployment call.
 
 ## Done when
@@ -23,4 +23,5 @@ Align stage-appropriate topic-selection admission with paired prompt/consumer/ga
 - [x] A11: Phase 9 pairs any N7 admission/prompt/Human/currentness changes with the proven supported downstream scope and retained API/replay evidence; the final authorized unit activates the v2 source default only after complete paired qualification, retaining original recovery scope and PI refusal.
 - [x] A12: Phase 9 quality review and cleanup resolve the live guidance finding, preserve immutable history and supported compatibility, and leave code, API/process descriptions, prompts, gates and task records consistent; no unresolved material finding remains in the qualified scope.
 - [x] A13: Researcher-reviewed batch4 proposal pairs reason-led admission, risk sources, actual prompts/consumers, fresh/history identity and B4-01–08 verification; production changes remain separately authorized. Prior A1–A12 delivery does not qualify this new behavior.
-- [ ] A14: The authorized first unit qualifies strict occurrence/source linkage, native owner policy binding, new/legacy readers and immutable missing/drift/history behavior without changing current admission or A/PI boundaries.
+- [x] A14: The authorized first unit qualifies strict occurrence/source linkage, native owner policy binding, new/legacy readers and immutable missing/drift/history behavior without changing current admission or A/PI boundaries.
+- [ ] A15: The later authorized paired unit qualifies actual producer/context/prompt, fresh N8/N9 and package/promotion before one default cutover; V-b4-fresh-qualification/V-b4-prompt-consumers remain open. Source preparation alone does not satisfy this outcome.
