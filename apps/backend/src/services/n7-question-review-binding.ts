@@ -9,6 +9,10 @@ import { AppError } from '../errors/app-error.js';
 import { evaluatePreparedQuestionReviewV2, evaluateQuestionReviewIntentsV2, questionReviewHashV2, N7_QUESTION_REVIEW_CHECKS } from './topic-selection-question-review-v2.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
 
+export type N7QuestionContractPolicy = 'topic-selection-question-contract@v1' | typeof TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2;
+/** One server default for question issuance and fresh action approvals; never a request field. */
+export const CURRENT_N7_QUESTION_CONTRACT_POLICY: N7QuestionContractPolicy = 'topic-selection-question-contract@v2';
+
 const validBinding = new Ajv({ strict: false, removeAdditional: false, coerceTypes: false })
   .compile<N7QuestionReviewBindingV2>(n7QuestionReviewBindingV2Schema);
 const validRef = new Ajv({ strict: false }).compile<TopicSelectionFunctionalRef>(topicSelectionFunctionalRefSchema);
@@ -119,6 +123,21 @@ export function assertN7ReviewActionAvailable(source: { schema_version?: string;
     throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 v2 action requires complete consumer pairing.', {
       reason_code: 'N7_V2_PAIRING_PENDING',
     });
+  }
+}
+
+/** Fresh approvals use the current policy. Existing owners separately verify original approval recovery. */
+export function assertN7ReviewForNewAction(
+  source: { schema_version?: string; question_review?: N7QuestionReviewBindingV2 },
+  policy: N7QuestionContractPolicy = CURRENT_N7_QUESTION_CONTRACT_POLICY,
+) {
+  if (!['topic-selection-question-contract@v1', TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2].includes(policy)) invalid();
+  assertN7ReviewActionAvailable(source);
+  if (policy === TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2
+    && (!['n7_native_deferred_source@v2', 'n7_deferred_catalogue@v2'].includes(source.schema_version ?? '')
+      || !source.question_review)) {
+    throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'A fresh action approval requires the current exact N7 review.',
+      { reason_code: 'N7_CURRENT_REVIEW_REQUIRED' });
   }
 }
 

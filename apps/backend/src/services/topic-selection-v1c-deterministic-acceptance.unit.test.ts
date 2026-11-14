@@ -102,6 +102,7 @@ function emptyCheckpointControl(): TopicSelectionResearchCheckpointService {
   return new TopicSelectionResearchCheckpointService(
     new InMemoryTopicSelectionResearchCheckpointRepository(),
     controlPlane,
+    { questionContractPolicy: 'topic-selection-question-contract@v1' }, // Immutable legacy-chain fixture.
   );
 }
 

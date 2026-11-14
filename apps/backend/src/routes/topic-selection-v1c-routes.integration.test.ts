@@ -587,7 +587,8 @@ test('FIND-028: HTTP Human edits grouped conditions; N4 rejects omitted findings
   const checkpointControl = new TopicSelectionResearchCheckpointService(
     new InMemoryTopicSelectionResearchCheckpointRepository(),
     new TopicSelectionControlPlaneService(new InMemoryTopicSelectionControlPlaneRepository(), { now: () => NOW }),
-    { now: () => NOW },
+    // This grouped-condition fixture reconstructs a completed legacy chain.
+    { now: () => NOW, questionContractPolicy: 'topic-selection-question-contract@v1' },
   );
   await seedAdvancingResearchCheckpoints(checkpointControl, repository);
   const { app, promotionInputService, humanPromotionRepository } = await makeV1cRouteHarness(repository, checkpointControl);

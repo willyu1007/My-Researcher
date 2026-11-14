@@ -4,10 +4,10 @@
 Align stage-appropriate topic-selection admission through concrete single-candidate Need and minimum N7 exploratory-contract recommendations, paired prompt/gate responsibilities and research-case checks, and deliver the authorized single-candidate Need closure within the backend/API acceptance boundary while preserving evidence, Human authority and historical replay; exclude desktop UI. Batch2 covers Need grounding and N6 handoff. Batch3 first maps and verifies downstream execution obligations for the N7 exploration contract.
 
 ## Progress
-- State: in-progress
-- Current phase: Phase 9 unit4 qualifies positive v2 native/Human/N8 and downstream evidence/receipt paths, both old pending rematerializations and exact historical replay. The v2 engine runs only in the isolated trusted qualification composition; the shipped app and default constructor remain v1. V-n7-precutover-unit4 passes.
-- Next step: Final cutover readiness and V-n7-default-cutover: qualify the shipped default and all fresh-approval versus original in-flight boundaries, including old pending/new-frontier and exact replay. Close V-batch3-paired before switching current admission. Unit4 does not authorize that switch by itself.
-- Blocker: None within unit4. The final shipped-default qualification remains open. Old pairing_pending stays blocked; action_review_required pins exact reviewed intent but leaves D1–D7 evidence/approval due at the actual owner. A stays supported and PI independent_confirmation stays blocked. No live DB/model/fee/build/UI/deployment call.
+- State: done
+- Current phase: Phase 9 complete at the accepted backend/API boundary. The actual app/default is paired v2; 183 controlled tests plus two LLM configuration checks, types/API/matrix/governance and independent review close V-n7-default-cutover/V-batch3-paired. Source activation does not mean live deployment or actual scientific approval.
+- Next step: No remaining implementation in T-157. Retain the recorded unqualified DB/model/platform/UI/deployment limits and return to scientific research only under its own task authority; archive only when requested.
+- Blocker: None within the completed scope. A remains supported and PI independent_confirmation remains blocked. Legacy exact history/original recovery cannot authorize fresh actions; old pending requires native rematerialization and exact Human review. No live DB/model/fee/build/UI/deployment call.
 
 ## Done when
 - [x] A1: One valid independent task identity and clear T-155 relationship exist; target-process rules have one maintained location.
@@ -20,4 +20,4 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 - [x] A8: Relevant deterministic/controlled-HTTP, type/configuration/governance evidence establishes the implemented backend/API boundary. The researcher excludes UI design and shipping-client acceptance; the desktop omission is recorded as unqualified, not passed, with no provider/fee execution.
 - [x] A9: Batch2 preserves Need grounding blockers, prevents empty N6 handoff, and binds both draft variants to their actual templates; see V-batch2-qualification.
 - [x] A10: Phase 8 A closes every inventoried action within the supported scope: source-bound receipts for supported actions, explicit unsupported confirmation blocks, ordinary exploration/recovery and immutable history preserved; local confirmation adoption remains positive, PI confirmation conversion is excluded rather than claimed.
-- [ ] A11: Phase 9 pairs any N7 admission/prompt/Human/currentness changes with the proven supported downstream scope and retained API/replay evidence; current N7 admission remains unchanged until that separately authorized unit.
+- [x] A11: Phase 9 pairs any N7 admission/prompt/Human/currentness changes with the proven supported downstream scope and retained API/replay evidence; the final authorized unit activates the v2 source default only after complete paired qualification, retaining original recovery scope and PI refusal.

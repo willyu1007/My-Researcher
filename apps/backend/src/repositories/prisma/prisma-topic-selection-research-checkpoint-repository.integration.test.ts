@@ -29,7 +29,8 @@ test('Prisma checkpoint decisions are atomic under concurrent human submissions'
   const controlPlane = new TopicSelectionControlPlaneService(
     new PrismaTopicSelectionControlPlaneRepository(prisma),
   );
-  const service = new TopicSelectionResearchCheckpointService(checkpointRepository, controlPlane);
+  const service = new TopicSelectionResearchCheckpointService(checkpointRepository, controlPlane,
+    { questionContractPolicy: 'topic-selection-question-contract@v1' }); // Historical concurrency/replay fixture.
   const riskFindingService = new TopicSelectionRiskFindingService(controlPlane);
 
   try {
@@ -191,6 +192,7 @@ test('Prisma checkpoint decisions are atomic under concurrent human submissions'
     const restartedService = new TopicSelectionResearchCheckpointService(
       new PrismaTopicSelectionResearchCheckpointRepository(prisma),
       new TopicSelectionControlPlaneService(new PrismaTopicSelectionControlPlaneRepository(prisma)),
+      { questionContractPolicy: 'topic-selection-question-contract@v1' },
     );
     const recoveredHistory = await restartedService.getArenaAdvisoryReviewHistory(
       gapCheckpoint.research_checkpoint_id,

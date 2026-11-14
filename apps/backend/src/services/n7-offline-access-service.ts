@@ -1,3 +1,4 @@
+import type { HumanConfirmationRecord } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-human-confirmation-contracts';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, open, readFile, realpath, rmdir, stat } from 'node:fs/promises';
 import { basename, dirname, join, isAbsolute } from 'node:path';
@@ -71,6 +72,16 @@ type Authority = {
     Promise<string | null>;
   now?: () => string;
 };
+
+/** Verify an immutable managed approval for this exact protocol/result, including legacy recovery. */
+export function exactN7ManagedHumanApproval(confirmation: HumanConfirmationRecord | null,
+  projectId: string, type: 'n7_access_protocol' | 'n7_confirmation_result', id: string, hash: string): string | null {
+  if (!confirmation || confirmation.implementation_project_id !== projectId || confirmation.status !== 'active'
+    || confirmation.confirmed_by_actor_type !== 'human' || confirmation.confirmation_scope !== 'work_order_admission') return null;
+  const matches = (ref: TopicSelectionFunctionalRef) => ref.ref_type === type && ref.ref_id === id;
+  return confirmation.target_refs.some(matches) && confirmation.reviewed_sources.some(entry =>
+    entry.source_hash === hash && matches(entry.source_ref)) ? confirmation.created_at : null;
+}
 
 export function digestN7Bytes(bytes: Uint8Array | string): string {
   return createHash('sha256').update(bytes).digest('hex');

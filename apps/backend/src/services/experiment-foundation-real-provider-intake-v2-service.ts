@@ -1,3 +1,4 @@
+import { assertN7ReviewForNewAction, type N7QuestionContractPolicy } from './n7-question-review-binding.js';
 import { matchesN7ReceiptSource, type N7ActionObligationReceipt, type N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
 import type { N7ManagedReceiptSnapshot } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
 import type { N7QueueDeferredReview, N7QueueNativeSnapshot } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
@@ -76,6 +77,7 @@ export interface ExperimentFoundationRealProviderIntakeV2ServiceOptions {
   ) => Promise<HfJobsRealProviderProfileV1>;
   intakeEnabled: () => boolean;
   canStartSource?: (input: { implementation_project_id: string; validation_cycle_id: string; branch_id: string; work_order_revision_id: string }) => Promise<boolean | N7ReceiptSource>;
+  questionContractPolicy?: N7QuestionContractPolicy;
   n7QueueReview?: { confirmations: PaperImplementationHumanConfirmationRepository;
     readManagedReceipt?: (ref: TopicSelectionFunctionalRef) => Promise<N7ManagedReceiptSnapshot> };
   /** Gates attempt controls (cancel); default off. Independent of intake so running jobs stay stoppable. */
@@ -116,6 +118,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
   private readonly cycleClosureLookup: PaperImplementationValidationCycleClosureV2Lookup;
   private readonly executionBundleResolver: ExperimentFoundationRealProviderExecutionBundleResolverV2;
   private readonly profileResolver: ExperimentFoundationRealProviderIntakeV2ServiceOptions['profileResolver'];
+  private readonly questionContractPolicy: N7QuestionContractPolicy | undefined;
   private readonly canStartSource: ExperimentFoundationRealProviderIntakeV2ServiceOptions['canStartSource'];
   private readonly n7QueueReview: ExperimentFoundationRealProviderIntakeV2ServiceOptions['n7QueueReview'];
   private readonly intakeEnabled: () => boolean;
@@ -134,6 +137,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     this.profileResolver = options.profileResolver;
     this.intakeEnabled = options.intakeEnabled;
     this.canStartSource = options.canStartSource;
+    this.questionContractPolicy = options.questionContractPolicy;
     this.n7QueueReview = options.n7QueueReview;
     this.controlEnabled = options.controlEnabled ?? (() => false);
     this.payloadService = options.payloadService
@@ -559,6 +563,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     if (this.canStartSource && !source) {
       throw intakeError('EXECUTION_SCOPE_DRIFT', 'Accepted preparation source is no longer eligible.');
     }
+    if (this.n7QueueReview) assertN7ReviewForNewAction(readN7QueueNativeSource(source), this.questionContractPolicy);
     return source && typeof source === 'object' ? structuredClone(source) : null;
   }
 

@@ -120,7 +120,7 @@ import {
   normalizeTopicSelectionGapSelectionReview,
 } from './topic-selection-human-confirm-need-intent.js';
 import { evaluatePreparedQuestionReviewV2 } from './topic-selection-question-review-v2.js';
-import { bindN7QuestionReview, n7QuestionReviewSourceVersion } from './n7-question-review-binding.js';
+import { bindN7QuestionReview, n7QuestionReviewSourceVersion, CURRENT_N7_QUESTION_CONTRACT_POLICY } from './n7-question-review-binding.js';
 
 const validQuestionReview = new Ajv({ strict: false, removeAdditional: false, coerceTypes: false })
   .compile<TopicSelectionTopicQuestionReviewPayload>(topicSelectionTopicQuestionReviewPayloadSchema);
@@ -130,7 +130,7 @@ type IdFactory = (prefix: string) => string;
 type ServiceOptions = {
   idFactory?: IdFactory;
   now?: () => string;
-  /** Trusted server composition only; production keeps v1 until final paired cutover. */
+  /** Trusted server composition only; requests and stored workflow tags cannot select policy. */
   questionContractPolicy?: 'topic-selection-question-contract@v1' | typeof TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2;
   arenaRepository?: Pick<TopicSelectionResearchArenaRepository, 'findCurrentSession'>;
   stageProjectionSources?: {
@@ -358,7 +358,7 @@ export class TopicSelectionResearchCheckpointService {
     this.now = options.now ?? (() => new Date().toISOString());
     this.arenaRepository = options.arenaRepository;
     this.stageProjectionSources = options.stageProjectionSources;
-    this.questionContractPolicy = options.questionContractPolicy ?? 'topic-selection-question-contract@v1';
+    this.questionContractPolicy = options.questionContractPolicy ?? CURRENT_N7_QUESTION_CONTRACT_POLICY;
     if (!['topic-selection-question-contract@v1', TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2].includes(this.questionContractPolicy)) {
       throw new AppError(400, 'INVALID_PAYLOAD', 'Unsupported server question-contract policy.');
     }

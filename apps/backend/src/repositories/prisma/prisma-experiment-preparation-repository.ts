@@ -12,7 +12,7 @@ import {
   type PaperImplementationRuntimeAdmissionRecord, type PaperImplementationExperimentPlanningArtifact,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
 import { resolvePreparationN7Source } from './experiment-preparation-n7-source.js';
-import { assertN7ReviewActionAvailable } from '../../services/n7-question-review-binding.js';
+import { assertN7ReviewActionAvailable, assertN7ReviewForNewAction, type N7QuestionContractPolicy } from '../../services/n7-question-review-binding.js';
 import { AppError } from '../../errors/app-error.js';
 import { assertAdmittedPassedFinal } from '../../services/paper-implementation-runtime-artifact-consumption.js';
 import { PREPARATION_RETRYABLE_REASONS, type ExperimentPreparationRepository, type PreparationCompletion, type PreparationContext } from '../experiment-preparation.repository.js';
@@ -163,7 +163,8 @@ export async function assertPreparationAcceptedSource(client: Client, receipt: E
 }
 
 export class PrismaExperimentPreparationRepository implements ExperimentPreparationRepository {
-  constructor(private readonly prisma: PrismaClient) {}
+  constructor(private readonly prisma: PrismaClient,
+    private readonly options: { questionContractPolicy?: N7QuestionContractPolicy } = {}) {}
   readContext(project: string, cycle: string, intent: ExperimentPreparationIntent) {
     return this.prisma.$transaction((tx) => readPreparationContext(tx, project, cycle, intent),
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
@@ -200,6 +201,7 @@ export class PrismaExperimentPreparationRepository implements ExperimentPreparat
           return mapPreparationReceipt(existing);
         }
         const context = await readPreparationContext(tx, preview.implementation_project_id, preview.validation_cycle_id, preview.intent);
+        assertN7ReviewForNewAction(context.n7Source ?? {}, this.options.questionContractPolicy);
         if (context.source_hash !== preview.source_hash) throw preparationConflict('PREPARATION_SOURCE_DRIFT');
         const confirmation = await tx.paperImplementationHumanConfirmationRecord.findFirst({ where: {
           id: confirmationId, implementationProjectId: preview.implementation_project_id, status: 'active', consumedAt: null,

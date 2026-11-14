@@ -898,7 +898,7 @@ test(`canonical N6/N7/N8 CLI composes ${generationMode}, triage=${triage}, recov
 });
 }
 
-function makeContext(options: { withRunnerDependencies?: boolean; questionContractPolicy?: 'topic-selection-question-contract@v2' } = {}) {
+function makeContext(options: { withRunnerDependencies?: boolean; questionContractPolicy?: 'topic-selection-question-contract@v1' | 'topic-selection-question-contract@v2' } = {}) {
   let sequence = 0;
   const idFactory = (prefix: string) => `${prefix}_${++sequence}`;
   const controlPlaneRepository = new InMemoryTopicSelectionControlPlaneRepository();
@@ -2648,7 +2648,7 @@ async function seedHarnessV1aBundle(options: {
   acceptedRiskExpiresAt?: string | null;
   evidenceUnits?: TopicSelectionEvidenceUnitRecord[];
   needStatement?: string;
-  questionContractPolicy?: 'topic-selection-question-contract@v2';
+  questionContractPolicy?: 'topic-selection-question-contract@v1' | 'topic-selection-question-contract@v2';
 } = {}) {
   const ctx = makeContext({ withRunnerDependencies: true, questionContractPolicy: options.questionContractPolicy });
   const literatureRefs = options.evidenceUnits ? uniqueRefs(options.evidenceUnits.map(unit => unit.literature_ref)) : [ref('literature_record', 'lit_1', TITLE_CARD_ID)];
@@ -3302,18 +3302,18 @@ test('native N7 keeps workflow provenance separate from the current owner review
   const ctx = await seedHarnessV1aBundle();
   const { n7 } = await runReadyN7(ctx);
   const current = await ctx.researchCheckpointRepository.findCurrentCheckpoint(TITLE_CARD_ID, 'question_contract');
-  assert.equal(current?.policy_version_id, 'topic-selection-question-contract@v1');
+  assert.equal(current?.policy_version_id, 'topic-selection-question-contract@v2');
   const input = await questionCheckpointInput(ctx, n7);
   const checkpoint = await ctx.researchCheckpointService.materializeQuestionContractCheckpoint({ ...input,
     workflow_policy_version: 'topic-selection-question-contract@v999' });
   const packet = await ctx.researchCheckpointService.getPacket(checkpoint.research_checkpoint_id);
-  assert.equal(checkpoint.policy_version_id, 'topic-selection-question-contract@v1');
+  assert.equal(checkpoint.policy_version_id, 'topic-selection-question-contract@v2');
   assert.equal(packet.packet_payload.workflow_policy_version, 'topic-selection-question-contract@v999');
   assert.ok(checkpoint.allowed_actions.includes('advance'));
 });
 
 test('native v2 N7 materializes an exact pending review without releasing advancement', async () => {
-  const ctx = await seedHarnessV1aBundle();
+  const ctx = await seedHarnessV1aBundle({ questionContractPolicy: 'topic-selection-question-contract@v1' });
   const { n7 } = await runReadyN7(ctx);
   const input = { ...await questionCheckpointInput(ctx, n7), workflow_policy_version: 'workflow-controlled-v3' };
   input.falsification_conditions = [...input.falsification_conditions, { ...input.falsification_conditions[0]!,
@@ -3378,8 +3378,8 @@ test('native v2 Human review reports incomplete intent before the pairing releas
     { ...decision, decision: 'hold', review_payload: { ...review, review_notes: ['Changed intent.'] } }), /replay|different|match/u);
 });
 
-test('v2 qualification composes native N7, exact Human, N8 and a source-bound managed receipt', async t => {
-  const ctx = await seedHarnessV1aBundle({ questionContractPolicy: 'topic-selection-question-contract@v2' });
+test('default v2 composes native N7, exact Human, N8 and a source-bound managed receipt', async t => {
+  const ctx = await seedHarnessV1aBundle();
   const { n7, n8 } = await runReadyN8(ctx);
   assert.ok(n7.authority_ref && n7.handoff_ref);
   assert.ok(n8.authority_ref && n8.handoff_ref, JSON.stringify(n8));
@@ -3432,8 +3432,8 @@ test('v2 qualification composes native N7, exact Human, N8 and a source-bound ma
   assert.deepEqual(await readN7ManagedReceiptSnapshot(journal, protocol, history.receipt_ref.version_id!), history);
 });
 
-test('v2 qualification preserves the native reviewed-refinement branch and requires fresh exact review', async () => {
-  const ctx = await seedHarnessV1aBundle({ questionContractPolicy: 'topic-selection-question-contract@v2' });
+test('default v2 preserves the native reviewed-refinement branch and requires fresh exact review', async () => {
+  const ctx = await seedHarnessV1aBundle();
   const { n6, n7 } = await runReadyN7(ctx);
   const n7Input = await n7Request(ctx, n6);
   const n8Input = await n8Request(ctx, n7);
@@ -3452,7 +3452,7 @@ test('v2 qualification preserves the native reviewed-refinement branch and requi
 });
 
 test('v2 qualification preserves exact completed legacy Human replay without upgrading its review', async () => {
-  const ctx = await seedHarnessV1aBundle();
+  const ctx = await seedHarnessV1aBundle({ questionContractPolicy: 'topic-selection-question-contract@v1' });
   const { n7 } = await runReadyN7(ctx);
   await n8Request(ctx, n7);
   const prior = await ctx.researchCheckpointRepository.findCurrentCheckpoint(TITLE_CARD_ID, 'question_contract');
@@ -3479,8 +3479,8 @@ test('v2 qualification preserves exact completed legacy Human replay without upg
 });
 
 for (const priorVersion of ['legacy', 'v2_pending'] as const) {
-test(`v2 qualification rematerializes old pending and binds a fresh exact Human decision without switching production (${priorVersion})`, async t => {
-  const ctx = await seedHarnessV1aBundle();
+test(`v2 qualification rematerializes old pending and binds a fresh exact Human decision from historical pending (${priorVersion})`, async t => {
+  const ctx = await seedHarnessV1aBundle({ questionContractPolicy: 'topic-selection-question-contract@v1' });
   const { n7 } = await runReadyN7(ctx);
   const input = await questionCheckpointInput(ctx, n7);
   const prior = priorVersion === 'v2_pending' ? await ctx.researchCheckpointService.materializeQuestionContractCheckpointV2(input)
@@ -3725,6 +3725,7 @@ test('N7 does not allow missing primary observation and comparison to be deferre
   const checkpoint = await ctx.researchCheckpointService.materializeQuestionContractCheckpoint({
     ...input,
     question: { ...input.question, main_question: 'Is structure useful?' },
+    contract: { ...input.contract, main_question: 'Is structure useful?' },
     question_frame: { ...input.question_frame, comparison_baseline: '', observable_outcome: '' },
     answerability_plan: {
       ...input.answerability_plan, metrics: [], baselines: [],
@@ -3736,7 +3737,7 @@ test('N7 does not allow missing primary observation and comparison to be deferre
   assert.equal(packet.policy_result, 'loopback_required');
   assert.ok(Array.isArray(packet.policy_issue_codes));
   assert.ok(packet.policy_issue_codes.includes('OPERATIONAL_PROXY_REQUIRED'));
-  assert.ok(packet.policy_issue_codes.includes('MECHANISM_IDENTIFIABILITY_REQUIRED'));
+  assert.ok(packet.policy_issue_codes.includes('RELATION_TESTABILITY_REQUIRED'));
 });
 
 // Local mirror of the divergent-debate test's mockedRole (that helper lives in the runtime test file).

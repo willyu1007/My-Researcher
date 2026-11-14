@@ -1698,6 +1698,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const paperImplementationHumanConfirmationService = new PaperImplementationHumanConfirmationService({
     projectRepository: paperImplementationRepository,
     confirmationRepository: paperImplementationHumanConfirmationRepository,
+    readN7DeferredCatalogue: (projectId) => paperImplementationTopicContextService.getConfirmedN7DeferredCatalogue(projectId),
   });
   const paperImplementationAiWorkflowHarnessService = new PaperImplementationAiWorkflowHarnessService({
     projectRepository: paperImplementationRepository,

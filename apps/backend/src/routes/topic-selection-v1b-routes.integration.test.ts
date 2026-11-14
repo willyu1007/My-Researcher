@@ -1,3 +1,4 @@
+import type { N7DeferredCatalogue } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import type { FastifyInstance } from 'fastify';
@@ -920,6 +921,11 @@ async function advanceEvidenceCheckpoint(app: FastifyInstance, titleCardId: stri
 async function advanceQuestionCheckpoint(app: FastifyInstance, titleCardId: string): Promise<void> {
   const checkpoint = await researchCheckpoint(app, titleCardId, 'question_contract');
   assert.ok(checkpoint.allowed_actions.includes('advance'));
+  const packetResponse = await app.inject({ method: 'GET', url: `/topic-selection/checkpoints/${checkpoint.research_checkpoint_id}/packet` });
+  assertStatus(packetResponse, 200);
+  const frozen = packetResponse.json<{ packet_payload: { policy_version_id: string;
+    deferred_source: Record<'open_dependencies' | 'known_gaps' | 'dependency_risks', string[]> } }>().packet_payload;
+  assert.equal(frozen.policy_version_id, 'topic-selection-question-contract@v2');
   const response = await app.inject({
     method: 'POST',
     url: `/topic-selection/checkpoints/${encodeURIComponent(checkpoint.research_checkpoint_id)}/decisions`,
@@ -931,7 +937,16 @@ async function advanceQuestionCheckpoint(app: FastifyInstance, titleCardId: stri
       rationale: 'Reviewed the exact mechanism, proxy, confounds, falsification conditions, and claim boundary.',
       review_payload: {
         review_kind: 'question_contract',
-        mechanism_identifiable: true,
+        review_version: 'topic-selection-question-review@v2',
+        relation_testability_reviewed: true,
+        deferred_obligations_reviewed: true,
+        deferred_item_reviews: (['open_dependencies', 'known_gaps', 'dependency_risks'] as const).flatMap(source_field =>
+          frozen.deferred_source[source_field].map((exact_text, source_index) => ({ source_field, source_index, exact_text,
+            rationale: 'Controlled Human classification; evidence remains due at its actual owner.',
+            ...(source_field === 'dependency_risks' ? { disposition: 'research_unknown' }
+              : { disposition: 'deferred_spec', bindings: [{ category: source_field === 'open_dependencies' ? 'D1' : 'D5',
+                action: source_field === 'open_dependencies' ? 'queue_execution' : 'confirmation_data',
+                completion_evidence_description: 'Exact versioned specification before the affected action.' }] }) }))),
         proxy_operationalized: true,
         confounds_reviewed: true,
         falsification_reviewed: true,
@@ -1996,6 +2011,17 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
     method: 'GET', url: `/topic-selection/checkpoints/${questionCheckpoint.research_checkpoint_id}/packet`,
   });
   assertStatus(questionPacket, 200);
+  const defaultPacket = questionPacket.json().packet_payload;
+  assert.equal(defaultPacket.policy_version_id, 'topic-selection-question-contract@v2');
+  assert.equal(defaultPacket.review_release_status, 'action_review_required');
+  const legacyReview = await app.inject({ method: 'POST',
+    url: `/topic-selection/checkpoints/${questionCheckpoint.research_checkpoint_id}/decisions`, payload: {
+      decision_key: 'cannot-select-legacy', decision: 'advance', actor: { actor_type: 'human', actor_id: 'route-researcher' },
+      confirmed_snapshot_hash: questionCheckpoint.target_snapshot_hash, rationale: 'Old flags cannot approve new semantics.',
+      review_payload: { review_kind: 'question_contract', mechanism_identifiable: true, proxy_operationalized: true,
+        confounds_reviewed: true, falsification_reviewed: true, claim_ceiling_reviewed: true, objections_reviewed: true, review_notes: [] } } });
+  assert.equal(legacyReview.statusCode, 409, legacyReview.body);
+  assert.equal(legacyReview.json().error.code, 'VERSION_CONFLICT');
   const { evaluation_design: frozenPlan } = questionPacket.json<{ packet_payload: {
     evaluation_design: { open_dependencies: string[]; known_gaps: string[] };
   } }>().packet_payload;
@@ -2110,8 +2136,10 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
     contract: { ref_id: questionCheckpoint.target_ref.ref_id, version_id: questionCheckpoint.target_ref.version_id },
     confirmed_snapshot_hash: questionCheckpoint.target_snapshot_hash,
   });
-  const deferredCatalogue = topicContext.json().n7_deferred_catalogue;
+  const deferredCatalogue = topicContext.json<{ n7_deferred_catalogue: N7DeferredCatalogue | null }>().n7_deferred_catalogue;
   assert.ok(deferredCatalogue, 'PI exposes the exact frozen native items for explicit mapping.');
+  assert.equal(deferredCatalogue.schema_version, 'n7_deferred_catalogue@v2');
+  assert.equal(deferredCatalogue.question_review?.release_status, 'action_review_required');
   assert.ok(deferredCatalogue.items.some((item: { text: string; source_field: string }) =>
     item.text === HANDOFF_OPEN_DEPENDENCY && item.source_field === 'open_dependencies'));
   assert.ok(deferredCatalogue.items.some((item: { text: string; source_field: string }) =>
@@ -2122,6 +2150,15 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
   });
   assert.deepEqual(repeatedContext.json().n7_deferred_catalogue, deferredCatalogue);
   assert.equal(repeatedContext.json().intake_working_copy_payload_hash, implementationIntake.working_copy_payload_hash);
+  const managedApprovalUrl = `/paper-implementation/projects/${implementationProject.implementation_project_id}/human-confirmations`;
+  const managedApproval = { confirmation_record_id: `managed-${suffix}`, confirmation_scope: 'work_order_admission',
+    target_refs: [{ ref_type: 'n7_access_protocol', ref_id: 'controlled-future-protocol' }],
+    reviewed_sources: [{ source_ref: { ref_type: 'n7_access_protocol', ref_id: 'controlled-future-protocol' }, source_hash: 'controlled-hash' }],
+    rationale: 'Controlled capture only; actual protocol/evidence remain due before access.', confirmed_by_actor_type: 'human',
+    confirmed_by_actor_id: 'route-researcher' };
+  const downgradedApproval = await post(managedApprovalUrl, { ...managedApproval, policy_version_id: 'topic-selection-question-contract@v1' }, 409);
+  assert.equal(downgradedApproval.json().error.details.reason_code, 'N7_CURRENT_REVIEW_REQUIRED');
+  assert.equal((await post(managedApprovalUrl, managedApproval)).json().policy_version_id, 'topic-selection-question-contract@v2');
   const claimUrl = `/paper-implementation/projects/${implementationProject.implementation_project_id}/claim-candidates`;
   const claimRequest = { claim_candidate_id: `native-claim-${suffix}`, claim_type: 'empirical_finding',
     claim_statement: 'A bounded extension needs native obligation review.', claim_strength: 'moderate',
@@ -2137,10 +2174,17 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
   assert.equal(staleClaimMapping.json().error.details.reason_code, 'N7_DEFERRED_MAPPING_SOURCE_DRIFT');
   await post(claimUrl, { ...claimRequest, boundary: { ...claimRequest.boundary, n7_deferred_mapping: {
     schema_version: 'n7_deferred_mapping@v1', catalogue_hash: deferredCatalogue.catalogue_hash,
-    entries: deferredCatalogue.items.map((item: { item_id: string }) => ({ item_id: item.item_id, disposition: 'deferred_spec',
-      rationale: 'Transport must preserve this complete binding before later evidence checks.', bindings: [{ category: 'D7',
-        action: 'claim_expansion', target_ref: { ref_type: 'claim_candidate', ref_id: claimRequest.claim_candidate_id,
-          title_card_id: bundle.title_card_id }, required_evidence_refs: claimRequest.support_refs }] })),
+    entries: deferredCatalogue.items.map(item => {
+      const intent = deferredCatalogue.question_review?.review_payload.deferred_item_reviews.find(review =>
+        review.source_field === item.source_field && review.source_index === item.source_index);
+      return { item_id: item.item_id, disposition: 'deferred_spec',
+        rationale: 'Preserve original duties while adding the reviewed D7 action.',
+        bindings: [...(intent?.disposition === 'deferred_spec' ? intent.bindings.map(binding => ({
+          category: binding.category, action: binding.action, target_ref: { ref_type: 'future_action', ref_id: binding.action },
+          required_evidence_refs: claimRequest.support_refs })) : []), { category: 'D7', action: 'claim_expansion',
+          target_ref: { ref_type: 'claim_candidate', ref_id: claimRequest.claim_candidate_id, title_card_id: bundle.title_card_id },
+          required_evidence_refs: claimRequest.support_refs }] };
+    }),
   } } }, 404); // The missing TraceManifest is the next owner check after an intact mapping.
   assertStatus(await app.inject({ method: 'GET', url: `${claimUrl}/${claimRequest.claim_candidate_id}` }), 404);
 

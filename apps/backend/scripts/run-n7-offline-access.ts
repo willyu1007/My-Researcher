@@ -3,9 +3,10 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { getPrismaClient } from '../src/repositories/prisma/prisma-client.js';
+import { PrismaPaperImplementationHumanConfirmationRepository } from '../src/repositories/prisma/prisma-paper-implementation-human-confirmation-repository.js';
 import { PrismaExperimentPreparationRepository } from '../src/repositories/prisma/prisma-experiment-preparation-repository.js';
 import { assertN7ScoreLedger } from '../src/services/n7-score-ledger.js';
-import { digestN7Bytes, N7OfflineAccessService, readN7ManagedReceiptSnapshot, type N7OfflineProtocol } from '../src/services/n7-offline-access-service.js';
+import { exactN7ManagedHumanApproval, digestN7Bytes, N7OfflineAccessService, readN7ManagedReceiptSnapshot, type N7OfflineProtocol } from '../src/services/n7-offline-access-service.js';
 
 const [action, protocolFile, confirmationId, actionArgument, replayScript] = process.argv.slice(2);
 const replayRoot = action === 'offline_measurement' ? actionArgument : undefined;
@@ -25,50 +26,29 @@ if (action === 'receipt_readback') {
   process.stdout.write(JSON.stringify(await readN7ManagedReceiptSnapshot(journal, protocol, confirmationId)) + '\n');
 } else {
   const prisma = getPrismaClient();
-  type HumanApproval = Awaited<ReturnType<typeof prisma.paperImplementationHumanConfirmationRecord.findUnique>>;
-  function exactHumanApproval(
-    confirmation: HumanApproval, projectId: string, type: string, id: string, hash: string,
-  ) {
-    if (!confirmation || confirmation.implementationProjectId !== projectId
-      || confirmation.status !== 'active' || confirmation.confirmedByActorType !== 'human'
-      || confirmation.confirmationScope !== 'work_order_admission') return null;
-    const matches = (ref: unknown) => {
-      if (!ref || typeof ref !== 'object' || !('ref_type' in ref) || !('ref_id' in ref)) return false;
-      return ref.ref_type === type && ref.ref_id === id;
-    };
-    if (!Array.isArray(confirmation.targetRefs) || !confirmation.targetRefs.some(matches)
-      || !Array.isArray(confirmation.reviewedSources) || !confirmation.reviewedSources.some((entry) =>
-        entry && typeof entry === 'object' && !Array.isArray(entry) && entry.source_hash === hash && matches(entry.source_ref))) {
-      return null;
-    }
-    return confirmation.createdAt.toISOString();
-  }
+  const approvals = new PrismaPaperImplementationHumanConfirmationRepository(prisma);
 
   try {
     const protocol: N7OfflineProtocol = JSON.parse(await readFile(protocolFile, 'utf8'));
     const preparations = new PrismaExperimentPreparationRepository(prisma);
     const access = new N7OfflineAccessService(journal, {
       resolve: async (preparationId, protocolId, protocolHash) => {
-        const [receipt, confirmation] = await Promise.all([
-          preparations.find(preparationId),
-          confirmationId === '-' ? null
-            : prisma.paperImplementationHumanConfirmationRecord.findUnique({ where: { id: confirmationId } }),
-        ]);
+        const receipt = await preparations.find(preparationId);
         if (!receipt) throw new Error('N7_CONFIRMED_SOURCE_MISSING');
+        const confirmation = confirmationId === '-' ? null
+          : await approvals.findHumanConfirmationRecordById(receipt.implementation_project_id, confirmationId);
         const n7Source = await preparations.readAcceptedN7Source(receipt);
         if (confirmationId === '-') return { sourceHash: receipt.preview.source_hash, frozenAt: null, n7Source };
-        const frozenAt = exactHumanApproval(confirmation, receipt.implementation_project_id, 'n7_access_protocol', protocolId, protocolHash);
+        const frozenAt = exactN7ManagedHumanApproval(confirmation, receipt.implementation_project_id, 'n7_access_protocol', protocolId, protocolHash);
         if (!frozenAt) throw new Error('N7_PROTOCOL_NOT_FROZEN');
         return { sourceHash: receipt.preview.source_hash, frozenAt, n7Source };
       },
       verifyResultAdoption: async ({ preparation_id, protocol_id, result_sha256 }) => {
         if (!resultReviewId) return null;
-        const [receipt, confirmation] = await Promise.all([
-          preparations.find(preparation_id),
-          prisma.paperImplementationHumanConfirmationRecord.findUnique({ where: { id: resultReviewId } }),
-        ]);
+        const receipt = await preparations.find(preparation_id);
         if (!receipt) return null;
-        return exactHumanApproval(
+        const confirmation = await approvals.findHumanConfirmationRecordById(receipt.implementation_project_id, resultReviewId);
+        return exactN7ManagedHumanApproval(
           confirmation, receipt.implementation_project_id, 'n7_confirmation_result', protocol_id, result_sha256,
         );
       },

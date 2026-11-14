@@ -85,7 +85,8 @@ const skip = enabled ? false : 'requires explicitly marked randomized disposable
 
 function compose(prisma: PrismaClient, fail?: () => void, enabled: () => boolean = () => true) {
   const assets = new PrismaExperimentFoundationV2Repository(prisma);
-  const repository = new PrismaExperimentPreparationRepository(prisma);
+  // Seed original non-N7 preparation approvals; this helper does not qualify fresh v2 admission.
+  const repository = new PrismaExperimentPreparationRepository(prisma, { questionContractPolicy: 'topic-selection-question-contract@v1' });
   const admission = new PaperImplementationExperimentV2AdmissionService({
     repository: new PrismaPaperImplementationExperimentSpineV2Repository(prisma, { preparationFailpoint: fail }),
     admissionEnabled: () => true,
@@ -886,7 +887,7 @@ test('fixed scientific writing delivery survives HTTP replay and restart without
     const pendingIntent = structuredClone(fixture.intent); pendingIntent.branch_key = 'pending-secondary';
     const pendingPreview = await fixture.service.preview(fixture.project, fixture.cycle, pendingIntent);
     const pendingConfirmation = await confirmation(prisma, pendingPreview);
-    const pendingReceipt = await new PrismaExperimentPreparationRepository(prisma).accept(pendingPreview, 'pending-read-only', pendingConfirmation.id);
+    const pendingReceipt = await new PrismaExperimentPreparationRepository(prisma, { questionContractPolicy: 'topic-selection-question-contract@v1' }).accept(pendingPreview, 'pending-read-only', pendingConfirmation.id);
     const pendingState = await http('GET', `${base}/scientific-state?validation_cycle_id=${fixture.cycle}&preparation_id=${pendingReceipt.preparation_id}`);
     assert.equal(pendingState.statusCode, 409); assert.ok(pendingState.body.includes('EXPERIMENT_PREPARATION_PENDING'));
 

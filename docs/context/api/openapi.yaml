@@ -306,7 +306,7 @@ paths:
     post:
       operationId: acceptExperimentPreparation
       tags: [paper-implementation-experiments]
-      description: Requires durable PI/EF and paired migration. New acceptance and pending recovery require continuity enabled and create no HF Attempt. An identical completed command remains replayable when continuity is disabled.
+      description: Requires durable PI/EF and paired migration. Fresh acceptance requires current v2 N7 review, including when intake is missing, before consuming approval or creating a receipt. Exact original recovery retains consumed preparation approval plus source/template checks and cannot expand scope. Acceptance and pending recovery require continuity enabled and create no HF Attempt. An identical completed command remains replayable when continuity is disabled.
       parameters:
         - { in: path, name: project, required: true, schema: { type: string, minLength: 1 } }
         - { in: path, name: cycle, required: true, schema: { type: string, minLength: 1 } }
@@ -409,7 +409,7 @@ paths:
       operationId: createPaperImplementationClaimCandidate
       summary: Create a scoped Claim with exact evidence and required Human review.
       description: |
-        Expanded Claims require a current authenticated native N7 catalogue. Nonempty catalogues
+        Every fresh expanded Claim requires a current authenticated v2 N7 catalogue; missing/legacy sources cannot authorize a new write. Stored Claim reads retain original receipts without reapproval. Nonempty catalogues
         require boundary.n7_deferred_mapping covering every occurrence. D7 due bindings use exact
         required_evidence_refs drawn from verified, versioned extension RunEvidenceUnits in closed
         result Packets; local file pins are refused for this action. The mapping participates in
@@ -1350,7 +1350,8 @@ paths:
         Requires the exact current head acknowledgement, an active exact ExecutionBundle revision, and
         the default-off real-provider intake capability. Provider payloads are server-materialized and
         redacted; provisional outputs are diagnostic-only and cannot become scientific evidence.
-        Nonempty native N7 catalogues require n7_deferred_review under an exact existing Human
+        Every fresh queue business key requires a current v2 N7 source; legacy or missing source cannot
+        obtain a new approval. Nonempty native N7 catalogues require n7_deferred_review under an exact existing Human
         work_order_admission record. The review binds Run manifest, business key, complete catalogue,
         preparation source, mapping and budget authority. D1/D3 use exact configuration/authorization
         refs; D2/D4 require original managed receipts from the trusted configured journal and same
@@ -4308,7 +4309,7 @@ paths:
     post:
       operationId: recordTopicSelectionResearchCheckpointDecision
       summary: Record an exact strict-human evidence or question checkpoint decision.
-      description: Question reviews must match the frozen owner policy, envelope and exact deferred intent. Production composition keeps current v1 admission. An isolated server v2 composition can review a freshly rematerialized action_review_required snapshot; each downstream action still needs its own evidence and approval. Old pairing_pending snapshots remain blocked even after complete review. Structurally valid but incomplete v2 advance returns 422 N7_V2_REVIEW_INCOMPLETE. No request can select the server policy or upgrade historical decisions.
+      description: Question reviews must match the frozen owner policy, envelope and exact deferred intent. The server default is v2 and requires a freshly rematerialized action_review_required snapshot with seven exact Human checks and complete original deferred-item intent; each downstream action still needs its own evidence and approval. Old pairing_pending snapshots remain blocked even after complete review. Structurally valid but incomplete v2 advance returns 422 N7_V2_REVIEW_INCOMPLETE. No request can select the server policy or upgrade historical decisions.
       tags: [topic-selection-research]
       parameters:
         - $ref: '#/components/parameters/ResearchCheckpointId'

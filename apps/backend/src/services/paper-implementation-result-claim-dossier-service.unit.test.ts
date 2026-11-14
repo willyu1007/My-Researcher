@@ -625,7 +625,7 @@ async function setup(
   await resultClaimRepository.createResultInterpretationPacket(
     historicalResultPacket(packetClaimCeiling),
   );
-  const service = new PaperImplementationResultClaimDossierService({
+  const serviceOptions: ConstructorParameters<typeof PaperImplementationResultClaimDossierService>[0] = {
     projectRepository: new StaticProjectRepository(),
     resultClaimRepository,
     traceRepository,
@@ -659,9 +659,13 @@ async function setup(
     readN7ReceiptSource,
     readN7DeferredCatalogue,
     idFactory: (prefix) => `${prefix}_001`,
-  });
+    questionContractPolicy: 'topic-selection-question-contract@v1',
+  };
+  const service = new PaperImplementationResultClaimDossierService(serviceOptions);
   return {
     service,
+    serviceForPolicy: (questionContractPolicy: 'topic-selection-question-contract@v1' | 'topic-selection-question-contract@v2') =>
+      new PaperImplementationResultClaimDossierService({ ...serviceOptions, questionContractPolicy }),
     feedbackRecorder,
     confirmationRepository,
     traceRepository,
@@ -1053,8 +1057,9 @@ test(`D7 native obligations require explicit mapping, verified evidence and exac
   let race = false;
   const laterCatalogue = createN7DeferredCatalogue({ ...N7_SOURCE, promotion_snapshot_hash: 'later', answerability_plan_id: 'plan',
     deferred: { open_dependencies: [], known_gaps: [], dependency_risks: [], early_check_obligations: [] } });
-  const { service, confirmationRepository, resultClaimRepository } = await setup(undefined, undefined, undefined, undefined,
+  const { service: historicalService, serviceForPolicy, confirmationRepository, resultClaimRepository } = await setup(undefined, undefined, undefined, undefined,
     async () => { reads++; return structuredClone(race && reads > 1 ? laterCatalogue : currentCatalogue); });
+  const service = version === 'v2' ? serviceForPolicy('topic-selection-question-contract@v2') : historicalService;
   const request = validClaimRequest();
   request.boundary.scope_change = 'expanded';
   request.boundary.scope_extension_evidence_refs = [...request.support_refs];
@@ -1114,6 +1119,14 @@ test(`D7 native obligations require explicit mapping, verified evidence and exac
   currentCatalogue = laterCatalogue;
   assert.deepEqual((await service.getClaimCandidate(PROJECT_ID, request.claim_candidate_id)).obligation_receipts, claim.obligation_receipts);
   assert.equal(reads, readCount, 'History must not revalidate current native obligations.');
+  if (version === 'legacy') {
+    currentCatalogue = catalogue;
+    const current = serviceForPolicy('topic-selection-question-contract@v2');
+    assert.deepEqual((await current.getClaimCandidate(PROJECT_ID, request.claim_candidate_id)).obligation_receipts, claim.obligation_receipts);
+    await assert.rejects(current.createClaimCandidate(PROJECT_ID, { ...request, claim_candidate_id: 'fresh-after-cutover' }),
+      rejected('N7_CURRENT_REVIEW_REQUIRED'));
+    assert.equal(await resultClaimRepository.findClaimCandidateById(PROJECT_ID, 'fresh-after-cutover'), null);
+  }
 });
 }
 

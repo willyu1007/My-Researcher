@@ -1,3 +1,4 @@
+import { TopicSelectionResearchCheckpointBackfillService } from './topic-selection-research-checkpoint-backfill-service.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Fastify from 'fastify';
@@ -43,6 +44,8 @@ function createService(
     now: () => NOW,
     stageProjectionSources,
     arenaRepository,
+    // Explicit legacy composition qualifies immutable pre-cutover records.
+    questionContractPolicy: 'topic-selection-question-contract@v1' as const,
   };
   const service = new TopicSelectionResearchCheckpointService(repository, controlPlane, options);
   return { controlPlane, repository, service };
@@ -1127,4 +1130,20 @@ test('promotion checkpoint requires the complete chain and maps every advancemen
     }),
     /stale upstream checkpoint lineage/u,
   );
+});
+
+test('legacy question backfill apply stops before any write and directs native rematerialization', async () => {
+  const { controlPlane, repository } = createService();
+  const current = new TopicSelectionResearchCheckpointService(repository, controlPlane);
+  const source = { listBackfillAnchors: async () => (['evidence_landscape', 'question_contract'] as const).map(checkpoint_kind => ({
+    title_card_id: 'backfill-title', checkpoint_kind,
+    target_ref: { ref_type: checkpoint_kind === 'question_contract' ? 'topic_question_contract' : 'evidence_map',
+      ref_id: checkpoint_kind, title_card_id: 'backfill-title' },
+    target_snapshot_payload: { original: true }, source_refs: [], allowed_actions: ['hold'] as Array<'hold'>,
+    packet_payload: { original: true },
+  })) };
+  const backfill = new TopicSelectionResearchCheckpointBackfillService(source, current);
+  assert.equal((await backfill.preview()).anchors_seen, 2);
+  await assert.rejects(backfill.backfill(), { details: { reason_code: 'N7_BACKFILL_REQUIRES_NATIVE_REMATERIALIZATION' } });
+  assert.deepEqual(await current.listCheckpoints('backfill-title'), []);
 });

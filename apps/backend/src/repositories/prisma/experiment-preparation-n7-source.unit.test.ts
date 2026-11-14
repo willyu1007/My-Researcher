@@ -1,3 +1,8 @@
+import type { PrismaClient } from '@prisma/client';
+import { PrismaExperimentPreparationRepository } from './prisma-experiment-preparation-repository.js';
+import { preparationIntent } from '../../test-support/experiment-preparation-fixture.js';
+import { preparationTemplateHash, preparationSemanticPlan } from '../../services/experiment-preparation-template.js';
+import { hashExperimentPreparation } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { sha256Text, stableStringify } from '../../services/literature-content-processing-utils.js';
@@ -133,4 +138,113 @@ test('preparation requires the confirmed N7 source and hashes its frozen deferre
   const incomplete = { ...draft, answerability_plan: { ...plan, known_gaps: undefined } };
   rejects(() => resolvePreparationN7Source(intake, { ...promotion, packageDraftInputSnapshot: incomplete,
     packageDraftInputSnapshotHash: sha256Text(stableStringify(incomplete)) }, checkpoint, decision, frozen));
+});
+
+test('preparation cutover rejects fresh legacy approval but preserves exact consumed receipt recovery and refuses source drift', async () => {
+  const v2 = n7QuestionReviewV2Fixture('action_review_required');
+  const legacyPayload = { policy_version_id: 'topic-selection-question-contract@v1',
+    evaluation_design: v2.frozen.payload.packet_payload.evaluation_design };
+  const legacyEnvelope = { ...v2.frozen.payload, policy_version_id: 'topic-selection-question-contract@v1', packet_payload: legacyPayload };
+  const legacyHash = sha256Text(stableStringify(legacyPayload));
+  const legacy = { ...v2, promotion: { ...v2.promotion, checkDetails: [] }, frozen: { payload: legacyEnvelope },
+    checkpoint: { ...v2.checkpoint, policyVersionId: 'topic-selection-question-contract@v1',
+      targetSnapshotHash: legacyHash, packetHash: sha256Text(stableStringify(legacyEnvelope)) },
+    decision: { ...v2.decision, reviewPayload: undefined, confirmedSnapshotHash: legacyHash } };
+  let current: typeof legacy | typeof v2 = legacy;
+  const intent = preparationIntent();
+  const assertion = intent.assertion_refs[0]!;
+  let consumed = false;
+  let hasIntake = true;
+  let writes = 0;
+  let stored: Record<string, unknown> | null = null;
+  const confirmation = { id: 'approval', status: 'active', consumedAt: null as Date | null,
+    consumedByRef: null as { ref_type: string; ref_id: string } | null, targetRefs: [] as unknown[], reviewedSources: [] as unknown[] };
+  let freshApproval: typeof confirmation | null = null;
+  // Controlled database boundary; real context reconstruction, acceptance and recovery run unchanged.
+  const db = {
+    $transaction: async <T>(run: (client: PrismaClient) => Promise<T>) => run(db as unknown as PrismaClient),
+    paperImplementationProject: { findUnique: async () => ({ lifecycleStatus: 'active', freshnessStatus: 'fresh', sourceStatus: 'active',
+      intakeSnapshotId: 'intake', titleCardId: 'title', paperProjectBridgeId: 'bridge', bridgePayloadHash: 'bridge-hash' }) },
+    paperImplementationValidationCycle: { findFirst: async () => ({ cycleStatus: 'admitted',
+      validationFrame: { validation_question: 'A bounded comparison?', assumptions_under_test: ['Bounded materials only'], assertions_under_test: [assertion],
+        decision_if_pass: 'Assess support', decision_if_fail: 'Assess counterevidence', decision_if_inconclusive: 'Keep uncertain',
+        expected_information_gain: 'medium', why_this_cycle_now: 'Qualify exact source binding' },
+      context: {}, criteria: {}, policyVersionId: 'cycle-v1' }) },
+    paperImplementationValidationCycleClosureV2: { findUnique: async () => null },
+    paperImplementationMotiveAssertion: { findMany: async () => [{ id: assertion.ref_id, coreMotiveVersionId: assertion.version_id,
+      assertionText: 'Bounded test', assertionType: 'mechanism', status: 'active', validationRequirements: [], falsification: [] }] },
+    paperImplementationIntakeSnapshot: { findUnique: async () => hasIntake ? ({ ...current.intake, id: 'intake',
+      promotionInputSnapshotId: 'promotion', paperProjectBridgeId: 'bridge', bridgePayloadHash: 'bridge-hash' }) : null },
+    topicSelectionPromotionInputSnapshot: { findUnique: async () => current.promotion },
+    topicSelectionResearchCheckpoint: { findUnique: async () => current.checkpoint },
+    topicSelectionResearchCheckpointDecision: { findUnique: async () => current.decision },
+    topicSelectionInputSnapshot: { findUnique: async () => current.frozen },
+    paperImplementationHumanConfirmationRecord: {
+      findUnique: async ({ where }: { where: { id: string } }) => where.id === 'fresh-approval' ? freshApproval : confirmation,
+      findFirst: async ({ where }: { where: { id: string } }) => where.id === 'fresh-approval'
+        ? freshApproval : consumed ? null : confirmation,
+      updateMany: async ({ where, data }: { where: { id: string }; data: { consumedAt: Date; consumedByRef: { ref_type: string; ref_id: string } } }) => {
+        writes++;
+        if (where.id === 'fresh-approval') Object.assign(freshApproval!, data);
+        else { consumed = true; Object.assign(confirmation, data); }
+        return { count: 1 };
+      },
+    },
+    paperImplementationExperimentPreparationReceipt: {
+      findFirst: async ({ where }: { where: { businessIdempotencyKey: string; branchKey: string } }) =>
+        stored?.businessIdempotencyKey === where.businessIdempotencyKey && stored?.branchKey === where.branchKey ? stored : null,
+      create: async ({ data }: { data: Record<string, unknown> }) => {
+        writes++; stored = { ...data, completedBranchId: null, completedRevisionId: null, leaseOwner: null, leaseVersion: 0,
+          leaseExpiresAt: null, lastErrorCode: null }; return stored;
+      },
+    },
+  };
+  const historical = new PrismaExperimentPreparationRepository(db as unknown as PrismaClient,
+    { questionContractPolicy: 'topic-selection-question-contract@v1' });
+  const context = await historical.readContext('project', 'cycle', intent);
+  const body = { implementation_project_id: 'project', validation_cycle_id: 'cycle', intent,
+    design: context.design, source_hash: context.source_hash, template_hash: preparationTemplateHash(), limitations: [],
+    semantic_plan: preparationSemanticPlan(intent, context.design) };
+  const preview = { ...body, preview_hash: hashExperimentPreparation(body) };
+  confirmation.targetRefs = [{ ref_type: 'validation_cycle', ref_id: 'cycle' },
+    { ref_type: 'experiment_preparation_preview', ref_id: preview.preview_hash }];
+  confirmation.reviewedSources = [{ source_ref: { ref_type: 'experiment_preparation_preview', ref_id: preview.preview_hash }, source_hash: preview.preview_hash },
+    { source_ref: { ref_type: 'experiment_preparation_source', ref_id: 'cycle' }, source_hash: preview.source_hash }];
+  freshApproval = { ...confirmation, id: 'fresh-approval', consumedAt: null, consumedByRef: null };
+  const receipt = await historical.accept(preview, 'original-key', 'approval');
+  const before = writes;
+  const currentRepository = new PrismaExperimentPreparationRepository(db as unknown as PrismaClient,
+    { questionContractPolicy: 'topic-selection-question-contract@v2' });
+  await assert.rejects(currentRepository.accept(preview, 'fresh-key', 'fresh-approval'),
+    { details: { reason_code: 'N7_CURRENT_REVIEW_REQUIRED' } });
+  assert.equal(writes, before, 'No new approval consumption or receipt is issued.');
+  hasIntake = false;
+  await assert.rejects(currentRepository.accept(preview, 'missing-intake', 'fresh-approval'),
+    { details: { reason_code: 'N7_CURRENT_REVIEW_REQUIRED' } });
+  hasIntake = true;
+  assert.equal(writes, before);
+  assert.deepEqual(await currentRepository.accept(preview, 'original-key', 'approval'), receipt);
+  const recovered = await currentRepository.readAcceptedN7Source(receipt);
+  assert.ok(recovered);
+  assert.equal(recovered.confirmed_snapshot_hash, legacyHash);
+  const changedBody = { ...body, intent: { ...intent, resources: { ...intent.resources, timeout_seconds: 900 } } };
+  const changed = { ...changedBody, preview_hash: hashExperimentPreparation(changedBody) };
+  await assert.rejects(currentRepository.accept(changed, 'original-key', 'approval'),
+    { details: { reason_code: 'PREPARATION_IDEMPOTENCY_CONFLICT' } });
+  current = v2;
+  await assert.rejects(currentRepository.readAcceptedN7Source(receipt), { details: { reason_code: 'PREPARATION_SOURCE_DRIFT' } },
+    'A new v2 project approval cannot turn the original legacy preparation into a v2 action source.');
+  assert.equal(writes, before);
+  const v2Context = await currentRepository.readContext('project', 'cycle', intent);
+  const v2Body = { ...body, source_hash: v2Context.source_hash };
+  const v2Preview = { ...v2Body, preview_hash: hashExperimentPreparation(v2Body) };
+  freshApproval.targetRefs = [{ ref_type: 'validation_cycle', ref_id: 'cycle' },
+    { ref_type: 'experiment_preparation_preview', ref_id: v2Preview.preview_hash }];
+  freshApproval.reviewedSources = [{ source_ref: { ref_type: 'experiment_preparation_preview', ref_id: v2Preview.preview_hash }, source_hash: v2Preview.preview_hash },
+    { source_ref: { ref_type: 'experiment_preparation_source', ref_id: 'cycle' }, source_hash: v2Preview.source_hash }];
+  const newReceipt = await currentRepository.accept(v2Preview, 'v2-key', 'fresh-approval');
+  const newSource = await currentRepository.readAcceptedN7Source(newReceipt);
+  assert.equal(newSource?.schema_version, 'n7_native_deferred_source@v2');
+  assert.deepEqual(newSource?.question_review, v2.binding);
+  assert.equal(writes, before + 2);
 });

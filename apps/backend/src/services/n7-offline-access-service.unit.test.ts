@@ -1,3 +1,4 @@
+import { InMemoryPaperImplementationHumanConfirmationRepository } from '../repositories/in-memory-paper-implementation-human-confirmation-repository.js';
 import { n7ActionReviewSourceFixture } from './test-fixtures/n7-question-review-v2.fixture.js';
 import assert from 'node:assert/strict';
 import { link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -14,7 +15,7 @@ function emptyNativeSource(source: N7ReceiptSource) {
     deferred: { open_dependencies: [], known_gaps: [], dependency_risks: [], early_check_obligations: [] } };
 }
 import { stableStringify } from './literature-content-processing-utils.js';
-import { digestN7Bytes, N7OfflineAccessService, readN7ManagedReceiptSnapshot, type N7OfflineProtocol } from './n7-offline-access-service.js';
+import { exactN7ManagedHumanApproval, digestN7Bytes, N7OfflineAccessService, readN7ManagedReceiptSnapshot, type N7OfflineProtocol } from './n7-offline-access-service.js';
 
 test('hard-linked evidence cannot read protected bytes before an access intent', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'n7-evidence-alias-'));
@@ -561,3 +562,42 @@ test(`a frozen native deferred item needs explicit mapping before managed measur
   }
 });
 }
+
+test('managed continuation reuses only its original exact legacy protocol approval', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'n7-original-protocol-'));
+  try {
+    const journal = join(dir, 'journal'); await writeFile(journal, '');
+    const data = { path: join(dir, 'data'), sha256: digestN7Bytes('protected input') };
+    const proof = { path: join(dir, 'proof'), sha256: digestN7Bytes('reviewed evidence') };
+    await writeFile(data.path, 'protected input'); await writeFile(proof.path, 'reviewed evidence');
+    const protocol: N7OfflineProtocol = { protocol_id: 'original', preparation_id: 'prep', source_hash: 'source', partition_id: 'holdout',
+      targets: { confirmation_data: [data] }, evidence: { D2: proof, D3: proof, D5: proof, D6: proof } };
+    const confirmations = new InMemoryPaperImplementationHumanConfirmationRepository();
+    // Persisted pre-cutover authorization; the current capture gate is tested separately.
+    const prior = await confirmations.createHumanConfirmationRecord({ confirmation_record_id: 'original-approval',
+      implementation_project_id: 'project', confirmation_scope: 'work_order_admission',
+      target_refs: [{ ref_type: 'n7_access_protocol', ref_id: protocol.protocol_id }],
+      reviewed_sources: [{ source_ref: { ref_type: 'n7_access_protocol', ref_id: protocol.protocol_id },
+        source_hash: digestN7Bytes(stableStringify(protocol)) }],
+      gate_result_refs: [], rationale: 'Exact original legacy protocol.', confirmed_by_actor_type: 'human',
+      policy_version_id: 'topic-selection-question-contract@v1', status: 'active', created_at: '2026-11-04T10:00:00Z' });
+    const source = emptyNativeSource({ contract: { ref_id: 'legacy-question', version_id: 'v1' }, confirmed_snapshot_hash: 'old-source' });
+    const access = new N7OfflineAccessService(journal, { now: () => '2026-11-04T11:00:00Z',
+      resolve: async (preparationId, protocolId, protocolHash) => ({ sourceHash: preparationId === 'prep' ? 'source' : 'wrong-source',
+        n7Source: source, frozenAt: exactN7ManagedHumanApproval(
+          await confirmations.findHumanConfirmationRecordById('project', 'original-approval'),
+          'project', 'n7_access_protocol', protocolId, protocolHash) }) });
+    assert.equal((await access.confirmationData(protocol, 'release')).released, true);
+    assert.equal((await access.confirmationData(protocol, 'release')).released, true);
+    const history = await readFile(journal, 'utf8');
+    for (const changed of [{ ...protocol, partition_id: 'another-partition' }, { ...protocol, protocol_id: 'another-protocol' },
+      { ...protocol, preparation_id: 'another-preparation' }, { ...protocol, evidence: { ...protocol.evidence, D6: data } }]) {
+      const denied = await access.confirmationData(changed, 'release');
+      assert.equal(denied.released, false); assert.equal(denied.bytes, null);
+      assert.equal(await readFile(journal, 'utf8'), history);
+    }
+    assert.equal(exactN7ManagedHumanApproval(prior, 'other-project', 'n7_access_protocol', 'original', prior.reviewed_sources[0]!.source_hash), null);
+    assert.equal(exactN7ManagedHumanApproval(prior, 'project', 'n7_confirmation_result', 'original', prior.reviewed_sources[0]!.source_hash), null);
+    assert.deepEqual(await confirmations.findHumanConfirmationRecordById('project', 'original-approval'), prior);
+  } finally { await rm(dir, { recursive: true, force: true }); }
+});

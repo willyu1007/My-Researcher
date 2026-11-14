@@ -118,6 +118,7 @@ async function createHarness(options: { now?: () => string; controlEnabled?: () 
   canStartSource?: ConstructorParameters<typeof ExperimentFoundationRealProviderIntakeV2Service>[0]['canStartSource'];
   n7QueueReview?: ConstructorParameters<typeof ExperimentFoundationRealProviderIntakeV2Service>[0]['n7QueueReview'];
   start?: boolean;
+  questionContractPolicy?: 'topic-selection-question-contract@v1' | 'topic-selection-question-contract@v2';
 } = {}) {
   const fixture = createHfJobsExecutionFixture();
   const repository = new InMemoryExperimentFoundationExecutionV2Repository({
@@ -138,7 +139,7 @@ async function createHarness(options: { now?: () => string; controlEnabled?: () 
   ) => nextId(kind);
   const now = options.now ?? (() => REAL_PROVIDER_TEST_NOW);
   await issueHfJobsTestAuthorization(repository.authorizationRepository);
-  const intake = new ExperimentFoundationRealProviderIntakeV2Service({
+  const intakeOptions: ConstructorParameters<typeof ExperimentFoundationRealProviderIntakeV2Service>[0] = {
     repository,
     authorizationRepository: repository.authorizationRepository,
     priceSource: async () => 167,
@@ -153,7 +154,10 @@ async function createHarness(options: { now?: () => string; controlEnabled?: () 
     canStartSource: options.canStartSource,
     n7QueueReview: options.n7QueueReview,
     idGenerator: intakeIdGenerator,
-  });
+    // Fixture issuance models historical acceptances unless explicitly qualifying v2.
+    questionContractPolicy: options.questionContractPolicy ?? 'topic-selection-question-contract@v1',
+  };
+  const intake = new ExperimentFoundationRealProviderIntakeV2Service(intakeOptions);
   if (options.start !== false) await intake.start(fixture.prerequisite.run.run_id, 'real-worker-test');
   const client = new HfJobsHttpFake();
   const transport = new ExperimentFoundationHfJobsTransportV1({ fetch: client.fetch, tokenProvider: client.tokenProvider, writerTokenProvider: client.writerTokenProvider });
@@ -161,6 +165,8 @@ async function createHarness(options: { now?: () => string; controlEnabled?: () 
     fixture,
     repository,
     intake,
+    intakeForPolicy: (questionContractPolicy: 'topic-selection-question-contract@v1' | 'topic-selection-question-contract@v2') =>
+      new ExperimentFoundationRealProviderIntakeV2Service({ ...intakeOptions, questionContractPolicy }),
     client,
     transport,
     worker: (overrides: Partial<ConstructorParameters<
@@ -340,7 +346,7 @@ test(`native queue obligations cannot be skipped by an otherwise executable Run 
       async () => ({ ...source, promotion_snapshot_hash: nativeDrift && sourceReads > 1 ? 'changed-promotion' : source.promotion_snapshot_hash }),
       async () => input.work_order_revision_id);
   },
-    n7QueueReview: { confirmations } });
+    n7QueueReview: { confirmations }, questionContractPolicy: version === 'legacy' ? 'topic-selection-question-contract@v1' : 'topic-selection-question-contract@v2' });
   await assert.rejects(harness.intake.startForApi(harness.fixture.prerequisite.run.run_id,
     { business_idempotency_key: 'native-unreviewed' }), (error: unknown) => error instanceof AppError
       && error.details?.reason_code === 'N7_DEFERRED_MAPPING_REQUIRED');
@@ -395,20 +401,26 @@ test(`native queue obligations cannot be skipped by an otherwise executable Run 
   assert.equal(queued.obligation_receipts?.[1]?.native_obligation_ids?.length, 1);
   assert.equal(queued.recorded_obligation_receipt?.native_review?.reviewed_hash, reviewedHash);
   assert.ok((await confirmations.findHumanConfirmationRecordById('project-1', 'queue-review'))?.consumed_at);
+  const currentIntake = harness.intakeForPolicy('topic-selection-question-contract@v2');
+  if (version === 'legacy') {
+    await assert.rejects(currentIntake.startForApi(run.run_id, { ...request, business_idempotency_key: 'fresh-after-cutover' }),
+      expectedFailure('N7_CURRENT_REVIEW_REQUIRED'));
+    assert.equal((await currentIntake.inspectStart(run.run_id, { readOnly: true })).reason_code, 'N7_CURRENT_REVIEW_REQUIRED');
+  }
   const beforeReplay = harness.repository.snapshot();
   const readsBeforeReplay = sourceReads;
   withdrawn = true;
-  const replayed = await harness.intake.startForApi(run.run_id, request);
+  const replayed = await currentIntake.startForApi(run.run_id, request);
   assert.equal(replayed.replayed, true);
   assert.deepEqual(replayed.recorded_obligation_receipt, queued.recorded_obligation_receipt);
   assert.deepEqual(harness.repository.snapshot(), beforeReplay);
   assert.equal(sourceReads, readsBeforeReplay, 'Same-key history does not reapprove or revalidate a withdrawn source.');
-  await assert.rejects(harness.intake.startForApi(run.run_id, changedReview), expectedFailure('N7_QUEUE_REPLAY_CONFLICT'));
-  await assert.rejects(harness.intake.startForApi(run.run_id, { business_idempotency_key: request.business_idempotency_key }),
+  await assert.rejects(currentIntake.startForApi(run.run_id, changedReview), expectedFailure('N7_QUEUE_REPLAY_CONFLICT'));
+  await assert.rejects(currentIntake.startForApi(run.run_id, { business_idempotency_key: request.business_idempotency_key }),
     expectedFailure('N7_QUEUE_REPLAY_CONFLICT'));
   const app = Fastify();
   try {
-    await registerExperimentFoundationRealProviderV2Routes(app, new ExperimentFoundationRealProviderV2Controller(harness.intake));
+    await registerExperimentFoundationRealProviderV2Routes(app, new ExperimentFoundationRealProviderV2Controller(currentIntake));
     const history = await app.inject({ method: 'POST', url: `/experiment-foundation/v2/runs/${run.run_id}/real-provider-executions`, payload: request });
     assert.equal(history.statusCode, 200, history.body);
     assert.deepEqual(history.json().recorded_obligation_receipt, queued.recorded_obligation_receipt);
@@ -534,6 +546,7 @@ test(`native D2 and D4 queue duties require original managed evidence bound to t
     const evidenceRef = delivered.recorded_obligation_receipt.receipt_ref;
     let evidenceAvailable = false;
     const harness = await createHarness({ start: false, canStartSource: async () => source,
+      questionContractPolicy: version === 'v2' ? 'topic-selection-question-contract@v2' : 'topic-selection-question-contract@v1',
       n7QueueReview: { confirmations, readManagedReceipt: async (ref) => {
         if (!evidenceAvailable) throw new Error('Owner is unavailable.');
         return readN7ManagedReceiptByReference(journal, ref);

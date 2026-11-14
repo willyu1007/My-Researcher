@@ -1,3 +1,4 @@
+import { AppError } from '../errors/app-error.js';
 import {
   TOPIC_SELECTION_RESEARCH_CHECKPOINT_KINDS,
   type TopicSelectionResearchCheckpointKind,
@@ -23,6 +24,12 @@ export class TopicSelectionResearchCheckpointBackfillService {
 
   async backfill(): Promise<TopicSelectionResearchCheckpointBackfillReport> {
     const anchors = await this.source.listBackfillAnchors();
+    // Historical question anchors cannot create current v2 authority. Refuse the
+    // whole apply before earlier anchors can be written; preview stays read-only.
+    if (anchors.some(anchor => anchor.checkpoint_kind === 'question_contract')) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Preview historical anchors, then rematerialize question contracts through native N7 and exact Human review.',
+        { reason_code: 'N7_BACKFILL_REQUIRES_NATIVE_REMATERIALIZATION' });
+    }
     const report = this.report('apply', anchors);
     for (const anchor of anchors) {
       await this.checkpoints.materializeCheckpoint({

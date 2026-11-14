@@ -1,3 +1,4 @@
+import { assertN7ReviewForNewAction, type N7QuestionContractPolicy } from './n7-question-review-binding.js';
 import { matchesN7ReceiptSource, type N7ActionObligationReceipt, type N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
 import type { N7DeferredCatalogue } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
 import { reviewN7DeferredMapping } from './n7-deferred-obligation-service.js';
@@ -97,6 +98,7 @@ export type PaperImplementationResultClaimDossierServiceOptions = {
   writingDelivery?: PaperImplementationWritingDeliveryService | null;
   readN7ReceiptSource?: (implementationProjectId: string) => Promise<N7ReceiptSource>;
   readN7DeferredCatalogue?: (implementationProjectId: string) => Promise<N7DeferredCatalogue>;
+  questionContractPolicy?: N7QuestionContractPolicy;
   idFactory?: IdFactory;
   now?: () => string;
 };
@@ -204,6 +206,7 @@ export class PaperImplementationResultClaimDossierService {
   private readonly closedCycleSnapshotReader: PaperImplementationClosedCycleSnapshotReader;
   private readonly closedPacketViewReader: PaperImplementationClosedInterpretationPacketViewReader;
   private readonly writingDelivery: PaperImplementationWritingDeliveryService | null;
+  private readonly questionContractPolicy: N7QuestionContractPolicy | undefined;
   private readonly readN7ReceiptSource: PaperImplementationResultClaimDossierServiceOptions['readN7ReceiptSource'];
   private readonly readN7DeferredCatalogue: PaperImplementationResultClaimDossierServiceOptions['readN7DeferredCatalogue'];
   private readonly idFactory: IdFactory;
@@ -220,6 +223,7 @@ export class PaperImplementationResultClaimDossierService {
     this.closedPacketViewReader = options.closedPacketViewReader;
     this.writingDelivery = options.writingDelivery ?? null;
     this.readN7ReceiptSource = options.readN7ReceiptSource;
+    this.questionContractPolicy = options.questionContractPolicy;
     this.readN7DeferredCatalogue = options.readN7DeferredCatalogue;
     this.idFactory = options.idFactory ?? ((prefix) => `${prefix}_${crypto.randomUUID()}`);
     this.now = options.now ?? (() => new Date().toISOString());
@@ -284,6 +288,7 @@ export class PaperImplementationResultClaimDossierService {
     assertN7ExploratoryClaimUse(request.boundary);
     const project = await this.requireActiveProject(implementationProjectId);
     const catalogue = expansion ? await this.readN7DeferredCatalogue?.(implementationProjectId) : null;
+    if (expansion) assertN7ReviewForNewAction(catalogue ?? {}, this.questionContractPolicy);
     const n7Source = catalogue?.source ?? (expansion ? await this.readN7ReceiptSource?.(implementationProjectId) : null);
     if (request.boundary.n7_deferred_mapping && !catalogue) throw new AppError(409, 'GATE_CONSTRAINT_FAILED',
       'Native claim obligations require an authenticated catalogue.', { reason_code: 'N7_DEFERRED_SOURCE_UNAVAILABLE' });

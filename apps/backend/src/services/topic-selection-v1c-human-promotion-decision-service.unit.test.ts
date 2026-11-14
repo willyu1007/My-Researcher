@@ -332,7 +332,8 @@ async function createAdvancingCheckpointControl() {
   const checkpointControl = new TopicSelectionResearchCheckpointService(
     new InMemoryTopicSelectionResearchCheckpointRepository(),
     controlPlane,
-    { idFactory: (prefix) => `${prefix}_${++sequence}`, now: () => NOW },
+    { idFactory: (prefix) => `${prefix}_${++sequence}`, now: () => NOW,
+      questionContractPolicy: 'topic-selection-question-contract@v1' }, // Completed legacy-chain fixture.
   );
   const evidence = await checkpointControl.materializeCheckpoint({
     title_card_id: 'title_card_001',

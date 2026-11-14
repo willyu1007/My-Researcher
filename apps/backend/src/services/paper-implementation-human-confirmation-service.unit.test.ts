@@ -1,3 +1,5 @@
+import { createN7DeferredCatalogue } from './n7-deferred-obligation-service.js';
+import { n7ActionReviewSourceFixture } from './test-fixtures/n7-question-review-v2.fixture.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -76,7 +78,7 @@ class StaticProjectRepository implements PaperImplementationRepository {
   }
 }
 
-function serviceFixture() {
+function serviceFixture(options: Partial<ConstructorParameters<typeof PaperImplementationHumanConfirmationService>[0]> = {}) {
   const projectRepository = new StaticProjectRepository();
   const confirmationRepository = new InMemoryPaperImplementationHumanConfirmationRepository();
   const service = new PaperImplementationHumanConfirmationService({
@@ -84,6 +86,7 @@ function serviceFixture() {
     confirmationRepository,
     idFactory: (prefix) => `${prefix}_fixed_001`,
     now: () => NOW,
+    ...options,
   });
   return { service, projectRepository, confirmationRepository };
 }
@@ -155,3 +158,36 @@ test('in-memory repository lets exactly one of two racing consumers win', async 
   assert.equal(failure.statusCode, 409);
   assert.equal(failure.errorCode, 'VERSION_CONFLICT');
 });
+
+for (const refType of ['n7_access_protocol', 'n7_confirmation_result']) {
+test(`new managed ${refType} approval requires current v2 while old records remain readable`, async () => {
+  const legacy = { contract: { ref_id: 'question', version_id: 'v1' }, confirmed_snapshot_hash: 'legacy',
+    promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan',
+    deferred: { open_dependencies: [], known_gaps: [], dependency_risks: [], early_check_obligations: [] } };
+  let catalogue = createN7DeferredCatalogue(legacy);
+  const { projectRepository, confirmationRepository } = serviceFixture();
+  const historical = new PaperImplementationHumanConfirmationService({ projectRepository, confirmationRepository,
+    questionContractPolicy: 'topic-selection-question-contract@v1', now: () => NOW });
+  const request: CreateHumanConfirmationRecordRequest = { ...validRequest(), confirmation_record_id: 'prior-managed',
+    confirmation_scope: 'work_order_admission', target_refs: [{ ref_type: refType, ref_id: 'protocol' }],
+    reviewed_sources: [{ source_ref: { ref_type: refType, ref_id: 'protocol' }, source_hash: 'original-protocol-hash' }] };
+  const prior = await historical.createHumanConfirmationRecord(PROJECT_ID, request);
+  const current = new PaperImplementationHumanConfirmationService({ projectRepository, confirmationRepository,
+    questionContractPolicy: 'topic-selection-question-contract@v2', now: () => NOW,
+    readN7DeferredCatalogue: async () => catalogue });
+  await assert.rejects(current.createHumanConfirmationRecord(PROJECT_ID, { ...request, confirmation_record_id: 'new-legacy' }),
+    (error: unknown) => error instanceof AppError && error.details?.reason_code === 'N7_CURRENT_REVIEW_REQUIRED');
+  assert.deepEqual(await current.listHumanConfirmationRecords(PROJECT_ID), [prior]);
+  catalogue = createN7DeferredCatalogue(n7ActionReviewSourceFixture(legacy, {}));
+  await assert.rejects(current.createHumanConfirmationRecord(PROJECT_ID, { ...request, confirmation_record_id: 'spoofed-policy',
+    policy_version_id: 'topic-selection-question-contract@v1' }),
+    (error: unknown) => error instanceof AppError && error.details?.reason_code === 'N7_CURRENT_REVIEW_REQUIRED');
+  const approved = await current.createHumanConfirmationRecord(PROJECT_ID, { ...request, confirmation_record_id: 'new-v2' });
+  assert.equal(approved.confirmation_record_id, 'new-v2');
+  assert.equal(approved.policy_version_id, 'topic-selection-question-contract@v2');
+  const unavailable = new PaperImplementationHumanConfirmationService({ projectRepository, confirmationRepository,
+    questionContractPolicy: 'topic-selection-question-contract@v2' });
+  await assert.rejects(unavailable.createHumanConfirmationRecord(PROJECT_ID, { ...request, confirmation_record_id: 'missing-owner' }),
+    (error: unknown) => error instanceof AppError && error.details?.reason_code === 'N7_CURRENT_REVIEW_REQUIRED');
+});
+}
