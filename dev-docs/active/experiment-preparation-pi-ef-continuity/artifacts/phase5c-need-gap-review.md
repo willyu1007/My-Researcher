@@ -1,8 +1,8 @@
 # Phase 5C 研究需要与缺口选择审阅
 
-本页是规范 API 冻结候选池及支持包的人类可读摘要。状态：**等待用户决定；尚未发送 need adjudication 或 human-confirmations**。此前证据图景已按用户原答复接受，不重复请求该决定。
+本页是规范 API 冻结候选池及支持包的人类可读摘要。状态：**用户已确认该研究需要并选择此候选**。完整原生 adjudication/confirmation 已回读；ValidatedNeed `validated_need_09396617-0eff-47e4-928c-c38955e56d40`，Human authority `human_decision_human_confirm_need_4d1967a3d2ef896d70e44ee78b92bae2e79d9c772179bb5da0f236357048e224`。此前证据图景已按用户原答复接受，不重复请求该决定。
 
-## 待确认的研究需要
+## 已确认的研究需要
 
 本项目在这条独立验收线上，尚缺一条真实、科学资格合格且可恢复追溯的证据链，用来测定**固定 Qwen2.5-0.5B-Instruct 在 AG News 上，经规定的 LoRA r8 适配后，相对未适配 Instruct 的准确率差值方向与幅度**，并将同一合格结果衔接至 PI 和固定数字交付。
 
@@ -29,10 +29,10 @@
 - NeedCandidate：`need_candidate_c95a9a8d-adb2-44b5-a87b-31e330a68899`，版本 `t154-agnews-fixed-measurement-gap-v1`，prior art `partial_solution_known`。
 - Readiness：`need_readiness_0f3974e2-4b1c-4bc1-ac1d-28bc4f480055`，recommendation `ready_for_validation`，blockers 0；机器通过不等于 Human 接受。
 - Support packet：`validation_packet_ab83da96-7405-4e4c-9ae1-c4f0d4e44243`，状态 ready，含原证据图景、六条来源单元及反向压力引用。
-- Gap checkpoint：`research_checkpoint_7c88e8ed-5994-4416-89b3-d66dd2e76728`，pending；policy `eligible_for_human_review`，policy issue 0，无 Arena 建议可被误作研究者决定。
+- Gap checkpoint：`research_checkpoint_7c88e8ed-5994-4416-89b3-d66dd2e76728`，已记录接受；policy `eligible_for_human_review`，policy issue 0，无 Arena 建议可被误作研究者决定。
 - confirmed_candidate_pool_hash：`b81238dd35e1954f2c050f2a80b8c2eea7721dd981f0f558c0be36255b5f53df`。
 - packet_hash：`a36da2e2705a929be77c340c300e50bb800612bc47c72e1072e340a9fcdf0ad4`。
 - 原景观接受：`research_checkpoint_decision_747ddd00-ab30-4e23-a46d-86cba8d4142b` / `human_decision_6685f049-668b-48d5-8a89-2b13088c50f2`，对应原 snapshot `a59a4a8a61bc2f62c0f122cf26956ec26a8f186526bff361ac2e09bbe70fa029`。
 - 规范读取：`GET /topic-selection/checkpoints/research_checkpoint_7c88e8ed-5994-4416-89b3-d66dd2e76728/packet`。决定前须再读 currentness/hash；任何变化须重新展示。
 
-接受此项意味着：确认这个有边界的项目研究需要、选择该候选并允许进入下一步研究准备；不是确认创新、机制效果、研究问题/设计或最终结论。也可以要求改写范围或暂缓。本轮没有新增 HF/LLM 调用、部署或开关变更；总预算仍 HF $3 / LLM $1，LLM 已报告 $0.00908427，保守来源处理预留 $0.15 仍保留。
+用户已明确回答“确认该研究需要，选择此候选”，按此记录原生接受。该决定确认有边界的项目需要并允许进入下一步准备；N7、promotion、PI 设计与结论继续分别审阅。原生风险覆盖门拒绝过遗漏两条已审阅 challenge 引用的请求；核实未产生接受效果后，仅补齐原用户已确认保留的两条风险引用完成同一确认，没有删除风险、重新裁决或扩大决定。本轮没有新增 HF/LLM 调用、部署或开关变更；总预算仍 HF $3 / LLM $1，LLM 已报告 $0.00908427，保守来源处理预留 $0.15 仍保留。

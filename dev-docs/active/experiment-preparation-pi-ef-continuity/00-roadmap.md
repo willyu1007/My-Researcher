@@ -176,4 +176,4 @@
 
 - Review: 检查用户路径、来源映射、跨事务恢复和费用/研究权威边界；只运行影响范围对应的检查。
 - Record update: 状态、当前阶段、架构、验证结果与基线、T-043/T-154 交换边界同步更新；历史未实现边界只有在实现并验证后才标注被取代。
-- Checkpoint: Phase 4 的 `pi-writing-api-delivery` 已通过，共享 a3d17f16 关闭能力部署亦有 T-154 证据。2026-11-14 已获真实综合验收及 HF $3 / LLM $1 授权；本轮补齐只读材料与 draft 研究起点。实际 hosted 来源和 LLM 费用前置仍未满足，无真实 HF/ResultAnalysis 或能力启用。用户已批准隔离的最小费用补齐及重新固定候选，下一个检查点先验证该补齐并继续新的来源链，不把授权或草稿记成验收通过。
+- Checkpoint: Phase 4 API delivery and the shared capability-off a3d17f16 deployment retain their recorded results. The user-approved native output limit passed offline at fixed candidate ffb4d4b4, still undeployed. The independent AG News landscape, Need, N5 slice and exact N7 question/evaluation are now Human-accepted, with partial literature coverage and all claim/risk limits retained. Native value/feasibility is next; promotion and accepted PI preparation still precede the bounded real path. No real HF/ResultAnalysis or capability enablement has occurred; actual-input LLM cost qualification follows qualified EF results. See verification.md and the exact review artifacts for current identities and decisive checks.

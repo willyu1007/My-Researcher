@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5 evidence landscape is explicitly Human-accepted at its original snapshot. One project-specific measurement-gap candidate passed deterministic readiness and has a pending native gap-selection Human packet; the need itself and N7 are not accepted. Candidate ffb4d4b4 remains fixed; named-local still runs a3d17f16 with capabilities off.
-- Next step: Present artifacts/phase5c-need-gap-review.md and record only the user's exact need/gap decision through the full native confirmation contract. Then prepare the v1b constraint/slice/question authorities and their required Human decisions, retaining original source-quality/readiness gates. Qualify ffb4d4b4 deployment/current-source recovery before T-154’s bounded HF path; qualify actual LLM input after EF results and before interpretation. HF $3 / LLM $1 remain the cumulative caps; reported LLM usage stays $0.00908427 and the $0.15 preparation reserve remains held. Jobs rotation is deferred.
+- Current phase: Phase 5 landscape, project-specific Need, N5 slice and exact N7 question/evaluation checkpoint are Human-accepted. Native v1b preparation retains original risks and corrected pre-value falsification. Value/feasibility and promotion/PI preparation remain next. Candidate ffb4d4b4 is fixed; named-local still runs a3d17f16 with capabilities off.
+- Next step: Prepare native N8 value/feasibility assessment against the accepted N7 contract; do not infer novelty, independent review, promotion, PI design or conclusions. Preserve original source-quality/readiness gates. Qualify ffb4d4b4 paired deployment/current-source recovery and exact preparation before T-154’s bounded HF path; qualify actual LLM input after EF results and before interpretation. HF $3 / LLM $1 remain cumulative caps; reported LLM usage is $0.00908427 and the $0.15 preparation reserve remains held. Jobs rotation is deferred.
 - Blocker: none
 
 ## Done when
