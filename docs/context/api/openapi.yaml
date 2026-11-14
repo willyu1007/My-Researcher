@@ -4308,6 +4308,7 @@ paths:
     post:
       operationId: recordTopicSelectionResearchCheckpointDecision
       summary: Record an exact strict-human evidence or question checkpoint decision.
+      description: Question reviews must match the frozen owner policy and envelope. Staged native v2 supports non-advancing review and exact replay only. A structurally valid but incomplete v2 advancement review returns 422 N7_V2_REVIEW_INCOMPLETE; a complete review remains blocked with 409 N7_V2_PAIRING_PENDING. Current native default admission remains v1 until complete pairing; this route does not select a policy or release deferred obligations.
       tags: [topic-selection-research]
       parameters:
         - $ref: '#/components/parameters/ResearchCheckpointId'

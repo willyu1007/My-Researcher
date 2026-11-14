@@ -215,7 +215,7 @@ export type MaterializeQuestionContractCheckpointInput = {
   assumption_refs: TopicSelectionTopicQuestionAssumptionRefRecord[];
   falsification_conditions: TopicSelectionTopicQuestionFalsificationConditionRecord[];
   upstream_refs?: TopicSelectionFunctionalRef[];
-  policy_version_id?: string | null;
+  workflow_policy_version?: string;
 };
 export type PreparedQuestionContractCheckpointV2 = MaterializeResearchCheckpointInput & {
   policy_version_id: typeof TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2;
@@ -374,6 +374,21 @@ export class TopicSelectionResearchCheckpointService {
         reason_code: questionPolicyBlock,
       });
     }
+    if (input.checkpoint_kind === 'question_contract') {
+      const current = await this.repository.findCurrentCheckpoint(input.title_card_id, 'question_contract');
+      if (current) {
+        const packet = await this.getPacket(current.research_checkpoint_id);
+        if (await this.questionSourceVersion(current, packet.packet_payload, packet.decision?.review_payload) === 'v2') {
+          throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'A current v2 review cannot downgrade before complete pairing.', {
+            reason_code: 'N7_V2_PAIRING_PENDING',
+          });
+        }
+      }
+    }
+    return this.persistCheckpoint(input);
+  }
+
+  private async persistCheckpoint(input: MaterializeResearchCheckpointInput): Promise<TopicSelectionResearchCheckpointRecord> {
     this.assertHash(input.target_snapshot_hash, 'target_snapshot_hash');
     this.assertTarget(input.title_card_id, input.target_ref);
     const checkpointIndex = TOPIC_SELECTION_RESEARCH_CHECKPOINT_KINDS.indexOf(input.checkpoint_kind);
@@ -798,9 +813,33 @@ export class TopicSelectionResearchCheckpointService {
     return this.materializeCheckpoint(this.questionContractCheckpointInput(input));
   }
 
+  /** Staged native writer: freezes owner-built v2 for review; never replaces an advancing head. */
+  async materializeQuestionContractCheckpointV2(
+    input: MaterializeQuestionContractCheckpointInput,
+  ): Promise<TopicSelectionResearchCheckpointRecord> {
+    const prepared = this.prepareQuestionContractCheckpointV2(input);
+    const current = await this.repository.findCurrentCheckpoint(input.contract.title_card_id, 'question_contract');
+    if (current) {
+      const packet = await this.getPacket(current.research_checkpoint_id);
+      await this.questionSourceVersion(current, packet.packet_payload, packet.decision?.review_payload);
+    }
+    if (current?.status === 'decided' && (current.policy_version_id !== prepared.policy_version_id
+      || current.target_snapshot_hash !== prepared.target_snapshot_hash)) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'A decided N7 head requires the final paired migration, not staged replacement.');
+    }
+    const result = await this.persistCheckpoint({ ...prepared, preserve_decided_current: true });
+    const latest = await this.repository.findCurrentCheckpoint(input.contract.title_card_id, 'question_contract');
+    if (result.policy_version_id !== prepared.policy_version_id || result.target_snapshot_hash !== prepared.target_snapshot_hash
+      || !result.current_checkpoint_key || result.status === 'superseded'
+      || latest?.research_checkpoint_id !== result.research_checkpoint_id || latest.packet_hash !== result.packet_hash) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'The current N7 head changed during staged migration.');
+    }
+    return result;
+  }
+
   /** Prepare the next policy without replacing a current head or granting advancement. */
   prepareQuestionContractCheckpointV2(
-    input: Omit<MaterializeQuestionContractCheckpointInput, 'policy_version_id'> & { workflow_policy_version?: string },
+    input: MaterializeQuestionContractCheckpointInput,
   ): PreparedQuestionContractCheckpointV2 {
     const baseline = this.questionContractCheckpointInput(input);
     const { contract, candidate, question_frame: frame, answerability_plan: plan } = input;
@@ -882,6 +921,63 @@ export class TopicSelectionResearchCheckpointService {
     return evaluatePreparedQuestionReviewV2(prepared, review);
   }
 
+  /** Compare live domain bodies with the reviewed snapshot before any N8 work. */
+  async assertQuestionContractTransitionAllowed(input: MaterializeQuestionContractCheckpointInput) {
+    const checkpoint = await this.repository.findCurrentCheckpoint(input.contract.title_card_id, 'question_contract');
+    if (!checkpoint) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Current question_contract checkpoint is required.');
+    const packet = await this.getPacket(checkpoint.research_checkpoint_id);
+    const version = await this.questionSourceVersion(checkpoint, packet.packet_payload, packet.decision?.review_payload);
+    const workflow = packet.packet_payload.workflow_policy_version;
+    const current = { ...input, workflow_policy_version: typeof workflow === 'string' ? workflow : undefined };
+    const expected = version === 'v2' ? this.prepareQuestionContractCheckpointV2(current)
+      : this.questionContractCheckpointInput(current);
+    if (this.hash(packet.packet_payload) !== checkpoint.target_snapshot_hash
+      || this.questionReviewComparison(expected.packet_payload ?? {}) !== this.questionReviewComparison(packet.packet_payload)) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Current question domain bodies drifted from the reviewed snapshot.');
+    }
+    const decision = packet.decision;
+    if (checkpoint.status === 'decided' && (checkpoint.provenance_class !== 'native' || !decision
+      || decision.research_checkpoint_id !== checkpoint.research_checkpoint_id
+      || decision.title_card_id !== checkpoint.title_card_id || decision.checkpoint_kind !== 'question_contract'
+      || decision.actor.actor_type !== 'human' || !decision.actor.actor_id.trim()
+      || decision.confirmed_snapshot_hash !== checkpoint.target_snapshot_hash
+      || stableStringify(checkpoint.decision_authority_ref) !== stableStringify(this.ref('research_checkpoint_decision',
+        decision.research_checkpoint_decision_id, checkpoint.title_card_id)))) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Current N7 Human decision does not identify the reviewed snapshot.');
+    }
+    return this.assertTransitionAllowed({ title_card_id: input.contract.title_card_id, checkpoint_kind: 'question_contract',
+      target_ref: expected.target_ref, target_snapshot_hash: checkpoint.target_snapshot_hash });
+  }
+
+  /** DB collections have no tie-order guarantee. Raw plan/user arrays retain their frozen order. */
+  private questionReviewComparison(payload: Record<string, unknown>): string {
+    const body = structuredClone(payload);
+    const order = (record: Record<string, unknown>, fields: string[]) => {
+      for (const field of fields) {
+        if (Array.isArray(record[field])) record[field] = [...record[field]].sort((a, b) =>
+          stableStringify(a).localeCompare(stableStringify(b)));
+      }
+    };
+    order(body, ['confounds_and_alternatives', 'challenge_evidence_refs', 'falsification_conditions', 'boundary_violations']);
+    const basis = this.asRecord(body.semantic_basis);
+    if (basis) order(basis, ['assumptions', 'boundaries', 'falsification_conditions']);
+    return stableStringify(body);
+  }
+
+  private async questionSourceVersion(checkpoint: TopicSelectionResearchCheckpointRecord,
+    packet_payload: Record<string, unknown>, review_payload?: unknown) {
+    const envelope = await this.controlPlane.getInputSnapshot(checkpoint.input_snapshot_id);
+    if (!envelope || this.hash(envelope.payload) !== checkpoint.packet_hash) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'N7 frozen review envelope is missing or drifted.');
+    }
+    const version = n7QuestionReviewSourceVersion({ checkpoint_policy: checkpoint.policy_version_id,
+      packet_policy: envelope.payload.policy_version_id, packet_payload, review_payload });
+    if ((envelope.payload.policy_version_id ?? null) !== (checkpoint.policy_version_id ?? null)) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Question owner policy does not match its frozen envelope.');
+    }
+    return version;
+  }
+
   /** Read current Human intent for downstream freezing; this grants no transition or execution. */
   async getQuestionReviewBinding(titleCardId: string, contractRef: TopicSelectionFunctionalRef) {
     const checkpoint = await this.repository.findCurrentCheckpoint(titleCardId, 'question_contract');
@@ -889,19 +985,11 @@ export class TopicSelectionResearchCheckpointService {
       throw new AppError(409, 'VERSION_CONFLICT', 'N7 review source is missing or outside the current contract scope.');
     }
     const packet = await this.getPacket(checkpoint.research_checkpoint_id);
-    const envelope = await this.controlPlane.getInputSnapshot(checkpoint.input_snapshot_id);
-    if (!envelope || this.hash(envelope.payload) !== checkpoint.packet_hash) {
-      throw new AppError(409, 'VERSION_CONFLICT', 'N7 frozen review envelope is missing or drifted.');
-    }
-    if (n7QuestionReviewSourceVersion({ checkpoint_policy: checkpoint.policy_version_id, packet_payload: packet.packet_payload,
-      packet_policy: envelope.payload.policy_version_id, review_payload: packet.decision?.review_payload }) === 'legacy') {
+    if (await this.questionSourceVersion(checkpoint, packet.packet_payload, packet.decision?.review_payload) === 'legacy') {
       if (this.questionPolicyUnavailableReason(checkpoint.policy_version_id)) {
         throw new AppError(409, 'VERSION_CONFLICT', 'N7 review policy is unsupported.');
       }
       return null;
-    }
-    if (envelope.payload.policy_version_id !== TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2) {
-      throw new AppError(409, 'VERSION_CONFLICT', 'N7 owner policy does not match its frozen envelope.');
     }
     const decision = packet.decision;
     if (checkpoint.status !== 'decided' || !checkpoint.current_checkpoint_key || checkpoint.provenance_class !== 'native'
@@ -1005,6 +1093,7 @@ export class TopicSelectionResearchCheckpointService {
     }));
     const snapshotPayload = {
       topic_question_ref: this.ref('topic_question', question.topic_question_id, titleCardId),
+      ...(input.workflow_policy_version ? { workflow_policy_version: input.workflow_policy_version } : {}),
       topic_question_contract_ref: contractRef,
       source_candidate_ref: this.ref(
         'topic_question_candidate',
@@ -1074,7 +1163,7 @@ export class TopicSelectionResearchCheckpointService {
       workspace_id: contract.workspace_id ?? null,
       title_card_id: titleCardId,
       checkpoint_kind: 'question_contract',
-      policy_version_id: input.policy_version_id ?? 'topic-selection-question-contract@v1',
+      policy_version_id: 'topic-selection-question-contract@v1',
       target_ref: contractRef,
       target_snapshot_hash: targetSnapshotHash,
       source_refs: this.uniqueRefs([
@@ -1582,9 +1671,6 @@ export class TopicSelectionResearchCheckpointService {
     if (input.confirmed_snapshot_hash !== checkpoint.target_snapshot_hash) {
       throw new AppError(409, 'VERSION_CONFLICT', 'ResearchCheckpoint decision snapshot is stale.');
     }
-    if (!checkpoint.allowed_actions.includes(input.decision)) {
-      throw new AppError(422, 'GATE_CONSTRAINT_FAILED', `Decision ${input.decision} is not allowed by this checkpoint.`);
-    }
     if (checkpoint.checkpoint_kind !== 'evidence_landscape'
       && checkpoint.checkpoint_kind !== 'question_contract') {
       throw new AppError(
@@ -1594,6 +1680,9 @@ export class TopicSelectionResearchCheckpointService {
       );
     }
     await this.assertReviewPayload(checkpoint, input);
+    if (!checkpoint.allowed_actions.includes(input.decision)) {
+      throw new AppError(422, 'GATE_CONSTRAINT_FAILED', `Decision ${input.decision} is not allowed by this checkpoint.`);
+    }
     await this.assertRequiredCoverageAcceptance(checkpoint, input);
     if (input.decision === 'advance') {
       const objections = await this.listOpenObjectionsForTitleCard(checkpoint.title_card_id);
@@ -3483,6 +3572,7 @@ export class TopicSelectionResearchCheckpointService {
     }
     const payload = input.review_payload;
     if (payload.review_kind === 'question_contract') {
+      const packet = await this.getPacket(checkpoint.research_checkpoint_id);
       if (this.questionPolicyUnavailableReason(checkpoint.policy_version_id) === 'N7_QUESTION_POLICY_UNSUPPORTED') {
         throw new AppError(409, 'VERSION_CONFLICT', 'Question review policy is unsupported.');
       }
@@ -3494,10 +3584,15 @@ export class TopicSelectionResearchCheckpointService {
       if (v2Policy !== v2Review || (payload.review_version !== undefined && !v2Review)) {
         throw new AppError(409, 'VERSION_CONFLICT', 'Question review version does not match checkpoint policy.');
       }
+      await this.questionSourceVersion(checkpoint, packet.packet_payload, payload);
       if (payload.review_version === TOPIC_SELECTION_QUESTION_REVIEW_VERSION_V2) {
-        const packet = await this.getPacket(checkpoint.research_checkpoint_id);
         const evaluation = this.evaluateQuestionContractReviewV2({ ...checkpoint, packet_payload: packet.packet_payload }, payload);
         if (input.decision === 'advance') {
+          if (!evaluation.review_ready) {
+            throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'N7 v2 review has incomplete checks or deferred intentions.', {
+              reason_code: 'N7_V2_REVIEW_INCOMPLETE', review_issue_codes: evaluation.issue_codes,
+            });
+          }
           throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 v2 advancement requires complete consumer pairing.', {
             reason_code: 'N7_V2_PAIRING_PENDING', review_issue_codes: evaluation.issue_codes,
           });

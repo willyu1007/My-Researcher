@@ -1059,11 +1059,11 @@ export class TopicSelectionV1bWorkflowHarnessService {
         blocker_code: 'N8_TOPIC_QUESTION_CONTRACT_TITLE_CARD_REQUIRED',
       });
     }
-    await this.runnerDependencies.researchCheckpointService!.assertTransitionAllowed({
-      title_card_id: titleCardId,
-      checkpoint_kind: 'question_contract',
-      target_ref: payload.value.topic_question_contract_ref,
-    });
+    const loaded = await this.loadN8Context(request, payload.value);
+    if (!loaded.ok) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', loaded.message);
+    const lineage = this.n8LineageBlocker(payload.value, loaded.value);
+    if (lineage) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', lineage.message);
+    await this.assertN8QuestionCheckpoint(loaded.value);
 
     const generated = await this.n8ValueAssessmentRuntime.generateDraftArtifact({
       request,
@@ -1123,11 +1123,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
       if (!loaded.ok) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', loaded.message);
       const blocker = this.n8LineageBlocker(payload.value, loaded.value);
       if (blocker) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', blocker.message);
-      await this.runnerDependencies.researchCheckpointService!.assertTransitionAllowed({
-        title_card_id: loaded.value.contract.title_card_id, checkpoint_kind: 'question_contract',
-        target_ref: buildRef('topic_question_contract', loaded.value.contract.topic_question_contract_id,
-          loaded.value.contract.title_card_id, loaded.value.contract.version),
-      });
+      await this.assertN8QuestionCheckpoint(loaded.value);
       bodies = loaded.value;
       admissibleCitationRefs = this.n8KnownRefs(loaded.value);
     } else if (input.node_id === 'topic-selection.v1b.materialize-topic-question-contract.v1') {
@@ -4833,7 +4829,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
             loaded.value.run.search_plan_ref,
             loaded.value.run.literature_snapshot_ref,
           ]),
-          policy_version_id: input.policy_version,
+          workflow_policy_version: input.policy_version,
         });
         await this.runnerDependencies.topicQuestionRepository!.createSelectionDecisionWithMaterializations({
           decision,
@@ -5119,7 +5115,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
             payload.source_checkpoint_ref,
             payload.source_checkpoint_decision_ref,
           ]),
-          policy_version_id: input.policy_version,
+          workflow_policy_version: input.policy_version,
         });
       },
     });
@@ -6815,6 +6811,18 @@ export class TopicSelectionV1bWorkflowHarnessService {
     });
   }
 
+  private async assertN8QuestionCheckpoint(loaded: N8LoadedContext) {
+    const frame = await this.runnerDependencies.topicQuestionRepository!.findQuestionFrameById(loaded.candidate.question_frame_id);
+    if (!frame) throw new AppError(409, 'VERSION_CONFLICT', 'Current N7 question frame is missing.');
+    return this.runnerDependencies.researchCheckpointService!.assertQuestionContractTransitionAllowed({
+      contract: loaded.contract, question: loaded.question, candidate: loaded.candidate, question_frame: frame,
+      human_review_triggers: loaded.selectionDecision.human_review_triggers,
+      answerability_plan: loaded.answerabilityPlan, evidence_refs: loaded.evidenceRefs,
+      boundary_refs: loaded.boundaryRefs, assumption_refs: loaded.assumptionRefs,
+      falsification_conditions: loaded.falsificationConditions,
+    });
+  }
+
   private async runN8AssessTopicValue(
     input: TopicSelectionV1bWorkflowHarnessRunRequest,
     hashContext: HashContext,
@@ -6854,11 +6862,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
       loaded.value.contract.version,
     );
     try {
-      await this.runnerDependencies.researchCheckpointService!.assertTransitionAllowed({
-        title_card_id: loaded.value.contract.title_card_id,
-        checkpoint_kind: 'question_contract',
-        target_ref: contractRef,
-      });
+      await this.assertN8QuestionCheckpoint(loaded.value);
     } catch (error) {
       if (!(error instanceof AppError)) throw error;
       return this.persistBlockedResult(input, hashContext, {

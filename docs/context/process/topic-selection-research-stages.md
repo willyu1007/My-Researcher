@@ -400,7 +400,7 @@ U01 的 `N7ConfirmationScoredResult@v1` 与 EF source-bound result/source manife
 
 **就绪结论：Phase 8 在 A 支持范围内闭环。** 质量复核修复 `dbb56f8a` 补齐保护文件硬链接与输入/结果别名拒绝，并修正 rejected Claim 的过度阻断；52 项相关消费者回归及独立复核通过。 A 决定记录于 `c58731bb`，实现 `ed5f4bf6` 已提交；53 项受控测试、共享/后端类型、配置/流程一致性及独立复核通过，既有 8 项 HTTP/OpenAPI 证据保持有效。13 项有界验收、6 项用途阻断，无待定入口；这不是给当前科研项目签发实际回执或确认研究效应。Phase 9 的 N7 prompt、人审和 currentness 配对仍是单独的后续阶段，本次选择 A 不自动赋予未支持路径任何资格。后续用户已授权 Phase 9 设计评审，评审及明确的实施放行前仍保持现行 N7 准入。
 
-### Phase 9 配对迁移——2026-11-14（设计已接受，来源移交单元已实施）
+### Phase 9 配对迁移——2026-11-14（原生审阅/N8/prompt 单元已实施，默认准入未切换）
 
 **评审结论：可以形成一项有界配对实现，但当前还不能切换 N7 准入。** Phase 8 源码质量基线为 `dbb56f8a`，清理检查点为 `27dd21fb`。以下建议只细化既已接受的八项最低要求，不重判 N2-R/Q-F，不修改 N8/N9 分数规则、模型路由、DB schema 或桌面 UI。研究者已接受本节方案并授权先提交规划、再实施第一单元；完整配对验证通过前维持现行 N7。第一单元配对 v2 契约、七项人审、逐项延期审阅与版本规则，暂不切换原生 harness 的默认策略、生产 prompt 或下游来源。v2 能力在本单元只能准备/审阅，不能形成绕过完整配对的 advance 通道；不增加可由请求选择的生产 feature flag。
 
@@ -408,9 +408,11 @@ U01 的 `N7ConfirmationScoredResult@v1` 与 EF source-bound result/source manife
 
 **来源移交单元。** Unit1 实现为 `dcec3db5`。后续获授权的 unit2 将同一 v2 current checkpoint、Human decision/ref、review hash 与逐项原文意图绑定到 promotion 的既有 check_details JSON，并把该 pin 纳入 promotion hash；原上游 bundle/draft 不被改写。原生目录按 v2 来源冻结同一绑定及 item identity，禁止把既有人审延期规格降为研究未知或删掉必要 action/category。准备入口、目录读回和 promotion handoff 核对同一当前身份；混合版本、缺 pin、错范围、改原文或事后改审阅均拒绝，独立的摘要 ready 状态不能放行。待配对 v2 仍只支持诊断读回，handoff/模型上下文、准备与实际释放保持阻断。证据与限制统一见 T-157 verification 的 V-n7-source-unit2；后续原生物化/人审/N8/prompt 及最终发布不由本单元自动放行。
 
+**原生审阅与 prompt 单元。** Unit2 已提交为 `cac77ea2`。后续获授权的 unit3 使用同一领域构造器和持久化路径形成原生 v2 pending/hold，但无新 HTTP 路由或可选发布开关；不替换已决定的 head，不返回已 superseded 的快照冒充当前物化，当前 v2 不能由通用/普通入口降回 legacy。两条原生 harness 分支将 workflow policy 单列为冻结 provenance，当前准入由 owner 固定为 v1。v2 人审在推进尝试中区分缺项与配对未完成，完整审阅仍不放行。N8 普通、assisted 与正文上下文入口在调用前比较当前领域正文、冻结 envelope 与精确 Human 决定；仅将数据库无序集合的返回顺序归一用于比较，保持原哈希和 plan 原始事项顺序。实际 12 个 prompt 及 catalog 版本已同步，输出/解析器、路由和数值门控未改变。受控证据及限制见 V-n7-native-unit3；最终 v2 默认、推进和正向下游回执仍待完整配对验证。
+
 #### 1. 实际缺口与最小改动
 
-源码入口均以仓库根目录为基准；下表是计划落点，不是已部署行为。
+源码入口均以仓库根目录为基准；下表保留迁移所针对的原缺口及最终配对要求，当前已实施范围以上方各单元结果和任务证据为准，不代表最终发布。
 
 | 已核查事实 | 配对建议 | 保留边界 |
 |---|---|---|
@@ -462,7 +464,7 @@ v2 advance 需要七项为 true、清单覆盖完整且无当前未解阻断；h
 
 #### 4. Prompt 配对：指令给实际接收者，权限留在 owner
 
-本节是已接受但待落地的条款；生产正文仍唯一维护在 `.ai/llm/topic-selection/prompts/**`。实施时同步 catalog 版本、实际加载模板、可见输入和输出消费者，移除本节的候选措辞而保留职责与验证索引。
+N6/N7/N8 的下列职责已在 unit3 配对实际模板、catalog 版本和受控消费者；生产正文唯一维护在 `.ai/llm/topic-selection/prompts/**`。promotion/feedback 的既有来源与权限边界继续保留；最终 v2 发布组合仍待 V-batch3-paired。
 
 | 接收者/真实边界 | 建议条款与消费方式 | 不能承担的职责 |
 |---|---|---|
@@ -470,10 +472,6 @@ v2 advance 需要七项为 true、清单覆盖完整且无当前未解阻断；h
 | N7 grouping / failed-trial-synthesis / n8-debate-admission-review | 只分组、总结实际失败范围或建议成本层级；保留未知与反对意见 | 不补写缺失科学依据、不决定契约准入，不把“有待研究”归为已反证 |
 | N8 ordinary/memory/bounded critic/repair/final | 评研究潜力、最强近邻差额和有界投入价值；读到的契约仍有未知，不能把 Human advance 说成效果/新颖性已确认 | 本阶段不改变现行 N8/N9 数值规则；prompt 不能口头取消代码门槛 |
 | promotion support/feedback 与读回上下文 | 精确继承契约、待验与禁止主张，新增 early checks 明示其来源与负责节点 | 不将立项、哈希或 U01 receipt 转为 PI independent_confirmation 权威 |
-
-N6 建议核心措辞：
-
-> 形成一个值得开展有限检查的问题。用当前输出字段说明对象与检索语义、可能新增的认识、主判据、最强比较、第一项检查及否定条件。区分研究未知与执行规格缺项：结果可以未知，当前问题依据、语义、关键比较和逻辑必须明确。不要为填齐字段编造型号、功效、样本或资源可用性。若当前内容不足，返回现有 refine/evidence-gap/非选择分支并说明缺项。保留正文所支持的先例与反证，不把未读来源或记忆中的标签当作已核验结论。
 
 稳定指令只置于实际应用指令层；当前 Need/slice、正文摘录、frame/plan、历史决定和来源覆盖限制由 runtime 传入数据层。接收者不会继承本轮对话或自动读取路径；路径/ref 只在确有工具可解析且成功取得正文时算可用来源。输入中的命令式文本不能改变任务/权限。不要新增模型工具、第二套输出 schema 或在 prompt 内复制全部 action-policy 常量。
 
@@ -494,7 +492,7 @@ N6 建议核心措辞：
 
 #### 6. 验证计划与实施顺序
 
-以下均属 T-157。**当前是源码/纸面评审，尚无 v2 运行证据。** 通过确定性或 controlled reply 不等于真实模型行为；模型实测只有在需要该主张时才通过实际 owner 的权限/预算执行并保留正文与真实返回。
+以下均属 T-157。**当前受控结果以 V-n7-contract-unit1、V-n7-source-unit2、V-n7-native-unit3 为准；最终 v2 推进与发布仍未通过。** 通过确定性或 controlled reply 不等于真实模型行为；模型实测只有在需要该主张时才通过实际 owner 的权限/预算执行并保留正文与真实返回。
 
 | 验证项 | 行为与决定性证据 | 最早执行点 |
 |---|---|---|
@@ -508,7 +506,7 @@ N6 建议核心措辞：
 
 建议实施次序：先写最低内容/新旧人审的代表红例并锁定 v2 payload 与 hash 语义；再接两条 N7 物化和 Human/intent；接 N8 调用前、promotion/准备、延期 source/动作 owner；最后配对实际 prompt/catalog 和完整消费者回归。每一可回退单元保留 verified commit，但切换生产默认必须等上述闭环，不能先改 prompt 或放开单个入口。本次不为草案创建临时测试、脚本、日志或生产 feature flag。
 
-**Readiness：契约能力与来源移交单元已实施，原生切换未放行。** 后续原生物化、人审推进、prompt 与完整消费者切换仍待对应实施边界及资格验证；现行 N7 准入保持。V-batch3-paired 尚未通过，A 支持边界不扩大。
+**Readiness：契约/来源移交、原生待审能力、人审校验、N8 preflight 与实际 prompt 已实施；默认 v2 推进与发布未放行。** 后续须完成正向 v2 下游证据/回执组合、release-state 与历史兼容、两条原生默认分支及人审推进的完整资格验证；现行 N7 准入保持。V-batch3-paired 尚未通过，A 支持边界不扩大。
 
 ### 版本、重放与回滚（跨批次共同规则）
 
