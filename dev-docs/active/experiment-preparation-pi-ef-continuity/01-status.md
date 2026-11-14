@@ -5,9 +5,9 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5 candidate 72dfaa7c remains healthy/capability-off. The user accepted exact three-source quality packet 6ae91455; all three canonical confirmations/readbacks passed with high_confidence/manual_review, null scores and preserved assessment/source identities. Same frozen N7 retry then hit quote-integrity 422. Six old source_statement paraphrases fail native literal/normalized matching; N8 has not advanced.
-- Next step: Align versioned source-quote repair and its accepted-lineage/currentness consequences before creating a new EvidenceMap head (artifacts/phase5c-source-quote-integrity-review.md). Exact literal draft d9626393 is ready and structurally valid, not sent. Use existing APIs, preserve old evidence/decisions, then prepare any native-required Human re-review; do not overwrite old units or change frozen N7 payload. No code, deployment, switch or HF/LLM change is needed for the proposed data repair. Caps, reported $0.00908427 and held $0.15 reserve remain unchanged.
-- Blocker: Original six EvidenceUnit source_statement fields contain Codex paraphrases in a literal-source slot. Quality activation is complete; source-quote repair/affected Human lineage revalidation is still open.
+- Current phase: Phase 5 literal-source repair is materialized on unchanged capability-off candidate 72dfaa7c. Six canonical resolves passed 200/exact_match; original units, ValidatedNeed, workflow and exact accepted N7 packet remain unchanged. New evidence landscape packet 25893cf8 is eligible_for_human_review/pending; old accepted landscape checkpoint is superseded with its decision preserved. No new N7/N8 authority or provider call.
+- Next step: Obtain the exact repaired evidence-landscape Human decision in artifacts/phase5c-source-quote-integrity-review.md (checkpoint 93d8e6d8, snapshot e7a7d482, packet 25893cf8). Prepared Human request b4e9478e is not sent. If accepted, inspect/reprepare affected Need/slice/N7 source lineage under the original scientific scope and prepare any necessary Human decisions; do not alter original Attempt bodies or assume old current/decided pointers bind new source. HF $3 / LLM $1, reported $0.00908427 and held $0.15 reserve unchanged.
+- Blocker: New exact evidence-landscape Human acceptance is pending. Original downstream sources still bind old map/units; repaired-source applicability and native N7/N8 continuation remain unqualified.
 
 ## Done when
 - [x] A1: 已接受的 PI 设计、待检验 assertion、验证周期和具体 v2 WorkOrder 之间有经核对的来源与版本映射；人工设计与 LLM 提案均经过相同的接受边界。

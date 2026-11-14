@@ -39,7 +39,7 @@
 | Phase 4 后端/API 开工 | 仅规划 / 实施第四阶段 | 按调整后的 4A/4B/4C 实施并在验证通过后提交；不做 UI | decided | User, 2026-11-03 | 用户明确“开始实施 T-156 第四阶段，只做后端/API、固定写作交付和证据追溯，不做 UI，验证通过后提交” | Authorized boundary 更新为 through phase 4；不授权 Phase 5、真实费用或 named-local 部署。 |
 | Phase 5 验收路线与费用 | 就绪核对、配对部署、真实链路与恢复 | 独立 AG News 两格真实运行和一次显式解释；累计 HF $3 / LLM $1；Jobs 轮换暂缓 | decided | User, 2026-11-14，承接 2026-11-04 规划 | 用户授权真实综合验收，并确认费用、独立验收线及先做功能闭环 | T-154 保有原两项验收；具体 Human 接受、真实源及费用资格仍须满足，不以运行授权代替。 |
 | N8 有界复评入口 | 原 CLI 额度/credits / 最小已有 N7 Codex-assisted HTTP 桥 | 仅补齐 N7 debate-admission support；离线验证、提交、重定候选后继续原有界复评 | decided | User, 2026-11-14 | 明确“按最小方案补齐…离线验收通过后提交并重新固定候选，再继续 N8 有界复评” | HF $3 / LLM $1；补齐期间不部署、不启用开关、不提交真实作业；Human 与风险门保持。 |
-| 引用字段版本化修复 | 原地改已接受旧单元 / 现有 API 创建修正版并核对受影响 Human 链 | 建议后者；原文进 source_statement，概述保留 normalized_statement，保留旧证据/失败 | proposed | User，待确认恢复边界 | 三篇实际质量确认后，原生 resolve 对六条概述均报 quote-integrity 422；逐字修正包 d9626393 已准备未发送 | 会产生新 Map/Unit 身份及 Human checkpoint，不能静默复用旧接受；无新代码/部署/provider。 |
+| 引用字段版本化修复 | 原地改已接受旧单元 / 现有 API 创建修正版并核对受影响 Human 链 | 后者；原文进 source_statement，概述保留 normalized_statement，保留旧证据/失败 | decided | User, 2026-11-15 | 用户明确“确认修复边界”，接受既定 d9626393 创建/原生引用核对及必要 Human 重审准备 | 授权至创建修正版、六条原生核对和受影响接受链/Human 材料准备；不自动接受新 checkpoint，不改代码/部署/开关/provider。 |
 | 独立文献质量审阅入口（新范围） | 为解锁借用/新建采集 Topic / 在现有文献域补只读上下文与无虚构分数的 Human 确认 | 建议后者，复用原质量 owner；先补齐并停在真实 Human 审阅前 | decided | User, 2026-11-14 | 明确“确认并授权到 Human 审阅前”，确认最小方案与停止点 | 无新状态机/迁移/UI/provider；提案确认不等于三篇质量接受；后续配对部署仍归 T-154。 |
 | 新候选运行切换 | 更新 capability-off 后端 / 保持现部署仅准备材料 | 切换 a3d17f16 → adcdb4b5 并继续原 N7/N8 | decided | User, 2026-11-14 | 明确“允许上述切换并继续 N8” | capability-off 启动/重启/历史读取已通过；N7 在来源质量门 422 拒绝，未新增 N7/N8 效果；无迁移、开关或 HF/LLM 调用。 |
 | 原生输出约束与候选 | 延用 a3 / 最小隔离补齐后重固定 | 默认 ResultAnalysis max_output_tokens=8192、标准计费档；实际冻结输入/报价/剩余额度核对，保留 once fence | decided | User, 2026-11-14 | 用户明确“同意最小补齐并重新固定候选”；原隔离候选 ffb4d4b4 已由本次 N7 桥候选 adcdb4b5 继承 | 原生约束离线通过；真实输入费用资格与 paired deployment 未通过，不能借其他模型选项放行。 |
@@ -154,6 +154,7 @@
 - 5C 解释费用前置 — `llm-acceptance-cost-bound`：a3d17f16 只有抽象 output_budget，没有传入原生输出 token 上限，不能证明本次累计 $1。用户已确认的最小补齐是在现有 OpenAI override 类型/schema/允许字段及 `.ai/llm/paper-implementation` 配置中支持明确 `max_output_tokens`，固定 8,192；不新建全局费用系统。以冻结输入的保守 token 上界、执行时报价和已发生 embedding 费用证明一次请求最坏成本低于剩余额度，保留现有一次发送 fence；未知报价/超界/歧义不发送或不补发。先审阅配置影响并固定新候选，再做离线 wire/拒绝核对及真实解释。原生约束已在隔离 a3 基线上通过离线验证并固定候选 `ffb4d4b4`：默认 ResultAnalysis 使用独立 named call，max_output_tokens=8192、service_tier=default；其他模型选项/PI 调用不获得此约束。gateway 与 once fence 不变。实际输入在 EF 合格结果封存后冻结，按当前报价和剩余额度核对后才发送 ResultAnalysis；该核对不前置到首个 HF Job。此项实际费用资格仍开放；原生输出约束已随 72dfaa7c 配对部署，不把输出上限或 fixture 当成 $1 整体验收。
 - N7 HTTP 补齐收口：候选 `adcdb4b5512feab8d160bf36c135fba7b6bda4d1`（`codex/t156-n7-support-http`，基于 `ffb4d4b4`）仅增加五个 N7 HTTP/测试/OpenAPI 文件；聚焦内存 HTTP、原生 PostgreSQL 恢复、类型检查与独立代码审查通过。无部署、开关、迁移、HF/LLM 请求。候选不包含 main 后续 T-157 的 N7 v2 改造；此处证据只适用于隔离候选，不推断已完成 main 整合或新政策验收。此候选随后经用户明确授权完成 capability-off 配对部署；原生 N7 因来源质量未激活而拒绝，原 N8 仍须消费原反馈并等待合法的质量恢复。
 - 5C 来源质量入口补齐（实施收口）— [最小提案](artifacts/phase5c-source-quality-review.md)：先通过文献域读取/人工复核的现有质量 owner 补齐独立 HTTP 入口，quality_score 可保持 null，冻结来源身份并拒绝旧上下文，离线/审查通过后提交并重新固定候选；按本轮授权，以关闭能力边界配对部署，停在真实 Human 审阅前。确认真实三篇质量后再以原 N7 logical attempt 恢复原 T1/T3 → N8 max_steps=1；不从故障直接跳到 N8，也不自动赋予来源质量或科学接受。此最小范围已获授权，原 budget/provider/Human 边界保持。`source-quality-review-entry` 已在 72dfaa7c 离线/代码审查及 capability-off 部署通过；本单元到实际 Human 前停止。`source-quality-human-acceptance` 随后已获用户明确接受并记录；下一步先对齐/完成 `literal-source-quote-repair`，再执行 `value-review-recovery`。
+- 5C 引用修复结果 — 用户已确认版本化恢复边界，现有 API 单次创建修正版 map aaa0b54b，六条原生 packet resolve 均 200/exact_match。原未发送 d9626393 仅经一次过时 Human 状态摘要修正为实际请求 a9fd807b；原文/角色/范围不变。新 evidence_landscape checkpoint 93d8e6d8 / packet 25893cf8 pending、可供 Human 审阅，旧接受保留；原 Need/N7 仍引用旧源，原 workflow/packet 未改。下一步先取得本次精确 Human 决定，再按 owner 检查新源适用性及必要后续重审，不将原反馈/接受自动迁移到新合同。
 - Dependencies: Phase 4 已通过。T-154 独立持有 `real-canary-acceptance` 和 `named-local-deploy-confirmation`，结果受候选变更影响时由 T-154 补证。共用部署窗口或底层记录时分别确认各项事实。T-156 的真实链从本次接受的设计绑定开始。环境变更、开关、HF 和 LLM 费用按各自授权执行。
 - Exit criteria: 两个 T-156 验收项均通过。固定交付的每个数字可回溯到合格 Result、协议和原始 HF 输出身份。重启、查询及重放保持原身份与交付，零新增外部调用或重复 canonical 证据。执行状态、协议资格和结论分别记录。负结果或不确定结果可通过链路验收，前提是原科学及写作门均满足。
 - Verification: `literal-source-quote-repair`、`value-review-recovery`、`llm-acceptance-cost-bound`、`integrated-hf-preparation-to-writing`、`named-local-continuity-deploy-confirmation`，以及上述 T-154 依赖。
@@ -161,12 +162,12 @@
 
 ## Kickoff gate
 
-- Status: pending
-- Authorized boundary: none
-- Completed authority: the quality-entry implementation/deployment and exact 6ae91455 Human quality confirmations are complete. HF $3 / LLM $1 standing ceilings persist. The newly exposed accepted-source version repair/currentness route is awaiting alignment; old frozen N7 inputs and Human decisions are not rewritten under the prior resume authority.
+- Status: ready
+- Authorized boundary: through canonical versioned literal-source repair from d9626393 (metadata-corrected effective request a9fd807b), six-unit native verification and affected accepted-lineage/Human re-review preparation; stop before any new Human acceptance; no code/deployment/switch/HF/LLM change
+- Completed authority: the quality-entry implementation/deployment and exact 6ae91455 Human quality confirmations are complete. HF $3 / LLM $1 standing ceilings persist. The user has separately confirmed versioned accepted-source repair/currentness preparation on 2026-11-15; old frozen N7 inputs and Human decisions remain historical and are not rewritten or automatically copied to new hashes.
 - Prior execution authority remains recorded: the bridge and explicitly authorized capability-off adcdb4b5 deployment are complete; cumulative HF $3 / LLM $1 standing ceilings are unchanged. The user separately approved the source-quality route through deployment and pre-Human material preparation, then accepted exact packet 6ae91455. That later decision grants paper-level quality endorsement with null scores; it does not fix literal-source fields or accept a new evidence hash.
-- [x] Decisions: 用户已确认并完成独立来源质量 HTTP 路线，随后明确接受精确三篇质量包；新引用版本恢复边界另列 proposed。
-- [ ] Design: 质量入口与三篇 Human 确认已通过；六条旧 source_statement 不能满足原引用完整性。先对齐原生版本化数据修正与受影响接受链，再恢复；不改校验门或科学范围。
+- [x] Decisions: 用户已确认并完成独立来源质量 HTTP 路线，随后明确接受精确三篇质量包；用户另已确认引用版本恢复边界；后续精确 Human 决定仍单独取得。
+- [x] Design: 质量入口与三篇 Human 确认已通过；六条旧 source_statement 不能满足原引用完整性。通过既有 API 创建源于 d9626393 的 a9fd807b 修正版、逐条原生核对，再核对受影响接受链；保留旧记录，不自动继承 Human 决定，不改校验门或科学范围。
 - [x] Route: 先做独立于研究源的最小费用补齐；再完成 AG News 的真实 Human/N7/PI 接受及 preparation，按实际 hosted gate 衔接 T-154 验收和本任务交付。缺源/缺费用资格时不产生真实提交。
 - [x] Verification: 新 `pi-writing-api-delivery` 的受控 HTTP/native PostgreSQL 验证已通过；T-154 原真实验收保持唯一 owner。旧 UI 走查未通过，也不作为本任务前置。
 
