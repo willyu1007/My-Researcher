@@ -101,7 +101,7 @@ type RegisteredProviderId = TopicSelectionRegisteredProviderId;
 const REGISTERED_PROVIDER_IDS: RegisteredProviderId[] = [...TOPIC_SELECTION_REGISTERED_PROVIDER_IDS];
 
 const PROVIDER_OVERRIDE_ALLOWED_KEYS: Record<RegisteredProviderId, ReadonlySet<string>> = {
-  openai: new Set(['reasoning']),
+  openai: new Set(['reasoning', 'max_output_tokens', 'service_tier']),
   dashscope: new Set(['enable_thinking']),
   deepseek: new Set(['thinking', 'reasoning_effort']),
 };
@@ -228,7 +228,9 @@ function configuredModelRoute(
   const featureId = profileKey.startsWith('paper-implementation')
     ? 'paper-implementation'
     : 'topic-selection';
-  const call = defaultLlmConfig().getCall(featureId, routeId);
+  const callId = profileKey === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_PROFILE_ID && routeId === 'openai-balanced'
+    ? 'result-analysis-openai-balanced' : routeId;
+  const call = defaultLlmConfig().getCall(featureId, callId);
   const providerId = REGISTERED_PROVIDER_IDS.find((provider) => provider === call.provider.id);
   if (!providerId) {
     throw new Error(`${featureId}/${routeId} uses an unregistered model-profile provider.`);

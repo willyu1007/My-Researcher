@@ -83,6 +83,8 @@ export type TopicSelectionRegisteredProviderId =
 
 export interface TopicSelectionOpenAiProviderOverrides {
   reasoning?: { effort: 'low' | 'medium' | 'high' };
+  max_output_tokens?: number;
+  service_tier?: 'default';
 }
 
 export interface TopicSelectionDashScopeProviderOverrides {
@@ -272,6 +274,8 @@ export const topicSelectionModelOptionSchema = {
           type: 'object',
           additionalProperties: false,
           properties: {
+            max_output_tokens: positiveInteger,
+            service_tier: { const: 'default' },
             reasoning: {
               type: 'object',
               additionalProperties: false,
