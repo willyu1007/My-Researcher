@@ -4,7 +4,7 @@
 
 Current source baseline: Phase 2 `66fd0c1a`, 3A `7aa77734`, 3B `16459feb`, 3C `f4ade57e`, disabled-history correction `c1f570cd` and retained-suite checkpoint `4e591d97`. Preparation, deterministic scientific finalization, explicit interpretation invocation recovery and native Closure/Packet handoff are implemented. Backend/API fixed writing delivery is implemented in Phase 4 `04740f25`; real-provider and named-local acceptance remain open in Phase 5. UI is excluded from T-156 by the user's latest instruction.
 
-On 2026-11-03 the user explicitly deferred UI to unified design, superseding the UI/mock/client qualification in `8391796f`. Phase 4 now covers backend/API read-only trace and fixed numeric delivery; Phase 5 qualifies the real HF API path. No UI, mock, renderer work or client build is required here. The user subsequently authorized implementation through Phase 4. Read-only inspection and immutable JSON/CSV delivery now use the original owners; Phase 5 is not authorized.
+On 2026-11-03 the user explicitly deferred UI to unified design, superseding the UI/mock/client qualification in `8391796f`. Phase 4 now covers backend/API read-only trace and fixed numeric delivery; Phase 5 qualifies the real HF API path. No UI, mock, renderer work or client build is required here. The user subsequently authorized implementation through Phase 4, then real integrated acceptance on 2026-11-14 with cumulative HF $3 / LLM $1. Read-only inspection and immutable delivery use original owners. Live execution remains conditional on an accepted source and qualified cost bound. The user separately approved the minimal native output-limit/cost preflight and re-pinning after isolated offline verification.
 
 | Boundary | Implemented authority / contract | Remaining boundary |
 |---|---|---|
@@ -76,7 +76,7 @@ Implemented Phase 2 surface (Phase 3 adds scoped next-action/read projections, n
 - 消费 Human 确认与插入接受回执使用一个 PI 事务；确认 ID 与回执有约束。事务失败均回滚，不能直接复用当前跨调用 consume-before-write helper。完成响应丢失先按业务键找回已接受命令，同内容重放不因确认已消费而再次拒绝。
 - 接受和最终 admission 的 PI 事务内重读相关研究源摘要、Cycle 状态与关闭边界；HF/LLM 或其他网络调用不放在事务里。EF readiness 与撤销跨域变化继续由冻结/物化/执行消费时重验，发生变化时允许已接受命令显示 blocker，不通过旧预览放行。
 - 回执完成与 v2 admission/revision/cells/outbox 在 PI 的同一事务中提交；适配既有 repository admission 核心，业务服务不直连 Prisma。最终 WorkOrder 增加可选、服务端拥有的 `preparation_binding@v1`，绑定回执、Human 记录、接受来源/preview hash 和实际映射摘要，参与现有 canonical hash。
-- raw admission HTTP 不能声明该服务端 binding；旧 T-154 请求不带此字段仍按原规则运行。它们不被标记为经过新设计映射，也不构成第二科学证据入口。
+- raw admission HTTP 不能声明该服务端 binding；旧无 binding 请求保留原 hash/历史读取边界。a3d17f16 的 hosted real intake/首次 submit 强制 continuity、completed preparation 和 confirmed N7 source，不能把旧兼容 admission 当作新 HF 执行旁路。T-154 保持原验收 owner，但其 hosted 验收输入实际依赖本任务的准备链。
 
 ### Preparation recovery
 
@@ -110,7 +110,7 @@ The user confirmed explicit interpretation activation and the one-request policy
 - 普通 continue 只读取/准备权威上下文、expected Cycle version/watermark 和可执行下一动作，不调用模型。研究者通过原 `POST /paper-implementation/projects/:project/runtime-slots/result-analysis-scenarios/run` 的 scientific intent 显式请求解释；preparation acceptance / HF `run_when_ready` 不构成 LLM 费用授权。
 - 对来自 T-156 binding 的科学解释，直接调用原 runtime HTTP 同样必须经过新 receipt；不能省略某个 caller flag 或换 `run_id` 回退成无回执的旧路径。无 binding 的既有 T-154/历史调用保留原范围，不被自动接管。依然重建整个 Cycle 的合法 evidence scope，不忽略其他 admitted branch；主比较不唯一、来源不足或 watermark 已变时在外部调用前阻断。
 - 调用 subject 固定 project/Cycle/preparation、expected pre-closure watermark 和解释用途，初始 execution sequence 固定为 1；`run_id` 只作追踪，不参与发放新调用身份。规范化 request hash 另外固定接受设计/Run/result/report/protocol 来源、调用输入、实际模型/参数、已解析 Prompt 内容与 schema/profile。只有显式新收费尝试命令才能关联旧 receipt 并由服务端分配后续 sequence；普通继续或改 run ID 不能分配。不能以自动变化的模型配置 hash 生成新 subject 来绕过既有调用记录。已完成命令先查回执，不因 Cycle 已关闭或新版 Prompt 而失去历史重放能力。
-- 继续沿用原 `.ai/llm` 路由/Prompt、typed token/context gate、native 输出限制、schema/admission 和 telemetry。HF 美元账本不用于 LLM；token estimate 也不被宣称为美元硬预算。receipt 保存本次不可变审计快照，不成为另一模型/Prompt 配置源；不保存密钥或认证 header。
+- 继续沿用原 `.ai/llm` 路由/Prompt、typed token/context gate、schema/admission 和 telemetry。a3d17f16 的抽象 output_budget 未映射原生输出 token 上限；本次累计 $1 的费用资格仍须 `llm-acceptance-cost-bound` 补齐，不能声称现有配置已具备 native 上限。HF 美元账本不用于 LLM；token estimate 也不被宣称为美元硬预算。receipt 保存本次不可变审计快照，不成为另一模型/Prompt 配置源；不保存密钥或认证 header。
 - 增加单张窄用途 `PaperImplementationScientificInterpretationInvocationReceipt`：稳定 subject/命令唯一键、request/来源/有效调用配置快照 hash、server runtime identity、lease/version/fence、dispatch 事实、已接收结构化响应或其可信 ref/hash、role/final/admission refs 和诊断。与项目/Cycle/preparation 及完成产物有 typed scope/FK/唯一约束；不保存论文阶段或科学结论。
 - 首版新模式每条已接受解释命令最多发送 **一次实际 provider 请求**。在 typed runtime/gateway/transport 约束 ResultAnalysis 技术重试、gateway retry 和 fetch→curl 再发送；不能只设置外层 retry=0。确定性上下文准备可复用，超限阻断；不得为压缩、修复 schema 或故障兜底偷偷增加模型/CLI 调用。其他 feature 的原重试策略保持原 owner 管理。
 - 调用前持久占用，实际发送前用有效 fence 持久化 dispatch；已 dispatch 的请求即使 lease 到期也不能再发送。响应返回后，在 role/final/artifact/admission 之前先保存结构化响应与原调用审计。保存失败或 dispatch 后崩溃、超时、断线且不能核对响应时返回 `ambiguous_external_effect`，不把“没有收到”当成“没有执行”。
