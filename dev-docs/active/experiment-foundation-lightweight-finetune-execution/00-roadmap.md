@@ -48,7 +48,7 @@
 | T-043 | derived-from (child of parent backlog) | Parent keeps the EF boundary; this task owns the selected slice | Update T-043 when this task completes or changes the EF boundary |
 | T-132 | derived-from (archived) | PAI transport, exact collection, recovery semantics | Prior evidence; its execution paths are replaced in Phase 3 |
 | T-136 | derived-from (archived) | Scientific result → REU → closure → Packet → Claim/Dossier chain; P5 authorization | Prior evidence; its historical rows stay readable |
-| T-156 | sibling; supplies provider baseline to its Phase 5 | T-154 retains HF execution-core ownership and its original `real-canary-acceptance` / `named-local-deploy-confirmation`; T-156 owns new preparation, continuation and PI/writing delivery composition | T-154 can complete original acceptance through existing APIs independently of T-156. T-156's integrated acceptance waits for actual T-154 results applicable to the candidate baseline; new changes reaching old results require requalification by T-154. No transfer of checks or Phase 5 authorization is implied. |
+| T-156 | sibling; supplies provider evidence and consumes prepared source | T-154 retains HF execution-core ownership and its original `real-canary-acceptance` / `named-local-deploy-confirmation`; T-156 owns accepted preparation, continuation, LLM cost qualification and fixed writing delivery | At a3d17f16 hosted real intake requires continuity plus a completed preparation bound to a confirmed N7 source. Establish that input first, qualify T-154’s original provider/Claim-Dossier check, then qualify T-156’s fixed delivery using the same eligible lineage where all criteria hold. Acceptance ownership stays separate; no duplicate paid run is required merely for task separation. A changed candidate requires applicability review. |
 
 ## Implementation plan
 
@@ -124,7 +124,12 @@
 - 5A — Implement and verify credential routing offline. Keep the current Jobs credential lookup and add a separate, explicit named-local writer secret reference. Reuse the existing payload, volume pins and result paths. `hf-dual-token-offline` passed at `7c5fbcd5` before deployment.
 - 5B — Candidate `a3d17f16` was deployed under the user's explicit authorization for four migrations, dual token references, backend startup and historical reads. `named-local-deploy-confirmation` passed on 2026-11-14 with HF capabilities and background work off. The deployed source is isolated from the newer development checkout.
 - 5B prerequisite result — `named-local-backup-restore` passed for the pre-deployment 82-migration schema. Deployment then verified all 86 migrations, preserved historical domain data, and survived a graceful backend restart. The rollback archive remains available.
-- 5C (provisional) — With the approved spend envelope and pinned inputs, run the smoke and then the two-cell canary. Close `real-canary-acceptance`.
+- 5C — Real integrated acceptance is authorized on 2026-11-14 with HF cumulative spend ≤ $3 and LLM cumulative spend ≤ $1. The user explicitly defers Jobs token rotation and selects a fresh AG News line. Readiness has not passed: the new source is still a draft and T-156 owns the missing LLM cost qualification. Do not graft historical SciFact authority or silently change the candidate.
+  1. Finish the independent source and product Human decisions, completed T-156 preparation and exact accepted design/protocol. Existing hosted source guards remain enabled.
+  2. Issue one namespace/project HF envelope covering diagnostic and scientific Cycles: `cpu-basic` / `t4-small`, concurrency ≤ 2, timeout ≤ 3,600 s, expiry ≤ 24 h, cumulative ceiling $3. Resolve the concrete project and smoke payload before issuance; no envelope exists yet.
+  3. Scope smoke to at most two CPU Attempts (≤ 1,200 s each): a completed exact-upload/readback case and an authenticated cancel case. Their precise accepted WorkOrder/bundle remains to be prepared; do not submit the full scientific workload to CPU merely to test access. Two T4 cells at ≤ 3,600 s then reserve $0.80004; the proposed CPU allowance adds $0.00668 at the observed quote. Reprice at admission and stop instead of adding unplanned retries.
+  4. Immediately before enabling background work, repeat both outbox, command and literature recovery censuses and the preparation/finalization scope checks. Keep auto-pull and workflow simulation off; drain remains global, so use a controlled operator window, not a fictitious per-Run filter.
+  5. Preserve Job/Attempt identity across a restart after external IDs persist; discovery-only recovery must not create again. Complete original scientific/PI acceptance and replay checks. T-156 consumes the result for its fixed writing delivery. One explicit ResultAnalysis is planned only after `llm-acceptance-cost-bound` passes; the preliminary embedding request already counts toward $1.
 - Recovery: A missing writer pauses a fresh submission before the durable create opportunity is consumed. Restoring the reference resumes the same intent under current authorization. An ambiguous send remains discovery-only. Existing Jobs controls remain available with the Jobs credential.
 - Dependency: T-156 consumes the applicable real acceptance and deployment evidence from this task. Its additional preparation-to-writing path has its own acceptance.
 
@@ -137,12 +142,12 @@
 
 ## Kickoff gate
 
-- Status: ready
-- Authorized boundary: through phase 5B with HF capabilities and background work off
-- The user explicitly authorized candidate a3d17f16 deployment, all four migrations, token references, startup/history verification and task commits. Capability enablement, real HF jobs and real LLM calls require separate authorization.
+- Status: pending
+- Authorized boundary: through phase 5C real integrated acceptance, HF $3 / LLM $1 total; candidate a3d17f16
+- The 2026-11-14 authorization includes real acceptance and a fresh AG News line, with Jobs token rotation deferred. It does not waive exact Human source acceptance, source guards or the spending ceilings. Readiness findings below prevent the next real submission; The user subsequently approved T-156’s minimal native output-limit/cost preflight on an isolated a3d17f16 base and re-pinning after offline verification; no unrelated development change is included.
 - [x] Decisions: provider, identity/billing, D1, D3, D4 and output store are decided.
-- [x] Design: transport contract, envelope enforcement, token handling and result location are settled in `02-architecture.md`.
-- [x] Route: Phases 2–5 connect the goal to completion and Phase 2 is executable with exit, verification and recovery criteria.
+- [ ] Design: HF transport/envelope/credentials remain qualified offline, but the accepted N7/preparation input and T-156 `llm-acceptance-cost-bound` must hold for the live baseline. Proposed native output bounds/candidate changes require alignment.
+- [ ] Route: Reconcile the hosted T-156 source prerequisite before T-154 provider qualification, then consume the result for T-156 delivery. The original independence premise does not hold at a3d17f16; no source bypass is permitted.
 - [x] Verification: checks for the route are identified in `verification.md`.
 
 ## Risks and recovery

@@ -5,8 +5,8 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5B named-local deployment of a3d17f16 passed with HF capabilities and background work off.
-- Next step: Align Phase 5C readiness before requesting execution authorization. Rotate the exposed Jobs token, finish pinned inputs/image and the spending envelope, and qualify the intended control/relay drain without resuming unrelated chargeable work. Real HF and LLM execution remain separately gated.
+- Current phase: Phase 5C readiness at deployed a3d17f16. Credentials, public input bytes, image pin and idle drain census are qualified read-only; real canary acceptance remains open.
+- Next step: Complete the independent AG News research source and exact N7/PI/Human preparation through product APIs; consume T-156’s approved minimal LLM cost-bound follow-up before paid interpretation. The user authorized real integrated acceptance with HF $3 / LLM $1 total and deferred Jobs token rotation. Keep a3d17f16 and capabilities off until these prerequisites hold; the user approved re-pinning after the isolated cost-bound follow-up verifies. Resume from the recorded TitleCard/TopicSeed, not historical SciFact owners.
 - Blocker: none
 
 ## Done when
