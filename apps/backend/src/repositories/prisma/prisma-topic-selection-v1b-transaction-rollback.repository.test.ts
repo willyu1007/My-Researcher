@@ -64,6 +64,7 @@ import { PrismaTopicSelectionV1bResearchSliceRepository } from './prisma-topic-s
 import { PrismaTopicSelectionV1bTopicQuestionRepository } from './prisma-topic-selection-v1b-topic-question-repository.js';
 import { PrismaTopicSelectionV1bTopicPackageRepository } from './prisma-topic-selection-v1b-topic-package-repository.js';
 import { PrismaTopicSelectionV1bValueAssessmentRepository } from './prisma-topic-selection-v1b-value-assessment-repository.js';
+import { hashN8ValueAssessmentAuthority } from '../../services/topic-selection-v1b-harness-authority-hash.js';
 
 const RUN_PRISMA_ROLLBACK = Boolean(process.env.DATABASE_URL);
 const FIXED_NOW = '2026-05-26T00:00:00.000Z';
@@ -1803,10 +1804,11 @@ prismaRollbackTest(
 );
 
 prismaRollbackTest(
-  'Prisma v1b N8 createAssessmentWithMemo rolls back partial assessment rows and retries cleanly',
+  'Prisma v1b N8 rolls back partial writes and preserves the N9 authority hash after fractional-score retry',
   async (ctx) => {
     const seededQuestion = await seedTitleCardQuestion(ctx);
     const persistence = makeValueAssessmentPersistence(ctx, seededQuestion);
+    persistence.topic_value_assessment.total_score = 61.1111;
     const failingPersistence = clone(persistence);
     const firstEvidenceRef = failingPersistence.evidence_refs[0]!;
     failingPersistence.evidence_refs.push({
@@ -1850,6 +1852,30 @@ prismaRollbackTest(
     assert.equal(
       retried.topic_value_assessment.topic_value_assessment_id,
       persistence.topic_value_assessment.topic_value_assessment_id,
+    );
+    const reloaded = await new PrismaTopicSelectionV1bValueAssessmentRepository(ctx.prisma)
+      .findAssessmentById(persistence.topic_value_assessment.topic_value_assessment_id);
+    assert.ok(reloaded);
+    assert.equal(retried.topic_value_assessment.total_score, 61.1111);
+    assert.equal(reloaded.total_score, 61.1111);
+    assert.equal(
+      hashN8ValueAssessmentAuthority(reloaded),
+      hashN8ValueAssessmentAuthority(persistence.topic_value_assessment),
+      'N9 must verify the exact authority N8 hashed before persistence',
+    );
+    assert.equal(
+      (await ctx.valueAssessmentRepository.listAssessmentsByTitleCardId(ctx.titleCardId))[0]?.total_score,
+      61.1111,
+    );
+    const legacyPayload = { ...persistence.topic_value_assessment, total_score: null };
+    await ctx.prisma.titleCardResearchRecord.update({
+      where: { id: persistence.topic_value_assessment.research_record_id },
+      data: { payload: json(legacyPayload) },
+    });
+    assert.equal(
+      (await ctx.valueAssessmentRepository.findAssessmentById(reloaded.topic_value_assessment_id))?.total_score,
+      61.11,
+      'legacy payloads without an exact score retain the column fallback',
     );
     assert.equal(
       (await ctx.valueAssessmentRepository.listEvidenceRefsByAssessmentId(

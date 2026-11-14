@@ -164,7 +164,8 @@ function toAssessmentRecord(row: ValueAssessmentRow): TopicSelectionTopicValueAs
     base_case: row.baseCase,
     floor_case: row.floorCase,
     legacy_verdict: row.verdict,
-    total_score: Number(row.totalScore),
+    // The legacy Decimal(5,2) column rounds scores; v1b authority hashes the exact payload.
+    total_score: payload.total_score ?? Number(row.totalScore),
     value_summary: payload.value_summary ?? row.baseCase,
     confidence: payload.confidence ?? 0,
     accepted_risk_refs: payload.accepted_risk_refs ?? [],
