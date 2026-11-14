@@ -8,11 +8,11 @@
 - Refine the conditions for single-viable-candidate Need confirmation and the minimum N7 exploratory contract, including deferred specifications, prompt responsibilities, paired gate impacts and paper-review cases.
 - Preserve the accepted planning handoff and deliver batch1 within the confirmed backend/API boundary: count-independent Need confirmation, paired prompts/contracts/consumers, replay and deterministic qualification. Batch2 adds honest Need grounding and safe N6 draft handoff.
 - Batch3 qualifies source-bound deferred obligations at existing action owners, including native-item identity, explicit scope/evidence mapping and covered historical readback.
-- Batches1–4 remain delivered within backend/API and A, through paired value-admission checkpoint ab975946. The researcher accepts batch5 R1/R2 and authorizes a planning checkpoint followed by U1 scoped memory/source/assembly/N6-N8 consumer implementation and controlled independent qualification. U2/U3 implementation remains excluded. No deployment or automatic UI expansion.
+- Batches1–4 remain delivered within backend/API and A, through paired value-admission checkpoint ab975946. The researcher accepts batch5 R1/R2 and authorized planning checkpoint7c75625a followed by U1 scoped memory/source/assembly/N6-N8 consumer implementation; U1 is now paired and controlled-qualified. U2/U3 implementation remains excluded. No deployment or automatic UI expansion.
 
 ### Out of scope
 - Desktop UI design, implementation and shipping-client acceptance. The pre-existing missing frozen-pool review remains an explicit compatibility limitation, not a prerequisite for this backend/API unit.
-- Production code/prompt/gate changes during this planning-only boundary; unpaired value-policy changes, N7 redesign, DB schema changes, model routing and execution-provider changes. The researcher-selected A scope excludes a new managed-confirmation-to-EF scientific ingress or positive PI confirmation conversion.
+- Unpaired code/prompt/gate or value-policy changes, N7 redesign, DB schema changes, model routing and execution-provider changes. The researcher-selected A scope excludes a new managed-confirmation-to-EF scientific ingress or positive PI confirmation conversion.
 - Unbounded experiment/model spending, empirical claim validation, new topic promotion or rewriting existing Human research decisions. Needed process-verification calls are conditionally authorized above.
 - Reopening T-155's scoped rejections or replacing the doctoral framework and Q-F backup.
 
@@ -133,18 +133,18 @@
 - Outcome: One source-grounded covered/required/out-of-scope inventory, recommended R1/R2 scope, prompt/consumer/history pairing and a bounded verification plan, without changing production.
 - Approach: Trace source→projection→actual receiver→consumer→feedback/recheck, reproduce actual information loss and replay collisions, rerun representative existing controls and reconcile the single process authority.
 - Verification: V-b5-inventory, V-b5-planning-convergence, V-b5-plan-alignment.
-- Current review: The researcher accepts the inventory/R1/R2 plan and requests its checkpoint before U1. Original source/14-test baseline does not qualify repairs; U2/U3 remain planned, not implemented or authorized.
+- Current review: Closed at accepted planning checkpoint7c75625a. The original14-test baseline qualifies only retained behavior; U1 repair evidence is separate, while U2/U3 remain planned, not implemented or authorized.
 
 ### Phase 13 — batch5 paired implementation and qualification
 - Outcome: Repair only the confirmed remaining semantic gaps while preserving A, PI refusal, immutable history and backend/API scope.
-- Proposed units: U1 lossless scoped memory/source/assembly and actual consumers; U2 complete feedback identity/recovery; U3 actual entry capability and semantic convergence. Detailed pairings live only in process-document section8 batch5, not a second design authority.
-- Verification: V-b5-memory, V-b5-feedback, V-b5-entry-pairing and V-b5-regression, scheduled at the units where each can hold. U1 is now authorized; run V-b5-memory plus its affected regression/independent review before default pairing. U2/U3 remain provisional implementation units requiring their own authorization.
+- Units: U1 lossless scoped memory/source/assembly and actual consumers; U2 complete feedback identity/recovery; U3 actual entry capability and semantic convergence. Detailed pairings live only in process-document section8 batch5, not a second design authority.
+- Verification: V-b5-memory, V-b5-feedback, V-b5-entry-pairing and V-b5-regression, scheduled at the units where each can hold. U1 closes V-b5-memory and its affected regression/independent review; Phase13 remains open for U2/U3, not automatically authorized. U2/U3 remain provisional implementation units requiring their own authorization.
 - Exclusions: No deployment, UI restructuring, positive PI confirmation, model/fee execution, scientific re-adjudication or full-platform acceptance.
 
 ## Kickoff gate
 
 - Status: ready
-- Reason: Researcher explicitly accepts R1/R2, requests the planning checkpoint and authorizes U1 memory closure, controlled regression and independent review. Existing source and stable service seams support the first failing scoped-memory test.
+- Reason: Researcher accepted R1/R2 and the isolated planning checkpoint; authorized U1 source/prompt/consumer/history pairing now passes controlled qualification and independent review. Further units require their own execution boundary.
 - Authorized boundary: through Phase13 U1 only: lossless scoped memory, native source/attempt freezing and N6/N8 consumers, version/history/isolation, controlled regression and independent review. Keep the current default until complete pairing passes. U2/U3, deployment and UI reconstruction are excluded; retain A and PI independent_confirmation refusal. No actual model/fee execution is needed.
 
 - [x] Decisions: R1/R2 accepted; the researcher chooses U1 as the first implementation boundary.
@@ -172,3 +172,5 @@
 - Phase11 closes at ab975946 within controlled backend/API and A: V-b4-fresh-qualification/V-b4-prompt-consumers and independent review pass. This qualifies the source default and current prompt pairing; deployment, real model behavior, persistent DB recovery and wider batch5/client scope are not claimed. Historical unsupported shapes are recorded in architecture and verification rather than silently upgraded.
 
 - Phase12 closes on explicit R1/R2 acceptance and planning checkpoint. Phase13 starts with U1 only; repair evidence and a default cutover must not be inferred from planning acceptance.
+
+- U1 closeout: complete native v2 source views, per-attempt freezing, actual coordinator/N6/N8 receivers and immutable historical replay are controlled-qualified. V-b5-memory records109 passing checks plus2 explicit live skips, separate A controls and independent review. Existing compact budgets remain: complete oversized memory stops the affected call; earlier legal roles are not promised zero cost. The app source pairing is qualified only after this validation; no live deployment or partial default release occurred. U2/U3 remain outside the authorization.

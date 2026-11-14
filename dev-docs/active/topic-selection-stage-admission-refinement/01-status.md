@@ -1,13 +1,13 @@
 # Status
 
 ## Goal
-Align stage-appropriate topic-selection prompt/consumer/gate semantics while preserving evidence, Human authority and historical scope. Batches1–4 are delivered within backend/API and A. The current batch5 scope is accepted memory/feedback/entry migration plan and authorized U1 memory closure; later implementation remains separately bounded. Exclude deployment, UI reconstruction and PI independent-confirmation expansion.
+Align stage-appropriate topic-selection prompt/consumer/gate semantics while preserving evidence, Human authority and historical scope. Batches1–4 are delivered within backend/API and A. Batch5 U1 native scoped memory is paired and controlled-qualified; U2 feedback identity and U3 entry convergence remain separately bounded. Exclude deployment, UI reconstruction and PI independent-confirmation expansion.
 
 ## Progress
 - State: in-progress
-- Current phase: Phase12 plan accepted; preparing its checkpoint before Phase13 U1 scoped-memory implementation. No production change has yet occurred.
-- Next step: Commit the isolated plan and sync task records, then reproduce scoped-memory loss and implement native frozen memory with paired N6/N8 consumers, controlled qualification and independent review before changing the default.
-- Blocker: None for authorized U1. U2/U3, deployment and UI reconstruction remain excluded. A and PI independent_confirmation refusal remain; no model/fee/live DB/build call.
+- Current phase: Phase13 U1 source/prompt/consumer/history pairing complete and controlled-qualified; Phase13 remains open for U2/U3. Not deployed.
+- Next step: Review the accepted U2 complete-feedback-identity plan against the current source and confirm its execution boundary; do not start U2/U3 automatically. Preserve the qualified U1 pairing and full immutable readback.
+- Blocker: None remaining in U1. U2/U3, deployment and UI reconstruction remain excluded. A and PI independent_confirmation refusal remain; no model/fee/live DB/build call.
 
 ## Done when
 - [x] A1: One valid independent task identity and clear T-155 relationship exist; target-process rules have one maintained location.
@@ -27,4 +27,4 @@ Align stage-appropriate topic-selection prompt/consumer/gate semantics while pre
 - [x] A15: The authorized paired unit qualifies actual producer/context/prompt, fresh N8/N9 and package/promotion together; V-b4-fresh-qualification/V-b4-prompt-consumers cover low-score reasoned advance, high-score blockers, sources/versions and supported history. Preparation alone remains non-authorizing; no deployment, empirical innovation or universal legacy POST replay is claimed.
 - [x] A16: Batch5 inventory separates covered/required/out-of-scope source paths, reproduces actual loss cases and supplies one paired migration/verification proposal without production edits; V-b5-inventory records its limited evidence.
 - [x] A17: Researcher accepts R1/R2 and explicitly authorizes the planning checkpoint followed by U1 only; later units remain unimplemented.
-- [ ] A18: U1 preserves full scoped memory/source/version/old frozen replay and new-attempt isolation through actual N6/N8 consumers; controlled tests and independent review qualify pairing before default activation.
+- [x] A18: U1 preserves full scoped memory/source/version/old frozen replay and new-attempt isolation through actual N6/N8 consumers; controlled tests and independent review qualify pairing before default activation.

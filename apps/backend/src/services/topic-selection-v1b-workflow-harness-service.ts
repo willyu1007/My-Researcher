@@ -743,7 +743,8 @@ const SEMANTIC_ARTIFACT_EXECUTION_MODE_SET = new Set<string>(
 );
 const SEMANTIC_ALLOWED_EFFECT_SET = new Set<string>(TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_SEMANTIC_ALLOWED_EFFECTS);
 const SEMANTIC_SLOT_ID_SET = new Set<string>(TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_SEMANTIC_SLOT_IDS);
-const VALUE_CHAIN_NODE_IDS = new Set<string>([
+const NATIVE_HISTORY_NODE_IDS = new Set<string>([
+  'topic-selection.v1b.generate-topic-question-candidates.v1',
   'topic-selection.v1b.assess-topic-value.v1', 'topic-selection.v1b.decide-value-disposition.v1',
   'topic-selection.v1b.create-draft-topic-package.v1', 'topic-selection.v1b.publish-v1c-input-bundle.v1',
 ]);
@@ -1852,7 +1853,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
     input: TopicSelectionV1bWorkflowHarnessRunRequest,
   ): Promise<TopicSelectionV1bWorkflowHarnessRunResult> {
     this.assertRequest(input);
-    const historical = await this.findExactValueHistory(input);
+    const historical = await this.findExactNativeHistory(input);
     if (historical) return historical;
     if (input.execution_spec?.execution_mode === 'codex_cli' && !input.semantic_artifacts?.length) {
       return this.invokeCliNode(input);
@@ -1896,8 +1897,8 @@ export class TopicSelectionV1bWorkflowHarnessService {
     return this.invokeImplementedRunner(policy, input, hashContext);
   }
 
-  private async findExactValueHistory(input: TopicSelectionV1bWorkflowHarnessRunRequest) {
-    if (!VALUE_CHAIN_NODE_IDS.has(input.node_id)) return null;
+  private async findExactNativeHistory(input: TopicSelectionV1bWorkflowHarnessRunRequest) {
+    if (!NATIVE_HISTORY_NODE_IDS.has(input.node_id)) return null;
     const artifacts = await this.controlPlane.listArtifactRefsByWorkflowRunId(input.workflow_run_id);
     const jsonHash = (value: unknown) => canonicalHash(JSON.parse(JSON.stringify(value)));
     const withoutGeneratedOutput = (request: TopicSelectionV1bWorkflowHarnessRunRequest) => {
@@ -1917,14 +1918,14 @@ export class TopicSelectionV1bWorkflowHarnessService {
           && jsonHash(withoutGeneratedOutput(trace.request)) === jsonHash(withoutGeneratedOutput(input))
         : jsonHash(trace.request) === jsonHash(input);
       if (!exact) continue;
-      if (!await this.hasNativeValueHistoryAnchor(artifact, trace)) continue;
+      if (!await this.hasNativeHistoryAnchor(artifact, trace)) continue;
       if (artifact.checksum !== canonicalHash(artifact.payload) || artifact.title_card_id !== (input.title_card_id ?? null)
         || artifact.workflow_run_id !== input.workflow_run_id || trace.result.node_id !== input.node_id
         || trace.result.workflow_run_id !== input.workflow_run_id || trace.result.node_attempt_id !== input.node_attempt_id
         || trace.node_replay_key !== trace.result.replay_identity.node_replay_key
         || trace.input_hash !== trace.result.hashes.frozen_input_hash
         || trace.input_hash !== hashV1bFrozenInput(input.frozen_input)) {
-        throw new AppError(409, 'VERSION_CONFLICT', 'Historical value completion identity or checksum drifted.');
+        throw new AppError(409, 'VERSION_CONFLICT', 'Historical node completion identity or checksum drifted.');
       }
       if (input.node_id === 'topic-selection.v1b.assess-topic-value.v1') {
         const artifact = trace.request.semantic_artifacts?.find(item => item.slot_id === 'n8_value_assessment_draft');
@@ -1954,7 +1955,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
   }
 
   /** A public trace is diagnostic. Only its original native gate/snapshot can establish completion. */
-  private async hasNativeValueHistoryAnchor(artifact: TopicSelectionArtifactRefRecord,
+  private async hasNativeHistoryAnchor(artifact: TopicSelectionArtifactRefRecord,
     trace: TopicSelectionV1bWorkflowHarnessTracePayload): Promise<boolean> {
     const request = trace.request;
     if (!isRecord(request) || !isRecord(trace.result) || !isRecord(trace.result.hashes)
@@ -2031,8 +2032,27 @@ export class TopicSelectionV1bWorkflowHarnessService {
         routeTargetNodeId: saved.route_target_node_id as TopicSelectionV1bWorkflowHarnessNodeId | null,
         warningCodes: gate.warnings.map(issue => issue.code),
       }))) return false;
+    if (result.authority_ref && !refsEqual(result.authority_ref, snapshot.target_ref)) return false;
+    if (request.node_id === 'topic-selection.v1b.generate-topic-question-candidates.v1'
+      && nativeTrace.payload.phase === 'T-147 N6 honest portfolio disposition') {
+      const routes: Record<string, string> = { none_viable: 'stop_v1b_complete',
+        evidence_expansion_required: 'expand_evidence', reframe_required: 'reframe_scope' };
+      const outcome = nativeTrace.payload.portfolio_outcome;
+      const output = request.semantic_artifacts?.find(item => item.slot_id === 'n6_question_candidate_draft');
+      const outputRef = output?.normalized_output_ref ?? output?.support_artifact_ref;
+      if (typeof outcome !== 'string' || routes[outcome] !== result.route_decision || result.gate_status !== 'admitted'
+        || result.authority_ref != null || result.handoff_ref != null || gate.blockers.length
+        || result.hashes.authority_hash != null || result.hashes.handoff_hash != null
+        || !outputRef || !refsEqual(outputRef, snapshot.target_ref)) return false;
+      const body = await this.controlPlane.getArtifactRef(outputRef.ref_id);
+      const portfolio = body?.payload?.portfolio_disposition;
+      return Boolean(body && body.checksum === canonicalHash(body.payload) && body.checksum === output?.structured_output_hash
+        && nativeTrace.payload.draft_hash === body.checksum && isRecord(portfolio) && portfolio.outcome === outcome
+        && nativeTrace.payload.portfolio_disposition_hash === canonicalHash(portfolio));
+    }
     if (['invoke_next', 'stop_v1b_complete'].includes(trace.result.route_decision)) {
-      const types: Record<string, string> = { 'topic-selection.v1b.assess-topic-value.v1': 'topic_value_assessment',
+      const types: Record<string, string> = { 'topic-selection.v1b.generate-topic-question-candidates.v1': 'topic_question_candidate_set',
+        'topic-selection.v1b.assess-topic-value.v1': 'topic_value_assessment',
         'topic-selection.v1b.decide-value-disposition.v1': 'value_disposition_decision',
         'topic-selection.v1b.create-draft-topic-package.v1': 'topic_package',
         'topic-selection.v1b.publish-v1c-input-bundle.v1': 'v1b_to_v1c_input_bundle' };
@@ -2580,8 +2600,8 @@ export class TopicSelectionV1bWorkflowHarnessService {
 
     const traceArtifacts: TopicSelectionArtifactRefRecord[] = [];
     for (const artifact of candidates) {
-      if (VALUE_CHAIN_NODE_IDS.has(input.node_id)
-        && !await this.hasNativeValueHistoryAnchor(artifact, artifact.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload)) continue;
+      if (NATIVE_HISTORY_NODE_IDS.has(input.node_id)
+        && !await this.hasNativeHistoryAnchor(artifact, artifact.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload)) continue;
       traceArtifacts.push(artifact);
     }
 
@@ -4669,6 +4689,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
       sourceRefs: input.frozen_input.source_refs,
       getArtifactRef: (refId) => this.controlPlane.getArtifactRef(refId),
       expectedTitleCardId: input.title_card_id ?? null,
+      expectedRequest: input,
     });
     const validation = this.validateAndBuildN6Candidates({
       candidateSetId,
@@ -5682,7 +5703,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
       source_refs: input.frozen_input.source_refs,
       payload: {
         ...(outcome.valueAdmission ? { value_admission: outcome.valueAdmission, value_source_request: outcome.valueSourceRequest } : {}),
-        ...(VALUE_CHAIN_NODE_IDS.has(input.node_id) ? { request_identity_hash: canonicalHash(JSON.parse(JSON.stringify(input))) } : {}),
+        ...(NATIVE_HISTORY_NODE_IDS.has(input.node_id) ? { request_identity_hash: canonicalHash(JSON.parse(JSON.stringify(input))) } : {}),
         authority_hash: outcome.authorityHash,
         blocker_codes: outcome.blockers.map((blocker) => blocker.code),
         execution_spec_hash: hashContext.executionSpecHash,
@@ -12551,7 +12572,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
       target_ref: targetRef,
       source_refs: input.frozen_input.source_refs,
       payload: {
-        ...(VALUE_CHAIN_NODE_IDS.has(input.node_id) ? { request_identity_hash: canonicalHash(JSON.parse(JSON.stringify(input))) } : {}),
+        ...(NATIVE_HISTORY_NODE_IDS.has(input.node_id) ? { request_identity_hash: canonicalHash(JSON.parse(JSON.stringify(input))) } : {}),
         execution_spec_hash: hashContext.executionSpecHash,
         frozen_input_hash: hashContext.frozenInputHash,
         input_contract: input.frozen_input.input_contract,

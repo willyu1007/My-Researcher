@@ -1007,6 +1007,7 @@ export class TopicSelectionV1bN8ValueAssessmentRuntimeService {
       sourceRefs: request.frozen_input.source_refs,
       getArtifactRef: (refId) => this.controlPlane.getArtifactRef(refId),
       expectedTitleCardId: request.title_card_id ?? null,
+      expectedRequest: request,
     });
   }
 

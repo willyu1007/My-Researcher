@@ -32525,3 +32525,235 @@ components:
         projection_hash:
           type: string
           pattern: ^[a-f0-9]{64}$
+    TopicSelectionDecisionMemoryPacketV2:
+      type: object
+      additionalProperties: false
+      required:
+      - schema_version
+      - title_card_id
+      - scope
+      - entries
+      - entry_counts_by_source
+      - truncated
+      - non_authority
+      - evidence_policy
+      - prepared_for
+      properties:
+        schema_version:
+          const: TopicSelectionDecisionMemoryPacket@v2
+        title_card_id:
+          type: string
+          minLength: 1
+        scope:
+          const: title_card
+        non_authority:
+          const: true
+        evidence_policy:
+          const: not_evidence
+        truncated:
+          type: boolean
+        entry_counts_by_source:
+          type: object
+          additionalProperties:
+            type: integer
+            minimum: 0
+        prepared_for:
+          type: object
+          additionalProperties: false
+          required:
+          - workspace_id
+          - workflow_run_id
+          - node_id
+          - node_attempt_id
+          - base_frozen_input_hash
+          properties:
+            workspace_id:
+              type:
+              - string
+              - 'null'
+            workflow_run_id:
+              type: string
+              minLength: 1
+            node_id:
+              enum:
+              - topic-selection.v1b.generate-topic-question-candidates.v1
+              - topic-selection.v1b.assess-topic-value.v1
+            node_attempt_id:
+              type: string
+              minLength: 1
+            base_frozen_input_hash:
+              type: string
+              pattern: ^[a-f0-9]{64}$
+        entries:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required:
+            - source_type
+            - source_ref
+            - title_card_id
+            - summary
+            - reason
+            - decision_kind
+            - status
+            - created_at
+            - normalized_text_key
+            - related_refs
+            - target_scope_ref
+            - applicability_scope
+            - effect_policy
+            - expires_at
+            - recheck_condition
+            - reopening_conditions
+            - source_details
+            - source_hashes
+            properties:
+              source_type:
+                enum:
+                - rejected_need_candidate
+                - parked_need_candidate
+                - merged_need_candidate
+                - non_advance_value_disposition
+                - accepted_risk
+                - decision_memory_entry
+                - prior_topic_question_candidate
+              source_ref:
+                type: object
+                additionalProperties: false
+                required:
+                - ref_type
+                - ref_id
+                properties:
+                  ref_type:
+                    type: string
+                    minLength: 1
+                  ref_id:
+                    type: string
+                    minLength: 1
+                  version_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  title_card_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  legacy_ref:
+                    anyOf:
+                    - type: object
+                      additionalProperties: true
+                    - type: 'null'
+              title_card_id:
+                type: string
+                minLength: 1
+              summary:
+                type: string
+              reason:
+                type: string
+              decision_kind:
+                type: string
+              severity:
+                type:
+                - string
+                - 'null'
+              status:
+                type: string
+              created_at:
+                type: string
+              normalized_text_key:
+                type:
+                - string
+                - 'null'
+              related_refs:
+                type: array
+                items:
+                  type: object
+                  additionalProperties: false
+                  required:
+                  - ref_type
+                  - ref_id
+                  properties:
+                    ref_type:
+                      type: string
+                      minLength: 1
+                    ref_id:
+                      type: string
+                      minLength: 1
+                    version_id:
+                      anyOf:
+                      - type: string
+                        minLength: 1
+                      - type: 'null'
+                    title_card_id:
+                      anyOf:
+                      - type: string
+                        minLength: 1
+                      - type: 'null'
+                    legacy_ref:
+                      anyOf:
+                      - type: object
+                        additionalProperties: true
+                      - type: 'null'
+              target_scope_ref:
+                anyOf:
+                - type: object
+                  additionalProperties: false
+                  required:
+                  - ref_type
+                  - ref_id
+                  properties:
+                    ref_type:
+                      type: string
+                      minLength: 1
+                    ref_id:
+                      type: string
+                      minLength: 1
+                    version_id:
+                      anyOf:
+                      - type: string
+                        minLength: 1
+                      - type: 'null'
+                    title_card_id:
+                      anyOf:
+                      - type: string
+                        minLength: 1
+                      - type: 'null'
+                    legacy_ref:
+                      anyOf:
+                      - type: object
+                        additionalProperties: true
+                      - type: 'null'
+                - type: 'null'
+              applicability_scope:
+                type:
+                - object
+                - 'null'
+              effect_policy:
+                type:
+                - string
+                - 'null'
+              expires_at:
+                type:
+                - string
+                - 'null'
+              recheck_condition:
+                type:
+                - string
+                - 'null'
+              reopening_conditions:
+                anyOf:
+                - type: 'null'
+                - type: array
+                  items:
+                    type: string
+              source_details:
+                type: object
+              source_hashes:
+                type: object
+                minProperties: 1
+                additionalProperties:
+                  type: string
+                  pattern: ^[a-f0-9]{64}$

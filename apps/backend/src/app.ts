@@ -1,3 +1,4 @@
+import { TopicSelectionDecisionMemoryProjectionService } from './services/topic-selection-decision-memory-projection-service.js';
 import { PaperImplementationWritingDeliveryService } from './services/paper-implementation-writing-delivery-service.js';
 import { ExperimentPreparationService, verifyHostedPreparationSource } from './services/experiment-preparation-service.js';
 import { ExperimentScientificFinalizationService } from './services/experiment-scientific-finalization-service.js';
@@ -1524,9 +1525,17 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       },
     },
   );
+  const topicSelectionDecisionMemory = new TopicSelectionDecisionMemoryProjectionService({
+    controlPlaneService: topicSelectionControlPlaneService,
+    needValidationRepository: topicSelectionNeedValidationRepository,
+    recheckRiskMemoryRepository: topicSelectionRecheckRiskMemoryRepository,
+    topicQuestionRepository: topicSelectionV1bTopicQuestionRepository,
+    valueAssessmentRepository: topicSelectionV1bValueAssessmentRepository,
+  });
   const topicSelectionV1bRunCoordinatorService = new TopicSelectionV1bRunCoordinatorService({
     harness: topicSelectionV1bWorkflowHarnessService,
     controlPlane: topicSelectionControlPlaneService,
+    decisionMemory: topicSelectionDecisionMemory,
     researchCheckpointStatus: topicSelectionResearchCheckpointService,
     topicQuestionRepository: topicSelectionV1bTopicQuestionRepository,
     // Debate consumers share the application runner and scoped frozen-source compiler.

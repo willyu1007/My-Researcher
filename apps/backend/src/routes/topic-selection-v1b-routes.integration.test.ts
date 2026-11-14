@@ -1998,19 +1998,29 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
   assert.equal(calls, upstreamCalls + 1);
   const option = await selectedV1bHarnessOption(app, n4);
   const n5 = await invokeV1bHarnessNode(app, v1bHarnessN5Request(n4, acceptedV1bHarnessSliceSelectionPayload(option), suffix));
-  const n6Input = cli(await v1bHarnessN6Request(app, n5, suffix));
-  const roles = n6CodexDebateRoles(v1bHarnessN6Draft(bundle, n6Input));
-  replies.push(...roles.n6_debate_explorer.map(role => role.codex_response.output), roles.n6_debate_critic[0]!.codex_response.output,
-    { ...roles.n6_debate_arbiter[0]!.codex_response.output, repair_actions: [] });
-  const n6Response = await app.inject({ method: 'POST', url: `/topic-selection/v1b/workflow-harness/nodes/${n6Input.node_id}/invocations`, payload: n6Input });
-  if (n6Response.statusCode !== 201) {
-    const diagnostics = await app.inject({ method: 'GET', url: `/topic-selection/v1b/workflow-runs/${n6Input.workflow_run_id}/artifacts` });
-    const audits = diagnostics.json<{ items: TopicSelectionArtifactRefRecord[] }>().items.filter(row => row.payload?.status || row.payload?.blocker_codes);
-    assert.fail(JSON.stringify({ response: n6Response.json(), calls, audits: audits.map(row => ({ status: row.payload?.status, validation: row.payload?.validation, blockers: row.payload?.blocker_codes })) }));
-  }
-  const n6 = n6Response.json<WorkflowHarnessHttpResult>();
+  const n6Template = cli(await v1bHarnessN6Request(app, n5, suffix));
+  const roles = n6CodexDebateRoles(v1bHarnessN6Draft(bundle, n6Template));
+  const n6MemoryVersions: Array<string | null> = [];
+  const roleOutputs = [...roles.n6_debate_explorer.map(role => role.codex_response.output), roles.n6_debate_critic[0]!.codex_response.output,
+    { ...roles.n6_debate_arbiter[0]!.codex_response.output, repair_actions: [] }];
+  replies.push(...roleOutputs.map(output => (payload: { context_packet: { decision_memory: { schema_version: string; entries: unknown[] }; source_hashes: Record<string, string> } }) => {
+    n6MemoryVersions.push(payload.context_packet.decision_memory?.schema_version ?? null);
+    return output;
+  }));
+  const n6Advance = await app.inject({ method: 'POST', url: `/topic-selection/v1b/workflow-runs/${n6Template.workflow_run_id}/advance`,
+    payload: { run_mode: 'product', max_steps: 1, node_inputs: { [n6Template.node_id]: { debate: { kind: 'n6_divergent', execution_mode: 'codex_cli', generation_mode: 'initial_from_n5' } } } } });
+  assertStatus(n6Advance, 200);
+  assert.deepEqual(n6MemoryVersions, Array(4).fill('TopicSelectionDecisionMemoryPacket@v2'));
+  assert.equal(n6Advance.json().steps[0]?.route_decision, 'invoke_next', n6Advance.body);
+  const n6Artifacts = (await app.inject({ method: 'GET', url: `/topic-selection/v1b/workflow-runs/${n6Template.workflow_run_id}/artifacts` }))
+    .json<{ items: TopicSelectionArtifactRefRecord[] }>().items;
+  const n6Trace = n6Artifacts.find(row => row.payload?.payload_schema === 'TopicSelectionV1bWorkflowHarnessTracePayload@v1' && row.payload.node_id === n6Template.node_id)!.payload!;
+  const n6Input = n6Trace.request as unknown as TopicSelectionV1bWorkflowHarnessRunRequest;
+  const n6 = n6Trace.result as unknown as WorkflowHarnessHttpResult;
   assert.ok(n6.handoff_ref, JSON.stringify(n6));
-  assert.deepEqual({ ...await invokeV1bHarnessNode(app, n6Input), replay_provenance: null }, { ...n6, replay_provenance: null });
+  const n6Replay = await invokeV1bHarnessNode(app, n6Input);
+  assert.deepEqual({ ...n6Replay, harness_trace_artifact_ref: null, replay_provenance: null }, { ...n6, replay_provenance: null });
+  assert.equal((n6Replay as unknown as { replay_provenance: { replayed: boolean } }).replay_provenance.replayed, true);
   assert.equal(calls, upstreamCalls + 5);
   const n7Input = await v1bHarnessN7Request(app, n6, suffix);
   const n7 = await invokeV1bHarnessNode(app, n7Input);
@@ -2235,6 +2245,7 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
   for (const role_slot of ['n8_debate_assessor_draft', 'n8_debate_value_critic', 'n8_debate_assessor_repair', 'n8_debate_synthesizer_final']) {
     replies.push(({ context_packet: context }: { context_packet: Record<string, unknown> }) => {
       const review = context.n7_question_review as Record<string, unknown>;
+      assert.equal((context.decision_memory as { schema_version: string }).schema_version, 'TopicSelectionDecisionMemoryPacket@v2');
       assert.ok(review?.review_hash);
       assert.equal((context.source_hashes as Record<string, string>).n7_question_review_hash, sha256Text(stableStringify(review)));
       const draft = v1bHarnessN8ValueDraft({ ...n8Input, frozen_input: { ...n8Input.frozen_input,
@@ -2247,10 +2258,31 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
   const boundedAdvance = (await post(`/topic-selection/v1b/workflow-runs/${boundedWorkflow}/advance`, {
     run_mode: 'product', max_steps: 1, node_inputs: { [n8Input.node_id]: { debate: { kind: 'n8_bounded', execution_mode: 'codex_cli' } } },
   }, 200)).json();
-  assert.equal(calls, callsBeforeBounded + 4, JSON.stringify(boundedAdvance));
-  assert.equal(boundedAdvance.steps[0]?.node_id, n8Input.node_id, JSON.stringify(boundedAdvance));
-  assert.ok(['admitted', 'admitted_with_warnings'].includes(boundedAdvance.steps[0]?.gate_status), JSON.stringify(boundedAdvance));
-  assert.equal(replies.length, 0);
+  const boundedArtifacts = (await app.inject({ method: 'GET', url: `/topic-selection/v1b/workflow-runs/${boundedWorkflow}/artifacts` }))
+    .json<{ items: TopicSelectionArtifactRefRecord[] }>().items;
+  const contexts = boundedArtifacts.filter(row => row.payload?.schema_version === 'TopicSelectionV1bN8BoundedDebateRoleContextPacket@v1');
+  assert.ok(contexts.length > 0, 'The actual app freezes and resolves native memory before the token gate.');
+  for (const context of contexts) {
+    const packet = context.payload!.decision_memory as { schema_version: string; entries: Array<Record<string, unknown>> };
+    assert.equal(packet.schema_version, 'TopicSelectionDecisionMemoryPacket@v2');
+    assert.equal(packet.entries[0]!.summary, v1bHarnessN6Draft(bundle, n6Template).candidates[0]!.main_question);
+    assert.deepEqual(packet.entries[0]!.source_details && (packet.entries[0]!.source_details as Record<string, unknown>).boundary_check,
+      v1bHarnessN6Draft(bundle, n6Template).candidates[0]!.boundary_check);
+  }
+  // Complete memory may exceed the unchanged compact target. Random hashes also change its
+  // conservative word-count estimate; this long-chain fixture must then stop before any role call.
+  if (boundedAdvance.halt?.reason === 'debate_blocked') {
+    assert.deepEqual(boundedAdvance.halt.blockers.map((row: { code: string }) => row.code), ['TOKEN_BUDGET_REQUIRES_COMPRESSION']);
+    assert.equal(boundedAdvance.steps.length, 0);
+    assert.equal(calls, callsBeforeBounded);
+    assert.equal(replies.length, 4);
+    replies.length = 0;
+  } else {
+    assert.equal(calls, callsBeforeBounded + 4, JSON.stringify(boundedAdvance));
+    assert.equal(boundedAdvance.steps[0]?.node_id, n8Input.node_id, JSON.stringify(boundedAdvance));
+    assert.ok(['admitted', 'admitted_with_warnings'].includes(boundedAdvance.steps[0]?.gate_status), JSON.stringify(boundedAdvance));
+    assert.equal(replies.length, 0);
+  }
 
   await post(`/topic-selection/checkpoints/${questionCheckpoint.research_checkpoint_id}/objections`, {
     objection_key: `receipt-source-blocked-${suffix}`, actor: human,

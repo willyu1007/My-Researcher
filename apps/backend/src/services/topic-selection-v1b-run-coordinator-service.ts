@@ -1,3 +1,4 @@
+import type { TopicSelectionDecisionMemoryProjectionService } from './topic-selection-decision-memory-projection-service.js';
 import type { TopicSelectionV1bWorkflowHarnessService } from './topic-selection-v1b-workflow-harness-service.js';
 import { readTopicValueAssessmentDraft } from './topic-selection-value-admission.js';
 import { Ajv, type ValidateFunction } from 'ajv';
@@ -609,6 +610,7 @@ export class TopicSelectionV1bRunCoordinatorService {
       topicQuestionRepository: TopicQuestionRecoveryPort;
       n6DivergentDebateRuntime: DebateRuntimeN6Port;
       n8BoundedDebateRuntime: DebateRuntimeN8Port;
+      decisionMemory?: Pick<TopicSelectionDecisionMemoryProjectionService, 'freezeForRequest'>;
       n6RefinementDeltaDebateRuntime: RefinementDeltaDebateRuntimePort;
     },
   ) {}
@@ -2312,7 +2314,7 @@ export class TopicSelectionV1bRunCoordinatorService {
       source_refs: sourceRefs,
       payload,
     };
-    return {
+    const request: TopicSelectionV1bWorkflowHarnessRunRequest = {
       schema_version: TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_RUN_REQUEST_SCHEMA_VERSION,
       title_card_id: titleCardId,
       workflow_run_id: input.workflow_run_id,
@@ -2325,6 +2327,8 @@ export class TopicSelectionV1bRunCoordinatorService {
       },
       created_by: refinementReentry ? 'human' : input.created_by ?? 'system',
     };
+    return this.deps.decisionMemory && [N6_NODE_ID, N8_NODE_ID].includes(nextNodeId)
+      ? this.deps.decisionMemory.freezeForRequest(request) : request;
   }
 
   private nextAttemptId(projection: TopicSelectionV1bRunStateProjection, nodeId: string): string {

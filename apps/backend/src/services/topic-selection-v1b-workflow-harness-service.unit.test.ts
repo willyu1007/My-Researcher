@@ -1,3 +1,4 @@
+import { TopicSelectionDecisionMemoryProjectionService, resolveDecisionMemoryPacketFromSourceRefs } from './topic-selection-decision-memory-projection-service.js';
 import type { TopicSelectionResearchEvidencePacket } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-arena-contracts';
 import { TopicSelectionV1bN8BoundedDebateRuntimeService, type GenerateTopicSelectionV1bN8DebateInput } from './topic-selection-v1b-n8-bounded-debate-runtime-service.js';
 import { TopicSelectionV1bN8ValueAssessmentRuntimeService } from './topic-selection-v1b-n8-value-assessment-runtime-service.js';
@@ -3057,34 +3058,19 @@ test('v1b workflow harness N4 successfully stops an evidence-grounded no-viable 
   assert.equal(replay.authority_ref, null);
 });
 
-test('N6 admits an empty evidence-grounded portfolio using the bound memory prompt', async () => {
+for (const outcome of ['evidence_expansion_required', 'none_viable'] as const) {
+test(`N6 admits an empty evidence-grounded portfolio using the bound memory prompt (${outcome})`, async () => {
   const ctx = await seedHarnessV1aBundle();
   const { n5 } = await runReadyN5(ctx);
   const input = await n6Request(ctx, n5);
-  const packet = {
-    schema_version: 'TopicSelectionDecisionMemoryPacket@v1',
-    title_card_id: TITLE_CARD_ID,
-    scope: 'title_card',
-    entries: [],
-    entry_counts_by_source: {},
-    truncated: false,
-    non_authority: true,
-    evidence_policy: 'not_evidence',
-  };
-  const memory = await ctx.controlPlane.recordArtifactRef({
-    title_card_id: TITLE_CARD_ID,
-    artifact_kind: 'diagnostic',
-    storage_kind: 'inline',
-    payload: packet,
-    checksum: canonicalHash(packet),
-    created_by: 'system',
-  });
-  input.frozen_input.source_refs.push(ref('artifact_ref', memory.artifact_ref_id, TITLE_CARD_ID));
-  input.frozen_input.frozen_input_hash = frozenInputHash(input.frozen_input);
+  const owner = new TopicSelectionDecisionMemoryProjectionService({ controlPlaneService: ctx.controlPlane,
+    needValidationRepository: ctx.needRepository, recheckRiskMemoryRepository: ctx.recheckRepository,
+    topicQuestionRepository: ctx.topicQuestionRepository, valueAssessmentRepository: ctx.valueAssessmentRepository });
+  Object.assign(input, await owner.freezeForRequest(input));
   const draft = await n6Draft(ctx, input, { candidates: [], recommended_candidate_keys: [] });
   const evidenceRefs = draft.question_frame.evidence_refs;
   draft.portfolio_disposition = {
-    outcome: 'evidence_expansion_required',
+    outcome,
     rationale: 'The visible evidence does not establish a comparison that isolates the proposed effect.',
     confidence: 0.8,
     evidence_refs: evidenceRefs,
@@ -3108,16 +3094,27 @@ test('N6 admits an empty evidence-grounded portfolio using the bound memory prom
   if (generated.status !== 'succeeded') throw new Error('Expected an admitted draft artifact.');
   const provenance = generated.invocation_result.provenance;
   assert.equal(provenance.prompt_template_id, 'topic-selection.v1b.n6.question-candidate-draft.runtime-initial.with-decision-memory');
-  assert.equal(provenance.prompt_template_version, 'v3');
+  assert.equal(provenance.prompt_template_version, 'v4');
 
   const result = await ctx.service.invokeNode({
     ...input,
     semantic_artifacts: [generated.semantic_artifact],
   });
-  assert.equal(result.route_decision, 'expand_evidence');
+  assert.equal(result.route_decision, outcome === 'none_viable' ? 'stop_v1b_complete' : 'expand_evidence');
+  const registry = createDefaultTopicSelectionModelProfileRegistry();
+  for (const profile of registry.profiles) profile.profile_version = 'later-profile';
+  const upgraded = new TopicSelectionV1bWorkflowHarnessService(ctx.controlPlane, {
+    modelProfileRegistry: new TopicSelectionModelProfileRegistryService({ registry }),
+  });
+  const replay = await upgraded.invokeNode({ ...input, semantic_artifacts: [generated.semantic_artifact] });
+  assert.equal(replay.replay_provenance?.replayed, true);
+  assert.deepEqual(replay.hashes, result.hashes);
+  assert.equal(replay.route_decision, result.route_decision);
+
   assert.equal(result.authority_ref, null);
   assert.equal(result.handoff_ref, null);
 });
+}
 
 test('N6 loops back when the selected candidate fails and only a parked candidate remains', async () => {
   const ctx = await seedHarnessV1aBundle();
@@ -3902,7 +3899,10 @@ for (const execution_mode of ['codex_assisted', 'mocked_llm'] as const) {
       return packet;
     } } });
     const { n7 } = await runReadyN7(ctx);
-    const input = await n8Request(ctx, n7, { run_mode: execution_mode === 'mocked_llm' ? 'test' : 'acceptance' });
+    const owner = new TopicSelectionDecisionMemoryProjectionService({ controlPlaneService: ctx.controlPlane,
+      needValidationRepository: ctx.needRepository, recheckRiskMemoryRepository: ctx.recheckRepository,
+      topicQuestionRepository: ctx.topicQuestionRepository, valueAssessmentRepository: ctx.valueAssessmentRepository });
+    const input = await owner.freezeForRequest(await n8Request(ctx, n7, { run_mode: execution_mode === 'mocked_llm' ? 'test' : 'acceptance' }));
     const draft = n8ValueDraft(input, { total_score: 55 });
     const runtime = new TopicSelectionV1bN8BoundedDebateRuntimeService(ctx.controlPlane, {
       resolveQuestionReview: request => ctx.service.resolveN8QuestionReview(request),
@@ -3924,11 +3924,14 @@ for (const execution_mode of ['codex_assisted', 'mocked_llm'] as const) {
     assert.equal(artifact.execution_mode, execution_mode);
     assert.equal(artifact.output_contract, 'TopicValueAssessmentDraft@v2');
     const records = await ctx.controlPlane.listArtifactRefsByWorkflowRunId(input.workflow_run_id);
+    const roleContexts = records.filter(row => row.payload?.schema_version === 'TopicSelectionV1bN8BoundedDebateRoleContextPacket@v1');
+    assert.equal(roleContexts.length, 4);
+    for (const row of roleContexts) assert.equal((row.payload!.decision_memory as Record<string, unknown>).schema_version, 'TopicSelectionDecisionMemoryPacket@v2');
     const audits = records.filter(row => (row.payload?.provenance as Record<string, unknown> | undefined)?.node_id === input.node_id);
     assert.equal(audits.length, 4, 'The bridge must not invent an ordinary fifth invocation.');
     for (const audit of audits) {
       const provenance = audit.payload!.provenance as Record<string, unknown>;
-      assert.equal(provenance.prompt_template_version, 'v7');
+      assert.equal(provenance.prompt_template_version, 'v8');
       assert.equal(provenance.prompt_template_id, 'topic-selection.v1b.n8.bounded-micro-debate.runtime-role');
     }
     body += ' Changed excerpt with identical contract and reference metadata.';
@@ -3936,7 +3939,7 @@ for (const execution_mode of ['codex_assisted', 'mocked_llm'] as const) {
     assert.equal(stale.error_code, 'N8_VALUE_SOURCE_INVALID');
     assert.equal(stale.authority_ref, null);
     body = body.replace(' Changed excerpt with identical contract and reference metadata.', '');
-    const freshInput = { ...input, node_attempt_id: `${input.node_attempt_id}-fresh` };
+    const freshInput = await owner.freezeForRequest({ ...input, node_attempt_id: `${input.node_attempt_id}-fresh` });
     const regenerated = await runtime.runDebate({ request: freshInput, execution_mode, role_outputs });
     if (regenerated.status !== 'completed' || regenerated.gate_draft.status !== 'succeeded') throw new Error('Expected current derived draft.');
     const run = { ...freshInput, semantic_artifacts: [regenerated.gate_draft.semantic_artifact] };
@@ -3953,6 +3956,42 @@ for (const execution_mode of ['codex_assisted', 'mocked_llm'] as const) {
 
   });
 }
+
+test('complete oversized native memory stops N8 before a model call without clipping its reason', async () => {
+  const ctx = await seedHarnessV1aBundle();
+  const { n7 } = await runReadyN7(ctx);
+  const reason = 'This recorded reason applies only to M1. '.repeat(2000) + 'The wider framework remains open.';
+  await ctx.recheckRepository.createDecisionMemoryEntry({ decision_memory_entry_id: 'oversized-M1',
+    title_card_id: TITLE_CARD_ID, source_stage: 'v1a', source_ref: ref('adjudication_result', 'M1'),
+    target_scope_ref: ref('need_candidate', 'M1'), memory_type: 'rejection_reason', effect_policy: 'warn',
+    severity: 'warning', status: 'active', rationale: reason, applicability_scope: { claim: 'M1' },
+    payload: { reopening_conditions: ['A different non-reducible claim.'] }, evidence_policy: 'not_evidence',
+    created_by: 'human', created_at: '2026-11-15T00:00:00.000Z' });
+  const owner = new TopicSelectionDecisionMemoryProjectionService({ controlPlaneService: ctx.controlPlane,
+    needValidationRepository: ctx.needRepository, recheckRiskMemoryRepository: ctx.recheckRepository,
+    topicQuestionRepository: ctx.topicQuestionRepository, valueAssessmentRepository: ctx.valueAssessmentRepository });
+  const input = await owner.freezeForRequest(await n8Request(ctx, n7, { run_mode: 'product' }));
+  let calls = 0;
+  const runner = fakeCodexCliRunner({ codex_home: '/unused-controlled-memory', model: 'gpt-6-astra', reasoning_effort: 'high' }, async () => {
+    calls++; throw new Error('Oversized context must not reach the model.');
+  });
+  const registry = new TopicSelectionModelProfileRegistryService();
+  const runtime = new TopicSelectionV1bN8ValueAssessmentRuntimeService(ctx.controlPlane, {
+    modelProfileRegistry: registry,
+    agentOrchestrator: new TopicSelectionAgentOrchestratorService({ controlPlane: ctx.controlPlane,
+      modelProfileRegistry: registry, codexCliRunner: runner, codexCliModelId: 'gpt-6-astra' }),
+    resolveQuestionReview: request => ctx.service.resolveN8QuestionReview(request),
+    resolveResearchContext: request => ctx.service.resolveN8ResearchContext(request),
+  });
+  const result = await runtime.generateDraftArtifact({ request: input, execution_mode: 'codex_cli', run_mode: 'product' });
+  assert.equal(result.status, 'blocked');
+  assert.equal(result.invocation_result.error_code, 'TOKEN_BUDGET_REQUIRES_COMPRESSION');
+  assert.equal(calls, 0);
+  assert.equal((await ctx.valueAssessmentRepository.listAssessmentsByTitleCardId(TITLE_CARD_ID)).length, 0);
+  const packet = await resolveDecisionMemoryPacketFromSourceRefs({ sourceRefs: input.frozen_input.source_refs,
+    getArtifactRef: id => ctx.controlPlane.getArtifactRef(id), expectedRequest: input });
+  assert.equal(packet!.packet.entries.find(entry => entry.source_ref.ref_id === 'oversized-M1')!.reason, reason);
+});
 
 test('public diagnostic traces cannot fabricate a fresh native value completion', async () => {
   const ctx = makeContext();
@@ -4034,12 +4073,10 @@ for (const memory of [false, true]) {
     const { n7 } = await runReadyN7(ctx);
     const input = await n8Request(ctx, n7);
     if (memory) {
-      const packet = { schema_version: 'TopicSelectionDecisionMemoryPacket@v1', title_card_id: TITLE_CARD_ID,
-        scope: 'title_card', entries: [], entry_counts_by_source: {}, truncated: false, non_authority: true, evidence_policy: 'not_evidence' };
-      const record = await ctx.controlPlane.recordArtifactRef({ title_card_id: TITLE_CARD_ID, artifact_kind: 'diagnostic',
-        payload: packet, checksum: canonicalHash(packet), created_by: 'system' });
-      input.frozen_input.source_refs.push(ref('artifact_ref', record.artifact_ref_id, TITLE_CARD_ID));
-      input.frozen_input.frozen_input_hash = frozenInputHash(input.frozen_input);
+      const owner = new TopicSelectionDecisionMemoryProjectionService({ controlPlaneService: ctx.controlPlane,
+        needValidationRepository: ctx.needRepository, recheckRiskMemoryRepository: ctx.recheckRepository,
+        topicQuestionRepository: ctx.topicQuestionRepository, valueAssessmentRepository: ctx.valueAssessmentRepository });
+      Object.assign(input, await owner.freezeForRequest(input));
     }
     const base = n8ValueDraft(input);
     const draft = n8ValueDraft(input, { total_score: 55,
@@ -4056,7 +4093,7 @@ for (const memory of [false, true]) {
     const audit = await ctx.controlPlane.getArtifactRef(artifact.runtime_audit_ref!.ref_id);
     assert.equal((audit!.payload!.provenance as Record<string, unknown>).prompt_template_id,
       `topic-selection.v1b.n8.topic-value-assessment.runtime-draft${memory ? '.with-decision-memory' : ''}`);
-    assert.equal((audit!.payload!.provenance as Record<string, unknown>).prompt_template_version, 'v6');
+    assert.equal((audit!.payload!.provenance as Record<string, unknown>).prompt_template_version, 'v7');
     // Repository order is not scientific source drift; generation and admission must agree.
     const evidenceRows = ctx.topicQuestionRepository.listEvidenceRefsByContractId.bind(ctx.topicQuestionRepository);
     const rowsBefore = await evidenceRows(n7.authority_ref!.ref_id);
@@ -4398,3 +4435,52 @@ test('Codex v1c qualification reads published evidence and recovers promotion su
 // non-idFactory random element). Its byte-bearing hashes therefore pin the SHARED hash machinery the
 // split most endangers: hashContext (-> node_replay_key), outcomeGateResultHash (-> gate_result_hash /
 // route_hash), frozen_input_hash, the N1 authority hash, and the handoff hashing.
+
+
+test('memory preserves native candidate reopening and disposition actions, bounding resolution to selected history', async () => {
+  const ctx = await seedHarnessV1aBundle();
+  const { n7 } = await runReadyN7(ctx);
+  const input = await n8Request(ctx, n7);
+  const base = n8ValueDraft(input);
+  const draft = n8ValueDraft(input, { recommended_disposition: 'park',
+    reasoning_memo: { ...base.reasoning_memo, recommendation: 'park', disposition_bridge: 'Reopen only the scoped question after the decisive new comparison.' } });
+  const n8 = await ctx.service.invokeNode({ ...input, semantic_artifacts: [await recordN8ValueDraftArtifact(ctx, input, draft)] });
+  assert.ok(n8.authority_ref, JSON.stringify(n8));
+  const n9 = await ctx.service.invokeNode(await n9Request(ctx, n8));
+  assert.ok(n9.authority_ref, JSON.stringify(n9));
+  const decision = (await ctx.valueAssessmentRepository.findDispositionDecisionById(n9.authority_ref.ref_id))!;
+  // Database-boundary fixture: preserve a source-owned parked candidate's exact rationale and reopening intent.
+  const set = (await ctx.topicQuestionRepository.listCandidateSetsByTitleCardId(TITLE_CARD_ID))[0]!;
+  const prior = (await ctx.topicQuestionRepository.listCandidatesByCandidateSetId(set.topic_question_candidate_set_id))[0]!;
+  set.admission_readiness.portfolio_disposition = { candidate_dispositions: [{ candidate_key: prior.candidate_key,
+    disposition: 'parked', rationale: 'Only the current M1-like claim is reducible.',
+    reopening_conditions: ['A distinct non-reducible conditional claim.'] }] };
+  const memory = new TopicSelectionDecisionMemoryProjectionService({ controlPlaneService: ctx.controlPlane,
+    needValidationRepository: ctx.needRepository, recheckRiskMemoryRepository: ctx.recheckRepository,
+    topicQuestionRepository: ctx.topicQuestionRepository, valueAssessmentRepository: ctx.valueAssessmentRepository });
+  const frozen = await memory.freezeForRequest({ ...input, node_attempt_id: 'memory-original-source' });
+  const result = await resolveDecisionMemoryPacketFromSourceRefs({ sourceRefs: frozen.frozen_input.source_refs,
+    getArtifactRef: id => ctx.controlPlane.getArtifactRef(id), expectedRequest: frozen, expectedTitleCardId: TITLE_CARD_ID });
+  assert.equal(result!.packet.schema_version, 'TopicSelectionDecisionMemoryPacket@v2');
+  if (result!.packet.schema_version !== 'TopicSelectionDecisionMemoryPacket@v2') throw new Error('Expected v2.');
+  const candidate = result!.packet.entries.find(entry => entry.source_ref.ref_id === prior.topic_question_candidate_id)!;
+  assert.deepEqual(candidate.reopening_conditions, ['A distinct non-reducible conditional claim.']);
+  const disposition = result!.packet.entries.find(entry => entry.source_ref.ref_id === decision.value_disposition_decision_id)!;
+  assert.deepEqual(disposition.source_details.required_actions, decision.required_actions);
+  assert.deepEqual(disposition.source_details.blocking_contexts, decision.blocking_contexts);
+  assert.deepEqual(disposition.source_details.loopback_target_ref, decision.loopback_target_ref ?? null);
+  // An old, excluded item cannot turn the bounded context into a mandatory full-history lookup.
+  for (let index = 0; index < 24; index++) await ctx.recheckRepository.createDecisionMemoryEntry({
+    decision_memory_entry_id: `recent-${index}`, title_card_id: TITLE_CARD_ID, source_stage: 'v1a',
+    source_ref: ref('adjudication_result', `recent-${index}`), memory_type: 'recheck_learning', effect_policy: 'warn',
+    severity: 'info', status: 'active', rationale: `Recent bounded fact ${index}.`, applicability_scope: {}, payload: {},
+    evidence_policy: 'not_evidence', created_by: 'human', created_at: '2030-01-01T00:00:00.000Z',
+  });
+  const load = ctx.valueAssessmentRepository.findAssessmentById.bind(ctx.valueAssessmentRepository);
+  ctx.valueAssessmentRepository.findAssessmentById = async () => { throw new Error('An excluded old source must not be fetched.'); };
+  const bounded = await memory.freezeForRequest({ ...input, node_attempt_id: 'memory-bounded-source' });
+  ctx.valueAssessmentRepository.findAssessmentById = load;
+  const packet = (await ctx.controlPlane.getArtifactRef(bounded.frozen_input.source_refs.at(-1)!.ref_id))!.payload!;
+  assert.equal(packet.truncated, true);
+  assert.equal((packet.entries as unknown[]).length, 24);
+});
