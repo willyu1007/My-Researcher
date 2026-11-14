@@ -47,3 +47,11 @@
 - 后端类型检查通过；原 harness 单元 15 pass / 2 conditional skip；独立代码审查修复了 saved-support 来源漂移与风险保留问题，最终无未解决发现。四角色研究内容仍是当前 Codex 单作者，代码审查不构成独立科学评审。
 - 恢复限度：已完成精确回执可直接重放；尚未完成需重查来源；若 protected commit claim 已写、最终 trace 尚缺，保留原检查边界，不保证自动重试且不盲目补发。
 - 下一步先资格化候选的 capability-off 配对运行，再从原 `artifact_ref_766882ff…` 进行 N7 readmission 和原 N8 bounded 四角色链。保留 61.1111/confidence 0.65、原创性 5 与全部原触发原因；不得把受控测试算作真实复评。预算和既有 Human 门不变。
+
+## 已准备但未发送的真实复评材料
+
+N7 request 与 N8 四角色输出保存在既有私有 `state/phase5c` 回执目录，均为 `not_sent`，不是研究权威。N7 logical attempt 为 `t154-agnews-n7-readmission-47c90528-0292-4efd-b67e-8857e9f804c4`；原反馈完整 record hash 已与原生 JS canonicalization 核对。N7 support 与三份 assessment 通过既有 shared schema 校验。四角色依次为 assessor draft / value critic / assessor repair / synthesizer final，当前 Codex 单作者。
+
+批评与修复针对五件事：工程贴合不能替代新颖性；准备建议不能替代真实执行就绪；三篇来源不能证明实际结果/完整近邻/权利；替代解释和单 seed 限制仍在；四角色不等于独立审阅。修复仅收窄表述、明确未过的门，保留所有维度分、总分 61.1111/confidence 0.65、原创性 5、两条原风险与未知结果。真实来源/执行风险仍开放，不因措辞修复标成已解决。只有 N7 原生 readmission 成功且返回合同/准入上下文核对后，才可发送 N8 `max_steps=1` 请求；不顺带推进 N9/promotion。
+
+真实 N8 暂未执行：仍需明确新候选的 capability-off 运行切换边界。当前 backend/launcher/config 未变；用户的补齐期间禁部署边界得到遵守。

@@ -39,6 +39,7 @@
 | Phase 4 后端/API 开工 | 仅规划 / 实施第四阶段 | 按调整后的 4A/4B/4C 实施并在验证通过后提交；不做 UI | decided | User, 2026-11-03 | 用户明确“开始实施 T-156 第四阶段，只做后端/API、固定写作交付和证据追溯，不做 UI，验证通过后提交” | Authorized boundary 更新为 through phase 4；不授权 Phase 5、真实费用或 named-local 部署。 |
 | Phase 5 验收路线与费用 | 就绪核对、配对部署、真实链路与恢复 | 独立 AG News 两格真实运行和一次显式解释；累计 HF $3 / LLM $1；Jobs 轮换暂缓 | decided | User, 2026-11-14，承接 2026-11-04 规划 | 用户授权真实综合验收，并确认费用、独立验收线及先做功能闭环 | T-154 保有原两项验收；具体 Human 接受、真实源及费用资格仍须满足，不以运行授权代替。 |
 | N8 有界复评入口 | 原 CLI 额度/credits / 最小已有 N7 Codex-assisted HTTP 桥 | 仅补齐 N7 debate-admission support；离线验证、提交、重定候选后继续原有界复评 | decided | User, 2026-11-14 | 明确“按最小方案补齐…离线验收通过后提交并重新固定候选，再继续 N8 有界复评” | HF $3 / LLM $1；补齐期间不部署、不启用开关、不提交真实作业；Human 与风险门保持。 |
+| 新候选运行切换 | 更新 capability-off 后端 / 保持现部署仅准备材料 | 已完成补齐，单独明确 a3d17f16 → adcdb4b5 的运行切换后再执行真实 N7/N8 | proposed | User，等待本轮边界回复 | 之前具体部署授权固定 a3；用户本轮明确补齐期间不部署，已提出精确切换范围供确认 | 尚无切换；开关/后台关闭，无迁移、HF/LLM 调用；不以离线准备替代原生复评。 |
 | 原生输出约束与候选 | 延用 a3 / 最小隔离补齐后重固定 | 默认 ResultAnalysis max_output_tokens=8192、标准计费档；实际冻结输入/报价/剩余额度核对，保留 once fence | decided | User, 2026-11-14 | 用户明确“同意最小补齐并重新固定候选”；原隔离候选 ffb4d4b4 已由本次 N7 桥候选 adcdb4b5 继承 | 原生约束离线通过；真实输入费用资格与 paired deployment 未通过，不能借其他模型选项放行。 |
 
 ### Assumptions
