@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5 native output-bound follow-up passed offline; isolated candidate ffb4d4b4 is fixed and integrated into main. Named-local still runs a3d17f16 with capabilities off. The fresh AG News source, actual-input cost qualification and live delivery remain open.
-- Next step: Continue the three parsed sources through curated-content/required retrieval qualification and native need/N7/promotion/PI acceptance. Qualify deployment/recovery of ffb4d4b4, then complete preparation and T-154’s bounded HF path. After EF seals qualified results, freeze actual ResultAnalysis input and qualify its remaining $1 allowance before the explicit send, Human closure and fixed writing delivery. HF $3 / LLM $1 remain authorized; Jobs rotation is deferred. No duplicate paid Run is implied.
+- Current phase: Phase 5 source preparation reached a native pending evidence-landscape Human checkpoint. Three selected sources completed all seven processing stages; the six-unit map is eligible for Human review, without a quality/novelty endorsement or accepted need/N7. Candidate ffb4d4b4 remains fixed; named-local still runs a3d17f16 with capabilities off.
+- Next step: Present artifacts/phase5c-evidence-landscape-review.md and record only the user's exact snapshot-bound decision. Then continue the canonical source-quality/readiness checks and need/N7/promotion/PI acceptance, qualify ffb4d4b4 deployment/current-source recovery, and complete T-154’s bounded HF path. After qualified EF results, freeze actual ResultAnalysis input and qualify the remaining LLM allowance before its explicit send and fixed writing delivery. Cumulative caps remain HF $3 / LLM $1; four embedding requests report $0.00908427, no generation. Jobs rotation is deferred.
 - Blocker: none
 
 ## Done when
