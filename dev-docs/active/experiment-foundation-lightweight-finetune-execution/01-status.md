@@ -5,8 +5,8 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5C readiness; isolated native-limit candidate ffb4d4b4 is fixed after offline checks. Named-local remains a3d17f16, capabilities off; real canary acceptance remains open.
-- Next step: Complete the independent AG News source and exact N7/PI/Human acceptance. Qualify ffb4d4b4 paired deployment/current-source recovery, then issue the $3 HF envelope and enable only its bounded run/drain scope. After EF seals qualified results, T-156 freezes the actual interpretation input and qualifies the remaining $1 before ResultAnalysis; that later check does not gate the first HF Job. All capabilities are still off. Jobs rotation is deferred by the user.
+- Current phase: Phase 5C source preparation reached the pending native evidence-landscape Human checkpoint recorded by T-156. Candidate ffb4d4b4 remains fixed; named-local still runs a3d17f16, capabilities off. Real canary acceptance remains open.
+- Next step: Consume the exact Human landscape decision and subsequent source-quality/need/N7/PI acceptance before hosted execution. Qualify ffb4d4b4 paired deployment/current-source recovery, issue the cumulative $3 HF envelope, then enable its bounded run/drain scope. T-156 qualifies actual interpretation input after EF results and before ResultAnalysis within the cumulative LLM $1 cap; source preparation already reports $0.00908427. No HF Job or generation was submitted. Jobs rotation remains deferred.
 - Blocker: none
 
 ## Done when
