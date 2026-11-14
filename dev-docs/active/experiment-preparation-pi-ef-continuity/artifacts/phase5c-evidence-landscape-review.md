@@ -1,6 +1,6 @@
 # Phase 5C 证据图景审阅
 
-这份材料是规范 API 审阅包的人类可读摘要，用于本次明确的 Human 决定。产品回读仍是权威；本文不代替接受记录。状态：**等待用户决定，未写入 Human 接受**。
+这份材料是规范 API 审阅包的人类可读摘要，用于本次明确的 Human 决定。产品回读仍是权威；本文不代替接受记录。状态：**用户已明确接受当前证据图景及列明限制**，原生 decision `research_checkpoint_decision_747ddd00-ab30-4e23-a46d-86cba8d4142b` / Human authority `human_decision_6685f049-668b-48d5-8a89-2b13088c50f2` 已回读通过；接受范围仅为本页原快照。
 
 ## 本次需要接受什么
 
@@ -21,16 +21,16 @@
 - 模型/数据/代码版本与 seed 固定。拟比较未适配 Instruct 与 LoRA r8，总计 2,000 train / 1,000 test，seed 42；差值为 LoRA 减基线，阈值为 ±20,000 ppm。这些是已选工程协议，不能写成论文推出的参数或统计显著性。
 - 单 seed、缩小样本、无 full-finetuning 对照；不支持泛化、跨 seed 稳健性、参数效率最优、延迟或成本效益结论。AG News 是否进入模型上游训练未获证明。
 - Qwen 去污染段落的解析存在截断，未使用或重构缺失公式。三篇 rights_class 保持 UNKNOWN；保留引用、仅限既定研究使用，不据此授予原文或数据分发权。
-- 七阶段处理及索引成功不等于文献质量得到 Human 背书，也不等于 canonical retrieval-ready 已通过。本次没有伪造质量评分、接受风险或 Human 状态；后续消费者仍须经过原就绪门。
+- 七阶段处理及索引成功不等于文献质量得到 Human 背书，也不等于 canonical retrieval-ready 已通过。本次依据真实用户决定记录景观接受，没有根据处理成功伪造文献质量评分；后续消费者仍须经过原就绪门。
 
 ## 产品回读与精确接受目标
 
 - API baseline：named-local `a3d17f16`。来源 API/处理实现与后续候选 `ffb4d4b4` 相同；`ffb4d4b4` 仍是唯一拟用于真实 HF/ResultAnalysis 的候选，尚未部署。
 - TitleCard：`title_card_a2d5cbd3-7b73-4fa1-8853-14941bc49cf1`。
 - EvidenceMap：`evidence_map_2635d9bf-c799-4e3f-b2e0-be61c6239e90`，版本 `t154-agnews-primary-landscape-v1`。
-- Checkpoint：`research_checkpoint_5499d0c0-6ea5-4ea2-96e5-659c27550fa3`；policy `eligible_for_human_review`，policy issues 0，open objections 0；decision 为空。
+- Checkpoint：`research_checkpoint_5499d0c0-6ea5-4ea2-96e5-659c27550fa3`；policy `eligible_for_human_review`，policy issues 0，open objections 0；已记录 `advance`。
 - target_snapshot_hash：`a59a4a8a61bc2f62c0f122cf26956ec26a8f186526bff361ac2e09bbe70fa029`。
 - packet_hash：`bc2e45cff341d6f5dcc4c6add76228eeca2341e1dad04332454330f0557f7b27`。
 - 规范读取：`GET /topic-selection/checkpoints/research_checkpoint_5499d0c0-6ea5-4ea2-96e5-659c27550fa3/packet`。若 hash/currentness 变化，须重新展示本材料，不沿用旧决定。
 
-本次不发送 decisions 请求。收到用户具体决定后，才使用其确认的精确 snapshot 和限制记录原 Human 接受；hold/补充要求同样留在原边界。当前 HF 费用为 0，LLM 累计遥测估算 $0.00908427（4 次 embedding、69,879 input tokens、0 次重试；非账单）；ResultAnalysis 为 0。总上限保持 HF $3 / LLM $1。本轮来源处理的 $0.15 保守预留继续保留到费用核对，后续 LLM 发送前可用上界暂按 $0.84999623 核算，不直接按遥测释放全部额度。
+用户明确回答“接受当前证据图景及列明限制”后，已对同一精确 snapshot 发送一次 decisions 请求并回读 `advance`。该决定未代替后续研究需要、N7、promotion、PI 设计或结论接受。当前 HF 费用为 0，LLM 累计遥测估算 $0.00908427（4 次 embedding、69,879 input tokens、0 次重试；非账单）；ResultAnalysis 为 0。总上限保持 HF $3 / LLM $1。本轮来源处理的 $0.15 保守预留继续保留到费用核对，后续 LLM 发送前可用上界暂按 $0.84999623 核算，不直接按遥测释放全部额度。

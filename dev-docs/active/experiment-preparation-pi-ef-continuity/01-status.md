@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5 source preparation reached a native pending evidence-landscape Human checkpoint. Three selected sources completed all seven processing stages; the six-unit map is eligible for Human review, without a quality/novelty endorsement or accepted need/N7. Candidate ffb4d4b4 remains fixed; named-local still runs a3d17f16 with capabilities off.
-- Next step: Present artifacts/phase5c-evidence-landscape-review.md and record only the user's exact snapshot-bound decision. Then continue the canonical source-quality/readiness checks and need/N7/promotion/PI acceptance, qualify ffb4d4b4 deployment/current-source recovery, and complete T-154’s bounded HF path. After qualified EF results, freeze actual ResultAnalysis input and qualify the remaining LLM allowance before its explicit send and fixed writing delivery. Cumulative caps remain HF $3 / LLM $1; four embedding requests report $0.00908427, no generation. Jobs rotation is deferred.
+- Current phase: Phase 5 evidence landscape is explicitly Human-accepted at its original snapshot. One project-specific measurement-gap candidate passed deterministic readiness and has a pending native gap-selection Human packet; the need itself and N7 are not accepted. Candidate ffb4d4b4 remains fixed; named-local still runs a3d17f16 with capabilities off.
+- Next step: Present artifacts/phase5c-need-gap-review.md and record only the user's exact need/gap decision through the full native confirmation contract. Then prepare the v1b constraint/slice/question authorities and their required Human decisions, retaining original source-quality/readiness gates. Qualify ffb4d4b4 deployment/current-source recovery before T-154’s bounded HF path; qualify actual LLM input after EF results and before interpretation. HF $3 / LLM $1 remain the cumulative caps; reported LLM usage stays $0.00908427 and the $0.15 preparation reserve remains held. Jobs rotation is deferred.
 - Blocker: none
 
 ## Done when
