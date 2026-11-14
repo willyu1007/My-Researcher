@@ -6,7 +6,7 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 ## Progress
 - State: in-progress
 - Current phase: Phase 5C landscape, Need, N5 slice and exact N7 question/evaluation are Human-accepted in T-156’s AG News line. Native N8 requires bounded review; value/promotion and accepted PI preparation remain open. Candidate adcdb4b5 is fixed on ffb4d4b4; named-local still runs a3d17f16, capabilities off. Real canary acceptance remains open.
-- Next step: T-156’s approved minimal N7 HTTP bridge passed offline and is pinned at adcdb4b5. Qualify its capability-off paired deployment, then consume native bounded value-review recovery and later source-quality/promotion/PI preparation. Qualify current-source recovery, issue the cumulative $3 HF envelope and enable the bounded run/drain scope. Actual LLM input qualification follows EF results, before interpretation within cumulative $1; reported usage $0.00908427 and $0.15 reserve remain held. No new provider model call or deployment. Jobs rotation is deferred.
+- Next step: T-156’s approved minimal N7 HTTP bridge passed offline and is pinned at adcdb4b5. Await the exact a3d17f16 → adcdb4b5 capability-off switch decision, qualify paired deployment, then consume native bounded value-review recovery and later source-quality/promotion/PI preparation. Qualify current-source recovery, issue the cumulative $3 HF envelope and enable the bounded run/drain scope. Actual LLM input qualification follows EF results, before interpretation within cumulative $1; reported usage $0.00908427 and $0.15 reserve remain held. No new provider model call or deployment. Jobs rotation is deferred.
 - Blocker: none
 
 ## Done when
