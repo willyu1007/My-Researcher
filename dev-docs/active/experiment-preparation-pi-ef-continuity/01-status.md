@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5 readiness. T-154 deployed the shared a3d17f16 runtime and all four migrations with capabilities off. T-156 continuity and integrated acceptance remain open.
-- Next step: Finish pinned HF materials and the accepted business scope. Consume T-154's deployment evidence at a3d17f16 and await its real canary qualification. Obtain authorization for T-156 continuity capability/recovery checks and the later real HF/LLM path. Implementation authorization remains through phase 4, with shared deployment performed under the user's T-154 Phase 5B authorization.
+- Current phase: Phase 5 readiness at named-local a3d17f16. Real integrated acceptance is authorized, but the fresh AG News source and enforceable LLM cost bound are not ready; continuity and fixed writing acceptance remain open.
+- Next step: Resume the independent draft TitleCard/TopicSeed recorded in verification; prepare a truthful source basket and complete native need/N7/promotion/PI design acceptance. Implement and offline-verify the user-approved native output-limit/cost preflight on an isolated a3d17f16 base, then re-pin the candidate. Then qualify continuity/preparation, consume T-154’s original real-canary result and deliver the fixed writing packet. User permits real integration, HF $3 / LLM $1; Jobs rotation is deferred. No duplicate paid Run is implied.
 - Blocker: none
 
 ## Done when

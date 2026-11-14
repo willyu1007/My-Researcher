@@ -18,7 +18,7 @@
 - 复用 EF 的资产、readiness、ExecutionBundle、Run/Attempt、科学验证与既有 relay，以及 PI 的 Evidence Trust Gateway、Closure、Packet、Claim/Dossier；不建立竞争权威。
 - 两单元为首期受支持范围，不作为所有科学实验的通用限制；更多单元另行收敛范围。
 - T-154 的 `real-canary-acceptance` 和 `named-local-deploy-confirmation` 由 T-154 唯一持有；本任务的本地开发无需等待它们，Phase 5 真实综合验收依赖其通过。
-- 原 HF 调用所需账户材料、预算和 named-local 开关授权沿用 T-154 的要求；当前请求不扩展其 `through phase 4` 授权。
+- 原 HF 调用所需账户材料、预算和 named-local 能力沿用 T-154 的约束。2026-11-14 用户授权真实综合验收，固定本次 HF 累计 $3 / LLM 累计 $1，并要求先做功能闭环、暂缓 Jobs token 轮换；不将该授权推断为具体研究接受或候选补丁已获确认。
 - named-local 是既有目标环境；本任务的可运行验证及部署确认不得以“以后环境”名义跳过。任何数据库操作遵循仓库迁移规则及 named-local PostgreSQL 17.x 前提。
 - 已确认归入 F-001 / M-001，与 T-043、T-154 一致；通过治理工具更新投影。
 
@@ -61,7 +61,7 @@
 | Task | Relationship from this task | Owned boundary / exchanged contract | Coordination condition |
 |---|---|---|---|
 | T-043 | derived-from (child) | 父任务保留 EF 总边界；本任务负责本次准备与 PI 衔接切片 | 同步父任务的子任务关系，不从历史 V1 概念表直接开工。 |
-| T-154 | sibling; depends-on for Phase 5 | T-154 负责 HF 执行核心、原有 `real-canary-acceptance` 与 `named-local-deploy-confirmation`；本任务负责新增准备、继续、PI 入口与写作交付 | Phase 5 使用两个原验收项在双 token 接线基线上的实际通过结果。T-154 先完成其离线凭据分流与恢复验收，再推进部署和真实验收。结果受新基线影响时由 T-154 重核；两任务可引用共同的底层证据，按各自通过标准记录。T-156 的真实链要求本次设计绑定及完整准备路径。 |
+| T-154 | sibling; supplies accepted preparation and depends-on for provider qualification | T-154 唯一负责原 `real-canary-acceptance` 与 `named-local-deploy-confirmation`；本任务负责接受的准备源、解释费用资格与固定写作交付 | a3d17f16 的 hosted intake 已强制本任务 continuity、completed preparation 和 confirmed N7 source；先建立合格输入，再由 T-154 记录其原验收结果，最后本任务完成固定交付。两任务可引用同一合格 Run/Invocation，各自标准分别核对，避免循环等待或重复付费；不转移验收 owner。 |
 | T-136 | derived-from (archived) | EF 科学验证 → 可信 REU → Closure → Packet/Claim/Dossier 的既有权威边界 | 保留事实、解释和主张的分工；受影响的历史说明在实施阶段标注适用边界。 |
 | T-139 | follow-up (archived) | 既有 owner-root 科学继续入口及其显式受限边界 | 扩展现有入口；旧 D-19/PAI 判断和未组合阶段在本任务实现并验证后再更新为已取代。 |
 | T-158 | sibling; supplies contracts to later unified UI | T-156 提供准备/接续、只读状态、固定交付及追溯 API；统一 UI 的布局、接入、mock 和客户端验收不属本任务 | 统一 UI 规划须将对旧 `pi-writing-client-walk` 的依赖改为本任务的后端/API 交付，并在自己的验收中接入客户端范围；实际接管以其记录为准。本轮不修改对方并行草稿，不声称客户端通过或已完成接管；T-156 不反向等待 UI。 |
@@ -145,19 +145,20 @@
 - Outcome: 在 named-local 通过规范 HTTP 完成一条从已接受设计到固定 WritingEntryPacket 的真实 HF 路径，验证恢复和部署配对，收口 A7/A8。范围限定 AG News base/LoRA 两格与现有后端/API。
 - 5A — 就绪核对：固定候选 commit、目标环境和验收业务起点。逐项核对 T-154 两项证据对候选版本的适用性，以及 HF 账户、材料、预算、部署清单与恢复方案。产出可审阅的执行条件和待补项。
 - 5B — named-local 配对部署：取得目标环境变更授权后，确认 PostgreSQL 17.x、pgvector、数据库身份、备份和迁移状态。配对后端、shared/API、两项 receipt 迁移、运行配置、`.ai/llm` 和版本化模板，回读实际运行进程和加载配置。部署确认同时要求验证历史读取与关停边界。
-- 5C — 真实链路与恢复：完成 5B 配对部署后，待 T-154 两项实际通过且适用于候选版本，且取得 T-156 真实执行授权，再完成一条两格 HF 路径和一次显式 ResultAnalysis。首选在 HF Job 外部 ID 已落库、作业尚未结束时受控重启后端，恢复原 Attempt/Job 并继续收集。交付后重放原命令并核对 JSON/CSV 和调用计数。验收收口时同步 T-043 的相关事实。
+- 5C — 真实链路与恢复：真实综合验收已获授权；先建立独立 AG News 的真实来源/接受链及本任务的 continuity/preparation 输入，不等待 T-154 完成后才创建其必需来源。T-154 随后验证原供应商/Claim-Dossier 项；本任务消费其适用结果并完成固定 WritingEntryPacket，尽量复用同一条合格两格 Run 和一次显式 ResultAnalysis。首选在 HF Job 外部 ID 已落库、作业尚未结束时重启，恢复原 Attempt/Job；交付后重放原命令并核对 JSON/CSV 与实际调用计数。验收收口再同步 T-043。
+- 5C 费用前置 — `llm-acceptance-cost-bound`：a3d17f16 只有抽象 output_budget，没有传入原生输出 token 上限，不能证明本次累计 $1。用户已确认的最小补齐是在现有 OpenAI override 类型/schema/允许字段及 `.ai/llm/paper-implementation` 配置中支持明确 `max_output_tokens`，固定 8,192；不新建全局费用系统。以冻结输入的保守 token 上界、执行时报价和已发生 embedding 费用证明一次请求最坏成本低于剩余额度，保留现有一次发送 fence；未知报价/超界/歧义不发送或不补发。先审阅配置影响并固定新候选，再做离线 wire/拒绝核对及真实解释。用户已明确同意最小补齐并重新固定候选；本检查点记录批准，尚未改代码或切换候选。
 - Dependencies: Phase 4 已通过。T-154 独立持有 `real-canary-acceptance` 和 `named-local-deploy-confirmation`，结果受候选变更影响时由 T-154 补证。共用部署窗口或底层记录时分别确认各项事实。T-156 的真实链从本次接受的设计绑定开始。环境变更、开关、HF 和 LLM 费用按各自授权执行。
 - Exit criteria: 两个 T-156 验收项均通过。固定交付的每个数字可回溯到合格 Result、协议和原始 HF 输出身份。重启、查询及重放保持原身份与交付，零新增外部调用或重复 canonical 证据。执行状态、协议资格和结论分别记录。负结果或不确定结果可通过链路验收，前提是原科学及写作门均满足。
-- Verification: `integrated-hf-preparation-to-writing`、`named-local-continuity-deploy-confirmation`，以及上述 T-154 依赖。
-- Recovery: 先关新增 intake/continuity，保持历史读回及现有取消、收集、结算和 relay。已有作业和命令按原 owner 恢复到终态，保留迁移和证据。
+- Verification: `llm-acceptance-cost-bound`、`integrated-hf-preparation-to-writing`、`named-local-continuity-deploy-confirmation`，以及上述 T-154 依赖。
+- Recovery: 先关新增 intake；continuity 关闭会使尚未首次发送的 submit 在源门失败，不能把它视为可恢复暂停。已发送作业保留 control/background、必要科学封存、reader 和秘密引用，继续发现/取消/收集/结算与 relay，终态后再停止 worker。保留迁移和证据。
 
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: through phase 4
+- Authorized boundary: through phase 5 real integrated acceptance, HF $3 / LLM $1 total; a3d17f16 remains deployed
 - [x] Decisions: 用户明确当前不做 UI、后续统一设计；T-156 按后端/API、固定交付和来源链收敛，真实运行/目标环境仍属 Phase 5。
-- [x] Design: 只读查询与有副作用命令分离，复用原生 owner/回执、固定写作包和 observation/comparison fact；不需要当前任务的 UI/mock 或新工作流权威。
-- [x] Route: Phase 3 已完成；Phase 4 按 4A 契约/只读追溯、4B 固定交付、4C API 集成/恢复推进；Phase 5 的 5A/5B/5C 已确认。实际执行仍取决于分段前置条件和另行授权。
+- [x] Design: 原 owner/回执与固定写作契约保持；用户确认最小 native 输出限制及费用预检，先在隔离 a3 基线验证再固定候选。实现与实际费用资格仍由本阶段检查证明。
+- [x] Route: 先做独立于研究源的最小费用补齐；再完成 AG News 的真实 Human/N7/PI 接受及 preparation，按实际 hosted gate 衔接 T-154 验收和本任务交付。缺源/缺费用资格时不产生真实提交。
 - [x] Verification: 新 `pi-writing-api-delivery` 的受控 HTTP/native PostgreSQL 验证已通过；T-154 原真实验收保持唯一 owner。旧 UI 走查未通过，也不作为本任务前置。
 
 ## Risks and recovery
@@ -168,10 +169,10 @@
 | 预览和实际执行漂移 | 来源、资产、协议、参数或预算与接受快照不符 | 消费时核对 exact 引用；实质变化重新审阅 | 保留历史版本，拒绝开始新运行。 |
 | 恢复导致重复云创建或 LLM 费用 | 相同业务请求产生额外外部调用 | 复用既有去重、持久化完成记录与预算边界 | 停止新增效果，先核对现有作业/调用，不盲目重试。 |
 | 协议通过被解释为论文结论成立 | 样例主张或统计边界被扩大 | 分离来源、规则验证和研究解释；保留所有出口与限制 | 阻断 Claim/Dossier 就绪，回到解释审阅。 |
-| 两任务相互等待或重复验收 | T-154 原有验收被改为依赖本任务，或同一开放项出现两位 owner | T-154 仍可沿原 API 独立验收；本任务只在 Phase 5 依赖它 | 分别记录原能力与增量路径，重新核对候选基线。 |
+| 两任务相互等待或重复验收 | 混淆实际准备输入依赖与原验收 owner | hosted 源门要求本任务先提供合格 preparation；原供应商验收仍由 T-154 记录，再供本任务固定交付使用 | 复用同一合格运行证据，分别判定标准；不增加一次付费 Run 来人为分割任务。 |
 
 ## Phase closeout
 
 - Review: 检查用户路径、来源映射、跨事务恢复和费用/研究权威边界；只运行影响范围对应的检查。
 - Record update: 状态、当前阶段、架构、验证结果与基线、T-043/T-154 交换边界同步更新；历史未实现边界只有在实现并验证后才标注被取代。
-- Checkpoint: Phase 4 的 `pi-writing-api-delivery` 已通过。2026-11-04 用户确认 Phase 5 规划并授权提交文档。实施授权为 through phase 4。下一步为 5A 就绪核对，T-154 两项验收仍待实际通过，部署和真实调用尚未获本轮授权。
+- Checkpoint: Phase 4 的 `pi-writing-api-delivery` 已通过，共享 a3d17f16 关闭能力部署亦有 T-154 证据。2026-11-14 已获真实综合验收及 HF $3 / LLM $1 授权；本轮补齐只读材料与 draft 研究起点。实际 hosted 来源和 LLM 费用前置仍未满足，无真实 HF/ResultAnalysis 或能力启用。用户已批准隔离的最小费用补齐及重新固定候选，下一个检查点先验证该补齐并继续新的来源链，不把授权或草稿记成验收通过。

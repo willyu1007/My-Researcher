@@ -179,8 +179,12 @@ Environment closeout: verified the owned container label/nonce and live database
 
 ## Outstanding verification
 
-- `integrated-hf-preparation-to-writing` — Phase 5，A7；证明 named-local 的新增准备/接续 API 链以真实 HF 结果到固定 WritingEntryPacket，可完整回溯接受设计与封存输出，并完成增量重放和决定性恢复。Evidence: 后端/契约/配置基线、用户/项目/Run/结果/交付身份、实际 HTTP 与 provider/数据库记录；不要求正向研究结果，也不声称客户端通过。Condition: T-154 原两个验收项已实际通过并适用于候选基线、Phase 4 完成、本任务真实运行/费用及 named-local 授权和 HF 材料具备；不等待统一 UI。Owner: T-156；原 HF 供应商验证只依赖 T-154，不重复持有。
+- `integrated-hf-preparation-to-writing` — Phase 5，A7；证明 named-local 的新增准备/接续 API 链以真实 HF 结果到固定 WritingEntryPacket，可完整回溯接受设计与封存输出，并完成增量重放和决定性恢复。Evidence: 后端/契约/配置基线、用户/项目/Run/结果/交付身份、实际 HTTP 与 provider/数据库记录；不要求正向研究结果，也不声称客户端通过。Condition: Phase 4 完成、接受的独立研究源/准备具备、`llm-acceptance-cost-bound` 通过；T-154 先在本任务提供的准备输入上验证并记录其原验收，再消费适用结果完成固定交付。2026-11-14 本次真实综合验收已授权，仍不等待统一 UI。Owner: T-156；原 HF 供应商验证只依赖 T-154，不重复持有。
 - `named-local-continuity-deploy-confirmation` — Phase 5，A7/A8；确认本任务新增后端/shared/HTTP、配置与必要迁移在 named-local 配对部署，验证恢复/关停；不重复 T-154 的原部署项。Evidence: candidate HEAD、契约/配置/schema 配对及回滚边界；Condition: 实施完成并取得 named-local 部署授权后在既有环境执行，不要求新 UI；Owner: T-156。当前没有后续任务接管，本项在本任务完成前必须关闭。
+
+- `llm-acceptance-cost-bound` — Phase 5C，owner T-156。证明实际 ResultAnalysis wire 有原生输出 token 上限，冻结输入的保守 token 上界及当前报价与已发生调用累计不超过用户 LLM $1 上限；保留 receipt 的一次发送/歧义不重发，不能用 timeout 或抽象 output_budget 代替金额依据。Evidence: 经确认的新候选/config hash、实际 wire 的离线核对、边界拒绝和实际 usage/费用资格。Condition: 用户已确认隔离的最小补齐及重新固定候选，先完成离线 wire/预算核对，再在真实解释前资格核验；当前 a3d17f16 未通过。T-154 原验收消费此结果，不转移其 provider 验收。
+
+用户在本次就绪核对后明确同意 `max_output_tokens=8192`、冻结输入/当前报价/剩余额度核对、保留一次发送与歧义不重发，并要求隔离于当前开发改动、离线验证后重新固定候选。该批准不构成 `llm-acceptance-cost-bound` 已通过。
 
 ## Phase 5 readiness record — updated 2026-11-14
 
@@ -188,20 +192,20 @@ The initial 5A review used `main@4591c1f7` with Phase 4 acceptance at `04740f25`
 
 | Check | Observed | Gap |
 |---|---|---|
-| T-154 dependency | `named-local-deploy-confirmation` passed at `a3d17f16` with HF capabilities/background work off. `real-canary-acceptance` remains open in T-154. | Consume its applicable deployment result and obtain live canary evidence before integrated acceptance. The real-run drain boundary and runtime/spending authorization remain to be qualified. |
+| T-154 dependency | Shared capability-off deployment passed at `a3d17f16`; original `real-canary-acceptance` remains T-154-owned. Its new readiness receipts qualify pins, scopes and idle census. | Hosted real intake requires T-156 continuity/completed preparation and a confirmed N7 source first; later consume T-154’s original acceptance for fixed delivery. Ownership is unchanged. |
 | Database | PostgreSQL 17.7 / pgvector 0.8.1, `postgres.my_researcher_dev`. All 86 migrations are applied, including both T-156 receipts. T-154 verified preserved historical data, empty new tables and an empty candidate schema diff. Its pre-deployment backup/restore evidence is in `dc50de32`. | T-156 retains its continuity/recovery confirmation. The backup is the 82-migration rollback baseline and must be assessed against subsequent data changes before use. |
-| Runtime configuration | Candidate `a3d17f16` is healthy on loopback port 3000 and survived a graceful restart. All six repositories explicitly use Prisma. HF intake/control/authorization, simulation, continuity and background work are off. Shared/OpenAPI/LLM/template sources and generated Prisma client are paired. | Authorize and qualify the remaining T-156 capability/recovery behavior in this paired environment. Its deployment and integrated acceptance items stay open. |
-| HF access | HF namespace `WillYu1007`. Separate Jobs and Dataset writer file references are configured in the deployed private runtime environment with mode `0600`. No credential value was needed with capabilities off. HF billing previously showed USD 10. | Effective scopes, code mount, upload/readback and execution-time credit await T-154 real acceptance. Rotation of the exposed Jobs credential remains open before live use. |
-| Business scope | Aggregate read-back found four admitted Cycles under active projects. | Choose one eligible project/Cycle/assertion/design tuple, verify currentness and source binding, then obtain the applicable Human confirmation. |
+| Runtime configuration | Candidate `a3d17f16` is healthy on loopback port 3000 and survived a graceful restart. All six repositories explicitly use Prisma. HF intake/control/authorization, simulation, continuity and background work are off. Shared/OpenAPI/LLM/template sources and generated Prisma client are paired. | Real integrated acceptance is authorized; qualify the remaining T-156 capability/recovery behavior only after source/cost prerequisites hold in the paired environment. Its deployment and integrated acceptance items stay open. |
+| HF access | T-154 read-only checks on 2026-11-14 confirmed both token owners/scopes, private output Dataset, exact private code bytes, $10 current credit and zero listed Jobs. | User deferred Jobs rotation; keep existing reference. Actual mount/create/cancel/upload/collection still require T-154’s real check, with no Job submitted this round. |
+| Business scope | Recovered prior projects concern SciFact. User selected a separate fixed AG News/LoRA line; product APIs created/read back draft TitleCard `title_card_a2d5cbd3-7b73-4fa1-8853-14941bc49cf1` and TopicSeed `topic_seed_4fb518a4-9e07-45a7-b971-ce727abaf0ec`. | No accepted need/N7 checkpoint/promotion/PI project/Cycle/design exists for this new line yet. Complete source preparation and actual Human decisions; do not graft historical owners or seed accepted rows. |
 
 The candidate materials below separate repository facts from inputs that require a choice or external evidence.
 
 | Material | Read-only verification available | Input or authorization needed |
 |---|---|---|
-| Dataset and model | Templates name `fancyzhx/ag_news` and `Qwen/Qwen2.5-0.5B-Instruct`. Verify supplied pins and compute the train/test shard manifests from the pinned bytes. | Exact commits and agreed data-use policy. If pins or bytes are sourced externally, verify them within the permitted access scope. |
-| Code and container | Workload and authority files are versioned in the candidate. Compare the published code commit with those files and check the image digest and platform. Local `requirements.lock` SHA-256 matches the bundle at `fb71bcc0e6cd683c147b48302abf011e9eaa0c53c4a361345efb0676f860d205`. | Private model repo `WillYu1007/my-researcher-canary-code` published the three workload files under `workloads/hf-ag-news-lora-canary/` at `d012c5f361df33b19832b968c6798895a910a259`. Reconcile its bytes with the selected source baseline and pin the compatible image digest. |
+| Dataset and model | T-154 records AG News pin `eb185aade064a813bc0b7f42de02595523103ca4` with both actual shard byte hashes; Qwen pin `7ae557604adf67be50417f59c2c2f167def9a775` is public/ungated. | Include these in the exact accepted design/preview; source-terms policy remains research/non-commercial, aggregate output only, with `unknown` license metadata recorded truthfully. Model bytes were not independently hashed this round. |
+| Code and container | Workload and authority files are versioned in the candidate. Compare the published code commit with those files and check the image digest and platform. Local `requirements.lock` SHA-256 matches the bundle at `fb71bcc0e6cd683c147b48302abf011e9eaa0c53c4a361345efb0676f860d205`. | Private model repo `WillYu1007/my-researcher-canary-code` published the three workload files under `workloads/hf-ag-news-lora-canary/` at `d012c5f361df33b19832b968c6798895a910a259`. All three remote files match a3d17f16. Registry manifest/config verification pins the CUDA image to `sha256:c8268a92a69bd500f8be0e665b2630ee006dadaf7bfbc24249141b15ff622755`, Linux/amd64. Actual HF startup remains unqualified. |
 | Identity and output | T-154 implemented and offline-qualified separate Jobs and Dataset credential routing at `7c5fbcd5`. Candidate `a3d17f16` now carries that split and the independent references into named-local. | Private output Dataset `WillYu1007/my-researcher-canary-results` is configured. Live permission, private code mount, upload and exact readback remain T-154 prerequisites for integrated acceptance. |
-| Execution envelope | Checked-in WorkOrder suggests `t4-small` and 3,600 seconds. Use execution-time pricing to calculate the reservation and compare it with the ledger. | HF spending ceiling, allowed flavor, timeout, concurrency, expiry and separate authorization for the single real ResultAnalysis call. |
+| Execution envelope | Checked-in WorkOrder suggests `t4-small` and 3,600 seconds. Use execution-time pricing to calculate the reservation and compare it with the ledger. | User authorized HF cumulative $3 / LLM cumulative $1. Concrete project-scoped HF envelope is not issued. One bounded preliminary embedding request reports $0.00000377; real ResultAnalysis remains zero and needs `llm-acceptance-cost-bound`. |
 
 The named-local deployment checklist is ordered by dependency.
 
@@ -210,11 +214,11 @@ The named-local deployment checklist is ordered by dependency.
 3. Pair backend/shared/OpenAPI, generated Prisma client, `.ai/llm` and authority templates. Verify the running process and effective settings. Check the v2 cutover, admission, asset authoring, closure, scientific validation, standing authorization, continuity, and HF intake/control-drain dependencies against `env/contract.yaml` and runtime composition. Record effective values before and after any authorized flag change.
 4. Verify historical and scoped reads, approved shutdown behavior, and the recovery path. Preserve readers, existing reservations and control/relay processing until committed work is terminal.
 
-T-154 completed the shared migrations, source/configuration pairing, historical reads and graceful restart with capabilities off. Remaining T-156 capability/recovery verification needs its own authorization. For 5C both T-154 evidence items must apply and the user must authorize real HF and LLM execution. Both T-156 acceptance items remain open.
+T-154 completed shared migrations, paired deployment and capability-off recovery. The user now authorizes real integration within HF $3 / LLM $1, while exact source acceptance and cost qualification remain prerequisites. All background/capability switches stay off. Its census finds both outboxes and provider commands terminal, no runnable literature work and no preparation/finalization backlog; repeat it immediately before enabling global workers. Close intake first on stop and retain control/relay, scientific sealing and required credentials until existing jobs settle. Both T-156 acceptance items remain open.
 
 ## Phase 5 acceptance and evidence plan
 
-用户于 2026-11-04 确认 5A/5B/5C 路线及 T-154 归属，授权提交规划。以下是验收条件，当前两个 T-156 验收项均开放。
+用户于 2026-11-04 确认 5A/5B/5C 路线及 T-154 归属，2026-11-14 授权真实综合验收及 HF $3 / LLM $1 总上限。两项原 T-156 验收和新增费用资格检查均开放；草稿研究起点不等于 Human 接受。
 
 | 边界 | 进入条件与通过证据 |
 |---|---|
@@ -243,12 +247,12 @@ T-154 completed the shared migrations, source/configuration pairing, historical 
 
 ## Deployment changes
 
-- 当前实现检查点：准备、确定性收尾、显式 invocation、handoff reader/actions 和原 Closure/Packet 恢复已实现并与 shared/HTTP 配对。2026-11-14 T-154 以关闭能力的方式部署共享候选 `a3d17f16`，continuity 功能与本任务的恢复验收仍待授权核对。
+- 当前实现检查点：准备、确定性收尾、显式 invocation、handoff reader/actions 和原 Closure/Packet 恢复已实现并与 shared/HTTP 配对。2026-11-14 T-154 部署关闭能力的共享候选 `a3d17f16`；真实综合验收随后获授权，continuity/恢复仍待源和费用前置满足后核对。
 - Phase 4 已实现只读 scientific-state、固定 writing packet/JSON/CSV 及配对 shared/OpenAPI；科学快照复用现有 packetPayload，无新迁移、开关或秘密。部署 reader/shared/HTTP 必须配对，仍由 `named-local-continuity-deploy-confirmation` 持有，不把隔离 API 验收算作 named-local 部署。本任务不变更 UI，也不把桌面构建或统一 UI 就绪作为部署前置。
 - 目标环境为 named-local；`named-local-continuity-deploy-confirmation` 由 T-156 持有。Phase 2 migration `20261102090000_add_experiment_preparation_receipt` 与 Phase 3 migration `20261102140000_add_scientific_interpretation_invocation_receipt` 均已在 2026-11-14 的 T-154 部署窗口应用。Prisma diff 为空，新 receipt 表为空，无初始化数据。配对客户端与源码属于候选 `a3d17f16`，本任务的 capability/recovery 验收仍开放。
 - 新能力使用默认关闭的 `PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED`；启用需新表、durable PI/EF composition 、v2 cutover/admission/asset-authoring 配对；实际执行另受既有 HF intake/control/authorization 能力约束。它不替代 HF/LLM 费用授权；无新秘密注入路径，复用 T-154 既有引用。
 - 新 WorkOrder optional preparation binding 与 shared schemas/hash、snapshot readers、OpenAPI 与实际 API 消费者配对发布；统一 UI 后续按契约接入；旧无 binding 请求 hash 不变。新记录落库后完整退回旧 reader 可能不兼容：回滚先关新组合能力，保留配对 reader 与 additive tables，不能删除已接受命令/证据。
 - 部署还须包含 `workloads/hf-ag-news-lora-canary/authority/` 版本化模板，准备 semantic hash 会阻断未经重审的 mapper/spec 变化；不单独更换旧 snapshot reader。
-- T-154 两个既有迁移、HF 凭据引用、输出 repo 与原 capability flags 的部署确认继续由 T-154 持有；当前不写秘密、不开户、不充值、不上传代码、不启用开关。
+- T-154 两个既有迁移、HF 凭据引用、输出 repo 与原 capability flags 的部署确认继续由 T-154 持有。本轮只新增 draft TitleCard/TopicSeed 及一次规范检索；没有修改秘密、充值、上传代码、启用开关或提交 HF Job。
 - Phase 3 已在既有 ResultAnalysis scientific runtime/gateway 接入 scoped 一次发送与恢复；生产 Prompt/模型路由不另设配置源，旧 feature 的重试/response policy 不整体更改。新旧 shared/HTTP reader 与 receipt migration 必须配对；开关关闭先停止新组合效果，保留已提交响应、历史 reader 与 relay/control。
 - 后续恢复/回滚要求：保留已存在的作业、预算、不可变结果和历史记录；停用新增自动推进不能剥夺既有取消/恢复能力。若需收窄或破坏性迁移，先重新对齐路线。
