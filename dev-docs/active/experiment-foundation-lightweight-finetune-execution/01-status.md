@@ -5,9 +5,9 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5C landscape, Need, N5 slice and exact N7 question/evaluation are Human-accepted in T-156’s AG News line. Native N8 requires bounded review; value/promotion and accepted PI preparation remain open. Candidate adcdb4b5 is fixed on ffb4d4b4; named-local still runs a3d17f16, capabilities off. Real canary acceptance remains open.
-- Next step: T-156’s approved minimal N7 HTTP bridge passed offline and is pinned at adcdb4b5. Await the exact a3d17f16 → adcdb4b5 capability-off switch decision, qualify paired deployment, then consume native bounded value-review recovery and later source-quality/promotion/PI preparation. Qualify current-source recovery, issue the cumulative $3 HF envelope and enable the bounded run/drain scope. Actual LLM input qualification follows EF results, before interpretation within cumulative $1; reported usage $0.00908427 and $0.15 reserve remain held. No new provider model call or deployment. Jobs rotation is deferred.
-- Blocker: none
+- Current phase: Phase 5C capability-off paired deployment passed for adcdb4b5 under the user's exact switch authorization. N7 readmission reached the original source gate and returned QUALITY_NOT_ACTIVE before new workflow effects; N8 bounded review was not submitted. Real canary acceptance remains open.
+- Next step: Consume T-156's source-quality recovery decision and later native N7/N8 recovery/promotion/PI preparation; no legacy Topic scope or fabricated quality score may substitute. Current-source backup/restore and the project-scoped $3 HF envelope remain required before live execution. Actual-input LLM qualification follows EF results, before interpretation within cumulative $1. Reported $0.00908427 and $0.15 reserve remain held. All relevant HF/continuity/autopull switches and background work remain off; Jobs rotation stays deferred.
+- Blocker: T-156 source-quality gate blocks native N7 readmission and accepted downstream preparation; T-154 provider acceptance remains dependent on that result.
 
 ## Done when
 - [ ] Real submissions are admitted only inside a standing authorization scoped to one user and one implementation project (USD spend ceiling, allowed flavors, max concurrency, max timeout, expiry, revocable); a submission outside it is refused before the HF token is read, and each submission reserves flavor price × timeout.
