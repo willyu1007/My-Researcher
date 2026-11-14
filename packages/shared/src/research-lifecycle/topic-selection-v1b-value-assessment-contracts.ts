@@ -265,6 +265,7 @@ export interface TopicSelectionTopicValueEvidenceRefRecord {
 }
 
 export interface TopicSelectionV1bPackageDraftInput {
+  value_admission?: N8ValueAdmissionProjectionV2;
   topic_value_assessment_ref: TopicSelectionFunctionalRef;
   value_reasoning_memo_ref: TopicSelectionFunctionalRef;
   value_disposition_decision_ref: TopicSelectionFunctionalRef;
@@ -697,108 +698,6 @@ export const topicSelectionTopicValueEvidenceRefRecordSchema = {
   },
 } as const;
 
-export const topicSelectionV1bPackageDraftInputSchema = {
-  type: 'object',
-  additionalProperties: true,
-  required: [
-    'topic_value_assessment_ref',
-    'value_reasoning_memo_ref',
-    'value_disposition_decision_ref',
-    'topic_question_ref',
-    'topic_question_contract_ref',
-    'answerability_plan_ref',
-    'research_slice_ref',
-    'validated_need_refs',
-    'evidence_refs',
-    'boundary_refs',
-    'assumption_refs',
-    'falsification_conditions',
-    'accepted_risk_refs',
-    'memory_suggestion_refs',
-    'recheck_request_refs',
-    'topic_value_assessment',
-    'value_reasoning_memo',
-    'value_disposition_decision',
-    'question_contract',
-    'answerability_plan',
-    'research_slice_snapshot',
-  ],
-  properties: {
-    topic_value_assessment_ref: topicSelectionFunctionalRefSchema,
-    value_reasoning_memo_ref: topicSelectionFunctionalRefSchema,
-    value_disposition_decision_ref: topicSelectionFunctionalRefSchema,
-    topic_question_ref: topicSelectionFunctionalRefSchema,
-    topic_question_contract_ref: topicSelectionFunctionalRefSchema,
-    answerability_plan_ref: topicSelectionFunctionalRefSchema,
-    research_slice_ref: topicSelectionFunctionalRefSchema,
-    validated_need_refs: functionalRefArray,
-    evidence_refs: { type: 'array', items: objectPayload },
-    boundary_refs: { type: 'array', items: objectPayload },
-    assumption_refs: { type: 'array', items: objectPayload },
-    falsification_conditions: { type: 'array', items: objectPayload },
-    accepted_risk_refs: functionalRefArray,
-    risk_finding_refs: functionalRefArray,
-    memory_suggestion_refs: functionalRefArray,
-    recheck_request_refs: functionalRefArray,
-    topic_value_assessment: topicSelectionTopicValueAssessmentRecordSchema,
-    value_reasoning_memo: topicSelectionValueReasoningMemoRecordSchema,
-    value_disposition_decision: objectPayload,
-    question_contract: objectPayload,
-    answerability_plan: objectPayload,
-    research_slice_snapshot: objectPayload,
-  },
-} as const;
-
-export const topicSelectionValueDispositionDecisionRecordSchema = {
-  type: 'object',
-  additionalProperties: false,
-  required: [
-    'value_disposition_decision_id',
-    'title_card_id',
-    'topic_value_assessment_id',
-    'topic_question_contract_id',
-    'value_reasoning_memo_id',
-    'decision',
-    'decided_by',
-    'decision_rationale',
-    'required_actions',
-    'blocking_contexts',
-    'accepted_risk_refs',
-    'blocker_refs',
-    'status',
-    'is_current',
-    'artifact_refs',
-    'created_at',
-  ],
-  properties: {
-    value_disposition_decision_id: stringId,
-    workspace_id: nullableStringId,
-    title_card_id: stringId,
-    topic_value_assessment_id: stringId,
-    topic_question_contract_id: stringId,
-    value_reasoning_memo_id: stringId,
-    decision: { enum: [...TOPIC_SELECTION_VALUE_DISPOSITIONS] },
-    decided_by: stringId,
-    decision_rationale: stringId,
-    required_actions: stringArray,
-    loopback_target_ref: nullableFunctionalRef,
-    blocking_contexts: objectArray,
-    accepted_risk_refs: functionalRefArray,
-    blocker_refs: functionalRefArray,
-    package_draft_input: { anyOf: [topicSelectionV1bPackageDraftInputSchema, { type: 'null' }] },
-    output_topic_package_id: nullableStringId,
-    status: { enum: [...TOPIC_SELECTION_VALUE_DISPOSITION_STATUSES] },
-    is_current: booleanValue,
-    input_snapshot_id: nullableStringId,
-    workflow_run_id: nullableStringId,
-    gate_result_id: nullableStringId,
-    transition_attempt_id: nullableStringId,
-    artifact_refs: functionalRefArray,
-    risk_finding_refs: functionalRefArray,
-    created_at: stringId,
-  },
-} as const;
-
 export const topicSelectionAssessTopicValueLlmOutputSchema = {
   type: 'object',
   additionalProperties: false,
@@ -882,7 +781,7 @@ export const topicSelectionAssessTopicValueLlmOutputSchema = {
   },
 } as const;
 
-/** Source preparation only. These contracts do not change the current N8/N9 admission. */
+/** The pending preparation remains immutable; issued projections require actual producer verification. */
 export const TOPIC_SELECTION_VALUE_ADMISSION_POLICY_V2 = 'topic-selection.value-admission@v2' as const;
 export const TOPIC_SELECTION_MATERIALITY_POLICY_V2 = 'topic-selection.material-risk.v2' as const;
 export const TOPIC_SELECTION_VALUE_DRAFT_V2 = 'TopicValueAssessmentDraft@v2' as const;
@@ -904,13 +803,11 @@ export type TopicSelectionValueRiskSourceReview = {
 export type TopicSelectionValueAssessmentDraftV2 = TopicSelectionAssessTopicValueLlmOutput & {
   risk_source_reviews: TopicSelectionValueRiskSourceReview[];
 };
-export interface N8ValueAdmissionProjectionV2 {
+export interface N8ValueAdmissionProjectionBaseV2 {
   schema_version: 'n8_value_admission_projection@v2';
   policy_version_id: typeof TOPIC_SELECTION_VALUE_ADMISSION_POLICY_V2;
   materiality_policy_version: typeof TOPIC_SELECTION_MATERIALITY_POLICY_V2;
   support_scope: 'phase8_a';
-  release_status: 'pairing_pending';
-  generation_qualified: false;
   contract_ref: TopicSelectionFunctionalRef;
   draft_ref: TopicSelectionFunctionalRef;
   draft_hash: string;
@@ -920,6 +817,15 @@ export interface N8ValueAdmissionProjectionV2 {
   source_hashes: Record<string, string>;
   risk_source_reviews_hash: string;
 }
+export type N8ValueAdmissionProjectionV2 = N8ValueAdmissionProjectionBaseV2 & (
+  | { release_status: 'pairing_pending'; generation_qualified: false; generation?: never }
+  | { release_status: 'action_review_required'; generation_qualified: true; generation: {
+      source_request_hash: string; semantic_artifact_hash: string;
+      provenance_class: 'runtime_verified' | 'debate_derived';
+      prompt_packet_hash: string; runtime_audit_ref: TopicSelectionFunctionalRef; runtime_audit_hash: string;
+      source_hashes_hash: string;
+    } }
+);
 export type N8ValueAdmissionBindingV2 = Pick<N8ValueAdmissionProjectionV2,
   'policy_version_id' | 'materiality_policy_version' | 'support_scope' | 'release_status'> & {
   schema_version: 'n8_value_admission_binding@v2'; projection_hash: string;
@@ -956,7 +862,7 @@ const valuePolicyProperties = {
   materiality_policy_version: { const: TOPIC_SELECTION_MATERIALITY_POLICY_V2 },
   support_scope: { const: 'phase8_a' }, release_status: { const: 'pairing_pending' },
 } as const;
-export const n8ValueAdmissionProjectionV2Schema = {
+const n8ValueAdmissionPendingProjectionV2Schema = {
   type: 'object', additionalProperties: false,
   required: ['schema_version', ...Object.keys(valuePolicyProperties), 'generation_qualified', 'contract_ref', 'draft_ref',
     'draft_hash', 'prompt_identity', 'n7_review', 'admissible_refs', 'source_hashes', 'risk_source_reviews_hash'],
@@ -975,9 +881,129 @@ export const n8ValueAdmissionProjectionV2Schema = {
     risk_source_reviews_hash: valueReviewHash,
   },
 } as const;
+export const n8ValueAdmissionProjectionV2Schema = { oneOf: [
+  n8ValueAdmissionPendingProjectionV2Schema,
+  { ...n8ValueAdmissionPendingProjectionV2Schema,
+    required: [...n8ValueAdmissionPendingProjectionV2Schema.required, 'generation'],
+    properties: { ...n8ValueAdmissionPendingProjectionV2Schema.properties,
+      release_status: { const: 'action_review_required' }, generation_qualified: { const: true },
+      generation: { type: 'object', additionalProperties: false,
+        required: ['source_request_hash', 'semantic_artifact_hash', 'provenance_class', 'prompt_packet_hash',
+          'runtime_audit_ref', 'runtime_audit_hash', 'source_hashes_hash'],
+        properties: { source_request_hash: valueReviewHash, semantic_artifact_hash: valueReviewHash,
+          provenance_class: { enum: ['runtime_verified', 'debate_derived'] }, prompt_packet_hash: valueReviewHash,
+          runtime_audit_ref: topicSelectionFunctionalRefSchema, runtime_audit_hash: valueReviewHash,
+          source_hashes_hash: valueReviewHash },
+      },
+    },
+  },
+] } as const;
 export const n8ValueAdmissionBindingV2Schema = {
   type: 'object', additionalProperties: false,
   required: ['schema_version', ...Object.keys(valuePolicyProperties), 'projection_hash'],
   properties: { schema_version: { const: 'n8_value_admission_binding@v2' }, ...valuePolicyProperties,
-    projection_hash: valueReviewHash },
+    release_status: { enum: ['pairing_pending', 'action_review_required'] }, projection_hash: valueReviewHash },
+} as const;
+
+export const topicSelectionV1bPackageDraftInputSchema = {
+  type: 'object',
+  additionalProperties: true,
+  required: [
+    'topic_value_assessment_ref',
+    'value_reasoning_memo_ref',
+    'value_disposition_decision_ref',
+    'topic_question_ref',
+    'topic_question_contract_ref',
+    'answerability_plan_ref',
+    'research_slice_ref',
+    'validated_need_refs',
+    'evidence_refs',
+    'boundary_refs',
+    'assumption_refs',
+    'falsification_conditions',
+    'accepted_risk_refs',
+    'memory_suggestion_refs',
+    'recheck_request_refs',
+    'topic_value_assessment',
+    'value_reasoning_memo',
+    'value_disposition_decision',
+    'question_contract',
+    'answerability_plan',
+    'research_slice_snapshot',
+  ],
+  properties: {
+    value_admission: n8ValueAdmissionProjectionV2Schema,
+    topic_value_assessment_ref: topicSelectionFunctionalRefSchema,
+    value_reasoning_memo_ref: topicSelectionFunctionalRefSchema,
+    value_disposition_decision_ref: topicSelectionFunctionalRefSchema,
+    topic_question_ref: topicSelectionFunctionalRefSchema,
+    topic_question_contract_ref: topicSelectionFunctionalRefSchema,
+    answerability_plan_ref: topicSelectionFunctionalRefSchema,
+    research_slice_ref: topicSelectionFunctionalRefSchema,
+    validated_need_refs: functionalRefArray,
+    evidence_refs: { type: 'array', items: objectPayload },
+    boundary_refs: { type: 'array', items: objectPayload },
+    assumption_refs: { type: 'array', items: objectPayload },
+    falsification_conditions: { type: 'array', items: objectPayload },
+    accepted_risk_refs: functionalRefArray,
+    risk_finding_refs: functionalRefArray,
+    memory_suggestion_refs: functionalRefArray,
+    recheck_request_refs: functionalRefArray,
+    topic_value_assessment: topicSelectionTopicValueAssessmentRecordSchema,
+    value_reasoning_memo: topicSelectionValueReasoningMemoRecordSchema,
+    value_disposition_decision: objectPayload,
+    question_contract: objectPayload,
+    answerability_plan: objectPayload,
+    research_slice_snapshot: objectPayload,
+  },
+} as const;
+
+export const topicSelectionValueDispositionDecisionRecordSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: [
+    'value_disposition_decision_id',
+    'title_card_id',
+    'topic_value_assessment_id',
+    'topic_question_contract_id',
+    'value_reasoning_memo_id',
+    'decision',
+    'decided_by',
+    'decision_rationale',
+    'required_actions',
+    'blocking_contexts',
+    'accepted_risk_refs',
+    'blocker_refs',
+    'status',
+    'is_current',
+    'artifact_refs',
+    'created_at',
+  ],
+  properties: {
+    value_disposition_decision_id: stringId,
+    workspace_id: nullableStringId,
+    title_card_id: stringId,
+    topic_value_assessment_id: stringId,
+    topic_question_contract_id: stringId,
+    value_reasoning_memo_id: stringId,
+    decision: { enum: [...TOPIC_SELECTION_VALUE_DISPOSITIONS] },
+    decided_by: stringId,
+    decision_rationale: stringId,
+    required_actions: stringArray,
+    loopback_target_ref: nullableFunctionalRef,
+    blocking_contexts: objectArray,
+    accepted_risk_refs: functionalRefArray,
+    blocker_refs: functionalRefArray,
+    package_draft_input: { anyOf: [topicSelectionV1bPackageDraftInputSchema, { type: 'null' }] },
+    output_topic_package_id: nullableStringId,
+    status: { enum: [...TOPIC_SELECTION_VALUE_DISPOSITION_STATUSES] },
+    is_current: booleanValue,
+    input_snapshot_id: nullableStringId,
+    workflow_run_id: nullableStringId,
+    gate_result_id: nullableStringId,
+    transition_attempt_id: nullableStringId,
+    artifact_refs: functionalRefArray,
+    risk_finding_refs: functionalRefArray,
+    created_at: stringId,
+  },
 } as const;

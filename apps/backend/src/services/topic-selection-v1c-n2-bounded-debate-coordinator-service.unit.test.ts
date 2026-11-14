@@ -1,3 +1,5 @@
+import { canonicalHash } from './topic-selection-v1b-harness-authority-hash.js';
+import { defaultLlmConfig } from './llm-config-loader.js';
 import { promotionDebateRoleOutputs as allRoleOutputs } from './test-fixtures/topic-selection-v1c-promotion-debate.fixture.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -295,7 +297,10 @@ test('CLI promotion Debate reads prior bodies and recovers all four turns after 
   t.after(() => runner.shutdown());
   const repository = new InMemoryTopicSelectionV1cPromotionGateRepository();
   const agentOrchestrator = new TopicSelectionAgentOrchestratorService({ controlPlane, modelProfileRegistry, codexCliRunner: runner, codexCliModelId: 'gpt-6-astra' });
-  const promotionInputService = new StubPromotionInputService(handoff);
+  let currentUnavailable = false;
+  const promotionInputService = { getPromotionInputHistoryHandoff: async () => handoff, getPromotionInputHandoff: async () => {
+    if (currentUnavailable) throw new Error('current value source unavailable'); return handoff;
+  } };
   const gateService = new TopicSelectionV1cPromotionGateService({ repository, promotionInputService, modelProfileRegistry });
   const coordinator = () => {
     const runtime = new TopicSelectionV1cN2BoundedDebateRuntimeService(controlPlane, { modelProfileRegistry, agentOrchestrator,
@@ -315,6 +320,20 @@ test('CLI promotion Debate reads prior bodies and recovers all four turns after 
   await assert.rejects(coordinator().createPromotionDecisionSupportFromBoundedDebate({ ...input, debate_role_outputs: outputs }), /external|supplied|CLI/i);
   await assert.rejects(coordinator().createPromotionDecisionSupportFromBoundedDebate({ ...input, policy_version_id: 'changed' }), /changed|different|drift/i);
   assert.equal(calls, 4);
+  const archived = defaultLlmConfig().getPrompt('topic-selection', 'topic-selection-v1c-promotion-support-bounded-micro-debate.history-v4');
+  const identityRuntime = new TopicSelectionV1cN2BoundedDebateRuntimeService(controlPlane, { modelProfileRegistry, agentOrchestrator });
+  const dossier = (await repository.findDossierById(recovered.promotion_dossier.promotion_dossier_id))!;
+  (dossier.dossier_payload.debate_execution as Record<string, unknown>).request_hash = canonicalHash({ ...input,
+    workspace_id: null, policy_version_id: null, created_by: 'system', operator_label: 'operator-supplied-bounded-debate', handoff,
+    cli_runtime: { ...identityRuntime.cliExecutionIdentity, prompt: { ...archived, id: 'topic-selection-v1c-promotion-support-bounded-micro-debate' } } });
+  (dossier.dossier_payload.support_policy as Record<string, unknown>).prompt_template_version = '4';
+  currentUnavailable = true;
+  assert.equal((await coordinator().createPromotionDecisionSupportFromBoundedDebate(input)).promotion_decision_support.promotion_decision_support_id,
+    recovered.promotion_decision_support.promotion_decision_support_id);
+  await assert.rejects(coordinator().createPromotionDecisionSupportFromBoundedDebate({ ...input, node_attempt_id: 'new-after-v4' }), /current value/);
+  await assert.rejects(gateService.createPromotionGateCheckFromSupport({ promotion_decision_support_id: recovered.promotion_decision_support.promotion_decision_support_id }), /current producer/);
+  assert.equal(calls, 4);
+  currentUnavailable = false;
   corruptRef = true;
   await assert.rejects(coordinator().createPromotionDecisionSupportFromBoundedDebate({ ...input, node_attempt_id: 'bad-first-role' }), /CLI reference/);
   assert.equal(calls, 5, 'Invalid first-role refs stop before paying for later roles.');

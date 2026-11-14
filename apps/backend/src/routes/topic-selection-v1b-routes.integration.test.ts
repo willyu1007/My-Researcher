@@ -759,6 +759,13 @@ function v1bHarnessN8ValueDraft(
   const payload = input.frozen_input.payload as unknown as TopicSelectionV1bN8HarnessFrozenInputPayload;
   const evidenceRef = payload.topic_question_contract_ref;
   return {
+    risk_source_reviews: [
+      { source_field: 'reviewer_objections' as const, exact_text: 'Provider canary behavior is outside this fixture run.' },
+      { source_field: 'risk_notes' as const, exact_text: 'Provider canary and output quality review remain downstream checks.' },
+      { source_field: 'reasoning_memo.reviewer_risks' as const, exact_text: 'The implementation needs downstream provider canary validation.' },
+      { source_field: 'reasoning_memo.top_objections' as const, exact_text: 'The fixture does not prove live provider quality.' },
+    ].map(item => ({ ...item, source_index: 0, classification: 'material_risk' as const,
+      rationale: 'Carry this exact controlled-fixture concern to downstream Human review.', refs: [evidenceRef] })),
     readiness_status: 'ready',
     strongest_claim_if_success: 'A harness-native topic-selection flow preserves replayable authority boundaries.',
     fallback_claim_if_success: 'Harness-level acceptance exposes route-only smoke gaps.',
@@ -822,7 +829,7 @@ async function v1bHarnessN9Request(
     'N8ToN9Handoff',
     'topic-selection.v1b.decide-value-disposition.v1',
     'n9',
-    'N8ToN9Handoff@v1',
+    'N8ToN9Handoff@v2',
     'topic_value_assessment',
     { n8_handoff_hash: n8Result.hashes.handoff_hash },
   );
@@ -840,7 +847,7 @@ async function v1bHarnessN10Request(
     'N9ToN10Handoff',
     'topic-selection.v1b.create-draft-topic-package.v1',
     'n10',
-    'N9ToN10Handoff@v1',
+    'N9ToN10Handoff@v2',
     'value_disposition_decision',
     { n9_handoff_hash: n9Result.hashes.handoff_hash },
   );
@@ -2005,7 +2012,8 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
   assert.ok(n6.handoff_ref, JSON.stringify(n6));
   assert.deepEqual({ ...await invokeV1bHarnessNode(app, n6Input), replay_provenance: null }, { ...n6, replay_provenance: null });
   assert.equal(calls, upstreamCalls + 5);
-  const n7 = await invokeV1bHarnessNode(app, await v1bHarnessN7Request(app, n6, suffix));
+  const n7Input = await v1bHarnessN7Request(app, n6, suffix);
+  const n7 = await invokeV1bHarnessNode(app, n7Input);
   const questionCheckpoint = await researchCheckpoint(app, bundle.title_card_id, 'question_contract');
   const questionPacket = await app.inject({
     method: 'GET', url: `/topic-selection/checkpoints/${questionCheckpoint.research_checkpoint_id}/packet`,
@@ -2203,6 +2211,47 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
   assert.deepEqual((await post('/topic-selection/v1c/downstream-feedback/normalize', feedbackInput)).json(), feedback);
   assert.equal(calls, upstreamCalls + 12); assert.equal(replies.length, 0);
   assert.equal(gateway.calls.length, 0);
+  // Actual buildApp coordinator's separately composed N8 bounded runtime, after N8→N7 feedback.
+  const boundedWorkflow = n7Input.workflow_run_id;
+  const forcedRequest = { ...n8Input, workflow_run_id: boundedWorkflow, node_attempt_id: `b4_force_${suffix}`,
+    operator_debate_request: { requested_by: 'controlled-researcher', reason: 'Review the value rationale through the native bounded path.' } };
+  replies.push(v1bHarnessN8ValueDraft(forcedRequest));
+  const forced = await invokeV1bHarnessNode(app, forcedRequest);
+  assert.equal(forced.route_decision, 'loopback', JSON.stringify(forced));
+  const feedbackArtifact = await getWorkflowHarnessArtifact(app, forced.authority_ref!);
+  const feedbackPayload = { ...n7Input.frozen_input.payload, input_mode: 'feedback_from_n8',
+    n8_feedback_ref: forced.authority_ref, n8_feedback_hash: sha256Text(stableStringify(feedbackArtifact)),
+    n8_feedback_payload_hash: sha256Text(stableStringify(feedbackArtifact.payload)) };
+  const feedbackN7Input = cli({ ...n7Input, node_attempt_id: `b4_readmit_${suffix}`, frozen_input: {
+    ...n7Input.frozen_input, frozen_input_hash: null,
+    source_refs: [...n7Input.frozen_input.source_refs, forced.authority_ref!], payload: feedbackPayload } });
+  const { frozen_input_hash: _feedbackHash, ...feedbackEnvelope } = feedbackN7Input.frozen_input;
+  feedbackN7Input.frozen_input.frozen_input_hash = sha256Text(stableStringify(feedbackEnvelope));
+  replies.push({ debate_level: 'compact_assessment_debate', recommended_profile_id: 'topic-selection.v1b.assess-topic-value.compact.v1',
+    high_value_signal_codes: [], risk_signal_codes: [], rationale: 'Controlled native bounded re-entry.' });
+  const readmitted = await invokeV1bHarnessNode(app, feedbackN7Input);
+  assert.equal(readmitted.route_decision, 'invoke_next', JSON.stringify(readmitted));
+  const callsBeforeBounded = calls;
+  for (const role_slot of ['n8_debate_assessor_draft', 'n8_debate_value_critic', 'n8_debate_assessor_repair', 'n8_debate_synthesizer_final']) {
+    replies.push(({ context_packet: context }: { context_packet: Record<string, unknown> }) => {
+      const review = context.n7_question_review as Record<string, unknown>;
+      assert.ok(review?.review_hash);
+      assert.equal((context.source_hashes as Record<string, string>).n7_question_review_hash, sha256Text(stableStringify(review)));
+      const draft = v1bHarnessN8ValueDraft({ ...n8Input, frozen_input: { ...n8Input.frozen_input,
+        payload: context.frozen_input_payload as Record<string, unknown> } });
+      return { schema_version: 'TopicSelectionV1bN8BoundedDebateRoleOutput@v2', role_slot,
+        ...(role_slot === 'n8_debate_value_critic' ? { critic_findings: [] } : { assessment_draft: draft,
+          ...(role_slot === 'n8_debate_assessor_draft' ? {} : { repair_actions: [] }) }) };
+    });
+  }
+  const boundedAdvance = (await post(`/topic-selection/v1b/workflow-runs/${boundedWorkflow}/advance`, {
+    run_mode: 'product', max_steps: 1, node_inputs: { [n8Input.node_id]: { debate: { kind: 'n8_bounded', execution_mode: 'codex_cli' } } },
+  }, 200)).json();
+  assert.equal(calls, callsBeforeBounded + 4, JSON.stringify(boundedAdvance));
+  assert.equal(boundedAdvance.steps[0]?.node_id, n8Input.node_id, JSON.stringify(boundedAdvance));
+  assert.ok(['admitted', 'admitted_with_warnings'].includes(boundedAdvance.steps[0]?.gate_status), JSON.stringify(boundedAdvance));
+  assert.equal(replies.length, 0);
+
   await post(`/topic-selection/checkpoints/${questionCheckpoint.research_checkpoint_id}/objections`, {
     objection_key: `receipt-source-blocked-${suffix}`, actor: human,
     confirmed_snapshot_hash: questionCheckpoint.target_snapshot_hash,

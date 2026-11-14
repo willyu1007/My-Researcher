@@ -1503,6 +1503,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const topicSelectionV1bTopicPackageService = new TopicSelectionV1bTopicPackageService({
     repository: topicSelectionV1bTopicPackageRepository,
     valueAssessmentRepository: topicSelectionV1bValueAssessmentRepository,
+    valueAdmissionOwner: input => topicSelectionV1bWorkflowHarnessService.assertValueAdmissionForPackage(input),
   });
   const topicSelectionV1bWorkflowHarnessService = new TopicSelectionV1bWorkflowHarnessService(
     topicSelectionControlPlaneService,
@@ -1539,7 +1540,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     }),
     n8BoundedDebateRuntime: new TopicSelectionV1bN8BoundedDebateRuntimeService(topicSelectionControlPlaneService, {
       agentOrchestrator: topicSelectionV1bAgentOrchestratorService,
-      resolveResearchContext: request => topicSelectionV1bWorkflowHarnessService.resolveCodexResearchContext(request),
+      resolveQuestionReview: request => topicSelectionV1bWorkflowHarnessService.resolveN8QuestionReview(request),
+      resolveResearchContext: request => topicSelectionV1bWorkflowHarnessService.resolveN8ResearchContext(request),
     }),
   });
   const topicSelectionV1bController = new TopicSelectionV1bController(
@@ -1556,6 +1558,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     repository: topicSelectionV1cPromotionInputRepository,
     topicPackageRepository: topicSelectionV1bTopicPackageRepository,
     checkpointControl: topicSelectionResearchCheckpointService,
+    valueAdmissionOwner: input => topicSelectionV1bWorkflowHarnessService.assertValueAdmissionForPackage(input),
   });
   const topicSelectionV1cCodexContext = new TopicSelectionV1cCodexContextService({
     controlPlane: topicSelectionControlPlaneService, acceptedRisks: topicSelectionRecheckRiskMemoryRepository,

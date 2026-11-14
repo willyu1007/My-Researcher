@@ -1069,7 +1069,7 @@ export class TopicSelectionProviderCanaryService {
       run_mode: this.canaryRunMode,
       profile_id: TOPIC_SELECTION_V1B_TOPIC_VALUE_ASSESSMENT_SINGLE_AGENT_PROFILE_ID,
       model_option_id: this.v1bN8ModelOptionId(providerId),
-      output_contract: 'TopicValueAssessmentDraft@v1',
+      output_contract: 'TopicValueAssessmentDraft@v2',
       prompt: {
         promptTemplateId: 'topic-selection-v1b-n8-provider-canary-live-required',
         version: 'v1',
@@ -1081,7 +1081,7 @@ export class TopicSelectionProviderCanaryService {
         {
           role: 'system',
           content:
-            'Return only JSON matching TopicValueAssessmentDraft@v1 for a v1b N8 provider live invocation canary.',
+            'Return only JSON matching TopicValueAssessmentDraft@v2 for a v1b N8 provider live invocation canary.',
         },
         {
           role: 'user',
@@ -1688,7 +1688,14 @@ export class TopicSelectionProviderCanaryService {
     const contractRef = this.ref('topic_question_contract', 'provider_canary_contract_001');
     const evidenceRef = this.ref('evidence_unit', 'provider_canary_evidence_001');
     return {
-      readiness_status: 'ready_with_accepted_risk',
+      risk_source_reviews: [
+      { source_field: 'reviewer_objections' as const, exact_text: 'Synthetic provider canary output is not business authority.' },
+      { source_field: 'risk_notes' as const, exact_text: 'Provider response reuse must remain null for this canary.' },
+      { source_field: 'reasoning_memo.reviewer_risks' as const, exact_text: 'Synthetic output does not prove topic quality.' },
+      { source_field: 'reasoning_memo.top_objections' as const, exact_text: 'Provider output may require normalization in full workflow runs.' },
+    ].map(item => ({ ...item, source_index: 0, classification: 'research_unknown' as const,
+      rationale: 'This synthetic probe has no scientific authority.', refs: [contractRef] })),
+    readiness_status: 'ready_with_accepted_risk',
       strongest_claim_if_success:
         'The shared runtime can keep N8 provider-required calls live while preserving prompt-cache provenance.',
       fallback_claim_if_success: 'The canary validates N8 provider transport and runtime provenance only.',

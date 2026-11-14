@@ -1,7 +1,8 @@
+import type { N8ValueAdmissionProjectionV2 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-value-assessment-contracts';
 import { stableStringify } from './literature-content-processing-utils.js';
 import { defaultLlmConfig } from './llm-config-loader.js';
 import { prepareValueAdmissionProjection, readTopicValueAssessmentDraft, readValueAdmissionPreparation,
-  readValueAdmissionProjection } from './topic-selection-value-admission.js';
+  readValueAdmissionProjection, issueValueAdmissionProjection, valueAdmissionBinding, assertValueAdmissionActionAvailable, assertValueBodiesMatchDraft } from './topic-selection-value-admission.js';
 import { verifyRefinementDeltaCliDerivation } from './topic-selection-v1b-n6-refinement-delta-debate-runtime-service.js';
 import type { TopicSelectionAgentOrchestratorService } from './topic-selection-agent-orchestrator-service.js';
 import type { TopicSelectionResearchEvidencePacketService } from './topic-selection-research-evidence-packet-service.js';
@@ -488,6 +489,8 @@ type TraceRefResolution = {
 };
 
 type RunnerPersistInput = {
+  valueAdmission?: N8ValueAdmissionProjectionV2;
+  valueSourceRequest?: TopicSelectionV1bWorkflowHarnessRunRequest;
   gateStatus: TopicSelectionV1bWorkflowHarnessGateStatus;
   failureClass: TopicSelectionV1bWorkflowHarnessFailureClass | null;
   routeDecision: TopicSelectionV1bWorkflowHarnessRouteDecision;
@@ -684,6 +687,14 @@ type N8LoadedContext = {
   selectionDecision: TopicSelectionTopicQuestionSelectionDecisionRecord;
 };
 
+/** Database collections are unordered; preserve semantic arrays inside contracts/plans verbatim. */
+function n8FrozenDomain(loaded: N8LoadedContext) {
+  const { n7Handoff: _handoff, ...domain } = loaded;
+  const ordered = <T>(rows: readonly T[]) => [...rows].sort((a, b) => stableStringify(a).localeCompare(stableStringify(b)));
+  return { ...domain, assumptionRefs: ordered(domain.assumptionRefs), boundaryRefs: ordered(domain.boundaryRefs),
+    evidenceRefs: ordered(domain.evidenceRefs), needRefs: ordered(domain.needRefs), falsificationConditions: ordered(domain.falsificationConditions) };
+}
+
 type N8DraftResolution = {
   artifactRefs: TopicSelectionFunctionalRef[];
   draft: TopicSelectionV1bTopicValueAssessmentDraftPayload;
@@ -692,6 +703,7 @@ type N8DraftResolution = {
 };
 
 type N9LoadedContext = {
+  valueAdmission: N8ValueAdmissionProjectionV2;
   assessment: TopicSelectionTopicValueAssessmentRecord;
   evidenceRefs: TopicSelectionTopicValueEvidenceRefRecord[];
   inputSnapshot: TopicSelectionTopicValueAssessmentInputSnapshotRecord;
@@ -731,6 +743,10 @@ const SEMANTIC_ARTIFACT_EXECUTION_MODE_SET = new Set<string>(
 );
 const SEMANTIC_ALLOWED_EFFECT_SET = new Set<string>(TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_SEMANTIC_ALLOWED_EFFECTS);
 const SEMANTIC_SLOT_ID_SET = new Set<string>(TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_SEMANTIC_SLOT_IDS);
+const VALUE_CHAIN_NODE_IDS = new Set<string>([
+  'topic-selection.v1b.assess-topic-value.v1', 'topic-selection.v1b.decide-value-disposition.v1',
+  'topic-selection.v1b.create-draft-topic-package.v1', 'topic-selection.v1b.publish-v1c-input-bundle.v1',
+]);
 const RUNTIME_PROVENANCE_CLASS_SET = new Set<string>(
   TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_RUNTIME_PROVENANCE_CLASSES,
 );
@@ -761,9 +777,7 @@ export function computeTopicSelectionV1bN8DebateTriggers(
       message: `N8 value signal is borderline (total_score=${draft.total_score}, confidence=${draft.confidence}); bounded debate re-assessment is required (T1).`,
     });
   }
-  // T3 only applies to a draft that is otherwise value-admissible (total_score >= floor):
-  // a low-total draft is handled by the readiness/score gate, not by debate. Both the spread
-  // and the weak-single-dimension branches respect the floor so the trigger is symmetric.
+  // T3 keeps its diagnostic routing band. Neither this band nor T1 decides scientific admission.
   const t3Admissible = draft.total_score >= thresholds.t3_total_score_min;
   const scores = draft.dimension_scores.map((score) => score.score);
   const spread = scores.length > 0 ? Math.max(...scores) - Math.min(...scores) : 0;
@@ -844,7 +858,8 @@ export class TopicSelectionV1bWorkflowHarnessService {
       modelProfileRegistry: this.modelProfileRegistry,
     });
     this.n8ValueAssessmentRuntime = new TopicSelectionV1bN8ValueAssessmentRuntimeService(controlPlane, {
-      resolveResearchContext: request => this.resolveCodexResearchContext(request),
+      resolveQuestionReview: request => this.resolveN8QuestionReview(request),
+      resolveResearchContext: request => this.resolveN8ResearchContext(request),
       agentOrchestrator: options.agentOrchestrator,
       modelProfileRegistry: this.modelProfileRegistry,
     });
@@ -907,6 +922,219 @@ export class TopicSelectionV1bWorkflowHarnessService {
     return readValueAdmissionPreparation(snapshot, artifact.payload);
   }
 
+  async resolveN8QuestionReview(request: TopicSelectionV1bWorkflowHarnessRunRequest) {
+    this.assertRequest(request);
+    if (request.node_id !== 'topic-selection.v1b.assess-topic-value.v1') throw new AppError(400, 'INVALID_PAYLOAD', 'N8 review requires N8.');
+    const parsed = parseN8Payload(request.frozen_input.payload);
+    if (!parsed.ok) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', parsed.message);
+    const loaded = await this.loadN8Context(request, parsed.value);
+    if (!loaded.ok) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', loaded.message);
+    const lineage = this.n8LineageBlocker(parsed.value, loaded.value);
+    if (lineage) throw new AppError(409, 'VERSION_CONFLICT', lineage.message);
+    await this.assertN8QuestionCheckpoint(loaded.value);
+    const review = await this.runnerDependencies.researchCheckpointService!.getQuestionReviewBinding(
+      loaded.value.contract.title_card_id, parsed.value.topic_question_contract_ref);
+    if (!review) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N8 requires exact native N7 v2 Human intent.');
+    return review;
+  }
+
+  async resolveN8ResearchContext(request: TopicSelectionV1bWorkflowHarnessRunRequest): Promise<Record<string, unknown>> {
+    await this.resolveN8QuestionReview(request);
+    const parsed = parseN8Payload(request.frozen_input.payload);
+    if (!parsed.ok) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', parsed.message);
+    const loaded = await this.loadN8Context(request, parsed.value);
+    if (!loaded.ok) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', loaded.message);
+    const { n7Handoff } = loaded.value;
+    const domain = n8FrozenDomain(loaded.value);
+    const evidenceRefs = uniqueRefs(domain.evidenceRefs.map(row => row.evidence_ref)).sort((a, b) => refKey(a).localeCompare(refKey(b)));
+    const packets = this.evidencePacketResolver ? await this.resolveCodexEvidencePackets(request, evidenceRefs, {
+      query: domain.researchSlice.slice_statement, target_claim: domain.researchSlice.expected_claim,
+    }) : [];
+    return { frozen_domain: { ...domain, n7Handoff: { route_signal: n7Handoff.route_signal,
+      warning_codes: n7Handoff.envelope.warning_codes, residual_risk_refs: n7Handoff.envelope.residual_risk_refs } },
+      evidence_packets: packets, admissible_citation_refs: this.n8KnownRefs(loaded.value).sort((a, b) => refKey(a).localeCompare(refKey(b))),
+      ...(this.evidencePacketResolver ? {} : { unavailable_evidence_body_refs: evidenceRefs }) };
+  }
+
+  private async issueN8ValueAdmission(request: TopicSelectionV1bWorkflowHarnessRunRequest, resolved: N8DraftResolution) {
+    request = JSON.parse(JSON.stringify(request)) as TopicSelectionV1bWorkflowHarnessRunRequest;
+    const artifact = JSON.parse(JSON.stringify(resolved.semanticArtifact)) as TopicSelectionV1bWorkflowHarnessSemanticSupportArtifactRef;
+    if (!artifact.normalized_output_ref || !artifact.runtime_audit_ref || !artifact.runtime_audit_hash
+      || !artifact.prompt_packet_hash || !['runtime_verified', 'debate_derived'].includes(artifact.runtime_provenance_class ?? '')) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Fresh value admission requires verified actual generation; preparation or fixture identity is insufficient.');
+    }
+    if (artifact.runtime_provenance_class === 'debate_derived') {
+      const current = await this.n8ValueAssessmentRuntime.resolveSharedN8RuntimeContext(request);
+      if (Object.entries(current.sourceHashes).some(([key, value]) => artifact.source_hashes[key] !== value)) {
+        throw new AppError(409, 'VERSION_CONFLICT', 'Derived value draft research bodies, Human intent or decision memory drifted.');
+      }
+    }
+    const prepared = await this.resolveN8ValueSourceV2({ request,
+      draft_ref: { ...artifact.normalized_output_ref, version_id: TOPIC_SELECTION_VALUE_DRAFT_V2 } });
+    const audit = await this.controlPlane.getArtifactRef(artifact.runtime_audit_ref.ref_id);
+    const provenance = audit?.payload?.provenance;
+    if (!isRecord(provenance) || audit!.checksum !== canonicalHash(audit!.payload)
+      || audit!.checksum !== artifact.runtime_audit_hash || typeof provenance.prompt_template_id !== 'string'
+      || typeof provenance.prompt_template_version !== 'string'
+      || artifact.source_hashes.n7_question_review_hash !== canonicalHash(prepared.projection.n7_review)
+      || !artifact.source_hashes.research_context_hash) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Value producer audit or visible N7 Human intent drifted.');
+    }
+    const expectedTemplate = artifact.runtime_provenance_class === 'debate_derived'
+      ? 'topic-selection.v1b.n8.bounded-micro-debate.runtime-role'
+      : artifact.source_hashes.decision_memory_packet_hash
+        ? 'topic-selection.v1b.n8.topic-value-assessment.runtime-draft.with-decision-memory'
+        : 'topic-selection.v1b.n8.topic-value-assessment.runtime-draft';
+    const template = defaultLlmConfig().getPrompt('topic-selection', expectedTemplate);
+    if (provenance.prompt_template_id !== template.id || provenance.prompt_template_version !== template.version) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Fresh value producer prompt identity is stale or mixed.');
+    }
+    return issueValueAdmissionProjection({ prepared: prepared.projection,
+      prompt_identity: { template_id: template.id, template_version: template.version }, generation: {
+        source_request_hash: canonicalHash(request), semantic_artifact_hash: canonicalHash(artifact),
+        provenance_class: artifact.runtime_provenance_class as 'runtime_verified' | 'debate_derived',
+        prompt_packet_hash: artifact.prompt_packet_hash, runtime_audit_ref: artifact.runtime_audit_ref,
+        runtime_audit_hash: artifact.runtime_audit_hash, source_hashes_hash: canonicalHash(artifact.source_hashes),
+      } });
+  }
+
+  /** Historical source read is immutable. Fresh consumers additionally reconstruct native currentness. */
+  private async readN8ValueCompletion(assessment: TopicSelectionTopicValueAssessmentRecord, current: boolean) {
+    const valueSnapshot = await this.runnerDependencies.valueAssessmentRepository?.findInputSnapshotById(assessment.topic_value_input_snapshot_id);
+    if (!valueSnapshot?.control_plane_input_snapshot_id) throw new AppError(409, 'VERSION_CONFLICT', 'Value completion source is missing.');
+    const snapshot = await this.controlPlane.getInputSnapshot(valueSnapshot.control_plane_input_snapshot_id);
+    if (!snapshot) throw new AppError(409, 'VERSION_CONFLICT', 'Value completion snapshot is missing.');
+    const projection = readValueAdmissionProjection(snapshot.payload.value_admission);
+    assertValueAdmissionActionAvailable(valueAdmissionBinding(projection));
+    const snapshotHash = canonicalHash({ context_policy_version_id: snapshot.context_policy_version_id ?? null,
+      payload: snapshot.payload, permission_refs: snapshot.permission_refs, policy_version: snapshot.policy_version ?? null,
+      source_refs: snapshot.source_refs, target_ref: snapshot.target_ref });
+    const request = snapshot.payload.value_source_request as TopicSelectionV1bWorkflowHarnessRunRequest;
+    this.assertRequest(request);
+    if (!projection.generation_qualified || snapshot.snapshot_hash !== snapshotHash
+      || snapshot.target_ref.ref_type !== 'topic_value_assessment' || snapshot.target_ref.ref_id !== assessment.topic_value_assessment_id
+      || snapshot.title_card_id !== assessment.title_card_id || projection.contract_ref.ref_id !== assessment.topic_question_contract_id
+      || canonicalHash(request) !== projection.generation.source_request_hash
+      || snapshot.payload.authority_hash !== hashN8ValueAssessmentAuthority(assessment, valueAdmissionBinding(projection))) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Value completion, authority or original source binding drifted.');
+    }
+    const originalInput = request.frozen_input.payload as unknown as TopicSelectionV1bN8HarnessFrozenInputPayload;
+    if (valueSnapshot.snapshot_hash !== canonicalHash({ answerability_plan_hash: originalInput.answerability_plan_hash,
+      contract_hash: originalInput.topic_question_contract_hash, evidence_ref_count: valueSnapshot.evidence_refs.length,
+      n7_handoff_hash: originalInput.n7_handoff_hash, research_slice_hash: originalInput.selected_research_slice_hash })) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Native value input snapshot identity drifted.');
+    }
+    const [rawDraft, memo] = await Promise.all([
+      this.controlPlane.getArtifactRef(projection.draft_ref.ref_id),
+      this.runnerDependencies.valueAssessmentRepository!.findReasoningMemoById(assessment.value_reasoning_memo_id),
+    ]);
+    const parsedDraft = readTopicValueAssessmentDraft(TOPIC_SELECTION_VALUE_DRAFT_V2, rawDraft?.payload);
+    if (!rawDraft || !memo || rawDraft.checksum !== projection.draft_hash || canonicalHash(rawDraft.payload) !== projection.draft_hash
+      || parsedDraft.version !== 'v2') throw new AppError(409, 'VERSION_CONFLICT', 'Original value draft or memo is missing or drifted.');
+    assertValueBodiesMatchDraft(parsedDraft.draft, assessment, memo);
+    const findingRefs = topicSelectionRiskFindingRefs(assessment.artifact_refs);
+    const keys = (refs: TopicSelectionFunctionalRef[]) => canonicalHash(refs.map(refKey).sort());
+    if (keys(findingRefs) !== keys(assessment.risk_finding_refs ?? []) || keys(findingRefs) !== keys(memo.risk_finding_refs ?? [])) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Native value finding projections are incomplete or mixed.');
+    }
+    await new TopicSelectionRiskFindingService(this.controlPlane).assertN8FindingsV2({
+      workspace_id: assessment.workspace_id, title_card_id: assessment.title_card_id,
+      source_snapshot_ref: buildRef('topic_value_input_snapshot', valueSnapshot.topic_value_input_snapshot_id, valueSnapshot.title_card_id),
+      source_snapshot_hash: valueSnapshot.snapshot_hash, source_ref: projection.contract_ref,
+      draft: parsedDraft.draft, projection, refs: findingRefs,
+    });
+    const [run, gate] = await Promise.all([
+      this.runnerDependencies.valueAssessmentRepository!.findAssessmentRunById(assessment.assess_topic_value_run_id),
+      assessment.gate_result_id ? this.controlPlane.getReadinessGateResult(assessment.gate_result_id) : null,
+    ]);
+    if (!run || run.status !== 'succeeded' || run.topic_value_assessment_id !== assessment.topic_value_assessment_id
+      || run.value_reasoning_memo_id !== memo.value_reasoning_memo_id || run.topic_value_input_snapshot_id !== valueSnapshot.topic_value_input_snapshot_id
+      || run.input_snapshot_id !== snapshot.input_snapshot_id || run.gate_result_id !== assessment.gate_result_id
+      || run.workflow_run_id !== request.workflow_run_id || run.title_card_id !== assessment.title_card_id
+      || assessment.workflow_run_id !== request.workflow_run_id || memo.created_by_workflow_run_id !== request.workflow_run_id
+      || !gate || gate.input_snapshot_id !== snapshot.input_snapshot_id || !['pass', 'pass_with_risk'].includes(gate.verdict)
+      || !refsEqual(gate.target_ref, snapshot.target_ref)) throw new AppError(409, 'VERSION_CONFLICT', 'Native value run/gate/completion lineage drifted.');
+    if (current) {
+      this.assertRequest(request);
+      const parsed = parseN8Payload(request.frozen_input.payload);
+      if (!parsed.ok) throw new AppError(409, 'VERSION_CONFLICT', parsed.message);
+      const resolved = await this.resolveN8DraftPayload(request, parsed.value);
+      if (!resolved.ok) throw new AppError(409, 'VERSION_CONFLICT', resolved.message);
+      const expected = await this.issueN8ValueAdmission(request, resolved.value);
+      const source = await this.resolveN8ValueSourceV2({ request, draft_ref: projection.draft_ref });
+      const domain = source.loaded;
+      const scientific = {
+        question_contract: domain.contract, answerability_plan: domain.answerabilityPlan,
+        evidence_refs: domain.evidenceRefs, need_refs: domain.needRefs, boundary_refs: domain.boundaryRefs,
+        assumption_refs: domain.assumptionRefs, falsification_conditions: domain.falsificationConditions,
+        research_slice_snapshot: n8ResearchSliceSnapshot(domain.researchSlice),
+        accepted_risk_refs: domain.contract.accepted_risk_refs,
+        validated_need_refs: domain.needRefs.map(row => row.validated_need_ref),
+        memory_suggestion_refs: domain.researchSlice.memory_suggestion_refs, recheck_request_refs: domain.researchSlice.recheck_request_refs,
+      };
+      const ordered = (value: unknown) => Array.isArray(value)
+        ? [...value].sort((a, b) => stableStringify(a).localeCompare(stableStringify(b))) : value;
+      for (const [key, expectedBody] of Object.entries(scientific)) {
+        if (canonicalHash(ordered(valueSnapshot[key as keyof typeof valueSnapshot])) !== canonicalHash(ordered(expectedBody))) {
+          throw new AppError(409, 'VERSION_CONFLICT', `Frozen N8 value source body drifted: ${key}.`);
+        }
+      }
+      if (canonicalHash(expected) !== canonicalHash(projection)) throw new AppError(409, 'VERSION_CONFLICT', 'Current value source or producer changed; regenerate N8.');
+    }
+    return projection;
+  }
+
+  private async historicalN8AssessmentHash(assessment: TopicSelectionTopicValueAssessmentRecord) {
+    const valueSnapshot = await this.runnerDependencies.valueAssessmentRepository!.findInputSnapshotById(assessment.topic_value_input_snapshot_id);
+    const source = valueSnapshot?.control_plane_input_snapshot_id
+      ? await this.controlPlane.getInputSnapshot(valueSnapshot.control_plane_input_snapshot_id) : null;
+    if (!source?.payload.value_admission) return hashN8ValueAssessmentAuthority(assessment);
+    return hashN8ValueAssessmentAuthority(assessment, valueAdmissionBinding(await this.readN8ValueCompletion(assessment, false)));
+  }
+
+  async assertValueAdmissionForPackage(input: TopicSelectionV1bPackageDraftInput): Promise<void> {
+    const assessment = await this.runnerDependencies.valueAssessmentRepository?.findAssessmentById(input.topic_value_assessment_ref.ref_id);
+    if (!assessment) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Native value assessment is required.');
+    const projection = await this.readN8ValueCompletion(assessment, true);
+    const memo = await this.runnerDependencies.valueAssessmentRepository!.findReasoningMemoById(assessment.value_reasoning_memo_id);
+    const raw = await this.controlPlane.getArtifactRef(projection.draft_ref.ref_id);
+    const draft = readTopicValueAssessmentDraft(TOPIC_SELECTION_VALUE_DRAFT_V2, raw?.payload);
+    if (draft.version !== 'v2') throw new AppError(409, 'VERSION_CONFLICT', 'Original value draft is not v2.');
+    assertValueBodiesMatchDraft(draft.draft, input.topic_value_assessment, input.value_reasoning_memo);
+    const nativeSnapshot = await this.runnerDependencies.valueAssessmentRepository!.findInputSnapshotById(assessment.topic_value_input_snapshot_id);
+    const decision = await this.runnerDependencies.valueAssessmentRepository!.findDispositionDecisionById(input.value_disposition_decision_ref.ref_id);
+    if (!nativeSnapshot || !decision || !decision.is_current || decision.decision !== 'advance_to_package'
+      || assessment.active_disposition_decision_id !== decision.value_disposition_decision_id
+      || decision.topic_value_assessment_id !== assessment.topic_value_assessment_id
+      || decision.value_reasoning_memo_id !== assessment.value_reasoning_memo_id
+      || decision.title_card_id !== assessment.title_card_id) throw new AppError(409, 'VERSION_CONFLICT', 'Package disposition is stale or outside the native value scope.');
+    const snapshotKeys = ['topic_question_ref', 'topic_question_contract_ref', 'answerability_plan_ref', 'research_slice_ref',
+      'validated_need_refs', 'evidence_refs', 'boundary_refs', 'assumption_refs', 'falsification_conditions',
+      'memory_suggestion_refs', 'recheck_request_refs', 'question_contract', 'answerability_plan', 'research_slice_snapshot'] as const;
+    for (const key of snapshotKeys) if (canonicalHash(input[key]) !== canonicalHash(nativeSnapshot[key])) {
+      throw new AppError(409, 'VERSION_CONFLICT', `Package scientific source body drifted: ${key}.`);
+    }
+    const decisionKeys = ['value_disposition_decision_id', 'title_card_id', 'topic_value_assessment_id', 'topic_question_contract_id',
+      'value_reasoning_memo_id', 'decision', 'decided_by', 'decision_rationale', 'required_actions', 'blocking_contexts',
+      'accepted_risk_refs', 'blocker_refs', 'status', 'is_current'] as const;
+    if (decisionKeys.some(key => canonicalHash(input.value_disposition_decision[key]) !== canonicalHash(decision[key]))
+      || canonicalHash(input.accepted_risk_refs) !== canonicalHash(assessment.accepted_risk_refs)
+      || canonicalHash(input.risk_finding_refs ?? []) !== canonicalHash(assessment.risk_finding_refs ?? [])) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Package disposition or complete inherited findings drifted.');
+    }
+    if (!memo || canonicalHash(input.value_admission) !== canonicalHash(projection)
+      || !refsEqual(input.topic_value_assessment_ref, buildRef('topic_value_assessment', assessment.topic_value_assessment_id, assessment.title_card_id))
+      || !refsEqual(input.value_reasoning_memo_ref, buildRef('value_reasoning_memo', assessment.value_reasoning_memo_id, assessment.title_card_id))
+      || !refsEqual(input.value_disposition_decision_ref, buildRef('value_disposition_decision', decision.value_disposition_decision_id, assessment.title_card_id))
+      || hashN8ValueAssessmentAuthority(input.topic_value_assessment, valueAdmissionBinding(projection))
+        !== hashN8ValueAssessmentAuthority(assessment, valueAdmissionBinding(projection))
+      || hashN8ValueReasoningMemoAuthority(input.value_reasoning_memo, valueAdmissionBinding(projection))
+        !== hashN8ValueReasoningMemoAuthority(memo, valueAdmissionBinding(projection))
+      || !refsEqual(input.topic_question_contract_ref, projection.contract_ref)) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Package value policy, authority or memo drifted from the native completion.');
+    }
+  }
+
   private async resolveN8ValueSourceV2(input: {
     request: TopicSelectionV1bWorkflowHarnessRunRequest; draft_ref: TopicSelectionFunctionalRef;
   }) {
@@ -931,23 +1159,19 @@ export class TopicSelectionV1bWorkflowHarnessService {
     }
     const value = readTopicValueAssessmentDraft(TOPIC_SELECTION_VALUE_DRAFT_V2, artifact.payload);
     if (value.version !== 'v2') throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Value source is not v2.');
-    const issue = this.n8DraftGateBlocker({ draft: value.draft }, loaded.value, 'source_preparation');
+    const issue = this.n8DraftGateBlocker({ draft: value.draft }, loaded.value);
     if (issue) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', issue.message);
     const prompt = defaultLlmConfig().getPrompt('topic-selection', 'topic-selection.v1b.n8.topic-value-assessment.runtime-draft');
     const refs = this.n8KnownRefs(loaded.value).sort((a, b) => refKey(a).localeCompare(refKey(b)));
-    const ordered = <T>(rows: readonly T[]) => [...rows].sort((a, b) => stableStringify(a).localeCompare(stableStringify(b)));
-    const { n7Handoff: _handoff, ...domain } = loaded.value;
     const projection = prepareValueAdmissionProjection({ contract_ref: parsed.value.topic_question_contract_ref,
       draft_ref: input.draft_ref, draft: value.draft, n7_review: n7Review, admissible_refs: refs,
       // Pin today's catalogue, without claiming that its v1 prompt generated this v2 diagnostic draft.
       prompt_identity: { template_id: prompt.id, template_version: prompt.version },
       source_hashes: { frozen_input: canonicalHash(input.request.frozen_input), n7_handoff: parsed.value.n7_handoff_hash,
-        domain: canonicalHash({ ...domain, assumptionRefs: ordered(domain.assumptionRefs), boundaryRefs: ordered(domain.boundaryRefs),
-          evidenceRefs: ordered(domain.evidenceRefs), needRefs: ordered(domain.needRefs),
-          falsificationConditions: ordered(domain.falsificationConditions) }),
+        domain: canonicalHash(n8FrozenDomain(loaded.value)),
         admissible_refs: canonicalHash(refs) },
     });
-    return { projection, draft: value.draft };
+    return { projection, draft: value.draft, loaded: loaded.value };
   }
 
   /**
@@ -1090,6 +1314,14 @@ export class TopicSelectionV1bWorkflowHarnessService {
    * checkpoint is rechecked before the runtime records artifacts; the route then pins
    * product/Codex provenance and submits the runtime_verified draft to the existing N8 gate.
    */
+  async generateN8AssistedDraft(request: TopicSelectionV1bWorkflowHarnessRunRequest, draft: TopicSelectionV1bTopicValueAssessmentDraftPayload) {
+    const result = await this.n8ValueAssessmentRuntime.generateDraftArtifact({ request, execution_mode: 'codex_assisted',
+      run_mode: request.run_mode ?? 'acceptance', codex_response: { output: draft, operator_label: 'run-coordinator-N8' }, created_by: 'system' });
+    if (result.status !== 'succeeded') throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N8 assisted producer rejected the supplied draft.',
+      { blocker_codes: result.invocation_result.blocker_codes });
+    return result.semantic_artifact;
+  }
+
   async invokeN8CodexAssisted(input: {
     request: TopicSelectionV1bWorkflowHarnessRunRequest;
     codex_response: TopicSelectionCodexAssistedAgentOutput<TopicSelectionV1bTopicValueAssessmentDraftPayload>;
@@ -1178,6 +1410,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
 
   /** Read the frozen domain bodies through the same lineage checks the product gates use. */
   async resolveCodexResearchContext(input: TopicSelectionV1bWorkflowHarnessRunRequest): Promise<Record<string, unknown>> {
+    if (input.node_id === 'topic-selection.v1b.assess-topic-value.v1') return this.resolveN8ResearchContext(input);
     const dependencyBlocker = this.runnerDependencyBlocker(input.node_id);
     if (dependencyBlocker) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', dependencyBlocker.message);
     if (input.node_id === 'topic-selection.v1b.generate-research-slice-options.v1') {
@@ -1201,16 +1434,6 @@ export class TopicSelectionV1bWorkflowHarnessService {
       if (!prepared.ok) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', prepared.message);
       bodies = prepared.value;
       regenerationContext = await this.resolveN6RegenerationBodies(input);
-    } else if (input.node_id === 'topic-selection.v1b.assess-topic-value.v1') {
-      const payload = parseN8Payload(input.frozen_input.payload);
-      if (!payload.ok) throw new AppError(400, 'INVALID_PAYLOAD', payload.message);
-      const loaded = await this.loadN8Context(input, payload.value);
-      if (!loaded.ok) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', loaded.message);
-      const blocker = this.n8LineageBlocker(payload.value, loaded.value);
-      if (blocker) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', blocker.message);
-      await this.assertN8QuestionCheckpoint(loaded.value);
-      bodies = loaded.value;
-      admissibleCitationRefs = this.n8KnownRefs(loaded.value);
     } else if (input.node_id === 'topic-selection.v1b.materialize-topic-question-contract.v1') {
       const payload = parseN7Payload(input.frozen_input.payload);
       if (!payload.ok) throw new AppError(400, 'INVALID_PAYLOAD', payload.message);
@@ -1247,11 +1470,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
     // N8 already carries every handoff ref/hash in its required projection. Preserve the handoff
     // warnings and route, without repeating the same payload and required-ref arrays in research bodies.
     let frozenDomain: Record<string, unknown> = bodies;
-    if ('n7Handoff' in bodies) frozenDomain = { ...bodies, n7Handoff: {
-      route_signal: bodies.n7Handoff.route_signal, warning_codes: bodies.n7Handoff.envelope.warning_codes,
-      residual_risk_refs: bodies.n7Handoff.envelope.residual_risk_refs,
-    } };
-    else if ('n6Handoff' in bodies) {
+    if ('n6Handoff' in bodies) {
       // N7's frozen input already owns handoff identities; trial_history owns the exact feedback.
       // Formation-run bookkeeping adds no question content beyond the candidate/frame bodies.
       const { n6Handoff, run: _run, feedback, ...domain } = bodies;
@@ -1311,7 +1530,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
       if (current.value_assessment_ref) {
         if (!assessment || assessment.title_card_id !== input.title_card_id
           || assessment.topic_question_contract_id !== contract.topic_question_contract_id
-          || hashN8ValueAssessmentAuthority(assessment) !== current.value_assessment_hash) return fail('value assessment identity drifted.');
+          || await this.historicalN8AssessmentHash(assessment) !== current.value_assessment_hash) return fail('value assessment identity drifted.');
         const [memo, snapshot, evidenceRefs] = await Promise.all([
           values.findReasoningMemoById(assessment.value_reasoning_memo_id),
           values.findInputSnapshotById(assessment.topic_value_input_snapshot_id),
@@ -1633,6 +1852,8 @@ export class TopicSelectionV1bWorkflowHarnessService {
     input: TopicSelectionV1bWorkflowHarnessRunRequest,
   ): Promise<TopicSelectionV1bWorkflowHarnessRunResult> {
     this.assertRequest(input);
+    const historical = await this.findExactValueHistory(input);
+    if (historical) return historical;
     if (input.execution_spec?.execution_mode === 'codex_cli' && !input.semantic_artifacts?.length) {
       return this.invokeCliNode(input);
     }
@@ -1673,6 +1894,152 @@ export class TopicSelectionV1bWorkflowHarnessService {
     }
 
     return this.invokeImplementedRunner(policy, input, hashContext);
+  }
+
+  private async findExactValueHistory(input: TopicSelectionV1bWorkflowHarnessRunRequest) {
+    if (!VALUE_CHAIN_NODE_IDS.has(input.node_id)) return null;
+    const artifacts = await this.controlPlane.listArtifactRefsByWorkflowRunId(input.workflow_run_id);
+    const jsonHash = (value: unknown) => canonicalHash(JSON.parse(JSON.stringify(value)));
+    const withoutGeneratedOutput = (request: TopicSelectionV1bWorkflowHarnessRunRequest) => {
+      const { semantic_artifacts: _output, ...source } = request;
+      return { ...source, run_mode: source.run_mode ?? 'product' };
+    };
+    for (const artifact of artifacts) {
+      const trace = artifact.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | null;
+      if (artifact.artifact_kind !== 'trace' || trace?.payload_schema !== TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION
+        || trace.node_id !== input.node_id || trace.node_attempt_id !== input.node_attempt_id || trace.workflow_run_id !== input.workflow_run_id
+        || !isRecord(trace.request) || !isRecord(trace.result) || !isRecord(trace.result.hashes) || !isRecord(trace.result.replay_identity)) continue;
+      const cliKey = this.cliNodeCommitKey(trace.request);
+      if (cliKey && artifact.stable_key !== `${cliKey}:result`
+        && artifact.stable_key !== `${cliKey}:blocked:${canonicalHash(artifact.payload)}`) continue;
+      const exact = input.execution_spec?.execution_mode === 'codex_cli' && !input.semantic_artifacts?.length
+        ? trace.request.execution_spec?.execution_mode === 'codex_cli'
+          && jsonHash(withoutGeneratedOutput(trace.request)) === jsonHash(withoutGeneratedOutput(input))
+        : jsonHash(trace.request) === jsonHash(input);
+      if (!exact) continue;
+      if (!await this.hasNativeValueHistoryAnchor(artifact, trace)) continue;
+      if (artifact.checksum !== canonicalHash(artifact.payload) || artifact.title_card_id !== (input.title_card_id ?? null)
+        || artifact.workflow_run_id !== input.workflow_run_id || trace.result.node_id !== input.node_id
+        || trace.result.workflow_run_id !== input.workflow_run_id || trace.result.node_attempt_id !== input.node_attempt_id
+        || trace.node_replay_key !== trace.result.replay_identity.node_replay_key
+        || trace.input_hash !== trace.result.hashes.frozen_input_hash
+        || trace.input_hash !== hashV1bFrozenInput(input.frozen_input)) {
+        throw new AppError(409, 'VERSION_CONFLICT', 'Historical value completion identity or checksum drifted.');
+      }
+      if (input.node_id === 'topic-selection.v1b.assess-topic-value.v1') {
+        const artifact = trace.request.semantic_artifacts?.find(item => item.slot_id === 'n8_value_assessment_draft');
+        if (artifact?.normalized_output_ref) {
+          const output = await this.controlPlane.getArtifactRef(artifact.normalized_output_ref.ref_id);
+          if (!output || output.checksum !== canonicalHash(output.payload) || output.checksum !== artifact.normalized_output_hash
+            || output.checksum !== artifact.structured_output_hash || output.title_card_id !== (input.title_card_id ?? null)) {
+            throw new AppError(409, 'VERSION_CONFLICT', 'Historical value output is missing or drifted.');
+          }
+          readTopicValueAssessmentDraft(artifact.output_contract, output.payload);
+        }
+      }
+      if (trace.result.handoff_ref) {
+        const handoff = await this.controlPlane.getArtifactRef(trace.result.handoff_ref.ref_id);
+        if (!handoff || handoff.checksum !== canonicalHash(handoff.payload) || canonicalHash(handoff.payload) !== trace.result.hashes.handoff_hash) {
+          throw new AppError(409, 'VERSION_CONFLICT', 'Historical value handoff content drifted.');
+        }
+      }
+      const blocker = await this.replayAuthorityBlocker(trace.result);
+      if (blocker) throw new AppError(409, 'VERSION_CONFLICT', blocker.message);
+      const ref = buildRef('artifact_ref', artifact.artifact_ref_id, artifact.title_card_id);
+      return assertResult({ ...trace.result, harness_trace_artifact_ref: ref, replay_provenance: { replayed: true,
+        source_workflow_run_id: trace.workflow_run_id, source_node_attempt_id: trace.node_attempt_id,
+        source_trace_artifact_ref: ref, node_replay_key: trace.node_replay_key } });
+    }
+    return null;
+  }
+
+  /** A public trace is diagnostic. Only its original native gate/snapshot can establish completion. */
+  private async hasNativeValueHistoryAnchor(artifact: TopicSelectionArtifactRefRecord,
+    trace: TopicSelectionV1bWorkflowHarnessTracePayload): Promise<boolean> {
+    const request = trace.request;
+    if (!isRecord(request) || !isRecord(trace.result) || !isRecord(trace.result.hashes)
+      || !isRecord(trace.result.replay_identity)) return false;
+    try { this.assertRequest(request); } catch (error) { if (error instanceof AppError) return false; throw error; }
+    try { assertResult(trace.result); } catch (error) { if (error instanceof AppError) return false; throw error; }
+    const gateRef = trace.result.gate_result_ref;
+    if (!artifact.input_snapshot_id || gateRef?.ref_type !== 'readiness_gate_result') return false;
+    const [snapshot, gate] = await Promise.all([this.controlPlane.getInputSnapshot(artifact.input_snapshot_id),
+      this.controlPlane.getReadinessGateResult(gateRef.ref_id)]);
+    if (!snapshot || !gate) return false;
+    const contentHash = canonicalHash({ context_policy_version_id: snapshot.context_policy_version_id ?? null,
+      payload: snapshot.payload, permission_refs: snapshot.permission_refs, policy_version: snapshot.policy_version ?? null,
+      source_refs: snapshot.source_refs, target_ref: snapshot.target_ref });
+    const saved = snapshot.payload;
+    if (snapshot.snapshot_hash !== contentHash || gate.input_snapshot_id !== snapshot.input_snapshot_id
+      || gate.workflow_run_id !== request.workflow_run_id || gate.title_card_id !== (request.title_card_id ?? null)
+      || snapshot.title_card_id !== (request.title_card_id ?? null) || snapshot.created_by !== (request.created_by ?? 'system')
+      || (snapshot.workspace_id ?? null) !== (request.workspace_id ?? null) || (gate.workspace_id ?? null) !== (request.workspace_id ?? null)
+      || !refsEqual(gate.target_ref, snapshot.target_ref) || saved.node_id !== request.node_id
+      || saved.policy_version !== request.policy_version || (saved.profile_id ?? null) !== (request.profile_id ?? null)
+      || (saved.run_mode ?? null) !== (request.run_mode ?? null)
+      || (saved.runtime_admission_hash != null && typeof saved.runtime_admission_hash !== 'string')) return false;
+    // Older unprotected traces cannot authenticate ancillary operator intent absent from the original hash projection.
+    if (!this.cliNodeCommitKey(request) && saved.request_identity_hash == null && request.operator_debate_request != null) return false;
+    let original: HashContext;
+    try { original = this.hashContext(request, saved.runtime_admission_hash as string | null); }
+    catch (error) { if (error instanceof AppError) return false; throw error; }
+    if (original.nodeReplayKey !== saved.node_replay_key || original.nodeReplayKey !== trace.node_replay_key
+      || original.frozenInputHash !== saved.frozen_input_hash || original.executionSpecHash !== saved.execution_spec_hash
+      || original.semanticArtifactHash !== saved.semantic_artifact_hash
+      || (saved.request_identity_hash != null && saved.request_identity_hash !== canonicalHash(JSON.parse(JSON.stringify(request))))
+      || canonicalHash(JSON.parse(JSON.stringify(gate.blockers))) !== canonicalHash(JSON.parse(JSON.stringify(trace.result.blockers)))
+      || canonicalHash(JSON.parse(JSON.stringify(gate.warnings))) !== canonicalHash(JSON.parse(JSON.stringify(trace.result.warnings)))) return false;
+    const result = trace.result;
+    const jsonHash = (value: unknown) => canonicalHash(JSON.parse(JSON.stringify(value)));
+    if (jsonHash(result.replay_identity) !== jsonHash({ workflow_run_id: request.workflow_run_id,
+      node_attempt_id: request.node_attempt_id, attempt_family_key: original.attemptFamilyKey,
+      node_replay_key: original.nodeReplayKey }) || result.trace_snapshot_ref?.ref_type !== 'trace_snapshot'
+      || result.transition_attempt_ref?.ref_type !== 'chain_transition_attempt') return false;
+    const [nativeTrace, transition] = await Promise.all([
+      this.controlPlane.getTraceSnapshot(result.trace_snapshot_ref.ref_id),
+      this.controlPlane.getChainTransitionAttempt(result.transition_attempt_ref.ref_id),
+    ]);
+    if (!nativeTrace || !transition || nativeTrace.snapshot_hash !== canonicalHash({
+      artifact_refs: nativeTrace.artifact_refs, lineage_link_refs: nativeTrace.lineage_link_refs,
+      object_refs: nativeTrace.object_refs, payload: nativeTrace.payload, quality_signal_refs: nativeTrace.quality_signal_refs,
+      target_ref: nativeTrace.target_ref, transition_attempt_refs: nativeTrace.transition_attempt_refs,
+    }) || nativeTrace.payload.node_id !== request.node_id || nativeTrace.payload.node_replay_key !== original.nodeReplayKey
+      || nativeTrace.payload.gate_status !== result.gate_status || !refsEqual(nativeTrace.target_ref, snapshot.target_ref)
+      || nativeTrace.created_by !== snapshot.created_by || nativeTrace.title_card_id !== snapshot.title_card_id
+      || (nativeTrace.workspace_id ?? null) !== (snapshot.workspace_id ?? null)
+      || !nativeTrace.transition_attempt_refs.some(ref => refsEqual(ref, result.transition_attempt_ref!))
+      || (result.handoff_ref != null && !nativeTrace.artifact_refs.some(ref => refsEqual(ref, result.handoff_ref!)))
+      || transition.gate_result_id !== gate.readiness_gate_result_id || transition.input_snapshot_id !== snapshot.input_snapshot_id
+      || transition.workflow_run_id !== request.workflow_run_id || transition.policy_version_id !== request.policy_version
+      || transition.title_card_id !== snapshot.title_card_id || (transition.workspace_id ?? null) !== (snapshot.workspace_id ?? null)
+      || !transition.target_ref || !refsEqual(transition.target_ref, snapshot.target_ref)
+      || jsonHash(transition.actor) !== jsonHash(request.actor ?? { actor_type: request.created_by ?? 'system' })) return false;
+    if (saved.gate_status == null) {
+      if (jsonHash(result.hashes) !== jsonHash(this.resultHashes(request, original, gate.blockers[0]?.code ?? ''))
+        || result.error_code !== gate.blockers[0]?.code || result.failure_class !== 'policy_block') return false;
+      return trace.result.gate_status === 'blocked' && trace.result.route_decision === 'blocked'
+        && trace.result.authority_ref == null && trace.result.handoff_ref == null && gate.blockers.length > 0;
+    }
+    if (saved.gate_status !== trace.result.gate_status || saved.route_decision !== trace.result.route_decision
+      || saved.authority_hash !== trace.result.hashes.authority_hash || saved.handoff_hash !== trace.result.hashes.handoff_hash) return false;
+    if (nativeTrace.payload.route_decision !== result.route_decision
+      || jsonHash(result.hashes) !== jsonHash(this.resultHashesForOutcome(request, original, {
+        authorityHash: result.hashes.authority_hash, blockerCodes: gate.blockers.map(issue => issue.code),
+        gateStatus: result.gate_status, handoffHash: result.hashes.handoff_hash,
+        loopbackTargetCode: typeof saved.loopback_target_code === 'string' ? saved.loopback_target_code : null,
+        routeDecision: result.route_decision, routeReasonCode: result.error_code ?? gate.blockers[0]?.code ?? null,
+        routeTargetNodeId: saved.route_target_node_id as TopicSelectionV1bWorkflowHarnessNodeId | null,
+        warningCodes: gate.warnings.map(issue => issue.code),
+      }))) return false;
+    if (['invoke_next', 'stop_v1b_complete'].includes(trace.result.route_decision)) {
+      const types: Record<string, string> = { 'topic-selection.v1b.assess-topic-value.v1': 'topic_value_assessment',
+        'topic-selection.v1b.decide-value-disposition.v1': 'value_disposition_decision',
+        'topic-selection.v1b.create-draft-topic-package.v1': 'topic_package',
+        'topic-selection.v1b.publish-v1c-input-bundle.v1': 'v1b_to_v1c_input_bundle' };
+      if (trace.result.authority_ref?.ref_type !== types[request.node_id]
+        || !refsEqual(trace.result.authority_ref, snapshot.target_ref) || gate.blockers.length > 0) return false;
+    }
+    return true;
   }
 
   private async invokeCliNode(input: TopicSelectionV1bWorkflowHarnessRunRequest): Promise<TopicSelectionV1bWorkflowHarnessRunResult> {
@@ -2091,7 +2458,9 @@ export class TopicSelectionV1bWorkflowHarnessService {
       const keys = ['parent_output_ref', 'parent_output_hash', 'parent_profile_id', 'parent_slot_id', 'projection_key', 'loop_transcript_hash'];
       if (!isRecord(derivation) || Object.keys(derivation).some(key => !keys.includes(key))
         || !['n6_question_candidate_draft', 'n8_value_assessment_draft'].includes(value.slot_id as string)
-        || value.execution_mode !== 'codex_cli' || value.allowed_effect !== 'model_draft_for_gate'
+        || (value.execution_mode !== 'codex_cli' && (value.slot_id !== 'n8_value_assessment_draft'
+          || !['codex_assisted', 'mocked_llm'].includes(value.execution_mode as string)))
+        || value.allowed_effect !== 'model_draft_for_gate'
         || !value.runtime_audit_ref || !value.runtime_audit_hash) {
         throw new AppError(400, 'INVALID_PAYLOAD', `${fieldName} has an invalid Debate derivation contract.`);
       }
@@ -2197,7 +2566,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
   ): Promise<ReplayLookup> {
     const cliCommitKey = this.cliNodeCommitKey(input);
     const artifacts = await this.controlPlane.listArtifactRefsByWorkflowRunId(input.workflow_run_id);
-    const traceArtifacts = artifacts
+    const candidates = artifacts
       .filter((artifact) => artifact.artifact_kind === 'trace')
       .filter((artifact) => !cliCommitKey || artifact.stable_key === `${cliCommitKey}:result`
         || artifact.stable_key === `${cliCommitKey}:blocked:${canonicalHash(artifact.payload)}`)
@@ -2208,6 +2577,13 @@ export class TopicSelectionV1bWorkflowHarnessService {
           && payload.node_attempt_id === input.node_attempt_id;
       })
       .sort((left, right) => right.created_at.localeCompare(left.created_at));
+
+    const traceArtifacts: TopicSelectionArtifactRefRecord[] = [];
+    for (const artifact of candidates) {
+      if (VALUE_CHAIN_NODE_IDS.has(input.node_id)
+        && !await this.hasNativeValueHistoryAnchor(artifact, artifact.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload)) continue;
+      traceArtifacts.push(artifact);
+    }
 
     for (const artifact of traceArtifacts) {
       if (cliCommitKey && artifact.checksum !== canonicalHash(artifact.payload)) {
@@ -5305,6 +5681,8 @@ export class TopicSelectionV1bWorkflowHarnessService {
       target_ref: outcome.targetRef,
       source_refs: input.frozen_input.source_refs,
       payload: {
+        ...(outcome.valueAdmission ? { value_admission: outcome.valueAdmission, value_source_request: outcome.valueSourceRequest } : {}),
+        ...(VALUE_CHAIN_NODE_IDS.has(input.node_id) ? { request_identity_hash: canonicalHash(JSON.parse(JSON.stringify(input))) } : {}),
         authority_hash: outcome.authorityHash,
         blocker_codes: outcome.blockers.map((blocker) => blocker.code),
         execution_spec_hash: hashContext.executionSpecHash,
@@ -6971,6 +7349,12 @@ export class TopicSelectionV1bWorkflowHarnessService {
         message: draftBlocker.message,
       });
     }
+    let valueAdmission: N8ValueAdmissionProjectionV2;
+    try { valueAdmission = await this.issueN8ValueAdmission(input, draftResolution.value); }
+    catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      return this.persistBlockedResult(input, hashContext, { blockerCode: 'N8_VALUE_SOURCE_INVALID', message: error.message });
+    }
     // T-123 Phase 3 (D2/DP-3.2): deterministic debate triggers. The harness does trigger
     // DETECTION + the N6-isomorphic loopback gate; the bounded-debate EXECUTION (the 4-role
     // re-assessment that produces a better draft) is caller-side (the v1b N8 debate runtime),
@@ -7070,25 +7454,11 @@ export class TopicSelectionV1bWorkflowHarnessService {
       control_plane_input_snapshot_id: null,
       created_at: now,
     };
-    const riskFindings = await new TopicSelectionRiskFindingService(this.controlPlane).recordN8Findings({
-      workspace_id: loaded.value.contract.workspace_id ?? null,
-      title_card_id: titleCardId,
+    const riskFindings = await new TopicSelectionRiskFindingService(this.controlPlane).recordN8FindingsV2({
+      workspace_id: loaded.value.contract.workspace_id, title_card_id: titleCardId,
       source_snapshot_ref: buildRef('topic_value_input_snapshot', snapshotId, titleCardId),
-      source_snapshot_hash: snapshot.snapshot_hash,
-      source_ref: contractRef,
-      evidence_refs: loaded.value.evidenceRefs.map((record) => record.evidence_ref),
-      risk_notes: draftResolution.value.draft.risk_notes,
-      reviewer_objections: draftResolution.value.draft.reviewer_objections,
-      reviewer_risks: draftResolution.value.draft.reasoning_memo.reviewer_risks,
-      top_objections: draftResolution.value.draft.reasoning_memo.top_objections,
-      critic_triggers: draftResolution.value.draft.reasoning_memo.critic_triggers,
-      requires_critic_review: draftResolution.value.draft.reasoning_memo.requires_critic_review,
-      hard_gates: draftResolution.value.draft.hard_gates,
-      dimension_scores: draftResolution.value.draft.dimension_scores,
-      risk_penalty_summary: typeof draftResolution.value.draft.risk_penalty.penalty_summary === 'string'
-        ? draftResolution.value.draft.risk_penalty.penalty_summary
-        : null,
-      created_by: 'system',
+      source_snapshot_hash: snapshot.snapshot_hash, source_ref: contractRef,
+      draft: draftResolution.value.draft, projection: valueAdmission, created_by: 'system',
     });
     const riskFindingRefs = riskFindings.map((finding) => finding.ref);
     const artifactRefs = uniqueRefs([...baseArtifactRefs, ...riskFindingRefs]);
@@ -7144,7 +7514,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
       created_at: now,
       updated_at: now,
     };
-    const assessmentHash = hashN8ValueAssessmentAuthority(assessment);
+    const assessmentHash = hashN8ValueAssessmentAuthority(assessment, valueAdmissionBinding(valueAdmission));
     const warnings = uniqueIssues([
       ...this.n8Warnings(
         draftResolution.value.draft,
@@ -7171,12 +7541,13 @@ export class TopicSelectionV1bWorkflowHarnessService {
       warningCodes: warnings.map((warning) => warning.code),
     });
     const handoffPayload: TopicSelectionV1bWorkflowHarnessHandoffPayload = {
+      value_admission: valueAdmissionBinding(valueAdmission),
       topic_value_assessment_ref: assessmentRef,
       topic_value_assessment_hash: assessmentHash,
       topic_question_contract_ref: contractRef,
       topic_question_contract_hash: payload.value.topic_question_contract_hash,
       value_reasoning_memo_ref: memoRef,
-      value_reasoning_memo_hash: hashN8ValueReasoningMemoAuthority(memo),
+      value_reasoning_memo_hash: hashN8ValueReasoningMemoAuthority(memo, valueAdmissionBinding(valueAdmission)),
       recommended_disposition: draftResolution.value.draft.recommended_disposition,
     };
     const handoff = buildHandoff(input, {
@@ -7196,6 +7567,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
     });
     const handoffHash = canonicalHash(handoff);
     return this.persistAdmittedResult(input, hashContext, {
+      valueAdmission, valueSourceRequest: JSON.parse(JSON.stringify(input)) as TopicSelectionV1bWorkflowHarnessRunRequest,
       acceptedRiskRefs: assessment.accepted_risk_refs,
       additionalAuthorityRefs: [
         buildRef('assess_topic_value_run', runId, titleCardId),
@@ -7217,7 +7589,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
         draft_hash: draftResolution.value.draftHash,
         recommended_disposition: draftResolution.value.draft.recommended_disposition,
         topic_value_assessment_hash: assessmentHash,
-        value_reasoning_memo_hash: hashN8ValueReasoningMemoAuthority(memo),
+        value_reasoning_memo_hash: hashN8ValueReasoningMemoAuthority(memo, valueAdmissionBinding(valueAdmission)),
       },
       transitionKey: 'topic-selection.v1b.harness.n8-topic-value-assessment',
       warnings,
@@ -7251,8 +7623,8 @@ export class TopicSelectionV1bWorkflowHarnessService {
             workflow_profile_version: input.policy_version,
             provider_id: null,
             model_id: null,
-            prompt_template_id: draftResolution.value.semanticArtifact.output_contract,
-            prompt_template_version: draftResolution.value.semanticArtifact.adapter_policy_version,
+            prompt_template_id: valueAdmission.prompt_identity.template_id,
+            prompt_template_version: valueAdmission.prompt_identity.template_version,
             topic_value_input_snapshot_id: snapshotId,
             input_snapshot_id: prepared.inputSnapshot.input_snapshot_id,
             workflow_run_id: input.workflow_run_id,
@@ -7518,6 +7890,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
       value_disposition_ref: decisionRef,
       value_disposition_hash: decisionHash,
       advance_disposition: true,
+      value_admission: valueAdmissionBinding(loaded.value.valueAdmission),
       topic_value_assessment_ref: assessmentRef,
       topic_value_assessment_hash: payload.value.topic_value_assessment_hash,
     };
@@ -8260,7 +8633,6 @@ export class TopicSelectionV1bWorkflowHarnessService {
   private n8DraftGateBlocker(
     draftResolution: Pick<N8DraftResolution, 'draft'>,
     loaded: N8LoadedContext,
-    mode: 'current_action' | 'source_preparation' = 'current_action',
   ): { code: string; message: string } | null {
     const draft = draftResolution.draft;
     const gateKeys = draft.hard_gates.map((gate) => gate.gate_key);
@@ -8325,12 +8697,6 @@ export class TopicSelectionV1bWorkflowHarnessService {
       return {
         code: 'N8_ADVANCE_WITH_NON_READY_VALUE',
         message: 'N8 cannot recommend advance_to_package unless value readiness is ready or ready_with_accepted_risk.',
-      };
-    }
-    if (mode === 'current_action' && draft.recommended_disposition === 'advance_to_package' && draft.total_score < 60) {
-      return {
-        code: 'N8_ADVANCE_SCORE_TOO_LOW',
-        message: 'N8 cannot recommend advance_to_package below the deterministic value score floor.',
       };
     }
     if (draft.reasoning_memo.cited_refs.length === 0) {
@@ -8597,22 +8963,20 @@ export class TopicSelectionV1bWorkflowHarnessService {
       };
     }
     const riskFindingRefs = topicSelectionRiskFindingRefs(assessment.artifact_refs);
-    const hasMaterialNarrative = assessment.risk_notes.length > 0
-      || assessment.reviewer_objections.length > 0
-      || memo.reviewer_risks.length > 0
-      || memo.top_objections.length > 0
-      || memo.requires_critic_review
-      || memo.critic_triggers.length > 0
-      || assessment.hard_gates.some((gate) => gate.verdict === 'pass_with_risk')
-      || assessment.dimension_scores.some((dimension) => dimension.score < 70)
-      || (typeof assessment.risk_penalty.penalty_summary === 'string'
-        && assessment.risk_penalty.penalty_summary.trim().length > 0);
-    if (hasMaterialNarrative && riskFindingRefs.length === 0) {
-      return {
-        ok: false,
-        code: 'N9_MATERIAL_RISK_FINDINGS_MISSING',
-        message: 'N9 cannot advance an assessment whose material N8 dissent has no stable risk-finding refs.',
-      };
+    let valueAdmission: N8ValueAdmissionProjectionV2;
+    try {
+      valueAdmission = await this.readN8ValueCompletion(assessment, true);
+      const binding = valueAdmissionBinding(valueAdmission);
+      if (canonicalHash(payload.value_admission) !== canonicalHash(binding)
+        || canonicalHash((n8Handoff.value.payload as TopicSelectionV1bN8ToN9HandoffPayload).value_admission) !== canonicalHash(binding)
+        || n8Handoff.value.envelope.schema_version !== 'N8ToN9Handoff@v2'
+        || input.frozen_input.input_contract !== 'N8ToN9Handoff@v2') {
+        throw new AppError(409, 'VERSION_CONFLICT', 'N9 requires the exact native issued v2 handoff.');
+      }
+
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      return { ok: false, code: 'N9_VALUE_ADMISSION_INVALID', message: error.message };
     }
     try {
       await new TopicSelectionRiskFindingService(this.controlPlane).resolveCurrentFindings({
@@ -8635,6 +8999,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
     return {
       ok: true,
       value: {
+        valueAdmission,
         assessment,
         evidenceRefs,
         inputSnapshot,
@@ -8660,13 +9025,13 @@ export class TopicSelectionV1bWorkflowHarnessService {
         message: 'N9 frozen payload does not match the persisted N8-to-N9 handoff artifact.',
       };
     }
-    if (hashN8ValueAssessmentAuthority(loaded.assessment) !== payload.topic_value_assessment_hash) {
+    if (hashN8ValueAssessmentAuthority(loaded.assessment, valueAdmissionBinding(loaded.valueAdmission)) !== payload.topic_value_assessment_hash) {
       return {
         code: 'N9_VALUE_ASSESSMENT_HASH_MISMATCH',
         message: 'N9 assessment hash does not match persisted TopicValueAssessment authority.',
       };
     }
-    if (hashN8ValueReasoningMemoAuthority(loaded.memo) !== payload.value_reasoning_memo_hash) {
+    if (hashN8ValueReasoningMemoAuthority(loaded.memo, valueAdmissionBinding(loaded.valueAdmission)) !== payload.value_reasoning_memo_hash) {
       return {
         code: 'N9_VALUE_REASONING_MEMO_HASH_MISMATCH',
         message: 'N9 value memo hash does not match persisted memo authority.',
@@ -8740,6 +9105,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
   }): TopicSelectionV1bPackageDraftInput {
     const { decision, loaded } = input;
     return {
+      value_admission: loaded.valueAdmission,
       topic_value_assessment_ref: buildRef('topic_value_assessment', loaded.assessment.topic_value_assessment_id, loaded.assessment.title_card_id),
       value_reasoning_memo_ref: input.memoRef,
       value_disposition_decision_ref: input.decisionRef,
@@ -8800,6 +9166,20 @@ export class TopicSelectionV1bWorkflowHarnessService {
         code: 'N10_VALUE_DISPOSITION_NOT_FOUND',
         message: 'N10 frozen value disposition ref does not resolve.',
       };
+    }
+    try {
+      if (!decision.package_draft_input) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N10 requires a current package input.');
+      await this.assertValueAdmissionForPackage(decision.package_draft_input);
+      const binding = valueAdmissionBinding(decision.package_draft_input.value_admission!);
+      if (canonicalHash(payload.value_admission) !== canonicalHash(binding)
+        || canonicalHash((n9Handoff.value.payload as TopicSelectionV1bN9ToN10HandoffPayload).value_admission) !== canonicalHash(binding)
+        || n9Handoff.value.envelope.schema_version !== 'N9ToN10Handoff@v2'
+        || input.frozen_input.input_contract !== 'N9ToN10Handoff@v2') {
+        throw new AppError(409, 'VERSION_CONFLICT', 'N10 requires the exact current v2 value handoff.');
+      }
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      return { ok: false, code: 'N10_VALUE_ADMISSION_INVALID', message: error.message };
     }
     return {
       ok: true,
@@ -8918,6 +9298,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
       selected_literature_evidence_ids: selectedEvidenceRefs.map((ref) => ref.ref_id),
       package_payload: {
         deterministic_source: 'topic_selection_v1b_harness_n10',
+        package_draft_input: packageInput,
         package_draft_input_hash: canonicalHash(packageInput),
         workflow_run_id: input.workflow_run_id,
       },
@@ -9074,6 +9455,15 @@ export class TopicSelectionV1bWorkflowHarnessService {
         code: 'N11_PACKAGE_OR_BUNDLE_NOT_FOUND',
         message: 'N11 frozen package or v1c input bundle refs do not resolve.',
       };
+    }
+    try {
+      await this.assertValueAdmissionForPackage(bundle.package_draft_input_snapshot);
+      if (canonicalHash(packageRecord.package_payload.package_draft_input) !== canonicalHash(bundle.package_draft_input_snapshot)) {
+        throw new AppError(409, 'VERSION_CONFLICT', 'Package and bundle value input snapshots differ.');
+      }
+    } catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      return { ok: false, code: 'N11_VALUE_ADMISSION_INVALID', message: error.message };
     }
     return {
       ok: true,
@@ -12161,6 +12551,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
       target_ref: targetRef,
       source_refs: input.frozen_input.source_refs,
       payload: {
+        ...(VALUE_CHAIN_NODE_IDS.has(input.node_id) ? { request_identity_hash: canonicalHash(JSON.parse(JSON.stringify(input))) } : {}),
         execution_spec_hash: hashContext.executionSpecHash,
         frozen_input_hash: hashContext.frozenInputHash,
         input_contract: input.frozen_input.input_contract,

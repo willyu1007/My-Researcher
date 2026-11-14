@@ -239,6 +239,13 @@ export class TopicSelectionV1cN4DelegatedPromotionDecisionAdmissionService {
     if (artifactCheck) {
       return artifactCheck;
     }
+    return this.projectCandidateForHistoricalReplay(input);
+  }
+
+  /** Pure projection for exact existing-decision lookup. It cannot admit a new action or verify a producer. */
+  projectCandidateForHistoricalReplay(
+    input: TopicSelectionV1cN4DelegatedPromotionDecisionAdmissionInput,
+  ): TopicSelectionV1cN4DelegatedPromotionDecisionAdmissionResult {
     const candidateCheck = this.validateCandidateForReview(input);
     if (candidateCheck) {
       return candidateCheck;

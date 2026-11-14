@@ -442,6 +442,10 @@ export class TopicSelectionControlPlaneService {
     return this.repository.findReadinessGateResultById(readinessGateResultId);
   }
 
+  async getChainTransitionAttempt(id: string): Promise<TopicSelectionChainTransitionAttemptRecord | null> {
+    return this.repository.findChainTransitionAttemptById(id);
+  }
+
   async getWorkflowRun(workflowRunId: string): Promise<TopicSelectionLlmWorkflowRunRecord | null> {
     return this.repository.findWorkflowRunById(workflowRunId);
   }

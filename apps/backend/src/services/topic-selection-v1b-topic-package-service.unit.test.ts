@@ -442,6 +442,8 @@ function makeSubject(decision: TopicSelectionValueDispositionDecisionRecord) {
   const service = new TopicSelectionV1bTopicPackageService({
     repository: packageRepository,
     valueAssessmentRepository: valueRepository,
+    // Isolated consumer fixture; native admission is qualified by the real harness/HTTP chain.
+    valueAdmissionOwner: async input => { assert.ok(input.topic_value_assessment_ref.ref_id); },
     idFactory: makeIdFactory(),
     now: () => NOW,
   });

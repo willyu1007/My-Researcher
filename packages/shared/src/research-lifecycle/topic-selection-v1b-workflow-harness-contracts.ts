@@ -31,8 +31,10 @@ import {
   type TopicSelectionTopicQuestionType,
 } from './topic-selection-v1b-topic-question-contracts.js';
 import {
-  topicSelectionAssessTopicValueLlmOutputSchema,
-  type TopicSelectionAssessTopicValueLlmOutput,
+  topicSelectionValueAssessmentDraftV2Schema,
+  n8ValueAdmissionBindingV2Schema,
+  type N8ValueAdmissionBindingV2,
+  type TopicSelectionValueAssessmentDraftV2,
   type TopicSelectionValueDisposition,
 } from './topic-selection-v1b-value-assessment-contracts.js';
 
@@ -306,7 +308,7 @@ export const TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_HANDOFF_EDGE_SPECS = [
     source_node_id: 'topic-selection.v1b.assess-topic-value.v1',
     target_node_id: 'topic-selection.v1b.decide-value-disposition.v1',
     route_signal: 'topic_value_assessed',
-    payload_schema_version: 'N8ToN9Handoff@v1',
+    payload_schema_version: 'N8ToN9Handoff@v2',
   },
   {
     handoff_kind: 'N9ToN7RefinementHandoff',
@@ -320,7 +322,7 @@ export const TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_HANDOFF_EDGE_SPECS = [
     source_node_id: 'topic-selection.v1b.decide-value-disposition.v1',
     target_node_id: 'topic-selection.v1b.create-draft-topic-package.v1',
     route_signal: 'advance_to_package_candidate',
-    payload_schema_version: 'N9ToN10Handoff@v1',
+    payload_schema_version: 'N9ToN10Handoff@v2',
   },
   {
     handoff_kind: 'N10ToN11Handoff',
@@ -526,7 +528,7 @@ export const TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_SEMANTIC_SUPPORT_SLOTS = [
     slot_id: 'n8_value_assessment_draft',
     node_id: 'topic-selection.v1b.assess-topic-value.v1',
     allowed_effect: 'model_draft_for_gate',
-    output_contract: 'TopicValueAssessmentDraft@v1',
+    output_contract: 'TopicValueAssessmentDraft@v2',
     target_gate_id: 'N8TopicValueAssessmentGate',
     required_for_progress: true,
     fallback_policy: 'technical_retry_or_block',
@@ -544,7 +546,7 @@ export const TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_SEMANTIC_SUPPORT_SLOTS = [
     slot_id: 'n8_debate_assessor_draft',
     node_id: 'topic-selection.v1b.assess-topic-value.v1',
     allowed_effect: 'support_only',
-    output_contract: 'TopicSelectionV1bN8BoundedDebateRoleOutput@v1',
+    output_contract: 'TopicSelectionV1bN8BoundedDebateRoleOutput@v2',
     target_gate_id: 'N8TopicValueAssessmentGate',
     required_for_progress: false,
     fallback_policy: 'technical_retry_or_block',
@@ -558,7 +560,7 @@ export const TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_SEMANTIC_SUPPORT_SLOTS = [
     slot_id: 'n8_debate_value_critic',
     node_id: 'topic-selection.v1b.assess-topic-value.v1',
     allowed_effect: 'support_only',
-    output_contract: 'TopicSelectionV1bN8BoundedDebateRoleOutput@v1',
+    output_contract: 'TopicSelectionV1bN8BoundedDebateRoleOutput@v2',
     target_gate_id: 'N8TopicValueAssessmentGate',
     required_for_progress: false,
     fallback_policy: 'technical_retry_or_block',
@@ -572,7 +574,7 @@ export const TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_SEMANTIC_SUPPORT_SLOTS = [
     slot_id: 'n8_debate_assessor_repair',
     node_id: 'topic-selection.v1b.assess-topic-value.v1',
     allowed_effect: 'support_only',
-    output_contract: 'TopicSelectionV1bN8BoundedDebateRoleOutput@v1',
+    output_contract: 'TopicSelectionV1bN8BoundedDebateRoleOutput@v2',
     target_gate_id: 'N8TopicValueAssessmentGate',
     required_for_progress: false,
     fallback_policy: 'technical_retry_or_block',
@@ -586,7 +588,7 @@ export const TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_SEMANTIC_SUPPORT_SLOTS = [
     slot_id: 'n8_debate_synthesizer_final',
     node_id: 'topic-selection.v1b.assess-topic-value.v1',
     allowed_effect: 'support_only',
-    output_contract: 'TopicSelectionV1bN8BoundedDebateRoleOutput@v1',
+    output_contract: 'TopicSelectionV1bN8BoundedDebateRoleOutput@v2',
     target_gate_id: 'N8TopicValueAssessmentGate',
     required_for_progress: false,
     fallback_policy: 'technical_retry_or_block',
@@ -1456,7 +1458,7 @@ export const TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_NODE_POLICIES = [
     // pure deterministic function of the frozen assessment, not a human or LLM judgement point.
     execution_kind: 'deterministic',
     deterministic_gate_required: true,
-    input_contract: 'N8ToN9Handoff@v1',
+    input_contract: 'N8ToN9Handoff@v2',
     required_frozen_snapshot_kind: 'topic_value_assessment',
     authority_kind: 'ValueDisposition',
     output_handoff_kind: 'N9ToN10Handoff',
@@ -1510,7 +1512,7 @@ export const TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_NODE_POLICIES = [
     // human or LLM authoring point.
     execution_kind: 'deterministic',
     deterministic_gate_required: true,
-    input_contract: 'N9ToN10Handoff@v1',
+    input_contract: 'N9ToN10Handoff@v2',
     required_frozen_snapshot_kind: 'value_disposition_decision',
     authority_kind: 'DraftTopicPackage',
     output_handoff_kind: 'N10ToN11Handoff',
@@ -1824,6 +1826,7 @@ export type TopicSelectionV1bN7RuntimeContextProjection =
   | TopicSelectionV1bN7ToN6FailedTrialLoopbackContextProjection;
 
 export interface TopicSelectionV1bN8ToN9HandoffPayload {
+  value_admission?: N8ValueAdmissionBindingV2;
   topic_value_assessment_ref: TopicSelectionFunctionalRef;
   topic_value_assessment_hash: string;
   topic_question_contract_ref: TopicSelectionFunctionalRef;
@@ -1834,6 +1837,7 @@ export interface TopicSelectionV1bN8ToN9HandoffPayload {
 }
 
 export interface TopicSelectionV1bN9ToN10HandoffPayload {
+  value_admission?: N8ValueAdmissionBindingV2;
   value_disposition_ref: TopicSelectionFunctionalRef;
   value_disposition_hash: string;
   advance_disposition: true;
@@ -2114,7 +2118,7 @@ export type TopicSelectionV1bN7HarnessFrozenInputPayload =
   | TopicSelectionV1bN7HarnessReviewedRefinementFrozenInputPayload;
 
 export type TopicSelectionV1bTopicValueAssessmentDraftPayload =
-  TopicSelectionAssessTopicValueLlmOutput;
+  TopicSelectionValueAssessmentDraftV2;
 
 export interface TopicSelectionV1bN8HarnessFrozenInputPayload
 extends TopicSelectionV1bN7ToN8HandoffPayload {
@@ -2162,12 +2166,12 @@ export type TopicSelectionV1bN8DebateLevel =
   TopicSelectionV1bN8DebateAdmissionReviewSupportPayload['debate_level'];
 
 export const TOPIC_SELECTION_V1B_N8_BOUNDED_DEBATE_ROLE_OUTPUT_SCHEMA_VERSION =
-  'TopicSelectionV1bN8BoundedDebateRoleOutput@v1' as const;
+  'TopicSelectionV1bN8BoundedDebateRoleOutput@v2' as const;
 
 /**
  * T-123 Phase 3 — one bounded-debate role turn for N8 (support_only lineage).
  * assessor_draft / assessor_repair / synthesizer_final carry the working assessment in
- * `assessment_draft` (TopicValueAssessmentDraft@v1 shape — validated by the existing
+ * `assessment_draft` (TopicValueAssessmentDraft@v2 shape — validated by the existing
  * draft gate when the synthesizer's final is recorded into n8_value_assessment_draft);
  * value_critic carries `critic_findings`; repair additionally answers via `repair_actions`.
  */
@@ -3408,7 +3412,7 @@ export const topicSelectionV1bN8FailedTrialSynthesisSupportPayloadSchema = {
 } as const;
 
 export const topicSelectionV1bTopicValueAssessmentDraftPayloadSchema =
-  topicSelectionAssessTopicValueLlmOutputSchema;
+  topicSelectionValueAssessmentDraftV2Schema;
 
 export const topicSelectionV1bN8HarnessFrozenInputPayloadSchema = {
   type: 'object',
@@ -3471,6 +3475,7 @@ export const topicSelectionV1bN9HarnessFrozenInputPayloadSchema = {
     'recommended_disposition',
   ],
   properties: {
+    value_admission: n8ValueAdmissionBindingV2Schema,
     n8_handoff_hash: hashString,
     topic_value_assessment_ref: strictFunctionalRefSchema,
     topic_value_assessment_hash: hashString,
@@ -3503,6 +3508,7 @@ export const topicSelectionV1bN10HarnessFrozenInputPayloadSchema = {
     'topic_value_assessment_hash',
   ],
   properties: {
+    value_admission: n8ValueAdmissionBindingV2Schema,
     n9_handoff_hash: hashString,
     value_disposition_ref: strictFunctionalRefSchema,
     value_disposition_hash: hashString,
@@ -3598,7 +3604,9 @@ const semanticArtifactSlotRules = TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_SEMANTIC_
     properties: {
       node_id: { const: slot.node_id },
       allowed_effect: { const: slot.allowed_effect },
-      output_contract: { const: slot.output_contract },
+      // Transport retains strict legacy N8 history; fresh owner admission still requires its current slot contract.
+      output_contract: slot.slot_id === 'n8_value_assessment_draft'
+        ? { enum: ['TopicValueAssessmentDraft@v1', 'TopicValueAssessmentDraft@v2'] } : { const: slot.output_contract },
       execution_mode: { enum: [...slot.allowed_execution_modes] },
       profile_id: { enum: [...slot.allowed_profile_ids] },
       run_mode: { enum: [...slot.allowed_run_modes] },
@@ -3698,9 +3706,11 @@ export const topicSelectionV1bWorkflowHarnessSemanticSupportArtifactRefSchema = 
       if: { required: ['runtime_provenance_class'], properties: { runtime_provenance_class: { const: 'debate_derived' } } },
       then: {
         required: ['debate_derivation'],
+        allOf: [{ if: { required: ['slot_id'], properties: { slot_id: { const: 'n6_question_candidate_draft' } } },
+          then: { properties: { execution_mode: { const: 'codex_cli' } } } }],
         properties: {
           slot_id: { enum: ['n6_question_candidate_draft', 'n8_value_assessment_draft'] },
-          execution_mode: { const: 'codex_cli' }, allowed_effect: { const: 'model_draft_for_gate' },
+          execution_mode: { enum: ['codex_cli', 'codex_assisted', 'mocked_llm'] }, allowed_effect: { const: 'model_draft_for_gate' },
           runtime_audit_ref: strictArtifactFunctionalRefSchema, runtime_audit_hash: hashString,
         },
       },

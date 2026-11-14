@@ -1,8 +1,7 @@
+import type { N7QuestionReviewBindingV2 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
 // T-123 Phase 3 (STEP 7 + 9) — v1b N8 bounded-debate runtime: drives the shared bounded-debate
 // CORE over the 4 N8 roles (assessor_draft -> value_critic -> assessor_repair -> synthesizer_final),
-// then BRIDGES the synthesizer's assessment_draft through the EXISTING single-agent draft path so
-// the gate-facing n8_value_assessment_draft carries single-agent identity (the deterministic N8
-// gate stays untouched). The expensive N7->N8 resolution is reused from the single-agent runtime
+// then projects the synthesizer's final draft with its actual four-role provenance. The expensive N7->N8 resolution is reused from the single-agent runtime
 // (resolveSharedN8RuntimeContext); the per-role context/refs are built inline (v1c pattern).
 // Compression facts are not yet wired on this path (deferred STEP-7 obligation — see the strategy).
 
@@ -38,7 +37,6 @@ import {
   type TopicSelectionV1bN7ToN8TopicQuestionContractContextProjection,
   type TopicSelectionV1bN8BoundedDebateRoleSlotId,
   type TopicSelectionV1bN8HarnessFrozenInputPayload,
-  type TopicSelectionV1bTopicValueAssessmentDraftPayload,
   type TopicSelectionV1bWorkflowHarnessRunRequest,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-workflow-harness-contracts';
 import { AppError } from '../errors/app-error.js';
@@ -96,21 +94,12 @@ const PROMPT_TEMPLATE_ID = 'topic-selection.v1b.n8.bounded-micro-debate.runtime-
 const PROMPT_TEMPLATE = defaultLlmConfig().getPrompt('topic-selection', PROMPT_TEMPLATE_ID);
 const DEFAULT_POLICY_VERSION = TOPIC_SELECTION_V1B_NODE_POLICY_VERSION;
 
-const ROLE_OUTPUT_SCHEMA = {
-  type: 'object',
-  additionalProperties: true,
-  required: ['schema_version', 'role_slot'],
-  properties: {
-    schema_version: { type: 'string', minLength: 1 },
-    role_slot: { enum: [...TOPIC_SELECTION_V1B_N8_BOUNDED_DEBATE_ROLE_ORDER] },
-  },
-} as const;
-
-function cliRoleSchema(slot: TopicSelectionV1bN8BoundedDebateRoleSlotId): Record<string, unknown> {
+function roleOutputSchema(slot: TopicSelectionV1bN8BoundedDebateRoleSlotId): Record<string, unknown> {
   const fields: Record<string, unknown> = slot === 'n8_debate_value_critic'
     ? { critic_findings: { type: 'array', items: {
       type: 'object', additionalProperties: false, required: ['finding_code', 'severity', 'statement'],
-      properties: { finding_code: { type: 'string' }, severity: { enum: ['note', 'material', 'blocking'] }, statement: { type: 'string' } },
+      properties: { finding_code: { type: 'string' }, severity: { enum: ['note', 'material', 'blocking'] }, statement: { type: 'string' },
+        dimension_key: { type: ['string', 'null'] } },
     } } }
     : {
       assessment_draft: topicSelectionV1bTopicValueAssessmentDraftPayloadSchema,
@@ -124,7 +113,8 @@ function cliRoleSchema(slot: TopicSelectionV1bN8BoundedDebateRoleSlotId): Record
   return {
     type: 'object', additionalProperties: false,
     required: ['schema_version', 'role_slot', ...Object.keys(fields)],
-    properties: { schema_version: { const: OUTPUT_CONTRACT }, role_slot: { const: slot }, ...fields },
+    properties: { schema_version: { const: OUTPUT_CONTRACT }, role_slot: { const: slot }, ...fields,
+      ...(slot === 'n8_debate_synthesizer_final' ? { debate_summary: { type: 'string' } } : {}) },
   };
 }
 
@@ -142,6 +132,7 @@ interface V1bN8DebateHandoff {
   projectionRef: TopicSelectionFunctionalRef;
   projectionHash: string;
   projection: TopicSelectionV1bN7ToN8TopicQuestionContractContextProjection;
+  questionReview: Awaited<ReturnType<TopicSelectionV1bN8ValueAssessmentRuntimeService['resolveSharedN8RuntimeContext']>>['questionReview'];
   decisionMemory: ResolvedTopicSelectionDecisionMemoryPacket | null;
   baseSourceHashes: Record<string, string>;
   researchContext?: Record<string, unknown>;
@@ -205,7 +196,6 @@ export class TopicSelectionV1bN8BoundedDebateRuntimeService {
   private readonly promptPacketRuntime: TopicSelectionPromptPacketRuntimeService;
   private readonly agentOrchestrator: TopicSelectionAgentOrchestratorService;
   private readonly core: TopicSelectionBoundedDebateCoreService;
-  private readonly resolveResearchContext: ((request: TopicSelectionV1bWorkflowHarnessRunRequest) => Promise<Record<string, unknown>>) | undefined;
   private readonly singleAgent: TopicSelectionV1bN8ValueAssessmentRuntimeService;
   private readonly strategy: V1bN8DebateStrategy;
 
@@ -213,6 +203,7 @@ export class TopicSelectionV1bN8BoundedDebateRuntimeService {
     private readonly controlPlane: TopicSelectionControlPlaneService,
     options: {
       agentOrchestrator?: TopicSelectionAgentOrchestratorService;
+      resolveQuestionReview?: (request: TopicSelectionV1bWorkflowHarnessRunRequest) => Promise<N7QuestionReviewBindingV2>;
       resolveResearchContext?: (request: TopicSelectionV1bWorkflowHarnessRunRequest) => Promise<Record<string, unknown>>;
       contextPolicyProfileRegistry?: TopicSelectionContextPolicyProfileRegistryService;
       modelProfileRegistry?: TopicSelectionModelProfileRegistryService;
@@ -220,7 +211,6 @@ export class TopicSelectionV1bN8BoundedDebateRuntimeService {
       singleAgentRuntime?: TopicSelectionV1bN8ValueAssessmentRuntimeService;
     } = {},
   ) {
-    this.resolveResearchContext = options.resolveResearchContext;
     this.contextPolicyProfileRegistry = options.contextPolicyProfileRegistry
       ?? new TopicSelectionContextPolicyProfileRegistryService();
     this.modelProfileRegistry = options.modelProfileRegistry ?? new TopicSelectionModelProfileRegistryService();
@@ -234,6 +224,7 @@ export class TopicSelectionV1bN8BoundedDebateRuntimeService {
       agentOrchestrator: this.agentOrchestrator,
     });
     this.singleAgent = options.singleAgentRuntime ?? new TopicSelectionV1bN8ValueAssessmentRuntimeService(controlPlane, {
+      resolveQuestionReview: options.resolveQuestionReview, resolveResearchContext: options.resolveResearchContext,
       agentOrchestrator: this.agentOrchestrator,
       contextPolicyProfileRegistry: this.contextPolicyProfileRegistry,
       modelProfileRegistry: this.modelProfileRegistry,
@@ -283,12 +274,8 @@ export class TopicSelectionV1bN8BoundedDebateRuntimeService {
       throw new AppError(400, 'INVALID_PAYLOAD', mixingError);
     }
     const runMode = input.run_mode ?? input.request.run_mode ?? (input.execution_mode === 'mocked_llm' ? 'test' : input.execution_mode === 'codex_cli' ? 'product' : 'acceptance');
-    if (input.execution_mode === 'codex_cli' && !this.resolveResearchContext) {
-      throw new AppError(400, 'INVALID_PAYLOAD', 'Codex Debate requires the product frozen-research context resolver.');
-    }
-    const researchContext = input.execution_mode === 'codex_cli'
-      ? await this.resolveResearchContext!(input.request) : undefined;
     const shared = await this.singleAgent.resolveSharedN8RuntimeContext(input.request);
+    const researchContext = shared.researchContext;
     const handoff: V1bN8DebateHandoff = {
       request: input.request,
       frozenPayload: shared.frozenPayload,
@@ -296,6 +283,7 @@ export class TopicSelectionV1bN8BoundedDebateRuntimeService {
       projectionHash: shared.projection.hash,
       projection: shared.projection.payload,
       decisionMemory: shared.decisionMemory,
+      questionReview: shared.questionReview,
       researchContext,
       baseSourceHashes: { ...shared.sourceHashes, ...(researchContext ? { research_context_hash: canonicalHash(researchContext) } : {}) },
       requiredStructureManifest: shared.requiredStructureManifest,
@@ -345,38 +333,10 @@ export class TopicSelectionV1bN8BoundedDebateRuntimeService {
       return { status: 'admission_blocked', admission: admissionResult };
     }
 
-    // STEP 9 gate bridge: funnel the synthesizer's assessment_draft through the EXISTING single-agent
-    // draft path so the gate-facing n8_value_assessment_draft artifact carries single-agent identity.
-    // Thread the debate's REAL execution_mode (07-spec STEP 9) so a codex_assisted debate is bridged
-    // as codex_response (correct provenance), not silently re-recorded as a mock fixture; only a
-    // mocked_llm debate uses mocked_output. (A mocked_llm debate in product run_mode is rejected by the
-    // orchestrator by design — the honest mocked-cannot-run-in-product invariant, DMP-09.)
-    const draftPayload = admissionResult.assessment_draft as unknown as TopicSelectionV1bTopicValueAssessmentDraftPayload;
-    const bridgeFixtureId = `n8_debate_bridge_${input.request.node_attempt_id}`;
-    const gateDraft = input.execution_mode === 'codex_cli'
-      ? await recordDebateDerivedDraft(this.controlPlane, {
-        request: input.request, slot_id: 'n8_value_assessment_draft', final_role: loop.final_role_artifact,
-        loop_transcript_hash: loop.loop_transcript_hash,
-      })
-      : await this.singleAgent.generateDraftArtifact({
-      request: input.request,
-      execution_mode: input.execution_mode,
-      run_mode: runMode,
-      codex_response: input.execution_mode === 'codex_assisted'
-        ? {
-          output: draftPayload,
-          operator_label: bridgeFixtureId,
-          response_hash: canonicalHash(draftPayload),
-        } as unknown as TopicSelectionCodexAssistedAgentOutput<TopicSelectionV1bTopicValueAssessmentDraftPayload>
-        : null,
-      mocked_output: input.execution_mode === 'mocked_llm'
-        ? {
-          output: draftPayload,
-          fixture_id: bridgeFixtureId,
-          fixture_hash: canonicalHash(draftPayload),
-        } as unknown as TopicSelectionMockedAgentOutput<TopicSelectionV1bTopicValueAssessmentDraftPayload>
-        : null,
-      created_by: input.created_by ?? input.request.created_by ?? 'system',
+    // Project the admitted final role in every mode, preserving its real audit and template identity.
+    const gateDraft = await recordDebateDerivedDraft(this.controlPlane, {
+      request: input.request, slot_id: 'n8_value_assessment_draft', final_role: loop.final_role_artifact,
+      loop_transcript_hash: loop.loop_transcript_hash,
     });
     return {
       status: 'completed',
@@ -497,6 +457,7 @@ class V1bN8DebateStrategy implements BoundedDebateStrategy<
       source_hashes: sourceHashes,
       frozen_input_payload: ctx.handoff.frozenPayload,
       ...(ctx.handoff.researchContext ? { research_context: ctx.handoff.researchContext } : {}),
+      n7_question_review: ctx.handoff.questionReview,
       n7_to_n8_projection_ref: ctx.handoff.projectionRef,
       n7_to_n8_projection_hash: ctx.handoff.projectionHash,
       n7_to_n8_projection: ctx.handoff.projection,
@@ -569,7 +530,7 @@ class V1bN8DebateStrategy implements BoundedDebateStrategy<
       prompt: { promptTemplateId: PROMPT_TEMPLATE_ID, version: PROMPT_TEMPLATE.version },
       prompt_variant_key: this.invocationSlotId(ctx.slotId),
       schema_name: OUTPUT_CONTRACT,
-      schema: ctx.executionMode === 'codex_cli' ? cliRoleSchema(ctx.slotId) : ROLE_OUTPUT_SCHEMA as unknown as Record<string, unknown>,
+      schema: roleOutputSchema(ctx.slotId),
       created_by: ctx.createdBy,
     };
   }
@@ -584,8 +545,8 @@ class V1bN8DebateStrategy implements BoundedDebateStrategy<
       context_policy_profile: runtimeProfile.profile,
       context_policy_profile_hash: runtimeProfile.profile_hash,
       runtime_invocation_context_hash: args.runtimeInvocationContextHash,
-      // The CLI message already contains the complete context packet.
-      context_payloads: args.ctx.executionMode === 'codex_cli' ? [] : [args.contextPacket],
+      // Every role message already contains the complete packet.
+      context_payloads: [],
       // No compression on the debate path yet (matches the single-agent default: it also emits a
       // null compression_attempt unless one is requested). The base+critic required-compression-fact
       // builder is the deferred STEP-7 obligation; it would only populate this when a compression

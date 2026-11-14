@@ -274,6 +274,10 @@ class StubPromotionGateService {
     }
   }
 
+  async assertCurrentValueAdmission(promotionGateCheckId: string): Promise<void> {
+    assert.ok(promotionGateCheckId); // Consumer-port fixture, not native source qualification.
+  }
+
   async getPromotionGateHandoff(
     promotionGateCheckId: string,
   ): Promise<TopicSelectionPromotionGateHandoff> {

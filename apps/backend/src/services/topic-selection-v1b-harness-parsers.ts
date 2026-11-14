@@ -424,6 +424,7 @@ export function parseN9Payload(
   payload: Record<string, unknown>,
 ): { ok: true; value: TopicSelectionV1bN9HarnessFrozenInputPayload } | { ok: false; code: string; message: string } {
   if (!hasOnlyKeys(payload, [
+    'value_admission',
     'n8_handoff_hash',
     'topic_value_assessment_ref',
     'topic_value_assessment_hash',
@@ -455,6 +456,7 @@ export function parseN10Payload(
   payload: Record<string, unknown>,
 ): { ok: true; value: TopicSelectionV1bN10HarnessFrozenInputPayload } | { ok: false; code: string; message: string } {
   if (!hasOnlyKeys(payload, [
+    'value_admission',
     'n9_handoff_hash',
     'value_disposition_ref',
     'value_disposition_hash',

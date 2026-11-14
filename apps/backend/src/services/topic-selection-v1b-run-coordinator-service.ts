@@ -1,3 +1,5 @@
+import type { TopicSelectionV1bWorkflowHarnessService } from './topic-selection-v1b-workflow-harness-service.js';
+import { readTopicValueAssessmentDraft } from './topic-selection-value-admission.js';
 import { Ajv, type ValidateFunction } from 'ajv';
 import type {
   TopicSelectionFunctionalRef,
@@ -534,6 +536,7 @@ type TraceEntry = {
 };
 
 type HarnessPort = {
+  generateN8AssistedDraft?: TopicSelectionV1bWorkflowHarnessService['generateN8AssistedDraft'];
   invokeNode(
     input: TopicSelectionV1bWorkflowHarnessRunRequest,
   ): Promise<TopicSelectionV1bWorkflowHarnessRunResult>;
@@ -2353,6 +2356,12 @@ export class TopicSelectionV1bRunCoordinatorService {
       throw new AppError(400, 'INVALID_PAYLOAD', targetSlotId
         ? `${nodeId} has no semantic support slot ${targetSlotId}.`
         : `${nodeId} does not accept caller-supplied drafts.`);
+    }
+    if (nodeId === N8_NODE_ID && slot.slot_id === 'n8_value_assessment_draft') {
+      if (!this.deps.harness.generateN8AssistedDraft) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N8 coordinator requires the native assisted producer.');
+      const parsed = readTopicValueAssessmentDraft('TopicValueAssessmentDraft@v2', draftPayload);
+      if (parsed.version !== 'v2') throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Fresh N8 requires a v2 draft.');
+      return this.deps.harness.generateN8AssistedDraft(request, parsed.draft);
     }
     const record = async (payload: Record<string, unknown>, kind: 'structured_output' | 'diagnostic') =>
       this.deps.controlPlane.recordArtifactRef({

@@ -1,3 +1,4 @@
+import { Ajv } from 'ajv';
 /**
  * W-12 / D-T127-01: v1b harness N8 (assess-topic-value) pure leaves, relocated VERBATIM from the
  * harness. `this`-free handoff/payload match, runtime-audit-drift factory, value-draft
@@ -9,10 +10,9 @@ import type {
   TopicSelectionV1bN8HarnessFrozenInputPayload,
   TopicSelectionV1bTopicValueAssessmentDraftPayload,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-workflow-harness-contracts';
-import type { TopicSelectionAssessTopicValueLlmOutput } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-value-assessment-contracts';
+import { topicSelectionValueAssessmentDraftV2Schema, type TopicSelectionAssessTopicValueLlmOutput } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-value-assessment-contracts';
 import type { TopicSelectionResearchSliceRecord } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-research-slice-contracts';
-import { hasOnlyKeys, isRecord } from './topic-selection-v1b-harness-pure-utils.js';
-import { isFunctionalRefArray, isN8ReasoningMemoDraft, isStringArray } from './topic-selection-v1b-harness-predicates.js';
+import { isRecord } from './topic-selection-v1b-harness-pure-utils.js';
 import { uniqueStrings } from './topic-selection-v1b-harness-dedup-utils.js';
 import { nullableRefsEqual, refsEqual } from './topic-selection-v1b-harness-gate-utils.js';
 
@@ -62,47 +62,9 @@ export function extractN8DraftPayload(
     : null;
 }
 
+const validCurrentDraft = new Ajv({ strict: false }).compile(topicSelectionValueAssessmentDraftV2Schema);
 export function isN8DraftPayload(value: Record<string, unknown>): boolean {
-  return hasOnlyKeys(value, [
-    'accepted_risk_refs',
-    'base_case',
-    'blocker_refs',
-    'ceiling_case',
-    'confidence',
-    'dimension_scores',
-    'fallback_claim_if_success',
-    'floor_case',
-    'hard_gates',
-    'readiness_status',
-    'reasoning_memo',
-    'recommended_disposition',
-    'reviewer_objections',
-    'risk_notes',
-    'risk_penalty',
-    'strongest_claim_if_success',
-    'total_score',
-    'value_summary',
-  ])
-    && ['ready', 'ready_with_accepted_risk', 'needs_refinement', 'recheck_required', 'blocked', 'parked', 'dropped']
-      .includes(value.readiness_status as string)
-    && typeof value.strongest_claim_if_success === 'string'
-    && (value.fallback_claim_if_success === null || value.fallback_claim_if_success === undefined || typeof value.fallback_claim_if_success === 'string')
-    && Array.isArray(value.hard_gates)
-    && Array.isArray(value.dimension_scores)
-    && isRecord(value.risk_penalty)
-    && isStringArray(value.reviewer_objections)
-    && typeof value.ceiling_case === 'string'
-    && typeof value.base_case === 'string'
-    && typeof value.floor_case === 'string'
-    && ['advance_to_package', 'refine_question', 'refine_slice', 'recheck_evidence_or_search', 'park', 'drop']
-      .includes(value.recommended_disposition as string)
-    && typeof value.total_score === 'number'
-    && typeof value.value_summary === 'string'
-    && typeof value.confidence === 'number'
-    && isFunctionalRefArray(value.accepted_risk_refs)
-    && isFunctionalRefArray(value.blocker_refs)
-    && isStringArray(value.risk_notes)
-    && isN8ReasoningMemoDraft(value.reasoning_memo);
+  return validCurrentDraft(value);
 }
 
 export function n8QualityFlags(draft: TopicSelectionAssessTopicValueLlmOutput): string[] {

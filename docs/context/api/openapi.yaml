@@ -13735,7 +13735,7 @@ components:
       additionalProperties: false
       properties:
         output:
-          $ref: '#/components/schemas/TopicSelectionV1bTopicValueAssessmentDraft'
+          $ref: '#/components/schemas/TopicSelectionV1bTopicValueAssessmentDraftV2'
         operator_label: { type: string, minLength: 1 }
         response_hash: { type: string, nullable: true }
         prompt_packet_hash: { type: string, nullable: true }
@@ -31429,7 +31429,7 @@ components:
           type: string
           minLength: 1
 
-    # Unit1 source qualification only; existing N8 HTTP inputs/defaults remain v1.
+    # Pending preparation and native issued v2 value policy; strict legacy draft retained for history.
 
     TopicSelectionValueRiskSourceReview:
       oneOf:
@@ -31964,119 +31964,189 @@ components:
         risk_source_reviews:
           type: array
           items:
-            $ref: '#/components/schemas/TopicSelectionValueRiskSourceReview'
+            oneOf:
+            - type: object
+              additionalProperties: false
+              required:
+              - source_field
+              - source_index
+              - exact_text
+              - rationale
+              - refs
+              - classification
+              properties:
+                source_field:
+                  enum:
+                  - risk_notes
+                  - reviewer_objections
+                  - reasoning_memo.reviewer_risks
+                  - reasoning_memo.top_objections
+                  - hard_gates
+                source_index:
+                  type: integer
+                  minimum: 0
+                exact_text:
+                  type: string
+                  minLength: 1
+                  pattern: \S
+                rationale:
+                  type: string
+                  minLength: 1
+                  pattern: \S
+                refs:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - ref_type
+                    - ref_id
+                    properties:
+                      ref_type:
+                        type: string
+                        minLength: 1
+                      ref_id:
+                        type: string
+                        minLength: 1
+                      version_id:
+                        anyOf:
+                        - type: string
+                          minLength: 1
+                        - type: 'null'
+                      title_card_id:
+                        anyOf:
+                        - type: string
+                          minLength: 1
+                        - type: 'null'
+                      legacy_ref:
+                        anyOf:
+                        - type: object
+                          additionalProperties: true
+                        - type: 'null'
+                classification:
+                  enum:
+                  - research_unknown
+                  - material_risk
+                  - current_blocker
+            - type: object
+              additionalProperties: false
+              required:
+              - source_field
+              - source_index
+              - exact_text
+              - rationale
+              - refs
+              - classification
+              - deferred_item
+              properties:
+                source_field:
+                  enum:
+                  - risk_notes
+                  - reviewer_objections
+                  - reasoning_memo.reviewer_risks
+                  - reasoning_memo.top_objections
+                  - hard_gates
+                source_index:
+                  type: integer
+                  minimum: 0
+                exact_text:
+                  type: string
+                  minLength: 1
+                  pattern: \S
+                rationale:
+                  type: string
+                  minLength: 1
+                  pattern: \S
+                refs:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: false
+                    required:
+                    - ref_type
+                    - ref_id
+                    properties:
+                      ref_type:
+                        type: string
+                        minLength: 1
+                      ref_id:
+                        type: string
+                        minLength: 1
+                      version_id:
+                        anyOf:
+                        - type: string
+                          minLength: 1
+                        - type: 'null'
+                      title_card_id:
+                        anyOf:
+                        - type: string
+                          minLength: 1
+                        - type: 'null'
+                      legacy_ref:
+                        anyOf:
+                        - type: object
+                          additionalProperties: true
+                        - type: 'null'
+                classification:
+                  const: deferred_spec
+                deferred_item:
+                  type: object
+                  additionalProperties: false
+                  required:
+                  - review_hash
+                  - source_field
+                  - source_index
+                  - exact_text
+                  properties:
+                    review_hash:
+                      type: string
+                      pattern: ^[a-f0-9]{64}$
+                    source_field:
+                      enum:
+                      - open_dependencies
+                      - known_gaps
+                      - dependency_risks
+                    source_index:
+                      type: integer
+                      minimum: 0
+                    exact_text:
+                      type: string
+                      minLength: 1
+                      pattern: \S
 
     N8ValueAdmissionProjectionV2:
-      type: object
-      additionalProperties: false
-      required:
-      - schema_version
-      - policy_version_id
-      - materiality_policy_version
-      - support_scope
-      - release_status
-      - generation_qualified
-      - contract_ref
-      - draft_ref
-      - draft_hash
-      - prompt_identity
-      - n7_review
-      - admissible_refs
-      - source_hashes
-      - risk_source_reviews_hash
-      properties:
-        schema_version:
-          const: n8_value_admission_projection@v2
-        policy_version_id:
-          const: topic-selection.value-admission@v2
-        materiality_policy_version:
-          const: topic-selection.material-risk.v2
-        support_scope:
-          const: phase8_a
-        release_status:
-          const: pairing_pending
-        generation_qualified:
-          const: false
-        contract_ref:
-          type: object
-          additionalProperties: false
-          required:
-          - ref_type
-          - ref_id
-          properties:
-            ref_type:
-              type: string
-              minLength: 1
-            ref_id:
-              type: string
-              minLength: 1
-            version_id:
-              anyOf:
-              - type: string
-                minLength: 1
-              - type: 'null'
-            title_card_id:
-              anyOf:
-              - type: string
-                minLength: 1
-              - type: 'null'
-            legacy_ref:
-              anyOf:
-              - type: object
-                additionalProperties: true
-              - type: 'null'
-        draft_ref:
-          type: object
-          additionalProperties: false
-          required:
-          - ref_type
-          - ref_id
-          properties:
-            ref_type:
-              type: string
-              minLength: 1
-            ref_id:
-              type: string
-              minLength: 1
-            version_id:
-              anyOf:
-              - type: string
-                minLength: 1
-              - type: 'null'
-            title_card_id:
-              anyOf:
-              - type: string
-                minLength: 1
-              - type: 'null'
-            legacy_ref:
-              anyOf:
-              - type: object
-                additionalProperties: true
-              - type: 'null'
-        draft_hash:
-          type: string
-          pattern: ^[a-f0-9]{64}$
-        prompt_identity:
-          type: object
-          additionalProperties: false
-          required:
-          - template_id
-          - template_version
-          properties:
-            template_id:
-              type: string
-              minLength: 1
-              pattern: \S
-            template_version:
-              type: string
-              minLength: 1
-              pattern: \S
-        n7_review:
-          $ref: '#/components/schemas/N7QuestionReviewBindingV2'
-        admissible_refs:
-          type: array
-          minItems: 1
-          items:
+      oneOf:
+      - type: object
+        additionalProperties: false
+        required:
+        - schema_version
+        - policy_version_id
+        - materiality_policy_version
+        - support_scope
+        - release_status
+        - generation_qualified
+        - contract_ref
+        - draft_ref
+        - draft_hash
+        - prompt_identity
+        - n7_review
+        - admissible_refs
+        - source_hashes
+        - risk_source_reviews_hash
+        properties:
+          schema_version:
+            const: n8_value_admission_projection@v2
+          policy_version_id:
+            const: topic-selection.value-admission@v2
+          materiality_policy_version:
+            const: topic-selection.material-risk.v2
+          support_scope:
+            const: phase8_a
+          release_status:
+            const: pairing_pending
+          generation_qualified:
+            const: false
+          contract_ref:
             type: object
             additionalProperties: false
             required:
@@ -32104,30 +32174,330 @@ components:
                 - type: object
                   additionalProperties: true
                 - type: 'null'
-        source_hashes:
-          type: object
-          additionalProperties: false
-          required:
-          - frozen_input
-          - n7_handoff
-          - domain
-          - admissible_refs
-          properties:
-            frozen_input:
-              type: string
-              pattern: ^[a-f0-9]{64}$
-            n7_handoff:
-              type: string
-              pattern: ^[a-f0-9]{64}$
-            domain:
-              type: string
-              pattern: ^[a-f0-9]{64}$
-            admissible_refs:
-              type: string
-              pattern: ^[a-f0-9]{64}$
-        risk_source_reviews_hash:
-          type: string
-          pattern: ^[a-f0-9]{64}$
+          draft_ref:
+            type: object
+            additionalProperties: false
+            required:
+            - ref_type
+            - ref_id
+            properties:
+              ref_type:
+                type: string
+                minLength: 1
+              ref_id:
+                type: string
+                minLength: 1
+              version_id:
+                anyOf:
+                - type: string
+                  minLength: 1
+                - type: 'null'
+              title_card_id:
+                anyOf:
+                - type: string
+                  minLength: 1
+                - type: 'null'
+              legacy_ref:
+                anyOf:
+                - type: object
+                  additionalProperties: true
+                - type: 'null'
+          draft_hash:
+            type: string
+            pattern: ^[a-f0-9]{64}$
+          prompt_identity:
+            type: object
+            additionalProperties: false
+            required:
+            - template_id
+            - template_version
+            properties:
+              template_id:
+                type: string
+                minLength: 1
+                pattern: \S
+              template_version:
+                type: string
+                minLength: 1
+                pattern: \S
+          n7_review:
+            $ref: '#/components/schemas/N7QuestionReviewBindingV2'
+          admissible_refs:
+            type: array
+            minItems: 1
+            items:
+              type: object
+              additionalProperties: false
+              required:
+              - ref_type
+              - ref_id
+              properties:
+                ref_type:
+                  type: string
+                  minLength: 1
+                ref_id:
+                  type: string
+                  minLength: 1
+                version_id:
+                  anyOf:
+                  - type: string
+                    minLength: 1
+                  - type: 'null'
+                title_card_id:
+                  anyOf:
+                  - type: string
+                    minLength: 1
+                  - type: 'null'
+                legacy_ref:
+                  anyOf:
+                  - type: object
+                    additionalProperties: true
+                  - type: 'null'
+          source_hashes:
+            type: object
+            additionalProperties: false
+            required:
+            - frozen_input
+            - n7_handoff
+            - domain
+            - admissible_refs
+            properties:
+              frozen_input:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+              n7_handoff:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+              domain:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+              admissible_refs:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+          risk_source_reviews_hash:
+            type: string
+            pattern: ^[a-f0-9]{64}$
+      - type: object
+        additionalProperties: false
+        required:
+        - schema_version
+        - policy_version_id
+        - materiality_policy_version
+        - support_scope
+        - release_status
+        - generation_qualified
+        - contract_ref
+        - draft_ref
+        - draft_hash
+        - prompt_identity
+        - n7_review
+        - admissible_refs
+        - source_hashes
+        - risk_source_reviews_hash
+        - generation
+        properties:
+          schema_version:
+            const: n8_value_admission_projection@v2
+          policy_version_id:
+            const: topic-selection.value-admission@v2
+          materiality_policy_version:
+            const: topic-selection.material-risk.v2
+          support_scope:
+            const: phase8_a
+          release_status:
+            const: action_review_required
+          generation_qualified:
+            const: true
+          contract_ref:
+            type: object
+            additionalProperties: false
+            required:
+            - ref_type
+            - ref_id
+            properties:
+              ref_type:
+                type: string
+                minLength: 1
+              ref_id:
+                type: string
+                minLength: 1
+              version_id:
+                anyOf:
+                - type: string
+                  minLength: 1
+                - type: 'null'
+              title_card_id:
+                anyOf:
+                - type: string
+                  minLength: 1
+                - type: 'null'
+              legacy_ref:
+                anyOf:
+                - type: object
+                  additionalProperties: true
+                - type: 'null'
+          draft_ref:
+            type: object
+            additionalProperties: false
+            required:
+            - ref_type
+            - ref_id
+            properties:
+              ref_type:
+                type: string
+                minLength: 1
+              ref_id:
+                type: string
+                minLength: 1
+              version_id:
+                anyOf:
+                - type: string
+                  minLength: 1
+                - type: 'null'
+              title_card_id:
+                anyOf:
+                - type: string
+                  minLength: 1
+                - type: 'null'
+              legacy_ref:
+                anyOf:
+                - type: object
+                  additionalProperties: true
+                - type: 'null'
+          draft_hash:
+            type: string
+            pattern: ^[a-f0-9]{64}$
+          prompt_identity:
+            type: object
+            additionalProperties: false
+            required:
+            - template_id
+            - template_version
+            properties:
+              template_id:
+                type: string
+                minLength: 1
+                pattern: \S
+              template_version:
+                type: string
+                minLength: 1
+                pattern: \S
+          n7_review:
+            $ref: '#/components/schemas/N7QuestionReviewBindingV2'
+          admissible_refs:
+            type: array
+            minItems: 1
+            items:
+              type: object
+              additionalProperties: false
+              required:
+              - ref_type
+              - ref_id
+              properties:
+                ref_type:
+                  type: string
+                  minLength: 1
+                ref_id:
+                  type: string
+                  minLength: 1
+                version_id:
+                  anyOf:
+                  - type: string
+                    minLength: 1
+                  - type: 'null'
+                title_card_id:
+                  anyOf:
+                  - type: string
+                    minLength: 1
+                  - type: 'null'
+                legacy_ref:
+                  anyOf:
+                  - type: object
+                    additionalProperties: true
+                  - type: 'null'
+          source_hashes:
+            type: object
+            additionalProperties: false
+            required:
+            - frozen_input
+            - n7_handoff
+            - domain
+            - admissible_refs
+            properties:
+              frozen_input:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+              n7_handoff:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+              domain:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+              admissible_refs:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+          risk_source_reviews_hash:
+            type: string
+            pattern: ^[a-f0-9]{64}$
+          generation:
+            type: object
+            additionalProperties: false
+            required:
+            - source_request_hash
+            - semantic_artifact_hash
+            - provenance_class
+            - prompt_packet_hash
+            - runtime_audit_ref
+            - runtime_audit_hash
+            - source_hashes_hash
+            properties:
+              source_request_hash:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+              semantic_artifact_hash:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+              provenance_class:
+                enum:
+                - runtime_verified
+                - debate_derived
+              prompt_packet_hash:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+              runtime_audit_ref:
+                type: object
+                additionalProperties: false
+                required:
+                - ref_type
+                - ref_id
+                properties:
+                  ref_type:
+                    type: string
+                    minLength: 1
+                  ref_id:
+                    type: string
+                    minLength: 1
+                  version_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  title_card_id:
+                    anyOf:
+                    - type: string
+                      minLength: 1
+                    - type: 'null'
+                  legacy_ref:
+                    anyOf:
+                    - type: object
+                      additionalProperties: true
+                    - type: 'null'
+              runtime_audit_hash:
+                type: string
+                pattern: ^[a-f0-9]{64}$
+              source_hashes_hash:
+                type: string
+                pattern: ^[a-f0-9]{64}$
 
     N8ValueAdmissionBindingV2:
       type: object
@@ -32149,7 +32519,9 @@ components:
         support_scope:
           const: phase8_a
         release_status:
-          const: pairing_pending
+          enum:
+          - pairing_pending
+          - action_review_required
         projection_hash:
           type: string
           pattern: ^[a-f0-9]{64}$

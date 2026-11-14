@@ -1,3 +1,5 @@
+import type { N7QuestionReviewBindingV2 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
+import { assertN7ReviewActionAvailable } from './n7-question-review-binding.js';
 import type {
   TopicSelectionArtifactRefRecord,
   TopicSelectionFunctionalRef,
@@ -109,6 +111,7 @@ export type TopicSelectionV1bN8ValueAssessmentRuntimeContextPacket = {
   source_refs: TopicSelectionFunctionalRef[];
   source_hashes: Record<string, string>;
   frozen_input_payload: TopicSelectionV1bN8HarnessFrozenInputPayload;
+  n7_question_review: N7QuestionReviewBindingV2;
   n7_to_n8_projection_ref: TopicSelectionFunctionalRef;
   n7_to_n8_projection_hash: string;
   n7_to_n8_projection: TopicSelectionV1bN7ToN8TopicQuestionContractContextProjection;
@@ -179,12 +182,14 @@ export class TopicSelectionV1bN8ValueAssessmentRuntimeService {
   private readonly modelProfileRegistry: TopicSelectionModelProfileRegistryService;
   private readonly promptPacketRuntime: TopicSelectionPromptPacketRuntimeService;
   private readonly agentOrchestrator: TopicSelectionAgentOrchestratorService;
+  private readonly resolveQuestionReview: ((request: TopicSelectionV1bWorkflowHarnessRunRequest) => Promise<N7QuestionReviewBindingV2>) | undefined;
   private readonly resolveResearchContext: ((request: TopicSelectionV1bWorkflowHarnessRunRequest) => Promise<Record<string, unknown>>) | undefined;
 
   constructor(
     private readonly controlPlane: TopicSelectionControlPlaneService,
     options: {
       agentOrchestrator?: TopicSelectionAgentOrchestratorService;
+      resolveQuestionReview?: (request: TopicSelectionV1bWorkflowHarnessRunRequest) => Promise<N7QuestionReviewBindingV2>;
       resolveResearchContext?: (request: TopicSelectionV1bWorkflowHarnessRunRequest) => Promise<Record<string, unknown>>;
       contextPolicyProfileRegistry?: TopicSelectionContextPolicyProfileRegistryService;
       modelProfileRegistry?: TopicSelectionModelProfileRegistryService;
@@ -192,6 +197,7 @@ export class TopicSelectionV1bN8ValueAssessmentRuntimeService {
     } = {},
   ) {
     this.resolveResearchContext = options.resolveResearchContext;
+    this.resolveQuestionReview = options.resolveQuestionReview;
     this.contextPolicyProfileRegistry = options.contextPolicyProfileRegistry
       ?? new TopicSelectionContextPolicyProfileRegistryService();
     this.modelProfileRegistry = options.modelProfileRegistry ?? new TopicSelectionModelProfileRegistryService();
@@ -216,16 +222,25 @@ export class TopicSelectionV1bN8ValueAssessmentRuntimeService {
   ): Promise<{
     frozenPayload: TopicSelectionV1bN8HarnessFrozenInputPayload;
     projection: { ref: TopicSelectionFunctionalRef; hash: string; payload: TopicSelectionV1bN7ToN8TopicQuestionContractContextProjection };
+    questionReview: N7QuestionReviewBindingV2;
+    researchContext: Record<string, unknown>;
     decisionMemory: ResolvedTopicSelectionDecisionMemoryPacket | null;
     sourceHashes: Record<string, string>;
     requiredStructureManifest: TopicSelectionV1bN8RequiredStructureManifest;
   }> {
     const frozenPayload = frozenPayloadOverride ?? this.assertN8FrozenPayload(request);
+    if (!this.resolveQuestionReview) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N8 requires the native N7 review owner before generation.');
+    const questionReview = await this.resolveQuestionReview(request);
+    assertN7ReviewActionAvailable({ question_review: questionReview });
     const projection = await this.resolveN7ToN8Projection(request, frozenPayload);
     const decisionMemory = await this.resolveDecisionMemoryPacket(request);
     const sourceHashes = this.sourceHashes(request, frozenPayload, projection.hash, projection.payload, decisionMemory?.hash ?? null);
+    sourceHashes.n7_question_review_hash = this.hash(questionReview);
+    if (!this.resolveResearchContext) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N8 requires visible native research bodies before generation.');
+    const researchContext = await this.resolveResearchContext(request);
+    sourceHashes.research_context_hash = this.hash(researchContext);
     const requiredStructureManifest = this.requiredStructureManifest(sourceHashes);
-    return { frozenPayload, projection, decisionMemory, sourceHashes, requiredStructureManifest };
+    return { frozenPayload, projection, questionReview, researchContext, decisionMemory, sourceHashes, requiredStructureManifest };
   }
 
   // NOTE (STEP 7): the bounded-debate strategy reuses resolveSharedN8RuntimeContext (above) for
@@ -245,12 +260,10 @@ export class TopicSelectionV1bN8ValueAssessmentRuntimeService {
       || input.compression_attempt != null || input.runtime_token_budget_overrides != null)) {
       throw new AppError(400, 'INVALID_PAYLOAD', 'Codex N8 generates its own output from the complete frozen context; external outputs and budget/compression overrides are not accepted.');
     }
-    const binding = this.slotBinding();
     const runMode = input.run_mode ?? input.request.run_mode ?? this.defaultRunMode(input.execution_mode);
-    const { frozenPayload, projection, decisionMemory, sourceHashes, requiredStructureManifest } =
+    const { frozenPayload, projection, questionReview, researchContext, decisionMemory, sourceHashes, requiredStructureManifest } =
       await this.resolveSharedN8RuntimeContext(input.request);
-    const researchContext = await this.resolveCliResearchContext(input.request, input.execution_mode);
-    if (researchContext) sourceHashes.research_context_hash = this.hash(researchContext);
+    const binding = this.slotBinding(Boolean(decisionMemory));
     const runtimeProfile = this.resolveRuntimeProfile(binding);
     const runtimeInvocationContextHash = this.runtimeInvocationContextHash(
       binding,
@@ -267,6 +280,7 @@ export class TopicSelectionV1bN8ValueAssessmentRuntimeService {
       projection,
       requiredStructureManifest,
       decisionMemory,
+      questionReview,
       researchContext,
     });
     this.assertRequiredStructureManifest(contextPacket);
@@ -422,17 +436,15 @@ export class TopicSelectionV1bN8ValueAssessmentRuntimeService {
     profileId: string;
     modelOptionId: string | null;
   }): Promise<TopicSelectionV1bN8ValueAssessmentAdmissionExpectedIdentity> {
-    const binding = this.slotBinding();
+    const shared = await this.resolveSharedN8RuntimeContext(input.request, input.frozenPayload);
+    const binding = this.slotBinding(Boolean(shared.decisionMemory));
     if (input.profileId !== binding.model_profile_id) {
       throw new AppError(400, 'INVALID_PAYLOAD', 'v1b N8 value draft profile does not match runtime slot binding.');
     }
     if (input.modelOptionId) {
       throw new AppError(400, 'INVALID_PAYLOAD', 'v1b N8 value draft first slice does not allow provider model options.');
     }
-    const { projection, decisionMemory, sourceHashes, requiredStructureManifest } =
-      await this.resolveSharedN8RuntimeContext(input.request, input.frozenPayload);
-    const researchContext = await this.resolveCliResearchContext(input.request, input.executionMode);
-    if (researchContext) sourceHashes.research_context_hash = this.hash(researchContext);
+    const { projection, questionReview, researchContext, decisionMemory, sourceHashes, requiredStructureManifest } = shared;
     const runtimeProfile = this.resolveRuntimeProfile(binding);
     const runtimeInvocationContextHash = this.runtimeInvocationContextHash(
       binding,
@@ -449,6 +461,7 @@ export class TopicSelectionV1bN8ValueAssessmentRuntimeService {
       projection,
       requiredStructureManifest,
       decisionMemory,
+      questionReview,
       researchContext,
     });
     this.assertRequiredStructureManifest(contextPacket);
@@ -576,6 +589,7 @@ export class TopicSelectionV1bN8ValueAssessmentRuntimeService {
     };
     requiredStructureManifest: TopicSelectionV1bN8RequiredStructureManifest;
     decisionMemory: ResolvedTopicSelectionDecisionMemoryPacket | null;
+    questionReview: N7QuestionReviewBindingV2;
     researchContext?: Record<string, unknown>;
   }): TopicSelectionV1bN8ValueAssessmentRuntimeContextPacket {
     return {
@@ -597,6 +611,7 @@ export class TopicSelectionV1bN8ValueAssessmentRuntimeService {
       source_hashes: input.sourceHashes,
       ...(input.researchContext ? { research_context: input.researchContext } : {}),
       frozen_input_payload: input.frozenPayload,
+      n7_question_review: input.questionReview,
       n7_to_n8_projection_ref: input.projection.ref,
       n7_to_n8_projection_hash: input.projection.hash,
       n7_to_n8_projection: input.projection.payload,
@@ -647,8 +662,8 @@ export class TopicSelectionV1bN8ValueAssessmentRuntimeService {
       context_policy_profile: input.runtimeProfile.profile,
       context_policy_profile_hash: input.runtimeProfile.profile_hash,
       runtime_invocation_context_hash: input.runtimeInvocationContextHash,
-      // CLI sends this complete context in messages; estimate those bytes once.
-      context_payloads: input.executionMode === 'codex_cli' ? [] : [input.contextPacket],
+      // Every execution mode receives this complete packet in messages; count its bytes once.
+      context_payloads: [],
       compression_attempt: compressionAttempt,
       estimated_input_tokens_override: input.overrides?.estimated_input_tokens_override,
       schema_overhead_tokens_override: input.overrides?.schema_overhead_tokens_override,
@@ -834,6 +849,11 @@ export class TopicSelectionV1bN8ValueAssessmentRuntimeService {
       schema_version: 'TopicSelectionV1bN8RequiredStructureManifest@v1',
       manifest_purpose: 'runtime_compression_and_admission_self_check',
       required_paths: [
+        'research_context',
+        'source_hashes.research_context_hash',
+        'n7_question_review.review_hash',
+        'n7_question_review.review_payload.deferred_item_reviews',
+        'source_hashes.n7_question_review_hash',
         'frozen_input_payload.n7_handoff_hash',
         'frozen_input_payload.topic_question_ref',
         'frozen_input_payload.topic_question_hash',
@@ -900,6 +920,10 @@ export class TopicSelectionV1bN8ValueAssessmentRuntimeService {
       if (!this.hasPath(contextPacket, requiredPath)) {
         throw new AppError(400, 'INVALID_PAYLOAD', `N8 compressed/runtime context missing required structure path: ${requiredPath}.`);
       }
+    }
+    if (this.hash(contextPacket.n7_question_review) !== contextPacket.source_hashes.n7_question_review_hash
+      || this.hash(contextPacket.research_context) !== contextPacket.source_hashes.research_context_hash) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'N8 Human review content drifted from its owner identity.');
     }
     const actualSourceHashes = contextPacket.source_hashes;
     const requiredKeys = Object.keys(manifest.required_source_hashes).sort();
@@ -1185,11 +1209,11 @@ export class TopicSelectionV1bN8ValueAssessmentRuntimeService {
     });
   }
 
-  private slotBinding(): N8RuntimeSlotBinding {
+  private slotBinding(hasDecisionMemory: boolean): N8RuntimeSlotBinding {
     const slot = this.slotPolicy();
     const prompt = defaultLlmConfig().getPrompt(
       'topic-selection',
-      PROMPT_TEMPLATE_ID,
+      hasDecisionMemory ? PROMPT_TEMPLATE_WITH_DECISION_MEMORY_ID : PROMPT_TEMPLATE_ID,
     );
     return {
       slot_id: 'n8_value_assessment_draft',
@@ -1251,14 +1275,6 @@ export class TopicSelectionV1bN8ValueAssessmentRuntimeService {
     executionMode: Extract<TopicSelectionAgentExecutionMode, 'codex_cli' | 'codex_assisted' | 'mocked_llm'>,
   ): TopicSelectionAgentRunMode {
     return executionMode === 'mocked_llm' ? 'test' : executionMode === 'codex_cli' ? 'product' : 'acceptance';
-  }
-
-  private async resolveCliResearchContext(request: TopicSelectionV1bWorkflowHarnessRunRequest, mode: TopicSelectionAgentExecutionMode) {
-    if (mode !== 'codex_cli') return undefined;
-    if (!this.resolveResearchContext) {
-      throw new AppError(400, 'INVALID_PAYLOAD', 'Codex N8 requires the product frozen-research context resolver.');
-    }
-    return this.resolveResearchContext(request);
   }
 
   private executorKind(

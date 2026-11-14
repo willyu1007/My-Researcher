@@ -6,7 +6,7 @@
  * real TopicValueAssessmentDraft per labeled topic — NOT score-pinned. This runner is the push-button glue
  * that ties the scaffold together:
  *
- *   corpus entry → (optional) materialize + gate pre-flight → assessor(entry) → captured draft → analysis record
+ *   corpus entry → (optional) materialize + structural preflight → assessor(entry) → captured draft → analysis record
  *   → analyzeN8DebateThresholdCalibration(records, thresholds)
  *
  * The assessor is PLUGGABLE: for a real run, supply one that reads the entry bodies (topic_question /
@@ -38,7 +38,7 @@ import {
 
 export interface N8CalibrationAssessorInput {
   entry: TopicSelectionN8CalibrationCorpusEntry;
-  /** The gate-valid N8 RunRequest + recorded artifacts (for assessors that want the production-shaped input). */
+  /** The structurally valid N8 RunRequest + recorded artifacts (for assessors that want the production-shaped input). */
   materialized: MaterializeN8CalibrationResult;
 }
 
@@ -58,7 +58,7 @@ export type N8CalibrationAssessor = (input: N8CalibrationAssessorInput) => Promi
 export interface N8CalibrationRunOptions {
   thresholds: TopicSelectionV1bN8DebateTriggerThresholds;
   verdictGates?: TopicSelectionN8CalibrationVerdictGates;
-  /** Run materialize + a mocked gate pre-flight per entry to reject malformed corpus entries early (default true). */
+  /** Run materialize + a structural preflight per entry to reject malformed corpus entries early (default true). */
   preflightGates?: boolean;
 }
 
@@ -133,7 +133,7 @@ export async function runN8Calibration(
         const probe = buildN8CalibrationMockDraft(materialized.bodyRefs.topic_question_contract, { total_score: 80, confidence: 0.8 });
         const verified = await verifyN8CalibrationRunRequest(materialized, probe);
         preflight = verified.status === 'succeeded' ? 'passed' : 'failed';
-        if (verified.status !== 'succeeded') preflightError = `gate pre-flight blocked: ${verified.error_code ?? 'unknown'}`;
+        if (verified.status !== 'succeeded') preflightError = `structural preflight blocked: ${verified.error_code ?? 'unknown'}`;
       } catch (error) {
         preflight = 'failed';
         preflightError = error instanceof Error ? error.message : String(error);
@@ -142,7 +142,7 @@ export async function runN8Calibration(
 
     let assessment: N8CalibrationAssessorOutput;
     if (preflight === 'failed') {
-      // a corpus entry that cannot produce a gate-valid request is not assessable — record as error, do not assess.
+      // a corpus entry that cannot produce a structurally valid request is not assessable — record as error, do not assess.
       assessment = { status: 'error', blocker_codes: ['CORPUS_ENTRY_GATE_PREFLIGHT_FAILED'] };
     } else {
       assessment = await assessor({ entry, materialized });

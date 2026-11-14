@@ -7,8 +7,8 @@ import {
   type TopicSelectionRiskFindingPayload,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import { Ajv } from 'ajv';
-import { TOPIC_SELECTION_MATERIALITY_POLICY_V2 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-value-assessment-contracts';
-import { readValueAdmissionPreparation, readValueAdmissionProjection, readTopicValueAssessmentDraft } from './topic-selection-value-admission.js';
+import { TOPIC_SELECTION_MATERIALITY_POLICY_V2, type TopicSelectionValueAssessmentDraftV2, type N8ValueAdmissionProjectionV2 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-value-assessment-contracts';
+import { readValueAdmissionPreparation, readValueAdmissionProjection, readTopicValueAssessmentDraft, validateValueRiskSources, assertValueAdmissionActionAvailable, valueAdmissionBinding } from './topic-selection-value-admission.js';
 import { AppError } from '../errors/app-error.js';
 import {
   sha256Text,
@@ -101,6 +101,41 @@ export class TopicSelectionRiskFindingService {
     return Promise.all(drafts.map((draft) => this.recordFinding(input, draft)));
   }
 
+  async recordN8FindingsV2(input: RiskFindingSource & {
+    draft: TopicSelectionValueAssessmentDraftV2; projection: N8ValueAdmissionProjectionV2;
+  }): Promise<TopicSelectionRiskFindingRecord[]> {
+    readValueAdmissionProjection(input.projection);
+    assertValueAdmissionActionAvailable(valueAdmissionBinding(input.projection));
+    if (input.source_snapshot_ref.ref_type !== 'topic_value_input_snapshot'
+      || sha256Text(stableStringify(input.draft)) !== input.projection.draft_hash) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Issued findings require the actual value snapshot and exact draft.');
+    }
+    const reviews = validateValueRiskSources(input.draft, input.projection);
+    return Promise.all(reviews.filter(item => item.classification === 'material_risk' || item.classification === 'current_blocker')
+      .map(item => this.recordFinding(input, {
+        finding_kind: item.source_field === 'hard_gates' && item.classification === 'material_risk' ? 'pass_with_risk_gate' : 'value_risk',
+        severity: item.classification === 'current_blocker' ? 'blocking' : 'warning', summary: item.exact_text,
+        evidence_refs: item.refs, source_fields: [`${item.source_field}[${item.source_index}]`],
+      }, TOPIC_SELECTION_MATERIALITY_POLICY_V2)));
+  }
+
+  async assertN8FindingsV2(input: RiskFindingSource & {
+    draft: TopicSelectionValueAssessmentDraftV2; projection: N8ValueAdmissionProjectionV2; refs: TopicSelectionFunctionalRef[];
+  }): Promise<void> {
+    assertValueAdmissionActionAvailable(valueAdmissionBinding(input.projection));
+    const sources = validateValueRiskSources(input.draft, input.projection);
+    const expected = sources.filter(item => item.classification === 'material_risk' || item.classification === 'current_blocker')
+      .map(item => this.findingPayload(input, {
+        finding_kind: item.source_field === 'hard_gates' && item.classification === 'material_risk' ? 'pass_with_risk_gate' : 'value_risk',
+        severity: item.classification === 'current_blocker' ? 'blocking' : 'warning', summary: item.exact_text,
+        evidence_refs: item.refs, source_fields: [`${item.source_field}[${item.source_index}]`],
+      }, TOPIC_SELECTION_MATERIALITY_POLICY_V2));
+    const actual = await this.resolveCurrentFindings(input);
+    if (stableStringify(actual.map(item => stableStringify(item.payload)).sort()) !== stableStringify(expected.map(stableStringify).sort())) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Complete material findings differ from the exact original source occurrences.');
+    }
+  }
+
   /** Non-authorizing unit1 qualification, bound to its native preparation snapshot, not an N9 assessment. */
   async recordPreparedN8FindingsV2(snapshotId: string): Promise<TopicSelectionRiskFindingRecord[]> {
     const snapshot = await this.controlPlane.getInputSnapshot(snapshotId);
@@ -170,11 +205,11 @@ export class TopicSelectionRiskFindingService {
     return resolved;
   }
 
-  private async recordFinding(
+  private findingPayload(
     input: RiskFindingSource,
     draft: Omit<FindingDraft, 'source_field'> & { source_fields: string[] },
     materialityPolicy: string = MATERIALITY_POLICY_VERSION,
-  ): Promise<TopicSelectionRiskFindingRecord> {
+  ): TopicSelectionRiskFindingPayload {
     const identity = {
       ...(materialityPolicy === MATERIALITY_POLICY_VERSION ? {} : { materiality_policy_version: materialityPolicy }),
       evidence_refs: this.sortedRefs(draft.evidence_refs),
@@ -203,6 +238,16 @@ export class TopicSelectionRiskFindingService {
       source_fields: [...draft.source_fields].sort(),
       materiality_policy_version: materialityPolicy,
     };
+    return payload;
+  }
+
+  private async recordFinding(
+    input: RiskFindingSource,
+    draft: Omit<FindingDraft, 'source_field'> & { source_fields: string[] },
+    materialityPolicy: string = MATERIALITY_POLICY_VERSION,
+  ): Promise<TopicSelectionRiskFindingRecord> {
+    const payload = this.findingPayload(input, draft, materialityPolicy);
+    const identityHash = payload.finding_id.slice('topic_selection_risk_finding_'.length);
     const artifact = await this.controlPlane.recordArtifactRef({
       stable_key: `topic-selection-risk-finding:${identityHash}`,
       workspace_id: input.workspace_id ?? null,

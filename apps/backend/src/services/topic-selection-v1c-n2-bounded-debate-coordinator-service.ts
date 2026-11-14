@@ -1,3 +1,4 @@
+import { defaultLlmConfig } from './llm-config-loader.js';
 /** Four ordered non-provider roles produce admitted support; N3 and Human authority stay separate. */
 import { canonicalHash } from './topic-selection-v1b-harness-authority-hash.js';
 import type { TopicSelectionPromotionInputSnapshotHandoff } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1c-promotion-input-contracts';
@@ -64,7 +65,8 @@ export class TopicSelectionV1cN2BoundedDebateCoordinatorService {
     input: CreatePromotionDecisionSupportFromBoundedDebateInput,
   ): Promise<TopicSelectionV1cPromotionDecisionSupportCreationResult> {
     input = structuredClone(input);
-    const handoff = structuredClone(await this.deps.promotionInputService.getPromotionInputHandoff(input.promotion_input_snapshot_id));
+    const handoff = structuredClone(await (this.deps.promotionInputService.getPromotionInputHistoryHandoff?.(input.promotion_input_snapshot_id)
+      ?? this.deps.promotionInputService.getPromotionInputHandoff(input.promotion_input_snapshot_id)));
     if (input.workspace_id && input.workspace_id !== handoff.snapshot.workspace_id) {
       throw new AppError(409, 'VERSION_CONFLICT', 'Promotion Debate workspace does not match its input snapshot.');
     }
@@ -83,7 +85,7 @@ export class TopicSelectionV1cN2BoundedDebateCoordinatorService {
     }
     const supportRunKey = canonicalHash(['v1c-n2-bounded-debate-v1', input.promotion_input_snapshot_id,
       input.workflow_run_id, input.node_attempt_id]);
-    const requestHash = canonicalHash({
+    const requestIdentity = {
       ...input,
       workspace_id: input.workspace_id ?? null,
       policy_version_id: input.policy_version_id ?? null,
@@ -91,7 +93,12 @@ export class TopicSelectionV1cN2BoundedDebateCoordinatorService {
       operator_label: input.operator_label ?? 'operator-supplied-bounded-debate',
       handoff,
       ...(cli ? { cli_runtime: this.deps.runtime.cliExecutionIdentity } : {}),
-    });
+    };
+    const requestHash = canonicalHash(requestIdentity);
+    const archived = defaultLlmConfig().getPrompt('topic-selection', 'topic-selection-v1c-promotion-support-bounded-micro-debate.history-v4');
+    const historicalHash = canonicalHash({ ...requestIdentity, ...(cli ? { cli_runtime: {
+      ...this.deps.runtime.cliExecutionIdentity, prompt: { ...archived, id: 'topic-selection-v1c-promotion-support-bounded-micro-debate' },
+    } } : {}) });
     let active = activeDebates.get(this.deps.gateService);
     if (!active) {
       active = new Map();
@@ -104,7 +111,7 @@ export class TopicSelectionV1cN2BoundedDebateCoordinatorService {
       }
       return flight.result;
     }
-    const result = this.deps.gateService.findBoundedDebateReplay(supportRunKey, requestHash)
+    const result = this.deps.gateService.findBoundedDebateReplay(supportRunKey, [requestHash, historicalHash])
       .then((existing) => existing ?? this.execute(input, handoff, supportRunKey, requestHash));
     active.set(supportRunKey, { requestHash, result });
     try {
@@ -120,6 +127,8 @@ export class TopicSelectionV1cN2BoundedDebateCoordinatorService {
     supportRunKey: string,
     requestHash: string,
   ): Promise<TopicSelectionV1cPromotionDecisionSupportCreationResult> {
+    const current = await this.deps.promotionInputService.getPromotionInputHandoff(input.promotion_input_snapshot_id);
+    if (canonicalHash(current) !== canonicalHash(handoff)) throw new AppError(409, 'VERSION_CONFLICT', 'Promotion source changed before new Debate.');
     const operatorLabel = input.operator_label ?? 'operator-supplied-bounded-debate';
 
     const priorArtifacts: TopicSelectionV1cN2BoundedDebateRoleArtifact[] = [];

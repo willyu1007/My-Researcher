@@ -108,6 +108,7 @@ export type RecordHumanPromotionDecisionInternalOptions = {
 };
 
 export type TopicSelectionPromotionGateHandoffProvider = {
+  assertCurrentValueAdmission?(promotionGateCheckId: string): Promise<void>;
   getPromotionGateHandoff(
     promotionGateCheckId: string,
   ): Promise<TopicSelectionPromotionGateHandoff>;
@@ -165,6 +166,25 @@ export class TopicSelectionV1cHumanPromotionDecisionService {
     this.now = options.now ?? (() => new Date().toISOString());
   }
 
+  /** Read-only exact delegated completion lookup, before current producer checks. Never creates or adapts a decision. */
+  async findExactDelegatedDecision(input: RecordHumanPromotionDecisionInput, admissionIdentityHash: string) {
+    const gate = await this.promotionGateService.getPromotionGateHandoff(input.promotion_gate_check_id);
+    this.assertWorkspace(input.workspace_id ?? null, gate);
+    this.assertHumanActor(input.human_actor);
+    if (!this.hasText(input.rationale) || input.confirmed_snapshot_hash !== gate.promotion_input_snapshot_hash) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Historical delegated Human input differs from its frozen gate.');
+    }
+    const normalized = this.normalizeDecisionInput(input, gate);
+    const key = this.computeHumanPromotionDecisionKey({ input, gateHandoff: gate, normalized });
+    const existing = await this.repository.findBundleByHumanPromotionDecisionKey(key);
+    if (!existing) return null;
+    const provenance = existing.promotion_decision.delegated_decision_provenance;
+    if (provenance?.source !== 'codex_delegated' || provenance.admission_identity_hash !== admissionIdentityHash) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Historical delegated producer differs from the original Human decision.');
+    }
+    return { ...existing, bridge_handoff: existing.promotion_decision.bridge_eligible ? this.toBridgeHandoff(existing) : null };
+  }
+
   async recordHumanPromotionDecision(
     input: RecordHumanPromotionDecisionInput,
     internalOptions: RecordHumanPromotionDecisionInternalOptions = {},
@@ -187,7 +207,6 @@ export class TopicSelectionV1cHumanPromotionDecisionService {
     }
 
     const normalized = this.normalizeDecisionInput(input, gateHandoff);
-    const promotionCheckpoint = await this.preparePromotionCheckpoint(gateHandoff, normalized);
     const humanPromotionDecisionKey = this.computeHumanPromotionDecisionKey({
       input,
       gateHandoff,
@@ -197,7 +216,8 @@ export class TopicSelectionV1cHumanPromotionDecisionService {
       humanPromotionDecisionKey,
     );
     if (existingByKey) {
-      await this.adaptPromotionCheckpoint(promotionCheckpoint, existingByKey);
+      const historicalCheckpoint = await this.preparePromotionCheckpoint(gateHandoff, normalized);
+      await this.adaptPromotionCheckpoint(historicalCheckpoint, existingByKey);
       return {
         ...existingByKey,
         bridge_handoff: existingByKey.promotion_decision.bridge_eligible
@@ -215,6 +235,10 @@ export class TopicSelectionV1cHumanPromotionDecisionService {
         `PromotionInputSnapshot ${gateHandoff.promotion_input_snapshot_id} already has a current PromotionDecision.`,
       );
     }
+
+    if (!this.promotionGateService.assertCurrentValueAdmission) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'New Human promotion requires the native value-admission owner.');
+    await this.promotionGateService.assertCurrentValueAdmission(input.promotion_gate_check_id);
+    const promotionCheckpoint = await this.preparePromotionCheckpoint(gateHandoff, normalized);
 
     const now = this.now();
     const humanPromotionDecisionId = this.idFactory('human_promotion_decision');

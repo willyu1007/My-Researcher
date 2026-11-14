@@ -1,21 +1,7 @@
-/**
- * DP-3.3 N8 debate-threshold calibration — corpus materialize utility.
- *
- * Turns a hand-authored labeled corpus entry into a VALID N8 RunRequest that passes the N8
- * runtime's pre-model lineage gates (assertN8FrozenPayload → resolveN7ToN8Projection →
- * assertN7ToN8ProjectionPolicy → assertRequiredStructureManifest), so the calibration run can
- * invoke the real N8 path over the corpus and capture the resulting TopicValueAssessmentDraft.
- *
- * It does NOT run the N1→N7 chain (that needs real upstream authorities and starts from intake
- * bundles, not hand-authored bodies). Instead it hand-constructs against an in-memory control
- * plane, mirroring the SSOT projection builder
- * (TopicSelectionV1bWorkflowHarnessService.buildN7ToN8TopicQuestionContractContextProjection,
- * harness-service.ts:8236-8318). The harness is D3-sensitive, so we MIRROR rather than import it;
- * `verifyN8CalibrationRunRequest` is the drift guardrail — it runs the REAL generateDraftArtifact
- * (mocked executor, no provider call) and fails the moment the gates reject our construction.
- *
- * Calibration TOOLING — not wired into any product route. See
- * docs/context/process/topic-selection-n8-calibration.md.
+import { AppError } from '../errors/app-error.js';
+/** Synthetic routing corpus materialization and structural schema/lineage preflight.
+ *  It has no native N7 Human source and cannot qualify current N8 generation or advancement.
+ *  Captured historical diagnostics and unchanged debate-routing thresholds remain usable.
  */
 import {
   TOPIC_SELECTION_V1B_N7_RUNTIME_CONTEXT_PROJECTION_SCHEMA_VERSION,
@@ -33,7 +19,10 @@ import {
 import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import { InMemoryTopicSelectionControlPlaneRepository } from '../repositories/in-memory-topic-selection-control-plane-repository.js';
 import { TopicSelectionControlPlaneService } from './topic-selection-control-plane-service.js';
-import { TopicSelectionV1bN8ValueAssessmentRuntimeService } from './topic-selection-v1b-n8-value-assessment-runtime-service.js';
+import { Ajv } from 'ajv';
+import { topicSelectionValueAssessmentDraftV2Schema } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-value-assessment-contracts';
+import { topicSelectionV1bN7RuntimeContextProjectionSchema } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-workflow-harness-contracts';
+import { n8PayloadMatchesN7Handoff } from './topic-selection-v1b-harness-n8.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
 
 const N8_NODE_ID = 'topic-selection.v1b.assess-topic-value.v1' as const;
@@ -352,7 +341,7 @@ export async function materializeN8CalibrationRunRequest(
 }
 
 /**
- * Build a valid TopicValueAssessmentDraft@v1 to feed the MOCK executor (verification only —
+ * Build a valid TopicValueAssessmentDraft@v2 to feed the MOCK executor (verification only —
  * the real calibration run produces this from codex/the live model). Scores are caller-supplied
  * so a test can assert capture reads the draft (not provenance).
  */
@@ -363,8 +352,15 @@ export function buildN8CalibrationMockDraft(
   const otherScore = scores.otherDimScore ?? 84;
   const reviewerRiskScore = scores.reviewerRiskScore ?? 72;
   return {
+    risk_source_reviews: [
+      { source_field: 'reviewer_objections' as const, exact_text: 'Calibration mock — not a real assessment.' },
+      { source_field: 'risk_notes' as const, exact_text: 'Calibration mock draft.' },
+      { source_field: 'reasoning_memo.reviewer_risks' as const, exact_text: 'Calibration mock reviewer risk.' },
+      { source_field: 'reasoning_memo.top_objections' as const, exact_text: 'Calibration mock objection.' },
+    ].map(item => ({ ...item, source_index: 0, classification: 'research_unknown' as const,
+      rationale: 'Synthetic routing diagnostic; no claim about scientific value.', refs: [evidenceRef] })),
     readiness_status: 'ready',
-    strongest_claim_if_success: 'Calibration mock draft — runtime verification only.',
+    strongest_claim_if_success: 'Calibration mock draft — structural preflight only.',
     fallback_claim_if_success: 'Calibration mock draft fallback.',
     hard_gates: TOPIC_SELECTION_VALUE_GATE_KEYS.map((gateKey) => ({
       gate_key: gateKey,
@@ -422,38 +418,24 @@ export interface VerifyN8CalibrationResult {
   context_packet_hash: string | null;
 }
 
-/**
- * Verify a materialized RunRequest passes the N8 pre-model gates by invoking the REAL
- * generateDraftArtifact with a MOCK executor (no provider call). Throws (AppError INVALID_PAYLOAD)
- * if a lineage/manifest gate rejects; returns {status:'blocked'} if the gates pass but the mock
- * draft is bad. This is the drift guardrail for the hand-constructed projection.
- */
+/** Structural corpus preflight only. Synthetic lineage cannot stand in for native N7 Human intent. */
 export async function verifyN8CalibrationRunRequest(
   materialized: MaterializeN8CalibrationResult,
   mockDraft: TopicSelectionV1bTopicValueAssessmentDraftPayload,
 ): Promise<VerifyN8CalibrationResult> {
-  const runtime = new TopicSelectionV1bN8ValueAssessmentRuntimeService(materialized.controlPlane);
-  const result = await runtime.generateDraftArtifact({
-    request: materialized.request,
-    execution_mode: 'mocked_llm',
-    run_mode: 'test',
-    mocked_output: { fixture_id: `n8-calib-${materialized.request.workflow_run_id}`, output: mockDraft },
-    created_by: 'system',
-  });
-  if (result.status === 'succeeded') {
-    return {
-      status: 'succeeded',
-      structured_output: result.structured_output,
-      invocation_status: result.invocation_result.status,
-      error_code: null,
-      context_packet_hash: result.context_packet_hash,
-    };
+  const projection = await materialized.controlPlane.getArtifactRef(materialized.projectionRef.ref_id);
+  const ajv = new Ajv({ strict: false });
+  const validProjection = ajv.compile(topicSelectionV1bN7RuntimeContextProjectionSchema);
+  const validDraft = ajv.compile(topicSelectionValueAssessmentDraftV2Schema);
+  const payload = projection?.payload as unknown as TopicSelectionV1bN7ToN8TopicQuestionContractContextProjection;
+  const frozen = materialized.request.frozen_input;
+  const { frozen_input_hash: declared, ...envelope } = frozen;
+  if (!projection || !validProjection(payload) || projection.checksum !== sha256Text(stableStringify(payload))
+    || declared !== sha256Text(stableStringify(envelope))
+    || !n8PayloadMatchesN7Handoff(frozen.payload as unknown as TopicSelectionV1bN8HarnessFrozenInputPayload, payload)) {
+    throw new AppError(400, 'INVALID_PAYLOAD', 'Calibration corpus projection or frozen lineage drifted.');
   }
-  return {
-    status: 'blocked',
-    structured_output: null,
-    invocation_status: result.invocation_result.status,
-    error_code: result.invocation_result.error_code ?? null,
-    context_packet_hash: null,
-  };
+  return { status: validDraft(mockDraft) ? 'succeeded' : 'blocked',
+    structured_output: validDraft(mockDraft) ? mockDraft : null, invocation_status: 'not_invoked',
+    error_code: validDraft(mockDraft) ? null : 'CALIBRATION_DRAFT_SCHEMA_INVALID', context_packet_hash: null };
 }

@@ -1,3 +1,4 @@
+import { defaultLlmConfig } from './llm-config-loader.js';
 import type { TopicSelectionArtifactRefRecord } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import {
   TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_SEMANTIC_SUPPORT_SLOTS,
@@ -49,7 +50,8 @@ export async function recordDebateDerivedDraft(
   const { request, final_role: role } = input;
   const projection = projectionBySlot[input.slot_id];
   const slot = TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_SEMANTIC_SUPPORT_SLOTS.find(slot => slot.slot_id === input.slot_id)!;
-  if (role.execution_mode !== 'codex_cli' || role.slot_id !== projection.parent
+  if ((role.execution_mode !== 'codex_cli' && (input.slot_id !== 'n8_value_assessment_draft'
+      || !['codex_assisted', 'mocked_llm'].includes(role.execution_mode))) || role.slot_id !== projection.parent
     || role.node_id !== request.node_id || slot.node_id !== request.node_id
     || role.workflow_run_id !== request.workflow_run_id || role.node_attempt_id !== request.node_attempt_id) {
     throw new AppError(409, 'VERSION_CONFLICT', 'Debate draft requires the exact final Codex role for this attempt.');
@@ -86,7 +88,7 @@ export async function recordDebateDerivedDraft(
   });
   const outputRef = { ref_type: 'artifact_ref', ref_id: output.artifact_ref_id, title_card_id: output.title_card_id ?? null };
   const artifact: DraftArtifact = {
-    slot_id: slot.slot_id, node_id: slot.node_id, execution_mode: 'codex_cli', run_mode: role.run_mode,
+    slot_id: slot.slot_id, node_id: slot.node_id, execution_mode: role.execution_mode, run_mode: role.run_mode,
     allowed_effect: 'model_draft_for_gate', support_artifact_ref: outputRef, support_artifact_hash: draftHash,
     normalized_output_ref: outputRef, normalized_output_hash: draftHash, structured_output_hash: draftHash,
     output_contract: slot.output_contract, profile_id: slot.default_profile_id, model_option_id: null,
@@ -153,7 +155,8 @@ async function verifyProjection(
     ? projectionBySlot[artifact.slot_id] : null;
   const frozenHash = request.frozen_input.frozen_input_hash ?? canonicalHash(request.frozen_input);
   if (!slot || !projection || !derivation || artifact.runtime_provenance_class !== 'debate_derived'
-    || artifact.execution_mode !== 'codex_cli' || artifact.node_id !== request.node_id
+    || (artifact.execution_mode !== 'codex_cli' && (artifact.slot_id !== 'n8_value_assessment_draft'
+      || !['codex_assisted', 'mocked_llm'].includes(artifact.execution_mode))) || artifact.node_id !== request.node_id
     || (request.run_mode != null && artifact.run_mode !== request.run_mode)
     || artifact.profile_id !== slot.default_profile_id || artifact.output_contract !== slot.output_contract
     || artifact.allowed_effect !== 'model_draft_for_gate' || artifact.slot_spec_hash !== canonicalHash(slot)
@@ -178,7 +181,9 @@ async function verifyProjection(
   if (!provenance || audit!.payload!.status !== 'succeeded' || audit!.checksum !== artifact.runtime_audit_hash
     || parent!.artifact_kind !== 'structured_output' || output!.artifact_kind !== 'structured_output' || audit!.artifact_kind !== 'diagnostic'
     || provenance.node_id !== request.node_id || provenance.node_attempt_id !== request.node_attempt_id
-    || provenance.source_kind !== 'codex_cli_response' || provenance.execution_mode !== 'codex_cli'
+    || provenance.source_kind !== (artifact.execution_mode === 'codex_cli' ? 'codex_cli_response'
+      : artifact.execution_mode === 'codex_assisted' ? 'codex_response' : 'mock_fixture')
+    || provenance.execution_mode !== artifact.execution_mode
     || provenance.profile_id !== derivation.parent_profile_id || provenance.run_mode !== artifact.run_mode
     || provenance.prompt_packet_hash !== artifact.prompt_packet_hash
     || provenance.structured_output_hash !== derivation.parent_output_hash
@@ -187,6 +192,15 @@ async function verifyProjection(
     || output!.checksum !== artifact.structured_output_hash || output!.checksum !== artifact.normalized_output_hash
     || output!.checksum !== artifact.support_artifact_hash
     || canonicalHash(artifact.support_artifact_ref) !== canonicalHash(artifact.normalized_output_ref)) throw fail();
+  if (artifact.slot_id === 'n8_value_assessment_draft') {
+    const prompt = defaultLlmConfig().getPrompt('topic-selection', 'topic-selection.v1b.n8.bounded-micro-debate.runtime-role');
+    if (artifact.output_contract !== 'TopicValueAssessmentDraft@v2'
+      || parent!.payload!.schema_version !== 'TopicSelectionV1bN8BoundedDebateRoleOutput@v2'
+      || provenance.output_contract !== 'TopicSelectionV1bN8BoundedDebateRoleOutput@v2'
+      || provenance.prompt_template_id !== prompt.id || provenance.prompt_template_version !== prompt.version
+      || !artifact.source_hashes.n7_question_review_hash || !artifact.source_hashes.research_context_hash) throw fail();
+  }
+  if (artifact.execution_mode !== 'codex_cli') return;
   const traceRef = provenance.trace_artifact_ref as { ref_type?: string; ref_id?: string } | null;
   if (traceRef?.ref_type !== 'artifact_ref' || !traceRef.ref_id) throw fail();
   const trace = await controlPlane.getArtifactRef(traceRef.ref_id);

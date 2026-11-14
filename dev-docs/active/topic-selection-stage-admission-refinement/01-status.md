@@ -1,13 +1,13 @@
 # Status
 
 ## Goal
-Align stage-appropriate topic-selection admission with paired prompt/consumer/gate semantics, preserving evidence, Human authority and historical replay within backend/API and A. Batches1–3 are delivered. The current scope is the accepted batch4 plan and authorized first implementation unit: numerical gates, source-linked risks, prompts, consumers, version/history and verification. Exclude desktop UI, deployment and PI independent-confirmation expansion.
+Align stage-appropriate topic-selection admission with paired prompt/consumer/gate semantics, preserving evidence, Human authority and historical replay within backend/API and A. Batches1–3 are delivered. Batch4 pairs reason-led N8/N9 admission, source-linked risks, actual prompts/consumers and version/history at the controlled backend/API boundary. Exclude desktop UI, deployment and PI independent-confirmation expansion.
 
 ## Progress
 - State: in-progress
-- Current phase: Phase11 unit1 complete within non-authorizing source preparation/readback. Planning checkpoint 31a8e4a6 is landed. V-b4-source-pairing qualifies exact risk linkage, native N7 intent/policy projection, strict new/legacy readers, immutable diagnostics and controlled JSON persistence; 192 controlled tests pass with five opt-in live skips. Production admission remains unchanged.
-- Next step: Review the unit1 checkpoint, then separately authorize the next paired unit: actual N8 context/producer/role/prompt, v2 authority/handoff and N9/package/promotion consumers, followed by B4-01–08/default qualification. Keep current gates and prompt versions until complete pairing passes.
-- Blocker: None within the authorized first unit. Kickoff is ready; final fresh-policy cutover remains unauthorized. A and PI independent_confirmation refusal remain; no model/fee/live DB/build/UI/deployment call.
+- Current phase: Phase11 paired implementation qualified against abb0adc5 plus this T-157 delta; pending preparation remains non-authorizing. Controlled full-chain tests and independent review cover the current N8/N9/package/promotion source default.
+- Next step: Review remaining batch5 memory/client scope with the researcher after this isolated paired checkpoint. No deployment or broader implementation is inferred.
+- Blocker: None in this qualified backend/API unit. Real model behavior, live DB recovery and shipping clients remain unqualified; A and PI independent_confirmation refusal remain. No model/fee/live DB/build/UI/deployment call.
 
 ## Done when
 - [x] A1: One valid independent task identity and clear T-155 relationship exist; target-process rules have one maintained location.
@@ -24,4 +24,4 @@ Align stage-appropriate topic-selection admission with paired prompt/consumer/ga
 - [x] A12: Phase 9 quality review and cleanup resolve the live guidance finding, preserve immutable history and supported compatibility, and leave code, API/process descriptions, prompts, gates and task records consistent; no unresolved material finding remains in the qualified scope.
 - [x] A13: Researcher-reviewed batch4 proposal pairs reason-led admission, risk sources, actual prompts/consumers, fresh/history identity and B4-01–08 verification; production changes remain separately authorized. Prior A1–A12 delivery does not qualify this new behavior.
 - [x] A14: The authorized first unit qualifies strict occurrence/source linkage, native owner policy binding, new/legacy readers and immutable missing/drift/history behavior without changing current admission or A/PI boundaries.
-- [ ] A15: The later authorized paired unit qualifies actual producer/context/prompt, fresh N8/N9 and package/promotion before one default cutover; V-b4-fresh-qualification/V-b4-prompt-consumers remain open. Source preparation alone does not satisfy this outcome.
+- [x] A15: The authorized paired unit qualifies actual producer/context/prompt, fresh N8/N9 and package/promotion together; V-b4-fresh-qualification/V-b4-prompt-consumers cover low-score reasoned advance, high-score blockers, sources/versions and supported history. Preparation alone remains non-authorizing; no deployment, empirical innovation or universal legacy POST replay is claimed.

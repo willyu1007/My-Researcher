@@ -1,3 +1,4 @@
+import type { N8ValueAdmissionBindingV2 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-value-assessment-contracts';
 /**
  * T-115 Phase 1 — canonical authority / frozen-input hashing for v1b harness
  * `human_delegated` invocations.
@@ -115,8 +116,9 @@ export function hashV1bFrozenInput(
 // the v1b full suite + replay-identity guards backstop these N8+ hashes.
 // ---------------------------------------------------------------------------
 
-export function hashN8ValueAssessmentAuthority(assessment: TopicSelectionTopicValueAssessmentRecord): string {
+export function hashN8ValueAssessmentAuthority(assessment: TopicSelectionTopicValueAssessmentRecord, valueAdmission?: N8ValueAdmissionBindingV2): string {
   return canonicalHash({
+    ...(valueAdmission ? { value_admission: valueAdmission } : {}),
     accepted_risk_refs: assessment.accepted_risk_refs,
     blocker_refs: assessment.blocker_refs,
     confidence: assessment.confidence,
@@ -135,8 +137,9 @@ export function hashN8ValueAssessmentAuthority(assessment: TopicSelectionTopicVa
   });
 }
 
-export function hashN8ValueReasoningMemoAuthority(memo: TopicSelectionValueReasoningMemoRecord): string {
+export function hashN8ValueReasoningMemoAuthority(memo: TopicSelectionValueReasoningMemoRecord, valueAdmission?: N8ValueAdmissionBindingV2): string {
   return canonicalHash({
+    ...(valueAdmission ? { value_admission: valueAdmission } : {}),
     cited_refs: memo.cited_refs,
     recommendation: memo.recommendation,
     requires_critic_review: memo.requires_critic_review,

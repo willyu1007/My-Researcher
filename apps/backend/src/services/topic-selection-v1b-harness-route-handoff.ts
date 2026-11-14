@@ -42,7 +42,8 @@ export function buildHandoff(
       source_gate_result_hash: options.sourceGateResultHash,
       upstream_lineage_hash: options.upstreamLineageHash,
       policy_version: input.policy_version,
-      schema_version: edge.payload_schema_version,
+      schema_version: 'value_admission' in options.payload && options.payload.value_admission
+        ? `${options.handoffKind}@v2` : edge.payload_schema_version,
       warning_codes: options.warningCodes,
       residual_risk_refs: options.residualRiskRefs,
     },
@@ -108,7 +109,7 @@ export function handoffEdge(
       return {
         target_node_id: 'topic-selection.v1b.decide-value-disposition.v1',
         route_signal: 'topic_value_assessed',
-        payload_schema_version: 'N8ToN9Handoff@v1',
+        payload_schema_version: 'N8ToN9Handoff@v2',
       };
     case 'N9ToN7RefinementHandoff':
       return {
@@ -120,7 +121,7 @@ export function handoffEdge(
       return {
         target_node_id: 'topic-selection.v1b.create-draft-topic-package.v1',
         route_signal: 'advance_to_package_candidate',
-        payload_schema_version: 'N9ToN10Handoff@v1',
+        payload_schema_version: 'N9ToN10Handoff@v2',
       };
     case 'N10ToN11Handoff':
       return {

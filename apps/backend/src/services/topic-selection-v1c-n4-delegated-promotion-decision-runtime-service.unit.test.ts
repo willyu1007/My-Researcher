@@ -1,3 +1,4 @@
+import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
 import { projectV1cDecisionResearchContext } from './topic-selection-v1c-codex-context-service.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -52,6 +53,10 @@ class RecordingHumanPromotionDecisionRepository
 
 class GateHandoffProvider {
   constructor(private readonly handoff: TopicSelectionPromotionGateHandoff) {}
+
+  async assertCurrentValueAdmission(promotionGateCheckId: string): Promise<void> {
+    assert.ok(promotionGateCheckId); // Consumer-port fixture, not native source qualification.
+  }
 
   async getPromotionGateHandoff(promotionGateCheckId: string): Promise<TopicSelectionPromotionGateHandoff> {
     assert.equal(promotionGateCheckId, this.handoff.promotion_gate_check_id);
@@ -360,6 +365,17 @@ test('CLI N4 preserves original context and replays receipt interruption before 
   assert.ok(accepted); assert.equal(repository.writes.length, 1); assert.equal(calls, 1);
   assert.deepEqual(await service().recordDelegatedPromotionDecision(acceptance), accepted);
   assert.equal(repository.writes.length, 1); assert.equal(calls, 1);
+  // A controlled persisted old-runtime carrier is history only, never fresh producer qualification.
+  const receipt = (await controlPlane.getArtifactRef(preview.candidate_receipt_ref.ref_id))!;
+  const originalReceipt = structuredClone(receipt.payload!);
+  receipt.payload!.runtime_hash = sha256Text('historical-prompt-4-runtime');
+  receipt.checksum = sha256Text(stableStringify(receipt.payload));
+  assert.deepEqual(await service().recordDelegatedPromotionDecision(acceptance), accepted);
+  await assert.rejects(service().recordDelegatedPromotionDecision({ ...acceptance,
+    human_actor: { actor_type: 'human', actor_id: 'different-researcher' } }), /stale|regenerate|changed/i);
+  assert.equal(repository.writes.length, 1);
+  assert.equal(calls, 1);
+  receipt.payload = originalReceipt; receipt.checksum = sha256Text(stableStringify(originalReceipt));
   output.decision_support_refs = [];
   await assert.rejects(service().generateDelegatedPromotionCandidate({ ...input, node_attempt_id: 'missing-support-refs' }), /must cite/);
   assert.equal(repository.writes.length, 1); assert.equal(calls, 2);

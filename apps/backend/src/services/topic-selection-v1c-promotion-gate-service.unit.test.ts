@@ -1,3 +1,6 @@
+import { canonicalHash } from './topic-selection-v1b-harness-authority-hash.js';
+import { defaultLlmConfig } from './llm-config-loader.js';
+import { TopicSelectionContextPolicyProfileRegistryService, TOPIC_SELECTION_V1C_N2_CONTEXT_RUNTIME_PROFILE_IDS, TOPIC_SELECTION_V1C_N2_INVOCATION_SLOT_IDS } from './topic-selection-context-policy-profile-registry-service.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 
@@ -255,8 +258,12 @@ test('ordinary promotion CLI generates advisory prose once and recovers its supp
   t.after(() => runner.shutdown());
   const agentOrchestrator = new TopicSelectionAgentOrchestratorService({ controlPlane, modelProfileRegistry, codexCliRunner: runner, codexCliModelId: 'gpt-6-astra' });
   const repository = new InMemoryTopicSelectionV1cPromotionGateRepository();
+  let currentUnavailable = false;
+  const promotionInputService = { getPromotionInputHistoryHandoff: async () => handoff, getPromotionInputHandoff: async () => {
+    if (currentUnavailable) throw new Error('current value source unavailable'); return handoff;
+  } };
   const service = () => new TopicSelectionV1cPromotionGateService({ repository, controlPlane, modelProfileRegistry, agentOrchestrator,
-    promotionInputService: new StubPromotionInputService(handoff),
+    promotionInputService,
     resolveResearchContext: async () => ({ original_evidence: 'The original comparison contradicts broad superiority.', frozen_domain: handoff.snapshot.package_draft_input_snapshot }),
   });
   const input = { promotion_input_snapshot_id: handoff.promotion_input_snapshot_id, workflow_run_id: 'promotion-cli', node_attempt_id: 'ordinary',
@@ -273,6 +280,25 @@ test('ordinary promotion CLI generates advisory prose once and recovers its supp
   assert.equal(calls, 1);
   await assert.rejects(service().createPromotionDecisionSupport({ ...input, policy_version_id: 'changed' }), /changed|drift|different/i);
   await assert.rejects(service().createPromotionDecisionSupport({ ...input, model: { providerId: 'openai', modelId: 'foreign' } }), /model|CLI/i);
+  // Controlled completed v4 row: archived exact identity is read-only, never a new gate.
+  const archived = defaultLlmConfig().getPrompt('topic-selection', 'topic-selection-promotion-decision-support.history-v4');
+  const context = new TopicSelectionContextPolicyProfileRegistryService().resolveProfile({
+    context_policy_profile_id: TOPIC_SELECTION_V1C_N2_CONTEXT_RUNTIME_PROFILE_IDS.promotion_support_llm_draft,
+    invocation_slot_id: TOPIC_SELECTION_V1C_N2_INVOCATION_SLOT_IDS.promotion_support_llm_draft,
+  });
+  const model = modelProfileRegistry.resolveProfile({ profile_id: profile.profile_id, execution_mode: 'codex_cli', run_mode: 'product', model_option_id: null });
+  const dossier = (await repository.findDossierById(result.promotion_dossier.promotion_dossier_id))!;
+  (dossier.dossier_payload.cli_execution as Record<string, unknown>).request_hash = canonicalHash({ input, handoff,
+    prompt: { ...archived, id: 'topic-selection-promotion-decision-support' }, model: model.profile_hash,
+    context: context.profile_hash, runner: agentOrchestrator.codexCliExecutionIdentity });
+  (dossier.dossier_payload.support_policy as Record<string, unknown>).prompt_template_version = '4';
+  currentUnavailable = true;
+  assert.equal((await service().createPromotionDecisionSupport(input)).promotion_decision_support.promotion_decision_support_id,
+    result.promotion_decision_support.promotion_decision_support_id);
+  await assert.rejects(service().createPromotionDecisionSupport({ ...input, node_attempt_id: 'new-after-v4' }), /current value/);
+  await assert.rejects(service().createPromotionGateCheckFromSupport({ promotion_decision_support_id: result.promotion_decision_support.promotion_decision_support_id }), /current producer/);
+  assert.equal(calls, 1);
+  currentUnavailable = false;
   handoff.accepted_risk_refs.push(ref('accepted_risk', 'risk-unreviewed'));
   await assert.rejects(service().createPromotionDecisionSupport({ ...input, node_attempt_id: 'risk' }), /Debate|risk/i);
   assert.equal(calls, 1);

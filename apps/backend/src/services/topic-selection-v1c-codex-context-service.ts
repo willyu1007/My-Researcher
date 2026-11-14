@@ -122,7 +122,15 @@ export class TopicSelectionV1cCodexContextService {
     const unresolvedObligations: TopicSelectionFunctionalRef[] = uniqueRefs([
       ...handoff.memory_suggestion_refs, ...handoff.recheck_request_refs, ...handoff.blocker_refs,
     ]);
-    return { frozen_domain: { package: snapshot.package_snapshot, package_draft_input: snapshot.package_draft_input_snapshot,
+    let packageBody = snapshot.package_snapshot;
+    const embedded = packageBody.package_payload.package_draft_input;
+    if (embedded != null) {
+      if (canonicalHash(embedded) !== snapshot.package_draft_input_snapshot_hash) return fail('embedded package input differs from the frozen scientific input.');
+      const { package_draft_input: _duplicate, ...details } = packageBody.package_payload;
+      packageBody = { ...packageBody, package_payload: { ...details,
+        package_draft_input_hash: snapshot.package_draft_input_snapshot_hash } };
+    }
+    return { frozen_domain: { package: packageBody, package_draft_input: snapshot.package_draft_input_snapshot,
       closure: { check_details: snapshot.check_details, required_actions: snapshot.required_actions, warnings: snapshot.warnings } },
     evidence_packets: evidencePackets, accepted_risks: acceptedRisks, material_findings: findings,
     unresolved_obligation_refs: unresolvedObligations };

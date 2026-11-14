@@ -16,14 +16,14 @@
 // Modes:
 //   --self-test                 (default) Prove the toolchain end-to-end on a SYNTHETIC 4-band corpus: write it
 //                               to a temp file, load it back through loadN8CalibrationCorpus (real file path),
-//                               run materialize -> real N8 gate pre-flight -> a deterministic MOCK assessor ->
+//                               run materialize -> structural schema/lineage preflight -> a deterministic MOCK assessor ->
 //                               analyzeN8DebateThresholdCalibration against the DEPLOYED provisional thresholds,
 //                               and emit the report. Synthetic data can NEVER calibrate (scores+labels are made
 //                               up); this only proves the plumbing runs. The temp corpus is deleted afterward —
 //                               no fabricated corpus is left in the tree (per the DP-3.3 README decision).
-//   --corpus <path>             Validate a REAL corpus file's gate-readiness: load it (placeholder entries are
-//                               rejected) and run the per-entry materialize + real N8 gate pre-flight, reporting
-//                               which entries are gate-valid and ready for the out-of-band assessor step. It does
+//   --corpus <path>             Validate a REAL corpus file's structural readiness: load it (placeholder entries are
+//                               rejected) and run the per-entry materialize + structural schema/lineage preflight, reporting
+//                               which entries are structurally valid and ready for the out-of-band assessor step. It does
 //                               NOT assess or compute calibration metrics (no assessor runs in-process).
 //   --out <path>                Write the JSON report to a file instead of stdout.
 //
@@ -195,7 +195,7 @@ async function runCorpusReadiness(
   const corpus = loadN8CalibrationCorpus(raw); // throws on placeholder / duplicate / malformed
   // No assessor runs in-process (the content-grounded assessor is operator-supplied, out-of-band). Use a
   // pseudo-assessor that records 'error' for every entry so NO metrics are computed — we only surface the
-  // per-entry gate pre-flight readiness. This validates the corpus is well-formed before the operator spends
+  // per-entry structural preflight readiness. This validates the corpus is well-formed before the operator spends
   // assessor budget on it.
   const noAssessor: N8CalibrationAssessor = async () => ({ status: 'error', blocker_codes: ['ASSESSOR_NOT_RUN_IN_DRY_RUN'] });
   const result = await runN8Calibration(corpus, noAssessor, { thresholds });
@@ -208,7 +208,7 @@ async function runCorpusReadiness(
     n_gate_preflight_passed: result.per_entry.filter((d) => d.preflight === 'passed').length,
     per_entry: result.per_entry,
     note: 'No assessment was run — the content-grounded assessor is operator-supplied and out-of-band. '
-      + 'This only validates corpus shape + N8 gate readiness; it computes no calibration metrics.',
+      + 'This only validates corpus shape + N8 corpus structural readiness; it computes no calibration metrics.',
     provisional_after_run: deployedN8Thresholds().provisional,
   };
 }

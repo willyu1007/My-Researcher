@@ -45,7 +45,7 @@ export interface TopicSelectionV1cN4DelegatedPromotionDecisionServiceDeps {
   controlPlane?: TopicSelectionControlPlaneService;
   runtime: TopicSelectionV1cN4DelegatedPromotionDecisionRuntimeService;
   admission: TopicSelectionV1cN4DelegatedPromotionDecisionAdmissionService;
-  gateService: Pick<TopicSelectionV1cPromotionGateService, 'getPromotionGateHandoff'>;
+  gateService: Pick<TopicSelectionV1cPromotionGateService, 'getPromotionGateHandoff' | 'assertCurrentValueAdmission'>;
   humanPromotionDecisionService: TopicSelectionV1cHumanPromotionDecisionService;
 }
 
@@ -86,6 +86,7 @@ export class TopicSelectionV1cN4DelegatedPromotionDecisionService {
       throw new AppError(409, 'VERSION_CONFLICT', 'This candidate attempt has different input, gate or runtime.');
     }
     if (!record) {
+      await this.deps.gateService.assertCurrentValueAdmission(input.promotion_gate_check_id);
       const generated = await this.deps.runtime.generateCandidate({ gate_handoff: handoff,
         workflow_run_id: input.workflow_run_id, node_attempt_id: input.node_attempt_id, policy_version: input.policy_version_id,
         execution_mode: 'codex_cli', run_mode: 'product', model_option_id: null, created_by: 'system' });
@@ -147,11 +148,27 @@ export class TopicSelectionV1cN4DelegatedPromotionDecisionService {
         || receipt.input.workflow_run_id !== input.workflow_run_id || receipt.input.node_attempt_id !== input.node_attempt_id
         || (receipt.input.policy_version_id ?? null) !== (input.policy_version_id ?? null)
         || receipt.input.promotion_gate_check_id !== input.promotion_gate_check_id
-        || receipt.handoff_hash !== canonicalHash(gateHandoff) || receipt.runtime_hash !== canonicalHash(this.deps.runtime.cliExecutionIdentity)
+        || receipt.handoff_hash !== canonicalHash(gateHandoff)
         || canonicalHash(receipt.generated.structured_output) !== input.confirmed_candidate_hash) throw new AppError(409, 'VERSION_CONFLICT', 'Candidate confirmation, gate or runtime changed.');
+      const projected = this.deps.admission.projectCandidateForHistoricalReplay({ gate_handoff: gateHandoff,
+        candidate_artifact: receipt.generated.candidate_artifact, candidate: receipt.generated.structured_output,
+        human_actor: input.human_actor, condition_owners: input.condition_owners, workspace_id: input.workspace_id ?? null,
+        policy_version_id: input.policy_version_id ?? null });
+      if (projected.admitted) {
+        if (PROMOTE_CLASS_DECISIONS.has(receipt.generated.structured_output.decision) && input.promote_reconfirmed !== true) {
+          throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Historical promote-class replay still requires explicit Human confirmation.');
+        }
+        const historical = await this.deps.humanPromotionDecisionService.findExactDelegatedDecision(
+          projected.create_input, projected.admission_identity_hash);
+        if (historical) return historical;
+      }
+      if (receipt.runtime_hash !== canonicalHash(this.deps.runtime.cliExecutionIdentity)) {
+        throw new AppError(409, 'VERSION_CONFLICT', 'Uncommitted candidate belongs to a stale producer; regenerate before Human review.');
+      }
       generated = receipt.generated;
     } else {
       if (!input.codex_response || input.confirmed_candidate_hash != null) throw new AppError(400, 'INVALID_PAYLOAD', 'Delegated decision requires either a reviewed CLI receipt or an assisted candidate.');
+      await this.deps.gateService.assertCurrentValueAdmission(input.promotion_gate_check_id);
       generated = await this.deps.runtime.generateCandidate({
       gate_handoff: gateHandoff,
       workflow_run_id: input.workflow_run_id,

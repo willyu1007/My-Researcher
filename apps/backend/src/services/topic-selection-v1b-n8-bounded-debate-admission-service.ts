@@ -1,3 +1,4 @@
+import { extractN8DraftPayload } from './topic-selection-v1b-harness-n8.js';
 // T-123 Phase 3 (STEP 8) — deterministic admission for the v1b N8 bounded-debate role chain.
 // Validates the 4-role sequence (order, per-role runtime identity drift, prior-role hash chain,
 // support-only / forbidden-authority boundary, critic→repair resolution, loop transcript) and
@@ -165,7 +166,7 @@ export type TopicSelectionV1bN8BoundedDebateAdmissionResult =
     admitted: true;
     final_artifact: TopicSelectionV1bN8BoundedDebateRoleArtifact;
     final_output: TopicSelectionV1bN8BoundedDebateRoleOutput;
-    /** The TopicValueAssessmentDraft@v1 payload the gate bridge funnels through the N8 gate. */
+    /** The TopicValueAssessmentDraft@v2 payload the gate bridge funnels through the N8 gate. */
     assessment_draft: Record<string, unknown>;
     admission_identity: TopicSelectionV1bN8BoundedDebateAdmissionIdentity;
     admission_identity_hash: string;
@@ -269,8 +270,8 @@ export class TopicSelectionV1bN8BoundedDebateAdmissionService {
     }
 
     const assessmentDraft = this.asRecord((final.structured_output as TopicSelectionV1bN8BoundedDebateRolePayload).assessment_draft);
-    if (!assessmentDraft) {
-      return this.block('N8_BOUNDED_DEBATE_FINAL_DRAFT_MISSING', 'N8 synthesizer final output must carry the assessment_draft (TopicValueAssessmentDraft@v1) for the gate bridge.');
+    if (!assessmentDraft || !extractN8DraftPayload(assessmentDraft)) {
+      return this.block('N8_BOUNDED_DEBATE_FINAL_DRAFT_MISSING', 'N8 synthesizer final output must carry the assessment_draft (TopicValueAssessmentDraft@v2) for the gate bridge.');
     }
 
     // The runtime folds the loop transcript over the ordered role hashes; admission re-folds and compares.

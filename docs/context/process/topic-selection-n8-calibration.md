@@ -1,3 +1,5 @@
+> 当前资格边界（理由型价值准入 v2）：手工 corpus materialization 仅验证 projection/lineage 与 draft schema；它不具备原生 N7 人审来源，结构 preflight 不再冒充实际 N8 runtime/gate 准入。真实生成必须走原生 N7→N8 owner。历史捕获和现有 T1/T3 路由分析仍可使用，分数不承担科学价值准入。
+
 # Topic Selection N8 Calibration
 
 ## Purpose
@@ -6,12 +8,12 @@ The N8 calibration tools evaluate advisory debate-routing thresholds against fou
 operator-labeled bands: clear pass, borderline, dimension conflict, and clear fail.
 `provisional` records lack of empirical calibration; it is not a product-release gate.
 This document owns routing-tool operation only. The agreed research-stage principles and
-unimplemented prompt/value-gate revision are maintained in
+reason-led admission contract are maintained in
 [topic-selection-research-stages.md](topic-selection-research-stages.md).
 
 Routing calibration does not establish research potential, originality or publication
-probability. The current N8 value-score floor is a separate gate; its proposed removal does
-not follow from a routing calibration run.
+probability. Scores remain routing diagnostics; reason-led scientific admission follows the
+paired N8/N9 contract and is not established by a routing calibration run.
 
 ## Safety contract
 

@@ -135,6 +135,7 @@ export type CreatePromotionGateCheckFromSupportInput = {
 };
 
 export type TopicSelectionPromotionInputHandoffProvider = {
+  getPromotionInputHistoryHandoff?(id: string): Promise<TopicSelectionPromotionInputSnapshotHandoff>;
   getPromotionInputHandoff(
     promotionInputSnapshotId: string,
   ): Promise<TopicSelectionPromotionInputSnapshotHandoff>;
@@ -245,19 +246,23 @@ export class TopicSelectionV1cPromotionGateService {
     return this.createPromotionDecisionSupportInternal(input, null);
   }
 
+  private historicalHandoff(id: string) {
+    return this.promotionInputService.getPromotionInputHistoryHandoff?.(id)
+      ?? this.promotionInputService.getPromotionInputHandoff(id);
+  }
+
   private async createCliPromotionSupport(input: CreatePromotionDecisionSupportInput): Promise<TopicSelectionV1cPromotionSupportRecordBundle> {
     input = structuredClone(input);
     if (input.execution_spec?.execution_mode !== 'codex_cli' || input.execution_spec.model_option_id != null
       || input.model != null || !input.workflow_run_id?.trim() || !input.node_attempt_id?.trim()
       || (input.support_generation_mode != null && input.support_generation_mode !== 'llm_draft')
-      || (input.prompt_template_version != null && input.prompt_template_version !== DEFAULT_PROMPT_TEMPLATE_VERSION)
       || (input.workflow_profile_version != null && input.workflow_profile_version !== DEFAULT_WORKFLOW_PROFILE_VERSION)) {
       throw new AppError(400, 'INVALID_PAYLOAD', 'CLI promotion support requires stable workflow/attempt IDs and configured profiles, without gateway model options.');
     }
     if (!this.controlPlane || !this.resolveResearchContext || !this.agentOrchestrator) {
       throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'CLI promotion support requires product context, persistence and runner configuration.');
     }
-    const handoff = structuredClone(await this.promotionInputService.getPromotionInputHandoff(input.promotion_input_snapshot_id));
+    const handoff = structuredClone(await this.historicalHandoff(input.promotion_input_snapshot_id));
     this.assertWorkspace(input.workspace_id ?? null, handoff);
     if (promotionSupportDebateRequired(handoff)) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Material-risk promotion requires the four-role Debate.');
     this.agentOrchestrator.assertProductCodexProfile(WORKFLOW_PROFILE_KEY);
@@ -272,9 +277,18 @@ export class TopicSelectionV1cPromotionGateService {
       context: runtimeProfile.profile_hash, runner: this.agentOrchestrator.codexCliExecutionIdentity });
     const existing = await this.repository.findSupportBundleBySupportRunKey(key);
     if (existing) {
-      this.assertCliSupportReplay(existing, requestHash);
+      const archived = defaultLlmConfig().getPrompt('topic-selection', `${PROMPT_TEMPLATE_ID}.history-v4`);
+      const previousHash = canonicalHash({ input, handoff, prompt: { ...archived, id: PROMPT_TEMPLATE_ID },
+        model: modelProfile.profile_hash, context: runtimeProfile.profile_hash, runner: this.agentOrchestrator.codexCliExecutionIdentity });
+      const savedHash = this.asRecord(existing.promotion_dossier.dossier_payload.cli_execution).request_hash;
+      if (savedHash !== requestHash && savedHash !== previousHash) throw new AppError(409, 'VERSION_CONFLICT', 'Completed CLI support request changed from its original identity.');
       return existing;
     }
+    if (input.prompt_template_version != null && input.prompt_template_version !== DEFAULT_PROMPT_TEMPLATE_VERSION) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Fresh support cannot select a historical prompt version.');
+    }
+    const current = await this.promotionInputService.getPromotionInputHandoff(input.promotion_input_snapshot_id);
+    if (canonicalHash(current) !== canonicalHash(handoff)) throw new AppError(409, 'VERSION_CONFLICT', 'Promotion source changed before new support.');
     const researchContext = await this.resolveResearchContext(handoff);
     const { snapshot: _snapshot, ...handoffIdentity } = handoff;
     const context = { promotion_input_handoff_json: handoffIdentity, research_context: researchContext };
@@ -358,11 +372,44 @@ export class TopicSelectionV1cPromotionGateService {
     input: CreatePromotionDecisionSupportInput,
     verifiedRuntimeDraft: LlmDraftResult | null,
   ): Promise<TopicSelectionV1cPromotionDecisionSupportCreationResult> {
-    const handoff = await this.promotionInputService.getPromotionInputHandoff(
+    const handoff = await this.historicalHandoff(
       input.promotion_input_snapshot_id,
     );
     this.assertWorkspace(input.workspace_id ?? null, handoff);
 
+    const mode = input.support_generation_mode ?? 'deterministic';
+    const promptTemplateVersion = input.prompt_template_version ?? DEFAULT_PROMPT_TEMPLATE_VERSION;
+    const workflowProfileVersion = input.workflow_profile_version ?? DEFAULT_WORKFLOW_PROFILE_VERSION;
+    const model = verifiedRuntimeDraft?.cliExecution ? null : input.model ?? this.defaultPromotionSupportModel();
+    const supportRunKey = verifiedRuntimeDraft?.cliExecution?.support_run_key ?? verifiedRuntimeDraft?.execution?.support_run_key ?? this.computeSupportRunKey({
+      promotionInputSnapshotId: handoff.promotion_input_snapshot_id,
+      promotionInputSnapshotHash: handoff.snapshot_hashes.promotion_input_snapshot_hash,
+      policyVersionId: input.policy_version_id ?? null,
+      supportGenerationMode: mode,
+      workflowProfileVersion,
+      promptTemplateVersion,
+      model,
+      verifiedRuntimeDraftIdentityHash: verifiedRuntimeDraft?.runtimeIdentityHash ?? null,
+    });
+    let existing = await this.repository.findSupportBundleBySupportRunKey(supportRunKey);
+    if (!existing && !verifiedRuntimeDraft && input.prompt_template_version == null) {
+      existing = await this.repository.findSupportBundleBySupportRunKey(this.computeSupportRunKey({
+        promotionInputSnapshotId: handoff.promotion_input_snapshot_id, promotionInputSnapshotHash: handoff.snapshot_hashes.promotion_input_snapshot_hash,
+        policyVersionId: input.policy_version_id ?? null, supportGenerationMode: mode, workflowProfileVersion,
+        promptTemplateVersion: '4', model, verifiedRuntimeDraftIdentityHash: null,
+      }));
+    }
+    if (existing) {
+      if (verifiedRuntimeDraft?.cliExecution) this.assertCliSupportReplay(existing, verifiedRuntimeDraft.cliExecution.request_hash);
+      if (verifiedRuntimeDraft?.execution) {
+        this.assertDebateReplay(existing, verifiedRuntimeDraft.execution.request_hash);
+      }
+      return existing;
+    }
+
+    if (promptTemplateVersion !== DEFAULT_PROMPT_TEMPLATE_VERSION) throw new AppError(409, 'VERSION_CONFLICT', 'Fresh support cannot use a historical prompt.');
+    const currentHandoff = await this.promotionInputService.getPromotionInputHandoff(input.promotion_input_snapshot_id);
+    if (canonicalHash(currentHandoff) !== canonicalHash(handoff)) throw new AppError(409, 'VERSION_CONFLICT', 'Promotion source changed before new support.');
     if (verifiedRuntimeDraft?.cliExecution && verifiedRuntimeDraft.cliExecution.handoff_hash !== canonicalHash(handoff)) {
       throw new AppError(409, 'VERSION_CONFLICT', 'CLI promotion input changed before support persistence.');
     }
@@ -380,29 +427,6 @@ export class TopicSelectionV1cPromotionGateService {
       || verifiedRuntimeDraft.runtimeIdentity.promotion_input_snapshot_hash !== handoff.snapshot_hashes.promotion_input_snapshot_hash
     )) {
       throw new AppError(409, 'VERSION_CONFLICT', 'Bounded-Debate admission belongs to a different promotion input snapshot.');
-    }
-
-    const mode = input.support_generation_mode ?? 'deterministic';
-    const promptTemplateVersion = input.prompt_template_version ?? DEFAULT_PROMPT_TEMPLATE_VERSION;
-    const workflowProfileVersion = input.workflow_profile_version ?? DEFAULT_WORKFLOW_PROFILE_VERSION;
-    const model = verifiedRuntimeDraft?.cliExecution ? null : input.model ?? this.defaultPromotionSupportModel();
-    const supportRunKey = verifiedRuntimeDraft?.cliExecution?.support_run_key ?? verifiedRuntimeDraft?.execution?.support_run_key ?? this.computeSupportRunKey({
-      promotionInputSnapshotId: handoff.promotion_input_snapshot_id,
-      promotionInputSnapshotHash: handoff.snapshot_hashes.promotion_input_snapshot_hash,
-      policyVersionId: input.policy_version_id ?? null,
-      supportGenerationMode: mode,
-      workflowProfileVersion,
-      promptTemplateVersion,
-      model,
-      verifiedRuntimeDraftIdentityHash: verifiedRuntimeDraft?.runtimeIdentityHash ?? null,
-    });
-    const existing = await this.repository.findSupportBundleBySupportRunKey(supportRunKey);
-    if (existing) {
-      if (verifiedRuntimeDraft?.cliExecution) this.assertCliSupportReplay(existing, verifiedRuntimeDraft.cliExecution.request_hash);
-      if (verifiedRuntimeDraft?.execution) {
-        this.assertDebateReplay(existing, verifiedRuntimeDraft.execution.request_hash);
-      }
-      return existing;
     }
 
     const createdBy = input.created_by ?? 'system';
@@ -478,6 +502,7 @@ export class TopicSelectionV1cPromotionGateService {
         ...this.buildDossierPayload(handoff, support, llmDraft.draft),
         condition_candidates: conditionCandidates,
         support_policy: {
+          prompt_template_version: promptTemplateVersion,
           policy_id: PROMOTION_SUPPORT_DEBATE_POLICY,
           debate_required: promotionSupportDebateRequired(handoff),
           path: llmDraft.runtimeIdentity ? 'bounded_debate' : mode,
@@ -521,9 +546,13 @@ export class TopicSelectionV1cPromotionGateService {
     return persisted;
   }
 
-  async findBoundedDebateReplay(supportRunKey: string, requestHash: string) {
+  async findBoundedDebateReplay(supportRunKey: string, requestHash: string | string[]) {
     const existing = await this.repository.findSupportBundleBySupportRunKey(supportRunKey);
-    if (existing) this.assertDebateReplay(existing, requestHash);
+    if (existing) {
+      const allowed = Array.isArray(requestHash) ? requestHash : [requestHash];
+      const saved = this.asRecord(existing.promotion_dossier.dossier_payload.debate_execution).request_hash;
+      if (!allowed.includes(String(saved))) throw new AppError(409, 'VERSION_CONFLICT', 'Completed Debate support request changed from its original identity.');
+    }
     return existing;
   }
 
@@ -565,6 +594,9 @@ export class TopicSelectionV1cPromotionGateService {
       };
     }
 
+    if (this.asRecord(supportBundle.promotion_dossier.dossier_payload.support_policy).prompt_template_version !== DEFAULT_PROMPT_TEMPLATE_VERSION) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'A new gate requires support regenerated under the current producer.');
+    }
     const handoff = await this.promotionInputService.getPromotionInputHandoff(
       support.promotion_input_snapshot_id,
     );
@@ -746,6 +778,16 @@ export class TopicSelectionV1cPromotionGateService {
       throw new AppError(404, 'NOT_FOUND', `PromotionGateCheck ${promotionGateCheckId} not found.`);
     }
     return gateCheck;
+  }
+
+  /** Pure historical handoffs do not authorize a new Human decision. */
+  async assertCurrentValueAdmission(promotionGateCheckId: string): Promise<void> {
+    const handoff = await this.getPromotionGateHandoff(promotionGateCheckId);
+    const bundle = await this.repository.findBundleByGateCheckId(promotionGateCheckId);
+    if (this.asRecord(bundle?.promotion_dossier.dossier_payload.support_policy).prompt_template_version !== DEFAULT_PROMPT_TEMPLATE_VERSION) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'A new Human action requires the current support producer.');
+    }
+    await this.promotionInputService.getPromotionInputHandoff(handoff.promotion_input_snapshot_id);
   }
 
   async getPromotionGateHandoff(

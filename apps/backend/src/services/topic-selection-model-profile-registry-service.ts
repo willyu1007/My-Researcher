@@ -713,7 +713,7 @@ const DEFAULT_TOPIC_SELECTION_MODEL_PROFILE_REGISTRY: TopicSelectionModelProfile
       ],
       allowed_execution_modes: ['mocked_llm', 'provider_llm', 'codex_assisted', 'codex_cli'],
       run_mode_eligibility: { ...DEFAULT_RUN_MODE_ELIGIBILITY, codex_cli: ['product'] },
-      output_contract: 'TopicValueAssessmentDraft@v1',
+      output_contract: 'TopicValueAssessmentDraft@v2',
       model_options: providerOptions(TOPIC_SELECTION_V1B_TOPIC_VALUE_ASSESSMENT_SINGLE_AGENT_PROFILE_ID).map(
         (option) => ({
           ...option,
@@ -861,7 +861,7 @@ const DEFAULT_TOPIC_SELECTION_MODEL_PROFILE_REGISTRY: TopicSelectionModelProfile
       ],
       allowed_execution_modes: ['mocked_llm', 'provider_llm', 'codex_assisted', 'codex_cli'],
       run_mode_eligibility: { ...DEFAULT_RUN_MODE_ELIGIBILITY, codex_cli: ['product'] },
-      output_contract: 'TopicSelectionV1bN8BoundedDebateRoleOutput@v1',
+      output_contract: 'TopicSelectionV1bN8BoundedDebateRoleOutput@v2',
       model_options: providerOptions(TOPIC_SELECTION_V1B_N8_BOUNDED_DEBATE_PROFILE_ID).map(
         (option) => ({
           ...option,

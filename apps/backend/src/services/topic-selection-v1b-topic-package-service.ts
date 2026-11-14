@@ -63,6 +63,7 @@ export type PublishV1cInputBundleInput = {
 export type TopicSelectionV1bTopicPackageServiceOptions = {
   repository: TopicSelectionV1bTopicPackageRepository;
   valueAssessmentRepository: TopicSelectionV1bValueAssessmentRepository;
+  valueAdmissionOwner?: (input: TopicSelectionV1bPackageDraftInput) => Promise<void>;
   idFactory?: IdFactory;
   now?: () => string;
 };
@@ -83,6 +84,7 @@ type TraceBoundaryEvaluation = {
 };
 
 export class TopicSelectionV1bTopicPackageService {
+  private readonly valueAdmissionOwner: TopicSelectionV1bTopicPackageServiceOptions['valueAdmissionOwner'];
   private readonly repository: TopicSelectionV1bTopicPackageRepository;
   private readonly valueAssessmentRepository: TopicSelectionV1bValueAssessmentRepository;
   private readonly idFactory: IdFactory;
@@ -90,6 +92,7 @@ export class TopicSelectionV1bTopicPackageService {
 
   constructor(options: TopicSelectionV1bTopicPackageServiceOptions) {
     this.repository = options.repository;
+    this.valueAdmissionOwner = options.valueAdmissionOwner;
     this.valueAssessmentRepository = options.valueAssessmentRepository;
     this.idFactory = options.idFactory ?? ((prefix) => `${prefix}_${crypto.randomUUID()}`);
     this.now = options.now ?? (() => new Date().toISOString());
@@ -116,6 +119,9 @@ export class TopicSelectionV1bTopicPackageService {
     if (existing || decision.output_topic_package_id) {
       throw new AppError(409, 'VERSION_CONFLICT', 'TopicPackage already exists for this ValueDispositionDecision.');
     }
+
+    if (!this.valueAdmissionOwner) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Fresh package creation requires the native value-admission owner.');
+    await this.valueAdmissionOwner(packageInput);
 
     const createdBy = input.created_by ?? 'system';
     const now = this.now();

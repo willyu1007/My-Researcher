@@ -1,3 +1,4 @@
+import { buildN8CalibrationMockDraft } from './topic-selection-v1b-n8-calibration-materializer.js';
 // T-123 Phase 3 (STEP 10) — runtime verification for the v1b N8 bounded-debate subsystem.
 //
 // Scope: the NEW debate code — the shared-core 4-role loop, the deterministic admission's
@@ -172,16 +173,7 @@ function makeRequest(suffix = '001'): TopicSelectionV1bWorkflowHarnessRunRequest
   };
 }
 
-const ASSESSMENT_DRAFT = {
-  schema_version: 'TopicValueAssessmentDraft@v1',
-  total_score: 70,
-  confidence: 0.7,
-  assessment_summary: 'Bounded value assessment draft preserves dimension coverage and source refs.',
-  dimension_scores: [
-    { dimension_key: 'novelty', score: 18 },
-    { dimension_key: 'feasibility', score: 16 },
-  ],
-};
+const ASSESSMENT_DRAFT = buildN8CalibrationMockDraft(ref('topic_question_contract', 'topic_question_contract_001'), { total_score: 70, confidence: 0.7 });
 
 // Mocked role outputs for the 4-role chain. The synthesizer carries the assessment_draft the gate
 // bridge funnels; the critic raises one material finding the repair resolves (so admission passes).
@@ -205,6 +197,7 @@ function roleOutput(
   if (slot === 'n8_debate_assessor_repair') {
     return {
       ...base,
+      assessment_draft: ASSESSMENT_DRAFT,
       repair_actions: [
         { finding_code: 'CF1', action: 'Linked the novelty score to the selected research slice.', resolved: !options.unresolvedFinding },
       ],

@@ -1,3 +1,4 @@
+import { buildN8CalibrationMockDraft } from './topic-selection-v1b-n8-calibration-materializer.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -138,6 +139,11 @@ class StubHarness {
     for (const release of waiters) {
       release();
     }
+  }
+
+  async generateN8AssistedDraft(request: TopicSelectionV1bWorkflowHarnessRunRequest, draft: { total_score: number }) {
+    assert.equal(request.node_id, N8); assert.equal(draft.total_score, 80);
+    return stubGateDraft('n8_value_assessment_draft'); // Consumer port only; native production has separate HTTP coverage.
   }
 
   async invokeNode(
@@ -729,7 +735,7 @@ test('drives the full N1..N11 chain to stop_v1b_complete and reports run complet
     workflow_run_id: RUN,
     node_inputs: {
       [N6]: { debate: N6_INITIAL_DEBATE_INPUT },
-      [N8]: { draft_payload: { total_score: 80 } },
+      [N8]: { draft_payload: { ...buildN8CalibrationMockDraft(ref('topic_question_contract', 'q'), { total_score: 80, confidence: 0.8 }) } },
     },
   });
 

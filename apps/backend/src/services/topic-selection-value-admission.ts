@@ -5,6 +5,7 @@ import {
   topicSelectionValueAssessmentDraftV2Schema, n8ValueAdmissionProjectionV2Schema, n8ValueAdmissionBindingV2Schema,
   type TopicSelectionAssessTopicValueLlmOutput, type TopicSelectionValueAssessmentDraftV2,
   type TopicSelectionValueRiskSourceReview, type N8ValueAdmissionProjectionV2, type N8ValueAdmissionBindingV2,
+  type TopicSelectionTopicValueAssessmentRecord, type TopicSelectionValueReasoningMemoRecord,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-value-assessment-contracts';
 import type { N7QuestionReviewBindingV2 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
 import type { TopicSelectionFunctionalRef, TopicSelectionInputSnapshotRecord } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
@@ -137,7 +138,8 @@ export function readValueAdmissionPreparation(snapshot: TopicSelectionInputSnaps
   const snapshotHash = hash({ context_policy_version_id: snapshot.context_policy_version_id ?? null,
     payload: snapshot.payload, permission_refs: snapshot.permission_refs, policy_version: snapshot.policy_version ?? null,
     source_refs: snapshot.source_refs, target_ref: snapshot.target_ref });
-  if (snapshotHash !== snapshot.snapshot_hash || snapshot.payload.schema_version !== 'n8_value_source_preparation@v2'
+  if (projection.release_status !== 'pairing_pending' || projection.generation_qualified
+    || snapshotHash !== snapshot.snapshot_hash || snapshot.payload.schema_version !== 'n8_value_source_preparation@v2'
     || !projectionShape(projection) || snapshot.policy_version !== projection.policy_version_id
     || snapshot.payload.projection_hash !== hash(projection) || refKey(snapshot.target_ref) !== refKey(projection.contract_ref)
     || snapshot.title_card_id !== projection.contract_ref.title_card_id || snapshot.created_by !== 'system'
@@ -151,9 +153,31 @@ export function readValueAdmissionPreparation(snapshot: TopicSelectionInputSnaps
   return { projection: structuredClone(projection), binding: valueAdmissionBinding(projection), snapshot: structuredClone(snapshot) };
 }
 
-/** All unit1 projections are non-authorizing, even if a caller changes a policy label. */
-export function assertValueAdmissionActionAvailable(binding: unknown): never {
+/** A valid binding still requires its owner-frozen projection and current-source verification. */
+export function assertValueAdmissionActionAvailable(binding: unknown): asserts binding is N8ValueAdmissionBindingV2 {
   if (!bindingShape(binding)) invalid('Value action binding is unknown or malformed.');
-  throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Value source preparation cannot authorize advancement before complete pairing.',
-    { reason_code: 'N8_VALUE_PAIRING_PENDING' });
+  if (binding.release_status !== 'action_review_required') {
+    throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Value source preparation cannot authorize advancement before complete pairing.',
+      { reason_code: 'N8_VALUE_PAIRING_PENDING' });
+  }
+}
+
+export function issueValueAdmissionProjection(input: {
+  prepared: N8ValueAdmissionProjectionV2; prompt_identity: N8ValueAdmissionProjectionV2['prompt_identity'];
+  generation: Extract<N8ValueAdmissionProjectionV2, { generation_qualified: true }>['generation'];
+}): N8ValueAdmissionProjectionV2 {
+  if (input.prepared.release_status !== 'pairing_pending') invalid('Only a new verified generation can issue a value projection.');
+  return readValueAdmissionProjection({ ...input.prepared, prompt_identity: input.prompt_identity,
+    release_status: 'action_review_required', generation_qualified: true, generation: input.generation });
+}
+
+/** All draft-owned scientific content must match the original output, beyond the historical authority hash. */
+export function assertValueBodiesMatchDraft(draft: TopicSelectionValueAssessmentDraftV2,
+  assessment: TopicSelectionTopicValueAssessmentRecord, memo: TopicSelectionValueReasoningMemoRecord): void {
+  const { reasoning_memo, recommended_disposition: _disposition, risk_source_reviews: _reviews, ...value } = draft;
+  const actual = Object.fromEntries(Object.keys(value).map(key => [key,
+    key === 'fallback_claim_if_success' ? assessment.fallback_claim_if_success ?? null : assessment[key as keyof typeof assessment]]));
+  const expected = { ...value, fallback_claim_if_success: value.fallback_claim_if_success ?? null };
+  const actualMemo = Object.fromEntries(Object.keys(reasoning_memo).map(key => [key, memo[key as keyof typeof memo]]));
+  if (hash(actual) !== hash(expected) || hash(actualMemo) !== hash(reasoning_memo)) invalid('Value assessment or memo content drifted from the exact generated draft.');
 }

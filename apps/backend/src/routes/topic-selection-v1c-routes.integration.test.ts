@@ -442,6 +442,8 @@ async function makeV1cRouteHarness(
     repository: new InMemoryTopicSelectionV1cPromotionInputRepository(),
     topicPackageRepository,
     checkpointControl,
+    // Isolated consumer fixture; native admission is qualified by the real harness/HTTP chain.
+    valueAdmissionOwner: async input => { assert.ok(input.question_contract); },
     now: () => NOW,
   });
   const promotionGateService = new TopicSelectionV1cPromotionGateService({

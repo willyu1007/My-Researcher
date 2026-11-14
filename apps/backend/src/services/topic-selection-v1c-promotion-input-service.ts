@@ -1,3 +1,4 @@
+import type { TopicSelectionV1bPackageDraftInput } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-value-assessment-contracts';
 import crypto from 'node:crypto';
 
 import {
@@ -56,6 +57,7 @@ export type CreatePromotionInputSnapshotInput = {
 export type TopicSelectionV1cPromotionInputServiceOptions = {
   repository: TopicSelectionV1cPromotionInputRepository;
   topicPackageRepository: TopicSelectionV1bTopicPackageRepository;
+  valueAdmissionOwner?: (input: TopicSelectionV1bPackageDraftInput) => Promise<void>;
   checkpointControl: Pick<TopicSelectionResearchCheckpointService, 'getQuestionReviewBinding' | 'getPacket'>;
   idFactory?: IdFactory;
   now?: () => string;
@@ -80,6 +82,7 @@ type LoadedPromotionInputContext = {
 };
 
 export class TopicSelectionV1cPromotionInputService {
+  private readonly valueAdmissionOwner: TopicSelectionV1cPromotionInputServiceOptions['valueAdmissionOwner'];
   private readonly repository: TopicSelectionV1cPromotionInputRepository;
   private readonly topicPackageRepository: TopicSelectionV1bTopicPackageRepository;
   private readonly idFactory: IdFactory;
@@ -88,6 +91,7 @@ export class TopicSelectionV1cPromotionInputService {
 
   constructor(options: TopicSelectionV1cPromotionInputServiceOptions) {
     this.repository = options.repository;
+    this.valueAdmissionOwner = options.valueAdmissionOwner;
     this.topicPackageRepository = options.topicPackageRepository;
     this.checkpointControl = options.checkpointControl;
     this.idFactory = options.idFactory ?? ((prefix) => `${prefix}_${crypto.randomUUID()}`);
@@ -111,6 +115,7 @@ export class TopicSelectionV1cPromotionInputService {
       throw new AppError(409, 'VERSION_CONFLICT', 'PromotionInputSnapshot already exists for this bundle id with a different bundle hash.');
     }
 
+    await this.assertCurrentValueAdmission(bundle.package_draft_input_snapshot);
     const context = await this.loadContext(bundle);
     const workspaceId = this.resolveWorkspaceId({
       requestedWorkspaceId: input.workspace_id ?? null,
@@ -254,6 +259,14 @@ export class TopicSelectionV1cPromotionInputService {
     return snapshot;
   }
 
+  /** Historical frozen handoff for exact existing-result lookup; it cannot authorize fresh support or Human action. */
+  async getPromotionInputHistoryHandoff(id: string): Promise<TopicSelectionPromotionInputSnapshotHandoff> {
+    const snapshot = await this.repository.findReadySnapshotById(id);
+    if (!snapshot) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Historical promotion input is not a stored ready snapshot.');
+    this.assertFrozenSnapshotHash(snapshot);
+    return this.toHandoff(snapshot);
+  }
+
   async getPromotionInputHandoff(
     promotionInputSnapshotId: string,
   ): Promise<TopicSelectionPromotionInputSnapshotHandoff> {
@@ -269,7 +282,18 @@ export class TopicSelectionV1cPromotionInputService {
         `PromotionInputSnapshot ${promotionInputSnapshotId} is not ready for gate handoff: ${existing.closure_status}.`,
       );
     }
+    await this.assertCurrentValueAdmission(snapshot.package_draft_input_snapshot);
     const pinned = readPromotionN7QuestionReview(snapshot.check_details);
+    this.assertFrozenSnapshotHash(snapshot);
+    const current = await this.checkpointControl.getQuestionReviewBinding(snapshot.title_card_id, snapshot.topic_question_contract_ref);
+    if (stableStringify(current) !== stableStringify(pinned)) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Promotion N7 review identity has drifted.');
+    }
+    if (pinned) assertN7ReviewActionAvailable({ question_review: pinned });
+    return this.toHandoff(snapshot);
+  }
+
+  private assertFrozenSnapshotHash(snapshot: TopicSelectionPromotionInputSnapshotRecord) {
     if (n7BoundPromotionInputHash({ bundle_hash: snapshot.bundle_hash, closure_status: snapshot.closure_status,
       package_draft_input_snapshot_hash: snapshot.package_draft_input_snapshot_hash, package_snapshot_hash: snapshot.package_snapshot_hash,
       readiness_check_refs: snapshot.readiness_check_refs, risk_finding_refs: snapshot.risk_finding_refs ?? [],
@@ -277,12 +301,11 @@ export class TopicSelectionV1cPromotionInputService {
       check_details: snapshot.check_details }) !== snapshot.promotion_input_snapshot_hash) {
       throw new AppError(409, 'VERSION_CONFLICT', 'Promotion snapshot hash is inconsistent with its frozen review.');
     }
-    const current = await this.checkpointControl.getQuestionReviewBinding(snapshot.title_card_id, snapshot.topic_question_contract_ref);
-    if (stableStringify(current) !== stableStringify(pinned)) {
-      throw new AppError(409, 'VERSION_CONFLICT', 'Promotion N7 review identity has drifted.');
-    }
-    if (pinned) assertN7ReviewActionAvailable({ question_review: pinned });
-    return this.toHandoff(snapshot);
+  }
+
+  private async assertCurrentValueAdmission(input: TopicSelectionV1bPackageDraftInput): Promise<void> {
+    if (!this.valueAdmissionOwner) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Fresh promotion requires the native value-admission owner.');
+    await this.valueAdmissionOwner(input);
   }
 
   private async loadContext(
