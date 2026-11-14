@@ -5,8 +5,8 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5C evidence landscape is Human-accepted; T-156 prepared a ready project-specific measurement-gap candidate whose native Human need/gap decision remains pending. Candidate ffb4d4b4 is fixed; named-local still runs a3d17f16, capabilities off. Real canary acceptance remains open.
-- Next step: Consume T-156’s accepted need and subsequent source-quality/N7/PI preparation before hosted execution. Qualify ffb4d4b4 paired deployment/current-source recovery, issue the cumulative $3 HF envelope, then enable its bounded run/drain scope. Actual LLM input qualification follows EF results and precedes interpretation within the cumulative $1 cap; reported usage stays $0.00908427, with $0.15 conservatively reserved. This follow-up made no provider call or deployment. Jobs rotation remains deferred.
+- Current phase: Phase 5C landscape, Need, N5 slice and exact N7 question/evaluation are Human-accepted in T-156’s independent AG News line. Value/promotion and accepted PI preparation remain open. Candidate ffb4d4b4 is fixed; named-local still runs a3d17f16, capabilities off. Real canary acceptance remains open.
+- Next step: Consume T-156’s accepted N7 and subsequent source-quality/value/promotion/PI preparation before hosted execution. Qualify ffb4d4b4 paired deployment/current-source recovery, issue the cumulative $3 HF envelope, then enable its bounded run/drain scope. Actual LLM input qualification follows EF results and precedes interpretation within the cumulative $1 cap; reported usage stays $0.00908427, with $0.15 conservatively reserved. This preparation follow-up made no provider call or deployment. Jobs rotation remains deferred.
 - Blocker: none
 
 ## Done when
