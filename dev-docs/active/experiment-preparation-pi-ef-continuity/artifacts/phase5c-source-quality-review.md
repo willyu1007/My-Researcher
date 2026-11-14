@@ -1,6 +1,6 @@
 # Phase 5C 来源质量入口：已确认的最小方案
 
-状态：**用户已确认方案并授权至真实 Human 审阅前，开始实施**。部署及原生 N7 拒绝的事实已在 `df08c4e9` 收口；本文帮助审阅新增范围，不代替 roadmap，也不代表用户已经接受来源质量。
+状态：**用户已确认方案并授权至真实 Human 审阅前；72dfaa7c 已实现、通过离线验收/代码审查并关闭能力部署，停止点已达到**。部署及原生 N7 拒绝的事实已在 `df08c4e9` 收口；本文帮助审阅新增范围，不代替 roadmap，也不代表用户已经接受来源质量。
 
 ## 已完成的操作与实际阻塞
 
@@ -40,3 +40,7 @@
 | 部署 | 从 adcdb4b5 隔离补齐，shared/HTTP/OpenAPI 配对、类型检查和聚焦 HTTP/native 用例通过后提交/重新固定候选。named-local 仍按 T-154 原项补证；无迁移、UI、开关、HF/LLM 调用。 |
 
 已确认授权边界：最小 API 补齐 → 离线验证/代码审查 → 提交并重新固定候选 → 以同样关闭能力边界部署/验证 → **停在真实来源质量 Human 审阅前**。预算维持 HF 累计 $3 / LLM 累计 $1；不执行真实作业/模型调用。只有用户之后接受精确来源质量包，才通过规范 API 记录实际确认、读回并恢复原 N7 logical attempt，再发送 N8 max_steps=1 请求。
+
+## 实施收口
+
+实际 GET/POST 为 `/literature/{literatureId}/quality-review`，复用原质量 owner。规范化请求派生审阅 ID，最新精确请求重放，不保留竞争 key 表；过时/后续决定已替代的确认拒绝。来源/assessment 事务内核对，新复核漂移后由原 readiness 阻断；旧无版本质量保持兼容。code/shared/OpenAPI/流程文档配对，无迁移、开关或 provider 变动。原生 PostgreSQL 场景 1/1、内存 HTTP 1/1、相关既有单元 8/8、矩阵一致性 1/1、backend/shared types 和独立审查通过。真实三篇仍 needs_review/null，尚未发送 Human 确认；精确材料见 [三篇来源质量审阅包](phase5c-source-quality-human-review.md)。
