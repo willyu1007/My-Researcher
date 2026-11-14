@@ -5,6 +5,8 @@ import { defaultLlmConfig } from './llm-config-loader.js';
 import type { LiteratureContentProcessingSettingsService } from './literature-content-processing-settings-service.js';
 import { BackendLlmGateway, LlmGatewayError } from './llm-gateway.js';
 import type { LlmPricingTable } from './llm-pricing-table.js';
+import { PAPER_IMPLEMENTATION_RESULT_ANALYSIS_PROFILE_ID } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
+import { TopicSelectionModelProfileRegistryService } from './topic-selection-model-profile-registry-service.js';
 
 function createSettingsService(): LiteratureContentProcessingSettingsService {
   return {
@@ -13,6 +15,39 @@ function createSettingsService(): LiteratureContentProcessingSettingsService {
     resolveDeepSeekProviderApiKey: async () => 'sk-deepseek-test',
   } as unknown as LiteratureContentProcessingSettingsService;
 }
+
+test('ResultAnalysis default sends its configured native output cap through the single-request fence', async () => {
+  const resolved = new TopicSelectionModelProfileRegistryService().resolveProfile({
+    profile_id: PAPER_IMPLEMENTATION_RESULT_ANALYSIS_PROFILE_ID,
+    execution_mode: 'provider_llm', run_mode: 'product',
+  });
+  const option = resolved.selected_model_option;
+  assert.ok(option);
+  assert.deepEqual(option.provider_overrides, { max_output_tokens: 8192, service_tier: 'default' });
+  let sends = 0; let fences = 0;
+  const gateway = new BackendLlmGateway({ settingsService: createSettingsService(),
+    fetchImpl: async (_input, init) => {
+      sends += 1;
+      assert.equal(fences, 1);
+      assert.equal(JSON.parse(String(init?.body)).max_output_tokens, 8192);
+      assert.equal(JSON.parse(String(init?.body)).service_tier, 'default');
+      return new Response(JSON.stringify({ output_text: '{"ok":true}' }));
+    },
+  });
+  await gateway.createStructuredOutput({
+    executionContext: { feature: 'test', operation: 'bounded-result-analysis' },
+    model: { providerId: option.provider_id, modelId: option.model_id },
+    prompt: { promptTemplateId: 'test-prompt', version: 'v1' },
+    messages: [{ role: 'user', content: 'return ok' }], schemaName: 'ok',
+    schema: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false },
+    normalizedParams: option.normalized_params, providerOverrides: option.provider_overrides,
+    singleRequest: { async beforeDispatch(snapshot) {
+      fences += 1;
+      assert.equal(snapshot.body.max_output_tokens, 8192);
+    } },
+  });
+  assert.equal(sends, 1);
+});
 
 test('single-request execution fences the effective wire request and disables retries and curl fallback', async () => {
   const originalFetch = globalThis.fetch;

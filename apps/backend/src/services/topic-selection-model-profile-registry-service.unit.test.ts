@@ -66,6 +66,21 @@ const PAPER_IMPLEMENTATION_PROMOTED_PROFILE_IDS = [
   PAPER_IMPLEMENTATION_EXPERIMENT_CRITIQUE_PROFILE_ID,
 ] as const;
 
+test('bounded ResultAnalysis configuration rejects invalid native limits without changing other PI defaults', () => {
+  const service = new TopicSelectionModelProfileRegistryService();
+  const other = service.resolveProfile({ profile_id: PAPER_IMPLEMENTATION_EXPERIMENT_DESIGN_PROFILE_ID,
+    execution_mode: 'provider_llm', run_mode: 'product' });
+  assert.deepEqual(other.selected_model_option?.provider_overrides, {});
+  for (const invalid of [{ max_output_tokens: 0 }, { max_output_tokens: 0.5 }, { service_tier: 'priority' }]) {
+    const registry = createDefaultTopicSelectionModelProfileRegistry();
+    const profile = registry.profiles.find((item) => item.profile_id === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_PROFILE_ID);
+    const option = profile?.model_options.find((item) => item.use_when.includes('default_provider_run'));
+    assert.ok(option);
+    Object.assign(option.provider_overrides, invalid);
+    assert.equal(service.validateRegistry(registry).valid, false);
+  }
+});
+
 test('only qualified topic-selection profiles admit product CLI execution without provider options', () => {
   const service = new TopicSelectionModelProfileRegistryService();
   const ids = TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_PROFILE_IDS;
