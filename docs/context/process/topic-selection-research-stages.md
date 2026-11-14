@@ -1,13 +1,13 @@
-# 选题研究判断：阶段、节点与修订草案
+# 选题研究判断：阶段、节点与配对迁移
 
 ## 状态与权威
 
-来自 T-155 本轮选题复盘，由 [T-157](../../../dev-docs/active/topic-selection-stage-admission-refinement/00-roadmap.md)（F-001）维护流程与配对实施；T-155 继续维护科学选题与证据。本文件是逐节点流程与迁移规则的唯一维护位置。批次1、2和批次3的 Phase 8/9 在研究者确认的后端/API及 A 范围内验收；N7 源码默认为 v2。桌面兼容、真实模型/数据库/部署均未被本轮资格化。批次4配对方案已获研究者接受，第一单元来源/契约/策略绑定已通过受控资格；具体规则见第八节“批次4：理由型价值准入”。完整配对前现行 N8/N9 门控、生产 prompt 和默认策略均不改变。
+来自 T-155 本轮选题复盘，由 [T-157](../../../dev-docs/active/topic-selection-stage-admission-refinement/00-roadmap.md)（F-001）维护流程与配对实施；T-155 继续维护科学选题与证据。本文件是逐节点流程与迁移规则的唯一维护位置。批次1–4在后端/API及A范围完成受控验证和相应审阅，最新配对源码为`ab975946`；N7最低契约、人审与延期意图，以及N8/N9理由型价值准入均已在该范围配对。批次5方案已接受，当前授权仅U1实施；接受方案不代表缺口已修。桌面兼容、真实模型/数据库恢复及部署均未由这些结果资格化。
 
 - **当前运行行为**：见 [workflow matrix](topic-selection-workflow-matrix.md)、现行 typed contracts、生产 prompt 和代码。本文件不覆盖其权限、路由、字段和冻结关系。
 - **目标研究判断**：由本文件定义阶段、准入尺度、未知分类、节点修订和案例预期；其他项目文档引用，不另写一套尺度。
 - **科学事实与研究者决定**：仍由各研究项目的原生记录与证据承担。本文件不能撤销既有确认、复活被否定主张或确认新颖性。
-- **当前实施边界**：批次1的单候选 Need、批次2的 Need 依据与 N6 移交、批次3的 A 范围延期验收已实现；各自证据和限制见任务记录。U01 本地受管确认采用保留，PI 独立确认用途仍阻断。未改原生科研决定，未执行实际模型或费用调用；N7 已配对 v2 八项最低内容、七项人审及逐项延期意图；价值分数门控未改。
+- **当前实施边界**：批次1单候选Need、批次2依据与N6移交、批次3 A范围延期闭环/N7 v2、批次4理由型价值准入已落地到受控源码；证据和兼容限制见任务记录。分数保持诊断/路由用途，真实来源、readiness、blocker与人审检查继续生效。U01本地受管确认采用保留，PI独立确认继续阻断。当前允许已接受批次5规划及U1配对实施；完整验证前默认不切换，不部署、不改科研决定或执行实际模型/费用。
 
 五阶段是研究工作的判断尺度，不新增运行时状态或节点。阶段不能由模型为通过门控自行选择；未来调用上下文应从当前 owner/manifest 指明所评行动及阶段。各条目标规则仅在相应 prompt、消费者、typed contract 和门控一同实施并验证的范围内生效；不能从已实施范围推及其余批次。
 
@@ -267,7 +267,7 @@ E 由既有 PaperImplementation 的验证、证据和主张链承担，不在这
 | 2 诚实未知与问题形成 | v1a generate/arbiter-final 与 adapter；N6 普通/memory 草案；N4 沿用已有非选择路径 | Need readiness 与缺口池消费一致；N6 可移交候选检查、模板 ID 与版本准入配对 | 已复现并修复仅剩暂存项仍推进的问题；受控回归覆盖 blocker 回流、空草案补证与记忆模板身份。未改写历史 flag，未改 N6 Debate 角色模板 |
 | 3 N7 最低约定与延期闭环 | N6 内容生产及 refinement、N7 support、N8 各变体、promotion support 分别承担实际职责；具体修订见 Phase 9 评审 | N7 completeness、人审、冻结/后继、package/bridge/topic-context 与首次受影响行动 owner 配对 | Phase 8 的 A 范围移交及 Phase 9 的 N7 来源/人审/版本配对已通过受控回归。保留 U01 正向采用及 PI 独立确认阻断，不能从 A 扩大支持范围 |
 | 4 理由型价值准入 | N8 普通/memory/bounded critic/repair/final，风险解释及 promotion | N8 <60 硬线、N9 <70 间接资格、RiskFinding 来源分类、N9 ready/blocker 与路由阈值逐一对账；不改分数范围或模型路由 | 来源准备及实际 producer／consumer 完整配对已完成受控资格；以下批次4章节是唯一细化位置。当前源码允许低分有理由推进，阻断高分实质缺陷；数值本身不生成 material risk，保留完整风险承接和版本边界。尚未部署 |
-| 5 记忆与实际入口收敛 | 记忆各变体和反馈：精确否定范围/重开条件、来源正文可见 | CLI/assisted、普通/Debate、后继/refinement、HTTP 和实际客户端共用新语义；完整移交限制 | 依赖受影响批次。配置、版本、受影响的既有消费者、当前文档与 typed owners 在已确认范围内收敛；必要的客户端变更另明确范围，不能自动扩大为UI重构或留下可任选的新旧科学准入标准 |
+| 5 记忆与实际入口收敛 | 记忆各变体和反馈：精确否定范围/重开条件、来源正文可见 | CLI/assisted、普通/Debate、后继/refinement、HTTP 和实际客户端共用新语义；完整移交限制 | 差额审查及R1/R2已接受，当前仅U1获实现授权，M1–M4细项见下文批次5。批次1–4已覆盖能力保留；客户端新增变更范围外，不扩大UI或提供可任选的科学标准 |
 
 每批 prompt 正文仍只维护在 `.ai/llm/topic-selection/prompts/**`，语义变化同步现有 catalog 的 prompt version，并核对模型可见消息、实际输出 schema 和 reader；不改变 provider/model/native parameters，不从本文生成第二套 prompt catalog。固定 schema、身份、重试、权限与结果提交继续归 typed runtime。
 
@@ -595,6 +595,72 @@ V-n7-default-cutover 资格化实际 buildApp 默认、两条原生分支及以�
 
 本轮 actual buildApp／HTTP、受控四角色输出、普通／记忆／derived 来源漂移及 Prisma adapter JSON 往返证明的是接线和确定性处理。手工 calibration corpus 只有结构／lineage preflight，不伪造原生 N7 人审或声称 runtime/gate 资格。真实模型行为、持久 DB 重启恢复、客户端／批次5与部署尚未资格化；它们不能由这份源码结论替代。后续范围另行讨论，本批不扩大 PI 确认用途。
 
+### 批次5：记忆、反馈与实际入口配对方案（已接受；U1已授权）
+
+**状态与授权。** 2026-11-15，源码基线 `ab975946`；审查起点 HEAD `9cdc4aff` 的后续已提交差异仅涉及其他任务文档。差额审查未修改生产代码、prompt/catalog、schema、门控或运行数据。研究者现已接受R1/R2，并授权规划提交/同步后实施U1记忆闭环；U2/U3仍待另行授权。批次1–4资格保持，完整配对前默认不切换。A 保留，PI `independent_confirmation` 继续阻断；不部署，不扩大 UI，不执行真实模型或费用调用。下表是本批唯一差额清单；任务包只记录状态、证据和授权。
+
+#### 1. 差额清单与证据等级
+
+TS 文件未另注时位于 `apps/backend/src/services/`。已覆盖的能力不因列入清点而重新实施；“必须修复”指本批目标所需；本轮只有M1/M2及其U1消费者配对获实现授权。
+
+| ID / 分类 | 已核查的实际 owner / 接收者 | 现状、后果及边界 |
+|---|---|---|
+| B5-C1 已覆盖 | N7 checkpoint、`n7-question-review-binding.ts`、N8 ordinary/memory/bounded、N9/package/promotion | 原生人审/逐项延期、当前源、v2 draft/handoff、实际模板及风险承接在批次3/4已配对；不重开数值门或增加科研审批 |
+| B5-C2 已覆盖 | N6/N8 shared memory resolver、source hashes、N6 dedup warning | 已提供的同一冻结记忆 ref/checksum进入实际 runtime 身份；N6 exact-key重复仅 warning，非语义否定。无记忆不等于已检查且没有历史；该消费能力不证明自动组装已接通 |
+| B5-C3 已覆盖 | N6 divergent CLI、N7 refinement-delta CLI、coordinator回流 | 原正文与前序角色、精确 Human delta、重放和回流边界已有受控基线。本轮14项重跑通过；不把该结果推广为所有模式正文等价 |
+| B5-C4 已覆盖 | v1c feedback normalization → `downstream-feedback-policy.ts` → feedback/recheck owner | 反馈可记录、形成recheck/event/人工队列；不修改原Need/contract/promotion、不自动进入N1–N5。`no_recheck_needed`路径存在，CLI同身份恢复及模糊部分写阻断已覆盖 |
+| B5-M1 必须修复：记忆语义有损 | `topic-selection-decision-memory-projection-service.ts`、shared `topic-selection-decision-memory-packet-contracts.ts` | `summary/reason`固定截为280字；source已存的`target_scope_ref/applicability_scope/effect_policy/recheck_condition/expires_at`未传入packet。实际复现368字理由的范围尾句消失、五项字段均缺失。source_ref不能代替模型不可取得的正文；当前memory prompt关于精确否定范围/重开的要求缺输入支撑 |
+| B5-M2 必须修复：新组装与能力声明不闭环 | `app.ts`、`topic-selection-v1b-run-coordinator-service.ts`、memory projection、N6/N8 native context | 全仓调用检索只找到projection类/方法定义，未找到生产`new`/`buildPacket`/`recordPacketArtifact`调用；现有memory正例为手工packet。coordinator按handoff组装，没有memory producer。应接入明确的产品组装路径，并区分未提供/真空历史/不可取得，不将所有既有raw invocation静默改为自动记忆 |
+| B5-M3 必须修复：反馈完整身份 | `topic-selection-v1c-downstream-feedback-recheck-service.ts:recordDownstreamTopicFeedback`、两条HTTP写入口、底层recheck sink | fingerprint覆盖bridge/source/signal/affected/summary/action，未覆盖severity、反馈/阻断/工件refs及payload。实际复现同摘要的warning→critical且换新证据/阻断后仍返回旧ID、旧warning、旧refs，sink只调用一次；这会吞掉新事实。此缺口独立于模型判断，应配对记录/重放身份修复 |
+| B5-M4 必须修复：实际入口资格声明 | N6 ordinary runtime、divergent/delta各mode、coordinator caller-draft、operator/CLI文档 | N6非CLI未统一携带CLI的resolved research bodies；coordinator的N6 caller-draft仍是acceptance/test `fixture_replay`，product拒绝；非CLI divergent保留另一次single-agent接收，不能冒称纯四/多角色derived来源。推荐先明确其兼容资格，不为“统一”自动开放生产模式；仍声称真实正文审查的runtime必须传入正文并绑定相应来源 |
+| B5-O1 范围外：桌面写路径 | `apps/desktop/src/renderer/modules/topic-workbench/api/v1a.ts`、`AdjudicationConfirmForm.tsx` | frozen-pool review仍未提交，是已知兼容限制。不得宣称桌面完成，也不把UI修补/设计变成本批前置；新增范围须另确认 |
+| B5-O2 范围外：新增客户端能力 | 同目录`api/v1b.ts`、`api/v1c.ts`、`DownstreamFeedbackCard.tsx` | 现有state/artifact/feedback GET可静态追踪；feedback卡是列表，不是normalize写入/自动恢复入口。新增表单、交互或完整桌面投产验收不属于本批；HTTP替身不能证明桌面通过 |
+| B5-O3 范围外：执行/科学资格 | 批次3 A/PI边界、模型/DB/部署 | 不新建PI确认桥，不重做HF执行，不重新评判N2-R/Q-F或博士方向；真实模型行为、持久DB重启恢复和部署未由本次静态/内存证据建立 |
+
+#### 2. 推荐迁移：保留原权威，只修有证据的差额
+
+**推荐R1：两条实质闭环修复，配一项入口验收。** 使用既有source对象、ArtifactRef、snapshot和feedback JSON，不新增Memory业务实体、科研审批、通用阶段状态机、语义去重模型或全历史强制门控。
+
+- **记忆内容。** 提议`TopicSelectionDecisionMemoryPacket@v2`冻结有界、可审计的源视图。保留原始ref、状态、完整理由与具体目标；对已有memory entry携带原target/applicability、effect、expiry和recheck/reopening内容，对Need/adjudication及value disposition通过各自原始记录/冻结input关联取得实际否定对象和依据。不能用当前后继契约冒充历史版本，不能由模型补造未记录的范围/重开条件。未记录明确显示未知；prior_generation只说明生成过，merge只说明合并，不等于反证；accepted risk不等于科学失败或继续扩大授权。保留resolved/revoked/expired等原状态及源中已记录的策略；旧数值门的历史非推进不是科研反证，未记录的策略不猜补。
+- **有界不等于截断句意。** 沿用条目上限和全量计数/truncated标记；新v2在同时间戳按稳定source/ref排序。可截短展示摘要，但推理必需的范围、否定理由和重开条件须完整可见；超预算由既有token gate报告或有声明的选条策略处理，不偷偷截断、不自动加预算。不能宣称已经查完被条目上限排除的历史。
+- **来源与冻结。** 提议在现有coordinator的新N6/N8 request组装阶段调用同一native memory owner，先解析真实sources、记录projection，再计算frozen hash、生成或入Debate。已有同attempt冻结packet/完成结果重试复用原ref/hash，不重读今天的历史来改旧输入；新attempt可冻结新历史。source snapshot/hash、workspace/title/owner及实际模板进入既有上下文/audit；公开自签diagnostic不成为可信原判断。对未知memory版本、重复packet、错范围或hash漂移拒绝对应memory路径。
+- **raw入口。** 已冻结的直接harness调用不在`invokeNode`中偷偷追加memory。显式提供经owner核验的packet时按同一语义消费；未提供时诚实标为未提供，不推断为空历史。自动coordinator若memory查询失败应返回清楚的组装失败，不能伪造“无负面历史”；独立raw无记忆能力仍保留已声明范围。记忆不是证据、AcceptedRisk、D项回执或新的候选一票否决。
+- **反馈身份。** 提议owner固定新feedback identity版本，按原生bridge/working-copy冻结、source kind/ref、全部反馈/阻断/工件refs、signal、severity、summary/actions、完整payload、policy与创建者等实际记录意图计算规范化身份，空值/顺序语义一次定义；不由模型选择版本。变更严重性或来源是真正的新记录，不能返回旧事实；同稳定CLI attempt改变内容仍冲突。legacy fingerprint只可在完整原请求与原记录精确相等时重放；否则形成新的当前事实或按稳定键拒绝，绝不覆盖旧feedback/队列/决定。先设计中断恢复，避免修复dedup时重复创建recheck。
+- **分类尺度。** 反馈只描述观察及所影响对象/下一检查；效果未知或原计划中尚未到期的规格，本身不证明`need_invalidated`。出现新反证/范围/资源变化可申请recheck；真实直接覆盖/当前阻断不能降成“未知”。保留现有cause→target的typed policy及人工处理队列，不增加一个LLM路由器。
+
+**推荐R2：按实际能力配对，不要求每个入口同形。** 正式产品CLI/coordinator需真实源、原生权限、严格输出与完成身份；实际runtime assisted只有完成正文/来源/模板配对后才可宣称相同审阅能力。acceptance/test caller fixtures继续明确标记，不能用其通过证明production生成，也不为本批默认升级成新生产路径。N7 refinement只审精确Human delta；后继改变研究含义时仍经既有新hash人审；普通的实现细化不增加新选题审批。
+
+#### 3. Producer、prompt、reader、gate 配对
+
+本节只列职责/计划，不维护可执行prompt正文。当前prompt版本在下表记录；实际改正文才bump版本，不因为“属于批次5”全量递增。具体新版本在实施单元的配对审查中锁定，当前catalog不动。
+
+| 边界 | 生产者与可见输入 | 同批消费者/身份/门控 | Prompt修订范围 |
+|---|---|---|---|
+| 新memory packet | 真实source→无损且有界的v2视图、owner/ref/hash、显式缺省与截条状态 | shared新旧reader、resolver、coordinator冻结、N6/N8普通/各role、dedup warning及source/audit hash一起配对；旧packet/hash不升级 | N6 memory当前v3、N8 memory当前v6：只按可见范围解释精确否定和重开；无完整源不补造、不外推整个框架。普通/再生成/role收到v2记忆也遵循同一规则 |
+| N6及refinement实际runtime | 现有可信research resolver的正文、精确原/新delta、前序输出，缺正文明确报告 | actual received schema、source hash、原模式资格、admission/currentness/replay成对；独立app组装与内部fallback都清点。非CLI兼容audit不伪装成CLI derived | N6 ordinary当前v3，Explorer/Critic v3、Arbiter v5，delta v3；只有新增memory/正文职责的接收者改正文与版本。保留非选择结果和角色数 |
+| N8及后续 | 复用批次4原生N7 intent、issued P与v2 authority；只新增记忆输入配对 | generation hash/P/handoff、N9/package/promotion保持同一来源，旧完成精确读回；不恢复60/70门或score-only risk | ordinary当前v6、bounded v7不为批号机械修改；若语义/可见契约实际改变，版本及pending/fresh admission一起修订 |
+| feedback direct/CLI | 忠实raw反馈、原bridge/working copy、全部refs和source identity；原typed cause policy | normalized candidate/原生record/完整fingerprint、persistent submission receipt、recheck sink及读回；new write与legacy exact replay分开 | normalization当前2：identity修复本身不需要改prompt。若增补“探索未知≠Need失效”的稳定规则，则2→下一版并配对已完成receipt与旧pending；不另造输出契约/强制默认no_recheck |
+| 实际入口/文档 | HTTP routes/controllers、buildApp独立组装、raw harness、operator及MCP调用链（如有） | 上述同一owner，明确CLI/assisted/fixture/GET能力；客户端只做只读源清点，无新增写路径资格 | prompt owner仅`.ai/llm`；更新过时live文档，保留历史事实，不新造审批/技能/平台适配层 |
+
+#### 4. 实施顺序与最低验证
+
+研究者确认后建议按三项结果实施；第一单元是纵向记忆配对，不先发布宽松prompt或单独切换新reader默认。若新发现实际影响超出该边界，先更新就绪审查，不扩张实现。
+
+1. **U1 记忆闭环**：M1+M2的source→packet→冻结组装→实际N6/N8接收者→门控/历史配对。先复现有损反例，再修复；新增条目不污染旧attempt。通过V-b5-memory后留可回退检查点。
+2. **U2 反馈身份**：M3的完整输入/record/CLI receipt/recheck sink迁移。用严重性/来源变化的原反例证明不吞事实，保留精确旧重放和模糊部分写阻断；通过V-b5-feedback后留检查点。
+3. **U3 入口与语义收敛**：按R2处置M4，实际buildApp/coordinator/HTTP的代表正负路径，以及普通/再生成/delta/memory的实际资格；不改变fixture已有兼容权限。完成独立审查、类型/配置/API/文档/governance一致性后才关闭本批。部署另定。
+
+| 验证ID / 所属结果 | 必须观察到的结果 | 资格与边界 |
+|---|---|---|
+| V-b5-memory / U1 | 368字反例的尾部范围及五项原字段可见；M1/C1仅否定对应实例，博士方向保留。来源未记录时为未记录；同时间戳/DB行重排稳定；24条上限/正文不足/超预算诚实暴露。wrong title/owner/hash、重复/未知packet拒绝相应路径 | 用真实projection及buildApp组装，不手工packet冒充自动入口。v1原包可读、不就地升级；同attempt旧ref重放，新历史仅进新attempt；memory不被当作evidence或新硬门 |
+| V-b5-feedback / U2 | warning→critical或任一来源/阻断/payload改变不返回旧事实；完全相同请求只记录一次；legacy完整相同可读/恢复、同key不同输入冲突；中断不重复sink，ambiguous partial继续阻断 | 代表raw HTTP与CLI（controlled runner）各一条；包含`no_recheck_needed`、有根据recheck、指令式raw反馈不改上游。不能由controlled输出证明模型分类准确 |
+| V-b5-entry-pairing / U3 | CLI/coordinator实际接收同一owner冻结正文与memory；assisted实际runtime与fixtures清楚区分；N6初次/一次再生成、N7 delta、N8普通/memory/一次bounded、feedback→人工队列的代表边界及新旧版本/hash | 不做所有模式/模型/平台笛卡尔积，不新增生产权限。真实缺证不能用空对象或fixture provenance填过；unsupported路径清楚拒绝或保留原兼容范围，不自动打开 |
+| V-b5-regression / U3 | 保留低55有理由可推进、高95实质阻断、完整material/Human映射、A正向采用及PI拒绝；affected tests、shared/backend no-emit、配置、API对应组件、matrix及文档交叉检查通过，独立审查无未决实质问题 | baseline14项只证明当前旧能力，不证明M1–M4已修。无schema/API变更的单元不新建镜像测试；无DB结构变化不做migration。真实模型/DB重启/桌面/部署仍不纳入本批正向结论 |
+
+**本轮案例检查。** N2-R的强基线吸收/机制效果未决可以作为问题继续检查，不能仅凭历史低分变成“已被反证”；R65等已记录具体实质异议不能因memory为non-authority而擦除。Q-F仅保留原备选身份。M1/不完整见证/C1已被归约的原主张继续保留原否定范围，新的不同主张须有新的差额和重开理由；不能把一次否定扩大到数学结构与检索语义整个框架，也不自动复活旧主张。本批只验流程是否正确表达这些边界，不重做科学结论或承诺能以确定性程序判断任意科研语句真伪。
+
+**已确认边界。** 研究者接受R1/R2并授权先提交规划检查点、同步状态，再实施U1纵向记忆闭环及受控回归/独立审查。完整配对通过前保持现行默认；U2/U3实现、部署和UI重构不在本次授权内。
+
 ### 版本、重放与回滚（跨批次共同规则）
 
 - 首批使用既有 checkpoint policy_version_id 区分新判断；gap owner已固定生成 `topic-selection-gap-selection@v2`，并让池构建、断言及展示均依据绑定策略。调用者/模型不得通过自选旧版本来绕过新输入的 owner 决策。
@@ -616,7 +682,7 @@ V-n7-default-cutover 资格化实际 buildApp 默认、两条原生分支及以�
 
 本轮14个纸面案例继续作为语义边界样例；不要给所有无关平台/模型/排列加笛卡尔测试。后续实现优先扩展现有 `topic-selection-need-validation-service.unit.test.ts`、`topic-selection-research-checkpoint-service.unit.test.ts`、N6/N8 runtime tests 和 `topic-selection-v1b-routes.integration.test.ts` 的代表边界。延期闭环涉及实际 owner 后，再扩展对应 preparation/relational 测试。无需为本次文档工作新建镜像实现的测试脚本。
 
-实际实现后必须跑受影响检查：`pnpm llm:config:check`、matrix consistency、shared/backend 类型检查及对应消费者测试；涉及 DB schema 时另按 Prisma 规则处理。T-157批次1–3已按后端/API范围完成验收；本轮批次4计划已接受且首单元已授权，不继承先前的实现完成结论。原加上的桌面UI修补与实操验收条件经研究者确认撤出，未被标记为通过或转交给虚构任务。桌面旧表单缺少冻结池审阅的事实继续保留，不能用HTTP替身冒充客户端通过。若后续明确开展桌面工作，再处理该缺口及其适用的UI规范。研究者先前在入口清点请求中授权过必要的模型／费用调用；使用时仍须经实际执行 owner 的权限、预算与记录，不能代写科研 Human 决定。本轮规划审计无需此类调用，未执行。模型行为 qualification 必须保留可见正文与实际返回，不能用 mocked/assisted 工件冒充。
+实际实现后必须跑受影响检查：`pnpm llm:config:check`、matrix consistency、shared/backend 类型检查及对应消费者测试；涉及 DB schema 时另按 Prisma 规则处理。T-157批次1–3已按后端/API范围完成验收；批次4已完成完整后端/API配对，资格见对应小节；批次5仅U1获实现授权，不继承其实现完成结论。原加上的桌面UI修补与实操验收条件经研究者确认撤出，未被标记为通过或转交给虚构任务。桌面旧表单缺少冻结池审阅的事实继续保留，不能用HTTP替身冒充客户端通过。若后续明确开展桌面工作，再处理该缺口及其适用的UI规范。研究者先前在入口清点请求中授权过必要的模型／费用调用；使用时仍须经实际执行 owner 的权限、预算与记录，不能代写科研 Human 决定。本轮规划审计无需此类调用，未执行。模型行为 qualification 必须保留可见正文与实际返回，不能用 mocked/assisted 工件冒充。
 
 ## 九、Implementation readiness review — 2026-11-03（实施前评审基线）
 

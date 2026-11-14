@@ -10,7 +10,7 @@ This directory contains maintained context, not a generated discovery registry.
 - `paper-implementation/` — maintained paper-implementation runtime manifests.
 - `process/` — current process matrices, scenarios, calibration notes, and operational playbooks;
   `process/topic-selection-research-stages.md` owns the agreed research-stage principles and the
-  unimplemented node/prompt/gate revision draft; `process/topic-selection-workflow-matrix.md`
+  paired node/prompt/gate rules and explicitly pending migration reviews; `process/topic-selection-workflow-matrix.md`
   remains the authority for currently implemented node classifications;
   `process/codex-assisted-operator.md` defines the current Codex-operated rehearsal boundary and
   the deferred product integration direction, while
