@@ -9,7 +9,7 @@
 - 规范 API 的只读阶段/阻塞/下一动作与证据追溯，以及固定 WritingEntryPacket、数字表和来源清单的确定性交付，供后续统一 UI 消费。
 
 ### Out of scope
-- 用户明确先不做 UI、后续统一设计。本任务不做界面、HTML mock、renderer 接入、桌面构建或客户端走查；这些不再作为本任务开工或完成的前置。用户随后明确授权实施 through phase 4；本轮仅做后端/API，不部署 named-local、不产生真实 LLM/HF 费用。
+- 用户明确先不做 UI、后续统一设计。本任务不做界面、HTML mock、renderer 接入、桌面构建或客户端走查；这些不再作为本任务开工或完成的前置。用户随后明确授权实施 through phase 4；Phase 4 的后端/API-only 边界不授权部署或费用；后续 Phase 5 以已记录的精确部署授权和 HF $3 / LLM $1 综合验收授权为准。
 - 通用工作流引擎、第二套进度数据库、多供应商、自动超参搜索、多节点训练、任意规模实验设计、Hub 资产市场与完整写作/出图系统。
 - 改写 PI 的科学结论语义、绕过人工研究审阅、导入手工/外部运行数值作为科学证据，或将 HF 预算解释为新的 LLM 执行授权。
 - 接管 T-154 原有真实供应商验收、预算账本、传输层或既定部署确认。
@@ -43,7 +43,8 @@
 | 引用字段版本化修复 | 原地改已接受旧单元 / 现有 API 创建修正版并核对受影响 Human 链 | 后者；原文进 source_statement，概述保留 normalized_statement，保留旧证据/失败 | decided | User, 2026-11-15 | 用户明确“确认修复边界”，接受既定 d9626393 创建/原生引用核对及必要 Human 重审准备 | 授权至创建修正版、六条原生核对和受影响接受链/Human 材料准备；不自动接受新 checkpoint，不改代码/部署/开关/provider。 |
 | 独立文献质量审阅入口（新范围） | 为解锁借用/新建采集 Topic / 在现有文献域补只读上下文与无虚构分数的 Human 确认 | 建议后者，复用原质量 owner；先补齐并停在真实 Human 审阅前 | decided | User, 2026-11-14 | 明确“确认并授权到 Human 审阅前”，确认最小方案与停止点 | 无新状态机/迁移/UI/provider；提案确认不等于三篇质量接受；后续配对部署仍归 T-154。 |
 | 新候选运行切换 | 更新 capability-off 后端 / 保持现部署仅准备材料 | 切换 a3d17f16 → adcdb4b5 并继续原 N7/N8 | decided | User, 2026-11-14 | 明确“允许上述切换并继续 N8” | capability-off 启动/重启/历史读取已通过；N7 在来源质量门 422 拒绝，未新增 N7/N8 效果；无迁移、开关或 HF/LLM 调用。 |
-| 原生输出约束与候选 | 延用 a3 / 最小隔离补齐后重固定 | 默认 ResultAnalysis max_output_tokens=8192、标准计费档；实际冻结输入/报价/剩余额度核对，保留 once fence | decided | User, 2026-11-14 | 用户明确“同意最小补齐并重新固定候选”；原隔离候选 ffb4d4b4 已由本次 N7 桥候选 adcdb4b5 继承 | 原生约束离线通过；真实输入费用资格与 paired deployment 未通过，不能借其他模型选项放行。 |
+| 原生输出约束与候选 | 延用 a3 / 最小隔离补齐后重固定 | 默认 ResultAnalysis max_output_tokens=8192、标准计费档；实际冻结输入/报价/剩余额度核对，保留 once fence | decided | User, 2026-11-14 | 用户明确“同意最小补齐并重新固定候选”；原隔离候选 ffb4d4b4 已由本次 N7 桥候选 adcdb4b5 继承 | 原生约束离线通过；原生约束已随 72dfaa7c 配对部署，真实输入费用资格仍开放，不能借其他模型选项放行。 |
+| 精确分数修复候选切换 | 保持运行 72dfaa7c / 切换隔离 8b47c17c | 后者仅修复既有 reader 的精度，验证启动/历史读取后恢复原 N8 的 N9；不迁移、不开关、不调用 provider | proposed | User | 离线 PostgreSQL/类型/harness/审查已通过；8b47c17c 已提交，尚未取得该 successor 切换决定 | 运行维持 72dfaa7c；value-review-recovery 直到实际 N9 合格才关闭。 |
 
 ### Assumptions
 
@@ -157,6 +158,7 @@
 - 5C 来源质量入口补齐（实施收口）— [最小提案](artifacts/phase5c-source-quality-review.md)：先通过文献域读取/人工复核的现有质量 owner 补齐独立 HTTP 入口，quality_score 可保持 null，冻结来源身份并拒绝旧上下文，离线/审查通过后提交并重新固定候选；按本轮授权，以关闭能力边界配对部署，停在真实 Human 审阅前。确认真实三篇质量后再以原 N7 logical attempt 恢复原 T1/T3 → N8 max_steps=1；不从故障直接跳到 N8，也不自动赋予来源质量或科学接受。此最小范围已获授权，原 budget/provider/Human 边界保持。`source-quality-review-entry` 已在 72dfaa7c 离线/代码审查及 capability-off 部署通过；本单元到实际 Human 前停止。`source-quality-human-acceptance` 随后已获用户明确接受并记录；`literal-source-quote-repair` 已完成，下一步执行新链的 `value-review-recovery`。
 - 5C 引用修复结果 — 用户已确认版本化恢复边界，现有 API 单次创建修正版 map aaa0b54b，六条原生 packet resolve 均 200/exact_match。原未发送 d9626393 仅经一次过时 Human 状态摘要修正为实际请求 a9fd807b；原文/角色/范围不变。新 evidence_landscape checkpoint 93d8e6d8 / packet 25893cf8 随后已获用户精确接受并规范记录，旧接受保留；原 Need/N7 仍引用旧源，原 workflow/packet 未改。随后按 owner 检查新源适用性及必要后续重审，不将原反馈/接受自动迁移到新合同。
 - 5C 绑定核对结果 — `literal-source-quote-repair` 已通过：旧 Need/切片/N7 保留旧 map/单元身份，新的同一工程需要 8c953ee4 经确定性 readiness/support 和精确 Human 确认形成 ValidatedNeed 596cc84b；新 bundle/N1/N2/N3 通过，N4 草稿与 N5 精确选择形成切片 ad59791d，N6 50491c31 / N7 0f3ad15b 已按新源生成，packet 35832eab 已精确 Human 接受。旧 N8 仅留历史，下一步在新链完成 value-review-recovery，不嫁接旧反馈/接受。工程稳定性为主，训练改善不作通过条件；科学方向仍按固定协议分类。
+- 5C 价值衔接收口 — 新 N8 原生返回 T1/T3；N7 HTTP readmission 在真实合格来源上通过，保留同一已接受 0f3ad15b / 807dce4d，随后单次有界复评 admitted_with_warnings，分数 61.1111 / confidence 0.65 / originality 5 不变。N9 因 Decimal(5,2) 往返将分数读成 61.11 而拒绝；未生成 package。既有 payload 已保存精确值，最小 repository 读取修复 8b47c17c（main 073fedb3）已离线验证，不改哈希、分数、schema 或历史记录。运行仍 72dfaa7c；候选切换单独待确认。恢复仅显式 retry N9 并复用同一 N8，不重新付费/抬分/重建源链。详见 artifacts/phase5c-value-review-recovery.md。
 - Dependencies: Phase 4 已通过。T-154 独立持有 `real-canary-acceptance` 和 `named-local-deploy-confirmation`，结果受候选变更影响时由 T-154 补证。共用部署窗口或底层记录时分别确认各项事实。T-156 的真实链从本次接受的设计绑定开始。环境变更、开关、HF 和 LLM 费用按各自授权执行。
 - Exit criteria: 两个 T-156 验收项均通过。固定交付的每个数字可回溯到合格 Result、协议和原始 HF 输出身份。重启、查询及重放保持原身份与交付，零新增外部调用或重复 canonical 证据。执行状态、协议资格和结论分别记录。负结果或不确定结果可通过链路验收，前提是原科学及写作门均满足。
 - Verification: `literal-source-quote-repair`、`value-review-recovery`、`llm-acceptance-cost-bound`、`integrated-hf-preparation-to-writing`、`named-local-continuity-deploy-confirmation`，以及上述 T-154 依赖。
@@ -165,7 +167,7 @@
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: through repaired-source Need/slice/N7 preparation and, only after all source/Human/recovery/budget prerequisites hold, the previously planned Phase 5C real EF/PI acceptance; HF cumulative $3 / application LLM cumulative $1; exact Human decisions remain separate, no unrelated code/UI scope
+- Authorized boundary: through repaired-source preparation and native bounded value recovery, including the minimal existing-repository precision correction needed for exact traceability; the previously planned Phase 5C real EF/PI acceptance remains conditional on all source/Human/recovery/budget prerequisites; HF cumulative $3 / application LLM cumulative $1; exact Human decisions and successor candidate deployment remain separate, no unrelated code/UI scope
 - Completed authority: the quality-entry implementation/deployment and exact 6ae91455 Human quality confirmations are complete. HF $3 / LLM $1 standing ceilings persist. The user has separately confirmed versioned accepted-source repair/currentness preparation on 2026-11-15; old frozen N7 inputs and Human decisions remain historical and are not rewritten or automatically copied to new hashes.
 - Prior execution authority remains recorded: the bridge and explicitly authorized capability-off adcdb4b5 deployment are complete; cumulative HF $3 / LLM $1 standing ceilings are unchanged. The user separately approved the source-quality route through deployment and pre-Human material preparation, then accepted exact packet 6ae91455. That later decision grants paper-level quality endorsement with null scores; it does not fix literal-source fields or accept a new evidence hash.
 - [x] Decisions: 用户已确认并完成独立来源质量 HTTP 路线，随后明确接受精确三篇质量包；用户另已确认引用版本恢复边界；后续精确 Human 决定仍单独取得。
@@ -187,4 +189,4 @@
 
 - Review: 检查用户路径、来源映射、跨事务恢复和费用/研究权威边界；只运行影响范围对应的检查。
 - Record update: 状态、当前阶段、架构、验证结果与基线、T-043/T-154 交换边界同步更新；历史未实现边界只有在实现并验证后才标注被取代。
-- Checkpoint: Phase 4 API delivery and the shared capability-off a3d17f16 deployment retain their results. Fixed ffb4d4b4’s native output bound passed offline, still undeployed. Independent landscape, Need, N5 and N7 are Human-accepted. First N8 hit the original bounded-review loopback; its existing CLI support route has an unqualified credit-cost boundary. The narrowly scoped N7 HTTP bridge is a proposed decision only. Value/promotion/PI preparation, paired deployment/current-source recovery and real acceptance stay open; actual-input LLM cost qualification still follows qualified EF results. No HF/ResultAnalysis/CLI model turn or capability enablement occurred.
+- Checkpoint: Phase 4 API delivery and capability-off named-local 72dfaa7c remain qualified. Repaired-source landscape/Need/slice/N7 are separately Human-accepted; new T1/T3 → N7 readmission → one bounded N8 passed with honest scores and all residual risks. N9 hash refusal exposed a persisted-score read defect; isolated 8b47c17c is offline qualified, not deployed. Value recovery remains open until native N9 succeeds on that original assessment. Promotion/PI preparation, current-source recovery and real EF acceptance remain open; actual-input LLM qualification follows qualified EF results. No HF/ResultAnalysis/CLI model turn or capability enablement occurred.

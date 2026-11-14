@@ -34,4 +34,4 @@ N6 四份角色输出由当前 Codex 顺序准备，不是独立审阅。新 N6 
 
 私有 source-rebind-question-preparation.json 保存两次 N6（拒绝/修正）与 N7 原生响应、handoff 和 packet；source-rebind-n7-human-prepared.json 保存本包、已发送正文和确认回执索引。记录前重读 hash，漂移则停止；完成响应丢失先按原 decision key/owner 恢复，不另建问题。
 
-实际用户决定：“接受新源 N7 及列明限制”。规范回执为 source-rebind-n7-human-confirmation.json：决定 `research_checkpoint_decision_16d6e823-d250-46d4-9aeb-627413995cc9`，Human `human_decision_7ce3db2b-b051-4a3e-9db7-9590d682d0d2`。后端回读 checkpoint=decided，当前新 workflow 下一步为 assess-topic-value；没有发送 N8 或任何 HF/LLM 请求。
+实际用户决定：“接受新源 N7 及列明限制”。规范回执为 source-rebind-n7-human-confirmation.json：决定 `research_checkpoint_decision_16d6e823-d250-46d4-9aeb-627413995cc9`，Human `human_decision_7ce3db2b-b051-4a3e-9db7-9590d682d0d2`。接受记录时后端回读 checkpoint=decided，新 workflow 下一步为 assess-topic-value；该接受单元没有发送 N8 或任何 HF/LLM 请求。后续价值复评结果由 phase5c-value-review-recovery.md 保存。
