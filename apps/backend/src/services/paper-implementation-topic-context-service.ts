@@ -11,6 +11,8 @@ import type { TopicSelectionResearchCheckpointPacket } from '@paper-engineering-
 import type { N7DeferredCatalogue } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
 import { createN7DeferredCatalogue } from './n7-deferred-obligation-service.js';
 import { hashImplementationIntakeSnapshot } from './paper-implementation-intake-bootstrap-service.js';
+import { assertN7QuestionReviewDraft, n7BoundPromotionInputHash, readPromotionN7QuestionReview, n7QuestionReviewSourceVersion } from './n7-question-review-binding.js';
+import type { N7QuestionReviewBindingV2 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
 
 interface FrozenTopicScope {
   promotion_input_snapshot_id: string;
@@ -28,6 +30,8 @@ export interface PaperImplementationTopicScopeReader {
   getPromotionInputSnapshot(id: string): Promise<Pick<TopicSelectionPromotionInputSnapshotRecord,
     'promotion_input_snapshot_id' | 'promotion_input_snapshot_hash' | 'title_card_id' | 'topic_package_id' | 'package_version' | 'topic_question_contract_ref'> & {
       package_draft_input_snapshot_hash?: string;
+      check_details?: unknown; bundle_hash?: string; closure_status?: string; package_snapshot_hash?: string;
+      readiness_check_refs?: unknown; risk_finding_refs?: unknown; source_bundle_ref?: unknown; topic_package_ref?: unknown;
       package_draft_input_snapshot: {
         question_contract: Pick<FrozenQuestionContract, 'topic_question_contract_id' | 'prohibited_claims'>;
         answerability_plan?: Pick<FrozenAnswerabilityPlan, 'topic_question_answerability_plan_id' | 'topic_question_contract_id'
@@ -39,6 +43,7 @@ export interface PaperImplementationTopicScopeReader {
 function resolveDeferredCatalogue(
   source: Awaited<ReturnType<PaperImplementationTopicScopeReader['getPromotionInputSnapshot']>>,
   packet: TopicSelectionResearchCheckpointPacket, intake: ImplementationIntakeSnapshot, n7Source: N7ReceiptSource,
+  questionReview?: N7QuestionReviewBindingV2 | null,
 ): { catalogue: N7DeferredCatalogue | null; reason: string | null } {
   const plan = source.package_draft_input_snapshot.answerability_plan;
   if (!plan) return { catalogue: null, reason: 'N7_DEFERRED_SOURCE_UNAVAILABLE' };
@@ -56,6 +61,7 @@ function resolveDeferredCatalogue(
   }
   try {
     return { catalogue: createN7DeferredCatalogue({ ...n7Source,
+      ...(questionReview ? { schema_version: 'n7_native_deferred_source@v2', question_review: questionReview } : {}),
       promotion_snapshot_hash: source.promotion_input_snapshot_hash, answerability_plan_id: plan.topic_question_answerability_plan_id,
       deferred: { open_dependencies: plan.open_dependencies, known_gaps: plan.known_gaps,
         dependency_risks: plan.dependency_risks, early_check_obligations: intake.early_check_obligations } }), reason: null };
@@ -105,7 +111,7 @@ export class PaperImplementationTopicContextService {
     projectRepository: Pick<PaperImplementationRepository, 'findProjectById' | 'findIntakeSnapshotByProjectId'>;
     promotionInput: PaperImplementationTopicScopeReader;
     checkpoints?: Pick<TopicSelectionResearchCheckpointRepository, 'findCurrentCheckpoint'>;
-    checkpointControl?: Pick<TopicSelectionResearchCheckpointService, 'getPacket'>;
+    checkpointControl?: Pick<TopicSelectionResearchCheckpointService, 'getPacket'> & Partial<Pick<TopicSelectionResearchCheckpointService, 'getQuestionReviewBinding'>>;
   }) {}
 
   async getConfirmedN7ReceiptSource(implementationProjectId: string): Promise<N7ReceiptSource> {
@@ -180,12 +186,42 @@ export class PaperImplementationTopicContextService {
             || latest.target_snapshot_hash !== checkpoint.target_snapshot_hash) {
             sourceReason = 'N7_SOURCE_DRIFT';
           } else {
+            let questionReview: N7QuestionReviewBindingV2 | null = null;
+            try {
+              const pinned = readPromotionN7QuestionReview(source.check_details);
+              const ownerBinding = await this.options.checkpointControl.getQuestionReviewBinding?.(intake.title_card_id, ref) ?? null;
+              if (n7QuestionReviewSourceVersion({ checkpoint_policy: checkpoint.policy_version_id,
+                packet_payload: packet.packet_payload, review_payload: packet.decision?.review_payload }) === 'v2') {
+                questionReview = ownerBinding;
+                if (!questionReview || stableStringify(pinned) !== stableStringify(questionReview)
+                  || !source.bundle_hash || !source.closure_status || !source.package_snapshot_hash
+                  || !source.package_draft_input_snapshot_hash || !Array.isArray(source.readiness_check_refs)
+                  || !Array.isArray(source.risk_finding_refs) || !source.source_bundle_ref || !source.topic_package_ref
+                  || n7BoundPromotionInputHash({ bundle_hash: source.bundle_hash, closure_status: source.closure_status,
+                    package_draft_input_snapshot_hash: source.package_draft_input_snapshot_hash, package_snapshot_hash: source.package_snapshot_hash,
+                    readiness_check_refs: source.readiness_check_refs, risk_finding_refs: source.risk_finding_refs,
+                    source_bundle_ref: source.source_bundle_ref, topic_package_ref: source.topic_package_ref,
+                    check_details: source.check_details }) !== source.promotion_input_snapshot_hash) {
+                  throw new AppError(409, 'VERSION_CONFLICT', 'Frozen N7 promotion review has drifted.');
+                }
+                assertN7QuestionReviewDraft(packet.packet_payload, source.package_draft_input_snapshot.question_contract,
+                  source.package_draft_input_snapshot.answerability_plan);
+              } else if (ownerBinding || pinned || (checkpoint.policy_version_id?.startsWith('topic-selection-question-contract@')
+                && checkpoint.policy_version_id !== 'topic-selection-question-contract@v1')) {
+                throw new AppError(409, 'VERSION_CONFLICT', 'N7 review policy does not match the frozen promotion.');
+              }
+            } catch (error) {
+              if (!(error instanceof AppError)) throw error;
+              return { ...context, n7_receipt_source: null, n7_receipt_source_reason_code: 'N7_QUESTION_REVIEW_BINDING_INVALID',
+                n7_deferred_catalogue: null, n7_deferred_catalogue_reason_code: 'N7_QUESTION_REVIEW_BINDING_INVALID' };
+            }
             n7Source = { contract: { ref_id: ref.ref_id, version_id: ref.version_id },
               confirmed_snapshot_hash: checkpoint.target_snapshot_hash };
             sourceReason = null;
-            const deferred = resolveDeferredCatalogue(source, packet, intake, n7Source);
+            const deferred = resolveDeferredCatalogue(source, packet, intake, n7Source, questionReview);
             catalogue = deferred.catalogue;
             catalogueReason = deferred.reason;
+            if (questionReview && !catalogue) { n7Source = null; sourceReason = catalogueReason; }
           }
         }
       }

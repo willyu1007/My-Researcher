@@ -16,16 +16,52 @@ import type {
 
 import { AppError } from '../errors/app-error.js';
 import { InMemoryPaperImplementationRepository } from '../repositories/in-memory-paper-implementation-repository.js';
-import { resolvePaperImplementationTopicContext } from './paper-implementation-topic-context-service.js';
+import { PaperImplementationTopicContextService, resolvePaperImplementationTopicContext } from './paper-implementation-topic-context-service.js';
 import {
   PaperImplementationIntakeBootstrapService,
+  hashImplementationIntakeSnapshot,
   type PaperImplementationDownstreamFeedbackService,
 } from './paper-implementation-intake-bootstrap-service.js';
+import { n7QuestionReviewV2OwnerFixture } from './test-fixtures/n7-question-review-v2.fixture.js';
 import type {
   TopicSelectionV1cDownstreamFeedbackRecheckResult,
 } from './topic-selection-v1c-downstream-feedback-recheck-service.js';
 
 const NOW = '2026-05-20T00:00:00.000Z';
+
+test('topic context carries v2 intent and refuses missing pins or a relabelled legacy policy', async () => {
+  const f = await n7QuestionReviewV2OwnerFixture();
+  const { service } = makeSubject();
+  const admitted = await service.bootstrapProject({ paper_project_bridge_id: 'paper_project_bridge_001', bridge_payload_hash: 'bridge_payload_hash_001' });
+  const intake = { ...admitted.intake_snapshot, title_card_id: 'title', topic_package_id: 'package', package_version: 'v1',
+    promotion_input_snapshot_hash: f.promotion.promotionInputSnapshotHash, source_refs: [f.ref],
+    early_check_obligations: f.intake.earlyCheckObligations, intake_snapshot_hash: '' };
+  intake.intake_snapshot_hash = hashImplementationIntakeSnapshot(intake);
+  const project = { ...admitted.implementation_project, title_card_id: 'title' };
+  const source = { promotion_input_snapshot_id: intake.promotion_input_snapshot_id,
+    promotion_input_snapshot_hash: intake.promotion_input_snapshot_hash, title_card_id: 'title', topic_package_id: 'package', package_version: 'v1',
+    topic_question_contract_ref: f.ref, package_draft_input_snapshot_hash: f.promotion.packageDraftInputSnapshotHash,
+    package_draft_input_snapshot: f.promotion.packageDraftInputSnapshot, check_details: f.promotion.checkDetails,
+    bundle_hash: f.promotion.bundleHash, closure_status: f.promotion.closureStatus, package_snapshot_hash: f.promotion.packageSnapshotHash,
+    readiness_check_refs: f.promotion.readinessCheckRefs, risk_finding_refs: f.promotion.riskFindingRefs,
+    source_bundle_ref: f.promotion.sourceBundleRef, topic_package_ref: f.promotion.topicPackageRef };
+  const context = new PaperImplementationTopicContextService({
+    projectRepository: { async findProjectById() { return project; }, async findIntakeSnapshotByProjectId() { return intake; } },
+    promotionInput: { async getPromotionInputSnapshot() { return source; } },
+    checkpoints: f.checkpoints, checkpointControl: f.control,
+  });
+  const resolved = await context.get(project.implementation_project_id);
+  assert.equal(resolved.n7_deferred_catalogue?.schema_version, 'n7_deferred_catalogue@v2');
+  assert.deepEqual(resolved.n7_deferred_catalogue?.question_review, f.binding);
+  source.check_details = [];
+  assert.equal((await context.get(project.implementation_project_id)).n7_receipt_source, null);
+  const current = await f.checkpoints.findCurrentCheckpoint('title', 'question_contract');
+  assert.ok(current);
+  current.policy_version_id = 'workflow-v1';
+  const downgraded = await context.get(project.implementation_project_id);
+  assert.equal(downgraded.n7_deferred_catalogue, null);
+  assert.equal(downgraded.n7_deferred_catalogue_reason_code, 'N7_QUESTION_REVIEW_BINDING_INVALID');
+});
 
 test('topic context restores frozen prohibited claims without rewriting the admitted intake', async () => {
   const { service } = makeSubject();

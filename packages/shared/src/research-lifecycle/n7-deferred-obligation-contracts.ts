@@ -1,14 +1,21 @@
+import { N7_DEFERRED_ACTION_POLICIES, type N7DeferredAction, type N7DeferredCategory } from './n7-deferred-action-policies.js';
+export { N7_DEFERRED_ACTION_POLICIES, type N7DeferredAction, type N7DeferredCategory } from './n7-deferred-action-policies.js';
 import { topicSelectionFunctionalRefSchema, type TopicSelectionFunctionalRef } from './topic-selection-control-plane-contracts.js';
 import { n7ReceiptSourceSchema, type N7ReceiptSource } from './n7-receipt-source-contracts.js';
+import { n7QuestionReviewBindingV2Schema, type N7QuestionReviewBindingV2 } from './topic-selection-question-review-contracts.js';
 
 export const N7_NATIVE_DEFERRED_FIELDS = ['open_dependencies', 'known_gaps', 'dependency_risks', 'early_check_obligations'] as const;
 export type N7NativeDeferredField = typeof N7_NATIVE_DEFERRED_FIELDS[number];
-export interface N7NativeDeferredSource extends N7ReceiptSource {
+interface N7NativeDeferredSourceBase extends N7ReceiptSource {
   promotion_snapshot_hash: string;
   answerability_plan_id: string;
   deferred: Record<N7NativeDeferredField, string[]>;
 }
-export interface N7QueueNativeSource extends N7NativeDeferredSource {
+export type N7NativeDeferredSource = N7NativeDeferredSourceBase & (
+  | { schema_version?: never; question_review?: never }
+  | { schema_version: 'n7_native_deferred_source@v2'; question_review: N7QuestionReviewBindingV2 }
+);
+export type N7QueueNativeSource = N7NativeDeferredSource & {
   preparation_id: string;
   preparation_source_hash: string;
 }
@@ -23,20 +30,10 @@ export interface N7QueueNativeSnapshot {
   reviewed_hash: string;
 }
 
-// Fixed consumer duties remain mandatory regardless of the Human's text classification.
-export const N7_DEFERRED_ACTION_POLICIES = {
-  queue_execution: { owner: 'execution_intake', deadline: 'before_queue_execution', categories: ['D1', 'D2', 'D3', 'D4'] },
-  offline_measurement: { owner: 'managed_offline_measurement', deadline: 'before_offline_measurement', categories: ['D2', 'D3', 'D4'] },
-  confirmation_data: { owner: 'managed_confirmation_access', deadline: 'before_confirmation_data_access', categories: ['D2', 'D3', 'D5', 'D6'] },
-  confirmation_result: { owner: 'managed_confirmation_access', deadline: 'before_confirmation_result_access', categories: ['D3', 'D5', 'D6'] },
-  confirmation_result_adoption: { owner: 'managed_confirmation_access', deadline: 'before_confirmation_result_adoption', categories: ['D3', 'D5', 'D6'] },
-  claim_expansion: { owner: 'claim_boundary', deadline: 'before_claim_expansion', categories: ['D7'] },
-} as const;
-export type N7DeferredAction = keyof typeof N7_DEFERRED_ACTION_POLICIES;
-export type N7DeferredCategory = typeof N7_DEFERRED_ACTION_POLICIES[N7DeferredAction]['categories'][number];
 
 export interface N7DeferredCatalogue {
-  schema_version: 'n7_deferred_catalogue@v1';
+  schema_version: 'n7_deferred_catalogue@v1' | 'n7_deferred_catalogue@v2';
+  question_review?: N7QuestionReviewBindingV2;
   source: N7ReceiptSource;
   promotion_snapshot_hash: string;
   answerability_plan_id: string;
@@ -72,7 +69,12 @@ export interface N7DeferredMappingReview {
 const text = { type: 'string', minLength: 1, pattern: '\\S' } as const;
 export const n7NativeDeferredSourceSchema = {
   type: 'object', required: ['contract', 'confirmed_snapshot_hash', 'promotion_snapshot_hash', 'answerability_plan_id', 'deferred'],
+  oneOf: [
+    { not: { anyOf: [{ type: 'object', required: ['schema_version'] }, { type: 'object', required: ['question_review'] }] } },
+    { required: ['schema_version', 'question_review'], properties: { schema_version: { const: 'n7_native_deferred_source@v2' } } },
+  ],
   properties: {
+    schema_version: { const: 'n7_native_deferred_source@v2' }, question_review: n7QuestionReviewBindingV2Schema,
     ...n7ReceiptSourceSchema.properties, promotion_snapshot_hash: text, answerability_plan_id: text,
     deferred: { type: 'object', additionalProperties: false, required: [...N7_NATIVE_DEFERRED_FIELDS],
       properties: Object.fromEntries(N7_NATIVE_DEFERRED_FIELDS.map((field) => [field, { type: 'array', items: text }])) },

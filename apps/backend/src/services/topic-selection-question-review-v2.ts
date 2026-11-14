@@ -43,19 +43,37 @@ export function evaluatePreparedQuestionReviewV2(prepared: MaterializeResearchCh
     || prepared.target_ref.title_card_id !== prepared.title_card_id) {
     invalidSource('Prepared question identifies a different frozen source target.');
   }
-  if (!validateReview(value)) {
-    throw new AppError(400, 'INVALID_PAYLOAD', 'Question v2 Human review schema is invalid.', {
-      reason_code: 'N7_V2_REVIEW_INVALID',
-    });
-  }
   const source = packet.deferred_source;
   const plan = packet.answerability_plan;
   if (!isRecord(source) || !isRecord(plan) || !textList(packet.policy_issue_codes)) {
     invalidSource('Prepared question has no complete frozen source.');
   }
+  for (const field of TOPIC_SELECTION_QUESTION_DEFERRED_FIELDS) {
+    if (stableStringify(source[field]) !== stableStringify(plan[field])) invalidSource('Deferred items do not match the frozen source plan.');
+  }
+  const review = evaluateQuestionReviewIntentsV2(source, value);
+  const issueCodes = [...new Set([...packet.policy_issue_codes, ...review.issue_codes])];
+  return { ...review, review_ready: issueCodes.length === 0, issue_codes: issueCodes,
+    confirmed_snapshot_hash: prepared.target_snapshot_hash,
+    review_hash: questionReviewHashV2(prepared.target_snapshot_hash, review.review_payload),
+    admission: 'blocked' as const, reason_code: 'N7_V2_PAIRING_PENDING' as const };
+}
+
+export function questionReviewHashV2(confirmed_snapshot_hash: string, review_payload: unknown): string {
+  return sha256Text(stableStringify({ policy_version_id: TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2,
+    confirmed_snapshot_hash, review_payload }));
+}
+
+export function evaluateQuestionReviewIntentsV2(source: unknown, value: unknown) {
+  if (!validateReview(value)) {
+    throw new AppError(400, 'INVALID_PAYLOAD', 'Question v2 Human review schema is invalid.', {
+      reason_code: 'N7_V2_REVIEW_INVALID',
+    });
+  }
+  if (!isRecord(source)) invalidSource('Question deferred source is missing.');
   const expected = TOPIC_SELECTION_QUESTION_DEFERRED_FIELDS.flatMap(source_field => {
     const items = source[source_field];
-    if (!textList(items) || stableStringify(items) !== stableStringify(plan[source_field])) {
+    if (!textList(items)) {
       invalidSource('Deferred items do not match the frozen source plan.');
     }
     return items.map((exact_text, source_index) => ({ source_field, source_index, exact_text }));
@@ -81,20 +99,12 @@ export function evaluatePreparedQuestionReviewV2(prepared: MaterializeResearchCh
     });
   });
   const unresolved = value.deferred_item_reviews.some(item => item.disposition === 'unresolved');
-  const issueCodes = [...packet.policy_issue_codes,
+  const issueCodes = [
     ...(!checks.every(check => value[check]) ? ['N7_HUMAN_REVIEW_INCOMPLETE'] : []),
     ...(seen.size !== expected.length ? ['N7_DEFERRED_REVIEW_INCOMPLETE'] : []),
     ...(unresolved ? ['N7_DEFERRED_ITEM_UNRESOLVED'] : []),
   ];
-  return {
-    review_ready: issueCodes.length === 0,
-    issue_codes: [...new Set(issueCodes)],
-    confirmed_snapshot_hash: prepared.target_snapshot_hash,
-    review_hash: sha256Text(stableStringify({ policy_version_id: prepared.policy_version_id,
-      confirmed_snapshot_hash: prepared.target_snapshot_hash, review_payload: value })),
-    deferred_item_reviews: structuredClone(value.deferred_item_reviews),
-    deferred_specifications: deferredSpecifications,
-    admission: 'blocked' as const,
-    reason_code: 'N7_V2_PAIRING_PENDING' as const,
-  };
+  return { review_ready: issueCodes.length === 0, issue_codes: issueCodes,
+    review_payload: structuredClone(value), deferred_item_reviews: structuredClone(value.deferred_item_reviews),
+    deferred_specifications: deferredSpecifications };
 }

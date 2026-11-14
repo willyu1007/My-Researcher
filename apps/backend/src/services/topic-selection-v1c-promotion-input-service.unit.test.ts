@@ -1,4 +1,9 @@
 import test from 'node:test';
+import { createAdvancingTopicSelectionCheckpointControlFixture } from './test-fixtures/topic-selection-v1c-checkpoint-control.fixture.js';
+import { n7QuestionReviewV2OwnerFixture } from './test-fixtures/n7-question-review-v2.fixture.js';
+import { TopicSelectionV1cCodexContextService } from './topic-selection-v1c-codex-context-service.js';
+import { InMemoryTopicSelectionRecheckRiskMemoryRepository } from '../repositories/in-memory-topic-selection-recheck-risk-memory-repository.js';
+import { n7BoundPromotionInputHash } from './n7-question-review-binding.js';
 import assert from 'node:assert/strict';
 
 import type {
@@ -364,17 +369,65 @@ class StubTopicPackageRepository implements TopicSelectionV1bTopicPackageReposit
   }
 }
 
-function makeSubject(input: ConstructorParameters<typeof StubTopicPackageRepository>[0] = {}) {
+function makeSubject(input: ConstructorParameters<typeof StubTopicPackageRepository>[0] = {},
+  checkpointControl: ConstructorParameters<typeof TopicSelectionV1cPromotionInputService>[0]['checkpointControl'] = createAdvancingTopicSelectionCheckpointControlFixture()) {
   const topicPackageRepository = new StubTopicPackageRepository(input);
   const repository = new InMemoryTopicSelectionV1cPromotionInputRepository();
   const service = new TopicSelectionV1cPromotionInputService({
     repository,
     topicPackageRepository,
+    checkpointControl,
     idFactory: makeIdFactory(),
     now: () => NOW,
   });
   return { service, repository, topicPackageRepository };
 }
+
+test('promotion freezes the v2 review separately from the unchanged upstream draft and blocks handoff', async () => {
+  const f = await n7QuestionReviewV2OwnerFixture();
+  const base = makeBundle();
+  const source = makeBundle({ title_card_id: 'title', topic_question_contract_ref: f.ref,
+    answerability_plan_ref: f.promotion.answerabilityPlanRef,
+    package_draft_input_snapshot: { ...base.package_draft_input_snapshot,
+      topic_question_contract_ref: f.ref, answerability_plan_ref: f.promotion.answerabilityPlanRef,
+      question_contract: { ...base.package_draft_input_snapshot.question_contract, ...f.promotion.packageDraftInputSnapshot.question_contract },
+      answerability_plan: { ...base.package_draft_input_snapshot.answerability_plan, ...f.plan } } });
+  const control = f.control;
+  const { service } = makeSubject({ bundle: source }, control);
+  const snapshot = await service.createPromotionInputSnapshot({ v1b_to_v1c_input_bundle_id: source.v1b_to_v1c_input_bundle_id });
+  assert.deepEqual(snapshot.check_details.find(item => item.check_key === 'n7_question_review')?.n7_question_review, f.binding);
+  assert.equal(snapshot.package_draft_input_snapshot_hash, sha256Text(stableStringify(source.package_draft_input_snapshot)));
+  assert.deepEqual(snapshot.source_bundle_snapshot, source);
+  assert.equal(snapshot.closure_status, 'blocked');
+  await assert.rejects(service.getPromotionInputHandoff(snapshot.promotion_input_snapshot_id), /not ready/u);
+  snapshot.closure_status = 'ready_for_gate';
+  snapshot.promotion_input_snapshot_hash = n7BoundPromotionInputHash({ bundle_hash: snapshot.bundle_hash, closure_status: snapshot.closure_status,
+    package_draft_input_snapshot_hash: snapshot.package_draft_input_snapshot_hash, package_snapshot_hash: snapshot.package_snapshot_hash,
+    readiness_check_refs: snapshot.readiness_check_refs, risk_finding_refs: snapshot.risk_finding_refs,
+    source_bundle_ref: snapshot.source_bundle_ref, topic_package_ref: snapshot.topic_package_ref, check_details: snapshot.check_details });
+  await assert.rejects(service.getPromotionInputHandoff(snapshot.promotion_input_snapshot_id),
+    { details: { reason_code: 'N7_V2_PAIRING_PENDING' } });
+  let evidenceReads = 0;
+  const compiler = new TopicSelectionV1cCodexContextService({ controlPlane: f.plane,
+    acceptedRisks: new InMemoryTopicSelectionRecheckRiskMemoryRepository(),
+    researchEvidence: { async resolve() { evidenceReads++; throw new Error('Unexpected external evidence access.'); } } });
+  await assert.rejects(compiler.promotion({ ...snapshot, closure_status: 'ready_for_gate', snapshot,
+    snapshot_hashes: { bundle_hash: snapshot.bundle_hash, package_snapshot_hash: snapshot.package_snapshot_hash,
+      package_draft_input_snapshot_hash: snapshot.package_draft_input_snapshot_hash,
+      promotion_input_snapshot_hash: snapshot.promotion_input_snapshot_hash } }),
+  { details: { reason_code: 'N7_V2_PAIRING_PENDING' } });
+  assert.equal(evidenceReads, 0);
+  snapshot.check_details = snapshot.check_details.filter(item => item.check_key !== 'n7_question_review');
+  snapshot.promotion_input_snapshot_hash = n7BoundPromotionInputHash({ bundle_hash: snapshot.bundle_hash, closure_status: snapshot.closure_status,
+    package_draft_input_snapshot_hash: snapshot.package_draft_input_snapshot_hash, package_snapshot_hash: snapshot.package_snapshot_hash,
+    readiness_check_refs: snapshot.readiness_check_refs, risk_finding_refs: snapshot.risk_finding_refs,
+    source_bundle_ref: snapshot.source_bundle_ref, topic_package_ref: snapshot.topic_package_ref, check_details: snapshot.check_details });
+  await assert.rejects(service.getPromotionInputHandoff(snapshot.promotion_input_snapshot_id), /identity has drifted/u);
+  const drifted = makeSubject({ bundle: source }, { getQuestionReviewBinding: control.getQuestionReviewBinding.bind(control),
+    async getPacket(id) { return { ...await control.getPacket(id), target_snapshot_hash: 'f'.repeat(64) }; } });
+  await assert.rejects(drifted.service.createPromotionInputSnapshot({ v1b_to_v1c_input_bundle_id: source.v1b_to_v1c_input_bundle_id }), /drifted/u);
+  assert.equal(await drifted.repository.findSnapshotByBundleId(source.v1b_to_v1c_input_bundle_id), null);
+});
 
 test('superseded bundle persists superseded snapshot and rejects handoff', async () => {
   const source = makeBundle({
@@ -398,4 +451,16 @@ test('superseded bundle persists superseded snapshot and rejects handoff', async
     () => service.getPromotionInputHandoff(snapshot.promotion_input_snapshot_id),
     (error) => error instanceof AppError && /not ready for gate handoff/.test(error.message),
   );
+});
+
+test('current v2 review cannot hide frozen-envelope policy drift behind a recomputed hash', async () => {
+  const f = await n7QuestionReviewV2OwnerFixture();
+  assert.deepEqual(await f.control.getQuestionReviewBinding('title', f.ref), f.binding);
+  const current = await f.checkpoints.findCurrentCheckpoint('title', 'question_contract');
+  assert.ok(current);
+  const envelope = await f.plane.getInputSnapshot(current.input_snapshot_id);
+  assert.ok(envelope);
+  envelope.payload.policy_version_id = 'workflow-v1';
+  current.packet_hash = sha256Text(stableStringify(envelope.payload));
+  await assert.rejects(f.control.getQuestionReviewBinding('title', f.ref), /frozen envelope/u);
 });

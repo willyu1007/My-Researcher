@@ -18,6 +18,7 @@ import type {
 import type {
   TopicSelectionV1bPackageDraftInput,
 } from './topic-selection-v1b-value-assessment-contracts.js';
+import { n7QuestionReviewBindingV2Schema, type N7QuestionReviewBindingV2 } from './topic-selection-question-review-contracts.js';
 
 export const TOPIC_SELECTION_PROMOTION_INPUT_SNAPSHOT_CLOSURE_STATUSES = [
   'ready_for_gate',
@@ -42,6 +43,7 @@ export interface TopicSelectionPromotionInputSnapshotCheckDetail {
   message: string;
   refs: TopicSelectionFunctionalRef[];
   required_actions: string[];
+  n7_question_review?: N7QuestionReviewBindingV2;
 }
 
 export interface TopicSelectionPromotionInputSnapshotRecord {
@@ -160,6 +162,7 @@ export const topicSelectionPromotionInputSnapshotCheckDetailSchema = {
     message: stringId,
     refs: functionalRefArray,
     required_actions: { type: 'array', items: stringId },
+    n7_question_review: n7QuestionReviewBindingV2Schema,
   },
 } as const;
 

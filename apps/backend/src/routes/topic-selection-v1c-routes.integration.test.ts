@@ -411,7 +411,7 @@ async function makeV1cRouteHarness(
   topicPackageRepository: TopicSelectionV1bTopicPackageRepository,
   checkpointControl: Pick<
     TopicSelectionResearchCheckpointService,
-    'adaptExistingStageDecision' | 'assertCompleteCheckpointChain' | 'getPacket' | 'materializePromotionCheckpoint'
+    'adaptExistingStageDecision' | 'assertCompleteCheckpointChain' | 'getPacket' | 'materializePromotionCheckpoint' | 'getQuestionReviewBinding'
   > = createAdvancingTopicSelectionCheckpointControlFixture(),
   codexCliRunner?: TopicSelectionCodexCliRunnerService,
 ): Promise<V1cRouteHarness> {
@@ -441,6 +441,7 @@ async function makeV1cRouteHarness(
   const promotionInputService = new TopicSelectionV1cPromotionInputService({
     repository: new InMemoryTopicSelectionV1cPromotionInputRepository(),
     topicPackageRepository,
+    checkpointControl,
     now: () => NOW,
   });
   const promotionGateService = new TopicSelectionV1cPromotionGateService({

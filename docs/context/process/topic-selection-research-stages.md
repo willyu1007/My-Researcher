@@ -2,7 +2,7 @@
 
 ## 状态与权威
 
-来自 T-155 本轮选题复盘，由独立任务 [T-157](../../../dev-docs/active/topic-selection-stage-admission-refinement/00-roadmap.md)（F-001）维护流程设计与迁移规划；T-155 继续维护科学选题与证据。本文件是已接受目标原则与逐节点**迁移方案的唯一维护位置**。截至2026-11-14，批次1、2按研究者确认的后端/API范围验收；批次3的下游移交在 Phase 8 的 A 支持范围内闭环，质量修复与实施清理已完成。桌面兼容性仍未验收，不阻塞已确认的后端/API主线。Phase 9 配对迁移评审已获研究者接受，并授权规划提交后的第一实施单元；第一单元已完成有界能力与受控回归；下文区分已实现能力与尚未切换的原生准入。
+来自 T-155 本轮选题复盘，由独立任务 [T-157](../../../dev-docs/active/topic-selection-stage-admission-refinement/00-roadmap.md)（F-001）维护流程设计与迁移规划；T-155 继续维护科学选题与证据。本文件是已接受目标原则与逐节点**迁移方案的唯一维护位置**。截至2026-11-14，批次1、2按研究者确认的后端/API范围验收；批次3的下游移交在 Phase 8 的 A 支持范围内闭环，质量修复与实施清理已完成。桌面兼容性仍未验收，不阻塞已确认的后端/API主线。Phase 9 配对迁移评审已获研究者接受，并授权规划提交后的第一实施单元；前两单元已形成有界能力及来源移交；下文区分已实现的冻结/读回/阻断与尚未切换的原生准入。
 
 - **当前运行行为**：见 [workflow matrix](topic-selection-workflow-matrix.md)、现行 typed contracts、生产 prompt 和代码。本文件不覆盖其权限、路由、字段和冻结关系。
 - **目标研究判断**：由本文件定义阶段、准入尺度、未知分类、节点修订和案例预期；其他项目文档引用，不另写一套尺度。
@@ -400,11 +400,13 @@ U01 的 `N7ConfirmationScoredResult@v1` 与 EF source-bound result/source manife
 
 **就绪结论：Phase 8 在 A 支持范围内闭环。** 质量复核修复 `dbb56f8a` 补齐保护文件硬链接与输入/结果别名拒绝，并修正 rejected Claim 的过度阻断；52 项相关消费者回归及独立复核通过。 A 决定记录于 `c58731bb`，实现 `ed5f4bf6` 已提交；53 项受控测试、共享/后端类型、配置/流程一致性及独立复核通过，既有 8 项 HTTP/OpenAPI 证据保持有效。13 项有界验收、6 项用途阻断，无待定入口；这不是给当前科研项目签发实际回执或确认研究效应。Phase 9 的 N7 prompt、人审和 currentness 配对仍是单独的后续阶段，本次选择 A 不自动赋予未支持路径任何资格。后续用户已授权 Phase 9 设计评审，评审及明确的实施放行前仍保持现行 N7 准入。
 
-### Phase 9 配对迁移——2026-11-14（设计已接受，第一单元完成）
+### Phase 9 配对迁移——2026-11-14（设计已接受，来源移交单元已实施）
 
 **评审结论：可以形成一项有界配对实现，但当前还不能切换 N7 准入。** Phase 8 源码质量基线为 `dbb56f8a`，清理检查点为 `27dd21fb`。以下建议只细化既已接受的八项最低要求，不重判 N2-R/Q-F，不修改 N8/N9 分数规则、模型路由、DB schema 或桌面 UI。研究者已接受本节方案并授权先提交规划、再实施第一单元；完整配对验证通过前维持现行 N7。第一单元配对 v2 契约、七项人审、逐项延期审阅与版本规则，暂不切换原生 harness 的默认策略、生产 prompt 或下游来源。v2 能力在本单元只能准备/审阅，不能形成绕过完整配对的 advance 通道；不增加可由请求选择的生产 feature flag。
 
 **第一单元实施结果。** 规划提交 `c63063a9` 后，已配对 shared/OpenAPI 的 v2 typed packet 与七项人审、逐项延期审阅以及严格版本规则。`prepareQuestionContractCheckpointV2`/`evaluateQuestionContractReviewV2` 只生成冻结准备及审阅就绪报告，不写 current head；原生 harness 保持现行契约物化。准备包逐字绑定语义、计划、原始风险、停止/重开及允许细化条款；问题/契约不一致或候选 blocked/not_answerable 时不能呈现为可审阅。延期按 field/index/exact text 核对，owner/deadline 从原 action policy 派生，证据描述不是完成回执。严格 HTTP union 拒绝混合/未知审阅字段；非推进 v2 兼容读回保留 hold 与精确重放，v2 写入、advance、导入记录的新 transition 和 promotion 都不能绕过配对完成门。受控证据及独立复核范围统一见 [T-157 verification](../../../dev-docs/active/topic-selection-stage-admission-refinement/verification.md) 的 V-n7-contract-unit1；实际模型、持久 DB 与完整 v2 下游链未被资格化。下一单元须贯通正式 review 身份及 N7 意图到 promotion/native catalogue/准备等实际 reader，再推进 prompt/default 切换；本次第一单元授权不包含后续实施。
+
+**来源移交单元。** Unit1 实现为 `dcec3db5`。后续获授权的 unit2 将同一 v2 current checkpoint、Human decision/ref、review hash 与逐项原文意图绑定到 promotion 的既有 check_details JSON，并把该 pin 纳入 promotion hash；原上游 bundle/draft 不被改写。原生目录按 v2 来源冻结同一绑定及 item identity，禁止把既有人审延期规格降为研究未知或删掉必要 action/category。准备入口、目录读回和 promotion handoff 核对同一当前身份；混合版本、缺 pin、错范围、改原文或事后改审阅均拒绝，独立的摘要 ready 状态不能放行。待配对 v2 仍只支持诊断读回，handoff/模型上下文、准备与实际释放保持阻断。证据与限制统一见 T-157 verification 的 V-n7-source-unit2；后续原生物化/人审/N8/prompt 及最终发布不由本单元自动放行。
 
 #### 1. 实际缺口与最小改动
 
@@ -506,7 +508,7 @@ N6 建议核心措辞：
 
 建议实施次序：先写最低内容/新旧人审的代表红例并锁定 v2 payload 与 hash 语义；再接两条 N7 物化和 Human/intent；接 N8 调用前、promotion/准备、延期 source/动作 owner；最后配对实际 prompt/catalog 和完整消费者回归。每一可回退单元保留 verified commit，但切换生产默认必须等上述闭环，不能先改 prompt 或放开单个入口。本次不为草案创建临时测试、脚本、日志或生产 feature flag。
 
-**Readiness：第一单元完成，原生切换未放行。** 后续来源、prompt 与完整消费者切换仍待对应实施边界及资格验证；现行 N7 准入保持。V-batch3-paired 尚未通过，A 支持边界不扩大。
+**Readiness：契约能力与来源移交单元已实施，原生切换未放行。** 后续原生物化、人审推进、prompt 与完整消费者切换仍待对应实施边界及资格验证；现行 N7 准入保持。V-batch3-paired 尚未通过，A 支持边界不扩大。
 
 ### 版本、重放与回滚（跨批次共同规则）
 

@@ -1,3 +1,4 @@
+import { n7BoundPromotionInputHash, readPromotionN7QuestionReview, assertN7ReviewActionAvailable } from './n7-question-review-binding.js';
 import { Ajv } from 'ajv';
 import { topicSelectionRiskFindingPayloadSchema, type TopicSelectionRiskFindingPayload, type TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import type { TopicSelectionPromotionGateHandoff } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1c-promotion-gate-contracts';
@@ -53,6 +54,8 @@ export class TopicSelectionV1cCodexContextService {
 
   async promotion(handoff: TopicSelectionPromotionInputSnapshotHandoff): Promise<Record<string, unknown>> {
     const snapshot = handoff.snapshot;
+    const pinned = readPromotionN7QuestionReview(snapshot.check_details);
+    if (pinned) assertN7ReviewActionAvailable({ question_review: pinned });
     const fail = (message: string): never => { throw new AppError(409, 'GATE_CONSTRAINT_FAILED', `CLI promotion context: ${message}`); };
     if (handoff.closure_status !== 'ready_for_gate' || snapshot.closure_status !== 'ready_for_gate'
       || snapshot.promotion_input_snapshot_id !== handoff.promotion_input_snapshot_id
@@ -73,10 +76,11 @@ export class TopicSelectionV1cCodexContextService {
       'accepted_risk_refs', 'blocker_refs', 'memory_suggestion_refs', 'recheck_request_refs', 'readiness_check_refs'] as const) {
       if (canonicalHash(handoff[key]) !== canonicalHash(snapshot[key])) return fail(`handoff ${key} differs from its frozen snapshot.`);
     }
-    const expectedHash = canonicalHash({ bundle_hash: snapshot.bundle_hash, closure_status: snapshot.closure_status,
+    const expectedHash = n7BoundPromotionInputHash({ bundle_hash: snapshot.bundle_hash, closure_status: snapshot.closure_status,
       package_draft_input_snapshot_hash: snapshot.package_draft_input_snapshot_hash, package_snapshot_hash: snapshot.package_snapshot_hash,
       readiness_check_refs: snapshot.readiness_check_refs, risk_finding_refs: promotionSupportRiskFindingRefs(handoff),
-      source_bundle_ref: snapshot.source_bundle_ref, topic_package_ref: snapshot.topic_package_ref });
+      source_bundle_ref: snapshot.source_bundle_ref, topic_package_ref: snapshot.topic_package_ref,
+      check_details: snapshot.check_details });
     const contract = snapshot.package_draft_input_snapshot.question_contract;
     if (expectedHash !== snapshot.promotion_input_snapshot_hash || !contract.main_question?.trim()
       || !contract.max_claim_strength || !snapshot.package_draft_input_snapshot.answerability_plan

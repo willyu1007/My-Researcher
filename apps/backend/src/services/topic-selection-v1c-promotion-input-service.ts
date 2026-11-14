@@ -40,6 +40,9 @@ import {
   stableStringify,
 } from './literature-content-processing-utils.js';
 import { hashV1bToV1cBundle } from './topic-selection-v1b-harness-authority-hash.js';
+import type { TopicSelectionResearchCheckpointService } from './topic-selection-research-checkpoint-service.js';
+import { assertN7QuestionReviewDraft, n7BoundPromotionInputHash, validateN7QuestionReviewBinding,
+  assertN7ReviewActionAvailable, readPromotionN7QuestionReview } from './n7-question-review-binding.js';
 
 type IdFactory = (prefix: string) => string;
 
@@ -53,6 +56,7 @@ export type CreatePromotionInputSnapshotInput = {
 export type TopicSelectionV1cPromotionInputServiceOptions = {
   repository: TopicSelectionV1cPromotionInputRepository;
   topicPackageRepository: TopicSelectionV1bTopicPackageRepository;
+  checkpointControl: Pick<TopicSelectionResearchCheckpointService, 'getQuestionReviewBinding' | 'getPacket'>;
   idFactory?: IdFactory;
   now?: () => string;
 };
@@ -80,10 +84,12 @@ export class TopicSelectionV1cPromotionInputService {
   private readonly topicPackageRepository: TopicSelectionV1bTopicPackageRepository;
   private readonly idFactory: IdFactory;
   private readonly now: () => string;
+  private readonly checkpointControl: TopicSelectionV1cPromotionInputServiceOptions['checkpointControl'];
 
   constructor(options: TopicSelectionV1cPromotionInputServiceOptions) {
     this.repository = options.repository;
     this.topicPackageRepository = options.topicPackageRepository;
+    this.checkpointControl = options.checkpointControl;
     this.idFactory = options.idFactory ?? ((prefix) => `${prefix}_${crypto.randomUUID()}`);
     this.now = options.now ?? (() => new Date().toISOString());
   }
@@ -127,10 +133,31 @@ export class TopicSelectionV1cPromotionInputService {
       bundle.package_version,
     );
     const evaluation = this.evaluateContext(context);
+    const questionReview = await this.checkpointControl.getQuestionReviewBinding(bundle.title_card_id, bundle.topic_question_contract_ref);
+    if (questionReview) {
+      const plan = bundle.package_draft_input_snapshot.answerability_plan;
+      validateN7QuestionReviewBinding(questionReview, { contract_ref: bundle.topic_question_contract_ref,
+        confirmed_snapshot_hash: questionReview.confirmed_snapshot_hash, deferred: plan });
+      const packet = await this.checkpointControl.getPacket(questionReview.checkpoint_ref.ref_id);
+      if (packet.target_snapshot_hash !== questionReview.confirmed_snapshot_hash
+        || sha256Text(stableStringify(packet.packet_payload)) !== questionReview.confirmed_snapshot_hash) {
+        throw new AppError(409, 'VERSION_CONFLICT', 'Promotion N7 frozen review source has drifted.');
+      }
+      assertN7QuestionReviewDraft(packet.packet_payload, bundle.package_draft_input_snapshot.question_contract, plan);
+      evaluation.checkDetails.push({ check_key: 'n7_question_review', status: 'blocking',
+        message: 'N7 v2 review is frozen; complete consumer pairing is required before advancement.',
+        refs: [questionReview.checkpoint_ref, questionReview.decision_ref], required_actions: ['N7_V2_PAIRING_PENDING'],
+        n7_question_review: questionReview });
+      evaluation.closureStatus = 'blocked';
+      evaluation.stopConditionCode = 'N7_V2_PAIRING_PENDING';
+      evaluation.requiredActions.push('N7_V2_PAIRING_PENDING');
+      evaluation.blockers.push(this.issue('N7_V2_PAIRING_PENDING', 'Complete v2 consumer pairing before advancement.', 'blocking',
+        [questionReview.checkpoint_ref, questionReview.decision_ref]));
+    }
     const packageSnapshotHash = sha256Text(stableStringify(bundle.package_snapshot));
     const packageDraftInputSnapshotHash = sha256Text(stableStringify(bundle.package_draft_input_snapshot));
     const riskFindingRefs = this.bundleRiskFindingRefs(bundle);
-    const promotionInputSnapshotHash = sha256Text(stableStringify({
+    const promotionInputSnapshotHash = n7BoundPromotionInputHash({
       bundle_hash: bundle.bundle_hash,
       closure_status: evaluation.closureStatus,
       package_draft_input_snapshot_hash: packageDraftInputSnapshotHash,
@@ -139,7 +166,8 @@ export class TopicSelectionV1cPromotionInputService {
       risk_finding_refs: riskFindingRefs,
       source_bundle_ref: sourceBundleRef,
       topic_package_ref: bundle.topic_package_ref,
-    }));
+      check_details: evaluation.checkDetails,
+    });
 
     const snapshot: TopicSelectionPromotionInputSnapshotRecord = {
       promotion_input_snapshot_id: promotionInputSnapshotId,
@@ -237,6 +265,19 @@ export class TopicSelectionV1cPromotionInputService {
         `PromotionInputSnapshot ${promotionInputSnapshotId} is not ready for gate handoff: ${existing.closure_status}.`,
       );
     }
+    const pinned = readPromotionN7QuestionReview(snapshot.check_details);
+    if (n7BoundPromotionInputHash({ bundle_hash: snapshot.bundle_hash, closure_status: snapshot.closure_status,
+      package_draft_input_snapshot_hash: snapshot.package_draft_input_snapshot_hash, package_snapshot_hash: snapshot.package_snapshot_hash,
+      readiness_check_refs: snapshot.readiness_check_refs, risk_finding_refs: snapshot.risk_finding_refs ?? [],
+      source_bundle_ref: snapshot.source_bundle_ref, topic_package_ref: snapshot.topic_package_ref,
+      check_details: snapshot.check_details }) !== snapshot.promotion_input_snapshot_hash) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Promotion snapshot hash is inconsistent with its frozen review.');
+    }
+    const current = await this.checkpointControl.getQuestionReviewBinding(snapshot.title_card_id, snapshot.topic_question_contract_ref);
+    if (stableStringify(current) !== stableStringify(pinned)) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Promotion N7 review identity has drifted.');
+    }
+    if (pinned) assertN7ReviewActionAvailable({ question_review: pinned });
     return this.toHandoff(snapshot);
   }
 

@@ -3628,7 +3628,7 @@ test('Codex v1c qualification reads published evidence and recovers promotion su
   assert.equal(n10.route_decision, 'invoke_next', JSON.stringify(n10));
   const n11 = await ctx.service.invokeNode(await n11Request(ctx, n10));
   assert.equal(n11.route_decision, 'stop_v1b_complete', JSON.stringify(n11));
-  const promotionInputService = new TopicSelectionV1cPromotionInputService({ repository: new InMemoryTopicSelectionV1cPromotionInputRepository(), topicPackageRepository: ctx.topicPackageRepository });
+  const promotionInputService = new TopicSelectionV1cPromotionInputService({ repository: new InMemoryTopicSelectionV1cPromotionInputRepository(), topicPackageRepository: ctx.topicPackageRepository, checkpointControl: ctx.researchCheckpointService });
   const snapshot = await promotionInputService.createPromotionInputSnapshot({ v1b_to_v1c_input_bundle_id: n11.authority_ref!.ref_id });
   const handoff = await promotionInputService.getPromotionInputHandoff(snapshot.promotion_input_snapshot_id);
   save('handoff', handoff);

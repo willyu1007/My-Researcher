@@ -11,7 +11,7 @@ import type {
 
 type CheckpointControlFixture = Pick<
   TopicSelectionResearchCheckpointService,
-  'adaptExistingStageDecision' | 'assertCompleteCheckpointChain' | 'getPacket' | 'materializePromotionCheckpoint'
+  'adaptExistingStageDecision' | 'assertCompleteCheckpointChain' | 'getPacket' | 'materializePromotionCheckpoint' | 'getQuestionReviewBinding'
 >;
 
 /** Isolated-service fixture representing a current, native, fully advancing checkpoint chain. */
@@ -48,6 +48,7 @@ export function createAdvancingTopicSelectionCheckpointControlFixture(): Checkpo
   });
 
   return {
+    async getQuestionReviewBinding() { return null; },
     async materializePromotionCheckpoint(input) {
       current = buildPromotionCheckpoint(input);
       return current;

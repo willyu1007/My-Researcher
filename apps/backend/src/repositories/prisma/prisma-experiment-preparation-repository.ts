@@ -12,6 +12,7 @@ import {
   type PaperImplementationRuntimeAdmissionRecord, type PaperImplementationExperimentPlanningArtifact,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
 import { resolvePreparationN7Source } from './experiment-preparation-n7-source.js';
+import { assertN7ReviewActionAvailable } from '../../services/n7-question-review-binding.js';
 import { AppError } from '../../errors/app-error.js';
 import { assertAdmittedPassedFinal } from '../../services/paper-implementation-runtime-artifact-consumption.js';
 import { PREPARATION_RETRYABLE_REASONS, type ExperimentPreparationRepository, type PreparationCompletion, type PreparationContext } from '../experiment-preparation.repository.js';
@@ -119,6 +120,7 @@ export async function readPreparationContext(client: Client, projectId: string, 
       client.topicSelectionInputSnapshot.findUnique({ where: { id: checkpoint.inputSnapshotId }, select: { payload: true } }),
     ]) : [null, null];
     n7Source = resolvePreparationN7Source(intake, promotion, checkpoint, decision, frozen);
+    assertN7ReviewActionAvailable(n7Source);
   }
   const source_hash = hashExperimentPreparation({ project: projectId, cycle: cycleId,
     ...(n7Source ? { n7_source: n7Source } : {}),

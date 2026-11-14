@@ -6588,7 +6588,7 @@ paths:
               $ref: '#/components/schemas/TopicSelectionV1cPromotionInputSnapshotRequest'
       responses:
         '201':
-          description: PromotionInputSnapshot created.
+          description: PromotionInputSnapshot created. A v2 Human binding is pinned in check_details under n7_question_review and included in the promotion hash; pairing-pending snapshots cannot release a handoff.
           content:
             application/json:
               schema:
@@ -6614,7 +6614,7 @@ paths:
             minLength: 1
       responses:
         '200':
-          description: PromotionInputSnapshot record.
+          description: Frozen PromotionInputSnapshot record. Versioned Human review pins remain readable without granting advancement or PI independent confirmation.
           content:
             application/json:
               schema:
@@ -9666,13 +9666,136 @@ components:
         legacy_ref:
           $ref: '#/components/schemas/JsonObject'
 
+    N7QuestionReviewBindingV2:
+      type: object
+      additionalProperties: false
+      required:
+      - schema_version
+      - policy_version_id
+      - support_scope
+      - release_status
+      - contract_ref
+      - checkpoint_ref
+      - decision_ref
+      - confirmed_snapshot_hash
+      - review_hash
+      - review_payload
+      properties:
+        schema_version:
+          const: n7_question_review_binding@v2
+        policy_version_id:
+          const: topic-selection-question-contract@v2
+        support_scope:
+          const: phase8_a
+        release_status:
+          const: pairing_pending
+        contract_ref:
+          type: object
+          additionalProperties: false
+          required:
+          - ref_type
+          - ref_id
+          - title_card_id
+          - version_id
+          properties:
+            ref_type:
+              const: topic_question_contract
+            ref_id:
+              type: string
+              minLength: 1
+              pattern: \S
+            version_id:
+              type: string
+              minLength: 1
+              pattern: \S
+            title_card_id:
+              type: string
+              minLength: 1
+              pattern: \S
+            legacy_ref:
+              anyOf:
+              - type: object
+                additionalProperties: true
+              - type: 'null'
+        checkpoint_ref:
+          type: object
+          additionalProperties: false
+          required:
+          - ref_type
+          - ref_id
+          - title_card_id
+          properties:
+            ref_type:
+              const: research_checkpoint
+            ref_id:
+              type: string
+              minLength: 1
+              pattern: \S
+            version_id:
+              anyOf:
+              - type: string
+                minLength: 1
+              - type: 'null'
+            title_card_id:
+              type: string
+              minLength: 1
+              pattern: \S
+            legacy_ref:
+              anyOf:
+              - type: object
+                additionalProperties: true
+              - type: 'null'
+        decision_ref:
+          type: object
+          additionalProperties: false
+          required:
+          - ref_type
+          - ref_id
+          - title_card_id
+          properties:
+            ref_type:
+              const: research_checkpoint_decision
+            ref_id:
+              type: string
+              minLength: 1
+              pattern: \S
+            version_id:
+              anyOf:
+              - type: string
+                minLength: 1
+              - type: 'null'
+            title_card_id:
+              type: string
+              minLength: 1
+              pattern: \S
+            legacy_ref:
+              anyOf:
+              - type: object
+                additionalProperties: true
+              - type: 'null'
+        confirmed_snapshot_hash:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        review_hash:
+          type: string
+          pattern: ^[a-f0-9]{64}$
+        review_payload:
+          $ref: '#/components/schemas/TopicSelectionQuestionContractReviewV2'
+
     N7DeferredCatalogue:
       description: Derived occurrence catalogue of frozen native text; classification and action authorization require separate owner review.
       type: object
       additionalProperties: false
       required: [schema_version, source, promotion_snapshot_hash, answerability_plan_id, items, catalogue_hash]
+      oneOf:
+        - properties: {schema_version: {const: 'n7_deferred_catalogue@v1'}}
+          not: {required: [question_review]}
+        - properties: {schema_version: {const: 'n7_deferred_catalogue@v2'}}
+          required: [question_review]
       properties:
-        schema_version: {type: string, const: 'n7_deferred_catalogue@v1'}
+        schema_version: {type: string, enum: ['n7_deferred_catalogue@v1', 'n7_deferred_catalogue@v2']}
+        question_review:
+          $ref: '#/components/schemas/N7QuestionReviewBindingV2'
         source:
           $ref: '#/components/schemas/N7ReceiptSource'
         promotion_snapshot_hash: {type: string, minLength: 1}
@@ -23322,29 +23445,99 @@ components:
 
     N7QueueNativeSource:
       type: object
-      required: [contract, confirmed_snapshot_hash, promotion_snapshot_hash, answerability_plan_id, preparation_id, preparation_source_hash, deferred]
+      required:
+      - contract
+      - confirmed_snapshot_hash
+      - promotion_snapshot_hash
+      - answerability_plan_id
+      - deferred
+      - preparation_id
+      - preparation_source_hash
+      oneOf:
+      - not:
+          anyOf:
+          - type: object
+            required:
+            - schema_version
+          - type: object
+            required:
+            - question_review
+      - required:
+        - schema_version
+        - question_review
+        properties:
+          schema_version:
+            const: n7_native_deferred_source@v2
       properties:
+        schema_version:
+          const: n7_native_deferred_source@v2
+        question_review:
+          $ref: '#/components/schemas/N7QuestionReviewBindingV2'
         contract:
           type: object
           additionalProperties: false
-          required: [ref_id, version_id]
+          required:
+          - ref_id
+          - version_id
           properties:
-            ref_id: {type: string, minLength: 1}
-            version_id: {type: string, minLength: 1}
-        confirmed_snapshot_hash: {type: string, minLength: 1}
-        promotion_snapshot_hash: {type: string, minLength: 1, pattern: '\S'}
-        answerability_plan_id: {type: string, minLength: 1, pattern: '\S'}
-        preparation_id: {type: string, minLength: 1, pattern: '\S'}
-        preparation_source_hash: {type: string, minLength: 1, pattern: '\S'}
+            ref_id:
+              type: string
+              minLength: 1
+            version_id:
+              type: string
+              minLength: 1
+        confirmed_snapshot_hash:
+          type: string
+          minLength: 1
+        promotion_snapshot_hash:
+          type: string
+          minLength: 1
+          pattern: \S
+        answerability_plan_id:
+          type: string
+          minLength: 1
+          pattern: \S
         deferred:
           type: object
           additionalProperties: false
-          required: [open_dependencies, known_gaps, dependency_risks, early_check_obligations]
+          required:
+          - open_dependencies
+          - known_gaps
+          - dependency_risks
+          - early_check_obligations
           properties:
-            open_dependencies: {type: array, items: {type: string, minLength: 1, pattern: '\S'}}
-            known_gaps: {type: array, items: {type: string, minLength: 1, pattern: '\S'}}
-            dependency_risks: {type: array, items: {type: string, minLength: 1, pattern: '\S'}}
-            early_check_obligations: {type: array, items: {type: string, minLength: 1, pattern: '\S'}}
+            open_dependencies:
+              type: array
+              items:
+                type: string
+                minLength: 1
+                pattern: \S
+            known_gaps:
+              type: array
+              items:
+                type: string
+                minLength: 1
+                pattern: \S
+            dependency_risks:
+              type: array
+              items:
+                type: string
+                minLength: 1
+                pattern: \S
+            early_check_obligations:
+              type: array
+              items:
+                type: string
+                minLength: 1
+                pattern: \S
+        preparation_id:
+          type: string
+          minLength: 1
+          pattern: \S
+        preparation_source_hash:
+          type: string
+          minLength: 1
+          pattern: \S
 
     N7QueueDeferredReview:
       type: object

@@ -5,9 +5,9 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 9 unit 1 is implemented and controlled-qualified after accepted planning checkpoint c63063a9: typed v2 frozen preparation, strict seven-check Human union, per-occurrence deferred review and version/replay isolation. Native N7 still uses its existing admission and policy; no new v2 authority can advance.
-- Next step: Present the verified first-unit result and the next source/consumer pairing boundary: carry the exact v2 review identity and intent into promotion/native catalogue/preparation before any native or prompt cutover. Later implementation needs its own execution boundary.
-- Blocker: None in unit 1. Full v2 source propagation, production prompt/default changes and V-batch3-paired remain unfinished and outside this unit. Local A adoption stays positive; PI independent confirmation remains blocked.
+- Current phase: Phase 9 unit 2 implements current v2 Human/pin/intent propagation through promotion, native catalogue, TopicContext and preparation. Unit1 is committed at dcec3db5; unit2 passes V-n7-source-unit2 within staged readback/blocking, with native N7 admission and production prompts unchanged.
+- Next step: Present the verified unit2 checkpoint and plan the next native N7 materialization/Human/N8/producer-prompt pairing boundary, including explicit release-state/version compatibility. Full V-batch3-paired remains open; no current-admission switch is authorized by this unit.
+- Blocker: None in unit2. V2 bindings are pairing_pending and cannot release promotion/model context, measurement, preparation or adoption. Local A legacy adoption stays positive; PI independent confirmation remains blocked. No native v2 issuance or full release is claimed.
 
 ## Done when
 - [x] A1: One valid independent task identity and clear T-155 relationship exist; target-process rules have one maintained location.

@@ -120,6 +120,7 @@ import {
   normalizeTopicSelectionGapSelectionReview,
 } from './topic-selection-human-confirm-need-intent.js';
 import { evaluatePreparedQuestionReviewV2 } from './topic-selection-question-review-v2.js';
+import { bindN7QuestionReview, n7QuestionReviewSourceVersion } from './n7-question-review-binding.js';
 
 const validQuestionReview = new Ajv({ strict: false, removeAdditional: false, coerceTypes: false })
   .compile<TopicSelectionTopicQuestionReviewPayload>(topicSelectionTopicQuestionReviewPayloadSchema);
@@ -879,6 +880,48 @@ export class TopicSelectionResearchCheckpointService {
 
   evaluateQuestionContractReviewV2(prepared: MaterializeResearchCheckpointInput, review: unknown) {
     return evaluatePreparedQuestionReviewV2(prepared, review);
+  }
+
+  /** Read current Human intent for downstream freezing; this grants no transition or execution. */
+  async getQuestionReviewBinding(titleCardId: string, contractRef: TopicSelectionFunctionalRef) {
+    const checkpoint = await this.repository.findCurrentCheckpoint(titleCardId, 'question_contract');
+    if (!checkpoint || !this.refsEqual(checkpoint.target_ref, contractRef) || contractRef.title_card_id !== titleCardId) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'N7 review source is missing or outside the current contract scope.');
+    }
+    const packet = await this.getPacket(checkpoint.research_checkpoint_id);
+    const envelope = await this.controlPlane.getInputSnapshot(checkpoint.input_snapshot_id);
+    if (!envelope || this.hash(envelope.payload) !== checkpoint.packet_hash) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'N7 frozen review envelope is missing or drifted.');
+    }
+    if (n7QuestionReviewSourceVersion({ checkpoint_policy: checkpoint.policy_version_id, packet_payload: packet.packet_payload,
+      packet_policy: envelope.payload.policy_version_id, review_payload: packet.decision?.review_payload }) === 'legacy') {
+      if (this.questionPolicyUnavailableReason(checkpoint.policy_version_id)) {
+        throw new AppError(409, 'VERSION_CONFLICT', 'N7 review policy is unsupported.');
+      }
+      return null;
+    }
+    if (envelope.payload.policy_version_id !== TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'N7 owner policy does not match its frozen envelope.');
+    }
+    const decision = packet.decision;
+    if (checkpoint.status !== 'decided' || !checkpoint.current_checkpoint_key || checkpoint.provenance_class !== 'native'
+      || !decision || !packet.allowed_actions.includes('advance') || packet.required_action_refs.length > 0
+      || decision.required_action_refs.length > 0 || decision.confirmed_snapshot_hash !== checkpoint.target_snapshot_hash) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 review is not a current advancing Human decision.');
+    }
+    const binding = bindN7QuestionReview({ title_card_id: titleCardId, checkpoint_id: checkpoint.research_checkpoint_id,
+      contract_ref: contractRef, confirmed_snapshot_hash: checkpoint.target_snapshot_hash, policy_version_id: checkpoint.policy_version_id,
+      decision_id: decision.research_checkpoint_decision_id, decision_checkpoint_id: decision.research_checkpoint_id,
+      decision_title_card_id: decision.title_card_id, actor_type: decision.actor.actor_type, actor_id: decision.actor.actor_id,
+      decision: decision.decision, decision_authority_ref: checkpoint.decision_authority_ref,
+      review_payload: decision.review_payload, packet_payload: packet.packet_payload });
+    const latest = await this.repository.findCurrentCheckpoint(titleCardId, 'question_contract');
+    if (latest?.research_checkpoint_id !== checkpoint.research_checkpoint_id || latest.status !== 'decided'
+      || latest.target_snapshot_hash !== checkpoint.target_snapshot_hash
+      || stableStringify(latest.decision_authority_ref) !== stableStringify(checkpoint.decision_authority_ref)) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'N7 review source drifted during the read.');
+    }
+    return binding;
   }
 
   private questionContractCheckpointInput(input: MaterializeQuestionContractCheckpointInput): MaterializeResearchCheckpointInput {

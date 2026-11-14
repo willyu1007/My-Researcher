@@ -1555,6 +1555,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const topicSelectionV1cPromotionInputService = new TopicSelectionV1cPromotionInputService({
     repository: topicSelectionV1cPromotionInputRepository,
     topicPackageRepository: topicSelectionV1bTopicPackageRepository,
+    checkpointControl: topicSelectionResearchCheckpointService,
   });
   const topicSelectionV1cCodexContext = new TopicSelectionV1cCodexContextService({
     controlPlane: topicSelectionControlPlaneService, acceptedRisks: topicSelectionRecheckRiskMemoryRepository,

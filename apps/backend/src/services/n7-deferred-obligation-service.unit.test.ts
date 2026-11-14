@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import type { N7DeferredMapping } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
+import type { N7DeferredMapping, N7DeferredMappingEntry } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
 import { createN7DeferredCatalogue, reviewN7DeferredMapping } from './n7-deferred-obligation-service.js';
+import { n7QuestionReviewV2Fixture } from './test-fixtures/n7-question-review-v2.fixture.js';
+import { resolvePreparationN7Source } from '../repositories/prisma/experiment-preparation-n7-source.js';
 
 const source = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen',
   promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan',
@@ -9,6 +11,38 @@ const source = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_s
     dependency_risks: [], early_check_obligations: [] } };
 const target = { ref_type: 'n7_access_partition', ref_id: 'batch' };
 const evidence = [{ path: '/review.json', sha256: 'a'.repeat(64) }];
+
+test('v2 catalogue binds the original review and prevents downstream intent downgrades', () => {
+  const f = n7QuestionReviewV2Fixture();
+  const native = resolvePreparationN7Source(f.intake, f.promotion, f.checkpoint, f.decision, f.frozen);
+  const catalogue = createN7DeferredCatalogue(native);
+  assert.equal(catalogue.schema_version, 'n7_deferred_catalogue@v2');
+  assert.deepEqual(catalogue.question_review, f.binding);
+  const erased: N7DeferredMapping = { schema_version: 'n7_deferred_mapping@v1', catalogue_hash: catalogue.catalogue_hash,
+    entries: catalogue.items.map(item => ({ item_id: item.item_id, disposition: 'research_unknown', rationale: 'Downgrade all duties.' })) };
+  assert.equal(reviewN7DeferredMapping(catalogue, erased, 'offline_measurement', target, 'release').reason_code,
+    'N7_DEFERRED_INTENT_CHANGED');
+  assert.throws(() => createN7DeferredCatalogue({ ...native, question_review: undefined }), /unavailable/u);
+  const complete: N7DeferredMapping = { ...erased, entries: catalogue.items.map<N7DeferredMappingEntry>(item => {
+    const intent = f.binding.review_payload.deferred_item_reviews.find(entry =>
+      entry.source_field === item.source_field && entry.source_index === item.source_index);
+    if (intent?.disposition === 'research_unknown') return { item_id: item.item_id, disposition: 'research_unknown', rationale: intent.rationale };
+    return { item_id: item.item_id, disposition: 'deferred_spec', rationale: 'Preserve the original requirement.',
+      bindings: (intent?.disposition === 'deferred_spec' ? intent.bindings : [{ category: 'D5' as const, action: 'confirmation_data' as const }])
+        .map(binding => ({ category: binding.category, action: binding.action,
+          target_ref: binding.action === 'offline_measurement' ? target : { ref_type: 'future_action', ref_id: binding.action },
+          required_evidence: evidence })) };
+  }) };
+  assert.equal(reviewN7DeferredMapping(catalogue, complete, 'offline_measurement', target, 'preview').status, 'pending');
+  const blocked = reviewN7DeferredMapping(catalogue, complete, 'offline_measurement', target, 'release');
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.reason_code, 'N7_V2_PAIRING_PENDING');
+  assert.equal(blocked.due_obligations.length, 1);
+  assert.equal(blocked.due_obligations[0]?.category, 'D2');
+  const changed = structuredClone(catalogue); changed.question_review!.review_payload.review_notes.push('Changed source.');
+  assert.equal(reviewN7DeferredMapping(changed, complete, 'offline_measurement', target, 'release').reason_code,
+    'N7_DEFERRED_MAPPING_SOURCE_DRIFT');
+});
 
 test('native catalogue preserves occurrences and frozen identity without changing the source', () => {
   const original = structuredClone(source);
