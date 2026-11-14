@@ -1,13 +1,13 @@
 # Status
 
 ## Goal
-Align stage-appropriate topic-selection admission through concrete single-candidate Need and minimum N7 exploratory-contract recommendations, paired prompt/gate responsibilities and research-case checks, and deliver the authorized single-candidate Need closure within the backend/API acceptance boundary while preserving evidence, Human authority and historical replay; exclude desktop UI. Batch2 covers Need grounding and N6 handoff. Batch3 first maps and verifies downstream execution obligations for the N7 exploration contract.
+Align stage-appropriate topic-selection admission with paired prompt/consumer/gate semantics, preserving evidence, Human authority and historical replay within backend/API and A. Batches1–3 are delivered. The current scope is the accepted batch4 plan and authorized first implementation unit: numerical gates, source-linked risks, prompts, consumers, version/history and verification. Exclude desktop UI, deployment and PI independent-confirmation expansion.
 
 ## Progress
-- State: done
-- Current phase: Phase 9 implementation, quality repair and bounded cleanup complete at the accepted backend/API boundary. V-phase9-quality/V-phase9-residue qualify the paired v2 default and current recovery guidance through controlled tests, types/API/config/matrix/governance and independent review. Source activation does not mean live deployment or actual scientific approval.
-- Next step: No remaining implementation in T-157. Retain the recorded unqualified DB/model/platform/UI/deployment limits and return to scientific research only under its own task authority; archive only when requested.
-- Blocker: None within the completed scope. A remains supported and PI independent_confirmation remains blocked. Legacy exact history/original recovery cannot authorize fresh actions; old pending requires native rematerialization and exact Human review. No live DB/model/fee/build/UI/deployment call.
+- State: in-progress
+- Current phase: Phase10 planning acceptance/checkpoint, then Phase11 unit1. The researcher accepted both recommendations and authorized source/schema/owner-binding implementation with current numerical gates retained. Source review and 47 current tests are baseline evidence, not new behavior qualification.
+- Next step: Synchronize and commit the accepted planning checkpoint, then implement and qualify V-b4-source-pairing. Keep current gates/prompt versions; final paired cutover needs separate authorization.
+- Blocker: None within the authorized first unit. Kickoff is ready; final fresh-policy cutover remains unauthorized. A and PI independent_confirmation refusal remain; no model/fee/live DB/build/UI/deployment call.
 
 ## Done when
 - [x] A1: One valid independent task identity and clear T-155 relationship exist; target-process rules have one maintained location.
@@ -22,3 +22,5 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 - [x] A10: Phase 8 A closes every inventoried action within the supported scope: source-bound receipts for supported actions, explicit unsupported confirmation blocks, ordinary exploration/recovery and immutable history preserved; local confirmation adoption remains positive, PI confirmation conversion is excluded rather than claimed.
 - [x] A11: Phase 9 pairs any N7 admission/prompt/Human/currentness changes with the proven supported downstream scope and retained API/replay evidence; the final authorized unit activates the v2 source default only after complete paired qualification, retaining original recovery scope and PI refusal.
 - [x] A12: Phase 9 quality review and cleanup resolve the live guidance finding, preserve immutable history and supported compatibility, and leave code, API/process descriptions, prompts, gates and task records consistent; no unresolved material finding remains in the qualified scope.
+- [x] A13: Researcher-reviewed batch4 proposal pairs reason-led admission, risk sources, actual prompts/consumers, fresh/history identity and B4-01–08 verification; production changes remain separately authorized. Prior A1–A12 delivery does not qualify this new behavior.
+- [ ] A14: The authorized first unit qualifies strict occurrence/source linkage, native owner policy binding, new/legacy readers and immutable missing/drift/history behavior without changing current admission or A/PI boundaries.
