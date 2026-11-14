@@ -1,6 +1,6 @@
 # Phase 5C 价值复评就绪与最小补齐提案
 
-状态：**N7 已 Human-接受；N8 首轮真实产品检查返回有界复评，价值评估未通过，尚无 ValueAssessment/TopicPackage/promotion**。下述 HTTP 补齐是待用户选择的提案，未实施；现有候选仍 `ffb4d4b4`，named-local 仍 `a3d17f16`。
+状态：**N7 已 Human-接受；N8 首轮真实产品检查返回有界复评，价值评估未通过，尚无 ValueAssessment/TopicPackage/promotion**。下述最小 HTTP 补齐已获用户明确授权，开始实施；尚未通过离线验收；现有候选仍 `ffb4d4b4`，named-local 仍 `a3d17f16`。
 
 ## 当前结果
 
@@ -18,7 +18,7 @@
 4. 账户读取返回普通额度已满、`ordinaryUsageAllowed=false`，有 credits 及一次可用免费重置。未使用重置，也未把 credit 单位转换或宣称为美元。现有信息不能证明额外 CLI turns 落在本次 LLM $1 内，因此尚未调用。官方 [App Server 账户/额度接口](https://learn.chatgpt.com/docs/app-server#auth-endpoints) 说明这些只读字段和重置的独立消费动作；登录类型不能替代费用资格。
 5. `runtime.env` SHA-256 仍为 `4c211f0f4e5c2d0ce147b4129854975a7727a8040dce628d100d7a20a4f6072c`。HF $3 / LLM $1 未扩大；已有应用侧 LLM 报告 $0.00908427、来源保守预留 $0.15 均保持。无真实 HF Job、ResultAnalysis、CLI model turn、部署或开关变化。
 
-## 建议的最小补齐（待确认）
+## 已确认的最小补齐
 
 扩展已有 `/topic-selection/v1b/workflow-harness/nodes/{nodeId}/codex-assisted-invocations`，只加入 **N7 的 `n7_n8_debate_admission_review`** 支持变体，不泛化其他支持槽。
 

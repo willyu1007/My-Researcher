@@ -38,7 +38,7 @@
 | Phase 4 与真实验收的分工 | 等待统一 UI / 无 UI 的受控 API 验证先行 | Phase 4 用实际 HTTP 入口、隔离持久化后端与受控 provider；Phase 5 用真实 HF API 及 named-local 验收 | decided | User, 2026-11-03 | 同上，结合已确认的 Phase 4/5 真实运行分工 | 两阶段均不等待统一 UI；T-154 原供应商/部署验收仍由其唯一持有，受控结果不冒充真实科学证据。 |
 | Phase 4 后端/API 开工 | 仅规划 / 实施第四阶段 | 按调整后的 4A/4B/4C 实施并在验证通过后提交；不做 UI | decided | User, 2026-11-03 | 用户明确“开始实施 T-156 第四阶段，只做后端/API、固定写作交付和证据追溯，不做 UI，验证通过后提交” | Authorized boundary 更新为 through phase 4；不授权 Phase 5、真实费用或 named-local 部署。 |
 | Phase 5 验收路线与费用 | 就绪核对、配对部署、真实链路与恢复 | 独立 AG News 两格真实运行和一次显式解释；累计 HF $3 / LLM $1；Jobs 轮换暂缓 | decided | User, 2026-11-14，承接 2026-11-04 规划 | 用户授权真实综合验收，并确认费用、独立验收线及先做功能闭环 | T-154 保有原两项验收；具体 Human 接受、真实源及费用资格仍须满足，不以运行授权代替。 |
-| N8 有界复评入口 | 继续原 CLI 并先核定额度/credits；或最小暴露已有 N7 Codex-assisted support HTTP 桥 | 建议仅补齐 N7 debate-admission support，再离线验证/提交/重定候选；原有界评议与风险门保持 | proposed | User；会改变已固定 ffb4d4b4，尚未授权该补齐 | artifacts/phase5c-value-review-readiness.md：实际 T1/T3 loopback、HTTP 边界、额度核对与验收标准 | 当前不实施、不重置额度、不调用 CLI 模型；原 N7 接受不授予新候选或 promotion。 |
+| N8 有界复评入口 | 原 CLI 额度/credits / 最小已有 N7 Codex-assisted HTTP 桥 | 仅补齐 N7 debate-admission support；离线验证、提交、重定候选后继续原有界复评 | decided | User, 2026-11-14 | 明确“按最小方案补齐…离线验收通过后提交并重新固定候选，再继续 N8 有界复评” | HF $3 / LLM $1；补齐期间不部署、不启用开关、不提交真实作业；Human 与风险门保持。 |
 | 原生输出约束与候选 | 延用 a3 / 最小隔离补齐后重固定 | 默认 ResultAnalysis max_output_tokens=8192、标准计费档；实际冻结输入/报价/剩余额度核对，保留 once fence | decided | User, 2026-11-14 | 用户明确“同意最小补齐并重新固定候选”；隔离后续候选已固定为 ffb4d4b4 | 原生约束离线通过；真实输入费用资格与 paired deployment 未通过，不能借其他模型选项放行。 |
 
 ### Assumptions
@@ -157,7 +157,7 @@
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: through phase 5 real integrated acceptance, HF $3 / LLM $1 total; a3d17f16 remains deployed
+- Authorized boundary: through phase 5 real integrated acceptance plus the explicitly approved minimal N7 Codex-assisted HTTP bridge/offline verification/commit/re-pin; HF $3 / LLM $1 total; no deployment, switches or real jobs during the bridge unit; a3d17f16 remains deployed
 - [x] Decisions: 用户明确当前不做 UI、后续统一设计；T-156 按后端/API、固定交付和来源链收敛，真实运行/目标环境仍属 Phase 5。
 - [x] Design: 原 owner/回执与固定写作契约保持；用户确认最小 native 输出限制及费用预检，先在隔离 a3 基线验证再固定候选。实现与实际费用资格仍由本阶段检查证明。
 - [x] Route: 先做独立于研究源的最小费用补齐；再完成 AG News 的真实 Human/N7/PI 接受及 preparation，按实际 hosted gate 衔接 T-154 验收和本任务交付。缺源/缺费用资格时不产生真实提交。

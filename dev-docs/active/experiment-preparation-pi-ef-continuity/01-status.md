@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5 landscape, Need, N5 slice and exact N7 question/evaluation are Human-accepted. First native N8 assessment returned T1/T3 bounded-review loopback; value is not accepted. Its N7 support HTTP path needs the configured CLI, whose ordinary quota is exhausted and credit cost is not qualified. Candidate ffb4d4b4 is fixed; named-local still runs a3d17f16, capabilities off.
-- Next step: Align the concrete proposal in artifacts/phase5c-value-review-readiness.md: minimally expose the existing N7 Codex-assisted debate-admission support through the existing HTTP seam and re-pin after offline verification, or qualify the existing CLI quota/credit boundary first. The bridge is proposed, not implemented or authorized by the N7 acceptance. Then complete native N7 feedback readmission and N8 bounded review; keep promotion/PI/source-quality gates. HF $3 / LLM $1, reported $0.00908427 and held $0.15 reserve remain unchanged. No CLI model turn, HF Job, ResultAnalysis, deployment or switch change. Jobs rotation is deferred.
+- Current phase: Phase 5 N7 HTTP bridge implementation, explicitly approved. N7 remains Human-accepted; native N8 T1/T3 feedback is retained. Work is isolated from ffb4d4b4; named-local remains a3d17f16 with capabilities off.
+- Next step: Add the narrow N7 debate-admission Codex-assisted HTTP seam with a focused failing HTTP/native test, reuse the existing support runtime and recovery checks, validate offline and review before committing/re-pinning. Then resume the existing N8 bounded review at its native feedback boundary. HF $3 / LLM $1, reported $0.00908427 and held $0.15 reserve stay unchanged; no deployment, switches, real jobs or paid model requests during this bridge unit.
 - Blocker: none
 
 ## Done when
