@@ -1,6 +1,6 @@
-# Phase 5C 价值复评就绪与最小补齐提案
+# Phase 5C 价值复评就绪与 N7 HTTP 补齐
 
-状态：**N7 已 Human-接受；N8 首轮真实产品检查返回有界复评，价值评估未通过，尚无 ValueAssessment/TopicPackage/promotion**。下述最小 HTTP 补齐已获用户明确授权，开始实施；尚未通过离线验收；现有候选仍 `ffb4d4b4`，named-local 仍 `a3d17f16`。
+状态：**N7 已 Human-接受；N8 首轮真实产品检查返回有界复评，价值评估未通过，尚无 ValueAssessment/TopicPackage/promotion**。最小 HTTP 桥已完成离线验收并提交：实现 `820d228d`，兼容性收口 `adcdb4b5`；新唯一候选 `adcdb4b5512feab8d160bf36c135fba7b6bda4d1`，基于 `ffb4d4b4`。named-local 仍 `a3d17f16`；真实 N7 readmission/N8 复评未执行。
 
 ## 当前结果
 
@@ -39,3 +39,11 @@
 | 范围与费用 | 聚焦 HTTP/native 持久化用例、相关类型/契约检查通过；无新迁移、配置/Prompt、UI、真实 HF/LLM 请求。离线通过后提交/重定候选，保持累计上限。 |
 
 若选择继续原 CLI 路线，应先单独明确可用普通额度、重置是否使用，以及 credits 消耗是否属于本次 $1 和如何限额；当前未作这项授权或费用资格。两条路线都不能把 N8 的有界复评改成自动通过。
+
+## 离线收口与下一步
+
+- 只有原五个文件变化；无 UI、迁移、生产 Prompt/模型路由、开关和费用源变化。N7 runtime 深核验原反馈、候选/合同、问题、范围证据与原接受风险，拒绝跨 owner 或已漂移来源；支持回执本身不能绕过这些门。
+- 聚焦 HTTP 用例在内存与全 86 迁移的 PostgreSQL 17.7 一次性数据库均通过。覆盖 N4 兼容、N7/N8 product provenance、重建 app/client、并发精确重放零新效果、同 attempt 改响应/输入拒绝、非法槽/模式拒绝、原 N7 接受/风险不变；数据库写入故障证明中断后来源漂移拒绝、还原后同 Attempt 恢复。一次性数据库标记核对后已删除。
+- 后端类型检查通过；原 harness 单元 15 pass / 2 conditional skip；独立代码审查修复了 saved-support 来源漂移与风险保留问题，最终无未解决发现。四角色研究内容仍是当前 Codex 单作者，代码审查不构成独立科学评审。
+- 恢复限度：已完成精确回执可直接重放；尚未完成需重查来源；若 protected commit claim 已写、最终 trace 尚缺，保留原检查边界，不保证自动重试且不盲目补发。
+- 下一步先资格化候选的 capability-off 配对运行，再从原 `artifact_ref_766882ff…` 进行 N7 readmission 和原 N8 bounded 四角色链。保留 61.1111/confidence 0.65、原创性 5 与全部原触发原因；不得把受控测试算作真实复评。预算和既有 Human 门不变。

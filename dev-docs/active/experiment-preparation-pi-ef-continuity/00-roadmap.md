@@ -39,7 +39,7 @@
 | Phase 4 后端/API 开工 | 仅规划 / 实施第四阶段 | 按调整后的 4A/4B/4C 实施并在验证通过后提交；不做 UI | decided | User, 2026-11-03 | 用户明确“开始实施 T-156 第四阶段，只做后端/API、固定写作交付和证据追溯，不做 UI，验证通过后提交” | Authorized boundary 更新为 through phase 4；不授权 Phase 5、真实费用或 named-local 部署。 |
 | Phase 5 验收路线与费用 | 就绪核对、配对部署、真实链路与恢复 | 独立 AG News 两格真实运行和一次显式解释；累计 HF $3 / LLM $1；Jobs 轮换暂缓 | decided | User, 2026-11-14，承接 2026-11-04 规划 | 用户授权真实综合验收，并确认费用、独立验收线及先做功能闭环 | T-154 保有原两项验收；具体 Human 接受、真实源及费用资格仍须满足，不以运行授权代替。 |
 | N8 有界复评入口 | 原 CLI 额度/credits / 最小已有 N7 Codex-assisted HTTP 桥 | 仅补齐 N7 debate-admission support；离线验证、提交、重定候选后继续原有界复评 | decided | User, 2026-11-14 | 明确“按最小方案补齐…离线验收通过后提交并重新固定候选，再继续 N8 有界复评” | HF $3 / LLM $1；补齐期间不部署、不启用开关、不提交真实作业；Human 与风险门保持。 |
-| 原生输出约束与候选 | 延用 a3 / 最小隔离补齐后重固定 | 默认 ResultAnalysis max_output_tokens=8192、标准计费档；实际冻结输入/报价/剩余额度核对，保留 once fence | decided | User, 2026-11-14 | 用户明确“同意最小补齐并重新固定候选”；隔离后续候选已固定为 ffb4d4b4 | 原生约束离线通过；真实输入费用资格与 paired deployment 未通过，不能借其他模型选项放行。 |
+| 原生输出约束与候选 | 延用 a3 / 最小隔离补齐后重固定 | 默认 ResultAnalysis max_output_tokens=8192、标准计费档；实际冻结输入/报价/剩余额度核对，保留 once fence | decided | User, 2026-11-14 | 用户明确“同意最小补齐并重新固定候选”；原隔离候选 ffb4d4b4 已由本次 N7 桥候选 adcdb4b5 继承 | 原生约束离线通过；真实输入费用资格与 paired deployment 未通过，不能借其他模型选项放行。 |
 
 ### Assumptions
 
@@ -149,6 +149,7 @@
 - 5B — named-local 配对部署：取得目标环境变更授权后，确认 PostgreSQL 17.x、pgvector、数据库身份、备份和迁移状态。配对后端、shared/API、两项 receipt 迁移、运行配置、`.ai/llm` 和版本化模板，回读实际运行进程和加载配置。部署确认同时要求验证历史读取与关停边界。
 - 5C — 真实链路与恢复：真实综合验收已获授权；先建立独立 AG News 的真实来源/接受链及本任务的 continuity/preparation 输入，不等待 T-154 完成后才创建其必需来源。T-154 随后验证原供应商/Claim-Dossier 项；本任务消费其适用结果并完成固定 WritingEntryPacket，尽量复用同一条合格两格 Run 和一次显式 ResultAnalysis。首选在 HF Job 外部 ID 已落库、作业尚未结束时重启，恢复原 Attempt/Job；交付后重放原命令并核对 JSON/CSV 与实际调用计数。验收收口再同步 T-043。
 - 5C 解释费用前置 — `llm-acceptance-cost-bound`：a3d17f16 只有抽象 output_budget，没有传入原生输出 token 上限，不能证明本次累计 $1。用户已确认的最小补齐是在现有 OpenAI override 类型/schema/允许字段及 `.ai/llm/paper-implementation` 配置中支持明确 `max_output_tokens`，固定 8,192；不新建全局费用系统。以冻结输入的保守 token 上界、执行时报价和已发生 embedding 费用证明一次请求最坏成本低于剩余额度，保留现有一次发送 fence；未知报价/超界/歧义不发送或不补发。先审阅配置影响并固定新候选，再做离线 wire/拒绝核对及真实解释。原生约束已在隔离 a3 基线上通过离线验证并固定候选 `ffb4d4b4`：默认 ResultAnalysis 使用独立 named call，max_output_tokens=8192、service_tier=default；其他模型选项/PI 调用不获得此约束。gateway 与 once fence 不变。实际输入在 EF 合格结果封存后冻结，按当前报价和剩余额度核对后才发送 ResultAnalysis；该核对不前置到首个 HF Job。此项仍开放，不把输出上限或 fixture 当成 $1 整体验收；named-local 尚未切换。
+- N7 HTTP 补齐收口：候选 `adcdb4b5512feab8d160bf36c135fba7b6bda4d1`（`codex/t156-n7-support-http`，基于 `ffb4d4b4`）仅增加五个 N7 HTTP/测试/OpenAPI 文件；聚焦内存 HTTP、原生 PostgreSQL 恢复、类型检查与独立代码审查通过。无部署、开关、迁移、HF/LLM 请求。候选不包含 main 后续 T-157 的 N7 v2 改造；此处证据只适用于隔离候选，不推断已完成 main 整合或新政策验收。原生 N8 仍须消费原反馈与此候选的配对部署。
 - Dependencies: Phase 4 已通过。T-154 独立持有 `real-canary-acceptance` 和 `named-local-deploy-confirmation`，结果受候选变更影响时由 T-154 补证。共用部署窗口或底层记录时分别确认各项事实。T-156 的真实链从本次接受的设计绑定开始。环境变更、开关、HF 和 LLM 费用按各自授权执行。
 - Exit criteria: 两个 T-156 验收项均通过。固定交付的每个数字可回溯到合格 Result、协议和原始 HF 输出身份。重启、查询及重放保持原身份与交付，零新增外部调用或重复 canonical 证据。执行状态、协议资格和结论分别记录。负结果或不确定结果可通过链路验收，前提是原科学及写作门均满足。
 - Verification: `value-review-recovery`、`llm-acceptance-cost-bound`、`integrated-hf-preparation-to-writing`、`named-local-continuity-deploy-confirmation`，以及上述 T-154 依赖。
@@ -157,7 +158,7 @@
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: through phase 5 real integrated acceptance plus the explicitly approved minimal N7 Codex-assisted HTTP bridge/offline verification/commit/re-pin; HF $3 / LLM $1 total; no deployment, switches or real jobs during the bridge unit; a3d17f16 remains deployed
+- Authorized boundary: through phase 5 real integrated acceptance plus the explicitly approved minimal N7 Codex-assisted HTTP bridge/offline verification/commit/re-pin; HF $3 / LLM $1 total; no deployment, switches or real jobs during the bridge unit; bridge unit passed offline at adcdb4b5; a3d17f16 remains deployed
 - [x] Decisions: 用户明确当前不做 UI、后续统一设计；T-156 按后端/API、固定交付和来源链收敛，真实运行/目标环境仍属 Phase 5。
 - [x] Design: 原 owner/回执与固定写作契约保持；用户确认最小 native 输出限制及费用预检，先在隔离 a3 基线验证再固定候选。实现与实际费用资格仍由本阶段检查证明。
 - [x] Route: 先做独立于研究源的最小费用补齐；再完成 AG News 的真实 Human/N7/PI 接受及 preparation，按实际 hosted gate 衔接 T-154 验收和本任务交付。缺源/缺费用资格时不产生真实提交。

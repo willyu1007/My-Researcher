@@ -167,6 +167,14 @@ The user confirmed explicit interpretation activation and the one-request policy
 - HF capability/available-actions 与实际 intake 共用来源和 standing authorization 读取门；首次 submit 再查来源、Human 状态、模板与当前 revision，拒绝发生在凭据/provider 调用前并零额结算预留。已存在 batch/已关闭 Cycle 的历史重放、discovery-only 恢复和取消不受新效果门误伤。`prepare_only`、开关关闭及缺少预算均不产生隐式云执行。
 - GET 返回不可变接受事实、原生完成身份与本地诊断；自动科学 finalization 和 interpretation dispatch receipt 已在 Phase 3 实现，固定写作交付/完整 trace API 属 Phase 4，真实 API 综合验收属 Phase 5；桌面入口不属本任务。
 
+## N7 feedback HTTP bridge (isolated Phase 5 candidate)
+
+Candidate `adcdb4b5` extends the existing `codex-assisted-invocations` operation only for N7 `n7_n8_debate_admission_review` on `feedback_from_n8/gate_rejected`. The controller uses the existing workflow mutex. The service validates frozen feedback, original candidate/contract/question, scoped evidence and unchanged accepted risks, then the existing support runtime creates product/codex_assisted/runtime_verified support; the original N7 harness retains domain authority. No new workflow, Human decision, provider call, migration or config is introduced.
+
+Stable request and support receipts pin exact input/response bytes. Completed exact replay reuses the original effect; changed same-attempt content conflicts. A saved support receipt without completion must revalidate original sources before resuming. The original protected commit claim also covers this N7 lane: an interrupted claim without final trace stays at the existing inspection boundary, rather than blindly repeating an ambiguous commit. This is deliberately narrower than automatic recovery of every process crash.
+
+The candidate is retained on `codex/t156-n7-support-http`, independently of main's later T-157 N7 v2 work. Offline evidence does not qualify that integration or target deployment. Named-local is still a3d17f16 until paired qualification; original T-154 deployment/provider ownership is unchanged.
+
 ## Migration and operation
 
 - Phase 2 已实现准备组合入口与配对读取契约；新增 Prisma receipt migration、DB context 和默认关闭的 env contract。仅在独立一次性 PostgreSQL 验证，没有 apply 到 named-local、启用产品开关、修改生产 Prompt 或调用真实 provider；T-154 授权与验收 owner 保持不变。

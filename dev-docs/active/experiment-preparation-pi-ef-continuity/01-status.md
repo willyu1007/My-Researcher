@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5 N7 HTTP bridge implementation, explicitly approved. N7 remains Human-accepted; native N8 T1/T3 feedback is retained. Work is isolated from ffb4d4b4; named-local remains a3d17f16 with capabilities off.
-- Next step: Add the narrow N7 debate-admission Codex-assisted HTTP seam with a focused failing HTTP/native test, reuse the existing support runtime and recovery checks, validate offline and review before committing/re-pinning. Then resume the existing N8 bounded review at its native feedback boundary. HF $3 / LLM $1, reported $0.00908427 and held $0.15 reserve stay unchanged; no deployment, switches, real jobs or paid model requests during this bridge unit.
+- Current phase: Phase 5 N7 HTTP bridge passed offline and is committed at isolated candidate adcdb4b5. N7 remains Human-accepted; native N8 T1/T3 feedback is retained. Named-local remains a3d17f16 with capabilities off; live N7 readmission/N8 bounded recovery is not yet qualified.
+- Next step: Continue the authorized Phase 5 acceptance from the original feedback: qualify the capability-off paired candidate deployment, then exact N7 readmission and existing N8 bounded Codex-assisted review. Keep original scoring/risks and stop at returned source or Human gates. HF $3 / LLM $1, reported $0.00908427 and held $0.15 reserve stay unchanged; no real jobs or paid model requests were made during the completed bridge unit.
 - Blocker: none
 
 ## Done when
