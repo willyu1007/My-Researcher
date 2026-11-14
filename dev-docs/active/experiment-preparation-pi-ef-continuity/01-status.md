@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5 landscape, project-specific Need, N5 slice and exact N7 question/evaluation checkpoint are Human-accepted. Native v1b preparation retains original risks and corrected pre-value falsification. Value/feasibility and promotion/PI preparation remain next. Candidate ffb4d4b4 is fixed; named-local still runs a3d17f16 with capabilities off.
-- Next step: Prepare native N8 value/feasibility assessment against the accepted N7 contract; do not infer novelty, independent review, promotion, PI design or conclusions. Preserve original source-quality/readiness gates. Qualify ffb4d4b4 paired deployment/current-source recovery and exact preparation before T-154’s bounded HF path; qualify actual LLM input after EF results and before interpretation. HF $3 / LLM $1 remain cumulative caps; reported LLM usage is $0.00908427 and the $0.15 preparation reserve remains held. Jobs rotation is deferred.
+- Current phase: Phase 5 landscape, Need, N5 slice and exact N7 question/evaluation are Human-accepted. First native N8 assessment returned T1/T3 bounded-review loopback; value is not accepted. Its N7 support HTTP path needs the configured CLI, whose ordinary quota is exhausted and credit cost is not qualified. Candidate ffb4d4b4 is fixed; named-local still runs a3d17f16, capabilities off.
+- Next step: Align the concrete proposal in artifacts/phase5c-value-review-readiness.md: minimally expose the existing N7 Codex-assisted debate-admission support through the existing HTTP seam and re-pin after offline verification, or qualify the existing CLI quota/credit boundary first. The bridge is proposed, not implemented or authorized by the N7 acceptance. Then complete native N7 feedback readmission and N8 bounded review; keep promotion/PI/source-quality gates. HF $3 / LLM $1, reported $0.00908427 and held $0.15 reserve remain unchanged. No CLI model turn, HF Job, ResultAnalysis, deployment or switch change. Jobs rotation is deferred.
 - Blocker: none
 
 ## Done when

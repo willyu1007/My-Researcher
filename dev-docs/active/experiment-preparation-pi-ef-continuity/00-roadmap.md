@@ -38,6 +38,7 @@
 | Phase 4 与真实验收的分工 | 等待统一 UI / 无 UI 的受控 API 验证先行 | Phase 4 用实际 HTTP 入口、隔离持久化后端与受控 provider；Phase 5 用真实 HF API 及 named-local 验收 | decided | User, 2026-11-03 | 同上，结合已确认的 Phase 4/5 真实运行分工 | 两阶段均不等待统一 UI；T-154 原供应商/部署验收仍由其唯一持有，受控结果不冒充真实科学证据。 |
 | Phase 4 后端/API 开工 | 仅规划 / 实施第四阶段 | 按调整后的 4A/4B/4C 实施并在验证通过后提交；不做 UI | decided | User, 2026-11-03 | 用户明确“开始实施 T-156 第四阶段，只做后端/API、固定写作交付和证据追溯，不做 UI，验证通过后提交” | Authorized boundary 更新为 through phase 4；不授权 Phase 5、真实费用或 named-local 部署。 |
 | Phase 5 验收路线与费用 | 就绪核对、配对部署、真实链路与恢复 | 独立 AG News 两格真实运行和一次显式解释；累计 HF $3 / LLM $1；Jobs 轮换暂缓 | decided | User, 2026-11-14，承接 2026-11-04 规划 | 用户授权真实综合验收，并确认费用、独立验收线及先做功能闭环 | T-154 保有原两项验收；具体 Human 接受、真实源及费用资格仍须满足，不以运行授权代替。 |
+| N8 有界复评入口 | 继续原 CLI 并先核定额度/credits；或最小暴露已有 N7 Codex-assisted support HTTP 桥 | 建议仅补齐 N7 debate-admission support，再离线验证/提交/重定候选；原有界评议与风险门保持 | proposed | User；会改变已固定 ffb4d4b4，尚未授权该补齐 | artifacts/phase5c-value-review-readiness.md：实际 T1/T3 loopback、HTTP 边界、额度核对与验收标准 | 当前不实施、不重置额度、不调用 CLI 模型；原 N7 接受不授予新候选或 promotion。 |
 | 原生输出约束与候选 | 延用 a3 / 最小隔离补齐后重固定 | 默认 ResultAnalysis max_output_tokens=8192、标准计费档；实际冻结输入/报价/剩余额度核对，保留 once fence | decided | User, 2026-11-14 | 用户明确“同意最小补齐并重新固定候选”；隔离后续候选已固定为 ffb4d4b4 | 原生约束离线通过；真实输入费用资格与 paired deployment 未通过，不能借其他模型选项放行。 |
 
 ### Assumptions
@@ -150,7 +151,7 @@
 - 5C 解释费用前置 — `llm-acceptance-cost-bound`：a3d17f16 只有抽象 output_budget，没有传入原生输出 token 上限，不能证明本次累计 $1。用户已确认的最小补齐是在现有 OpenAI override 类型/schema/允许字段及 `.ai/llm/paper-implementation` 配置中支持明确 `max_output_tokens`，固定 8,192；不新建全局费用系统。以冻结输入的保守 token 上界、执行时报价和已发生 embedding 费用证明一次请求最坏成本低于剩余额度，保留现有一次发送 fence；未知报价/超界/歧义不发送或不补发。先审阅配置影响并固定新候选，再做离线 wire/拒绝核对及真实解释。原生约束已在隔离 a3 基线上通过离线验证并固定候选 `ffb4d4b4`：默认 ResultAnalysis 使用独立 named call，max_output_tokens=8192、service_tier=default；其他模型选项/PI 调用不获得此约束。gateway 与 once fence 不变。实际输入在 EF 合格结果封存后冻结，按当前报价和剩余额度核对后才发送 ResultAnalysis；该核对不前置到首个 HF Job。此项仍开放，不把输出上限或 fixture 当成 $1 整体验收；named-local 尚未切换。
 - Dependencies: Phase 4 已通过。T-154 独立持有 `real-canary-acceptance` 和 `named-local-deploy-confirmation`，结果受候选变更影响时由 T-154 补证。共用部署窗口或底层记录时分别确认各项事实。T-156 的真实链从本次接受的设计绑定开始。环境变更、开关、HF 和 LLM 费用按各自授权执行。
 - Exit criteria: 两个 T-156 验收项均通过。固定交付的每个数字可回溯到合格 Result、协议和原始 HF 输出身份。重启、查询及重放保持原身份与交付，零新增外部调用或重复 canonical 证据。执行状态、协议资格和结论分别记录。负结果或不确定结果可通过链路验收，前提是原科学及写作门均满足。
-- Verification: `llm-acceptance-cost-bound`、`integrated-hf-preparation-to-writing`、`named-local-continuity-deploy-confirmation`，以及上述 T-154 依赖。
+- Verification: `value-review-recovery`、`llm-acceptance-cost-bound`、`integrated-hf-preparation-to-writing`、`named-local-continuity-deploy-confirmation`，以及上述 T-154 依赖。
 - Recovery: 先关新增 intake；continuity 关闭会使尚未首次发送的 submit 在源门失败，不能把它视为可恢复暂停。已发送作业保留 control/background、必要科学封存、reader 和秘密引用，继续发现/取消/收集/结算与 relay，终态后再停止 worker。保留迁移和证据。
 
 ## Kickoff gate
@@ -176,4 +177,4 @@
 
 - Review: 检查用户路径、来源映射、跨事务恢复和费用/研究权威边界；只运行影响范围对应的检查。
 - Record update: 状态、当前阶段、架构、验证结果与基线、T-043/T-154 交换边界同步更新；历史未实现边界只有在实现并验证后才标注被取代。
-- Checkpoint: Phase 4 API delivery and the shared capability-off a3d17f16 deployment retain their recorded results. The user-approved native output limit passed offline at fixed candidate ffb4d4b4, still undeployed. The independent AG News landscape, Need, N5 slice and exact N7 question/evaluation are now Human-accepted, with partial literature coverage and all claim/risk limits retained. Native value/feasibility is next; promotion and accepted PI preparation still precede the bounded real path. No real HF/ResultAnalysis or capability enablement has occurred; actual-input LLM cost qualification follows qualified EF results. See verification.md and the exact review artifacts for current identities and decisive checks.
+- Checkpoint: Phase 4 API delivery and the shared capability-off a3d17f16 deployment retain their results. Fixed ffb4d4b4’s native output bound passed offline, still undeployed. Independent landscape, Need, N5 and N7 are Human-accepted. First N8 hit the original bounded-review loopback; its existing CLI support route has an unqualified credit-cost boundary. The narrowly scoped N7 HTTP bridge is a proposed decision only. Value/promotion/PI preparation, paired deployment/current-source recovery and real acceptance stay open; actual-input LLM cost qualification still follows qualified EF results. No HF/ResultAnalysis/CLI model turn or capability enablement occurred.
