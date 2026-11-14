@@ -1,3 +1,4 @@
+import { n7ActionReviewSourceFixture } from './test-fixtures/n7-question-review-v2.fixture.js';
 import assert from 'node:assert/strict';
 import { link, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -317,7 +318,8 @@ test('offline receipts are confined to the reviewed material, interface evidence
   }
 });
 
-test('confirmation result adoption requires a matching release and reconciled actual ledger', async () => {
+for (const version of ['legacy', 'v2'] as const) {
+test(`confirmation result adoption requires a matching release and reconciled actual ledger (${version})`, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'n7-adoption-'));
   try {
     const pin = async (name: string, value: string) => {
@@ -338,12 +340,14 @@ test('confirmation result adoption requires a matching release and reconciled ac
       evidence: { D2: await pin('materials', 'validated'), D3: await pin('accounting', 'cost policy'),
         D5: await pin('sampling', 'sample plan'), D6: plan },
     };
-    const n7Source = { contract: { ref_id: 'question', version_id: 'v3' }, confirmed_snapshot_hash: 'snapshot' };
+    const legacySource = emptyNativeSource({ contract: { ref_id: 'question', version_id: 'v3' }, confirmed_snapshot_hash: 'snapshot' });
+    const nativeSource = version === 'v2' ? n7ActionReviewSourceFixture(legacySource, {}) : legacySource;
+    const n7Source = { contract: nativeSource.contract, confirmed_snapshot_hash: nativeSource.confirmed_snapshot_hash };
     const frozenAt = '2026-11-05T10:00:00.000Z';
     let now = '2026-11-05T11:00:00.000Z';
     let approvedResult = '';
     const access = new N7OfflineAccessService(journal, {
-      resolve: async () => ({ sourceHash: 'source', frozenAt, n7Source: emptyNativeSource(n7Source) }),
+      resolve: async () => ({ sourceHash: 'source', frozenAt, n7Source: nativeSource }),
       verifyResultAdoption: async ({ result_sha256 }) => result_sha256 === approvedResult ? '2026-11-05T11:00:30.000Z' : null,
       now: () => now,
     });
@@ -406,6 +410,7 @@ test('confirmation result adoption requires a matching release and reconciled ac
     await rm(dir, { recursive: true, force: true });
   }
 });
+}
 
 test('managed history requires every pinned completion and rejects scope drift without opening materials', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'n7-history-completion-'));
@@ -443,7 +448,8 @@ test('managed history requires every pinned completion and rejects scope drift w
   }
 });
 
-test('a frozen native deferred item needs explicit mapping before managed measurement', async () => {
+for (const version of ['legacy', 'v2'] as const) {
+test(`a frozen native deferred item needs explicit mapping before managed measurement (${version})`, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'n7-native-mapping-'));
   try {
     const pin = async (name: string) => {
@@ -458,9 +464,11 @@ test('a frozen native deferred item needs explicit mapping before managed measur
       targets: { offline_measurement: [await pin('material')] },
       evidence: { D2: await pin('semantics'), D3: await pin('interface'), D4: await pin('batch-plan') },
     };
-    const nativeSource = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen',
+    const legacySource = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen',
       promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan',
       deferred: { open_dependencies: ['Freeze the material semantic checks'], known_gaps: [], dependency_risks: [], early_check_obligations: [] } };
+    const nativeSource = version === 'v2' ? n7ActionReviewSourceFixture(legacySource, {
+      open_dependencies: { category: 'D2', action: 'offline_measurement' } }) : legacySource;
     let approvedHash = digestN7Bytes(stableStringify(protocol));
     const access = new N7OfflineAccessService(journal, {
       resolve: async (_id, _protocolId, hash) => ({ sourceHash: 'source',
@@ -526,7 +534,9 @@ test('a frozen native deferred item needs explicit mapping before managed measur
       evidence: { ...protocol.evidence, D5: await pin('freeze'), D6: await pin('scoring') },
       deferred_mapping: { schema_version: 'n7_deferred_mapping@v1', catalogue_hash: catalogue.catalogue_hash,
         entries: [{ item_id: catalogue.items[0]!.item_id, disposition: 'deferred_spec',
-          rationale: 'This material report is also due before this confirmation partition.', bindings: [{ category: 'D2',
+          rationale: 'This material report is also due before this confirmation partition.', bindings: [...(version === 'v2' ? [{ category: 'D2' as const, action: 'offline_measurement' as const,
+            target_ref: { ref_type: 'n7_access_partition', ref_id: 'batch' },
+            required_evidence: [{ path: join(dir, 'item-review'), sha256: digestN7Bytes('item-review') }] }] : []), { category: 'D2',
             action: 'confirmation_data', target_ref: { ref_type: 'n7_access_partition', ref_id: 'confirmation' },
             required_evidence: [{ path: join(dir, 'confirmation-review'), sha256: digestN7Bytes('reviewed') }] }] }] },
     };
@@ -550,3 +560,4 @@ test('a frozen native deferred item needs explicit mapping before managed measur
     await rm(dir, { recursive: true, force: true });
   }
 });
+}

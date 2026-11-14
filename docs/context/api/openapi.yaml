@@ -4308,7 +4308,7 @@ paths:
     post:
       operationId: recordTopicSelectionResearchCheckpointDecision
       summary: Record an exact strict-human evidence or question checkpoint decision.
-      description: Question reviews must match the frozen owner policy and envelope. Staged native v2 supports non-advancing review and exact replay only. A structurally valid but incomplete v2 advancement review returns 422 N7_V2_REVIEW_INCOMPLETE; a complete review remains blocked with 409 N7_V2_PAIRING_PENDING. Current native default admission remains v1 until complete pairing; this route does not select a policy or release deferred obligations.
+      description: Question reviews must match the frozen owner policy, envelope and exact deferred intent. Production composition keeps current v1 admission. An isolated server v2 composition can review a freshly rematerialized action_review_required snapshot; each downstream action still needs its own evidence and approval. Old pairing_pending snapshots remain blocked even after complete review. Structurally valid but incomplete v2 advance returns 422 N7_V2_REVIEW_INCOMPLETE. No request can select the server policy or upgrade historical decisions.
       tags: [topic-selection-research]
       parameters:
         - $ref: '#/components/parameters/ResearchCheckpointId'
@@ -9689,7 +9689,9 @@ components:
         support_scope:
           const: phase8_a
         release_status:
-          const: pairing_pending
+          enum:
+          - pairing_pending
+          - action_review_required
         contract_ref:
           type: object
           additionalProperties: false
@@ -10997,7 +10999,8 @@ components:
                         minLength: 1
                         pattern: \S
                     oneOf:
-                    - properties:
+                    - type: object
+                      properties:
                         action:
                           const: queue_execution
                         category:
@@ -11006,7 +11009,8 @@ components:
                           - D2
                           - D3
                           - D4
-                    - properties:
+                    - type: object
+                      properties:
                         action:
                           const: offline_measurement
                         category:
@@ -11014,7 +11018,8 @@ components:
                           - D2
                           - D3
                           - D4
-                    - properties:
+                    - type: object
+                      properties:
                         action:
                           const: confirmation_data
                         category:
@@ -11023,7 +11028,8 @@ components:
                           - D3
                           - D5
                           - D6
-                    - properties:
+                    - type: object
+                      properties:
                         action:
                           const: confirmation_result
                         category:
@@ -11031,7 +11037,8 @@ components:
                           - D3
                           - D5
                           - D6
-                    - properties:
+                    - type: object
+                      properties:
                         action:
                           const: confirmation_result_adoption
                         category:
@@ -11039,7 +11046,8 @@ components:
                           - D3
                           - D5
                           - D6
-                    - properties:
+                    - type: object
+                      properties:
                         action:
                           const: claim_expansion
                         category:
@@ -23463,7 +23471,8 @@ components:
           - type: object
             required:
             - question_review
-      - required:
+      - type: object
+        required:
         - schema_version
         - question_review
         properties:

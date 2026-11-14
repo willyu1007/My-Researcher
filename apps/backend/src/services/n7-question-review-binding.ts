@@ -6,7 +6,7 @@ import {
 import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import { topicSelectionFunctionalRefSchema, topicSelectionRiskFindingRefs } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import { AppError } from '../errors/app-error.js';
-import { evaluatePreparedQuestionReviewV2, evaluateQuestionReviewIntentsV2, questionReviewHashV2 } from './topic-selection-question-review-v2.js';
+import { evaluatePreparedQuestionReviewV2, evaluateQuestionReviewIntentsV2, questionReviewHashV2, N7_QUESTION_REVIEW_CHECKS } from './topic-selection-question-review-v2.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
 
 const validBinding = new Ajv({ strict: false, removeAdditional: false, coerceTypes: false })
@@ -73,7 +73,8 @@ export function bindN7QuestionReview(input: {
     packet_payload: input.packet_payload, allowed_actions: [] }, input.review_payload);
   if (!review.review_ready) invalid();
   return validateN7QuestionReviewBinding({ schema_version: 'n7_question_review_binding@v2',
-    policy_version_id: TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2, support_scope: 'phase8_a', release_status: 'pairing_pending',
+    policy_version_id: TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2, support_scope: 'phase8_a',
+    release_status: input.packet_payload.review_release_status,
     contract_ref: input.contract_ref,
     checkpoint_ref: { ref_type: 'research_checkpoint', ref_id: input.checkpoint_id, title_card_id: input.title_card_id },
     decision_ref: decisionRef, confirmed_snapshot_hash: input.confirmed_snapshot_hash,
@@ -110,6 +111,11 @@ export function n7BoundPromotionInputHash(input: {
 
 export function assertN7ReviewActionAvailable(source: { schema_version?: string; question_review?: N7QuestionReviewBindingV2 }) {
   if (source.schema_version === 'n7_native_deferred_source@v2' || source.question_review) {
+    const binding = source.question_review;
+    if (!binding || !validBinding(binding)) invalid();
+    if (binding.review_hash !== questionReviewHashV2(binding.confirmed_snapshot_hash, binding.review_payload)
+      || !N7_QUESTION_REVIEW_CHECKS.every(check => binding.review_payload[check])) invalid();
+    if (binding.release_status === 'action_review_required') return;
     throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 v2 action requires complete consumer pairing.', {
       reason_code: 'N7_V2_PAIRING_PENDING',
     });

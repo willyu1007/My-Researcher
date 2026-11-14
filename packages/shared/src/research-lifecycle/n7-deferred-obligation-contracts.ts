@@ -71,7 +71,7 @@ export const n7NativeDeferredSourceSchema = {
   type: 'object', required: ['contract', 'confirmed_snapshot_hash', 'promotion_snapshot_hash', 'answerability_plan_id', 'deferred'],
   oneOf: [
     { not: { anyOf: [{ type: 'object', required: ['schema_version'] }, { type: 'object', required: ['question_review'] }] } },
-    { required: ['schema_version', 'question_review'], properties: { schema_version: { const: 'n7_native_deferred_source@v2' } } },
+    { type: 'object', required: ['schema_version', 'question_review'], properties: { schema_version: { const: 'n7_native_deferred_source@v2' } } },
   ],
   properties: {
     schema_version: { const: 'n7_native_deferred_source@v2' }, question_review: n7QuestionReviewBindingV2Schema,

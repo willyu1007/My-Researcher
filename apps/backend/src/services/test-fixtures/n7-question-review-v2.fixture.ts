@@ -5,9 +5,41 @@ import { InMemoryTopicSelectionControlPlaneRepository } from '../../repositories
 import { InMemoryTopicSelectionResearchCheckpointRepository } from '../../repositories/in-memory-topic-selection-research-checkpoint-repository.js';
 import { TopicSelectionControlPlaneService } from '../topic-selection-control-plane-service.js';
 import { TopicSelectionResearchCheckpointService } from '../topic-selection-research-checkpoint-service.js';
+import type { N7NativeDeferredSource, N7DeferredCategory, N7DeferredAction } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
+
+/** Controlled consumer carrier. Native issuance/Human decisions are qualified separately with the actual owner. */
+export function n7ActionReviewSourceFixture<T extends N7NativeDeferredSource>(source: T,
+  requirements: Partial<Record<'open_dependencies' | 'known_gaps' | 'dependency_risks',
+    { category: N7DeferredCategory; action: N7DeferredAction } | Array<{ category: N7DeferredCategory; action: N7DeferredAction }>>>) {
+  const f = n7QuestionReviewV2Fixture('action_review_required');
+  const ref = { ...f.ref, ref_id: source.contract.ref_id, version_id: source.contract.version_id };
+  const deferred = { open_dependencies: source.deferred.open_dependencies, known_gaps: source.deferred.known_gaps,
+    dependency_risks: source.deferred.dependency_risks };
+  const review: TopicSelectionTopicQuestionReviewPayloadV2 = { ...f.review,
+    deferred_item_reviews: (['open_dependencies', 'known_gaps', 'dependency_risks'] as const).flatMap(source_field =>
+      deferred[source_field].map((exact_text, source_index) => {
+        const rule = requirements[source_field];
+        const binding = Array.isArray(rule) ? rule[source_index] : rule;
+        const item = { source_field, source_index, exact_text, rationale: 'Controlled explicit Human classification.' };
+        return binding ? { ...item, disposition: 'deferred_spec' as const,
+          bindings: [{ ...binding, completion_evidence_description: 'Exact action-specific completion evidence.' }] }
+          : { ...item, disposition: 'research_unknown' as const };
+      })),
+  };
+  const payload = { ...f.frozen.payload.packet_payload, topic_question_contract_ref: ref,
+    answerability_plan: { ...f.plan, ...deferred, topic_question_contract_id: ref.ref_id }, deferred_source: deferred };
+  const confirmed_snapshot_hash = sha256Text(stableStringify(payload));
+  const question_review = bindN7QuestionReview({ title_card_id: ref.title_card_id, checkpoint_id: 'consumer-checkpoint',
+    contract_ref: ref, confirmed_snapshot_hash, policy_version_id: payload.policy_version_id,
+    decision_id: 'consumer-decision', decision_checkpoint_id: 'consumer-checkpoint', decision_title_card_id: ref.title_card_id,
+    actor_type: 'human', actor_id: 'controlled-reviewer', decision: 'advance',
+    decision_authority_ref: { ref_type: 'research_checkpoint_decision', ref_id: 'consumer-decision', title_card_id: ref.title_card_id },
+    review_payload: review, packet_payload: payload });
+  return { ...source, schema_version: 'n7_native_deferred_source@v2' as const, confirmed_snapshot_hash, question_review };
+}
 
 /** Controlled persisted-carrier fixture, not a production v2 writer or scientific confirmation. */
-export function n7QuestionReviewV2Fixture() {
+export function n7QuestionReviewV2Fixture(releaseStatus: 'pairing_pending' | 'action_review_required' = 'pairing_pending') {
   const ref = { ref_type: 'topic_question_contract', ref_id: 'question', title_card_id: 'title', version_id: 'v2' };
   const planRef = { ref_type: 'topic_question_answerability_plan', ref_id: 'plan', title_card_id: 'title' };
   const contract = { topic_question_contract_id: 'question', title_card_id: 'title', version: 'v2', topic_question_id: 'q',
@@ -24,7 +56,8 @@ export function n7QuestionReviewV2Fixture() {
     review_kind: 'question_contract', review_version: 'topic-selection-question-review@v2',
     relation_testability_reviewed: true, proxy_operationalized: true, confounds_reviewed: true,
     falsification_reviewed: true, claim_ceiling_reviewed: true, objections_reviewed: true,
-    deferred_obligations_reviewed: true, review_notes: ['Review intent only; execution remains blocked.'],
+    deferred_obligations_reviewed: true, review_notes: releaseStatus === 'pairing_pending'
+      ? ['Review intent only; execution remains blocked.'] : ['Controlled exact review; action-specific evidence remains due.'],
     deferred_item_reviews: [
       { source_field: 'open_dependencies', source_index: 0, exact_text: plan.open_dependencies[0]!,
         disposition: 'deferred_spec', rationale: 'Fix before queueing.', bindings: [
@@ -39,7 +72,7 @@ export function n7QuestionReviewV2Fixture() {
   const { topic_question_contract_id: _id, title_card_id: _title, version: _version, topic_question_id: _question,
     expected_claim, fallback_claim, max_claim_strength, claim_ceiling, prohibited_claims, ...semanticBasis } = contract;
   const payload = { schema_version: 'topic-selection-question-contract-packet@v2', policy_version_id: 'topic-selection-question-contract@v2',
-    review_version: 'topic-selection-question-review@v2', support_scope: 'phase8_a', review_release_status: 'pairing_pending',
+    review_version: 'topic-selection-question-review@v2', support_scope: 'phase8_a', review_release_status: releaseStatus,
     topic_question_contract_ref: ref, semantic_basis: semanticBasis,
     claim_boundary: { expected_claim, fallback_claim, max_claim_strength, claim_ceiling, prohibited_claims },
     policy_issue_codes: [], answerability_plan: plan,
@@ -86,8 +119,8 @@ export function n7QuestionReviewV2Fixture() {
 }
 
 /** Seed read-only compatibility history in memory; the production v2 writer is never called. */
-export async function n7QuestionReviewV2OwnerFixture() {
-  const f = n7QuestionReviewV2Fixture();
+export async function n7QuestionReviewV2OwnerFixture(releaseStatus: 'pairing_pending' | 'action_review_required' = 'pairing_pending') {
+  const f = n7QuestionReviewV2Fixture(releaseStatus);
   const checkpoints = new InMemoryTopicSelectionResearchCheckpointRepository();
   const plane = new TopicSelectionControlPlaneService(new InMemoryTopicSelectionControlPlaneRepository());
   const snapshot = await plane.compileInputSnapshot({ input_snapshot_id: 'v2-fixture-snapshot', title_card_id: 'title',
@@ -105,6 +138,15 @@ export async function n7QuestionReviewV2OwnerFixture() {
   };
   await checkpoints.replaceCurrentCheckpoint(record);
   const actor = { actor_type: 'human' as const, actor_id: 'researcher' };
+  const control = new TopicSelectionResearchCheckpointService(checkpoints, plane, releaseStatus === 'action_review_required'
+    ? { questionContractPolicy: 'topic-selection-question-contract@v2', idFactory: prefix =>
+      prefix === 'research_checkpoint_decision' ? 'decision' : `fixture-${prefix}` } : {});
+  if (releaseStatus === 'action_review_required') {
+    await control.recordDecision(record.research_checkpoint_id, { decision_key: 'v2-qualification-fixture', decision: 'advance',
+      actor, confirmed_snapshot_hash: record.target_snapshot_hash,
+      rationale: 'Controlled compatibility source; downstream evidence remains due.', review_payload: f.review });
+    return { ...f, checkpoints, control, plane };
+  }
   await checkpoints.createDecision({ checkpoint: { ...record, status: 'decided', decision_authority_ref: f.binding.decision_ref },
     decision: { research_checkpoint_decision_id: f.decision.id, decision_key: 'v2-imported-fixture', research_checkpoint_id: record.research_checkpoint_id,
       human_confirmed_decision_id: 'human-fixture', title_card_id: 'title', checkpoint_kind: 'question_contract',
@@ -114,6 +156,5 @@ export async function n7QuestionReviewV2OwnerFixture() {
     human_confirmed_decision: { human_confirmed_decision_id: 'human-fixture', title_card_id: 'title',
       target_ref: { ref_type: 'research_checkpoint', ref_id: record.research_checkpoint_id, title_card_id: 'title' },
       decision_type: 'confirm', actor, artifact_refs: [], resulting_authority_refs: [f.binding.decision_ref], created_at: now } });
-  const control = new TopicSelectionResearchCheckpointService(checkpoints, plane);
   return { ...f, checkpoints, control, plane };
 }

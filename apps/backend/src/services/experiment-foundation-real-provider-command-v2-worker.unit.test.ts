@@ -1,3 +1,4 @@
+import { n7ActionReviewSourceFixture } from './test-fixtures/n7-question-review-v2.fixture.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import Fastify from 'fastify';
@@ -316,12 +317,15 @@ test('a withdrawn preparation source refuses first submit before credentials and
 });
 
 
-test('native queue obligations cannot be skipped by an otherwise executable Run', async () => {
+for (const version of ['legacy', 'v2'] as const) {
+test(`native queue obligations cannot be skipped by an otherwise executable Run (${version})`, async () => {
   const confirmations = new InMemoryPaperImplementationHumanConfirmationRepository();
-  const source = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen',
+  const legacySource = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen',
     promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan', preparation_id: 'prep', preparation_source_hash: 'source',
     deferred: { open_dependencies: ['Review the exact execution configuration'], known_gaps: ['Freeze the applicable budget authority'],
       dependency_risks: ['Whether the scientific effect exists remains unknown'], early_check_obligations: [] } };
+  const source = version === 'v2' ? n7ActionReviewSourceFixture(legacySource, {
+    open_dependencies: { category: 'D1', action: 'queue_execution' }, known_gaps: { category: 'D3', action: 'queue_execution' } }) : legacySource;
   let sourceReads = 0;
   let nativeDrift = false;
   let withdrawn = false;
@@ -434,6 +438,7 @@ test('native queue obligations cannot be skipped by an otherwise executable Run'
   snapshot.native_review!.review.mapping.entries[0]!.rationale = 'Changed history';
   assert.throws(() => readN7QueueReceiptSnapshot(outcome, request.business_idempotency_key), /snapshot is invalid/);
 });
+}
 
 test('first submit refuses missing, drifted or wrong-scope queue acceptance before any provider access', async () => {
   const source = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen',
@@ -502,13 +507,16 @@ test('first submit refuses missing, drifted or wrong-scope queue acceptance befo
   }
 });
 
-test('native D2 and D4 queue duties require original managed evidence bound to the preparation', async () => {
+for (const version of ['legacy', 'v2'] as const) {
+test(`native D2 and D4 queue duties require original managed evidence bound to the preparation (${version})`, async () => {
   const dir = await mkdtemp(join(tmpdir(), 'n7-queue-evidence-'));
   try {
     const confirmations = new InMemoryPaperImplementationHumanConfirmationRepository();
-    const source = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen',
+    const legacySource = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen',
       promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan', preparation_id: 'prep', preparation_source_hash: 'source',
       deferred: { open_dependencies: ['Review exact materials', 'Review bounded batch'], known_gaps: [], dependency_risks: [], early_check_obligations: [] } };
+    const source = version === 'v2' ? n7ActionReviewSourceFixture(legacySource, { open_dependencies: [
+      { category: 'D2', action: 'offline_measurement' }, { category: 'D4', action: 'offline_measurement' } ] }) : legacySource;
     const catalogue = createN7DeferredCatalogue(source);
     const pin = async (name: string) => { const path = join(dir, name); await writeFile(path, name); return { path, sha256: digestN7Bytes(name) }; };
     const journal = join(dir, 'journal');
@@ -534,7 +542,9 @@ test('native D2 and D4 queue duties require original managed evidence bound to t
     const review: N7QueueDeferredReview = { confirmation_record_id: 'material-queue-review', mapping: {
       schema_version: 'n7_deferred_mapping@v1', catalogue_hash: catalogue.catalogue_hash,
       entries: catalogue.items.map((item, index) => ({ item_id: item.item_id, disposition: 'deferred_spec', rationale: 'Use the exact managed report at this Run.',
-        bindings: [{ category: index === 0 ? 'D2' : 'D4', action: 'queue_execution',
+        bindings: [...(version === 'v2' ? [{ category: index === 0 ? 'D2' as const : 'D4' as const,
+          action: 'offline_measurement' as const, target_ref: { ref_type: 'n7_access_partition', ref_id: 'batch' },
+          required_evidence: [index === 0 ? protocol.evidence.D2! : protocol.evidence.D4!] }] : []), { category: index === 0 ? 'D2' : 'D4', action: 'queue_execution',
           target_ref: { ref_type: 'experiment_run', ref_id: run.run_id, version_id: run.run_manifest_hash }, required_evidence_refs: [evidenceRef] }] })) } };
     const request = { business_idempotency_key: 'managed-evidence-queue', n7_deferred_review: review };
     const failedEvidence = (error: unknown) => error instanceof AppError && error.details?.reason_code === 'N7_DEFERRED_EVIDENCE_UNVERIFIED';
@@ -566,6 +576,7 @@ test('native D2 and D4 queue duties require original managed evidence bound to t
     assert.equal(harness.client.createCount, 0);
   } finally { await rm(dir, { recursive: true, force: true }); }
 });
+}
 
 test('hosted source binding is required before queueing and revalidated before the first submit', async () => {
   const n7Source = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen-question' };

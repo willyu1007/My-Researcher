@@ -13,7 +13,7 @@ import { sha256Text, stableStringify } from './literature-content-processing-uti
 
 const validateReview = new Ajv({ strict: false, removeAdditional: false, coerceTypes: false })
   .compile<TopicSelectionTopicQuestionReviewPayloadV2>(topicSelectionTopicQuestionReviewPayloadV2Schema);
-const checks = ['relation_testability_reviewed', 'proxy_operationalized', 'confounds_reviewed',
+export const N7_QUESTION_REVIEW_CHECKS = ['relation_testability_reviewed', 'proxy_operationalized', 'confounds_reviewed',
   'falsification_reviewed', 'claim_ceiling_reviewed', 'objections_reviewed', 'deferred_obligations_reviewed'] as const;
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -33,7 +33,8 @@ export function evaluatePreparedQuestionReviewV2(prepared: MaterializeResearchCh
     || packet?.policy_version_id !== prepared.policy_version_id
     || packet.schema_version !== 'topic-selection-question-contract-packet@v2'
     || packet.review_version !== TOPIC_SELECTION_QUESTION_REVIEW_VERSION_V2
-    || packet.support_scope !== 'phase8_a' || packet.review_release_status !== 'pairing_pending') {
+    || packet.support_scope !== 'phase8_a'
+    || (packet.review_release_status !== 'pairing_pending' && packet.review_release_status !== 'action_review_required')) {
     invalidSource('Question review version or policy does not match the prepared v2 snapshot.');
   }
   if (sha256Text(stableStringify(packet)) !== prepared.target_snapshot_hash) {
@@ -56,7 +57,8 @@ export function evaluatePreparedQuestionReviewV2(prepared: MaterializeResearchCh
   return { ...review, review_ready: issueCodes.length === 0, issue_codes: issueCodes,
     confirmed_snapshot_hash: prepared.target_snapshot_hash,
     review_hash: questionReviewHashV2(prepared.target_snapshot_hash, review.review_payload),
-    admission: 'blocked' as const, reason_code: 'N7_V2_PAIRING_PENDING' as const };
+    admission: packet.review_release_status === 'pairing_pending' ? 'blocked' as const : 'requires_owner_confirmation' as const,
+    reason_code: packet.review_release_status === 'pairing_pending' ? 'N7_V2_PAIRING_PENDING' as const : 'N7_V2_ACTION_REVIEW_REQUIRED' as const };
 }
 
 export function questionReviewHashV2(confirmed_snapshot_hash: string, review_payload: unknown): string {
@@ -100,7 +102,7 @@ export function evaluateQuestionReviewIntentsV2(source: unknown, value: unknown)
   });
   const unresolved = value.deferred_item_reviews.some(item => item.disposition === 'unresolved');
   const issueCodes = [
-    ...(!checks.every(check => value[check]) ? ['N7_HUMAN_REVIEW_INCOMPLETE'] : []),
+    ...(!N7_QUESTION_REVIEW_CHECKS.every(check => value[check]) ? ['N7_HUMAN_REVIEW_INCOMPLETE'] : []),
     ...(seen.size !== expected.length ? ['N7_DEFERRED_REVIEW_INCOMPLETE'] : []),
     ...(unresolved ? ['N7_DEFERRED_ITEM_UNRESOLVED'] : []),
   ];

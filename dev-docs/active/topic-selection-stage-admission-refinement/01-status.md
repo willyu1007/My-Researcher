@@ -5,9 +5,9 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 9 unit 3 implements staged owner-built native v2 pending/hold, exact Human source/intent validation, N8 pre-call currentness and 12 paired production prompt revisions. Unit2 is committed at cac77ea2; native default N7 still uses the current six-check v1 admission.
-- Next step: Present the verified V-n7-native-unit3 checkpoint, then qualify positive v2 downstream evidence/receipt combinations, release-state compatibility and the final owner-selected default/Human-advance migration. V-batch3-paired remains open.
-- Blocker: None within unit3. V2 advancement, N8/model context and downstream release remain pairing_pending. A local adoption stays supported; PI independent_confirmation remains blocked. No live DB/model/fee or default admission cutover is included.
+- Current phase: Phase 9 unit4 qualifies positive v2 native/Human/N8 and downstream evidence/receipt paths, both old pending rematerializations and exact historical replay. The v2 engine runs only in the isolated trusted qualification composition; the shipped app and default constructor remain v1. V-n7-precutover-unit4 passes.
+- Next step: Final cutover readiness and V-n7-default-cutover: qualify the shipped default and all fresh-approval versus original in-flight boundaries, including old pending/new-frontier and exact replay. Close V-batch3-paired before switching current admission. Unit4 does not authorize that switch by itself.
+- Blocker: None within unit4. The final shipped-default qualification remains open. Old pairing_pending stays blocked; action_review_required pins exact reviewed intent but leaves D1–D7 evidence/approval due at the actual owner. A stays supported and PI independent_confirmation stays blocked. No live DB/model/fee/build/UI/deployment call.
 
 ## Done when
 - [x] A1: One valid independent task identity and clear T-155 relationship exist; target-process rules have one maintained location.

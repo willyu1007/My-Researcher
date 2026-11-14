@@ -8,6 +8,28 @@ import { assertN7ReviewActionAvailable } from '../../services/n7-question-review
 import { questionReviewHashV2 } from '../../services/topic-selection-question-review-v2.js';
 import { verifyHostedPreparationSource } from '../../services/experiment-preparation-service.js';
 
+test('v2 qualification preparation preserves the full source through queue preparation verification', async () => {
+  const f = n7QuestionReviewV2Fixture('action_review_required');
+  const source = resolvePreparationN7Source(f.intake, f.promotion, f.checkpoint, f.decision, f.frozen);
+  assert.doesNotThrow(() => assertN7ReviewActionAvailable(source));
+  const receipt = { completed_branch_id: 'branch', completed_revision_id: 'revision', confirmation_record_id: 'approval',
+    branch_key: 'main', preview: { preview_hash: 'preview', source_hash: 'source' } };
+  const verified = await verifyHostedPreparationSource({ branchId: 'branch', revisionId: 'revision', binding: {
+    schema_version: 'preparation_binding@v1', preparation_id: 'preparation', confirmation_record_id: 'approval',
+    preview_hash: 'preview', source_hash: 'source', resolved_materials_hash: 'a'.repeat(64),
+  } }, async () => receipt, async () => { assertN7ReviewActionAvailable(source); return source; }, async () => 'revision');
+  assert.notEqual(typeof verified, 'boolean');
+  if (typeof verified === 'boolean') throw new Error('Expected the complete native source.');
+  assert.deepEqual(verified.question_review, f.binding);
+  assert.equal(verified.schema_version, 'n7_native_deferred_source@v2');
+  assert.equal(verified.preparation_id, 'preparation');
+  const incomplete = structuredClone(source);
+  assert.ok(incomplete.question_review);
+  incomplete.question_review.review_payload.deferred_obligations_reviewed = false;
+  incomplete.question_review.review_hash = questionReviewHashV2(incomplete.confirmed_snapshot_hash, incomplete.question_review.review_payload);
+  assert.throws(() => assertN7ReviewActionAvailable(incomplete), { details: { reason_code: 'N7_QUESTION_REVIEW_BINDING_INVALID' } });
+});
+
 test('v2 preparation source retains the promotion-pinned Human identity and exact deferred intents', () => {
   const f = n7QuestionReviewV2Fixture();
   const source = resolvePreparationN7Source(f.intake, f.promotion, f.checkpoint, f.decision, f.frozen);
@@ -31,7 +53,8 @@ test('the hosted preparation source gate refuses pairing-pending review before f
   assert.equal(revisionReads, 0);
 });
 
-test('v2 preparation refuses missing pins, policy/decision/scope drift and retrofitted promotion reviews', () => {
+for (const releaseStatus of ['pairing_pending', 'action_review_required'] as const) {
+test(`v2 preparation refuses missing pins, policy/decision/scope drift and retrofitted promotion reviews (${releaseStatus})`, () => {
   const cases: Array<[string, (f: ReturnType<typeof n7QuestionReviewV2Fixture>) => void]> = [
     ['missing pin', f => { f.promotion.checkDetails = []; }],
     ['legacy downgrade', f => { f.checkpoint.policyVersionId = 'workflow-v1'; }],
@@ -48,11 +71,12 @@ test('v2 preparation refuses missing pins, policy/decision/scope drift and retro
       f.binding.review_hash = questionReviewHashV2(f.binding.confirmed_snapshot_hash, f.binding.review_payload); }],
   ];
   for (const [name, mutate] of cases) {
-    const f = n7QuestionReviewV2Fixture(); mutate(f);
+    const f = n7QuestionReviewV2Fixture(releaseStatus); mutate(f);
     assert.throws(() => resolvePreparationN7Source(f.intake, f.promotion, f.checkpoint, f.decision, f.frozen),
       { details: { reason_code: 'PREPARATION_N7_SOURCE_INVALID' } }, name);
   }
 });
+}
 
 test('preparation requires the confirmed N7 source and hashes its frozen deferred obligations', () => {
   const ref = { ref_type: 'topic_question_contract', ref_id: 'question', title_card_id: 'title', version_id: 'v1' };

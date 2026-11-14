@@ -51,8 +51,23 @@ export function reviewN7DeferredMapping(catalogue: N7DeferredCatalogue, mapping:
   if (catalogue.schema_version === 'n7_deferred_catalogue@v2') {
     const { catalogue_hash, ...body } = catalogue;
     if (sha256Text(stableStringify(body)) !== catalogue_hash) return result('blocked', 'N7_DEFERRED_MAPPING_SOURCE_DRIFT');
+    const deferred: Record<'open_dependencies' | 'known_gaps' | 'dependency_risks', string[]> = {
+      open_dependencies: [], known_gaps: [], dependency_risks: [],
+    };
+    for (const item of catalogue.items) {
+      if (item.source_field === 'early_check_obligations') continue;
+      if (item.source_index !== deferred[item.source_field].length) return result('blocked', 'N7_DEFERRED_SOURCE_INVALID');
+      deferred[item.source_field].push(item.text);
+    }
+    try { validateN7QuestionReviewBinding(catalogue.question_review, { contract_ref: catalogue.source.contract,
+      confirmed_snapshot_hash: catalogue.source.confirmed_snapshot_hash, deferred }); }
+    catch (error) {
+      if (!(error instanceof AppError)) throw error;
+      return result('blocked', 'N7_DEFERRED_SOURCE_INVALID');
+    }
   }
-  const complete = () => catalogue.question_review ? pending('N7_V2_PAIRING_PENDING', []) : result('complete', 'N7_DEFERRED_MAPPING_COMPLETE');
+  const complete = () => catalogue.question_review?.release_status === 'pairing_pending'
+    ? pending('N7_V2_PAIRING_PENDING', []) : result('complete', 'N7_DEFERRED_MAPPING_COMPLETE');
   if (mapping === undefined && !catalogue.items.length) return complete();
   if (mapping === undefined) return pending('N7_DEFERRED_MAPPING_REQUIRED', catalogue.items.map((item) => item.item_id));
   if (!validMapping(mapping)) return result('blocked', 'N7_DEFERRED_MAPPING_INVALID');

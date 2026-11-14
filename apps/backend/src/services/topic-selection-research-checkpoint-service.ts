@@ -130,6 +130,8 @@ type IdFactory = (prefix: string) => string;
 type ServiceOptions = {
   idFactory?: IdFactory;
   now?: () => string;
+  /** Trusted server composition only; production keeps v1 until final paired cutover. */
+  questionContractPolicy?: 'topic-selection-question-contract@v1' | typeof TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2;
   arenaRepository?: Pick<TopicSelectionResearchArenaRepository, 'findCurrentSession'>;
   stageProjectionSources?: {
     questionRepository?: Pick<TopicSelectionV1bTopicQuestionRepository, 'findTopicQuestionContractById'>;
@@ -345,6 +347,7 @@ export class TopicSelectionResearchCheckpointService {
   private readonly now: () => string;
   private readonly arenaRepository: ServiceOptions['arenaRepository'];
   private readonly stageProjectionSources: ServiceOptions['stageProjectionSources'];
+  private readonly questionContractPolicy: NonNullable<ServiceOptions['questionContractPolicy']>;
 
   constructor(
     private readonly repository: TopicSelectionResearchCheckpointRepository,
@@ -355,6 +358,10 @@ export class TopicSelectionResearchCheckpointService {
     this.now = options.now ?? (() => new Date().toISOString());
     this.arenaRepository = options.arenaRepository;
     this.stageProjectionSources = options.stageProjectionSources;
+    this.questionContractPolicy = options.questionContractPolicy ?? 'topic-selection-question-contract@v1';
+    if (!['topic-selection-question-contract@v1', TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2].includes(this.questionContractPolicy)) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'Unsupported server question-contract policy.');
+    }
   }
 
   async materializeCheckpoint(
@@ -810,6 +817,21 @@ export class TopicSelectionResearchCheckpointService {
   async materializeQuestionContractCheckpoint(
     input: MaterializeQuestionContractCheckpointInput,
   ): Promise<TopicSelectionResearchCheckpointRecord> {
+    if (this.questionContractPolicy === TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2) {
+      const prepared = this.buildQuestionContractCheckpointV2(input, 'action_review_required');
+      const current = await this.repository.findCurrentCheckpoint(input.contract.title_card_id, 'question_contract');
+      if (current) {
+        const packet = await this.getPacket(current.research_checkpoint_id);
+        await this.questionSourceVersion(current, packet.packet_payload, packet.decision?.review_payload);
+      }
+      const result = await this.persistCheckpoint(prepared);
+      const latest = await this.repository.findCurrentCheckpoint(input.contract.title_card_id, 'question_contract');
+      if (!result.current_checkpoint_key || result.status === 'superseded'
+        || latest?.research_checkpoint_id !== result.research_checkpoint_id) {
+        throw new AppError(409, 'VERSION_CONFLICT', 'N7 qualification returned a superseded current source.');
+      }
+      return result;
+    }
     return this.materializeCheckpoint(this.questionContractCheckpointInput(input));
   }
 
@@ -841,6 +863,11 @@ export class TopicSelectionResearchCheckpointService {
   prepareQuestionContractCheckpointV2(
     input: MaterializeQuestionContractCheckpointInput,
   ): PreparedQuestionContractCheckpointV2 {
+    return this.buildQuestionContractCheckpointV2(input, 'pairing_pending');
+  }
+
+  private buildQuestionContractCheckpointV2(input: MaterializeQuestionContractCheckpointInput,
+    releaseStatus: 'pairing_pending' | 'action_review_required'): PreparedQuestionContractCheckpointV2 {
     const baseline = this.questionContractCheckpointInput(input);
     const { contract, candidate, question_frame: frame, answerability_plan: plan } = input;
     if (contract.answerability_plan_id !== plan.topic_question_answerability_plan_id
@@ -879,7 +906,7 @@ export class TopicSelectionResearchCheckpointService {
       policy_version_id: TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2,
       review_version: TOPIC_SELECTION_QUESTION_REVIEW_VERSION_V2,
       support_scope: 'phase8_a',
-      review_release_status: 'pairing_pending',
+      review_release_status: releaseStatus,
       workflow_policy_version: input.workflow_policy_version ?? null,
       semantic_basis: {
         main_question: contract.main_question,
@@ -908,12 +935,15 @@ export class TopicSelectionResearchCheckpointService {
       policy_issue_codes: issues,
       policy_issues: issues.map((code) => ({ code, message: this.questionPolicyIssueMessage(code),
         recommended_loopback: this.questionPolicyLoopback(code) })),
-      policy_note: 'Review a bounded testable question, not an established effect. Full consumer pairing is required before v2 advancement.',
+      policy_note: releaseStatus === 'pairing_pending'
+        ? 'Review a bounded testable question, not an established effect. Full consumer pairing is required before v2 advancement.'
+        : 'Review a bounded question and exact deferred intent; downstream actions require their own evidence and Human acceptance.',
     });
     return { ...baseline, policy_version_id: TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2,
       target_snapshot_hash: this.hash(packet), packet_payload: packet,
-      allowed_actions: ['loopback', 'reject', 'hold'],
-      required_action_refs: [...issues, 'N7_V2_PAIRING_PENDING'].map((code) =>
+      allowed_actions: releaseStatus === 'action_review_required' && issues.length === 0
+        ? ['advance', 'loopback', 'reject', 'hold'] : ['loopback', 'reject', 'hold'],
+      required_action_refs: [...issues, ...(releaseStatus === 'pairing_pending' ? ['N7_V2_PAIRING_PENDING'] : [])].map((code) =>
         this.requiredActionRef(contract.title_card_id, baseline.target_ref, code)) };
   }
 
@@ -929,7 +959,8 @@ export class TopicSelectionResearchCheckpointService {
     const version = await this.questionSourceVersion(checkpoint, packet.packet_payload, packet.decision?.review_payload);
     const workflow = packet.packet_payload.workflow_policy_version;
     const current = { ...input, workflow_policy_version: typeof workflow === 'string' ? workflow : undefined };
-    const expected = version === 'v2' ? this.prepareQuestionContractCheckpointV2(current)
+    const expected = version === 'v2' ? this.buildQuestionContractCheckpointV2(current,
+      packet.packet_payload.review_release_status === 'action_review_required' ? 'action_review_required' : 'pairing_pending')
       : this.questionContractCheckpointInput(current);
     if (this.hash(packet.packet_payload) !== checkpoint.target_snapshot_hash
       || this.questionReviewComparison(expected.packet_payload ?? {}) !== this.questionReviewComparison(packet.packet_payload)) {
@@ -990,6 +1021,11 @@ export class TopicSelectionResearchCheckpointService {
         throw new AppError(409, 'VERSION_CONFLICT', 'N7 review policy is unsupported.');
       }
       return null;
+    }
+    if (packet.packet_payload.review_release_status === 'action_review_required') {
+      const unavailable = this.questionPolicyUnavailableReason(checkpoint.policy_version_id, 'action_review_required');
+      if (unavailable) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 qualification requires paired server composition.',
+        { reason_code: unavailable });
     }
     const decision = packet.decision;
     if (checkpoint.status !== 'decided' || !checkpoint.current_checkpoint_key || checkpoint.provenance_class !== 'native'
@@ -2078,8 +2114,15 @@ export class TopicSelectionResearchCheckpointService {
     if (!checkpoint) {
       throw new AppError(409, 'GATE_CONSTRAINT_FAILED', `Current ${input.checkpoint_kind} checkpoint is required.`);
     }
+    let releaseStatus: unknown;
+    if (checkpoint.checkpoint_kind === 'question_contract' && checkpoint.policy_version_id === TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2
+      && this.questionContractPolicy === TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2) {
+      const packet = await this.getPacket(checkpoint.research_checkpoint_id);
+      await this.questionSourceVersion(checkpoint, packet.packet_payload, packet.decision?.review_payload);
+      releaseStatus = packet.packet_payload.review_release_status;
+    }
     const policyBlock = checkpoint.checkpoint_kind === 'question_contract'
-      ? this.questionPolicyUnavailableReason(checkpoint.policy_version_id) : null;
+      ? this.questionPolicyUnavailableReason(checkpoint.policy_version_id, releaseStatus) : null;
     if (policyBlock) {
       throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Question policy is unavailable before complete v2 pairing.', {
         reason_code: policyBlock,
@@ -2097,6 +2140,9 @@ export class TopicSelectionResearchCheckpointService {
     const localDecision = await this.repository.findDecisionByCheckpointId(checkpoint.research_checkpoint_id);
     if (localDecision && localDecision.decision !== 'advance') {
       throw new AppError(409, 'GATE_CONSTRAINT_FAILED', `Current ${input.checkpoint_kind} checkpoint decision is ${localDecision.decision}.`);
+    }
+    if (releaseStatus === 'action_review_required') {
+      await this.getQuestionReviewBinding(input.title_card_id, checkpoint.target_ref);
     }
     if (checkpoint.required_action_refs.length > 0) {
       throw new AppError(409, 'GATE_CONSTRAINT_FAILED', `Current ${input.checkpoint_kind} checkpoint has unresolved required actions.`);
@@ -3510,8 +3556,17 @@ export class TopicSelectionResearchCheckpointService {
       }
       const localDecision = await this.repository.findDecisionByCheckpointId(checkpoint.research_checkpoint_id);
       const predecessorRef = predecessor ? this.checkpointRef(predecessor) : null;
-      const questionPolicyBlock = kind === 'question_contract'
+      let questionPolicyBlock = kind === 'question_contract'
         ? this.questionPolicyUnavailableReason(checkpoint.policy_version_id) : null;
+      if (kind === 'question_contract' && checkpoint.policy_version_id === TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2
+        && this.questionContractPolicy === TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2) {
+        try { await this.assertTransitionAllowed({ title_card_id: titleCardId, checkpoint_kind: 'question_contract',
+          target_ref: topicQuestionContractRef }); questionPolicyBlock = null; }
+        catch (error) {
+          if (!(error instanceof AppError)) throw error;
+          questionPolicyBlock = typeof error.details?.reason_code === 'string' ? error.details.reason_code : 'N7_QUESTION_REVIEW_INVALID';
+        }
+      }
       const issueCodes = this.uniqueStrings([
         ...(questionPolicyBlock ? [questionPolicyBlock] : []),
         ...(checkpoint.provenance_class !== 'native' ? ['NATIVE_REVIEW_REQUIRED'] : []),
@@ -3593,11 +3648,17 @@ export class TopicSelectionResearchCheckpointService {
               reason_code: 'N7_V2_REVIEW_INCOMPLETE', review_issue_codes: evaluation.issue_codes,
             });
           }
-          throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 v2 advancement requires complete consumer pairing.', {
-            reason_code: 'N7_V2_PAIRING_PENDING', review_issue_codes: evaluation.issue_codes,
+          const unavailable = this.questionPolicyUnavailableReason(checkpoint.policy_version_id, packet.packet_payload.review_release_status);
+          if (unavailable) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 v2 advancement requires complete consumer pairing.', {
+            reason_code: unavailable, review_issue_codes: evaluation.issue_codes,
           });
         }
         return;
+      }
+      if (input.decision === 'advance') {
+        const unavailable = this.questionPolicyUnavailableReason(checkpoint.policy_version_id);
+        if (unavailable) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Rematerialize the question under the current owner policy.',
+          { reason_code: unavailable });
       }
     }
     if (input.decision !== 'advance') return;
@@ -4624,11 +4685,15 @@ export class TopicSelectionResearchCheckpointService {
     return messages[code] ?? `Resolve question policy issue ${code}.`;
   }
 
-  private questionPolicyUnavailableReason(policy: string | null | undefined): string | null {
-    if (policy === TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2) return 'N7_V2_PAIRING_PENDING';
+  private questionPolicyUnavailableReason(policy: string | null | undefined, releaseStatus?: unknown): string | null {
+    if (policy === TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2) {
+      return this.questionContractPolicy === TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2
+        && releaseStatus === 'action_review_required' ? null : 'N7_V2_PAIRING_PENDING';
+    }
     if (policy?.startsWith('topic-selection-question-contract@') && policy !== 'topic-selection-question-contract@v1') {
       return 'N7_QUESTION_POLICY_UNSUPPORTED';
     }
+    if (this.questionContractPolicy === TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2) return 'N7_QUESTION_POLICY_REVIEW_REQUIRED';
     return null;
   }
 

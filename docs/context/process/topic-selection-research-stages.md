@@ -400,28 +400,26 @@ U01 的 `N7ConfirmationScoredResult@v1` 与 EF source-bound result/source manife
 
 **就绪结论：Phase 8 在 A 支持范围内闭环。** 质量复核修复 `dbb56f8a` 补齐保护文件硬链接与输入/结果别名拒绝，并修正 rejected Claim 的过度阻断；52 项相关消费者回归及独立复核通过。 A 决定记录于 `c58731bb`，实现 `ed5f4bf6` 已提交；53 项受控测试、共享/后端类型、配置/流程一致性及独立复核通过，既有 8 项 HTTP/OpenAPI 证据保持有效。13 项有界验收、6 项用途阻断，无待定入口；这不是给当前科研项目签发实际回执或确认研究效应。Phase 9 的 N7 prompt、人审和 currentness 配对仍是单独的后续阶段，本次选择 A 不自动赋予未支持路径任何资格。后续用户已授权 Phase 9 设计评审，评审及明确的实施放行前仍保持现行 N7 准入。
 
-### Phase 9 配对迁移——2026-11-14（原生审阅/N8/prompt 单元已实施，默认准入未切换）
+### Phase 9 配对迁移（候选组合已验证，生产默认未切换）
 
-**评审结论：可以形成一项有界配对实现，但当前还不能切换 N7 准入。** Phase 8 源码质量基线为 `dbb56f8a`，清理检查点为 `27dd21fb`。以下建议只细化既已接受的八项最低要求，不重判 N2-R/Q-F，不修改 N8/N9 分数规则、模型路由、DB schema 或桌面 UI。研究者已接受本节方案并授权先提交规划、再实施第一单元；完整配对验证通过前维持现行 N7。第一单元配对 v2 契约、七项人审、逐项延期审阅与版本规则，暂不切换原生 harness 的默认策略、生产 prompt 或下游来源。v2 能力在本单元只能准备/审阅，不能形成绕过完整配对的 advance 通道；不增加可由请求选择的生产 feature flag。
+**当前状态。** 生产 app 与构造器默认仍采用现行 v1 六项人审。v2 的八项最低内容、七项人审、逐项延期意图和来源/动作消费者，已在隔离的可信后端组装中通过正向配对回归；不引入新科学记录、审批种类、请求参数或环境开关。实际模型、真实研究决定、持久 DB 恢复、UI 和部署均未被资格化。证据与边界统一见 [T-157 verification](../../../dev-docs/active/topic-selection-stage-admission-refinement/verification.md) 的 V-n7-precutover-unit4。
 
-**第一单元实施结果。** 规划提交 `c63063a9` 后，已配对 shared/OpenAPI 的 v2 typed packet 与七项人审、逐项延期审阅以及严格版本规则。`prepareQuestionContractCheckpointV2`/`evaluateQuestionContractReviewV2` 只生成冻结准备及审阅就绪报告，不写 current head；原生 harness 保持现行契约物化。准备包逐字绑定语义、计划、原始风险、停止/重开及允许细化条款；问题/契约不一致或候选 blocked/not_answerable 时不能呈现为可审阅。延期按 field/index/exact text 核对，owner/deadline 从原 action policy 派生，证据描述不是完成回执。严格 HTTP union 拒绝混合/未知审阅字段；非推进 v2 兼容读回保留 hold 与精确重放，v2 写入、advance、导入记录的新 transition 和 promotion 都不能绕过配对完成门。受控证据及独立复核范围统一见 [T-157 verification](../../../dev-docs/active/topic-selection-stage-admission-refinement/verification.md) 的 V-n7-contract-unit1；实际模型、持久 DB 与完整 v2 下游链未被资格化。下一单元须贯通正式 review 身份及 N7 意图到 promotion/native catalogue/准备等实际 reader，再推进 prompt/default 切换；本次第一单元授权不包含后续实施。
+**同一契约的版本边界。** 可信服务组装选择问题策略，工作流标签只作冻结 provenance。旧 `pairing_pending` 仅可诊断/非推进审阅，不能改标签或复制布尔值升级。候选 v2 owner 重新物化为新的 `action_review_required` 快照，旧 legacy pending 与早期 v2 pending 都需要精确新 hash/人审；旧 completed 决定保留原身份、actor、理由、六项 payload 与哈希，只允许原范围精确读回/重放。`action_review_required` 表示问题及意图已可交给下一 owner，仍不是 D1–D7 完成回执、效应/新颖性证明或 PI 独立确认资格。
 
-**来源移交单元。** Unit1 实现为 `dcec3db5`。后续获授权的 unit2 将同一 v2 current checkpoint、Human decision/ref、review hash 与逐项原文意图绑定到 promotion 的既有 check_details JSON，并把该 pin 纳入 promotion hash；原上游 bundle/draft 不被改写。原生目录按 v2 来源冻结同一绑定及 item identity，禁止把既有人审延期规格降为研究未知或删掉必要 action/category。准备入口、目录读回和 promotion handoff 核对同一当前身份；混合版本、缺 pin、错范围、改原文或事后改审阅均拒绝，独立的摘要 ready 状态不能放行。待配对 v2 仍只支持诊断读回，handoff/模型上下文、准备与实际释放保持阻断。证据与限制统一见 T-157 verification 的 V-n7-source-unit2；后续原生物化/人审/N8/prompt 及最终发布不由本单元自动放行。
+**来源与动作。** 同一 Human decision/review hash 经 promotion 既有 check-details 与 promotion hash、原生目录及准备来源传递；queue 的规范化必须保留完整 v2 schema/review，入队、首次执行和历史回执不能退回 legacy 目录。实际动作继续核对当期证据、精确冻结、scope 与版本。N8 调用前比较当前领域正文和已审快照，数据库无序集合仅用于比较归一，不改旧哈希或原始 plan 顺序。A 支持范围保持，PI `independent_confirmation` 继续阻断。
 
-**原生审阅与 prompt 单元。** Unit2 已提交为 `cac77ea2`。后续获授权的 unit3 使用同一领域构造器和持久化路径形成原生 v2 pending/hold，但无新 HTTP 路由或可选发布开关；不替换已决定的 head，不返回已 superseded 的快照冒充当前物化，当前 v2 不能由通用/普通入口降回 legacy。两条原生 harness 分支将 workflow policy 单列为冻结 provenance，当前准入由 owner 固定为 v1。v2 人审在推进尝试中区分缺项与配对未完成，完整审阅仍不放行。N8 普通、assisted 与正文上下文入口在调用前比较当前领域正文、冻结 envelope 与精确 Human 决定；仅将数据库无序集合的返回顺序归一用于比较，保持原哈希和 plan 原始事项顺序。实际 12 个 prompt 及 catalog 版本已同步，输出/解析器、路由和数值门控未改变。受控证据及限制见 V-n7-native-unit3；最终 v2 默认、推进和正向下游回执仍待完整配对验证。
+#### 1. 当前 owner 与最终配对要求
 
-#### 1. 实际缺口与最小改动
+源码入口均以仓库根目录为基准。当前候选能力与生产默认是不同的验证范围；下表描述维护中的职责，不以候选回归替代最终默认切换。
 
-源码入口均以仓库根目录为基准；下表保留迁移所针对的原缺口及最终配对要求，当前已实施范围以上方各单元结果和任务证据为准，不代表最终发布。
-
-| 已核查事实 | 配对建议 | 保留边界 |
+| 当前 owner / 输入 | 配对职责 | 保留边界 |
 |---|---|---|
-| `topic-selection-research-checkpoint-service.ts::materializeQuestionContractCheckpoint` 以 approach、baseline、expected_claim 非空作 mechanism 检查，另查指标、比较、反证、claim ceiling 等 | 将首项改为“所声称关系有匹配的检验路径”的策略语义；把八项所依赖的原字段完整纳入冻结包，区分结构完整性与人审语义判断 | 三个字符串或模型说“可检验”不证明可识别；challenge refs、当前性、反证、边界及非 answerable 阻断保留 |
-| 当前 gate 并没有要求最终型号、精确样本或功效值；`n7CandidateAdmissionBlocker` 查的是资源、指标、基线、来源和 setting | 不删除不存在的约束；让明确的下游缺项进入受审延期，防止 prompt 要求虚构参数补齐 | 资源路径、主观察、关键比较、语义对象不能以“探索”推迟 |
-| N7 是机械物化，辅助模型只做分组、失败归纳和 N8 成本层级建议；N6 才生产问题与 answerability plan | 先配对 N6 普通/memory、Debate 与 refinement 的内容语义；N7 support 只改其真实职责内的表述 | `n7-n8-debate-admission-review` 不获得科学准入权，不改变 compact/deep 路由阈值 |
-| 两处 harness 物化都把工作流 `input.policy_version` 传给 N7 checkpoint；默认 `topic-selection-question-contract@v1` 不能代表全部历史记录 | 新写入由 question-checkpoint owner 固定选择 `topic-selection-question-contract@v2`，工作流版本单列为来源；拒绝请求自选旧策略进行新写入 | 不全局替换其他 checkpoint 的策略，不把未知历史工作流标签猜成兼容版本 |
-| checkpoint identity 已含 policy、完整 packet、source refs 和目标哈希；但当前 packet 未逐字绑定全部 frame 语义和原始 dependency_risks | v2 包绑定实际用于判断的 frame、主问题、plan 三组原始缺项、success criteria、边界/反证，以及策略与 A 支持范围；保留原有 identity 算法 | 不回算旧包；只存“已检查”的摘要不能替代输入。读回不能仅凭 current 标记证明内容仍匹配 |
-| `experiment-preparation-n7-source.ts` 校验冻结包/计划，但不读取 question-review policy 或逐项 N7 延期审阅 | 配对读回策略、决定与延期审阅；在 native 来源中携带可核对的审阅身份，向准备、入队/首次执行、离线及采用 owner 传递 | 哈希相同不授予新用途；PI 独立确认仍拒绝。不得仅在上游加版本标签 |
+| `topic-selection-research-checkpoint-service.ts` 的同一领域构造器和冻结记录 | v2 冻结八项来源，并审“所声称关系有匹配的检验路径”；普通/已审 refinement 分支均调用该 owner | 非空字符串不证明科学可识别性；challenge、当前性、反证、边界及不可回答仍阻断 |
+| 原生 frame、contract、candidate、plan | 对象/任务语义、主观察/证明、关键比较与有限资源路径必须明确；最终型号/样本/功效可留到对应行动 | 不删除原本不存在的规格门槛，不为满足字段编造资源或研究结果 |
+| N6 实际 draft / memory / Debate / refinement 及 N7 support | N6 生产候选和计划；N7 机械选择/物化；辅助模型只分组、归纳实际失败范围和建议 N8 成本层级 | support 不获得科学准入权，不补写缺失依据，不把研究未知当作已反证 |
+| 两个原生 N7 harness 分支 | 工作流版本独立传入 provenance；领域策略由可信服务组装决定。生产/default 仍 v1，隔离候选组装为 v2 | 请求不能选择旧策略降级，也不能把未知工作流标签当作审阅资格 |
+| 同一 checkpoint/decision/frozen JSON 与 v2 binding | 逐字绑定 frame/plan/raw risks、停止/重开、边界和精确七项/逐项 Human 意图 | 不重算旧包，不把旧六项 true 追认成新含义；旧 pending 须新审阅 |
+| promotion、准备、queue、managed、D7 的既有 owner | 传递同一当前审阅 pin/目录；按行动验证证据与冻结，返回原作用域回执并保存精确历史 | 共同哈希不授予新用途；新增 early checks 单列；PI 独立确认拒绝；新审批/旧在途边界仍须最终默认资格验证 |
 
 #### 2. 八项最低内容如何审，不要求完成研究结果
 
@@ -492,7 +490,7 @@ N6/N7/N8 的下列职责已在 unit3 配对实际模板、catalog 版本和受�
 
 #### 6. 验证计划与实施顺序
 
-以下均属 T-157。**当前受控结果以 V-n7-contract-unit1、V-n7-source-unit2、V-n7-native-unit3 为准；最终 v2 推进与发布仍未通过。** 通过确定性或 controlled reply 不等于真实模型行为；模型实测只有在需要该主张时才通过实际 owner 的权限/预算执行并保留正文与真实返回。
+以下均属 T-157；已通过的候选子项及尚欠的默认切换子项统一以任务 verification 为准。**候选组装的正向 v2/旧 pending/精确人审/历史与 A 动作回归已通过 V-n7-precutover-unit4；生产默认及新审批/旧在途切换仍未通过。** 通过确定性或 controlled reply 不等于真实模型行为；模型实测只有在需要该主张时才通过实际 owner 的权限/预算执行并保留正文与真实返回。
 
 | 验证项 | 行为与决定性证据 | 最早执行点 |
 |---|---|---|
@@ -502,11 +500,12 @@ N6/N7/N8 的下列职责已在 unit3 配对实际模板、catalog 版本和受�
 | V-n7-policy-replay | owner 固定 v2；两处 harness及直接领域入口无降级；旧决定精确重放，旧 pending 再物化，人审版本错配/未知版本拒绝；改 rationale/actor/审核内容冲突。单改 risk/plan/语义即不能沿用新动作批准 | v2持久读回和 Human intent/label 配对后；service与受控HTTP |
 | V-n7-producer-consumers | N6 普通/memory/Debate/refinement 实际加载的模板及版本一致，schema/parser/失败回流配对；N8 provider/assisted入口均在调用前拦截旧或漂移契约；上下文携带足够正文及限制，命令式输入不能夺权 | prompt与实际runtime配对后；保留 rendered boundary、controlled return和消费者结果 |
 | V-n7-a-scope | U01正向访问/采用保持；v2 Human通过仍不授权PI independent_confirmation；ordinary exploration、rejected历史Claim追踪、queue重试/首次提交、硬链接别名拒绝不退化；在途原批准只能原范围恢复，新批准不能走legacy降级 | 全部reader配对后；复用Phase8相关受控回归，补v2来源组合 |
+| V-n7-default-cutover | 实际生产组装固定 v2；新批准不能走 legacy，原在途仅可原范围恢复；全链版本、旧 pending 与精确历史配对 | 候选回归通过后、最终默认切换单元；在实际 owner 验证 |
 | V-batch3-paired | 前述实施项通过，shared/backend no-emit、LLM配置、matrix consistency、受控API、治理及独立代码评审收敛。新旧schema/currentness/prompt配对，文档不冒充已发布行为 | 最后一个配对单元；未通过前不切换生产N7 |
 
-建议实施次序：先写最低内容/新旧人审的代表红例并锁定 v2 payload 与 hash 语义；再接两条 N7 物化和 Human/intent；接 N8 调用前、promotion/准备、延期 source/动作 owner；最后配对实际 prompt/catalog 和完整消费者回归。每一可回退单元保留 verified commit，但切换生产默认必须等上述闭环，不能先改 prompt 或放开单个入口。本次不为草案创建临时测试、脚本、日志或生产 feature flag。
+剩余实施顺序：在同一候选实现上核验生产默认组装、两条原生分支及各行动 owner 的新审批/原在途边界；配对实际 API、版本和历史恢复，再完成最终回归与独立评审。每一可回退单元保留 verified commit；V-n7-default-cutover 与 V-batch3-paired 通过前不切换生产默认。已配对的 prompt/catalog 不单独授予准入，不增加生产 feature flag。
 
-**Readiness：契约/来源移交、原生待审能力、人审校验、N8 preflight 与实际 prompt 已实施；默认 v2 推进与发布未放行。** 后续须完成正向 v2 下游证据/回执组合、release-state 与历史兼容、两条原生默认分支及人审推进的完整资格验证；现行 N7 准入保持。V-batch3-paired 尚未通过，A 支持边界不扩大。
+**Readiness：候选 v2 的正向来源/证据/回执、两种旧 pending、人审/重放和两条原生分支已通过受控配对回归。** 后续 V-n7-default-cutover 统一验收实际生产默认、全链版本消费及新审批/原已批准在途边界，再关闭 V-batch3-paired。当前 app/default 与现行准入保持 v1；A 支持边界不扩大。
 
 ### 版本、重放与回滚（跨批次共同规则）
 

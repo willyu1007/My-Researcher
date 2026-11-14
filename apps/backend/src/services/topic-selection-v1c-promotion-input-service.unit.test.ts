@@ -453,6 +453,29 @@ test('superseded bundle persists superseded snapshot and rejects handoff', async
   );
 });
 
+test('exact v2 qualification review reaches promotion while keeping its full Human pin', async () => {
+  const f = await n7QuestionReviewV2OwnerFixture('action_review_required');
+  const base = makeBundle();
+  const pkg = makePackage({ title_card_id: 'title', topic_question_contract_id: f.ref.ref_id,
+    topic_question_contract_ref: f.ref, answerability_plan_ref: f.promotion.answerabilityPlanRef });
+  const source = makeBundle({ title_card_id: 'title', topic_question_contract_ref: f.ref,
+    package_snapshot: pkg,
+    answerability_plan_ref: f.promotion.answerabilityPlanRef,
+    package_draft_input_snapshot: { ...base.package_draft_input_snapshot,
+      topic_question_contract_ref: f.ref, answerability_plan_ref: f.promotion.answerabilityPlanRef,
+      question_contract: { ...base.package_draft_input_snapshot.question_contract, ...f.promotion.packageDraftInputSnapshot.question_contract },
+      answerability_plan: { ...base.package_draft_input_snapshot.answerability_plan, ...f.plan } } });
+  const { service } = makeSubject({ bundle: source, pkg, check: makeTraceCheck({ topic_question_contract_id: f.ref.ref_id,
+    topic_question_contract_ref: f.ref, answerability_plan_ref: f.promotion.answerabilityPlanRef }) }, f.control);
+  const snapshot = await service.createPromotionInputSnapshot({ v1b_to_v1c_input_bundle_id: source.v1b_to_v1c_input_bundle_id });
+  assert.equal(snapshot.closure_status, 'ready_for_gate', JSON.stringify(snapshot.check_details));
+  const binding = snapshot.check_details.find(item => item.check_key === 'n7_question_review')?.n7_question_review;
+  assert.deepEqual(binding, f.binding);
+  assert.equal((await service.getPromotionInputHandoff(snapshot.promotion_input_snapshot_id)).promotion_input_snapshot_id,
+    snapshot.promotion_input_snapshot_id);
+  assert.deepEqual(snapshot.source_bundle_snapshot, source);
+});
+
 test('current v2 review cannot hide frozen-envelope policy drift behind a recomputed hash', async () => {
   const f = await n7QuestionReviewV2OwnerFixture();
   assert.deepEqual(await f.control.getQuestionReviewBinding('title', f.ref), f.binding);

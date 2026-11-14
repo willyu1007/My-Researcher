@@ -4,6 +4,7 @@ import type { N7DeferredMapping, N7DeferredMappingEntry } from '@paper-engineeri
 import { createN7DeferredCatalogue, reviewN7DeferredMapping } from './n7-deferred-obligation-service.js';
 import { n7QuestionReviewV2Fixture } from './test-fixtures/n7-question-review-v2.fixture.js';
 import { resolvePreparationN7Source } from '../repositories/prisma/experiment-preparation-n7-source.js';
+import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
 
 const source = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_snapshot_hash: 'frozen',
   promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan',
@@ -12,8 +13,9 @@ const source = { contract: { ref_id: 'question', version_id: 'v2' }, confirmed_s
 const target = { ref_type: 'n7_access_partition', ref_id: 'batch' };
 const evidence = [{ path: '/review.json', sha256: 'a'.repeat(64) }];
 
-test('v2 catalogue binds the original review and prevents downstream intent downgrades', () => {
-  const f = n7QuestionReviewV2Fixture();
+for (const releaseStatus of ['pairing_pending', 'action_review_required'] as const) {
+test(`v2 catalogue binds the original review and prevents downstream intent downgrades (${releaseStatus})`, () => {
+  const f = n7QuestionReviewV2Fixture(releaseStatus);
   const native = resolvePreparationN7Source(f.intake, f.promotion, f.checkpoint, f.decision, f.frozen);
   const catalogue = createN7DeferredCatalogue(native);
   assert.equal(catalogue.schema_version, 'n7_deferred_catalogue@v2');
@@ -33,16 +35,23 @@ test('v2 catalogue binds the original review and prevents downstream intent down
           target_ref: binding.action === 'offline_measurement' ? target : { ref_type: 'future_action', ref_id: binding.action },
           required_evidence: evidence })) };
   }) };
-  assert.equal(reviewN7DeferredMapping(catalogue, complete, 'offline_measurement', target, 'preview').status, 'pending');
+  assert.equal(reviewN7DeferredMapping(catalogue, complete, 'offline_measurement', target, 'preview').status,
+    releaseStatus === 'pairing_pending' ? 'pending' : 'complete');
   const blocked = reviewN7DeferredMapping(catalogue, complete, 'offline_measurement', target, 'release');
-  assert.equal(blocked.status, 'blocked');
-  assert.equal(blocked.reason_code, 'N7_V2_PAIRING_PENDING');
+  assert.equal(blocked.status, releaseStatus === 'pairing_pending' ? 'blocked' : 'complete');
+  assert.equal(blocked.reason_code, releaseStatus === 'pairing_pending' ? 'N7_V2_PAIRING_PENDING' : 'N7_DEFERRED_MAPPING_COMPLETE');
   assert.equal(blocked.due_obligations.length, 1);
   assert.equal(blocked.due_obligations[0]?.category, 'D2');
   const changed = structuredClone(catalogue); changed.question_review!.review_payload.review_notes.push('Changed source.');
   assert.equal(reviewN7DeferredMapping(changed, complete, 'offline_measurement', target, 'release').reason_code,
     'N7_DEFERRED_MAPPING_SOURCE_DRIFT');
+  Object.assign(changed.question_review!, { release_status: 'unknown-release' });
+  const { catalogue_hash: _old, ...body } = changed;
+  changed.catalogue_hash = sha256Text(stableStringify(body));
+  assert.equal(reviewN7DeferredMapping(changed, undefined, 'offline_measurement', target, 'release').reason_code,
+    'N7_DEFERRED_SOURCE_INVALID');
 });
+}
 
 test('native catalogue preserves occurrences and frozen identity without changing the source', () => {
   const original = structuredClone(source);

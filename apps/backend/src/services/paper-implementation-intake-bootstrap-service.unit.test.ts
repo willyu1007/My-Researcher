@@ -29,8 +29,9 @@ import type {
 
 const NOW = '2026-05-20T00:00:00.000Z';
 
-test('topic context carries v2 intent and refuses missing pins or a relabelled legacy policy', async () => {
-  const f = await n7QuestionReviewV2OwnerFixture();
+for (const releaseStatus of ['pairing_pending', 'action_review_required'] as const) {
+test(`topic context carries v2 intent and refuses missing pins or a relabelled legacy policy (${releaseStatus})`, async () => {
+  const f = await n7QuestionReviewV2OwnerFixture(releaseStatus);
   const { service } = makeSubject();
   const admitted = await service.bootstrapProject({ paper_project_bridge_id: 'paper_project_bridge_001', bridge_payload_hash: 'bridge_payload_hash_001' });
   const intake = { ...admitted.intake_snapshot, title_card_id: 'title', topic_package_id: 'package', package_version: 'v1',
@@ -62,6 +63,7 @@ test('topic context carries v2 intent and refuses missing pins or a relabelled l
   assert.equal(downgraded.n7_deferred_catalogue, null);
   assert.equal(downgraded.n7_deferred_catalogue_reason_code, 'N7_QUESTION_REVIEW_BINDING_INVALID');
 });
+}
 
 test('topic context restores frozen prohibited claims without rewriting the admitted intake', async () => {
   const { service } = makeSubject();

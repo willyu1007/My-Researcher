@@ -1,3 +1,4 @@
+import { n7ActionReviewSourceFixture } from './test-fixtures/n7-question-review-v2.fixture.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
@@ -992,8 +993,12 @@ test('a bounded Claim does not require native claim-expansion closure', async ()
   assert.equal(claim.human_confirmation_required, false);
 });
 
-test('PI adoption refuses independent-confirmation use without a qualified bridge while preserving exploration', async () => {
-  const { service, resultClaimRepository } = await setup();
+for (const version of ['legacy', 'v2'] as const) {
+test(`PI adoption refuses independent-confirmation use without a qualified bridge while preserving exploration (${version})`, async () => {
+  const source = n7ActionReviewSourceFixture({ ...N7_SOURCE, promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan',
+    deferred: { open_dependencies: [], known_gaps: [], dependency_risks: [], early_check_obligations: [] } }, {});
+  const { service, resultClaimRepository } = await setup(undefined, undefined, undefined,
+    version === 'v2' ? async () => source : undefined, version === 'v2' ? async () => createN7DeferredCatalogue(source) : undefined);
   const request = validClaimRequest();
   request.boundary.evidence_use = 'independent_confirmation';
   await assert.rejects(service.createClaimCandidate(PROJECT_ID, request), (error) =>
@@ -1005,6 +1010,7 @@ test('PI adoption refuses independent-confirmation use without a qualified bridg
   const exploratory = await service.createClaimCandidate(PROJECT_ID, request);
   assert.equal(exploratory.claim_status, 'supported');
 });
+}
 
 test('dossier preserves rejected confirmation claims without adopting their unsupported purpose', async () => {
   const { service, resultClaimRepository, traceRepository } = await setup();
@@ -1034,10 +1040,14 @@ test('dossier preserves rejected confirmation claims without adopting their unsu
   assert.deepEqual(packet.packet_payload.admitted_claim_refs, request.claim_section.admitted_claim_refs);
 });
 
-test('D7 native obligations require explicit mapping, verified evidence and exact Human review before write', async () => {
-  const catalogue = createN7DeferredCatalogue({ ...N7_SOURCE, promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan',
+for (const version of ['legacy', 'v2'] as const) {
+test(`D7 native obligations require explicit mapping, verified evidence and exact Human review before write (${version})`, async () => {
+  const legacySource = { ...N7_SOURCE, promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan',
     deferred: { open_dependencies: ['Check evidence in the extended domain before expanding the claim'],
-      known_gaps: ['Whether the effect transfers further remains an open scientific question'], dependency_risks: [], early_check_obligations: [] } });
+      known_gaps: ['Whether the effect transfers further remains an open scientific question'], dependency_risks: [], early_check_obligations: [] } };
+  const source = version === 'v2' ? n7ActionReviewSourceFixture(legacySource, {
+    open_dependencies: { category: 'D7', action: 'claim_expansion' } }) : legacySource;
+  const catalogue = createN7DeferredCatalogue(source);
   let currentCatalogue = catalogue;
   let reads = 0;
   let race = false;
@@ -1105,6 +1115,7 @@ test('D7 native obligations require explicit mapping, verified evidence and exac
   assert.deepEqual((await service.getClaimCandidate(PROJECT_ID, request.claim_candidate_id)).obligation_receipts, claim.obligation_receipts);
   assert.equal(reads, readCount, 'History must not revalidate current native obligations.');
 });
+}
 
 test('D7 expansion requires exact Human approval of the expanded scope and versioned extension evidence', async () => {
   let drift = false;

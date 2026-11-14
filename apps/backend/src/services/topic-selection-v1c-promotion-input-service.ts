@@ -144,15 +144,19 @@ export class TopicSelectionV1cPromotionInputService {
         throw new AppError(409, 'VERSION_CONFLICT', 'Promotion N7 frozen review source has drifted.');
       }
       assertN7QuestionReviewDraft(packet.packet_payload, bundle.package_draft_input_snapshot.question_contract, plan);
-      evaluation.checkDetails.push({ check_key: 'n7_question_review', status: 'blocking',
-        message: 'N7 v2 review is frozen; complete consumer pairing is required before advancement.',
-        refs: [questionReview.checkpoint_ref, questionReview.decision_ref], required_actions: ['N7_V2_PAIRING_PENDING'],
+      const pending = questionReview.release_status === 'pairing_pending';
+      evaluation.checkDetails.push({ check_key: 'n7_question_review', status: pending ? 'blocking' : 'passed',
+        message: pending ? 'N7 v2 review is frozen; complete consumer pairing is required before advancement.'
+          : 'Exact N7 v2 Human intent is frozen; action-specific evidence remains due downstream.',
+        refs: [questionReview.checkpoint_ref, questionReview.decision_ref], required_actions: pending ? ['N7_V2_PAIRING_PENDING'] : [],
         n7_question_review: questionReview });
-      evaluation.closureStatus = 'blocked';
-      evaluation.stopConditionCode = 'N7_V2_PAIRING_PENDING';
-      evaluation.requiredActions.push('N7_V2_PAIRING_PENDING');
-      evaluation.blockers.push(this.issue('N7_V2_PAIRING_PENDING', 'Complete v2 consumer pairing before advancement.', 'blocking',
-        [questionReview.checkpoint_ref, questionReview.decision_ref]));
+      if (pending) {
+        evaluation.closureStatus = 'blocked';
+        evaluation.stopConditionCode = 'N7_V2_PAIRING_PENDING';
+        evaluation.requiredActions.push('N7_V2_PAIRING_PENDING');
+        evaluation.blockers.push(this.issue('N7_V2_PAIRING_PENDING', 'Complete v2 consumer pairing before advancement.', 'blocking',
+          [questionReview.checkpoint_ref, questionReview.decision_ref]));
+      }
     }
     const packageSnapshotHash = sha256Text(stableStringify(bundle.package_snapshot));
     const packageDraftInputSnapshotHash = sha256Text(stableStringify(bundle.package_draft_input_snapshot));

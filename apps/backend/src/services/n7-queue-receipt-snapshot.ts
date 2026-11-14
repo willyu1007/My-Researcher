@@ -18,9 +18,11 @@ const validateSource = new Ajv({ strict: false }).compile<N7QueueNativeSource>(n
 export function readN7QueueNativeSource(value: unknown): N7QueueNativeSource {
   if (!validateSource(value)) throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Frozen queue preparation source is missing.',
     { reason_code: 'N7_DEFERRED_SOURCE_INVALID' });
-  return structuredClone({ contract: value.contract, confirmed_snapshot_hash: value.confirmed_snapshot_hash,
+  const base = { contract: value.contract, confirmed_snapshot_hash: value.confirmed_snapshot_hash,
     promotion_snapshot_hash: value.promotion_snapshot_hash, answerability_plan_id: value.answerability_plan_id,
-    deferred: value.deferred, preparation_id: value.preparation_id, preparation_source_hash: value.preparation_source_hash });
+    deferred: value.deferred, preparation_id: value.preparation_id, preparation_source_hash: value.preparation_source_hash };
+  return structuredClone(value.schema_version === 'n7_native_deferred_source@v2'
+    ? { ...base, schema_version: value.schema_version, question_review: value.question_review } : base);
 }
 
 export function n7QueueAuthorizationRef(authorization: ExperimentFoundationExecutionAuthorizationV2) {

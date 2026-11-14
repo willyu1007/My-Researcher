@@ -13,13 +13,14 @@ import type {
 export const TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2 = 'topic-selection-question-contract@v2' as const;
 export const TOPIC_SELECTION_QUESTION_REVIEW_VERSION_V2 = 'topic-selection-question-review@v2' as const;
 export const TOPIC_SELECTION_QUESTION_DEFERRED_FIELDS = ['open_dependencies', 'known_gaps', 'dependency_risks'] as const;
+export type N7QuestionReviewReleaseStatus = 'pairing_pending' | 'action_review_required';
 export type TopicSelectionQuestionDeferredField = typeof TOPIC_SELECTION_QUESTION_DEFERRED_FIELDS[number];
 export interface TopicSelectionQuestionContractPacketV2 extends Record<string, unknown> {
   schema_version: 'topic-selection-question-contract-packet@v2';
   policy_version_id: typeof TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2;
   review_version: typeof TOPIC_SELECTION_QUESTION_REVIEW_VERSION_V2;
   support_scope: 'phase8_a';
-  review_release_status: 'pairing_pending';
+  review_release_status: N7QuestionReviewReleaseStatus;
   workflow_policy_version: string | null;
   semantic_basis: {
     main_question: string;
@@ -101,6 +102,7 @@ export const topicSelectionQuestionDeferredItemReviewSchema = {
             completion_evidence_description: questionReviewText,
           },
           oneOf: Object.entries(N7_DEFERRED_ACTION_POLICIES).map(([action, policy]) => ({
+            type: 'object',
             properties: { action: { const: action }, category: { enum: [...policy.categories] } },
           })),
         } },
@@ -134,7 +136,7 @@ export interface N7QuestionReviewBindingV2 {
   schema_version: 'n7_question_review_binding@v2';
   policy_version_id: typeof TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2;
   support_scope: 'phase8_a';
-  release_status: 'pairing_pending';
+  release_status: N7QuestionReviewReleaseStatus;
   contract_ref: TopicSelectionFunctionalRef;
   checkpoint_ref: TopicSelectionFunctionalRef;
   decision_ref: TopicSelectionFunctionalRef;
@@ -156,7 +158,7 @@ export const n7QuestionReviewBindingV2Schema = {
   properties: {
     schema_version: { const: 'n7_question_review_binding@v2' },
     policy_version_id: { const: TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2 },
-    support_scope: { const: 'phase8_a' }, release_status: { const: 'pairing_pending' },
+    support_scope: { const: 'phase8_a' }, release_status: { enum: ['pairing_pending', 'action_review_required'] },
     contract_ref: bindingRef('topic_question_contract', true),
     checkpoint_ref: bindingRef('research_checkpoint'), decision_ref: bindingRef('research_checkpoint_decision'),
     confirmed_snapshot_hash: { type: 'string', pattern: '^[a-f0-9]{64}$' },

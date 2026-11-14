@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import { createN7DeferredCatalogue } from './n7-deferred-obligation-service.js';
+import { N7OfflineAccessService, digestN7Bytes, readN7ManagedReceiptSnapshot } from './n7-offline-access-service.js';
+import type { N7DeferredMappingEntry } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
 import { createDefaultTopicSelectionContextPolicyProfileRegistry, TopicSelectionContextPolicyProfileRegistryService } from './topic-selection-context-policy-profile-registry-service.js';
 import test, { type TestContext } from 'node:test';
 import Fastify from 'fastify';
@@ -537,6 +540,7 @@ async function qualifyExactRefinement(
   n8Input: TopicSelectionV1bWorkflowHarnessRunRequest,
   runKey: string,
   overclaim: boolean,
+  controlled = false,
 ) {
   const fixtureN8Input = { ...n8Input, node_attempt_id: `qualification_${runKey}_refinement_trigger`,
     execution_spec: undefined, run_mode: 'acceptance' as const };
@@ -579,8 +583,7 @@ async function qualifyExactRefinement(
   const decision = await ctx.researchCheckpointService.recordDecision(checkpoint.research_checkpoint_id, {
     decision_key: `qualification_${runKey}_review_delta`, decision: 'loopback', actor: { actor_type: 'human', actor_id: 'isolated_qualification_fixture' },
     confirmed_snapshot_hash: checkpoint.target_snapshot_hash, rationale: 'Isolated Human fixture requests exact-delta review.',
-    review_payload: { review_kind: 'question_contract', mechanism_identifiable: true, proxy_operationalized: true, confounds_reviewed: true,
-      falsification_reviewed: true, claim_ceiling_reviewed: true, objections_reviewed: true, review_notes: ['Qualification fixture, not a real approval.'] },
+    review_payload: await questionReviewForCheckpoint(ctx, checkpoint),
     loopback_target: 'question_contract', loopback_refs: [refined.authority_ref],
   });
   const currentHandoff = (await ctx.controlPlane.getArtifactRef(refined.handoff_ref.ref_id))!.payload as unknown as TopicSelectionV1bWorkflowHarnessHandoff;
@@ -592,7 +595,7 @@ async function qualifyExactRefinement(
     dependency_risks: plan.dependency_risks, open_dependencies: plan.open_dependencies, known_gaps: plan.known_gaps, risk_notes: previous.risk_notes }, refinement);
   const checkpointRef = ref('research_checkpoint', checkpoint.research_checkpoint_id, TITLE_CARD_ID);
   const decisionRef = ref('research_checkpoint_decision', decision.research_checkpoint_decision_id, TITLE_CARD_ID);
-  const reviewed = request({ ...refinementRequest, node_attempt_id: `qualification_${runKey}_reviewed_delta`, run_mode: 'product',
+  const reviewed = request({ ...refinementRequest, node_attempt_id: `qualification_${runKey}_reviewed_delta`, run_mode: controlled ? 'acceptance' : 'product',
     frozen_input: { input_contract: 'N7ReviewedRefinement@v1', snapshot_kind: 'topic_question_candidate_set',
       source_refs: uniqueRefs([...refinementRequest.frozen_input.source_refs, ...currentHandoff.required_refs,
         refined.handoff_ref, refined.authority_ref, checkpointRef, decisionRef]),
@@ -613,7 +616,21 @@ async function qualifyExactRefinement(
     selected_research_slice_ref: active.selected_research_slice_ref, selected_research_slice_hash: active.selected_research_slice_hash,
     evidence_ceiling_refs: currentHandoff.required_refs, evidence_ceiling_hash: canonicalHash(currentHandoff.required_refs), source_refs: reviewed.frozen_input.source_refs,
   };
-  const debate = await runtime.runDebate({ request: reviewed, execution_mode: 'codex_cli', context });
+  const debate = await runtime.runDebate({ request: reviewed, execution_mode: controlled ? 'mocked_llm' : 'codex_cli', context,
+    ...(controlled ? { role_outputs: {
+      n6_refinement_delta_explorer: { codex_response: null, mocked_output: { fixture_id: 'v2-paired-refinement', output: {
+        schema_version: TOPIC_SELECTION_V1B_N6_REFINEMENT_DELTA_DEBATE_ROLE_OUTPUT_SCHEMA_VERSION,
+        role_slot: 'n6_refinement_delta_explorer', review_points: classification.changed_fields.map(field => ({ field,
+          statement: 'Controlled exact-delta review preserves the bounded claim and supplied evidence.' })) } } },
+      n6_refinement_delta_critic: { codex_response: null, mocked_output: { fixture_id: 'v2-paired-refinement', output: {
+        schema_version: TOPIC_SELECTION_V1B_N6_REFINEMENT_DELTA_DEBATE_ROLE_OUTPUT_SCHEMA_VERSION,
+        role_slot: 'n6_refinement_delta_critic', critic_findings: [] } } },
+      n6_refinement_delta_arbiter: { codex_response: null, mocked_output: { fixture_id: 'v2-paired-refinement', output: {
+        schema_version: TOPIC_SELECTION_V1B_N6_REFINEMENT_DELTA_DEBATE_ROLE_OUTPUT_SCHEMA_VERSION,
+        role_slot: 'n6_refinement_delta_arbiter', decision: 'admit_unchanged', findings: [],
+        summary: 'Controlled semantic acceptance; not scientific validation.' } } },
+    } } : {}),
+  });
   assert.ok(debate.status === 'completed' || debate.status === 'blocked', 'Qualification requires a terminal semantic review.');
   // A negative verdict and a binding failure share a gate code; prove the exact context first.
   const { refinement: _refinement, evidence_ceiling_refs: _ceilingRefs, source_refs: _sourceRefs, ...binding } = context;
@@ -881,7 +898,7 @@ test(`canonical N6/N7/N8 CLI composes ${generationMode}, triage=${triage}, recov
 });
 }
 
-function makeContext(options: { withRunnerDependencies?: boolean } = {}) {
+function makeContext(options: { withRunnerDependencies?: boolean; questionContractPolicy?: 'topic-selection-question-contract@v2' } = {}) {
   let sequence = 0;
   const idFactory = (prefix: string) => `${prefix}_${++sequence}`;
   const controlPlaneRepository = new InMemoryTopicSelectionControlPlaneRepository();
@@ -902,7 +919,7 @@ function makeContext(options: { withRunnerDependencies?: boolean } = {}) {
   const researchCheckpointService = new TopicSelectionResearchCheckpointService(
     researchCheckpointRepository,
     controlPlane,
-    { idFactory, now: () => NOW },
+    { idFactory, now: () => NOW, questionContractPolicy: options.questionContractPolicy },
   );
   const service = new TopicSelectionV1bWorkflowHarnessService(controlPlane, {
     idFactory,
@@ -2214,8 +2231,14 @@ async function confirmQuestionCheckpoint(
     actor: { actor_type: 'human', actor_id: 'unit_test_researcher' },
     confirmed_snapshot_hash: checkpoint.target_snapshot_hash,
     rationale: 'The researcher confirms the identifiable, operationalized, falsifiable, and bounded design.',
-    review_payload: {
-      review_kind: 'question_contract',
+    review_payload: await questionReviewForCheckpoint(ctx, checkpoint),
+  });
+}
+
+async function questionReviewForCheckpoint(ctx: Awaited<ReturnType<typeof seedHarnessV1aBundle>>,
+  checkpoint: { policy_version_id?: string | null; target_ref: TopicSelectionFunctionalRef }) {
+  if (checkpoint.policy_version_id !== 'topic-selection-question-contract@v2') return {
+      review_kind: 'question_contract' as const,
       mechanism_identifiable: true,
       proxy_operationalized: true,
       confounds_reviewed: true,
@@ -2223,8 +2246,20 @@ async function confirmQuestionCheckpoint(
       claim_ceiling_reviewed: true,
       objections_reviewed: true,
       review_notes: ['Qualified fixture confirmation for the exact N7 contract snapshot.'],
-    },
-  });
+    };
+  const plan = await ctx.topicQuestionRepository.findAnswerabilityPlanByContractId(checkpoint.target_ref.ref_id);
+  assert.ok(plan);
+  return { review_kind: 'question_contract' as const, review_version: 'topic-selection-question-review@v2' as const,
+    relation_testability_reviewed: true, proxy_operationalized: true, confounds_reviewed: true,
+    falsification_reviewed: true, claim_ceiling_reviewed: true, objections_reviewed: true, deferred_obligations_reviewed: true,
+    review_notes: ['Isolated exact review; actual action-specific evidence remains due.'],
+    deferred_item_reviews: (['open_dependencies', 'known_gaps', 'dependency_risks'] as const).flatMap(source_field =>
+      plan[source_field].map((exact_text, source_index) => ({ source_field, source_index, exact_text,
+        disposition: 'deferred_spec' as const, rationale: 'Complete the reviewed specification before queueing.',
+        bindings: [{ category: source_field === 'dependency_risks' ? 'D2' as const : 'D1' as const,
+          action: source_field === 'dependency_risks' ? 'offline_measurement' as const : 'queue_execution' as const,
+          completion_evidence_description: 'Frozen action-specific specification and execution bundle.' }] }))),
+  };
 }
 
 async function n7ToN8ProjectionRef(
@@ -2613,8 +2648,9 @@ async function seedHarnessV1aBundle(options: {
   acceptedRiskExpiresAt?: string | null;
   evidenceUnits?: TopicSelectionEvidenceUnitRecord[];
   needStatement?: string;
+  questionContractPolicy?: 'topic-selection-question-contract@v2';
 } = {}) {
-  const ctx = makeContext({ withRunnerDependencies: true });
+  const ctx = makeContext({ withRunnerDependencies: true, questionContractPolicy: options.questionContractPolicy });
   const literatureRefs = options.evidenceUnits ? uniqueRefs(options.evidenceUnits.map(unit => unit.literature_ref)) : [ref('literature_record', 'lit_1', TITLE_CARD_ID)];
   const qualification = Boolean(options.evidenceUnits);
   const priorArtStatus = qualification ? 'unknown' : 'no_strong_solution_found';
@@ -3257,6 +3293,9 @@ test('N8 accepts reordered repository rows but refuses changed row content and f
   await assert.rejects(ctx.researchCheckpointService.assertQuestionContractTransitionAllowed(source), /policy|scope/u);
   await assert.rejects(ctx.researchCheckpointService.materializeQuestionContractCheckpoint(source), /policy|scope/u);
   await assert.rejects(ctx.researchCheckpointService.materializeQuestionContractCheckpointV2(source), /policy|scope/u);
+  const candidateOwner = new TopicSelectionResearchCheckpointService(ctx.researchCheckpointRepository, ctx.controlPlane,
+    { questionContractPolicy: 'topic-selection-question-contract@v2' });
+  await assert.rejects(candidateOwner.materializeQuestionContractCheckpoint(source), /policy|scope/u);
 });
 
 test('native N7 keeps workflow provenance separate from the current owner review policy', async () => {
@@ -3339,6 +3378,165 @@ test('native v2 Human review reports incomplete intent before the pairing releas
     { ...decision, decision: 'hold', review_payload: { ...review, review_notes: ['Changed intent.'] } }), /replay|different|match/u);
 });
 
+test('v2 qualification composes native N7, exact Human, N8 and a source-bound managed receipt', async t => {
+  const ctx = await seedHarnessV1aBundle({ questionContractPolicy: 'topic-selection-question-contract@v2' });
+  const { n7, n8 } = await runReadyN8(ctx);
+  assert.ok(n7.authority_ref && n7.handoff_ref);
+  assert.ok(n8.authority_ref && n8.handoff_ref, JSON.stringify(n8));
+  const checkpoint = await ctx.researchCheckpointRepository.findCurrentCheckpoint(TITLE_CARD_ID, 'question_contract');
+  assert.equal(checkpoint?.policy_version_id, 'topic-selection-question-contract@v2');
+  assert.equal(checkpoint?.status, 'decided');
+  const binding = await ctx.researchCheckpointService.getQuestionReviewBinding(TITLE_CARD_ID, n7.authority_ref);
+  assert.equal(binding?.release_status, 'action_review_required');
+  assert.ok(binding?.review_payload.deferred_item_reviews.length);
+  assert.ok(binding && n7.authority_ref.version_id);
+  const input = await questionCheckpointInput(ctx, n7);
+  const source = { schema_version: 'n7_native_deferred_source@v2' as const,
+    contract: { ref_id: n7.authority_ref.ref_id, version_id: n7.authority_ref.version_id },
+    confirmed_snapshot_hash: binding.confirmed_snapshot_hash, question_review: binding,
+    promotion_snapshot_hash: sha256Text('controlled downstream preparation boundary'),
+    answerability_plan_id: input.answerability_plan.topic_question_answerability_plan_id,
+    deferred: { open_dependencies: input.answerability_plan.open_dependencies, known_gaps: input.answerability_plan.known_gaps,
+      dependency_risks: input.answerability_plan.dependency_risks, early_check_obligations: [] } };
+  const catalogue = createN7DeferredCatalogue(source);
+  const dir = mkdtempSync(join(tmpdir(), 'native-v2-receipt-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pin = (name: string) => { const path = join(dir, name); writeFileSync(path, name); return { path, sha256: digestN7Bytes(name) }; };
+  const journal = join(dir, 'journal'); writeFileSync(journal, '');
+  const proof = pin('controlled-material-review');
+  const entries = catalogue.items.map<N7DeferredMappingEntry>(item => {
+    const intent = binding.review_payload.deferred_item_reviews.find(review => review.source_field === item.source_field
+      && review.source_index === item.source_index);
+    assert.ok(intent && intent.disposition === 'deferred_spec');
+    return { item_id: item.item_id, disposition: 'deferred_spec', rationale: 'Preserve the exact native Human intent.',
+      bindings: intent.bindings.map(required => ({ category: required.category, action: required.action,
+        target_ref: required.action === 'offline_measurement' ? { ref_type: 'n7_access_partition', ref_id: 'batch' }
+          : { ref_type: 'future_action', ref_id: required.action }, required_evidence: [proof] })) };
+  });
+  const protocol = { protocol_id: 'native-v2-batch', preparation_id: 'controlled-preparation',
+    source_hash: sha256Text(stableStringify(source)), partition_id: 'batch',
+    targets: { offline_measurement: [pin('controlled-material')] }, evidence: { D2: proof, D3: proof, D4: proof },
+    deferred_mapping: { schema_version: 'n7_deferred_mapping@v1' as const, catalogue_hash: catalogue.catalogue_hash, entries } };
+  const reviewedProtocolHash = digestN7Bytes(stableStringify(protocol));
+  const managed = new N7OfflineAccessService(journal, { resolve: async (_preparation, _protocol, hash) => ({
+    sourceHash: protocol.source_hash, n7Source: source, frozenAt: hash === reviewedProtocolHash ? '2026-11-13T00:00:00Z' : null }),
+    now: () => '2026-11-14T00:00:00Z' });
+  const delivered = await managed.offlineMeasurement(protocol, 'release');
+  assert.equal(delivered.released, true);
+  assert.ok(delivered.receipts.every(receipt => receipt.status === 'accepted'));
+  const d2 = delivered.receipts.find(receipt => receipt.category === 'D2');
+  assert.equal(d2?.source?.confirmed_snapshot_hash, binding.confirmed_snapshot_hash);
+  assert.equal(d2?.native_catalogue_hash, catalogue.catalogue_hash);
+  assert.ok(d2?.native_obligation_ids?.length);
+  const history = delivered.recorded_obligation_receipt!;
+  assert.deepEqual(await readN7ManagedReceiptSnapshot(journal, protocol, history.receipt_ref.version_id!), history);
+});
+
+test('v2 qualification preserves the native reviewed-refinement branch and requires fresh exact review', async () => {
+  const ctx = await seedHarnessV1aBundle({ questionContractPolicy: 'topic-selection-question-contract@v2' });
+  const { n6, n7 } = await runReadyN7(ctx);
+  const n7Input = await n7Request(ctx, n6);
+  const n8Input = await n8Request(ctx, n7);
+  const runtime = new TopicSelectionV1bN6RefinementDeltaDebateRuntimeService(ctx.controlPlane);
+  const result = await qualifyExactRefinement(ctx, ctx.service, runtime, n7Input, n8Input, 'v2_pairing', false, true);
+  assert.ok(result.gate?.authority_ref);
+  const pending = await ctx.researchCheckpointRepository.findCurrentCheckpoint(TITLE_CARD_ID, 'question_contract');
+  assert.equal(pending?.policy_version_id, 'topic-selection-question-contract@v2');
+  assert.equal(pending?.status, 'pending');
+  await assert.rejects(ctx.researchCheckpointService.assertTransitionAllowed({ title_card_id: TITLE_CARD_ID,
+    checkpoint_kind: 'question_contract' }), /advance/u);
+  const nextInput = await n8Request(ctx, result.gate);
+  const next = await ctx.service.invokeNode({ ...nextInput,
+    semantic_artifacts: [await recordN8ValueDraftArtifact(ctx, nextInput, n8ValueDraft(nextInput))] });
+  assert.ok(next.authority_ref && next.handoff_ref, JSON.stringify(next));
+});
+
+test('v2 qualification preserves exact completed legacy Human replay without upgrading its review', async () => {
+  const ctx = await seedHarnessV1aBundle();
+  const { n7 } = await runReadyN7(ctx);
+  await n8Request(ctx, n7);
+  const prior = await ctx.researchCheckpointRepository.findCurrentCheckpoint(TITLE_CARD_ID, 'question_contract');
+  assert.ok(prior);
+  const before = await ctx.researchCheckpointService.getPacket(prior.research_checkpoint_id);
+  const old = before.decision;
+  assert.ok(old);
+  const replay = { decision_key: old.decision_key, decision: old.decision, actor: old.actor,
+    confirmed_snapshot_hash: old.confirmed_snapshot_hash, rationale: old.rationale, review_payload: old.review_payload };
+  const owner = new TopicSelectionResearchCheckpointService(ctx.researchCheckpointRepository, ctx.controlPlane,
+    { questionContractPolicy: 'topic-selection-question-contract@v2' });
+  const current = await owner.materializeQuestionContractCheckpoint(await questionCheckpointInput(ctx, n7));
+  assert.equal(current.status, 'pending');
+  assert.notEqual(current.target_snapshot_hash, prior.target_snapshot_hash);
+  assert.equal((await owner.recordDecision(prior.research_checkpoint_id, replay)).research_checkpoint_decision_id,
+    old.research_checkpoint_decision_id);
+  assert.deepEqual((await owner.getPacket(prior.research_checkpoint_id)).decision, old);
+  assert.equal((await owner.getCheckpoint(prior.research_checkpoint_id)).packet_hash, prior.packet_hash);
+  await assert.rejects(owner.recordDecision(current.research_checkpoint_id, { ...replay, decision_key: 'no-legacy-upgrade',
+    confirmed_snapshot_hash: current.target_snapshot_hash }), /review version.*policy/u);
+  await assert.rejects(owner.recordDecision(prior.research_checkpoint_id, { ...replay, rationale: 'A changed historical rationale.' }),
+    /different|replay|match/u);
+  await assert.rejects(owner.assertTransitionAllowed({ title_card_id: TITLE_CARD_ID, checkpoint_kind: 'question_contract' }), /advance/u);
+});
+
+for (const priorVersion of ['legacy', 'v2_pending'] as const) {
+test(`v2 qualification rematerializes old pending and binds a fresh exact Human decision without switching production (${priorVersion})`, async t => {
+  const ctx = await seedHarnessV1aBundle();
+  const { n7 } = await runReadyN7(ctx);
+  const input = await questionCheckpointInput(ctx, n7);
+  const prior = priorVersion === 'v2_pending' ? await ctx.researchCheckpointService.materializeQuestionContractCheckpointV2(input)
+    : await ctx.researchCheckpointRepository.findCurrentCheckpoint(TITLE_CARD_ID, 'question_contract');
+  assert.ok(prior);
+  const owner = new TopicSelectionResearchCheckpointService(ctx.researchCheckpointRepository, ctx.controlPlane,
+    { questionContractPolicy: 'topic-selection-question-contract@v2' });
+  const current = await owner.materializeQuestionContractCheckpoint(input);
+  assert.equal(current.policy_version_id, 'topic-selection-question-contract@v2');
+  assert.equal(current.status, 'pending');
+  assert.ok(current.allowed_actions.includes('advance'));
+  assert.notEqual(current.target_snapshot_hash, prior.target_snapshot_hash);
+  assert.equal((await owner.getCheckpoint(prior.research_checkpoint_id)).status, 'superseded');
+  const review = { review_kind: 'question_contract' as const, review_version: 'topic-selection-question-review@v2' as const,
+    relation_testability_reviewed: true, proxy_operationalized: true, confounds_reviewed: true,
+    falsification_reviewed: true, claim_ceiling_reviewed: true, objections_reviewed: true, deferred_obligations_reviewed: true,
+    review_notes: ['Controlled exact review, with downstream evidence still due.'],
+    deferred_item_reviews: (['open_dependencies', 'known_gaps', 'dependency_risks'] as const).flatMap(source_field =>
+      input.answerability_plan[source_field].map((exact_text, source_index) => ({ source_field, source_index, exact_text,
+        disposition: 'deferred_spec' as const, rationale: 'Complete before this controlled queue action.',
+        bindings: [{ category: 'D1' as const, action: 'queue_execution' as const,
+          completion_evidence_description: 'Frozen model and execution bundle.' }] }))),
+  };
+  const decision = { decision_key: 'v2-qualification-human', decision: 'advance' as const,
+    actor: { actor_type: 'human' as const, actor_id: 'qualification-researcher' }, confirmed_snapshot_hash: current.target_snapshot_hash,
+    rationale: 'Review the exact frozen question and deferred requirements.', review_payload: review };
+  await assert.rejects(owner.recordDecision(current.research_checkpoint_id,
+    { ...decision, confirmed_snapshot_hash: prior.target_snapshot_hash }), /snapshot.*stale/u);
+  await assert.rejects(owner.recordDecision(current.research_checkpoint_id,
+    { ...decision, review_payload: { ...review, deferred_item_reviews: [] } }),
+    error => error instanceof AppError && error.details?.reason_code === 'N7_V2_REVIEW_INCOMPLETE');
+  const app = Fastify({ logger: false });
+  t.after(() => app.close());
+  await registerTopicSelectionResearchCheckpointRoutes(app, new TopicSelectionResearchCheckpointController(owner));
+  const post = (payload: object) => app.inject({ method: 'POST',
+    url: `/topic-selection/checkpoints/${current.research_checkpoint_id}/decisions`, payload });
+  const response = await post(decision);
+  assert.equal(response.statusCode, 201, response.body);
+  const accepted = await owner.recordDecision(current.research_checkpoint_id, decision);
+  assert.equal(response.json().research_checkpoint_decision_id, accepted.research_checkpoint_decision_id);
+  assert.equal((await owner.assertQuestionContractTransitionAllowed(input)).research_checkpoint_id, current.research_checkpoint_id);
+  assert.equal((await owner.getQuestionReviewBinding(TITLE_CARD_ID, current.target_ref))?.release_status, 'action_review_required');
+  await assert.rejects(ctx.researchCheckpointService.assertTransitionAllowed({ title_card_id: TITLE_CARD_ID,
+    checkpoint_kind: 'question_contract' }), /pairing/u);
+  const next = await owner.materializeQuestionContractCheckpoint({ ...input, workflow_policy_version: 'next-workflow-source' });
+  assert.notEqual(next.target_snapshot_hash, current.target_snapshot_hash);
+  const replay = await post(decision);
+  assert.equal(replay.statusCode, 201, replay.body);
+  assert.equal(replay.json().research_checkpoint_decision_id, accepted.research_checkpoint_decision_id);
+  assert.equal((await owner.recordDecision(current.research_checkpoint_id, decision)).research_checkpoint_decision_id,
+    accepted.research_checkpoint_decision_id);
+  await assert.rejects(owner.recordDecision(current.research_checkpoint_id,
+    { ...decision, actor: { actor_type: 'human', actor_id: 'different-researcher' } }), /different|replay|match/u);
+});
+}
+
 test('v2 N7 preparation freezes the semantic basis without changing current admission', async () => {
   const ctx = await seedHarnessV1aBundle();
   const { n7 } = await runReadyN7(ctx);
@@ -3413,6 +3611,9 @@ test('v2 Human review binds every deferred occurrence and all seven checks witho
   };
   const evaluate = (value: unknown) => ctx.researchCheckpointService.evaluateQuestionContractReviewV2(prepared, value);
   const result = evaluate(review);
+  const wrongRelease = structuredClone(prepared);
+  Object.assign(wrongRelease.packet_payload, { review_release_status: ['action_review_required'] });
+  assert.throws(() => ctx.researchCheckpointService.evaluateQuestionContractReviewV2(wrongRelease, review), /version or policy/u);
   assert.equal(result.review_ready, true);
   assert.equal(result.admission, 'blocked');
   assert.equal(result.reason_code, 'N7_V2_PAIRING_PENDING');
