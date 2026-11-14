@@ -5,8 +5,8 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5B backup and isolated restore rehearsal passed on 2026-11-14. Target deployment remains open.
-- Next step: Obtain authorization for the four-migration named-local deployment of candidate a3d17f16 and the initial backend check with HF capabilities off. Recheck the target against the verified backup before migration. The writer file is verified locally and its runtime reference awaits configuration. Rotate the exposed Jobs credential before live use.
+- Current phase: Phase 5B named-local deployment of a3d17f16 passed with HF capabilities and background work off.
+- Next step: Align Phase 5C readiness before requesting execution authorization. Rotate the exposed Jobs token, finish pinned inputs/image and the spending envelope, and qualify the intended control/relay drain without resuming unrelated chargeable work. Real HF and LLM execution remain separately gated.
 - Blocker: none
 
 ## Done when

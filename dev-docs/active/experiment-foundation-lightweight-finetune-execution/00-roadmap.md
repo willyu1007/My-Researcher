@@ -122,8 +122,8 @@
 ### Phase 5 — Dual-token readiness and real acceptance
 - Outcome: The existing HF adapter uses separate Jobs and private Dataset credentials. A `cpu-basic` smoke proves the private code mount and exact result round trip, then the two-cell canary reaches Claim/Dossier inside the envelope.
 - 5A — Implement and verify credential routing offline. Keep the current Jobs credential lookup and add a separate, explicit named-local writer secret reference. Reuse the existing payload, volume pins and result paths. `hf-dual-token-offline` passed at `7c5fbcd5` before deployment.
-- 5B — Candidate `a3d17f16` and the four-migration scope are confirmed for planning. Follow the backup, restore rehearsal and rollback sequence in `verification.md`. Deployment and any capability enablement require separate authorization. Close `named-local-deploy-confirmation` after actual readback.
-- 5B prerequisite result — The user authorized backup and isolated restore rehearsal on 2026-11-14. `named-local-backup-restore` passed for the pre-deployment 82-migration schema. Target migration, configuration and backend startup remain outside that authorization.
+- 5B — Candidate `a3d17f16` was deployed under the user's explicit authorization for four migrations, dual token references, backend startup and historical reads. `named-local-deploy-confirmation` passed on 2026-11-14 with HF capabilities and background work off. The deployed source is isolated from the newer development checkout.
+- 5B prerequisite result — `named-local-backup-restore` passed for the pre-deployment 82-migration schema. Deployment then verified all 86 migrations, preserved historical domain data, and survived a graceful backend restart. The rollback archive remains available.
 - 5C (provisional) — With the approved spend envelope and pinned inputs, run the smoke and then the two-cell canary. Close `real-canary-acceptance`.
 - Recovery: A missing writer pauses a fresh submission before the durable create opportunity is consumed. Restoring the reference resumes the same intent under current authorization. An ambiguous send remains discovery-only. Existing Jobs controls remain available with the Jobs credential.
 - Dependency: T-156 consumes the applicable real acceptance and deployment evidence from this task. Its additional preparation-to-writing path has its own acceptance.
@@ -138,8 +138,8 @@
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: through phase 5A, plus Phase 5B backup and isolated restore rehearsal only
-- Phase 5A implementation and commit were explicitly authorized. Named-local deployment and real Jobs execution require separate authorization.
+- Authorized boundary: through phase 5B with HF capabilities and background work off
+- The user explicitly authorized candidate a3d17f16 deployment, all four migrations, token references, startup/history verification and task commits. Capability enablement, real HF jobs and real LLM calls require separate authorization.
 - [x] Decisions: provider, identity/billing, D1, D3, D4 and output store are decided.
 - [x] Design: transport contract, envelope enforcement, token handling and result location are settled in `02-architecture.md`.
 - [x] Route: Phases 2–5 connect the goal to completion and Phase 2 is executable with exit, verification and recovery criteria.
