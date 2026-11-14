@@ -1,10 +1,10 @@
 # Phase 5C 三篇来源质量 Human 审阅包
 
-状态：**等待用户明确确认；未发送质量确认**。这是来源质量的单独边界。实施方案的批准、先前 evidence_landscape/Need/N5/N7 接受，以及本轮 API 部署均不代替本次决定。
+状态：**用户已明确接受三篇来源质量及列明限制，三篇规范质量确认已发送并读回通过**。这是来源质量的单独边界。实施方案的批准、先前 evidence_landscape/Need/N5/N7 接受，以及本轮 API 部署均不代替本次决定。
 
 - 运行候选：`72dfaa7c0b4f6e4345691ddef05ac6228eba1223`。packet hash：`6ae91455e3ed7fa7442605fde04fec629cd338b39da1b265a0690bdfcd63735d`。
 - TitleCard：`title_card_a2d5cbd3-7b73-4fa1-8853-14941bc49cf1`；原 EvidenceMap：`evidence_map_2635d9bf-c799-4e3f-b2e0-be61c6239e90`。
-- 对三篇分别重复读取新规范 API，重启后回读一致。当前均为 `needs_review / quality_score=null / source=content_processing`，`review_current=null`，没有版本绑定 Human 质量记录。七个处理阶段仍均 SUCCEEDED；处理本身不授予质量背书。
+- 对三篇分别重复读取新规范 API，重启后回读一致。审阅前均为 `needs_review / quality_score=null / source=content_processing`，`review_current=null`。接受后已逐项变为 manual_review/high_confidence、score=null、review_current=true，原 assessment ID 与 source_hash 保持。七个处理阶段仍均 SUCCEEDED；处理本身不授予质量背书。
 - 本轮原文 document ID/checksum 与六个原 EvidenceUnit 的冻结来源逐一匹配；标题和 key-content digest 与上一轮回读一致。原 29 条 dossier 和六单元的已审阅内容未被替换。
 
 ## 本次精确决定
@@ -36,4 +36,14 @@
 | LIT-2515 | `8250f9a4d227f03ce59c29b9f7929d5da38c773fb6cb8afe8d2142d74d484b8a` | `e3bf90e1f9a16e1043d56e25b235c20db01a5a11fd7714b17bf0de5f7b2ef7c8` |
 | LIT-2516 | `40087f9914f362b0a72544112a9405c09089eea734f80f408e482706e3ba72ac` | `a0aad917c02c42b1f8829d4cad4c98c3a66ea001f21b1d7595ab2d2426848239` |
 
-只读回读：`GET /literature/{literatureId}/quality-review`。确认命令：同路径 `POST`，body 包含精确 expected_review_hash、Human actor/理由和 quality_score=null。服务端从规范化冻结请求生成审阅 ID，无需调用方制造 key。实际确认正文和完整上下文位于私有运行目录的 `state/phase5c/source-quality-human-prepared.json`，状态仍 `not_sent_waiting_for_human`；本页和准备文件不代替原生质量确认回执。
+只读回读：`GET /literature/{literatureId}/quality-review`。确认命令：同路径 `POST`，body 包含精确 expected_review_hash、Human actor/理由和 quality_score=null。服务端从规范化冻结请求生成审阅 ID，无需调用方制造 key。实际确认正文和完整上下文位于私有运行目录的 `state/phase5c/source-quality-human-prepared.json`，状态已为 `human_accepted_and_recorded`；原生回执位于同目录 `source-quality-human-confirmations.json`，本页不代替它。
+
+## 实际接受与后续阻塞
+
+用户明确回答“接受三篇来源质量及列明限制”。以下原生审阅身份均 HTTP 200 并回读通过，未生成伪造的研究 checkpoint 决定：
+
+- LIT-2514：`quality_review_d19d6c6669ec3217a108b1f992b8e527f7a38639b134987ab12c7bbc8f98e8e9`，score=null。
+- LIT-2515：`quality_review_74c8dbd92077dafe952cafd63d13b5076240c80fd14c675a7c3ea92a1180cbd4`，score=null。
+- LIT-2516：`quality_review_2165e2fa7e5ad0a52565b0502a9721c8caf65b82c18c21e42228e1936b5f7459`，score=null。
+
+随后原 N7 logical attempt 的不改体重试到达 quote-integrity 门，因旧 source_statement 概述与原文不逐字匹配而 422。三篇质量确认仍有效，不等于六个旧 EvidenceUnit 已合格；N8 有界复评尚未发送。详见 [引用字段核对与修正准备](phase5c-source-quote-integrity-review.md)。

@@ -5,9 +5,9 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 5 source-quality HTTP unit passed offline/review and is committed/deployed at isolated candidate 72dfaa7c with capabilities off. Startup, graceful restart/history and three read-only source contexts passed. All three sources are needs_review/null; exact Human packet 6ae91455 is prepared, not accepted. N7/N8 have not advanced.
-- Next step: Await the user's exact source-quality decision for the three frozen contexts (artifacts/phase5c-source-quality-human-review.md). The authorized implementation/deployment stopping point is reached. Do not POST quality confirmation, resume N7/N8, enable flags or call HF/LLM before the corresponding decision. Source/assessment drift requires a fresh packet. HF $3 / LLM $1, reported $0.00908427 and held $0.15 reserve remain unchanged.
-- Blocker: Existing QUALITY_NOT_ACTIVE remains until the actual Human source-quality confirmations; implementation approval has not activated or rated any source.
+- Current phase: Phase 5 candidate 72dfaa7c remains healthy/capability-off. The user accepted exact three-source quality packet 6ae91455; all three canonical confirmations/readbacks passed with high_confidence/manual_review, null scores and preserved assessment/source identities. Same frozen N7 retry then hit quote-integrity 422. Six old source_statement paraphrases fail native literal/normalized matching; N8 has not advanced.
+- Next step: Align versioned source-quote repair and its accepted-lineage/currentness consequences before creating a new EvidenceMap head (artifacts/phase5c-source-quote-integrity-review.md). Exact literal draft d9626393 is ready and structurally valid, not sent. Use existing APIs, preserve old evidence/decisions, then prepare any native-required Human re-review; do not overwrite old units or change frozen N7 payload. No code, deployment, switch or HF/LLM change is needed for the proposed data repair. Caps, reported $0.00908427 and held $0.15 reserve remain unchanged.
+- Blocker: Original six EvidenceUnit source_statement fields contain Codex paraphrases in a literal-source slot. Quality activation is complete; source-quote repair/affected Human lineage revalidation is still open.
 
 ## Done when
 - [x] A1: 已接受的 PI 设计、待检验 assertion、验证周期和具体 v2 WorkOrder 之间有经核对的来源与版本映射；人工设计与 LLM 提案均经过相同的接受边界。
