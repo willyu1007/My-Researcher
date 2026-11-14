@@ -120,7 +120,7 @@ export function assertN7ReviewActionAvailable(source: { schema_version?: string;
     if (binding.review_hash !== questionReviewHashV2(binding.confirmed_snapshot_hash, binding.review_payload)
       || !N7_QUESTION_REVIEW_CHECKS.every(check => binding.review_payload[check])) invalid();
     if (binding.release_status === 'action_review_required') return;
-    throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 v2 action requires complete consumer pairing.', {
+    throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Pairing-pending N7 snapshots cannot authorize actions; rematerialize through native N7 and complete exact Human review.', {
       reason_code: 'N7_V2_PAIRING_PENDING',
     });
   }

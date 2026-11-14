@@ -4309,7 +4309,7 @@ paths:
     post:
       operationId: recordTopicSelectionResearchCheckpointDecision
       summary: Record an exact strict-human evidence or question checkpoint decision.
-      description: Question reviews must match the frozen owner policy, envelope and exact deferred intent. The server default is v2 and requires a freshly rematerialized action_review_required snapshot with seven exact Human checks and complete original deferred-item intent; each downstream action still needs its own evidence and approval. Old pairing_pending snapshots remain blocked even after complete review. Structurally valid but incomplete v2 advance returns 422 N7_V2_REVIEW_INCOMPLETE. No request can select the server policy or upgrade historical decisions.
+      description: Question reviews must match the frozen owner policy, envelope and exact deferred intent. The server default is v2 and requires a freshly rematerialized action_review_required snapshot with seven exact Human checks and complete original deferred-item intent; each downstream action still needs its own evidence and approval. Old pairing_pending snapshots remain blocked even after complete review; recover through canonical native rematerialization and exact Human review of the new snapshot, not by repeating the completed migration. Structurally valid but incomplete v2 advance returns 422 N7_V2_REVIEW_INCOMPLETE. No request can select the server policy or upgrade historical decisions.
       tags: [topic-selection-research]
       parameters:
         - $ref: '#/components/parameters/ResearchCheckpointId'

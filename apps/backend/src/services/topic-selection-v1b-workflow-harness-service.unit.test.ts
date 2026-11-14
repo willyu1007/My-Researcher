@@ -3334,10 +3334,12 @@ test('native v2 N7 materializes an exact pending review without releasing advanc
     assumption_refs: [...input.assumption_refs].reverse(), boundary_refs: [...input.boundary_refs].reverse() }), /pairing/u);
   assert.equal((await ctx.researchCheckpointService.materializeQuestionContractCheckpointV2(input)).research_checkpoint_id,
     checkpoint.research_checkpoint_id);
-  await assert.rejects(ctx.researchCheckpointService.materializeQuestionContractCheckpoint(input), /downgrade|pairing/u);
+  await assert.rejects(ctx.researchCheckpointService.materializeQuestionContractCheckpoint(input),
+    error => error instanceof AppError && error.details?.reason_code === 'N7_V2_PAIRING_PENDING');
   await assert.rejects(ctx.researchCheckpointService.materializeCheckpoint({ title_card_id: TITLE_CARD_ID,
     checkpoint_kind: 'question_contract', target_ref: checkpoint.target_ref, target_snapshot_hash: 'f'.repeat(64),
-    policy_version_id: 'topic-selection-question-contract@v1', allowed_actions: ['advance'], packet_payload: {} }), /downgrade|pairing/u);
+    policy_version_id: 'topic-selection-question-contract@v1', allowed_actions: ['advance'], packet_payload: {} }),
+    error => error instanceof AppError && error.details?.reason_code === 'N7_V2_PAIRING_PENDING');
   const newer = await ctx.researchCheckpointService.materializeQuestionContractCheckpointV2({ ...input,
     answerability_plan: { ...input.answerability_plan, dependency_risks: ['A changed current review risk.'] } });
   await assert.rejects(ctx.researchCheckpointService.materializeQuestionContractCheckpointV2(input), /current|superseded/u);
@@ -3347,7 +3349,7 @@ test('native v2 N7 materializes an exact pending review without releasing advanc
     checkpoint_kind: 'question_contract', target_ref: checkpoint.target_ref }), /pairing/u);
 });
 
-test('native v2 Human review reports incomplete intent before the pairing release block and replays hold exactly', async () => {
+test('native v2 pending review explains exact rematerialization while preserving incomplete intent and hold replay', async () => {
   const ctx = await seedHarnessV1aBundle();
   const { n7 } = await runReadyN7(ctx);
   const input = await questionCheckpointInput(ctx, n7);
@@ -3369,7 +3371,8 @@ test('native v2 Human review reports incomplete intent before the pairing releas
     { ...decision, review_payload: { ...review, deferred_item_reviews: [] } }),
     error => error instanceof AppError && error.details?.reason_code === 'N7_V2_REVIEW_INCOMPLETE');
   await assert.rejects(ctx.researchCheckpointService.recordDecision(checkpoint.research_checkpoint_id, decision),
-    error => error instanceof AppError && error.details?.reason_code === 'N7_V2_PAIRING_PENDING');
+    error => error instanceof AppError && error.details?.reason_code === 'N7_V2_PAIRING_PENDING'
+      && /rematerializ/iu.test(error.message));
   const held = await ctx.researchCheckpointService.recordDecision(checkpoint.research_checkpoint_id, { ...decision, decision: 'hold' });
   assert.deepEqual(held.review_payload, review);
   assert.equal((await ctx.researchCheckpointService.recordDecision(checkpoint.research_checkpoint_id,
@@ -3552,7 +3555,8 @@ test('v2 N7 preparation freezes the semantic basis without changing current admi
   });
   assert.ok(!prepared.allowed_actions.includes('advance'));
   assert.deepEqual(await ctx.researchCheckpointService.listCheckpoints(TITLE_CARD_ID), before);
-  await assert.rejects(ctx.researchCheckpointService.materializeCheckpoint(prepared), /v2.*pairing/u);
+  await assert.rejects(ctx.researchCheckpointService.materializeCheckpoint(prepared),
+    error => error instanceof AppError && error.details?.reason_code === 'N7_V2_PAIRING_PENDING');
   await assert.rejects(ctx.researchCheckpointService.materializeCheckpoint({
     ...prepared, policy_version_id: 'workflow-v1', allowed_actions: ['advance'],
   }), /packet.*policy/u);

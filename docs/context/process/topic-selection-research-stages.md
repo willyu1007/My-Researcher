@@ -404,7 +404,7 @@ U01 的 `N7ConfirmationScoredResult@v1` 与 EF source-bound result/source manife
 
 **当前状态。** 同一服务端默认 `CURRENT_N7_QUESTION_CONTRACT_POLICY` 为 v2，实际 app、原生普通/已审 refinement 分支及新行动门使用同一规则。八项最低内容、七项人审、逐项意图、完整来源和新审批/原在途边界已通过受控配对；没有请求/环境降级开关，也不引入新科学记录或审批种类。源码默认切换不代表已部署或为真实研究签发批准。证据与限制统一见 [T-157 verification](../../../dev-docs/active/topic-selection-stage-admission-refinement/verification.md) 的 V-n7-default-cutover/V-batch3-paired。
 
-**同一契约的版本边界。** 可信服务组装选择问题策略，工作流标签只作冻结 provenance。旧 `pairing_pending` 仅可诊断/非推进审阅，不能改标签或复制布尔值升级。原生 v2 owner 重新物化为新的 `action_review_required` 快照，旧 legacy pending 与早期 v2 pending 都需要精确新 hash/人审；旧 completed 决定保留原身份、actor、理由、六项 payload 与哈希，只允许原范围精确读回/重放。`action_review_required` 表示问题及意图已可交给下一 owner，仍不是 D1–D7 完成回执、效应/新颖性证明或 PI 独立确认资格。
+**同一契约的版本边界。** 可信服务组装选择问题策略，工作流标签只作冻结 provenance。旧 `pairing_pending` 仅可诊断/非推进审阅，不能改标签或复制布尔值升级。原生 v2 owner 重新物化为新的 `action_review_required` 快照，旧 legacy pending 与早期 v2 pending 都需要精确新 hash/人审；旧 completed 决定保留原身份、actor、理由、六项 payload 与哈希，只允许原范围精确读回/重放。`action_review_required` 表示问题及意图已可交给下一 owner，仍不是 D1–D7 完成回执、效应/新颖性证明或 PI 独立确认资格。 `N7_V2_PAIRING_PENDING` 保留原拒绝码，但当前恢复路径是由原生 owner 再物化并审阅新哈希，不是重做已完成的 Phase 9。历史冻结包中的原政策说明保留其字节与哈希，仅作原义记录。
 
 **来源与动作。** 同一 Human decision/review hash 经 promotion 既有 check-details 与 promotion hash、原生目录及准备来源传递；queue 的规范化必须保留完整 v2 schema/review，入队、首次执行和历史回执不能退回 legacy 目录。实际动作继续核对当期证据、精确冻结、scope 与版本。N8 调用前比较当前领域正文和已审快照，数据库无序集合仅用于比较归一，不改旧哈希或原始 plan 顺序。A 支持范围保持，PI `independent_confirmation` 继续阻断。
 

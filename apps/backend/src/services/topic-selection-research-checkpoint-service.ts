@@ -377,7 +377,7 @@ export class TopicSelectionResearchCheckpointService {
     const questionPolicyBlock = input.checkpoint_kind === 'question_contract'
       ? this.questionPolicyUnavailableReason(input.policy_version_id) : null;
     if (questionPolicyBlock) {
-      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 v2 writes require complete consumer pairing.', {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Question checkpoint writes require the current native owner; a pairing-pending snapshot cannot grant advancement.', {
         reason_code: questionPolicyBlock,
       });
     }
@@ -386,7 +386,7 @@ export class TopicSelectionResearchCheckpointService {
       if (current) {
         const packet = await this.getPacket(current.research_checkpoint_id);
         if (await this.questionSourceVersion(current, packet.packet_payload, packet.decision?.review_payload) === 'v2') {
-          throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'A current v2 review cannot downgrade before complete pairing.', {
+          throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'A current v2 review cannot be replaced by a generic legacy checkpoint.', {
             reason_code: 'N7_V2_PAIRING_PENDING',
           });
         }
@@ -828,7 +828,7 @@ export class TopicSelectionResearchCheckpointService {
       const latest = await this.repository.findCurrentCheckpoint(input.contract.title_card_id, 'question_contract');
       if (!result.current_checkpoint_key || result.status === 'superseded'
         || latest?.research_checkpoint_id !== result.research_checkpoint_id) {
-        throw new AppError(409, 'VERSION_CONFLICT', 'N7 qualification returned a superseded current source.');
+        throw new AppError(409, 'VERSION_CONFLICT', 'N7 materialization returned a superseded current source.');
       }
       return result;
     }
@@ -847,19 +847,19 @@ export class TopicSelectionResearchCheckpointService {
     }
     if (current?.status === 'decided' && (current.policy_version_id !== prepared.policy_version_id
       || current.target_snapshot_hash !== prepared.target_snapshot_hash)) {
-      throw new AppError(409, 'VERSION_CONFLICT', 'A decided N7 head requires the final paired migration, not staged replacement.');
+      throw new AppError(409, 'VERSION_CONFLICT', 'A staged pending checkpoint cannot replace a decided N7 head; use canonical native materialization and exact Human review.');
     }
     const result = await this.persistCheckpoint({ ...prepared, preserve_decided_current: true });
     const latest = await this.repository.findCurrentCheckpoint(input.contract.title_card_id, 'question_contract');
     if (result.policy_version_id !== prepared.policy_version_id || result.target_snapshot_hash !== prepared.target_snapshot_hash
       || !result.current_checkpoint_key || result.status === 'superseded'
       || latest?.research_checkpoint_id !== result.research_checkpoint_id || latest.packet_hash !== result.packet_hash) {
-      throw new AppError(409, 'VERSION_CONFLICT', 'The current N7 head changed during staged migration.');
+      throw new AppError(409, 'VERSION_CONFLICT', 'The current N7 head changed during pending snapshot materialization.');
     }
     return result;
   }
 
-  /** Prepare the next policy without replacing a current head or granting advancement. */
+  /** Prepare a non-authorizing v2 diagnostic snapshot without replacing the current head. */
   prepareQuestionContractCheckpointV2(
     input: MaterializeQuestionContractCheckpointInput,
   ): PreparedQuestionContractCheckpointV2 {
@@ -935,6 +935,7 @@ export class TopicSelectionResearchCheckpointService {
       policy_issue_codes: issues,
       policy_issues: issues.map((code) => ({ code, message: this.questionPolicyIssueMessage(code),
         recommended_loopback: this.questionPolicyLoopback(code) })),
+      // Frozen wording participates in existing identities; live refusals carry current recovery guidance.
       policy_note: releaseStatus === 'pairing_pending'
         ? 'Review a bounded testable question, not an established effect. Full consumer pairing is required before v2 advancement.'
         : 'Review a bounded question and exact deferred intent; downstream actions require their own evidence and Human acceptance.',
@@ -1024,7 +1025,7 @@ export class TopicSelectionResearchCheckpointService {
     }
     if (packet.packet_payload.review_release_status === 'action_review_required') {
       const unavailable = this.questionPolicyUnavailableReason(checkpoint.policy_version_id, 'action_review_required');
-      if (unavailable) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 qualification requires paired server composition.',
+      if (unavailable) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 snapshot is unavailable under the current server policy.',
         { reason_code: unavailable });
     }
     const decision = packet.decision;
@@ -1048,6 +1049,7 @@ export class TopicSelectionResearchCheckpointService {
     return binding;
   }
 
+  /** Preserve the original frozen projection; v2 maps its completeness check to relation testability. */
   private questionContractCheckpointInput(input: MaterializeQuestionContractCheckpointInput): MaterializeResearchCheckpointInput {
     const { contract, question, candidate, question_frame: frame, answerability_plan: plan } = input;
     const titleCardId = contract.title_card_id;
@@ -1077,7 +1079,7 @@ export class TopicSelectionResearchCheckpointService {
       titleCardId,
       contract.version,
     );
-    const mechanismEvidence = [
+    const relationDesignFields = [
       frame.intervention_or_approach,
       frame.comparison_baseline,
       contract.expected_claim,
@@ -1101,7 +1103,7 @@ export class TopicSelectionResearchCheckpointService {
     const boundaryViolations = input.boundary_refs.filter((record) => record.boundary_kind === 'violated');
     const issueCodes = [
       ...(contract.status !== 'active' || question.status !== 'active' ? ['QUESTION_AUTHORITY_NOT_CURRENT'] : []),
-      ...(mechanismEvidence.length < 3 ? ['MECHANISM_IDENTIFIABILITY_REQUIRED'] : []),
+      ...(relationDesignFields.length < 3 ? ['MECHANISM_IDENTIFIABILITY_REQUIRED'] : []),
       ...(frame.observable_outcome.trim().length === 0
         || plan.metrics.length === 0
         || candidate.observable_success_criteria.length === 0
@@ -2124,7 +2126,7 @@ export class TopicSelectionResearchCheckpointService {
     const policyBlock = checkpoint.checkpoint_kind === 'question_contract'
       ? this.questionPolicyUnavailableReason(checkpoint.policy_version_id, releaseStatus) : null;
     if (policyBlock) {
-      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Question policy is unavailable before complete v2 pairing.', {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Question checkpoint requires the current native policy and exact Human review; pairing-pending snapshots must be rematerialized.', {
         reason_code: policyBlock,
       });
     }
@@ -3649,7 +3651,7 @@ export class TopicSelectionResearchCheckpointService {
             });
           }
           const unavailable = this.questionPolicyUnavailableReason(checkpoint.policy_version_id, packet.packet_payload.review_release_status);
-          if (unavailable) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 v2 advancement requires complete consumer pairing.', {
+          if (unavailable) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'N7 snapshot is not eligible under the current server policy; rematerialize through native N7 and review the new exact snapshot.', {
             reason_code: unavailable, review_issue_codes: evaluation.issue_codes,
           });
         }

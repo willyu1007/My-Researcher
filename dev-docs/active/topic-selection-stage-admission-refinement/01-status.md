@@ -5,7 +5,7 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 
 ## Progress
 - State: done
-- Current phase: Phase 9 complete at the accepted backend/API boundary. The actual app/default is paired v2; 183 controlled tests plus two LLM configuration checks, types/API/matrix/governance and independent review close V-n7-default-cutover/V-batch3-paired. Source activation does not mean live deployment or actual scientific approval.
+- Current phase: Phase 9 implementation, quality repair and bounded cleanup complete at the accepted backend/API boundary. V-phase9-quality/V-phase9-residue qualify the paired v2 default and current recovery guidance through controlled tests, types/API/config/matrix/governance and independent review. Source activation does not mean live deployment or actual scientific approval.
 - Next step: No remaining implementation in T-157. Retain the recorded unqualified DB/model/platform/UI/deployment limits and return to scientific research only under its own task authority; archive only when requested.
 - Blocker: None within the completed scope. A remains supported and PI independent_confirmation remains blocked. Legacy exact history/original recovery cannot authorize fresh actions; old pending requires native rematerialization and exact Human review. No live DB/model/fee/build/UI/deployment call.
 
@@ -21,3 +21,4 @@ Align stage-appropriate topic-selection admission through concrete single-candid
 - [x] A9: Batch2 preserves Need grounding blockers, prevents empty N6 handoff, and binds both draft variants to their actual templates; see V-batch2-qualification.
 - [x] A10: Phase 8 A closes every inventoried action within the supported scope: source-bound receipts for supported actions, explicit unsupported confirmation blocks, ordinary exploration/recovery and immutable history preserved; local confirmation adoption remains positive, PI confirmation conversion is excluded rather than claimed.
 - [x] A11: Phase 9 pairs any N7 admission/prompt/Human/currentness changes with the proven supported downstream scope and retained API/replay evidence; the final authorized unit activates the v2 source default only after complete paired qualification, retaining original recovery scope and PI refusal.
+- [x] A12: Phase 9 quality review and cleanup resolve the live guidance finding, preserve immutable history and supported compatibility, and leave code, API/process descriptions, prompts, gates and task records consistent; no unresolved material finding remains in the qualified scope.
