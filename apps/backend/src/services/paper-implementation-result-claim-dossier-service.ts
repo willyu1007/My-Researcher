@@ -177,22 +177,17 @@ export const MEMO_OR_SUMMARY_REF_TYPES = new Set([
   'summary',
 ]);
 
-/** Exact review identity for D7: scope, wording and trace-bound evidence move together. */
+/** Fresh D7 review freezes the complete scientific request, even with no due items. */
 export function hashClaimExpansionReview(
   request: CreateClaimCandidateRequest, packets: ResultInterpretationPacket[],
 ): string {
+  const { human_confirmation_ref: _confirmation, ...boundary } = request.boundary;
+  const { created_by: _creator, policy_version_id: _policy, ...reviewedRequest } = request;
+  // Historical receipts retain their stored hash; they never call this new-action helper.
   return sha256Text(stableStringify({
-    ...(request.boundary.n7_deferred_mapping ? { n7_deferred_mapping: request.boundary.n7_deferred_mapping } : {}),
-    claim_id: request.claim_candidate_id,
-    statement: request.claim_statement.trim(),
-    strength: request.claim_strength,
-    scope: request.scope,
-    extension_evidence: request.boundary.scope_extension_evidence_refs ?? [],
-    support: request.support_refs,
-    challenges: request.challenge_refs ?? [],
-    packet_hashes: packets.map((packet) => packet.packet_content_hash),
-    trace_manifest_id: request.trace_manifest_id,
-    claim_trace_packet_id: request.claim_trace_packet_id ?? null,
+    review_contract: 'n7_claim_expansion_review@v2',
+    request: { ...reviewedRequest, boundary },
+    packet_hashes: packets.map(packet => packet.packet_content_hash),
   }));
 }
 
@@ -287,6 +282,17 @@ export class PaperImplementationResultClaimDossierService {
   ): Promise<ClaimCandidate> {
     assertN7ExploratoryClaimUse(request.boundary);
     const project = await this.requireActiveProject(implementationProjectId);
+    if (expansion) {
+      const evidence = [...request.support_refs.filter(ref => this.normalizedRefType(ref.ref_type) === 'runevidenceunit'),
+        ...(request.boundary.scope_extension_evidence_refs ?? [])];
+      const human = request.boundary.human_confirmation_ref;
+      if (evidence.some(ref => ref.title_card_id != null && ref.title_card_id !== project.title_card_id)
+        || (human && (this.normalizedRefType(human.ref_type) !== 'humanconfirmationrecord'
+          || (human.title_card_id != null && human.title_card_id !== project.title_card_id)))) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'D7 evidence and Human references must name their actual project-scoped authority.',
+          { reason_code: 'N7_D7_EXPANSION_UNVERIFIED' });
+      }
+    }
     const catalogue = expansion ? await this.readN7DeferredCatalogue?.(implementationProjectId) : null;
     if (expansion) assertN7ReviewForNewAction(catalogue ?? {}, this.questionContractPolicy);
     const n7Source = catalogue?.source ?? (expansion ? await this.readN7ReceiptSource?.(implementationProjectId) : null);
@@ -880,12 +886,15 @@ export class PaperImplementationResultClaimDossierService {
       const expected = hashClaimExpansionReview(request, packets);
       const extensionEvidence = request.boundary.scope_extension_evidence_refs ?? [];
       const support = new Set(request.support_refs.map((ref) => this.refKey(ref)));
-      if (packets.length === 0 || packets.some((packet) => !this.hasText(packet.packet_content_hash))
+      const reviewedTarget = record.target_refs.some(ref => this.normalizedRefType(ref.ref_type) === 'claimcandidate'
+        && ref.ref_id === request.claim_candidate_id && (ref.title_card_id == null || ref.title_card_id === project.title_card_id));
+      if (!reviewedTarget || packets.length === 0 || packets.some((packet) => !this.hasText(packet.packet_content_hash))
         || extensionEvidence.length === 0 || !request.claim_trace_packet_id
         || extensionEvidence.some((ref) => this.normalizedRefType(ref.ref_type) !== 'runevidenceunit'
           || !this.hasText(ref.version_id) || !support.has(this.refKey(ref)))
         || !record.reviewed_sources.some(({ source_ref, source_hash }) =>
           source_ref.ref_type === 'n7_claim_expansion' && source_ref.ref_id === request.claim_candidate_id
+          && (source_ref.title_card_id == null || source_ref.title_card_id === project.title_card_id)
           && source_hash === expected)) {
         throw new AppError(409, 'GATE_CONSTRAINT_FAILED',
           'D7 expanded claim lacks trace-bound extension evidence or its reviewed scope has drifted.',

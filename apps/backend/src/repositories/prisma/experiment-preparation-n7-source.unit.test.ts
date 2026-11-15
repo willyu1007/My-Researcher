@@ -12,6 +12,8 @@ import { n7QuestionReviewV2Fixture } from '../../services/test-fixtures/n7-quest
 import { assertN7ReviewActionAvailable } from '../../services/n7-question-review-binding.js';
 import { questionReviewHashV2 } from '../../services/topic-selection-question-review-v2.js';
 import { verifyHostedPreparationSource } from '../../services/experiment-preparation-service.js';
+import { toIntakeSnapshot } from './prisma-paper-implementation-repository.js';
+import { hashImplementationIntakeSnapshot } from '../../services/paper-implementation-intake-bootstrap-service.js';
 
 test('v2 qualification preparation preserves the full source through queue preparation verification', async () => {
   const f = n7QuestionReviewV2Fixture('action_review_required');
@@ -41,6 +43,14 @@ test('v2 preparation source retains the promotion-pinned Human identity and exac
   assert.equal(source.schema_version, 'n7_native_deferred_source@v2');
   assert.deepEqual(source.question_review, f.binding);
   assert.throws(() => assertN7ReviewActionAvailable(source), { details: { reason_code: 'N7_V2_PAIRING_PENDING' } });
+});
+
+test('preparation refuses changed or removed intake obligations before minting a new native source', () => {
+  for (const earlyCheckObligations of [[], ['A substituted early check.']]) {
+    const f = n7QuestionReviewV2Fixture('action_review_required');
+    assert.throws(() => resolvePreparationN7Source({ ...f.intake, earlyCheckObligations },
+      f.promotion, f.checkpoint, f.decision, f.frozen), { details: { reason_code: 'PREPARATION_N7_SOURCE_INVALID' } });
+  }
 });
 
 test('the hosted preparation source gate refuses pairing-pending review before further execution checks', async () => {
@@ -92,8 +102,9 @@ test('preparation requires the confirmed N7 source and hashes its frozen deferre
   };
   const draft = { question_contract: { topic_question_contract_id: 'question', title_card_id: 'title', version: 'v1', topic_question_id: 'q' }, answerability_plan: plan };
   const hash = sha256Text(stableStringify(draft));
-  const intake = { titleCardId: 'title', topicPackageId: 'package', packageVersion: 'v1', sourceStatus: 'active',
+  const intake = { ...n7QuestionReviewV2Fixture().intake, titleCardId: 'title', topicPackageId: 'package', packageVersion: 'v1', sourceStatus: 'active',
     promotionInputSnapshotHash: 'promotion-hash', sourceRefs: [ref], earlyCheckObligations: ['Review exact materials'] };
+  intake.intakeSnapshotHash = hashImplementationIntakeSnapshot(toIntakeSnapshot(intake));
   const promotion = { titleCardId: 'title', topicPackageId: 'package', packageVersion: 'v1',
     promotionInputSnapshotHash: 'promotion-hash', packageDraftInputSnapshotHash: hash, packageDraftInputSnapshot: draft,
     topicQuestionContractRef: ref,
@@ -231,6 +242,11 @@ test('preparation cutover rejects fresh legacy approval but preserves exact cons
   const changed = { ...changedBody, preview_hash: hashExperimentPreparation(changedBody) };
   await assert.rejects(currentRepository.accept(changed, 'original-key', 'approval'),
     { details: { reason_code: 'PREPARATION_IDEMPOTENCY_CONFLICT' } });
+  current = v2;
+  current = { ...v2, intake: { ...v2.intake, earlyCheckObligations: [] } };
+  await assert.rejects(currentRepository.readContext('project', 'cycle', intent),
+    { details: { reason_code: 'PREPARATION_N7_SOURCE_INVALID' } }, 'A changed intake cannot become a new preparation baseline.');
+  assert.equal(writes, before);
   current = v2;
   await assert.rejects(currentRepository.readAcceptedN7Source(receipt), { details: { reason_code: 'PREPARATION_SOURCE_DRIFT' } },
     'A new v2 project approval cannot turn the original legacy preparation into a v2 action source.');

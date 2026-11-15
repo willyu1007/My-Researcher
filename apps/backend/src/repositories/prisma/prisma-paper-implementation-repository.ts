@@ -78,7 +78,7 @@ function toProject(row: ProjectRow): ImplementationProject {
   };
 }
 
-function toIntakeSnapshot(row: IntakeSnapshotRow): ImplementationIntakeSnapshot {
+export function toIntakeSnapshot(row: IntakeSnapshotRow): ImplementationIntakeSnapshot {
   return {
     intake_snapshot_id: row.id,
     implementation_project_id: row.implementationProjectId,

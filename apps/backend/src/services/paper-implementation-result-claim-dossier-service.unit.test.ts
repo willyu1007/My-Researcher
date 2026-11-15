@@ -53,7 +53,7 @@ import type {
 } from '../repositories/paper-implementation-evidence-v2.repository.js';
 import type { PaperImplementationStoredValidationCycleClosureV2 } from '../repositories/paper-implementation-validation-cycle-closure-v2.repository.js';
 import { hashClaimExpansionReview, PaperImplementationResultClaimDossierService } from './paper-implementation-result-claim-dossier-service.js';
-import { sha256Text } from './literature-content-processing-utils.js';
+import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
 import type { N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
 import type { N7DeferredCatalogue } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
 import { createN7DeferredCatalogue } from './n7-deferred-obligation-service.js';
@@ -1079,11 +1079,60 @@ test(`D7 native obligations require explicit mapping, verified evidence and exac
         required_evidence_refs: [...request.support_refs] }] }, { item_id: catalogue.items[1]!.item_id,
       disposition: 'research_unknown', rationale: 'This outcome is not required to validate the currently bounded extension.' }] };
   request.boundary.human_confirmation_ref = ref('human_confirmation_record', 'native-review');
+  request.boundary.forbidden_overclaims.push('No extrapolation beyond the reviewed extension.');
+  request.boundary.hidden_counter_evidence_refs.push(ref('citation', 'reviewed-counterexample'));
+  request.boundary.required_followup_refs.push(ref('research_task', 'reviewed-followup'));
+  const retiredMappedHash = sha256Text(stableStringify({
+    n7_deferred_mapping: request.boundary.n7_deferred_mapping, claim_id: request.claim_candidate_id,
+    statement: request.claim_statement.trim(), strength: request.claim_strength, scope: request.scope,
+    extension_evidence: request.boundary.scope_extension_evidence_refs ?? [], support: request.support_refs,
+    challenges: request.challenge_refs ?? [], packet_hashes: [packet.packet_content_hash],
+    trace_manifest_id: request.trace_manifest_id, claim_trace_packet_id: request.claim_trace_packet_id ?? null,
+  }));
+  await confirmationRepository.createHumanConfirmationRecord({ confirmation_record_id: 'retired-mapped-review', implementation_project_id: PROJECT_ID,
+    confirmation_scope: 'strong_claim_acceptance', target_refs: [ref('claim_candidate', request.claim_candidate_id)],
+    reviewed_sources: [{ source_ref: ref('n7_claim_expansion', request.claim_candidate_id), source_hash: retiredMappedHash }],
+    gate_result_refs: [], rationale: 'Historical partial mapped identity does not authorize a new full semantic review.',
+    confirmed_by_actor_type: 'human', confirmed_by_actor_id: 'reviewer', status: 'active', created_at: NOW });
+  await assert.rejects(service.createClaimCandidate(PROJECT_ID, { ...request,
+    boundary: { ...request.boundary, human_confirmation_ref: ref('human_confirmation_record', 'retired-mapped-review') } }),
+  rejected('N7_D7_EXPANSION_UNVERIFIED'));
+  assert.equal((await confirmationRepository.findHumanConfirmationRecordById(PROJECT_ID, 'retired-mapped-review'))?.consumed_at ?? null, null);
   await confirmationRepository.createHumanConfirmationRecord({ confirmation_record_id: 'native-review', implementation_project_id: PROJECT_ID,
     confirmation_scope: 'strong_claim_acceptance', target_refs: [ref('claim_candidate', request.claim_candidate_id)],
     reviewed_sources: [{ source_ref: ref('n7_claim_expansion', request.claim_candidate_id), source_hash: hashClaimExpansionReview(request, [packet]) }],
     gate_result_refs: [], rationale: 'Reviewed native mapping and extension evidence together.', confirmed_by_actor_type: 'human',
     confirmed_by_actor_id: 'reviewer', status: 'active', created_at: NOW });
+  for (const field of ['forbidden_overclaims', 'hidden_counter_evidence_refs', 'required_followup_refs'] as const) {
+    const changed = structuredClone(request);
+    changed.boundary[field] = [];
+    await assert.rejects(service.createClaimCandidate(PROJECT_ID, changed), rejected('N7_D7_EXPANSION_UNVERIFIED'),
+      `The approved ${field} cannot be removed after Human review.`);
+  }
+  const foreignRefs: Array<[string, (value: CreateClaimCandidateRequest) => void]> = [
+    ['extension', value => { value.boundary.scope_extension_evidence_refs![0] = { ...value.boundary.scope_extension_evidence_refs![0]!, title_card_id: 'foreign-title' }; }],
+    ['support', value => { value.support_refs[0] = { ...value.support_refs[0]!, title_card_id: 'foreign-title' }; }],
+    ['human-title', value => { value.boundary.human_confirmation_ref!.title_card_id = 'foreign-title'; }],
+    ['human-kind', value => { value.boundary.human_confirmation_ref!.ref_type = 'artifact_ref'; }],
+    ['record-target', () => {}],
+    ['record-source', () => {}],
+  ];
+  for (const [name, mutate] of foreignRefs) {
+    const changed = structuredClone(request);
+    const id = `wrong-${name}`;
+    changed.boundary.human_confirmation_ref = ref('human_confirmation_record', id);
+    mutate(changed);
+    await confirmationRepository.createHumanConfirmationRecord({ confirmation_record_id: id, implementation_project_id: PROJECT_ID,
+      confirmation_scope: 'strong_claim_acceptance', target_refs: [{ ...ref('claim_candidate', request.claim_candidate_id),
+        ...(name === 'record-target' ? { title_card_id: 'foreign-title' } : {}) }],
+      reviewed_sources: [{ source_ref: { ...ref('n7_claim_expansion', request.claim_candidate_id),
+        ...(name === 'record-source' ? { title_card_id: 'foreign-title' } : {}) }, source_hash: hashClaimExpansionReview(changed, [packet]) }],
+      gate_result_refs: [], rationale: 'A digest cannot authorize a reference explicitly outside its project or authority kind.',
+      confirmed_by_actor_type: 'human', confirmed_by_actor_id: 'reviewer', status: 'active', created_at: NOW });
+    await assert.rejects(service.createClaimCandidate(PROJECT_ID, changed), rejected('N7_D7_EXPANSION_UNVERIFIED'), name);
+    assert.equal((await confirmationRepository.findHumanConfirmationRecordById(PROJECT_ID, id))?.consumed_at ?? null, null);
+    assert.equal(await resultClaimRepository.findClaimCandidateById(PROJECT_ID, request.claim_candidate_id), null);
+  }
   const badScope = structuredClone(request);
   const binding = badScope.boundary.n7_deferred_mapping!.entries[0]!;
   if (binding.disposition !== 'deferred_spec') throw new Error('Expected binding.');
@@ -1129,6 +1178,31 @@ test(`D7 native obligations require explicit mapping, verified evidence and exac
   }
 });
 }
+
+test('current D7 with an authenticated empty catalogue still freezes all approved scientific restrictions', async () => {
+  const source = n7ActionReviewSourceFixture({ ...N7_SOURCE, promotion_snapshot_hash: 'promotion', answerability_plan_id: 'plan',
+    deferred: { open_dependencies: [], known_gaps: [], dependency_risks: [], early_check_obligations: [] } }, {});
+  const catalogue = createN7DeferredCatalogue(source);
+  assert.equal(catalogue.items.length, 0);
+  const { serviceForPolicy, confirmationRepository } = await setup(undefined, undefined, undefined, undefined, async () => catalogue);
+  const service = serviceForPolicy('topic-selection-question-contract@v2');
+  const request = validClaimRequest();
+  request.boundary.scope_change = 'expanded';
+  request.boundary.scope_extension_evidence_refs = [...request.support_refs];
+  request.boundary.forbidden_overclaims.push('Retain the reviewed boundary even without deferred items.');
+  request.boundary.human_confirmation_ref = ref('human_confirmation_record', 'empty-catalogue-review');
+  const packet = historicalResultPacket('moderate');
+  await confirmationRepository.createHumanConfirmationRecord({ confirmation_record_id: 'empty-catalogue-review', implementation_project_id: PROJECT_ID,
+    confirmation_scope: 'strong_claim_acceptance', target_refs: [ref('claim_candidate', request.claim_candidate_id)],
+    reviewed_sources: [{ source_ref: ref('n7_claim_expansion', request.claim_candidate_id), source_hash: hashClaimExpansionReview(request, [packet]) }],
+    gate_result_refs: [], rationale: 'The complete scientific request is reviewed even when no D item is due.',
+    confirmed_by_actor_type: 'human', confirmed_by_actor_id: 'reviewer', status: 'active', created_at: NOW });
+  await assert.rejects(service.createClaimCandidate(PROJECT_ID, { ...request, boundary: { ...request.boundary, forbidden_overclaims: [] } }),
+    (error: unknown) => error instanceof AppError && error.details?.reason_code === 'N7_D7_EXPANSION_UNVERIFIED');
+  assert.equal((await confirmationRepository.findHumanConfirmationRecordById(PROJECT_ID, 'empty-catalogue-review'))?.consumed_at ?? null, null);
+  const claim = await service.createClaimCandidate(PROJECT_ID, request);
+  assert.deepEqual(claim.boundary.forbidden_overclaims, request.boundary.forbidden_overclaims);
+});
 
 test('D7 expansion requires exact Human approval of the expanded scope and versioned extension evidence', async () => {
   let drift = false;

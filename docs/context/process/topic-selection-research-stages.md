@@ -705,6 +705,12 @@ TS 文件未另注时位于 `apps/backend/src/services/`。已覆盖的能力不
 
 P1只在provider传输层将完整映射编码为`claim_proposal.n7_deferred_mapping_json`，scope_change/evidence_use/范围证据在wire中允许null表达缺省；严格与非严格回复都先清理null、解码并验证原生角色schema，再由原有来源、人审、Claim/Domain Gate验收；其余语义字段保持typed，canonical存储/历史及非provider形状不变。无效JSON、错误形状或条件绑定不能被静默丢弃；null表示未提出映射，不制造义务已完成的事实。保留原scenario字符串载体，不恢复由模型生成Domain Gate请求信封。参数快照由既有官方exporter从真实owner生成，不改模型、路由、参数或科学prompt。完整资格与阶段状态仅由T-157 verification/status记录；真实provider行为、费用、DB/桌面/部署仍未资格化，PI独立确认继续阻断。
 
+### Phase15质量复核：来源与D7审批不随新基线漂移
+
+准备入口须先以原生创建时的intake投影核对已存哈希，再派生N7目录；删除或替换早期检查不能被重新冻结成有效新来源。D7须核对证据/Human指针及真实Human记录目标、审阅来源的当前题目作用域；显式外题引用不可因ID相同而通过，原有可选title缺省兼容保留。
+
+所有新的D7扩展审批，包括已认证空目录且无mapping的情况，统一使用`n7_claim_expansion_review@v2`绑定完整科学请求及封闭Packet哈希；禁止主张、反证与后续检查等不能在审批后删改。旧部分摘要不能自动升级为新审批，未完成写入须针对新摘要重新人审。已写mapped/unmapped历史回执保留原字节和哈希；GET/list不调用新动作摘要重新批准历史。实现及受控资格见T-157 Phase15；A范围和PI独立确认阻断保持，未部署或执行真实模型/费用。
+
 ### 版本、重放与回滚（跨批次共同规则）
 
 - 首批使用既有 checkpoint policy_version_id 区分新判断；gap owner已固定生成 `topic-selection-gap-selection@v2`，并让池构建、断言及展示均依据绑定策略。调用者/模型不得通过自选旧版本来绕过新输入的 owner 决策。

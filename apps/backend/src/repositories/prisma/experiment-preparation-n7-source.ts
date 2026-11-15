@@ -10,9 +10,10 @@ import { sha256Text, stableStringify } from '../../services/literature-content-p
 import { assertN7QuestionReviewDraft, bindN7QuestionReview, n7BoundPromotionInputHash,
   readPromotionN7QuestionReview, n7PromotionRiskFindingRefs, n7QuestionReviewSourceVersion } from '../../services/n7-question-review-binding.js';
 import type { N7NativeDeferredSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
+import { hashImplementationIntakeSnapshot } from '../../services/paper-implementation-intake-bootstrap-service.js';
+import { toIntakeSnapshot } from './prisma-paper-implementation-repository.js';
 
-type Intake = Pick<PaperImplementationIntakeSnapshot, 'titleCardId' | 'topicPackageId' | 'packageVersion' |
-  'sourceStatus' | 'promotionInputSnapshotHash' | 'sourceRefs' | 'earlyCheckObligations'>;
+type Intake = PaperImplementationIntakeSnapshot;
 type Promotion = Pick<TopicSelectionPromotionInputSnapshot, 'titleCardId' | 'topicPackageId' | 'packageVersion' |
   'promotionInputSnapshotHash' | 'packageDraftInputSnapshotHash' | 'packageDraftInputSnapshot' |
   'topicQuestionContractRef' | 'answerabilityPlanRef'> & {
@@ -51,6 +52,7 @@ export function resolvePreparationN7Source(
   intake: Intake, promotion: Promotion | null, checkpoint: Checkpoint | null, decision: Decision | null, frozen: FrozenPacket | null,
 ): N7NativeDeferredSource & { package_draft_snapshot_hash: string } {
   if (!promotion || !checkpoint || !decision || !frozen
+    || hashImplementationIntakeSnapshot(toIntakeSnapshot(intake)) !== intake.intakeSnapshotHash
     || intake.sourceStatus !== 'active' || promotion.titleCardId !== intake.titleCardId
     || promotion.topicPackageId !== intake.topicPackageId || promotion.packageVersion !== intake.packageVersion
     || promotion.promotionInputSnapshotHash !== intake.promotionInputSnapshotHash

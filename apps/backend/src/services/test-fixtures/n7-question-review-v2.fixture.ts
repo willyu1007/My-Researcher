@@ -6,6 +6,9 @@ import { InMemoryTopicSelectionResearchCheckpointRepository } from '../../reposi
 import { TopicSelectionControlPlaneService } from '../topic-selection-control-plane-service.js';
 import { TopicSelectionResearchCheckpointService } from '../topic-selection-research-checkpoint-service.js';
 import type { N7NativeDeferredSource, N7DeferredCategory, N7DeferredAction } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
+import type { PaperImplementationIntakeSnapshot } from '@prisma/client';
+import { toIntakeSnapshot } from '../../repositories/prisma/prisma-paper-implementation-repository.js';
+import { hashImplementationIntakeSnapshot } from '../paper-implementation-intake-bootstrap-service.js';
 
 /** Controlled consumer carrier. Native issuance/Human decisions are qualified separately with the actual owner. */
 export function n7ActionReviewSourceFixture<T extends N7NativeDeferredSource>(source: T,
@@ -113,8 +116,18 @@ export function n7QuestionReviewV2Fixture(releaseStatus: 'pairing_pending' | 'ac
     source_bundle_ref: promotion.sourceBundleRef, topic_package_ref: promotion.topicPackageRef,
     n7_question_review_hash: sha256Text(stableStringify(binding)),
   }));
-  const intake = { titleCardId: 'title', topicPackageId: 'package', packageVersion: 'v1', sourceStatus: 'active',
-    promotionInputSnapshotHash: promotion.promotionInputSnapshotHash, sourceRefs: [ref], earlyCheckObligations: ['Freeze confirmation before first access.'] };
+  const intake = {
+    id: 'intake', implementationProjectId: 'project', workspaceId: 'workspace', titleCardId: 'title',
+    paperProjectBridgeId: 'bridge', paperProjectBridgeRef: { ref_type: 'paper_project_bridge', ref_id: 'bridge' }, bridgePayloadHash: 'bridge-hash',
+    promotionDecisionId: 'promotion-decision', promotionDecisionRef: { ref_type: 'promotion_decision', ref_id: 'promotion-decision' },
+    promotionCommitmentProfileId: 'commitment', promotionCommitmentProfileRef: { ref_type: 'promotion_commitment_profile', ref_id: 'commitment' },
+    promotionInputSnapshotId: 'promotion', promotionInputSnapshotRef: { ref_type: 'promotion_input_snapshot', ref_id: 'promotion' },
+    topicPackageId: 'package', packageVersion: 'v1', sourceStatus: 'active',
+    promotionInputSnapshotHash: promotion.promotionInputSnapshotHash, sourceRefs: [ref], earlyCheckObligations: ['Freeze confirmation before first access.'],
+    snapshotHashes: {}, acceptedRiskRefs: [], conditionRefs: [], workingCopyPayload: {}, workingCopyPayloadHash: 'working-copy-hash',
+    sourceHandoff: {}, targetPaperProjectRef: null, intakeSnapshotHash: '', policyVersionId: 'policy', createdBy: 'system', createdAt: new Date('2026-11-16T00:00:00Z'),
+  } satisfies PaperImplementationIntakeSnapshot;
+  intake.intakeSnapshotHash = hashImplementationIntakeSnapshot(toIntakeSnapshot(intake));
   return { ref, plan, review, binding, checkpoint, decision, frozen: { payload: packet }, promotion, intake };
 }
 
