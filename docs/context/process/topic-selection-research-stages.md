@@ -2,12 +2,12 @@
 
 ## 状态与权威
 
-来自 T-155 本轮选题复盘，由 [T-157](../../../dev-docs/active/topic-selection-stage-admission-refinement/00-roadmap.md)（F-001）维护流程与配对实施；T-155 继续维护科学选题与证据。本文件是逐节点流程与迁移规则的唯一维护位置。批次1–4在后端/API及A范围完成受控验证和相应审阅，批次4配对源码为`ab975946`；N7最低契约、人审与延期意图，以及N8/N9理由型价值准入均已在该范围配对。批次5方案已接受，U1记忆于674b6204完成受控配对；U2完整反馈身份完成受控配对，资格与限制见任务verification；U3未实施。桌面兼容、真实模型/数据库恢复及部署均未由这些结果资格化。
+来自 T-155 本轮选题复盘，由 [T-157](../../../dev-docs/active/topic-selection-stage-admission-refinement/00-roadmap.md)（F-001）维护流程与配对实施；T-155 继续维护科学选题与证据。本文件是逐节点流程与迁移规则的唯一维护位置。批次1–4在后端/API及A范围完成受控验证和相应审阅，批次4配对源码为`ab975946`；N7最低契约、人审与延期意图，以及N8/N9理由型价值准入均已在该范围配对。批次5方案已接受，U1记忆于674b6204完成受控配对；U2完整反馈身份完成受控配对，资格与限制见任务verification；U3-A已完成受控入口资格、契约检查器与文档收敛；验收结果见任务verification。桌面兼容、真实模型/数据库恢复及部署均未由这些结果资格化。
 
 - **当前运行行为**：见 [workflow matrix](topic-selection-workflow-matrix.md)、现行 typed contracts、生产 prompt 和代码。本文件不覆盖其权限、路由、字段和冻结关系。
 - **目标研究判断**：由本文件定义阶段、准入尺度、未知分类、节点修订和案例预期；其他项目文档引用，不另写一套尺度。
 - **科学事实与研究者决定**：仍由各研究项目的原生记录与证据承担。本文件不能撤销既有确认、复活被否定主张或确认新颖性。
-- **当前实施边界**：批次1单候选Need、批次2依据与N6移交、批次3 A范围延期闭环/N7 v2、批次4理由型价值准入已落地到受控源码；证据和兼容限制见任务记录。分数保持诊断/路由用途，真实来源、readiness、blocker与人审检查继续生效。U01本地受管确认采用保留，PI独立确认继续阻断。当前授权止于批次5 U2完整反馈身份；完整配对验证前不发布部分默认，不部署、不改科研决定或执行实际模型/费用。
+- **当前实施边界**：批次1单候选Need、批次2依据与N6移交、批次3 A范围延期闭环/N7 v2、批次4理由型价值准入已落地到受控源码；证据和兼容限制见任务记录。分数保持诊断/路由用途，真实来源、readiness、blocker与人审检查继续生效。U01本地受管确认采用保留，PI独立确认继续阻断。当前授权至批次5 U3-A及Phase13闭环；各单元完整配对验证前不发布部分默认，不部署、不改科研决定或执行实际模型/费用。
 
 五阶段是研究工作的判断尺度，不新增运行时状态或节点。阶段不能由模型为通过门控自行选择；未来调用上下文应从当前 owner/manifest 指明所评行动及阶段。各条目标规则仅在相应 prompt、消费者、typed contract 和门控一同实施并验证的范围内生效；不能从已实施范围推及其余批次。
 
@@ -192,25 +192,25 @@ E 由既有 PaperImplementation 的验证、证据和主张链承担，不在这
 
 ## 五、门控修订清单与防漂移
 
-| 迁移项 | 当前行为/风险 | 目标及必须一并改动的边界 |
+| 迁移项 | 已配对结果及持续边界 | 必须保持的要求 |
 |---|---|---|
-| 1 阶段与行动 | 节点含有阶段线索，但 prompt 缺少一致的准入语义 | 先从现有 owner/manifest 明确判断行动与阶段，沿调用上下文传递；不新建平行科研状态机，不让模型自行放宽阶段 |
-| 2 speculative | 批次2已移除生成侧默认 false；true 仍阻断验证及缺口池确认 | 区分需求依据与机制/发现未知。先定字段含义，再配对生成、schema、readiness 和所有入口；旧记录不得批量翻为 false |
-| 3 候选与 winner | 批次1已移除 Need/Arena 无条件备选或唯一赢家要求；桌面入口仍未验收 | 允许理由充分的优先探索推荐；选项数不是科学有效性证据。单候选须说明搜索和无备选原因，研究者可选补证；使用新 policy和精确人审；旧待审包不能静默套用新判断 |
-| 4 问题成熟度 | 批次2已允许 N6 普通及记忆草案报告真实 blocker 并回流；N7 完整性仍容易与最终确认规格混同 | 移除强迫通过措辞，保留真实失败路径；最小可检验约定足以探索，统计/执行规格在受影响执行前完成。不绕过 N7 人审 |
-| 5 分数 | N8 当前总分 <60 阻止 advance_to_package；九维评分及 Debate 路由另有用途 | 删除总分作为科学推进硬线的目标；保留理由、证据和实质阻断。审查依赖分数的读取/展示/路由，确保不留等价隐藏硬线；路由校准不代替价值判断 |
-| 6 缺证与真实阻断 | 部分字段/风险码合并表达多种不确定性 | 让判定指出对象/行动/影响与检查；只对当前依赖事实的行动阻断。既有阻断码和下游完整链需配对迁移，不能只让 prompt 改 severity |
-| 7 历史与后继 | 冻结关系、负面记忆和重复修订可能造成锚定或洗白 | 保留原决定；新增有意义证据/范围变化走既有后继/反馈；没有变化不重复辩论。accepted risk 不是实证支持，也不自动是负面失败 |
-| 8 全入口一致 | 普通/记忆、Debate/非 Debate、CLI/assisted 与 exact replay 并存 | 同一新输入按同一准入规则；历史 replay 保留原事实，不重算成新科学结论。消费者/契约/文档/生产 prompt 成对落地，不能保留新旧可选科学标准 |
+| 1 阶段与行动 | 批次1–4已按现有节点/owner配对阶段尺度及实际判断行动 | 不新建平行科研状态机，不让模型自行放宽阶段；新入口须按实际输入/权限验收 |
+| 2 speculative | 批次2已移除生成侧默认 false；true 仍阻断验证及缺口池确认 | 区分需求依据与机制/发现未知；真实Need缺证仍阻断，旧记录不得批量翻为 false |
+| 3 候选与 winner | 批次1已移除 Need/Arena 无条件备选或唯一赢家要求；桌面入口仍未验收 | 单候选说明搜索和无备选原因，研究者可选补证；保留全池/实质依据/新policy精确人审，旧待审包不静默升级 |
+| 4 问题成熟度 | 批次2保留真实N6 blocker回流；批次3以N7 v2最低探索契约、七项人审及延期移交配对 | 最小可检验约定足以探索；到期规格由受影响行动owner验收，不能用未决规格绕过执行/确认检查；A之外PI独立确认继续阻断 |
+| 5 分数 | 批次4已配对移除N8总分60科学硬线、N9维度70及仅分数/路由生成的风险要求；分数及Debate路由保留诊断用途 | 低分有来源理由且无实质阻断可推进，高分不豁免实质阻断；不留等价隐藏硬线，不把路由校准当价值认证 |
+| 6 缺证与真实阻断 | 当前v2按来源occurrence、原生N7 intent及material/blocker分类承接；旧记录保留原义 | 说明对象/行动/影响与检查，只阻断依赖该事实的行动；不能仅改severity或用探索未知擦除当前真实异议 |
+| 7 历史与后继 | 批次5 U1保留完整否定范围/理由/重开与逐attempt冻结；U2区分完整新反馈与原意图重放 | 原决定不覆盖，新事实走既有后继/反馈；accepted risk不等于实证支持，记忆不是科研否定、风险豁免或执行许可 |
+| 8 全入口一致 | U3-A按实际CLI/assisted/fixture/GET能力收敛；同一尺度不要求所有入口正文或生成形态相同 | 新输入按当前原生规则，历史按原范围重放；不凭名称或refs冒称正文等价，不保留可由调用者选择的新旧科学标准 |
 
 本文件不增加最终 0–100 阈值或新评分公式。未来若保留分数，应明确为未校准的判断辅助，不解释为发表、效应或创新概率。
 
 文档收敛规则：
 
 1. 本文件维护目标阶段和迁移清单；矩阵维护当前运行节点/执行分类；校准说明只维护 Debate 路由调优。入口索引只链接，不复制规则。
-2. 删除当前文档中已失效的发布门/能力表述；仍实际生效且待迁移的旧门控如 60 分，保留在上表作为未完成迁移，不能删文档假装已移除代码。
+2. 删除当前文档中已失效的发布门/能力表述；仍实际生效且待迁移的旧门控须标明实际owner和未完成边界；已完成迁移的60/70旧门只作明确的历史基线保留，不能再写成现行规则。
 3. 具体 prompt 实施后，移除本文件对应的候选措辞，保留职责/验收并指向唯一生产文件；正常与 memory 版本不得各自解释科学尺度。
-4. 每批实施更新矩阵、契约、上下文和门控验证；无可实施结果时保持 draft。尚未完成迁移的出口条件是八项迁移检查逐项有配对实现与有效验证，而不是“以后再同步”。
+4. 每批实施更新矩阵、契约、上下文和门控验证；无可实施结果时保持 draft。本轮八项迁移的验收以各批受控证据与当前能力边界为准；新增入口不能用“以后再同步”豁免配对实现和有效验证。
 
 ## 六、本轮案例的纸面边界检查
 
@@ -595,13 +595,13 @@ V-n7-default-cutover 资格化实际 buildApp 默认、两条原生分支及以�
 
 本轮 actual buildApp／HTTP、受控四角色输出、普通／记忆／derived 来源漂移及 Prisma adapter JSON 往返证明的是接线和确定性处理。手工 calibration corpus 只有结构／lineage preflight，不伪造原生 N7 人审或声称 runtime/gate 资格。真实模型行为、持久 DB 重启恢复、客户端／批次5与部署尚未资格化；它们不能由这份源码结论替代。后续范围另行讨论，本批不扩大 PI 确认用途。
 
-### 批次5：记忆、反馈与实际入口配对（U1/U2受控验证通过；U3待实施）
+### 批次5：记忆、反馈与实际入口配对（U1/U2/U3-A受控验证通过）
 
-**状态与授权。** 2026-11-15，规划检查点`7c75625a`接受R1/R2并授权U1；U1源码候选通过受控验证及独立审查，完成真实source→v2 packet→coordinator冻结→N6/N8消费者及prompt/历史配对，受控资格与独立审查结论见任务verification。下表M1/M2描述的是`ab975946`审查起点的反例，已由U1修复；M3由当前U2修复，M4仍待U3，不因U1/U2通过而关闭。本批唯一差额清单仍在此处，任务包只维护状态、证据和授权。A保留，PI `independent_confirmation`继续阻断；完整配对验证前不切换默认，不部署，不扩大UI，不执行真实模型或费用调用。
+**状态与授权。** 2026-11-15，规划检查点`7c75625a`接受R1/R2并授权U1；U1源码候选通过受控验证及独立审查，完成真实source→v2 packet→coordinator冻结→N6/N8消费者及prompt/历史配对，受控资格与独立审查结论见任务verification。下表M1/M2描述的是`ab975946`审查起点的反例，已由U1修复；M3由U2修复，M4由U3-A按原兼容能力验收、文档与工具配对收敛；各自证据见任务verification。本批唯一差额清单仍在此处，任务包只维护状态、证据和授权。A保留，PI `independent_confirmation`继续阻断；完整配对验证前不切换默认，不部署，不扩大UI，不执行真实模型或费用调用。
 
 #### 1. 差额清单与证据等级
 
-TS 文件未另注时位于 `apps/backend/src/services/`。已覆盖的能力不因列入清点而重新实施；“必须修复”指本批目标所需；M1/M2及U1、M3及U2已受控验证，M4未实现。
+TS 文件未另注时位于 `apps/backend/src/services/`。已覆盖的能力不因列入清点而重新实施；“必须修复”指本批目标所需；M1/M2及U1、M3及U2已受控验证；M4不增加正文能力，按下方U3-A实际入口边界验收。
 
 | ID / 分类 | 已核查的实际 owner / 接收者 | 现状、后果及边界 |
 |---|---|---|
@@ -612,7 +612,7 @@ TS 文件未另注时位于 `apps/backend/src/services/`。已覆盖的能力不
 | B5-M1 U1已修：记忆语义有损（起点反例） | `topic-selection-decision-memory-projection-service.ts`、shared `topic-selection-decision-memory-packet-contracts.ts` | `summary/reason`固定截为280字；source已存的`target_scope_ref/applicability_scope/effect_policy/recheck_condition/expires_at`未传入packet。实际复现368字理由的范围尾句消失、五项字段均缺失。source_ref不能代替模型不可取得的正文；当前memory prompt关于精确否定范围/重开的要求缺输入支撑 |
 | B5-M2 U1已修：新组装与能力声明不闭环（起点反例） | `app.ts`、`topic-selection-v1b-run-coordinator-service.ts`、memory projection、N6/N8 native context | 全仓调用检索只找到projection类/方法定义，未找到生产`new`/`buildPacket`/`recordPacketArtifact`调用；现有memory正例为手工packet。coordinator按handoff组装，没有memory producer。应接入明确的产品组装路径，并区分未提供/真空历史/不可取得，不将所有既有raw invocation静默改为自动记忆 |
 | B5-M3 U2已修：反馈完整身份（起点反例） | `topic-selection-v1c-downstream-feedback-recheck-service.ts:recordDownstreamTopicFeedback`、两条HTTP写入口、runtime/admission逐项来源、底层recheck sink | fingerprint覆盖bridge/source/signal/affected/summary/action，未覆盖severity、反馈/阻断/工件refs及payload。实际复现同摘要的warning→critical且换新证据/阻断后仍返回旧ID、旧warning、旧refs，sink只调用一次；这会吞掉新事实。此缺口独立于模型判断，应配对记录/重放身份修复 |
-| B5-M4 必须修复：实际入口资格声明 | N6 ordinary runtime、divergent/delta各mode、coordinator caller-draft、operator/CLI文档 | N6非CLI未统一携带CLI的resolved research bodies；coordinator的N6 caller-draft仍是acceptance/test `fixture_replay`，product拒绝；非CLI divergent保留另一次single-agent接收，不能冒称纯四/多角色derived来源。推荐先明确其兼容资格，不为“统一”自动开放生产模式；仍声称真实正文审查的runtime必须传入正文并绑定相应来源 |
+| B5-M4 U3-A收敛：实际入口资格声明 | N6 ordinary runtime、divergent/delta各mode、coordinator caller-draft、operator/CLI文档 | N6非CLI未统一携带CLI的resolved research bodies；coordinator的N6 caller-draft仍是acceptance/test `fixture_replay`，product拒绝；非CLI divergent保留另一次single-agent接收，不能冒称纯四/多角色derived来源。U3-A保留这些兼容能力并分级声明，不为“统一”开放新生产模式；新增assisted正文等价能力不属本批，不能仅凭审计或refs宣称已读正文 |
 | B5-O1 范围外：桌面写路径 | `apps/desktop/src/renderer/modules/topic-workbench/api/v1a.ts`、`AdjudicationConfirmForm.tsx` | frozen-pool review仍未提交，是已知兼容限制。不得宣称桌面完成，也不把UI修补/设计变成本批前置；新增范围须另确认 |
 | B5-O2 范围外：新增客户端能力 | 同目录`api/v1b.ts`、`api/v1c.ts`、`DownstreamFeedbackCard.tsx` | 现有state/artifact/feedback GET可静态追踪；feedback卡是列表，不是normalize写入/自动恢复入口。新增表单、交互或完整桌面投产验收不属于本批；HTTP替身不能证明桌面通过 |
 | B5-O3 范围外：执行/科学资格 | 批次3 A/PI边界、模型/DB/部署 | 不新建PI确认桥，不重做HF执行，不重新评判N2-R/Q-F或博士方向；真实模型行为、持久DB重启恢复和部署未由本次静态/内存证据建立 |
@@ -652,21 +652,21 @@ TS 文件未另注时位于 `apps/backend/src/services/`。已覆盖的能力不
 
 #### U3-A 已接受方案：按实际入口收敛，不扩大兼容能力
 
-本节源自`c8babec9`上的源码审查；研究者已确认U3-A并授权至Phase13 U3闭环。**本规划检查点尚未实施或验收U3**。沿用已接受R2：保持既有权限，准确说明实际可见输入；不为统一名称而补造正文、重签历史、把fixture转成产品入口，或要求所有模式拥有相同的生成形态。
+本节源自`c8babec9`上的源码审查；研究者已确认U3-A并授权至Phase13 U3闭环。规划检查点`280ac230`记录接受与授权；本节维护当前实施范围，受控验收与独立审查结果由任务verification记录。沿用已接受R2：保持既有权限，准确说明实际可见输入；不为统一名称而补造正文、重签历史、把fixture转成产品入口，或要求所有模式拥有相同的生成形态。
 
-| 入口 / 原生owner | 当前实际能力与证据等级 | U3建议验收与不能作出的声明 |
+| 入口 / 原生owner | 当前实际能力与证据等级 | U3验收边界与不能作出的声明 |
 |---|---|---|
 | canonical CLI N6 / harness | `resolveCodexResearchContext`解析原slice/evidence及指定regeneration正文；4次角色执行，最终稿`debate_derived`，无第5次普通生成。现有5个initial/两种regeneration/triage组合有受控证明 | 保留原来源、prompt、receipt/hash和Human边界；只验代表路径，不等同真实模型效果或所有输入预算可执行 |
 | coordinator CLI N6/N8 / `app.ts` | 独立组装的runtime已接同一原生context owner及U1 memory owner，生成前冻结v2；实际HTTP有受控证明 | 复核两处组装不能因手工注入packet而假通过；raw harness未提供memory不等于查过空历史。超预算停止相应调用，不能截句意或增预算 |
-| ordinary assisted/mock N6 / `n6-draft-runtime-service.ts` | 当前模型包只有frozen payload、mode projection、refs/hash和可选memory；没有CLI相同的resolved research正文。`runtime_verified`证明运行时身份与契约，不能证明模型读过那些原文 | 推荐保留原兼容权限、明确正文资格未建立；不扩大为正文等价入口。product initial仍须原regular Debate receipt，不以单代理接收绕过 |
-| assisted/mock regular N6 Debate / divergent runtime | 四个外部响应／fixture经过原策略，再经一次普通draft接收；CLI专属research_context不在该包。不是CLI的4次+纯派生稿 | 单独验原4+1接收和权限，不冒称纯4次或已读原生正文；不改变既有预算或把外部输出归为实际provider调用 |
+| ordinary assisted/mock N6 / `n6-draft-runtime-service.ts` | 当前模型包只有frozen payload、mode projection、refs/hash和可选memory；没有CLI相同的resolved research正文。`runtime_verified`证明运行时身份与契约，不能证明模型读过那些原文 | 保留原兼容权限、明确正文资格未建立；不扩大为正文等价入口。product initial仍须原regular Debate receipt，不以单代理接收绕过 |
+| assisted/mock regular N6 Debate / divergent runtime | 四个外部响应／fixture经过原策略，再经一次普通draft接收；CLI专属research_context不在该包。不是CLI的4次+纯派生稿 | 以实际runtime验证原4+1接收、可见包和权限，不冒称纯4次或已读原生正文；不改变既有预算或把外部输出归为实际provider调用 |
 | N7 exact refinement / delta runtime | CLI有原生前后contract/plan/evidence正文；非CLI携带已有精确Human delta，不自动带同样research_context。N7不是U1的N6/N8自动memory冻结节点 | 保留精确delta、人审、当前性、原稿不变及既有源hash；不将缺少自动memory或非CLI正文资格改写为科研否定，也不宣称完全相同的正文/记忆职责 |
 | N8 ordinary/memory/bounded / shared native resolver | 所有实际runtime要求原生N7 review及research context；v2 draft/role，四角色派生无普通第5次。只有CLI自动解析prior_role_outputs正文；外部响应线不据此获得同等过程可见性 | 保留低分理由推进/高分实质阻断、逐项风险/来源、P及package/promotion核验。不同executor的外部输出责任仍不同，不能用fixture证明模型表现 |
-| caller `draft_payload` / coordinator | 当前记录`fixture_replay`；仅按原acceptance/test权限，product拒绝 | 增加或保留一个真实gate反例，不放宽product、不改为`runtime_verified`；stub coordinator通过不算原生准入通过 |
+| caller `draft_payload` / coordinator | 当前记录`fixture_replay`；仅按原acceptance/test权限，product拒绝 | 用真实harness验证正确冻结fixture仍被product拒绝，不放宽product、不改为`runtime_verified`；stub coordinator通过不算原生准入通过 |
 | feedback raw/CLI / U2 owner | raw完整行恢复与CLI外层receipt各有边界；完整事实、源元数据及partial-write阻断已验证 | 复用U2，不增加自动回流或LLM路由器；旧记录读回不等于新原生批准 |
 | GET、桌面client、MCP | GET只读；桌面已有state/trace/feedback读取不证明写路径；research MCP实际只注册list/read_evidence，不能借role handle取得推进权限 | 静态核查消费者并复用scope测试；不新增桌面交互、不做UI重构、平台部署、provider解禁或MCP编排能力 |
 
-**已确认的漂移，不是新科学政策。** `topic-selection-workflow-matrix.md`当前N8说明还写“总分低于60不能advance，尚未实施”；slot表还写`TopicValueAssessmentDraft@v1`与四个`TopicSelectionV1bN8BoundedDebateRoleOutput@v1`，正文混用CLI纯派生和非CLI draft bridge次数。shared实际slots/registry及runtime均已为v2、理由型准入。现有matrix checker只解析slot_id集合，未读Output contract列，因此正常检查及26个self-test通过也不能证明这些列/说明正确。`codex-assisted-operator.md`与`codex-cli-execution-line.md`还需把已验证CLI、外部assisted、历史T-153持久资格和U1/U2新源码资格分开，保留原事实但不向新版本外推。
+**已修的漂移，不是新科学政策。** matrix的5个N8旧v1输出单元格已与shared当前v2 slots配对，60分现行硬门的过时说明已改为理由型准入，并区分CLI派生稿与assisted4+1接收。现有matrix checker扩展为从shared同一slot block解析node/slot/output_contract并按header精确比较；错误版本、缺contract cell及错误node-slot关联分别有注入反例，原有26项检查保留。源码与文档共同保留N7ToN8@v1、新N8ToN9/N9ToN10@v2及原历史身份，不全量改版本。operator/CLI文档引用本能力表；历史T-153持久/模型证据不外推到U1/U2的新来源版本。
 
 **已确认边界U3-A。** 保留兼容线原能力、完成现有入口资格和文档/校验器收敛；不在本单元给assisted N6/delta补齐与CLI等价的正文输入。后者会改变接收契约、source/hash、prompt职责及旧pending/current admission，属于能力扩展，当前不推荐。两条线仍用同一研究价值尺度，但各自只能基于实际收到的材料作判断，权限不因名称统一而扩大。
 
@@ -678,11 +678,11 @@ TS 文件未另注时位于 `apps/backend/src/services/`。已覆盖的能力不
 
 **执行与验证顺序。** 先提交已确认的U3规划并同步状态；在既有脚本self-test/消费者边界做失败反例，配对最小修订；跑matrix普通检查+self-test、affected服务/真实buildApp HTTP、shared/backend no-emit、配置检查及相关API equality（若契约有变）。保留A正向与PI拒绝。最后独立审查及任务/process/operator/matrix交叉核对，完整配对通过才关闭M4/V-b5-entry-pairing、V-b5-regression和Phase13。缺少请求正文不是允许伪造证据的理由；未验证路径不得通过文档措辞升级。
 
-**当前评审证据与限制。** 源码静态审查、registry只读枚举及27个既有行为用例重跑通过；最初regex还返回1个无匹配测试的file-level成功，该项未计入行为用例。MCP完整5项另跑通过，共32个行为检查。matrix现状检查及26个self-test通过但有上述漏检。没有新增测试、修改产品/脚本/prompt或执行真实模型/费用、DB、UI、部署。U2记录的两项PI全库基线失败仍未解决；本计划不把它们抹成通过，也不把它们自动并入U3扩大修复。
+**实施前评审证据与限制（c8babec9基线）。** 源码静态审查、registry只读枚举及27个既有行为用例重跑通过；最初regex还返回1个无匹配测试的file-level成功，该项未计入行为用例。MCP完整5项另跑通过，共32个行为检查。matrix现状检查及26个self-test通过但有上述漏检。没有新增测试、修改产品/脚本/prompt或执行真实模型/费用、DB、UI、部署。U2记录的两项PI全库基线失败仍未解决；本计划不把它们抹成通过，也不把它们自动并入U3扩大修复。
 
 #### 4. 实施顺序与最低验证
 
-研究者确认后建议按三项结果实施；第一单元是纵向记忆配对，不先发布宽松prompt或单独切换新reader默认。若新发现实际影响超出该边界，先更新就绪审查，不扩张实现。
+已确认实施按三项结果推进；第一单元是纵向记忆配对，不先发布宽松prompt或单独切换新reader默认。若新发现实际影响超出该边界，先更新就绪审查，不扩张实现。
 
 1. **U1 记忆闭环**：M1+M2的source→packet→冻结组装→实际N6/N8接收者→门控/历史配对。先复现有损反例，再修复；新增条目不污染旧attempt。通过V-b5-memory后留可回退检查点。
 2. **U2 反馈身份**：M3的完整输入/record/CLI receipt/recheck sink迁移。用严重性/来源变化的原反例证明不吞事实，保留精确旧重放和模糊部分写阻断；通过V-b5-feedback后留检查点。
@@ -697,7 +697,7 @@ TS 文件未另注时位于 `apps/backend/src/services/`。已覆盖的能力不
 
 **本轮案例检查。** N2-R的强基线吸收/机制效果未决可以作为问题继续检查，不能仅凭历史低分变成“已被反证”；R65等已记录具体实质异议不能因memory为non-authority而擦除。Q-F仅保留原备选身份。M1/不完整见证/C1已被归约的原主张继续保留原否定范围，新的不同主张须有新的差额和重开理由；不能把一次否定扩大到数学结构与检索语义整个框架，也不自动复活旧主张。本批只验流程是否正确表达这些边界，不重做科学结论或承诺能以确定性程序判断任意科研语句真伪。
 
-**已确认边界。** 研究者已接受R1/R2，U1于674b6204完成受控配对；当前“按照计划继续”推进U2反馈完整身份及受控回归/独立审查。完整U2配对通过前不发布部分默认；U3、部署和UI重构不在本次实施边界。
+**已确认边界。** 研究者已接受R1/R2及U3-A，U1于674b6204、U2于c8babec9完成受控配对；U3只完成上述入口资格与语义收敛，完整回归及独立审查通过后关闭Phase13。部署、UI重构、assisted正文等价扩展、provider解禁和实际模型/费用/DB调用不在本次实施边界。
 
 ### 版本、重放与回滚（跨批次共同规则）
 
@@ -720,7 +720,7 @@ TS 文件未另注时位于 `apps/backend/src/services/`。已覆盖的能力不
 
 本轮14个纸面案例继续作为语义边界样例；不要给所有无关平台/模型/排列加笛卡尔测试。后续实现优先扩展现有 `topic-selection-need-validation-service.unit.test.ts`、`topic-selection-research-checkpoint-service.unit.test.ts`、N6/N8 runtime tests 和 `topic-selection-v1b-routes.integration.test.ts` 的代表边界。延期闭环涉及实际 owner 后，再扩展对应 preparation/relational 测试。无需为本次文档工作新建镜像实现的测试脚本。
 
-实际实现后必须跑受影响检查：`pnpm llm:config:check`、matrix consistency、shared/backend 类型检查及对应消费者测试；涉及 DB schema 时另按 Prisma 规则处理。T-157批次1–3已按后端/API范围完成验收；批次4已完成完整后端/API配对，资格见对应小节；批次5的U1/U2已受控验证，U3仍待授权；每项只继承自身实际证据。原加上的桌面UI修补与实操验收条件经研究者确认撤出，未被标记为通过或转交给虚构任务。桌面旧表单缺少冻结池审阅的事实继续保留，不能用HTTP替身冒充客户端通过。若后续明确开展桌面工作，再处理该缺口及其适用的UI规范。研究者先前在入口清点请求中授权过必要的模型／费用调用；使用时仍须经实际执行 owner 的权限、预算与记录，不能代写科研 Human 决定。本轮规划审计无需此类调用，未执行。模型行为 qualification 必须保留可见正文与实际返回，不能用 mocked/assisted 工件冒充。
+实际实现后必须跑受影响检查：`pnpm llm:config:check`、matrix consistency、shared/backend 类型检查及对应消费者测试；涉及 DB schema 时另按 Prisma 规则处理。T-157批次1–3已按后端/API范围完成验收；批次4已完成完整后端/API配对，资格见对应小节；批次5的U1/U2已受控验证，U3-A已授权并按上表验收；每项只继承自身实际证据。原加上的桌面UI修补与实操验收条件经研究者确认撤出，未被标记为通过或转交给虚构任务。桌面旧表单缺少冻结池审阅的事实继续保留，不能用HTTP替身冒充客户端通过。若后续明确开展桌面工作，再处理该缺口及其适用的UI规范。研究者先前在入口清点请求中授权过必要的模型／费用调用；使用时仍须经实际执行 owner 的权限、预算与记录，不能代写科研 Human 决定。本轮规划审计无需此类调用，未执行。模型行为 qualification 必须保留可见正文与实际返回，不能用 mocked/assisted 工件冒充。
 
 ## 九、Implementation readiness review — 2026-11-03（实施前评审基线）
 

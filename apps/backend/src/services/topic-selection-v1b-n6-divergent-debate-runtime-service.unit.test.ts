@@ -32,6 +32,7 @@ import {
 } from './topic-selection-v1b-n6-divergent-debate-runtime-service.js';
 import {
   type TopicSelectionV1bN6DivergentDebateRoleArtifact,
+  type TopicSelectionV1bN6DivergentDebateRoleOutput,
 } from './topic-selection-v1b-n6-divergent-debate-admission-service.js';
 
 function makeStrategy(controlPlane?: TopicSelectionControlPlaneService): V1bN6DivergentDebateStrategy {
@@ -179,7 +180,7 @@ test('CLI Critic receives both persisted Explorer bodies and refuses content dri
 // f3 admission (driven by the SAME strategy as its builder) ADMITS them. The transcript is folded exactly
 // as core.runDivergentLoop folds it, so a real run would re-derive byte-identically. ----
 
-function outputFor(slot: TopicSelectionV1bN6DivergentDebateRoleSlotId, idx: number): Record<string, unknown> {
+function outputFor(slot: TopicSelectionV1bN6DivergentDebateRoleSlotId, idx: number): TopicSelectionV1bN6DivergentDebateRoleOutput {
   const base = { schema_version: 'TopicSelectionV1bN6DivergentDebateRoleOutput@v1', role_slot: slot };
   if (slot === 'n6_debate_explorer') return { ...base, candidate_seeds: [{ seed_id: `s-${idx}`, question_framing: `f-${idx}`, evidence_refs: [] }] };
   if (slot === 'n6_debate_critic') return { ...base, critic_findings: [{ finding_code: 'weak_topic_question_candidate_set', severity: 'note', statement: 'thin' }] };
@@ -343,6 +344,44 @@ function e2eCandidateSetDraft(): TopicSelectionV1bTopicQuestionCandidateSetDraft
     ],
   };
 }
+
+test('assisted N6 retains four role receptions plus its ordinary draft bridge without claiming CLI body visibility', async () => {
+  const controlPlane = new TopicSelectionControlPlaneService(new InMemoryTopicSelectionControlPlaneRepository());
+  let researchResolutions = 0;
+  const runtime = new TopicSelectionV1bN6DivergentDebateRuntimeService(controlPlane, {
+    resolveResearchContext: async () => { researchResolutions += 1; throw new Error('Assisted does not resolve CLI bodies.'); },
+  });
+  const draft = e2eCandidateSetDraft();
+  const roles: NonNullable<Parameters<typeof runtime.runDivergentDebate>[0]['role_outputs']> = {};
+  for (const slot of ['n6_debate_explorer', 'n6_debate_critic', 'n6_debate_arbiter'] as const) {
+    roles[slot] = Array.from({ length: slot === 'n6_debate_explorer' ? 2 : 1 }, (_, index) => ({
+      instance_index: index,
+      mocked_output: null,
+      codex_response: { operator_label: 'controlled-external-output', output: {
+        ...outputFor(slot, index), ...(slot === 'n6_debate_arbiter' ? { synthesized_candidate_set: draft } : {}),
+      } },
+    }));
+  }
+  const request = { ...e2eRequest(), run_mode: 'acceptance' as const };
+  const result = await runtime.runDivergentDebate({ request, generation_mode: 'initial_from_n5',
+    execution_mode: 'codex_assisted', role_outputs: roles });
+  assert.equal(result.status, 'completed', JSON.stringify(result));
+  assert.equal(researchResolutions, 0);
+  if (result.status !== 'completed' || result.gate_draft.status !== 'succeeded') throw new Error('Expected external draft reception.');
+  assert.equal(result.gate_draft.semantic_artifact.runtime_provenance_class, 'runtime_verified');
+  assert.deepEqual(result.gate_draft.structured_output, draft);
+  const records = await controlPlane.listArtifactRefsByWorkflowRunId(request.workflow_run_id);
+  const contexts = records.filter(row => ['TopicSelectionV1bN6DivergentDebateRoleContextPacket@v1',
+    'TopicSelectionV1bN6DraftRuntimeContextPacket@v1'].includes(String(row.payload?.schema_version)));
+  assert.equal(contexts.filter(row => row.payload?.schema_version === 'TopicSelectionV1bN6DraftRuntimeContextPacket@v1').length, 1);
+  assert.equal(contexts.length, 5);
+  for (const context of contexts) {
+    assert.equal(context.payload!.research_context, undefined);
+    assert.equal((context.payload!.source_hashes as Record<string, unknown>).research_context_hash, undefined);
+  }
+  const audits = records.filter(row => (row.payload?.provenance as Record<string, unknown> | undefined)?.node_id === request.node_id);
+  assert.equal(audits.length, 5, 'External receptions preserve their own audit; they are not four CLI model calls.');
+});
 
 // T-128 W-14: mirror of the N8 dormancy-gate pin — provider_llm divergent debate is representable
 // but rejected at entry while the shared const says dormant (W-19 flips it; D8: no auto-flip).

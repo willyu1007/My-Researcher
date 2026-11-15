@@ -13,11 +13,12 @@ a product-served MCP tool surface and keeps the run's event trace as the provena
   Human decisions remain explicit. See `codex-assisted-operator.md` for supported
   requests, Human stops and recovery. The separate `provider_llm` Debate dormancy gate and its
   historical `calibration_gate_release` scope remain deferred.
-- Canonical HTTP composition now passes from managed literature through evidence/need discovery,
-  question/value work, Human promotion, bridge/PaperProject intake and feedback. The same controlled
-  external-process test passes with PostgreSQL repositories across application reconstruction.
-  This verifies composition and persistent replay; real-model role qualification is recorded
-  separately in T-153, and Human decisions in tests remain controlled inputs.
+- Canonical HTTP composition is controlled-qualified from managed literature through evidence/need
+  discovery, question/value work, Human promotion, bridge/PaperProject intake and feedback.
+  T-153 separately recorded PostgreSQL replay across application reconstruction at its own baseline;
+  that historical run does not qualify newer memory/feedback source versions for DB durability.
+  Current batch5 qualification uses controlled processes, in-memory owners and real Prisma codecs
+  over controlled rows, without live DB or model calls. Human choices in tests are controlled inputs.
 - T-153 qualified `gpt-6-astra`/high on CLI 0.153.4. On 2026-10-10 the local deployment moved to
   `gpt-6.1-sol` with per-role effort (high, judgment roles xhigh) on CLI 0.162.1 by researcher
   decision, without re-running that qualification.
@@ -38,6 +39,14 @@ a product-served MCP tool surface and keeps the run's event trace as the provena
   identity. Canonical consumers separately bind their domain completion receipts to exact frozen
   input and current authority. An interrupted model claim requires an explicit new attempt;
   an interrupted domain commit requires authority inspection before any retry.
+
+Current entry capabilities and their limits have one maintained map in
+[research stages U3-A](./topic-selection-research-stages.md#u3-a-已接受方案按实际入口收敛不扩大兼容能力).
+Native coordinator N6/N8 freezes complete scoped v2 memory per attempt; raw input without memory
+does not mean history was checked and empty. Assisted N6/delta retains its existing source projections
+and permissions without automatic CLI research-body equivalence. Caller fixtures do not qualify
+native product admission, and read-only desktop/MCP surfaces do not establish write capabilities.
+Full feedback intent/source identity and exact old replay retain their original authority boundaries.
 
 ## Deployment
 

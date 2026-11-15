@@ -6,6 +6,7 @@
 //   v1a node ids          <- TOPIC_SELECTION_V1A_WORKFLOW_HARNESS_NODE_IDS (shared contracts)
 //   v1b node ids          <- TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_NODE_IDS (shared contracts)
 //   v1b slot ids          <- TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_SEMANTIC_SUPPORT_SLOTS
+//   v1b slot owner/contract <- the same shared slot block (exact current identity)
 //   v1b codex consistency <- node policy / slot allowed_execution_modes
 //   v1b executor_kind     <- node policy execution_kind (deterministic/delegated/model_like)
 //   v1b human_delegated   <- node policy + slot allowed_execution_modes
@@ -220,11 +221,15 @@ function extractCodeSets(sources) {
     'TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_SEMANTIC_SUPPORT_SLOTS = [',
   );
   const v1bSlots = new Set();
+  const v1bSlotContracts = new Map();
   const slotModesByNode = new Map();
   for (const seg of slotsBlock.split(/slot_id: '/).slice(1)) {
     const slotId = seg.slice(0, seg.indexOf("'"));
     v1bSlots.add(slotId);
     const nodeMatch = seg.match(/node_id: '([^']+)'/);
+    const contractMatch = seg.match(/output_contract: '([^']+)'/);
+    if (!nodeMatch || !contractMatch) throw new Error(`unresolved v1b slot owner/contract: ${slotId}`);
+    v1bSlotContracts.set(slotId, { node_id: nodeMatch[1], output_contract: contractMatch[1] });
     const modesMatch = seg.match(/allowed_execution_modes: \[([^\]]*)\]/);
     if (nodeMatch && modesMatch) {
       const modes = extractQuoted(modesMatch[1], '');
@@ -259,6 +264,7 @@ function extractCodeSets(sources) {
     downstreamNodes,
     resourceSamplingNodes,
     v1bSlots,
+    v1bSlotContracts,
     codexAllowedByNode,
     executionKindByNode,
     allowedModesByNode,
@@ -295,7 +301,9 @@ function parseMatrix(markdown) {
         row.__header_count = headerCells.length;
         nodeRows.push(row);
       } else {
-        slotRows.push({ node_id: nodeId, slot_id: cells[1].replaceAll('`', '').trim() });
+        const contractIndex = headerCells.indexOf('Output contract');
+        slotRows.push({ node_id: nodeId, slot_id: cells[1].replaceAll('`', '').trim(),
+          output_contract: (cells[contractIndex] ?? '').replaceAll('`', '').trim() });
       }
     }
     i = j - 1;
@@ -487,6 +495,14 @@ export function checkConsistency({ matrix, sources, scenarios }) {
   }
   for (const slot of matrixV1bSlots) {
     if (!code.v1bSlots.has(slot)) issues.push({ check: 'v1b_slot_extra_in_matrix', detail: slot });
+  }
+  for (const row of slotRows.filter(row => row.node_id.startsWith('topic-selection.v1b.'))) {
+    const expected = code.v1bSlotContracts.get(row.slot_id);
+    if (!expected) continue; // unknown slot is already reported
+    if (row.output_contract !== expected.output_contract) issues.push({ check: 'v1b_slot_contract_mismatch',
+      detail: `${row.slot_id}: matrix=${row.output_contract || '(missing)'} contracts=${expected.output_contract}` });
+    if (row.node_id !== expected.node_id) issues.push({ check: 'v1b_slot_node_mismatch',
+      detail: `${row.slot_id}: matrix=${row.node_id} contracts=${expected.node_id}` });
   }
 
   // v1b semantic checks: codex, executor kind, human_delegated, default mode membership.
@@ -698,6 +714,22 @@ function runSelfTest(real) {
   const results = [];
 
   results.push(expectIssues('clean matrix has zero issues', {}, (issues) => issues.length === 0));
+
+  results.push(expectIssues('wrong v1b output contract version detected', {
+    matrix: real.matrix.replace(/`TopicValueAssessmentDraft@v\d+`/g, '`TopicValueAssessmentDraft@v999`'),
+  }, (issues) => issues.some(issue => issue.check === 'v1b_slot_contract_mismatch'
+    && issue.detail.includes('n8_value_assessment_draft'))));
+
+  results.push(expectIssues('wrong v1b node-slot association detected', {
+    matrix: real.matrix.replace(/^(\| `)topic-selection\.v1b\.assess-topic-value\.v1(` \| `n8_value_assessment_draft`)/m,
+      '$1topic-selection.v1b.generate-topic-question-candidates.v1$2'),
+  }, issues => issues.some(issue => issue.check === 'v1b_slot_node_mismatch'
+    && issue.detail.includes('n8_value_assessment_draft'))));
+
+  results.push(expectIssues('missing v1b output contract detected', {
+    matrix: real.matrix.replace(/^(\|[^\n]*`n8_value_assessment_draft`[^\n]*)`TopicValueAssessmentDraft@v\d+`/m, '$1'),
+  }, issues => issues.some(issue => issue.check === 'v1b_slot_contract_mismatch'
+    && issue.detail.includes('(missing)'))));
 
   const renamed = real.matrix.replaceAll(
     'topic-selection.v1b.assess-topic-value.v1',

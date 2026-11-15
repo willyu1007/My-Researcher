@@ -47,6 +47,14 @@ question Human checkpoint before model work. The CLI Debate draft is a determini
 with `debate_derived` provenance pointing to the actual final-role audit; it is not an additional
 single-agent invocation. The existing gates remain responsible for advancement.
 
+For current source visibility and compatibility limits, use the sole capability map in
+[research stages U3-A](./topic-selection-research-stages.md#u3-a-已接受方案按实际入口收敛不扩大兼容能力).
+Native coordinator N6/N8 freezes scoped v2 memory before generation; a raw request without a packet
+does not establish empty history. Assisted N6/delta does not automatically receive CLI-resolved
+research bodies. N8 retains its native Human/body checks, but external responses do not obtain CLI's
+automatic prior-role body visibility. Receipts qualify execution identity and contracts, not scientific
+truth; caller fixtures and read-only GET/MCP results do not establish native product write authority.
+
 Configuration uses `TOPIC_SELECTION_CODEX_HOME` (product-owned) and `TOPIC_SELECTION_CODEX_MODEL`.
 The existing factory also accepts `TOPIC_SELECTION_CODEX_REASONING_EFFORT`,
 `TOPIC_SELECTION_CODEX_JUDGMENT_REASONING_EFFORT`,
@@ -251,7 +259,7 @@ endpoint. This optional support does not imply Arena decision-quality activation
 ## Regular N6 question candidates
 
 A fresh N5 selection now receives one bounded review: two Explorer responses, one Critic response,
-and one Arbiter response over the same frozen N5 evidence. The Arbiter supplies
+and one Arbiter response over the same frozen N5 input and source refs. The Arbiter supplies
 `synthesized_candidate_set`; the existing deterministic N6 gate still owns candidate admission.
 
 - Through coordinator `advance`, use `node_inputs[N6].debate` with `kind: n6_divergent`,
@@ -266,8 +274,11 @@ and one Arbiter response over the same frozen N5 evidence. The Arbiter supplies
   A completed receipt retains all four role audits, the transcript and the gate-facing draft;
   changed input under that attempt conflicts. Correct a blocked review before retrying.
 
-The four role audits and existing draft-bridge audit are non-provider work; they do not claim
-retrieval or provider calls. Provider Debate remains dormant. N7 still stops at the question Human
+On the assisted compatibility line these are four external role receptions plus the existing ordinary
+draft reception, each with its audit; they are not five backend model/provider calls. They share frozen
+inputs/refs but do not automatically include CLI-resolved research bodies. The operator remains
+responsible for the material actually supplied to external roles. Provider Debate remains dormant.
+N7 still stops at the question Human
 checkpoint, and role responses cannot author a Human decision. Regeneration/escalation and
 refinement delta retain their existing recovery contracts. Low-level acceptance/test draft fixtures
 and historical harness replay remain available; new initial product drafts require a Debate receipt.
@@ -450,17 +461,20 @@ execution once prior state is resolved. External answers and caller-supplied cla
 ## Reproducible CLI workflow verification
 
 `apps/backend/src/routes/topic-selection-v1b-routes.integration.test.ts` contains
-`T-153 CLI product HTTP composes managed sources through intake and feedback without caller role answers`.
+`CLI product HTTP composes one supported Need through intake and feedback without caller role answers`.
 Run it from the repository root with:
 
 ```bash
-pnpm --dir apps/backend exec node --import tsx --test --test-name-pattern='T-153 CLI product HTTP' src/routes/topic-selection-v1b-routes.integration.test.ts
+pnpm --dir apps/backend exec node --import tsx --test --test-name-pattern='CLI product HTTP composes one supported Need' src/routes/topic-selection-v1b-routes.integration.test.ts
 ```
 
 The test uses the real application owners and a controlled external CLI process. Public APIs prepare
 managed fulltext and a Human-curated dossier, then execute extraction, need discovery, adjudication,
 confirmation support, v1b options/N6/N8, risk-bearing promotion, Human acceptance, bridge/intake and
-feedback. Sixteen model calls are supplied at the process boundary; no request supplies role answers.
+feedback. Controlled replies are supplied at the process boundary; no request supplies role answers.
+The maintained test checks actual calls/audits for its current branch, including an explicit bounded
+N8 first-role budget refusal when complete memory exceeds the existing compact budget. Historical
+T-153's sixteen-call count is not a fixed call count for newer source versions or branches.
 Exact question and promotion Human stops remain enforced. Synthetic source/readiness and Human
 choices establish API composition, not research approval or real-model reasoning quality.
 
@@ -473,10 +487,12 @@ frozen publication, rereads the created PaperProject and replays intake without 
 The test refuses a nonlocal or mismatched database; its synthetic records persist until the
 operator removes that disposable database. Its temporary source/content files are removed on exit.
 
-T-153 verification records the completed PostgreSQL run plus separate real Codex qualifications
+T-153 verification records its historical PostgreSQL run plus separate real Codex qualifications
 for all 36 enabled profiles, including optional sampling/convergence/Arena/support and recovery
 branches outside this advancing chain. Full GUI operation, autonomous Human decisions and downstream
-PaperImplementation execution are separate capabilities.
+PaperImplementation execution are separate capabilities. Those historical runs do not qualify current
+batch5 memory/feedback versions for live-model behavior or persistent DB reconstruction; current
+batch5 evidence uses controlled processes/owners and real Prisma codecs over controlled rows.
 
 ## Current rehearsal
 

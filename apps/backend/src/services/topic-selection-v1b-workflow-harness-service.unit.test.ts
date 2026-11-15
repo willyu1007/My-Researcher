@@ -3116,6 +3116,20 @@ test(`N6 admits an empty evidence-grounded portfolio using the bound memory prom
 });
 }
 
+test('native product N6 refuses a correctly frozen caller fixture without creating candidate authority', async () => {
+  const ctx = await seedHarnessV1aBundle();
+  const { n5 } = await runReadyN5(ctx);
+  const input = await n6Request(ctx, n5, { run_mode: 'product' });
+  const artifact = await recordN6DraftArtifact(ctx, input, await n6Draft(ctx, input));
+  assert.equal(artifact.runtime_provenance_class, 'fixture_replay');
+  const result = await ctx.service.invokeNode({ ...input, semantic_artifacts: [artifact] });
+  assert.equal(result.gate_status, 'blocked');
+  assert.equal(result.error_code, 'N6_DRAFT_ARTIFACT_PROVENANCE_CLASS_INVALID');
+  assert.equal(result.authority_ref, null);
+  assert.equal(result.handoff_ref, null);
+  assert.deepEqual(await ctx.topicQuestionRepository.listCandidateSetsByTitleCardId(TITLE_CARD_ID), []);
+});
+
 test('N6 loops back when the selected candidate fails and only a parked candidate remains', async () => {
   const ctx = await seedHarnessV1aBundle();
   const { n5 } = await runReadyN5(ctx);

@@ -1,13 +1,14 @@
 # Status
 
 ## Goal
-Align stage-appropriate topic-selection prompt/consumer/gate semantics while preserving evidence, Human authority and historical scope. Batches1–4 are delivered within backend/API and A. Batch5 U1 native scoped memory and U2 full feedback identity are paired and controlled-qualified; U3-A capability/semantic convergence is accepted and authorized through Phase13 closeout. Exclude deployment, UI reconstruction and PI independent-confirmation expansion.
+Align stage-appropriate topic-selection prompt/consumer/gate semantics while preserving evidence, Human authority and historical scope. Batches1–5 are delivered within controlled backend/API and A: single viable Need, N7 minimum/deferred obligations, reason-led value admission, complete scoped memory/feedback and actual-entry semantic convergence. Deployment, UI reconstruction and PI independent-confirmation expansion are excluded.
 
 ## Progress
-- State: in-progress
-- Current phase: Phase13 U1 qualified at674b6204; U2 full feedback identity is paired and controlled-qualified; U3-A is accepted; preparing its planning checkpoint before paired implementation. Not deployed.
-- Next step: Commit the accepted U3-A planning checkpoint, then pair the contract checker/current documentation and actual-entry qualification, run affected checks and independent review before closing Phase13.
-- Blocker: No unresolved U2 finding; repository-wide checks expose two unchanged PI baseline failures documented in verification, outside this bounded unit. No U3 decision remains pending; deployment and UI reconstruction remain excluded. A and PI independent_confirmation refusal remain; no model/fee/live DB/build call.
+- State: done
+- Current phase: Phase13 U1/U2/U3-A closed within the accepted controlled backend/API and A boundary. U3 follows planning280ac230 with final paired qualification and independent review. Not deployed; task remains active, not archived.
+- Next step: No in-scope implementation or verification remains. Operational deployment or new desktop/body/PI capabilities require separately scoped work; scientific N2-R/Q-F work remains in T-155.
+- Blocker: None within the accepted task boundary. Two unchanged PI full-suite baseline failures remain outside this task and prevent a whole-repository-green claim. A and PI independent_confirmation refusal remain; no model/fee/live DB/build/deployment call.
+
 
 ## Done when
 - [x] A1: One valid independent task identity and clear T-155 relationship exist; target-process rules have one maintained location.
@@ -31,4 +32,4 @@ Align stage-appropriate topic-selection prompt/consumer/gate semantics while pre
 
 - [x] A19: U2 distinguishes changed severity/refs/payload/source/intent from exact retries, preserves immutable exact legacy replay and blocks ambiguous partial recheck writes through paired raw/CLI consumers.
 
-- [ ] A20: U3 accurately distinguishes product/runtime/fixture/read-only capabilities, pairs current contract documentation with drift detection and real-entry evidence, preserves A/PI and history, and closes final semantic convergence without granting unsupported modes.
+- [x] A20: U3 accurately distinguishes product/runtime/fixture/read-only capabilities, pairs current contract documentation with drift detection and real-entry evidence, preserves A/PI and history, and closes final semantic convergence without granting unsupported modes.
