@@ -4,10 +4,10 @@
 Align stage-appropriate topic-selection prompt/consumer/gate semantics while preserving evidence, Human authority and historical scope. Batches1–5 are delivered within controlled backend/API and A: single viable Need, N7 minimum/deferred obligations, reason-led value admission, complete scoped memory/feedback and actual-entry semantic convergence, plus the corrective N7/P1 provider transport and manifest pairing. Deployment, UI reconstruction and PI independent-confirmation expansion are excluded.
 
 ## Progress
-- State: in-progress
-- Current phase: Phase15 overall T-157 quality review and task-scoped implementation cleanup, after the paired Phase14 checkpoint4623af57. Prior results remain baseline evidence, not substitute for this review.
-- Next step: Commit the independently reviewed source fixes, finish scoped residue/governance reconciliation and close Phase15. Final source regression is green; cleanup/completion record remains open.
-- Blocker: None. User explicitly authorizes overall review/fixes and implementation cleanup. Preserve A, PI independent_confirmation refusal, supported compatibility/history and foreign work; no deployment/live model/fee/DB/build/UI expansion.
+- State: done
+- Current phase: Phase15 overall quality and task residue closure complete. Source repairs are committed at818ae862; independent re-review and final default/static checks pass. Controlled backend/API and A scope is closed; no deployment or archive.
+- Next step: No in-scope quality or cleanup action remains. Future deployment/live qualification, desktop work or new PI confirmation support requires separately scoped work; T-155 owns scientific continuation.
+- Blocker: None in the reviewed scope. Native intake freeze, complete D7 approval and request/record reference scope defects are fixed, including empty-catalogue and Human record branches. A and PI independent_confirmation refusal remain. Foreign T-156/T-158 work is preserved.
 
 
 ## Done when
@@ -36,4 +36,4 @@ Align stage-appropriate topic-selection prompt/consumer/gate semantics while pre
 
 - [x] A21: P1 provider transport carries complete N7 mappings without strict-schema failure or invented scope intent, restores and validates the canonical mapping before admission, retains invalid mapping/confirmation refusal and historical canonical artifacts, and the committed manifest matches the reviewed runtime configuration.
 
-- [ ] A22: Overall task source/contract/prompt/gate/consumer review has no unresolved material in-scope finding; justified residue is removed, retained compatibility and unswept scope are explicit, final tests and independent review support semantic convergence.
+- [x] A22: Overall task source/contract/prompt/gate/consumer review has no unresolved material in-scope finding; justified residue is removed, retained compatibility and unswept scope are explicit, final tests and independent review support semantic convergence.
