@@ -42,6 +42,7 @@
 | Batch5 planning boundary | Treat prior implementation permission as open-ended, or inventory the actual remaining delta first | Inventory covered/required/out-of-scope paths and form a paired plan; no production edits, deployment or UI expansion | decided | User | Explicit 2026-11-15 instruction | Phase12 planning only; prior phases remain closed |
 | Batch5 minimum repair | Broad mode/UI redesign or repair evidenced memory/source and feedback-identity gaps with bounded entry qualification | Recommend R1: source-faithful memory and product assembly, complete feedback identity, then actual entry qualification using existing owners/JSON | decided | User | Acceptance of R1/R2 and initial U1 boundary on 2026-11-15; current continuation extends through U2 | No new authority/entity/model/router or universal memory veto; implementation starts only after confirmation and a chosen boundary |
 | Batch5 mode qualification | Claim all modes equivalent or document actual product/runtime/fixture/read-only capabilities | Recommend R2: actual-body runtime qualification, explicit compatibility-only paths and client exclusions; no forced same-shaped implementation | decided | User | Acceptance of R1/R2 on 2026-11-15; current U2 boundary adds no new mode or UI permission | Preserve known fixture permissions and historical reads; no automatic new product mode or UI requirement |
+| U3 concrete scope | Preserve actual compatibility capabilities and qualify/document them, or extend all assisted N6/delta inputs to CLI body equivalence | Recommend U3-A: current capabilities, exact contract/docs/checker pairing and bounded real-entry qualification; no new executor/body/UI capability | decided | User | Researcher confirms U3-A and the proposed through-Phase13 U3 boundary | Existing R2 standards/permissions remain; do not infer source equality or production support from a profile label |
 
 ### Assumptions
 
@@ -138,18 +139,18 @@
 ### Phase 13 — batch5 paired implementation and qualification
 - Outcome: Repair only the confirmed remaining semantic gaps while preserving A, PI refusal, immutable history and backend/API scope.
 - Units: U1 lossless scoped memory/source/assembly and actual consumers; U2 complete feedback identity/recovery; U3 actual entry capability and semantic convergence. Detailed pairings live only in process-document section8 batch5, not a second design authority.
-- Verification: V-b5-memory, V-b5-feedback, V-b5-entry-pairing and V-b5-regression, scheduled at the units where each can hold. U1 closes V-b5-memory and its affected regression/independent review; Phase13 remains open for U2/U3, not automatically authorized. U2 is authorized by the current “按照计划继续” continuation and closes V-b5-feedback; U3 remains provisional and requires its own authorization.
+- Verification: V-b5-memory, V-b5-feedback, V-b5-entry-pairing, V-b5-matrix-contracts and V-b5-regression, scheduled at the units where each can hold. U1 closes V-b5-memory and its affected regression/independent review; Phase13 remains open for U2/U3, not automatically authorized. U2 is authorized by the current “按照计划继续” continuation and closes V-b5-feedback; The researcher confirms the concrete U3-A plan and authorizes through Phase13 U3; implementation and final qualification remain to be completed.
 - Exclusions: No deployment, UI restructuring, positive PI confirmation, model/fee execution, scientific re-adjudication or full-platform acceptance.
 
 ## Kickoff gate
 
 - Status: ready
-- Reason: Researcher accepted R1/R2 and the isolated planning checkpoint; authorized U1 source/prompt/consumer/history pairing now passes controlled qualification and independent review. The current continuation authorizes U2 under the accepted R1 route; U3 requires a separate execution boundary.
-- Authorized boundary: through Phase13 U2: lossless scoped memory, native source/attempt freezing and N6/N8 consumers, version/history/isolation, controlled regression and independent review. U1 is verified at674b6204. U2 pairs complete feedback identity, immutable legacy replay, CLI/domain submission recovery and raw/CLI controlled qualification. No partial U2 cutover before verification; U3, deployment and UI reconstruction are excluded; retain A and PI independent_confirmation refusal. No actual model/fee execution is needed.
+- Reason: Researcher confirmed U3-A after reviewing the concrete capability, contract-checker and actual-entry proposal. Existing source seams support the scoped implementation without new permissions or research-body capability.
+- Authorized boundary: through Phase13 U3 closeout under U3-A: checkpoint the accepted plan, pair current capability/contract documentation with the existing matrix checker and actual-entry qualification, controlled regression and independent review. Preserve A, PI independent_confirmation refusal, immutable history and original compatibility permissions. No new assisted body-equivalence, provider activation, UI reconstruction, deployment, actual model/fee or live DB execution.
 
-- [x] Decisions: R1/R2 accepted; the researcher chooses U1 as the first implementation boundary.
+- [x] Decisions: R1/R2, U1/U2 and the concrete U3-A compatibility/qualification boundary are confirmed.
 - [x] Design: U1 retains its native owner; U2 reuses feedback JSON, runtime/admission and the existing persistent submission owner. No new authority/entity or global memory veto.
-- [x] Route: Accepted plan/U1 are committed; current U2 pairs fingerprint, raw/CLI consumers and immutable recovery in one bounded unit. U3 remains future work.
+- [x] Route: U1/U2 are committed; the proposed U3-a/b/c document/checker/entry qualification sequence is concrete in the sole process authority, with no unbounded runtime expansion.
 - [x] Verification: V-b5-memory closes U1; V-b5-feedback and affected regression cover U2 complete facts, sources/versions, legacy/current retry, raw/CLI partial writes and actual HTTP before source qualification.
 
 

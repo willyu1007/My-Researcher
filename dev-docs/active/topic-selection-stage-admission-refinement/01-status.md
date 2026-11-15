@@ -1,13 +1,13 @@
 # Status
 
 ## Goal
-Align stage-appropriate topic-selection prompt/consumer/gate semantics while preserving evidence, Human authority and historical scope. Batches1–4 are delivered within backend/API and A. Batch5 U1 native scoped memory and U2 full feedback identity are paired and controlled-qualified; U3 entry convergence remains separately bounded. Exclude deployment, UI reconstruction and PI independent-confirmation expansion.
+Align stage-appropriate topic-selection prompt/consumer/gate semantics while preserving evidence, Human authority and historical scope. Batches1–4 are delivered within backend/API and A. Batch5 U1 native scoped memory and U2 full feedback identity are paired and controlled-qualified; U3-A capability/semantic convergence is accepted and authorized through Phase13 closeout. Exclude deployment, UI reconstruction and PI independent-confirmation expansion.
 
 ## Progress
 - State: in-progress
-- Current phase: Phase13 U1 qualified at674b6204; U2 full feedback identity is paired and controlled-qualified; U3 remains excluded. Not deployed.
-- Next step: Review U3 actual entry/semantic convergence against the remaining M4 capability inventory and define its implementation boundary; preserve U1/U2 and do not expand deployment, UI or PI confirmation.
-- Blocker: No unresolved U2 finding; repository-wide checks expose two unchanged PI baseline failures documented in verification, outside this bounded unit. U3, deployment and UI reconstruction remain excluded. A and PI independent_confirmation refusal remain; no model/fee/live DB/build call.
+- Current phase: Phase13 U1 qualified at674b6204; U2 full feedback identity is paired and controlled-qualified; U3-A is accepted; preparing its planning checkpoint before paired implementation. Not deployed.
+- Next step: Commit the accepted U3-A planning checkpoint, then pair the contract checker/current documentation and actual-entry qualification, run affected checks and independent review before closing Phase13.
+- Blocker: No unresolved U2 finding; repository-wide checks expose two unchanged PI baseline failures documented in verification, outside this bounded unit. No U3 decision remains pending; deployment and UI reconstruction remain excluded. A and PI independent_confirmation refusal remain; no model/fee/live DB/build call.
 
 ## Done when
 - [x] A1: One valid independent task identity and clear T-155 relationship exist; target-process rules have one maintained location.
@@ -30,3 +30,5 @@ Align stage-appropriate topic-selection prompt/consumer/gate semantics while pre
 - [x] A18: U1 preserves full scoped memory/source/version/old frozen replay and new-attempt isolation through actual N6/N8 consumers; controlled tests and independent review qualify pairing before default activation.
 
 - [x] A19: U2 distinguishes changed severity/refs/payload/source/intent from exact retries, preserves immutable exact legacy replay and blocks ambiguous partial recheck writes through paired raw/CLI consumers.
+
+- [ ] A20: U3 accurately distinguishes product/runtime/fixture/read-only capabilities, pairs current contract documentation with drift detection and real-entry evidence, preserves A/PI and history, and closes final semantic convergence without granting unsupported modes.
