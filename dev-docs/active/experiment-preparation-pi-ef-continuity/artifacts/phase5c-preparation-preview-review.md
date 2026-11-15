@@ -1,6 +1,6 @@
 # Phase 5C 具体设计与只读 preview 前置
 
-状态：**Cycle 框架已接受并原生准入；具体设计为待审提案。本地契约映射通过，原生 preview 被关闭的 continuity 开关拒绝。** 本页冻结下一次操作的请求和边界，不是已接受的 preparation 或第二套业务状态。
+状态：**Cycle 框架已接受并原生准入；具体设计仍待审。单开关窗口已获授权并尝试，启动校验拒绝后已完整恢复；原生 preview 未发送。三开关依赖闭包窗口待确认。** 本页冻结下一次操作的请求和边界，不是已接受的 preparation 或第二套业务状态。
 
 ## 已接受与本次拟操作
 
@@ -8,9 +8,21 @@
 
 当前提案使用已有人工设计分支 `source.kind=human_authored`：内容由 Codex 准备，等待后续 Human 接受；它不是 runtime artifact，也不表示用户已经接受具体执行设计。
 
-现行规范 `POST .../experiment-preparations/preview` 是无持久化、无 provider 的计算，但 route 和 service 均要求 `PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED=true`。本轮合法请求返回 **409 / EXPERIMENT_CONTINUITY_DISABLED**；请求前后 Cycle 字节一致。未绕过门控直接调用 repository、写数据库或启用开关。
+现行规范 `POST .../experiment-preparations/preview` 是无持久化、无 provider 的计算，但 route 和 service 均要求 `PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED=true`。先前合法请求返回 **409 / EXPERIMENT_CONTINUITY_DISABLED**；请求前后 Cycle 字节一致。未绕过门控直接调用 repository、写数据库或启用开关。
 
-拟请求单独授权：在 **现有 named-local / 候选 8b47c17c** 开一个只读 preview 窗口，仅临时开启 continuity 并受控重启；核对启动和原对象后发送下述精确 preview，读回结果，恢复原配置并受控重启，最后核对历史读取及配置 hash。HF intake/control/authorization、模拟、自动采集和后台继续关闭；不迁移、不换代码、不 materialize/accept/admit preparation，不创建 Run/Attempt/Job，不调用 HF/LLM。遇到其他前置返回实际阻塞，不扩大操作。此项尚未授权。
+用户已确认仅开启 continuity 的原窗口。该次启动在 app.ts:752 的配对依赖校验处退出，尚未监听/发送 preview；原配置恢复并重启成功，49 项 GET 状态和正文与窗口前完全一致。根因是操作方案遗漏已有 admission/asset-authoring 依赖，并非新增产品缺陷。原单开关窗口已结束，不重试该配置。
+
+仓库 `env/contract.yaml` 与候选 `app.ts` 已声明完整依赖：durable PI/EF、committed v2 cutover、admission、asset authoring。前两项当前已满足。拟请求一个**修正后的临时三开关窗口**，目标/候选和精确请求不变：
+
+| 开关 | 原配置 | 窗口内提案 | 结束时 |
+|---|---|---|---|
+| PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED | false | true | false |
+| PAPER_IMPLEMENTATION_EXPERIMENT_V2_ADMISSION_ENABLED | false | true | false |
+| EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED | 未设置，默认 false | true | 恢复未设置 |
+
+拟窗口配置 hash `77e6e467803e5110a675e58318e50d655192294bb5a3030841aefdb2e9f67f46`，尚未应用；最终恢复 hash 为表内 `4c211f0f…`。v2 cutover 原已 true；durable PI/EF 仓储已配对。新窗口不改这两项，也不切换代码或迁移。admission 和 asset-authoring 开关会开放相应新写入能力，但本窗口**只发送冻结的只读 preview**，不调用资产/准入写入口；后台始终 false。HF intake/control/authorization、模拟和自动采集继续关闭，不 materialize/accept preparation，不创建 Run/Attempt/Job、不调用 HF/LLM。取得结果后恢复原配置字节并受控重启，复核读取和配置 hash。其他前置不满足则记录实际阻塞并恢复，不扩大范围。
+
+三开关窗口尚未授权；之前确认只适用于已结束的单开关尝试，不自动扩展到这两项依赖。具体 preparation Human 接受仍在原生 preview 之后。
 
 ## 固定两单元设计提案
 
@@ -55,9 +67,9 @@ train 分片 `data/train-00000-of-00001.parquet`：18,585,438 bytes，SHA256 `fc
 | preparation intent profile hash | `sha256:feaa7834868d30c69e15a46c7dcc31f65ecfba6cdb36a148b367d1322436aad8` |
 | 候选模板 hash | `sha256:c76186a7a6bb80cdda88b96f5127bee07f6928519e11983c892fa4c03be8a0a3` |
 | 本地 symbolic semantic plan hash | `sha256:b2269480c4f172db1b05e4602c61b59eda84177da77ab37782c2126395913455` |
-| 原生 source_hash / preview_hash | **尚无**；409 未形成 preview，不用本地 hash 冒充 |
-| 当前关闭配置 hash | `4c211f0f4e5c2d0ce147b4129854975a7727a8040dce628d100d7a20a4f6072c` |
+| 原生 source_hash / preview_hash | **尚无**；原 409 和本次启动拒绝均未形成 preview，不用本地 hash 冒充 |
+| 原配置及已恢复关闭配置 hash | `4c211f0f4e5c2d0ce147b4129854975a7727a8040dce628d100d7a20a4f6072c` |
 
-在候选 8b47c17c 的纯模板函数上，JSON schema、两项 aggregate、6 个资产、v3 bundle 和两格 admission graph 映射均通过；refs 是 symbolic `planned:`，没有资产/readiness/WorkOrder admission 的真实写入。私有 receipt `source-rebind-preparation-preview-proposal.json` 保存图与 409；`source-rebind-cycle-admission-preview-closeout.json` 保存核对结果。原生业务事实仍只由产品 API 持有。
+在候选 8b47c17c 的纯模板函数上，JSON schema、两项 aggregate、6 个资产、v3 bundle 和两格 admission graph 映射均通过；refs 是 symbolic `planned:`，没有资产/readiness/WorkOrder admission 的真实写入。私有 receipt `source-rebind-preparation-preview-proposal.json` 保存图与原 409；`source-rebind-cycle-admission-preview-closeout.json` 保存初次核对。`source-rebind-continuity-preview-window.json` 保存单开关授权范围、启动拒绝根因、原配置恢复、49 项读取及无新业务效果的核对。原生业务事实仍只由产品 API 持有。
 
 HF 累计 **$3** / 应用侧 LLM 累计 **$1** 不变，本轮调用/新增费用均为零。取得原生 preview 后另行整理具体 preparation Human 审阅，不据此接受科学结论或启动真实作业。
