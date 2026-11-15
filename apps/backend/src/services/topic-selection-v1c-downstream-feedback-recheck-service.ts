@@ -42,10 +42,6 @@ import type {
   TopicSelectionV1cDownstreamFeedbackRecheckRepository,
 } from '../repositories/topic-selection-v1c-downstream-feedback-recheck.repository.js';
 import {
-  sha256Text,
-  stableStringify,
-} from './literature-content-processing-utils.js';
-import {
   resolveTopicSelectionV1cDownstreamFeedbackPolicy,
 } from './topic-selection-v1c-downstream-feedback-policy.js';
 
@@ -94,7 +90,7 @@ export type TopicSelectionV1cDownstreamRecheckProjection = {
 };
 
 export type TopicSelectionV1cDownstreamFeedbackRecheckServiceOptions = {
-  controlPlane?: TopicSelectionControlPlaneService;
+  controlPlane: TopicSelectionControlPlaneService;
   feedbackRuntime?: TopicSelectionV1cN6FeedbackNormalizationRuntimeService;
   repository: TopicSelectionV1cDownstreamFeedbackRecheckRepository;
   paperProjectBridgeService: TopicSelectionPaperProjectBridgeHandoffProvider;
@@ -180,6 +176,7 @@ export class TopicSelectionV1cDownstreamFeedbackRecheckService {
   async recordDownstreamTopicFeedback(
     input: TopicSelectionDownstreamTopicFeedbackCreateInput,
   ): Promise<TopicSelectionV1cDownstreamFeedbackRecheckResult> {
+    input = structuredClone(input);
     this.assertValidCreateInput(input);
     const bridgeHandoff = await this.paperProjectBridgeService.getPaperProjectBridgeHandoff(
       input.paper_project_bridge_id,
@@ -205,24 +202,6 @@ export class TopicSelectionV1cDownstreamFeedbackRecheckService {
     const requiresRecheck = loopbackPolicy.requires_recheck;
     const affectedRef = loopbackPolicy.affected_ref;
     const requiredActions = this.resolveRequiredActions(input, requiresRecheck);
-    const fingerprint = sha256Text(stableStringify({
-      paper_project_bridge_id: bridgeHandoff.paper_project_bridge_id,
-      downstream_source_kind: input.downstream_source_kind,
-      downstream_source_ref: input.downstream_source_ref,
-      feedback_signal: input.feedback_signal,
-      affected_ref: affectedRef,
-      summary: input.summary.trim(),
-      required_actions: requiredActions,
-    }));
-    const existing = await this.repository.findFeedbackByFingerprint(fingerprint);
-    if (existing) {
-      return {
-        downstream_topic_feedback: existing,
-        classification: existing.classification,
-        recheck_request: existing.recheck_request ?? null,
-        impact_summary: existing.impact_summary,
-      };
-    }
     const sourceRefs = this.uniqueRefs([
       bridgeRef,
       input.downstream_source_ref,
@@ -243,131 +222,143 @@ export class TopicSelectionV1cDownstreamFeedbackRecheckService {
       rationale: this.classificationRationale(input.feedback_signal, loopbackTarget),
       required_actions: requiredActions,
     };
-    const impactLevel = this.impactLevelFor(input.severity, requiresRecheck);
-    // T-127 W-08: deterministic recheck advisory ranking (record-only) — computed ONLY when a recheck is
-    // required; it ranks recheck candidates for a human operator to read, it never routes a loopback or
-    // mutates forward state (T-108 forward-only preserved).
-    const advisory = requiresRecheck
-      ? computeDownstreamRecheckAdvisoryPriority(input.severity, impactLevel, input.feedback_signal)
-      : null;
-    let recheckRequest: TopicSelectionDownstreamRecheckRequest | null = null;
-    let recheckEventRef: TopicSelectionFunctionalRef | null = null;
-    let recheckImpactRef: TopicSelectionFunctionalRef | null = null;
-    let queueItemRef: TopicSelectionFunctionalRef | null = null;
-
-    if (requiresRecheck) {
-      recheckRequest = {
-        downstream_recheck_request_id: this.idFactory('downstream_recheck_request'),
-        feedback_ref: feedbackRef,
-        loopback_target: loopbackTarget,
-        loopback_cause: input.feedback_signal,
-        affected_ref: affectedRef,
-        required_actions: requiredActions,
-        reason_codes: [input.feedback_signal],
-        source_refs: sourceRefs,
-        created_at: now,
-      };
-      const recheck = await this.recheckRiskMemoryService.recordDownstreamFeedback({
-        workspace_id: bridgeHandoff.bridge.workspace_id ?? null,
-        title_card_id: bridgeHandoff.bridge.title_card_id,
-        source_ref: feedbackRef,
-        affected_ref: affectedRef,
-        feedback_type: `${input.downstream_source_kind}:${input.feedback_signal}`,
-        reason_codes: [input.feedback_signal],
-        summary: input.summary.trim(),
-        impact_level: impactLevel,
-        severity: input.severity,
-        required_actions: requiredActions,
-        artifact_refs: input.artifact_refs ?? [],
-        policy_version_id: input.policy_version_id ?? null,
-        // W-08: thread the deterministic advisory score onto the queue item (replaces the prior binary
-        // 100/85 default for W-08-emitted rechecks; absent -> the sink keeps the binary default).
-        priority: advisory?.advisory_priority ?? null,
-        payload: {
-          downstream_source_kind: input.downstream_source_kind,
-          downstream_source_ref: input.downstream_source_ref,
-          paper_project_bridge_ref: bridgeRef,
-          classification,
-          feedback_payload: input.feedback_payload ?? {},
-        },
-      });
-      recheckEventRef = recheck.event
-        ? this.ref('recheck_event', recheck.event.recheck_event_id, recheck.event.title_card_id ?? null)
-        : null;
-      recheckImpactRef = recheck.impact
-        ? this.ref('recheck_impact', recheck.impact.recheck_impact_id, recheck.impact.title_card_id ?? null)
-        : null;
-      queueItemRef = recheck.queue_item
-        ? this.ref(
-          'decision_work_queue_item',
-          recheck.queue_item.decision_work_queue_item_id,
-          recheck.queue_item.title_card_id ?? null,
-        )
-        : null;
-    }
-
-    const impactSummary: TopicSelectionDownstreamFeedbackImpactSummary = {
-      impact_level: impactLevel,
-      severity: input.severity,
-      loopback_target: loopbackTarget,
-      loopback_cause: input.feedback_signal,
-      requires_recheck: requiresRecheck,
-      affected_ref: affectedRef,
-      recheck_event_ref: recheckEventRef,
-      recheck_impact_ref: recheckImpactRef,
-      decision_work_queue_item_ref: queueItemRef,
-      summary: requiresRecheck
-        ? `Downstream feedback requires ${loopbackTarget} recheck.`
-        : 'Downstream feedback recorded with no upstream recheck required.',
-      // W-08: the same deterministic score, mirrored here so the read projection ranks without re-deriving.
-      advisory_priority: advisory?.advisory_priority ?? null,
-      advisory_rank_reason: advisory?.advisory_rank_reason ?? null,
-    };
-    const record: TopicSelectionDownstreamTopicFeedbackRecord = {
-      downstream_topic_feedback_id: feedbackId,
-      feedback_fingerprint: fingerprint,
-      workspace_id: bridgeHandoff.bridge.workspace_id ?? null,
-      title_card_id: bridgeHandoff.bridge.title_card_id,
-      paper_project_bridge_id: bridgeHandoff.paper_project_bridge_id,
-      paper_project_bridge_ref: bridgeRef,
+    const intent = {
+      workspace_id: bridgeHandoff.bridge.workspace_id ?? null, title_card_id: bridgeHandoff.bridge.title_card_id,
+      paper_project_bridge_id: bridgeHandoff.paper_project_bridge_id, paper_project_bridge_ref: bridgeRef,
       source_promotion_decision_ref: bridgeHandoff.source_promotion_decision_ref,
       promotion_commitment_profile_ref: bridgeHandoff.promotion_commitment_profile_ref,
       promotion_input_snapshot_id: bridgeHandoff.promotion_input_snapshot_id,
       promotion_input_snapshot_ref: bridgeHandoff.promotion_input_snapshot_ref,
       promotion_input_snapshot_hash: bridgeHandoff.promotion_input_snapshot_hash,
-      topic_package_id: bridgeHandoff.topic_package_id,
-      package_version: bridgeHandoff.package_version,
-      downstream_source_kind: input.downstream_source_kind,
-      downstream_source_ref: input.downstream_source_ref,
-      source_feedback_refs: input.source_feedback_refs ?? [],
-      observed_blocker_refs: input.observed_blocker_refs ?? [],
-      feedback_signal: input.feedback_signal,
-      severity: input.severity,
-      summary: input.summary.trim(),
-      required_action: input.required_action?.trim() || null,
-      classification,
-      recheck_request: recheckRequest,
-      impact_summary: impactSummary,
-      recheck_event_ref: recheckEventRef,
-      recheck_impact_ref: recheckImpactRef,
-      decision_work_queue_item_ref: queueItemRef,
-      artifact_refs: input.artifact_refs ?? [],
-      payload: {
-        feedback_payload: input.feedback_payload ?? {},
-        bridge_payload_hash: bridgeHandoff.bridge_payload_hash,
-        working_copy_payload_hash: bridgeHandoff.working_copy_payload_hash,
-      },
-      policy_version_id: input.policy_version_id ?? null,
-      created_by: createdBy,
-      created_at: now,
+      topic_package_id: bridgeHandoff.topic_package_id, package_version: bridgeHandoff.package_version,
+      downstream_source_kind: input.downstream_source_kind, downstream_source_ref: input.downstream_source_ref,
+      source_feedback_refs: input.source_feedback_refs ?? [], observed_blocker_refs: input.observed_blocker_refs ?? [],
+      feedback_signal: input.feedback_signal, severity: input.severity, summary: input.summary.trim(),
+      required_action: input.required_action?.trim() || null, classification, artifact_refs: input.artifact_refs ?? [],
+      payload: { feedback_payload: input.feedback_payload ?? {}, bridge_payload_hash: bridgeHandoff.bridge_payload_hash,
+        working_copy_payload_hash: bridgeHandoff.working_copy_payload_hash },
+      policy_version_id: input.policy_version_id ?? null, created_by: createdBy,
     };
-    const created = await this.repository.createFeedback(record);
-    return {
-      downstream_topic_feedback: created,
-      classification,
-      recheck_request: recheckRequest,
-      impact_summary: impactSummary,
-    };
+    const fingerprint = feedbackIdentity(intent);
+    const existing = await this.repository.findFeedbackByFingerprint(fingerprint);
+    if (existing) {
+      if (existing.payload.feedback_identity_version !== FEEDBACK_IDENTITY_VERSION || feedbackIdentity(existing) !== fingerprint) {
+        throw new AppError(409, 'VERSION_CONFLICT', 'Feedback identity version or recorded content drifted.');
+      }
+      return feedbackResult(existing);
+    }
+    // Old keys did not canonicalize optional ref metadata and can collide across facts.
+    // Compare all original legacy rows within this bridge, without rewriting their keys.
+    const history = await this.repository.listFeedbackByBridgeId(bridgeHandoff.paper_project_bridge_id);
+    const legacy = history.find(row => feedbackIdentity(row) === fingerprint);
+    if (legacy) {
+      if (legacy.payload.feedback_identity_version != null) throw new AppError(409, 'VERSION_CONFLICT', 'Historical feedback identity version is invalid.');
+      const originalKey = canonicalHash({ paper_project_bridge_id: legacy.paper_project_bridge_id,
+        downstream_source_kind: legacy.downstream_source_kind, downstream_source_ref: legacy.downstream_source_ref,
+        feedback_signal: legacy.feedback_signal, affected_ref: legacy.classification.affected_ref,
+        summary: legacy.summary, required_actions: legacy.classification.required_actions });
+      if (legacy.feedback_fingerprint !== originalKey) throw new AppError(409, 'VERSION_CONFLICT', 'Legacy feedback fingerprint is invalid.');
+      return feedbackResult(legacy);
+    }
+    // Reuse the native persistent claim before any sink effect. Ambiguous partial writes require
+    // inspection; an exact complete domain record above can recover a lost completion response.
+    const submissionInput = { workspace_id: intent.workspace_id, title_card_id: intent.title_card_id,
+      workflow_run_id: `downstream-feedback:${intent.paper_project_bridge_id}`, node_attempt_id: fingerprint,
+      feedback_identity_version: FEEDBACK_IDENTITY_VERSION, feedback_fingerprint: fingerprint };
+    return executeV1aCodexSubmission({ controlPlane: this.options.controlPlane,
+      nodeId: 'topic-selection.v1c.downstream-feedback-record.v2', input: submissionInput,
+      preflight: () => {}, execute: async () => {
+        const impactLevel = this.impactLevelFor(input.severity, requiresRecheck);
+        // T-127 W-08: deterministic recheck advisory ranking (record-only) — computed ONLY when a recheck is
+        // required; it ranks recheck candidates for a human operator to read, it never routes a loopback or
+        // mutates forward state (T-108 forward-only preserved).
+        const advisory = requiresRecheck
+          ? computeDownstreamRecheckAdvisoryPriority(input.severity, impactLevel, input.feedback_signal)
+          : null;
+        let recheckRequest: TopicSelectionDownstreamRecheckRequest | null = null;
+        let recheckEventRef: TopicSelectionFunctionalRef | null = null;
+        let recheckImpactRef: TopicSelectionFunctionalRef | null = null;
+        let queueItemRef: TopicSelectionFunctionalRef | null = null;
+
+        if (requiresRecheck) {
+          recheckRequest = {
+            downstream_recheck_request_id: this.idFactory('downstream_recheck_request'),
+            feedback_ref: feedbackRef,
+            loopback_target: loopbackTarget,
+            loopback_cause: input.feedback_signal,
+            affected_ref: affectedRef,
+            required_actions: requiredActions,
+            reason_codes: [input.feedback_signal],
+            source_refs: sourceRefs,
+            created_at: now,
+          };
+          const recheck = await this.recheckRiskMemoryService.recordDownstreamFeedback({
+            workspace_id: bridgeHandoff.bridge.workspace_id ?? null,
+            title_card_id: bridgeHandoff.bridge.title_card_id,
+            source_ref: feedbackRef,
+            affected_ref: affectedRef,
+            feedback_type: `${input.downstream_source_kind}:${input.feedback_signal}`,
+            reason_codes: [input.feedback_signal],
+            summary: input.summary.trim(),
+            impact_level: impactLevel,
+            severity: input.severity,
+            required_actions: requiredActions,
+            artifact_refs: input.artifact_refs ?? [],
+            policy_version_id: input.policy_version_id ?? null,
+            // W-08: thread the deterministic advisory score onto the queue item (replaces the prior binary
+            // 100/85 default for W-08-emitted rechecks; absent -> the sink keeps the binary default).
+            priority: advisory?.advisory_priority ?? null,
+            payload: {
+              downstream_source_kind: input.downstream_source_kind,
+              downstream_source_ref: input.downstream_source_ref,
+              paper_project_bridge_ref: bridgeRef,
+              source_feedback_refs: input.source_feedback_refs ?? [],
+              observed_blocker_refs: input.observed_blocker_refs ?? [],
+              classification,
+              feedback_payload: input.feedback_payload ?? {},
+            },
+          });
+          recheckEventRef = recheck.event
+            ? this.ref('recheck_event', recheck.event.recheck_event_id, recheck.event.title_card_id ?? null)
+            : null;
+          recheckImpactRef = recheck.impact
+            ? this.ref('recheck_impact', recheck.impact.recheck_impact_id, recheck.impact.title_card_id ?? null)
+            : null;
+          queueItemRef = recheck.queue_item
+            ? this.ref(
+              'decision_work_queue_item',
+              recheck.queue_item.decision_work_queue_item_id,
+              recheck.queue_item.title_card_id ?? null,
+            )
+            : null;
+        }
+
+        const impactSummary: TopicSelectionDownstreamFeedbackImpactSummary = {
+          impact_level: impactLevel,
+          severity: input.severity,
+          loopback_target: loopbackTarget,
+          loopback_cause: input.feedback_signal,
+          requires_recheck: requiresRecheck,
+          affected_ref: affectedRef,
+          recheck_event_ref: recheckEventRef,
+          recheck_impact_ref: recheckImpactRef,
+          decision_work_queue_item_ref: queueItemRef,
+          summary: requiresRecheck
+            ? `Downstream feedback requires ${loopbackTarget} recheck.`
+            : 'Downstream feedback recorded with no upstream recheck required.',
+          // W-08: the same deterministic score, mirrored here so the read projection ranks without re-deriving.
+          advisory_priority: advisory?.advisory_priority ?? null,
+          advisory_rank_reason: advisory?.advisory_rank_reason ?? null,
+        };
+        const record: TopicSelectionDownstreamTopicFeedbackRecord = {
+          ...intent, downstream_topic_feedback_id: feedbackId, feedback_fingerprint: fingerprint,
+          recheck_request: recheckRequest, impact_summary: impactSummary,
+          recheck_event_ref: recheckEventRef, recheck_impact_ref: recheckImpactRef, decision_work_queue_item_ref: queueItemRef,
+          payload: { ...intent.payload, feedback_identity_version: FEEDBACK_IDENTITY_VERSION }, created_at: now,
+        };
+        const created = await this.repository.createFeedback(record);
+        return feedbackResult(created);
+      } });
   }
 
   async getDownstreamTopicFeedback(
@@ -601,4 +592,34 @@ export class TopicSelectionV1cDownstreamFeedbackRecheckService {
   private hasText(value: unknown): value is string {
     return typeof value === 'string' && value.trim().length > 0;
   }
+}
+
+const FEEDBACK_IDENTITY_VERSION = 'topic-selection-downstream-feedback-identity@v2';
+type FeedbackIntent = Omit<TopicSelectionDownstreamTopicFeedbackRecord, 'downstream_topic_feedback_id' | 'feedback_fingerprint'
+  | 'recheck_request' | 'impact_summary' | 'recheck_event_ref' | 'recheck_impact_ref' | 'decision_work_queue_item_ref' | 'created_at'>;
+
+/** Object keys are canonical; arrays retain recorded order. Optional ref metadata has one null form. */
+function feedbackIdentity(record: FeedbackIntent): string {
+  const ref = (value: TopicSelectionFunctionalRef) => ({ ref_type: value.ref_type, ref_id: value.ref_id,
+    version_id: value.version_id ?? null, title_card_id: value.title_card_id ?? null, legacy_ref: value.legacy_ref ?? null });
+  return canonicalHash({ schema_version: FEEDBACK_IDENTITY_VERSION,
+    workspace_id: record.workspace_id ?? null, title_card_id: record.title_card_id ?? null,
+    paper_project_bridge_id: record.paper_project_bridge_id, paper_project_bridge_ref: ref(record.paper_project_bridge_ref),
+    source_promotion_decision_ref: ref(record.source_promotion_decision_ref), promotion_commitment_profile_ref: ref(record.promotion_commitment_profile_ref),
+    promotion_input_snapshot_id: record.promotion_input_snapshot_id, promotion_input_snapshot_ref: ref(record.promotion_input_snapshot_ref),
+    promotion_input_snapshot_hash: record.promotion_input_snapshot_hash, topic_package_id: record.topic_package_id, package_version: record.package_version,
+    downstream_source_kind: record.downstream_source_kind, downstream_source_ref: ref(record.downstream_source_ref),
+    source_feedback_refs: record.source_feedback_refs.map(ref), observed_blocker_refs: record.observed_blocker_refs.map(ref),
+    artifact_refs: record.artifact_refs.map(ref), feedback_signal: record.feedback_signal, severity: record.severity,
+    summary: record.summary, required_action: record.required_action ?? null, policy_version_id: record.policy_version_id ?? null, created_by: record.created_by,
+    classification: { loopback_target: record.classification.loopback_target, requires_recheck: record.classification.requires_recheck,
+      affected_ref: ref(record.classification.affected_ref), affected_stage: record.classification.affected_stage,
+      source_refs: record.classification.source_refs.map(ref), required_actions: record.classification.required_actions },
+    feedback_payload: record.payload.feedback_payload ?? {}, bridge_payload_hash: record.payload.bridge_payload_hash,
+    working_copy_payload_hash: record.payload.working_copy_payload_hash });
+}
+
+function feedbackResult(record: TopicSelectionDownstreamTopicFeedbackRecord): TopicSelectionV1cDownstreamFeedbackRecheckResult {
+  return { downstream_topic_feedback: record, classification: record.classification,
+    recheck_request: record.recheck_request ?? null, impact_summary: record.impact_summary };
 }

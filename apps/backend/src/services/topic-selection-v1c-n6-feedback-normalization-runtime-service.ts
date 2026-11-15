@@ -848,6 +848,7 @@ export class TopicSelectionV1cN6FeedbackNormalizationRuntimeService {
         ref_id: ref.ref_id,
         version_id: ref.version_id ?? null,
         title_card_id: ref.title_card_id ?? null,
+        legacy_ref: ref.legacy_ref ?? null,
       });
       if (seen.has(key)) {
         continue;

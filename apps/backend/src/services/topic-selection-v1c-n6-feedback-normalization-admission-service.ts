@@ -562,6 +562,7 @@ export class TopicSelectionV1cN6FeedbackNormalizationAdmissionService {
       ref_id: this.stringValue(ref?.ref_id) ?? null,
       version_id: this.stringValue(ref?.version_id) ?? null,
       title_card_id: this.stringValue(ref?.title_card_id) ?? null,
+      legacy_ref: ref?.legacy_ref ?? null,
     });
   }
 
