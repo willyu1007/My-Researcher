@@ -14,7 +14,7 @@
       "materialization_class": "domain_gate_materializable",
       "prompt_template": {
         "prompt_template_id": "paper-implementation-claim-boundary-debate",
-        "prompt_template_version": "v4"
+        "prompt_template_version": "v5"
       },
       "context_policy": {
         "context_policy_profile_id": "paper-implementation.claim-boundary.context-policy.v1",
@@ -438,7 +438,7 @@
       "materialization_class": "domain_gate_materializable",
       "prompt_template": {
         "prompt_template_id": "paper-implementation-dossier-readiness-audit",
-        "prompt_template_version": "v4"
+        "prompt_template_version": "v5"
       },
       "context_policy": {
         "context_policy_profile_id": "paper-implementation.dossier-readiness.context-policy.v1",
@@ -1981,7 +1981,10 @@
               "structured_output_required": true,
               "output_format": "json_schema"
             },
-            "provider_overrides": {},
+            "provider_overrides": {
+              "max_output_tokens": 8192,
+              "service_tier": "default"
+            },
             "capability_degrade_policy": {
               "allow_optional_degrade": false
             }

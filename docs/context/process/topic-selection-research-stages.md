@@ -7,7 +7,7 @@
 - **当前运行行为**：见 [workflow matrix](topic-selection-workflow-matrix.md)、现行 typed contracts、生产 prompt 和代码。本文件不覆盖其权限、路由、字段和冻结关系。
 - **目标研究判断**：由本文件定义阶段、准入尺度、未知分类、节点修订和案例预期；其他项目文档引用，不另写一套尺度。
 - **科学事实与研究者决定**：仍由各研究项目的原生记录与证据承担。本文件不能撤销既有确认、复活被否定主张或确认新颖性。
-- **当前实施边界**：批次1单候选Need、批次2依据与N6移交、批次3 A范围延期闭环/N7 v2、批次4理由型价值准入已落地到受控源码；证据和兼容限制见任务记录。分数保持诊断/路由用途，真实来源、readiness、blocker与人审检查继续生效。U01本地受管确认采用保留，PI独立确认继续阻断。当前授权至批次5 U3-A及Phase13闭环；各单元完整配对验证前不发布部分默认，不部署、不改科研决定或执行实际模型/费用。
+- **当前实施边界**：批次1单候选Need、批次2依据与N6移交、批次3 A范围延期闭环/N7 v2、批次4理由型价值准入已落地到受控源码；证据和兼容限制见任务记录。分数保持诊断/路由用途，真实来源、readiness、blocker与人审检查继续生效。U01本地受管确认采用保留，PI独立确认继续阻断。当前授权补齐Phase14两项PI纠偏（P1 provider传输与参数快照）；各单元完整配对验证前不发布部分默认，不部署、不改科研决定或执行实际模型/费用。
 
 五阶段是研究工作的判断尺度，不新增运行时状态或节点。阶段不能由模型为通过门控自行选择；未来调用上下文应从当前 owner/manifest 指明所评行动及阶段。各条目标规则仅在相应 prompt、消费者、typed contract 和门控一同实施并验证的范围内生效；不能从已实施范围推及其余批次。
 
@@ -253,7 +253,7 @@ E 由既有 PaperImplementation 的验证、证据和主张链承担，不在这
 | Need 生成与资格 | `.ai/llm/topic-selection/prompts/v1a/` 的 generate/explorer/critic/arbiter；`topic-selection-generate-need-candidate-orchestrator-adapter-service.ts`；`topic-selection-need-validation-service.ts` | 批次2已移除 adapter 的重复指导；生成与最终仲裁明确 flag 对象是 Need 依据，机制待验单独表达；Need readiness 与缺口池仍阻断 true，保留历史值 |
 | 机会比较 | `prompts/research-arena/opportunity-scout`、`prior-art-topic-killer`；`topic-selection-research-arena-shadow-runner-service.ts` 和 Arena synthesis | selected 仍是一个优先推荐，不要求证明唯一赢家；保留真实备选/反对意见及完整覆盖；角色数、角色证据隔离和权限不变 |
 | N6/N7/N8 上下文 | `topic-selection-v1b-n6-draft-runtime-service.ts`、N6 divergent/refinement runtime；`topic-selection-v1b-n8-value-assessment-runtime-service.ts`、N8 bounded runtime；checkpoint N7 materialization/review | 批次2的普通与 memory 草案按实际模板绑定生成和准入；N6 只在存在可移交候选时进入 N7，真实空/暂存/阻断走既有非推进路径。N7 最低内容、v2 七项人审与逐项延期意图已在批次3配对 |
-| 数值的直接与间接门槛 | `topic-selection-v1b-workflow-harness-service.ts` 的 n8DraftGateBlocker、N8→N9 snapshot/risk 路径及 n9AdvanceBlocker；shared harness 的 debate_trigger_thresholds | 已核实 N8 <60 硬阻断，以及 N9 将任一维 <70 归入必须有 stable RiskFinding refs 的条件。仅去掉第一处不足；纯数值低分不得伪装成科学 material finding。真实有来源异议仍必须保留；T1/T3 的60等路由值不因字面相同而一起删除 |
+| 数值的直接与间接门槛 | `topic-selection-v1b-workflow-harness-service.ts` 的 n8DraftGateBlocker、N8→N9 snapshot/risk 路径及 n9AdvanceBlocker；shared harness 的 debate_trigger_thresholds | 迁移前核实的N8 <60硬线与N9维度<70间接风险要求，已由批次4成对移除；纯数值低分不生成科学material finding，真实有来源异议仍须保留。T1/T3的60等路由值保持独立用途 |
 | 延期规格的下游承接 | promotion/bridge/topic-context 冻结来源，Phase 8 已配对 native catalogue/mapping 及 A 范围动作回执 | Phase 8 的逐项消费已受控验证；Phase 9 已将同一新 N7 审阅意图/版本贯通这些实际 reader。共同来源身份本身不表示义务关闭 |
 | 实际执行资格 | `experiment-preparation-materializer.ts` 的精确资产/readiness；`paper-implementation-experiment-v2-admission-service.ts` 的 prepared admission；workorder/bundle 及确认协议 | Phase 8 的 A 支持范围验收完成；不代表实际平台资格或 PI 独立确认已建立。Phase 9 保留原动作前阻断及 U01 正向采用 |
 
@@ -267,7 +267,7 @@ E 由既有 PaperImplementation 的验证、证据和主张链承担，不在这
 | 2 诚实未知与问题形成 | v1a generate/arbiter-final 与 adapter；N6 普通/memory 草案；N4 沿用已有非选择路径 | Need readiness 与缺口池消费一致；N6 可移交候选检查、模板 ID 与版本准入配对 | 已复现并修复仅剩暂存项仍推进的问题；受控回归覆盖 blocker 回流、空草案补证与记忆模板身份。未改写历史 flag，未改 N6 Debate 角色模板 |
 | 3 N7 最低约定与延期闭环 | N6 内容生产及 refinement、N7 support、N8 各变体、promotion support 分别承担实际职责；具体修订见 Phase 9 评审 | N7 completeness、人审、冻结/后继、package/bridge/topic-context 与首次受影响行动 owner 配对 | Phase 8 的 A 范围移交及 Phase 9 的 N7 来源/人审/版本配对已通过受控回归。保留 U01 正向采用及 PI 独立确认阻断，不能从 A 扩大支持范围 |
 | 4 理由型价值准入 | N8 普通/memory/bounded critic/repair/final，风险解释及 promotion | N8 <60 硬线、N9 <70 间接资格、RiskFinding 来源分类、N9 ready/blocker 与路由阈值逐一对账；不改分数范围或模型路由 | 来源准备及实际 producer／consumer 完整配对已完成受控资格；以下批次4章节是唯一细化位置。当前源码允许低分有理由推进，阻断高分实质缺陷；数值本身不生成 material risk，保留完整风险承接和版本边界。尚未部署 |
-| 5 记忆与实际入口收敛 | 记忆各变体和反馈：精确否定范围/重开条件、来源正文可见 | CLI/assisted、普通/Debate、后继/refinement、HTTP 和实际客户端共用新语义；完整移交限制 | 差额审查及R1/R2已接受，U1已受控验证，当前授权推进U2，M1–M4细项见下文批次5。批次1–4已覆盖能力保留；客户端新增变更范围外，不扩大UI或提供可任选的科学标准 |
+| 5 记忆与实际入口收敛 | 记忆各变体和反馈：精确否定范围/重开条件、来源正文可见 | CLI/assisted、普通/Debate、后继/refinement、HTTP 和实际客户端共用新语义；完整移交限制 | R1/R2及U3-A已接受，U1/U2/U3已受控验证；后续Phase14纠正P1传输配对遗漏和参数快照，M1–M4细项见下文批次5。批次1–4已覆盖能力保留；客户端新增变更范围外，不扩大UI或提供可任选的科学标准 |
 
 每批 prompt 正文仍只维护在 `.ai/llm/topic-selection/prompts/**`，语义变化同步现有 catalog 的 prompt version，并核对模型可见消息、实际输出 schema 和 reader；不改变 provider/model/native parameters，不从本文生成第二套 prompt catalog。固定 schema、身份、重试、权限与结果提交继续归 typed runtime。
 
@@ -698,6 +698,12 @@ TS 文件未另注时位于 `apps/backend/src/services/`。已覆盖的能力不
 **本轮案例检查。** N2-R的强基线吸收/机制效果未决可以作为问题继续检查，不能仅凭历史低分变成“已被反证”；R65等已记录具体实质异议不能因memory为non-authority而擦除。Q-F仅保留原备选身份。M1/不完整见证/C1已被归约的原主张继续保留原否定范围，新的不同主张须有新的差额和重开理由；不能把一次否定扩大到数学结构与检索语义整个框架，也不自动复活旧主张。本批只验流程是否正确表达这些边界，不重做科学结论或承诺能以确定性程序判断任意科研语句真伪。
 
 **已确认边界。** 研究者已接受R1/R2及U3-A，U1于674b6204、U2于c8babec9完成受控配对；U3只完成上述入口资格与语义收敛，完整回归及独立审查通过后关闭Phase13。部署、UI重构、assisted正文等价扩展、provider解禁和实际模型/费用/DB调用不在本次实施边界。
+
+### Phase14纠偏：N7映射的P1 provider消费者
+
+`48651a87`之后的诊断复现两项PI检查失败：P1 wire复用了Phase8接入的N7映射条件schema，实际严格输出护栏在调用前拒绝；参数快照还停留于两个P1 v4引用，并遗漏已经存在的Result Analysis原生参数。前者是本次整体迁移的消费者遗漏，不因早于U3存在就与本任务无关。研究者已授权修复两项问题；Phase14已完成配对修复、默认测试及独立审查，详细资格与限制见任务verification。
+
+P1只在provider传输层将完整映射编码为`claim_proposal.n7_deferred_mapping_json`，scope_change/evidence_use/范围证据在wire中允许null表达缺省；严格与非严格回复都先清理null、解码并验证原生角色schema，再由原有来源、人审、Claim/Domain Gate验收；其余语义字段保持typed，canonical存储/历史及非provider形状不变。无效JSON、错误形状或条件绑定不能被静默丢弃；null表示未提出映射，不制造义务已完成的事实。保留原scenario字符串载体，不恢复由模型生成Domain Gate请求信封。参数快照由既有官方exporter从真实owner生成，不改模型、路由、参数或科学prompt。完整资格与阶段状态仅由T-157 verification/status记录；真实provider行为、费用、DB/桌面/部署仍未资格化，PI独立确认继续阻断。
 
 ### 版本、重放与回滚（跨批次共同规则）
 

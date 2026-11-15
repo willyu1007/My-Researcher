@@ -945,16 +945,20 @@ export interface PaperImplementationP1RuntimeReviewRoleOutput {
 
 /**
  * T-124 S3 复审 F5-1 provider wire encoding of the P1 runtime-review role
- * output, narrowed by G4.6: only `scenario_outputs` (bare `{type:'object'}`
- * items, unrepresentable in OpenAI strict structured output) still travels as
- * opaque JSON strings. The former `domain_gate_request_json` carrier is retired —
- * the adjudicator's semantic content is fully typed (`claim_proposal` /
- * `dossier_proposal`) and rides the wire directly; the runtime service
+ * output: scenario_outputs and the conditional N7 mapping travel as JSON
+ * strings, decoded and canonically validated before admission. The former `domain_gate_request_json` carrier is retired —
+ * the remaining semantic proposal fields remain typed; the runtime service
  * assembles the Create*Request deterministically. Non-provider modes
  * (mocked/codex) keep the canonical schema unchanged.
  */
 export type PaperImplementationP1RuntimeReviewRoleWireOutput =
-  Omit<PaperImplementationP1RuntimeReviewRoleOutput, 'scenario_outputs'> & {
+  Omit<PaperImplementationP1RuntimeReviewRoleOutput, 'scenario_outputs' | 'claim_proposal'> & {
+    claim_proposal?: (Omit<PaperImplementationClaimCandidateProposal, 'n7_deferred_mapping' | 'scope_change' | 'evidence_use' | 'scope_extension_evidence_refs'> & {
+      n7_deferred_mapping_json?: string | null;
+      scope_change?: PaperImplementationClaimCandidateProposal['scope_change'] | null;
+      evidence_use?: PaperImplementationClaimCandidateProposal['evidence_use'] | null;
+      scope_extension_evidence_refs?: PaperImplementationClaimCandidateProposal['scope_extension_evidence_refs'] | null;
+    }) | null;
     scenario_output_jsons?: string[];
   };
 
@@ -3371,6 +3375,22 @@ export const paperImplementationClaimCandidateProposalScopeSchema = {
   },
 } as const;
 
+const claimCandidateProposalCommonProperties = {
+  claim_type: runtimeClaimTypeSchema,
+  claim_statement: stringId,
+  claim_strength: runtimeClaimStrengthSchema,
+  support_refs: nonLegacyFunctionalRefArray,
+  challenge_refs: nonLegacyFunctionalRefArray,
+  scope: paperImplementationClaimCandidateProposalScopeSchema,
+  boundary_rationale: stringId,
+  forbidden_overclaims: stringArray,
+  hidden_counter_evidence_refs: nonLegacyFunctionalRefArray,
+  required_followup_refs: nonLegacyFunctionalRefArray,
+  scope_change: claimBoundaryAssessmentSchema.properties.scope_change,
+  evidence_use: claimBoundaryAssessmentSchema.properties.evidence_use,
+  scope_extension_evidence_refs: claimBoundaryAssessmentSchema.properties.scope_extension_evidence_refs,
+} as const;
+
 export const paperImplementationClaimCandidateProposalSchema = {
   type: 'object',
   additionalProperties: false,
@@ -3387,19 +3407,7 @@ export const paperImplementationClaimCandidateProposalSchema = {
     'required_followup_refs',
   ],
   properties: {
-    claim_type: runtimeClaimTypeSchema,
-    claim_statement: stringId,
-    claim_strength: runtimeClaimStrengthSchema,
-    support_refs: nonLegacyFunctionalRefArray,
-    challenge_refs: nonLegacyFunctionalRefArray,
-    scope: paperImplementationClaimCandidateProposalScopeSchema,
-    boundary_rationale: stringId,
-    forbidden_overclaims: stringArray,
-    hidden_counter_evidence_refs: nonLegacyFunctionalRefArray,
-    required_followup_refs: nonLegacyFunctionalRefArray,
-    scope_change: claimBoundaryAssessmentSchema.properties.scope_change,
-    evidence_use: claimBoundaryAssessmentSchema.properties.evidence_use,
-    scope_extension_evidence_refs: claimBoundaryAssessmentSchema.properties.scope_extension_evidence_refs,
+    ...claimCandidateProposalCommonProperties,
     n7_deferred_mapping: claimBoundaryAssessmentSchema.properties.n7_deferred_mapping,
   },
 } as const;
@@ -3490,9 +3498,10 @@ const jsonStringArraySchema = {
 /**
  * T-124 S3 复审 F5-1 provider wire schema for P1 role outputs (see
  * `PaperImplementationP1RuntimeReviewRoleWireOutput`), narrowed by G4.6:
- * identical to the canonical schema except `scenario_outputs` (bare
- * `{type:'object'}` items) travels as opaque JSON strings. The typed
- * semantic-proposal blocks are strict-representable and ride the wire directly;
+ * scenario_outputs and claim_proposal.n7_deferred_mapping use JSON strings.
+ * N7 condition fragments cannot be normalized as fixed-property objects; the
+ * decoded mapping is validated against the unchanged canonical schema. Other
+ * semantic-proposal fields remain typed;
  * the former `domain_gate_request_json` carrier is retired.
  */
 export const paperImplementationP1RuntimeReviewRoleWireOutputSchema = {
@@ -3513,7 +3522,16 @@ export const paperImplementationP1RuntimeReviewRoleWireOutputSchema = {
     cited_source_refs: nonLegacyFunctionalRefArray,
     blocker_codes: stringArray,
     warning_codes: stringArray,
-    claim_proposal: nullableClaimCandidateProposalSchema,
+    claim_proposal: { anyOf: [{
+      ...paperImplementationClaimCandidateProposalSchema,
+      properties: {
+        ...claimCandidateProposalCommonProperties,
+        n7_deferred_mapping_json: nullableStringId,
+        scope_change: { anyOf: [claimCandidateProposalCommonProperties.scope_change, { type: 'null' }] },
+        evidence_use: { anyOf: [claimCandidateProposalCommonProperties.evidence_use, { type: 'null' }] },
+        scope_extension_evidence_refs: { anyOf: [claimCandidateProposalCommonProperties.scope_extension_evidence_refs, { type: 'null' }] },
+      },
+    }, { type: 'null' }] },
     dossier_proposal: nullableDossierReadinessProposalSchema,
     scenario_output_jsons: jsonStringArraySchema,
   },

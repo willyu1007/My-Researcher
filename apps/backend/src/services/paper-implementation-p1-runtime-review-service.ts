@@ -292,8 +292,8 @@ const SLOT_PROFILES: Record<PaperImplementationP1RuntimeReviewSlotId, SlotProfil
 
 const MAX_TECHNICAL_RETRY_ATTEMPT_INDEX = 1;
 // T-124 S3 复审 F5-1 (narrowed by G4.6): a provider wire output whose JSON-string
-// carrier (scenario_output_jsons — the sole remaining carrier) fails to parse
-// into the canonical array shape is a retryable technical failure
+// carrier (scenario_output_jsons or the N7 mapping) fails to parse/validate
+// into the canonical shape is a retryable technical failure
 // (SCHEMA_VALIDATION semantics — one same-profile retry, then terminal), never
 // an HTTP 400.
 // S4 复审 FA-2: single-sourced from runtime-utils so the retry_kind classifier
@@ -351,6 +351,7 @@ export class PaperImplementationP1RuntimeReviewService {
     'claim_boundary_review' | 'dossier_readiness_prep',
     ValidateFunction
   >;
+  private readonly canonicalRoleOutputValidator: ValidateFunction<PaperImplementationP1RuntimeReviewRoleOutput>;
 
   constructor(options: RuntimeServiceOptions) {
     this.projectRepository = options.projectRepository;
@@ -360,6 +361,7 @@ export class PaperImplementationP1RuntimeReviewService {
     this.idFactory = options.idFactory ?? ((prefix) => `${prefix}_${crypto.randomUUID()}`);
     this.now = options.now ?? (() => new Date().toISOString());
     const ajv = new Ajv({ allErrors: true, strict: false, removeAdditional: false });
+    this.canonicalRoleOutputValidator = ajv.compile<PaperImplementationP1RuntimeReviewRoleOutput>(paperImplementationP1RuntimeReviewRoleOutputSchema);
     this.domainGateRequestValidators = {
       claim_boundary_review: ajv.compile(createClaimCandidateRequestSchema),
       dossier_readiness_prep: ajv.compile(createImplementationDossierRequestSchema),
@@ -647,16 +649,15 @@ export class PaperImplementationP1RuntimeReviewService {
 
   /**
    * T-124 S3 复审 F5-1 (narrowed by G4.6): canonicalize a provider wire output —
-   * parse the one remaining JSON string carrier (`scenario_output_jsons`) back
-   * into the canonical `scenario_outputs` array so every recorded artifact,
+   * decode the scenario and N7 mapping JSON carriers back to canonical data so every recorded artifact,
    * admission expectation, and downstream semantic check keeps the canonical
    * shape. The former `domain_gate_request_json` carrier is retired — the
-   * adjudicator's semantic content is typed and rides the wire directly. A
+   * other adjudicator semantic content remains typed. A
    * carrier that is not present is mapped to the canonical absence (empty). A
    * carrier that fails to parse, or parses to the wrong JSON shape, fails
    * closed as a retryable technical failure (`RUNTIME_WIRE_JSON_DECODE_FAILED`).
-   * Outputs without the wire carrier key pass through untouched (fixture stubs
-   * that bypass the orchestrator ajv gate).
+   * Non-strict providers may omit both carriers. Canonical fixture scenarios
+   * are retained; every result still receives null cleanup and shape validation.
    */
   private canonicalizedWireInvocationResult(
     result: TopicSelectionAgentInvocationResult<PaperImplementationP1RuntimeReviewRoleOutput>,
@@ -666,12 +667,11 @@ export class PaperImplementationP1RuntimeReviewService {
       return result;
     }
     const record = output as unknown as Record<string, unknown>;
-    if (!('scenario_output_jsons' in record)) {
-      return result;
-    }
+    const claim = record.claim_proposal;
+    const hasMappingCarrier = claim !== null && typeof claim === 'object' && 'n7_deferred_mapping_json' in claim;
     const { scenario_output_jsons: scenarioJsons, ...rest } = record;
 
-    let scenarioOutputs: Record<string, unknown>[] = [];
+    let scenarioOutputs: unknown = record.scenario_outputs ?? [];
     if (scenarioJsons !== undefined) {
       if (!Array.isArray(scenarioJsons)) {
         return this.wireCanonicalizationFailure(result);
@@ -687,10 +687,30 @@ export class PaperImplementationP1RuntimeReviewService {
       scenarioOutputs = parsedScenarios;
     }
 
+    let canonicalClaim = claim;
+    if (claim !== null && typeof claim === 'object' && !Array.isArray(claim)) {
+      const proposal: Record<string, unknown> = { ...claim };
+      if (hasMappingCarrier) {
+        if ('n7_deferred_mapping' in proposal) return this.wireCanonicalizationFailure(result);
+        const mappingJson = proposal.n7_deferred_mapping_json;
+        const mapping = mappingJson === null ? null : this.parseWireObject(mappingJson);
+        if (mappingJson !== null && mapping === null) return this.wireCanonicalizationFailure(result);
+        delete proposal.n7_deferred_mapping_json;
+        if (mapping !== null) proposal.n7_deferred_mapping = mapping;
+      }
+      // Strict transport requires every declared field; null preserves optional
+      // semantic absence rather than inventing expansion or confirmation intent.
+      for (const field of ['scope_change', 'evidence_use', 'scope_extension_evidence_refs']) {
+        if (proposal[field] === null) delete proposal[field];
+      }
+      canonicalClaim = proposal;
+    }
     const canonical = {
       ...rest,
+      ...(claim === undefined ? {} : { claim_proposal: canonicalClaim }),
       scenario_outputs: scenarioOutputs,
-    } as unknown as PaperImplementationP1RuntimeReviewRoleOutput;
+    };
+    if (!this.canonicalRoleOutputValidator(canonical)) return this.wireCanonicalizationFailure(result);
     return { ...result, structured_output: canonical };
   }
 
@@ -1259,7 +1279,7 @@ export class PaperImplementationP1RuntimeReviewService {
       {
         role: 'system',
         content: system + (request.execution_mode === 'provider_llm'
-          ? ' Encode each scenario output as a JSON-object string inside the scenario_output_jsons array; leave it empty when there is nothing to report.'
+          ? ' For provider transport, encode each scenario output as a JSON-object string inside scenario_output_jsons; leave the array empty when there is nothing to report. In claim_proposal, use n7_deferred_mapping_json instead of n7_deferred_mapping: encode the complete supplied mapping as one JSON-object string, or null when no mapping is proposed. Use null for absent scope_change, evidence_use and scope_extension_evidence_refs; null does not assert scope expansion or confirmation intent. Other semantic fields retain their typed shape. The decoded mapping still undergoes native evidence and Human checks.'
           : ''),
       },
       {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Ajv } from 'ajv';
 
 import {
   PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_PROFILE_ID,
@@ -52,7 +53,7 @@ import type {
   LlmStructuredOutputRequest,
   LlmStructuredOutputResponse,
 } from './llm-gateway.js';
-import { LlmGatewayError } from './llm-gateway.js';
+import { LlmGatewayError, assertOpenAiStructuredOutputSchemaEncodable, normalizeOpenAiStructuredOutputSchema } from './llm-gateway.js';
 import {
   sha256Text,
   stableStringify,
@@ -129,6 +130,54 @@ class ScriptedLlmGateway implements TopicSelectionAgentOrchestratorLlmGateway {
 }
 
 // Real slot services and coordinator with controlled provider replies.
+
+test('P1 actual provider projection preserves ordinary absence and source-bound N7 expansion', async () => {
+  for (const expanded of [false, true]) {
+    const input = p1Request('claim');
+    if (!expanded) {
+      const index = input.source_refs.findIndex(item => item.ref_type === 'human_confirmation_record');
+      input.source_refs.splice(index, 1); input.source_hashes.splice(index, 1);
+    }
+    const evidence = input.source_refs.find(item => item.ref_type === 'run_evidence_unit')!;
+    const mapping = { schema_version: 'n7_deferred_mapping@v1', catalogue_hash: hash('catalogue'), entries: [
+      { item_id: 'scope', rationale: 'Declared evidence bounds the proposed extension.', disposition: 'deferred_spec', bindings: [
+        { category: 'D7', action: 'claim_expansion', target_ref: input.source_refs.find(item => item.ref_type === 'claim_candidate')!, required_evidence_refs: [evidence] },
+      ] },
+    ] };
+    const body = JSON.stringify({ n7_deferred_mapping: expanded ? mapping : null });
+    input.source_hashes[0] = hash(body);
+    input.source_context_packets = [{ source_ref: input.source_refs[0]!, source_hash: input.source_hashes[0]!,
+      evidence_kind: 'controlled_source_body', content_summary: body, key_facts: ['Use the complete declared mapping.'] }];
+    const wireRef = (value: TopicSelectionFunctionalRef) => ({ ...value, legacy_ref: null });
+    let providerSchemaErrors: unknown;
+    const gateway = new ScriptedLlmGateway(request => {
+      const payload = userPayloadOf(request);
+      const packet = (payload.source_context_packets as Array<{ content_summary: string }>)[0]!;
+      const visible = JSON.parse(packet.content_summary) as { n7_deferred_mapping: unknown };
+      const { scenario_outputs: scenarios, ...output } = p1RoleOutput(String(payload.role_slot_id));
+      const proposal = output.claim_proposal;
+      const wire = { ...output, cited_source_refs: output.cited_source_refs.map(wireRef),
+        scenario_output_jsons: (scenarios ?? []).map(value => JSON.stringify(value)),
+        claim_proposal: proposal ? { ...proposal, claim_strength: 'moderate', scope_change: expanded ? 'expanded' : null,
+          evidence_use: null, scope_extension_evidence_refs: expanded ? [wireRef(evidence)] : null,
+          n7_deferred_mapping_json: visible.n7_deferred_mapping === null ? null : JSON.stringify(visible.n7_deferred_mapping),
+          support_refs: proposal.support_refs.map(wireRef), challenge_refs: proposal.challenge_refs.map(wireRef),
+          hidden_counter_evidence_refs: proposal.hidden_counter_evidence_refs.map(wireRef), required_followup_refs: proposal.required_followup_refs.map(wireRef) } : null };
+      assertOpenAiStructuredOutputSchemaEncodable(request.schema);
+      const validate = new Ajv({ allErrors: true, strict: false }).compile(normalizeOpenAiStructuredOutputSchema(request.schema) as Record<string, unknown>);
+      providerSchemaErrors = validate(wire) ? null : validate.errors;
+      assert.equal(validate(wire), true, JSON.stringify(validate.errors));
+      return wire;
+    });
+    const result = await realRuntimeFixture(gateway).p1Service.runClaimBoundaryDebate(PROJECT_ID, input);
+    assert.equal(result.status, 'passed', JSON.stringify(providerSchemaErrors));
+    assert.equal(gateway.calls.length, 3);
+    const assembled = result.final_runtime_artifact?.artifact_payload.domain_gate_request as { boundary: Record<string, unknown> };
+    assert.equal('scope_change' in assembled.boundary, expanded);
+    assert.equal('evidence_use' in assembled.boundary, false);
+    assert.deepEqual(assembled.boundary.n7_deferred_mapping, expanded ? mapping : undefined);
+  }
+});
 
 function t133SkepticEchoOverrides(payload: Record<string, unknown>): Partial<PaperImplementationRoutePlanningRoleOutput> {
   return {

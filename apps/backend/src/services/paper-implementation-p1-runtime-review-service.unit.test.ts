@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { Ajv } from 'ajv';
+import type { N7DeferredMapping } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
 
 import {
   PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_PROFILE_ID,
@@ -23,6 +25,7 @@ import { InMemoryPaperImplementationRepository } from '../repositories/in-memory
 import { InMemoryPaperImplementationRuntimeRepository } from '../repositories/in-memory-paper-implementation-runtime-repository.js';
 import { PaperImplementationRuntimeAdmissionService } from './paper-implementation-runtime-admission-service.js';
 import { PaperImplementationP1RuntimeReviewService } from './paper-implementation-p1-runtime-review-service.js';
+import { assertOpenAiStructuredOutputSchemaEncodable } from './llm-gateway.js';
 import {
   buildClaimCandidateProposal,
   buildDossierReadinessProposal,
@@ -491,6 +494,7 @@ type P1InvocationCall = {
   execution_mode: string;
   invocation_attempt_id?: string | null;
   schema_name?: string;
+  schema?: Record<string, unknown>;
   messages?: Array<{ role: 'system' | 'user'; content: string }>;
 };
 
@@ -501,7 +505,7 @@ class ScriptedP1AgentOrchestrator {
     private readonly script: (
       call: P1InvocationCall,
       index: number,
-    ) => TopicSelectionAgentInvocationResult<PaperImplementationP1RuntimeReviewRoleOutput>,
+    ) => TopicSelectionAgentInvocationResult<unknown>,
   ) {}
 
   async invokeStructuredOutput<T>(input: P1InvocationCall): Promise<TopicSelectionAgentInvocationResult<T>> {
@@ -514,7 +518,7 @@ function scriptedServiceFixture(
   script: (
     call: P1InvocationCall,
     index: number,
-  ) => TopicSelectionAgentInvocationResult<PaperImplementationP1RuntimeReviewRoleOutput>,
+  ) => TopicSelectionAgentInvocationResult<unknown>,
   options: {
     repository?: InMemoryPaperImplementationRuntimeRepository;
     idPrefix?: string;
@@ -591,6 +595,126 @@ test('T-124 G5 FIX-A item 2: a ready dossier with no readiness gate ref in the c
 function p1SuccessScript(call: P1InvocationCall) {
   return invocationResult(roleOutput(call.node_id), call.node_id, call.execution_mode);
 }
+
+const n7WireMapping: N7DeferredMapping = {
+  schema_version: 'n7_deferred_mapping@v1', catalogue_hash: hash('native-catalogue'),
+  entries: [
+    { item_id: 'scope', rationale: 'The declared evidence supports this bounded scope.', disposition: 'deferred_spec', bindings: [
+      { category: 'D7', action: 'claim_expansion', target_ref: ref('claim_candidate', 'claim_candidate_001'),
+        required_evidence_refs: [ref('run_evidence_unit', 'run_evidence_unit_001')] },
+      { category: 'D7', action: 'claim_expansion', target_ref: ref('claim_candidate', 'claim_candidate_001'),
+        required_evidence: [{ path: '/controlled/scope-evidence.json', sha256: hash('scope-evidence') }] },
+    ] },
+    { item_id: 'effect', rationale: 'The effect remains an exploration question.', disposition: 'research_unknown' },
+    { item_id: 'transfer', rationale: 'Transfer evidence has not been acquired.', disposition: 'unresolved' },
+  ],
+};
+
+function p1N7WireScript(mappingJson: string | null, proposalOverrides: Partial<NonNullable<PaperImplementationP1RuntimeReviewRoleOutput['claim_proposal']>> = {}) {
+  const ajv = new Ajv({ allErrors: true, strict: false, removeAdditional: false });
+  return (call: P1InvocationCall) => {
+    assert.ok(call.schema);
+    assertOpenAiStructuredOutputSchemaEncodable(call.schema);
+    const { scenario_outputs: scenarios, ...output } = roleOutput(call.node_id);
+    const wire = { ...output, scenario_output_jsons: (scenarios ?? []).map(item => JSON.stringify(item)),
+      claim_proposal: output.claim_proposal ? { ...output.claim_proposal, ...proposalOverrides, n7_deferred_mapping_json: mappingJson } : null };
+    const validate = ajv.compile(call.schema);
+    assert.equal(validate(wire), true, JSON.stringify(validate.errors));
+    return invocationResult(wire, call.node_id, call.execution_mode);
+  };
+}
+
+test('P1 provider wire restores complete N7 conditions before canonical admission and request assembly', async () => {
+  const { service } = scriptedServiceFixture(p1N7WireScript(JSON.stringify(n7WireMapping)));
+  const result = await service.runClaimBoundaryDebate(PROJECT_ID, providerRequest('claim'));
+  assert.equal(result.status, 'passed');
+  const request = result.final_runtime_artifact?.artifact_payload.domain_gate_request as Record<string, unknown>;
+  assert.deepEqual((request.boundary as Record<string, unknown>).n7_deferred_mapping, n7WireMapping);
+  const finalRole = result.runtime_artifacts.find(artifact => artifact.role_slot_id === 'claim_boundary_review.adjudicator_final');
+  const role = finalRole?.artifact_payload.role_output as PaperImplementationP1RuntimeReviewRoleOutput;
+  assert.deepEqual(role.claim_proposal?.n7_deferred_mapping, n7WireMapping);
+  assert.equal(JSON.stringify(result.runtime_artifacts).includes('n7_deferred_mapping_json'), false);
+});
+
+test('P1 provider null N7 carrier preserves absence without adding a Human requirement', async () => {
+  const { service } = scriptedServiceFixture(p1N7WireScript(null, { claim_strength: 'moderate' }));
+  const request = providerRequest('claim');
+  const humanIndex = request.source_refs.findIndex(item => item.ref_type === 'human_confirmation_record');
+  const result = await service.runClaimBoundaryDebate(PROJECT_ID, { ...request,
+    source_refs: request.source_refs.filter((_, i) => i !== humanIndex),
+    source_hashes: request.source_hashes.filter((_, i) => i !== humanIndex) });
+  assert.equal(result.status, 'passed');
+  const assembled = result.final_runtime_artifact?.artifact_payload.domain_gate_request as Record<string, unknown>;
+  assert.equal('n7_deferred_mapping' in (assembled.boundary as Record<string, unknown>), false);
+});
+
+test('P1 non-strict provider may omit both carriers while nulls still decode to canonical absence', async () => {
+  const script = p1N7WireScript(null, { claim_strength: 'moderate' });
+  const { service } = scriptedServiceFixture(call => {
+    const reply = script(call).structured_output!;
+    const { scenario_output_jsons: _scenarios, ...rest } = reply;
+    const { n7_deferred_mapping_json: _mapping, ...proposal } = rest.claim_proposal ?? {};
+    const wire = { ...rest, claim_proposal: rest.claim_proposal ? { ...proposal,
+      scope_change: null, evidence_use: null, scope_extension_evidence_refs: null } : null };
+    assert.equal(new Ajv({ strict: false }).compile(call.schema!)(wire), true);
+    return invocationResult(wire, call.node_id, call.execution_mode);
+  });
+  const request = providerRequest('claim');
+  const index = request.source_refs.findIndex(item => item.ref_type === 'human_confirmation_record');
+  const result = await service.runClaimBoundaryDebate(PROJECT_ID, { ...request,
+    source_refs: request.source_refs.filter((_, i) => i !== index), source_hashes: request.source_hashes.filter((_, i) => i !== index) });
+  assert.equal(result.status, 'passed');
+  const assembled = result.final_runtime_artifact?.artifact_payload.domain_gate_request as { boundary: Record<string, unknown> };
+  const role = result.runtime_artifacts.find(artifact => artifact.role_slot_id === 'claim_boundary_review.adjudicator_final')?.artifact_payload.role_output as PaperImplementationP1RuntimeReviewRoleOutput;
+  for (const field of ['scope_change', 'evidence_use', 'scope_extension_evidence_refs', 'n7_deferred_mapping']) {
+    assert.equal(field in assembled.boundary, false);
+    assert.equal(field in role.claim_proposal!, false, `${field} must not persist as a wire null`);
+  }
+});
+
+test('P1 provider rejects malformed JSON and invalid canonical N7 conditions with bounded technical retry', async () => {
+  const invalidBindings = structuredClone(n7WireMapping);
+  const deferred = invalidBindings.entries[0]!;
+  assert.equal(deferred.disposition, 'deferred_spec');
+  if (deferred.disposition !== 'deferred_spec') throw new Error('Expected deferred fixture.');
+  const binding = deferred.bindings[0]!;
+  deferred.bindings[0] = { category: binding.category, action: binding.action, target_ref: binding.target_ref, required_evidence_refs: [] };
+  for (const value of ['{', '[]', '{}', JSON.stringify(invalidBindings), JSON.stringify({ ...n7WireMapping,
+    entries: [{ item_id: 'effect', rationale: 'Unknown is not a deferred execution duty.', disposition: 'research_unknown', bindings: deferred.bindings }] })]) {
+    const { service, orchestrator } = scriptedServiceFixture(p1N7WireScript(value));
+    const result = await service.runClaimBoundaryDebate(PROJECT_ID, providerRequest('claim'));
+    assert.equal(result.status, 'failed_runtime', value);
+    assert.equal(result.final_runtime_artifact, null);
+    assert.equal(orchestrator.calls.length, 4);
+    const failed = result.runtime_artifacts.find(artifact => artifact.runtime_status === 'failed_runtime');
+    assert.equal(failed?.runtime_failure_code, 'RUNTIME_WIRE_JSON_DECODE_FAILED');
+    assert.equal(failed?.retry_attempt_index, 1);
+  }
+});
+
+test('P1 decoded N7 mapping retains source fencing, exact Human prerequisites and PI confirmation refusal', async () => {
+  const undeclared = structuredClone(n7WireMapping);
+  const entry = undeclared.entries[0]!;
+  if (entry.disposition !== 'deferred_spec') throw new Error('Expected deferred fixture.');
+  entry.bindings[0] = { category: 'D7', action: 'claim_expansion', target_ref: ref('claim_candidate', 'claim_candidate_001'),
+    required_evidence_refs: [ref('run_evidence_unit', 'undeclared-evidence')] };
+  const cases = [
+    { mapping: undeclared, overrides: {}, noHuman: false, code: 'P1_CLAIM_PROPOSAL_REFS_UNFENCED' },
+    { mapping: n7WireMapping, overrides: {}, noHuman: true, code: 'P1_CLAIM_STRENGTH_CONFIRMATION_MISSING' },
+    { mapping: n7WireMapping, overrides: { evidence_use: 'independent_confirmation' as const }, noHuman: false, code: 'N7_CONFIRMATION_ADOPTION_UNVERIFIED' },
+  ];
+  for (const item of cases) {
+    const { service, orchestrator } = scriptedServiceFixture(p1N7WireScript(JSON.stringify(item.mapping), item.overrides));
+    const request = providerRequest('claim');
+    const humanIndex = item.noHuman ? request.source_refs.findIndex(ref => ref.ref_type === 'human_confirmation_record') : -1;
+    const result = await service.runClaimBoundaryDebate(PROJECT_ID, { ...request,
+      source_refs: request.source_refs.filter((_, i) => i !== humanIndex), source_hashes: request.source_hashes.filter((_, i) => i !== humanIndex) });
+    assert.equal(result.status, 'failed_runtime', item.code);
+    assert.equal(result.final_runtime_artifact, null);
+    assert.equal(orchestrator.calls.length, item.code === 'N7_CONFIRMATION_ADOPTION_UNVERIFIED' ? 3 : 4);
+    assert.equal(result.runtime_artifacts.find(artifact => artifact.runtime_status === 'failed_runtime')?.runtime_failure_code, item.code);
+  }
+});
 
 function p1FailedInvocationResult(
   nodeId: string,

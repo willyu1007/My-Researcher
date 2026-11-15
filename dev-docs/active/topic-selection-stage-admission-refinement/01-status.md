@@ -1,13 +1,13 @@
 # Status
 
 ## Goal
-Align stage-appropriate topic-selection prompt/consumer/gate semantics while preserving evidence, Human authority and historical scope. Batches1–5 are delivered within controlled backend/API and A: single viable Need, N7 minimum/deferred obligations, reason-led value admission, complete scoped memory/feedback and actual-entry semantic convergence. Deployment, UI reconstruction and PI independent-confirmation expansion are excluded.
+Align stage-appropriate topic-selection prompt/consumer/gate semantics while preserving evidence, Human authority and historical scope. Batches1–5 are delivered within controlled backend/API and A: single viable Need, N7 minimum/deferred obligations, reason-led value admission, complete scoped memory/feedback and actual-entry semantic convergence, plus the corrective N7/P1 provider transport and manifest pairing. Deployment, UI reconstruction and PI independent-confirmation expansion are excluded.
 
 ## Progress
-- State: in-progress
-- Current phase: Phase14 corrective PI consumer pairing after the48651a87 closeout. Diagnosis shows the P1 provider contract inherits N7 conditional schemas introduced in Phase8; the earlier blanket out-of-scope classification was too broad. Phases1–13 retain their recorded controlled evidence; task completion is reopened for this omission.
-- Next step: Pair the provider-only N7 mapping wire carrier, canonical decode/validation and transport guidance; qualify the original strict-output failure and semantic negatives, then regenerate the reviewed manifest and run affected/full checks and independent review.
-- Blocker: None for the bounded repair. User explicitly authorizes both diagnosed fixes. Preserve A, PI independent_confirmation refusal, native N7/Claim authority and immutable stored artifacts; no model/fee/live DB/build/deployment call.
+- State: done
+- Current phase: Phase14 corrective P1 consumer pairing is closed after the48651a87 scope assessment was corrected. Native N7 semantics, provider transport/canonical decode and reviewed manifest are paired; final default tests and independent review pass. Task is done within controlled backend/API and A, not deployed or archived.
+- Next step: No in-scope corrective work remains. Any live-model/deployment, desktop or additional PI confirmation capability needs separately scoped work; scientific N2-R/Q-F remains in T-155.
+- Blocker: None. Both previously failing PI checks now pass, including the broader normalized strict/non-strict transport regressions. A and PI independent_confirmation refusal remain; no model/fee/live DB/build/deployment call.
 
 
 ## Done when
@@ -34,4 +34,4 @@ Align stage-appropriate topic-selection prompt/consumer/gate semantics while pre
 
 - [x] A20: U3 accurately distinguishes product/runtime/fixture/read-only capabilities, pairs current contract documentation with drift detection and real-entry evidence, preserves A/PI and history, and closes final semantic convergence without granting unsupported modes.
 
-- [ ] A21: P1 provider transport carries complete N7 mappings without strict-schema failure, restores and validates the canonical mapping before admission, retains invalid mapping/confirmation refusal and historical canonical artifacts, and the committed manifest matches the reviewed runtime configuration.
+- [x] A21: P1 provider transport carries complete N7 mappings without strict-schema failure or invented scope intent, restores and validates the canonical mapping before admission, retains invalid mapping/confirmation refusal and historical canonical artifacts, and the committed manifest matches the reviewed runtime configuration.
