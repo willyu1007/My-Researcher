@@ -100,7 +100,11 @@
 
 ## Outstanding verification
 
-None within T-157's accepted controlled backend/API and A scope. V-b5-entry-pairing, V-b5-matrix-contracts and V-b5-regression close Phase13. The unchanged PI shared schema and manifest failures recorded above remain explicit repository quality limitations outside U3, not passed or waived. Desktop execution, new assisted body-equivalence, live-model/fee/DB and deployment qualification are excluded capabilities, not silently accepted checks or work transferred to a fictitious task.
+- **V-pi-wire-pairing** — Phase14; owner T-157. At48651a87, the original F5-2 guard fails and actual assertOpenAiStructuredOutputSchemaEncodable rejects the P1 schema before a call. Prove provider strict transport legality, complete N7 mapping roundtrip, invalid transport/canonical mapping rejection and retained exact canonical history/A/PI authority. No real model needed.
+- **V-pi-manifest-pairing** — Phase14; owner T-157. Original freshness test fails on four source-traced differences: two P1v4→v5 prompt refs and two existing Result Analysis overrides. Verify existing owners, regenerate through the official exporter and pass freshness/completeness without altering configuration.
+- **V-pi-corrective-regression** — Phase14; owner T-157. On the paired final candidate run shared/backend no-emit, config, wire/runtime/Claim/resume tests, A controls, full repository tests, matrix/governance and one independent review; remove temporary diagnosis residue and reconcile completion/qualification wording.
+
+The earlier U3 classification of both failures as unrelated baseline limitations is superseded by the source-traced diagnosis: the P1 wire failure comes from Phase8 N7 schema reuse and is owned here. It existed before U3 but is not unrelated to the overall migration. No live model/fee/DB, desktop or deployment qualification is added.
 
 ## Deployment changes
 

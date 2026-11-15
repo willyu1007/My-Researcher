@@ -8,7 +8,7 @@
 - Refine the conditions for single-viable-candidate Need confirmation and the minimum N7 exploratory contract, including deferred specifications, prompt responsibilities, paired gate impacts and paper-review cases.
 - Preserve the accepted planning handoff and deliver batch1 within the confirmed backend/API boundary: count-independent Need confirmation, paired prompts/contracts/consumers, replay and deterministic qualification. Batch2 adds honest Need grounding and safe N6 draft handoff.
 - Batch3 qualifies source-bound deferred obligations at existing action owners, including native-item identity, explicit scope/evidence mapping and covered historical readback.
-- Batches1–4 remain delivered within backend/API and A, through paired value-admission checkpoint ab975946. The researcher accepts batch5 R1/R2 and authorized planning checkpoint7c75625a followed by U1 scoped memory/source/assembly/N6-N8 consumer implementation; U1 is now paired and controlled-qualified. U2 complete feedback identity is qualified atc8babec9; accepted planning280ac230 authorizes U3-A through Phase13 closeout. U3 pairs existing capability documentation/checker/actual-entry qualification without adding executor permissions. No deployment or automatic UI expansion.
+- Batches1–4 remain delivered within backend/API and A, through paired value-admission checkpoint ab975946. The researcher accepts batch5 R1/R2 and authorized planning checkpoint7c75625a followed by U1 scoped memory/source/assembly/N6-N8 consumer implementation; U1 is now paired and controlled-qualified. U2 complete feedback identity is qualified atc8babec9; accepted planning280ac230 authorizes U3-A through Phase13 closeout. U3 pairs existing capability documentation/checker/actual-entry qualification without adding executor permissions. No deployment or automatic UI expansion. The researcher subsequently authorizes the two diagnosed PI fixes: restore N7→P1 provider transport compatibility and synchronize the reviewed runtime manifest.
 
 ### Out of scope
 - Desktop UI design, implementation and shipping-client acceptance. The pre-existing missing frozen-pool review remains an explicit compatibility limitation, not a prerequisite for this backend/API unit.
@@ -142,16 +142,22 @@
 - Verification: Closed within the accepted controlled backend/API and A boundary. V-b5-memory qualifies U1, V-b5-feedback qualifies U2, and V-b5-entry-pairing/V-b5-matrix-contracts/V-b5-regression qualify U3-A with independent review. No new assisted research-body capability, provider release or deployment is inferred.
 - Exclusions: No deployment, UI restructuring, positive PI confirmation, model/fee execution, scientific re-adjudication or full-platform acceptance.
 
+### Phase 14 — corrective N7/P1 provider transport and manifest pairing
+- Outcome: Close the Phase8 PI consumer omission and stale runtime manifest without relaxing native N7/Claim semantics or activating any model/provider path.
+- Approach: Keep canonical output/storage and gates; only the provider wire claim proposal carries n7_deferred_mapping as a JSON-object string, decoded and shape-validated before admission. Reuse the existing bounded technical retry for malformed transport. Retain typed claim semantics and the existing scenario carrier; do not restore a model-authored Domain Gate request envelope.
+- Verification: V-pi-wire-pairing, V-pi-manifest-pairing, V-pi-corrective-regression. Red/green at the real strict-schema guard, representative source-bound mappings, decoder/semantic negatives and original resume behavior; snapshot freshness, types/config, affected/full suites and independent review.
+- Exclusions: No new scientific claim, scope/confirmation authority, shared execution permission, provider/model/parameter change, UI, DB or deployment.
+
 ## Kickoff gate
 
 - Status: ready
-- Reason: Researcher confirmed U3-A after reviewing the concrete capability, contract-checker and actual-entry proposal. Existing source seams support the scoped implementation without new permissions or research-body capability.
-- Authorized boundary: through Phase13 U3 closeout under U3-A: checkpoint the accepted plan, pair current capability/contract documentation with the existing matrix checker and actual-entry qualification, controlled regression and independent review. Preserve A, PI independent_confirmation refusal, immutable history and original compatibility permissions. No new assisted body-equivalence, provider activation, UI reconstruction, deployment, actual model/fee or live DB execution.
+- Reason: The original failures are deterministic and source-traced; the researcher accepts the proposed bounded repair and explicitly instructs implementation. Existing wire/canonical/decode and manifest owners provide stable seams.
+- Authorized boundary: through Phase14 corrective closeout for the two diagnosed PI failures, including controlled checks, independent review, task correction and commits. Preserve A, PI independent_confirmation refusal, canonical history and native gates. No actual model/fee/live DB/build/deployment or unrelated UI work.
 
-- [x] Decisions: R1/R2, U1/U2 and the concrete U3-A compatibility/qualification boundary are confirmed.
-- [x] Design: U1 retains its native owner; U2 reuses feedback JSON, runtime/admission and the existing persistent submission owner. No new authority/entity or global memory veto.
-- [x] Route: U1/U2 are committed; the accepted U3-a/b/c document/checker/entry qualification sequence is complete in the sole process authority, with no unbounded runtime expansion.
-- [x] Verification: V-b5-memory closes U1; V-b5-feedback and affected regression cover U2 complete facts, sources/versions, legacy/current retry, raw/CLI partial writes and actual HTTP. U3 entry/matrix/regression evidence and independent review close the final source boundary.
+- [x] Decisions: User accepts the diagnosed compatibility fix and reviewed-manifest synchronization via “按照建议推进”.
+- [x] Design: Provider-only transport adaptation; canonical domain contract/authority unchanged; use existing configuration/export authorities.
+- [x] Route: One bounded corrective phase with stable guard/runtime/manifest seams; no new product entry or scientific process.
+- [x] Verification: Three named checks cover wire legality/roundtrip/negatives, snapshot truth and affected/full regression with independent review.
 
 
 ## Risks and recovery

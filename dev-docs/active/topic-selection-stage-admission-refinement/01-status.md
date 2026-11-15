@@ -4,10 +4,10 @@
 Align stage-appropriate topic-selection prompt/consumer/gate semantics while preserving evidence, Human authority and historical scope. Batches1–5 are delivered within controlled backend/API and A: single viable Need, N7 minimum/deferred obligations, reason-led value admission, complete scoped memory/feedback and actual-entry semantic convergence. Deployment, UI reconstruction and PI independent-confirmation expansion are excluded.
 
 ## Progress
-- State: done
-- Current phase: Phase13 U1/U2/U3-A closed within the accepted controlled backend/API and A boundary. U3 follows planning280ac230 with final paired qualification and independent review. Not deployed; task remains active, not archived.
-- Next step: No in-scope implementation or verification remains. Operational deployment or new desktop/body/PI capabilities require separately scoped work; scientific N2-R/Q-F work remains in T-155.
-- Blocker: None within the accepted task boundary. Two unchanged PI full-suite baseline failures remain outside this task and prevent a whole-repository-green claim. A and PI independent_confirmation refusal remain; no model/fee/live DB/build/deployment call.
+- State: in-progress
+- Current phase: Phase14 corrective PI consumer pairing after the48651a87 closeout. Diagnosis shows the P1 provider contract inherits N7 conditional schemas introduced in Phase8; the earlier blanket out-of-scope classification was too broad. Phases1–13 retain their recorded controlled evidence; task completion is reopened for this omission.
+- Next step: Pair the provider-only N7 mapping wire carrier, canonical decode/validation and transport guidance; qualify the original strict-output failure and semantic negatives, then regenerate the reviewed manifest and run affected/full checks and independent review.
+- Blocker: None for the bounded repair. User explicitly authorizes both diagnosed fixes. Preserve A, PI independent_confirmation refusal, native N7/Claim authority and immutable stored artifacts; no model/fee/live DB/build/deployment call.
 
 
 ## Done when
@@ -33,3 +33,5 @@ Align stage-appropriate topic-selection prompt/consumer/gate semantics while pre
 - [x] A19: U2 distinguishes changed severity/refs/payload/source/intent from exact retries, preserves immutable exact legacy replay and blocks ambiguous partial recheck writes through paired raw/CLI consumers.
 
 - [x] A20: U3 accurately distinguishes product/runtime/fixture/read-only capabilities, pairs current contract documentation with drift detection and real-entry evidence, preserves A/PI and history, and closes final semantic convergence without granting unsupported modes.
+
+- [ ] A21: P1 provider transport carries complete N7 mappings without strict-schema failure, restores and validates the canonical mapping before admission, retains invalid mapping/confirmation refusal and historical canonical artifacts, and the committed manifest matches the reviewed runtime configuration.
