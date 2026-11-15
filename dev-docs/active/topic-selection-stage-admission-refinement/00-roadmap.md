@@ -148,11 +148,17 @@
 - Verification: V-pi-wire-pairing, V-pi-manifest-pairing, V-pi-corrective-regression. Red/green at the real strict-schema guard and actual normalized provider projection, representative source-bound mappings, decoder/semantic negatives and original resume behavior; snapshot freshness, types/config, affected/full suites and independent review.
 - Exclusions: No new scientific claim, scope/confirmation authority, shared execution permission, provider/model/parameter change, UI, DB or deployment.
 
+### Phase 15 — overall implementation quality and task residue closure
+- Outcome: Review the complete T-157 semantic implementation and dependencies, fix evidenced in-scope defects and remove justified task residue while retaining supported historical/external contracts.
+- Scope/baseline:52 attributed task commits,172 changed paths, source baseline4623af57; inspect actual current owners/callers, not unrelated interleaved commits. Root owns edits; one independent read-only reviewer covers N7/action/PI boundaries while root covers Need/value/memory/feedback and cleanup. Global dependency/duplicate/marker census is shallow; deep cleanup stays within task candidate directories and referenced consumers. Task records are reconciled, never cleanup deletion candidates.
+- Verification: V-quality-review, V-quality-cleanup, V-quality-regression. Baseline default tests before fixes, bounded red/green regressions for findings, retained A/PI/current/history invariants, shared/backend types/config/matrix, final default suite and independent review.
+- Exclusions: No new scientific decision, UI, new executor/provider/body/confirmation support, deployment or live model/fee/DB/build. Foreign T-158 registration and task work stay untouched; non-task modules are not silently swept or retired.
+
 ## Kickoff gate
 
 - Status: ready
-- Reason: The original failures are deterministic and source-traced; the researcher accepts the proposed bounded repair and explicitly instructs implementation. Existing wire/canonical/decode and manifest owners provide stable seams.
-- Authorized boundary: through Phase14 corrective closeout for the two diagnosed PI failures, including controlled checks, independent review, task correction and commits. Preserve A, PI independent_confirmation refusal, canonical history and native gates. No actual model/fee/live DB/build/deployment or unrelated UI work.
+- Reason: The researcher explicitly requests overall implementation review, fixes and cleanup. Task provenance and owners are identified; no new capability or scientific-policy decision is needed for the bounded audit.
+- Authorized boundary: through Phase15 overall T-157 quality review, evidence-backed repairs, task-scoped cleanup, final qualification and commits, explicitly requested by the researcher. Preserve A, PI independent_confirmation refusal, canonical history and native gates. No actual model/fee/live DB/build/deployment or unrelated UI work.
 
 - [x] Decisions: User accepts the diagnosed compatibility fix and reviewed-manifest synchronization via “按照建议推进”.
 - [x] Design: Provider-only transport adaptation; canonical domain contract/authority unchanged; use existing configuration/export authorities.

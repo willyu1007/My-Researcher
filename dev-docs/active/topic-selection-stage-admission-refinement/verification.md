@@ -104,7 +104,9 @@
 
 ## Outstanding verification
 
-None within the accepted controlled backend/API and A boundary. V-pi-wire-pairing, V-pi-manifest-pairing and V-pi-corrective-regression close Phase14; both prior PI failures now pass. The earlier blanket classification as unrelated baseline limitations is superseded: the P1 failure came from Phase8 N7 schema reuse, was owned and repaired here. Live model/fees/DB, desktop, deployment and new PI independent-confirmation capability remain excluded, not accepted or silently qualified.
+- **V-quality-review** — Phase15; owner T-157. On4623af57 audit52 task commits/172 paths against current owners, prompts/contracts/gates/callers. Preserve actual Need/N7/value/feedback authority, exact history, A and PI refusal; fix every demonstrated material in-scope issue and obtain one independent review.
+- **V-quality-cleanup** — Phase15; owner T-157. Before closeout run global dependency/exact-duplicate/marker census and deep task candidate reachability/dual-track checks; remove only justified in-scope residue, preserve supported imports/history and foreign/ignored assets, explicitly record unswept directories and retention anchors.
+- **V-quality-regression** — Phase15; owner T-157. Compare fresh baseline and final default tests, shared/backend no-emit, config/matrix/manifest/governance and any affected action/reader checks. No known material finding or own debug/temp residue before completion; no live environment qualification inferred.
 
 ## Deployment changes
 

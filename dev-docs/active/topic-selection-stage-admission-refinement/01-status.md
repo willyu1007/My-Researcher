@@ -4,10 +4,10 @@
 Align stage-appropriate topic-selection prompt/consumer/gate semantics while preserving evidence, Human authority and historical scope. Batches1–5 are delivered within controlled backend/API and A: single viable Need, N7 minimum/deferred obligations, reason-led value admission, complete scoped memory/feedback and actual-entry semantic convergence, plus the corrective N7/P1 provider transport and manifest pairing. Deployment, UI reconstruction and PI independent-confirmation expansion are excluded.
 
 ## Progress
-- State: done
-- Current phase: Phase14 corrective P1 consumer pairing is closed after the48651a87 scope assessment was corrected. Native N7 semantics, provider transport/canonical decode and reviewed manifest are paired; final default tests and independent review pass. Task is done within controlled backend/API and A, not deployed or archived.
-- Next step: No in-scope corrective work remains. Any live-model/deployment, desktop or additional PI confirmation capability needs separately scoped work; scientific N2-R/Q-F remains in T-155.
-- Blocker: None. Both previously failing PI checks now pass, including the broader normalized strict/non-strict transport regressions. A and PI independent_confirmation refusal remain; no model/fee/live DB/build/deployment call.
+- State: in-progress
+- Current phase: Phase15 overall T-157 quality review and task-scoped implementation cleanup, after the paired Phase14 checkpoint4623af57. Prior results remain baseline evidence, not substitute for this review.
+- Next step: Review the complete task semantic scope and actual consumers, repair evidenced issues with regression protection, census dependencies/duplicates/residue, then run final checks and close the quality checkpoint.
+- Blocker: None. User explicitly authorizes overall review/fixes and implementation cleanup. Preserve A, PI independent_confirmation refusal, supported compatibility/history and foreign work; no deployment/live model/fee/DB/build/UI expansion.
 
 
 ## Done when
@@ -35,3 +35,5 @@ Align stage-appropriate topic-selection prompt/consumer/gate semantics while pre
 - [x] A20: U3 accurately distinguishes product/runtime/fixture/read-only capabilities, pairs current contract documentation with drift detection and real-entry evidence, preserves A/PI and history, and closes final semantic convergence without granting unsupported modes.
 
 - [x] A21: P1 provider transport carries complete N7 mappings without strict-schema failure or invented scope intent, restores and validates the canonical mapping before admission, retains invalid mapping/confirmation refusal and historical canonical artifacts, and the committed manifest matches the reviewed runtime configuration.
+
+- [ ] A22: Overall task source/contract/prompt/gate/consumer review has no unresolved material in-scope finding; justified residue is removed, retained compatibility and unswept scope are explicit, final tests and independent review support semantic convergence.
