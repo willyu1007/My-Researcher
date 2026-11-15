@@ -1,10 +1,10 @@
 # Phase 5C PI ValidationCycle 问题与评价框架审阅
 
-状态：**已恢复并核对原生对象；等待本次精确 Human 接受，Cycle admission 请求未发送。** 本页保存审阅内容与冻结身份，任务状态与验收仍由主体文件持有。候选 `8b47c17c`，未启用能力/后台，未调用真实 HF/LLM。
+状态：**用户已明确接受本包，原 Cycle admission 返回 HTTP 200；读回 admitted / not_started / human_confirmed / confirmed_by=human。** 本页保存审阅内容与冻结身份，任务状态与验收仍由主体文件持有。候选 `8b47c17c`，未启用能力/后台，未调用真实 HF/LLM。
 
 ## 本次接受边界
 
-建议接受 PI 的这一条固定 ValidationCycle 问题、目标断言和评价/停止框架，随后将 **已有 proposed Cycle** 准入并准备具体两单元设计及 preparation preview。**主要目标是稳定 EF→PI 工作流；训练提升不是工程通过条件。** 这次不接受实验结论，也不把模板/资产/执行预算或真实运行前置当作已经合格。
+本次已接受 PI 的这一条固定 ValidationCycle 问题、目标断言和评价/停止框架，随后仅将 **已有 Cycle** 准入并准备具体两单元设计及 preparation preview。**主要目标是稳定 EF→PI 工作流；训练提升不是工程通过条件。** 这次不接受实验结论，也不把模板/资产/执行预算或真实运行前置当作已经合格。
 
 已记录的 conditional promotion 和五组 Human 归属继续约束这条 PI 线。本次是明确的设计框架接受，不能从此前 promotion 或技术准入推断。具体执行设计/材料/输出/预算的 preparation preview 及其 Human 确认仍在下一边界；不按此包直接提交 HF 或发送 LLM。
 
@@ -15,7 +15,7 @@
 | PaperProject / PI | `P512`，新 PI 项目 `d075de1a`，来自本次已接受 promotion/bridge | 历史 SciFact 对象或结果不属于本线 |
 | CoreMotive `bb974e5b` | 当前 Codex 通过已有人工写入口准备，`created_by=llm`；首个 primary 的技术准入按既有 `not_required` 政策通过，完整 trace，成熟度 L0 | 没有伪造 runtime/provider 产物；不是 Human 设计接受或科学支持 |
 | Evidence Board `97465d20` | 六个未变的 machine_checked 来源单元绑定，两个已接受反向证据保留；planning readiness=evidence_ready，support=partial | 不代表实际测量、恢复/去重已通过，不把 partial 写成实验支持 |
-| ValidationCycle `601dd438` | `proposed / not_started`，指向核心 answerability assertion；追溯 complete，精确 frame/criteria/budget 已冻结 | 尚未 admitted、未写本次 Human confirmation；无 WorkOrder/Run/Job |
+| ValidationCycle `601dd438` | 准入前 proposed/not_started；精确接受后 admitted/not_started/human_confirmed，原 assertion/frame/criteria/budget/input 不变，trace complete | 不代表具体 preparation 或科学结论接受；无本轮 WorkOrder/Run/Job |
 
 三条 MotiveAssertion 均 `untested`：
 
@@ -57,11 +57,11 @@
 | ValidationCycle | `validation_cycle_601dd438-2cc6-45bd-8340-3b333cec0cb9` |
 | native input snapshot | `validation_input_snapshot_8b1ca230-6cab-47c2-aae4-785f362ca468` |
 | native input snapshot hash | `5233a6890edb4482634f899706dc6b791e3d71a35ba02379ceb27680fc6e4086` |
-| exact Cycle hash | `ff84a4aa937ff217070e9a815430b7ee274cd3e1ecd84769e0eebfae35798cb4` |
+| 准入前 exact Cycle hash（审阅冻结） | `ff84a4aa937ff217070e9a815430b7ee274cd3e1ecd84769e0eebfae35798cb4` |
 | Cycle TraceManifest | `trace_manifest_3881e3a1-7fd3-4488-906a-b302b09c4db1` |
 | 本地审阅包 hash（非原生 checkpoint） | `05917cd121550d36425e71ee9bbb9ac271605ec96bf5d3af6a1d7afb1cd6f97f` |
-| 拟 admission 请求 hash（未发送） | `7bdf623b0c36d924b2a67edc0a4fe4cd9b8f5f0567dd87ce152876989ade2c9a` |
+| 已发送一次并读回的 admission 请求 hash | `7bdf623b0c36d924b2a67edc0a4fe4cd9b8f5f0567dd87ce152876989ade2c9a` |
 
 私有 `state/phase5c/source-rebind-pi-design-human-prepared.json` 保存完整 CoreMotive/断言/board/Cycle、来源正文绑定、拟 admission 与 hash；本地审阅包并不创建第二套产品工作流权威。规范 API 的原生对象仍为唯一业务事实。
 
-用户精确确认后先重读 Cycle、source refs/board/trace 及上述 hash；漂移则停下，不把新文本绑定到旧接受。只发送一次既有 Cycle admission，随后读回确认 `confirmation_level=human_confirmed / confirmed_by=human` 和同一对象；响应不明先读 owner，不重建 Cycle。仅继续准备具体设计/preview，不启用能力/后台或发送 HF/LLM。
+用户精确确认后已重读原 Cycle 并发送一次 admission，读回同一对象及 confirmation_level=human_confirmed / confirmed_by=human；frame/target/criteria/context/budget/input 未变，一条 Cycle 和九条 complete trace 保留。私有 source-rebind-pi-cycle-human-confirmation.json 保存请求/响应/读回；恢复时不重发 admission、不重建 Cycle。具体提案与只读 preview 配置前置见 [phase5c-preparation-preview-review.md](phase5c-preparation-preview-review.md)，尚未接受 preparation、启用能力或发送 HF/LLM。

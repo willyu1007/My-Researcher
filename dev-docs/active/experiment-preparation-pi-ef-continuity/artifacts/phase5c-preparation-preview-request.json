@@ -1,0 +1,70 @@
+{
+  "template_id": "hf-ag-news-lora@v1",
+  "branch_key": "agnews-fixed-acceptance",
+  "execution_intent": "prepare_only",
+  "source": {
+    "kind": "human_authored",
+    "design": {
+      "title": "Fixed AG News two-cell measurement for EF workflow acceptance",
+      "objective": "Obtain the complete qualified two-cell exact-match measurement and traceable EF-to-PI delivery under the accepted fixed scope. Workflow stability is the engineering goal; accuracy improvement is not a pass condition.",
+      "scientific_intent": "Compare unchanged Qwen2.5-0.5B-Instruct against prescribed LoRA r8 on the same fixed AG News 2000 training / 1000 test subset with seed 42. Classify qualified LoRA-minus-baseline accuracy at +/-20000 ppm, preserving negative, inconclusive, incomplete and failed outcomes. No novelty, generalization, multiple-seed robustness or significance claim."
+    }
+  },
+  "assertion_refs": [
+    {
+      "ref_type": "motive_assertion",
+      "ref_id": "motive_assertion_d467eb5a-6153-4917-a142-0046d1fe4bc6",
+      "version_id": "core_motive_version_bb974e5b-dc2d-48a0-876b-f4958100ba21"
+    }
+  ],
+  "materials": {
+    "ag_news_commit": "eb185aade064a813bc0b7f42de02595523103ca4",
+    "qwen_commit": "7ae557604adf67be50417f59c2c2f167def9a775",
+    "code_repo_id": "WillYu1007/my-researcher-canary-code",
+    "code_commit": "d012c5f361df33b19832b968c6798895a910a259",
+    "image_ref": "docker.io/pytorch/pytorch@sha256:c8268a92a69bd500f8be0e665b2630ee006dadaf7bfbc24249141b15ff622755",
+    "training_checksum_manifest": {
+      "manifest_version": "v1",
+      "algorithm": "sha256",
+      "entries": [
+        {
+          "path": "data/train-00000-of-00001.parquet",
+          "byte_size": 18585438,
+          "checksum": "fc508d6d9868594e3da960a8cfeb63ab5a4746598b93428c224397080c1f52ee"
+        }
+      ],
+      "aggregate_checksum": "424397c6a5d4be2be1bf736da702f0e44205f97819cec173dce5842cceb636cc"
+    },
+    "evaluation_checksum_manifest": {
+      "manifest_version": "v1",
+      "algorithm": "sha256",
+      "entries": [
+        {
+          "path": "data/test-00000-of-00001.parquet",
+          "byte_size": 1234829,
+          "checksum": "71de87ec66bc5737752a2502204dfa6d7fe9856ade3ea444dc6317789a4f13fb"
+        }
+      ],
+      "aggregate_checksum": "97b60943902789c574e55a99708b6db018dc1cc13a33308fa5b2b8a64e61deb0"
+    },
+    "data_policy": {
+      "schema_version": "v1",
+      "policy_key": "ag-news-terms",
+      "display_name": "AG News source terms; rights unverified",
+      "license_expression": "LicenseRef-AG-News-Source-Terms",
+      "access_level": "open",
+      "source_terms_uri": "https://huggingface.co/datasets/fancyzhx/ag_news/tree/eb185aade064a813bc0b7f42de02595523103ca4",
+      "redistribution_allowed": false,
+      "commercial_use_allowed": false,
+      "use_constraints": [
+        "Rights remain UNKNOWN; this policy is a restrictive record, not a license clearance.",
+        "Only the accepted fixed research/workflow canary; public accessibility does not grant rights.",
+        "Do not redistribute source news text, include it in result artifacts, or authorize commercial use."
+      ]
+    }
+  },
+  "resources": {
+    "execution_flavor": "t4-small",
+    "timeout_seconds": 3600
+  }
+}
