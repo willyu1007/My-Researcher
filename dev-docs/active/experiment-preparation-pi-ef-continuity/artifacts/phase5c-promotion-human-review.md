@@ -1,10 +1,10 @@
 # Phase 5C 固定工程验收的 conditional promotion 审阅
 
-状态：**待精确 Human 决定，N4 请求未发送。** 本页保存本次具体内容、条件归属及精确冻结身份；任务状态和验收仍由主体文件持有。后端已切换至 `8b47c17c`，启动/重启/历史读取和原 N8→N9 恢复通过。
+状态：**用户已精确接受 conditional promotion 与五组归属；N4 201 及决定/条件/checkpoint 读回通过。** 本页保存本次具体内容、条件归属及精确冻结身份；任务状态和验收仍由主体文件持有。后端已切换至 `8b47c17c`，启动/重启/历史读取和原 N8→N9 恢复通过。
 
 ## 本次请求接受的内容
 
-建议 `promote_with_conditions`：允许该固定 AG News 工程验收题进入 PaperProject bridge 与 PI 研究准备。**目标是稳定、可恢复、可追溯的 EF→PI 工作流；准确率提升不是工程通过条件。** 当前没有真实训练结果。
+已接受 `promote_with_conditions`：允许该固定 AG News 工程验收题进入 PaperProject bridge 与 PI 研究准备。**目标是稳定、可恢复、可追溯的 EF→PI 工作流；准确率提升不是工程通过条件。** 当前没有真实训练结果。
 
 测试载荷仍是固定 Qwen2.5-0.5B-Instruct / AG News 2,000 train、1,000 test / seed 42，未作本地适配 Instruct 对比规定 LoRA r8。整批科学资格和工程稳定性分别判定；仅完整合格两格才按差值 ±20,000 ppm 给出科学方向。合格负/不确定结果和技术失败、取消、不合格结果均如实保留，不为正向效果额外付费。
 
@@ -12,7 +12,7 @@
 
 ## 五组精确条件与归属
 
-提议五组均由**当前用户（既有 actor `human:current-user`）作为 Human 接受及例外决定的责任人**。机械核对由 Codex 在原 T-154/T-156 任务边界执行；不要求用户手工完成所有检查，不转移 T-154 原验收 owner。确认本包才会把该 owner/conditions 记录为实际 Human 决定。
+已确认五组均由**当前用户（既有 actor `human:current-user`）作为 Human 接受及例外决定的责任人**。机械核对由 Codex 在原 T-154/T-156 任务边界执行；不要求用户手工完成所有检查，不转移 T-154 原验收 owner。用户明确“接受带条件 promotion 与五组归属”，该 owner/conditions 已记录为实际 Human 决定。
 
 | 条件 | 精确 refs 数 | 必须保留的要求 / 机械执行归属 |
 |---|---:|---|
@@ -22,7 +22,7 @@
 | `source_coverage_rights` | 1 | 三篇六段只支持已审阅的 method/data/model 与反向压力；质量与 literal 校验不授予分发权。复用/分发前核对版本、范围与权利，rights UNKNOWN、近期及近重复覆盖 partial、污染不明保留；Qwen 截断段不作依据，不静默换源。T-156。 |
 | `evidence_and_review_authority` | 4 | 四角色为当前 Codex 顺序撰写，不是独立评审；分数是主观序数估计。N7、N8/N9 和精度修复不替代后续 Human/科学接受。合格 EF 结果后、唯一 ResultAnalysis 发送前，冻结实际输入，按当前报价/剩余金额资格核对累计 LLM ≤$1，原生输出 8192；歧义不重发。T-156。 |
 
-五组恰好覆盖 **25 项冻结 RiskFinding + 2 条已接受反向证据**，每个 ref 只属一组，组和 required_action 使用相同完整 refs；memory/recheck refs 均为 0。early checks 是拟接受的未来义务，不是已经完成的证据。任何组都未将真实执行风险标成已解决。完整原生 condition_candidates 与拟写入 conditions 保存在下列私有冻结回执。
+五组恰好覆盖 **25 项冻结 RiskFinding + 2 条已接受反向证据**，每个 ref 只属一组，组和 required_action 使用相同完整 refs；memory/recheck refs 均为 0。early checks 是已接受的未来义务，不是已经完成的证据。任何组都未将真实执行风险标成已解决。完整原生 condition_candidates 与已写入 conditions 保存在下列私有冻结回执。
 
 不作新颖性、泛化、多 seed 稳健性、显著性、full-finetuning 等价、无污染预训练、吞吐/延迟或性价比结论。
 
@@ -32,7 +32,7 @@
 - N9/N10/N11 admitted_with_warnings，v1b complete。完成后继续一次返回 0 steps、run_complete，owner state 完全相同；不把这项本地恢复当作真实 HF at-most-once 证明。
 - N2 四角色有界支持和 N3 原生检查均通过：gate=ready_for_human_decision、promote_allowed=true、硬 blocker=[]，mini-check=warning；风险仍在。初稿 C3 把“支持材料须绑定执行前置”写成 accepted_as_risk；只读 N4 合同核对发现该状态要求精确已接受风险映射。新逻辑支持尝试修正为“措辞/行动归属已修复，真实风险未验证”，不改 27 refs/五组条件或科学内容；旧支持与 gate 留历史，无 Human 决定。当前精确新稿才是本次接受对象。
 - 两轮支持角色共 8 份均为当前 Codex 顺序准备，原生运行保存 support_only/codex_assisted 审计；没有独立科学评审或真实 HF/LLM 请求。此前 reported LLM $0.00908427、held $0.15 reserve 保留，不是本次新费用。
-- 当前原生 promotion checkpoint 会在 N4 接受入口按精确条件物化并检查；**尚无 promotion checkpoint/decision、bridge 或 PI 项目**。N3 允许提交 Human 不保证后续门已经通过；如源/条件漂移或原生拒绝，保留拒绝并按 owner 恢复，不绕门。
+- 当前原生 promotion checkpoint 会在 N4 接受入口按精确条件物化并检查；该准备单元当时未创建 promotion checkpoint/decision、bridge 或 PI 项目；随后精确接受的实际结果见下。N3 允许提交 Human 不保证后续门已经通过；如源/条件漂移或原生拒绝，保留拒绝并按 owner 恢复，不绕门。
 
 ## 精确冻结身份
 
@@ -47,8 +47,10 @@
 | 当前 dossier | `promotion_dossier_8a23009b-75d8-4004-86cd-acb350f0733f` |
 | 当前 gate | `promotion_gate_check_8e3abfa2-a9c9-480a-b8e3-4cea0da212fa` |
 | 本地审阅包 hash（不是原生 checkpoint hash） | `f373f045f5595f98fc4e2b7cd6a5e5e719662b49853a5abef1351ebae7056a45` |
-| 拟 N4 请求 hash（未发送） | `1d0ff0d1f4a1f14f64cbb1384d209b359f01e54b05b6d7bdb8d9cbed931801b3` |
+| 实际 N4 请求 hash（已发送） | `1d0ff0d1f4a1f14f64cbb1384d209b359f01e54b05b6d7bdb8d9cbed931801b3` |
 
-私有 `state/phase5c/source-rebind-promotion-human-prepared.json` 保存本包、未发送的精确 N4 正文及完整五组 refs/owner/early-check/stop/reopen 条件；`source-rebind-promotion-bounded-repaired-execution.json` 保存实际支持、dossier、N3 结果与原生四角色身份。首次支持和原稿、N9 故障尝试均保留。
+私有 `state/phase5c/source-rebind-promotion-human-prepared.json` 保存本包、已接受的精确 N4 正文及完整五组 refs/owner/early-check/stop/reopen 条件；`source-rebind-promotion-bounded-repaired-execution.json` 保存实际支持、dossier、N3 结果与原生四角色身份。首次支持和原稿、N9 故障尝试均保留。
 
-取得精确 Human 决定后先重读当前 gate/snapshot/条件 hash；漂移则停止重审。发送一次并读回 HumanPromotionDecision、PromotionDecision、checkpoint/packet；响应丢失先读 owner，服务端 decision key 不含派生时间，精确重放使用相同正文。没有 Human 接受时不得发送。
+实际用户决定：“接受带条件 promotion 与五组归属”。请求 hash 1d0ff0d1… 单次发送返回 201，Human `human_promotion_decision_194a6817-42b9-4420-b36b-9e69ef2d35f3`，PromotionDecision `promotion_decision_fde233eb-16e6-4036-a924-6387f860ec8d`，bridge_eligible=true。原生 checkpoint `research_checkpoint_3078d3e8-91ee-4e80-aa34-c0b8bd8d2ab3` decided；snapshot 1296f782、packet `05139f705bb9666846080190f6baa4b6e2ef349cffc59e47ee375ebb4b2a8782`，policy eligible、issues=[]。五组条件/owner/全部 27 refs 原样读回。
+
+Bridge `paper_project_bridge_39229a2e-1dcb-4249-849a-0f3d03ecf9f3` 与 topic handoff 创建 PaperProject P512 / PI `implementation_project_d075de1a-b2b9-42e9-8558-40369facf08a`。对已完成 promotion/bridge/topic handoff 的精确重放返回原决定、bridge、project/intake 身份；scope 内仍各一项。实际证据为 source-rebind-promotion-human-confirmation.json、source-rebind-pi-preparation.json 和 source-rebind-promotion-bridge-replay.json；后续准备不继承科学设计接受，见 phase5c-pi-cycle-human-review.md。
