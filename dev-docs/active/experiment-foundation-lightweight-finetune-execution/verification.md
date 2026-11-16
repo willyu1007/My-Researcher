@@ -156,6 +156,8 @@
 
 - **Native CPU revalidation (`adab0086`)**: [decisive proof](artifacts/phase5c-cpu-native-acceptance.md). Original failures remain; one bounded new fixed two-cell Run passed native submit/adoption, private upload/collection, authenticated cancel after readiness, controlled restart/exact start replay without extra Job and atomic concurrency refusal. Envelope committed 10187microUSD / active0 / remaining2989813. Native collection metadata/content reader remains incomplete; external exact read is separately labelled. Science/Claim-Dossier acceptance remains open.
 
+- **Original real science execution (`adab0086`) and main integration (`f8691ac4`)**: [native results](artifacts/phase5c-real-canary-native-results.md). Two original cells succeeded/collected, source-bound Results and whole-batch scientific report passed, qualified evidence relayed, exact handoff interpretation_ready. Native difference+519000ppm is a fixed direction fact, not an accepted conclusion. HF ledger110192microUSD / active0; six Jobs terminal and static config restored. Main integration keeps N7 source guards, focused/type/selected disposable-PG and independent review pass. Claim/Dossier remains required.
+
 ## Outstanding verification
 
 T-154 owns the following checks. T-156 consumes the applicable deployment and real canary results for its own preparation-to-writing acceptance.
@@ -165,7 +167,7 @@ T-154 owns the following checks. T-156 consumes the applicable deployment and re
 
 ## Deployment changes
 
-Current target is **adab0086**. Capability-off pairing, restart and 55 unchanged HTTP contracts passed; the subsequent authorized controlled HF/background window passed native CPU verification and remains active for the original science acceptance. Continuity/admission/authoring/authorization/scientific-validation/closure/intake/control are temporarily enabled, automatic acquisition/simulation remain off. Both workload directories and paired shared/API/client/LLM are exported; secrets and 86 migrations are unchanged. The exact static env SHA `4c211f0f…` and launcher are retained privately for window restoration. Stop intake before restoring flags/background and retain control/credentials until Jobs and committed commands terminate. Code-only rollback keeps the paired prior 6770c412 launcher/metadata and additive schema, without DB restore or history deletion. T-156 still owns its final continuity/delivery confirmation. The following 5B facts are historical a3 migration/rollback evidence, not current enablement status or authority to restore the old 82-migration DB.
+Current target is **9562c22b**, the source-only T-156 handoff-serialization successor of adab0086. Exported dependency/client/app pairing, restart and 55 reads passed, with only restored scientific command fields differing. Real HF CPU/science execution was verified on adab0086 and is unaffected by this response-only change. All Jobs/reservations are terminal; original static env SHA `4c211f0f…` and background-off mode restored, with no new migration, secret, Job or LLM effect in the switch. Paired adab0086 launcher/metadata remain for code-only rollback; 86 additive migrations/history remain. Any local interpretation/closure window retains the cumulative LLM $1/source/once gates and does not reopen HF intake. The following 5B facts are historical migration/rollback evidence, not current enablement status or authority to restore an 82-migration DB.
 
 ### Phase 5B named-local preflight and approved planning scope
 
