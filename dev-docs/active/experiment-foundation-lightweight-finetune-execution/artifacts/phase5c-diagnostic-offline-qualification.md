@@ -32,6 +32,8 @@ The bundle uses existing `hf_jobs_diagnostic` scope with no scientific-result sc
 
 ## Baseline exclusions and limits
 
+These exclusions describe6770c412/8b47c17c only. Both are now resolved at final closeout:356b27c2 pairs the generated native-parameter snapshot and its complete backend suite passes505/426pass/79skip/0fail; main11a0498a supplies current N7 source/queue/worker qualification to the retained writing case, with all12 disposable-PG cases passing. No original gate/test was deleted or weakened. See the task’s final verification; the older counts below remain historical.
+
 1. `paper-implementation-slot-parameter-manifest.unit.test.ts` / runtime export freshness: exporter yields empty provider overrides while the committed manifest retains `max_output_tokens=8192` / `service_tier=default`. Same failure reproduced using the immutable deployed **8b47c17c** source. This change does not alter exporter, model route, native output limit or manifest snapshot. Whole-repository checks are not green.
 2. Existing native `fixed scientific writing delivery survives HTTP replay and restart` case expects an execution-budget refusal, but its incomplete hosted N7 source is refused first. Identical assertion failure reproduced in the immutable deployed source against the disposable DB. Product source guards were not loosened and the test was not deleted or rewritten to accept a false result. Native source-complete real writing acceptance remains open under the original T-154/T-156 items.
 
