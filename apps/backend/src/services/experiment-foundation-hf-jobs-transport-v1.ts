@@ -89,13 +89,17 @@ export class ExperimentFoundationHfJobsTransportV1 {
     // Across restarts the caller's durable create_permitted fence is authoritative.
     if (this.sent.has(input.provider_idempotency_key)) throw recoveryNotFound();
     this.sent.add(input.provider_idempotency_key);
+    let acceptedResponse = false;
     try {
-      const response = await this.http.json(jobsPath(input), {
+      const response = await this.http.request(jobsPath(input), {
         method: 'POST', body: input.materialized.create_job_request, writerSecret,
       });
-      return this.outcome('submit', input, exactJob(response, input), null);
+      acceptedResponse = true;
+      return this.outcome('submit', input, exactJob(await this.http.decodeJson(response), input), null);
     } catch (error) {
-      if (!(error instanceof ExperimentFoundationHfJobsErrorV1) || !error.retryable) throw error;
+      // A successful POST may have created the job even when its body cannot be consumed.
+      // Recover only by the existing exact label/spec; never repeat the create.
+      if (!acceptedResponse && (!(error instanceof ExperimentFoundationHfJobsErrorV1) || !error.retryable)) throw error;
     }
     const recovered = await this.discover(input, this.maximumRecoveryPolls);
     if (!recovered) throw recoveryNotFound();
@@ -270,8 +274,17 @@ function exactJob(value: unknown, input: HfJobsTransportInputV1): ExactJob {
   if (!isHfObjectV1(value)) throw failure('REAL_PROVIDER_RESPONSE_INVALID', false, 'HF JobInfo is invalid.');
   const expected = input.materialized.create_job_request;
   // Secrets are intentionally excluded: the API must never echo secret values for matching.
-  const keys = ['dockerImage', 'command', 'arguments', 'environment', 'flavor', 'timeoutSeconds', 'labels', 'volumes'] as const;
+  const keys = ['dockerImage', 'command', 'arguments', 'environment', 'flavor', 'labels'] as const;
+  // HF echoes timeoutSeconds as timeout and adds this non-executable volume attribution.
+  // Every remaining volume field, including unknown fields, must still match exactly.
+  const timeout = value.timeoutSeconds === undefined ? value.timeout : value.timeoutSeconds;
+  const volumes = Array.isArray(value.volumes) ? value.volumes.map((volume) => isHfObjectV1(volume)
+    ? Object.fromEntries(Object.entries(volume).filter(([key]) => key !== 'configuredByUserId'))
+    : volume) : value.volumes;
   if (keys.some((key) => !isDeepStrictEqual(value[key], expected[key]))
+    || timeout !== expected.timeoutSeconds
+    || (value.timeout !== undefined && value.timeoutSeconds !== undefined && value.timeout !== value.timeoutSeconds)
+    || !isDeepStrictEqual(volumes, expected.volumes)
     || (value.retry !== undefined && value.retry !== 0)
     || (value.attempts !== undefined && value.attempts !== 1)) {
     throw failure('REAL_PROVIDER_PAYLOAD_CONFLICT', false, 'HF JobInfo spec does not match the exact request.');

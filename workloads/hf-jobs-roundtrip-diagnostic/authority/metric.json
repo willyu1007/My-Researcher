@@ -1,0 +1,16 @@
+{
+  "asset_type": "MetricDefinition",
+  "logical_id": "diagnostic-fixture-bytes",
+  "draft_content": {
+    "schema_version": "v1",
+    "metric_key": "diagnostic_fixture_bytes",
+    "display_name": "Diagnostic fixture byte count",
+    "direction": "higher_is_better",
+    "value_type": "number",
+    "unit": "bytes",
+    "evaluator_binding": {
+      "evaluator_key": "hf-jobs-roundtrip-diagnostic",
+      "evaluator_version": "v1"
+    }
+  }
+}

@@ -29,7 +29,7 @@ import { PrismaExperimentFoundationV2Repository } from '../repositories/prisma/p
 import { PrismaExperimentFoundationExecutionBundleV2Repository } from '../repositories/prisma/prisma-experiment-foundation-execution-bundle-v2-repository.js';
 import { PrismaPaperImplementationExperimentSpineV2Repository } from '../repositories/prisma/prisma-paper-implementation-experiment-spine-v2-repository.js';
 import { openVerifiedDisposablePostgresTestDatabase } from '../test-support/disposable-postgres-test-database.js';
-import { preparationIntent } from '../test-support/experiment-preparation-fixture.js';
+import { preparationIntent, diagnosticPreparationIntent } from '../test-support/experiment-preparation-fixture.js';
 import type { ExperimentPreparationPreview } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
 import { ExperimentScientificFinalizationService } from './experiment-scientific-finalization-service.js';
 import { PrismaExperimentScientificFinalizationReader } from '../repositories/prisma/prisma-experiment-scientific-finalization-reader.js';
@@ -103,9 +103,9 @@ function compose(prisma: PrismaClient, fail?: () => void, enabled: () => boolean
       bundles: new ExperimentFoundationExecutionBundleV2Service({ repository: new PrismaExperimentFoundationExecutionBundleV2Repository(prisma) }) }) }) };
 }
 
-async function scope(prisma: PrismaClient, existingProject?: string) {
+async function scope(prisma: PrismaClient, existingProject?: string, diagnostic = false) {
   const project = existingProject ?? `prep-project-${randomUUID()}`; const cycle = `prep-cycle-${randomUUID()}`;
-  const intent = preparationIntent(); intent.assertion_refs[0]!.ref_id = `assertion-${randomUUID()}`;
+  const intent = diagnostic ? diagnosticPreparationIntent() : preparationIntent(); intent.assertion_refs[0]!.ref_id = `assertion-${randomUUID()}`;
   const now = new Date();
   if (!existingProject) await prisma.paperImplementationProject.create({ data: { id: project, intakeSnapshotId: project, titleCardId: project,
     paperProjectBridgeId: project, bridgePayloadHash: `sha256:${'a'.repeat(64)}`, lifecycleStatus: 'active',
@@ -137,13 +137,25 @@ async function confirmation(prisma: PrismaClient, preview: ExperimentPreparation
     rationale: 'Reviewed this exact bounded plan', confirmedByActorType: 'human', status: 'active', createdAt: new Date() } });
 }
 
-test('durable acceptance, admission rollback and restart converge on one source-bound executable plan', { skip, timeout: 120000 }, async () => {
+for (const diagnostic of [false, true]) {
+test(`durable ${diagnostic ? 'diagnostic' : 'science'} acceptance, admission rollback and restart converge on one source-bound executable plan`, { skip, timeout: 120000 }, async () => {
   const { prisma } = await openVerifiedDisposablePostgresTestDatabase(process.env, 'd19');
   try {
-    const { project, cycle, intent } = await scope(prisma);
+    const { project, cycle, intent } = await scope(prisma, undefined, diagnostic);
     const crash = compose(prisma, () => { throw new Error('injected transaction rollback'); });
     const before = await prisma.paperImplementationExperimentPreparationReceipt.count();
     const preview = await crash.service.preview(project, cycle, intent);
+    if (diagnostic) {
+      const api = Fastify();
+      try {
+        await registerExperimentPreparationRoutes(api, crash.service, () => true);
+        const url = `/paper-implementation/projects/${project}/validation-cycles/${cycle}/experiment-preparations/preview`;
+        const response = await api.inject({ method: 'POST', url, payload: intent });
+        assert.equal(response.statusCode, 200, response.body);
+        assert.deepEqual(response.json(), preview);
+        assert.equal((await api.inject({ method: 'POST', url, payload: { ...intent, command: 'unreviewed' } })).statusCode, 400);
+      } finally { await api.close(); }
+    }
     assert.equal(await prisma.paperImplementationExperimentPreparationReceipt.count(), before, 'preview is read only');
     assert.equal(preview.semantic_plan.graph.assets instanceof Array, true);
     const wrong = await confirmation(prisma, preview, false);
@@ -171,6 +183,7 @@ test('durable acceptance, admission rollback and restart converge on one source-
     assert.equal(snapshot.preparation_binding?.preview_hash, preview.preview_hash);
     assert.equal(snapshot.preparation_binding?.source_hash, preview.source_hash);
     assert.equal(bundle.cells.length, 2);
+    assert.equal(snapshot.resource_snapshot?.execution_flavor, diagnostic ? 'cpu-basic' : 't4-small');
     const { preparation_binding: _binding, ...legacy } = snapshot;
     const hash = serverHashPaperImplementationExperimentV2WorkOrderRevision(legacy);
     assert.notEqual(hash, serverHashPaperImplementationExperimentV2WorkOrderRevision(snapshot), 'source binding participates in the native hash');
@@ -192,6 +205,7 @@ test('durable acceptance, admission rollback and restart converge on one source-
     assert.equal((await disabled.get(project, cycle, pending.preparation_id)).lease_version, pendingHistory.lease_version);
   } finally { await prisma.$disconnect(); }
 });
+}
 
 test('one human confirmation cannot accept competing commands; expired workers are fenced', { skip, timeout: 120000 }, async () => {
   const { prisma } = await openVerifiedDisposablePostgresTestDatabase(process.env, 'd19');

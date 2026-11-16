@@ -1,0 +1,12 @@
+{
+  "asset_type": "Benchmark",
+  "logical_id": "hf-workflow-diagnostic",
+  "draft_content": {
+    "schema_version": "v1",
+    "benchmark_key": "hf-workflow-diagnostic",
+    "display_name": "HF workflow diagnostic",
+    "description": "Synthetic byte-identical fixture only. No model/data or scientific comparison.",
+    "corpus_dataset": "${FIXTURE_CORPUS_REF}",
+    "query_workload_dataset": "${FIXTURE_QUERY_REF}"
+  }
+}

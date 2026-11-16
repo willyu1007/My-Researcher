@@ -1,0 +1,65 @@
+{
+  "implementation_project_id": "${IMPLEMENTATION_PROJECT_ID}",
+  "hf_namespace": "${HF_NAMESPACE}",
+  "admission": {
+    "branch_key": "hf-workflow-diagnostic",
+    "branch_frame": {
+      "frame_schema_version": "v1",
+      "display_name": "HF workflow diagnostic",
+      "scientific_intent": "Synthetic engineering diagnostic only; no scientific result or model-quality claim.",
+      "comparison_role": "robustness",
+      "parent_branch_key": null
+    },
+    "work_order_revision": {
+      "work_order_schema_version": "v2",
+      "title": "HF workflow diagnostic",
+      "objective": "Verify exact upload/readback and authenticated cancellation.",
+      "readiness_attestation_id": "${READINESS_ATTESTATION_ID}",
+      "readiness_attestation_hash": "${READINESS_ATTESTATION_HASH}",
+      "asset_dependencies": "${ASSET_DEPENDENCIES}",
+      "execution_bundle": "${EXECUTION_BUNDLE_REF}",
+      "resource_snapshot": {
+        "cpu_cores": 2,
+        "memory_mb": 16384,
+        "execution_flavor": "cpu-basic"
+      },
+      "run_policy": {
+        "max_attempts_per_cell": 1,
+        "timeout_seconds": 1200
+      }
+    },
+    "exact_cells": [
+      {
+        "cell_key": "upload-roundtrip",
+        "seed": 0,
+        "repeat_index": 0,
+        "parameters": [],
+        "required_result_contract": {
+          "metrics": [
+            {
+              "metric_definition": "${METRIC_REF}",
+              "required_cardinality": 1
+            }
+          ],
+          "artifacts": []
+        }
+      },
+      {
+        "cell_key": "cancel-wait",
+        "seed": 0,
+        "repeat_index": 0,
+        "parameters": [],
+        "required_result_contract": {
+          "metrics": [
+            {
+              "metric_definition": "${METRIC_REF}",
+              "required_cardinality": 1
+            }
+          ],
+          "artifacts": []
+        }
+      }
+    ],
+    "business_idempotency_key": "hf-workflow-diagnostic-v1"
+  }
+}

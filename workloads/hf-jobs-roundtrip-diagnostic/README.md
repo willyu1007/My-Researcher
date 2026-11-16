@@ -1,0 +1,16 @@
+# Fixed HF workflow diagnostic
+
+`hf-jobs-roundtrip-diagnostic@v1` exercises the existing EF HF payload, private code mount, writer upload, exact Dataset collection and operator cancellation. It downloads no model or research dataset and measures no model quality.
+
+- `upload-roundtrip`: compare the mounted input and code fixture to the fixed 34-byte `fixtures/fixture.txt` (SHA-256 `64052042518b848347c2b9ca96b87f057e3e189c152746369a39ddae9b5f2f62`), validate the server source binding, and write a diagnostic-only `result.json`. The existing provider payload uploads it; this script never resolves credentials or uploads itself.
+- `cancel-wait`: perform the same checks, emit the readiness marker and wait up to 1,200 seconds for authenticated provider cancellation. It never writes a completion result and exits unsuccessfully if cancellation never arrives. Readiness/termination in local tests is not proof of real HF cancellation.
+
+The fixed native template admits only `cpu-basic`, timeout 60–1,200 seconds, two exact cells and one Attempt per cell. Code repo/commit, image digest and source policy are reviewed inputs. The fixture manifest and dependency digest derive from maintained files; command, fixture, cells and paths are not request overrides. Both benchmark role assets describe the same synthetic fixture; one unique input pin mounts those bytes alongside the private code copy.
+
+The bundle uses the existing `hf_jobs_diagnostic` scope, with no scientific-result schema binding. The protocol has no `scientific_contract`, and the script emits no `scientific_result`. Production collection retains exact commit/path/hash and the existing source preparer returns `not_scientific / scientific_contract_absent`; it cannot generate AG News scientific results, comparisons or qualified REUs. Automatic scientific continuation may correctly report no scientific source for this diagnostic Cycle. Its control-only closure, if requested, must use the existing independently reviewed no-paper-evidence path, never a fabricated successful scientific batch.
+
+Use an independent Cycle/diagnostic assertion and independently accepted preview/confirmation/receipt in the same authorized project. The existing hosted N7/current-source/head guards, dual-token references, budget and create-once/recovery fences apply unchanged. The science preparation remains on its original template and hashes.
+
+The runtime upload set is `entrypoint.py`, `requirements.lock`, `fixtures/fixture.txt` under `workloads/hf-jobs-roundtrip-diagnostic/`. Freeze and verify its private HF code commit before any real execution. The requirements lock documents standard-library workload dependencies; the existing provider separately installs `huggingface_hub==2.2.0` for upload. Pin a compatible Python 3 image including pip during the exact preparation review.
+
+This change is qualified offline only. It does not create or accept a diagnostic Cycle/preparation, deploy a candidate, upload these files, issue a budget envelope, enable background/capabilities or submit HF/LLM work. The later real window remains at most two CPU Attempts plus the unchanged two-cell scientific Run, within the same HF $3 / application LLM $1 cumulative limits.

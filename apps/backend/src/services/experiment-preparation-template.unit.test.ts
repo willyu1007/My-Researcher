@@ -7,13 +7,52 @@ import {
   experimentPreparationIntentSchema, hashExperimentPreparation,
   type ExperimentPreparationIntent,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
-import { preparationTemplateBindings, preparationSemanticPlan, preparationAssets } from './experiment-preparation-template.js';
-import { preparationIntent } from '../test-support/experiment-preparation-fixture.js';
+import { preparationTemplateHash, preparationTemplateBindings, preparationSemanticPlan, preparationAssets } from './experiment-preparation-template.js';
+import { preparationIntent, diagnosticPreparationIntent } from '../test-support/experiment-preparation-fixture.js';
 import { InMemoryExperimentFoundationV2Repository } from '../repositories/in-memory-experiment-foundation-v2-repository.js';
 import { InMemoryExperimentFoundationExecutionBundleV2Repository } from '../repositories/in-memory-experiment-foundation-execution-bundle-v2-repository.js';
 import { ExperimentFoundationV2Service } from './experiment-foundation-v2-service.js';
 import { ExperimentFoundationExecutionBundleV2Service } from './experiment-foundation-execution-bundle-v2-service.js';
 import { ExperimentPreparationMaterializer } from './experiment-preparation-materializer.js';
+
+test('diagnostic intent admits only its fixed CPU flavor, bounded timeout and pinned materials', () => {
+  const validate = new Ajv({ strict: false }).compile(experimentPreparationIntentSchema);
+  const intent = diagnosticPreparationIntent();
+  assert.ok(validate(intent), JSON.stringify(validate.errors));
+  for (const invalid of [
+    { ...intent, template_id: 'unknown' },
+    { ...intent, resources: { ...intent.resources, execution_flavor: 't4-small' } },
+    { ...intent, resources: { ...intent.resources, timeout_seconds: 1201 } },
+    { ...intent, materials: { ...intent.materials, code_commit: 'main' } },
+    { ...intent, materials: { ...intent.materials, fixture_path: 'unreviewed.txt' } },
+    { ...intent, command: 'sh -c unreviewed' },
+    { ...preparationIntent(), resources: { execution_flavor: 'cpu-basic', timeout_seconds: 1200 } },
+  ]) assert.equal(validate(invalid), false, JSON.stringify(invalid));
+});
+
+test('diagnostic materialization converges on its own graph without a scientific contract', async () => {
+  const repository = new InMemoryExperimentFoundationV2Repository();
+  const materializer = new ExperimentPreparationMaterializer({ assetRepository: repository,
+    assets: new ExperimentFoundationV2Service(repository),
+    bundles: new ExperimentFoundationExecutionBundleV2Service({ repository: new InMemoryExperimentFoundationExecutionBundleV2Repository() }) });
+  const intent = diagnosticPreparationIntent();
+  if (intent.source.kind !== 'human_authored') throw new Error('manual source expected');
+  const plan = preparationSemanticPlan(intent, intent.source.design);
+  const first = await materializer.materialize(intent, intent.source.design, 'diagnostic', plan.hash, async () => {});
+  const replay = await materializer.materialize(intent, intent.source.design, 'diagnostic', plan.hash, async () => {});
+  assert.deepEqual(first, replay);
+  if (first.request.work_order_revision.work_order_schema_version !== 'v2') throw new Error('v2 required');
+  assert.equal(first.request.work_order_revision.resource_snapshot?.execution_flavor, 'cpu-basic');
+  assert.equal(first.request.work_order_revision.run_policy.timeout_seconds, 1200);
+  assert.equal(first.request.work_order_revision.run_policy.max_attempts_per_cell, 1);
+  assert.deepEqual(first.request.exact_cells.map((cell) => cell.cell_key), ['upload-roundtrip', 'cancel-wait']);
+  const protocol = first.request.work_order_revision.asset_dependencies.find((ref) => ref.asset_type === 'EvaluationProtocol');
+  assert.ok(protocol);
+  const frozen = await repository.runInTransaction((tx) => tx.findAssetRevisionById(protocol.asset_type, protocol.revision_id));
+  assert.ok(frozen?.asset_type === 'EvaluationProtocol');
+  assert.equal(frozen.revision.evaluation_protocol_revision.scientific_contract, undefined);
+  assert.equal(preparationTemplateHash(), 'sha256:c76186a7a6bb80cdda88b96f5127bee07f6928519e11983c892fa4c03be8a0a3');
+});
 
 test('the bounded template requires immutable inputs and binds execution intent', () => {
   const intent = preparationIntent();

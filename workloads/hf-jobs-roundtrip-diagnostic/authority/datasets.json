@@ -1,0 +1,60 @@
+[
+  {
+    "asset_type": "Dataset",
+    "logical_id": "diagnostic-fixture-corpus",
+    "draft_content": {
+      "schema_version": "v1",
+      "dataset_key": "diagnostic-fixture-corpus",
+      "display_name": "Diagnostic fixed fixture (corpus)",
+      "version_label": "${CODE_COMMIT}",
+      "dataset_role": "corpus",
+      "source_identity": {
+        "source_name": "${CODE_REPO_ID}",
+        "source_revision": "${CODE_COMMIT}",
+        "source_uri": "hf://models/${CODE_REPO_ID}@${CODE_COMMIT}/workloads/hf-jobs-roundtrip-diagnostic/fixtures"
+      },
+      "checksum_manifest": "${FIXTURE_CHECKSUM_MANIFEST}",
+      "split_protocol": {
+        "protocol_version": "v1",
+        "splits": [
+          {
+            "ordinal": 1,
+            "split_key": "fixture",
+            "split_role": "test",
+            "source_selector": "Exactly fixture.txt; SHA-256 and size fixed by the preparation template."
+          }
+        ]
+      },
+      "data_policy": "${DIAGNOSTIC_POLICY_REF}"
+    }
+  },
+  {
+    "asset_type": "Dataset",
+    "logical_id": "diagnostic-fixture-query_workload",
+    "draft_content": {
+      "schema_version": "v1",
+      "dataset_key": "diagnostic-fixture-query_workload",
+      "display_name": "Diagnostic fixed fixture (query_workload)",
+      "version_label": "${CODE_COMMIT}",
+      "dataset_role": "query_workload",
+      "source_identity": {
+        "source_name": "${CODE_REPO_ID}",
+        "source_revision": "${CODE_COMMIT}",
+        "source_uri": "hf://models/${CODE_REPO_ID}@${CODE_COMMIT}/workloads/hf-jobs-roundtrip-diagnostic/fixtures"
+      },
+      "checksum_manifest": "${FIXTURE_CHECKSUM_MANIFEST}",
+      "split_protocol": {
+        "protocol_version": "v1",
+        "splits": [
+          {
+            "ordinal": 1,
+            "split_key": "fixture",
+            "split_role": "test",
+            "source_selector": "Exactly fixture.txt; SHA-256 and size fixed by the preparation template."
+          }
+        ]
+      },
+      "data_policy": "${DIAGNOSTIC_POLICY_REF}"
+    }
+  }
+]

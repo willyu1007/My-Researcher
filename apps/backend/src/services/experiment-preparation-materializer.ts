@@ -9,7 +9,7 @@ import {
 } from './experiment-foundation-v2-service.js';
 import type { ExperimentFoundationExecutionBundleV2Service } from './experiment-foundation-execution-bundle-v2-service.js';
 import { AppError } from '../errors/app-error.js';
-import { preparationAssetFiles, preparationAssets, preparationBundle,
+import { preparationAssetFilesFor, preparationAssets, preparationBundle,
   preparationTemplateBindings, preparationAdmission, preparationSemanticPlan } from './experiment-preparation-template.js';
 
 /** Rebuild progress from native EF identities, freeze receipts and lifecycle CAS. */
@@ -25,7 +25,7 @@ export class ExperimentPreparationMaterializer {
     const refs: ExperimentFoundationV2ExactAssetRevisionRef[] = [];
     const nodes: Array<{ asset_type: string; content: unknown }> = [];
     const symbols = new Map<string, unknown>();
-    for (const [file, keys] of preparationAssetFiles) {
+    for (const [file, keys] of preparationAssetFilesFor(intent.template_id)) {
       for (const [index, input] of preparationAssets(file, bindings, intent).entries()) {
         await fence();
         const ref = await this.ensureAsset(input, businessKey);
@@ -44,9 +44,9 @@ export class ExperimentPreparationMaterializer {
     await fence();
     const readiness = await this.options.assets.createReadinessAttestation({ target: protocol });
     if (readiness.attestation.status !== 'passed') throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Protocol readiness blocked.', { reason_code: 'READINESS_DEPENDENCY_DRIFT', blockers: readiness.attestation.blockers });
-    const content = preparationBundle(bindings);
+    const content = preparationBundle(bindings, intent);
     const bundleKey = `prep-${hashExperimentPreparation(content).slice(7, 47)}`;
-    await this.options.bundles.putDraft({ bundle_key: bundleKey, display_name: 'HF AG News preparation',
+    await this.options.bundles.putDraft({ bundle_key: bundleKey, display_name: intent.template_id === 'hf-ag-news-lora@v1' ? 'HF AG News preparation' : 'HF workflow diagnostic',
       draft_content: content, expected_draft_version: null });
     const bundle = await this.options.bundles.freezeActiveRevision({ bundle_key: bundleKey, expected_draft_version: 1 });
     const bundleRef = { execution_bundle_id: bundle.identity.execution_bundle_id,

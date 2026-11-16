@@ -16,6 +16,55 @@ function setup() {
   return { fixture, input };
 }
 
+test('real HF JobInfo timeout and server volume metadata preserve exact execution identity', async () => {
+  const { input } = setup();
+  const { timeoutSeconds: _sentTimeout, volumes, ...spec } = input.materialized.create_job_request;
+  // Observed HF response shape: timeout is seconds; configuredByUserId is server metadata.
+  const job = { ...spec, id: 'job-1', timeout: 600,
+    volumes: volumes.map((volume) => ({ ...volume, configuredByUserId: 'server-owner' })),
+    hfToken: 'hf_PRIVATE_ECHO', secrets: { HF_TOKEN: 'hf_WRITER_ECHO' }, status: { stage: 'RUNNING' } };
+  let creates = 0;
+  const transport = new ExperimentFoundationHfJobsTransportV1({
+    tokenProvider: { getToken: async () => 'hf_PRIVATE' }, writerTokenProvider: { getToken: async () => 'hf_WRITER' },
+    fetch: async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if (path === '/api/datasets/owner/results') return Response.json({ private: true });
+      if (path === '/api/whoami-v2') return Response.json({ name: 'owner' });
+      if (init?.method === 'POST') { creates += 1; return Response.json(job, { status: 201 }); }
+      return Response.json(path.endsWith('/job-1') ? job : creates ? [job] : []);
+    },
+  });
+  const first = await transport.submit(input);
+  const recovered = await transport.submit({ ...input, create_permitted: false });
+  assert.equal(first.external_job_ref.job_id, 'job-1');
+  assert.equal(recovered.external_job_ref.job_id, 'job-1');
+  assert.equal(first.normalized_state, 'running');
+  assert.equal(creates, 1);
+  assert.doesNotMatch(JSON.stringify([first, recovered]), /hf_PRIVATE|hf_WRITER|server-owner/);
+});
+
+test('JobInfo normalization still refuses timeout and mounted-source authority drift', async () => {
+  const { input } = setup();
+  const { timeoutSeconds: _sentTimeout, ...spec } = input.materialized.create_job_request;
+  const job = { ...spec, id: 'job-1', timeout: 600, status: { stage: 'RUNNING' } };
+  const first = job.volumes[0]!;
+  for (const changed of [
+    { ...job, timeout: 601 },
+    { ...job, timeoutSeconds: 601 },
+    { ...job, volumes: [{ ...first, readOnly: false }, ...job.volumes.slice(1)] },
+    { ...job, volumes: [{ ...first, revision: 'e'.repeat(40) }, ...job.volumes.slice(1)] },
+    { ...job, volumes: [{ ...first, writeAccess: true }, ...job.volumes.slice(1)] },
+  ]) {
+    const transport = new ExperimentFoundationHfJobsTransportV1({
+      tokenProvider: { getToken: async () => 'hf_PRIVATE' }, writerTokenProvider: { getToken: async () => 'hf_WRITER' },
+      fetch: async () => Response.json(changed),
+    });
+    await assert.rejects(transport.sync({ ...input, create_permitted: false, external_job_ref: {
+      ref_type: 'hf_jobs_job', job_id: 'job-1', namespace_hash: input.materialized.record.redacted_manifest.namespace_hash,
+    } }), reason('REAL_PROVIDER_PAYLOAD_CONFLICT', false));
+  }
+});
+
 test('lost create response recovers by label and never creates twice', async () => {
   const { input } = setup();
   let accepted = false;
@@ -32,6 +81,27 @@ test('lost create response recovers by label and never creates twice', async () 
   const outcome = await transport.submit(input);
   assert.equal(outcome.external_job_ref.job_id, 'job-1');
   await transport.submit({ ...input, create_permitted: false });
+  assert.equal(creates, 1);
+});
+
+test('malformed successful create response adopts the accepted job without another create', async () => {
+  const { input } = setup();
+  let creates = 0;
+  const job = { ...input.materialized.create_job_request, id: 'job-1', status: { stage: 'SCHEDULING' } };
+  const options = {
+    tokenProvider: { getToken: async () => 'hf_PRIVATE' }, writerTokenProvider: { getToken: async () => 'hf_WRITER' },
+    fetch: (async (url, init) => {
+      const path = new URL(String(url)).pathname;
+      if (path === '/api/datasets/owner/results') return Response.json({ private: true });
+      if (path === '/api/whoami-v2') return Response.json({ name: 'owner' });
+      if (init?.method === 'POST') { creates += 1; return new Response('invalid-json', { status: 201 }); }
+      return Response.json(path.endsWith('/job-1') ? job : creates ? [job] : []);
+    }) satisfies typeof fetch,
+  };
+  const first = await new ExperimentFoundationHfJobsTransportV1(options).submit(input);
+  const restarted = await new ExperimentFoundationHfJobsTransportV1(options).submit({ ...input, create_permitted: false });
+  assert.equal(first.external_job_ref.job_id, 'job-1');
+  assert.equal(restarted.external_job_ref.job_id, 'job-1');
   assert.equal(creates, 1);
 });
 

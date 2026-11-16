@@ -1,0 +1,19 @@
+[
+  {
+    "asset_type": "DataPolicy",
+    "logical_id": "diagnostic-fixture-policy",
+    "draft_content": {
+      "schema_version": "v1",
+      "policy_key": "ef-diagnostic-fixture",
+      "display_name": "Synthetic diagnostic fixture",
+      "license_expression": "LicenseRef-EF-Diagnostic-Fixture",
+      "access_level": "private",
+      "source_terms_uri": "urn:ef:diagnostic-fixture:v1",
+      "redistribution_allowed": false,
+      "commercial_use_allowed": false,
+      "use_constraints": [
+        "Engineering diagnostic only; no research measurements."
+      ]
+    }
+  }
+]

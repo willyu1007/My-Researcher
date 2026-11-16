@@ -61,9 +61,11 @@ export class ExperimentPreparationService {
     if (!intentValidator(intent)) throw invalid('Invalid preparation intent.');
     const context = await this.options.repository.readContext(project, cycle, intent);
     const body = { implementation_project_id: project, validation_cycle_id: cycle, intent: structuredClone(intent),
-      design: context.design, source_hash: context.source_hash, template_hash: preparationTemplateHash(),
+      design: context.design, source_hash: context.source_hash, template_hash: preparationTemplateHash(intent.template_id),
       semantic_plan: preparationSemanticPlan(intent, context.design),
-      limitations: [...context.limitations, 'Fixed AG News subsets and one seed; no confidence interval or general model-quality claim.',
+      limitations: [...context.limitations, intent.template_id === 'hf-ag-news-lora@v1'
+        ? 'Fixed AG News subsets and one seed; no confidence interval or general model-quality claim.'
+        : 'Synthetic workflow diagnostic only; no scientific contract, research result or model-quality claim. Cancellation is expected, not a successful scientific batch.',
         'Preparing assets does not grant HF or LLM spending authority.'] };
     return { ...body, preview_hash: hashExperimentPreparation(body) };
   }
@@ -98,7 +100,7 @@ export class ExperimentPreparationService {
       lease_version: receipt.lease_version, source_hash: receipt.preview.source_hash };
     try {
       await this.options.repository.assertAcceptedSource(receipt);
-      if (preparationTemplateHash() !== receipt.preview.template_hash) throw blocked('PREPARATION_SOURCE_DRIFT');
+      if (preparationTemplateHash(receipt.preview.intent.template_id) !== receipt.preview.template_hash) throw blocked('PREPARATION_SOURCE_DRIFT');
       const prepared = await this.options.materializer.materialize(receipt.preview.intent, receipt.preview.design,
         `preparation:${id}`, receipt.preview.semantic_plan.hash, () => this.options.repository.assertLease(completion, this.now()));
       if (prepared.request.work_order_revision.work_order_schema_version !== 'v2') throw invalid('Executable preparation required.');
@@ -120,7 +122,7 @@ export class ExperimentPreparationService {
   async assertExecutionSource(receipt: ExperimentPreparationReceipt, options?: { requireN7Source: boolean }) {
     this.assertEnabled();
     await this.options.repository.assertAcceptedSource(receipt, options);
-    if (preparationTemplateHash() !== receipt.preview.template_hash
+    if (preparationTemplateHash(receipt.preview.intent.template_id) !== receipt.preview.template_hash
       || preparationSemanticPlan(receipt.preview.intent, receipt.preview.design).hash !== receipt.preview.semantic_plan.hash) throw blocked('PREPARATION_SOURCE_DRIFT');
   }
   async advance(project: string, cycle: string, id: string) {

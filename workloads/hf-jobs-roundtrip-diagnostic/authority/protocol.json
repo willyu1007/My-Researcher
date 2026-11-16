@@ -1,0 +1,26 @@
+{
+  "asset_type": "EvaluationProtocol",
+  "logical_id": "hf-workflow-diagnostic",
+  "draft_content": {
+    "schema_version": "v2",
+    "protocol_key": "hf-workflow-diagnostic",
+    "display_name": "Engineering-only upload and cancellation diagnostic",
+    "benchmark_dependency": "${BENCHMARK_REF}",
+    "metric_dependencies": [
+      "${METRIC_REF}"
+    ],
+    "required_rules": [
+      {
+        "rule_id": "diagnostic-fixture-bytes",
+        "rule_type": "metric_contract@v1",
+        "metric_definition": "${METRIC_REF}",
+        "metric_key": "diagnostic_fixture_bytes",
+        "required_cardinality": 1,
+        "split_key": "fixture",
+        "value_type": "number",
+        "unit": "bytes",
+        "finite_required": true
+      }
+    ]
+  }
+}

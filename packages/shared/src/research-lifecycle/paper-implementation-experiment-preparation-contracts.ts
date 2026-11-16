@@ -16,12 +16,14 @@ export interface PreparationDesign {
 export type PreparationSource = { kind: 'human_authored'; design: PreparationDesign } | {
   kind: 'admitted_experiment_design'; runtime_artifact_id: string; artifact_hash: string; candidate_id: string;
 };
-export interface ExperimentPreparationIntent {
-  template_id: 'hf-ag-news-lora@v1';
+interface PreparationIntentBase {
   branch_key: string;
   source: PreparationSource;
   assertion_refs: TopicSelectionFunctionalRef[];
   execution_intent: 'prepare_only' | 'run_when_ready';
+}
+export interface AgNewsExperimentPreparationIntent extends PreparationIntentBase {
+  template_id: 'hf-ag-news-lora@v1';
   materials: {
     ag_news_commit: string; qwen_commit: string; code_repo_id: string; code_commit: string; image_ref: string;
     training_checksum_manifest: ExperimentFoundationV2ChecksumManifestSnapshotV1;
@@ -30,6 +32,12 @@ export interface ExperimentPreparationIntent {
   };
   resources: { execution_flavor: 't4-small' | 'l4x1' | 'a10g-small'; timeout_seconds: number };
 }
+export interface DiagnosticExperimentPreparationIntent extends PreparationIntentBase {
+  template_id: 'hf-jobs-roundtrip-diagnostic@v1';
+  materials: Pick<AgNewsExperimentPreparationIntent['materials'], 'code_repo_id' | 'code_commit' | 'image_ref' | 'data_policy'>;
+  resources: { execution_flavor: 'cpu-basic'; timeout_seconds: number };
+}
+export type ExperimentPreparationIntent = AgNewsExperimentPreparationIntent | DiagnosticExperimentPreparationIntent;
 export interface ExperimentPreparationPreview {
   implementation_project_id: string;
   validation_cycle_id: string;
@@ -79,7 +87,7 @@ const commit = { type: 'string', pattern: '^[a-f0-9]{40}$' } as const;
 const designSchema = { type: 'object', additionalProperties: false,
   required: ['title', 'objective', 'scientific_intent'],
   properties: { title: text, objective: text, scientific_intent: text } } as const;
-export const experimentPreparationIntentSchema = {
+const agNewsPreparationIntentSchema = {
   type: 'object', additionalProperties: false,
   required: ['template_id', 'branch_key', 'source', 'assertion_refs', 'execution_intent', 'materials', 'resources'],
   properties: {
@@ -109,6 +117,19 @@ export const experimentPreparationIntentSchema = {
         timeout_seconds: { type: 'integer', minimum: 60, maximum: 14400 } } },
   },
 } as const;
+export const experimentPreparationIntentSchema = { anyOf: [agNewsPreparationIntentSchema, {
+  ...agNewsPreparationIntentSchema,
+  properties: { ...agNewsPreparationIntentSchema.properties,
+    template_id: { const: 'hf-jobs-roundtrip-diagnostic@v1' },
+    materials: { type: 'object', additionalProperties: false,
+      required: ['code_repo_id', 'code_commit', 'image_ref', 'data_policy'],
+      properties: { code_repo_id: agNewsPreparationIntentSchema.properties.materials.properties.code_repo_id,
+        code_commit: commit, image_ref: agNewsPreparationIntentSchema.properties.materials.properties.image_ref,
+        data_policy: experimentFoundationV2DataPolicyDraftContentV1Schema } },
+    resources: { type: 'object', additionalProperties: false, required: ['execution_flavor', 'timeout_seconds'],
+      properties: { execution_flavor: { const: 'cpu-basic' }, timeout_seconds: { type: 'integer', minimum: 60, maximum: 1200 } } },
+  },
+}] } as const;
 export const experimentPreparationPreviewSchema = {
   type: 'object', additionalProperties: false,
   required: ['implementation_project_id', 'validation_cycle_id', 'intent', 'design', 'source_hash', 'template_hash', 'preview_hash', 'limitations', 'semantic_plan'],
