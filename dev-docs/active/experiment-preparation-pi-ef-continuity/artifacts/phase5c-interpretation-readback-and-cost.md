@@ -8,6 +8,6 @@
 
 [官方报价](https://developers.openai.com/api/docs/pricing) 于2026-11-16核对：本路由 gpt-6.1-sol / standard default，无显式缓存写入/优惠计费假设。输入保守采用$2.50/百万token（高于普通$2），输出$10/百万；原生 **max_output_tokens=8192**。单次最坏 **$0.42793**；加已报告embedding **$0.00908427** 及保留准备金 **$0.15**，累计最坏 **$0.58701427 < $1**。这不是实际账单或最终token数。OpenAI设置读回 api_key_set=true；未导出/打印key，真实鉴权仍由这次调用验证。
 
-接下来在既有授权内仅开启continuity的本地窗口、background/HF能力仍关闭，以规范API返回的精确请求发送一次ResultAnalysis。原生receipt/snapshot/dispatch fence保留；响应丢失先读owner，歧义不重付费。模型输出只是提案；后续实际内容及其科学/Claim边界仍需独立审阅，不能由用户机械闭环授权推定接受。
+接下来在既有授权内开启continuity及其既有admission/asset-authoring配对依赖的本地窗口、background/HF能力仍关闭，以规范API返回的精确请求发送一次ResultAnalysis。原生receipt/snapshot/dispatch fence保留；响应丢失先读owner，歧义不重付费。模型输出只是提案；后续实际内容及其科学/Claim边界仍需独立审阅，不能由用户机械闭环授权推定接受。
 
 受限证明：运行根目录 `state/phase5c/scientific-handoff-serialization/` 下deployment、before/after/restart、actual-source-llm-cost-bound.json。未增加费用系统、Prompt路由、迁移或第二工作流。

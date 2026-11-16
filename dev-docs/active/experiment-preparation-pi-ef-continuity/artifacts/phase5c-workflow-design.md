@@ -1,6 +1,6 @@
 # EF → PI 完整工作流设计
 
-状态：用户已于 2026-11-16 确认的流程组织方案。沿用已确认的原生 API/领域服务/回执路线；不新增编排引擎或业务状态库。本文件保存已确认的流程组织设计，当前任务状态、阶段和验收分别由 T-156/T-154 主体文档持有。设计确认不替代具体研究接受、部署/开关操作或费用授权。
+状态：用户已于 2026-11-16 确认的流程组织方案。沿用已确认的原生 API/领域服务/回执路线；不新增编排引擎或业务状态库。本文件保存已确认的流程组织设计，当前任务状态、阶段和验收分别由 T-156/T-154 主体文档持有。设计确认不替代具体研究接受或费用边界；用户随后已授权本任务机械闭环，范围内的核对、恢复、受控窗口和必要修复持续执行，不逐节点重问。未知科学结论仍独立审阅。
 
 ## 目标与边界
 
@@ -18,7 +18,7 @@
 | 2. 冻结 preparation | 已接受 Cycle/assertion，具体设计草案具备 | 在本地准备模式生成只读 preview，冻结数据/模型/代码 commit、镜像、依赖、checksum、协议和两格语义图 | 精确 preview/source/template/plan hash、资源/失败边界和限制可审阅；Human 接受后才允许物化 | T-156 |
 | 3. 原生准备落地 | 精确 preparation 已接受，本地写入窗口已授权 | 创建/复用原生资产、版本、结构 readiness、ExecutionBundle、两格 WorkOrder 和 receipt；接续同一业务 key | 真实 ID 与接受图匹配；receipt/confirmation/preparation_binding 连通；来源漂移或部分失败保留原 receipt | T-156 |
 | 4. 真实执行就绪 | 已接受准备，尚未提交付费工作 | 固定候选/契约/86 项迁移配对；备份当前研究数据、外部资产、配置并有界恢复；核对凭据引用、材料、当前价格、全局队列；核定 $3 envelope | 当前源可恢复；运行/全局 drain 范围、价格与额度可证明；执行窗口操作获授权 | T-154；不能用旧 82 项迁移备份替代当前源备份 |
-| 5. HF 诊断 | 就绪通过，诊断设计/WorkOrder 与费用范围具备 | 最多两次 CPU Attempt：一次私有代码→writer 上传→精确读取，一次鉴权取消；每次 ≤1,200 秒 | 原生 Job/Attempt 身份、code commit、输出 commit/path/hash、取消及账本可核对；诊断输出不冒充科学结果 | T-154 |
+| 5. HF 诊断 | 就绪通过，诊断设计/WorkOrder 与费用范围具备 | 每轮固定两次 CPU Attempt：一次私有代码→writer 上传→精确读取，一次鉴权取消；每次 ≤1,200 秒。首轮兼容缺陷保留失败证据，最多一轮固定软件复验 | 原生 Job/Attempt 身份、code commit、输出 commit/path/hash、取消及账本可核对；诊断输出不冒充科学结果 | T-154 |
 | 6. 固定两格实测 | 诊断通过，科学 WorkOrder/Run 与额度有效 | 通过受控调度提交两格 T4，每格 ≤3,600 秒、最多一次 Attempt；发现已有 Job 后复用，按原 Job 收集 | 真实 Job → 封存输出 → 科学结果/整批验证；合格两格才产生比较事实。失败/不完整不作效果判断 | T-154；仅一条科学 Run，供两任务共同消费 |
 | 7. EF → PI 收口 | 符合原 Gateway 的证据具备 | 原验证/事件/Trust Gateway 产生 REU；冻结实际 ResultAnalysis 输入，核对原生输出上限 8,192、当前报价及 LLM 剩余额度，再显式发送一次 | 实际响应/usage/费用与 invocation receipt 可追溯；解释为提案，Human 决定后按原生 Closure/Packet 路径收口 | T-156；T-154 消费适用的 Claim/Dossier 结果 |
 | 8. 写作与验收交付 | 原生解释/Closure/Claim/Dossier 的必要决定具备 | 固定 WritingEntryPacket、数字表/CSV、来源索引；验证重放/重启读取；处理完在途工作后恢复静止 | 每个数字可反查设计/协议/输出/取数规则；工程结论与科学结论分别记录；原任务验收分别关闭 | T-156 固定交付；T-154 原 provider/Claim-Dossier 验收归属不变 |
@@ -75,7 +75,7 @@ CPU 诊断使用独立、轻量、已冻结的载荷，不把完整科学训练�
 |---|---|---|
 | 部署、恢复与历史 | named-local 配对、当前源备份/有界恢复、能力关闭后的历史/拒绝契约 | T-154 `named-local-backup-restore`；既有部署结果按候选适用性消费 |
 | 准备、重放与精确绑定 | 实际 preparation/confirmation/资产/两格 WorkOrder/receipt；同 key 重放、决定性恢复与来源漂移拒绝 | T-156 `integrated-hf-preparation-to-writing` / `named-local-continuity-deploy-confirmation` 的准备切片 |
-| 凭据与 HF 原生链 | 最多两 CPU Attempt 与一条两格 T4 科学 Run 的真实身份、上传/精确读取、取消、预算拒绝 | T-154 `real-canary-acceptance` |
+| 凭据与 HF 原生链 | 原失败两 CPU、单轮固定两 CPU 软件复验与一条原科学两格 T4 Run 的真实身份、收集、取消、预算拒绝 | T-154 `real-canary-acceptance` |
 | 恢复与秘密保护 | 缺 writer、创建响应丢失、发送歧义和明文泄露防护复用已验证的离线故障用例；在 named-local 补决定性的真实重启/重放 | 原离线基线 + T-154/T-156 现有验收；不为每种故障重复购买 HF 作业 |
 | 科学事实与 PI 接续 | 整批资格与比较事实、唯一 Gateway 路径；独立科学/工程判定、来源当前性 | T-154 原验收 + T-156 接续验收，各按自身标准消费同一条证据链 |
 | 有界解释及固定写作 | 实际输入/原生输出上限/当前价格/usage；一次发送；固定数字可反查封存输出，历史交付重放不变 | T-156 `llm-acceptance-cost-bound` / `integrated-hf-preparation-to-writing` |
@@ -89,6 +89,6 @@ CPU 诊断使用独立、轻量、已冻结的载荷，不把完整科学训练�
 
 ## 当前定位与下一步
 
-最近核验点：exact preparation 6a6d78d9 已独立 Human 接受并本地落地；receipt 0a6962d4、branch a24df6e9、两格 revision 8744a51d（hash 831c9c79…）已原生读回，重启/关闭能力重放同一结果。阶段 2–3 的本地准备切片已完成；原配置恢复，未 drain relay。当前 scientific-state 为 experiment_materialization / EXPERIMENT_MATERIALIZATION_PENDING，EF Run 尚未生成。阶段 4 的当前源恢复已由 T-154 0a02fe51 验证：86 项迁移、272 张表及 12 份外部来源文件恢复核对通过。凭据/固定材料/当前报价与队列已只读核实；固定 CPU 诊断模板已在隔离候选 6770c412 离线限定通过（T-154 9711c7b6），旧科学 hash 保持一致，完整套件的旧基线失败已列明。T-154 bbfb9a61 随后完成 6770c412 的关闭能力配对/重启/51 项读取与三文件上传，私有诊断 code commit 5b18ba61 精确核对，当前 HF 余额 $10 / usage $0 / Jobs 0；原科学 code pin d012c5f3 保留。独立诊断框架 d8f2e2cf 已获明确接受，原生 Cycle c0405643/trace 496d1443 已准入；T-154 30ef6c6c 的三开关只读 preview 916d8225/source 4e5a3d9c 重启相同，并恢复原配置及 53 项读取。具体 preparation c711a151 待独立 Human 接受，尚无诊断确认/回执/资产/WorkOrder。有效预算/envelope、启用前全局 census 与实际执行/交付仍待证明。阶段 4–8 其余原验收仍开放。普通 LLM PI 提案自动化未被本次人工准备验证。
+阶段1–6的本轮原生准备/真实执行主链已完成：原科学 Run 0d908e99 的两格首次 Attempt 成功、收集、source-bound Result、整批验证和合格证据回流。CPU 首轮两个失败被保留；修复后固定两格复验通过原生上传/收集/取消、重启重放和并发拒绝。全部六个 HF Job 已终结，账本累计 $0.110192，active=0，原科学设计/代码pin不变。科学比较事实按原阈值记录为支持方向，准确率提升仍不是工程通过条件。
 
-已确认以本设计的阶段顺序、三种运行模式、材料集中呈现但决定独立绑定、原 owner 恢复及最小验收集合，作为本轮完整流程的组织方式，并提交规划文档。原科学 preparation 的接受已在另一项精确决定中完成；独立 CPU 诊断 preparation 仍待精确接受，两者均不由流程规划或框架接受推断。后续按阶段 4 满足当前源恢复、费用和受控窗口前置，再处理 relay/真实执行；本次本地落地没有启动 HF/LLM。
+阶段7已完成单次原生 ResultAnalysis并准入提案；input6,538/output4,236tokens，reported$0.055436，含此前embedding累计reported$0.06452027（另保留$0.15），费用上界$0.58701427未突破。静止重启/关闭能力精确重放没有再次付费。当前候选9562c22b修复了空handoff命令响应，HF/后台保持关闭；解释窗口的continuity及其两个既有本地依赖已恢复关闭。具体解释/弱Claim审阅包410e9cac待Human决定；未知科学/Claim结论不会由机械闭环授权推定接受。阶段8的固定写作及逐数字原生来源、重启/重放交付仍须实际验收。当前精确状态、恢复命令与证据以T-154/T-156主体文档和原生owner为准。
