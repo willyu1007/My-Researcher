@@ -1,0 +1,101 @@
+{
+  "schema_version": "local_preparation_review@v1",
+  "status": "awaiting_independent_human_preparation_acceptance",
+  "candidate": "6770c412d589b37bfd3d13f3a6b5df2c31fae90f",
+  "implementation_project_id": "implementation_project_d075de1a-b2b9-42e9-8558-40369facf08a",
+  "validation_cycle_id": "validation_cycle_c0405643-edbf-4aff-989d-255d759da2cb",
+  "intent": {
+    "template_id": "hf-jobs-roundtrip-diagnostic@v1",
+    "branch_key": "hf-diagnostic",
+    "execution_intent": "prepare_only",
+    "source": {
+      "kind": "human_authored",
+      "design": {
+        "title": "Bounded private HF upload and cancellation diagnostic",
+        "objective": "Verify source-bound private code/input mounting, separate writer upload/exact readback and authenticated cancellation through the native EF owners.",
+        "scientific_intent": "Engineering prerequisite only. No model, training, accuracy, scientific contract, eligible REU or AG News comparison; full EF-to-PI numeric provenance remains for the science lineage."
+      }
+    },
+    "assertion_refs": [
+      {
+        "ref_id": "motive_assertion_7dc94edc-d74d-4fa3-8fbb-9037ce587f84",
+        "ref_type": "motive_assertion",
+        "version_id": "core_motive_version_bb974e5b-dc2d-48a0-876b-f4958100ba21",
+        "title_card_id": "title_card_a2d5cbd3-7b73-4fa1-8853-14941bc49cf1"
+      }
+    ],
+    "materials": {
+      "code_repo_id": "WillYu1007/my-researcher-canary-code",
+      "code_commit": "5b18ba612c4c7ee999e5fa6010e4b3dc6ddfc059",
+      "image_ref": "docker.io/library/python@sha256:e8c69d86735f6df3efa06b324694fe51f0422785f83a3bd463052636c2421944",
+      "data_policy": {
+        "schema_version": "v1",
+        "policy_key": "ef-diagnostic-fixture",
+        "display_name": "Synthetic diagnostic fixture",
+        "license_expression": "LicenseRef-EF-Diagnostic-Fixture",
+        "access_level": "private",
+        "source_terms_uri": "urn:ef:diagnostic-fixture:v1",
+        "redistribution_allowed": false,
+        "commercial_use_allowed": false,
+        "use_constraints": [
+          "Engineering diagnostic only; no research measurements."
+        ]
+      }
+    },
+    "resources": {
+      "execution_flavor": "cpu-basic",
+      "timeout_seconds": 1200
+    }
+  },
+  "expected_preview_hash": "sha256:916d82255d29a676e836fc88ed496293b93afec166fb1e25041cb90d585b936d",
+  "source_hash": "sha256:4e5a3d9c55d184d3850ce975b208934ee5d39d08a97a4fec56c3ed444db7c806",
+  "template_hash": "sha256:31029673e63206171af433a393c3cb412e78a0d055d690496802c50db0f8f8f1",
+  "semantic_plan_hash": "sha256:03ebf0c66d14162577017226dc3661b8315deefef95a2677b98e6a3513086076",
+  "business_idempotency_key": "phase5c-hf-diagnostic-preparation-v1",
+  "planned_human_confirmation": {
+    "confirmation_scope": "work_order_admission",
+    "target_refs": [
+      {
+        "ref_type": "validation_cycle",
+        "ref_id": "validation_cycle_c0405643-edbf-4aff-989d-255d759da2cb",
+        "title_card_id": "title_card_a2d5cbd3-7b73-4fa1-8853-14941bc49cf1"
+      },
+      {
+        "ref_type": "experiment_preparation_preview",
+        "ref_id": "sha256:916d82255d29a676e836fc88ed496293b93afec166fb1e25041cb90d585b936d"
+      }
+    ],
+    "reviewed_sources": [
+      {
+        "source_ref": {
+          "ref_type": "experiment_preparation_preview",
+          "ref_id": "sha256:916d82255d29a676e836fc88ed496293b93afec166fb1e25041cb90d585b936d"
+        },
+        "source_hash": "sha256:916d82255d29a676e836fc88ed496293b93afec166fb1e25041cb90d585b936d"
+      },
+      {
+        "source_ref": {
+          "ref_type": "experiment_preparation_source",
+          "ref_id": "validation_cycle_c0405643-edbf-4aff-989d-255d759da2cb"
+        },
+        "source_hash": "sha256:4e5a3d9c55d184d3850ce975b208934ee5d39d08a97a4fec56c3ed444db7c806"
+      }
+    ],
+    "rationale": "After explicit Human acceptance only: exact diagnostic preparation for private upload/readback and cancellation engineering prerequisites; no scientific evidence or execution/spend authority.",
+    "confirmed_by_actor_type": "human"
+  },
+  "confirmation_record_id": null,
+  "confirmation_status": "Planned request only; no HumanConfirmation or preparation receipt exists yet.",
+  "requested_local_effects": [
+    "Reopen the same three-flag local preparation window with HF/background/autopull/simulation off, and re-read this exact preview before writes.",
+    "After the exact Human decision only, create one bound HumanConfirmation and accept prepare_only once using the stable business key; materialize six asset roles, bundle/readiness and one two-cell WorkOrder through existing authorities.",
+    "Read back owners, restart and exact replay without duplicate effects, restore original configuration bytes and keep history readable; do not drain relay, issue envelope, submit/cancel HF Job or call LLM."
+  ],
+  "limits": {
+    "hf_cumulative_usd": 3,
+    "application_llm_cumulative_usd": 1,
+    "diagnostic_covers_only_engineering_subset": true,
+    "no_scientific_claim_or_full_assertion_support": true
+  },
+  "local_review_packet_sha256": "c711a1514018d54d3ad700d18fb47b6843f362e3f4c64286ef6c151821bcad35"
+}

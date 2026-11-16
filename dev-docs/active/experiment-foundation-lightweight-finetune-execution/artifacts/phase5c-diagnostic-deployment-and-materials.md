@@ -44,4 +44,4 @@
 
 受限目录：`/Volumes/DataDisk/Data/Runtime/My-Researcher/named-local/state/phase5c/diagnostic-candidate-deployment/`。`deployment.json`、pre/post/restart 51 项读回、前后 operational census、HF 上传核对、镜像 pin/local probe、当前报价和冻结研究上下文分别保存原始证据；无第二套产品业务权威。
 
-尚无诊断 Cycle/preparation/HumanConfirmation、standing envelope 或 Job。下一项为[独立诊断框架审阅](phase5c-diagnostic-cycle-human-review.md)。后续精确原生 preview/preparation、受控 drain/真实执行及科学/PI/固定写作验收仍各有原门。两项已复现的旧基线套件限制继续见[离线资格](phase5c-diagnostic-offline-qualification.md)，不写成全套通过。HF 累计 $3 / 应用 LLM 累计 $1、已发生 LLM $0.00908427 与 held $0.15 reserve 均不变。
+配对检查点尚无诊断 Cycle/preparation/HumanConfirmation、standing envelope 或 Job。其后的[独立诊断框架](phase5c-diagnostic-cycle-human-review.md)已获用户接受并生成 Cycle c0405643；三开关原生 preview/restart/restore 已通过，[具体 preparation 包 c711a151](phase5c-diagnostic-preparation-human-review.md)待独立接受。仍无诊断 preparation/HumanConfirmation、envelope 或 Job。后续精确原生 preview/preparation、受控 drain/真实执行及科学/PI/固定写作验收仍各有原门。两项已复现的旧基线套件限制继续见[离线资格](phase5c-diagnostic-offline-qualification.md)，不写成全套通过。HF 累计 $3 / 应用 LLM 累计 $1、已发生 LLM $0.00908427 与 held $0.15 reserve 均不变。

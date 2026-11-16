@@ -1,10 +1,10 @@
 # Phase 5C：独立 CPU 诊断框架 Human 审阅
 
-状态：**待用户决定**。候选已配对为 `6770c412`，HF 固定三文件 commit 为 `5b18ba61`；[部署与材料证据](phase5c-diagnostic-deployment-and-materials.md)已核实。本包不是原生 checkpoint：**尚未创建诊断 Cycle/preparation，也未接受其设计、启用能力或提交作业。**
+状态：**用户已明确“确认并授权”本包；独立 Cycle c0405643 已原生准入，三开关只读 preview/重启/恢复通过。** 新 preview 916d8225、source 4e5a3d9c，53 项读回前后相同，原配置已恢复。无诊断 preparation/HumanConfirmation 或 HF/LLM 效果；[具体 preparation 审阅](phase5c-diagnostic-preparation-human-review.md)仍待独立接受。原提案 JSON 保留其提出时内容和 hash，不用它替代本次原生状态。
 
-## 本次需要的具体决定
+## 已接受的具体决定
 
-接受以下独立 CPU 诊断的问题、目标、评价/停止框架，并允许在同一候选上：
+用户已接受以下独立 CPU 诊断的问题、目标、评价/停止框架，并授权在同一候选上完成：
 
 1. 通过已有人工 PI API 创建一条 Codex 准备的诊断 Cycle/完整 trace，将本次精确决定绑定到原生 Cycle admission。只复用现有 P512/Need/N7/Motive 来源；若解析后的正文、版本或审阅语义变化则停下，不能推断接受变更。
 2. 随后临时开启 **continuity + v2 admission + asset authoring**，只做诊断 preparation 原生 preview、读回/重启核对，并恢复静止配置原字节。HF intake/control/authorization、background、自动采集与模拟始终关闭。
@@ -44,3 +44,5 @@
 - 原科学 Cycle `601dd438`、preparation `0a6962d4`、revision `8744a51d` 与 code pin `d012c5f3` 保持不变。独立诊断另有 owner、receipt 和确认；响应丢失先读回同一对象，不盲目重复创建。
 
 当前内容由 Codex 顺序准备，不是独立科学评审或普通 LLM PI 编排验收。partial 近邻覆盖、原科学 rights UNKNOWN、污染不明及全部效果主张限制保留；不从此包取得科学结论或分发权。
+
+原生完成身份：Cycle `validation_cycle_c0405643-edbf-4aff-989d-255d759da2cb`、input `validation_input_snapshot_46b4c7ed-0b23-4c1f-bbd6-857d43af1490`、complete trace `trace_manifest_496d1443-3def-4523-9e7a-d54f240e2fdd`。draft/trace/admission 为 201/201/200，完整 frame/criteria/budget 与冻结提案一致；confirmed_by=human 仅记录这次用户实际决定。该框架不再重复请求接受。
