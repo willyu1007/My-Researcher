@@ -22,6 +22,7 @@ Maintained implementation owners are under `apps/backend/src/services/`, shared 
 The user-confirmed [complete-flow organization](artifacts/phase5c-workflow-design.md) maps the existing PI/EF owners to eight stages and three operational modes (static reads, local preparation, controlled execution). These are runbook categories, not new persisted workflow states. Human decisions stay independently bound; exact unchanged acceptances are reused. Global drain requires full queue census, and intake closes before in-flight control/collection ends. T-154 keeps provider/deployment/backup ownership, T-156 preparation/continuation/fixed delivery; this design adds no runtime/API/migration or execution authority.
 
 - 首期一个可复用的两单元 HF 模板，复用 T-154 的供应商和样例；研究设计与结论边界显式审阅，机械准备和收尾可以自动化。
+- 当前 named-local 关闭能力候选为 T-154 配对的 6770c412。它另加一个固定 CPU 诊断 preparation 分支，使用现有 source/Human/receipt/materializer 权威，独立于既有 AG News 科学 Cycle/资产/代码 pin；诊断无 scientific_contract，原 collection/source 读为 not_scientific。其执行前置证据不能替代本任务科学/PI/写作数字追溯或新设计的独立接受。原 schema、86 项迁移、配置与双凭据引用不变。
 - PI 拥有研究意图、assertion、设计接受与解释/主张；EF 拥有可执行协议、固定输入、实际运行、收集和科学比较事实；两边通过 exact 引用和现有事件衔接。
 - 预览从 PI 已接受设计与选定模板/资产推导；正式接受落在现有领域权威，不新建平行计划或工作流状态。
 - 单一生产科学证据入口继续是 EF 来源封存/验证及 PI Evidence Trust Gateway；真实运行身份、固定版本、消费时 readiness 校验、完整批次、服务端 hash、head/currentness 和 Closure 水位检查保持有效。
