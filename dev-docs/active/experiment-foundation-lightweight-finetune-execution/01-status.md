@@ -6,7 +6,7 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 ## Progress
 - State: in-progress
 - Current phase: Phase 5C original science Run 0d908e99 completed exactly two real t4-small Attempts, native collection/source-bound Results, passed whole-batch validation and qualified-evidence relay. Fixed comparison is +519000ppm; no scientific/PI conclusion accepted. HF ledger committed110192microUSD / active0 / remaining2889808. All six HF Jobs terminal, original failures retained and static/background-off restored. Isolated code integrated on main f8691ac4 with focused/type/disposable-PG/independent review checks; no unrelated deployment.
-- Next step: Continue exact scientific Cycle/branch through T-156's corrected handoff HTTP reader, actual-input LLM <=$1 qualification, one guarded interpretation and concrete conclusion review, then original Closure/Packet/Claim-Dossier and fixed writing. No further HF Job is needed for the current accepted run.
+- Next step: Consume T-156 41992e30: exact handoff and <=$1 cost qualification passed, one real interpretation admitted and static restart/disabled replay created zero extra calls. Concrete review packet410e9cac is pending the previously retained Human conclusion decision; after acceptance continue original Closure/Packet/Claim-Dossier/fixed writing with no new HF/LLM call. No further HF Job is needed for the current accepted run.
 - Blocker: T-154 real provider/validation subchain passes, but original Claim/Dossier outcome still depends on qualified PI interpretation/acceptance and T-156 numeric delivery. CPU success does not replace this endpoint. Preserve fixed source/design, cumulative caps, failed history and prior broad-suite limitations.
 
 ## Done when

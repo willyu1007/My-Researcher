@@ -158,6 +158,8 @@
 
 - **Original real science execution (`adab0086`) and main integration (`f8691ac4`)**: [native results](artifacts/phase5c-real-canary-native-results.md). Two original cells succeeded/collected, source-bound Results and whole-batch scientific report passed, qualified evidence relayed, exact handoff interpretation_ready. Native difference+519000ppm is a fixed direction fact, not an accepted conclusion. HF ledger110192microUSD / active0; six Jobs terminal and static config restored. Main integration keeps N7 source guards, focused/type/selected disposable-PG and independent review pass. Claim/Dossier remains required.
 
+- **PI interpretation dependency consumed (T-15641992e30 /9562c22b)**: one real ResultAnalysis passed/admitted at reported$0.055436, cumulative application reported$0.06452027 plus held$0.15; exact static restart/disabled replay kept one provider call and unchanged response. Scientific proposal/weak Claim review410e9cac remains pending Human; no Closure/Claim-Dossier/writing completion inferred. The original T-154 endpoint still waits on that accepted downstream chain, without new HF work.
+
 ## Outstanding verification
 
 T-154 owns the following checks. T-156 consumes the applicable deployment and real canary results for its own preparation-to-writing acceptance.
