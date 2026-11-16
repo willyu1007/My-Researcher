@@ -1,6 +1,6 @@
 # Phase 5C：独立 CPU 诊断 preparation 精确审阅
 
-状态：**待独立 Human preparation 接受**。用户已接受前一项框架包 `d8f2e2cf` 并授权本地只读预览；本次已完成原生 Cycle admission、preview/重启核对及原配置恢复，**尚未创建诊断 HumanConfirmation、preparation receipt、资产或 WorkOrder**。候选仍为 `6770c412`，本页不再次请求已接受的框架决定。
+状态：**用户在本精确包呈现后授权推进任务闭环；本 preparation 已接受并原生完成。** receipt 073cf13c、confirmation e177f624 已消费一次、两格 revision cb9eee4f；重启/关闭能力精确重放复用原对象，原配置恢复。实际结果见 [native landing](phase5c-diagnostic-native-landing.md)。下文保留接受时的精确审阅范围和冻结身份；原提案 JSON 是历史输入，不是当前状态权威。
 
 ## 已完成的前置与实际身份
 
