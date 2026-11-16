@@ -72,6 +72,8 @@
 | 模板和交付范围 | 当前样例只有有界 aggregate 指标；用户后续明确 UI 统一设计 | 表格导出保留 observation/生成规则来源；逐样本重算与通用图形不在首期。原 Phase 4 HTML mock 计划已退出，先提供后端/API 契约。 |
 
 
+| 具体解释与弱 Claim | 保留待审 / 接受冻结410e9cac | 用户接受原生提案及固定差值的 tentative Claim，按同源 Closure/Packet/Dossier/固定写作交付收口 | decided | User, 2026-11-16 | 本轮“接受”；原生写入/读回、重启/重放和最终恢复通过 | 保留五条 warning、空 assertion refs、false failure-accounting、partial/rights/单 seed 限制；不扩展科学范围或新增调用。 |
+
 ## Task relationships
 
 | Task | Relationship from this task | Owned boundary / exchanged contract | Coordination condition |
@@ -157,7 +159,7 @@
 - Recovery: 关闭新增组合效果后保留历史查询/固定交付和既有取消、原回执恢复能力；缺失或不匹配来源明确阻断新交付，不回退 legacy scientific writer。
 - Result: 4A/4B/4C 在 `04740f25` 已实现并通过 `pi-writing-api-delivery`；实际 HTTP 的负结果闭环、精确范围拒绝、只读零效果、并发交付、同项目后续 Run/新 head 与独立进程重启重放均验证。A6 关闭；A8 的源码/shared/HTTP/文档部分通过，仍随 Phase 5 的 named-local 配对部署/全任务收敛保持开放。无 UI、真实费用或目标环境改动。
 
-### Phase 5 — Real integrated acceptance and convergence
+### Phase 5 — Real integrated acceptance and convergence (complete)
 - Outcome: 在 named-local 通过规范 HTTP 完成一条从已接受设计到固定 WritingEntryPacket 的真实 HF 路径，验证恢复和部署配对，收口 A7/A8。范围限定 AG News base/LoRA 两格与现有后端/API。
 - 5A — 就绪核对：固定候选 commit、目标环境和验收业务起点。逐项核对 T-154 两项证据对候选版本的适用性，以及 HF 账户、材料、预算、部署清单与恢复方案。产出可审阅的执行条件和待补项。
 - 5B — named-local 配对部署：取得目标环境变更授权后，确认 PostgreSQL 17.x、pgvector、数据库身份、备份和迁移状态。配对后端、shared/API、两项 receipt 迁移、运行配置、`.ai/llm` 和版本化模板，回读实际运行进程和加载配置。部署确认同时要求验证历史读取与关停边界。
@@ -180,7 +182,7 @@
 ## Kickoff gate
 
 - Status: ready
-- Authorized boundary: through the already approved repaired-source/Need/slice/N7/value/promotion/Cycle preparation and conditional Phase 5C real integrated acceptance, HF cumulative $3 / application LLM cumulative $1. Exact 6a6d78d9 Human acceptance plus the same-candidate three-flag local preparation/write/restart/replay window are explicitly authorized and complete on 8b47c17c; original configuration is restored. The complete-flow organization is confirmed. Relay/control/provider execution still requires the original current-source recovery, scoped window/envelope and other prerequisites; this local landing adds no automatic execution, new fee, interpretation or scientific-conclusion acceptance. No unrelated code/UI scope. User “继续” subsequently advanced T-154-owned exact 6770c412 capability-off pairing and fixed diagnostic upload, now recorded at bbfb9a61. The user subsequently explicitly confirmed/authorized d8f2e2cf: one diagnostic Cycle/trace/admission and the same-candidate three-flag read-only preview/restart/restore are complete (T-154 30ef6c6c). The user subsequently authorizes task closure without repeated mechanical approval stops; exact c711a151 preparation is accepted and natively complete (T-154 71b0672e). Continue the frozen conditional real acceptance route and necessary controlled operational windows within HF $3 / application LLM $1, keeping original source/design/scientific/currentness/budget/at-most-once/trace guards. Unknown conclusions or material research scope/budget changes are not preaccepted.
+- Authorized boundary: complete task under the user’s delegated mechanical closure authority, prior exact source/Need/slice/N7/promotion/PI/preparation decisions and cumulative HF$3/application LLM$1. The user separately accepted concrete interpretation/tentative Claim packet410e9cac. Final native Closure/Packet/Claim/Dossier/writing and capability-off recovery are qualified; no new paid scope, unknown conclusion, UI or ordinary model-driven preparation acceptance is inferred.
 - Completed authority: the quality-entry implementation/deployment and exact 6ae91455 Human quality confirmations are complete. HF $3 / LLM $1 standing ceilings persist. The user has separately confirmed versioned accepted-source repair/currentness preparation on 2026-11-15; old frozen N7 inputs and Human decisions remain historical and are not rewritten or automatically copied to new hashes.
 - Prior execution authority remains recorded: the bridge and explicitly authorized capability-off adcdb4b5 deployment are complete; cumulative HF $3 / LLM $1 standing ceilings are unchanged. The user separately approved the source-quality route through deployment and pre-Human material preparation, then accepted exact packet 6ae91455. That later decision grants paper-level quality endorsement with null scores; it does not fix literal-source fields or accept a new evidence hash.
 - [x] Decisions: 用户已确认并完成独立来源质量 HTTP 路线，随后明确接受精确三篇质量包；用户另已确认引用版本恢复边界；后续精确 Human 决定仍单独取得。
@@ -202,4 +204,4 @@
 
 - Review: 检查用户路径、来源映射、跨事务恢复和费用/研究权威边界；只运行影响范围对应的检查。
 - Record update: 状态、当前阶段、架构、验证结果与基线、T-043/T-154 交换边界同步更新；历史未实现边界只有在实现并验证后才标注被取代。
-- Checkpoint: Phase 4 API delivery and repaired-source/Need/slice/N7/value/promotion/PI frame remain qualified at their recorded boundaries. Exact science preparation 6a6d78d9 is independently accepted and complete as receipt 0a6962d4 / revision 8744a51d, restart/disabled replay stable; EF Run awaits relay. Current-source recovery is supplied by T-154 0a02fe51. Its bbfb9a61 now qualifies capability-off 6770c412 pairing/restart/51 unchanged GETs and exact diagnostic code commit 5b18ba61, with current $10 credit and zero Jobs. T-154 30ef6c6c records accepted diagnostic frame/native Cycle c0405643 and native preview 916d8225/source 4e5a3d9c, restart-equal and 53 GET/config restoration stable. T-154 71b0672e then records exact diagnostic preparation c711a151 complete as receipt 073cf13c/revision cb9eee4f with consumed confirmation and restart/disabled replay proof. No live provider effect yet; current recovery/envelope/controlled window follows under user task-closure authorization. Scientific code pin/owners and original configuration remain unchanged. T-156 A7/A8, actual-input LLM/fixed delivery and T-154 original provider acceptance remain open; old-baseline suite limits remain explicit.
+- Checkpoint: Phase5 closed. T-154f0b36ab6 owns original real provider/Claim-Dossier acceptance; this task qualifies the same actual source/preparation/Run through unique REU, once interpretation, exact Human closure, tentative Claim/ready Dossier and immutable numeric WritingEntryPacket. Final356b27c2 pairing/restart62 exact reads,119-table/9-native-read restore,main11a0498a source-complete writing12/12 and source13/13/types/joint review pass;final candidate backend505/426pass/79skip/0fail. A7/A8 and all current-scope verification are closed;scientific/automation/UI limitations remain explicit.

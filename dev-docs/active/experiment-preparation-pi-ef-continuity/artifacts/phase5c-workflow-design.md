@@ -87,8 +87,14 @@ CPU 诊断使用独立、轻量、已冻结的载荷，不把完整科学训练�
 
 最终保留三类交付：工程验收结论与恢复证据索引；受限科学结论（支持/反驳/不确定或未合格/失败）；固定写作包及数字来源表。完整、合格且可追溯的负/不确定结果可满足工程链路标准；缺失资格或固定交付不能用“训练效果不重要”豁免。
 
-## 当前定位与下一步
+## 当前交付与复用
 
-阶段1–6的本轮原生准备/真实执行主链已完成：原科学 Run 0d908e99 的两格首次 Attempt 成功、收集、source-bound Result、整批验证和合格证据回流。CPU 首轮两个失败被保留；修复后固定两格复验通过原生上传/收集/取消、重启重放和并发拒绝。全部六个 HF Job 已终结，账本累计 $0.110192，active=0，原科学设计/代码pin不变。科学比较事实按原阈值记录为支持方向，准确率提升仍不是工程通过条件。
+八阶段真实链路已完成。原科学 Run 0d908e99 的两格首次 Attempt 成功、收集、source-bound Result、整批验证和合格证据回流；随后一次原生 ResultAnalysis、独立接受410e9cac、Closure、tentative Claim、ready Dossier 与固定 WritingEntryPacket 完成。准确率提升不是工程通过条件，首轮 CPU 失败和诊断取消历史保留。
 
-阶段7已完成单次原生 ResultAnalysis并准入提案；input6,538/output4,236tokens，reported$0.055436，含此前embedding累计reported$0.06452027（另保留$0.15），费用上界$0.58701427未突破。静止重启/关闭能力精确重放没有再次付费。当前候选9562c22b修复了空handoff命令响应，HF/后台保持关闭；解释窗口的continuity及其两个既有本地依赖已恢复关闭。具体解释/弱Claim审阅包410e9cac待Human决定；未知科学/Claim结论不会由机械闭环授权推定接受。阶段8的固定写作及逐数字原生来源、重启/重放交付仍须实际验收。当前精确状态、恢复命令与证据以T-154/T-156主体文档和原生owner为准。
+固定写作包 dc4df17d / delivery hash19ff6df5 的三行分别为 38.6000%、90.5000%、差值51.9000个百分点。数字来自封存 observation 与已验证比较事实；接受 preview、协议、Run/Cell、Result/source 内容 hash 和生成规则逐项可追溯。原生 locator 为 result-manifest hash，不声称包含原 HF 下载 URL。五条模型 warning、空 assertion refs、false failure-accounting、partial/rights UNKNOWN/污染不明和单 seed 限制保持。
+
+最终 named-local 候选356b27c2 已恢复静止，后台及本轮能力关闭。独立重启后62项状态/内容相同（37×200、24×422、1×409），固定包/JSON/CSV及 completed replay 不新增调用。最终备份包含付费结果至交付；119表有界恢复与9项原生读取一致，owned shadow 已移除。候选 backend suite505项：426通过、79条件跳过、0失败；main当前来源完整写作持久化验收12/12，来源/义务13/13及类型/复核通过。
+
+全部六个 HF Job/预算 reservation 终结，HF账本累计$0.110192、active=0；一次解释reported$0.055436，含旧embedding累计应用LLM reported$0.06452027，另保留$0.15，未增加本次$3/$1上限。费用不是平台最终账单。
+
+T-154 原 provider/Claim-Dossier 与 T-156 接续/写作/自身部署验收均已关闭。新研究线复用同一顺序，重新冻结其来源、设计、preparation与费用；UI及普通模型驱动的完整研究准备未在本次验收。具体身份、限制及恢复证据见主体 verification 和 [固定写作验收](phase5c-fixed-writing-acceptance.md)，恢复仍读取原生 owner，不能将本页当成业务状态库。

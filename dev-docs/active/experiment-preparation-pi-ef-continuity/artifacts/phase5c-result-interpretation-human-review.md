@@ -1,5 +1,7 @@
 # Phase 5C：真实解释与受限结论审阅
 
+Disposition: 用户本轮已接受本包410e9cac及列明限制。原审阅内容保留；后续原生执行与固定交付证据见 [验收结果](phase5c-fixed-writing-acceptance.md)。
+
 状态：**待用户接受；没有发送 closure、创建 Claim/Dossier 或固定写作包。** 本地审阅包 **`410e9cacb8b11a35f25940670632f34ea6b3e89b22bd5a9d40713a624a1dbb56`**；原生提案 **`pi_scientific_invocation_bd07483b-f8e5-473a-9c2d-180323ea6a6f.final`** / hash **`a9695cb2c378504cce950c0464f125d938f3b5cdb756b2e3d1702e7c566cbfca`**，精确 watermark **`sha256:2f145d0265ffadd1138eab0d58e6865f56e462dba307bcab5574bf4058ebf79c`**。
 
 ## 已经发生并可恢复的效果
