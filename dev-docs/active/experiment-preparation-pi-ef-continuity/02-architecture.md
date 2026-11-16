@@ -19,6 +19,8 @@ Maintained implementation owners are under `apps/backend/src/services/`, shared 
 
 ## Settled design and boundaries
 
+The user-confirmed [complete-flow organization](artifacts/phase5c-workflow-design.md) maps the existing PI/EF owners to eight stages and three operational modes (static reads, local preparation, controlled execution). These are runbook categories, not new persisted workflow states. Human decisions stay independently bound; exact unchanged acceptances are reused. Global drain requires full queue census, and intake closes before in-flight control/collection ends. T-154 keeps provider/deployment/backup ownership, T-156 preparation/continuation/fixed delivery; this design adds no runtime/API/migration or execution authority.
+
 - 首期一个可复用的两单元 HF 模板，复用 T-154 的供应商和样例；研究设计与结论边界显式审阅，机械准备和收尾可以自动化。
 - PI 拥有研究意图、assertion、设计接受与解释/主张；EF 拥有可执行协议、固定输入、实际运行、收集和科学比较事实；两边通过 exact 引用和现有事件衔接。
 - 预览从 PI 已接受设计与选定模板/资产推导；正式接受落在现有领域权威，不新建平行计划或工作流状态。
