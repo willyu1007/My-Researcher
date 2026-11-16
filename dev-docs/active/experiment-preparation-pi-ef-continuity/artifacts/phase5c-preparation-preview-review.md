@@ -1,24 +1,34 @@
 # Phase 5C 原生 preparation preview 与精确 Human 审阅
 
-状态：**三开关只读窗口已获确认并完成；原生 preview HTTP 200、schema/hash/模板图核对通过，原配置及 49 项读取已恢复。本包 `6a6d78d9` 等待精确 preparation Human 接受，尚未发送确认/接受/物化请求。** 本页保存审阅内容与冻结身份；产品对象与任务主体文件仍各持其权威。
+状态：**用户已独立接受本包 `6a6d78d9` 并授权本地落地。精确 preview 重核一致，Human 确认/接受均 201；原生 receipt `0a6962d4` 完成两格 WorkOrder。原配置已恢复，重启及关闭 continuity 后的精确重放返回同一结果。未 drain relay 或调用 HF/LLM。** 本页保存审阅内容与冻结身份；产品对象与任务主体文件仍各持其权威。
 
 ## 已接受与本次拟操作
 
 用户已明确“接受该 PI Cycle 框架并继续准备”。原 Cycle `601dd438` 的 admission 请求 `7bdf623b…` 返回 HTTP 200，读回 `admitted / not_started / human_confirmed / confirmed_by=human`。原 frame、target、criteria、context、budget 和 input snapshot 均未改变，未重建 Cycle。
 
-当前提案使用已有人工设计分支 `source.kind=human_authored`：内容由 Codex 准备，等待后续 Human 接受；它不是 runtime artifact，也不表示用户已经接受具体执行设计。
+当前提案使用已有人工设计分支 `source.kind=human_authored`：内容由 Codex 准备，现已由用户精确接受；它仍不是 runtime artifact，也不表示普通 PI LLM 提案自动化或科学结论已验收。
 
 规范 `POST .../experiment-preparations/preview` 为无持久化、无 provider 的计算。先前单开关启动拒绝及其恢复见 verification.md。本次用户明确确认完整三开关窗口，在同候选 **8b47c17c** 上仅临时启用 continuity、v2 admission、asset authoring，原 cutover/durable pairing 不变，后台和 HF intake/control/authorization 始终关闭。精确请求 d21279e2 返回 **200**；原生 source/preview/template/semantic-plan hash 及 schema 已核对，原 Cycle 不变。随后恢复原配置字节并受控重启，49 项 GET 状态+正文与窗口前完全一致；无资产、WorkOrder、Run/Attempt/Job 或 provider 效果。
 
-**本次拟 Human 接受的是具体两格 preparation，包括下述固定设计、材料与限制；不是再次接受 Cycle 或同意科学结论。** 若明确接受，建议同时允许一个同候选、同三开关的**本地准备窗口**：先重读来源并重新 preview，要求 source/preview/template/plan hash 与本包完全相同，再通过已有规范 API 创建精确 `work_order_admission` HumanConfirmationRecord 并接受这一 `prepare_only` preparation。原生服务负责复用/创建并冻结/激活 6 项资产、结构 readiness、ExecutionBundle 及 PI WorkOrder/两格/admission/receipt；不手写业务库、不绕过真实 readiness 或来源门、不另建计划权威。资产 location/readiness 声明不能证明真实 HF 挂载、访问或科学资格。
+**用户明确“接受，进入本地准备落地”**，接受具体两格 preparation、固定材料及限制，并授权同候选、同三开关本地写入窗口。执行前重读原生 preview，source/preview/template/plan 与本包完全一致。随后通过原规范 API 创建精确 work_order_admission HumanConfirmationRecord，接受 prepare_only preparation。原生 materializer/admission 完成资产版本/结构 readiness/ExecutionBundle 与 PI WorkOrder；下表配置已原样恢复。没有手写业务库或 bypass。结构 readiness/location 声明仍不能证明真实 HF 挂载、访问或科学资格。
 
-| 开关 | 原配置 | 拟本地准备窗口 | 结束时 |
+| 开关 | 原配置 | 已完成本地准备窗口 | 结束时 |
 |---|---|---|---|
 | PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED | false | true | false |
 | PAPER_IMPLEMENTATION_EXPERIMENT_V2_ADMISSION_ENABLED | false | true | false |
 | EXPERIMENT_FOUNDATION_V2_ASSET_AUTHORING_ENABLED | 未设置，默认 false | true | 恢复未设置 |
 
-本地准备窗口尚未授权；已完成的只读窗口授权不能自动扩大为持久化写入。本次 Human 问题会把这个确定的本地效果一并说明。候选、代码、迁移、双 token 引用及原 cutover 不变；临时配置 hash `77e6e467803e5110a675e58318e50d655192294bb5a3030841aefdb2e9f67f46`，结束后恢复 `4c211f0f…` 并重启读回。后台、HF intake/control/authorization、模拟及自动采集继续关闭；**不 drain relay、不启动训练/Job、不调用 HF/LLM、不签发费用 envelope**。漂移或新的阻塞即保留实际状态并恢复，不改旧接受、不重复创建/付费。若发生中途失败，恢复原 receipt 和业务 key，不重建 Cycle 或新换 key。
+本地准备窗口已独立获准并完成。候选、代码、迁移、双 token 引用和 cutover 不变；临时配置 hash 77e6e467…，结束时恢复精确原 hash 4c211f0f…并重启读回。后台、HF intake/control/authorization、模拟和自动采集关闭。**没有 drain relay、EF Run/Attempt/Job、HF/LLM 调用或费用 envelope；没有接受科学结论。** 这次本地接受不推断后续运行窗口批准；恢复始终读取原 receipt/key，不重建 Cycle 或新换 key。
+
+| 已读回原生对象 | 身份/结果 |
+|---|---|
+| HumanConfirmation | pi_human_confirmation_da409b9e-4fc8-41a4-8f9b-75a6939c1797；201 / active / human，已由本 preparation 消费 |
+| Preparation | pi_preparation_0a6962d4-883d-4fb6-8d2f-c54482455f2b；201 / completed / blocker=null / lease 已释放 |
+| Branch | pi_experiment_branch_v2_a24df6e9-f443-4547-bac2-a8db7eef2df3 |
+| WorkOrder revision | pi_experiment_revision_v2_8744a51d-4f6d-4c3a-a6ab-ff8199aee6b1；sequence=1 / current / cell_count=2 |
+| Revision hash | sha256:831c9c79ba2841f2816aea8b43f366d1fb02317061aa49e5c112352be51c4d8d |
+| 重启/关闭能力重放 | receipt 与响应相同；一条 confirmation / branch / revision，无重复效果；30 历史读取契约未变 |
+| 当前接续 | scientific-state=experiment_materialization，EXPERIMENT_MATERIALIZATION_PENDING；尚无 acknowledged EF Run |
 
 ## 固定两单元设计提案
 
@@ -55,7 +65,7 @@ train 分片 `data/train-00000-of-00001.parquet`：18,585,438 bytes，SHA256 `fc
 
 ## 请求与证据身份
 
-已完成的精确 preview 正文见 [phase5c-preparation-preview-request.json](phase5c-preparation-preview-request.json)。本轮仅发送 preview；以下确认/接受请求已准备、尚未发送。
+已完成的精确 preview 正文见 [phase5c-preparation-preview-request.json](phase5c-preparation-preview-request.json)。本轮在独立 Human 接受后发送了以下冻结确认/接受请求，各一次，并做了一次关闭能力后的已完成请求精确重放。
 
 | 身份 | 值 |
 |---|---|
@@ -68,16 +78,16 @@ train 分片 `data/train-00000-of-00001.parquet`：18,585,438 bytes，SHA256 `fc
 | 本地 Human 审阅包 hash（非原生 checkpoint） | `6a6d78d9cab8f7bbe7ffe7c40103121f1612acb38623d0aa107fdc91be75cd70` |
 | 原配置及已恢复关闭配置 hash | `4c211f0f4e5c2d0ce147b4129854975a7727a8040dce628d100d7a20a4f6072c` |
 
-候选纯模板核对与本次原生 preview 都得到相同的 6 资产、v3 bundle、两格 admission graph 和 semantic hash。计划 refs 仍为 symbolic `planned:`；尚未生成真实资产/readiness/WorkOrder admission。source hash 由现有 PI/Cycle/assertion/设计及原生 N7 source context 推导；接受/消费时原服务会再次检查来源及版本，不能用本轮成功 preview 替代后续 currentness 或真实 HF 前置。
+候选纯模板核对与本次原生 preview 都得到相同的 6 资产、v3 bundle、两格 admission graph 和 semantic hash。计划 refs 仍为 symbolic `planned:`；已有原生完成 receipt 和两格 WorkOrder admission；服务器物化路径已核对实际图与接受语义图相同。当前 receipt/history reader 未逐对象返回所有 exact 资产/bundle/readiness snapshot，因此完整依赖读回仍须结合后续 Run/source projection 核对，不把本次完成响应写成逐对象独立 GET 验证。source hash 由现有 PI/Cycle/assertion/设计及原生 N7 source context 推导；接受/消费时原服务会再次检查来源及版本，不能用本轮成功 preview 替代后续 currentness 或真实 HF 前置。
 
 ## 精确确认、恢复与证据链
 
 - HumanConfirmation scope 为 `work_order_admission`，target 精确覆盖现有 Cycle 和 preview `60576ad1…`；reviewed_sources 同时覆盖 preview hash 和 Cycle 对应的 source hash `b2b10278…`。不是重用旧 Cycle/promotion 的接受。
-- 拟确认请求 hash `d987e3a811d63cae8fa193233577f89855d749be5970faac11749c2186d9e6f9`；拟接受请求 hash `0f88ac152038fc4dc2286905d9ef5fadbb65ec622cb4b16dc4027b72cf439890`。业务 key 为 `t156-agnews-prepare-only-60576ad1-v1`。确认请求的 client-assigned ID 仅为未来请求身份，并非已存在 Human 记录。
-- 明确 Human 接受后才发送。先检查拟 confirmation ID 是否已存在并逐字段比对；响应歧义先从 canonical human-confirmations/consumed_by_ref 读取原 preparation，再按同一业务 key 精确重放，不能换 key 重建。恢复不接受新的 source/preview/template/plan；实质漂移须另行审阅。
-- 六条修正版来源 → 新 Need `596cc84b` / 切片 `ad59791d` / N7 `0f3ad15b` → 已接受 promotion `fde233eb` → bridge `39229a2e` / P512 / PI `d075de1a` → 已接受 Cycle `601dd438` / assertion `d467eb5a` → 本 preview/hash。后续原生 receipt/confirmation/preparation_binding 会连接实际资产、协议、WorkOrder，再进入 T-154 的受控执行；未创建的 owner 不预填或虚构。
-- 私有 `source-rebind-continuity-preview-three-flag-window.json` 保存本轮授权、HTTP 原文、启动/恢复和 49 GET；`source-rebind-preparation-human-review-prepared.json` 冻结本审阅包及两份未发送请求。先前单开关错误保留在原 window receipt，不覆盖。原生业务对象仍为唯一持久化业务权威。
+- 已发送确认请求 hash `d987e3a811d63cae8fa193233577f89855d749be5970faac11749c2186d9e6f9`；已发送接受请求 hash `0f88ac152038fc4dc2286905d9ef5fadbb65ec622cb4b16dc4027b72cf439890`。业务 key 为 `t156-agnews-prepare-only-60576ad1-v1`。确认请求的 client-assigned ID 已由 canonical human-confirmations 原生读回，且 consumed_by_ref 精确指向上述 preparation。
+- 本次已遵循明确 Human 接受后才发送的边界。先检查拟 confirmation ID 是否已存在并逐字段比对；响应歧义先从 canonical human-confirmations/consumed_by_ref 读取原 preparation，再按同一业务 key 精确重放，不能换 key 重建。恢复不接受新的 source/preview/template/plan；实质漂移须另行审阅。
+- 六条修正版来源 → 新 Need `596cc84b` / 切片 `ad59791d` / N7 `0f3ad15b` → 已接受 promotion `fde233eb` → bridge `39229a2e` / P512 / PI `d075de1a` → 已接受 Cycle `601dd438` / assertion `d467eb5a` → 本 preview/hash。原生 receipt/confirmation 及服务端 preparation_binding 已连接接受图与已准入 WorkOrder，随后进入 T-154 的执行就绪；EF Run/Job 等未创建 owner 不预填或虚构。
+- 私有 `source-rebind-continuity-preview-three-flag-window.json` 保存先前只读窗口授权、HTTP 原文、启动/恢复和 49 GET；`source-rebind-preparation-human-review-prepared.json` 保留本审阅包及两份冻结请求，并记录实际接受/发送状态；source-rebind-preparation-acceptance-execution.json 和 source-rebind-preparation-materialization-proof.json 保存本次实际操作/恢复证明。先前单开关错误保留在原 window receipt，不覆盖。原生业务对象仍为唯一持久化业务权威。
 
-本次原生 preview 成功只证明读取/契约组合；具体 preparation 尚待接受及 materialization 验证，HF 的有效权限/挂载/上传/精确读取、预算、当前源备份恢复和受控 drain 仍由 T-154 验收。之后真实解释/结论接受仍独立审阅，不声称普通 LLM PI 编排已经合格。
+本次已完成原生 preview、本地 preparation 接受、完成回读、重启和关闭能力重放；HF 的有效权限/挂载/上传/精确读取、预算、当前源备份恢复和受控 drain 仍由 T-154 验收。之后真实解释/结论接受仍独立审阅，不声称普通 LLM PI 编排已经合格。
 
 HF 累计 **$3** / 应用侧 LLM 累计 **$1** 不变；本轮调用/新增费用为零，此前 reported $0.00908427 与 held $0.15 reserve 保留。五组 promotion 条件及全部科学/权利/覆盖限制继续约束本线；不从 preparation 接受推断正向效果或真实执行授权账本已具备。
