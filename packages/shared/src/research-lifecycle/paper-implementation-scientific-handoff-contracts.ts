@@ -27,7 +27,8 @@ const text = { type: 'string', minLength: 1 } as const;
 const nullableText = { anyOf: [text, { type: 'null' }] } as const;
 // These are typed read-back command bodies. Submission uses the canonical runtime
 // request validator; importing it here would cycle through the PI owner contracts.
-const commandBody = { type: 'object' } as const;
+// Preserve the server-derived command fields during HTTP response serialization.
+const commandBody = { type: 'object', additionalProperties: true } as const;
 export const paperImplementationScientificHandoffSchema = {
   type: 'object', additionalProperties: false,
   required: ['state', 'enabled', 'expected_cycle_version', 'expected_closure_watermark_hash', 'interpretation_request', 'invocations', 'blocker_code'],

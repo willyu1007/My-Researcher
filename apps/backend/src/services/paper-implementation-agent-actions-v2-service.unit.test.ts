@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import Fastify from 'fastify';
+import type { RunPaperImplementationResultAnalysisRuntimeRequest } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
+import { PaperImplementationAgentActionsV2Controller } from '../controllers/paper-implementation-agent-actions-v2-controller.js';
+import { registerPaperImplementationAgentActionsV2Routes } from '../routes/paper-implementation-agent-actions-v2-routes.js';
 
 import type {
   ValidationCycleReadinessEvaluationV2,
@@ -28,6 +32,34 @@ const OPEN_CLOSURE = {
   disposition: null,
   closed_at: null,
 } as const;
+
+test('available-actions HTTP preserves the exact scientific command and recovery body', async () => {
+  const request: RunPaperImplementationResultAnalysisRuntimeRequest = {
+    run_mode: 'product', execution_mode: 'provider_llm',
+    target_ref: { ref_type: 'validation_cycle', ref_id: CYCLE_ID },
+    input_snapshot_ref: { ref_type: 'implementation_input_snapshot', ref_id: 'frozen-input' },
+    input_snapshot_hash: 'b'.repeat(64),
+    source_refs: [{ ref_type: 'run_evidence_unit', ref_id: 'qualified-evidence' }],
+    source_hashes: ['c'.repeat(64)],
+    scientific_closure_intent: { schema_version: 'PaperImplementationScientificClosureIntent@v1', expected_closure_watermark_hash: HASH },
+  };
+  const service = createService({ scientificHandoff: { async read() { return {
+    state: 'interpretation_ready', enabled: true, expected_cycle_version: 4,
+    expected_closure_watermark_hash: HASH, interpretation_request: request,
+    invocations: [{ receipt_id: 'invocation', execution_sequence: 1, state: 'prepared',
+      watermark_hash: HASH, current: true, proposal_id: null, proposal_hash: null, replay_request: request }],
+    blocker_code: null,
+  }; } } });
+  const app = Fastify();
+  try {
+    await registerPaperImplementationAgentActionsV2Routes(app, new PaperImplementationAgentActionsV2Controller(service));
+    const response = await app.inject(`/paper-implementation/projects/${PROJECT_ID}/validation-cycles/${CYCLE_ID}/available-actions`);
+    assert.equal(response.statusCode, 200);
+    const body = response.json();
+    assert.deepEqual(body.scientific_handoff.interpretation_request, request);
+    assert.deepEqual(body.scientific_handoff.invocations[0].replay_request, request);
+  } finally { await app.close(); }
+});
 
 function readiness(
   overrides: Partial<ValidationCycleReadinessEvaluationV2> = {},
