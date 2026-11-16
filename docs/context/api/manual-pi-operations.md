@@ -62,5 +62,5 @@ Receipt/revision-history reads expose owner IDs, hashes and cell counts, not a c
 content/readiness API. Use the native Run/source/validation lineage where available and state any
 unexposed trace limit. Do not substitute direct business-database reads or a freeze/authoring write
 as a read probe. Real Attempts also have separate control semantics: the Pack B Attempt GET/control
-surface rejects real-provider Attempts; PI experiment lineage and run status provide progress,
-and authenticated cancel uses `real-provider-cancel` under its existing capability.
+surface and workflow-simulation-status reject real-provider scopes. Use PI experiment lineage
+for native progress; authenticated cancel uses `real-provider-cancel` under its existing capability.
