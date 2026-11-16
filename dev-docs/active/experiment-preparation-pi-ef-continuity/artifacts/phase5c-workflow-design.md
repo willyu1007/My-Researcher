@@ -89,6 +89,6 @@ CPU 诊断使用独立、轻量、已冻结的载荷，不把完整科学训练�
 
 ## 当前定位与下一步
 
-最近核验点：exact preparation 6a6d78d9 已独立 Human 接受并本地落地；receipt 0a6962d4、branch a24df6e9、两格 revision 8744a51d（hash 831c9c79…）已原生读回，重启/关闭能力重放同一结果。阶段 2–3 的本地准备切片已完成；原配置恢复，未 drain relay。当前 scientific-state 为 experiment_materialization / EXPERIMENT_MATERIALIZATION_PENDING，EF Run 尚未生成。下一步是阶段 4 的当前源备份恢复、诊断设计、价格/预算与全局 drain 就绪；阶段 4–8 原验收仍开放。普通 LLM PI 提案自动化未被本次人工准备验证。
+最近核验点：exact preparation 6a6d78d9 已独立 Human 接受并本地落地；receipt 0a6962d4、branch a24df6e9、两格 revision 8744a51d（hash 831c9c79…）已原生读回，重启/关闭能力重放同一结果。阶段 2–3 的本地准备切片已完成；原配置恢复，未 drain relay。当前 scientific-state 为 experiment_materialization / EXPERIMENT_MATERIALIZATION_PENDING，EF Run 尚未生成。阶段 4 的当前源恢复已由 T-154 0a02fe51 验证：86 项迁移、272 张表及 12 份外部来源文件恢复核对通过。凭据/固定材料/当前报价与队列已只读核实；CPU 诊断缺独立原生 preparation，须先对齐最小模板及候选变更，再完成精确诊断接受、当前余额/预算和启用前全局 census。阶段 4–8 其余原验收仍开放。普通 LLM PI 提案自动化未被本次人工准备验证。
 
 已确认以本设计的阶段顺序、三种运行模式、材料集中呈现但决定独立绑定、原 owner 恢复及最小验收集合，作为本轮完整流程的组织方式，并提交规划文档。具体 preparation 的接受已在另一项精确决定中完成，不由该次规划确认推断。后续按阶段 4 满足当前源恢复、费用和受控窗口前置，再处理 relay/真实执行；本次本地落地没有启动 HF/LLM。
