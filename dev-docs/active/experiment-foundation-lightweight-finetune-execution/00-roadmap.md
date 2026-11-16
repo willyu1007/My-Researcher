@@ -35,6 +35,8 @@
 | Output store | private dataset repo commit / storage bucket | Private dataset repo, one commit per attempt; buckets are mutable and not used for evidence | decided | User, 2026-10-22 | User reply "按建议修改 T-154" | Exact collection reads `result.json` at a commit |
 | Phase 5C authorization | retain generic defaults / narrow this acceptance | Real integrated acceptance with cumulative HF $3 / LLM $1; existing Jobs reference retained while rotation is deferred; independent fixed AG News line | decided | User, 2026-11-14 | Explicit real acceptance authorization and the three readiness answers | No envelope issuance or Human acceptance is implied; isolated native-limit follow-up and re-pinning were separately approved. |
 
+| Complete-flow organization | Keep native owners / add a separate workflow engine | User-confirmed eight stages and three operational modes; independent Human bindings, exact recovery and minimum evidence set | decided | User, 2026-11-16 | T-156 c0db044c, [workflow design](../experiment-preparation-pi-ef-continuity/artifacts/phase5c-workflow-design.md); explicit “确认方案” | Planning checkpoint only. Original provider/deployment/backup ownership and open acceptance items stay here; no preparation/native-write/provider authorization is inferred. |
+
 ### Assumptions
 
 | Assumption | Risk if wrong | Validation |
