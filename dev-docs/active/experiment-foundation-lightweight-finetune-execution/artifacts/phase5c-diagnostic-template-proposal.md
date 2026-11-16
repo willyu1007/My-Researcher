@@ -1,6 +1,6 @@
 # Phase 5C：固定 CPU 诊断模板最小补齐提案
 
-状态：用户于 2026-11-16 明确确认，授权最小补齐、离线验收/审查、提交和重固定候选；已实施并离线限定通过，候选 6770c412；尚未部署或上传，详见 phase5c-diagnostic-offline-qualification.md。归属 T-154 的原 `real-canary-acceptance`，不转移 T-156 的准备接续/写作验收。事实依据为 T-154 `0a02fe51`，T-156 恢复依赖为 `76a21c45`。
+状态：用户于 2026-11-16 明确确认，授权最小补齐、离线验收/审查、提交和重固定候选；已实施并离线限定通过，候选 6770c412；后续候选配对与固定三文件上传已通过，详见 [部署/材料证据](phase5c-diagnostic-deployment-and-materials.md)；原离线结果见 phase5c-diagnostic-offline-qualification.md。归属 T-154 的原 `real-canary-acceptance`，不转移 T-156 的准备接续/写作验收。事实依据为 T-154 `0a02fe51`，T-156 恢复依赖为 `76a21c45`。
 
 ## 问题与目标
 

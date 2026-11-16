@@ -2,7 +2,9 @@
 
 Qualified scope: user-confirmed fixed-template implementation, offline review and re-pin only. T-154 owns this result; no new real-provider, deployment or scientific acceptance is inferred.
 
-## Candidate and unchanged live target
+Subsequent operational checkpoint: [capability-off successor deployment and fixed-file upload](phase5c-diagnostic-deployment-and-materials.md) passed under the later continuation scope. The unchanged-live-target and no-effect statements below describe the offline qualification stopping point only.
+
+## Candidate and live target at the offline stopping point
 
 - Candidate **6770c412d589b37bfd3d13f3a6b5df2c31fae90f**, branch `codex/t154-cpu-diagnostic`, linked worktree `/Volumes/DataDisk/Project/My-Researcher-t156-n7-support-http`.
 - Runtime base **8b47c17c6273042a32456cbae6a6bb2084c94494**; intermediate **16b80f48** pairs only accepted T-154 documents. The candidate adds 20 product/test/API/workload files; other main development is excluded. Main synchronizes task records only, not this runtime delta.

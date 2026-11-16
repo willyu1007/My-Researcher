@@ -1,0 +1,199 @@
+{
+  "schema_version": "local_diagnostic_cycle_review@v1",
+  "status": "awaiting_human_decision_no_native_diagnostic_cycle_created",
+  "candidate": "6770c412d589b37bfd3d13f3a6b5df2c31fae90f",
+  "implementation_project_id": "implementation_project_d075de1a-b2b9-42e9-8558-40369facf08a",
+  "source_guards": {
+    "core_motive_version_id": "core_motive_version_bb974e5b-dc2d-48a0-876b-f4958100ba21",
+    "board_version_id": "motive_evidence_board_version_97465d20-3395-4c56-981d-603c6f3969fa",
+    "version_readback_canonical_sha256": "8a14bb1f71ae3c585100f938ac6cd0255fcb13d121ff5ea1e04fce3f556b4d6c",
+    "board_readback_canonical_sha256": "6e5105b7189c24be29421ce0ed705f2d259404585aa38bb4a98bc9b080c3a870",
+    "diagnostic_assertion_ref": {
+      "ref_id": "motive_assertion_7dc94edc-d74d-4fa3-8fbb-9037ce587f84",
+      "ref_type": "motive_assertion",
+      "version_id": "core_motive_version_bb974e5b-dc2d-48a0-876b-f4958100ba21",
+      "title_card_id": "title_card_a2d5cbd3-7b73-4fa1-8853-14941bc49cf1"
+    },
+    "assertion_body_source": "Existing native preparation readback in source-rebind-pi-design-human-prepared.json; current board/version membership reread. Exact assertion body/currentness must be resolved again by the native preparation source guard.",
+    "old_science_cycle_id": "validation_cycle_601dd438-2cc6-45bd-8340-3b333cec0cb9",
+    "old_science_cycle_canonical_sha256": "b134d22581dfad20ec51bbc03a7d6923fe15b1568d9975498d248ab142647917"
+  },
+  "cycle_draft_request": {
+    "target": {
+      "target_type": "motive_assertion",
+      "target_id": "motive_assertion_7dc94edc-d74d-4fa3-8fbb-9037ce587f84",
+      "target_version_id": "core_motive_version_bb974e5b-dc2d-48a0-876b-f4958100ba21"
+    },
+    "trigger": {
+      "trigger_type": "human_request",
+      "trigger_refs": [
+        {
+          "ref_id": "motive_evidence_board_version_97465d20-3395-4c56-981d-603c6f3969fa",
+          "ref_type": "motive_evidence_board_version",
+          "version_id": null,
+          "title_card_id": "title_card_a2d5cbd3-7b73-4fa1-8853-14941bc49cf1"
+        }
+      ]
+    },
+    "cycle_type": "probe_execution",
+    "validation_frame": {
+      "validation_question": "Can the fixed two-cell CPU diagnostic preserve native Attempt/Job ownership, mount the exact private code and synthetic fixture, upload and collect an exact private Dataset output, and authenticate cancellation, within the shared project budget? This covers only the engineering prerequisite, not scientific qualification or EF-to-PI numeric delivery.",
+      "assumptions_under_test": [
+        "The pinned private code and its single synthetic input can be mounted and checked byte-for-byte on HF cpu-basic.",
+        "The existing separate Dataset writer can upload result.json and the product can read the exact commit/path/hash under the original source-binding checks.",
+        "Authenticated cancellation can terminate the waiting cell while preserving Attempt/Job identity and bounded reservation/settlement.",
+        "Offline ambiguous-create and missing-writer recovery coverage remains applicable; local or HF logs alone do not prove product success."
+      ],
+      "assertions_under_test": [
+        {
+          "ref_id": "motive_assertion_7dc94edc-d74d-4fa3-8fbb-9037ce587f84",
+          "ref_type": "motive_assertion",
+          "version_id": "core_motive_version_bb974e5b-dc2d-48a0-876b-f4958100ba21",
+          "title_card_id": "title_card_a2d5cbd3-7b73-4fa1-8853-14941bc49cf1"
+        }
+      ],
+      "decision_if_pass": "Record only observed engineering prerequisites and exact native identities. Keep the diagnostic assertion partial/untested for unproven scientific qualification, recovery scenarios and EF-to-PI numeric provenance. Continue the separately accepted science lineage only after its remaining gates hold.",
+      "decision_if_fail": "Preserve failed/cancelled/incomplete and ambiguous states. Recover only the original lawful owners; do not create a replacement paid Attempt, bypass a source guard, or claim scientific support.",
+      "decision_if_inconclusive": "Keep the exact unresolved prerequisite and costs; stop dependent science execution until resolved or separately reviewed. A cancellation request without terminal product/provider readback is not a pass.",
+      "expected_information_gain": "medium",
+      "why_this_cycle_now": "The accepted workflow prioritizes stable EF/PI operation. Its original CPU upload/cancel acceptance lacked a legal preparation path; the isolated fixed successor is now paired and its three private code files are pinned. No live diagnostic evidence exists yet."
+    },
+    "context": {
+      "included_refs": {
+        "motive_version_refs": [
+          {
+            "ref_id": "core_motive_version_bb974e5b-dc2d-48a0-876b-f4958100ba21",
+            "ref_type": "core_motive_version",
+            "version_id": null,
+            "title_card_id": "title_card_a2d5cbd3-7b73-4fa1-8853-14941bc49cf1"
+          },
+          {
+            "ref_id": "core_motive_version_bb974e5b-dc2d-48a0-876b-f4958100ba21",
+            "ref_type": "core_motive_version",
+            "version_id": "1"
+          }
+        ],
+        "board_version_refs": [
+          {
+            "ref_id": "motive_evidence_board_version_97465d20-3395-4c56-981d-603c6f3969fa",
+            "ref_type": "motive_evidence_board_version",
+            "version_id": null,
+            "title_card_id": "title_card_a2d5cbd3-7b73-4fa1-8853-14941bc49cf1"
+          }
+        ],
+        "evidence_refs": [],
+        "route_refs": [],
+        "work_order_refs": [],
+        "result_packet_refs": [],
+        "experiment_plan_light_refs": []
+      },
+      "excluded_context_notes": [
+        "The three papers/six source literals are planning context, not observed HF diagnostic evidence.",
+        "Do not borrow science Cycle 601dd438, preparation 0a6962d4 or revision 8744a51d as this diagnostic execution source.",
+        "Do not import historical SciFact Runs or shell/local smoke output as native current-line evidence."
+      ]
+    },
+    "criteria": {
+      "pass_conditions": [
+        "Only upload-roundtrip and cancel-wait on cpu-basic, <=1200s and at most one Attempt each; no extra scientific cell.",
+        "Native product and HF readbacks agree on deterministic label, Attempt/Job identity and pinned private code/input.",
+        "upload-roundtrip completes, writer uploads, and native collection records exact private Dataset commit/path/hash plus correct fixture bytes and source binding.",
+        "cancel-wait is actually running or cancellation-ready before an explicitly authorized authenticated cancel; native terminal cancellation and cost/reservation readbacks agree.",
+        "Restart/replay preserves original owners and creates no duplicate effects; diagnostic scientific state remains not_scientific with no eligible scientific Result/REU/comparison."
+      ],
+      "fail_conditions": [
+        "Duplicate create or unexpected paid Attempt, source/hash drift, wrong output commit/path, credential routing/leakage, or accidental scientific sealing.",
+        "Failed mount/upload/readback or cancellation beyond the fixed bound; record the actual failure and do not silently replace it."
+      ],
+      "inconclusive_conditions": [
+        "External create/cancel/collection effect cannot be reconciled to original identity.",
+        "Incomplete product/provider terminal or cost evidence; missing writing/science trace remains outside this CPU prerequisite."
+      ],
+      "stop_conditions": [
+        "Shared HF $3 cumulative ceiling or remaining reservation cannot be proven; price/credit/envelope expires or changes materially.",
+        "Any unrelated runnable global queue effect cannot be safely isolated, or exact Human/preparation/source guards are unmet.",
+        "Missing credentials, inaccessible fixed materials, source/head drift, execution timeout or unknown external effect; preserve original records and no paid retry."
+      ],
+      "minimum_artifacts_required": [
+        "Independent native Cycle/frame/complete trace and exact separately accepted preparation receipt/binding.",
+        "Fixed source candidate/code commit/image digest/fixture checksum and effective flags, price, scoped authorization and reservation ledger.",
+        "Native Run/cell/Attempt/provider-command/Job identities, before/after restart/replay reads and exact output Dataset commit/path/hash.",
+        "Authenticated cancellation and terminal/settlement reads; diagnostic not_scientific/no scientific output proof."
+      ]
+    },
+    "budget": {
+      "budget_id": "agnews-fixed-acceptance-budget-policy-v1",
+      "max_compute": "Shared existing user cumulative HF USD3 / application LLM USD1; CPU diagnostic and later fixed science share one ceiling. This text issues no authorization. No LLM call in this diagnostic.",
+      "max_runtime": "Two CPU cells, each <=1200 seconds; max one Attempt/cell, retry_budget=0.",
+      "retry_budget": 0
+    },
+    "confirmation_level": "not_required",
+    "confirmed_by": null,
+    "created_by": "llm"
+  },
+  "tentative_preparation_intent": {
+    "template_id": "hf-jobs-roundtrip-diagnostic@v1",
+    "branch_key": "hf-diagnostic",
+    "execution_intent": "prepare_only",
+    "source": {
+      "kind": "human_authored",
+      "design": {
+        "title": "Bounded private HF upload and cancellation diagnostic",
+        "objective": "Verify source-bound private code/input mounting, separate writer upload/exact readback and authenticated cancellation through the native EF owners.",
+        "scientific_intent": "Engineering prerequisite only. No model, training, accuracy, scientific contract, eligible REU or AG News comparison; full EF-to-PI numeric provenance remains for the science lineage."
+      }
+    },
+    "assertion_refs": [
+      {
+        "ref_id": "motive_assertion_7dc94edc-d74d-4fa3-8fbb-9037ce587f84",
+        "ref_type": "motive_assertion",
+        "version_id": "core_motive_version_bb974e5b-dc2d-48a0-876b-f4958100ba21",
+        "title_card_id": "title_card_a2d5cbd3-7b73-4fa1-8853-14941bc49cf1"
+      }
+    ],
+    "materials": {
+      "code_repo_id": "WillYu1007/my-researcher-canary-code",
+      "code_commit": "5b18ba612c4c7ee999e5fa6010e4b3dc6ddfc059",
+      "image_ref": "docker.io/library/python@sha256:e8c69d86735f6df3efa06b324694fe51f0422785f83a3bd463052636c2421944",
+      "data_policy": {
+        "schema_version": "v1",
+        "policy_key": "ef-diagnostic-fixture",
+        "display_name": "Synthetic diagnostic fixture",
+        "license_expression": "LicenseRef-EF-Diagnostic-Fixture",
+        "access_level": "private",
+        "source_terms_uri": "urn:ef:diagnostic-fixture:v1",
+        "redistribution_allowed": false,
+        "commercial_use_allowed": false,
+        "use_constraints": [
+          "Engineering diagnostic only; no research measurements."
+        ]
+      }
+    },
+    "resources": {
+      "execution_flavor": "cpu-basic",
+      "timeout_seconds": 1200
+    }
+  },
+  "preparation_status": "Input proposal only, not an accepted/native preview; native source/preview hashes do not exist yet.",
+  "requested_next_effects": [
+    "If this exact frame is accepted, create one Codex-authored draft/complete trace and record exact Human Cycle admission, preserving body semantics and original source owners.",
+    "Then allow only continuity + v2 admission + asset authoring temporary preview/restart/restore window on 6770c412; HF intake/control/authorization, background, autopull and simulation remain off.",
+    "Read and freeze the exact native preparation preview for a separate Human decision; no preparation acceptance/materialization, envelope, Job, cancel or application LLM call in that preview window."
+  ],
+  "budget_caps": {
+    "hf_usd": 3,
+    "application_llm_usd": 1,
+    "historical_llm_reported_usd": 0.00908427,
+    "historical_llm_held_usd": 0.15
+  },
+  "cost_snapshot": {
+    "source": "https://huggingface.co/api/jobs/hardware",
+    "cpu_micro_usd_per_minute": 167,
+    "t4_micro_usd_per_minute": 6667,
+    "two_cpu_20min_reservation_micro_usd": 6680,
+    "two_t4_60min_reservation_micro_usd": 800040,
+    "combined_micro_usd": 806720,
+    "not_actual_charge_or_authorization": true
+  },
+  "local_review_packet_sha256": "d8f2e2cf2d6ccb6a1950e8016b66b9600b7afd236517801095812c36f5b843aa"
+}
