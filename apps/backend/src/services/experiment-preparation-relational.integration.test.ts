@@ -13,7 +13,10 @@ import type { PaperImplementationWritingEntryPacket, ResultInterpretationPacket,
 import type { TraceManifest, TraceGateResult, ClaimTracePacket } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-trace-contracts';
 import type { PaperImplementationResultAnalysisRuntimeResult } from './paper-implementation-result-analysis-runtime-service.js';
 import { registerExperimentPreparationRoutes } from '../routes/experiment-preparation-routes.js';
-import type { PrismaClient } from '@prisma/client';
+import type { Prisma, PrismaClient } from '@prisma/client';
+import { n7QuestionReviewV2Fixture } from './test-fixtures/n7-question-review-v2.fixture.js';
+import { toIntakeSnapshot } from '../repositories/prisma/prisma-paper-implementation-repository.js';
+import { hashImplementationIntakeSnapshot } from './paper-implementation-intake-bootstrap-service.js';
 import { Ajv } from 'ajv';
 import { paperImplementationScientificContinuationResponseSchema } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-contracts';
 import { validationCycleAvailableActionsV2ResponseSchema } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-closure-preparation-v2-contracts';
@@ -24,7 +27,10 @@ import { ExperimentPreparationMaterializer } from './experiment-preparation-mate
 import { ExperimentFoundationV2Service } from './experiment-foundation-v2-service.js';
 import { ExperimentFoundationExecutionBundleV2Service } from './experiment-foundation-execution-bundle-v2-service.js';
 import { PaperImplementationExperimentV2AdmissionService } from './paper-implementation-experiment-v2-admission-service.js';
-import { PrismaExperimentPreparationRepository } from '../repositories/prisma/prisma-experiment-preparation-repository.js';
+import { PrismaExperimentPreparationRepository, readPreparationContext } from '../repositories/prisma/prisma-experiment-preparation-repository.js';
+import { createN7DeferredCatalogue } from './n7-deferred-obligation-service.js';
+import { hashN7QueueReview, n7QueueAuthorizationRef, readN7QueueNativeSource } from './n7-queue-receipt-snapshot.js';
+import type { N7QueueDeferredReview } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
 import { PrismaExperimentFoundationV2Repository } from '../repositories/prisma/prisma-experiment-foundation-v2-repository.js';
 import { PrismaExperimentFoundationExecutionBundleV2Repository } from '../repositories/prisma/prisma-experiment-foundation-execution-bundle-v2-repository.js';
 import { PrismaPaperImplementationExperimentSpineV2Repository } from '../repositories/prisma/prisma-paper-implementation-experiment-spine-v2-repository.js';
@@ -285,6 +291,43 @@ const scientificTestProfileResolver: ExperimentFoundationRealProviderIntakeV2Ser
 });
 async function readyScientificPreparation(prisma: PrismaClient, options: { finalize?: boolean; loraValue?: number; http?: ScientificHttp; projectId?: string; exerciseWriterRecovery?: boolean } = {}) {
   const { project, cycle, intent } = await scope(prisma, options.projectId);
+  if (options.http && !await prisma.paperImplementationIntakeSnapshot.findUnique({ where: { implementationProjectId: project } })) {
+    // The HTTP consumer uses current N7 policy; legacy service fixtures above do not qualify it.
+    // Fixed test materials have no pending execution obligations; effect direction stays unknown.
+    const f = n7QuestionReviewV2Fixture('action_review_required', { pendingActionObligations: false });
+    const now = new Date();
+    const inputId = `${f.checkpoint.id}.input`;
+    await prisma.topicSelectionInputSnapshot.upsert({ where: { id: inputId }, update: {}, create: {
+      id: inputId, titleCardId: f.intake.titleCardId, targetRefType: f.ref.ref_type, targetRefId: f.ref.ref_id,
+      snapshotHash: f.checkpoint.packetHash, payload: f.frozen.payload, createdBy: 'test', createdAt: now,
+    } });
+    await prisma.topicSelectionResearchCheckpoint.upsert({ where: { id: f.checkpoint.id }, update: {}, create: {
+      ...f.checkpoint, checkpointKey: f.checkpoint.id, inputSnapshotId: inputId,
+      contractVersion: 'v1', createdAt: now, updatedAt: now, decidedAt: now,
+    } });
+    await prisma.topicSelectionResearchCheckpointDecision.upsert({ where: { id: f.decision.id }, update: {}, create: {
+      ...f.decision, reviewPayload: f.decision.reviewPayload as unknown as Prisma.InputJsonValue,
+      decisionKey: f.decision.id, humanConfirmedDecisionId: `${f.decision.id}.human`,
+      decisionKind: 'topic_question_confirmation', rationale: 'Controlled current-source consumer fixture.', createdAt: now,
+    } });
+    const { riskFindingRefs: _risks, artifactRefs: _artifacts, ...promotion } = f.promotion;
+    await prisma.topicSelectionPromotionInputSnapshot.upsert({ where: { id: f.intake.promotionInputSnapshotId }, update: {}, create: {
+      ...promotion, checkDetails: promotion.checkDetails as unknown as Prisma.InputJsonValue,
+      id: f.intake.promotionInputSnapshotId, v1bToV1cInputBundleId: 'bounded-http-source-bundle',
+      createdBy: 'test', createdAt: now,
+    } });
+    const { targetPaperProjectRef: _target, ...intake } = { ...f.intake, id: `${project}.intake`,
+      implementationProjectId: project, paperProjectBridgeId: project,
+      paperProjectBridgeRef: { ref_type: 'paper_project_bridge', ref_id: project } };
+    const row = { ...intake, targetPaperProjectRef: null };
+    await prisma.paperImplementationIntakeSnapshot.create({ data: {
+      ...intake, intakeSnapshotHash: hashImplementationIntakeSnapshot(toIntakeSnapshot(row)),
+    } });
+    await prisma.paperImplementationProject.update({ where: { id: project }, data: {
+      intakeSnapshotId: intake.id, titleCardId: intake.titleCardId,
+      bridgePayloadHash: intake.bridgePayloadHash,
+    } });
+  }
   let continuityEnabled = true;
   const { service } = compose(prisma, undefined, () => continuityEnabled);
   const base = `/paper-implementation/projects/${project}`;
@@ -357,13 +400,50 @@ async function readyScientificPreparation(prisma: PrismaClient, options: { final
     max_concurrency: 2, max_timeout_seconds: intent.resources.timeout_seconds,
     expires_at: new Date(Date.parse(now) + 86400000).toISOString() };
   const profileResolver = scientificTestProfileResolver;
+  const readCurrentQueueSource = async () => {
+    const current = await readPreparationContext(prisma, project, cycle, intent, { requireN7Source: true });
+    assert.equal(current.source_hash, preview.source_hash);
+    return readN7QueueNativeSource({ ...current.n7Source,
+      preparation_id: prepId, preparation_source_hash: current.source_hash });
+  };
   if (options.http) {
     const statePath = `${base}/scientific-state?validation_cycle_id=${cycle}&preparation_id=${prepId}`;
-    const blocked = await options.http('POST', `/experiment-foundation/v2/runs/${run.run_id}/real-provider-executions`, { business_idempotency_key: 'no-standing-budget' });
-    assert.equal(blocked.statusCode, 422, blocked.body); assert.ok(blocked.body.includes('EXECUTION_AUTHORIZATION'));
+    const source = await readCurrentQueueSource();
+    const catalogue = createN7DeferredCatalogue(source);
+    const prerequisite = await execution.resolveRealProviderRunPrerequisite(run.run_id);
+    assert.ok(prerequisite);
+    const nativeRun = prerequisite.run;
+    assert.ok(catalogue.items.every((item) => ['known_gaps', 'early_check_obligations'].includes(item.source_field)));
+    const review: N7QueueDeferredReview = { confirmation_record_id: `${prepId}.queue-review`, mapping: {
+      schema_version: 'n7_deferred_mapping@v1', catalogue_hash: catalogue.catalogue_hash,
+      entries: catalogue.items.map((item) => item.source_field === 'known_gaps'
+        ? { item_id: item.item_id, disposition: 'research_unknown',
+          rationale: 'Effect direction is the measurement target, not an execution prerequisite.' }
+        : { item_id: item.item_id, disposition: 'deferred_spec',
+          rationale: 'Freeze the exact Run confirmation before any provider access.',
+          bindings: [{ category: 'D1', action: 'queue_execution',
+            target_ref: { ref_type: 'experiment_run', ref_id: nativeRun.run_id, version_id: nativeRun.run_manifest_hash },
+            required_evidence_refs: [{ ref_type: 'work_order_revision', ref_id: nativeRun.external_pi_work_order_revision_id,
+              version_id: nativeRun.external_pi_work_order_revision_hash }] }] }),
+    } };
+    const executionPath = `/experiment-foundation/v2/runs/${run.run_id}/real-provider-executions`;
+    const blocked = await options.http('POST', executionPath, {
+      business_idempotency_key: 'no-standing-budget', n7_deferred_review: review });
+    assert.equal(blocked.statusCode, 422, blocked.body); assert.ok(blocked.body.includes('EXECUTION_AUTHORIZATION'), blocked.body);
     await post('/experiment-foundation/v2/execution-authorizations', authorizationRequest);
+    const [issued] = await authorization.listByImplementationProject(project);
+    assert.ok(issued);
+    const reviewedHash = hashN7QueueReview(nativeRun, 'explicit-test-start', { source, review,
+      authorization_ref: n7QueueAuthorizationRef(issued.authorization) });
+    const queueConfirmation = await post<{ confirmation_record_id: string }>(`${base}/human-confirmations`, {
+      confirmation_record_id: review.confirmation_record_id, confirmation_scope: 'work_order_admission',
+      target_refs: [{ ref_type: 'experiment_run', ref_id: run.run_id, version_id: run.run_manifest_hash }],
+      reviewed_sources: [{ source_ref: { ref_type: 'n7_queue_execution', ref_id: run.run_id }, source_hash: reviewedHash }],
+      rationale: 'Reviewed the fixed test Run, unknown effect mapping and exact budget.', confirmed_by_actor_type: 'human',
+    });
+    assert.equal(queueConfirmation.confirmation_record_id, review.confirmation_record_id);
     assert.equal((await options.http('GET', statePath)).statusCode, 200);
-    await post(`/experiment-foundation/v2/runs/${run.run_id}/real-provider-executions`, { business_idempotency_key: 'explicit-test-start' });
+    await post(executionPath, { business_idempotency_key: 'explicit-test-start', n7_deferred_review: review });
   } else {
     if (!options.projectId) await authorization.issue(authorizationRequest, now);
     await new ExperimentFoundationRealProviderIntakeV2Service({ repository: execution, authorizationRepository: authorization,
@@ -387,6 +467,7 @@ async function readyScientificPreparation(prisma: PrismaClient, options: { final
     repository: execution, authorizationRepository: authorization,
     executionBundleResolver: resolver, profileResolver, transport: makeTransport(),
     controlDrainEnabled: () => true, now: () => workerTime,
+    canSubmitSource: options.http ? readCurrentQueueSource : undefined,
     scientificSourcePreparationService: new ExperimentFoundationScientificSourcePreparationServiceV1({
       protocolResolver: (runId) => scientificRepository.resolveEvaluationProtocol(runId) }) });
   if (options.exerciseWriterRecovery) {

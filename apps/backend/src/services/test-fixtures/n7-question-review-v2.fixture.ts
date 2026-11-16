@@ -42,7 +42,9 @@ export function n7ActionReviewSourceFixture<T extends N7NativeDeferredSource>(so
 }
 
 /** Controlled persisted-carrier fixture, not a production v2 writer or scientific confirmation. */
-export function n7QuestionReviewV2Fixture(releaseStatus: 'pairing_pending' | 'action_review_required' = 'pairing_pending') {
+export function n7QuestionReviewV2Fixture(releaseStatus: 'pairing_pending' | 'action_review_required' = 'pairing_pending',
+  options: { pendingActionObligations?: boolean } = {}) {
+  const pending = options.pendingActionObligations ?? true;
   const ref = { ref_type: 'topic_question_contract', ref_id: 'question', title_card_id: 'title', version_id: 'v2' };
   const planRef = { ref_type: 'topic_question_answerability_plan', ref_id: 'plan', title_card_id: 'title' };
   const contract = { topic_question_contract_id: 'question', title_card_id: 'title', version: 'v2', topic_question_id: 'q',
@@ -53,8 +55,8 @@ export function n7QuestionReviewV2Fixture(releaseStatus: 'pairing_pending' | 'ac
     expected_claim: 'A conditional relationship may hold.', fallback_claim: 'A bounded characterization.',
     max_claim_strength: 'One semantic domain', claim_ceiling: 'Bounded protocol', prohibited_claims: ['Universal superiority'] };
   const plan = { topic_question_answerability_plan_id: 'plan', topic_question_contract_id: 'question',
-    title_card_id: 'title', topic_question_id: 'q', open_dependencies: ['Lock the model revision.'],
-    known_gaps: ['Effect direction remains unknown.'], dependency_risks: ['Verify the semantic materials.'] };
+    title_card_id: 'title', topic_question_id: 'q', open_dependencies: pending ? ['Lock the model revision.'] : [],
+    known_gaps: ['Effect direction remains unknown.'], dependency_risks: pending ? ['Verify the semantic materials.'] : [] };
   const review: TopicSelectionTopicQuestionReviewPayloadV2 = {
     review_kind: 'question_contract', review_version: 'topic-selection-question-review@v2',
     relation_testability_reviewed: true, proxy_operationalized: true, confounds_reviewed: true,
@@ -62,14 +64,14 @@ export function n7QuestionReviewV2Fixture(releaseStatus: 'pairing_pending' | 'ac
     deferred_obligations_reviewed: true, review_notes: releaseStatus === 'pairing_pending'
       ? ['Review intent only; execution remains blocked.'] : ['Controlled exact review; action-specific evidence remains due.'],
     deferred_item_reviews: [
-      { source_field: 'open_dependencies', source_index: 0, exact_text: plan.open_dependencies[0]!,
-        disposition: 'deferred_spec', rationale: 'Fix before queueing.', bindings: [
-          { category: 'D1', action: 'queue_execution', completion_evidence_description: 'Exact model revision and execution bundle.' }] },
+      ...plan.open_dependencies.map((exact_text, source_index) => ({ source_field: 'open_dependencies' as const, source_index, exact_text,
+        disposition: 'deferred_spec' as const, rationale: 'Fix before queueing.', bindings: [
+          { category: 'D1' as const, action: 'queue_execution' as const, completion_evidence_description: 'Exact model revision and execution bundle.' }] })),
       { source_field: 'known_gaps', source_index: 0, exact_text: plan.known_gaps[0]!, disposition: 'research_unknown',
         rationale: 'This is an outcome of the research.' },
-      { source_field: 'dependency_risks', source_index: 0, exact_text: plan.dependency_risks[0]!,
-        disposition: 'deferred_spec', rationale: 'Verify the same material before measurement.', bindings: [
-          { category: 'D2', action: 'offline_measurement', completion_evidence_description: 'Material hash and semantic invariant report.' }] },
+      ...plan.dependency_risks.map((exact_text, source_index) => ({ source_field: 'dependency_risks' as const, source_index, exact_text,
+        disposition: 'deferred_spec' as const, rationale: 'Verify the same material before measurement.', bindings: [
+          { category: 'D2' as const, action: 'offline_measurement' as const, completion_evidence_description: 'Material hash and semantic invariant report.' }] })),
     ],
   };
   const { topic_question_contract_id: _id, title_card_id: _title, version: _version, topic_question_id: _question,
