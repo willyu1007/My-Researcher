@@ -3,6 +3,8 @@
 This directory contains maintained context, not a generated discovery registry.
 
 - `api/openapi.yaml` — HTTP contract.
+- `api/manual-pi-operations.md` — existing manual PI route index and recovery/authority boundaries;
+  exact payload schemas remain in their registered shared contracts where aggregate OpenAPI coverage is partial.
 - `db/schema.json` — compact database context snapshot.
 - `env/` — environment contract, effective development projection, and integration notes.
 - `glossary.json` — domain terminology.
