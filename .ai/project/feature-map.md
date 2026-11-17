@@ -199,5 +199,6 @@
 | T-004 desktop-app-electron-ui-v1 | archived | dev-docs/archive/desktop-app-electron-ui-v1 |
 | T-006 desktop-governance-observability-panels | archived | dev-docs/archive/desktop-governance-observability-panels |
 | T-022 desktop-legacy-css-retirement | archived | dev-docs/archive/desktop-legacy-css-retirement |
+| T-158 paper-workspace-agent-uiux-redesign | in-progress | dev-docs/active/paper-workspace-agent-uiux-redesign |
 
 <!-- AUTO-GENERATED:END feature-map -->
