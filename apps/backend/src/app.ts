@@ -1020,14 +1020,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           canSubmitSource: async (attempt) => canStartPreparationSource({ implementation_project_id: attempt.implementation_project_id,
             validation_cycle_id: attempt.validation_cycle_id, branch_id: attempt.external_pi_branch_id,
             work_order_revision_id: attempt.external_pi_work_order_revision_id }),
-          scientificSourcePreparationService: experimentV2ScientificValidationEnabled
-            ? new ExperimentFoundationScientificSourcePreparationServiceV1({
-              protocolResolver: (runId) => (
-                experimentFoundationScientificValidationV2Repository
-                  .resolveEvaluationProtocol(runId)
-              ),
-            })
-            : undefined,
+          // Sealing belongs to collection; later Result/validation intake keeps its own flag.
+          scientificSourcePreparationService: new ExperimentFoundationScientificSourcePreparationServiceV1({
+            protocolResolver: (runId) => (
+              experimentFoundationScientificValidationV2Repository
+                .resolveEvaluationProtocol(runId)
+            ),
+          }),
         }),
         {
           onError: (error) => app.log.error(

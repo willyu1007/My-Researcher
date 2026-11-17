@@ -66,7 +66,7 @@ interface ExperimentFoundationRealProviderCommandV2WorkerOptions {
   canCollectResult?: (attempt: ExperimentFoundationExecutionAttemptV2Record) => Promise<boolean>;
   canSubmitSource?: (attempt: ExperimentFoundationExecutionAttemptV2Record) => Promise<boolean | N7ReceiptSource>;
   payloadService?: ExperimentFoundationHfJobsPayloadV1Service;
-  scientificSourcePreparationService?: Pick<
+  scientificSourcePreparationService: Pick<
     ExperimentFoundationScientificSourcePreparationServiceV1,
     'prepare'
   >;
@@ -103,7 +103,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
   private readonly canCollectResult: ExperimentFoundationRealProviderCommandV2WorkerOptions['canCollectResult'];
   private readonly payloadService: ExperimentFoundationHfJobsPayloadV1Service;
   private readonly scientificSourcePreparationService:
-    Pick<ExperimentFoundationScientificSourcePreparationServiceV1, 'prepare'> | undefined;
+    Pick<ExperimentFoundationScientificSourcePreparationServiceV1, 'prepare'>;
   private readonly leaseOwner: string;
   private readonly leaseMs: number;
   private readonly maximumCommandAttempts: number;
@@ -114,6 +114,9 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
   >;
 
   constructor(options: ExperimentFoundationRealProviderCommandV2WorkerOptions) {
+    if (!options.scientificSourcePreparationService) {
+      throw new Error('Scientific source preparation is required for real-provider collection.');
+    }
     this.repository = options.repository;
     this.transport = options.transport;
     this.authorizationRepository = options.authorizationRepository;
@@ -680,16 +683,14 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       output_hash: outputHash,
       created_at: now,
     };
-    const preparation = this.scientificSourcePreparationService
-      ? await this.scientificSourcePreparationService.prepare({
+    const preparation = await this.scientificSourcePreparationService.prepare({
         collect_success: collectSuccess,
         collection_attempt_id: collection.id,
         execution_attempt_id: attempt.id,
         run_manifest_hash: attempt.run_manifest_hash,
         run_cell: exact.cell.run_cell,
         task_spec: exact.cell.task_spec,
-      })
-      : { status: 'not_scientific' as const, reason: 'scientific_contract_absent' as const };
+      });
     const provisionalOutputs: ExperimentFoundationProvisionalOutputV2Record[] = [output];
     if (preparation.status === 'sealed') {
       provisionalOutputs.push({

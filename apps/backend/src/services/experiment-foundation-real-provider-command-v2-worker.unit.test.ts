@@ -20,6 +20,7 @@ import {
   InMemoryExperimentFoundationExecutionV2Repository,
 } from '../repositories/in-memory-experiment-foundation-execution-v2-repository.js';
 import { ExperimentFoundationHfJobsTransportV1 } from './experiment-foundation-hf-jobs-transport-v1.js';
+import { ExperimentFoundationScientificSourcePreparationServiceV1 } from './experiment-foundation-scientific-source-v1-service.js';
 import { HfJobsHttpFake } from '../test-support/experiment-foundation-hf-jobs-http-fake.js';
 import { createHfJobsExecutionFixture, issueHfJobsTestAuthorization } from './experiment-foundation-hf-jobs-v1-test-fixture.js';
 import {
@@ -114,6 +115,14 @@ test('M7-14 disabling intake does not stop the control drain for already committ
   assert.equal(harness.client.createCount, 2);
 });
 
+test('a real HF worker refuses missing source sealing before provider dispatch', async () => {
+  const harness = await createHarness();
+  assert.throws(() => harness.worker({ scientificSourcePreparationService: undefined }),
+    /source preparation is required/i);
+  assert.equal(harness.client.createCount, 0);
+  assert.ok(harness.repository.snapshot().commands.every((command) => command.state === 'pending'));
+});
+
 async function createHarness(options: { now?: () => string; controlEnabled?: () => boolean;
   canStartSource?: ConstructorParameters<typeof ExperimentFoundationRealProviderIntakeV2Service>[0]['canStartSource'];
   n7QueueReview?: ConstructorParameters<typeof ExperimentFoundationRealProviderIntakeV2Service>[0]['n7QueueReview'];
@@ -180,6 +189,9 @@ async function createHarness(options: { now?: () => string; controlEnabled?: () 
       },
       profileResolver: async () => fixture.profile,
       controlDrainEnabled: () => true,
+      scientificSourcePreparationService: new ExperimentFoundationScientificSourcePreparationServiceV1({
+        protocolResolver: async () => null,
+      }),
       now,
       idGenerator: workerIdGenerator,
       ...overrides,

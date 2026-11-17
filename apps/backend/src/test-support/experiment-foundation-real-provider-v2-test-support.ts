@@ -14,6 +14,8 @@ import {
   PrismaExperimentFoundationExecutionBundleV2Repository,
 } from '../repositories/prisma/prisma-experiment-foundation-execution-bundle-v2-repository.js';
 import { ExperimentFoundationHfJobsTransportV1 } from '../services/experiment-foundation-hf-jobs-transport-v1.js';
+import { ExperimentFoundationScientificSourcePreparationServiceV1 } from '../services/experiment-foundation-scientific-source-v1-service.js';
+import { PrismaExperimentFoundationScientificValidationV2Repository } from '../repositories/prisma/prisma-experiment-foundation-scientific-validation-v2-repository.js';
 import {
   ExperimentFoundationExecutionBundleV2Service,
 } from '../services/experiment-foundation-execution-bundle-v2-service.js';
@@ -121,6 +123,10 @@ export async function runSucceededRealProviderExecutionV2(input: {
       timeout_seconds: prerequisite.cells[0]!.task_spec.retry_snapshot.timeout_seconds,
     }),
     controlDrainEnabled: () => true,
+    scientificSourcePreparationService: new ExperimentFoundationScientificSourcePreparationServiceV1({
+      protocolResolver: (runId) => new PrismaExperimentFoundationScientificValidationV2Repository(input.prisma)
+        .resolveEvaluationProtocol(runId),
+    }),
     now: () => input.now,
   });
   const expected = started.attempts.length;
