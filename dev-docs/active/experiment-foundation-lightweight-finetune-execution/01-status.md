@@ -5,9 +5,9 @@ Let the integrated topic-selection → PaperImplementation → ExperimentFoundat
 
 ## Progress
 - State: done
-- Current phase: Phase 5 closed. Original two-cell real HF science Run 0d908e99 passed collection/validation/qualified relay and, after exact Human acceptance 410e9cac, reached native Closure/Packet/tentative Claim/ready Dossier and fixed writing delivery. Six HF Jobs/reservations are terminal; settled ledger $0.110192, active0. Final paired named-local candidate356b27c2 is static/capability-off, unchanged86 migrations/config/dual references.
-- Next step: No in-scope execution remains. Preserve the immutable accepted evidence, fixed delivery and current recovery backup. A new research line or paid run needs its own design/material/currentness/budget qualification; UI remains outside this task.
-- Blocker: None within the accepted task. Single fixed science comparison and Codex-assisted preparation do not establish general research automation, significance, multi-seed robustness or training generalization.
+- Current phase: Phase5 and post-closeout quality repair complete. The original accepted two-cell real canary reaches Closure/Packet/tentative Claim/ready Dossier and fixed writing. Source sealing now survives disabled validation intake (main26c8ab98; isolated28f19d77). Final named-local edb71bee is paired/static/capability-off;62 reads and completed replays unchanged,86 migrations/config/dual references preserved. Six terminal HF reservations remain$0.110192/active0;no new provider calls.
+- Next step: No in-scope implementation, execution or cleanup remains. Preserve the accepted evidence, immutable writing output, qualified backup and code-only rollback pair. Any new research/paid run needs its own current design/material/budget qualification.
+- Blocker: None within the accepted task. Source sealing is always part of collection;new scientific Result/validation remains separately gated. Fixed single-seed scientific/automation limits and deferred credential maintenance remain unchanged.
 
 ## Done when
 - [x] Real submissions are admitted only inside a standing authorization scoped to one user and one implementation project (USD spend ceiling, allowed flavors, max concurrency, max timeout, expiry, revocable); a submission outside it is refused before the HF token is read, and each submission reserves flavor price × timeout.
