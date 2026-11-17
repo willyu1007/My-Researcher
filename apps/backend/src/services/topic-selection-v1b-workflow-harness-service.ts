@@ -1991,6 +1991,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
       || canonicalHash(JSON.parse(JSON.stringify(gate.blockers))) !== canonicalHash(JSON.parse(JSON.stringify(trace.result.blockers)))
       || canonicalHash(JSON.parse(JSON.stringify(gate.warnings))) !== canonicalHash(JSON.parse(JSON.stringify(trace.result.warnings)))) return false;
     const result = trace.result;
+    const expectedActor = request.actor ?? { actor_type: request.created_by ?? 'system' };
     const jsonHash = (value: unknown) => canonicalHash(JSON.parse(JSON.stringify(value)));
     if (jsonHash(result.replay_identity) !== jsonHash({ workflow_run_id: request.workflow_run_id,
       node_attempt_id: request.node_attempt_id, attempt_family_key: original.attemptFamilyKey,
@@ -2014,7 +2015,8 @@ export class TopicSelectionV1bWorkflowHarnessService {
       || transition.workflow_run_id !== request.workflow_run_id || transition.policy_version_id !== request.policy_version
       || transition.title_card_id !== snapshot.title_card_id || (transition.workspace_id ?? null) !== (snapshot.workspace_id ?? null)
       || !transition.target_ref || !refsEqual(transition.target_ref, snapshot.target_ref)
-      || jsonHash(transition.actor) !== jsonHash(request.actor ?? { actor_type: request.created_by ?? 'system' })) return false;
+      || transition.actor.actor_type !== expectedActor.actor_type
+      || (transition.actor.actor_id ?? null) !== (expectedActor.actor_id ?? null)) return false;
     if (saved.gate_status == null) {
       if (jsonHash(result.hashes) !== jsonHash(this.resultHashes(request, original, gate.blockers[0]?.code ?? ''))
         || result.error_code !== gate.blockers[0]?.code || result.failure_class !== 'policy_block') return false;
