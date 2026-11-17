@@ -2,7 +2,7 @@
 
 ## Context and current state
 
-- 现行领域上下文核对基线：My-Researcher `f5fc5c37`，2026-11-17。t3code 的最后静态参考基线仍为 2026-11-03 所读的 `680152e2`，未重新验证上游或参考项目运行效果。
+- 领域上下文核对仍引用 My-Researcher `f5fc5c37` 的既有证据；本轮 mock 修订从主仓库 `3aa4712f` 开始，不重新宣称后端验收。t3code 静态 UI 参考已更新到 `ea6d3fc30f`（2026-11-17），核对了实际字体入口、主题映射、消息排版与组件 owner；未运行该参考应用。
 - 当前 desktop 为 Electron + React/Vite；renderer 从 `ui/styles/ui.css` 消费 tokens、`data-ui` 合约和兼容样式。现有模块页不等于已存在论文会话工作台。
 - 选题已有 research-status、stage-manifest、stage-views、continuation-envelope 与精确 Human checkpoint API。
 - PI/EF 的准备、科学收口、解释调用恢复及固定 WritingEntryPacket 已由 T-156 交付后端/API 路径；其现行记录提供 `pi-writing-api-delivery` 与真实综合验收证据，UI 不在该任务验收范围。新外壳的只读状态、动作与恢复交互由本任务验证；`scientific-continuations` 是有副作用的 POST，不能拿来渲染只读状态。
@@ -17,7 +17,8 @@
 - 同日用户接受默认自动推进：形成提案、编辑论文材料和调用既有授权流程，持续到下一项需要用户作出的研究判断；已有授权覆盖的操作不重复确认。接入仍须保留原生来源、执行及接受契约，不能把产品交互授权解释成当前开发会话的模型/云执行授权。
 - agent 上下文须能访问论文工作区和 My-Researcher 仓库。两者的 cwd、引用/挂载方式及具体写权限未决定。
 - 既有领域 owner、证据来源、精确人工决定和适用的授权边界继续有效；会话历史不成为第二套研究权威。
-- 现有 UI 的非平凡重构须先获得独立 HTML mock 的认可。首版草案位于 `/Users/yurui/Desktop/html-communication/paper-workspace/index.html`，覆盖自动推进、研究判断、中断恢复、搁置与写作材料五个静态状态；已制作和检查，尚未获用户认可，未改变生产样式权威。
+- 现有 UI 的非平凡重构须先获得独立 HTML mock 的认可。当前草案仍位于 `/Users/yurui/Desktop/html-communication/paper-workspace/index.html`，保留五种研究状态，增加同内容、同尺寸的浅/深外观、跟随系统与并排对照。用户授权了修订，尚未认可交付后的视觉结果；生产样式权威未改变。
+- Mock 的视觉提议：低饱和蓝灰与中性表面层次、系统无衬线字体、桌面正文 16px / 紧凑正文 15px / 元信息 12px、760px 阅读宽度上限、约 284px 右侧面板、轻量次要操作及贴合输入框的中断通知。这些参数仅属于待审 mock，不构成生产 token 或布局契约。
 - 产品层的论文/多会话关系及自动推进边界已定；实现层身份/关联结构、提案接入契约、provider 首发、t3code 复用、统一只读投影及迁移方式仍由 roadmap 决策和后续验证确定。
 
 ## Interfaces and contracts

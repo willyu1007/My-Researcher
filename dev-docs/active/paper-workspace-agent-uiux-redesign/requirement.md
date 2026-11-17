@@ -5,7 +5,7 @@
 - Owner / confirmer: 用户（研究者及产品开发者）。
 - Source documents: Claude 会话 `337ad8fa-a628-445d-9440-73467c4cc0b1`，标题“论文管理 UI/UX 重设计”，2026-10-21 22:12–22:33（Asia/Singapore）。原始记录：`/Volumes/DataDisk/Data/AI/claude/projects/-Volumes-DataDisk-Project-My-Researcher/337ad8fa-a628-445d-9440-73467c4cc0b1.jsonl`。
 - Recovery coverage: 已读完整用户讨论、两份调研回报及后续产品化答复；自动通知、重复回报和 Claude 建议不构成用户确认。
-- Latest user instruction: 2026-11-03 恢复会话并明确双层上下文；2026-11-17 接受开题/归属与论文多会话模型，随后明确默认自动推进到下一个研究判断点、授权内不重复确认，并要求继续下一项对齐且先画 mock。当前开发授权为任务检查点、方案对齐与独立 mock。
+- Latest user instruction: 2026-11-03 恢复会话并明确双层上下文；2026-11-17 接受开题/归属、论文多会话模型及自动推进边界，允许先做 mock。在审阅更新后的 t3code 借鉴建议后回复“按照建议继续”，授权修订浅深对照、中文文字层级和面板/输入区组件。当前开发授权为任务检查点、方案对齐与独立 mock，未表示接受最终视觉或生产复用路线。
 - Host plan input: none。原会话中的临时调研清单不是获批实施计划。
 
 ## Required outcome

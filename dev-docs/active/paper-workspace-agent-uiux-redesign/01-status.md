@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 1 — paper/conversation model and automatic advancement accepted; first five-state mock delivered for discussion
-- Next step: Review the standalone mock and choose the t3code reuse boundary: adopt its conversation shell/provider integration or rebuild those responsibilities in the current desktop. Stage detail, first provider and migration scope remain open.
+- Current phase: Phase 1 — paper/conversation model and automatic advancement accepted; paired light/dark five-state mock revised from the updated t3code reference
+- Next step: Review the updated mock's light/dark appearance, Chinese typography and compact controls, then choose the t3code reuse boundary. Stage detail, first provider and migration scope remain open; revision authorization does not establish mock acceptance.
 - Blocker: none; user-owned design decisions remain open in the roadmap. Implementation kickoff is pending and no implementation is authorized.
 
 ## Done when
