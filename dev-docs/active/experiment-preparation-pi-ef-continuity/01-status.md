@@ -5,9 +5,9 @@
 
 ## Progress
 - State: done
-- Current phase: Phase5 complete. Exact410e9cac interpretation/tentative Claim accepted; original science Run0d908e99 reaches native Closure11846891/Packet/Claim/ready Dossier and fixed WritingEntryPacketdc4df17d, delivery hash19ff6df5. Native rows38.6000%,90.5000%,difference51.9000pp are source-verified and restart/replay-stable. Final capability-off candidate356b27c2 passed62 unchanged reads and505-test backend suite (426pass/79skip/0fail);main11a0498a passed12 native-PG and13 source/deferred tests/types/review. T-154f0b36ab6 closes original provider acceptance.
-- Next step: No in-scope implementation or paid operation remains. Use the fixed writing JSON/CSV and native owners for review/recovery; preserve accepted warnings and claim ceiling. A new research line needs its own source/design/preparation/budget decisions. Unified UI is separate.
-- Blocker: None within the accepted backend/API task. Manual Codex-assisted research preparation, partial planning sources, unknown rights/contamination and single-seed science limits remain explicit; generic model-driven research automation and UI were not accepted here.
+- Current phase: Phase5 plus quality/cleanup complete. Original accepted WritingEntryPacketdc4df17d/delivery19ff6df5 remains unchanged. Main26c8ab98 protects collection sources;T-1575004356e repairs optional actor-ID native replay;T-156ac410399 removes redundant bindings/export with identical semantic graphs. Main shared3/3,backend608/536pass/72skip/0fail,native PostgreSQL64/64 and workspace types pass. Paired named-local edb71bee preserves62 reads and disabled completed replays with zero new HF/LLM calls.
+- Next step: No in-scope implementation, verification or cleanup remains. Review/recover through the immutable writing JSON/CSV and native owners;new research lines must freeze their own sources,design,preparation and budgets. Unified UI remains separate.
+- Blocker: None within the accepted backend/API scope. Partial planning sources,unknown rights/contamination,single-seed science and manually prepared research provenance remain explicit;generic model-driven preparation and UI are not inferred.
 
 ## Done when
 - [x] A1: 已接受的 PI 设计、待检验 assertion、验证周期和具体 v2 WorkOrder 之间有经核对的来源与版本映射；人工设计与 LLM 提案均经过相同的接受边界。

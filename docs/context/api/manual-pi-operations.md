@@ -6,7 +6,7 @@ runtime contracts; it does not define another payload format or imply an LLM pro
 Exact request schemas remain the shared exports registered by
 [`paper-implementation-routes.ts`](../../../apps/backend/src/routes/paper-implementation-routes.ts).
 
-Verified against deployed candidate `356b27c2`; indexed registrations match main, and the six
+Verified against deployed candidate `edb71bee`; indexed registrations match main, and the six
 actual downstream requests validate against both source sets. Main additionally permits optional
 N7 Claim-boundary fields; that additive contract is not deployed by this candidate. All paths below
 are relative to `/paper-implementation/projects/{implementation_project_id}`. The caller must name
@@ -87,3 +87,7 @@ promise raw download URLs or independent per-asset body/readiness reads in this 
 completed writing/interpretation replays reuse their owners with continuity off; a new projection
 or interpretation requires its existing enabled/currentness/acceptance gates. Execution
 authorization GET is separately flag-gated and returns 409 when that capability is disabled.
+
+HF collection always seals applicable source manifests through its original owner,even when new
+scientific Result/validation intake is disabled. Diagnostic scopes remain non-scientific. Disabling
+that validation flag must preserve the ability to interpret already collected scientific output.

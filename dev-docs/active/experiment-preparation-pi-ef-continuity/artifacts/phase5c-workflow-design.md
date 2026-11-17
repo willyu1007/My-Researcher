@@ -81,7 +81,7 @@ CPU 诊断使用独立、轻量、已冻结的载荷，不把完整科学训练�
 | 有界解释及固定写作 | 实际输入/原生输出上限/当前价格/usage；一次发送；固定数字可反查封存输出，历史交付重放不变 | T-156 `llm-acceptance-cost-bound` / `integrated-hf-preparation-to-writing` |
 | 接口与材料一致 | 实际使用的 manual PI/HumanConfirmation/准备/交付入口、shared schema、API 文档及目标配置一致 | T-156 `manual-pi-api-contract-alignment`，A8 |
 
-离线故障测试、真实 HF 证据和历史拒绝覆盖分别标明。当前关闭能力候选的 51 项 GET 前后/重启一致，包含 27 HTTP 200 与 24 预期 422，不能写成 51 项成功业务读取；原科学本地准备窗口的 49 项恢复检查保持其原证据范围。科学整批资格失败时，门控可能正确工作，但完整端到端验收仍未关闭；如实记录失败及剩余项。
+离线故障测试、真实 HF 证据和历史拒绝覆盖分别标明。当前关闭能力候选的62项GET前后/重启一致，包含37个HTTP200、24个预期422和1个预期409，不能写成62项成功业务读取；原科学本地准备窗口的 49 项恢复检查保持其原证据范围。科学整批资格失败时，门控可能正确工作，但完整端到端验收仍未关闭；如实记录失败及剩余项。
 
 ## 交付和判定
 
@@ -93,7 +93,7 @@ CPU 诊断使用独立、轻量、已冻结的载荷，不把完整科学训练�
 
 固定写作包 dc4df17d / delivery hash19ff6df5 的三行分别为 38.6000%、90.5000%、差值51.9000个百分点。数字来自封存 observation 与已验证比较事实；接受 preview、协议、Run/Cell、Result/source 内容 hash 和生成规则逐项可追溯。原生 locator 为 result-manifest hash，不声称包含原 HF 下载 URL。五条模型 warning、空 assertion refs、false failure-accounting、partial/rights UNKNOWN/污染不明和单 seed 限制保持。
 
-最终 named-local 候选356b27c2 已恢复静止，后台及本轮能力关闭。独立重启后62项状态/内容相同（37×200、24×422、1×409），固定包/JSON/CSV及 completed replay 不新增调用。最终备份包含付费结果至交付；119表有界恢复与9项原生读取一致，owned shadow 已移除。候选 backend suite505项：426通过、79条件跳过、0失败；main当前来源完整写作持久化验收12/12，来源/义务13/13及类型/复核通过。
+当前 named-local 候选edb71bee 已恢复静止，后台及本轮能力关闭。质量修复保证关闭后续科学验证入口时仍封存收集来源；模板清理不改变语义图或hash。独立重启后62项状态/内容相同（37×200、24×422、1×409），固定包/JSON/CSV及 completed replay 不新增调用。最终备份包含付费结果至交付；原119表有界恢复与9项原生读取仍适用，owned shadow 已移除。候选 backend suite506项：427通过、79条件跳过、0失败；main backend608项：536通过、72条件跳过、0失败，原生PostgreSQL64/64（含写作12/12）、workspace类型及复核通过。
 
 全部六个 HF Job/预算 reservation 终结，HF账本累计$0.110192、active=0；一次解释reported$0.055436，含旧embedding累计应用LLM reported$0.06452027，另保留$0.15，未增加本次$3/$1上限。费用不是平台最终账单。
 
