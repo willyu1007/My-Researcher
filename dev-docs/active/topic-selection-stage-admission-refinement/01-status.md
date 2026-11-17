@@ -5,7 +5,7 @@ Align stage-appropriate topic-selection prompt/consumer/gate semantics while pre
 
 ## Progress
 - State: done
-- Current phase: Phase15 overall quality and task residue closure complete. Source repairs are committed at818ae862; independent re-review and final default/static checks pass. Controlled backend/API and A scope is closed; no deployment or archive.
+- Current phase: Phase15 and native actor-replay follow-up complete. Original source repairs818ae862 remain qualified;5004356e now preserves exact native CLI replay when Prisma normalizes omitted actor_id to null. The original failing PostgreSQL HTTP case and full64-case matrix pass;main backend608/536pass/72skip/0fail,shared3/3 and workspace types pass. No T-157 deployment or archive.
 - Next step: No in-scope quality or cleanup action remains. Future deployment/live qualification, desktop work or new PI confirmation support requires separately scoped work; T-155 owns scientific continuation.
 - Blocker: None in the reviewed scope. Native intake freeze, complete D7 approval and request/record reference scope defects are fixed, including empty-catalogue and Human record branches. A and PI independent_confirmation refusal remain. Foreign T-156/T-158 work is preserved.
 
