@@ -13,11 +13,14 @@
 | 开题及论文模型批准 | 用户对上一轮两个确认点回复“两点都没问题” | accepted | 2026-11-17，当前会话 | 接受论文下多会话共享论文阶段、开题范围及 F-002 归属，允许落开题检查点；未确认 D4–D7 或生产实施 |
 | 现行依赖与客户端验收归属 | resume T-158；重读 T-156/T-157 的 status、verification 与当前 HEAD | observed | My-Researcher `f5fc5c37`，2026-11-17 | T-156 的旧客户端项已撤出而未执行，当前是 API/固定交付验收；T-157 完成范围排除 UI。T-158 的 `first-client-path` / `lifecycle-and-tool-review` 负责新客户端验证，不能以领域测试代替 |
 | 开题确认后的治理核对 | 经 map dry-run 后应用 F-002 映射；scoped sync 先预览再应用；task lint、精确 ID 查询及 `git diff --check` | passed | 2026-11-17，`f5fc5c37` 上的 T-158 开题文档/投影候选 | 唯一有效 T-158，in-progress / F-002 / M-001，kickoff pending；项目图增量仅为本任务及派生视图，无运行时改动；D4–D7 及实际 UI 验证仍开放 |
+| 自动推进决定与 mock 授权 | 读取用户当前明确回复 | accepted | 2026-11-17，当前会话 | D4 已决定，授权先制作独立 mock；不代表接受 mock 或具体 t3code 复用路线 |
+| 五状态静态 mock | Chrome 实际加载本地 HTML，逐项切换状态，核对可见阶段与宽度；查看研究判断、写作材料和紧凑布局截图 | passed within artifact scope | `/Users/yurui/Desktop/html-communication/paper-workspace/index.html`；1560×1020、500×844；2026-11-17 | 五状态无横向溢出，论文与右侧阶段一致；原生 radio/details/select 可操作，实际命令按钮禁用；无脚本、无远程加载资源。仅示例数据，不证明后端接入、恢复或研究效果 |
+| Mock 可恢复产物与旧界面对照 | 检查单文件及稳定预览路径，查看本机监听/桌面预览可用性 | observed | 同一 HTML；`previews/research-review.png`、`previews/writing-materials.png` | 产物均在仓库外。当前只发现后端，未找到可截取的运行桌面/renderer，对照画面留空并在 HTML 标注；不是重绘的旧界面或通过的生产 UI 验收 |
 
 ## Outstanding verification
 
-- `alignment-review` — Phase 1，A1。开题范围、论文多会话关系及 F-002 归属已获接受；仍需对齐 agent 提交/推进边界、复用路线、阶段呈现及首发范围。Evidence: 用户明确回复与相应决策/场景记录；Condition: 后续 D4–D7 对齐；Owner: T-158。当前批准不等于 Phase 1 已关闭或实现已获授权。
-- `mock-and-reuse-review` — Phase 2，A2。证明代表性论文路径的布局与关键状态获得认可，并选择有据可查的 t3code 复用、首发 agent 与接口边界。Evidence: 仓库外静态 HTML、用户选择、固定参考基线与状态/操作 owner 核对；Condition: Phase 1 决策足以支撑 mock；Owner: 本任务。
+- `alignment-review` — Phase 1，A1。开题范围、论文多会话关系、自动推进边界及 F-002 归属已获接受；仍需对齐复用路线、阶段呈现及首发范围。Evidence: 用户明确回复与相应决策/场景记录；Condition: 后续 D5–D7 对齐；Owner: T-158。当前批准不等于 Phase 1 已关闭或实现已获授权。
+- `mock-and-reuse-review` — Phase 2，A2。证明代表性论文路径的布局与关键状态获得认可，并选择有据可查的 t3code 复用、首发 agent 与接口边界。Evidence: 仓库外静态 HTML、用户选择、固定参考基线与状态/操作 owner 核对；Condition: Phase 1 决策足以支撑该审阅；Owner: T-158。首版五状态 mock 已按用户许可提前制作供讨论，尚未获认可；旧运行界面的对照仍缺失。
 - `first-client-path` — Phase 3，A3/A5。证明首条论文会话路径在 shipping 配置实际客户端中能推进、停在人审、接受精确决定、继续及恢复，双层上下文正确，失败/歧义不重复执行。Evidence: 具名客户端/后端候选、构建/开关/角色/业务状态、实际路径记录与相关 focused checks；受控回复和真实模型效果分别标明。Condition: Phase 2 通过、实现及相应运行/构建已获授权；真实模型/费用部分另需既有或明确授权；Owner: 本任务。首次路径可用即执行，不推迟到迁移结束。
 - `lifecycle-and-tool-review` — Phase 4，A4/A5。证明新外壳的扩展阶段、必要辅助工具与既有 owner 的来源/currentness 和人工操作一致，换会话或重开不丢研究上下文。Evidence: 明确的覆盖清单及客户端恢复/来源检查；Condition: Phase 3 通过，相应领域与 T-156 后端/API 证据适用于接入版本；Owner: T-158。客户端交互由本任务验证，领域事实引用 `pi-writing-api-delivery` / `integrated-hf-preparation-to-writing`；旧 `pi-writing-client-walk` 已撤出而未执行，不作为仍等待或已通过的依赖。
 - `migration-and-product-boundary` — Phase 5，A6。证明已接受的旧入口退出范围、用户数据/配置恢复与回退可行，且打包依赖和未交付边界准确；相关检查/文档与实现一致。Evidence: 配对版本、能力/迁移覆盖、恢复结果及产品化边界审阅；Condition: Phase 4 完成、D7 确认目标范围及环境；Owner: 本任务。若后续选择实际部署环境，须在实施前新增该目标环境的部署确认项，不预造安装包或发布结论。

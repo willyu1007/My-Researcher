@@ -5,8 +5,8 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 1 — opening, F-002 placement and shared paper-stage/multiple-conversation model accepted; remaining product alignment ongoing
-- Next step: Align how far a conversational agent may advance work and submit proposals, then choose the t3code reuse route and representative HTML mock scope. The user accepted the opening and F-002 placement on 2026-11-17.
+- Current phase: Phase 1 — paper/conversation model and automatic advancement accepted; first five-state mock delivered for discussion
+- Next step: Review the standalone mock and choose the t3code reuse boundary: adopt its conversation shell/provider integration or rebuild those responsibilities in the current desktop. Stage detail, first provider and migration scope remain open.
 - Blocker: none; user-owned design decisions remain open in the roadmap. Implementation kickoff is pending and no implementation is authorized.
 
 ## Done when

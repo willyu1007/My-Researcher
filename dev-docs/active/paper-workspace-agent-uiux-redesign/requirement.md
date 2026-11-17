@@ -5,7 +5,7 @@
 - Owner / confirmer: 用户（研究者及产品开发者）。
 - Source documents: Claude 会话 `337ad8fa-a628-445d-9440-73467c4cc0b1`，标题“论文管理 UI/UX 重设计”，2026-10-21 22:12–22:33（Asia/Singapore）。原始记录：`/Volumes/DataDisk/Data/AI/claude/projects/-Volumes-DataDisk-Project-My-Researcher/337ad8fa-a628-445d-9440-73467c4cc0b1.jsonl`。
 - Recovery coverage: 已读完整用户讨论、两份调研回报及后续产品化答复；自动通知、重复回报和 Claude 建议不构成用户确认。
-- Latest user instruction: 2026-11-03 恢复会话、创建任务包并继续讨论对齐，明确双层上下文；2026-11-17 回复“两点都没问题”，接受论文下多会话共享阶段模型、开题范围及 F-002 归属。当前授权为任务记录、开题检查点与方案对齐。
+- Latest user instruction: 2026-11-03 恢复会话并明确双层上下文；2026-11-17 接受开题/归属与论文多会话模型，随后明确默认自动推进到下一个研究判断点、授权内不重复确认，并要求继续下一项对齐且先画 mock。当前开发授权为任务检查点、方案对齐与独立 mock。
 - Host plan input: none。原会话中的临时调研清单不是获批实施计划。
 
 ## Required outcome
@@ -21,6 +21,7 @@
 - [ ] R1: 左侧以论文组织多个会话；会话共享论文阶段状态，阶段变化不强制换会话。该模型于 2026-11-17 获接受；具体分组和排序待 mock 审阅，尚未实现。
 - [ ] R2: 中间主要区域为大模型交互；Codex、Cursor、Claude 等 CLI 是用户提出的接入方向，首发选择与接入顺序尚未确认。
 - [ ] R3: 右侧悬浮面板展示当前阶段、阶段状态和人在环路操作；细分粒度、常驻/展开行为待 mock 审阅。
+- [ ] R8: 用户给出目标后，agent 默认连续执行已授权流程到下一项需要用户作出的研究判断；已授权范围内不重复确认。该行为于 2026-11-17 获接受，尚未在产品中实现。
 
 ### agent 能找到论文材料及产品规则
 - Actor / caller: 研究者与其选择的 agent。
@@ -58,5 +59,5 @@
 
 ## Confirmation
 
-- [x] Outcome, scenarios, boundaries, and constraints are confirmed or their unresolved owners are explicit. 用户于 2026-11-17 接受开题范围、论文多会话共享阶段模型及 F-002 归属；D4–D7 的用户选择仍按 roadmap 保持 proposed，开题批准不代表已决定这些问题或授权实现。
+- [x] Outcome, scenarios, boundaries, and constraints are confirmed or their unresolved owners are explicit. 用户于 2026-11-17 接受开题范围、论文多会话共享阶段模型、自动推进边界及 F-002 归属；D5–D7 保持 proposed，mock 与具体实现路线尚待审阅，未获生产实施授权。
 - [x] The current goal and relevant acceptance references have been transferred to `01-status.md`.
