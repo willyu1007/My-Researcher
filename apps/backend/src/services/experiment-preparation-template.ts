@@ -17,7 +17,7 @@ import type { ExperimentFoundationV2CreateAssetDraftInput } from './experiment-f
 
 const directory = fileURLToPath(new URL('../../../../workloads/hf-ag-news-lora-canary/authority/', import.meta.url));
 const diagnosticDirectory = fileURLToPath(new URL('../../../../workloads/hf-jobs-roundtrip-diagnostic/authority/', import.meta.url));
-export const preparationAssetFiles = [
+const preparationAssetFiles = [
   ['data-policies.json', ['AG_NEWS_POLICY_REF']], ['datasets.json', ['TRAINING_DATASET_REF', 'EVALUATION_DATASET_REF']],
   ['metric.json', ['METRIC_REF']], ['benchmark.json', ['BENCHMARK_REF']], ['protocol.json', ['PROTOCOL_REF']],
 ] as const;
@@ -64,8 +64,6 @@ export function preparationTemplateBindings(intent: ExperimentPreparationIntent)
   }
   return { ...common,
     AG_NEWS_COMMIT: intent.materials.ag_news_commit, QWEN_COMMIT: intent.materials.qwen_commit,
-    CODE_COMMIT: intent.materials.code_commit, CODE_REPO_ID: intent.materials.code_repo_id,
-    IMAGE_REF: intent.materials.image_ref,
     AG_NEWS_TRAIN_CHECKSUM_MANIFEST: intent.materials.training_checksum_manifest,
     AG_NEWS_TEST_CHECKSUM_MANIFEST: intent.materials.evaluation_checksum_manifest,
   };
