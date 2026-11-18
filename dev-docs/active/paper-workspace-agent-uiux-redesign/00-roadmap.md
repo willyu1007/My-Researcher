@@ -15,7 +15,7 @@
 - `requirement.md` 保存恢复来源；本文件拥有当前路线和决策，`01-status.md` 拥有进度。
 - 非平凡 UI 先有获认可的独立 HTML mock；展示产物放在仓库外的 Desktop/html-communication 目录。
 - 当前 UI 的 consumed owner 为 `ui/styles/ui.css`；是否替换为参考外壳的样式体系须随复用路线决定，不能凭历史建议新增平行权威。
-- 用户于 2026-11-17 接受按最新 t3code 审阅建议继续修订 mock：浅深同构对照、中文文字层级、右侧面板与输入/通知组件收敛；这授权设计产物更新，不表示视觉稿或 D5 复用路线已获接受。
+- 用户于 2026-11-18 接受当前浅深五状态 mock 定稿，作为界面实现基线；AI 利用底座、论文上下文、前端状态与交互组件的技术边界继续对齐，D5 复用路线仍未决定。
 - 当前研究事实从领域 API/不可变材料恢复；对话、论文文件与产品源码各有用途。
 - 项目归属为 F-002 / M-001；用户于 2026-11-17 接受开题范围与该归属，不新增 Feature。
 
@@ -31,6 +31,7 @@
 | D6 阶段和辅助工具如何呈现 | 直接暴露节点最全但过密；按研究任务分组更易决策 | 建议用户任务层呈现选题、研究实施/实验、写作；按需展开细分阶段和证据。实验是否独立一层待确认 | proposed | 用户 | 用同一研究案例核对阶段、下一动作、工具入口与现行 API | 决定右侧密度和导航，不能把后端 POST 当只读状态接口 |
 | D7 迁移与产品化交付边界 | 一次替换风险大；按能力替换可逐步验证；可预留打包边界或把安装包纳入交付 | 建议先选一个完整交互切片，再扩展；写清旧入口退出条件和产品化约束。首发 provider、打包交付与切换时机未确认 | proposed | 用户 | 确认首发切片、旧能力清单、环境和产品化目标 | 约束后续阶段，避免全量写作/发布工程自动扩张 |
 | D8 Feature placement | 使用既有桌面能力归属 | F-002 / M-001 | decided | 用户 | 2026-11-17 对开题范围及 F-002 归属确认“两点都没问题” | 通过治理 map 命令应用既有 Feature 映射 |
+| D9 界面视觉与主要布局基线 | 以当前 mock 定稿，技术与数据映射继续细化 | 接受当前浅/深五状态 HTML 的论文会话布局、文字层级、配色及面板/输入区组件 | decided | 用户 | 2026-11-18 明确“可以先按照mock定稿” | A2 已接受；实现时核对定稿界面，具体工具权限、人工决定契约和生产路线继续对齐 |
 
 ### Assumptions
 
@@ -52,11 +53,11 @@
 
 ### Phase 1 — Recover and align the product model
 - Outcome: 用户认可的需求、场景、身份/权限边界、Feature 归属和首发范围。
-- Approach: 从已恢复会话出发，逐项区别用户意图和建议；先讨论论文/会话/阶段，再讨论执行边界与复用方式。
+- Approach: 从已恢复会话出发，逐项区别用户意图和建议；论文/会话模型与视觉已确认，继续对齐 AI 调用底座、论文上下文、前端状态与交互组件，再选择复用和首发范围。
 - Planned changes:
   1. 以本任务包保存可恢复的需求、未决问题、现行实现约束及路线。
   2. 将用户答案更新到单一决策表；已于 2026-11-17 确认开题、论文多会话模型和 Feature 归属，落对应开题检查点。
-  3. 选定代表案例与首发切片；按用户许可先做五状态 mock，并依据更新后的 t3code 修订为浅/深同构、可跟随系统及并排对照的草案。不据此关闭 Phase 1 或声称 Phase 2 已获接受。
+  3. 当前浅/深同构、可跟随系统及并排对照的五状态 mock 已获定稿认可；继续选定代表案例与首发切片。视觉接受不关闭 Phase 1 或整个 Phase 2。
 - Affected boundaries / entry points: 任务包及项目图；不改运行时。
 - Dependencies: 原始会话和当前领域/UI 权威；无外部服务要求。
 - Exit criteria: A1 的范围和关键决策经用户接受，开题可恢复。
@@ -66,7 +67,7 @@
 ### Phase 2 — Review the interface and choose the reuse route (provisional)
 - Outcome: 获认可的 HTML mock、选定复用路线及可执行的首条切片计划。
 - Approach: 以同一论文案例展示主要布局、运行/人审/错误恢复状态；为每个可见状态和动作定位现有 owner。
-- Planned changes: 生成仓库外 mock，比较实际需要的 t3code owner/依赖，确定首发 agent、工作区和旧入口保留边界。
+- Planned changes: 将已定稿的仓库外 mock 绑定到实际状态与操作 owner，比较实际需要的 t3code owner/依赖，确定首发 agent、工作区和旧入口保留边界。
 - Affected boundaries / entry points: 设计产物、会话/provider/领域接口边界。
 - Dependencies: Phase 1。
 - Exit criteria: A2 与首条切片设计获得接受，kickoff 和具体实现授权可据此单独审阅。
@@ -80,7 +81,7 @@
 - Affected boundaries / entry points: 已选外壳、provider adapter、领域 API 与安全上下文。
 - Dependencies: Phase 2；T-153 及对应 T-157 契约。
 - Exit criteria: A3、A5 在首条路径有对应证据。
-- Verification: `first-client-path`。
+- Verification: `first-client-path`、`finalized-ui-match`。
 - Recovery: 新入口可停用，保持原权威与已接受记录可读；不自动重放有歧义的执行。
 
 ### Phase 4 — Extend the paper lifecycle and auxiliary tools (provisional)

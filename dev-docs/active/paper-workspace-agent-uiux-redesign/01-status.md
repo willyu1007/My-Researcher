@@ -5,13 +5,13 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 1 — paper/conversation model and automatic advancement accepted; paired light/dark five-state mock revised from the updated t3code reference
-- Next step: Review the updated mock's light/dark appearance, Chinese typography and compact controls, then choose the t3code reuse boundary. Stage detail, first provider and migration scope remain open; revision authorization does not establish mock acceptance.
+- Current phase: Phase 1 — paper/conversation model, automatic advancement and the paired light/dark five-state mock accepted
+- Next step: Align how the conversational agent invokes existing research capabilities, how paper context is shared and restored, and how frontend state and interaction components consume those contracts; then settle reuse, first provider and migration scope.
 - Blocker: none; user-owned design decisions remain open in the roadmap. Implementation kickoff is pending and no implementation is authorized.
 
 ## Done when
 - [ ] A1: 已确认的需求、未确认建议、代表性使用场景及产品化边界清晰，并经用户接受；论文工作区与 My-Researcher 仓库两层上下文均有明确用途。
-- [ ] A2: 经用户接受的独立 HTML mock 展示按论文组织会话、主要对话区、阶段/人工操作面板及辅助工具入口，覆盖运行、等待人工、失败恢复和搁置等关键状态。
+- [x] A2: 经用户接受的独立 HTML mock 展示按论文组织会话、主要对话区、阶段/人工操作面板及辅助工具入口，覆盖运行、等待人工、失败恢复和搁置等关键状态。
 - [ ] A3: 选定的首个 agent 接入完成一条“讨论 → 授权内推进 → 人工决定 → 继续/恢复”的真实客户端路径，保留既有来源、重放与人工权限边界。
 - [ ] A4: 选题、论文实施、实验及写作材料交付在同一论文上下文中可发现和操作；阶段状态来自原有权威，辅助工具不丢失必要能力。
 - [ ] A5: 多会话、重开应用与中断后可重建当前阶段、待处理决定和材料来源；会话历史与文件不构成第二套研究状态权威。

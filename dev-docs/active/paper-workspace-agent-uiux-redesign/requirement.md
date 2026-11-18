@@ -5,7 +5,7 @@
 - Owner / confirmer: 用户（研究者及产品开发者）。
 - Source documents: Claude 会话 `337ad8fa-a628-445d-9440-73467c4cc0b1`，标题“论文管理 UI/UX 重设计”，2026-10-21 22:12–22:33（Asia/Singapore）。原始记录：`/Volumes/DataDisk/Data/AI/claude/projects/-Volumes-DataDisk-Project-My-Researcher/337ad8fa-a628-445d-9440-73467c4cc0b1.jsonl`。
 - Recovery coverage: 已读完整用户讨论、两份调研回报及后续产品化答复；自动通知、重复回报和 Claude 建议不构成用户确认。
-- Latest user instruction: 2026-11-03 恢复会话并明确双层上下文；2026-11-17 接受开题/归属、论文多会话模型及自动推进边界，允许先做 mock。在审阅更新后的 t3code 借鉴建议后回复“按照建议继续”，授权修订浅深对照、中文文字层级和面板/输入区组件。当前开发授权为任务检查点、方案对齐与独立 mock，未表示接受最终视觉或生产复用路线。
+- Latest user instruction: 2026-11-03 明确双层上下文；2026-11-17 接受开题/归属、论文多会话模型及自动推进边界并授权制作、修订 mock。2026-11-18 明确“可以先按照mock定稿”，继续讨论 AI 利用底座能力、论文上下文管理、前端与交互组件。当前授权为方案对齐、设计产物与任务检查点，生产复用及实施路线仍未决定。
 - Host plan input: none。原会话中的临时调研清单不是获批实施计划。
 
 ## Required outcome
@@ -18,9 +18,9 @@
 - Actor / caller: 研究者。
 - Trigger: 新建候选论文，或继续一篇已有论文。
 - Expected flow: 从左侧选择论文及其会话，在中间讨论和工作，右侧查看同一论文的当前阶段与可用操作。
-- [ ] R1: 左侧以论文组织多个会话；会话共享论文阶段状态，阶段变化不强制换会话。该模型于 2026-11-17 获接受；具体分组和排序待 mock 审阅，尚未实现。
+- [ ] R1: 左侧以论文组织多个会话；会话共享论文阶段状态，阶段变化不强制换会话。模型于 2026-11-17 获接受，布局于 2026-11-18 随 mock 定稿；持久化和运行时尚未实现。
 - [ ] R2: 中间主要区域为大模型交互；Codex、Cursor、Claude 等 CLI 是用户提出的接入方向，首发选择与接入顺序尚未确认。
-- [ ] R3: 右侧悬浮面板展示当前阶段、阶段状态和人在环路操作；细分粒度、常驻/展开行为待 mock 审阅。
+- [ ] R3: 右侧悬浮面板展示当前阶段、阶段状态和人在环路操作；视觉与布局已随 mock 定稿，具体阶段/操作契约继续对齐。
 - [ ] R8: 用户给出目标后，agent 默认连续执行已授权流程到下一项需要用户作出的研究判断；已授权范围内不重复确认。该行为于 2026-11-17 获接受，尚未在产品中实现。
 
 ### agent 能找到论文材料及产品规则
@@ -59,5 +59,5 @@
 
 ## Confirmation
 
-- [x] Outcome, scenarios, boundaries, and constraints are confirmed or their unresolved owners are explicit. 用户于 2026-11-17 接受开题范围、论文多会话共享阶段模型、自动推进边界及 F-002 归属；D5–D7 保持 proposed，mock 与具体实现路线尚待审阅，未获生产实施授权。
+- [x] Outcome, scenarios, boundaries, and constraints are confirmed or their unresolved owners are explicit. 用户已接受开题范围、论文多会话共享阶段模型、自动推进边界、F-002 归属及当前 mock；D5–D7 保持 proposed，核心技术契约和具体实施路线继续对齐。
 - [x] The current goal and relevant acceptance references have been transferred to `01-status.md`.
