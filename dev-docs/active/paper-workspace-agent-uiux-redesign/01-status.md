@@ -5,13 +5,13 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 1 — paper/conversation model, automatic advancement and the paired light/dark five-state mock accepted
-- Next step: Align how the conversational agent invokes existing research capabilities, how paper context is shared and restored, and how frontend state and interaction components consume those contracts; then settle reuse, first provider and migration scope.
-- Blocker: none; user-owned design decisions remain open in the roadmap. Implementation kickoff is pending and no implementation is authorized.
+- Current phase: Phase 1 — 论文多会话模型（D3）、自动推进（D4）、阶段与辅助工具架构（D6）及 10 状态双平台完善版 mock（D9）已对齐
+- Next step: 与用户讨论下一步实施规划：敲定 D5（复用路线：在现有 apps/desktop + apps/backend 内演进 vs 局部复用 t3code）、D7（首发切片、首发 provider、旧入口替代与 macOS/Windows 打包边界），随后进入 Phase 2 绑定 10 状态与三层进度树到既有领域 owner 与会话身份契约。
+- Blocker: none; D5 与 D7 两项用户级路线决策仍待确认。Implementation kickoff 保持 pending，尚未授权生产代码实现。
 
 ## Done when
 - [ ] A1: 已确认的需求、未确认建议、代表性使用场景及产品化边界清晰，并经用户接受；论文工作区与 My-Researcher 仓库两层上下文均有明确用途。
-- [x] A2: 经用户接受的独立 HTML mock 展示按论文组织会话、主要对话区、阶段/人工操作面板及辅助工具入口，覆盖运行、等待人工、失败恢复和搁置等关键状态。
+- [x] A2: 经用户接受的独立 HTML mock（2026-11-22 10 状态双平台完善版）展示按论文组织会话、极简对话与流内决策卡、可收起悬浮框（进度三段三层树 ｜ 实验 ｜ 材料）、精简侧栏入口及 macOS/Windows 适配，覆盖运行、人审、中断恢复、歧义中断、搁置、实验审批、材料查看与文献库等关键状态。
 - [ ] A3: 选定的首个 agent 接入完成一条“讨论 → 授权内推进 → 人工决定 → 继续/恢复”的真实客户端路径，保留既有来源、重放与人工权限边界。
 - [ ] A4: 选题、论文实施、实验及写作材料交付在同一论文上下文中可发现和操作；阶段状态来自原有权威，辅助工具不丢失必要能力。
 - [ ] A5: 多会话、重开应用与中断后可重建当前阶段、待处理决定和材料来源；会话历史与文件不构成第二套研究状态权威。
