@@ -5,13 +5,13 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 2 — 技术设计、全部 52 叶精确 owner 契约、安全边界与线级对齐 mock 候选稿（`b60b1578...` 及 10 张签收预览图）已于第 138 轮 `/codex-review`（`gpt-6.2-sol` `xhigh`）取得 **`CLEAN PASS — 0 blocking P1/P2 findings`**（零运行时代码改动）；仅待用户按 `AGENTS.md:29–31` 完成修订后 mock 视觉复核以关闭 `mock-and-reuse-review` / Phase 2 并决定是否授权 Phase 3 代码实施
-- Next step: 呈交 Phase 2 审查检查点、线级对齐候选稿 `b60b1578...` 与全部 10 张视觉签收预览图供用户确认：① 视觉签收 `b60b1578...`（勾选 A2、关闭 `mock-and-reuse-review` / Phase 2 并将 `Kickoff gate` 置 `ready`）；② 是否显式授权开启 Phase 3（`Authorized boundary: through phase 3`）。
-- Blocker: none; 当前授权边界为 `through phase 2`，Phase 3 生产代码实施待用户显式授权。
+- Current phase: Phase 3 — 首条完整会话闭环实施（双平台新外壳 + 选题端到端 + 文献库与快速加文献 + 论文侧栏状态管理）；Phase 2 已于 2026-11-24 经第 138 轮 `/codex-review`（`gpt-6.2-sol` `xhigh`）`CLEAN PASS` 及用户视觉签收定稿 mock（`9448f043...`）关闭，并已获显式授权进入 Phase 3（`Authorized boundary: through phase 3`）
+- Next step: 按 `00-roadmap.md` 与 `02-architecture.md` 推进 Phase 3 垂直子步 1（Prisma 9 张最小工作区关联/租约/账本/提案/事件/快照表及 `archivedAt`/索引迁移、混合存储护栏、单写者数据库租约、论文侧栏状态管理后端接口与只读投影基础）。
+- Blocker: none
 
 ## Done when
 - [x] A1: 已确认的需求、未确认建议、代表性使用场景及产品化边界清晰，并经用户接受；论文工作区与 My-Researcher 仓库两层上下文均有明确用途。
-- [ ] A2: 经用户接受的独立 HTML mock（2026-11-22 10 状态双平台完善版原布局基线 `0330cb17...` 已作为历史证据保留；当前线级契约对齐候选稿 `b60b1578...` 修订了 `s-review`〔含独立 `review_notes[]`〕 / `s-exp-approval` / `s-ambiguous` / `s-writing` / `s-quick-add` 与含 `s-recovery`/`s-park` 状态的窄屏状态栏表面，须经用户按 `AGENTS.md:29–31` 视觉复核批准后方可勾选）展示按论文组织会话、极简对话与流内决策卡、可收起悬浮框（进度三段三层树 ｜ 实验 ｜ 材料）、精简侧栏入口及 macOS/Windows 适配，覆盖运行、人审、中断恢复、歧义中断、搁置、实验审批、材料查看与文献库等关键状态。
+- [x] A2: 经用户接受的独立 HTML mock（2026-11-24 最终定稿 `/Users/yurui/Desktop/html-communication/paper-workspace-review/index.html` Panel B，SHA-256 `9448f043037069f443467f97349db84c6e1c9c749d24bb5f133f06f177fb5945`，与重建的当前实际桌面界面对照页 `50790e3f...` 并排核验；2026-11-18 初版 `577c31e0...` 保留在 Panel A 作历史对照）展示按论文组织会话、极简去嵌套单表面对话与流内决策卡、自然研究者中文文案、紧凑自适应用户气泡、可收起悬浮框（进度三段三层树 ｜ 实验 ｜ 材料）、精简侧栏入口与每篇论文 `···` 状态管理菜单及 macOS/Windows 适配，覆盖运行、人审、中断恢复、歧义中断、搁置、实验审批、材料查看与文献库等关键状态。
 - [ ] A3: 选定的首个 agent 接入完成一条“讨论 → 授权内推进 → 人工决定 → 继续/恢复”的真实客户端路径，保留既有来源、重放与人工权限边界。
 - [ ] A4: 选题、论文实施、实验及写作材料交付在同一论文上下文中可发现和操作；阶段状态来自原有权威，辅助工具不丢失必要能力。
 - [ ] A5: 多会话、重开应用与中断后可重建当前阶段、待处理决定和材料来源；会话历史与文件不构成第二套研究状态权威。

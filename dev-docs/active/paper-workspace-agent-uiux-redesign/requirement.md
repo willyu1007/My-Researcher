@@ -5,7 +5,7 @@
 - Owner / confirmer: 用户（研究者及产品开发者）。
 - Source documents: Claude 会话 `337ad8fa-a628-445d-9440-73467c4cc0b1`，标题“论文管理 UI/UX 重设计”，2026-10-21 22:12–22:33（Asia/Singapore）。原始记录：`/Volumes/DataDisk/Data/AI/claude/projects/-Volumes-DataDisk-Project-My-Researcher/337ad8fa-a628-445d-9440-73467c4cc0b1.jsonl`。
 - Recovery coverage: 已读完整用户讨论、两份调研回报及后续产品化答复；自动通知、重复回报和 Claude 建议不构成用户确认。
-- Latest user instruction: 2026-11-03 明确双层上下文；2026-11-17 接受开题/归属、论文多会话模型及自动推进边界并授权制作、修订 mock；2026-11-18 接受五状态视觉初版基线；2026-11-22 接受 10 状态双平台完善版 mock 并落独立检查点（`9972676a`），同意 D5/D7 并授权至 Phase 2 与 `/codex-review` 审查；随后针对审查发现的两项 mock-后端契约偏差确认 D10/D11 均按方案 A 修订 mock（当前线级对齐候选稿 `b60b1578...` 待终轮审查后一并呈交用户视觉复核）。Phase 3 生产代码实施尚未授权。
+- Latest user instruction: 2026-11-03 明确双层上下文；2026-11-17 接受开题/归属、论文多会话模型及自动推进边界并授权制作、修订 mock；2026-11-18 接受五状态视觉初版基线；2026-11-22 接受 10 状态双平台完善版 mock 并落独立检查点（`9972676a`），同意 D5/D7 并授权至 Phase 2 与 `/codex-review` 审查；随后确认 D10/D11 方案 A 契约对齐；2026-11-23–24 审阅当前实际桌面界面对照 HTML（`50790e3f...`）及完善版 mock 去嵌套扁平化、内置卡片文案去黑话、气泡自适应宽度、去短哈希与侧栏论文 `···` 状态管理菜单修订版（`9448f043...`），正式确认按更新后的 mock 推进、同步任务文档并授权进入 Phase 3。
 - Host plan input: none。原会话中的临时调研清单不是获批实施计划。
 
 ## Required outcome
@@ -60,5 +60,5 @@
 
 ## Confirmation
 
-- [x] Outcome, scenarios, boundaries, and constraints are confirmed or their unresolved owners are explicit. D1–D11 全部已于 2026-11-22 获用户确认，当前授权推进至 Phase 2 收口与终轮 `/codex-review` 复审。
+- [x] Outcome, scenarios, boundaries, and constraints are confirmed or their unresolved owners are explicit. D1–D12 全部已获用户确认（含 2026-11-24 定稿 mock `9448f043...` 视觉签收与论文侧栏状态管理边界），当前授权边界为 `through phase 3`。
 - [x] The current goal and relevant acceptance references have been transferred to `01-status.md`.
