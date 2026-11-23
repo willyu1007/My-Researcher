@@ -37,6 +37,7 @@ const groups = {
       'services/topic-selection-v1a-prisma.e2e.test.ts',
       'services/experiment-foundation-lit0204-protocol-import-service.relational.integration.test.ts',
       'services/topic-selection-research-arena-calibration-service.relational.integration.test.ts',
+      'repositories/prisma/prisma-paper-workspace-repository.integration.test.ts',
     ],
   },
   t153_p5: {
@@ -84,6 +85,7 @@ const flags = [
   'EXPERIMENT_FOUNDATION_LIT0204_IMPORT_RELATIONAL_PRISMA',
   'TOPIC_SELECTION_RESEARCH_ARENA_CALIBRATION_PRISMA',
   'TOPIC_SELECTION_CODEX_ATTEMPT_PRISMA', 'RUN_LITERATURE_PIPELINE_LOCK_E2E', 'RUN_TOPIC_SELECTION_V1A_PRISMA_E2E',
+  'RUN_PAPER_WORKSPACE_PRISMA_TEST',
 ];
 const nonce = randomBytes(32).toString('hex');
 const password = randomBytes(24).toString('hex');

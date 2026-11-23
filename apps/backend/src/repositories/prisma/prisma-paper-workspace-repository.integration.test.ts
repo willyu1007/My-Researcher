@@ -9,11 +9,19 @@ import {
 } from './writer-lease.js';
 
 const databaseUrl = process.env.DATABASE_URL;
-const describePg = databaseUrl ? describe : describe.skip;
+const RUN_PAPER_WORKSPACE_PRISMA_TEST =
+  process.env.RUN_PAPER_WORKSPACE_PRISMA_TEST === '1' && Boolean(databaseUrl);
 
-describePg('PrismaPaperWorkspaceRepository & PostgresWriterLeaseManager (PostgreSQL)', () => {
-  const prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
-  const createdWorkspaceIds: string[] = [];
+describe(
+  'PrismaPaperWorkspaceRepository & PostgresWriterLeaseManager (PostgreSQL)',
+  {
+    skip: RUN_PAPER_WORKSPACE_PRISMA_TEST
+      ? false
+      : 'set RUN_PAPER_WORKSPACE_PRISMA_TEST=1 with DATABASE_URL to run',
+  },
+  () => {
+    const prisma = new PrismaClient({ datasources: { db: { url: databaseUrl } } });
+    const createdWorkspaceIds: string[] = [];
 
   after(async () => {
     for (const id of createdWorkspaceIds) {
