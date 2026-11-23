@@ -11,7 +11,7 @@ import net from 'node:net';
 import path from 'node:path';
 import process from 'node:process';
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   normalizeLoopbackHost,
   resolveRuntimeDir,
@@ -189,7 +189,7 @@ function resolveTscJs() {
 
 function resolveTsxImport() {
   const backendTsx = path.join(repoRoot, 'apps', 'backend', 'node_modules', 'tsx', 'dist', 'loader.mjs');
-  if (fs.existsSync(backendTsx)) return backendTsx;
+  if (fs.existsSync(backendTsx)) return pathToFileURL(backendTsx).href;
   return 'tsx';
 }
 

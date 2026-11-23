@@ -89,6 +89,7 @@ import {
 } from './modules/experiment-foundation/constants';
 import type { ExperimentFoundationPanelKey } from './modules/experiment-foundation/types';
 import { LiteratureWorkspace } from './literature/LiteratureWorkspace';
+import { PaperWorkspaceShell } from './paper-workspace/PaperWorkspaceShell';
 import { useOverviewController } from './literature/overview/useOverviewController';
 import { useOverviewActionsController } from './literature/overview/useOverviewActionsController';
 import { useMetadataIntakeController } from './literature/intake/useMetadataIntakeController';
@@ -143,7 +144,26 @@ const initialTitleCardSubTabs: TitleCardSubTabState = {
   v1c: 'gate-check',
 };
 
+const WORKSPACE_SHELL_MODE_STORAGE_KEY = 'morethan.workspaceShellMode';
+type WorkspaceShellMode = 'paper_workspace' | 'legacy_modules';
+
+function readStoredWorkspaceShellMode(): WorkspaceShellMode {
+  if (typeof window === 'undefined') return 'paper_workspace';
+  try {
+    const raw = window.localStorage.getItem(WORKSPACE_SHELL_MODE_STORAGE_KEY);
+    return raw === 'legacy_modules' ? 'legacy_modules' : 'paper_workspace';
+  } catch {
+    return 'paper_workspace';
+  }
+}
+
 export function App({ initialThemeMode }: AppProps) {
+  const [workspaceShellMode, setWorkspaceShellMode] = useState<WorkspaceShellMode>(() =>
+    readStoredWorkspaceShellMode(),
+  );
+  const [desktopPlatform, setDesktopPlatform] = useState<NodeJS.Platform>(() =>
+    detectMacDesktopFromNavigator() ? 'darwin' : 'win32',
+  );
   const [activeModule, setActiveModule] = useState<string>(initialModule);
   const [isSidebarCollapsed, setIsSidebarCollapsed] = useState<boolean>(false);
   const [isMacDesktop, setIsMacDesktop] = useState<boolean>(() => detectMacDesktopFromNavigator());
@@ -283,6 +303,7 @@ export function App({ initialThemeMode }: AppProps) {
       .then((meta) => {
         if (!unmounted) {
           setIsMacDesktop(meta.platform === 'darwin');
+          setDesktopPlatform(meta.platform);
         }
       })
       .catch(() => {
@@ -313,7 +334,12 @@ export function App({ initialThemeMode }: AppProps) {
   }, [themeMode]);
 
   useEffect(() => {
-    applyTheme(resolveTheme(themeMode, systemPrefersDark));
+    const resolved = resolveTheme(themeMode, systemPrefersDark);
+    applyTheme(resolved);
+    void window.desktopApi?.setWindowTheme?.({
+      mode: themeMode,
+      resolvedTheme: resolved.endsWith('.dark') ? 'dark' : 'light',
+    });
 
     if (typeof window === 'undefined') {
       return;
@@ -325,6 +351,15 @@ export function App({ initialThemeMode }: AppProps) {
       // Ignore storage write failures and keep runtime state.
     }
   }, [themeMode, systemPrefersDark]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.localStorage.setItem(WORKSPACE_SHELL_MODE_STORAGE_KEY, workspaceShellMode);
+    } catch {
+      // Ignore storage write failures
+    }
+  }, [workspaceShellMode]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -1218,6 +1253,24 @@ export function App({ initialThemeMode }: AppProps) {
     onSubmitReleaseReview: governancePanelController.handleSubmitReleaseReview,
   };
 
+  if (workspaceShellMode === 'paper_workspace') {
+    return (
+      <PaperWorkspaceShell
+        platform={desktopPlatform}
+        themeMode={themeMode}
+        onChangeThemeMode={setThemeMode}
+        onSwitchToLegacyShell={(initialTab) => {
+          if (initialTab === 'literature') {
+            setActiveModule('literature');
+          } else if (initialTab === 'experiment_foundation') {
+            setActiveModule('experiment-foundation');
+          }
+          setWorkspaceShellMode('legacy_modules');
+        }}
+      />
+    );
+  }
+
   return (
     <div
       data-ui="page"
@@ -1231,6 +1284,15 @@ export function App({ initialThemeMode }: AppProps) {
               : 'desktop-shell is-sidebar-expanded')
       }
     >
+      <div className="pw-legacy-return-bar">
+        <button
+          type="button"
+          className="pw-btn primary"
+          onClick={() => setWorkspaceShellMode('paper_workspace')}
+        >
+          返回论文研究工作台
+        </button>
+      </div>
       <Topbar
         activeModule={activeModule}
         isSidebarCollapsed={isSidebarCollapsed}

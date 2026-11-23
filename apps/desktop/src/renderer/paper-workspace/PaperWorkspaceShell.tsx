@@ -1,0 +1,703 @@
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import type {
+  PaperWorkspaceAutonomyMode,
+  PaperWorkspaceListItem,
+  PaperWorkspaceMaterialDiffResponse,
+  PaperWorkspaceMaterialEntry,
+  PaperWorkspaceProjection,
+  PaperWorkspaceProvider,
+  PaperWorkspaceThreadSnapshot,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
+import type { ThemeMode } from '../theme';
+import { paperWorkspaceApi } from './paper-workspace-api';
+import {
+  PaperWorkspaceSidebar,
+  type SidebarActiveSurface,
+} from './PaperWorkspaceSidebar';
+import { PaperWorkspaceRightPanel } from './PaperWorkspaceRightPanel';
+import { InlineDecisionCards } from './InlineDecisionCards';
+import { QuickAddLiteratureModal } from './QuickAddLiteratureModal';
+import { WorkspaceLiteratureView } from './WorkspaceLiteratureView';
+import {
+  AdoptPaperModal,
+  ConfirmDeletePaperModal,
+  NewPaperModal,
+  RenamePaperModal,
+} from './WorkspaceModals';
+
+function renderInlineMarkdown(text: string): ReactNode[] {
+  const tokens = text.split(/(\*\*[^*\n]+\*\*|`[^`\n]+`)/g);
+  return tokens.map((token, idx) => {
+    if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
+      return <strong key={idx}>{token.slice(2, -2)}</strong>;
+    }
+    if (token.startsWith('`') && token.endsWith('`') && token.length > 2) {
+      return <code key={idx}>{token.slice(1, -1)}</code>;
+    }
+    return <Fragment key={idx}>{token}</Fragment>;
+  });
+}
+
+function renderAssistantMarkdown(markdown: string): ReactNode {
+  const blocks = markdown.trim().split(/\n{2,}/);
+  return blocks.map((block, bIdx) => {
+    const lines = block.split('\n');
+    const isList = lines.length > 0 && lines.every((line) => /^\s*[-*]\s+/.test(line));
+    if (isList) {
+      return (
+        <ul className="pw-md-list" key={bIdx}>
+          {lines.map((line, lIdx) => (
+            <li key={lIdx}>{renderInlineMarkdown(line.replace(/^\s*[-*]\s+/, ''))}</li>
+          ))}
+        </ul>
+      );
+    }
+    return (
+      <p className="pw-md-p" key={bIdx}>
+        {lines.map((line, lIdx) => (
+          <Fragment key={lIdx}>
+            {lIdx > 0 && <br />}
+            {renderInlineMarkdown(line)}
+          </Fragment>
+        ))}
+      </p>
+    );
+  });
+}
+
+export interface PaperWorkspaceShellProps {
+  platform: NodeJS.Platform;
+  themeMode: ThemeMode;
+  onChangeThemeMode: (mode: ThemeMode) => void;
+  onSwitchToLegacyShell: (initialTab?: 'literature' | 'experiment_foundation') => void;
+}
+
+export function PaperWorkspaceShell({
+  platform,
+  themeMode,
+  onChangeThemeMode,
+  onSwitchToLegacyShell,
+}: PaperWorkspaceShellProps) {
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [activeSurface, setActiveSurface] = useState<SidebarActiveSurface>('chat');
+
+  const [workspaces, setWorkspaces] = useState<PaperWorkspaceListItem[]>([]);
+  const [selectedWorkspaceId, setSelectedWorkspaceId] = useState<string | null>(null);
+  const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+  const [snapshot, setSnapshot] = useState<PaperWorkspaceThreadSnapshot | null>(null);
+  const [projection, setProjection] = useState<PaperWorkspaceProjection | null>(null);
+  const [materials, setMaterials] = useState<PaperWorkspaceMaterialEntry[]>([]);
+  const [selectedDiff, setSelectedDiff] = useState<PaperWorkspaceMaterialDiffResponse | null>(null);
+  const [loadingDiff, setLoadingDiff] = useState(false);
+  const [bannerError, setBannerError] = useState<string | null>(null);
+
+  // Composer state
+  const [composerText, setComposerText] = useState('');
+  const [provider, setProvider] = useState<PaperWorkspaceProvider>('codex');
+  const [autonomyMode, setAutonomyMode] =
+    useState<PaperWorkspaceAutonomyMode>('stop_at_human_gates');
+  const [sendingTurn, setSendingTurn] = useState(false);
+  const [streamingText, setStreamingText] = useState('');
+
+  // Modals
+  const [newPaperOpen, setNewPaperOpen] = useState(false);
+  const [adoptPaperOpen, setAdoptPaperOpen] = useState(false);
+  const [quickAddLitOpen, setQuickAddLitOpen] = useState(false);
+  const [renameTarget, setRenameTarget] = useState<PaperWorkspaceListItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<PaperWorkspaceListItem | null>(null);
+  const [branchSource, setBranchSource] = useState<PaperWorkspaceListItem | null>(null);
+  const [litRefreshSignal, setLitRefreshSignal] = useState(0);
+
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const selectedWorkspaceIdRef = useRef<string | null>(selectedWorkspaceId);
+  selectedWorkspaceIdRef.current = selectedWorkspaceId;
+
+  const activeListItem = useMemo(
+    () => workspaces.find((w) => w.workspace.id === selectedWorkspaceId) ?? null,
+    [workspaces, selectedWorkspaceId],
+  );
+  const activeWorkspace = activeListItem?.workspace ?? snapshot?.workspace ?? null;
+
+  const refreshWorkspaceList = useCallback(async () => {
+    try {
+      const res = await paperWorkspaceApi.listWorkspaces(false);
+      setWorkspaces(res.items);
+      setBannerError(null);
+      const currentId = selectedWorkspaceIdRef.current;
+      const stillPresent = currentId
+        ? res.items.some((item) => item.workspace.id === currentId)
+        : false;
+      if (!stillPresent) {
+        const next =
+          res.items.find((item) => item.workspace.shelf_status === 'active') ?? res.items[0] ?? null;
+        setSelectedWorkspaceId(next ? next.workspace.id : null);
+        setSelectedThreadId(
+          next ? (next.workspace.last_active_thread_id ?? next.threads[0]?.id ?? null) : null,
+        );
+      }
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  const refreshActiveWorkspaceDetails = useCallback(
+    async (wsId: string | null, thId: string | null) => {
+      if (!wsId) {
+        setSnapshot(null);
+        setProjection(null);
+        setMaterials([]);
+        return;
+      }
+      try {
+        const [proj, mat] = await Promise.all([
+          paperWorkspaceApi.getProjection(wsId),
+          paperWorkspaceApi.listMaterials(wsId),
+        ]);
+        setProjection(proj);
+        setMaterials(mat.entries);
+
+        if (thId) {
+          const snap = await paperWorkspaceApi.getThreadSnapshot(wsId, thId);
+          setSnapshot(snap);
+          setProvider(snap.thread.provider);
+          setAutonomyMode(snap.thread.autonomy_mode);
+          setStreamingText(
+            snap.active_run?.run_status === 'running' ? snap.active_run.partial_assistant_text : '',
+          );
+        } else {
+          setSnapshot(null);
+        }
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    void refreshWorkspaceList();
+  }, [refreshWorkspaceList]);
+
+  useEffect(() => {
+    void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+    setSelectedDiff(null);
+  }, [selectedWorkspaceId, selectedThreadId, refreshActiveWorkspaceDetails]);
+
+  // Live SSE subscription (via Electron main-process bridge or browser EventSource fallback)
+  useEffect(() => {
+    if (!selectedWorkspaceId || !selectedThreadId || !snapshot) return;
+
+    const afterSeq = snapshot.snapshot_seq;
+    const handleEvent = (eventType: string, data: unknown) => {
+      if (eventType === 'reset_required') {
+        void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+        return;
+      }
+      if (eventType === 'assistant_delta' && data && typeof data === 'object') {
+        const payload = (data as { payload?: { delta?: string } }).payload;
+        if (typeof payload?.delta === 'string') {
+          setStreamingText((prev) => prev + payload.delta);
+        }
+      } else if (
+        eventType === 'turn_completed'
+        || eventType === 'turn_failed'
+        || eventType === 'turn_cancelled'
+        || eventType === 'turn_interrupted'
+        || eventType === 'proposal_approved'
+        || eventType === 'proposal_rejected'
+        || eventType === 'workspace_file_written'
+      ) {
+        setStreamingText('');
+        void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+        void refreshWorkspaceList();
+      }
+    };
+
+    if (window.desktopApi?.subscribeThreadEvents) {
+      return window.desktopApi.subscribeThreadEvents(
+        { workspaceId: selectedWorkspaceId, threadId: selectedThreadId, afterSeq },
+        (evt) => handleEvent(evt.eventType, evt.data),
+      );
+    }
+
+    if (typeof EventSource !== 'undefined') {
+      const url = `/paper-workspaces/${encodeURIComponent(selectedWorkspaceId)}/threads/${encodeURIComponent(selectedThreadId)}/events?after_seq=${afterSeq}`;
+      const es = new EventSource(url);
+      const eventTypes = [
+        'reset_required',
+        'assistant_delta',
+        'turn_completed',
+        'turn_failed',
+        'turn_cancelled',
+        'turn_interrupted',
+        'proposal_approved',
+        'proposal_rejected',
+        'workspace_file_written',
+      ];
+      eventTypes.forEach((type) => {
+        es.addEventListener(type, (msgEvent) => {
+          try {
+            handleEvent(type, JSON.parse((msgEvent as MessageEvent).data));
+          } catch {
+            handleEvent(type, null);
+          }
+        });
+      });
+      return () => es.close();
+    }
+    return undefined;
+  }, [
+    selectedWorkspaceId,
+    selectedThreadId,
+    snapshot?.snapshot_seq,
+    refreshActiveWorkspaceDetails,
+    refreshWorkspaceList,
+  ]);
+
+  // Auto-scroll chat stream when new messages arrive
+  useEffect(() => {
+    const el = chatScrollRef.current;
+    if (el) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [snapshot?.messages.length, streamingText]);
+
+  const handleSendTurn = async () => {
+    const text = composerText.trim();
+    if (!text || !selectedWorkspaceId || !selectedThreadId || sendingTurn) return;
+    setSendingTurn(true);
+    setBannerError(null);
+    setComposerText('');
+    setStreamingText('');
+    try {
+      await paperWorkspaceApi.startTurn(selectedWorkspaceId, selectedThreadId, {
+        content_markdown: text,
+        provider,
+        autonomy_mode: autonomyMode,
+      });
+      await refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+      await refreshWorkspaceList();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSendingTurn(false);
+    }
+  };
+
+  const handleInterrupt = async () => {
+    if (!selectedWorkspaceId || !selectedThreadId) return;
+    try {
+      await paperWorkspaceApi.interruptThread(selectedWorkspaceId, selectedThreadId);
+      await refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleCreatePaper = async (input: {
+    display_title: string;
+    workspace_dir: string;
+    brief: string;
+  }) => {
+    const created = await paperWorkspaceApi.createWorkspace(input);
+    await refreshWorkspaceList();
+    setSelectedWorkspaceId(created.workspace.id);
+    setSelectedThreadId(created.thread.id);
+    setActiveSurface('chat');
+  };
+
+  const handleBranchDirection = async (input: {
+    display_title: string;
+    workspace_dir: string;
+    brief: string;
+  }) => {
+    if (!branchSource) return;
+    const created = await paperWorkspaceApi.branchNewDirection(branchSource.workspace.id, input);
+    await refreshWorkspaceList();
+    setSelectedWorkspaceId(created.workspace.id);
+    setSelectedThreadId(created.thread.id);
+    setActiveSurface('chat');
+  };
+
+  const handleSelectMaterial = async (relPath: string) => {
+    if (!selectedWorkspaceId) return;
+    setLoadingDiff(true);
+    try {
+      const diff = await paperWorkspaceApi.getMaterialDiff(selectedWorkspaceId, relPath);
+      setSelectedDiff(diff);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingDiff(false);
+    }
+  };
+
+  const isRunning = sendingTurn || snapshot?.active_run?.run_status === 'running';
+
+  return (
+    <div className="pw-shell" data-platform={platform}>
+      <PaperWorkspaceSidebar
+        collapsed={sidebarCollapsed}
+        onToggleCollapse={() => setSidebarCollapsed((prev) => !prev)}
+        items={workspaces}
+        selectedWorkspaceId={selectedWorkspaceId}
+        selectedThreadId={selectedThreadId}
+        activeSurface={activeSurface}
+        themeMode={themeMode}
+        onChangeThemeMode={onChangeThemeMode}
+        onSelectWorkspaceThread={(wsId, thId) => {
+          setSelectedWorkspaceId(wsId);
+          setSelectedThreadId(thId);
+          setActiveSurface('chat');
+        }}
+        onCreateThread={async (wsId) => {
+          try {
+            const created = await paperWorkspaceApi.createThread(wsId, {});
+            await refreshWorkspaceList();
+            setSelectedWorkspaceId(wsId);
+            setSelectedThreadId(created.thread.id);
+            setActiveSurface('chat');
+          } catch (err) {
+            setBannerError(err instanceof Error ? err.message : String(err));
+          }
+        }}
+        onOpenNewPaperModal={() => setNewPaperOpen(true)}
+        onOpenAdoptPaperModal={() => setAdoptPaperOpen(true)}
+        onOpenLiteratureView={() => setActiveSurface('literature')}
+        onOpenQuickAddLiterature={() => setQuickAddLitOpen(true)}
+        onOpenExperimentFoundation={() => onSwitchToLegacyShell('experiment_foundation')}
+        onSwitchToLegacyShell={() => onSwitchToLegacyShell()}
+        onRequestRename={(item) => setRenameTarget(item)}
+        onParkWorkspace={async (item) => {
+          await paperWorkspaceApi.updateWorkspace(item.workspace.id, { shelf_status: 'parked' });
+          await refreshWorkspaceList();
+          if (item.workspace.id === selectedWorkspaceId) {
+            await refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+          }
+        }}
+        onReactivateWorkspace={async (item) => {
+          await paperWorkspaceApi.updateWorkspace(item.workspace.id, { shelf_status: 'active' });
+          await refreshWorkspaceList();
+          if (item.workspace.id === selectedWorkspaceId) {
+            await refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+          }
+        }}
+        onArchiveHideWorkspace={async (item) => {
+          await paperWorkspaceApi.updateWorkspace(item.workspace.id, { archived: true });
+          if (item.workspace.id === selectedWorkspaceId) {
+            setSelectedWorkspaceId(null);
+            setSelectedThreadId(null);
+          }
+          await refreshWorkspaceList();
+        }}
+        onRequestDeleteWorkspace={(item) => setDeleteTarget(item)}
+        onRequestBranchDirection={(item) => setBranchSource(item)}
+      />
+
+      <main className={`pw-main${rightPanelOpen && activeSurface === 'chat' ? ' panel-open' : ''}`}>
+        <header className="pw-topbar">
+          <div className="pw-topbar-left">
+            {sidebarCollapsed && (
+              <button
+                type="button"
+                className="pw-icon-btn"
+                title="展开侧栏"
+                aria-label="展开侧栏"
+                onClick={() => setSidebarCollapsed(false)}
+              >
+                ◧
+              </button>
+            )}
+            <span className="pw-topbar-title">
+              {activeSurface === 'literature'
+                ? '文献库'
+                : activeWorkspace?.display_title ?? '论文研究工作台'}
+            </span>
+            {activeSurface === 'chat' && snapshot?.thread && (
+              <span className="pw-topbar-thread">/ {snapshot.thread.title}</span>
+            )}
+          </div>
+
+          <div className="pw-topbar-right">
+            {activeSurface === 'chat' && projection && (
+              <button
+                type="button"
+                className="pw-status-pill"
+                onClick={() => setRightPanelOpen((prev) => !prev)}
+                aria-expanded={rightPanelOpen}
+              >
+                <span
+                  className={`pw-dot${
+                    projection.active_gate.gate_kind === 'ambiguous_command_reconcile'
+                    || projection.shelf_status === 'rejected'
+                      ? ' danger'
+                      : projection.active_gate.gate_kind !== 'none'
+                        ? ' warm'
+                        : projection.shelf_status === 'parked'
+                          ? ' muted'
+                          : ' green'
+                  }`}
+                />
+                <span>{projection.status_badge}</span>
+                <span className="pw-num">
+                  {projection.completed_leaf_count}/{projection.total_leaf_count}
+                </span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Compact <=930px stage bar (auto-shown when right panel hides) */}
+        {activeSurface === 'chat' && projection && (
+          <details className="pw-compact-bar">
+            <summary>
+              <strong>{projection.current_stage_label}</strong> · {projection.status_badge}（
+              <span className="pw-num">
+                {projection.completed_leaf_count}/{projection.total_leaf_count}
+              </span>
+              ）
+            </summary>
+            <div className="pw-decision-sub">下一停顿点：{projection.next_stop_label}</div>
+          </details>
+        )}
+
+        {bannerError && (
+          <div className="pw-decision-callout danger" role="alert">
+            {bannerError}
+          </div>
+        )}
+
+        {activeSurface === 'literature' ? (
+          <WorkspaceLiteratureView
+            activeWorkspace={activeWorkspace}
+            refreshSignal={litRefreshSignal}
+            onOpenQuickAdd={() => setQuickAddLitOpen(true)}
+            onOpenFullLegacyLiterature={() => onSwitchToLegacyShell('literature')}
+          />
+        ) : !activeWorkspace ? (
+          <div className="pw-empty-state">
+            <h2>以论文为中心推进你的研究</h2>
+            <p>
+              新建一篇论文工作区，或纳管数据库中已有的选题卡 / 晋升桥接 / 论文项目，以对话方式完成选题、实验与写作材料沉淀。
+            </p>
+            <div className="pw-action-row">
+              <button
+                type="button"
+                className="pw-btn primary"
+                onClick={() => setNewPaperOpen(true)}
+              >
+                ＋ 新建论文
+              </button>
+              <button
+                type="button"
+                className="pw-btn"
+                onClick={() => setAdoptPaperOpen(true)}
+              >
+                纳管存量论文
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="pw-canvas-wrap">
+            <div className="pw-chat-scroll pw-scroll" ref={chatScrollRef}>
+              <div className="pw-chat-inner">
+                {snapshot?.messages.length === 0 && !streamingText && (
+                  <div className="pw-assistant-turn">
+                    <div className="pw-assistant-body">
+                      已进入论文「<strong>{activeWorkspace.display_title}</strong>」的研究会话。你可以直接描述当前研究想法、让我比较候选问题，或起草工作区材料文件。
+                    </div>
+                  </div>
+                )}
+
+                {snapshot?.messages.map((msg) =>
+                  msg.role === 'user' ? (
+                    <div className="pw-user-row" key={msg.id}>
+                      <div className="pw-user-message">{msg.content_markdown}</div>
+                    </div>
+                  ) : (
+                    <section className="pw-assistant-turn" key={msg.id}>
+                      {msg.orchestrator_trace && msg.orchestrator_trace.length > 0 && (
+                        <details className="pw-trace-fold">
+                          <summary>
+                            <span>✓ 已完成 {msg.orchestrator_trace.length} 步研究核查 ▸</span>
+                          </summary>
+                          <div className="pw-trace-body">
+                            {msg.orchestrator_trace.map((step) => (
+                              <div className="pw-trace-line" key={step.id}>
+                                <span>{step.label}</span>
+                                <span>{step.detail ?? ''}</span>
+                              </div>
+                            ))}
+                          </div>
+                        </details>
+                      )}
+                      <div className="pw-assistant-body">
+                        {renderAssistantMarkdown(msg.content_markdown)}
+                      </div>
+                    </section>
+                  ),
+                )}
+
+                {streamingText && (
+                  <section className="pw-assistant-turn" aria-live="polite">
+                    <div className="pw-assistant-body">{renderAssistantMarkdown(streamingText)}</div>
+                  </section>
+                )}
+
+                {projection && snapshot && (
+                  <InlineDecisionCards
+                    workspace={activeWorkspace}
+                    activeGate={projection.active_gate}
+                    pendingProposals={snapshot.pending_proposals}
+                    ambiguousCommands={snapshot.ambiguous_commands}
+                    onRefreshAll={async () => {
+                      await refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+                      await refreshWorkspaceList();
+                    }}
+                  />
+                )}
+              </div>
+            </div>
+
+            <div className="pw-composer-dock">
+              <div className="pw-composer-box">
+                <textarea
+                  className="pw-composer-input"
+                  placeholder="继续推进研究、讨论问题边界，或让我起草工作区笔记（Enter 发送，Shift+Enter 换行）..."
+                  value={composerText}
+                  onChange={(e) => setComposerText(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      void handleSendTurn();
+                    }
+                  }}
+                />
+                <div className="pw-composer-bar">
+                  <div className="pw-composer-controls">
+                    <select
+                      className="pw-pill-select"
+                      aria-label="执行模式"
+                      value={autonomyMode}
+                      onChange={(e) =>
+                        setAutonomyMode(e.target.value as PaperWorkspaceAutonomyMode)
+                      }
+                    >
+                      <option value="stop_at_human_gates">关键节点停顿</option>
+                      <option value="discuss_only">仅讨论</option>
+                      <option value="auto_safe">安全自动</option>
+                    </select>
+                    <select
+                      className="pw-pill-select"
+                      aria-label="模型引擎"
+                      value={provider}
+                      onChange={(e) => setProvider(e.target.value as PaperWorkspaceProvider)}
+                    >
+                      <option value="codex">Codex</option>
+                      <option value="claude" disabled>
+                        Claude（即将支持）
+                      </option>
+                      <option value="cursor" disabled>
+                        Cursor（即将支持）
+                      </option>
+                    </select>
+                  </div>
+
+                  <div className="pw-composer-controls">
+                    {isRunning ? (
+                      <button
+                        type="button"
+                        className="pw-btn danger"
+                        onClick={() => void handleInterrupt()}
+                      >
+                        停止本轮
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="pw-btn primary"
+                        disabled={!composerText.trim()}
+                        onClick={() => void handleSendTurn()}
+                      >
+                        发送
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <PaperWorkspaceRightPanel
+              open={rightPanelOpen}
+              projection={projection}
+              materials={materials}
+              selectedDiff={selectedDiff}
+              loadingDiff={loadingDiff}
+              onSelectMaterialPath={(relPath) => void handleSelectMaterial(relPath)}
+              onRefreshMaterials={() =>
+                void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId)
+              }
+            />
+          </div>
+        )}
+      </main>
+
+      {/* Modals */}
+      <NewPaperModal
+        open={newPaperOpen}
+        onClose={() => setNewPaperOpen(false)}
+        onSubmit={handleCreatePaper}
+      />
+
+      <NewPaperModal
+        open={Boolean(branchSource)}
+        onClose={() => setBranchSource(null)}
+        onSubmit={handleBranchDirection}
+      />
+
+      <AdoptPaperModal
+        open={adoptPaperOpen}
+        onClose={() => setAdoptPaperOpen(false)}
+        onAdopted={async () => {
+          await refreshWorkspaceList();
+        }}
+      />
+
+      <RenamePaperModal
+        target={renameTarget}
+        onClose={() => setRenameTarget(null)}
+        onConfirm={async (wsId, newTitle) => {
+          await paperWorkspaceApi.updateWorkspace(wsId, { display_title: newTitle });
+          await refreshWorkspaceList();
+          if (wsId === selectedWorkspaceId) {
+            await refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+          }
+        }}
+      />
+
+      <ConfirmDeletePaperModal
+        target={deleteTarget}
+        onClose={() => setDeleteTarget(null)}
+        onConfirm={async (wsId) => {
+          await paperWorkspaceApi.deleteWorkspace(wsId);
+          if (wsId === selectedWorkspaceId) {
+            setSelectedWorkspaceId(null);
+            setSelectedThreadId(null);
+          }
+          await refreshWorkspaceList();
+        }}
+      />
+
+      <QuickAddLiteratureModal
+        open={quickAddLitOpen}
+        activeWorkspace={activeWorkspace}
+        onClose={() => setQuickAddLitOpen(false)}
+        onCompleted={async () => {
+          setLitRefreshSignal((n) => n + 1);
+          await refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+        }}
+      />
+    </div>
+  );
+}

@@ -668,7 +668,12 @@
   flex: 1;
   min-height: 0;
   width: 100%;
+  box-sizing: border-box;
   padding: 20px 0 120px;
+}
+
+.pw-main.panel-open .pw-chat-scroll {
+  padding-right: calc(var(--pw-float-width) + 28px);
 }
 
 .pw-chat-inner {
@@ -676,18 +681,15 @@
   max-width: 740px;
   margin: 0 auto;
   padding: 0 24px;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
   gap: 18px;
 }
 
-.pw-main.panel-open .pw-chat-inner {
-  margin-right: calc(var(--pw-float-width) + 28px);
-}
-
-@media (max-width: 1220px) {
-  .pw-main.panel-open .pw-chat-inner {
-    margin-right: auto;
+@media (max-width: 930px) {
+  .pw-main.panel-open .pw-chat-scroll {
+    padding-right: 0;
   }
 }
 
@@ -721,8 +723,30 @@
   color: var(--pw-text);
   font-size: 13.5px;
   line-height: 1.65;
-  white-space: pre-wrap;
   word-break: break-word;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pw-md-p {
+  margin: 0;
+}
+
+.pw-md-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pw-assistant-body code {
+  font-family: var(--ui-typography-font_family-mono);
+  font-size: 12px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--pw-surface-soft);
 }
 
 .pw-trace-fold {
@@ -923,9 +947,14 @@
   left: 0;
   right: 0;
   bottom: 0;
+  box-sizing: border-box;
   padding: 12px 24px 16px;
   background: linear-gradient(to top, var(--pw-bg) 72%, transparent);
   pointer-events: none;
+}
+
+.pw-main.panel-open .pw-composer-dock {
+  padding-right: calc(var(--pw-float-width) + 52px);
 }
 
 .pw-composer-box {
@@ -942,13 +971,9 @@
   gap: 8px;
 }
 
-.pw-main.panel-open .pw-composer-box {
-  margin-right: calc(var(--pw-float-width) + 28px);
-}
-
-@media (max-width: 1220px) {
-  .pw-main.panel-open .pw-composer-box {
-    margin-right: auto;
+@media (max-width: 930px) {
+  .pw-main.panel-open .pw-composer-dock {
+    padding-right: 24px;
   }
 }
 
@@ -983,18 +1008,21 @@
   border: 1px solid var(--pw-border);
   background: var(--pw-surface-soft);
   color: var(--pw-text-secondary);
-  border-radius: 6px;
-  padding: 3px 8px;
+  border-radius: 7px;
+  height: 28px;
+  padding: 0 8px;
+  font-family: inherit;
   font-size: 12px;
+  line-height: 1;
   cursor: pointer;
 }
 
 /* Collapsible Right Floating Panel (Single-surface de-nested) */
 .pw-float-panel {
   position: absolute;
-  top: 56px;
-  right: 16px;
-  bottom: 16px;
+  top: 12px;
+  right: 14px;
+  bottom: 14px;
   width: var(--pw-float-width);
   background: var(--pw-bg);
   border: 1px solid var(--pw-border);
@@ -1215,6 +1243,26 @@
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.pw-field-grow-1 {
+  flex: 1;
+}
+
+.pw-field-grow-2 {
+  flex: 2;
+}
+
+.pw-scroll-flex {
+  flex: 1;
+  min-height: 0;
+}
+
+.pw-legacy-return-bar {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 120;
 }
 
 /* Literature view inside Paper Workspace */
