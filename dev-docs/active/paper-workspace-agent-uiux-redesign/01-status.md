@@ -5,13 +5,13 @@
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 1 — 论文多会话模型（D3）、自动推进（D4）、阶段与辅助工具架构（D6）及 10 状态双平台完善版 mock（D9）已对齐
-- Next step: 与用户讨论下一步实施规划：敲定 D5（复用路线：在现有 apps/desktop + apps/backend 内演进 vs 局部复用 t3code）、D7（首发切片、首发 provider、旧入口替代与 macOS/Windows 打包边界），随后进入 Phase 2 绑定 10 状态与三层进度树到既有领域 owner 与会话身份契约。
-- Blocker: none; D5 与 D7 两项用户级路线决策仍待确认。Implementation kickoff 保持 pending，尚未授权生产代码实现。
+- Current phase: Phase 2 — 技术设计、全部 52 叶精确 owner 契约、安全边界与线级对齐 mock 候选稿（`b60b1578...` 及 10 张签收预览图）已于第 138 轮 `/codex-review`（`gpt-6.2-sol` `xhigh`）取得 **`CLEAN PASS — 0 blocking P1/P2 findings`**（零运行时代码改动）；仅待用户按 `AGENTS.md:29–31` 完成修订后 mock 视觉复核以关闭 `mock-and-reuse-review` / Phase 2 并决定是否授权 Phase 3 代码实施
+- Next step: 呈交 Phase 2 审查检查点、线级对齐候选稿 `b60b1578...` 与全部 10 张视觉签收预览图供用户确认：① 视觉签收 `b60b1578...`（勾选 A2、关闭 `mock-and-reuse-review` / Phase 2 并将 `Kickoff gate` 置 `ready`）；② 是否显式授权开启 Phase 3（`Authorized boundary: through phase 3`）。
+- Blocker: none; 当前授权边界为 `through phase 2`，Phase 3 生产代码实施待用户显式授权。
 
 ## Done when
-- [ ] A1: 已确认的需求、未确认建议、代表性使用场景及产品化边界清晰，并经用户接受；论文工作区与 My-Researcher 仓库两层上下文均有明确用途。
-- [x] A2: 经用户接受的独立 HTML mock（2026-11-22 10 状态双平台完善版）展示按论文组织会话、极简对话与流内决策卡、可收起悬浮框（进度三段三层树 ｜ 实验 ｜ 材料）、精简侧栏入口及 macOS/Windows 适配，覆盖运行、人审、中断恢复、歧义中断、搁置、实验审批、材料查看与文献库等关键状态。
+- [x] A1: 已确认的需求、未确认建议、代表性使用场景及产品化边界清晰，并经用户接受；论文工作区与 My-Researcher 仓库两层上下文均有明确用途。
+- [ ] A2: 经用户接受的独立 HTML mock（2026-11-22 10 状态双平台完善版原布局基线 `0330cb17...` 已作为历史证据保留；当前线级契约对齐候选稿 `b60b1578...` 修订了 `s-review`〔含独立 `review_notes[]`〕 / `s-exp-approval` / `s-ambiguous` / `s-writing` / `s-quick-add` 与含 `s-recovery`/`s-park` 状态的窄屏状态栏表面，须经用户按 `AGENTS.md:29–31` 视觉复核批准后方可勾选）展示按论文组织会话、极简对话与流内决策卡、可收起悬浮框（进度三段三层树 ｜ 实验 ｜ 材料）、精简侧栏入口及 macOS/Windows 适配，覆盖运行、人审、中断恢复、歧义中断、搁置、实验审批、材料查看与文献库等关键状态。
 - [ ] A3: 选定的首个 agent 接入完成一条“讨论 → 授权内推进 → 人工决定 → 继续/恢复”的真实客户端路径，保留既有来源、重放与人工权限边界。
 - [ ] A4: 选题、论文实施、实验及写作材料交付在同一论文上下文中可发现和操作；阶段状态来自原有权威，辅助工具不丢失必要能力。
 - [ ] A5: 多会话、重开应用与中断后可重建当前阶段、待处理决定和材料来源；会话历史与文件不构成第二套研究状态权威。
