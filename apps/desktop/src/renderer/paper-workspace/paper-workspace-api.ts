@@ -22,10 +22,41 @@ import type {
   UpdatePaperWorkspaceThreadRequest,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type {
+  LiteratureCatalogResponse,
   LiteratureCollectionImportRequest,
   LiteratureCollectionImportResponse,
   LiteratureOverviewResponse,
+  RegisterLiteratureContentAssetRequest,
+  RightsClass,
+  UpsertTopicLiteratureScopeRequest,
 } from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
+import type {
+  TopicSelectionActorRef,
+  TopicSelectionFunctionalRef,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
+import type {
+  HumanConfirmationInput,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-need-validation-contracts';
+import type {
+  TopicSelectionResearchArenaAdvisoryReviewInput,
+  TopicSelectionResearchArenaAdvisoryReviewResult,
+  TopicSelectionResearchCheckpointDecisionInput,
+  TopicSelectionResearchCheckpointPacket,
+  TopicSelectionResearchObjectionInput,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
+import type {
+  TopicSelectionSliceLoopbackTarget,
+  TopicSelectionSliceSelectionDecision,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-research-slice-contracts';
+import type {
+  TopicSelectionHumanPromotionDecisionKind,
+  TopicSelectionPromotionCondition,
+  TopicSelectionPromotionLoopbackTarget,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1c-human-promotion-decision-contracts';
+import type {
+  TopicSelectionPromotionGateCheckRecord,
+  TopicSelectionPromotionGateRequiredAction,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1c-promotion-gate-contracts';
 import type {
   TitleCardEvidenceBasketDTO,
   TitleCardListResponse,
@@ -245,20 +276,56 @@ export const paperWorkspaceApi = {
     return requestGovernance({ method: 'GET', path: '/title-cards' });
   },
 
-  getCheckpointPacket(checkpointId: string): Promise<Record<string, unknown>> {
+  getCheckpointPacket(checkpointId: string): Promise<TopicSelectionResearchCheckpointPacket> {
     return requestGovernance({
       method: 'GET',
-      path: `/topic-selection/checkpoints/${encodeURIComponent(checkpointId)}`,
+      path: `/topic-selection/checkpoints/${encodeURIComponent(checkpointId)}/packet`,
     });
   },
 
   submitCheckpointDecision(
     checkpointId: string,
-    body: Record<string, unknown>,
+    body: TopicSelectionResearchCheckpointDecisionInput,
   ): Promise<Record<string, unknown>> {
     return requestGovernance({
       method: 'POST',
       path: `/topic-selection/checkpoints/${encodeURIComponent(checkpointId)}/decisions`,
+      body,
+    });
+  },
+
+  recordCheckpointObjection(
+    checkpointId: string,
+    body: TopicSelectionResearchObjectionInput,
+  ): Promise<Record<string, unknown>> {
+    return requestGovernance({
+      method: 'POST',
+      path: `/topic-selection/checkpoints/${encodeURIComponent(checkpointId)}/objections`,
+      body,
+    });
+  },
+
+  recordArenaAdvisoryReview(
+    checkpointId: string,
+    body: TopicSelectionResearchArenaAdvisoryReviewInput,
+  ): Promise<TopicSelectionResearchArenaAdvisoryReviewResult> {
+    return requestGovernance({
+      method: 'POST',
+      path: `/topic-selection/checkpoints/${encodeURIComponent(checkpointId)}/arena-advisory-reviews`,
+      body,
+    });
+  },
+
+  confirmValidatedNeed(
+    adjudicationResultId: string,
+    body: {
+      confirmation_input: HumanConfirmationInput;
+      artifact_refs?: TopicSelectionFunctionalRef[];
+    },
+  ): Promise<Record<string, unknown>> {
+    return requestGovernance({
+      method: 'POST',
+      path: `/topic-selection/v1a/adjudications/${encodeURIComponent(adjudicationResultId)}/human-confirmations`,
       body,
     });
   },
@@ -270,19 +337,79 @@ export const paperWorkspaceApi = {
     });
   },
 
-  submitN2Constraints(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  submitN2Constraints(
+    intakeSnapshotId: string,
+    body: {
+      actor: TopicSelectionActorRef;
+      workflow_run_id?: string | null;
+      profile: {
+        target_community: string;
+        claim_ceiling: string;
+        target_venue_class?: string | null;
+        method_constraints?: string[];
+        resource_constraints?: string[];
+        human_constraint_notes?: string | null;
+      };
+    },
+  ): Promise<Record<string, unknown>> {
     return requestGovernance({
       method: 'POST',
-      path: '/topic-selection/v1b/research-constraint-profiles/human',
+      path: `/topic-selection/v1b/intake-snapshots/${encodeURIComponent(intakeSnapshotId)}/constraint-profile/human`,
       body,
     });
   },
 
-  submitN5SliceSelection(body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  submitN5SliceSelection(
+    optionSetId: string,
+    body: {
+      decision: TopicSelectionSliceSelectionDecision;
+      selected_option_id: string | null;
+      selection_rationale: string;
+      actor: TopicSelectionActorRef;
+      workflow_run_id?: string | null;
+      loopback_target?: TopicSelectionSliceLoopbackTarget | null;
+      loopback_reason_code?: string | null;
+    },
+  ): Promise<Record<string, unknown>> {
     return requestGovernance({
       method: 'POST',
-      path: '/topic-selection/v1b/research-slice-selections/human',
+      path: `/topic-selection/v1b/research-slice-option-sets/${encodeURIComponent(optionSetId)}/human-selection`,
       body,
+    });
+  },
+
+  getPromotionGateCheck(gateCheckId: string): Promise<TopicSelectionPromotionGateCheckRecord> {
+    return requestGovernance({
+      method: 'GET',
+      path: `/topic-selection/v1c/promotion-gate-checks/${encodeURIComponent(gateCheckId)}`,
+    });
+  },
+
+  submitPromotionDecision(body: {
+    promotion_gate_check_id: string;
+    decision: TopicSelectionHumanPromotionDecisionKind;
+    human_actor: TopicSelectionActorRef;
+    rationale: string;
+    confirmed_snapshot_hash: string;
+    conditions?: TopicSelectionPromotionCondition[];
+    required_actions?: TopicSelectionPromotionGateRequiredAction[];
+    loopback_target?: TopicSelectionPromotionLoopbackTarget | null;
+  }): Promise<Record<string, unknown>> {
+    return requestGovernance({
+      method: 'POST',
+      path: '/topic-selection/v1c/promotion-decisions',
+      body,
+    });
+  },
+
+  getLiteratureCatalog(params: { q?: string; limit?: number } = {}): Promise<LiteratureCatalogResponse> {
+    const query = new URLSearchParams();
+    if (params.q && params.q.trim().length > 0) query.set('q', params.q.trim());
+    if (params.limit !== undefined) query.set('limit', String(params.limit));
+    const qs = query.toString();
+    return requestGovernance({
+      method: 'GET',
+      path: `/literature/catalog${qs ? `?${qs}` : ''}`,
     });
   },
 
@@ -332,31 +459,34 @@ export const paperWorkspaceApi = {
     topicId: string,
     literatureId: string,
     scopeStatus: 'in_scope' | 'excluded' = 'in_scope',
+    reason = 'Added via paper workspace quick add',
   ): Promise<Record<string, unknown>> {
+    const body: UpsertTopicLiteratureScopeRequest = {
+      actions: [{ literature_id: literatureId, scope_status: scopeStatus, reason }],
+    };
     return requestGovernance({
       method: 'POST',
-      path: `/topics/${encodeURIComponent(topicId)}/literature-scopes`,
-      body: {
-        items: [{ literature_id: literatureId, scope_status: scopeStatus }],
-      },
+      path: `/topics/${encodeURIComponent(topicId)}/literature-scope`,
+      body,
     });
   },
 
   registerLocalPdfAsset(
     literatureId: string,
     localPath: string,
-    rightsClass = 'UNKNOWN',
+    rightsClass: RightsClass = 'UNKNOWN',
   ): Promise<Record<string, unknown>> {
+    const body: RegisterLiteratureContentAssetRequest = {
+      asset_kind: 'raw_fulltext',
+      source_kind: 'local_path',
+      local_path: localPath,
+      mime_type: 'application/pdf',
+      rights_class: rightsClass,
+    };
     return requestGovernance({
       method: 'POST',
       path: `/literature/${encodeURIComponent(literatureId)}/content-assets`,
-      body: {
-        asset_kind: 'raw_fulltext',
-        source_kind: 'local_upload',
-        local_path: localPath,
-        mime_type: 'application/pdf',
-        rights_class: rightsClass,
-      },
+      body,
     });
   },
 

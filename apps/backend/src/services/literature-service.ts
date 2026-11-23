@@ -21,6 +21,8 @@ import type {
   LiteratureCollectionImportResponse,
   LiteratureRetrieveRequest,
   LiteratureRetrieveResponse,
+  LiteratureCatalogQuery,
+  LiteratureCatalogResponse,
   LiteratureOverviewQuery,
   LiteratureOverviewResponse,
   ListLiteratureContentProcessingRunsQuery,
@@ -601,6 +603,119 @@ export class LiteratureService {
           .slice(0, 10),
       },
       items: sortedItems,
+    };
+  }
+
+  /**
+   * Read-only global literature catalog query (zero DB writes).
+   * Powers the workspace global literature tab and existing-record PDF attachment picker.
+   */
+  async getCatalog(query: LiteratureCatalogQuery = {}): Promise<LiteratureCatalogResponse> {
+    const allLiteratures = await this.literatureRepository.listLiteratures();
+    const trimmedQuery = query.q?.trim().toLowerCase() ?? '';
+    const matched = trimmedQuery
+      ? allLiteratures.filter((lit) => (
+          lit.title.toLowerCase().includes(trimmedQuery)
+          || lit.authors.some((author) => author.toLowerCase().includes(trimmedQuery))
+          || (lit.doiNormalized?.toLowerCase().includes(trimmedQuery) ?? false)
+          || (lit.arxivId?.toLowerCase().includes(trimmedQuery) ?? false)
+        ))
+      : allLiteratures;
+
+    const sortedRecords = [...matched].sort((left, right) => {
+      const updatedCmp = right.updatedAt.localeCompare(left.updatedAt);
+      if (updatedCmp !== 0) return updatedCmp;
+      return left.title.localeCompare(right.title);
+    });
+
+    const limit = Math.min(Math.max(query.limit ?? 200, 1), 500);
+    const pageRecords = sortedRecords.slice(0, limit);
+    const literatureIds = pageRecords.map((row) => row.id);
+
+    const pipelineStateMap = await this.literatureFlowService.refreshPipelineStatesByLiteratureIds(literatureIds);
+    const pipelineStageStates = await this.literatureRepository.listPipelineStageStatesByLiteratureIds(literatureIds);
+    const qualityAssessments = await this.literatureRepository.listQualityAssessmentsByLiteratureIds(literatureIds);
+    const qualityByLiterature = new Map(qualityAssessments.map((record) => [record.literatureId, record]));
+    const pipelineStageStatesByLiterature = new Map<string, LiteraturePipelineStageStateRecord[]>();
+    for (const stageState of pipelineStageStates) {
+      const rows = pipelineStageStatesByLiterature.get(stageState.literatureId) ?? [];
+      rows.push(stageState);
+      pipelineStageStatesByLiterature.set(stageState.literatureId, rows);
+    }
+
+    const items: LiteratureCatalogResponse['items'] = [];
+    for (const literature of pageRecords) {
+      const sources = await this.literatureRepository.listSourcesByLiteratureId(literature.id);
+      const latestSource = sources[sources.length - 1] ?? null;
+      const providers = [...new Set(sources.map((source) => source.provider))];
+      const pipelineStateRecord = pipelineStateMap.get(literature.id);
+      const stageStates = pipelineStageStatesByLiterature.get(literature.id) ?? [];
+      const normalizedPipelineState = this.literatureFlowService.buildPipelineStateDTO(
+        pipelineStateRecord ?? {
+          id: `__virtual_${literature.id}`,
+          literatureId: literature.id,
+          citationComplete: false,
+          abstractReady: false,
+          keyContentReady: false,
+          dedupStatus: 'unknown',
+          updatedAt: new Date(0).toISOString(),
+        },
+        stageStates,
+      );
+      const stageStatusMap = this.literatureFlowService.buildStageStatusMap(stageStates);
+      const pipelineActions = this.literatureFlowService.buildOverviewPipelineActions({
+        topicScopeStatus: null,
+        rightsClass: literature.rightsClass,
+        pipelineState: normalizedPipelineState,
+        stageStatusMap,
+      });
+      const qualityAssessment = qualityByLiterature.get(literature.id);
+
+      items.push({
+        literature_id: literature.id,
+        canonical_work_key: this.toCanonicalWorkKey(literature),
+        title: literature.title,
+        authors: literature.authors,
+        year: literature.year,
+        doi: literature.doiNormalized,
+        arxiv_id: literature.arxivId,
+        rights_class: literature.rightsClass,
+        tags: literature.tags,
+        providers,
+        source_url: latestSource?.sourceUrl ?? null,
+        source_updated_at: latestSource?.fetchedAt ?? null,
+        topic_scope_status: undefined,
+        evidence_activation_status: undefined,
+        evidence_activation_reason: null,
+        evidence_activation_score: null,
+        evidence_activated_at: null,
+        quality_assessment: qualityAssessment
+          ? this.evidenceActivationService.toQualityAssessmentDTO(qualityAssessment)
+          : null,
+        citation_status: undefined,
+        overview_status: this.literatureFlowService.resolveOverviewStatus({
+          topicScopeStatus: null,
+          citationComplete: normalizedPipelineState.citation_complete,
+          abstractReady: normalizedPipelineState.abstract_ready,
+          keyContentReady: normalizedPipelineState.key_content_ready,
+        }),
+        content_processing_state: {
+          citation_complete: normalizedPipelineState.citation_complete,
+          abstract_ready: normalizedPipelineState.abstract_ready,
+          key_content_ready: normalizedPipelineState.key_content_ready,
+          fulltext_preprocessed: normalizedPipelineState.fulltext_preprocessed,
+          chunked: normalizedPipelineState.chunked,
+          embedded: normalizedPipelineState.embedded,
+          indexed: normalizedPipelineState.indexed,
+        },
+        content_processing_stage_status: stageStatusMap,
+        content_processing_actions: pipelineActions,
+      });
+    }
+
+    return {
+      total_count: sortedRecords.length,
+      items,
     };
   }
 

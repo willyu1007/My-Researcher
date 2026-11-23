@@ -1351,6 +1351,16 @@ export interface LiteratureOverviewQuery {
   paper_id?: string;
 }
 
+export interface LiteratureCatalogQuery {
+  q?: string;
+  limit?: number;
+}
+
+export interface LiteratureCatalogResponse {
+  total_count: number;
+  items: LiteratureOverviewItem[];
+}
+
 export interface LiteratureOverviewResponse {
   topic_id?: string;
   paper_id?: string;
@@ -1717,6 +1727,15 @@ export const literatureOverviewQuerySchema = {
   },
   additionalProperties: false,
   anyOf: [{ required: ['topic_id'] }, { required: ['paper_id'] }],
+} as const;
+
+export const literatureCatalogQuerySchema = {
+  type: 'object',
+  properties: {
+    q: { type: 'string' },
+    limit: { type: 'integer', minimum: 1, maximum: 500 },
+  },
+  additionalProperties: false,
 } as const;
 
 export const literatureRetrieveRequestSchema = {

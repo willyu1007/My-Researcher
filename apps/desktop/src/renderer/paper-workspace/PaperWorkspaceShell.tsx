@@ -112,12 +112,17 @@ export function PaperWorkspaceShell({
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const selectedWorkspaceIdRef = useRef<string | null>(selectedWorkspaceId);
   selectedWorkspaceIdRef.current = selectedWorkspaceId;
+  const selectedThreadIdRef = useRef<string | null>(selectedThreadId);
+  selectedThreadIdRef.current = selectedThreadId;
+  const fetchGenerationRef = useRef(0);
 
   const activeListItem = useMemo(
     () => workspaces.find((w) => w.workspace.id === selectedWorkspaceId) ?? null,
     [workspaces, selectedWorkspaceId],
   );
-  const activeWorkspace = activeListItem?.workspace ?? snapshot?.workspace ?? null;
+  const activeWorkspace =
+    activeListItem?.workspace
+    ?? (snapshot?.workspace.id === selectedWorkspaceId ? snapshot.workspace : null);
 
   const refreshWorkspaceList = useCallback(async () => {
     try {
@@ -143,22 +148,32 @@ export function PaperWorkspaceShell({
 
   const refreshActiveWorkspaceDetails = useCallback(
     async (wsId: string | null, thId: string | null) => {
+      const requestGen = ++fetchGenerationRef.current;
+      const isCurrentTarget = () =>
+        requestGen === fetchGenerationRef.current
+        && selectedWorkspaceIdRef.current === wsId
+        && selectedThreadIdRef.current === thId;
+
       if (!wsId) {
         setSnapshot(null);
         setProjection(null);
         setMaterials([]);
+        setSelectedDiff(null);
+        setStreamingText('');
         return;
       }
       try {
-        const [proj, mat] = await Promise.all([
+        const [proj, mat, snap] = await Promise.all([
           paperWorkspaceApi.getProjection(wsId),
           paperWorkspaceApi.listMaterials(wsId),
+          thId ? paperWorkspaceApi.getThreadSnapshot(wsId, thId) : Promise.resolve(null),
         ]);
+        if (!isCurrentTarget()) {
+          return;
+        }
         setProjection(proj);
         setMaterials(mat.entries);
-
-        if (thId) {
-          const snap = await paperWorkspaceApi.getThreadSnapshot(wsId, thId);
+        if (snap) {
           setSnapshot(snap);
           setProvider(snap.thread.provider);
           setAutonomyMode(snap.thread.autonomy_mode);
@@ -167,8 +182,12 @@ export function PaperWorkspaceShell({
           );
         } else {
           setSnapshot(null);
+          setStreamingText('');
         }
       } catch (err) {
+        if (!isCurrentTarget()) {
+          return;
+        }
         setBannerError(err instanceof Error ? err.message : String(err));
       }
     },
@@ -180,18 +199,41 @@ export function PaperWorkspaceShell({
   }, [refreshWorkspaceList]);
 
   useEffect(() => {
-    void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+    // Clear paper/thread-scoped state immediately on selection change so Paper A's
+    // transcript or decision card can never render under Paper B's title.
+    setSnapshot(null);
+    setProjection(null);
+    setMaterials([]);
     setSelectedDiff(null);
+    setStreamingText('');
+    setBannerError(null);
+    void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
   }, [selectedWorkspaceId, selectedThreadId, refreshActiveWorkspaceDetails]);
 
   // Live SSE subscription (via Electron main-process bridge or browser EventSource fallback)
   useEffect(() => {
-    if (!selectedWorkspaceId || !selectedThreadId || !snapshot) return;
+    if (
+      !selectedWorkspaceId
+      || !selectedThreadId
+      || !snapshot
+      || snapshot.workspace.id !== selectedWorkspaceId
+      || snapshot.thread.id !== selectedThreadId
+    ) {
+      return;
+    }
 
+    const subscribedWsId = selectedWorkspaceId;
+    const subscribedThreadId = selectedThreadId;
     const afterSeq = snapshot.snapshot_seq;
     const handleEvent = (eventType: string, data: unknown) => {
+      if (
+        selectedWorkspaceIdRef.current !== subscribedWsId
+        || selectedThreadIdRef.current !== subscribedThreadId
+      ) {
+        return;
+      }
       if (eventType === 'reset_required') {
-        void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+        void refreshActiveWorkspaceDetails(subscribedWsId, subscribedThreadId);
         return;
       }
       if (eventType === 'assistant_delta' && data && typeof data === 'object') {
@@ -209,20 +251,20 @@ export function PaperWorkspaceShell({
         || eventType === 'workspace_file_written'
       ) {
         setStreamingText('');
-        void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+        void refreshActiveWorkspaceDetails(subscribedWsId, subscribedThreadId);
         void refreshWorkspaceList();
       }
     };
 
     if (window.desktopApi?.subscribeThreadEvents) {
       return window.desktopApi.subscribeThreadEvents(
-        { workspaceId: selectedWorkspaceId, threadId: selectedThreadId, afterSeq },
+        { workspaceId: subscribedWsId, threadId: subscribedThreadId, afterSeq },
         (evt) => handleEvent(evt.eventType, evt.data),
       );
     }
 
     if (typeof EventSource !== 'undefined') {
-      const url = `/paper-workspaces/${encodeURIComponent(selectedWorkspaceId)}/threads/${encodeURIComponent(selectedThreadId)}/events?after_seq=${afterSeq}`;
+      const url = `/paper-workspaces/${encodeURIComponent(subscribedWsId)}/threads/${encodeURIComponent(subscribedThreadId)}/events?after_seq=${afterSeq}`;
       const es = new EventSource(url);
       const eventTypes = [
         'reset_required',
@@ -250,6 +292,8 @@ export function PaperWorkspaceShell({
   }, [
     selectedWorkspaceId,
     selectedThreadId,
+    snapshot?.workspace.id,
+    snapshot?.thread.id,
     snapshot?.snapshot_seq,
     refreshActiveWorkspaceDetails,
     refreshWorkspaceList,
@@ -265,33 +309,67 @@ export function PaperWorkspaceShell({
 
   const handleSendTurn = async () => {
     const text = composerText.trim();
-    if (!text || !selectedWorkspaceId || !selectedThreadId || sendingTurn) return;
+    const targetWsId = selectedWorkspaceId;
+    const targetThId = selectedThreadId;
+    if (
+      !text
+      || !targetWsId
+      || !targetThId
+      || sendingTurn
+      || !snapshot
+      || snapshot.workspace.id !== targetWsId
+      || snapshot.thread.id !== targetThId
+    ) {
+      return;
+    }
     setSendingTurn(true);
     setBannerError(null);
     setComposerText('');
     setStreamingText('');
     try {
-      await paperWorkspaceApi.startTurn(selectedWorkspaceId, selectedThreadId, {
+      await paperWorkspaceApi.startTurn(targetWsId, targetThId, {
         content_markdown: text,
         provider,
         autonomy_mode: autonomyMode,
       });
-      await refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+      if (
+        selectedWorkspaceIdRef.current === targetWsId
+        && selectedThreadIdRef.current === targetThId
+      ) {
+        await refreshActiveWorkspaceDetails(targetWsId, targetThId);
+      }
       await refreshWorkspaceList();
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : String(err));
+      if (
+        selectedWorkspaceIdRef.current === targetWsId
+        && selectedThreadIdRef.current === targetThId
+      ) {
+        setBannerError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
       setSendingTurn(false);
     }
   };
 
   const handleInterrupt = async () => {
-    if (!selectedWorkspaceId || !selectedThreadId) return;
+    const targetWsId = selectedWorkspaceId;
+    const targetThId = selectedThreadId;
+    if (!targetWsId || !targetThId) return;
     try {
-      await paperWorkspaceApi.interruptThread(selectedWorkspaceId, selectedThreadId);
-      await refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+      await paperWorkspaceApi.interruptThread(targetWsId, targetThId);
+      if (
+        selectedWorkspaceIdRef.current === targetWsId
+        && selectedThreadIdRef.current === targetThId
+      ) {
+        await refreshActiveWorkspaceDetails(targetWsId, targetThId);
+      }
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : String(err));
+      if (
+        selectedWorkspaceIdRef.current === targetWsId
+        && selectedThreadIdRef.current === targetThId
+      ) {
+        setBannerError(err instanceof Error ? err.message : String(err));
+      }
     }
   };
 
@@ -321,15 +399,20 @@ export function PaperWorkspaceShell({
   };
 
   const handleSelectMaterial = async (relPath: string) => {
-    if (!selectedWorkspaceId) return;
+    const targetWsId = selectedWorkspaceId;
+    if (!targetWsId) return;
     setLoadingDiff(true);
     try {
-      const diff = await paperWorkspaceApi.getMaterialDiff(selectedWorkspaceId, relPath);
+      const diff = await paperWorkspaceApi.getMaterialDiff(targetWsId, relPath);
+      if (selectedWorkspaceIdRef.current !== targetWsId) return;
       setSelectedDiff(diff);
     } catch (err) {
+      if (selectedWorkspaceIdRef.current !== targetWsId) return;
       setBannerError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoadingDiff(false);
+      if (selectedWorkspaceIdRef.current === targetWsId) {
+        setLoadingDiff(false);
+      }
     }
   };
 
@@ -545,18 +628,23 @@ export function PaperWorkspaceShell({
                   </section>
                 )}
 
-                {projection && snapshot && (
-                  <InlineDecisionCards
-                    workspace={activeWorkspace}
-                    activeGate={projection.active_gate}
-                    pendingProposals={snapshot.pending_proposals}
-                    ambiguousCommands={snapshot.ambiguous_commands}
-                    onRefreshAll={async () => {
-                      await refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
-                      await refreshWorkspaceList();
-                    }}
-                  />
-                )}
+                {projection
+                  && snapshot
+                  && projection.workspace_id === activeWorkspace.id
+                  && snapshot.workspace.id === activeWorkspace.id
+                  && snapshot.thread.id === selectedThreadId && (
+                    <InlineDecisionCards
+                      key={`${activeWorkspace.id}:${snapshot.thread.id}`}
+                      workspace={activeWorkspace}
+                      activeGate={projection.active_gate}
+                      pendingProposals={snapshot.pending_proposals}
+                      ambiguousCommands={snapshot.ambiguous_commands}
+                      onRefreshAll={async () => {
+                        await refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+                        await refreshWorkspaceList();
+                      }}
+                    />
+                  )}
               </div>
             </div>
 
@@ -617,7 +705,12 @@ export function PaperWorkspaceShell({
                       <button
                         type="button"
                         className="pw-btn primary"
-                        disabled={!composerText.trim()}
+                        disabled={
+                          !composerText.trim()
+                          || !snapshot
+                          || snapshot.workspace.id !== selectedWorkspaceId
+                          || snapshot.thread.id !== selectedThreadId
+                        }
                         onClick={() => void handleSendTurn()}
                       >
                         发送

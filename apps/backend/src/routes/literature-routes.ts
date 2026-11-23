@@ -5,6 +5,7 @@ import {
   literatureClusterCandidateGenerationRequestSchema,
   listLiteratureContentProcessingRunsQuerySchema,
   listLiteratureClustersQuerySchema,
+  literatureCatalogQuerySchema,
   literatureOverviewQuerySchema,
   literatureRetrieveRequestSchema,
   literatureCollectionImportRequestSchema,
@@ -16,6 +17,7 @@ import {
   updateTopicLiteratureEvidenceActivationRequestSchema,
   upsertTopicLiteratureScopeRequestSchema,
   zoteroImportRequestSchema,
+  type LiteratureCatalogQuery,
   type LiteratureOverviewQuery,
   type LiteratureClusterCandidateGenerationRequest,
   type LiteratureCollectionImportRequest,
@@ -126,6 +128,16 @@ export async function registerLiteratureRoutes(
       },
     },
     async (request, reply) => controller.getOverview(request, reply),
+  );
+
+  app.get<{ Querystring: LiteratureCatalogQuery }>(
+    '/literature/catalog',
+    {
+      schema: {
+        querystring: literatureCatalogQuerySchema,
+      },
+    },
+    async (request, reply) => controller.getCatalog(request, reply),
   );
 
   app.post<{ Body: LiteratureRetrieveRequest }>(

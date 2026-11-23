@@ -128,17 +128,19 @@ export function PaperWorkspaceSidebar({
                 onClick={() => setOpenMenuWorkspaceId(null)}
               />
               <div className="pw-paper-menu" role="menu">
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="pw-menu-item"
-                  onClick={() => {
-                    setOpenMenuWorkspaceId(null);
-                    onRequestRename(item);
-                  }}
-                >
-                  <span>重命名</span>
-                </button>
+                {!isRejected && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="pw-menu-item"
+                    onClick={() => {
+                      setOpenMenuWorkspaceId(null);
+                      onRequestRename(item);
+                    }}
+                  >
+                    <span>重命名</span>
+                  </button>
+                )}
 
                 {!isRejected && !isParked && (
                   <button

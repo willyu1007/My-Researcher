@@ -29,18 +29,28 @@ export function WorkspaceLiteratureView({
     activeWorkspace?.literature_topic_id || activeWorkspace?.paper_project_id,
   );
 
+  useEffect(() => {
+    if (scope === 'paper' && !hasPaperScope) {
+      setScope('global');
+    }
+  }, [scope, hasPaperScope]);
+
   const load = useCallback(async () => {
     setLoading(true);
     setError(null);
     try {
-      const topicId = scope === 'paper' ? activeWorkspace?.literature_topic_id : null;
-      const paperId = scope === 'paper' ? activeWorkspace?.paper_project_id : null;
-
-      if (topicId || paperId) {
-        const overview = await paperWorkspaceApi.getLiteratureOverview({ topicId, paperId });
-        setItems(overview.items ?? []);
+      if (scope === 'paper') {
+        const topicId = activeWorkspace?.literature_topic_id ?? null;
+        const paperId = activeWorkspace?.paper_project_id ?? null;
+        if (topicId || paperId) {
+          const overview = await paperWorkspaceApi.getLiteratureOverview({ topicId, paperId });
+          setItems(overview.items ?? []);
+        } else {
+          setItems([]);
+        }
       } else {
-        setItems([]);
+        const catalog = await paperWorkspaceApi.getLiteratureCatalog({ limit: 200 });
+        setItems(catalog.items ?? []);
       }
 
       if (activeWorkspace?.title_card_id) {

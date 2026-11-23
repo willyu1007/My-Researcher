@@ -10,17 +10,74 @@ import type {
   PaperWorkspacePendingProposalRecord,
   PaperWorkspaceRecord,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
+import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
+import {
+  TOPIC_SELECTION_GAP_DISTINCTNESS_AXES,
+  TOPIC_SELECTION_HUMAN_CONFIRM_NEED_INTENT_SCHEMA_VERSION,
+  TOPIC_SELECTION_HUMAN_CONFIRMATION_INPUT_SCHEMA_VERSION,
+  type HumanConfirmationInput,
+  type TopicSelectionGapCandidateDisposition,
+  type TopicSelectionGapDistinctnessAxis,
+  type TopicSelectionGapSelectionReview,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-need-validation-contracts';
+import {
+  TOPIC_SELECTION_QUESTION_DEFERRED_FIELDS,
+  TOPIC_SELECTION_QUESTION_REVIEW_VERSION_V2,
+  type TopicSelectionQuestionDeferredField,
+  type TopicSelectionQuestionDeferredItemReview,
+  type TopicSelectionResearchArenaAdvisoryReviewResponse,
+  type TopicSelectionResearchCheckpointAction,
+  type TopicSelectionResearchCheckpointPacket,
+  type TopicSelectionTopicQuestionReviewPayloadV2,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
+import type {
+  TopicSelectionSliceLoopbackTarget,
+  TopicSelectionSliceSelectionDecision,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-research-slice-contracts';
+import type {
+  TopicSelectionHumanPromotionDecisionKind,
+  TopicSelectionPromotionCondition,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1c-human-promotion-decision-contracts';
+import type { TopicSelectionPromotionGateCheckRecord } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1c-promotion-gate-contracts';
 import { paperWorkspaceApi } from './paper-workspace-api';
 
+const HUMAN_ACTOR = { actor_type: 'human' as const, actor_id: 'desktop_researcher' };
+
 const N7_REVIEW_CHECK_ITEMS = [
-  { key: 'question_statement_reviewed', label: '核验主研究问题陈述与具体研究切口一致' },
-  { key: 'semantic_basis_reviewed', label: '核验问题语义依据与核心概念边界清晰' },
-  { key: 'answerability_plan_reviewed', label: '核验可回答性计划与操作化评测指标可行' },
-  { key: 'falsification_conditions_reviewed', label: '核验反证条件明确且具备可证伪性' },
-  { key: 'evidence_alignment_reviewed', label: '核验现有支撑与挑战证据引用真实对应' },
+  { key: 'relation_testability_reviewed', label: '核验主研究关系与直接对比可检验且条件陈述清晰' },
+  { key: 'proxy_operationalized', label: '核验核心评测代理指标与可观测成功标准已操作化' },
+  { key: 'confounds_reviewed', label: '核验关键混淆因素、替代解释与依赖风险已复核' },
+  { key: 'falsification_reviewed', label: '核验反证条件明确且具备可证伪性' },
   { key: 'claim_ceiling_reviewed', label: '核验当前主张上限与外推边界无过度声明' },
+  { key: 'objections_reviewed', label: '核验现有开放异议与挑战证据引用已审阅' },
   { key: 'deferred_obligations_reviewed', label: '核验全部开放依赖、已知缺口及延后核验义务绑定' },
 ] as const;
+
+type N7CheckKey = (typeof N7_REVIEW_CHECK_ITEMS)[number]['key'];
+
+const DISTINCTNESS_AXIS_LABELS: Record<TopicSelectionGapDistinctnessAxis, string> = {
+  research_object: '研究对象',
+  mechanism: '作用机制',
+  intervention: '干预方式',
+  comparison: '对比基线',
+  outcome: '结果指标',
+};
+
+const PROMOTION_DECISION_OPTIONS: Array<{
+  value: TopicSelectionHumanPromotionDecisionKind;
+  label: string;
+  requiresPromoteAllowed: boolean;
+}> = [
+  { value: 'promote_to_paper_project', label: '直接立项晋升（进入论文实施）', requiresPromoteAllowed: true },
+  { value: 'promote_with_conditions', label: '附条件立项晋升（冻结前期核验义务）', requiresPromoteAllowed: true },
+  { value: 'refine_package', label: '退回完善选题包', requiresPromoteAllowed: false },
+  { value: 'reassess_value', label: '退回重评研究价值', requiresPromoteAllowed: false },
+  { value: 'revise_question', label: '退回修订研究问题', requiresPromoteAllowed: false },
+  { value: 'revise_slice', label: '退回调整研究切片', requiresPromoteAllowed: false },
+  { value: 'recheck_evidence_or_search', label: '退回复核证据与检索计划', requiresPromoteAllowed: false },
+  { value: 'park', label: '暂存搁置', requiresPromoteAllowed: false },
+  { value: 'drop', label: '放弃立项', requiresPromoteAllowed: false },
+];
 
 type DeferredBindingDraft = {
   pairKey: string;
@@ -31,6 +88,21 @@ type DependencyDraft = {
   disposition: '' | 'deferred_spec' | 'research_unknown' | 'unresolved';
   rationale: string;
   bindings: DeferredBindingDraft[];
+};
+
+type GapCandidateDraft = {
+  disposition: '' | TopicSelectionGapCandidateDisposition;
+  rationale: string;
+  rejectionReason: string;
+  distinctAxes: TopicSelectionGapDistinctnessAxis[];
+};
+
+type GapCandidatePacketEntry = {
+  need_candidate_ref: TopicSelectionFunctionalRef;
+  candidate_need: string;
+  unmet_need_statement: string;
+  machine_viable: boolean;
+  machine_blocker_codes: string[];
 };
 
 const ALL_LEGAL_DEFERRED_PAIRS: Array<{
@@ -48,6 +120,53 @@ const ALL_LEGAL_DEFERRED_PAIRS: Array<{
     label: `${category} · ${action}`,
   })),
 );
+
+function generateUniqueKey(prefix: string): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID().slice(0, 12)
+      : Math.random().toString(36).slice(2, 12);
+  return `${prefix}_${Date.now()}_${rand}`;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+function toFunctionalRef(value: unknown): TopicSelectionFunctionalRef | null {
+  const rec = asRecord(value);
+  if (
+    !rec
+    || typeof rec.ref_type !== 'string'
+    || rec.ref_type.length === 0
+    || typeof rec.ref_id !== 'string'
+    || rec.ref_id.length === 0
+  ) {
+    return null;
+  }
+  const ref: TopicSelectionFunctionalRef = {
+    ref_type: rec.ref_type,
+    ref_id: rec.ref_id,
+  };
+  if (typeof rec.version_id === 'string' && rec.version_id.length > 0) {
+    ref.version_id = rec.version_id;
+  } else if (rec.version_id === null) {
+    ref.version_id = null;
+  }
+  if (typeof rec.title_card_id === 'string' && rec.title_card_id.length > 0) {
+    ref.title_card_id = rec.title_card_id;
+  } else if (rec.title_card_id === null) {
+    ref.title_card_id = null;
+  }
+  const legacyRef = asRecord(rec.legacy_ref);
+  if (legacyRef) {
+    ref.legacy_ref = legacyRef;
+  } else if (rec.legacy_ref === null) {
+    ref.legacy_ref = null;
+  }
+  return ref;
+}
 
 export interface InlineDecisionCardsProps {
   workspace: PaperWorkspaceRecord;
@@ -72,28 +191,98 @@ export function InlineDecisionCards({
     'mark_completed' | 'mark_failed_recoverable' | 'supersede'
   >('mark_failed_recoverable');
 
-  // Checkpoint packet & form state (STRICTLY unprefilled defaults per D10)
-  const [packetData, setPacketData] = useState<Record<string, unknown> | null>(null);
-  const [sliceOptions, setSliceOptions] = useState<Array<Record<string, unknown>>>([]);
-  const [selectedSliceId, setSelectedSliceId] = useState('');
+  // Checkpoint packet & native gate state (STRICTLY unprefilled defaults per D10)
+  const [packetData, setPacketData] = useState<TopicSelectionResearchCheckpointPacket | null>(null);
+  const [loadingPacket, setLoadingPacket] = useState(false);
+  const [promotionGateCheck, setPromotionGateCheck] =
+    useState<TopicSelectionPromotionGateCheckRecord | null>(null);
+  const [sliceOptions, setSliceOptions] = useState<
+    Array<{ option_id: string; label: string; summary: string }>
+  >([]);
+
+  // Shared unprefilled decision drafts
   const [decisionRationale, setDecisionRationale] = useState('');
   const [reviewNotesText, setReviewNotesText] = useState('');
+
+  // Evidence landscape drafts
   const [evChecks, setEvChecks] = useState<[boolean, boolean, boolean]>([false, false, false]);
-  const [n7Checks, setN7Checks] = useState<Record<string, boolean>>({});
-  const [depDrafts, setDepDrafts] = useState<Record<string, DependencyDraft>>({});
+  const [evLimitationsText, setEvLimitationsText] = useState('');
+  const [evLoopbackTarget, setEvLoopbackTarget] = useState<'search_plan' | 'evidence_map'>('search_plan');
+  const [evAcceptMissingCoverage, setEvAcceptMissingCoverage] = useState(false);
+  const [evAcceptCoverageRationale, setEvAcceptCoverageRationale] = useState('');
+
+  // Gap selection drafts
+  const [gapDrafts, setGapDrafts] = useState<Record<string, GapCandidateDraft>>({});
+  const [gapPriorArtReviewed, setGapPriorArtReviewed] = useState(false);
+  const [gapDisconfirmingReviewed, setGapDisconfirmingReviewed] = useState(false);
+  const [gapRequiredChecks, setGapRequiredChecks] = useState<Record<string, boolean>>({});
+  const [gapArenaResponse, setGapArenaResponse] = useState<'' | 'follow' | 'override'>('');
+  const [gapArenaRationale, setGapArenaRationale] = useState('');
+  const [gapObjectionLoopback, setGapObjectionLoopback] = useState<'evidence_landscape' | 'gap_selection'>('evidence_landscape');
+  const [gapObjectionSummary, setGapObjectionSummary] = useState('');
+
+  // N2 constraints drafts (unprefilled)
   const [n2TargetCommunity, setN2TargetCommunity] = useState('');
-  const [n2BudgetNote, setN2BudgetNote] = useState('');
+  const [n2ClaimCeiling, setN2ClaimCeiling] = useState('');
+  const [n2VenueClass, setN2VenueClass] = useState('');
+  const [n2ResourceConstraintsText, setN2ResourceConstraintsText] = useState('');
+  const [n2MethodConstraintsText, setN2MethodConstraintsText] = useState('');
+  const [n2HumanNotes, setN2HumanNotes] = useState('');
+
+  // N5 slice selection drafts (unprefilled)
+  const [selectedSliceId, setSelectedSliceId] = useState('');
+  const [n5LoopbackTarget, setN5LoopbackTarget] =
+    useState<TopicSelectionSliceLoopbackTarget>('plan_research_slice_run');
+
+  // N7 question contract v2 drafts (unprefilled)
+  const [n7Checks, setN7Checks] = useState<Partial<Record<N7CheckKey, boolean>>>({});
+  const [depDrafts, setDepDrafts] = useState<Record<string, DependencyDraft>>({});
+  const [n7LoopbackTarget, setN7LoopbackTarget] = useState<
+    'question_contract' | 'research_slice' | 'validated_need' | 'evidence_map' | 'search_plan'
+  >('question_contract');
+
+  // Promotion decision drafts (unprefilled)
+  const [promoDecision, setPromoDecision] = useState<'' | TopicSelectionHumanPromotionDecisionKind>('');
+  const [promoConditionCode, setPromoConditionCode] = useState('');
+  const [promoConditionObligationsText, setPromoConditionObligationsText] = useState('');
+  const [promoConditionActionCode, setPromoConditionActionCode] = useState('');
+  const [promoConditionActionReason, setPromoConditionActionReason] = useState('');
+  const [promoConditionVerificationNote, setPromoConditionVerificationNote] = useState('');
 
   useEffect(() => {
+    let active = true;
     setError(null);
     setPacketData(null);
-    setSliceOptions([]);
+    setLoadingPacket(false);
+    setPromotionGateCheck(null);
     setSelectedSliceId('');
     setDecisionRationale('');
     setReviewNotesText('');
     setEvChecks([false, false, false]);
+    setEvLimitationsText('');
+    setEvAcceptMissingCoverage(false);
+    setEvAcceptCoverageRationale('');
+    setGapDrafts({});
+    setGapPriorArtReviewed(false);
+    setGapDisconfirmingReviewed(false);
+    setGapRequiredChecks({});
+    setGapArenaResponse('');
+    setGapArenaRationale('');
+    setGapObjectionSummary('');
+    setN2TargetCommunity('');
+    setN2ClaimCeiling('');
+    setN2VenueClass('');
+    setN2ResourceConstraintsText('');
+    setN2MethodConstraintsText('');
+    setN2HumanNotes('');
     setN7Checks({});
     setDepDrafts({});
+    setPromoDecision('');
+    setPromoConditionCode('');
+    setPromoConditionObligationsText('');
+    setPromoConditionActionCode('');
+    setPromoConditionActionReason('');
+    setPromoConditionVerificationNote('');
 
     if (
       activeGate.checkpoint_id
@@ -101,43 +290,193 @@ export function InlineDecisionCards({
         || activeGate.gate_kind === 'gap_selection'
         || activeGate.gate_kind === 'n7_question_contract')
     ) {
+      setLoadingPacket(true);
       void paperWorkspaceApi
         .getCheckpointPacket(activeGate.checkpoint_id)
-        .then((res) => setPacketData(res))
-        .catch(() => setPacketData(null));
+        .then((res) => {
+          if (active) setPacketData(res);
+        })
+        .catch((err) => {
+          if (active) {
+            setPacketData(null);
+            setError(err instanceof Error ? err.message : String(err));
+          }
+        })
+        .finally(() => {
+          if (active) setLoadingPacket(false);
+        });
     }
 
-    if (activeGate.gate_kind === 'n5_slice_selection' && activeGate.option_set_id) {
-      void paperWorkspaceApi
-        .listResearchSliceOptions(activeGate.option_set_id)
-        .then((res) => setSliceOptions(res.items ?? []))
-        .catch(() => setSliceOptions([]));
+    if (activeGate.gate_kind === 'n5_slice_selection') {
+      if (activeGate.option_set_options && activeGate.option_set_options.length > 0) {
+        setSliceOptions(
+          activeGate.option_set_options.map((opt) => ({
+            option_id: opt.option_id,
+            label: opt.label,
+            summary: opt.summary,
+          })),
+        );
+      } else if (activeGate.option_set_id) {
+        setSliceOptions([]);
+        void paperWorkspaceApi
+          .listResearchSliceOptions(activeGate.option_set_id)
+          .then((res) => {
+            if (!active) return;
+            setSliceOptions(
+              (res.items ?? []).map((opt) => ({
+                option_id: String(opt.research_slice_option_id ?? ''),
+                label: String(opt.option_key ?? opt.title ?? opt.research_slice_option_id ?? ''),
+                summary: String(opt.slice_statement ?? ''),
+              })),
+            );
+          })
+          .catch(() => {
+            if (active) setSliceOptions([]);
+          });
+      }
+    } else {
+      setSliceOptions([]);
     }
-  }, [activeGate.gate_kind, activeGate.checkpoint_id, activeGate.option_set_id]);
 
+    if (activeGate.gate_kind === 'promotion') {
+      const gateCheckId = activeGate.promotion_gate_check_id ?? activeGate.checkpoint_id;
+      if (gateCheckId) {
+        setLoadingPacket(true);
+        void paperWorkspaceApi
+          .getPromotionGateCheck(gateCheckId)
+          .then((res) => {
+            if (active) setPromotionGateCheck(res);
+          })
+          .catch((err) => {
+            if (active) {
+              setPromotionGateCheck(null);
+              setError(err instanceof Error ? err.message : String(err));
+            }
+          })
+          .finally(() => {
+            if (active) setLoadingPacket(false);
+          });
+      }
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [
+    activeGate.gate_kind,
+    activeGate.checkpoint_id,
+    activeGate.option_set_id,
+    activeGate.promotion_gate_check_id,
+    activeGate.option_set_options,
+  ]);
+
+  // Evidence landscape missing coverage rows extracted from native packet_payload.policy_issues
+  const missingCoverageRefs = useMemo(() => {
+    if (!packetData || packetData.checkpoint_kind !== 'evidence_landscape') return [];
+    const rawIssues = packetData.packet_payload.policy_issues;
+    if (!Array.isArray(rawIssues)) return [];
+    const out: TopicSelectionFunctionalRef[] = [];
+    const seen = new Set<string>();
+    for (const rawIssue of rawIssues) {
+      const issue = asRecord(rawIssue);
+      if (issue?.code !== 'REQUIRED_COVERAGE_MISSING' || !Array.isArray(issue.refs)) continue;
+      for (const rawRef of issue.refs) {
+        const ref = toFunctionalRef(rawRef);
+        if (!ref) continue;
+        const key = `${ref.ref_type}:${ref.ref_id}:${ref.version_id ?? ''}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          out.push(ref);
+        }
+      }
+    }
+    return out;
+  }, [packetData]);
+
+  // Gap selection candidate entries from native packet_payload.candidate_entries
+  const gapCandidateEntries = useMemo<GapCandidatePacketEntry[]>(() => {
+    if (!packetData || packetData.checkpoint_kind !== 'gap_selection') return [];
+    const rawEntries = packetData.packet_payload.candidate_entries;
+    if (!Array.isArray(rawEntries)) return [];
+    const out: GapCandidatePacketEntry[] = [];
+    for (const raw of rawEntries) {
+      const rec = asRecord(raw);
+      const ref = rec ? toFunctionalRef(rec.need_candidate_ref) : null;
+      if (!rec || !ref) continue;
+      out.push({
+        need_candidate_ref: ref,
+        candidate_need: typeof rec.candidate_need === 'string' ? rec.candidate_need : ref.ref_id,
+        unmet_need_statement: typeof rec.unmet_need_statement === 'string' ? rec.unmet_need_statement : '',
+        machine_viable: Boolean(rec.machine_viable),
+        machine_blocker_codes: Array.isArray(rec.machine_blocker_codes)
+          ? rec.machine_blocker_codes.filter((c): c is string => typeof c === 'string')
+          : [],
+      });
+    }
+    return out;
+  }, [packetData]);
+
+  const gapCandidateMetaById = useMemo(() => {
+    const map = new Map(
+      (activeGate.gap_selection_candidates ?? []).map((item) => [item.need_candidate_id, item]),
+    );
+    return map;
+  }, [activeGate.gap_selection_candidates]);
+
+  const selectedGapCandidateId = useMemo(() => {
+    for (const [id, draft] of Object.entries(gapDrafts)) {
+      if (draft.disposition === 'selected') return id;
+    }
+    return '';
+  }, [gapDrafts]);
+
+  const selectedGapCandidateMeta = selectedGapCandidateId
+    ? gapCandidateMetaById.get(selectedGapCandidateId) ?? null
+    : null;
+
+  const gapHasArenaAdvisory = Boolean(
+    packetData
+    && packetData.checkpoint_kind === 'gap_selection'
+    && packetData.packet_payload.arena_advisory
+    && typeof packetData.packet_payload.arena_advisory === 'object',
+  );
+
+  // N7 v2 deferred items from native packet_payload.deferred_source
   const n7Dependencies = useMemo(() => {
-    const payload =
-      packetData && typeof packetData.packet_payload === 'object' && packetData.packet_payload
-        ? (packetData.packet_payload as Record<string, unknown>)
-        : {};
-    const fields = ['open_dependencies', 'known_gaps', 'dependency_risks'] as const;
-    const out: Array<{ id: string; field: string; text: string }> = [];
-    for (const field of fields) {
-      const list = payload[field];
+    if (!packetData || packetData.checkpoint_kind !== 'question_contract') return [];
+    const deferredSource = asRecord(packetData.packet_payload.deferred_source);
+    const out: Array<{
+      id: string;
+      source_field: TopicSelectionQuestionDeferredField;
+      source_index: number;
+      exact_text: string;
+    }> = [];
+    for (const field of TOPIC_SELECTION_QUESTION_DEFERRED_FIELDS) {
+      const list = deferredSource?.[field] ?? packetData.packet_payload[field];
       if (Array.isArray(list)) {
         list.forEach((item, index) => {
           const text = typeof item === 'string' ? item : JSON.stringify(item);
-          out.push({ id: `${field}:${index}`, field, text });
+          out.push({
+            id: `${field}:${index}`,
+            source_field: field,
+            source_index: index,
+            exact_text: text,
+          });
         });
       }
     }
     return out;
   }, [packetData]);
 
-  const n7PacketPayload =
-    packetData && typeof packetData.packet_payload === 'object' && packetData.packet_payload
-      ? (packetData.packet_payload as Record<string, unknown>)
-      : null;
+  const n7SemanticBasis = useMemo(() => {
+    if (!packetData || packetData.checkpoint_kind !== 'question_contract') return null;
+    return asRecord(packetData.packet_payload.semantic_basis);
+  }, [packetData]);
+
+  const n7NeedsRematerialize =
+    activeGate.requires_rematerialize
+    || (packetData?.checkpoint_kind === 'question_contract'
+      && packetData.packet_payload.review_release_status === 'pairing_pending');
 
   const updateDepDraft = (depId: string, updater: (prev: DependencyDraft) => DependencyDraft) => {
     setDepDrafts((prev) => {
@@ -147,6 +486,31 @@ export function InlineDecisionCards({
         bindings: [{ pairKey: '', completionEvidence: '' }],
       };
       return { ...prev, [depId]: updater(current) };
+    });
+  };
+
+  const updateGapDraft = (
+    candidateId: string,
+    updater: (prev: GapCandidateDraft) => GapCandidateDraft,
+  ) => {
+    setGapDrafts((prev) => {
+      const current: GapCandidateDraft = prev[candidateId] ?? {
+        disposition: '',
+        rationale: '',
+        rejectionReason: '',
+        distinctAxes: [],
+      };
+      const nextDraft = updater(current);
+      const next: Record<string, GapCandidateDraft> = { ...prev, [candidateId]: nextDraft };
+      // Ensure at most one candidate is marked 'selected'
+      if (nextDraft.disposition === 'selected') {
+        for (const [otherId, otherDraft] of Object.entries(next)) {
+          if (otherId !== candidateId && otherDraft.disposition === 'selected') {
+            next[otherId] = { ...otherDraft, disposition: '' };
+          }
+        }
+      }
+      return next;
     });
   };
 
@@ -202,8 +566,326 @@ export function InlineDecisionCards({
     }
   };
 
-  const handleN7Decision = async (action: 'advance' | 'loopback' | 'hold' | 'reject') => {
+  const handleEvidenceLandscapeDecision = async (action: TopicSelectionResearchCheckpointAction) => {
     if (!activeGate.checkpoint_id) return;
+    if (!packetData || packetData.checkpoint_kind !== 'evidence_landscape') {
+      setError('审阅包尚未加载完成，请稍候重试。');
+      return;
+    }
+    if (!decisionRationale.trim()) {
+      setError('请填写决定理由（不可留空）。');
+      return;
+    }
+    if (action === 'advance' && !evChecks.every(Boolean)) {
+      setError('推进前请完成全部 3 项证据版图审阅核验。');
+      return;
+    }
+    if (action === 'advance' && missingCoverageRefs.length > 0) {
+      if (!evAcceptMissingCoverage || !evAcceptCoverageRationale.trim()) {
+        setError('当前证据版图存在缺失覆盖行，推进前须显式勾选接受并填写说明。');
+        return;
+      }
+    }
+
+    const limitations = evLimitationsText
+      .split('\n')
+      .map((line) => line.trim())
+      .filter(Boolean);
+
+    setBusy(true);
+    setError(null);
+    try {
+      await paperWorkspaceApi.submitCheckpointDecision(activeGate.checkpoint_id, {
+        decision_key: generateUniqueKey('pw_ev'),
+        decision: action,
+        actor: HUMAN_ACTOR,
+        confirmed_snapshot_hash: packetData.target_snapshot_hash,
+        rationale: decisionRationale.trim(),
+        review_payload: {
+          review_kind: 'evidence_landscape',
+          nearest_work_reviewed: evChecks[0],
+          disconfirming_evidence_reviewed: evChecks[1],
+          source_quality_reviewed: evChecks[2],
+          limitations,
+          accepted_coverage:
+            action === 'advance' && missingCoverageRefs.length > 0
+              ? {
+                  coverage_row_refs: missingCoverageRefs,
+                  rationale: evAcceptCoverageRationale.trim(),
+                }
+              : null,
+        },
+        ...(action === 'loopback' ? { loopback_target: evLoopbackTarget } : {}),
+      });
+      await onRefreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGapConfirm = async () => {
+    if (!activeGate.checkpoint_id || !packetData || packetData.checkpoint_kind !== 'gap_selection') {
+      setError('需求确认审阅包尚未加载完成，请稍候重试。');
+      return;
+    }
+    if (!decisionRationale.trim()) {
+      setError('请填写研究需求确认理由（不可留空）。');
+      return;
+    }
+    if (!gapPriorArtReviewed || !gapDisconfirmingReviewed) {
+      setError('确认研究需求前须勾选直接先例压力与反证核验。');
+      return;
+    }
+    if (gapCandidateEntries.length === 0) {
+      setError('当前冻结候选池为空，无法执行确认；可记录阻断异议退回上游。');
+      return;
+    }
+    if (!selectedGapCandidateId) {
+      setError('请在冻结候选池中选定一条候选研究需求。');
+      return;
+    }
+    const selectedEntry = gapCandidateEntries.find(
+      (entry) => entry.need_candidate_ref.ref_id === selectedGapCandidateId,
+    );
+    if (!selectedEntry) {
+      setError('选定候选不在当前冻结池中。');
+      return;
+    }
+    if (!selectedGapCandidateMeta?.adjudication_result_id || selectedGapCandidateMeta.final_decision !== 'validate') {
+      setError('所选候选尚未生成待确认的 validate 裁定结果，无法直接确认需求；可先推进裁定或记录退回异议。');
+      return;
+    }
+    for (const checkId of selectedGapCandidateMeta.required_human_checks) {
+      if (!gapRequiredChecks[checkId]) {
+        setError(`确认前必须完成必需核验项：${checkId}`);
+        return;
+      }
+    }
+
+    const candidateReviews: TopicSelectionGapSelectionReview['candidate_reviews'] = [];
+    for (const entry of gapCandidateEntries) {
+      const id = entry.need_candidate_ref.ref_id;
+      const draft = gapDrafts[id];
+      if (!draft || !draft.disposition || !draft.rationale.trim()) {
+        setError(`请为候选「${entry.candidate_need.slice(0, 32)}」选择处置并填写审阅理由。`);
+        return;
+      }
+      if (draft.disposition === 'rejected' && !draft.rejectionReason.trim()) {
+        setError(`被拒绝的候选「${entry.candidate_need.slice(0, 32)}」必须填写明确拒绝原因。`);
+        return;
+      }
+      candidateReviews.push({
+        need_candidate_ref: entry.need_candidate_ref,
+        disposition: draft.disposition,
+        distinct_from_selected_axes:
+          draft.disposition === 'viable_alternative' ? draft.distinctAxes : [],
+        rationale: draft.rationale.trim(),
+        ...(draft.disposition === 'rejected'
+          ? { rejection_reason: draft.rejectionReason.trim() }
+          : {}),
+      });
+    }
+
+    const gapSelectionReview: TopicSelectionGapSelectionReview = {
+      research_checkpoint_id: packetData.research_checkpoint_id,
+      confirmed_candidate_pool_hash: packetData.target_snapshot_hash,
+      selected_candidate_ref: selectedEntry.need_candidate_ref,
+      direct_prior_art_pressure_reviewed: gapPriorArtReviewed,
+      disconfirming_evidence_reviewed: gapDisconfirmingReviewed,
+      candidate_reviews: candidateReviews,
+    };
+
+    const acceptedRiskRefs: TopicSelectionFunctionalRef[] = selectedGapCandidateMeta.required_risk_refs
+      .map((ref) => toFunctionalRef(ref))
+      .filter((ref): ref is TopicSelectionFunctionalRef => ref !== null);
+    const requiredCheckResults = selectedGapCandidateMeta.required_human_checks.map((checkId) => ({
+      check_id: checkId,
+      result: 'accepted' as const,
+    }));
+
+    const baseConfirmationInput: HumanConfirmationInput = {
+      schema_version: TOPIC_SELECTION_HUMAN_CONFIRMATION_INPUT_SCHEMA_VERSION,
+      actor_mode: 'human',
+      accountable_human_ref: HUMAN_ACTOR,
+      rationale: decisionRationale.trim(),
+      accepted_risk_refs: acceptedRiskRefs,
+      required_check_results: requiredCheckResults,
+      delegated_executor: null,
+      gap_selection_review: gapSelectionReview,
+      arena_advisory_review_ref: null,
+    };
+
+    setBusy(true);
+    setError(null);
+    try {
+      let arenaReviewRef: TopicSelectionFunctionalRef | null = null;
+      if (gapHasArenaAdvisory) {
+        if (!gapArenaResponse) {
+          throw new Error('当前候选池附带 Arena 参考建议，请先明确选择采纳（follow）或覆写（override）。');
+        }
+        if (
+          !activeGate.gap_input_snapshot_id
+          || !activeGate.gap_arena_advisory_snapshot_hash
+          || !selectedGapCandidateMeta.output_validated_need_id
+        ) {
+          throw new Error('缺少 Arena 审阅绑定所需的快照标识或目标需求 ID，请刷新后重试。');
+        }
+        const arenaResult = await paperWorkspaceApi.recordArenaAdvisoryReview(
+          activeGate.checkpoint_id,
+          {
+            idempotency_key: generateUniqueKey('pw_arena'),
+            actor: HUMAN_ACTOR,
+            confirmed_input_snapshot_id: activeGate.gap_input_snapshot_id,
+            confirmed_candidate_pool_hash: packetData.target_snapshot_hash,
+            advisory_snapshot_hash: activeGate.gap_arena_advisory_snapshot_hash,
+            response: gapArenaResponse as TopicSelectionResearchArenaAdvisoryReviewResponse,
+            rationale: (gapArenaRationale.trim() || decisionRationale.trim()),
+            human_gap_selection_review: gapSelectionReview,
+            human_confirm_need_intent: {
+              schema_version: TOPIC_SELECTION_HUMAN_CONFIRM_NEED_INTENT_SCHEMA_VERSION,
+              adjudication_result_ref: {
+                ref_type: 'validate_need_adjudication_result',
+                ref_id: selectedGapCandidateMeta.adjudication_result_id,
+                title_card_id: packetData.title_card_id,
+              },
+              output_validated_need_ref: {
+                ref_type: 'validated_need',
+                ref_id: selectedGapCandidateMeta.output_validated_need_id,
+                title_card_id: packetData.title_card_id,
+              },
+              confirmation_input: baseConfirmationInput,
+            },
+          },
+        );
+        arenaReviewRef = arenaResult.review_ref;
+      }
+
+      await paperWorkspaceApi.confirmValidatedNeed(
+        selectedGapCandidateMeta.adjudication_result_id,
+        {
+          confirmation_input: {
+            ...baseConfirmationInput,
+            arena_advisory_review_ref: arenaReviewRef,
+          },
+        },
+      );
+      await onRefreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGapBlockingObjection = async () => {
+    if (!activeGate.checkpoint_id || !packetData || packetData.checkpoint_kind !== 'gap_selection') {
+      setError('审阅包尚未加载完成，请稍候重试。');
+      return;
+    }
+    if (!gapObjectionSummary.trim() || !decisionRationale.trim()) {
+      setError('记录退回异议须填写异议摘要与研究理由。');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await paperWorkspaceApi.recordCheckpointObjection(activeGate.checkpoint_id, {
+        objection_key: generateUniqueKey('pw_gap_obj'),
+        severity: 'blocking',
+        summary: gapObjectionSummary.trim(),
+        rationale: decisionRationale.trim(),
+        required_loopback: gapObjectionLoopback,
+        actor: HUMAN_ACTOR,
+        confirmed_snapshot_hash: packetData.target_snapshot_hash,
+      });
+      await onRefreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleN2Submit = async () => {
+    if (!activeGate.intake_snapshot_id) {
+      setError('当前缺少待处理的 v1b 接入快照 ID，无法提交研究约束画像。');
+      return;
+    }
+    if (!n2TargetCommunity.trim() || !n2ClaimCeiling.trim()) {
+      setError('请填写目标学术社区与主张上限（必填）。');
+      return;
+    }
+    const resourceConstraints = n2ResourceConstraintsText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const methodConstraints = n2MethodConstraintsText
+      .split('\n')
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    setBusy(true);
+    setError(null);
+    try {
+      await paperWorkspaceApi.submitN2Constraints(activeGate.intake_snapshot_id, {
+        actor: HUMAN_ACTOR,
+        workflow_run_id: activeGate.workflow_run_id ?? null,
+        profile: {
+          target_community: n2TargetCommunity.trim(),
+          claim_ceiling: n2ClaimCeiling.trim(),
+          target_venue_class: n2VenueClass.trim() || null,
+          method_constraints: methodConstraints,
+          resource_constraints: resourceConstraints,
+          human_constraint_notes: n2HumanNotes.trim() || null,
+        },
+      });
+      await onRefreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleN5Decision = async (decision: TopicSelectionSliceSelectionDecision) => {
+    if (!activeGate.option_set_id) return;
+    if (!decisionRationale.trim()) {
+      setError('请填写研究切片选择或回退/搁置/拒绝理由。');
+      return;
+    }
+    if (decision === 'select' && !selectedSliceId) {
+      setError('请先选定一条候选研究切片。');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await paperWorkspaceApi.submitN5SliceSelection(activeGate.option_set_id, {
+        decision,
+        selected_option_id: decision === 'select' ? selectedSliceId : null,
+        selection_rationale: decisionRationale.trim(),
+        actor: HUMAN_ACTOR,
+        workflow_run_id: activeGate.workflow_run_id ?? null,
+        loopback_target: decision === 'request_more_options' ? n5LoopbackTarget : null,
+        loopback_reason_code:
+          decision === 'request_more_options' ? 'HUMAN_REQUESTED_MORE_SLICE_OPTIONS' : null,
+      });
+      await onRefreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleN7Decision = async (action: TopicSelectionResearchCheckpointAction) => {
+    if (!activeGate.checkpoint_id) return;
+    if (!packetData || packetData.checkpoint_kind !== 'question_contract') {
+      setError('问题契约审阅包尚未加载完成，请稍候重试。');
+      return;
+    }
     if (!decisionRationale.trim()) {
       setError('请先填写你的研究决定理由（不可留空）。');
       return;
@@ -217,85 +899,175 @@ export function InlineDecisionCards({
       for (const dep of n7Dependencies) {
         const draft = depDrafts[dep.id];
         if (!draft || !draft.disposition || !draft.rationale.trim()) {
-          setError(`请为「${dep.text.slice(0, 32)}」选择处置方式并填写理由。`);
+          setError(`请为「${dep.exact_text.slice(0, 32)}」选择处置方式并填写理由。`);
           return;
+        }
+        if (draft.disposition === 'deferred_spec') {
+          const validBindings = draft.bindings.filter(
+            (b) => b.pairKey.includes('::') && b.completionEvidence.trim().length > 0,
+          );
+          if (validBindings.length === 0) {
+            setError(`为「${dep.exact_text.slice(0, 32)}」绑定延后义务时，须选择合法 (D1–D7, 动作) 组合并填写完成证据说明。`);
+            return;
+          }
         }
       }
     }
 
+    const deferredItemReviews: TopicSelectionQuestionDeferredItemReview[] = [];
+    for (const dep of n7Dependencies) {
+      const draft = depDrafts[dep.id];
+      if (!draft || !draft.disposition || !draft.rationale.trim()) {
+        if (action === 'advance') {
+          setError(`请完成「${dep.exact_text.slice(0, 32)}」的处置填写。`);
+          return;
+        }
+        continue;
+      }
+      if (draft.disposition === 'deferred_spec') {
+        const bindings = draft.bindings
+          .filter((b) => b.pairKey.includes('::') && b.completionEvidence.trim().length > 0)
+          .map((b) => {
+            const [category, actionName] = b.pairKey.split('::');
+            return {
+              category: category as N7DeferredCategory,
+              action: actionName as N7DeferredAction,
+              completion_evidence_description: b.completionEvidence.trim(),
+            };
+          });
+        if (bindings.length === 0) {
+          if (action === 'advance') {
+            setError(`请为「${dep.exact_text.slice(0, 32)}」补充至少一条完整的延后核验义务绑定。`);
+            return;
+          }
+          continue;
+        }
+        deferredItemReviews.push({
+          source_field: dep.source_field,
+          source_index: dep.source_index,
+          exact_text: dep.exact_text,
+          rationale: draft.rationale.trim(),
+          disposition: 'deferred_spec',
+          bindings,
+        });
+      } else {
+        // Strict schema: research_unknown / unresolved MUST NOT include a bindings key
+        deferredItemReviews.push({
+          source_field: dep.source_field,
+          source_index: dep.source_index,
+          exact_text: dep.exact_text,
+          rationale: draft.rationale.trim(),
+          disposition: draft.disposition,
+        });
+      }
+    }
+
+    const reviewPayload: TopicSelectionTopicQuestionReviewPayloadV2 = {
+      review_kind: 'question_contract',
+      review_version: TOPIC_SELECTION_QUESTION_REVIEW_VERSION_V2,
+      relation_testability_reviewed: Boolean(n7Checks.relation_testability_reviewed),
+      proxy_operationalized: Boolean(n7Checks.proxy_operationalized),
+      confounds_reviewed: Boolean(n7Checks.confounds_reviewed),
+      falsification_reviewed: Boolean(n7Checks.falsification_reviewed),
+      claim_ceiling_reviewed: Boolean(n7Checks.claim_ceiling_reviewed),
+      objections_reviewed: Boolean(n7Checks.objections_reviewed),
+      deferred_obligations_reviewed: Boolean(n7Checks.deferred_obligations_reviewed),
+      deferred_item_reviews: deferredItemReviews,
+      review_notes: reviewNotesText
+        .split('\n')
+        .map((s) => s.trim())
+        .filter(Boolean),
+    };
+
     setBusy(true);
     setError(null);
     try {
-      const notes = reviewNotesText
+      await paperWorkspaceApi.submitCheckpointDecision(activeGate.checkpoint_id, {
+        decision_key: generateUniqueKey('pw_n7'),
+        decision: action,
+        actor: HUMAN_ACTOR,
+        confirmed_snapshot_hash: packetData.target_snapshot_hash,
+        rationale: decisionRationale.trim(),
+        review_payload: reviewPayload,
+        ...(action === 'loopback' ? { loopback_target: n7LoopbackTarget } : {}),
+      });
+      await onRefreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePromotionSubmit = async () => {
+    const gateCheckId = activeGate.promotion_gate_check_id ?? activeGate.checkpoint_id;
+    const snapshotHash =
+      promotionGateCheck?.promotion_input_snapshot_hash
+      ?? activeGate.promotion_input_snapshot_hash;
+    if (!gateCheckId || !snapshotHash) {
+      setError('立项门控检查记录尚未加载完整，缺少快照哈希，请稍候重试。');
+      return;
+    }
+    if (!promoDecision) {
+      setError('请先选择立项决定类型。');
+      return;
+    }
+    if (!decisionRationale.trim()) {
+      setError('请填写立项或回退决定的研究依据（不可留空）。');
+      return;
+    }
+
+    let conditions: TopicSelectionPromotionCondition[] | undefined;
+    if (promoDecision === 'promote_with_conditions') {
+      const obligations = promoConditionObligationsText
         .split('\n')
         .map((s) => s.trim())
         .filter(Boolean);
-      await paperWorkspaceApi.submitCheckpointDecision(activeGate.checkpoint_id, {
-        decision: action,
-        rationale: decisionRationale.trim(),
-        actor: { actor_type: 'human', actor_id: 'desktop_researcher' },
-        review_payload: {
-          review_kind: 'question_contract',
-          review_version: 'topic-selection-question-review@v2',
-          review_notes: notes,
-          checklist: Object.fromEntries(
-            N7_REVIEW_CHECK_ITEMS.map((item) => [item.key, Boolean(n7Checks[item.key])]),
-          ),
-          dependency_dispositions: n7Dependencies.map((dep) => {
-            const draft = depDrafts[dep.id];
-            return {
-              item_id: dep.id,
-              disposition: draft?.disposition ?? 'unresolved',
-              rationale: draft?.rationale?.trim() ?? '',
-              bindings:
-                draft?.disposition === 'deferred_spec'
-                  ? draft.bindings
-                      .filter((b) => b.pairKey.includes('::'))
-                      .map((b) => {
-                        const [category, actionName] = b.pairKey.split('::');
-                        return {
-                          category,
-                          action: actionName,
-                          completion_evidence_description: b.completionEvidence.trim(),
-                        };
-                      })
-                  : [],
-            };
-          }),
+      if (
+        !promoConditionCode.trim()
+        || !promoConditionActionCode.trim()
+        || !promoConditionActionReason.trim()
+        || obligations.length === 0
+      ) {
+        setError('附条件立项须填写条件编号、前期核验义务、行动编号与行动说明。');
+        return;
+      }
+      const sourceRef: TopicSelectionFunctionalRef =
+        promotionGateCheck?.promotion_input_snapshot_ref
+        ?? {
+          ref_type: 'promotion_input_snapshot',
+          ref_id: activeGate.promotion_input_snapshot_id ?? gateCheckId,
+          title_card_id: workspace.title_card_id ?? undefined,
+        };
+      conditions = [
+        {
+          condition_id: generateUniqueKey('promo_cond'),
+          condition_code: promoConditionCode.trim(),
+          owner: HUMAN_ACTOR,
+          required_action: {
+            action_code: promoConditionActionCode.trim(),
+            severity: 'warning',
+            loopback_target: 'package',
+            refs: [sourceRef],
+            reason: promoConditionActionReason.trim(),
+          },
+          refs: [sourceRef],
+          early_check_obligations: obligations,
+          verification_note: promoConditionVerificationNote.trim() || null,
         },
-      });
-      await onRefreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
+      ];
     }
-  };
 
-  const handleEvidenceLandscapeDecision = async (action: 'advance' | 'loopback' | 'hold') => {
-    if (!activeGate.checkpoint_id) return;
-    if (!decisionRationale.trim()) {
-      setError('请填写证据局限说明与决定理由。');
-      return;
-    }
-    if (action === 'advance' && !evChecks.every(Boolean)) {
-      setError('推进前请完成全部 3 项证据版图审阅核验。');
-      return;
-    }
     setBusy(true);
     setError(null);
     try {
-      await paperWorkspaceApi.submitCheckpointDecision(activeGate.checkpoint_id, {
-        decision: action,
+      await paperWorkspaceApi.submitPromotionDecision({
+        promotion_gate_check_id: gateCheckId,
+        decision: promoDecision,
+        human_actor: HUMAN_ACTOR,
         rationale: decisionRationale.trim(),
-        actor: { actor_type: 'human', actor_id: 'desktop_researcher' },
-        review_payload: {
-          review_kind: 'evidence_landscape',
-          coverage_reviewed: evChecks[0],
-          conflicts_reviewed: evChecks[1],
-          limitations_reviewed: evChecks[2],
-          limitations: decisionRationale.trim(),
-        },
+        confirmed_snapshot_hash: snapshotHash,
+        ...(conditions ? { conditions } : {}),
       });
       await onRefreshAll();
     } catch (err) {
@@ -305,62 +1077,9 @@ export function InlineDecisionCards({
     }
   };
 
-  const handleN5Decision = async (
-    decision: 'select' | 'request_more_options' | 'park' | 'reject',
-  ) => {
-    if (!activeGate.option_set_id) return;
-    if (!decisionRationale.trim()) {
-      setError('请填写研究切片选择或回退/搁置/拒绝理由。');
-      return;
-    }
-    if (decision === 'select' && !selectedSliceId) {
-      setError('请先选定一条候选研究切片。');
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await paperWorkspaceApi.submitN5SliceSelection({
-        research_slice_option_set_id: activeGate.option_set_id,
-        workflow_run_id: activeGate.workflow_run_id ?? undefined,
-        decision,
-        selected_option_id: decision === 'select' ? selectedSliceId : null,
-        selection_rationale: decisionRationale.trim(),
-        loopback_target: decision === 'request_more_options' ? 'N4' : null,
-        loopback_reason_code:
-          decision === 'request_more_options' ? 'HUMAN_REQUESTED_MORE_SLICE_OPTIONS' : null,
-        actor: { actor_type: 'human', actor_id: 'desktop_researcher' },
-      });
-      await onRefreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleN2Submit = async () => {
-    if (!n2TargetCommunity.trim() || !n2BudgetNote.trim()) {
-      setError('请填写目标学术社区与资源约束说明。');
-      return;
-    }
-    setBusy(true);
-    setError(null);
-    try {
-      await paperWorkspaceApi.submitN2Constraints({
-        title_card_id: workspace.title_card_id,
-        workflow_run_id: activeGate.workflow_run_id ?? undefined,
-        target_community: n2TargetCommunity.trim(),
-        budget_and_resource_notes: n2BudgetNote.trim(),
-        actor: { actor_type: 'human', actor_id: 'desktop_researcher' },
-      });
-      await onRefreshAll();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
+  const promoteAllowed =
+    promotionGateCheck?.promote_allowed
+    ?? activeGate.allowed_actions.includes('promote_to_paper_project');
 
   return (
     <>
@@ -433,7 +1152,7 @@ export function InlineDecisionCards({
         </section>
       ))}
 
-      {/* 2. Pending operator proposals (e.g. workspace_write_confirm) */}
+      {/* 2. Pending operator proposals */}
       {pendingProposals.map((proposal) => (
         <section className="pw-decision-surface" key={proposal.id} aria-label="待确认操作提案">
           <div className="pw-decision-head">
@@ -502,7 +1221,7 @@ export function InlineDecisionCards({
         </section>
       ))}
 
-      {/* 3. Native Topic Selection Human Gate Cards */}
+      {/* 3A. Evidence Landscape Checkpoint Gate */}
       {activeGate.gate_kind === 'evidence_landscape' && (
         <section className="pw-decision-surface" aria-label="证据景观确认">
           <div className="pw-decision-head">
@@ -512,11 +1231,14 @@ export function InlineDecisionCards({
             </div>
             <span className="pw-status-chip warm">待确认</span>
           </div>
+
           <div className="pw-decision-section">
+            {loadingPacket && <div className="pw-decision-sub">正在载入证据景观审阅包...</div>}
+
             {[
-              '已复核核心文献覆盖范围与检索来源',
-              '已审阅支撑与反例证据之间的主要分歧',
-              '已明确当前证据版图的局限与后续需补充范围',
+              '已核验最接近先例与现有工作边界（nearest_work）',
+              '已审阅反证与挑战证据（disconfirming_evidence）',
+              '已核验证据来源质量与可检视性（source_quality）',
             ].map((label, idx) => (
               <label className="pw-check-row" key={label}>
                 <input
@@ -535,17 +1257,78 @@ export function InlineDecisionCards({
                 <span>{label}</span>
               </label>
             ))}
-            <textarea
-              className="pw-textarea"
-              placeholder="请填写对当前证据局限的判断与决定理由（不预填）..."
-              value={decisionRationale}
-              onChange={(e) => setDecisionRationale(e.target.value)}
-            />
+
+            {missingCoverageRefs.length > 0 && (
+              <div className="pw-decision-callout warm">
+                <div>当前存在 {missingCoverageRefs.length} 项缺失覆盖行，若坚持推进须显式接受：</div>
+                <label className="pw-check-row">
+                  <input
+                    type="checkbox"
+                    checked={evAcceptMissingCoverage}
+                    onChange={(e) => setEvAcceptMissingCoverage(e.target.checked)}
+                  />
+                  <span>我已审阅上述缺失覆盖行并显式接受当前覆盖范围</span>
+                </label>
+                <input
+                  className="pw-input"
+                  placeholder="填写接受缺失覆盖行的理由（推进前必填）..."
+                  value={evAcceptCoverageRationale}
+                  onChange={(e) => setEvAcceptCoverageRationale(e.target.value)}
+                />
+              </div>
+            )}
+
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="ev-limitations">
+                已识别局限列表（每行一条，可选）
+              </label>
+              <textarea
+                id="ev-limitations"
+                className="pw-textarea"
+                placeholder="例如：尚未覆盖工业界闭源长上下文评测集..."
+                value={evLimitationsText}
+                onChange={(e) => setEvLimitationsText(e.target.value)}
+              />
+            </div>
+
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="ev-loopback-target">
+                如选择退回，目标阶段
+              </label>
+              <select
+                id="ev-loopback-target"
+                className="pw-select"
+                value={evLoopbackTarget}
+                onChange={(e) => setEvLoopbackTarget(e.target.value as 'search_plan' | 'evidence_map')}
+              >
+                <option value="search_plan">退回检索计划补充检索</option>
+                <option value="evidence_map">退回重构证据版图</option>
+              </select>
+            </div>
+
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="ev-rationale">决定理由（必填，不预填）</label>
+              <textarea
+                id="ev-rationale"
+                className="pw-textarea"
+                placeholder="请填写对当前证据版图与后续走向的判断依据..."
+                value={decisionRationale}
+                onChange={(e) => setDecisionRationale(e.target.value)}
+              />
+            </div>
+
+            {packetData && (
+              <details className="pw-hash-details">
+                <summary>展开 64 位冻结快照哈希</summary>
+                <div>目标快照哈希：<code>{packetData.target_snapshot_hash}</code></div>
+              </details>
+            )}
+
             <div className="pw-action-row">
               <button
                 type="button"
                 className="pw-btn primary"
-                disabled={busy || !activeGate.allowed_actions.includes('advance')}
+                disabled={busy || !packetData || !activeGate.allowed_actions.includes('advance')}
                 onClick={() => void handleEvidenceLandscapeDecision('advance')}
               >
                 确认证据版图并继续
@@ -553,7 +1336,7 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn"
-                disabled={busy}
+                disabled={busy || !packetData || !activeGate.allowed_actions.includes('loopback')}
                 onClick={() => void handleEvidenceLandscapeDecision('loopback')}
               >
                 退回补充检索
@@ -561,16 +1344,265 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn"
-                disabled={busy}
+                disabled={busy || !packetData || !activeGate.allowed_actions.includes('hold')}
                 onClick={() => void handleEvidenceLandscapeDecision('hold')}
               >
                 暂存搁置
               </button>
+              {activeGate.allowed_actions.includes('reject') && (
+                <button
+                  type="button"
+                  className="pw-btn danger"
+                  disabled={busy || !packetData}
+                  onClick={() => void handleEvidenceLandscapeDecision('reject')}
+                >
+                  拒绝当前方向
+                </button>
+              )}
             </div>
           </div>
         </section>
       )}
 
+      {/* 3B. Gap Selection Checkpoint Gate (P1-5) */}
+      {activeGate.gate_kind === 'gap_selection' && (
+        <section className="pw-decision-surface" aria-label="研究需求确认">
+          <div className="pw-decision-head">
+            <div>
+              <h4 className="pw-decision-title">研究需求确认（候选缺口池审阅）</h4>
+              <p className="pw-decision-sub">
+                {activeGate.summary} 此次仅确认值得深入的研究需要，不确认创新或机制效果。
+              </p>
+            </div>
+            <span className="pw-status-chip warm">待确认</span>
+          </div>
+
+          <div className="pw-decision-section">
+            {loadingPacket && <div className="pw-decision-sub">正在载入冻结候选需求池...</div>}
+
+            {gapCandidateEntries.map((entry) => {
+              const id = entry.need_candidate_ref.ref_id;
+              const meta = gapCandidateMetaById.get(id);
+              const draft: GapCandidateDraft = gapDrafts[id] ?? {
+                disposition: '',
+                rationale: '',
+                rejectionReason: '',
+                distinctAxes: [],
+              };
+              const hasValidateAdj = Boolean(meta?.adjudication_result_id && meta.final_decision === 'validate');
+              return (
+                <div className="pw-decision-section" key={id}>
+                  <div className="pw-field-label">
+                    {entry.candidate_need}
+                    {' '}
+                    <span className={`pw-status-chip ${entry.machine_viable ? 'green' : 'rejected'}`}>
+                      {entry.machine_viable ? '可推进' : '存在前置阻断'}
+                    </span>
+                    {hasValidateAdj && <span className="pw-micro-tag">已具 validate 裁定</span>}
+                  </div>
+                  {entry.unmet_need_statement && (
+                    <div className="pw-decision-sub">{entry.unmet_need_statement}</div>
+                  )}
+
+                  <select
+                    className="pw-select"
+                    value={draft.disposition}
+                    onChange={(e) =>
+                      updateGapDraft(id, (prev) => ({
+                        ...prev,
+                        disposition: e.target.value as GapCandidateDraft['disposition'],
+                      }))
+                    }
+                  >
+                    <option value="">-- 选择本候选处置（默认未选）--</option>
+                    <option value="selected" disabled={!entry.machine_viable || !hasValidateAdj}>
+                      选定进入问题形成（selected）
+                    </option>
+                    <option value="viable_alternative">保留为可行备选（viable_alternative）</option>
+                    <option value="rejected">拒绝本候选（rejected）</option>
+                  </select>
+
+                  {draft.disposition === 'viable_alternative' && (
+                    <div className="pw-action-row">
+                      {TOPIC_SELECTION_GAP_DISTINCTNESS_AXES.map((axis) => {
+                        const checked = draft.distinctAxes.includes(axis);
+                        return (
+                          <label className="pw-check-row" key={axis}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) =>
+                                updateGapDraft(id, (prev) => ({
+                                  ...prev,
+                                  distinctAxes: e.target.checked
+                                    ? [...prev.distinctAxes, axis]
+                                    : prev.distinctAxes.filter((item) => item !== axis),
+                                }))
+                              }
+                            />
+                            <span>{DISTINCTNESS_AXIS_LABELS[axis]}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {draft.disposition === 'rejected' && (
+                    <input
+                      className="pw-input"
+                      placeholder="填写明确拒绝原因（例如：先例已覆盖、伪缺口...）"
+                      value={draft.rejectionReason}
+                      onChange={(e) =>
+                        updateGapDraft(id, (prev) => ({
+                          ...prev,
+                          rejectionReason: e.target.value,
+                        }))
+                      }
+                    />
+                  )}
+
+                  <input
+                    className="pw-input"
+                    placeholder="填写该候选的审阅理由（必填，不预填）..."
+                    value={draft.rationale}
+                    onChange={(e) =>
+                      updateGapDraft(id, (prev) => ({
+                        ...prev,
+                        rationale: e.target.value,
+                      }))
+                    }
+                  />
+                </div>
+              );
+            })}
+
+            <label className="pw-check-row">
+              <input
+                type="checkbox"
+                checked={gapPriorArtReviewed}
+                onChange={(e) => setGapPriorArtReviewed(e.target.checked)}
+              />
+              <span>已审阅直接先例压力与现有最强替代方案</span>
+            </label>
+            <label className="pw-check-row">
+              <input
+                type="checkbox"
+                checked={gapDisconfirmingReviewed}
+                onChange={(e) => setGapDisconfirmingReviewed(e.target.checked)}
+              />
+              <span>已审阅反证与失败条件证据</span>
+            </label>
+
+            {selectedGapCandidateMeta && selectedGapCandidateMeta.required_human_checks.length > 0 && (
+              <div className="pw-decision-section">
+                <div className="pw-field-label">所选候选必需人工核验项</div>
+                {selectedGapCandidateMeta.required_human_checks.map((checkId) => (
+                  <label className="pw-check-row" key={checkId}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(gapRequiredChecks[checkId])}
+                      onChange={(e) =>
+                        setGapRequiredChecks((prev) => ({ ...prev, [checkId]: e.target.checked }))
+                      }
+                    />
+                    <span>已核验：{checkId}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+
+            {gapHasArenaAdvisory && (
+              <div className="pw-decision-callout warm">
+                <div className="pw-field-label">Arena 候选比较参考建议（需显式表态后推进）</div>
+                <select
+                  className="pw-select"
+                  value={gapArenaResponse}
+                  onChange={(e) => setGapArenaResponse(e.target.value as '' | 'follow' | 'override')}
+                >
+                  <option value="">-- 选择对参考建议的响应（默认未选）--</option>
+                  <option value="follow">采纳参考建议（follow）</option>
+                  <option value="override">覆写参考建议并保留我方选择（override）</option>
+                </select>
+                <input
+                  className="pw-input"
+                  placeholder="说明采纳或覆写参考建议的理由（可选，留空沿用决定理由）..."
+                  value={gapArenaRationale}
+                  onChange={(e) => setGapArenaRationale(e.target.value)}
+                />
+              </div>
+            )}
+
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="gap-rationale">决定理由（必填，不预填）</label>
+              <textarea
+                id="gap-rationale"
+                className="pw-textarea"
+                placeholder="说明你的机会审查范围、最强先例、剩余关键问题及下一步检查..."
+                value={decisionRationale}
+                onChange={(e) => setDecisionRationale(e.target.value)}
+              />
+            </div>
+
+            <div className="pw-action-row">
+              <button
+                type="button"
+                className="pw-btn primary"
+                disabled={busy || !packetData || !activeGate.allowed_actions.includes('advance')}
+                onClick={() => void handleGapConfirm()}
+              >
+                确认选定研究需求并推进
+              </button>
+            </div>
+
+            <details className="pw-decision-section">
+              <summary className="pw-field-label">若暂不推进，记录阻断异议并退回上游</summary>
+              <div className="pw-field">
+                <label className="pw-field-label" htmlFor="gap-obj-target">退回目标</label>
+                <select
+                  id="gap-obj-target"
+                  className="pw-select"
+                  value={gapObjectionLoopback}
+                  onChange={(e) =>
+                    setGapObjectionLoopback(e.target.value as 'evidence_landscape' | 'gap_selection')
+                  }
+                >
+                  <option value="evidence_landscape">退回证据版图补充检索</option>
+                  <option value="gap_selection">退回重生成候选研究需求</option>
+                </select>
+              </div>
+              <div className="pw-field">
+                <label className="pw-field-label" htmlFor="gap-obj-summary">异议摘要</label>
+                <input
+                  id="gap-obj-summary"
+                  className="pw-input"
+                  placeholder="简要说明阻断推进的关键缺陷..."
+                  value={gapObjectionSummary}
+                  onChange={(e) => setGapObjectionSummary(e.target.value)}
+                />
+              </div>
+              <div className="pw-action-row">
+                <button
+                  type="button"
+                  className="pw-btn danger"
+                  disabled={busy || !packetData}
+                  onClick={() => void handleGapBlockingObjection()}
+                >
+                  记录阻断异议并退回
+                </button>
+              </div>
+            </details>
+
+            {packetData && (
+              <details className="pw-hash-details">
+                <summary>展开 64 位冻结候选池哈希</summary>
+                <div>候选池快照哈希：<code>{packetData.target_snapshot_hash}</code></div>
+              </details>
+            )}
+          </div>
+        </section>
+      )}
+
+      {/* 3C. N2 Research Constraint Profile Gate (P1-2) */}
       {activeGate.gate_kind === 'n2_constraints' && (
         <section className="pw-decision-surface" aria-label="研究约束画像">
           <div className="pw-decision-head">
@@ -582,7 +1614,7 @@ export function InlineDecisionCards({
           </div>
           <div className="pw-decision-section">
             <div className="pw-field">
-              <label className="pw-field-label" htmlFor="n2-comm">目标学术社区 / 会议方向</label>
+              <label className="pw-field-label" htmlFor="n2-comm">目标学术社区 / 会议方向（必填）</label>
               <input
                 id="n2-comm"
                 className="pw-input"
@@ -592,20 +1624,60 @@ export function InlineDecisionCards({
               />
             </div>
             <div className="pw-field">
-              <label className="pw-field-label" htmlFor="n2-budget">算力、周期与评测约束说明</label>
+              <label className="pw-field-label" htmlFor="n2-ceiling">可主张上限（claim_ceiling，必填）</label>
+              <input
+                id="n2-ceiling"
+                className="pw-input"
+                placeholder="例如：在受控多跳检索基准上的条件性精度与鲁棒性改进，不外推至通用推理"
+                value={n2ClaimCeiling}
+                onChange={(e) => setN2ClaimCeiling(e.target.value)}
+              />
+            </div>
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="n2-venue">目标投稿层级（可选）</label>
+              <input
+                id="n2-venue"
+                className="pw-input"
+                placeholder="例如：top_conference / workshop / journal"
+                value={n2VenueClass}
+                onChange={(e) => setN2VenueClass(e.target.value)}
+              />
+            </div>
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="n2-res">算力与资源约束（每行一条，可选）</label>
               <textarea
-                id="n2-budget"
+                id="n2-res"
                 className="pw-textarea"
-                placeholder="说明可用硬件、预期实验预算上限与不可接受的风险..."
-                value={n2BudgetNote}
-                onChange={(e) => setN2BudgetNote(e.target.value)}
+                placeholder="例如：单机 2×A100 80GB，实验预算不超过 48 GPU 小时..."
+                value={n2ResourceConstraintsText}
+                onChange={(e) => setN2ResourceConstraintsText(e.target.value)}
+              />
+            </div>
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="n2-method">方法与评测约束（每行一条，可选）</label>
+              <textarea
+                id="n2-method"
+                className="pw-textarea"
+                placeholder="例如：需保留公开基准可复现基线..."
+                value={n2MethodConstraintsText}
+                onChange={(e) => setN2MethodConstraintsText(e.target.value)}
+              />
+            </div>
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="n2-notes">补充约束备注（可选）</label>
+              <textarea
+                id="n2-notes"
+                className="pw-textarea"
+                placeholder="说明不可接受的风险、时间边界或其他约束..."
+                value={n2HumanNotes}
+                onChange={(e) => setN2HumanNotes(e.target.value)}
               />
             </div>
             <div className="pw-action-row">
               <button
                 type="button"
                 className="pw-btn primary"
-                disabled={busy}
+                disabled={busy || !activeGate.intake_snapshot_id}
                 onClick={() => void handleN2Submit()}
               >
                 保存研究约束并继续
@@ -615,6 +1687,7 @@ export function InlineDecisionCards({
         </section>
       )}
 
+      {/* 3D. N5 Research Slice Selection Gate (P1-3) */}
       {activeGate.gate_kind === 'n5_slice_selection' && (
         <section className="pw-decision-surface" aria-label="研究切片选择">
           <div className="pw-decision-head">
@@ -628,25 +1701,43 @@ export function InlineDecisionCards({
             {sliceOptions.length === 0 ? (
               <div className="pw-decision-sub">正在加载候选研究切片...</div>
             ) : (
-              sliceOptions.map((opt) => {
-                const id = String(opt.research_slice_option_id ?? '');
-                const label = String(opt.title ?? opt.option_key ?? id);
-                return (
-                  <label className="pw-check-row" key={id}>
-                    <input
-                      type="radio"
-                      name="n5-slice-choice"
-                      checked={selectedSliceId === id}
-                      onChange={() => setSelectedSliceId(id)}
-                    />
-                    <span>{label}</span>
-                  </label>
-                );
-              })
+              sliceOptions.map((opt) => (
+                <label className="pw-check-row" key={opt.option_id}>
+                  <input
+                    type="radio"
+                    name="n5-slice-choice"
+                    checked={selectedSliceId === opt.option_id}
+                    onChange={() => setSelectedSliceId(opt.option_id)}
+                  />
+                  <span>
+                    <strong>{opt.label}</strong>
+                    {opt.summary ? ` — ${opt.summary}` : ''}
+                  </span>
+                </label>
+              ))
             )}
+
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="n5-loopback-target">
+                如要求补充候选，回退目标阶段
+              </label>
+              <select
+                id="n5-loopback-target"
+                className="pw-select"
+                value={n5LoopbackTarget}
+                onChange={(e) => setN5LoopbackTarget(e.target.value as TopicSelectionSliceLoopbackTarget)}
+              >
+                <option value="plan_research_slice_run">重规划研究切片生成（plan_research_slice_run）</option>
+                <option value="research_constraint_profile">调整研究约束画像（research_constraint_profile）</option>
+                <option value="validated_need">退回审阅已确认需求（validated_need）</option>
+                <option value="evidence_map">退回证据版图（evidence_map）</option>
+                <option value="search_plan">退回检索计划（search_plan）</option>
+              </select>
+            </div>
+
             <textarea
               className="pw-textarea"
-              placeholder="填写你的选择依据，或说明为何需要补充更多候选方向..."
+              placeholder="填写你的选择依据，或说明为何需要补充更多候选方向（必填，不预填）..."
               value={decisionRationale}
               onChange={(e) => setDecisionRationale(e.target.value)}
             />
@@ -688,6 +1779,7 @@ export function InlineDecisionCards({
         </section>
       )}
 
+      {/* 3E. N7 Question Contract Checkpoint Gate (P1-4) */}
       {activeGate.gate_kind === 'n7_question_contract' && (
         <section className="pw-decision-surface" aria-label="研究问题与探索契约确认">
           <div className="pw-decision-head">
@@ -700,10 +1792,10 @@ export function InlineDecisionCards({
             <span className="pw-status-chip warm">待确认</span>
           </div>
 
-          {activeGate.requires_rematerialize ? (
+          {n7NeedsRematerialize ? (
             <div className="pw-decision-section">
               <div className="pw-decision-callout warm">
-                当前检查点属于旧版快照，须先生成新版审阅包后再就新哈希完成逐项核验。
+                当前检查点属于旧版快照或待配对状态，须先生成新版审阅包后再就新哈希完成逐项核验。
               </div>
               <div className="pw-action-row">
                 <button
@@ -734,13 +1826,17 @@ export function InlineDecisionCards({
                   契约逐项核验与开放依赖处置（推进前必选 · 7 项独立核验）
                 </summary>
 
-                {n7PacketPayload && (
+                {loadingPacket && <div className="pw-decision-sub">正在载入冻结问题契约审阅包...</div>}
+
+                {n7SemanticBasis && (
                   <div className="pw-decision-callout">
-                    <strong>冻结语义依据与可回答性边界：</strong>
+                    <strong>主研究问题与评测路径：</strong>
                     {String(
-                      n7PacketPayload.main_question
-                        ?? n7PacketPayload.semantic_basis
+                      n7SemanticBasis.main_question
                         ?? '请对照下方冻结问题契约与反证条件逐项核验。',
+                    )}
+                    {typeof n7SemanticBasis.evaluation_route === 'string' && n7SemanticBasis.evaluation_route && (
+                      <div className="pw-decision-sub">评测路径：{n7SemanticBasis.evaluation_route}</div>
                     )}
                   </div>
                 )}
@@ -766,7 +1862,9 @@ export function InlineDecisionCards({
                   };
                   return (
                     <div className="pw-decision-section" key={dep.id}>
-                      <div className="pw-field-label">{dep.text}</div>
+                      <div className="pw-field-label">
+                        <span className="pw-micro-tag">{dep.source_field}</span> {dep.exact_text}
+                      </div>
                       <select
                         className="pw-select"
                         value={draft.disposition}
@@ -868,6 +1966,33 @@ export function InlineDecisionCards({
 
               <div className="pw-decision-section">
                 <div className="pw-field">
+                  <label className="pw-field-label" htmlFor="n7-loopback-target">
+                    如选择回退，目标阶段
+                  </label>
+                  <select
+                    id="n7-loopback-target"
+                    className="pw-select"
+                    value={n7LoopbackTarget}
+                    onChange={(e) =>
+                      setN7LoopbackTarget(
+                        e.target.value as
+                          | 'question_contract'
+                          | 'research_slice'
+                          | 'validated_need'
+                          | 'evidence_map'
+                          | 'search_plan',
+                      )
+                    }
+                  >
+                    <option value="question_contract">重拟当前问题契约（question_contract）</option>
+                    <option value="research_slice">回退研究切片选择（research_slice）</option>
+                    <option value="validated_need">回退研究需求确认（validated_need）</option>
+                    <option value="evidence_map">回退证据版图（evidence_map）</option>
+                    <option value="search_plan">回退检索计划（search_plan）</option>
+                  </select>
+                </div>
+
+                <div className="pw-field">
                   <label className="pw-field-label" htmlFor="n7-rationale">
                     决定理由（必填，不预填）
                   </label>
@@ -880,11 +2005,18 @@ export function InlineDecisionCards({
                   />
                 </div>
 
+                {packetData && (
+                  <details className="pw-hash-details">
+                    <summary>展开 64 位冻结快照哈希</summary>
+                    <div>问题契约快照哈希：<code>{packetData.target_snapshot_hash}</code></div>
+                  </details>
+                )}
+
                 <div className="pw-action-row">
                   <button
                     type="button"
                     className="pw-btn primary"
-                    disabled={busy || !activeGate.allowed_actions.includes('advance')}
+                    disabled={busy || !packetData || !activeGate.allowed_actions.includes('advance')}
                     onClick={() => void handleN7Decision('advance')}
                   >
                     接受当前契约并继续
@@ -892,7 +2024,7 @@ export function InlineDecisionCards({
                   <button
                     type="button"
                     className="pw-btn"
-                    disabled={busy || !activeGate.allowed_actions.includes('loopback')}
+                    disabled={busy || !packetData || !activeGate.allowed_actions.includes('loopback')}
                     onClick={() => void handleN7Decision('loopback')}
                   >
                     记录回退决定
@@ -900,7 +2032,7 @@ export function InlineDecisionCards({
                   <button
                     type="button"
                     className="pw-btn"
-                    disabled={busy || !activeGate.allowed_actions.includes('hold')}
+                    disabled={busy || !packetData || !activeGate.allowed_actions.includes('hold')}
                     onClick={() => void handleN7Decision('hold')}
                   >
                     暂存搁置
@@ -908,7 +2040,7 @@ export function InlineDecisionCards({
                   <button
                     type="button"
                     className="pw-btn danger"
-                    disabled={busy || !activeGate.allowed_actions.includes('reject')}
+                    disabled={busy || !packetData || !activeGate.allowed_actions.includes('reject')}
                     onClick={() => void handleN7Decision('reject')}
                   >
                     拒绝当前问题
@@ -917,6 +2049,160 @@ export function InlineDecisionCards({
               </div>
             </>
           )}
+        </section>
+      )}
+
+      {/* 3F. V1c Human Promotion Decision Gate (P1-5) */}
+      {activeGate.gate_kind === 'promotion' && (
+        <section className="pw-decision-surface" aria-label="立项晋升决定">
+          <div className="pw-decision-head">
+            <div>
+              <h4 className="pw-decision-title">立项晋升决定</h4>
+              <p className="pw-decision-sub">
+                {activeGate.summary}
+                {promotionGateCheck && (
+                  <>
+                    {' '}门控结论：<strong>{promotionGateCheck.disposition}</strong>
+                    （{promotionGateCheck.promote_allowed ? '允许立项晋升' : '当前存在门控阻断，仅允许非晋升处置'}）
+                  </>
+                )}
+              </p>
+            </div>
+            <span className={`pw-status-chip ${promoteAllowed ? 'warm' : 'rejected'}`}>
+              {promoteAllowed ? '待立项决定' : '门控受阻'}
+            </span>
+          </div>
+
+          <div className="pw-decision-section">
+            {loadingPacket && <div className="pw-decision-sub">正在载入立项门控检查结果...</div>}
+
+            {promotionGateCheck && promotionGateCheck.blockers.length > 0 && (
+              <div className="pw-decision-callout danger">
+                <strong>门控阻断项（{promotionGateCheck.blockers.length}）：</strong>
+                {promotionGateCheck.blockers.map((b) => b.message).join('；')}
+              </div>
+            )}
+
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="promo-decision">
+                立项决定类型（必填，默认未选）
+              </label>
+              <select
+                id="promo-decision"
+                className="pw-select"
+                value={promoDecision}
+                onChange={(e) =>
+                  setPromoDecision(e.target.value as '' | TopicSelectionHumanPromotionDecisionKind)
+                }
+              >
+                <option value="">-- 请选择立项或退回决定 --</option>
+                {PROMOTION_DECISION_OPTIONS.map((opt) => (
+                  <option
+                    key={opt.value}
+                    value={opt.value}
+                    disabled={opt.requiresPromoteAllowed && !promoteAllowed}
+                  >
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {promoDecision === 'promote_with_conditions' && (
+              <div className="pw-decision-section">
+                <div className="pw-field-label">附条件立项冻结条款（必填）</div>
+                <div className="pw-field-row">
+                  <div className="pw-field pw-field-grow-1">
+                    <label className="pw-field-label" htmlFor="promo-cond-code">条件编号</label>
+                    <input
+                      id="promo-cond-code"
+                      className="pw-input"
+                      placeholder="例如：COND_BASELINE_VERIFY"
+                      value={promoConditionCode}
+                      onChange={(e) => setPromoConditionCode(e.target.value)}
+                    />
+                  </div>
+                  <div className="pw-field pw-field-grow-1">
+                    <label className="pw-field-label" htmlFor="promo-act-code">行动编号</label>
+                    <input
+                      id="promo-act-code"
+                      className="pw-input"
+                      placeholder="例如：VERIFY_STRONG_BASELINE"
+                      value={promoConditionActionCode}
+                      onChange={(e) => setPromoConditionActionCode(e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="pw-field">
+                  <label className="pw-field-label" htmlFor="promo-act-reason">必查行动说明</label>
+                  <input
+                    id="promo-act-reason"
+                    className="pw-input"
+                    placeholder="说明立项进入论文实施后首要核验的行动内容..."
+                    value={promoConditionActionReason}
+                    onChange={(e) => setPromoConditionActionReason(e.target.value)}
+                  />
+                </div>
+                <div className="pw-field">
+                  <label className="pw-field-label" htmlFor="promo-obligations">
+                    前期核验义务（每行一条，必填）
+                  </label>
+                  <textarea
+                    id="promo-obligations"
+                    className="pw-textarea"
+                    placeholder="例如：在全量实验前完成最强对比基线的同口径复现..."
+                    value={promoConditionObligationsText}
+                    onChange={(e) => setPromoConditionObligationsText(e.target.value)}
+                  />
+                </div>
+                <div className="pw-field">
+                  <label className="pw-field-label" htmlFor="promo-verif-note">核验备注（可选）</label>
+                  <input
+                    id="promo-verif-note"
+                    className="pw-input"
+                    placeholder="可选补充验收标准..."
+                    value={promoConditionVerificationNote}
+                    onChange={(e) => setPromoConditionVerificationNote(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="promo-rationale">决定理由（必填，不预填）</label>
+              <textarea
+                id="promo-rationale"
+                className="pw-textarea"
+                placeholder="写下你的立项批准、附条件要求、回退或放弃依据..."
+                value={decisionRationale}
+                onChange={(e) => setDecisionRationale(e.target.value)}
+              />
+            </div>
+
+            {(promotionGateCheck?.promotion_input_snapshot_hash || activeGate.promotion_input_snapshot_hash) && (
+              <details className="pw-hash-details">
+                <summary>展开 64 位立项快照哈希</summary>
+                <div>
+                  立项输入快照哈希：
+                  <code>
+                    {promotionGateCheck?.promotion_input_snapshot_hash
+                      ?? activeGate.promotion_input_snapshot_hash}
+                  </code>
+                </div>
+              </details>
+            )}
+
+            <div className="pw-action-row">
+              <button
+                type="button"
+                className="pw-btn primary"
+                disabled={busy || !promoDecision}
+                onClick={() => void handlePromotionSubmit()}
+              >
+                提交立项决定
+              </button>
+            </div>
+          </div>
         </section>
       )}
     </>

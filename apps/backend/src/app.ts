@@ -2337,6 +2337,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const paperWorkspaceProjectionService = new PaperWorkspaceProjectionService({
     workspaceRepo: paperWorkspaceRepository,
     titleCardReader: titleCardManagementService,
+    checkpointService: topicSelectionResearchCheckpointService,
     searchResourceRepo: topicSelectionSearchResourceRepository,
     evidenceMapRepo: topicSelectionEvidenceMapRepository,
     checkpointRepo: topicSelectionResearchCheckpointRepository,

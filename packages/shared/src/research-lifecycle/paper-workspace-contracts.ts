@@ -290,6 +290,17 @@ export interface PaperWorkspaceSliceOptionSummary {
   option_hash: string;
 }
 
+export interface PaperWorkspaceGapCandidateSummary {
+  need_candidate_id: string;
+  label: string;
+  adjudication_result_id: string | null;
+  final_decision: string | null;
+  output_validated_need_id: string | null;
+  support_packet_id: string | null;
+  required_human_checks: string[];
+  required_risk_refs: Array<Record<string, unknown>>;
+}
+
 export interface PaperWorkspaceActiveGateSummary {
   gate_kind:
     | 'evidence_landscape'
@@ -308,6 +319,11 @@ export interface PaperWorkspaceActiveGateSummary {
   intake_snapshot_id?: string | null;
   promotion_gate_check_id?: string | null;
   promotion_input_snapshot_id?: string | null;
+  promotion_input_snapshot_hash?: string | null;
+  promotion_gate_disposition?: string | null;
+  gap_input_snapshot_id?: string | null;
+  gap_arena_advisory_snapshot_hash?: string | null;
+  gap_selection_candidates?: PaperWorkspaceGapCandidateSummary[];
   option_set_options?: PaperWorkspaceSliceOptionSummary[];
   requires_rematerialize: boolean;
   allowed_actions: string[];

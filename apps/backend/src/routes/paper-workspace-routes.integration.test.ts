@@ -308,4 +308,173 @@ describe('Paper Workspace Slice 3.1 — loopback, mixed-store, D12 status, 52-le
       await app.close();
     }
   });
+
+  it('Phase 3 review hardening: global catalog, topic scope + local_path PDF, atomic overlap rollback, and concurrent turn claim', async () => {
+    const rootDir = await makeTempDir('pw-batch-d-');
+    const wsDirA = path.join(rootDir, 'paper-a');
+    const wsDirOverlap = path.join(wsDirA, 'nested-overlap');
+    const fakePdfPath = path.join(rootDir, 'sample.pdf');
+    await fs.writeFile(fakePdfPath, Buffer.from('%PDF-1.4\n%fake-test-pdf\n', 'utf8'));
+
+    const repo = new InMemoryPaperWorkspaceRepository();
+    const lease = new InMemoryWriterLeaseManager();
+    await lease.acquireOrFailFast();
+
+    let releaseFirstTurn: (() => void) | null = null;
+    const slowAdapter = {
+      provider: 'codex' as const,
+      async runTurn() {
+        await new Promise<void>((resolve) => {
+          releaseFirstTurn = resolve;
+          setTimeout(resolve, 120);
+        });
+        return {
+          assistant_markdown: 'Turn completed cleanly.',
+          orchestrator_trace: [],
+          provider_thread_id: 'thread_live_1',
+          provider_turn_id: 'turn_live_1',
+        };
+      },
+      async interruptTurn() {},
+    };
+
+    const app = buildApp({
+      backgroundWorkEnabled: false,
+      paperWorkspaceRepository: repo,
+      writerLeaseManager: lease,
+      paperWorkspaceOperatorAdapter: slowAdapter,
+    });
+
+    try {
+      // 1. Workspace creation auto-binds a real literature_topic_id
+      const createA = await app.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        payload: {
+          display_title: '全局文献与快速添加测试论文',
+          workspace_dir: wsDirA,
+        },
+      });
+      assert.equal(createA.statusCode, 201);
+      const { workspace: wsA, thread: threadA } = createA.json();
+      assert.ok(
+        typeof wsA.literature_topic_id === 'string' && wsA.literature_topic_id.startsWith('TOPIC-'),
+        `expected auto-bound TOPIC-* id, got ${String(wsA.literature_topic_id)}`,
+      );
+
+      // 2. Overlapping directory creation must fail 409 and leave zero orphan TitleCards
+      const beforeCards = (await app.inject({ method: 'GET', url: '/title-cards' })).json().items.length;
+      const overlapRes = await app.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        payload: {
+          display_title: '应被拒绝的重叠目录论文',
+          workspace_dir: wsDirOverlap,
+        },
+      });
+      assert.equal(overlapRes.statusCode, 409);
+      const afterCards = (await app.inject({ method: 'GET', url: '/title-cards' })).json().items.length;
+      assert.equal(afterCards, beforeCards, 'failed createWorkspace must not leak orphan TitleCard');
+
+      // 3. Quick Add flow: global import -> GET /literature/catalog -> POST /topics/:topicId/literature-scope -> local_path PDF
+      const importRes = await app.inject({
+        method: 'POST',
+        url: '/literature/collections/import',
+        payload: {
+          items: [
+            {
+              provider: 'arxiv',
+              external_id: '2501.09999',
+              title: 'Atomic Evidence Verification in Paper Workspaces',
+              authors: ['Alice Chen', 'Bob Wu'],
+              year: 2025,
+              source_url: 'https://arxiv.org/abs/2501.09999',
+              rights_class: 'OA',
+            },
+          ],
+          skip_auto_advance: true,
+        },
+      });
+      assert.equal(importRes.statusCode, 200);
+      const litId = importRes.json().results[0].literature_id as string;
+      assert.ok(litId);
+
+      // Read-only global catalog must be accessible even with browser Origin header
+      const catalogRes = await app.inject({
+        method: 'GET',
+        url: '/literature/catalog',
+        headers: { origin: 'http://127.0.0.1:5173' },
+      });
+      assert.equal(catalogRes.statusCode, 200);
+      assert.equal(catalogRes.json().total_count, 1);
+      assert.equal(catalogRes.json().items[0].literature_id, litId);
+
+      // Attach to current paper's real topic via registered /literature-scope route
+      const scopeRes = await app.inject({
+        method: 'POST',
+        url: `/topics/${encodeURIComponent(wsA.literature_topic_id)}/literature-scope`,
+        payload: {
+          actions: [{ literature_id: litId, scope_status: 'in_scope', reason: 'Quick add test' }],
+        },
+      });
+      assert.equal(scopeRes.statusCode, 200);
+
+      const overviewRes = await app.inject({
+        method: 'GET',
+        url: `/literature/overview?topic_id=${encodeURIComponent(wsA.literature_topic_id)}`,
+      });
+      assert.equal(overviewRes.statusCode, 200);
+      assert.equal(overviewRes.json().items.length, 1);
+      assert.equal(overviewRes.json().items[0].literature_id, litId);
+
+      // Attach local PDF using supported source_kind: 'local_path'
+      const pdfRes = await app.inject({
+        method: 'POST',
+        url: `/literature/${encodeURIComponent(litId)}/content-assets`,
+        payload: {
+          asset_kind: 'raw_fulltext',
+          source_kind: 'local_path',
+          local_path: fakePdfPath,
+          mime_type: 'application/pdf',
+          rights_class: 'OA',
+        },
+      });
+      assert.equal(pdfRes.statusCode, 200);
+      assert.equal(pdfRes.json().item.source_kind, 'local_path');
+
+      // 4. Concurrent turn claim must atomically reject second turn with 409 CONCURRENT_TURN_ACTIVE
+      const [turn1, turn2] = await Promise.all([
+        app.inject({
+          method: 'POST',
+          url: `/paper-workspaces/${wsA.id}/threads/${threadA.id}/turns`,
+          payload: { content_markdown: 'First turn' },
+        }),
+        app.inject({
+          method: 'POST',
+          url: `/paper-workspaces/${wsA.id}/threads/${threadA.id}/turns`,
+          payload: { content_markdown: 'Second racing turn' },
+        }),
+      ]);
+      if (releaseFirstTurn) (releaseFirstTurn as () => void)();
+      const statuses = [turn1.statusCode, turn2.statusCode].sort((a, b) => a - b);
+      assert.deepEqual(statuses, [201, 409]);
+      const conflictRes = turn1.statusCode === 409 ? turn1 : turn2;
+      assert.equal(conflictRes.json().error.code, 'CONCURRENT_TURN_ACTIVE');
+
+      // 5. N5 4-decision HTTP route accepts non-select decision schemas without 400 validation error
+      const n5ParkRes = await app.inject({
+        method: 'POST',
+        url: '/topic-selection/v1b/research-slice-option-sets/missing_set_1/human-selection',
+        payload: {
+          decision: 'park',
+          selected_option_id: null,
+          selection_rationale: 'Parking pending new corpus',
+          actor: { actor_type: 'human', actor_id: 'desktop_researcher' },
+        },
+      });
+      assert.equal(n5ParkRes.statusCode, 404, `expected 404 NOT_FOUND (passed schema validation), got ${n5ParkRes.statusCode}: ${n5ParkRes.body}`);
+    } finally {
+      await app.close();
+    }
+  });
 });

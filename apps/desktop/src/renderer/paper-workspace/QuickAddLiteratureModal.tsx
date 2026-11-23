@@ -1,6 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { PaperWorkspaceRecord } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
-import type { LiteratureProvider, RightsClass } from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
+import type {
+  LiteratureOverviewItem,
+  LiteratureProvider,
+  RightsClass,
+} from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
 import { paperWorkspaceApi } from './paper-workspace-api';
 
 export interface QuickAddLiteratureModalProps {
@@ -9,6 +13,8 @@ export interface QuickAddLiteratureModalProps {
   onClose: () => void;
   onCompleted: () => Promise<void>;
 }
+
+type QuickAddMode = 'new_record' | 'attach_existing';
 
 function inferProviderAndExternalId(sourceUrl: string, doi: string, arxivId: string): {
   provider: LiteratureProvider;
@@ -49,6 +55,7 @@ export function QuickAddLiteratureModal({
   onClose,
   onCompleted,
 }: QuickAddLiteratureModalProps) {
+  const [mode, setMode] = useState<QuickAddMode>('new_record');
   const [sourceUrl, setSourceUrl] = useState('');
   const [title, setTitle] = useState('');
   const [authorsText, setAuthorsText] = useState('');
@@ -62,9 +69,49 @@ export function QuickAddLiteratureModal({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  // Existing-record PDF attachment state (D11)
+  const [existingItems, setExistingItems] = useState<LiteratureOverviewItem[]>([]);
+  const [loadingExisting, setLoadingExisting] = useState(false);
+  const [existingSearch, setExistingSearch] = useState('');
+  const [selectedLiteratureId, setSelectedLiteratureId] = useState('');
+
+  useEffect(() => {
+    if (!open || mode !== 'attach_existing') return;
+    let active = true;
+    setLoadingExisting(true);
+    void paperWorkspaceApi
+      .getLiteratureCatalog({ limit: 200 })
+      .then((res) => {
+        if (!active) return;
+        setExistingItems(res.items ?? []);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : String(err));
+      })
+      .finally(() => {
+        if (active) setLoadingExisting(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, mode]);
+
   if (!open) return null;
 
   const canIncludeInPaper = Boolean(activeWorkspace?.literature_topic_id);
+
+  const filteredExistingItems = existingSearch.trim()
+    ? existingItems.filter((item) => {
+        const q = existingSearch.trim().toLowerCase();
+        return (
+          item.title.toLowerCase().includes(q)
+          || item.authors.some((a) => a.toLowerCase().includes(q))
+          || (item.doi?.toLowerCase().includes(q) ?? false)
+          || (item.arxiv_id?.toLowerCase().includes(q) ?? false)
+        );
+      })
+    : existingItems;
 
   const handleImportLocalBibFile = async () => {
     setError(null);
@@ -93,13 +140,60 @@ export function QuickAddLiteratureModal({
   };
 
   const handlePickPdf = async () => {
-    const picked = await window.desktopApi?.selectLocalPdf?.({ title: '挂载本地全文 PDF（可选）' });
+    const picked = await window.desktopApi?.selectLocalPdf?.({ title: '挂载本地全文 PDF' });
     if (picked) setLocalPdfPath(picked);
   };
 
   const handleSubmit = async () => {
     setError(null);
     setFeedback(null);
+
+    if (mode === 'attach_existing') {
+      if (!selectedLiteratureId) {
+        setError('请先选择一条已有文献记录。');
+        return;
+      }
+      if (!localPdfPath.trim()) {
+        setError('请提供要挂载的本地 PDF 绝对路径。');
+        return;
+      }
+
+      setSubmitting(true);
+      try {
+        await paperWorkspaceApi.registerLocalPdfAsset(
+          selectedLiteratureId,
+          localPdfPath.trim(),
+          rightsClass,
+        );
+
+        if (canIncludeInPaper && includeInCurrentPaper && activeWorkspace?.literature_topic_id) {
+          await paperWorkspaceApi.upsertTopicLiteratureScope(
+            activeWorkspace.literature_topic_id,
+            selectedLiteratureId,
+            'in_scope',
+          );
+        }
+
+        if (runBoundedPreprocess && rightsClass !== 'RESTRICTED') {
+          await paperWorkspaceApi.triggerBoundedContentProcessing(selectedLiteratureId, [
+            'ABSTRACT_READY',
+            'FULLTEXT_PREPROCESSED',
+          ]);
+        }
+
+        await onCompleted();
+        setSelectedLiteratureId('');
+        setExistingSearch('');
+        setLocalPdfPath('');
+        setRunBoundedPreprocess(false);
+        onClose();
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
 
     const cleanTitle = title.trim();
     const cleanUrl = sourceUrl.trim();
@@ -203,69 +297,149 @@ export function QuickAddLiteratureModal({
           {error && <div className="pw-decision-callout danger">{error}</div>}
           {feedback && <div className="pw-decision-callout">{feedback}</div>}
 
-          <div className="pw-action-row">
-            <button type="button" className="pw-btn" onClick={() => void handleImportLocalBibFile()}>
-              从本地文件导入题录（BibTeX / RIS / JSON）
+          <div className="pw-seg-tabs" role="tablist" aria-label="快速添加方式">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'new_record'}
+              className={`pw-seg-tab${mode === 'new_record' ? ' active' : ''}`}
+              onClick={() => {
+                setMode('new_record');
+                setError(null);
+              }}
+            >
+              导入新文献
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'attach_existing'}
+              className={`pw-seg-tab${mode === 'attach_existing' ? ' active' : ''}`}
+              onClick={() => {
+                setMode('attach_existing');
+                setError(null);
+              }}
+            >
+              挂载到已有文献记录
             </button>
           </div>
 
-          <div className="pw-field">
-            <label className="pw-field-label" htmlFor="qa-url">
-              来源链接（必填 · DOI / arXiv / HTTP(S)）
-            </label>
-            <input
-              id="qa-url"
-              className="pw-input"
-              placeholder="https://arxiv.org/abs/2405.01234 或 https://doi.org/10.xxxx/..."
-              value={sourceUrl}
-              onChange={(e) => setSourceUrl(e.target.value)}
-            />
-          </div>
+          {mode === 'new_record' ? (
+            <>
+              <div className="pw-action-row">
+                <button type="button" className="pw-btn" onClick={() => void handleImportLocalBibFile()}>
+                  从本地文件导入题录（BibTeX / RIS / JSON / CSV）
+                </button>
+              </div>
 
-          <div className="pw-field">
-            <label className="pw-field-label" htmlFor="qa-title">论文标题（必填）</label>
-            <input
-              id="qa-title"
-              className="pw-input"
-              placeholder="输入论文完整标题"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </div>
+              <div className="pw-field">
+                <label className="pw-field-label" htmlFor="qa-url">
+                  来源链接（必填 · DOI / arXiv / HTTP(S)）
+                </label>
+                <input
+                  id="qa-url"
+                  className="pw-input"
+                  placeholder="https://arxiv.org/abs/2405.01234 或 https://doi.org/10.xxxx/..."
+                  value={sourceUrl}
+                  onChange={(e) => setSourceUrl(e.target.value)}
+                />
+              </div>
 
-          <div className="pw-field-row">
-            <div className="pw-field pw-field-grow-2">
-              <label className="pw-field-label" htmlFor="qa-authors">作者（逗号分隔）</label>
-              <input
-                id="qa-authors"
-                className="pw-input"
-                placeholder="Alice Smith, Bob Lee"
-                value={authorsText}
-                onChange={(e) => setAuthorsText(e.target.value)}
-              />
-            </div>
-            <div className="pw-field pw-field-grow-1">
-              <label className="pw-field-label" htmlFor="qa-year">年份</label>
-              <input
-                id="qa-year"
-                className="pw-input"
-                placeholder="2025"
-                value={yearText}
-                onChange={(e) => setYearText(e.target.value)}
-              />
-            </div>
-          </div>
+              <div className="pw-field">
+                <label className="pw-field-label" htmlFor="qa-title">论文标题（必填）</label>
+                <input
+                  id="qa-title"
+                  className="pw-input"
+                  placeholder="输入论文完整标题"
+                  value={title}
+                  onChange={(e) => setTitle(e.target.value)}
+                />
+              </div>
 
-          <div className="pw-field">
-            <label className="pw-field-label" htmlFor="qa-abstract">摘要（可选）</label>
-            <textarea
-              id="qa-abstract"
-              className="pw-textarea"
-              placeholder="粘贴可信来源摘要（用于摘要就绪校验）..."
-              value={abstractText}
-              onChange={(e) => setAbstractText(e.target.value)}
-            />
-          </div>
+              <div className="pw-field-row">
+                <div className="pw-field pw-field-grow-2">
+                  <label className="pw-field-label" htmlFor="qa-authors">作者（逗号分隔）</label>
+                  <input
+                    id="qa-authors"
+                    className="pw-input"
+                    placeholder="Alice Smith, Bob Lee"
+                    value={authorsText}
+                    onChange={(e) => setAuthorsText(e.target.value)}
+                  />
+                </div>
+                <div className="pw-field pw-field-grow-1">
+                  <label className="pw-field-label" htmlFor="qa-year">年份</label>
+                  <input
+                    id="qa-year"
+                    className="pw-input"
+                    placeholder="2025"
+                    value={yearText}
+                    onChange={(e) => setYearText(e.target.value)}
+                  />
+                </div>
+              </div>
+
+              <div className="pw-field">
+                <label className="pw-field-label" htmlFor="qa-abstract">摘要（可选）</label>
+                <textarea
+                  id="qa-abstract"
+                  className="pw-textarea"
+                  placeholder="粘贴可信来源摘要（用于摘要就绪校验）..."
+                  value={abstractText}
+                  onChange={(e) => setAbstractText(e.target.value)}
+                />
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="pw-field">
+                <label className="pw-field-label" htmlFor="qa-existing-search">
+                  筛选已有文献记录（标题 / 作者 / DOI / arXiv）
+                </label>
+                <input
+                  id="qa-existing-search"
+                  type="search"
+                  className="pw-input"
+                  placeholder="输入关键词缩小范围..."
+                  value={existingSearch}
+                  onChange={(e) => setExistingSearch(e.target.value)}
+                />
+              </div>
+
+              <div className="pw-field">
+                <label className="pw-field-label" htmlFor="qa-existing-select">
+                  选择要挂载 PDF 的文献记录（必填）
+                </label>
+                <select
+                  id="qa-existing-select"
+                  className="pw-select"
+                  value={selectedLiteratureId}
+                  onChange={(e) => {
+                    const nextId = e.target.value;
+                    setSelectedLiteratureId(nextId);
+                    const matched = existingItems.find((item) => item.literature_id === nextId);
+                    if (matched) {
+                      setRightsClass(matched.rights_class);
+                    }
+                  }}
+                >
+                  <option value="">
+                    {loadingExisting
+                      ? '正在读取文献库...'
+                      : filteredExistingItems.length === 0
+                        ? '-- 暂无可选文献记录 --'
+                        : `-- 选择文献记录（共 ${filteredExistingItems.length} 条）--`}
+                  </option>
+                  {filteredExistingItems.map((item) => (
+                    <option key={item.literature_id} value={item.literature_id}>
+                      {item.title}
+                      {item.year ? ` (${item.year})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          )}
 
           <div className="pw-field">
             <label className="pw-field-label" htmlFor="qa-rights">全文版权与处理权限</label>
@@ -283,12 +457,14 @@ export function QuickAddLiteratureModal({
           </div>
 
           <div className="pw-field">
-            <label className="pw-field-label" htmlFor="qa-pdf">挂载本地 PDF 全文（可选）</label>
+            <label className="pw-field-label" htmlFor="qa-pdf">
+              {mode === 'attach_existing' ? '挂载本地 PDF 全文（必填）' : '挂载本地 PDF 全文（可选）'}
+            </label>
             <div className="pw-field-row">
               <input
                 id="qa-pdf"
                 className="pw-input"
-                placeholder="本地 PDF 绝对路径（可选）"
+                placeholder="本地 PDF 绝对路径"
                 value={localPdfPath}
                 onChange={(e) => setLocalPdfPath(e.target.value)}
               />
@@ -310,7 +486,7 @@ export function QuickAddLiteratureModal({
             <span>
               {canIncludeInPaper
                 ? `同时纳入当前论文「${activeWorkspace?.display_title}」的文献范围`
-                : '当前论文尚未绑定文献主题作用域，本次将先加入全局文献库'}
+                : '当前论文尚未绑定文献主题作用域，本次将保留在全局文献库'}
             </span>
           </label>
 
@@ -321,7 +497,9 @@ export function QuickAddLiteratureModal({
               onChange={(e) => setRunBoundedPreprocess(e.target.checked)}
             />
             <span>
-              入库后仅执行有界摘要与全文预处理（默认不勾选；版权受限或缺少摘要/PDF 时自动跳过）
+              {mode === 'attach_existing'
+                ? '挂载后仅执行有界摘要与全文预处理（默认不勾选；版权受限时自动跳过）'
+                : '入库后仅执行有界摘要与全文预处理（默认不勾选；版权受限或缺少摘要/PDF 时自动跳过）'}
             </span>
           </label>
         </div>
@@ -336,7 +514,13 @@ export function QuickAddLiteratureModal({
             disabled={submitting}
             onClick={() => void handleSubmit()}
           >
-            {submitting ? '正在入库...' : '添加到文献库'}
+            {submitting
+              ? mode === 'attach_existing'
+                ? '正在挂载...'
+                : '正在入库...'
+              : mode === 'attach_existing'
+                ? '挂载 PDF 到所选文献'
+                : '添加到文献库'}
           </button>
         </div>
       </div>

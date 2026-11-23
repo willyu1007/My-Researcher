@@ -4,6 +4,7 @@ import {
   PAPER_WORKSPACE_TOTAL_LEAF_COUNT,
   type PaperWorkspaceActiveGateSummary,
   type PaperWorkspaceDeleteEligibility,
+  type PaperWorkspaceGapCandidateSummary,
   type PaperWorkspaceLeafProjection,
   type PaperWorkspaceLeafStatus,
   type PaperWorkspacePhaseProjection,
@@ -12,7 +13,12 @@ import {
   type PaperWorkspaceSliceOptionSummary,
   type PaperWorkspaceStepProjection,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
+import {
+  TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2,
+  type TopicSelectionResearchCheckpointPacket,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
 import type { TitleCardDTO } from '@paper-engineering-assistant/shared/research-lifecycle/title-card-management-contracts';
+import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
 import type { PaperWorkspaceRepository } from '../repositories/paper-workspace-repository.js';
 import type { TopicSelectionEvidenceMapRepository } from '../repositories/topic-selection-evidence-map.repository.js';
 import type { TopicSelectionNeedValidationRepository } from '../repositories/topic-selection-need-validation.repository.js';
@@ -37,9 +43,14 @@ export interface TitleCardReader {
   getTitleCard(titleCardId: string): Promise<TitleCardDTO>;
 }
 
+export interface CheckpointPacketReader {
+  getPacket(checkpointId: string): Promise<TopicSelectionResearchCheckpointPacket>;
+}
+
 export interface PaperWorkspaceProjectionDeps {
   workspaceRepo: PaperWorkspaceRepository;
   titleCardReader?: TitleCardReader;
+  checkpointService?: CheckpointPacketReader;
   searchResourceRepo?: TopicSelectionSearchResourceRepository;
   evidenceMapRepo?: TopicSelectionEvidenceMapRepository;
   checkpointRepo?: TopicSelectionResearchCheckpointRepository;
@@ -312,12 +323,56 @@ export class PaperWorkspaceProjectionService {
           setLeaf('ts_gap_selection_gate', 'done');
         } else if (gapCheckpoint.status === 'pending') {
           setLeaf('ts_gap_selection_gate', 'waiting_human');
+          const gapPacket = await this.deps.checkpointService
+            ?.getPacket(gapCheckpoint.research_checkpoint_id)
+            .catch(() => null);
+          const rawArenaAdvisory = gapPacket?.packet_payload?.arena_advisory;
+          const gapArenaAdvisorySnapshotHash =
+            rawArenaAdvisory && typeof rawArenaAdvisory === 'object'
+              ? sha256Text(stableStringify(rawArenaAdvisory))
+              : null;
+          const gapCandidates: PaperWorkspaceGapCandidateSummary[] = await Promise.all(
+            needCandidates.map(async (candidate) => {
+              const candidateAdjudications = adjudications.filter(
+                (adj) => adj.need_candidate_id === candidate.need_candidate_id,
+              );
+              const preferredAdj =
+                candidateAdjudications.find((adj) => adj.final_decision === 'validate')
+                ?? candidateAdjudications[0]
+                ?? null;
+              const supportPackets = await this.deps.needValidationRepo
+                ?.listValidationDecisionSupportPacketsByNeedCandidateId(candidate.need_candidate_id)
+                .catch(() => []) ?? [];
+              const supportPacket = preferredAdj
+                ? supportPackets.find(
+                    (pkt) => pkt.validation_support_packet_id === preferredAdj.support_packet_id,
+                  ) ?? supportPackets[0] ?? null
+                : supportPackets[0] ?? null;
+              const riskRefs: Array<Record<string, unknown>> = [
+                ...(supportPacket?.residual_risk_refs ?? []),
+                ...(preferredAdj?.residual_risk_refs ?? []),
+              ].map((ref) => ({ ...ref }));
+              return {
+                need_candidate_id: candidate.need_candidate_id,
+                label: candidate.candidate_need || candidate.unmet_need_statement,
+                adjudication_result_id: preferredAdj?.adjudication_result_id ?? null,
+                final_decision: preferredAdj?.final_decision ?? null,
+                output_validated_need_id: preferredAdj?.output_validated_need_id ?? null,
+                support_packet_id: supportPacket?.validation_support_packet_id ?? null,
+                required_human_checks: [...(supportPacket?.required_human_checks ?? [])],
+                required_risk_refs: riskRefs,
+              };
+            }),
+          );
           activeGate = {
             gate_kind: 'gap_selection',
             label: '研究需求确认',
             checkpoint_id: gapCheckpoint.research_checkpoint_id,
             workflow_run_id: null,
             option_set_id: null,
+            gap_input_snapshot_id: gapCheckpoint.input_snapshot_id,
+            gap_arena_advisory_snapshot_hash: gapArenaAdvisorySnapshotHash,
+            gap_selection_candidates: gapCandidates,
             requires_rematerialize: false,
             allowed_actions: [...gapCheckpoint.allowed_actions],
             summary: '请审阅候选研究需求缺口与强弱结论，选定进入问题形成的研究需求。',
@@ -427,8 +482,13 @@ export class PaperWorkspaceProjectionService {
         if (qCheckpoint.status === 'decided') {
           setLeaf('ts_n7_contract_gate', 'done');
         } else if (qCheckpoint.status === 'pending') {
+          const qPacket = await this.deps.checkpointService
+            ?.getPacket(qCheckpoint.research_checkpoint_id)
+            .catch(() => null);
           const isLegacyOrPairing =
-            !qCheckpoint.policy_version_id || qCheckpoint.allowed_actions.length === 0;
+            qCheckpoint.policy_version_id !== TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2
+            || qPacket?.packet_payload?.review_release_status === 'pairing_pending'
+            || qCheckpoint.allowed_actions.length === 0;
           setLeaf('ts_n7_contract_gate', 'waiting_human');
           activeGate = {
             gate_kind: 'n7_question_contract',
@@ -469,18 +529,39 @@ export class PaperWorkspaceProjectionService {
         setLeaf('ts_v1c_promotion_decision', 'done');
       } else if (promotionGates.length > 0) {
         setLeaf('ts_v1c_promotion_decision', 'waiting_human');
+        const latestGate = promotionGates[0];
         activeGate = {
           gate_kind: 'promotion',
           label: '附条件立项决定',
-          checkpoint_id: promotionGates[0].promotion_gate_check_id,
-          workflow_run_id: promotionGates[0].workflow_run_id ?? null,
+          checkpoint_id: latestGate.promotion_gate_check_id,
+          workflow_run_id: latestGate.workflow_run_id ?? null,
           option_set_id: null,
-          promotion_gate_check_id: promotionGates[0].promotion_gate_check_id,
-          promotion_input_snapshot_id: promotionGates[0].promotion_input_snapshot_id,
+          promotion_gate_check_id: latestGate.promotion_gate_check_id,
+          promotion_input_snapshot_id: latestGate.promotion_input_snapshot_id,
+          promotion_input_snapshot_hash: latestGate.promotion_input_snapshot_hash,
+          promotion_gate_disposition: latestGate.disposition,
           requires_rematerialize: false,
-          allowed_actions: promotionGates[0].promote_allowed
-            ? ['promote', 'hold', 'loopback', 'reject']
-            : ['hold', 'loopback', 'reject'],
+          allowed_actions: latestGate.promote_allowed
+            ? [
+                'promote_to_paper_project',
+                'promote_with_conditions',
+                'refine_package',
+                'reassess_value',
+                'revise_question',
+                'revise_slice',
+                'recheck_evidence_or_search',
+                'park',
+                'drop',
+              ]
+            : [
+                'refine_package',
+                'reassess_value',
+                'revise_question',
+                'revise_slice',
+                'recheck_evidence_or_search',
+                'park',
+                'drop',
+              ],
           summary: '请审阅晋升支持包与门控结果后做出立项决定。',
         };
       }

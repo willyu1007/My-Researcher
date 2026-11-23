@@ -204,11 +204,15 @@ export const BROWSER_FALLBACK_READONLY_GET_PATTERNS = Object.freeze([
   /^\/paper-workspaces\/[^/]+\/proposals$/,
   /^\/paper-workspaces\/[^/]+\/commands$/,
   /^\/literature\/overview$/,
+  /^\/literature\/catalog$/,
   /^\/title-cards\/[^/]+\/evidence-basket$/,
   /^\/topic-selection\/title-cards\/[^/]+\/state$/,
+  /^\/topic-selection\/checkpoints\/[^/]+\/packet$/,
   /^\/topic-selection\/v1b\/workflow-runs\/[^/]+\/state$/,
   /^\/topic-selection\/v1b\/research-slice-option-sets\/[^/]+\/options$/,
   /^\/topic-selection\/v1c\/title-cards\/[^/]+\/promotion-gate-checks$/,
+  /^\/topic-selection\/v1c\/promotion-gate-checks\/[^/]+$/,
+  /^\/topic-selection\/v1c\/promotion-input-snapshots\/[^/]+$/,
   /^\/paper-projects\/[^/]+\/resource-metrics$/,
 ]);
 

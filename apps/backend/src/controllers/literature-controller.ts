@@ -16,6 +16,8 @@ import type {
   LiteratureCollectionImportResponse,
   ListLiteratureClustersQuery,
   ListLiteratureClustersResponse,
+  LiteratureCatalogQuery,
+  LiteratureCatalogResponse,
   LiteratureOverviewQuery,
   LiteratureOverviewResponse,
   LiteratureRetrieveRequest,
@@ -142,6 +144,18 @@ export class LiteratureController {
     try {
       const result = await this.service.getOverview(request.query);
       reply.status(200).send(result satisfies LiteratureOverviewResponse);
+    } catch (error) {
+      this.handleError(reply, error);
+    }
+  }
+
+  async getCatalog(
+    request: FastifyRequest<{ Querystring: LiteratureCatalogQuery }>,
+    reply: FastifyReply,
+  ): Promise<void> {
+    try {
+      const result = await this.service.getCatalog(request.query);
+      reply.status(200).send(result satisfies LiteratureCatalogResponse);
     } catch (error) {
       this.handleError(reply, error);
     }
