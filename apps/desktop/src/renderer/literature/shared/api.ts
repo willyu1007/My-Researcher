@@ -96,7 +96,11 @@ export async function requestGovernance<T>(request: GovernanceRequest): Promise<
     init.body = JSON.stringify(request.body);
   }
 
-  const response = await fetch(new URL(request.path, defaultApiBaseUrl), init);
+  const targetUrl =
+    typeof window !== 'undefined' && window.location?.protocol?.startsWith('http')
+      ? new URL(request.path, window.location.origin)
+      : new URL(request.path, defaultApiBaseUrl);
+  const response = await fetch(targetUrl, init);
   const payload = await readJsonPayload(response);
 
   if (!response.ok) {

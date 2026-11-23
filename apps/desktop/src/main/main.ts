@@ -1,36 +1,109 @@
-import { app, BrowserWindow, dialog, ipcMain, safeStorage } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  nativeTheme,
+  protocol,
+  safeStorage,
+  type IpcMainInvokeEvent,
+  type OpenDialogOptions,
+} from 'electron';
 import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { OpenDialogOptions } from 'electron';
+import {
+  normalizeLoopbackHost,
+  resolvePairingTokenFilePath,
+  resolveRuntimeDir,
+} from '@paper-engineering-assistant/shared/research-lifecycle/loopback-authority';
+import {
+  readUnprotectedFileWithInputRevalidation,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const isDev = Boolean(process.env.VITE_DEV_SERVER_URL);
+const desktopRoot = path.resolve(__dirname, '../..');
+const repoRoot = path.resolve(desktopRoot, '../..');
+
+const APP_RENDERER_SCHEME = 'app-renderer';
+const APP_RENDERER_ORIGIN = `${APP_RENDERER_SCHEME}://bundle`;
+const APP_RENDERER_ENTRY_URL = `${APP_RENDERER_ORIGIN}/index.html`;
+
+// MUST be registered synchronously before app.whenReady()
+protocol.registerSchemesAsPrivileged([
+  {
+    scheme: APP_RENDERER_SCHEME,
+    privileges: {
+      standard: true,
+      secure: true,
+      supportFetchAPI: true,
+      corsEnabled: true,
+      stream: true,
+    },
+  },
+]);
+
+const isDevSnapshots = process.env.DESKTOP_RENDERER_MODE === 'dev_snapshots';
 const shouldOpenDevTools = process.env.DESKTOP_OPEN_DEVTOOLS === '1';
-const preloadCandidates = [
-  path.join(__dirname, 'preload.cjs'),
-  path.resolve(__dirname, '../../src/main/preload.cjs'),
-  path.join(__dirname, 'preload.js'),
-];
-const preloadPath = preloadCandidates.find((candidate) => fs.existsSync(candidate)) ?? preloadCandidates[0];
-const backendBaseUrl = process.env.DESKTOP_BACKEND_BASE_URL ?? 'http://127.0.0.1:3000';
+const preloadPath = path.join(__dirname, 'preload.cjs');
+const rawBackendBaseUrl = process.env.DESKTOP_BACKEND_BASE_URL ?? 'http://127.0.0.1:3000';
+const isMacOS = process.platform === 'darwin';
+const isWindows = process.platform === 'win32';
+const responseMessagePreviewMaxLength = 240;
+
 const allowedGovernanceMethods = new Set(['GET', 'POST', 'PUT', 'PATCH', 'DELETE']);
 const allowedGovernancePathPrefixes = [
+  '/paper-workspaces/',
   '/paper-projects/',
+  '/paper-implementation/',
+  '/topic-selection/',
   '/experiment-foundation/',
   '/literature/',
-  '/settings/literature-content-processing/',
+  '/settings/',
   '/topics/',
   '/auto-pull/',
   '/title-cards/',
 ] as const;
 const allowedGovernanceExactPaths = new Set([
+  '/paper-workspaces',
   '/settings/literature-content-processing',
   '/title-cards',
+  '/health',
 ]);
-const responseMessagePreviewMaxLength = 240;
-const isMacOS = process.platform === 'darwin';
+
+const privilegedWorkspacePathPatterns = [
+  /^\/paper-workspaces\/[^/]+\/proposals\/[^/]+\/approve$/,
+  /^\/paper-workspaces\/[^/]+\/proposals\/[^/]+\/reject$/,
+  /^\/paper-workspaces\/[^/]+\/commands\/[^/]+\/reconcile$/,
+  /^\/paper-workspaces\/native-codex-claims\/[^/]+\/reconcile$/,
+  /^\/paper-workspaces\/[^/]+\/topic-selection\/n7\/rematerialize-checkpoint$/,
+];
+
+const workspaceTurnPathPatterns = [
+  /^\/paper-workspaces\/[^/]+\/threads\/[^/]+\/turns$/,
+  /^\/paper-workspaces\/[^/]+\/threads\/[^/]+\/interrupt$/,
+];
+
+const MIME_TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ico': 'image/x-icon',
+};
+
 let mainWindow: BrowserWindow | null = null;
+const activeSseRequests = new Map<string, http.ClientRequest>();
 
 type GovernanceBridgeRequest = {
   method: string;
@@ -72,6 +145,158 @@ type SyncLiteratureLocalSecretsResponse = {
   status: LiteratureLocalSecretsStatus;
 };
 
+type SetWindowThemeRequest = {
+  mode: 'system' | 'light' | 'dark';
+  resolvedTheme: 'light' | 'dark';
+};
+
+function resolveNormalizedBackendEndpoint() {
+  const parsed = new URL(rawBackendBaseUrl);
+  const normalized = normalizeLoopbackHost(parsed.hostname);
+  const port = Number(parsed.port || (parsed.protocol === 'https:' ? '443' : '80'));
+  return {
+    bindHost: normalized.bindHost,
+    urlHost: normalized.urlHost,
+    port,
+    baseUrl: `http://${normalized.urlHost}:${port}`,
+  };
+}
+
+function assertTrustedSenderOrigin(event: IpcMainInvokeEvent): void {
+  const origin = event.senderFrame?.origin ?? '';
+  if (origin !== APP_RENDERER_ORIGIN) {
+    throw new Error(`Untrusted IPC sender origin "${origin}". Expected "${APP_RENDERER_ORIGIN}".`);
+  }
+}
+
+async function readPairingToken(): Promise<string | null> {
+  const endpoint = resolveNormalizedBackendEndpoint();
+  const tokenPath = resolvePairingTokenFilePath({
+    host: endpoint.bindHost,
+    port: endpoint.port,
+    repoRoot,
+  });
+  try {
+    const raw = await fsp.readFile(tokenPath, 'utf8');
+    const parsed = JSON.parse(raw) as { token?: unknown };
+    return typeof parsed.token === 'string' && parsed.token.length > 0 ? parsed.token : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Node native node:http loopback request helper — NEVER injects browser Fetch metadata
+ * headers (Origin, Sec-Fetch-Site, Sec-Fetch-Mode), keeping native desktop bridge traffic
+ * cleanly distinguishable from browser requests at Fastify's global onRequest boundary.
+ */
+function loopbackHttpRequest(options: {
+  method: string;
+  reqPath: string;
+  body?: unknown;
+  privilegedToken?: string | null;
+}): Promise<{ status: number; contentType: string; rawBody: string }> {
+  const endpoint = resolveNormalizedBackendEndpoint();
+  const headers: Record<string, string> = {
+    Accept: 'application/json',
+    Host: `${endpoint.urlHost}:${endpoint.port}`,
+  };
+  let bodyBuffer: Buffer | undefined;
+  if (options.body !== undefined) {
+    bodyBuffer = Buffer.from(JSON.stringify(options.body), 'utf8');
+    headers['Content-Type'] = 'application/json';
+    headers['Content-Length'] = String(bodyBuffer.byteLength);
+  }
+  if (options.privilegedToken) {
+    headers['x-desktop-privileged-token'] = options.privilegedToken;
+  }
+
+  return new Promise((resolve, reject) => {
+    const req = http.request(
+      {
+        hostname: endpoint.bindHost,
+        port: endpoint.port,
+        method: options.method,
+        path: options.reqPath,
+        headers,
+      },
+      (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (chunk: Buffer) => chunks.push(chunk));
+        res.on('end', () => {
+          resolve({
+            status: res.statusCode ?? 500,
+            contentType: String(res.headers['content-type'] ?? ''),
+            rawBody: Buffer.concat(chunks).toString('utf8'),
+          });
+        });
+      },
+    );
+    req.on('error', reject);
+    if (bodyBuffer) {
+      req.write(bodyBuffer);
+    }
+    req.end();
+  });
+}
+
+function resolveSnapshotRoot(): string {
+  if (isDevSnapshots) {
+    if (process.env.DESKTOP_SNAPSHOT_ROOT) {
+      return path.resolve(process.env.DESKTOP_SNAPSHOT_ROOT);
+    }
+    return path.join(resolveRuntimeDir({ repoRoot }), 'dev-snapshots');
+  }
+  return path.join(desktopRoot, 'dist', 'renderer');
+}
+
+async function resolveActiveSnapshotAsset(reqUrl: string): Promise<{
+  content: Buffer;
+  mimeType: string;
+}> {
+  const snapshotRoot = resolveSnapshotRoot();
+  const pointerRaw = await fsp.readFile(path.join(snapshotRoot, 'current.json'), 'utf8');
+  const pointer = JSON.parse(pointerRaw) as { metaFile: string };
+  const metaRaw = await fsp.readFile(path.join(snapshotRoot, pointer.metaFile), 'utf8');
+  const meta = JSON.parse(metaRaw) as {
+    snapshotDir: string;
+    buildInputIdentities?: Array<{ canonicalPath: string; fileId: string }>;
+  };
+
+  const parsed = new URL(reqUrl);
+  if (parsed.hostname !== 'bundle') {
+    throw new Error(`Invalid app-renderer host "${parsed.hostname}".`);
+  }
+  const pathname = decodeURIComponent(parsed.pathname);
+  const relAsset = pathname === '/' || pathname === '' ? 'index.html' : pathname.replace(/^\/+/, '');
+  if (relAsset.endsWith('.map') || relAsset.includes('..') || path.isAbsolute(relAsset)) {
+    throw new Error(`Forbidden renderer asset path "${relAsset}".`);
+  }
+
+  let targetPath = path.resolve(meta.snapshotDir, relAsset);
+  const relCheck = path.relative(meta.snapshotDir, targetPath);
+  if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+    throw new Error('Asset escapes active snapshot directory.');
+  }
+  if (!fs.existsSync(targetPath) || fs.statSync(targetPath).isDirectory()) {
+    if (!path.extname(relAsset)) {
+      targetPath = path.join(meta.snapshotDir, 'index.html');
+    } else {
+      throw new Error(`Snapshot asset not found: ${relAsset}`);
+    }
+  }
+
+  const verified = await readUnprotectedFileWithInputRevalidation(
+    targetPath,
+    meta.buildInputIdentities ?? [],
+  );
+  const ext = path.extname(targetPath).toLowerCase();
+  return {
+    content: verified.content,
+    mimeType: MIME_TYPES[ext] ?? 'application/octet-stream',
+  };
+}
+
 function focusAndCenterWindow(window: BrowserWindow) {
   if (window.isMinimized()) {
     window.restore();
@@ -84,26 +309,39 @@ function focusAndCenterWindow(window: BrowserWindow) {
   window.webContents.focus();
 }
 
+function getTitleBarOverlayForTheme(resolvedTheme: 'light' | 'dark') {
+  return resolvedTheme === 'dark'
+    ? { color: '#14171d', symbolColor: '#e6ebf2', height: 38 }
+    : { color: '#f7f8fa', symbolColor: '#1f2329', height: 38 };
+}
+
 function createWindow(): BrowserWindow {
+  const initialDark = nativeTheme.shouldUseDarkColors;
   const window = new BrowserWindow({
     width: 1440,
     height: 920,
-    minWidth: 1180,
-    minHeight: 760,
+    minWidth: 760,
+    minHeight: 560,
     center: true,
     show: false,
-    backgroundColor: isMacOS ? '#00000000' : '#f3f5f8',
+    backgroundColor: isMacOS ? '#00000000' : initialDark ? '#14171d' : '#f7f8fa',
     transparent: isMacOS,
     autoHideMenuBar: true,
     ...(isMacOS
       ? {
           titleBarStyle: 'hidden' as const,
-          trafficLightPosition: { x: 16, y: 15 },
+          trafficLightPosition: { x: 14, y: 14 },
           vibrancy: 'under-window' as const,
           visualEffectState: 'active' as const,
           title: '',
         }
-      : {}),
+      : isWindows
+        ? {
+            titleBarStyle: 'hidden' as const,
+            titleBarOverlay: getTitleBarOverlayForTheme(initialDark ? 'dark' : 'light'),
+            title: '',
+          }
+        : {}),
     webPreferences: {
       preload: preloadPath,
       contextIsolation: true,
@@ -112,23 +350,26 @@ function createWindow(): BrowserWindow {
     },
   });
 
-  if (isDev && process.env.VITE_DEV_SERVER_URL) {
-    void window.loadURL(process.env.VITE_DEV_SERVER_URL);
-    if (shouldOpenDevTools) {
-      window.webContents.openDevTools({ mode: 'detach' });
-    }
-  } else {
-    const rendererHtml = path.join(__dirname, '../renderer/index.html');
-    void window.loadFile(rendererHtml);
+  // Always load strictly from guarded app-renderer://bundle/ protocol (zero VITE_DEV_SERVER_URL, zero loadFile)
+  void window.loadURL(APP_RENDERER_ENTRY_URL);
+  if (shouldOpenDevTools) {
+    window.webContents.openDevTools({ mode: 'detach' });
   }
 
+  window.once('ready-to-show', () => {
+    window.show();
+  });
+
   window.once('closed', () => {
+    for (const [id, req] of activeSseRequests.entries()) {
+      req.destroy();
+      activeSseRequests.delete(id);
+    }
     if (mainWindow === window) {
       mainWindow = null;
     }
   });
 
-  // Keep native title text hidden so the chrome is toolbar-only.
   window.on('page-title-updated', (event) => {
     event.preventDefault();
     window.setTitle('');
@@ -138,13 +379,15 @@ function createWindow(): BrowserWindow {
 }
 
 function normalizeGovernancePath(input: string): string {
-  const isAllowedPrefix = allowedGovernancePathPrefixes.some((prefix) => input.startsWith(prefix));
-  const isAllowedExactPath = allowedGovernanceExactPaths.has(input);
+  const cleanPath = String(input ?? '').split('?')[0];
+  const isAllowedPrefix = allowedGovernancePathPrefixes.some((prefix) =>
+    cleanPath.startsWith(prefix),
+  );
+  const isAllowedExactPath = allowedGovernanceExactPaths.has(cleanPath);
 
   if (!isAllowedPrefix && !isAllowedExactPath) {
-    throw new Error('Unsupported governance path.');
+    throw new Error(`Unsupported governance path: "${cleanPath}".`);
   }
-
   return input;
 }
 
@@ -157,6 +400,7 @@ function compactResponseMessage(value: string): string {
 }
 
 function buildUnexpectedResponsePayload(status: number, contentType: string, body: string): unknown {
+  const endpoint = resolveNormalizedBackendEndpoint();
   const contentTypeLabel = contentType.trim() ? `，Content-Type: ${contentType.trim()}` : '';
   const preview = compactResponseMessage(body).slice(0, responseMessagePreviewMaxLength);
   const previewSuffix = preview && !looksLikeHtmlResponse(body) ? ` 响应摘要：${preview}` : '';
@@ -166,7 +410,7 @@ function buildUnexpectedResponsePayload(status: number, contentType: string, bod
       code: 'API_RESPONSE_FORMAT',
       message: [
         `API 服务返回了非 JSON 响应（HTTP ${status}${contentTypeLabel}）。`,
-        `请确认后端服务已启动，且 DESKTOP_BACKEND_BASE_URL=${backendBaseUrl} 指向本项目 Fastify 后端。`,
+        `请确认后端服务已启动，且 DESKTOP_BACKEND_BASE_URL=${endpoint.baseUrl} 指向本项目 Fastify 后端。`,
         previewSuffix,
       ].join(''),
     },
@@ -177,9 +421,13 @@ function localSecretsFilePath(): string {
   return path.join(app.getPath('userData'), 'literature-content-processing-secrets.json');
 }
 
+function isNodeError(error: unknown): error is NodeJS.ErrnoException {
+  return error instanceof Error && 'code' in error;
+}
+
 async function readLocalSecrets(): Promise<LocalSecretsRecord> {
   try {
-    const raw = await fs.promises.readFile(localSecretsFilePath(), 'utf8');
+    const raw = await fsp.readFile(localSecretsFilePath(), 'utf8');
     const parsed = JSON.parse(raw) as LocalSecretsRecord;
     return typeof parsed === 'object' && parsed !== null ? parsed : {};
   } catch (error) {
@@ -192,12 +440,14 @@ async function readLocalSecrets(): Promise<LocalSecretsRecord> {
 
 async function writeLocalSecrets(record: LocalSecretsRecord): Promise<void> {
   const filePath = localSecretsFilePath();
-  await fs.promises.mkdir(path.dirname(filePath), { recursive: true });
-  await fs.promises.writeFile(filePath, `${JSON.stringify(record, null, 2)}\n`, {
+  await fsp.mkdir(path.dirname(filePath), { recursive: true });
+  await fsp.writeFile(filePath, `${JSON.stringify(record, null, 2)}\n`, {
     encoding: 'utf8',
     mode: 0o600,
   });
-  await fs.promises.chmod(filePath, 0o600);
+  if (!isWindows) {
+    await fsp.chmod(filePath, 0o600);
+  }
 }
 
 async function getLiteratureLocalSecretsStatus(): Promise<LiteratureLocalSecretsStatus> {
@@ -209,7 +459,6 @@ async function getLiteratureLocalSecretsStatus(): Promise<LiteratureLocalSecrets
       error: 'Local encrypted storage is not available on this system.',
     };
   }
-
   const record = await readLocalSecrets();
   return {
     openai_api_key_set: Boolean(record.openaiApiKey?.encryptedValue),
@@ -218,11 +467,12 @@ async function getLiteratureLocalSecretsStatus(): Promise<LiteratureLocalSecrets
   };
 }
 
-async function setLiteratureLocalOpenAIKey(apiKey: string | null): Promise<LiteratureLocalSecretsStatus> {
+async function setLiteratureLocalOpenAIKey(
+  apiKey: string | null,
+): Promise<LiteratureLocalSecretsStatus> {
   if (!safeStorage.isEncryptionAvailable()) {
     throw new Error('Local encrypted storage is not available on this system.');
   }
-
   const record = await readLocalSecrets();
   if (apiKey === null) {
     delete record.openaiApiKey;
@@ -236,7 +486,6 @@ async function setLiteratureLocalOpenAIKey(apiKey: string | null): Promise<Liter
       updatedAt: new Date().toISOString(),
     };
   }
-
   await writeLocalSecrets(record);
   return getLiteratureLocalSecretsStatus();
 }
@@ -253,17 +502,30 @@ async function readLiteratureLocalOpenAIKey(): Promise<string | null> {
   return safeStorage.decryptString(Buffer.from(encryptedValue, 'base64'));
 }
 
-function normalizeSetLiteratureOpenAIKeyRequest(request?: SetLiteratureOpenAIKeyRequest): string | null {
+function normalizeSetLiteratureOpenAIKeyRequest(
+  request?: SetLiteratureOpenAIKeyRequest,
+): string | null {
   if (!request || !Object.prototype.hasOwnProperty.call(request, 'apiKey')) {
     throw new Error('apiKey must be provided as a string or null.');
   }
-  if (request.apiKey === null) {
-    return null;
-  }
-  if (typeof request.apiKey === 'string') {
-    return request.apiKey;
-  }
+  if (request.apiKey === null) return null;
+  if (typeof request.apiKey === 'string') return request.apiKey;
   throw new Error('apiKey must be provided as a string or null.');
+}
+
+function readBackendErrorMessage(payload: unknown, status: number): string {
+  if (payload && typeof payload === 'object' && 'error' in payload) {
+    const error = (payload as { error?: { code?: unknown; message?: unknown } }).error;
+    const code = typeof error?.code === 'string' ? error.code : null;
+    const message = typeof error?.message === 'string' ? error.message : null;
+    if (code && message) return `${code}: ${message}`;
+    if (message) return message;
+  }
+  if (payload && typeof payload === 'object' && 'message' in payload) {
+    const message = (payload as { message?: unknown }).message;
+    if (typeof message === 'string') return message;
+  }
+  return `Request failed with status ${status}.`;
 }
 
 async function syncLiteratureLocalSecretsToBackend(): Promise<SyncLiteratureLocalSecretsResponse> {
@@ -273,101 +535,182 @@ async function syncLiteratureLocalSecretsToBackend(): Promise<SyncLiteratureLoca
     return { synced: false, status };
   }
 
-  const response = await fetch(new URL('/settings/literature-content-processing', backendBaseUrl), {
+  const res = await loopbackHttpRequest({
     method: 'PATCH',
-    headers: {
-      Accept: 'application/json',
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      providers: [{ provider: 'openai', api_key: apiKey }],
-    }),
+    reqPath: '/settings/literature-content-processing',
+    body: { providers: [{ provider: 'openai', api_key: apiKey }] },
   });
-
-  if (!response.ok) {
-    const contentType = response.headers.get('content-type') ?? '';
-    const payload = contentType.includes('application/json')
-      ? await response.json()
-      : { message: await response.text() };
-    throw new Error(readBackendErrorMessage(payload, response.status));
+  if (res.status < 200 || res.status >= 300) {
+    const payload = res.contentType.includes('application/json')
+      ? JSON.parse(res.rawBody)
+      : { message: res.rawBody };
+    throw new Error(readBackendErrorMessage(payload, res.status));
   }
-
   return { synced: true, status };
 }
 
-function readBackendErrorMessage(payload: unknown, status: number): string {
-  if (payload && typeof payload === 'object' && 'error' in payload) {
-    const error = (payload as { error?: { code?: unknown; message?: unknown } }).error;
-    const code = typeof error?.code === 'string' ? error.code : null;
-    const message = typeof error?.message === 'string' ? error.message : null;
-    if (code && message) {
-      return `${code}: ${message}`;
-    }
-    if (message) {
-      return message;
-    }
+function parseJsonBridgeResponse(res: {
+  status: number;
+  contentType: string;
+  rawBody: string;
+}): GovernanceBridgeResponse {
+  if (!res.contentType.includes('application/json')) {
+    return {
+      ok: false,
+      status: res.status,
+      payload: buildUnexpectedResponsePayload(res.status, res.contentType, res.rawBody),
+    };
   }
-  if (payload && typeof payload === 'object' && 'message' in payload) {
-    const message = (payload as { message?: unknown }).message;
-    if (typeof message === 'string') {
-      return message;
-    }
-  }
-  return `Request failed with status ${status}.`;
+  const payload = res.rawBody.trim() ? JSON.parse(res.rawBody) : null;
+  return {
+    ok: res.status >= 200 && res.status < 300,
+    status: res.status,
+    payload,
+  };
 }
 
-function isNodeError(error: unknown): error is NodeJS.ErrnoException {
-  return error instanceof Error && 'code' in error;
-}
+// ---------------------------------------------------------------------------
+// Trusted IPC Handlers (ALL enforce event.senderFrame.origin === app-renderer://bundle)
+// ---------------------------------------------------------------------------
 
-ipcMain.handle('desktop:get-app-meta', () => ({
-  appName: 'Morethan Research Desktop',
-  appVersion: app.getVersion(),
-  platform: process.platform,
-}));
+ipcMain.handle('desktop:get-app-meta', (event) => {
+  assertTrustedSenderOrigin(event);
+  return {
+    appName: 'My-Researcher',
+    appVersion: app.getVersion(),
+    platform: process.platform,
+  };
+});
 
-ipcMain.handle('desktop:select-directory', async (event, request?: SelectDirectoryRequest): Promise<string | null> => {
+ipcMain.handle(
+  'desktop:select-directory',
+  async (event, request?: SelectDirectoryRequest): Promise<string | null> => {
+    assertTrustedSenderOrigin(event);
+    const owner = BrowserWindow.fromWebContents(event.sender) ?? mainWindow ?? undefined;
+    const defaultPath =
+      typeof request?.defaultPath === 'string' && request.defaultPath.trim()
+        ? request.defaultPath.trim()
+        : undefined;
+    const title =
+      typeof request?.title === 'string' && request.title.trim()
+        ? request.title.trim()
+        : '选择论文工作区目录';
+    const options: OpenDialogOptions = {
+      title,
+      defaultPath,
+      properties: ['openDirectory', 'createDirectory'],
+    };
+    const result = owner
+      ? await dialog.showOpenDialog(owner, options)
+      : await dialog.showOpenDialog(options);
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  },
+);
+
+ipcMain.handle(
+  'desktop:select-local-pdf',
+  async (event, request?: { title?: string }): Promise<string | null> => {
+    assertTrustedSenderOrigin(event);
+    const owner = BrowserWindow.fromWebContents(event.sender) ?? mainWindow ?? undefined;
+    const options: OpenDialogOptions = {
+      title: request?.title?.trim() || '选择本地论文 PDF',
+      properties: ['openFile'],
+      filters: [{ name: 'PDF 文档', extensions: ['pdf'] }],
+    };
+    const result = owner
+      ? await dialog.showOpenDialog(owner, options)
+      : await dialog.showOpenDialog(options);
+    return result.canceled ? null : (result.filePaths[0] ?? null);
+  },
+);
+
+ipcMain.handle('desktop:select-and-parse-literature-import', async (event) => {
+  assertTrustedSenderOrigin(event);
   const owner = BrowserWindow.fromWebContents(event.sender) ?? mainWindow ?? undefined;
-  const defaultPath = typeof request?.defaultPath === 'string' && request.defaultPath.trim()
-    ? request.defaultPath.trim()
-    : undefined;
-  const title = typeof request?.title === 'string' && request.title.trim()
-    ? request.title.trim()
-    : '选择目录';
   const options: OpenDialogOptions = {
-    title,
-    defaultPath,
-    properties: ['openDirectory', 'createDirectory'],
+    title: '选择文献导入文件（BibTeX / RIS / JSON）',
+    properties: ['openFile'],
+    filters: [{ name: '文献文件', extensions: ['bib', 'ris', 'json'] }],
   };
   const result = owner
     ? await dialog.showOpenDialog(owner, options)
     : await dialog.showOpenDialog(options);
-
-  if (result.canceled) {
-    return null;
+  if (result.canceled || !result.filePaths[0]) {
+    return { canceled: true };
   }
-  return result.filePaths[0] ?? null;
+  const filePath = result.filePaths[0];
+  const token = await readPairingToken();
+  try {
+    const res = await loopbackHttpRequest({
+      method: 'POST',
+      reqPath: '/paper-workspaces/literature-intake/parse-import-file',
+      body: { file_path: filePath },
+      privilegedToken: token,
+    });
+    const parsed = parseJsonBridgeResponse(res);
+    if (!parsed.ok) {
+      return {
+        canceled: false,
+        file_path: filePath,
+        error: readBackendErrorMessage(parsed.payload, parsed.status),
+      };
+    }
+    const payload = parsed.payload as {
+      format: 'bibtex' | 'ris' | 'json';
+      items: unknown[];
+    };
+    return {
+      canceled: false,
+      file_path: filePath,
+      format: payload.format,
+      items: payload.items,
+    };
+  } catch (error) {
+    return {
+      canceled: false,
+      file_path: filePath,
+      error: error instanceof Error ? error.message : String(error),
+    };
+  }
 });
 
-ipcMain.handle('desktop:get-literature-content-processing-local-secrets', async () =>
-  getLiteratureLocalSecretsStatus(),
-);
+ipcMain.handle('desktop:set-window-theme', (event, request: SetWindowThemeRequest) => {
+  assertTrustedSenderOrigin(event);
+  if (request.mode === 'light' || request.mode === 'dark' || request.mode === 'system') {
+    nativeTheme.themeSource = request.mode;
+  }
+  const win = BrowserWindow.fromWebContents(event.sender) ?? mainWindow;
+  if (win && !win.isDestroyed() && isWindows) {
+    win.setTitleBarOverlay(getTitleBarOverlayForTheme(request.resolvedTheme));
+  }
+  return { ok: true };
+});
+
+ipcMain.handle('desktop:get-literature-content-processing-local-secrets', async (event) => {
+  assertTrustedSenderOrigin(event);
+  return getLiteratureLocalSecretsStatus();
+});
 
 ipcMain.handle(
   'desktop:set-literature-content-processing-local-openai-key',
-  async (_event, request?: SetLiteratureOpenAIKeyRequest) =>
-    setLiteratureLocalOpenAIKey(normalizeSetLiteratureOpenAIKeyRequest(request)),
+  async (event, request?: SetLiteratureOpenAIKeyRequest) => {
+    assertTrustedSenderOrigin(event);
+    return setLiteratureLocalOpenAIKey(normalizeSetLiteratureOpenAIKeyRequest(request));
+  },
 );
 
-ipcMain.handle('desktop:sync-literature-content-processing-local-secrets', async () =>
-  syncLiteratureLocalSecretsToBackend(),
-);
+ipcMain.handle('desktop:sync-literature-content-processing-local-secrets', async (event) => {
+  assertTrustedSenderOrigin(event);
+  return syncLiteratureLocalSecretsToBackend();
+});
 
 ipcMain.handle(
   'desktop:governance-request',
-  async (_event, request: GovernanceBridgeRequest): Promise<GovernanceBridgeResponse> => {
+  async (event, request: GovernanceBridgeRequest): Promise<GovernanceBridgeResponse> => {
+    assertTrustedSenderOrigin(event);
     const method = String(request.method ?? '').toUpperCase();
     const targetPath = normalizeGovernancePath(request.path);
+    const cleanPath = targetPath.split('?')[0];
 
     if (!allowedGovernanceMethods.has(method)) {
       return {
@@ -382,45 +725,71 @@ ipcMain.handle(
       };
     }
 
-    const headers: Record<string, string> = {
-      Accept: 'application/json',
-    };
-    const init: RequestInit = { method, headers };
-
-    if (request.body !== undefined) {
-      headers['Content-Type'] = 'application/json';
-      init.body = JSON.stringify(request.body);
-    }
+    // Attach desktop pairing token for turns/interrupt so backend tags originChannel='desktop_privileged'
+    const needsTurnToken =
+      method === 'POST' && workspaceTurnPathPatterns.some((pattern) => pattern.test(cleanPath));
+    const token = needsTurnToken ? await readPairingToken() : null;
 
     try {
-      const response = await fetch(new URL(targetPath, backendBaseUrl), init);
-      const contentType = response.headers.get('content-type') ?? '';
-
-      if (!contentType.includes('application/json')) {
-        const body = await response.text();
-        return {
-          ok: false,
-          status: response.status,
-          payload: buildUnexpectedResponsePayload(response.status, contentType, body),
-        };
-      }
-
-      const payload = await response.json();
-
-      return {
-        ok: response.ok,
-        status: response.status,
-        payload,
-      };
+      const res = await loopbackHttpRequest({
+        method,
+        reqPath: targetPath,
+        body: request.body,
+        privilegedToken: token,
+      });
+      return parseJsonBridgeResponse(res);
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Desktop governance request failed.';
+      return {
+        ok: false,
+        status: 500,
+        payload: { error: { code: 'DESKTOP_PROXY_ERROR', message } },
+      };
+    }
+  },
+);
+
+ipcMain.handle(
+  'desktop:workspace-privileged-request',
+  async (
+    event,
+    request: { method: string; path: string; body?: unknown },
+  ): Promise<GovernanceBridgeResponse> => {
+    assertTrustedSenderOrigin(event);
+    const method = String(request.method ?? '').toUpperCase();
+    const cleanPath = String(request.path ?? '').split('?')[0];
+    if (
+      method !== 'POST'
+      || !privilegedWorkspacePathPatterns.some((pattern) => pattern.test(cleanPath))
+    ) {
+      return {
+        ok: false,
+        status: 403,
+        payload: {
+          error: {
+            code: 'FORBIDDEN',
+            message: `Path "${cleanPath}" is not permitted on privileged workspace channel.`,
+          },
+        },
+      };
+    }
+    const token = await readPairingToken();
+    try {
+      const res = await loopbackHttpRequest({
+        method: 'POST',
+        reqPath: request.path,
+        body: request.body ?? {},
+        privilegedToken: token,
+      });
+      return parseJsonBridgeResponse(res);
+    } catch (error) {
       return {
         ok: false,
         status: 500,
         payload: {
           error: {
             code: 'DESKTOP_PROXY_ERROR',
-            message,
+            message: error instanceof Error ? error.message : String(error),
           },
         },
       };
@@ -428,14 +797,109 @@ ipcMain.handle(
   },
 );
 
+ipcMain.handle(
+  'desktop:subscribe-thread-events',
+  (
+    event,
+    input: { subscriptionId: string; workspaceId: string; threadId: string; afterSeq: number },
+  ) => {
+    assertTrustedSenderOrigin(event);
+    const endpoint = resolveNormalizedBackendEndpoint();
+    const reqPath = `/paper-workspaces/${encodeURIComponent(input.workspaceId)}/threads/${encodeURIComponent(input.threadId)}/events?after_seq=${Math.max(0, Number(input.afterSeq) || 0)}`;
+    const sender = event.sender;
+
+    const req = http.request(
+      {
+        hostname: endpoint.bindHost,
+        port: endpoint.port,
+        method: 'GET',
+        path: reqPath,
+        headers: {
+          Accept: 'text/event-stream',
+          Host: `${endpoint.urlHost}:${endpoint.port}`,
+        },
+      },
+      (res) => {
+        let buffer = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk: string) => {
+          buffer += chunk;
+          const blocks = buffer.split('\n\n');
+          buffer = blocks.pop() ?? '';
+          for (const block of blocks) {
+            if (!block.trim() || block.trim().startsWith(':')) continue;
+            let eventType = 'message';
+            let seq: number | undefined;
+            const dataLines: string[] = [];
+            for (const line of block.split('\n')) {
+              if (line.startsWith('event:')) eventType = line.slice(6).trim();
+              else if (line.startsWith('id:')) seq = Number(line.slice(3).trim()) || undefined;
+              else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+            }
+            if (dataLines.length === 0 || sender.isDestroyed()) continue;
+            let parsedData: unknown = dataLines.join('\n');
+            try {
+              parsedData = JSON.parse(parsedData as string);
+            } catch {
+              // Keep raw string
+            }
+            sender.send('desktop:thread-event', {
+              subscriptionId: input.subscriptionId,
+              eventType,
+              seq,
+              data: parsedData,
+            });
+          }
+        });
+      },
+    );
+
+    req.on('error', () => {
+      activeSseRequests.delete(input.subscriptionId);
+    });
+    req.end();
+    activeSseRequests.set(input.subscriptionId, req);
+    return { ok: true };
+  },
+);
+
+ipcMain.handle('desktop:unsubscribe-thread-events', (event, input: { subscriptionId: string }) => {
+  assertTrustedSenderOrigin(event);
+  const req = activeSseRequests.get(input.subscriptionId);
+  if (req) {
+    req.destroy();
+    activeSseRequests.delete(input.subscriptionId);
+  }
+  return { ok: true };
+});
+
 app.whenReady().then(() => {
+  protocol.handle(APP_RENDERER_SCHEME, async (request) => {
+    try {
+      const asset = await resolveActiveSnapshotAsset(request.url);
+      return new Response(new Uint8Array(asset.content), {
+        status: 200,
+        headers: {
+          'Content-Type': asset.mimeType,
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : 'Asset blocked or missing';
+      return new Response(msg, {
+        status: msg.includes('Forbidden') || msg.includes('denied') ? 403 : 404,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      });
+    }
+  });
+
   mainWindow = createWindow();
 
   app.on('activate', () => {
     if (!mainWindow || mainWindow.isDestroyed()) {
       mainWindow = createWindow();
     }
-
     focusAndCenterWindow(mainWindow);
   });
 });

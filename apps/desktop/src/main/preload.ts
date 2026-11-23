@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 
 type DesktopMeta = {
   appName: string;
@@ -39,22 +39,103 @@ type SyncLiteratureLocalSecretsResponse = {
   status: LiteratureLocalSecretsStatus;
 };
 
+type WorkspacePrivilegedRequest = {
+  method: 'POST';
+  path: string;
+  body?: unknown;
+};
+
+type ParsedLiteratureImportItem = {
+  title: string;
+  authors: string[];
+  year: number | null;
+  doi?: string;
+  arxiv_id?: string;
+  source_url: string;
+  abstract?: string;
+};
+
+type SelectAndParseLiteratureImportResponse = {
+  canceled: boolean;
+  file_path?: string;
+  format?: 'bibtex' | 'ris' | 'json';
+  items?: ParsedLiteratureImportItem[];
+  error?: string;
+};
+
+type SetWindowThemeRequest = {
+  mode: 'system' | 'light' | 'dark';
+  resolvedTheme: 'light' | 'dark';
+};
+
+type ThreadStreamEventPayload = {
+  subscriptionId: string;
+  eventType: string;
+  seq?: number;
+  data: unknown;
+};
+
 const desktopApi = {
-  getAppMeta: (): Promise<DesktopMeta> => ipcRenderer.invoke('desktop:get-app-meta') as Promise<DesktopMeta>,
+  getAppMeta: (): Promise<DesktopMeta> =>
+    ipcRenderer.invoke('desktop:get-app-meta') as Promise<DesktopMeta>,
   selectDirectory: (request?: SelectDirectoryRequest): Promise<string | null> =>
     ipcRenderer.invoke('desktop:select-directory', request) as Promise<string | null>,
+  selectLocalPdf: (request?: { title?: string }): Promise<string | null> =>
+    ipcRenderer.invoke('desktop:select-local-pdf', request) as Promise<string | null>,
+  selectAndParseLiteratureImportFile: (): Promise<SelectAndParseLiteratureImportResponse> =>
+    ipcRenderer.invoke(
+      'desktop:select-and-parse-literature-import',
+    ) as Promise<SelectAndParseLiteratureImportResponse>,
+  setWindowTheme: (request: SetWindowThemeRequest): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('desktop:set-window-theme', request) as Promise<{ ok: boolean }>,
   getLiteratureContentProcessingLocalSecrets: (): Promise<LiteratureLocalSecretsStatus> =>
-    ipcRenderer.invoke('desktop:get-literature-content-processing-local-secrets') as Promise<LiteratureLocalSecretsStatus>,
+    ipcRenderer.invoke(
+      'desktop:get-literature-content-processing-local-secrets',
+    ) as Promise<LiteratureLocalSecretsStatus>,
   setLiteratureContentProcessingLocalOpenAIKey: (
     request?: SetLiteratureOpenAIKeyRequest,
   ): Promise<LiteratureLocalSecretsStatus> =>
-    ipcRenderer.invoke('desktop:set-literature-content-processing-local-openai-key', request) as Promise<LiteratureLocalSecretsStatus>,
+    ipcRenderer.invoke(
+      'desktop:set-literature-content-processing-local-openai-key',
+      request,
+    ) as Promise<LiteratureLocalSecretsStatus>,
   syncLiteratureContentProcessingLocalSecrets: (): Promise<SyncLiteratureLocalSecretsResponse> =>
-    ipcRenderer.invoke('desktop:sync-literature-content-processing-local-secrets') as Promise<SyncLiteratureLocalSecretsResponse>,
+    ipcRenderer.invoke(
+      'desktop:sync-literature-content-processing-local-secrets',
+    ) as Promise<SyncLiteratureLocalSecretsResponse>,
   requestGovernance: (
     request: GovernanceBridgeRequest,
   ): Promise<GovernanceBridgeResponse> =>
     ipcRenderer.invoke('desktop:governance-request', request) as Promise<GovernanceBridgeResponse>,
+  requestWorkspacePrivileged: (
+    request: WorkspacePrivilegedRequest,
+  ): Promise<GovernanceBridgeResponse> =>
+    ipcRenderer.invoke(
+      'desktop:workspace-privileged-request',
+      request,
+    ) as Promise<GovernanceBridgeResponse>,
+  subscribeThreadEvents: (
+    input: { workspaceId: string; threadId: string; afterSeq: number },
+    onEvent: (event: ThreadStreamEventPayload) => void,
+  ): (() => void) => {
+    const subscriptionId = `sub_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const listener = (_evt: IpcRendererEvent, payload: ThreadStreamEventPayload) => {
+      if (payload && payload.subscriptionId === subscriptionId) {
+        onEvent(payload);
+      }
+    };
+    ipcRenderer.on('desktop:thread-event', listener);
+    void ipcRenderer.invoke('desktop:subscribe-thread-events', {
+      subscriptionId,
+      workspaceId: input.workspaceId,
+      threadId: input.threadId,
+      afterSeq: input.afterSeq,
+    });
+    return () => {
+      ipcRenderer.removeListener('desktop:thread-event', listener);
+      void ipcRenderer.invoke('desktop:unsubscribe-thread-events', { subscriptionId });
+    };
+  },
 };
 
 contextBridge.exposeInMainWorld('desktopApi', desktopApi);

@@ -1,0 +1,336 @@
+#!/usr/bin/env node
+
+// Controlled loopback-only HTTP snapshot server + fail-closed audited API proxy (T-158 Phase 3).
+// Replaces Vite's exposed dev HTTP server:
+//  - Strict single-port bind on 127.0.0.1:<DESKTOP_DEV_PORT> (never silently drifts)
+//  - Enforces exact HTTP Host authority (DNS-rebinding defense)
+//  - Serves ONLY active guarded snapshot assets via readUnprotectedFileWithInputRevalidation (blocks .map)
+//  - Strips inbound x-desktop-privileged-token before proxying audited routes to Fastify
+//  - In --watch mode, watches parent directories (immune to macOS atomic-save inode drift)
+
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import {
+  isAllowedLoopbackHttpAuthority,
+  isAuditedBrowserReadonlyGetPath,
+  isLoopbackRemoteAddress,
+  normalizeLoopbackHost,
+  resolveRuntimeDir,
+} from '../../../packages/shared/src/research-lifecycle/loopback-authority.mjs';
+import {
+  readUnprotectedFileWithInputRevalidation,
+} from '../../../packages/shared/src/research-lifecycle/n7-protected-access-guard.mjs';
+import { runGuardedRendererBuild } from './build-renderer.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const desktopRoot = path.resolve(__dirname, '..');
+const repoRoot = path.resolve(desktopRoot, '../..');
+
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ico': 'image/x-icon',
+};
+
+const BROWSER_PROXY_ALLOWED_POST_PATTERNS = [
+  /^\/paper-workspaces\/[^/]+\/threads\/[^/]+\/turns$/,
+  /^\/paper-workspaces\/[^/]+\/threads\/[^/]+\/interrupt$/,
+];
+
+function parseCliArgs(argv) {
+  const args = argv.slice(2);
+  const runtimeDir = resolveRuntimeDir({ repoRoot });
+  const opts = {
+    watch: args.includes('--watch'),
+    prod: args.includes('--prod'),
+    port: Number(process.env.DESKTOP_DEV_PORT ?? '5173') || 5173,
+    backendBaseUrl:
+      process.env.DESKTOP_BACKEND_BASE_URL ?? process.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:3000',
+    snapshotRoot: args.includes('--prod')
+      ? path.join(desktopRoot, 'dist', 'renderer')
+      : path.resolve(
+          process.env.DESKTOP_SNAPSHOT_ROOT ?? path.join(runtimeDir, 'dev-snapshots'),
+        ),
+  };
+  for (let i = 0; i < args.length; i += 1) {
+    if (args[i] === '--port' && args[i + 1]) opts.port = Number(args[i + 1]);
+    if (args[i] === '--snapshot-root' && args[i + 1]) {
+      opts.snapshotRoot = path.resolve(args[i + 1]);
+    }
+    if (args[i] === '--backend-url' && args[i + 1]) opts.backendBaseUrl = args[i + 1];
+  }
+  return opts;
+}
+
+async function readActiveSnapshotMeta(snapshotRoot) {
+  const pointerRaw = await fsp.readFile(path.join(snapshotRoot, 'current.json'), 'utf8');
+  const pointer = JSON.parse(pointerRaw);
+  const metaRaw = await fsp.readFile(path.join(snapshotRoot, pointer.metaFile), 'utf8');
+  return JSON.parse(metaRaw);
+}
+
+function isApiPath(pathname) {
+  return (
+    pathname === '/health'
+    || pathname.startsWith('/paper-workspaces')
+    || pathname.startsWith('/literature')
+    || pathname.startsWith('/title-cards')
+    || pathname.startsWith('/topic-selection')
+    || pathname.startsWith('/paper-projects')
+    || pathname.startsWith('/paper-implementation')
+    || pathname.startsWith('/experiment-foundation')
+    || pathname.startsWith('/settings')
+    || pathname.startsWith('/topics')
+    || pathname.startsWith('/auto-pull')
+  );
+}
+
+function proxyApiRequest(req, res, backendUrl) {
+  const target = new URL(req.url || '/', backendUrl);
+  const normalized = normalizeLoopbackHost(target.hostname);
+  const port = Number(target.port || '80');
+  const pathname = target.pathname;
+  const method = (req.method || 'GET').toUpperCase();
+
+  const allowedGet =
+    (method === 'GET' || method === 'HEAD') && isAuditedBrowserReadonlyGetPath(pathname);
+  const allowedPost =
+    method === 'POST' && BROWSER_PROXY_ALLOWED_POST_PATTERNS.some((re) => re.test(pathname));
+
+  if (!allowedGet && !allowedPost) {
+    res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+    res.end(
+      JSON.stringify({
+        error: {
+          code: 'FORBIDDEN',
+          message: `Browser fallback dev proxy rejected ${method} ${pathname}.`,
+        },
+      }),
+    );
+    return;
+  }
+
+  // Strip inbound x-desktop-privileged-token unconditionally so browser fallback can NEVER escalate
+  const outboundHeaders = {};
+  for (const [key, value] of Object.entries(req.headers)) {
+    const lower = key.toLowerCase();
+    if (lower === 'x-desktop-privileged-token' || lower === 'connection') {
+      continue;
+    }
+    if (value !== undefined) {
+      outboundHeaders[key] = value;
+    }
+  }
+  outboundHeaders.host = `${normalized.urlHost}:${port}`;
+
+  const proxyReq = http.request(
+    {
+      hostname: normalized.bindHost,
+      port,
+      method,
+      path: `${target.pathname}${target.search}`,
+      headers: outboundHeaders,
+    },
+    (proxyRes) => {
+      res.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers);
+      proxyRes.pipe(res);
+    },
+  );
+  proxyReq.on('error', (error) => {
+    if (!res.headersSent) {
+      res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(
+        JSON.stringify({
+          error: { code: 'BAD_GATEWAY', message: `Backend proxy error: ${error.message}` },
+        }),
+      );
+    }
+  });
+  req.pipe(proxyReq);
+}
+
+async function main() {
+  const opts = parseCliArgs(process.argv);
+  const reloadClients = new Set();
+
+  if (opts.watch) {
+    await runGuardedRendererBuild({ targetOutRoot: opts.snapshotRoot, keepCount: 3 });
+  }
+
+  const server = http.createServer(async (req, res) => {
+    try {
+      if (!isLoopbackRemoteAddress(req.socket?.remoteAddress)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden: non-loopback peer');
+        return;
+      }
+
+      if (!isAllowedLoopbackHttpAuthority(req.headers.host, [opts.port])) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden: invalid Host authority');
+        return;
+      }
+
+      const urlObj = new URL(req.url || '/', `http://127.0.0.1:${opts.port}`);
+      const pathname = decodeURIComponent(urlObj.pathname);
+
+      if (pathname === '/__dev_reload' && opts.watch) {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        res.write(': connected\n\n');
+        reloadClients.add(res);
+        req.once('close', () => reloadClients.delete(res));
+        return;
+      }
+
+      if (isApiPath(pathname)) {
+        proxyApiRequest(req, res, opts.backendBaseUrl);
+        return;
+      }
+
+      if ((req.method || 'GET').toUpperCase() !== 'GET' && (req.method || 'GET').toUpperCase() !== 'HEAD') {
+        res.writeHead(405, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Method Not Allowed');
+        return;
+      }
+
+      const meta = await readActiveSnapshotMeta(opts.snapshotRoot);
+      const relAsset = pathname === '/' || pathname === '' ? 'index.html' : pathname.replace(/^\/+/, '');
+      if (relAsset.endsWith('.map') || relAsset.includes('..') || path.isAbsolute(relAsset)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden asset path');
+        return;
+      }
+
+      const candidatePath = path.resolve(meta.snapshotDir, relAsset);
+      const relativeCheck = path.relative(meta.snapshotDir, candidatePath);
+      if (relativeCheck.startsWith('..') || path.isAbsolute(relativeCheck)) {
+        res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Forbidden path escape');
+        return;
+      }
+
+      let targetFile = candidatePath;
+      if (!fs.existsSync(targetFile) || fs.statSync(targetFile).isDirectory()) {
+        // SPA fallback to index.html for client-side routes without file extension
+        if (!path.extname(relAsset)) {
+          targetFile = path.join(meta.snapshotDir, 'index.html');
+        } else {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Not Found');
+          return;
+        }
+      }
+
+      const verified = await readUnprotectedFileWithInputRevalidation(
+        targetFile,
+        meta.buildInputIdentities ?? [],
+      );
+      const ext = path.extname(targetFile).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
+        'Cache-Control': 'no-store',
+        'X-Content-Type-Options': 'nosniff',
+      });
+      res.end((req.method || 'GET').toUpperCase() === 'HEAD' ? undefined : verified.content);
+    } catch (error) {
+      const status = error && error.code === 'N7_PROTECTED_PATH_ACCESS_DENIED' ? 403 : 500;
+      if (!res.headersSent) {
+        res.writeHead(status, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end(error instanceof Error ? error.message : 'Internal error');
+      }
+    }
+  });
+
+  // Strict single-port bind: fail explicitly on conflict (never silently drift)
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(opts.port, '127.0.0.1', resolve);
+  });
+
+  console.log(
+    `[desktop-dev-server] Serving guarded snapshots from ${opts.snapshotRoot} at http://127.0.0.1:${opts.port}`,
+  );
+
+  // Watch parent directories (never single files, preventing macOS atomic-save inode drift)
+  const watchers = [];
+  if (opts.watch) {
+    let rebuildTimer = null;
+    let rebuilding = false;
+    let pendingRebuild = false;
+
+    const triggerRebuild = async () => {
+      if (rebuilding) {
+        pendingRebuild = true;
+        return;
+      }
+      rebuilding = true;
+      try {
+        const buildId = await runGuardedRendererBuild({
+          targetOutRoot: opts.snapshotRoot,
+          keepCount: 3,
+        });
+        for (const client of reloadClients) {
+          client.write(`event: reload\ndata: ${JSON.stringify({ buildId })}\n\n`);
+        }
+      } catch (error) {
+        console.error(
+          `[desktop-dev-server] Rebuild failed: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      } finally {
+        rebuilding = false;
+        if (pendingRebuild) {
+          pendingRebuild = false;
+          void triggerRebuild();
+        }
+      }
+    };
+
+    const watchDirs = [
+      path.join(desktopRoot, 'src', 'renderer'),
+      path.join(repoRoot, 'ui', 'styles'),
+      path.join(repoRoot, 'packages', 'shared', 'src'),
+    ];
+    for (const dir of watchDirs) {
+      if (!fs.existsSync(dir)) continue;
+      const watcher = fs.watch(dir, { recursive: true }, () => {
+        if (rebuildTimer) clearTimeout(rebuildTimer);
+        rebuildTimer = setTimeout(() => {
+          void triggerRebuild();
+        }, 180);
+      });
+      watchers.push(watcher);
+    }
+  }
+
+  const shutdown = () => {
+    for (const watcher of watchers) watcher.close();
+    for (const client of reloadClients) client.end();
+    server.close(() => process.exit(0));
+  };
+  process.once('SIGINT', shutdown);
+  process.once('SIGTERM', shutdown);
+}
+
+main().catch((error) => {
+  console.error(
+    `[desktop-dev-server] Fatal: ${error instanceof Error ? error.message : String(error)}`,
+  );
+  process.exit(1);
+});
