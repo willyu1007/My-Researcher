@@ -180,6 +180,95 @@ async function main() {
     import('@vitejs/plugin-react'),
   ]);
 
+  const verifiedSourceCache = new Map();
+  const TEXT_SOURCE_EXTS = new Set([
+    '.ts',
+    '.tsx',
+    '.js',
+    '.jsx',
+    '.mjs',
+    '.cjs',
+    '.mts',
+    '.cts',
+    '.json',
+    '.css',
+    '.html',
+    '.svg',
+  ]);
+
+  async function readVerifiedSource(absPath) {
+    const canonical = normalizeCanonicalPath(absPath);
+    if (!isAllowedBuildInputPath(canonical)) {
+      throw new N7ProtectedAccessError(
+        'N7_BUILD_UNGUARDED_OPEN_REJECTED',
+        `Renderer build blocked read outside allowlisted source roots: "${canonical}".`,
+      );
+    }
+    const cached = verifiedSourceCache.get(canonical);
+    if (cached) {
+      return cached;
+    }
+    const verified = await readUnprotectedFileWithIdentity(canonical);
+    recordIdentity(buildInputIdentities, verified);
+    const entry = {
+      canonicalPath: verified.canonicalPath,
+      fileId: verified.fileId,
+      text: verified.content.toString('utf8'),
+    };
+    verifiedSourceCache.set(canonical, entry);
+    return entry;
+  }
+
+  /**
+   * Recursively inlines local CSS `@import` directives using the single-handle N7 guard
+   * so Vite's CSS processor never re-opens local stylesheets outside `buildInputIdentities`.
+   */
+  async function loadVerifiedCssWithInlinedImports(cssAbsPath, stack = new Set()) {
+    const canonical = normalizeCanonicalPath(cssAbsPath);
+    if (stack.has(canonical)) {
+      return '';
+    }
+    stack.add(canonical);
+    const entry = await readVerifiedSource(canonical);
+    const importRegex =
+      /^[ \t]*@import\s+(?:url\(\s*)?['"]([^'"]+)['"]\s*\)?(?:\s+layer\(\s*([^)]+?)\s*\))?\s*;/gm;
+    const matches = [...entry.text.matchAll(importRegex)];
+    if (matches.length === 0) {
+      stack.delete(canonical);
+      return entry.text;
+    }
+    let out = '';
+    let cursor = 0;
+    for (const match of matches) {
+      const idx = match.index ?? 0;
+      out += entry.text.slice(cursor, idx);
+      const specifier = match[1];
+      const layerName = match[2]?.trim() || null;
+      if (specifier.startsWith('.') || specifier.startsWith('/')) {
+        const importedAbs = path.resolve(path.dirname(canonical), specifier);
+        const importedCss = await loadVerifiedCssWithInlinedImports(importedAbs, stack);
+        out += layerName ? `@layer ${layerName} {\n${importedCss}\n}\n` : `${importedCss}\n`;
+      } else {
+        // Leave non-local/package imports untouched (or reject external URLs)
+        if (/^https?:\/\//i.test(specifier)) {
+          throw new N7ProtectedAccessError(
+            'N7_BUILD_UNGUARDED_OPEN_REJECTED',
+            `External remote CSS @import is forbidden in guarded renderer build: "${specifier}".`,
+          );
+        }
+        out += match[0];
+      }
+      cursor = idx + match[0].length;
+    }
+    out += entry.text.slice(cursor);
+    stack.delete(canonical);
+    return out;
+  }
+
+  // Pre-read and pin index.html through the N7 guard BEFORE invoking Vite build
+  const indexHtmlPath = normalizeCanonicalPath(path.join(desktopRoot, 'index.html'));
+  const verifiedIndexHtml = await readVerifiedSource(indexHtmlPath);
+
   const n7GuardedReadPlugin = {
     name: 't158-n7-guarded-input-tracker',
     enforce: 'pre',
@@ -188,15 +277,27 @@ async function main() {
       if (!path.isAbsolute(cleanId) || cleanId.startsWith('\0')) {
         return null;
       }
-      if (!isAllowedBuildInputPath(cleanId)) {
-        throw new N7ProtectedAccessError(
-          'N7_BUILD_UNGUARDED_OPEN_REJECTED',
-          `Renderer build blocked read outside allowlisted source roots: "${cleanId}".`,
-        );
+      const ext = path.extname(cleanId).toLowerCase();
+      if (cleanId === indexHtmlPath || ext === '.html') {
+        const htmlEntry = await readVerifiedSource(cleanId);
+        return htmlEntry.text;
       }
-      const verified = await readUnprotectedFileWithIdentity(cleanId);
-      recordIdentity(buildInputIdentities, verified);
+      if (ext === '.css') {
+        return loadVerifiedCssWithInlinedImports(cleanId);
+      }
+      const entry = await readVerifiedSource(cleanId);
+      if (TEXT_SOURCE_EXTS.has(ext)) {
+        // Return the exact bytes verified under our single-handle N7 guard so Vite/Rollup
+        // never re-opens the file from disk after identity capture.
+        return entry.text;
+      }
       return null;
+    },
+    transformIndexHtml: {
+      order: 'pre',
+      handler() {
+        return verifiedIndexHtml.text;
+      },
     },
   };
 
@@ -229,10 +330,6 @@ async function main() {
       assetsInlineLimit: 0,
     },
   });
-
-  // Also ensure index.html identity is recorded
-  const indexHtmlRead = await readUnprotectedFileWithIdentity(path.join(desktopRoot, 'index.html'));
-  recordIdentity(buildInputIdentities, indexHtmlRead);
 
   const files = await listSnapshotFiles(snapshotDir);
   const metaPayload = {

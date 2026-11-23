@@ -52,7 +52,7 @@ type ParsedLiteratureImportItem = {
 type SelectAndParseLiteratureImportResponse = {
   canceled: boolean;
   file_path?: string;
-  format?: 'bibtex' | 'ris' | 'json';
+  format?: 'bibtex' | 'ris' | 'json' | 'csv';
   items?: ParsedLiteratureImportItem[];
   error?: string;
 };

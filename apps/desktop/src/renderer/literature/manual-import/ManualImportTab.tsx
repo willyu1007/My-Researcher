@@ -70,6 +70,9 @@ export function ManualImportTab(props: ManualImportTabProps) {
     zoteroStatus,
   } = zotero;
 
+  const hasPrivilegedDesktopPicker =
+    typeof window !== 'undefined' && Boolean(window.desktopApi?.selectAndParseLiteratureImportFile);
+
   return (
                   <section className="literature-tab-panel manual-import-panel">
                     <section className="manual-import-top-pane">
@@ -79,26 +82,33 @@ export function ManualImportTab(props: ManualImportTabProps) {
                           data-upload-status={manualUploadStatus}
                         >
                           <div className="manual-upload-workbench">
-                            <label
+                            <button
+                              type="button"
                               className={`manual-upload-dropzone${manualDropActive ? ' is-drag-active' : ''}${manualUploadLoading ? ' is-loading' : ''}`}
-                              onDragOver={(event) => event.preventDefault()}
+                              disabled={!hasPrivilegedDesktopPicker || manualUploadLoading}
+                              onClick={() => void handleManualUpload()}
+                              onDragOver={(event) => {
+                                if (!hasPrivilegedDesktopPicker) return;
+                                event.preventDefault();
+                              }}
                               onDragEnter={(event) => {
+                                if (!hasPrivilegedDesktopPicker) return;
                                 event.preventDefault();
                                 setManualDropActive(true);
                               }}
                               onDragLeave={(event) => {
+                                if (!hasPrivilegedDesktopPicker) return;
                                 event.preventDefault();
                                 setManualDropActive(false);
                               }}
-                              onDrop={(event) => void handleManualUploadDrop(event)}
+                              onDrop={(event) => {
+                                if (!hasPrivilegedDesktopPicker) {
+                                  event.preventDefault();
+                                  return;
+                                }
+                                void handleManualUploadDrop(event);
+                              }}
                             >
-                              <input
-                                className="manual-upload-input"
-                                type="file"
-                                multiple
-                                accept=".json,.csv,.bib,.bibtex,.txt,.pdf,.tex,.ltx,.bbl,.aux,.ris"
-                                onChange={(event) => void handleManualUpload(event)}
-                              />
                               <span className="manual-upload-dropzone-icon" aria-hidden="true">
                                 <svg viewBox="0 0 24 24" focusable="false">
                                   <path d="M4.5 7.2h15a1.8 1.8 0 0 1 1.8 1.8v6a2.3 2.3 0 0 1-2.3 2.3H4.9A2.3 2.3 0 0 1 2.6 15V9a1.8 1.8 0 0 1 1.9-1.8Z" />
@@ -106,10 +116,14 @@ export function ManualImportTab(props: ManualImportTabProps) {
                                 </svg>
                               </span>
                               {manualUploadLoading ? (
-                                <span className="manual-upload-dropzone-title">文件解析中...</span>
+                                <span className="manual-upload-dropzone-title">受保护解析中...</span>
                               ) : null}
-                              <span className="manual-upload-dropzone-action">选择或拖拽文件</span>
-                            </label>
+                              <span className="manual-upload-dropzone-action">
+                                {hasPrivilegedDesktopPicker
+                                  ? '经受保护通道选择文献文件（BibTeX / RIS / JSON / CSV）'
+                                  : '浏览器回退态已禁用本地文件导入（请使用桌面客户端）'}
+                              </span>
+                            </button>
 
                             <section className="manual-upload-files-pane" aria-label="已接收上传文件">
                               <div className="manual-upload-files-pane-scroll">

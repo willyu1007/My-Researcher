@@ -103,7 +103,37 @@ const MIME_TYPES: Record<string, string> = {
 };
 
 let mainWindow: BrowserWindow | null = null;
-const activeSseRequests = new Map<string, http.ClientRequest>();
+let snapshotWatcher: fs.FSWatcher | null = null;
+let lastLoadedBuildId: string | null = null;
+
+type ActiveSseSubscription = {
+  subscriptionId: string;
+  workspaceId: string;
+  threadId: string;
+  sender: Electron.WebContents;
+  lastSeq: number;
+  retryAttempt: number;
+  closed: boolean;
+  req: http.ClientRequest | null;
+  reconnectTimer: NodeJS.Timeout | null;
+};
+
+const activeSseSubscriptions = new Map<string, ActiveSseSubscription>();
+
+function closeSseSubscription(subscriptionId: string): void {
+  const sub = activeSseSubscriptions.get(subscriptionId);
+  if (!sub) return;
+  sub.closed = true;
+  if (sub.reconnectTimer) {
+    clearTimeout(sub.reconnectTimer);
+    sub.reconnectTimer = null;
+  }
+  if (sub.req) {
+    sub.req.destroy();
+    sub.req = null;
+  }
+  activeSseSubscriptions.delete(subscriptionId);
+}
 
 type GovernanceBridgeRequest = {
   method: string;
@@ -162,10 +192,32 @@ function resolveNormalizedBackendEndpoint() {
   };
 }
 
+function isAllowedRendererUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    return parsed.protocol === `${APP_RENDERER_SCHEME}:` && parsed.host === 'bundle';
+  } catch {
+    return false;
+  }
+}
+
 function assertTrustedSenderOrigin(event: IpcMainInvokeEvent): void {
-  const origin = event.senderFrame?.origin ?? '';
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    throw new Error('Untrusted IPC sender: main window is not active.');
+  }
+  if (event.sender !== mainWindow.webContents) {
+    throw new Error('Untrusted IPC sender: caller is not the primary main window.');
+  }
+  const frame = event.senderFrame;
+  if (!frame || frame !== mainWindow.webContents.mainFrame) {
+    throw new Error('Untrusted IPC sender: caller is not the main top-level frame.');
+  }
+  const origin = frame.origin ?? '';
   if (origin !== APP_RENDERER_ORIGIN) {
     throw new Error(`Untrusted IPC sender origin "${origin}". Expected "${APP_RENDERER_ORIGIN}".`);
+  }
+  if (!isAllowedRendererUrl(frame.url ?? '')) {
+    throw new Error(`Untrusted IPC sender URL "${frame.url ?? ''}". Expected "${APP_RENDERER_ORIGIN}/...".`);
   }
 }
 
@@ -350,6 +402,17 @@ function createWindow(): BrowserWindow {
     },
   });
 
+  // Enforce top-frame navigation, popup, and webview lockdown to app-renderer://bundle/
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', (navEvent, navUrl) => {
+    if (!isAllowedRendererUrl(navUrl)) {
+      navEvent.preventDefault();
+    }
+  });
+  window.webContents.on('will-attach-webview', (webviewEvent) => {
+    webviewEvent.preventDefault();
+  });
+
   // Always load strictly from guarded app-renderer://bundle/ protocol (zero VITE_DEV_SERVER_URL, zero loadFile)
   void window.loadURL(APP_RENDERER_ENTRY_URL);
   if (shouldOpenDevTools) {
@@ -361,9 +424,8 @@ function createWindow(): BrowserWindow {
   });
 
   window.once('closed', () => {
-    for (const [id, req] of activeSseRequests.entries()) {
-      req.destroy();
-      activeSseRequests.delete(id);
+    for (const id of Array.from(activeSseSubscriptions.keys())) {
+      closeSseSubscription(id);
     }
     if (mainWindow === window) {
       mainWindow = null;
@@ -628,9 +690,9 @@ ipcMain.handle('desktop:select-and-parse-literature-import', async (event) => {
   assertTrustedSenderOrigin(event);
   const owner = BrowserWindow.fromWebContents(event.sender) ?? mainWindow ?? undefined;
   const options: OpenDialogOptions = {
-    title: '选择文献导入文件（BibTeX / RIS / JSON）',
+    title: '选择文献导入文件（BibTeX / RIS / JSON / CSV）',
     properties: ['openFile'],
-    filters: [{ name: '文献文件', extensions: ['bib', 'ris', 'json'] }],
+    filters: [{ name: '文献文件', extensions: ['bib', 'bibtex', 'ris', 'json', 'csv'] }],
   };
   const result = owner
     ? await dialog.showOpenDialog(owner, options)
@@ -797,6 +859,123 @@ ipcMain.handle(
   },
 );
 
+function connectSseSubscription(sub: ActiveSseSubscription, isReconnect: boolean): void {
+  if (sub.closed || sub.sender.isDestroyed()) {
+    closeSseSubscription(sub.subscriptionId);
+    return;
+  }
+
+  const endpoint = resolveNormalizedBackendEndpoint();
+  const reqPath = `/paper-workspaces/${encodeURIComponent(sub.workspaceId)}/threads/${encodeURIComponent(sub.threadId)}/events?after_seq=${Math.max(0, sub.lastSeq)}`;
+
+  const scheduleReconnect = (reason: string) => {
+    if (sub.closed || sub.sender.isDestroyed()) {
+      closeSseSubscription(sub.subscriptionId);
+      return;
+    }
+    sub.req = null;
+    sub.sender.send('desktop:thread-event', {
+      subscriptionId: sub.subscriptionId,
+      eventType: 'reset_required',
+      data: { reason, last_seq: sub.lastSeq },
+    });
+    const delayMs = Math.min(4_000, 500 * 2 ** Math.min(sub.retryAttempt, 3));
+    sub.retryAttempt += 1;
+    if (sub.reconnectTimer) {
+      clearTimeout(sub.reconnectTimer);
+    }
+    sub.reconnectTimer = setTimeout(() => {
+      sub.reconnectTimer = null;
+      connectSseSubscription(sub, true);
+    }, delayMs);
+    sub.reconnectTimer.unref();
+  };
+
+  let disconnected = false;
+  const onDisconnect = (reason: string) => {
+    if (disconnected) return;
+    disconnected = true;
+    scheduleReconnect(reason);
+  };
+
+  const req = http.request(
+    {
+      hostname: endpoint.bindHost,
+      port: endpoint.port,
+      method: 'GET',
+      path: reqPath,
+      headers: {
+        Accept: 'text/event-stream',
+        Host: `${endpoint.urlHost}:${endpoint.port}`,
+      },
+    },
+    (res) => {
+      if ((res.statusCode ?? 500) !== 200) {
+        res.resume();
+        onDisconnect(`http_status_${res.statusCode ?? 500}`);
+        return;
+      }
+      sub.retryAttempt = 0;
+      if (isReconnect && !sub.sender.isDestroyed()) {
+        sub.sender.send('desktop:thread-event', {
+          subscriptionId: sub.subscriptionId,
+          eventType: 'reset_required',
+          data: { reason: 'reconnected', last_seq: sub.lastSeq },
+        });
+      }
+      let buffer = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk: string) => {
+        if (sub.closed) return;
+        buffer += chunk;
+        const blocks = buffer.split('\n\n');
+        buffer = blocks.pop() ?? '';
+        for (const block of blocks) {
+          if (!block.trim() || block.trim().startsWith(':')) continue;
+          let eventType = 'message';
+          let seq: number | undefined;
+          const dataLines: string[] = [];
+          for (const line of block.split('\n')) {
+            if (line.startsWith('event:')) eventType = line.slice(6).trim();
+            else if (line.startsWith('id:')) seq = Number(line.slice(3).trim()) || undefined;
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+          }
+          if (dataLines.length === 0 || sub.sender.isDestroyed()) continue;
+          let parsedData: unknown = dataLines.join('\n');
+          try {
+            parsedData = JSON.parse(parsedData as string);
+          } catch {
+            // Keep raw string
+          }
+          if (typeof seq === 'number' && seq > sub.lastSeq) {
+            sub.lastSeq = seq;
+          } else if (
+            parsedData
+            && typeof parsedData === 'object'
+            && 'seq' in parsedData
+            && typeof (parsedData as { seq?: unknown }).seq === 'number'
+            && (parsedData as { seq: number }).seq > sub.lastSeq
+          ) {
+            sub.lastSeq = (parsedData as { seq: number }).seq;
+          }
+          sub.sender.send('desktop:thread-event', {
+            subscriptionId: sub.subscriptionId,
+            eventType,
+            seq,
+            data: parsedData,
+          });
+        }
+      });
+      res.on('end', () => onDisconnect('stream_ended'));
+      res.on('close', () => onDisconnect('stream_closed'));
+    },
+  );
+
+  req.on('error', () => onDisconnect('request_error'));
+  req.end();
+  sub.req = req;
+}
+
 ipcMain.handle(
   'desktop:subscribe-thread-events',
   (
@@ -804,74 +983,66 @@ ipcMain.handle(
     input: { subscriptionId: string; workspaceId: string; threadId: string; afterSeq: number },
   ) => {
     assertTrustedSenderOrigin(event);
-    const endpoint = resolveNormalizedBackendEndpoint();
-    const reqPath = `/paper-workspaces/${encodeURIComponent(input.workspaceId)}/threads/${encodeURIComponent(input.threadId)}/events?after_seq=${Math.max(0, Number(input.afterSeq) || 0)}`;
-    const sender = event.sender;
-
-    const req = http.request(
-      {
-        hostname: endpoint.bindHost,
-        port: endpoint.port,
-        method: 'GET',
-        path: reqPath,
-        headers: {
-          Accept: 'text/event-stream',
-          Host: `${endpoint.urlHost}:${endpoint.port}`,
-        },
-      },
-      (res) => {
-        let buffer = '';
-        res.setEncoding('utf8');
-        res.on('data', (chunk: string) => {
-          buffer += chunk;
-          const blocks = buffer.split('\n\n');
-          buffer = blocks.pop() ?? '';
-          for (const block of blocks) {
-            if (!block.trim() || block.trim().startsWith(':')) continue;
-            let eventType = 'message';
-            let seq: number | undefined;
-            const dataLines: string[] = [];
-            for (const line of block.split('\n')) {
-              if (line.startsWith('event:')) eventType = line.slice(6).trim();
-              else if (line.startsWith('id:')) seq = Number(line.slice(3).trim()) || undefined;
-              else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
-            }
-            if (dataLines.length === 0 || sender.isDestroyed()) continue;
-            let parsedData: unknown = dataLines.join('\n');
-            try {
-              parsedData = JSON.parse(parsedData as string);
-            } catch {
-              // Keep raw string
-            }
-            sender.send('desktop:thread-event', {
-              subscriptionId: input.subscriptionId,
-              eventType,
-              seq,
-              data: parsedData,
-            });
-          }
-        });
-      },
-    );
-
-    req.on('error', () => {
-      activeSseRequests.delete(input.subscriptionId);
-    });
-    req.end();
-    activeSseRequests.set(input.subscriptionId, req);
+    closeSseSubscription(input.subscriptionId);
+    const sub: ActiveSseSubscription = {
+      subscriptionId: input.subscriptionId,
+      workspaceId: input.workspaceId,
+      threadId: input.threadId,
+      sender: event.sender,
+      lastSeq: Math.max(0, Number(input.afterSeq) || 0),
+      retryAttempt: 0,
+      closed: false,
+      req: null,
+      reconnectTimer: null,
+    };
+    activeSseSubscriptions.set(input.subscriptionId, sub);
+    connectSseSubscription(sub, false);
     return { ok: true };
   },
 );
 
 ipcMain.handle('desktop:unsubscribe-thread-events', (event, input: { subscriptionId: string }) => {
   assertTrustedSenderOrigin(event);
-  const req = activeSseRequests.get(input.subscriptionId);
-  if (req) {
-    req.destroy();
-    activeSseRequests.delete(input.subscriptionId);
-  }
+  closeSseSubscription(input.subscriptionId);
   return { ok: true };
 });
+
+function startDevSnapshotReloadWatcher(): void {
+  if (!isDevSnapshots) return;
+  const snapshotRoot = resolveSnapshotRoot();
+  const pointerPath = path.join(snapshotRoot, 'current.json');
+
+  const readBuildId = (): string | null => {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(pointerPath, 'utf8')) as { buildId?: unknown };
+      return typeof parsed.buildId === 'string' ? parsed.buildId : null;
+    } catch {
+      return null;
+    }
+  };
+
+  lastLoadedBuildId = readBuildId();
+  try {
+    fs.mkdirSync(snapshotRoot, { recursive: true });
+    let debounce: NodeJS.Timeout | null = null;
+    snapshotWatcher = fs.watch(snapshotRoot, (_eventType, filename) => {
+      if (filename && filename !== 'current.json') return;
+      if (debounce) clearTimeout(debounce);
+      debounce = setTimeout(() => {
+        debounce = null;
+        const nextBuildId = readBuildId();
+        if (nextBuildId && nextBuildId !== lastLoadedBuildId) {
+          lastLoadedBuildId = nextBuildId;
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            mainWindow.webContents.reloadIgnoringCache();
+          }
+        }
+      }, 120);
+    });
+  } catch {
+    // Non-fatal if snapshot directory cannot be watched on this host
+  }
+}
 
 app.whenReady().then(() => {
   protocol.handle(APP_RENDERER_SCHEME, async (request) => {
@@ -895,6 +1066,17 @@ app.whenReady().then(() => {
   });
 
   mainWindow = createWindow();
+  startDevSnapshotReloadWatcher();
+
+  app.on('will-quit', () => {
+    if (snapshotWatcher) {
+      snapshotWatcher.close();
+      snapshotWatcher = null;
+    }
+    for (const id of Array.from(activeSseSubscriptions.keys())) {
+      closeSseSubscription(id);
+    }
+  });
 
   app.on('activate', () => {
     if (!mainWindow || mainWindow.isDestroyed()) {

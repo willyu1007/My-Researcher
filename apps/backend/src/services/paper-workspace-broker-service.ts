@@ -947,7 +947,7 @@ export class PaperWorkspaceBrokerService {
    * Reads strictly through the shared N7 unprotected single-handle guard.
    */
   async parseLocalLiteratureImportFile(filePath: string): Promise<{
-    format: 'bibtex' | 'ris' | 'json';
+    format: 'bibtex' | 'ris' | 'json' | 'csv';
     items: Array<{
       title: string;
       authors: string[];
@@ -1031,6 +1031,71 @@ export class PaperWorkspaceBrokerService {
         })
         .filter((item) => item.title.length > 0);
       return { format: 'ris', items };
+    }
+
+    if (/\.csv$/i.test(filePath.trim()) && !text.startsWith('@')) {
+      const lines = text.split(/\r?\n/).filter((line) => line.trim().length > 0);
+      if (lines.length >= 2) {
+        const parseCsvRow = (line: string): string[] => {
+          const cols: string[] = [];
+          let cur = '';
+          let inQuotes = false;
+          for (let i = 0; i < line.length; i += 1) {
+            const ch = line[i];
+            if (ch === '"') {
+              if (inQuotes && line[i + 1] === '"') {
+                cur += '"';
+                i += 1;
+              } else {
+                inQuotes = !inQuotes;
+              }
+            } else if (ch === ',' && !inQuotes) {
+              cols.push(cur.trim());
+              cur = '';
+            } else {
+              cur += ch;
+            }
+          }
+          cols.push(cur.trim());
+          return cols;
+        };
+        const headers = parseCsvRow(lines[0]).map((h) => h.toLowerCase());
+        const idxOf = (...names: string[]) => headers.findIndex((h) => names.includes(h));
+        const titleIdx = idxOf('title', 'paper_title');
+        const authorsIdx = idxOf('authors', 'author');
+        const yearIdx = idxOf('year', 'pub_year');
+        const doiIdx = idxOf('doi');
+        const arxivIdx = idxOf('arxiv_id', 'arxiv');
+        const urlIdx = idxOf('source_url', 'url');
+        const abstractIdx = idxOf('abstract');
+        const items = lines
+          .slice(1)
+          .map((line) => {
+            const cols = parseCsvRow(line);
+            const title = titleIdx >= 0 ? (cols[titleIdx] ?? '').trim() : '';
+            const authorsRaw = authorsIdx >= 0 ? (cols[authorsIdx] ?? '') : '';
+            const authors = authorsRaw
+              ? authorsRaw.split(/[;|]/).map((a) => a.trim()).filter(Boolean)
+              : [];
+            const yearRaw = yearIdx >= 0 ? (cols[yearIdx] ?? '').trim() : '';
+            const doi = doiIdx >= 0 && cols[doiIdx]?.trim() ? cols[doiIdx].trim() : undefined;
+            const arxiv_id = arxivIdx >= 0 && cols[arxivIdx]?.trim() ? cols[arxivIdx].trim() : undefined;
+            const url =
+              (urlIdx >= 0 ? cols[urlIdx]?.trim() : '')
+              || (doi ? `https://doi.org/${doi}` : arxiv_id ? `https://arxiv.org/abs/${arxiv_id}` : '');
+            return {
+              title,
+              authors,
+              year: /^\d{4}$/.test(yearRaw) ? Number(yearRaw) : null,
+              doi,
+              arxiv_id,
+              source_url: url,
+              abstract: abstractIdx >= 0 && cols[abstractIdx]?.trim() ? cols[abstractIdx].trim() : undefined,
+            };
+          })
+          .filter((item) => item.title.length > 0);
+        return { format: 'csv', items };
+      }
     }
 
     // BibTeX fallback

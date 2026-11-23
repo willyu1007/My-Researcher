@@ -243,12 +243,22 @@ async function main() {
         meta.buildInputIdentities ?? [],
       );
       const ext = path.extname(targetFile).toLowerCase();
+      let responseBody = verified.content;
+      if (opts.watch && ext === '.html') {
+        const reloadSnippet =
+          `<script>try{new EventSource('/__dev_reload').addEventListener('reload',function(){window.location.reload();});}catch(e){}</script>`;
+        const html = verified.content.toString('utf8');
+        const patched = html.includes('</body>')
+          ? html.replace('</body>', `${reloadSnippet}</body>`)
+          : `${html}${reloadSnippet}`;
+        responseBody = Buffer.from(patched, 'utf8');
+      }
       res.writeHead(200, {
         'Content-Type': MIME_TYPES[ext] ?? 'application/octet-stream',
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
       });
-      res.end((req.method || 'GET').toUpperCase() === 'HEAD' ? undefined : verified.content);
+      res.end((req.method || 'GET').toUpperCase() === 'HEAD' ? undefined : responseBody);
     } catch (error) {
       const status = error && error.code === 'N7_PROTECTED_PATH_ACCESS_DENIED' ? 403 : 500;
       if (!res.headersSent) {

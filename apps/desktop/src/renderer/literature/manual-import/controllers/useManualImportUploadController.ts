@@ -12,14 +12,11 @@ import {
 } from '../../shared/constants';
 import {
   asRecord,
-  buildManualUploadDuplicateKey,
   detectManualUploadFileFormat,
-  isManualUploadParseSupported,
   normalizeAutoPullRulePayload,
   resolveSystemTimezone,
   toText,
 } from '../../shared/normalizers';
-import type { ManualUploadFileItem } from '../../shared/types';
 import {
   parseManualUploadToDraftRows,
   validateManualDraftRows,
@@ -48,7 +45,6 @@ export function useManualImportUploadController(input: ManualImportControllerInp
     loadTopicProfiles,
     loadTopicScope,
     manualImportSession,
-    manualUploadFiles,
     pushLiteratureFeedback,
     setManualDropActive,
     setManualImportSession,
@@ -81,124 +77,68 @@ export function useManualImportUploadController(input: ManualImportControllerInp
     pushLiteratureFeedback,
   } as const;
 
-  const importManualFilesIntoSession = async (files: File[]) => {
+  const importThroughPrivilegedDesktopPicker = async () => {
+    if (typeof window === 'undefined' || !window.desktopApi?.selectAndParseLiteratureImportFile) {
+      const message = '本地文件导入仅在受信任桌面客户端中可用（浏览器回退态已禁用本地文件读取）。';
+      setManualUploadStatus('error');
+      setManualUploadError(message);
+      pushLiteratureFeedback({
+        slot: 'manual-import',
+        level: 'warning',
+        message,
+      });
+      return;
+    }
+
     setManualUploadLoading(true);
     setManualUploadStatus('loading');
     setManualUploadError(null);
-    const batchIdPrefix = `manual-upload-${Date.now()}`;
-    const batchFiles = files.map((file, index) => ({
-      id: `${batchIdPrefix}-${index + 1}`,
-      fileName: file.name,
-      format: detectManualUploadFileFormat(file.name),
-      status: 'processing' as const,
-      rowCount: 0,
-    }));
-    setManualUploadFiles((current) => [...batchFiles, ...current]);
-
-    const updateBatchFile = (id: string, patch: Partial<ManualUploadFileItem>) => {
-      setManualUploadFiles((current) =>
-        current.map((item) =>
-          item.id === id
-            ? {
-              ...item,
-              ...patch,
-            }
-            : item),
-      );
-    };
-
-    const existingUploadNameKeys = new Set(
-      manualUploadFiles
-        .map((item) => buildManualUploadDuplicateKey(item.fileName))
-        .filter((value): value is string => Boolean(value)),
-    );
-    const existingManualTitleKeys = new Set(
-      (manualImportSession?.rows ?? [])
-        .map((row) => buildManualUploadDuplicateKey(row.title))
-        .filter((value): value is string => Boolean(value)),
-    );
-    const seenBatchUnsupportedKeys = new Set<string>();
+    const batchId = `manual-upload-${Date.now()}-1`;
 
     try {
-      const parsedRows = [];
-      let emptyFiles = 0;
-      let failedFiles = 0;
-      let acceptedPendingFiles = 0;
-      let duplicateFiles = 0;
+      const result = await window.desktopApi.selectAndParseLiteratureImportFile();
+      if (result.canceled) {
+        setManualUploadStatus('idle');
+        return;
+      }
+      const rawPath = result.file_path ?? 'selected-file';
+      const fileName = rawPath.split(/[\\/]/).pop() || rawPath;
+      const format = detectManualUploadFileFormat(fileName);
 
-      for (let index = 0; index < files.length; index += 1) {
-        const file = files[index];
-        const batchItem = batchFiles[index];
-        if (!isManualUploadParseSupported(file.name)) {
-          const duplicateKey = buildManualUploadDuplicateKey(file.name);
-          const isDuplicate = Boolean(
-            duplicateKey
-            && (
-              existingUploadNameKeys.has(duplicateKey)
-              || existingManualTitleKeys.has(duplicateKey)
-              || seenBatchUnsupportedKeys.has(duplicateKey)
-            ),
-          );
-          if (isDuplicate) {
-            duplicateFiles += 1;
-            updateBatchFile(batchItem.id, {
-              status: 'duplicate',
-              rowCount: 0,
-            });
-            continue;
-          }
-          if (duplicateKey) {
-            existingUploadNameKeys.add(duplicateKey);
-            seenBatchUnsupportedKeys.add(duplicateKey);
-          }
-          acceptedPendingFiles += 1;
-          updateBatchFile(batchItem.id, {
-            status: 'accepted',
-            rowCount: 0,
-          });
-          continue;
-        }
-
-        try {
-          const content = await file.text();
-          const rows = parseManualUploadToDraftRows(file.name, content);
-          if (rows.length === 0) {
-            emptyFiles += 1;
-            updateBatchFile(batchItem.id, {
-              status: 'empty',
-              rowCount: 0,
-            });
-            continue;
-          }
-          parsedRows.push(...rows);
-          updateBatchFile(batchItem.id, {
-            status: 'parsed',
-            rowCount: rows.length,
-          });
-        } catch {
-          failedFiles += 1;
-          updateBatchFile(batchItem.id, {
+      if (result.error) {
+        setManualUploadFiles((current) => [
+          {
+            id: batchId,
+            fileName,
+            format,
             status: 'failed',
             rowCount: 0,
-          });
-        }
+          },
+          ...current,
+        ]);
+        setManualUploadStatus('error');
+        setManualUploadError(result.error);
+        pushLiteratureFeedback({
+          slot: 'manual-import',
+          level: 'error',
+          message: `受保护文件解析失败：${result.error}`,
+        });
+        return;
       }
 
-      if (parsedRows.length === 0) {
-        if (acceptedPendingFiles > 0 || duplicateFiles > 0) {
-          setManualUploadStatus('ready');
-          setManualUploadError(null);
-          pushLiteratureFeedback({
-            slot: 'manual-import',
-            level: duplicateFiles > 0 ? 'warning' : 'info',
-            message:
-              duplicateFiles > 0
-                ? `已接收 ${acceptedPendingFiles} 个文件待后续解析支持，检测到重复 ${duplicateFiles} 个文件（仅允许移除）。`
-                : `已接收 ${acceptedPendingFiles} 个文件，当前版本暂不支持其自动解析（如 PDF / TeX / BBL / AUX / RIS）。`,
-          });
-          return;
-        }
-        const message = '未解析到可导入文献，请检查文件格式（JSON/CSV/BibTeX）。';
+      const items = result.items ?? [];
+      if (items.length === 0) {
+        setManualUploadFiles((current) => [
+          {
+            id: batchId,
+            fileName,
+            format,
+            status: 'empty',
+            rowCount: 0,
+          },
+          ...current,
+        ]);
+        const message = '未解析到可导入文献，请检查文件格式（JSON/CSV/BibTeX/RIS）。';
         setManualUploadStatus('empty');
         setManualUploadError(message);
         pushLiteratureFeedback({
@@ -209,18 +149,31 @@ export function useManualImportUploadController(input: ManualImportControllerInp
         return;
       }
 
+      // Convert backend N7-guarded parsed items into draft rows without ever reading local files in renderer
+      const rows = parseManualUploadToDraftRows(
+        fileName.endsWith('.json') ? fileName : `${fileName}.json`,
+        JSON.stringify(items),
+      );
+      setManualUploadFiles((current) => [
+        {
+          id: batchId,
+          fileName,
+          format,
+          status: rows.length > 0 ? 'parsed' : 'empty',
+          rowCount: rows.length,
+        },
+        ...current,
+      ]);
+      if (rows.length === 0) {
+        setManualUploadStatus('empty');
+        setManualUploadError('未解析到可导入文献。');
+        return;
+      }
       applyManualImportSessionRows(sessionMutators, {
-        fileName: files[0]?.name ?? 'manual-upload',
-        rows: parsedRows,
+        fileName,
+        rows,
         source: 'upload',
       });
-      if (emptyFiles > 0 || failedFiles > 0 || acceptedPendingFiles > 0 || duplicateFiles > 0) {
-        pushLiteratureFeedback({
-          slot: 'manual-import',
-          level: 'warning',
-          message: `额外提示：${emptyFiles} 个文件未解析到条目，${failedFiles} 个文件解析失败，${acceptedPendingFiles} 个文件已接收待后续解析支持，重复 ${duplicateFiles} 个。`,
-        });
-      }
     } catch (error) {
       const message = error instanceof Error ? error.message : '文件解析失败。';
       setManualUploadStatus('error');
@@ -236,22 +189,18 @@ export function useManualImportUploadController(input: ManualImportControllerInp
     }
   };
 
-  const handleManualUpload = async (event: ChangeEvent<HTMLInputElement>) => {
-    const files = event.target.files ? Array.from(event.target.files) : [];
-    if (files.length === 0) {
-      return;
+  const handleManualUpload = async (event?: ChangeEvent<HTMLInputElement>) => {
+    if (event?.target) {
+      event.target.value = '';
     }
-    await importManualFilesIntoSession(files);
-    event.target.value = '';
+    await importThroughPrivilegedDesktopPicker();
   };
 
-  const handleManualUploadDrop = async (event: DragEvent<HTMLLabelElement>) => {
+  const handleManualUploadDrop = async (event: DragEvent<HTMLElement>) => {
     event.preventDefault();
-    const files = Array.from(event.dataTransfer.files ?? []);
-    if (files.length === 0) {
-      return;
-    }
-    await importManualFilesIntoSession(files);
+    setManualDropActive(false);
+    // Renderer never reads dropped File bytes via file.text() (N7 guard); route through native privileged picker
+    await importThroughPrivilegedDesktopPicker();
   };
 
   const upsertDevTopicProfiles = async (): Promise<{ created: number; updated: number; failed: number }> => {
