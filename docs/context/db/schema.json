@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-11-02T00:00:00.000Z",
+  "updatedAt": "2026-11-23T21:29:52.152Z",
   "ssot": {
     "mode": "repo-prisma",
     "source": {
@@ -12652,6 +12652,17 @@
           "unique": false
         },
         {
+          "name": "contentChangedAt",
+          "type": "DateTime",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
           "name": "createdAt",
           "type": "DateTime",
           "nullable": false,
@@ -12682,6 +12693,17 @@
           "dbType": null,
           "default": null,
           "primaryKey": true,
+          "unique": false
+        },
+        {
+          "name": "inputFingerprint",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
           "unique": false
         },
         {
@@ -13592,6 +13614,17 @@
           "default": null,
           "primaryKey": false,
           "unique": false
+        },
+        {
+          "name": "registrationSeq",
+          "type": "BigInt",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": true
         },
         {
           "name": "rightsClass",
@@ -14636,8 +14669,30 @@
           "unique": false
         },
         {
+          "name": "indexPublicationRevisionId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
           "name": "inputChecksum",
           "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "lineageJson",
+          "type": "Json",
           "nullable": true,
           "list": false,
           "dbName": null,
@@ -37901,6 +37956,1677 @@
       "indexes": []
     },
     {
+      "name": "PaperWorkspace",
+      "dbName": null,
+      "schema": null,
+      "columns": [
+        {
+          "name": "acceptedBridgeId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": true
+        },
+        {
+          "name": "adoptedWaitingWorkflowRunId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "archivedAt",
+          "type": "DateTime",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "createdAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "defaultAutonomyMode",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "\"stop_at_human_gates\"",
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "defaultProvider",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "\"codex\"",
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "displayTitle",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "id",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": true,
+          "unique": false
+        },
+        {
+          "name": "implementationProjectId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": true
+        },
+        {
+          "name": "lastActiveThreadId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "lineageKind",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "literatureTopicId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "paperProjectId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": true
+        },
+        {
+          "name": "shelfStatus",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "\"active\"",
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "titleCardId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "updatedAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "workspaceDir",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": true
+        }
+      ],
+      "relations": [
+        {
+          "field": "threads",
+          "to": "PaperWorkspaceThread",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperWorkspaceToPaperWorkspaceThread",
+          "fields": [],
+          "references": []
+        },
+        {
+          "field": "operatorRuns",
+          "to": "PaperWorkspaceOperatorRun",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperWorkspaceToPaperWorkspaceOperatorRun",
+          "fields": [],
+          "references": []
+        },
+        {
+          "field": "commandLedgers",
+          "to": "PaperWorkspaceCommandLedger",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperWorkspaceToPaperWorkspaceCommandLedger",
+          "fields": [],
+          "references": []
+        },
+        {
+          "field": "pendingProposals",
+          "to": "PaperWorkspacePendingProposal",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperWorkspaceToPaperWorkspacePendingProposal",
+          "fields": [],
+          "references": []
+        },
+        {
+          "field": "fileDiffSnapshots",
+          "to": "PaperWorkspaceFileDiffSnapshot",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperWorkspaceToPaperWorkspaceFileDiffSnapshot",
+          "fields": [],
+          "references": []
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "PaperWorkspaceCommandLedger",
+      "dbName": null,
+      "schema": null,
+      "columns": [
+        {
+          "name": "actionScope",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "canonicalRequestJson",
+          "type": "Json",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "claimStatus",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "createdAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "humanDispositionJson",
+          "type": "Json",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "id",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": true,
+          "unique": false
+        },
+        {
+          "name": "idempotencyKey",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "operatorRunId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "receiptRefJson",
+          "type": "Json",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "requestHash",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "supersededByCommandId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "targetSourceHash",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "threadId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "updatedAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "workspaceId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        }
+      ],
+      "relations": [
+        {
+          "field": "operatorRun",
+          "to": "PaperWorkspaceOperatorRun",
+          "optional": false,
+          "list": false,
+          "relationName": "PaperWorkspaceCommandLedgerToPaperWorkspaceOperatorRun",
+          "fields": [
+            "operatorRunId"
+          ],
+          "references": [
+            "id"
+          ]
+        },
+        {
+          "field": "workspace",
+          "to": "PaperWorkspace",
+          "optional": false,
+          "list": false,
+          "relationName": "PaperWorkspaceToPaperWorkspaceCommandLedger",
+          "fields": [
+            "workspaceId"
+          ],
+          "references": [
+            "id"
+          ]
+        },
+        {
+          "field": "thread",
+          "to": "PaperWorkspaceThread",
+          "optional": false,
+          "list": false,
+          "relationName": "PaperWorkspaceCommandLedgerToPaperWorkspaceThread",
+          "fields": [
+            "threadId"
+          ],
+          "references": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        {
+          "type": "unique",
+          "fields": [
+            "workspaceId",
+            "idempotencyKey"
+          ],
+          "name": null,
+          "map": null
+        }
+      ]
+    },
+    {
+      "name": "PaperWorkspaceFileDiffSnapshot",
+      "dbName": null,
+      "schema": null,
+      "columns": [
+        {
+          "name": "afterSha256",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "beforeSha256",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "capturedAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "id",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": true,
+          "unique": false
+        },
+        {
+          "name": "operatorRunId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "relPath",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "unifiedDiffText",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "workspaceId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        }
+      ],
+      "relations": [
+        {
+          "field": "workspace",
+          "to": "PaperWorkspace",
+          "optional": false,
+          "list": false,
+          "relationName": "PaperWorkspaceToPaperWorkspaceFileDiffSnapshot",
+          "fields": [
+            "workspaceId"
+          ],
+          "references": [
+            "id"
+          ]
+        },
+        {
+          "field": "operatorRun",
+          "to": "PaperWorkspaceOperatorRun",
+          "optional": true,
+          "list": false,
+          "relationName": "PaperWorkspaceFileDiffSnapshotToPaperWorkspaceOperatorRun",
+          "fields": [
+            "operatorRunId"
+          ],
+          "references": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "PaperWorkspaceMessage",
+      "dbName": null,
+      "schema": null,
+      "columns": [
+        {
+          "name": "boundActionRefJson",
+          "type": "Json",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "contentMarkdown",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "createdAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "id",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": true,
+          "unique": false
+        },
+        {
+          "name": "materialRefsJson",
+          "type": "Json",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "operatorRunId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "orchestratorTraceJson",
+          "type": "Json",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "role",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "threadId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        }
+      ],
+      "relations": [
+        {
+          "field": "thread",
+          "to": "PaperWorkspaceThread",
+          "optional": false,
+          "list": false,
+          "relationName": "PaperWorkspaceMessageToPaperWorkspaceThread",
+          "fields": [
+            "threadId"
+          ],
+          "references": [
+            "id"
+          ]
+        },
+        {
+          "field": "operatorRun",
+          "to": "PaperWorkspaceOperatorRun",
+          "optional": true,
+          "list": false,
+          "relationName": "PaperWorkspaceMessageToPaperWorkspaceOperatorRun",
+          "fields": [
+            "operatorRunId"
+          ],
+          "references": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "PaperWorkspaceOperatorRun",
+      "dbName": null,
+      "schema": null,
+      "columns": [
+        {
+          "name": "acceptedBridgeId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "endedAt",
+          "type": "DateTime",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "errorCode",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "errorMessage",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "id",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": true,
+          "unique": false
+        },
+        {
+          "name": "implementationProjectId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "lastCompletedNode",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "orchestratorTraceJson",
+          "type": "Json",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "\"[]\"",
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "originatingWorkflowRunId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "originChannel",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "\"desktop_privileged\"",
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "paperProjectId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "partialAssistantText",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "\"\"",
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "pendingProposalId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "provider",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "providerThreadId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "providerTurnId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "runStatus",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "selectedArtifactRefsJson",
+          "type": "Json",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "\"[]\"",
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "startedAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "threadId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "titleCardId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "updatedAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "workspaceId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        }
+      ],
+      "relations": [
+        {
+          "field": "workspace",
+          "to": "PaperWorkspace",
+          "optional": false,
+          "list": false,
+          "relationName": "PaperWorkspaceToPaperWorkspaceOperatorRun",
+          "fields": [
+            "workspaceId"
+          ],
+          "references": [
+            "id"
+          ]
+        },
+        {
+          "field": "thread",
+          "to": "PaperWorkspaceThread",
+          "optional": false,
+          "list": false,
+          "relationName": "PaperWorkspaceOperatorRunToPaperWorkspaceThread",
+          "fields": [
+            "threadId"
+          ],
+          "references": [
+            "id"
+          ]
+        },
+        {
+          "field": "commandLedgers",
+          "to": "PaperWorkspaceCommandLedger",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperWorkspaceCommandLedgerToPaperWorkspaceOperatorRun",
+          "fields": [],
+          "references": []
+        },
+        {
+          "field": "pendingProposals",
+          "to": "PaperWorkspacePendingProposal",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperWorkspaceOperatorRunToPaperWorkspacePendingProposal",
+          "fields": [],
+          "references": []
+        },
+        {
+          "field": "messages",
+          "to": "PaperWorkspaceMessage",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperWorkspaceMessageToPaperWorkspaceOperatorRun",
+          "fields": [],
+          "references": []
+        },
+        {
+          "field": "events",
+          "to": "PaperWorkspaceThreadEvent",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperWorkspaceOperatorRunToPaperWorkspaceThreadEvent",
+          "fields": [],
+          "references": []
+        },
+        {
+          "field": "fileDiffSnapshots",
+          "to": "PaperWorkspaceFileDiffSnapshot",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperWorkspaceFileDiffSnapshotToPaperWorkspaceOperatorRun",
+          "fields": [],
+          "references": []
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "PaperWorkspacePendingProposal",
+      "dbName": null,
+      "schema": null,
+      "columns": [
+        {
+          "name": "acceptanceBusinessIdempotencyKey",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "commandClass",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "consumedAt",
+          "type": "DateTime",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "createdAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "id",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": true,
+          "unique": false
+        },
+        {
+          "name": "implementationProjectId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "operatorRunId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "payloadJson",
+          "type": "Json",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "previewHash",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "proposalKind",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "reservedConfirmationRecordId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "sourceHash",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "status",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "\"pending\"",
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "targetActionScope",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "templateHash",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "threadId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "updatedAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "validationCycleId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "workspaceId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        }
+      ],
+      "relations": [
+        {
+          "field": "workspace",
+          "to": "PaperWorkspace",
+          "optional": false,
+          "list": false,
+          "relationName": "PaperWorkspaceToPaperWorkspacePendingProposal",
+          "fields": [
+            "workspaceId"
+          ],
+          "references": [
+            "id"
+          ]
+        },
+        {
+          "field": "thread",
+          "to": "PaperWorkspaceThread",
+          "optional": false,
+          "list": false,
+          "relationName": "PaperWorkspacePendingProposalToPaperWorkspaceThread",
+          "fields": [
+            "threadId"
+          ],
+          "references": [
+            "id"
+          ]
+        },
+        {
+          "field": "operatorRun",
+          "to": "PaperWorkspaceOperatorRun",
+          "optional": false,
+          "list": false,
+          "relationName": "PaperWorkspaceOperatorRunToPaperWorkspacePendingProposal",
+          "fields": [
+            "operatorRunId"
+          ],
+          "references": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "PaperWorkspaceThread",
+      "dbName": null,
+      "schema": null,
+      "columns": [
+        {
+          "name": "activeOperatorRunId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "autonomyMode",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "\"stop_at_human_gates\"",
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "createdAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "id",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": true,
+          "unique": false
+        },
+        {
+          "name": "lastEventSeq",
+          "type": "Int",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "0",
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "materializedSnapshotSeq",
+          "type": "Int",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "0",
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "provider",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "\"codex\"",
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "providerThreadId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "threadStatus",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "\"idle\"",
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "title",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "updatedAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "workspaceId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        }
+      ],
+      "relations": [
+        {
+          "field": "workspace",
+          "to": "PaperWorkspace",
+          "optional": false,
+          "list": false,
+          "relationName": "PaperWorkspaceToPaperWorkspaceThread",
+          "fields": [
+            "workspaceId"
+          ],
+          "references": [
+            "id"
+          ]
+        },
+        {
+          "field": "operatorRuns",
+          "to": "PaperWorkspaceOperatorRun",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperWorkspaceOperatorRunToPaperWorkspaceThread",
+          "fields": [],
+          "references": []
+        },
+        {
+          "field": "commandLedgers",
+          "to": "PaperWorkspaceCommandLedger",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperWorkspaceCommandLedgerToPaperWorkspaceThread",
+          "fields": [],
+          "references": []
+        },
+        {
+          "field": "pendingProposals",
+          "to": "PaperWorkspacePendingProposal",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperWorkspacePendingProposalToPaperWorkspaceThread",
+          "fields": [],
+          "references": []
+        },
+        {
+          "field": "messages",
+          "to": "PaperWorkspaceMessage",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperWorkspaceMessageToPaperWorkspaceThread",
+          "fields": [],
+          "references": []
+        },
+        {
+          "field": "events",
+          "to": "PaperWorkspaceThreadEvent",
+          "optional": false,
+          "list": true,
+          "relationName": "PaperWorkspaceThreadToPaperWorkspaceThreadEvent",
+          "fields": [],
+          "references": []
+        }
+      ],
+      "indexes": []
+    },
+    {
+      "name": "PaperWorkspaceThreadEvent",
+      "dbName": null,
+      "schema": null,
+      "columns": [
+        {
+          "name": "createdAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "eventType",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "operatorRunId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "payloadJson",
+          "type": "Json",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "seq",
+          "type": "Int",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "threadId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        }
+      ],
+      "relations": [
+        {
+          "field": "thread",
+          "to": "PaperWorkspaceThread",
+          "optional": false,
+          "list": false,
+          "relationName": "PaperWorkspaceThreadToPaperWorkspaceThreadEvent",
+          "fields": [
+            "threadId"
+          ],
+          "references": [
+            "id"
+          ]
+        },
+        {
+          "field": "operatorRun",
+          "to": "PaperWorkspaceOperatorRun",
+          "optional": true,
+          "list": false,
+          "relationName": "PaperWorkspaceOperatorRunToPaperWorkspaceThreadEvent",
+          "fields": [
+            "operatorRunId"
+          ],
+          "references": [
+            "id"
+          ]
+        }
+      ],
+      "indexes": [
+        {
+          "type": "primaryKey",
+          "fields": [
+            "threadId",
+            "seq"
+          ],
+          "name": null,
+          "map": null
+        }
+      ]
+    },
+    {
+      "name": "PaperWorkspaceWriterLease",
+      "dbName": null,
+      "schema": null,
+      "columns": [
+        {
+          "name": "id",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "\"singleton\"",
+          "primaryKey": true,
+          "unique": false
+        },
+        {
+          "name": "updatedAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "writerEpoch",
+          "type": "BigInt",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "\"0\"",
+          "primaryKey": false,
+          "unique": false
+        }
+      ],
+      "relations": [],
+      "indexes": []
+    },
+    {
       "name": "Snapshot",
       "dbName": null,
       "schema": null,
@@ -45463,6 +47189,17 @@
         {
           "name": "predecessorEvidenceMapRef",
           "type": "Json",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "retiredByEvidenceMapId",
+          "type": "String",
           "nullable": true,
           "list": false,
           "dbName": null,
@@ -54385,6 +56122,17 @@
           "unique": false
         },
         {
+          "name": "publicationSeq",
+          "type": "Int",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
           "name": "recheckRequestRefs",
           "type": "Json",
           "nullable": false,
@@ -57878,6 +59626,17 @@
           "dbName": null,
           "dbType": null,
           "default": "[]",
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "retiredByEvidenceMapId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
           "primaryKey": false,
           "unique": false
         },

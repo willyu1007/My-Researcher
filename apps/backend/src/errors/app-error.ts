@@ -1,6 +1,20 @@
 import type { ErrorCode } from '@paper-engineering-assistant/shared/research-lifecycle/research-lifecycle-core-contracts';
 
-export type AppErrorCode = ErrorCode | 'INTERNAL_ERROR';
+export type AppErrorCode =
+  | ErrorCode
+  | 'INTERNAL_ERROR'
+  | 'FORBIDDEN'
+  | 'WORKSPACE_DB_WRITER_ALREADY_ACTIVE'
+  | 'WORKSPACE_WRITER_LEASE_LOST'
+  | 'PAPER_WORKSPACE_MIXED_STORE_FORBIDDEN'
+  | 'WORKSPACE_DELETE_FORBIDDEN_AUDIT_RETAINED'
+  | 'WORKSPACE_DIR_OVERLAP'
+  | 'WORKSPACE_DIR_RESTRICTED'
+  | 'N7_PROTECTED_PATH_ACCESS_DENIED'
+  | 'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED'
+  | 'PROPOSAL_NOT_PENDING'
+  | 'PROPOSAL_STALE'
+  | 'NON_LOOPBACK_HOST_REJECTED';
 
 export class AppError extends Error {
   constructor(

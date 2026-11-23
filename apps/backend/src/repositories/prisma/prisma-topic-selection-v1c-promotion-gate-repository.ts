@@ -6,6 +6,10 @@ import type {
   TopicSelectionPromotionGateCheck,
 } from '@prisma/client';
 import { Prisma } from '@prisma/client';
+import {
+  acquireCheckpointObjectionLock,
+  withWriterEpochFence,
+} from './writer-lease.js';
 import type {
   TopicSelectionFunctionalRef,
   TopicSelectionGateIssue,
@@ -185,7 +189,12 @@ implements TopicSelectionV1cPromotionGateRepository {
     persistence: TopicSelectionV1cPromotionGatePersistenceBundle,
   ): Promise<TopicSelectionV1cPromotionGateRecordBundle> {
     try {
-      await this.prisma.$transaction(async (tx) => {
+      await withWriterEpochFence(this.prisma, async (tx) => {
+        await acquireCheckpointObjectionLock(tx, persistence.promotion_gate_check.title_card_id);
+        const publicationSeq = await this.allocateNextPublicationSeq(
+          tx,
+          persistence.promotion_gate_check.title_card_id,
+        );
         await this.createControlPlaneRecords(tx, persistence.control_plane);
         await tx.topicSelectionPromotionDecisionSupport.create({
           data: this.toDecisionSupportCreateInput(persistence.promotion_decision_support),
@@ -197,7 +206,7 @@ implements TopicSelectionV1cPromotionGateRepository {
           data: this.toMiniCheckCreateInput(persistence.argument_readiness_mini_check),
         });
         await tx.topicSelectionPromotionGateCheck.create({
-          data: this.toGateCheckCreateInput(persistence.promotion_gate_check),
+          data: this.toGateCheckCreateInput(persistence.promotion_gate_check, publicationSeq),
         });
       });
     } catch (error) {
@@ -223,7 +232,7 @@ implements TopicSelectionV1cPromotionGateRepository {
     persistence: TopicSelectionV1cPromotionSupportPersistenceBundle,
   ): Promise<TopicSelectionV1cPromotionSupportRecordBundle> {
     try {
-      await this.prisma.$transaction(async (tx) => {
+      await withWriterEpochFence(this.prisma, async (tx) => {
         await this.createSupportControlPlaneRecords(tx, persistence.control_plane);
         await tx.topicSelectionPromotionDecisionSupport.create({
           data: this.toDecisionSupportCreateInput(persistence.promotion_decision_support),
@@ -251,13 +260,18 @@ implements TopicSelectionV1cPromotionGateRepository {
     persistence: TopicSelectionV1cPromotionGateCheckPersistenceBundle,
   ): Promise<TopicSelectionV1cPromotionGateCheckRecordBundle> {
     try {
-      await this.prisma.$transaction(async (tx) => {
+      await withWriterEpochFence(this.prisma, async (tx) => {
+        await acquireCheckpointObjectionLock(tx, persistence.promotion_gate_check.title_card_id);
+        const publicationSeq = await this.allocateNextPublicationSeq(
+          tx,
+          persistence.promotion_gate_check.title_card_id,
+        );
         await this.createGateCheckControlPlaneRecords(tx, persistence.control_plane);
         await tx.topicSelectionArgumentReadinessMiniCheck.create({
           data: this.toMiniCheckCreateInput(persistence.argument_readiness_mini_check),
         });
         await tx.topicSelectionPromotionGateCheck.create({
-          data: this.toGateCheckCreateInput(persistence.promotion_gate_check),
+          data: this.toGateCheckCreateInput(persistence.promotion_gate_check, publicationSeq),
         });
       });
     } catch (error) {
@@ -347,7 +361,7 @@ implements TopicSelectionV1cPromotionGateRepository {
   ): Promise<TopicSelectionV1cPromotionGateRecordBundle | null> {
     const gateCheck = await this.prisma.topicSelectionPromotionGateCheck.findFirst({
       where: { promotionInputSnapshotId },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ publicationSeq: 'desc' }, { createdAt: 'desc' }],
     });
     return gateCheck ? this.findBundleBySupportRunKey(gateCheck.supportRunKey) : null;
   }
@@ -393,7 +407,7 @@ implements TopicSelectionV1cPromotionGateRepository {
   ): Promise<TopicSelectionPromotionGateCheckRecord[]> {
     const rows = await this.prisma.topicSelectionPromotionGateCheck.findMany({
       where: { titleCardId },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ publicationSeq: 'desc' }, { createdAt: 'desc' }],
     });
     return rows.map(toGateCheckRecord);
   }
@@ -691,14 +705,28 @@ implements TopicSelectionV1cPromotionGateRepository {
     };
   }
 
+  private async allocateNextPublicationSeq(
+    tx: Prisma.TransactionClient,
+    titleCardId: string,
+  ): Promise<number> {
+    const rows = await tx.$queryRaw<Array<{ nextSeq: number }>>`
+      SELECT (COALESCE(MAX("publicationSeq"), 0) + 1)::int4 AS "nextSeq"
+      FROM "TopicSelectionPromotionGateCheck"
+      WHERE "titleCardId" = ${titleCardId}
+    `;
+    return Number(rows[0]?.nextSeq ?? 1);
+  }
+
   private toGateCheckCreateInput(
     record: TopicSelectionPromotionGateCheckRecord,
+    publicationSeq: number,
   ): Prisma.TopicSelectionPromotionGateCheckCreateInput {
     return {
       id: record.promotion_gate_check_id,
       supportRunKey: record.support_run_key,
       workspaceId: record.workspace_id ?? null,
       titleCardId: record.title_card_id,
+      publicationSeq,
       promotionDecisionSupportId: record.promotion_decision_support_id,
       promotionDossierId: record.promotion_dossier_id,
       argumentReadinessMiniCheckId: record.argument_readiness_mini_check_id,

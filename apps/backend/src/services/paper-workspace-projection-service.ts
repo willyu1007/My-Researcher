@@ -1,0 +1,673 @@
+import {
+  PAPER_WORKSPACE_LEAF_CATALOG,
+  PAPER_WORKSPACE_TOTAL_LEAF_COUNT,
+  type PaperWorkspaceActiveGateSummary,
+  type PaperWorkspaceDeleteEligibility,
+  type PaperWorkspaceLeafProjection,
+  type PaperWorkspaceLeafStatus,
+  type PaperWorkspacePhaseProjection,
+  type PaperWorkspaceProjection,
+  type PaperWorkspaceRecord,
+  type PaperWorkspaceStepProjection,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
+import type { TitleCardDTO } from '@paper-engineering-assistant/shared/research-lifecycle/title-card-management-contracts';
+import type { PaperWorkspaceRepository } from '../repositories/paper-workspace-repository.js';
+import type { TopicSelectionEvidenceMapRepository } from '../repositories/topic-selection-evidence-map.repository.js';
+import type { TopicSelectionNeedValidationRepository } from '../repositories/topic-selection-need-validation.repository.js';
+import type { TopicSelectionResearchCheckpointRepository } from '../repositories/topic-selection-research-checkpoint.repository.js';
+import type { TopicSelectionSearchResourceRepository } from '../repositories/topic-selection-search-resource.repository.js';
+import type { TopicSelectionV1bIntakeRepository } from '../repositories/topic-selection-v1b-intake.repository.js';
+import type { TopicSelectionV1bResearchSliceRepository } from '../repositories/topic-selection-v1b-research-slice.repository.js';
+import type { TopicSelectionV1bTopicPackageRepository } from '../repositories/topic-selection-v1b-topic-package.repository.js';
+import type { TopicSelectionV1bTopicQuestionRepository } from '../repositories/topic-selection-v1b-topic-question.repository.js';
+import type { TopicSelectionV1bValueAssessmentRepository } from '../repositories/topic-selection-v1b-value-assessment.repository.js';
+import type { TopicSelectionV1cHumanPromotionDecisionRepository } from '../repositories/topic-selection-v1c-human-promotion-decision.repository.js';
+import type { TopicSelectionV1cPaperProjectBridgeRepository } from '../repositories/topic-selection-v1c-paper-project-bridge.repository.js';
+import type { TopicSelectionV1cPromotionGateRepository } from '../repositories/topic-selection-v1c-promotion-gate.repository.js';
+import type { PaperImplementationRepository } from '../repositories/paper-implementation.repository.js';
+import type { PaperImplementationMotiveRepository } from '../repositories/paper-implementation-motive.repository.js';
+import type { PaperImplementationValidationRepository } from '../repositories/paper-implementation-validation.repository.js';
+import type { PaperImplementationWorkOrderRepository } from '../repositories/paper-implementation-workorder.repository.js';
+import type { PaperImplementationResultClaimDossierRepository } from '../repositories/paper-implementation-result-claim-dossier.repository.js';
+import type { ExperimentFoundationExecutionAuthorizationV2Repository } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
+
+export interface TitleCardReader {
+  getTitleCard(titleCardId: string): Promise<TitleCardDTO>;
+}
+
+export interface PaperWorkspaceProjectionDeps {
+  workspaceRepo: PaperWorkspaceRepository;
+  titleCardReader?: TitleCardReader;
+  searchResourceRepo?: TopicSelectionSearchResourceRepository;
+  evidenceMapRepo?: TopicSelectionEvidenceMapRepository;
+  checkpointRepo?: TopicSelectionResearchCheckpointRepository;
+  needValidationRepo?: TopicSelectionNeedValidationRepository;
+  v1bIntakeRepo?: TopicSelectionV1bIntakeRepository;
+  v1bSliceRepo?: TopicSelectionV1bResearchSliceRepository;
+  v1bQuestionRepo?: TopicSelectionV1bTopicQuestionRepository;
+  v1bValueRepo?: TopicSelectionV1bValueAssessmentRepository;
+  v1bPackageRepo?: TopicSelectionV1bTopicPackageRepository;
+  v1cGateRepo?: TopicSelectionV1cPromotionGateRepository;
+  v1cDecisionRepo?: TopicSelectionV1cHumanPromotionDecisionRepository;
+  v1cBridgeRepo?: TopicSelectionV1cPaperProjectBridgeRepository;
+  piRepo?: PaperImplementationRepository;
+  piMotiveRepo?: PaperImplementationMotiveRepository;
+  piValidationRepo?: PaperImplementationValidationRepository;
+  piWorkorderRepo?: PaperImplementationWorkOrderRepository;
+  piDossierRepo?: PaperImplementationResultClaimDossierRepository;
+  efAuthRepo?: ExperimentFoundationExecutionAuthorizationV2Repository;
+}
+
+export class PaperWorkspaceProjectionService {
+  constructor(private readonly deps: PaperWorkspaceProjectionDeps) {}
+
+  async evaluateDeleteEligibility(
+    workspace: PaperWorkspaceRecord,
+    cachedTitleCard?: TitleCardDTO | null,
+  ): Promise<PaperWorkspaceDeleteEligibility> {
+    const blocked: PaperWorkspaceDeleteEligibility['blocked_reason_codes'] = [];
+
+    let titleCard = cachedTitleCard;
+    if (titleCard === undefined && workspace.title_card_id && this.deps.titleCardReader) {
+      try {
+        titleCard = await this.deps.titleCardReader.getTitleCard(workspace.title_card_id);
+      } catch {
+        titleCard = null;
+      }
+    }
+
+    if (workspace.shelf_status === 'rejected' || titleCard?.research_rejection != null) {
+      blocked.push('HAS_RESEARCH_REJECTION');
+    }
+
+    const implId = workspace.implementation_project_id;
+    if (implId) {
+      if (this.deps.piWorkorderRepo) {
+        const workOrders = await this.deps.piWorkorderRepo
+          .listWorkOrders(implId)
+          .catch(() => []);
+        if (workOrders.length > 0) {
+          blocked.push('HAS_EXPERIMENT_RUNS');
+        }
+      }
+
+      if (this.deps.efAuthRepo) {
+        const authorizations = await this.deps.efAuthRepo
+          .listByImplementationProject(implId)
+          .catch(() => []);
+        if (authorizations.length > 0) {
+          blocked.push('HAS_EXECUTION_AUTHORIZATION_OR_RESERVATION');
+        }
+      }
+
+      if (this.deps.piDossierRepo) {
+        const [dossiers, writingPackets] = await Promise.all([
+          this.deps.piDossierRepo.listImplementationDossiers(implId).catch(() => []),
+          this.deps.piDossierRepo.listWritingEntryPackets(implId).catch(() => []),
+        ]);
+        if (dossiers.length > 0 || writingPackets.length > 0) {
+          blocked.push('HAS_WRITING_DELIVERY');
+        }
+      }
+    }
+
+    const canDelete = blocked.length === 0;
+    return {
+      can_delete: canDelete,
+      recommended_action: canDelete ? 'delete' : 'archive_hide',
+      blocked_reason_codes: blocked,
+    };
+  }
+
+  async projectWorkspace(workspace: PaperWorkspaceRecord): Promise<PaperWorkspaceProjection> {
+    const leafStatus = new Map<string, { status: PaperWorkspaceLeafStatus; detail: string | null }>();
+    const setLeaf = (
+      key: string,
+      status: PaperWorkspaceLeafStatus,
+      detail: string | null = null,
+    ) => {
+      leafStatus.set(key, { status, detail });
+    };
+
+    const alerts: PaperWorkspaceProjection['alerts'] = [];
+
+    let titleCard: TitleCardDTO | null = null;
+    if (workspace.title_card_id && this.deps.titleCardReader) {
+      try {
+        titleCard = await this.deps.titleCardReader.getTitleCard(workspace.title_card_id);
+      } catch {
+        titleCard = null;
+      }
+    }
+
+    const [ambiguousCommands, deleteEligibility] = await Promise.all([
+      this.deps.workspaceRepo.listCommandLedgersByWorkspace(workspace.id, {
+        claimStatuses: ['ambiguous'],
+      }),
+      this.evaluateDeleteEligibility(workspace, titleCard),
+    ]);
+
+    let activeGate: PaperWorkspaceActiveGateSummary = {
+      gate_kind: 'none',
+      label: '无待处理人工关卡',
+      checkpoint_id: null,
+      workflow_run_id: workspace.adopted_waiting_workflow_run_id,
+      option_set_id: null,
+      requires_rematerialize: false,
+      allowed_actions: [],
+      summary: '当前没有阻断推进的人工确认关卡。',
+    };
+
+    const titleCardId = workspace.title_card_id;
+    let topicPhaseDone = false;
+    let piPhaseDone = false;
+    let writingDeliveryDone = false;
+
+    // ------------------------------------------------------------------
+    // Phase 1: Topic Selection (27 leaves across 6 steps)
+    // ------------------------------------------------------------------
+    if (titleCardId) {
+      const [
+        searchPlans,
+        evidenceMaps,
+        checkpoints,
+        needCandidates,
+        adjudications,
+        validatedNeeds,
+        intakeSnapshots,
+        sliceOptionSets,
+        questionCandidateSets,
+        valueAssessments,
+        valueDispositions,
+        topicPackages,
+        promotionGates,
+        promotionDecisions,
+        bridges,
+      ] = await Promise.all([
+        this.deps.searchResourceRepo?.listSearchPlansByTitleCardId(titleCardId).catch(() => []) ?? [],
+        this.deps.evidenceMapRepo?.listEvidenceMapsByTitleCardId(titleCardId).catch(() => []) ?? [],
+        this.deps.checkpointRepo?.listCheckpointsByTitleCardId(titleCardId).catch(() => []) ?? [],
+        this.deps.needValidationRepo?.listNeedCandidatesByTitleCardId(titleCardId).catch(() => []) ?? [],
+        this.deps.needValidationRepo?.listAdjudicationResultsByTitleCardId(titleCardId).catch(() => []) ?? [],
+        this.deps.needValidationRepo?.listValidatedNeedsByTitleCardId(titleCardId).catch(() => []) ?? [],
+        this.deps.v1bIntakeRepo?.listIntakeSnapshotsByTitleCardId(titleCardId).catch(() => []) ?? [],
+        this.deps.v1bSliceRepo?.listOptionSetsByTitleCardId(titleCardId).catch(() => []) ?? [],
+        this.deps.v1bQuestionRepo?.listCandidateSetsByTitleCardId(titleCardId).catch(() => []) ?? [],
+        this.deps.v1bValueRepo?.listAssessmentsByTitleCardId(titleCardId).catch(() => []) ?? [],
+        this.deps.v1bValueRepo?.listDispositionDecisionsByTitleCardId(titleCardId).catch(() => []) ?? [],
+        this.deps.v1bPackageRepo?.listPackagesByTitleCardId(titleCardId).catch(() => []) ?? [],
+        this.deps.v1cGateRepo?.listGateChecksByTitleCardId(titleCardId).catch(() => []) ?? [],
+        this.deps.v1cDecisionRepo?.listPromotionDecisionsByTitleCardId(titleCardId).catch(() => []) ?? [],
+        this.deps.v1cBridgeRepo?.listBridgesByTitleCardId(titleCardId).catch(() => []) ?? [],
+      ]);
+
+      // Step 1: 证据版图 (6 leaves)
+      if (searchPlans.length > 0 || evidenceMaps.length > 0) {
+        setLeaf('ts_seed', 'done');
+        setLeaf('ts_sample_set', 'done');
+        setLeaf('ts_pool_snapshot', 'done');
+        setLeaf('ts_search_plan_run', 'done');
+      }
+      const currentMap = evidenceMaps.find((m) => m.status === 'ready' && m.freshness_status === 'current')
+        ?? evidenceMaps[0];
+      if (currentMap) {
+        setLeaf('ts_evidence_map', currentMap.status === 'ready' ? 'done' : 'active');
+      }
+      const evCheckpoint = checkpoints.find(
+        (c) => c.checkpoint_kind === 'evidence_landscape' && c.current_checkpoint_key != null,
+      );
+      if (evCheckpoint) {
+        if (evCheckpoint.status === 'decided') {
+          setLeaf('ts_evidence_landscape_gate', 'done');
+        } else if (evCheckpoint.status === 'pending') {
+          setLeaf('ts_evidence_landscape_gate', 'waiting_human');
+          activeGate = {
+            gate_kind: 'evidence_landscape',
+            label: '证据景观确认',
+            checkpoint_id: evCheckpoint.research_checkpoint_id,
+            workflow_run_id: null,
+            option_set_id: null,
+            requires_rematerialize: false,
+            allowed_actions: [...evCheckpoint.allowed_actions],
+            summary: '请审阅当前证据版图与局限说明后决定是否进入研究需求形成。',
+          };
+        }
+      }
+
+      // Step 2: 研究需求 (5 leaves)
+      if (needCandidates.length > 0) {
+        setLeaf('ts_evidence_convergence', 'done');
+        setLeaf('ts_need_candidates', 'done');
+      }
+      if (adjudications.length > 0) {
+        setLeaf('ts_need_validation', 'done');
+      }
+      const gapCheckpoint = checkpoints.find(
+        (c) => c.checkpoint_kind === 'gap_selection' && c.current_checkpoint_key != null,
+      );
+      if (gapCheckpoint) {
+        if (gapCheckpoint.status === 'decided') {
+          setLeaf('ts_gap_selection_gate', 'done');
+        } else if (gapCheckpoint.status === 'pending') {
+          setLeaf('ts_gap_selection_gate', 'waiting_human');
+          activeGate = {
+            gate_kind: 'gap_selection',
+            label: '研究需求确认',
+            checkpoint_id: gapCheckpoint.research_checkpoint_id,
+            workflow_run_id: null,
+            option_set_id: null,
+            requires_rematerialize: false,
+            allowed_actions: [...gapCheckpoint.allowed_actions],
+            summary: '请审阅候选研究需求缺口与强弱结论，选定进入问题形成的研究需求。',
+          };
+        }
+      }
+      if (validatedNeeds.length > 0) {
+        setLeaf('ts_gap_selection_gate', 'done');
+        const bundles = await this.deps.needValidationRepo
+          ?.listV1aToV1bInputBundlesByValidatedNeedId(validatedNeeds[0].validated_need_id)
+          .catch(() => []) ?? [];
+        if (bundles.length > 0 || intakeSnapshots.length > 0) {
+          setLeaf('ts_v1a_to_v1b_handoff', 'done');
+        }
+      }
+
+      // Step 3: 约束与研究切片 (5 leaves)
+      if (intakeSnapshots.length > 0) {
+        setLeaf('ts_n1_intake', 'done');
+        const latestIntake = intakeSnapshots[0];
+        const profiles = await this.deps.v1bIntakeRepo
+          ?.listResearchConstraintProfilesByBundleId(latestIntake.v1b_input_bundle_id)
+          .catch(() => []) ?? [];
+        if (profiles.length > 0) {
+          setLeaf('ts_n2_constraints', 'done');
+          const readiness = await this.deps.v1bIntakeRepo
+            ?.findReadinessAssessmentBySnapshotAndProfile(
+              latestIntake.v1b_intake_snapshot_id,
+              profiles[0].research_constraint_profile_id,
+              profiles[0].profile_version,
+            )
+            .catch(() => null);
+          if (readiness) {
+            setLeaf('ts_n3_readiness', 'done');
+          }
+        } else {
+          setLeaf('ts_n2_constraints', 'waiting_human');
+          activeGate = {
+            gate_kind: 'n2_constraints',
+            label: '研究约束画像',
+            checkpoint_id: null,
+            workflow_run_id:
+              latestIntake.workflow_run_id ?? workspace.adopted_waiting_workflow_run_id,
+            option_set_id: null,
+            requires_rematerialize: false,
+            allowed_actions: ['submit_constraints'],
+            summary: '请确认研究周期、资源约束与方法边界，以启动研究切片生成。',
+          };
+        }
+      }
+
+      if (sliceOptionSets.length > 0) {
+        setLeaf('ts_n4_slice_options', 'done');
+        const latestOptionSet = sliceOptionSets[0];
+        if (questionCandidateSets.length > 0) {
+          setLeaf('ts_n5_slice_selection', 'done');
+        } else {
+          setLeaf('ts_n5_slice_selection', 'waiting_human');
+          activeGate = {
+            gate_kind: 'n5_slice_selection',
+            label: '研究切片选择',
+            checkpoint_id: null,
+            workflow_run_id:
+              latestOptionSet.workflow_run_id ?? workspace.adopted_waiting_workflow_run_id,
+            option_set_id: latestOptionSet.research_slice_option_set_id,
+            requires_rematerialize: false,
+            allowed_actions: ['select', 'request_more_options', 'park', 'reject'],
+            summary: '请比较候选研究切片后决定选定哪条方向、要求补充候选、搁置或拒绝。',
+          };
+        }
+      }
+
+      // Step 4: 研究问题与探索契约 (3 leaves)
+      if (questionCandidateSets.length > 0) {
+        setLeaf('ts_n6_question_debate', 'done');
+      }
+      const qCheckpoint = checkpoints.find(
+        (c) => c.checkpoint_kind === 'question_contract' && c.current_checkpoint_key != null,
+      );
+      if (qCheckpoint) {
+        setLeaf('ts_n7_contract_materialize', 'done');
+        if (qCheckpoint.status === 'decided') {
+          setLeaf('ts_n7_contract_gate', 'done');
+        } else if (qCheckpoint.status === 'pending') {
+          const isLegacyOrPairing =
+            !qCheckpoint.policy_version_id || qCheckpoint.allowed_actions.length === 0;
+          setLeaf('ts_n7_contract_gate', 'waiting_human');
+          activeGate = {
+            gate_kind: 'n7_question_contract',
+            label: '问题契约与方向确认',
+            checkpoint_id: qCheckpoint.research_checkpoint_id,
+            workflow_run_id: workspace.adopted_waiting_workflow_run_id,
+            option_set_id: null,
+            requires_rematerialize: isLegacyOrPairing,
+            allowed_actions: [...qCheckpoint.allowed_actions],
+            summary: isLegacyOrPairing
+              ? '当前问题契约检查点为旧版快照，须先重物化新版审阅包后再执行核验。'
+              : '请逐项核验探索问题契约与开放依赖处置后决定推进、回退、搁置或拒绝。',
+          };
+        }
+      }
+
+      // Step 5: 价值与可行性 (2 leaves)
+      if (valueAssessments.length > 0) {
+        setLeaf('ts_n8_value_assessment', 'done');
+        setLeaf('ts_n7_contract_materialize', 'done');
+        setLeaf('ts_n7_contract_gate', 'done');
+      }
+      if (valueDispositions.length > 0) {
+        setLeaf('ts_n9_value_disposition', 'done');
+      }
+
+      // Step 6: 选题包与立项晋升 (6 leaves)
+      if (topicPackages.length > 0) {
+        setLeaf('ts_n10_n11_package', 'done');
+      }
+      if (promotionGates.length > 0) {
+        setLeaf('ts_v1c_input_snapshot', 'done');
+        setLeaf('ts_v1c_support_dossier', 'done');
+        setLeaf('ts_v1c_gate_check', 'done');
+      }
+      const promoDecision = promotionDecisions[0];
+      if (promoDecision) {
+        setLeaf('ts_v1c_promotion_decision', 'done');
+      } else if (promotionGates.length > 0) {
+        setLeaf('ts_v1c_promotion_decision', 'waiting_human');
+        activeGate = {
+          gate_kind: 'promotion',
+          label: '附条件立项决定',
+          checkpoint_id: promotionGates[0].promotion_gate_check_id,
+          workflow_run_id: promotionGates[0].workflow_run_id ?? null,
+          option_set_id: null,
+          requires_rematerialize: false,
+          allowed_actions: promotionGates[0].promote_allowed
+            ? ['promote', 'hold', 'loopback', 'reject']
+            : ['hold', 'loopback', 'reject'],
+          summary: '请审阅晋升支持包与门控结果后做出立项决定。',
+        };
+      }
+
+      const matchedBridge = workspace.accepted_bridge_id
+        ? bridges.find((b) => b.paper_project_bridge_id === workspace.accepted_bridge_id)
+        : bridges[0];
+      if (matchedBridge || workspace.accepted_bridge_id) {
+        setLeaf('ts_v1c_bridge_handoff', 'done');
+        topicPhaseDone = true;
+      }
+    }
+
+    if (workspace.lineage_kind === 'promoted_bridge' && !workspace.implementation_project_id) {
+      alerts.push({
+        code: 'PI_HANDOFF_PENDING',
+        severity: 'info',
+        message: '已立项晋升 · 论文实施待承接，请触发移交引导以绑定论文实施项目。',
+      });
+      if (activeGate.gate_kind === 'none') {
+        activeGate = {
+          gate_kind: 'pi_handoff_pending',
+          label: '论文实施承接引导',
+          checkpoint_id: null,
+          workflow_run_id: null,
+          option_set_id: null,
+          requires_rematerialize: false,
+          allowed_actions: ['trigger_pi_handoff'],
+          summary: '晋升桥接尚未完成论文实施项目承接，点击即可幂等创建并绑定实施工作区。',
+        };
+      }
+    }
+
+    if (workspace.lineage_kind === 'legacy_direct_paper_project') {
+      alerts.push({
+        code: 'LEGACY_DIRECT_PAPER_PROJECT',
+        severity: 'info',
+        message: '该工作区由存量直建论文项目纳管，不附带选题晋升桥接或 PI 实验血缘。',
+      });
+    }
+
+    // ------------------------------------------------------------------
+    // Phase 2: Paper Implementation (17 leaves across 6 steps)
+    // ------------------------------------------------------------------
+    const implId = workspace.implementation_project_id;
+    if (implId) {
+      setLeaf('pi_bridge_intake', 'done');
+      const [motiveIdentities, motiveBoards, cycles, workOrders, authorizations, dossiers, writingPackets] =
+        await Promise.all([
+          this.deps.piMotiveRepo?.listMotiveIdentities(implId).catch(() => []) ?? [],
+          this.deps.piMotiveRepo?.listMotiveEvidenceBoards(implId).catch(() => []) ?? [],
+          this.deps.piValidationRepo?.listValidationCycles(implId).catch(() => []) ?? [],
+          this.deps.piWorkorderRepo?.listWorkOrders(implId).catch(() => []) ?? [],
+          this.deps.efAuthRepo?.listByImplementationProject(implId).catch(() => []) ?? [],
+          this.deps.piDossierRepo?.listImplementationDossiers(implId).catch(() => []) ?? [],
+          this.deps.piDossierRepo?.listWritingEntryPackets(implId).catch(() => []) ?? [],
+        ]);
+      const harnessRunLists = this.deps.piWorkorderRepo
+        ? await Promise.all(
+            workOrders.map((wo) =>
+              this.deps.piWorkorderRepo!.listHarnessRuns(implId, wo.work_order_id).catch(() => []),
+            ),
+          )
+        : [];
+      const harnessRuns = harnessRunLists.flat();
+
+      if (motiveIdentities.length > 0) {
+        setLeaf('pi_core_motive', 'done');
+        setLeaf('pi_trace_manifest', 'done');
+      }
+      if (motiveBoards.length > 0) {
+        setLeaf('pi_evidence_board_build', 'done');
+        setLeaf('pi_precedent_gap', 'done');
+        setLeaf('pi_evidence_hygiene', 'done');
+      }
+      if (cycles.length > 0) {
+        setLeaf('pi_cycle_draft', 'done');
+        setLeaf('pi_cycle_scope_admission', 'done');
+      }
+      if (workOrders.length > 0) {
+        setLeaf('pi_exp_preview', 'done');
+      }
+      if (authorizations.length > 0) {
+        setLeaf('pi_exp_workorder_auth', 'done');
+      }
+      if (harnessRuns.length > 0) {
+        setLeaf('pi_exp_ef_run', 'done');
+      }
+      if (dossiers.length > 0) {
+        setLeaf('pi_cycle_close_snapshot', 'done');
+        setLeaf('pi_interpretation_pack', 'done');
+        setLeaf('pi_negative_result_review', 'done');
+        setLeaf('pi_claim_trace_pack', 'done');
+        setLeaf('pi_claim_strength_rating', 'done');
+        setLeaf('pi_dossier_ready_gate', 'done');
+        piPhaseDone = true;
+      }
+      if (writingPackets.length > 0) {
+        setLeaf('w_delivery_materialize', 'done');
+        setLeaf('w_delivery_tables_lock', 'done');
+        writingDeliveryDone = true;
+      }
+    }
+
+    // Ambiguous command overrides active gate priority so operator never bypasses reconciliation
+    if (ambiguousCommands.length > 0) {
+      alerts.push({
+        code: 'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED',
+        severity: 'error',
+        message: `存在 ${ambiguousCommands.length} 条结果未明的高影响命令，请先人工核对并和解后再继续推进。`,
+      });
+      activeGate = {
+        gate_kind: 'ambiguous_command_reconcile',
+        label: '结果未明命令人工和解',
+        checkpoint_id: ambiguousCommands[0].id,
+        workflow_run_id: null,
+        option_set_id: null,
+        requires_rematerialize: false,
+        allowed_actions: ['reconcile'],
+        summary: '上一次高影响命令在完成前中断，请核对回执状态后执行和解。',
+      };
+    }
+
+    // Materialize the 3-phase x 16-step x 52-leaf tree
+    let totalCompleted = 0;
+    const phases: PaperWorkspacePhaseProjection[] = PAPER_WORKSPACE_LEAF_CATALOG.map((phaseDef) => {
+      let phaseCompleted = 0;
+      let phaseTotal = 0;
+      let phaseHasActive = false;
+      let phaseHasWaiting = false;
+
+      const steps: PaperWorkspaceStepProjection[] = phaseDef.steps.map((stepDef) => {
+        let stepCompleted = 0;
+        let stepHasActive = false;
+        let stepHasWaiting = false;
+
+        const leaves: PaperWorkspaceLeafProjection[] = stepDef.leaves.map((leafDef) => {
+          const resolved = leafStatus.get(leafDef.key);
+          const status: PaperWorkspaceLeafStatus =
+            stepDef.authority === 'local_unmanaged'
+              ? 'todo'
+              : (resolved?.status ?? 'todo');
+
+          if (status === 'done') stepCompleted += 1;
+          if (status === 'active') stepHasActive = true;
+          if (status === 'waiting_human') stepHasWaiting = true;
+
+          return {
+            key: leafDef.key,
+            label: leafDef.label,
+            status,
+            authority: stepDef.authority,
+            human_gate: leafDef.human_gate,
+            detail: resolved?.detail ?? null,
+          };
+        });
+
+        phaseCompleted += stepCompleted;
+        phaseTotal += leaves.length;
+        if (stepHasActive) phaseHasActive = true;
+        if (stepHasWaiting) phaseHasWaiting = true;
+
+        const stepStatus: PaperWorkspaceLeafStatus =
+          stepCompleted === leaves.length
+            ? 'done'
+            : stepHasWaiting
+              ? 'waiting_human'
+              : stepHasActive || stepCompleted > 0
+                ? 'active'
+                : 'todo';
+
+        return {
+          key: stepDef.key,
+          label: stepDef.label,
+          status: stepStatus,
+          authority: stepDef.authority,
+          completed_count: stepCompleted,
+          total_count: leaves.length,
+          leaves,
+        };
+      });
+
+      totalCompleted += phaseCompleted;
+
+      let statusTag = '未开始';
+      let phaseStatus: PaperWorkspaceLeafStatus = 'todo';
+      if (phaseDef.key === 'topic_selection') {
+        if (workspace.shelf_status === 'rejected' || titleCard?.research_rejection != null) {
+          statusTag = '研究已拒绝';
+          phaseStatus = 'rejected';
+        } else if (workspace.shelf_status === 'parked') {
+          statusTag = '已搁置';
+          phaseStatus = 'parked';
+        } else if (topicPhaseDone || phaseCompleted === phaseTotal) {
+          statusTag = '已立项';
+          phaseStatus = 'done';
+        } else if (phaseHasWaiting) {
+          statusTag = '待研究判断';
+          phaseStatus = 'waiting_human';
+        } else if (phaseHasActive || phaseCompleted > 0) {
+          statusTag = '进行中';
+          phaseStatus = 'active';
+        }
+      } else if (phaseDef.key === 'paper_implementation') {
+        if (piPhaseDone || phaseCompleted === phaseTotal) {
+          statusTag = '已收口';
+          phaseStatus = 'done';
+        } else if (implId || phaseCompleted > 0) {
+          statusTag = '进行中';
+          phaseStatus = 'active';
+        }
+      } else if (phaseDef.key === 'writing') {
+        if (writingDeliveryDone) {
+          statusTag = '进行中';
+          phaseStatus = 'active';
+        }
+      }
+
+      return {
+        key: phaseDef.key,
+        label: phaseDef.label,
+        status_tag: statusTag,
+        status: phaseStatus,
+        completed_count: phaseCompleted,
+        total_count: phaseTotal,
+        steps,
+      };
+    });
+
+    const currentPhase: PaperWorkspaceProjection['current_phase'] = writingDeliveryDone
+      ? 'writing'
+      : topicPhaseDone || implId
+        ? 'paper_implementation'
+        : 'topic_selection';
+
+    const currentStageLabel =
+      workspace.shelf_status === 'rejected' || titleCard?.research_rejection != null
+        ? '选题 · 研究已拒绝'
+        : workspace.shelf_status === 'parked'
+          ? '选题 · 已搁置'
+          : currentPhase === 'writing'
+            ? '正文起草与核验'
+            : currentPhase === 'paper_implementation'
+              ? '论文实施与实验验证'
+              : activeGate.gate_kind !== 'none'
+                ? activeGate.label
+                : '选题与研究问题收敛';
+
+    const statusBadge =
+      ambiguousCommands.length > 0
+        ? '需要人工核对'
+        : workspace.shelf_status === 'rejected' || titleCard?.research_rejection != null
+          ? '研究已拒绝'
+          : workspace.shelf_status === 'parked'
+            ? '已搁置'
+            : activeGate.gate_kind !== 'none'
+              ? '需要你的研究判断'
+              : writingDeliveryDone
+                ? '写作交付包已就绪'
+                : '就绪';
+
+    return {
+      workspace_id: workspace.id,
+      lineage_kind: workspace.lineage_kind,
+      shelf_status:
+        titleCard?.research_rejection != null ? 'rejected' : workspace.shelf_status,
+      current_phase: currentPhase,
+      current_stage_label: currentStageLabel,
+      status_badge: statusBadge,
+      next_stop_label: activeGate.gate_kind !== 'none' ? activeGate.label : '按研究进度继续推进',
+      active_gate: activeGate,
+      alerts,
+      delete_eligibility: deleteEligibility,
+      total_leaf_count: PAPER_WORKSPACE_TOTAL_LEAF_COUNT,
+      completed_leaf_count: totalCompleted,
+      phases,
+    };
+  }
+}

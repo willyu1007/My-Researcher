@@ -164,19 +164,21 @@ model LiteratureCitationProfile {
 }
 
 model LiteratureAbstractProfile {
-  id             String           @id
-  literatureId   String           @unique
-  abstractText   String?
-  abstractSource String?
-  sourceRef      Json             @default("{}")
-  checksum       String?
-  language       String?
-  confidence     Float            @default(0)
-  reasonCodes    String[]         @default([])
-  generated      Boolean          @default(false)
-  createdAt      DateTime         @db.Timestamptz(6)
-  updatedAt      DateTime         @db.Timestamptz(6)
-  literature     LiteratureRecord @relation(fields: [literatureId], references: [id], onDelete: Cascade)
+  id               String           @id
+  literatureId     String           @unique
+  abstractText     String?
+  abstractSource   String?
+  sourceRef        Json             @default("{}")
+  checksum         String?
+  inputFingerprint String?
+  contentChangedAt DateTime?        @db.Timestamptz(6)
+  language         String?
+  confidence       Float            @default(0)
+  reasonCodes      String[]         @default([])
+  generated        Boolean          @default(false)
+  createdAt        DateTime         @db.Timestamptz(6)
+  updatedAt        DateTime         @db.Timestamptz(6)
+  literature       LiteratureRecord @relation(fields: [literatureId], references: [id], onDelete: Cascade)
 
   @@index([abstractSource])
   @@index([generated])
@@ -193,6 +195,7 @@ model LiteratureContentAsset {
   byteSize         Int
   rightsClass      String
   status           String
+  registrationSeq  BigInt?                             @unique(map: "lca_registration_seq_key")
   metadata         Json                                @default("{}")
   createdAt        DateTime                            @db.Timestamptz(6)
   updatedAt        DateTime                            @db.Timestamptz(6)
@@ -478,9 +481,11 @@ model LiteratureEmbeddingVersion {
   tokenCount                Int
   inputChecksum             String?
   chunkArtifactChecksum     String?
-  embeddingArtifactChecksum String?
-  indexArtifactChecksum     String?
-  indexedAt                 DateTime?                       @db.Timestamptz(6)
+  embeddingArtifactChecksum  String?
+  indexArtifactChecksum      String?
+  indexPublicationRevisionId String?
+  lineageJson                Json?
+  indexedAt                  DateTime?                       @db.Timestamptz(6)
   activatedAt               DateTime?                       @db.Timestamptz(6)
   createdAt                 DateTime                        @db.Timestamptz(6)
   updatedAt                 DateTime                        @db.Timestamptz(6)
@@ -1523,6 +1528,7 @@ model TopicSelectionResearchArenaSession {
   supportOnly                Boolean                                    @default(true)
   supersedesArenaSessionId   String?
   supersededByArenaSessionId String?
+  retiredByEvidenceMapId     String?
   createdBy                  String
   createdAt                  DateTime                                   @db.Timestamptz(6)
   updatedAt                  DateTime                                   @db.Timestamptz(6)
@@ -1534,6 +1540,7 @@ model TopicSelectionResearchArenaSession {
   @@index([status], map: "tsras_status_idx")
   @@index([inputSnapshotId], map: "tsras_input_snapshot_idx")
   @@index([supersedesArenaSessionId], map: "tsras_supersedes_idx")
+  @@index([retiredByEvidenceMapId], map: "tsras_retired_by_map_idx")
 }
 
 model TopicSelectionResearchArenaRoleExecution {
@@ -2008,6 +2015,7 @@ model TopicSelectionEvidenceMap {
   predecessorEvidenceMapRef Json?
   successorEvidenceMapId    String?  @unique(map: "tsem_successor_id_key")
   successorEvidenceMapRef   Json?
+  retiredByEvidenceMapId    String?
   materialEvidenceDeltaRef  Json?
   lineageRevision           Int      @default(0)
   createdBy                 String
@@ -2024,6 +2032,7 @@ model TopicSelectionEvidenceMap {
   @@index([inputSnapshotId])
   @@index([workflowRunId])
   @@index([titleCardId, successorEvidenceMapId], map: "tsem_title_successor_idx")
+  @@index([retiredByEvidenceMapId], map: "tsem_retired_by_map_idx")
 }
 
 model TopicSelectionEvidenceUnit {
@@ -3822,6 +3831,7 @@ model TopicSelectionPromotionGateCheck {
   supportRunKey                String   @unique(map: "tspgc_support_run_key_key")
   workspaceId                  String?
   titleCardId                  String
+  publicationSeq               Int
   promotionDecisionSupportId   String
   promotionDossierId           String
   argumentReadinessMiniCheckId String
@@ -3849,6 +3859,8 @@ model TopicSelectionPromotionGateCheck {
   createdBy                    String
   createdAt                    DateTime @db.Timestamptz(6)
 
+  @@unique([titleCardId, publicationSeq], map: "tspgc_title_pub_seq_key")
+  @@index([titleCardId, publicationSeq(sort: Desc)], map: "tspgc_title_pub_seq_desc_idx")
   @@index([titleCardId, createdAt(sort: Desc)], map: "tspgc_title_created_idx")
   @@index([promotionDecisionSupportId], map: "tspgc_support_id_idx")
   @@index([promotionDossierId], map: "tspgc_dossier_id_idx")
@@ -7846,4 +7858,209 @@ model PaperImplementationScientificInterpretationInvocationReceipt {
   @@unique([implementationProjectId, validationCycleId, businessIdempotencyKey], map: "pi_scientific_invocation_command_unique")
   @@unique([id, implementationProjectId, validationCycleId, watermarkHash, purpose], map: "pi_scientific_invocation_retry_scope_unique")
   @@index([validationCycleId, acceptedAt], map: "pi_scientific_invocation_cycle_idx")
+}
+
+// ============================================================================
+// Paper Workspace (T-158) — Local-first conversation workspace index & ledger
+// ============================================================================
+
+model PaperWorkspace {
+  id                          String                            @id(map: "pw_pkey")
+  displayTitle                String
+  workspaceDir                String                            @unique(map: "pw_workspace_dir_key")
+  shelfStatus                 String                            @default("active")
+  lineageKind                 String
+  titleCardId                 String?
+  literatureTopicId           String?
+  acceptedBridgeId            String?                           @unique(map: "pw_accepted_bridge_key")
+  paperProjectId              String?                           @unique(map: "pw_paper_project_key")
+  implementationProjectId     String?                           @unique(map: "pw_impl_project_key")
+  adoptedWaitingWorkflowRunId String?
+  defaultProvider             String                            @default("codex")
+  defaultAutonomyMode         String                            @default("stop_at_human_gates")
+  lastActiveThreadId          String?
+  archivedAt                  DateTime?                         @db.Timestamptz(6)
+  createdAt                   DateTime                          @db.Timestamptz(6)
+  updatedAt                   DateTime                          @db.Timestamptz(6)
+  threads                     PaperWorkspaceThread[]
+  operatorRuns                PaperWorkspaceOperatorRun[]
+  commandLedgers              PaperWorkspaceCommandLedger[]
+  pendingProposals            PaperWorkspacePendingProposal[]
+  fileDiffSnapshots           PaperWorkspaceFileDiffSnapshot[]
+
+  @@index([titleCardId], map: "pw_title_card_idx")
+  @@index([literatureTopicId], map: "pw_lit_topic_idx")
+  @@index([shelfStatus, updatedAt(sort: Desc)], map: "pw_shelf_updated_idx")
+  @@index([archivedAt], map: "pw_archived_at_idx")
+}
+
+model PaperWorkspaceThread {
+  id                      String                          @id(map: "pwt_pkey")
+  workspaceId             String
+  title                   String
+  provider                String                          @default("codex")
+  providerThreadId        String?
+  autonomyMode            String                          @default("stop_at_human_gates")
+  threadStatus            String                          @default("idle")
+  activeOperatorRunId     String?
+  materializedSnapshotSeq Int                             @default(0)
+  lastEventSeq            Int                             @default(0)
+  createdAt               DateTime                        @db.Timestamptz(6)
+  updatedAt               DateTime                        @db.Timestamptz(6)
+  workspace               PaperWorkspace                  @relation(fields: [workspaceId], references: [id], onDelete: Cascade, map: "pwt_workspace_fkey")
+  operatorRuns            PaperWorkspaceOperatorRun[]
+  commandLedgers          PaperWorkspaceCommandLedger[]
+  pendingProposals        PaperWorkspacePendingProposal[]
+  messages                PaperWorkspaceMessage[]
+  events                  PaperWorkspaceThreadEvent[]
+
+  @@index([workspaceId, updatedAt(sort: Desc)], map: "pwt_workspace_updated_idx")
+  @@index([threadStatus], map: "pwt_status_idx")
+}
+
+model PaperWorkspaceOperatorRun {
+  id                       String                           @id(map: "pwor_pkey")
+  workspaceId              String
+  threadId                 String
+  originChannel            String                           @default("desktop_privileged")
+  provider                 String
+  providerThreadId         String?
+  providerTurnId           String?
+  titleCardId              String?
+  acceptedBridgeId         String?
+  paperProjectId           String?
+  implementationProjectId  String?
+  originatingWorkflowRunId String?
+  lastCompletedNode        String?
+  pendingProposalId        String?
+  selectedArtifactRefsJson Json                             @default("[]")
+  runStatus                String
+  partialAssistantText     String                           @default("")
+  orchestratorTraceJson    Json                             @default("[]")
+  errorCode                String?
+  errorMessage             String?
+  startedAt                DateTime                         @db.Timestamptz(6)
+  endedAt                  DateTime?                        @db.Timestamptz(6)
+  updatedAt                DateTime                         @db.Timestamptz(6)
+  workspace                PaperWorkspace                   @relation(fields: [workspaceId], references: [id], onDelete: Cascade, map: "pwor_workspace_fkey")
+  thread                   PaperWorkspaceThread             @relation(fields: [threadId], references: [id], onDelete: Cascade, map: "pwor_thread_fkey")
+  commandLedgers           PaperWorkspaceCommandLedger[]
+  pendingProposals         PaperWorkspacePendingProposal[]
+  messages                 PaperWorkspaceMessage[]
+  events                   PaperWorkspaceThreadEvent[]
+  fileDiffSnapshots        PaperWorkspaceFileDiffSnapshot[]
+
+  @@index([workspaceId, startedAt(sort: Desc)], map: "pwor_workspace_started_idx")
+  @@index([threadId, startedAt(sort: Desc)], map: "pwor_thread_started_idx")
+  @@index([runStatus], map: "pwor_status_idx")
+  @@index([originatingWorkflowRunId], map: "pwor_workflow_run_idx")
+}
+
+model PaperWorkspaceCommandLedger {
+  id                    String                    @id(map: "pwcl_pkey")
+  operatorRunId         String
+  workspaceId           String
+  threadId              String
+  actionScope           String
+  targetSourceHash      String
+  idempotencyKey        String
+  canonicalRequestJson  Json
+  requestHash           String
+  receiptRefJson        Json?
+  claimStatus           String
+  supersededByCommandId String?
+  humanDispositionJson  Json?
+  createdAt             DateTime                  @db.Timestamptz(6)
+  updatedAt             DateTime                  @db.Timestamptz(6)
+  operatorRun           PaperWorkspaceOperatorRun @relation(fields: [operatorRunId], references: [id], onDelete: Cascade, map: "pwcl_operator_run_fkey")
+  workspace             PaperWorkspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade, map: "pwcl_workspace_fkey")
+  thread                PaperWorkspaceThread      @relation(fields: [threadId], references: [id], onDelete: Cascade, map: "pwcl_thread_fkey")
+
+  @@unique([workspaceId, idempotencyKey], map: "pwcl_workspace_idemp_key")
+  @@index([operatorRunId], map: "pwcl_operator_run_idx")
+  @@index([workspaceId, claimStatus], map: "pwcl_workspace_status_idx")
+  @@index([threadId, createdAt(sort: Desc)], map: "pwcl_thread_created_idx")
+}
+
+model PaperWorkspaceWriterLease {
+  id          String   @id(map: "pwwl_pkey") @default("singleton")
+  writerEpoch BigInt   @default(0)
+  updatedAt   DateTime @db.Timestamptz(6)
+}
+
+model PaperWorkspacePendingProposal {
+  id                               String                    @id(map: "pwpp_pkey")
+  workspaceId                      String
+  threadId                         String
+  operatorRunId                    String
+  proposalKind                     String
+  commandClass                     String
+  implementationProjectId          String?
+  validationCycleId                String?
+  targetActionScope                String
+  payloadJson                      Json
+  previewHash                      String?
+  sourceHash                       String
+  templateHash                     String?
+  reservedConfirmationRecordId     String?
+  acceptanceBusinessIdempotencyKey String?
+  status                           String                    @default("pending")
+  consumedAt                       DateTime?                 @db.Timestamptz(6)
+  createdAt                        DateTime                  @db.Timestamptz(6)
+  updatedAt                        DateTime                  @db.Timestamptz(6)
+  workspace                        PaperWorkspace            @relation(fields: [workspaceId], references: [id], onDelete: Cascade, map: "pwpp_workspace_fkey")
+  thread                           PaperWorkspaceThread      @relation(fields: [threadId], references: [id], onDelete: Cascade, map: "pwpp_thread_fkey")
+  operatorRun                      PaperWorkspaceOperatorRun @relation(fields: [operatorRunId], references: [id], onDelete: Cascade, map: "pwpp_operator_run_fkey")
+
+  @@index([workspaceId, status], map: "pwpp_workspace_status_idx")
+  @@index([threadId, createdAt(sort: Desc)], map: "pwpp_thread_created_idx")
+  @@index([operatorRunId], map: "pwpp_operator_run_idx")
+}
+
+model PaperWorkspaceMessage {
+  id                    String                     @id(map: "pwm_pkey")
+  threadId              String
+  operatorRunId         String?
+  role                  String
+  contentMarkdown       String
+  orchestratorTraceJson Json?
+  boundActionRefJson    Json?
+  materialRefsJson      Json?
+  createdAt             DateTime                   @db.Timestamptz(6)
+  thread                PaperWorkspaceThread       @relation(fields: [threadId], references: [id], onDelete: Cascade, map: "pwm_thread_fkey")
+  operatorRun           PaperWorkspaceOperatorRun? @relation(fields: [operatorRunId], references: [id], onDelete: SetNull, map: "pwm_operator_run_fkey")
+
+  @@index([threadId, createdAt(sort: Asc)], map: "pwm_thread_created_idx")
+  @@index([operatorRunId], map: "pwm_operator_run_idx")
+}
+
+model PaperWorkspaceThreadEvent {
+  threadId      String
+  seq           Int
+  operatorRunId String?
+  eventType     String
+  payloadJson   Json
+  createdAt     DateTime                   @db.Timestamptz(6)
+  thread        PaperWorkspaceThread       @relation(fields: [threadId], references: [id], onDelete: Cascade, map: "pwte_thread_fkey")
+  operatorRun   PaperWorkspaceOperatorRun? @relation(fields: [operatorRunId], references: [id], onDelete: SetNull, map: "pwte_operator_run_fkey")
+
+  @@id([threadId, seq], map: "pwte_pkey")
+  @@index([operatorRunId], map: "pwte_operator_run_idx")
+}
+
+model PaperWorkspaceFileDiffSnapshot {
+  id              String                     @id(map: "pwfds_pkey")
+  workspaceId     String
+  operatorRunId   String?
+  relPath         String
+  beforeSha256    String?
+  afterSha256     String
+  unifiedDiffText String
+  capturedAt      DateTime                   @db.Timestamptz(6)
+  workspace       PaperWorkspace             @relation(fields: [workspaceId], references: [id], onDelete: Cascade, map: "pwfds_workspace_fkey")
+  operatorRun     PaperWorkspaceOperatorRun? @relation(fields: [operatorRunId], references: [id], onDelete: SetNull, map: "pwfds_operator_run_fkey")
+
+  @@index([workspaceId, capturedAt(sort: Desc)], map: "pwfds_workspace_captured_idx")
+  @@index([workspaceId, relPath, capturedAt(sort: Desc)], map: "pwfds_ws_path_captured_idx")
+  @@index([operatorRunId], map: "pwfds_operator_run_idx")
 }

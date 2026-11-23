@@ -1,0 +1,821 @@
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import type {
+  AdoptPaperWorkspaceRequest,
+  BranchPaperWorkspaceDirectionRequest,
+  CreatePaperWorkspaceRequest,
+  CreatePaperWorkspaceThreadRequest,
+  DeletePaperWorkspaceRequest,
+  PaperWorkspaceListItem,
+  PaperWorkspaceMaterialDiffResponse,
+  PaperWorkspaceMaterialEntry,
+  PaperWorkspaceProjection,
+  PaperWorkspaceRecord,
+  PaperWorkspaceThreadRecord,
+  PaperWorkspaceThreadSnapshot,
+  UpdatePaperWorkspaceRequest,
+  UpdatePaperWorkspaceThreadRequest,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
+import type {
+  CreateTitleCardRequest,
+  TitleCardDTO,
+  UpdateTitleCardRequest,
+} from '@paper-engineering-assistant/shared/research-lifecycle/title-card-management-contracts';
+import { AppError } from '../errors/app-error.js';
+import {
+  directoriesOverlap,
+  normalizeCanonicalDir,
+} from '../repositories/in-memory-paper-workspace-repository.js';
+import type { PaperWorkspaceRepository } from '../repositories/paper-workspace-repository.js';
+import type { ResearchLifecycleRepository } from '../repositories/research-lifecycle-repository.js';
+import type { PaperImplementationRepository } from '../repositories/paper-implementation.repository.js';
+import type { TopicSelectionV1cPaperProjectBridgeRepository } from '../repositories/topic-selection-v1c-paper-project-bridge.repository.js';
+import type { TopicSelectionV1bIntakeRepository } from '../repositories/topic-selection-v1b-intake.repository.js';
+import type { TopicSelectionV1bResearchSliceRepository } from '../repositories/topic-selection-v1b-research-slice.repository.js';
+import type { PaperWorkspaceProjectionService } from './paper-workspace-projection-service.js';
+
+export interface TitleCardManager {
+  createTitleCard(input: CreateTitleCardRequest): Promise<TitleCardDTO>;
+  getTitleCard(titleCardId: string): Promise<TitleCardDTO>;
+  updateTitleCard(titleCardId: string, input: UpdateTitleCardRequest): Promise<TitleCardDTO>;
+}
+
+export interface WorkspacePathGuard {
+  assertWorkspaceDirAllowed(workspaceDir: string): Promise<string>;
+  readWorkspaceFileSafe(workspaceDir: string, relPath: string): Promise<Buffer>;
+}
+
+export interface PaperWorkspaceServiceDeps {
+  workspaceRepo: PaperWorkspaceRepository;
+  projectionService: PaperWorkspaceProjectionService;
+  titleCardManager?: TitleCardManager;
+  researchLifecycleRepo?: ResearchLifecycleRepository;
+  bridgeRepo?: TopicSelectionV1cPaperProjectBridgeRepository;
+  piRepo?: PaperImplementationRepository;
+  v1bIntakeRepo?: TopicSelectionV1bIntakeRepository;
+  v1bSliceRepo?: TopicSelectionV1bResearchSliceRepository;
+  pathGuard?: WorkspacePathGuard;
+  restrictedDirs?: string[];
+  now?: () => string;
+}
+
+const DEFAULT_RESTRICTED_BASENAMES = new Set(['.git', 'node_modules', 'runtime']);
+
+function sha256Hex(buffer: Buffer): string {
+  return crypto.createHash('sha256').update(buffer).digest('hex');
+}
+
+function validateSafeRelativePath(relPath: string): string {
+  const normalized = path.posix.normalize(relPath.replace(/\\/g, '/')).replace(/^\/+/, '');
+  if (
+    normalized.length === 0
+    || normalized === '.'
+    || normalized === '..'
+    || normalized.startsWith('../')
+    || path.isAbsolute(relPath)
+  ) {
+    throw new AppError(400, 'INVALID_PAYLOAD', `Invalid workspace relative path: "${relPath}".`);
+  }
+  return normalized;
+}
+
+export class PaperWorkspaceService {
+  private readonly now: () => string;
+
+  constructor(private readonly deps: PaperWorkspaceServiceDeps) {
+    this.now = deps.now ?? (() => new Date().toISOString());
+  }
+
+  private async validateAndPrepareWorkspaceDir(rawDir: string): Promise<string> {
+    if (typeof rawDir !== 'string' || rawDir.trim().length === 0) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'workspace_dir must be a non-empty absolute path.');
+    }
+    if (!path.isAbsolute(rawDir.trim())) {
+      throw new AppError(400, 'INVALID_PAYLOAD', `workspace_dir must be an absolute path: "${rawDir}".`);
+    }
+
+    const canonical = normalizeCanonicalDir(rawDir.trim());
+    const parsed = path.parse(canonical);
+    if (canonical === parsed.root) {
+      throw new AppError(
+        400,
+        'WORKSPACE_DIR_RESTRICTED',
+        'Filesystem root directory cannot be used as a paper workspace directory.',
+      );
+    }
+
+    for (const restricted of this.deps.restrictedDirs ?? []) {
+      if (directoriesOverlap(restricted, canonical)) {
+        throw new AppError(
+          403,
+          'WORKSPACE_DIR_RESTRICTED',
+          `Workspace directory "${canonical}" overlaps a restricted system or runtime directory.`,
+          { restricted_dir: restricted },
+        );
+      }
+    }
+
+    const verifiedDir = this.deps.pathGuard
+      ? await this.deps.pathGuard.assertWorkspaceDirAllowed(canonical)
+      : canonical;
+
+    await fs.mkdir(verifiedDir, { recursive: true });
+    return normalizeCanonicalDir(verifiedDir);
+  }
+
+  async createWorkspace(input: CreatePaperWorkspaceRequest): Promise<{
+    workspace: PaperWorkspaceRecord;
+    thread: PaperWorkspaceThreadRecord;
+    projection: PaperWorkspaceProjection;
+  }> {
+    const displayTitle = input.display_title.trim();
+    if (displayTitle.length === 0) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'display_title cannot be empty.');
+    }
+
+    const workspaceDir = await this.validateAndPrepareWorkspaceDir(input.workspace_dir);
+    const now = this.now();
+
+    let titleCardId: string | null = null;
+    if (this.deps.titleCardManager) {
+      const brief = (input.brief ?? input.research_question ?? displayTitle).trim();
+      const createdCard = await this.deps.titleCardManager.createTitleCard({
+        working_title: displayTitle,
+        brief: brief.length > 0 ? brief : displayTitle,
+        status: 'active',
+      });
+      titleCardId = createdCard.title_card_id;
+    }
+
+    const workspaceId = `pw_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    const threadId = `pwt_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    const defaultProvider = input.default_provider ?? 'codex';
+    const defaultAutonomyMode = input.default_autonomy_mode ?? 'stop_at_human_gates';
+
+    const workspace = await this.deps.workspaceRepo.createWorkspace({
+      id: workspaceId,
+      display_title: displayTitle,
+      workspace_dir: workspaceDir,
+      shelf_status: 'active',
+      lineage_kind: 'topic_card',
+      title_card_id: titleCardId,
+      literature_topic_id: input.literature_topic_id ?? null,
+      default_provider: defaultProvider,
+      default_autonomy_mode: defaultAutonomyMode,
+      last_active_thread_id: threadId,
+      now,
+    });
+
+    const thread = await this.deps.workspaceRepo.createThread({
+      id: threadId,
+      workspace_id: workspace.id,
+      title: input.initial_thread_title?.trim() || '研究方向与问题收敛',
+      provider: defaultProvider,
+      autonomy_mode: defaultAutonomyMode,
+      now,
+    });
+
+    const projection = await this.deps.projectionService.projectWorkspace(workspace);
+    return { workspace, thread, projection };
+  }
+
+  /**
+   * Idempotent adoption of existing domain records (TitleCard, acceptedBridge, or legacy PaperProject).
+   */
+  async adoptWorkspace(input: AdoptPaperWorkspaceRequest): Promise<{
+    workspace: PaperWorkspaceRecord;
+    threads: PaperWorkspaceThreadRecord[];
+    adopted_existing: boolean;
+    waiting_run_disambiguation_required: boolean;
+    candidate_waiting_workflow_run_ids: string[];
+    projection: PaperWorkspaceProjection;
+  }> {
+    const hasBridge = Boolean(input.accepted_bridge_id);
+    const hasPaperProject = Boolean(input.paper_project_id);
+    const hasTitleCard = Boolean(input.title_card_id);
+
+    if (!hasBridge && !hasPaperProject && !hasTitleCard) {
+      throw new AppError(
+        400,
+        'INVALID_PAYLOAD',
+        'adoptWorkspace requires at least one of title_card_id, accepted_bridge_id, or paper_project_id.',
+      );
+    }
+
+    // Check idempotent existing adoption first
+    let existing: PaperWorkspaceRecord | null = null;
+    if (input.accepted_bridge_id) {
+      existing = await this.deps.workspaceRepo.findWorkspaceByAcceptedBridgeId(
+        input.accepted_bridge_id,
+      );
+    } else if (input.paper_project_id && !hasTitleCard) {
+      existing = await this.deps.workspaceRepo.findWorkspaceByPaperProjectId(
+        input.paper_project_id,
+      );
+    } else if (input.title_card_id && !hasPaperProject) {
+      existing = await this.deps.workspaceRepo.findTopicCardWorkspace(input.title_card_id);
+    }
+
+    if (existing) {
+      const threads = await this.deps.workspaceRepo.listThreadsByWorkspace(existing.id);
+      const projection = await this.deps.projectionService.projectWorkspace(existing);
+      return {
+        workspace: existing,
+        threads,
+        adopted_existing: true,
+        waiting_run_disambiguation_required: false,
+        candidate_waiting_workflow_run_ids: [],
+        projection,
+      };
+    }
+
+    const workspaceDir = await this.validateAndPrepareWorkspaceDir(input.workspace_dir);
+    const now = this.now();
+    const defaultProvider = input.default_provider ?? 'codex';
+    const defaultAutonomyMode = input.default_autonomy_mode ?? 'stop_at_human_gates';
+    const workspaceId = `pw_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    const threadId = `pwt_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+
+    let lineageKind: PaperWorkspaceRecord['lineage_kind'];
+    let displayTitle = input.display_title?.trim() ?? '';
+    let shelfStatus: PaperWorkspaceRecord['shelf_status'] = 'active';
+    let titleCardId: string | null = input.title_card_id ?? null;
+    let acceptedBridgeId: string | null = null;
+    let paperProjectId: string | null = null;
+    let implementationProjectId: string | null = null;
+    let adoptedWaitingWorkflowRunId: string | null = input.adopted_waiting_workflow_run_id ?? null;
+    const candidateWaitingRunIds: string[] = [];
+    let waitingRunDisambiguationRequired = false;
+
+    if (input.accepted_bridge_id) {
+      lineageKind = 'promoted_bridge';
+      acceptedBridgeId = input.accepted_bridge_id;
+      const bridge = this.deps.bridgeRepo
+        ? await this.deps.bridgeRepo.findBridgeById(input.accepted_bridge_id)
+        : null;
+      if (this.deps.bridgeRepo && !bridge) {
+        throw new AppError(
+          404,
+          'NOT_FOUND',
+          `TopicSelectionPaperProjectBridge "${input.accepted_bridge_id}" not found.`,
+        );
+      }
+      if (bridge) {
+        titleCardId = bridge.title_card_id;
+        paperProjectId = bridge.target_paper_project_ref?.ref_id ?? null;
+      }
+      if (this.deps.piRepo) {
+        const piProject = await this.deps.piRepo
+          .findProjectByBridgeId(input.accepted_bridge_id)
+          .catch(() => null);
+        if (piProject) {
+          implementationProjectId = piProject.implementation_project_id;
+          if (!paperProjectId && piProject.target_paper_project_ref?.ref_id) {
+            paperProjectId = piProject.target_paper_project_ref.ref_id;
+          }
+        }
+      }
+      if (!displayTitle && titleCardId && this.deps.titleCardManager) {
+        const card = await this.deps.titleCardManager.getTitleCard(titleCardId).catch(() => null);
+        if (card) displayTitle = card.working_title;
+      }
+      if (!displayTitle) {
+        displayTitle = `晋升论文 ${acceptedBridgeId.slice(0, 8)}`;
+      }
+    } else if (input.paper_project_id) {
+      lineageKind = 'legacy_direct_paper_project';
+      paperProjectId = input.paper_project_id;
+      const project = this.deps.researchLifecycleRepo
+        ? await this.deps.researchLifecycleRepo.findPaperById(input.paper_project_id)
+        : null;
+      if (this.deps.researchLifecycleRepo && !project) {
+        throw new AppError(404, 'NOT_FOUND', `PaperProject "${input.paper_project_id}" not found.`);
+      }
+      if (project) {
+        titleCardId = project.titleCardId || titleCardId;
+        if (!displayTitle) displayTitle = project.title;
+      }
+      if (!displayTitle) {
+        displayTitle = `存量论文 ${paperProjectId.slice(0, 8)}`;
+      }
+    } else {
+      lineageKind = 'topic_card';
+      titleCardId = input.title_card_id!;
+      const card = this.deps.titleCardManager
+        ? await this.deps.titleCardManager.getTitleCard(titleCardId)
+        : null;
+      if (card) {
+        if (!displayTitle) displayTitle = card.working_title;
+        if (card.research_rejection != null) {
+          shelfStatus = 'rejected';
+        } else if (card.status === 'parked') {
+          shelfStatus = 'parked';
+        }
+      }
+      if (!displayTitle) {
+        displayTitle = `选题 ${titleCardId.slice(0, 8)}`;
+      }
+
+      // Discover waiting v1b workflow_run_id if not explicitly provided
+      if (!adoptedWaitingWorkflowRunId && titleCardId) {
+        const runIds = new Set<string>();
+        const [intakes, optionSets] = await Promise.all([
+          this.deps.v1bIntakeRepo?.listIntakeSnapshotsByTitleCardId(titleCardId).catch(() => []) ?? [],
+          this.deps.v1bSliceRepo?.listOptionSetsByTitleCardId(titleCardId).catch(() => []) ?? [],
+        ]);
+        for (const intake of intakes) {
+          if (intake.workflow_run_id) runIds.add(intake.workflow_run_id);
+        }
+        for (const optSet of optionSets) {
+          if (optSet.workflow_run_id) runIds.add(optSet.workflow_run_id);
+        }
+        const candidates = Array.from(runIds);
+        if (candidates.length === 1) {
+          adoptedWaitingWorkflowRunId = candidates[0];
+        } else if (candidates.length > 1) {
+          waitingRunDisambiguationRequired = true;
+          candidateWaitingRunIds.push(...candidates);
+        }
+      }
+    }
+
+    const workspace = await this.deps.workspaceRepo.createWorkspace({
+      id: workspaceId,
+      display_title: displayTitle,
+      workspace_dir: workspaceDir,
+      shelf_status: shelfStatus,
+      lineage_kind: lineageKind,
+      title_card_id: titleCardId,
+      literature_topic_id: input.literature_topic_id ?? null,
+      accepted_bridge_id: acceptedBridgeId,
+      paper_project_id: paperProjectId,
+      implementation_project_id: implementationProjectId,
+      adopted_waiting_workflow_run_id: adoptedWaitingWorkflowRunId,
+      default_provider: defaultProvider,
+      default_autonomy_mode: defaultAutonomyMode,
+      last_active_thread_id: threadId,
+      now,
+    });
+
+    const thread = await this.deps.workspaceRepo.createThread({
+      id: threadId,
+      workspace_id: workspace.id,
+      title: '主研究会话',
+      provider: defaultProvider,
+      autonomy_mode: defaultAutonomyMode,
+      now,
+    });
+
+    const projection = await this.deps.projectionService.projectWorkspace(workspace);
+    return {
+      workspace,
+      threads: [thread],
+      adopted_existing: false,
+      waiting_run_disambiguation_required: waitingRunDisambiguationRequired,
+      candidate_waiting_workflow_run_ids: candidateWaitingRunIds,
+      projection,
+    };
+  }
+
+  async listWorkspaces(
+    options: { includeArchived?: boolean } = {},
+  ): Promise<PaperWorkspaceListItem[]> {
+    const workspaces = await this.deps.workspaceRepo.listWorkspaces(options);
+    return Promise.all(
+      workspaces.map(async (workspace) => {
+        const [threads, projection, ambiguous] = await Promise.all([
+          this.deps.workspaceRepo.listThreadsByWorkspace(workspace.id),
+          this.deps.projectionService.projectWorkspace(workspace),
+          this.deps.workspaceRepo.listCommandLedgersByWorkspace(workspace.id, {
+            claimStatuses: ['ambiguous'],
+          }),
+        ]);
+        return {
+          workspace,
+          threads,
+          stage_badge: projection.current_stage_label,
+          has_pending_human_gate: projection.active_gate.gate_kind !== 'none',
+          has_ambiguous_command: ambiguous.length > 0,
+          delete_eligibility: projection.delete_eligibility,
+        };
+      }),
+    );
+  }
+
+  async getWorkspace(workspaceId: string): Promise<{
+    workspace: PaperWorkspaceRecord;
+    threads: PaperWorkspaceThreadRecord[];
+    projection: PaperWorkspaceProjection;
+  }> {
+    const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
+    if (!workspace) {
+      throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
+    }
+    const [threads, projection] = await Promise.all([
+      this.deps.workspaceRepo.listThreadsByWorkspace(workspace.id),
+      this.deps.projectionService.projectWorkspace(workspace),
+    ]);
+    return { workspace, threads, projection };
+  }
+
+  async getProjection(workspaceId: string): Promise<PaperWorkspaceProjection> {
+    const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
+    if (!workspace) {
+      throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
+    }
+    return this.deps.projectionService.projectWorkspace(workspace);
+  }
+
+  /**
+   * D12 per-paper status management:
+   * - Rename syncs TitleCard.working_title + PaperWorkspace.displayTitle.
+   * - Park / reactivate delegates to TitleCard.status ('active' <-> 'parked') while protecting rejected audit records.
+   * - Archive-hide sets/clears PaperWorkspace.archivedAt without erasing any audit/cost lineage.
+   */
+  async updateWorkspace(
+    workspaceId: string,
+    input: UpdatePaperWorkspaceRequest,
+  ): Promise<PaperWorkspaceRecord> {
+    const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
+    if (!workspace) {
+      throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
+    }
+
+    const now = this.now();
+    const nextTitle = input.display_title !== undefined ? input.display_title.trim() : undefined;
+    if (nextTitle !== undefined && nextTitle.length === 0) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'display_title cannot be empty.');
+    }
+
+    let existingCard: TitleCardDTO | null = null;
+    if (workspace.title_card_id && this.deps.titleCardManager) {
+      existingCard = await this.deps.titleCardManager
+        .getTitleCard(workspace.title_card_id)
+        .catch(() => null);
+    }
+
+    if (
+      input.shelf_status !== undefined
+      && (workspace.shelf_status === 'rejected' || existingCard?.research_rejection != null)
+    ) {
+      throw new AppError(
+        409,
+        'VERSION_CONFLICT',
+        'A research-rejected paper cannot overwrite its rejection status. Use branch-new-direction or archive-hide instead.',
+      );
+    }
+
+    if (workspace.title_card_id && this.deps.titleCardManager) {
+      const cardPatch: UpdateTitleCardRequest = {};
+      if (nextTitle !== undefined) {
+        cardPatch.working_title = nextTitle;
+      }
+      if (input.shelf_status === 'active' || input.shelf_status === 'parked') {
+        cardPatch.status = input.shelf_status;
+      }
+      if (Object.keys(cardPatch).length > 0) {
+        await this.deps.titleCardManager.updateTitleCard(workspace.title_card_id, cardPatch);
+      }
+    }
+
+    const archivedAt =
+      input.archived === undefined
+        ? undefined
+        : input.archived
+          ? now
+          : null;
+
+    return this.deps.workspaceRepo.updateWorkspace(workspaceId, {
+      display_title: nextTitle,
+      shelf_status: input.shelf_status,
+      archived_at: archivedAt,
+      default_provider: input.default_provider,
+      default_autonomy_mode: input.default_autonomy_mode,
+      last_active_thread_id: input.last_active_thread_id,
+      adopted_waiting_workflow_run_id: input.adopted_waiting_workflow_run_id,
+      now,
+    });
+  }
+
+  /**
+   * D12 layered guarded deletion:
+   * Refuses physical deletion with 409 if the paper has ANY experiment runs/work orders,
+   * execution authorizations/reservations, writing deliveries, or research_rejection audit record.
+   */
+  async deleteWorkspace(
+    workspaceId: string,
+    input: DeletePaperWorkspaceRequest,
+  ): Promise<{ deleted_workspace_id: string }> {
+    if (input.confirm_delete !== true) {
+      throw new AppError(
+        400,
+        'INVALID_PAYLOAD',
+        'Deleting a paper workspace requires explicit confirm_delete: true.',
+      );
+    }
+    const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
+    if (!workspace) {
+      throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
+    }
+
+    const eligibility = await this.deps.projectionService.evaluateDeleteEligibility(workspace);
+    if (!eligibility.can_delete) {
+      throw new AppError(
+        409,
+        'WORKSPACE_DELETE_FORBIDDEN_AUDIT_RETAINED',
+        '该论文包含受保护的实验、授权/费用、写作交付或研究拒绝记录，禁止物理删除；请使用「归档隐藏」以保留完整溯源。',
+        {
+          blocked_reason_codes: eligibility.blocked_reason_codes,
+          recommended_action: 'archive_hide',
+        },
+      );
+    }
+
+    await this.deps.workspaceRepo.deleteWorkspace(workspaceId);
+    return { deleted_workspace_id: workspaceId };
+  }
+
+  /**
+   * D12: Creates a fresh paper workspace & title card inspired by an existing (e.g. rejected) paper,
+   * preserving the original rejection audit record completely untouched.
+   */
+  async branchNewDirection(
+    sourceWorkspaceId: string,
+    input: BranchPaperWorkspaceDirectionRequest,
+  ): Promise<{
+    source_workspace_id: string;
+    workspace: PaperWorkspaceRecord;
+    thread: PaperWorkspaceThreadRecord;
+    projection: PaperWorkspaceProjection;
+  }> {
+    const source = await this.deps.workspaceRepo.findWorkspaceById(sourceWorkspaceId);
+    if (!source) {
+      throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${sourceWorkspaceId}" not found.`);
+    }
+    const created = await this.createWorkspace({
+      display_title: input.display_title,
+      workspace_dir: input.workspace_dir,
+      brief:
+        input.brief
+        ?? input.research_question
+        ?? `基于「${source.display_title}」另起的新研究方向`,
+      literature_topic_id: source.literature_topic_id,
+      default_provider: source.default_provider,
+      default_autonomy_mode: source.default_autonomy_mode,
+      initial_thread_title: '新研究方向探索',
+    });
+    return {
+      source_workspace_id: sourceWorkspaceId,
+      ...created,
+    };
+  }
+
+  async listThreads(
+    workspaceId: string,
+    options?: { includeArchived?: boolean },
+  ): Promise<PaperWorkspaceThreadRecord[]> {
+    const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
+    if (!workspace) {
+      throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
+    }
+    return this.deps.workspaceRepo.listThreadsByWorkspace(workspaceId, options);
+  }
+
+  async createThread(
+    workspaceId: string,
+    input: CreatePaperWorkspaceThreadRequest,
+  ): Promise<PaperWorkspaceThreadRecord> {
+    const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
+    if (!workspace) {
+      throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
+    }
+    const now = this.now();
+    const threadId = `pwt_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    const thread = await this.deps.workspaceRepo.createThread({
+      id: threadId,
+      workspace_id: workspaceId,
+      title: input.title?.trim() || '新研究对话',
+      provider: input.provider ?? workspace.default_provider,
+      autonomy_mode: input.autonomy_mode ?? workspace.default_autonomy_mode,
+      now,
+    });
+    await this.deps.workspaceRepo.updateWorkspace(workspaceId, {
+      last_active_thread_id: thread.id,
+      now,
+    });
+    return thread;
+  }
+
+  async updateThread(
+    workspaceId: string,
+    threadId: string,
+    input: UpdatePaperWorkspaceThreadRequest,
+  ): Promise<PaperWorkspaceThreadRecord> {
+    const thread = await this.deps.workspaceRepo.findThreadById(threadId);
+    if (!thread || thread.workspace_id !== workspaceId) {
+      throw new AppError(404, 'NOT_FOUND', `Thread "${threadId}" not found in workspace.`);
+    }
+    const nextTitle = input.title !== undefined ? input.title.trim() : undefined;
+    if (nextTitle !== undefined && nextTitle.length === 0) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'Thread title cannot be empty.');
+    }
+    return this.deps.workspaceRepo.updateThread(threadId, {
+      title: nextTitle,
+      provider: input.provider,
+      autonomy_mode: input.autonomy_mode,
+      thread_status: input.archived ? 'archived' : undefined,
+      now: this.now(),
+    });
+  }
+
+  async getThreadSnapshot(
+    workspaceId: string,
+    threadId: string,
+  ): Promise<PaperWorkspaceThreadSnapshot> {
+    const snapshot = await this.deps.workspaceRepo.getThreadSnapshotConsistent(
+      workspaceId,
+      threadId,
+    );
+    if (!snapshot) {
+      throw new AppError(
+        404,
+        'NOT_FOUND',
+        `Thread "${threadId}" not found in workspace "${workspaceId}".`,
+      );
+    }
+    return snapshot;
+  }
+
+  async listMaterials(workspaceId: string): Promise<{
+    workspace_id: string;
+    workspace_dir: string;
+    entries: PaperWorkspaceMaterialEntry[];
+  }> {
+    const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
+    if (!workspace) {
+      throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
+    }
+
+    const snapshots = await this.deps.workspaceRepo.listFileDiffSnapshotsByWorkspace(workspaceId);
+    const latestDiffByPath = new Map<string, (typeof snapshots)[number]>();
+    for (const snap of snapshots) {
+      if (!latestDiffByPath.has(snap.rel_path)) {
+        latestDiffByPath.set(snap.rel_path, snap);
+      }
+    }
+
+    const entries: PaperWorkspaceMaterialEntry[] = [];
+    const rootDir = normalizeCanonicalDir(workspace.workspace_dir);
+
+    const walk = async (currentDir: string, prefix: string, depth: number): Promise<void> => {
+      if (depth > 4 || entries.length >= 200) {
+        return;
+      }
+      let dirEntries;
+      try {
+        dirEntries = await fs.readdir(currentDir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+
+      for (const dirent of dirEntries) {
+        if (entries.length >= 200) break;
+        if (dirent.isSymbolicLink()) continue;
+        if (DEFAULT_RESTRICTED_BASENAMES.has(dirent.name) || dirent.name.startsWith('.')) {
+          continue;
+        }
+        const relPath = prefix ? `${prefix}/${dirent.name}` : dirent.name;
+        const fullPath = path.join(currentDir, dirent.name);
+        if (dirent.isDirectory()) {
+          await walk(fullPath, relPath, depth + 1);
+        } else if (dirent.isFile()) {
+          const stat = await fs.stat(fullPath).catch(() => null);
+          if (!stat) continue;
+          const diffSnap = latestDiffByPath.get(relPath) ?? null;
+          let currentSha: string | null = null;
+          if (stat.size <= 2 * 1024 * 1024) {
+            const buf = this.deps.pathGuard
+              ? await this.deps.pathGuard.readWorkspaceFileSafe(rootDir, relPath).catch(() => null)
+              : await fs.readFile(fullPath).catch(() => null);
+            if (buf) currentSha = sha256Hex(buf);
+          }
+          const staleExternal =
+            diffSnap !== null && currentSha !== null && currentSha !== diffSnap.after_sha256;
+          entries.push({
+            rel_path: relPath,
+            kind: 'file',
+            size_bytes: stat.size,
+            sha256: currentSha,
+            modified_at: stat.mtime.toISOString(),
+            has_diff_snapshot: diffSnap !== null,
+            diff_stale_external_edit: staleExternal,
+            latest_diff_id: diffSnap?.id ?? null,
+          });
+        }
+      }
+    };
+
+    await walk(rootDir, '', 0);
+    entries.sort((a, b) => a.rel_path.localeCompare(b.rel_path));
+    return {
+      workspace_id: workspace.id,
+      workspace_dir: workspace.workspace_dir,
+      entries,
+    };
+  }
+
+  async getMaterialDiff(
+    workspaceId: string,
+    rawRelPath: string,
+  ): Promise<PaperWorkspaceMaterialDiffResponse> {
+    const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
+    if (!workspace) {
+      throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
+    }
+    const relPath = validateSafeRelativePath(rawRelPath);
+    const snapshot = await this.deps.workspaceRepo.findLatestFileDiffSnapshot(workspaceId, relPath);
+
+    const rootDir = normalizeCanonicalDir(workspace.workspace_dir);
+    const absPath = path.resolve(rootDir, relPath);
+    if (path.relative(rootDir, absPath).startsWith('..')) {
+      throw new AppError(403, 'FORBIDDEN', 'Path escapes workspace root.');
+    }
+
+    let currentSha256: string | null = null;
+    try {
+      const content = this.deps.pathGuard
+        ? await this.deps.pathGuard.readWorkspaceFileSafe(rootDir, relPath)
+        : await fs.readFile(absPath);
+      currentSha256 = sha256Hex(content);
+    } catch {
+      currentSha256 = null;
+    }
+
+    const staleExternalEdit =
+      snapshot !== null && currentSha256 !== snapshot.after_sha256;
+
+    return {
+      workspace_id: workspace.id,
+      rel_path: relPath,
+      snapshot,
+      current_sha256: currentSha256,
+      stale_external_edit: staleExternalEdit,
+      stale_reason: staleExternalEdit
+        ? '文件已被外部修改，Diff 已过期（磁盘当前内容哈希与快照基线不一致）。'
+        : null,
+    };
+  }
+
+  /**
+   * Startup orphan recovery (runs after acquiring single-writer lease and before opening HTTP):
+   * - Any orphaned claimed CommandLedger transitions to 'ambiguous' (fail-closed) unless verified complete.
+   * - Any running OperatorRun transitions to 'interrupted_ambiguous' (if ambiguous commands exist) or 'interrupted_recoverable'.
+   */
+  async reconcileOrphanedOnStartup(): Promise<{
+    ambiguous_commands_marked: number;
+    interrupted_runs_marked: number;
+  }> {
+    const now = this.now();
+    const orphanedCommands = await this.deps.workspaceRepo.listClaimedOrphanedCommands();
+    const ambiguousRunIds = new Set<string>();
+
+    for (const cmd of orphanedCommands) {
+      await this.deps.workspaceRepo.updateCommandLedger(cmd.id, {
+        expected_current_status: 'claimed',
+        claim_status: 'ambiguous',
+        now,
+      });
+      ambiguousRunIds.add(cmd.operator_run_id);
+    }
+
+    const runningRuns = await this.deps.workspaceRepo.listRunningOperatorRuns();
+    for (const run of runningRuns) {
+      const nextStatus = ambiguousRunIds.has(run.id)
+        ? 'interrupted_ambiguous'
+        : 'interrupted_recoverable';
+      await this.deps.workspaceRepo.updateOperatorRun(run.id, {
+        run_status: nextStatus,
+        error_code:
+          nextStatus === 'interrupted_ambiguous'
+            ? 'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED'
+            : 'OPERATOR_RUN_INTERRUPTED',
+        error_message:
+          nextStatus === 'interrupted_ambiguous'
+            ? '后端重启前存在未结算的高影响命令，需要人工核对后和解。'
+            : '后端重启中断了进行中的对话回合，可从已保存检查点安全继续。',
+        ended_at: now,
+        now,
+      });
+      await this.deps.workspaceRepo.updateThread(run.thread_id, {
+        thread_status: nextStatus,
+        now,
+      });
+    }
+
+    return {
+      ambiguous_commands_marked: orphanedCommands.length,
+      interrupted_runs_marked: runningRuns.length,
+    };
+  }
+}

@@ -1,0 +1,456 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { Prisma, type PrismaClient } from '@prisma/client';
+import { Client as PgClient } from 'pg';
+import { AppError } from '../../errors/app-error.js';
+
+/**
+ * Explicit int4 PostgreSQL advisory lock namespaces and keys.
+ * Strict global lock ordering:
+ *   OS file locks -> WRITER_COMMIT_FENCE -> PaperWorkspaceWriterLease FOR SHARE
+ *   -> WORKSPACE_DIR_REG_LOCK / CHECKPOINT_OBJECTION_LOCK / LITERATURE_ASSET_GEN_LOCK
+ *   -> business row locks.
+ */
+export const WRITER_SESSION_LOCK_NS = 158001;
+export const WRITER_SESSION_LOCK_ID = 1;
+export const WRITER_COMMIT_FENCE_NS = 158001;
+export const WRITER_COMMIT_FENCE_ID = 2;
+export const WORKSPACE_DIR_REG_LOCK_NS = 158001;
+export const WORKSPACE_DIR_REG_LOCK_ID = 3;
+export const CHECKPOINT_OBJECTION_LOCK_NS = 158001;
+export const LITERATURE_ASSET_GEN_LOCK_NS = 158002;
+
+export interface WriterFenceTransactionContext {
+  tx: Prisma.TransactionClient;
+  fenced: boolean;
+  writerEpoch: bigint | null;
+}
+
+const activeTxStorage = new AsyncLocalStorage<WriterFenceTransactionContext>();
+
+export interface WriterLeaseManager {
+  readonly mode: 'postgres' | 'memory';
+  readonly signal: AbortSignal;
+  getWriterEpoch(): bigint | null;
+  isActive(): boolean;
+  acquireOrFailFast(): Promise<bigint>;
+  assertHealthy(): void;
+  onLeaseLost(listener: (error: AppError) => void): () => void;
+  release(): Promise<void>;
+}
+
+let activeWriterLeaseManager: WriterLeaseManager | null = null;
+
+export function setActiveWriterLeaseManager(manager: WriterLeaseManager | null): void {
+  activeWriterLeaseManager = manager;
+}
+
+export function getActiveWriterLeaseManager(): WriterLeaseManager | null {
+  return activeWriterLeaseManager;
+}
+
+function createLeaseLostError(reason: string, details?: Record<string, unknown>): AppError {
+  return new AppError(
+    503,
+    'WORKSPACE_WRITER_LEASE_LOST',
+    `Workspace single-writer database lease lost: ${reason}`,
+    details,
+  );
+}
+
+export function isPostgresSerializationConflict(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+    return true;
+  }
+  if (typeof error === 'object' && error !== null) {
+    const maybeCode = (error as { code?: unknown }).code;
+    if (maybeCode === '40001' || maybeCode === 'P2034') {
+      return true;
+    }
+    const metaCode = (error as { meta?: { code?: unknown } }).meta?.code;
+    if (metaCode === '40001') {
+      return true;
+    }
+    const message = (error as { message?: unknown }).message;
+    if (typeof message === 'string' && message.includes('40001')) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export interface PostgresWriterLeaseOptions {
+  connectionString: string;
+  prisma: PrismaClient;
+  keepaliveIntervalMs?: number;
+}
+
+/**
+ * Single-writer per PostgreSQL database lease manager backed by a dedicated
+ * non-reconnecting pg.Client session advisory lock and monotonic PaperWorkspaceWriterLease.writerEpoch.
+ */
+export class PostgresWriterLeaseManager implements WriterLeaseManager {
+  readonly mode = 'postgres' as const;
+  private readonly abortController = new AbortController();
+  private readonly listeners = new Set<(error: AppError) => void>();
+  private pgClient: PgClient | null = null;
+  private keepaliveTimer: NodeJS.Timeout | null = null;
+  private writerEpoch: bigint | null = null;
+  private releasing = false;
+  private acquired = false;
+
+  constructor(private readonly options: PostgresWriterLeaseOptions) {}
+
+  get signal(): AbortSignal {
+    return this.abortController.signal;
+  }
+
+  getWriterEpoch(): bigint | null {
+    return this.writerEpoch;
+  }
+
+  isActive(): boolean {
+    return this.acquired && !this.abortController.signal.aborted;
+  }
+
+  onLeaseLost(listener: (error: AppError) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  assertHealthy(): void {
+    if (this.abortController.signal.aborted) {
+      const reason = this.abortController.signal.reason;
+      throw reason instanceof AppError
+        ? reason
+        : createLeaseLostError('writer lease signal aborted');
+    }
+    if (!this.acquired || this.writerEpoch === null) {
+      throw createLeaseLostError('writer lease has not been acquired');
+    }
+  }
+
+  async acquireOrFailFast(): Promise<bigint> {
+    if (this.acquired && this.writerEpoch !== null && !this.abortController.signal.aborted) {
+      return this.writerEpoch;
+    }
+
+    const client = new PgClient({
+      connectionString: this.options.connectionString,
+      keepAlive: true,
+      application_name: 'my-researcher-writer-lease',
+    });
+
+    await client.connect();
+
+    const lockRes = await client.query<{ acquired: boolean }>(
+      'SELECT pg_try_advisory_lock($1::int4, $2::int4) AS acquired',
+      [WRITER_SESSION_LOCK_NS, WRITER_SESSION_LOCK_ID],
+    );
+    const gotLock = lockRes.rows[0]?.acquired === true;
+    if (!gotLock) {
+      await client.end().catch(() => {});
+      throw new AppError(
+        409,
+        'WORKSPACE_DB_WRITER_ALREADY_ACTIVE',
+        'Another My-Researcher backend process currently holds the active writer lease for this PostgreSQL database.',
+        {
+          lock_ns: WRITER_SESSION_LOCK_NS,
+          lock_id: WRITER_SESSION_LOCK_ID,
+        },
+      );
+    }
+
+    this.pgClient = client;
+    client.on('error', (err) => {
+      this.handleUnexpectedLoss(`dedicated lease client error: ${err.message}`);
+    });
+    client.on('end', () => {
+      if (!this.releasing) {
+        this.handleUnexpectedLoss('dedicated lease client connection closed unexpectedly');
+      }
+    });
+
+    try {
+      const nextEpoch = await this.options.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT pg_advisory_xact_lock(${WRITER_COMMIT_FENCE_NS}::int4, ${WRITER_COMMIT_FENCE_ID}::int4)::text`;
+        const rows = await tx.$queryRaw<Array<{ writerEpoch: bigint }>>`
+          INSERT INTO "PaperWorkspaceWriterLease" ("id", "writerEpoch", "updatedAt")
+          VALUES ('singleton', 1, NOW())
+          ON CONFLICT ("id") DO UPDATE
+          SET "writerEpoch" = "PaperWorkspaceWriterLease"."writerEpoch" + 1,
+              "updatedAt" = NOW()
+          RETURNING "writerEpoch"
+        `;
+        const epochValue = rows[0]?.writerEpoch;
+        if (epochValue === undefined || epochValue === null) {
+          throw new Error('Failed to increment PaperWorkspaceWriterLease.writerEpoch');
+        }
+        return BigInt(epochValue);
+      });
+
+      this.writerEpoch = nextEpoch;
+      this.acquired = true;
+      this.startKeepalive();
+      return nextEpoch;
+    } catch (error) {
+      this.releasing = true;
+      await client.end().catch(() => {});
+      this.pgClient = null;
+      this.releasing = false;
+      throw error;
+    }
+  }
+
+  async release(): Promise<void> {
+    this.releasing = true;
+    if (this.keepaliveTimer) {
+      clearInterval(this.keepaliveTimer);
+      this.keepaliveTimer = null;
+    }
+    const client = this.pgClient;
+    this.pgClient = null;
+    this.acquired = false;
+    if (client) {
+      await client
+        .query('SELECT pg_advisory_unlock($1::int4, $2::int4)', [
+          WRITER_SESSION_LOCK_NS,
+          WRITER_SESSION_LOCK_ID,
+        ])
+        .catch(() => {});
+      await client.end().catch(() => {});
+    }
+  }
+
+  /**
+   * Test/diagnostic helper to simulate an abrupt lease drop without releasing gracefully.
+   */
+  forceSimulateLeaseLoss(reason = 'simulated lease disconnect'): void {
+    this.handleUnexpectedLoss(reason);
+  }
+
+  private startKeepalive(): void {
+    const intervalMs = this.options.keepaliveIntervalMs ?? 5_000;
+    if (intervalMs <= 0) {
+      return;
+    }
+    this.keepaliveTimer = setInterval(() => {
+      if (!this.pgClient || this.releasing || this.abortController.signal.aborted) {
+        return;
+      }
+      void this.pgClient.query('SELECT 1').catch((err: Error) => {
+        this.handleUnexpectedLoss(`lease keepalive failed: ${err.message}`);
+      });
+    }, intervalMs);
+    this.keepaliveTimer.unref();
+  }
+
+  private handleUnexpectedLoss(reason: string): void {
+    if (this.releasing || this.abortController.signal.aborted) {
+      return;
+    }
+    if (this.keepaliveTimer) {
+      clearInterval(this.keepaliveTimer);
+      this.keepaliveTimer = null;
+    }
+    this.acquired = false;
+    const error = createLeaseLostError(reason, {
+      writer_epoch: this.writerEpoch?.toString() ?? null,
+    });
+    this.abortController.abort(error);
+    for (const listener of this.listeners) {
+      try {
+        listener(error);
+      } catch {
+        // Ignore listener errors during fail-closed shutdown
+      }
+    }
+  }
+}
+
+/**
+ * In-memory equivalent of PostgresWriterLeaseManager for unit/integration test runs.
+ */
+export class InMemoryWriterLeaseManager implements WriterLeaseManager {
+  readonly mode = 'memory' as const;
+  private readonly abortController = new AbortController();
+  private readonly listeners = new Set<(error: AppError) => void>();
+  private writerEpoch: bigint | null = null;
+  private acquired = false;
+
+  get signal(): AbortSignal {
+    return this.abortController.signal;
+  }
+
+  getWriterEpoch(): bigint | null {
+    return this.writerEpoch;
+  }
+
+  isActive(): boolean {
+    return this.acquired && !this.abortController.signal.aborted;
+  }
+
+  onLeaseLost(listener: (error: AppError) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  assertHealthy(): void {
+    if (this.abortController.signal.aborted) {
+      const reason = this.abortController.signal.reason;
+      throw reason instanceof AppError
+        ? reason
+        : createLeaseLostError('in-memory writer lease signal aborted');
+    }
+    if (!this.acquired || this.writerEpoch === null) {
+      throw createLeaseLostError('in-memory writer lease not acquired');
+    }
+  }
+
+  async acquireOrFailFast(): Promise<bigint> {
+    if (!this.acquired) {
+      this.writerEpoch = (this.writerEpoch ?? 0n) + 1n;
+      this.acquired = true;
+    }
+    return this.writerEpoch!;
+  }
+
+  async release(): Promise<void> {
+    this.acquired = false;
+  }
+
+  forceSimulateLeaseLoss(reason = 'simulated in-memory lease loss'): void {
+    if (this.abortController.signal.aborted) {
+      return;
+    }
+    this.acquired = false;
+    const error = createLeaseLostError(reason);
+    this.abortController.abort(error);
+    for (const listener of this.listeners) {
+      try {
+        listener(error);
+      } catch {
+        // Ignore listener errors
+      }
+    }
+  }
+}
+
+export interface WriterEpochFenceOptions {
+  leaseManager?: WriterLeaseManager | null;
+  isolationLevel?: Prisma.TransactionIsolationLevel;
+  maxWait?: number;
+  timeout?: number;
+}
+
+/**
+ * Executes a Prisma write transaction under the single-writer epoch commit fence:
+ *   1. Fast-path signal check.
+ *   2. Shared transaction advisory lock on WRITER_COMMIT_FENCE (zero contention among healthy writes,
+ *      serializes with takeover exclusive lock).
+ *   3. SELECT "writerEpoch" FROM "PaperWorkspaceWriterLease" WHERE id = 'singleton' FOR SHARE
+ *      (translates 40001 / P2034 under REPEATABLE READ / SERIALIZABLE directly into 503 WORKSPACE_WRITER_LEASE_LOST).
+ *   4. Reuses ambient transaction via AsyncLocalStorage to avoid nested transactions.
+ */
+export async function withWriterEpochFence<T>(
+  prisma: PrismaClient,
+  fn: (tx: Prisma.TransactionClient) => Promise<T>,
+  options: WriterEpochFenceOptions = {},
+): Promise<T> {
+  const leaseManager = options.leaseManager === undefined
+    ? activeWriterLeaseManager
+    : options.leaseManager;
+
+  const ambient = activeTxStorage.getStore();
+  if (ambient) {
+    if (leaseManager && leaseManager.mode === 'postgres') {
+      leaseManager.assertHealthy();
+    }
+    return fn(ambient.tx);
+  }
+
+  if (leaseManager && leaseManager.mode === 'postgres') {
+    leaseManager.assertHealthy();
+  }
+
+  const runFenceInTx = async (tx: Prisma.TransactionClient): Promise<bigint | null> => {
+    if (!leaseManager || leaseManager.mode !== 'postgres') {
+      return null;
+    }
+    leaseManager.assertHealthy();
+    const expectedEpoch = leaseManager.getWriterEpoch();
+    if (expectedEpoch === null) {
+      throw createLeaseLostError('missing writerEpoch');
+    }
+
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock_shared(${WRITER_COMMIT_FENCE_NS}::int4, ${WRITER_COMMIT_FENCE_ID}::int4)::text`;
+
+    let rows: Array<{ writerEpoch: bigint }>;
+    try {
+      rows = await tx.$queryRaw<Array<{ writerEpoch: bigint }>>`
+        SELECT "writerEpoch"
+        FROM "PaperWorkspaceWriterLease"
+        WHERE "id" = 'singleton'
+        FOR SHARE
+      `;
+    } catch (error) {
+      if (isPostgresSerializationConflict(error)) {
+        throw createLeaseLostError(
+          'writerEpoch row updated concurrently under snapshot isolation (40001/P2034)',
+          { expected_epoch: expectedEpoch.toString() },
+        );
+      }
+      throw error;
+    }
+
+    leaseManager.assertHealthy();
+    const currentEpoch = rows[0]?.writerEpoch !== undefined ? BigInt(rows[0].writerEpoch) : null;
+    if (currentEpoch === null || currentEpoch !== expectedEpoch) {
+      throw createLeaseLostError('writerEpoch mismatch inside commit fence', {
+        expected_epoch: expectedEpoch.toString(),
+        observed_epoch: currentEpoch?.toString() ?? null,
+      });
+    }
+    return currentEpoch;
+  };
+
+  return prisma.$transaction(
+    async (tx) => {
+      const epoch = await runFenceInTx(tx);
+      return activeTxStorage.run(
+        {
+          tx,
+          fenced: epoch !== null,
+          writerEpoch: epoch,
+        },
+        () => fn(tx),
+      );
+    },
+    {
+      isolationLevel: options.isolationLevel,
+      maxWait: options.maxWait,
+      timeout: options.timeout,
+    },
+  );
+}
+
+export async function acquireWorkspaceDirRegLock(tx: Prisma.TransactionClient): Promise<void> {
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(${WORKSPACE_DIR_REG_LOCK_NS}::int4, ${WORKSPACE_DIR_REG_LOCK_ID}::int4)::text`;
+}
+
+export async function acquireCheckpointObjectionLock(
+  tx: Prisma.TransactionClient,
+  titleCardId: string,
+): Promise<void> {
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(${CHECKPOINT_OBJECTION_LOCK_NS}::int4, hashtext(${titleCardId})::int4)::text`;
+}
+
+export async function acquireLiteratureAssetGenLock(
+  tx: Prisma.TransactionClient,
+  literatureId: string,
+): Promise<void> {
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(${LITERATURE_ASSET_GEN_LOCK_NS}::int4, hashtext(${literatureId})::int4)::text`;
+}

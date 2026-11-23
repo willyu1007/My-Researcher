@@ -1,0 +1,221 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+/**
+ * Normalizes a loopback host into a canonical triple shared by Fastify, Electron,
+ * dev-server.mjs, and dev.mjs so pairing filenames and URLs never drift across IPv4/IPv6.
+ */
+export function normalizeLoopbackHost(rawHost) {
+  const trimmed = String(rawHost ?? '').trim();
+  const unwrapped =
+    trimmed.startsWith('[') && trimmed.endsWith(']')
+      ? trimmed.slice(1, -1).trim()
+      : trimmed;
+  const lowered = unwrapped.toLowerCase();
+
+  if (lowered === 'localhost' || lowered === '127.0.0.1') {
+    return {
+      bindHost: '127.0.0.1',
+      fileKey: '127.0.0.1',
+      urlHost: '127.0.0.1',
+    };
+  }
+  if (lowered === '::1') {
+    return {
+      bindHost: '::1',
+      fileKey: 'ipv6-loopback',
+      urlHost: '[::1]',
+    };
+  }
+
+  const error = new Error(
+    `Non-loopback host "${rawHost}" is forbidden in paper-workspace mode. Allowed hosts: 127.0.0.1, localhost, ::1, [::1].`,
+  );
+  error.code = 'NON_LOOPBACK_HOST_REJECTED';
+  throw error;
+}
+
+export function isLoopbackRemoteAddress(remoteAddress) {
+  if (typeof remoteAddress !== 'string' || remoteAddress.trim().length === 0) {
+    return false;
+  }
+  const normalized = remoteAddress.trim().toLowerCase();
+  return (
+    normalized === '127.0.0.1'
+    || normalized === '::1'
+    || normalized === '::ffff:127.0.0.1'
+  );
+}
+
+/**
+ * Parses an HTTP Host / :authority header and verifies it matches one of the
+ * allowed loopback hostnames and exact port numbers (DNS-rebinding defense).
+ */
+export function isAllowedLoopbackHttpAuthority(hostHeader, allowedPorts) {
+  if (typeof hostHeader !== 'string' || hostHeader.trim().length === 0) {
+    return false;
+  }
+  const trimmed = hostHeader.trim().toLowerCase();
+  if (/[\s/@\\]/.test(trimmed)) {
+    return false;
+  }
+
+  let hostname;
+  let portStr;
+  if (trimmed.startsWith('[')) {
+    const closingIdx = trimmed.indexOf(']');
+    if (closingIdx <= 1) {
+      return false;
+    }
+    hostname = trimmed.slice(1, closingIdx);
+    const remainder = trimmed.slice(closingIdx + 1);
+    if (!remainder.startsWith(':')) {
+      return false;
+    }
+    portStr = remainder.slice(1);
+  } else {
+    const colonIdx = trimmed.lastIndexOf(':');
+    if (colonIdx <= 0 || trimmed.indexOf(':') !== colonIdx) {
+      return false;
+    }
+    hostname = trimmed.slice(0, colonIdx);
+    portStr = trimmed.slice(colonIdx + 1);
+  }
+
+  if (hostname !== '127.0.0.1' && hostname !== 'localhost' && hostname !== '::1') {
+    return false;
+  }
+  if (!/^\d+$/.test(portStr)) {
+    return false;
+  }
+  const port = Number(portStr);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    return false;
+  }
+
+  return allowedPorts.includes(port);
+}
+
+function readEnvLocalNonSecretValue(repoRoot, key) {
+  if (!repoRoot) {
+    return undefined;
+  }
+  const envLocalPath = path.join(repoRoot, '.env.local');
+  try {
+    const raw = fs.readFileSync(envLocalPath, 'utf8');
+    for (const rawLine of raw.split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith('#')) {
+        continue;
+      }
+      const eqIdx = line.indexOf('=');
+      if (eqIdx <= 0) {
+        continue;
+      }
+      const candidateKey = line.slice(0, eqIdx).trim();
+      if (candidateKey !== key) {
+        continue;
+      }
+      let value = line.slice(eqIdx + 1).trim();
+      if (
+        (value.startsWith('"') && value.endsWith('"'))
+        || (value.startsWith("'") && value.endsWith("'"))
+      ) {
+        value = value.slice(1, -1);
+      }
+      if (value.length > 0) {
+        return value;
+      }
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Single authority resolver for PAPER_ENGINEER_LOCAL_DATA_ROOT shared by Fastify,
+ * Electron main.ts, dev-server.mjs, and guarded-renderer-build.mjs.
+ */
+export function resolveLocalDataRoot(options = {}) {
+  const env = options.env ?? process.env;
+  const platform = options.platform ?? process.platform;
+  const homeDir = options.homeDir ?? os.homedir();
+  const repoRoot = options.repoRoot;
+
+  const explicitEnv = typeof env.PAPER_ENGINEER_LOCAL_DATA_ROOT === 'string'
+    ? env.PAPER_ENGINEER_LOCAL_DATA_ROOT.trim()
+    : '';
+  if (explicitEnv.length > 0) {
+    return path.resolve(explicitEnv);
+  }
+
+  const fromEnvLocal = readEnvLocalNonSecretValue(repoRoot, 'PAPER_ENGINEER_LOCAL_DATA_ROOT');
+  if (fromEnvLocal) {
+    return path.resolve(fromEnvLocal);
+  }
+
+  if (platform === 'darwin') {
+    return path.join(homeDir, 'Library', 'Application Support', 'My-Researcher');
+  }
+  if (platform === 'win32') {
+    const localAppData = typeof env.LOCALAPPDATA === 'string' && env.LOCALAPPDATA.trim().length > 0
+      ? env.LOCALAPPDATA.trim()
+      : path.join(homeDir, 'AppData', 'Local');
+    return path.join(localAppData, 'My-Researcher');
+  }
+  const xdgData = typeof env.XDG_DATA_HOME === 'string' && env.XDG_DATA_HOME.trim().length > 0
+    ? env.XDG_DATA_HOME.trim()
+    : path.join(homeDir, '.local', 'share');
+  return path.join(xdgData, 'my-researcher');
+}
+
+export function resolveRuntimeDir(options = {}) {
+  return path.join(resolveLocalDataRoot(options), 'runtime');
+}
+
+export function resolvePairingTokenFilePath(options) {
+  const normalized = normalizeLoopbackHost(options.host);
+  const port = Number(options.port);
+  if (!Number.isInteger(port) || port <= 0 || port > 65535) {
+    throw new Error(`Invalid loopback port for pairing token file: ${String(options.port)}`);
+  }
+  return path.join(
+    resolveRuntimeDir(options),
+    `desktop-privileged.${normalized.fileKey}.${port}.token`,
+  );
+}
+
+/**
+ * Audited browser-readable GET/HEAD route patterns (zero DB materialization).
+ * Shared between Fastify's onRequest browser guard and apps/desktop/scripts/dev-server.mjs.
+ */
+export const BROWSER_FALLBACK_READONLY_GET_PATTERNS = Object.freeze([
+  /^\/health$/,
+  /^\/paper-workspaces$/,
+  /^\/paper-workspaces\/[^/]+$/,
+  /^\/paper-workspaces\/[^/]+\/projection$/,
+  /^\/paper-workspaces\/[^/]+\/materials$/,
+  /^\/paper-workspaces\/[^/]+\/materials\/diff$/,
+  /^\/paper-workspaces\/[^/]+\/threads$/,
+  /^\/paper-workspaces\/[^/]+\/threads\/[^/]+\/snapshot$/,
+  /^\/paper-workspaces\/[^/]+\/threads\/[^/]+\/events$/,
+  /^\/paper-workspaces\/[^/]+\/proposals$/,
+  /^\/paper-workspaces\/[^/]+\/commands$/,
+  /^\/literature\/overview$/,
+  /^\/title-cards\/[^/]+\/evidence-basket$/,
+  /^\/topic-selection\/title-cards\/[^/]+\/state$/,
+  /^\/topic-selection\/v1b\/workflow-runs\/[^/]+\/state$/,
+  /^\/topic-selection\/v1b\/research-slice-option-sets\/[^/]+\/options$/,
+  /^\/topic-selection\/v1c\/title-cards\/[^/]+\/promotion-gate-checks$/,
+  /^\/paper-projects\/[^/]+\/resource-metrics$/,
+]);
+
+export function isAuditedBrowserReadonlyGetPath(pathname) {
+  if (typeof pathname !== 'string') {
+    return false;
+  }
+  const cleanPath = pathname.split('?')[0];
+  return BROWSER_FALLBACK_READONLY_GET_PATTERNS.some((pattern) => pattern.test(cleanPath));
+}

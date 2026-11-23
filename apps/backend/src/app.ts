@@ -1,3 +1,15 @@
+import { PaperWorkspaceController } from './controllers/paper-workspace-controller.js';
+import { InMemoryPaperWorkspaceRepository } from './repositories/in-memory-paper-workspace-repository.js';
+import type { PaperWorkspaceRepository } from './repositories/paper-workspace-repository.js';
+import { PrismaPaperWorkspaceRepository } from './repositories/prisma/prisma-paper-workspace-repository.js';
+import {
+  InMemoryWriterLeaseManager,
+  PostgresWriterLeaseManager,
+  type WriterLeaseManager,
+} from './repositories/prisma/writer-lease.js';
+import { registerPaperWorkspaceRoutes } from './routes/paper-workspace-routes.js';
+import { PaperWorkspaceProjectionService } from './services/paper-workspace-projection-service.js';
+import { PaperWorkspaceService } from './services/paper-workspace-service.js';
 import { TopicSelectionDecisionMemoryProjectionService } from './services/topic-selection-decision-memory-projection-service.js';
 import { PaperImplementationWritingDeliveryService } from './services/paper-implementation-writing-delivery-service.js';
 import { ExperimentPreparationService, verifyHostedPreparationSource } from './services/experiment-preparation-service.js';
@@ -491,10 +503,31 @@ export type BuildAppOptions = {
   experimentFoundationV2ExecutionAuthorizationEnabled?: () => boolean;
   paperImplementationExperimentContinuityEnabled?: () => boolean;
   backgroundWorkEnabled?: boolean;
+  autoStartBackgroundWork?: boolean;
+  paperWorkspaceRepository?: PaperWorkspaceRepository;
+  writerLeaseManager?: WriterLeaseManager;
   paperImplementationBridgeService?: TopicSelectionPaperProjectBridgeHandoffProvider;
   paperImplementationPromotionInputReader?: PaperImplementationTopicScopeReader;
   paperImplementationDownstreamFeedbackService?: PaperImplementationDownstreamFeedbackService;
 };
+
+export type BackendAppControl = {
+  startBackgroundWork: () => Promise<void>;
+  stopBackgroundWork: () => Promise<void>;
+  paperWorkspaceService: PaperWorkspaceService;
+  writerLeaseManager: WriterLeaseManager;
+  storeConfig: ReturnType<typeof resolveTitleCardManagementStoreConfig>;
+};
+
+const backendAppControls = new WeakMap<FastifyInstance, BackendAppControl>();
+
+export function getBackendAppControl(app: FastifyInstance): BackendAppControl {
+  const control = backendAppControls.get(app);
+  if (!control) {
+    throw new Error('BackendAppControl is not registered for this FastifyInstance.');
+  }
+  return control;
+}
 
 export function resolveTitleCardManagementStoreConfig(): {
   researchLifecycleStrategy: RepositoryStrategy;
@@ -504,6 +537,7 @@ export function resolveTitleCardManagementStoreConfig(): {
   applicationSettingsStrategy: RepositoryStrategy;
   experimentFoundationStrategy: RepositoryStrategy;
   paperImplementationStrategy: RepositoryStrategy;
+  paperWorkspaceStrategy: RepositoryStrategy;
 } {
   const titleCardStrategy = resolveRepositoryStrategy(
     process.env.TITLE_CARD_REPOSITORY,
@@ -537,6 +571,11 @@ export function resolveTitleCardManagementStoreConfig(): {
     process.env.TITLE_CARD_REPOSITORY,
     process.env.RESEARCH_LIFECYCLE_REPOSITORY,
   );
+  const paperWorkspaceStrategy = resolveRepositoryStrategy(
+    process.env.PAPER_WORKSPACE_REPOSITORY,
+    process.env.TITLE_CARD_REPOSITORY,
+    process.env.RESEARCH_LIFECYCLE_REPOSITORY,
+  );
 
   return {
     researchLifecycleStrategy,
@@ -546,11 +585,13 @@ export function resolveTitleCardManagementStoreConfig(): {
     applicationSettingsStrategy,
     experimentFoundationStrategy,
     paperImplementationStrategy,
+    paperWorkspaceStrategy,
   };
 }
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const backgroundWorkEnabled = options.backgroundWorkEnabled ?? true;
+  const autoStartBackgroundWork = options.autoStartBackgroundWork ?? true;
   const experimentContinuityEnabled = options.paperImplementationExperimentContinuityEnabled?.()
     ?? parseExperimentV2BooleanEnvironmentVariable('PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED');
   const experimentV2AdmissionEnabled =
@@ -613,6 +654,21 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   const storeConfig = resolveTitleCardManagementStoreConfig();
   assertTitleCardManagementStoreCompatibility(storeConfig);
+
+  const writerLeaseManager: WriterLeaseManager =
+    options.writerLeaseManager
+    ?? (storeConfig.paperWorkspaceStrategy === 'prisma' && process.env.DATABASE_URL
+      ? new PostgresWriterLeaseManager({
+          connectionString: process.env.DATABASE_URL,
+          prisma: getPrismaClient(),
+        })
+      : new InMemoryWriterLeaseManager());
+
+  const paperWorkspaceRepository: PaperWorkspaceRepository =
+    options.paperWorkspaceRepository
+    ?? (storeConfig.paperWorkspaceStrategy === 'prisma'
+      ? new PrismaPaperWorkspaceRepository(getPrismaClient(), writerLeaseManager)
+      : new InMemoryPaperWorkspaceRepository());
 
   const repository = createRepository(storeConfig.researchLifecycleStrategy);
   const literatureRepository = createLiteratureRepository(storeConfig.literatureStrategy);
@@ -2207,11 +2263,6 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const literatureBackfillService = new LiteratureBackfillService(literatureRepository, literatureFlowService, {
     resolvePreferredKeyContentMethod: () => literatureContentProcessingSettingsService.resolvePreferredKeyContentMethod(),
   });
-  if (backgroundWorkEnabled) {
-    void literatureBackfillService.resumeRunnableJobs().catch((error) => {
-      app.log.error({ err: error }, 'Failed to resume literature content-processing backfill jobs.');
-    });
-  }
   // T-130 W-06 (D8): import auto-advance gate (default OFF via settings) — quality-tiered
   // AUTO_ADVANCE backfill jobs for newly imported literature.
   const literatureAutoAdvanceService = new LiteratureAutoAdvanceService(
@@ -2224,23 +2275,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     literatureClusterService,
     literatureAutoAdvanceService,
   );
-  // T-130 W-01: close orphaned pipeline runs from a previous process before new work arrives.
-  if (backgroundWorkEnabled) {
-    void literatureFlowService.recoverOrphanedPipelineRuns().catch((error) => {
-      app.log.error({ err: error }, 'Failed to recover orphaned literature pipeline runs.');
-    });
-  }
   const literatureBackfillController = new LiteratureBackfillController(literatureBackfillService);
   const literatureFulltextAcquisitionService = new LiteratureFulltextAcquisitionService(
     literatureRepository,
     literatureService,
     literatureAcquisitionSettingsService,
   );
-  if (backgroundWorkEnabled) {
-    void literatureFulltextAcquisitionService.resumeRunnableJobs().catch((error) => {
-      app.log.error({ err: error }, 'Failed to resume literature fulltext acquisition jobs.');
-    });
-  }
   const literatureFulltextAcquisitionController = new LiteratureFulltextAcquisitionController(
     literatureFulltextAcquisitionService,
   );
@@ -2258,6 +2298,56 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const autoPullController = new AutoPullController(autoPullService);
   const topicSettingsController = new TopicSettingsController(autoPullService);
   const autoPullScheduler = createAutoPullScheduler(autoPullService);
+
+  const paperWorkspaceProjectionService = new PaperWorkspaceProjectionService({
+    workspaceRepo: paperWorkspaceRepository,
+    titleCardReader: titleCardManagementService,
+    searchResourceRepo: topicSelectionSearchResourceRepository,
+    evidenceMapRepo: topicSelectionEvidenceMapRepository,
+    checkpointRepo: topicSelectionResearchCheckpointRepository,
+    needValidationRepo: topicSelectionNeedValidationRepository,
+    v1bIntakeRepo: topicSelectionV1bIntakeRepository,
+    v1bSliceRepo: topicSelectionV1bResearchSliceRepository,
+    v1bQuestionRepo: topicSelectionV1bTopicQuestionRepository,
+    v1bValueRepo: topicSelectionV1bValueAssessmentRepository,
+    v1bPackageRepo: topicSelectionV1bTopicPackageRepository,
+    v1cGateRepo: topicSelectionV1cPromotionGateRepository,
+    v1cDecisionRepo: topicSelectionV1cHumanPromotionDecisionRepository,
+    v1cBridgeRepo: topicSelectionV1cPaperProjectBridgeRepository,
+    piRepo: paperImplementationRepository,
+    piMotiveRepo: paperImplementationMotiveRepository,
+    piValidationRepo: paperImplementationValidationRepository,
+    piWorkorderRepo: paperImplementationWorkOrderRepository,
+    piDossierRepo: paperImplementationResultClaimDossierRepository,
+    efAuthRepo: experimentFoundationExecutionAuthorizationV2Repository,
+  });
+  const paperWorkspaceService = new PaperWorkspaceService({
+    workspaceRepo: paperWorkspaceRepository,
+    projectionService: paperWorkspaceProjectionService,
+    titleCardManager: titleCardManagementService,
+    researchLifecycleRepo: repository,
+    bridgeRepo: topicSelectionV1cPaperProjectBridgeRepository,
+    piRepo: paperImplementationRepository,
+    v1bIntakeRepo: topicSelectionV1bIntakeRepository,
+    v1bSliceRepo: topicSelectionV1bResearchSliceRepository,
+  });
+  const paperWorkspaceController = new PaperWorkspaceController(paperWorkspaceService);
+
+  app.addHook('onRequest', async (request, reply) => {
+    if (
+      writerLeaseManager.signal.aborted
+      && request.method !== 'GET'
+      && request.method !== 'HEAD'
+      && request.method !== 'OPTIONS'
+    ) {
+      return reply.status(503).send({
+        error: {
+          code: 'WORKSPACE_WRITER_LEASE_LOST',
+          message: 'Workspace single-writer database lease has been lost; mutating requests are blocked.',
+        },
+      });
+    }
+  });
 
   app.setErrorHandler((error, _request, reply) => {
     if (isRecord(error) && 'validation' in error) {
@@ -2284,36 +2374,68 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   app.get('/health', async () => ({ ok: true }));
 
-  if (backgroundWorkEnabled && autoPullScheduler) {
-    autoPullScheduler.start();
-    app.addHook('onClose', async () => {
-      await autoPullScheduler.stop();
-    });
-  }
+  let backgroundWorkStarted = false;
+  let backgroundWorkStopped = false;
 
-  if (backgroundWorkEnabled && experimentV2IntegrationRelayScheduler) {
-    // This is deliberately independent of the admission capability. Once T1
-    // commits, disabling new intake must not strand T2/T3/T4.
-    experimentV2IntegrationRelayScheduler.start();
-    app.addHook('onClose', async () => {
-      await experimentV2IntegrationRelayScheduler.stop();
-    });
-  }
+  const stopBackgroundWork = async (): Promise<void> => {
+    if (backgroundWorkStopped) {
+      return;
+    }
+    backgroundWorkStopped = true;
+    const stopOps: Array<Promise<unknown>> = [];
+    if (autoPullScheduler) {
+      stopOps.push(Promise.resolve(autoPullScheduler.stop()));
+    }
+    if (experimentV2IntegrationRelayScheduler) {
+      stopOps.push(Promise.resolve(experimentV2IntegrationRelayScheduler.stop()));
+    }
+    if (experimentFoundationProviderCommandV2Scheduler) {
+      stopOps.push(Promise.resolve(experimentFoundationProviderCommandV2Scheduler.stop()));
+    }
+    if (experimentFoundationRealProviderCommandV2Scheduler) {
+      stopOps.push(Promise.resolve(experimentFoundationRealProviderCommandV2Scheduler.stop()));
+    }
+    await Promise.allSettled(stopOps);
+  };
 
-  if (backgroundWorkEnabled && experimentFoundationProviderCommandV2Scheduler) {
-    // Pack B drain is deliberately independent from new-intake capability.
-    experimentFoundationProviderCommandV2Scheduler.start();
-    app.addHook('onClose', async () => {
-      await experimentFoundationProviderCommandV2Scheduler.stop();
-    });
-  }
+  const startBackgroundWork = async (): Promise<void> => {
+    if (!backgroundWorkEnabled || backgroundWorkStarted || backgroundWorkStopped) {
+      return;
+    }
+    backgroundWorkStarted = true;
+    await paperWorkspaceService.reconcileOrphanedOnStartup();
+    // T-158 Phase 3: ALWAYS finish orphan pipeline cleanup BEFORE resuming backfill/fulltext jobs.
+    await literatureFlowService.recoverOrphanedPipelineRuns();
+    await Promise.all([
+      literatureBackfillService.resumeRunnableJobs(),
+      literatureFulltextAcquisitionService.resumeRunnableJobs(),
+    ]);
+    if (autoPullScheduler) {
+      autoPullScheduler.start();
+    }
+    if (experimentV2IntegrationRelayScheduler) {
+      experimentV2IntegrationRelayScheduler.start();
+    }
+    if (experimentFoundationProviderCommandV2Scheduler) {
+      experimentFoundationProviderCommandV2Scheduler.start();
+    }
+    if (experimentFoundationRealProviderCommandV2Scheduler) {
+      experimentFoundationRealProviderCommandV2Scheduler.start();
+    }
+  };
 
-  if (backgroundWorkEnabled && experimentFoundationRealProviderCommandV2Scheduler) {
-    // Intake and drain are separate: after a submit commits, disabling new
-    // intake must not strand sync/cancel/collect/cleanup commands.
-    experimentFoundationRealProviderCommandV2Scheduler.start();
-    app.addHook('onClose', async () => {
-      await experimentFoundationRealProviderCommandV2Scheduler.stop();
+  writerLeaseManager.onLeaseLost(() => {
+    void stopBackgroundWork();
+  });
+
+  app.addHook('onClose', async () => {
+    await stopBackgroundWork();
+    await writerLeaseManager.release();
+  });
+
+  if (backgroundWorkEnabled && autoStartBackgroundWork) {
+    void startBackgroundWork().catch((error) => {
+      app.log.error({ err: error }, 'Failed to start backend background work.');
     });
   }
 
@@ -2435,6 +2557,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     await registerLiteratureRoutes(instance, literatureController);
     await registerTopicSettingsRoutes(instance, topicSettingsController);
     await registerAutoPullRoutes(instance, autoPullController);
+    await registerPaperWorkspaceRoutes(instance, paperWorkspaceController);
+  });
+
+  backendAppControls.set(app, {
+    startBackgroundWork,
+    stopBackgroundWork,
+    paperWorkspaceService,
+    writerLeaseManager,
+    storeConfig,
   });
 
   return app;
@@ -3307,21 +3438,28 @@ function assertTitleCardManagementStoreCompatibility(config: {
   applicationSettingsStrategy: RepositoryStrategy;
   experimentFoundationStrategy: RepositoryStrategy;
   paperImplementationStrategy: RepositoryStrategy;
+  paperWorkspaceStrategy: RepositoryStrategy;
 }) {
-  if (config.titleCardStrategy !== 'prisma') {
+  if (config.titleCardStrategy !== 'prisma' && config.paperWorkspaceStrategy !== 'prisma') {
     return;
   }
 
-  if (
-    config.titleCardStrategy !== config.researchLifecycleStrategy
-    || config.titleCardStrategy !== config.literatureStrategy
-    || config.titleCardStrategy !== config.autoPullStrategy
-    || config.titleCardStrategy !== config.applicationSettingsStrategy
-    || config.titleCardStrategy !== config.experimentFoundationStrategy
-    || config.titleCardStrategy !== config.paperImplementationStrategy
-  ) {
-    throw new Error(
-      'When title-card management uses Prisma, TITLE_CARD_REPOSITORY, RESEARCH_LIFECYCLE_REPOSITORY, AUTO_PULL_REPOSITORY, APPLICATION_SETTINGS_REPOSITORY, EXPERIMENT_FOUNDATION_REPOSITORY, and PAPER_IMPLEMENTATION_REPOSITORY must resolve to the same strategy.',
+  const allPrisma =
+    config.researchLifecycleStrategy === 'prisma'
+    && config.literatureStrategy === 'prisma'
+    && config.autoPullStrategy === 'prisma'
+    && config.titleCardStrategy === 'prisma'
+    && config.applicationSettingsStrategy === 'prisma'
+    && config.experimentFoundationStrategy === 'prisma'
+    && config.paperImplementationStrategy === 'prisma'
+    && config.paperWorkspaceStrategy === 'prisma';
+
+  if (!allPrisma) {
+    throw new AppError(
+      500,
+      'PAPER_WORKSPACE_MIXED_STORE_FORBIDDEN',
+      'When PAPER_WORKSPACE_REPOSITORY or TITLE_CARD_REPOSITORY uses Prisma, PAPER_WORKSPACE_REPOSITORY, TITLE_CARD_REPOSITORY, RESEARCH_LIFECYCLE_REPOSITORY, AUTO_PULL_REPOSITORY, APPLICATION_SETTINGS_REPOSITORY, EXPERIMENT_FOUNDATION_REPOSITORY, and PAPER_IMPLEMENTATION_REPOSITORY must all resolve to prisma (mixed prisma/memory stores are forbidden).',
+      { store_config: config },
     );
   }
 }

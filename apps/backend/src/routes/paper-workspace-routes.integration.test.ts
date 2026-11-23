@@ -1,0 +1,311 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, it } from 'node:test';
+import {
+  isAllowedLoopbackHttpAuthority,
+  normalizeLoopbackHost,
+} from '@paper-engineering-assistant/shared/research-lifecycle/loopback-authority';
+import {
+  PAPER_WORKSPACE_TOTAL_LEAF_COUNT,
+  type PaperWorkspaceProjection,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
+import { buildApp, getBackendAppControl } from '../app.js';
+import { InMemoryPaperWorkspaceRepository } from '../repositories/in-memory-paper-workspace-repository.js';
+import { InMemoryWriterLeaseManager } from '../repositories/prisma/writer-lease.js';
+
+const tmpDirs: string[] = [];
+
+async function makeTempDir(prefix: string): Promise<string> {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), prefix));
+  tmpDirs.push(dir);
+  return dir;
+}
+
+afterEach(async () => {
+  while (tmpDirs.length > 0) {
+    const dir = tmpDirs.pop()!;
+    await fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+describe('Paper Workspace Slice 3.1 — loopback, mixed-store, D12 status, 52-leaf projection, diffs', () => {
+  it('normalizes loopback hosts across IPv4/IPv6 and rejects non-loopback hosts', () => {
+    assert.deepEqual(normalizeLoopbackHost('localhost'), {
+      bindHost: '127.0.0.1',
+      fileKey: '127.0.0.1',
+      urlHost: '127.0.0.1',
+    });
+    assert.deepEqual(normalizeLoopbackHost('127.0.0.1'), {
+      bindHost: '127.0.0.1',
+      fileKey: '127.0.0.1',
+      urlHost: '127.0.0.1',
+    });
+    assert.deepEqual(normalizeLoopbackHost('[::1]'), {
+      bindHost: '::1',
+      fileKey: 'ipv6-loopback',
+      urlHost: '[::1]',
+    });
+    assert.throws(() => normalizeLoopbackHost('0.0.0.0'), /NON_LOOPBACK_HOST_REJECTED|forbidden/i);
+    assert.throws(() => normalizeLoopbackHost('192.168.1.10'), /forbidden/i);
+
+    assert.equal(isAllowedLoopbackHttpAuthority('127.0.0.1:3000', [3000]), true);
+    assert.equal(isAllowedLoopbackHttpAuthority('[::1]:3000', [3000]), true);
+    assert.equal(isAllowedLoopbackHttpAuthority('attacker.example:3000', [3000]), false);
+    assert.equal(isAllowedLoopbackHttpAuthority('127.0.0.1:9999', [3000]), false);
+  });
+
+  it('rejects mixed prisma/memory store configuration at startup', () => {
+    const prevPw = process.env.PAPER_WORKSPACE_REPOSITORY;
+    const prevTc = process.env.TITLE_CARD_REPOSITORY;
+    try {
+      process.env.PAPER_WORKSPACE_REPOSITORY = 'prisma';
+      process.env.TITLE_CARD_REPOSITORY = 'memory';
+      assert.throws(
+        () => buildApp({ backgroundWorkEnabled: false }),
+        (err: unknown) =>
+          typeof err === 'object'
+          && err !== null
+          && 'errorCode' in err
+          && (err as { errorCode: string }).errorCode === 'PAPER_WORKSPACE_MIXED_STORE_FORBIDDEN',
+      );
+    } finally {
+      if (prevPw === undefined) delete process.env.PAPER_WORKSPACE_REPOSITORY;
+      else process.env.PAPER_WORKSPACE_REPOSITORY = prevPw;
+      if (prevTc === undefined) delete process.env.TITLE_CARD_REPOSITORY;
+      else process.env.TITLE_CARD_REPOSITORY = prevTc;
+    }
+  });
+
+  it('creates workspace, projects 3 phases x 16 steps x 52 leaves, enforces dir overlap, and supports D12 status lifecycle', async () => {
+    const rootDir = await makeTempDir('t158-slice31-');
+    const wsDirA = path.join(rootDir, 'paper-a');
+    const wsDirNested = path.join(wsDirA, 'nested-child');
+    const wsDirB = path.join(rootDir, 'paper-b');
+
+    const app = buildApp({ backgroundWorkEnabled: false });
+    try {
+      assert.equal(PAPER_WORKSPACE_TOTAL_LEAF_COUNT, 52);
+
+      // 1. Create workspace
+      const createRes = await app.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        payload: {
+          display_title: '多跳检索鲁棒性研究',
+          workspace_dir: wsDirA,
+          brief: '探索多跳检索中的组合证据约束。',
+        },
+      });
+      assert.equal(createRes.statusCode, 201, createRes.body);
+      const created = createRes.json() as {
+        workspace: { id: string; title_card_id: string; display_title: string; shelf_status: string };
+        thread: { id: string; title: string };
+        projection: PaperWorkspaceProjection;
+      };
+      assert.ok(created.workspace.title_card_id);
+      assert.equal(created.projection.total_leaf_count, 52);
+      assert.equal(created.projection.phases.length, 3);
+      const stepCount = created.projection.phases.reduce((acc, p) => acc + p.steps.length, 0);
+      assert.equal(stepCount, 16);
+      assert.equal(created.projection.delete_eligibility.can_delete, true);
+
+      // 2. Reject overlapping nested directory
+      const overlapRes = await app.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        payload: {
+          display_title: '嵌套目录冲突测试',
+          workspace_dir: wsDirNested,
+        },
+      });
+      assert.equal(overlapRes.statusCode, 409);
+      assert.equal(overlapRes.json().error.code, 'WORKSPACE_DIR_OVERLAP');
+
+      // 3. D12 rename & park syncs back to TitleCard
+      const renameRes = await app.inject({
+        method: 'PATCH',
+        url: `/paper-workspaces/${created.workspace.id}`,
+        payload: {
+          display_title: '多跳检索与证据定位研究',
+          shelf_status: 'parked',
+        },
+      });
+      assert.equal(renameRes.statusCode, 200);
+      assert.equal(renameRes.json().workspace.display_title, '多跳检索与证据定位研究');
+      assert.equal(renameRes.json().workspace.shelf_status, 'parked');
+
+      const cardRes = await app.inject({
+        method: 'GET',
+        url: `/title-cards/${created.workspace.title_card_id}`,
+      });
+      assert.equal(cardRes.statusCode, 200);
+      assert.equal(cardRes.json().working_title, '多跳检索与证据定位研究');
+      assert.equal(cardRes.json().status, 'parked');
+
+      // 4. D12 archive-hide hides from default list but retains when include_archived=true
+      const archiveRes = await app.inject({
+        method: 'PATCH',
+        url: `/paper-workspaces/${created.workspace.id}`,
+        payload: { archived: true },
+      });
+      assert.equal(archiveRes.statusCode, 200);
+      assert.ok(archiveRes.json().workspace.archived_at);
+
+      const listDefault = await app.inject({ method: 'GET', url: '/paper-workspaces' });
+      assert.equal(listDefault.json().items.length, 0);
+
+      const listAll = await app.inject({
+        method: 'GET',
+        url: '/paper-workspaces?include_archived=true',
+      });
+      assert.equal(listAll.json().items.length, 1);
+
+      // 5. D12 branch-new-direction creates fresh workspace without mutating source
+      const branchRes = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${created.workspace.id}/branch-new-direction`,
+        payload: {
+          display_title: '新方向：证据重排稀疏化',
+          workspace_dir: wsDirB,
+        },
+      });
+      assert.equal(branchRes.statusCode, 201);
+      assert.notEqual(branchRes.json().workspace.id, created.workspace.id);
+
+      // 6. D12 guarded delete requires confirm_delete=true, then deletes cleanly
+      const delNoConfirm = await app.inject({
+        method: 'DELETE',
+        url: `/paper-workspaces/${created.workspace.id}`,
+        payload: { confirm_delete: false },
+      });
+      assert.equal(delNoConfirm.statusCode, 400);
+
+      const delOk = await app.inject({
+        method: 'DELETE',
+        url: `/paper-workspaces/${created.workspace.id}`,
+        payload: { confirm_delete: true },
+      });
+      assert.equal(delOk.statusCode, 200);
+      assert.equal(delOk.json().deleted_workspace_id, created.workspace.id);
+    } finally {
+      await app.close();
+    }
+  });
+
+  it('verifies baseline diff staleness, thread snapshot consistency, startup orphan scan, and lease-loss 503', async () => {
+    const rootDir = await makeTempDir('t158-slice31-diff-');
+    const wsDir = path.join(rootDir, 'paper-diff');
+    const repo = new InMemoryPaperWorkspaceRepository();
+    const lease = new InMemoryWriterLeaseManager();
+    await lease.acquireOrFailFast();
+
+    const app = buildApp({
+      backgroundWorkEnabled: false,
+      paperWorkspaceRepository: repo,
+      writerLeaseManager: lease,
+    });
+    const control = getBackendAppControl(app);
+
+    try {
+      const createRes = await app.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        payload: {
+          display_title: '基线 Diff 与快照一致性测试',
+          workspace_dir: wsDir,
+        },
+      });
+      assert.equal(createRes.statusCode, 201);
+      const { workspace, thread } = createRes.json();
+
+      // Write a file and save a diff snapshot matching its hash
+      const filePath = path.join(wsDir, 'notes.md');
+      const v1 = Buffer.from('# Notes\nInitial draft\n', 'utf8');
+      await fs.writeFile(filePath, v1);
+      const sha1 = crypto.createHash('sha256').update(v1).digest('hex');
+
+      await repo.createFileDiffSnapshot({
+        id: 'diff_1',
+        workspace_id: workspace.id,
+        rel_path: 'notes.md',
+        before_sha256: null,
+        after_sha256: sha1,
+        unified_diff_text: '+++ notes.md\n+# Notes\n+Initial draft\n',
+        captured_at: new Date().toISOString(),
+      });
+
+      const diffFresh = await app.inject({
+        method: 'GET',
+        url: `/paper-workspaces/${workspace.id}/materials/diff?path=notes.md`,
+      });
+      assert.equal(diffFresh.statusCode, 200);
+      assert.equal(diffFresh.json().stale_external_edit, false);
+
+      // Externally modify disk file -> diff must report stale_external_edit: true
+      await fs.writeFile(filePath, '# Notes\nModified outside app\n', 'utf8');
+      const diffStale = await app.inject({
+        method: 'GET',
+        url: `/paper-workspaces/${workspace.id}/materials/diff?path=notes.md`,
+      });
+      assert.equal(diffStale.statusCode, 200);
+      assert.equal(diffStale.json().stale_external_edit, true);
+
+      // Seed an active running run + claimed command -> orphan recovery must mark ambiguous
+      const now = new Date().toISOString();
+      const run = await repo.createOperatorRun({
+        id: 'run_orphan_1',
+        workspace_id: workspace.id,
+        thread_id: thread.id,
+        origin_channel: 'desktop_privileged',
+        provider: 'codex',
+        run_status: 'running',
+        now,
+      });
+      await repo.createCommandLedger({
+        id: 'cmd_orphan_1',
+        operator_run_id: run.id,
+        workspace_id: workspace.id,
+        thread_id: thread.id,
+        action_scope: 'topic_selection.advance',
+        target_source_hash: 'abc123',
+        idempotency_key: 'idemp_orphan_1',
+        canonical_request: { step: 1 },
+        request_hash: 'req_hash_1',
+        now,
+      });
+
+      const recovery = await control.paperWorkspaceService.reconcileOrphanedOnStartup();
+      assert.equal(recovery.ambiguous_commands_marked, 1);
+      assert.equal(recovery.interrupted_runs_marked, 1);
+
+      const snapshotRes = await app.inject({
+        method: 'GET',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/snapshot`,
+      });
+      assert.equal(snapshotRes.statusCode, 200);
+      assert.equal(snapshotRes.json().ambiguous_commands.length, 1);
+      assert.equal(snapshotRes.json().active_run.run_status, 'interrupted_ambiguous');
+
+      // Lease loss must fail-closed with 503 on mutating requests while allowing GET
+      lease.forceSimulateLeaseLoss('unit test simulated disconnect');
+      const blockedWrite = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads`,
+        payload: { title: 'Should fail' },
+      });
+      assert.equal(blockedWrite.statusCode, 503);
+      assert.equal(blockedWrite.json().error.code, 'WORKSPACE_WRITER_LEASE_LOST');
+
+      const allowedRead = await app.inject({
+        method: 'GET',
+        url: `/paper-workspaces/${workspace.id}`,
+      });
+      assert.equal(allowedRead.statusCode, 200);
+    } finally {
+      await app.close();
+    }
+  });
+});
