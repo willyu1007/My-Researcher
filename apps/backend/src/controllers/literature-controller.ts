@@ -83,7 +83,9 @@ export class LiteratureController {
   ): Promise<void> {
     try {
       const result = await this.service.collectionImport(request.body);
-      await this.autoAdvanceAfterImport(result.results);
+      if (request.body.skip_auto_advance !== true) {
+        await this.autoAdvanceAfterImport(result.results);
+      }
       reply.status(200).send(result satisfies LiteratureCollectionImportResponse);
     } catch (error) {
       this.handleError(reply, error);
@@ -112,7 +114,9 @@ export class LiteratureController {
   ): Promise<void> {
     try {
       const result = await this.service.zoteroCollectionImport(request.body);
-      await this.autoAdvanceAfterImport(result.results);
+      if (request.body.skip_auto_advance !== true) {
+        await this.autoAdvanceAfterImport(result.results);
+      }
       reply.status(200).send(result satisfies ZoteroImportResponse);
     } catch (error) {
       this.handleError(reply, error);

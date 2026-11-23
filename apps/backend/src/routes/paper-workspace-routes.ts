@@ -55,6 +55,38 @@ export async function registerPaperWorkspaceRoutes(
     handler: controller.adoptWorkspace,
   });
 
+  app.post('/paper-workspaces/native-codex-claims/:claimArtifactId/reconcile', {
+    schema: {
+      body: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['disposition', 'rationale'],
+        properties: {
+          disposition: {
+            type: 'string',
+            enum: ['mark_completed', 'mark_failed_recoverable', 'supersede', 'allow_retry'],
+          },
+          rationale: { type: 'string', minLength: 1 },
+        },
+      },
+    },
+    handler: controller.reconcileNativeCodexClaim,
+  });
+
+  app.post('/paper-workspaces/literature-intake/parse-import-file', {
+    schema: {
+      body: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['file_path'],
+        properties: {
+          file_path: { type: 'string', minLength: 1 },
+        },
+      },
+    },
+    handler: controller.parseLiteratureImportFile,
+  });
+
   app.get('/paper-workspaces/:id', controller.getWorkspace);
   app.patch('/paper-workspaces/:id', {
     schema: {
@@ -140,4 +172,67 @@ export async function registerPaperWorkspaceRoutes(
   });
 
   app.get('/paper-workspaces/:id/threads/:threadId/snapshot', controller.getThreadSnapshot);
+  app.get('/paper-workspaces/:id/threads/:threadId/events', controller.streamThreadEvents);
+
+  app.post('/paper-workspaces/:id/threads/:threadId/turns', {
+    schema: {
+      body: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['content_markdown'],
+        properties: {
+          content_markdown: { type: 'string', minLength: 1 },
+          provider: { type: 'string', enum: ['codex', 'claude', 'cursor'] },
+          autonomy_mode: {
+            type: 'string',
+            enum: ['stop_at_human_gates', 'discuss_only', 'auto_safe'],
+          },
+        },
+      },
+    },
+    handler: controller.startTurn,
+  });
+
+  app.post('/paper-workspaces/:id/threads/:threadId/interrupt', controller.interruptThread);
+
+  app.get('/paper-workspaces/:id/proposals', controller.listProposals);
+  app.post('/paper-workspaces/:id/proposals/:proposalId/approve', controller.approveProposal);
+  app.post('/paper-workspaces/:id/proposals/:proposalId/reject', {
+    schema: {
+      body: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['rationale'],
+        properties: {
+          rationale: { type: 'string', minLength: 1 },
+        },
+      },
+    },
+    handler: controller.rejectProposal,
+  });
+
+  app.get('/paper-workspaces/:id/commands', controller.listCommands);
+  app.post('/paper-workspaces/:id/commands/:commandId/reconcile', {
+    schema: {
+      body: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['disposition', 'rationale'],
+        properties: {
+          disposition: {
+            type: 'string',
+            enum: ['mark_completed', 'mark_failed_recoverable', 'supersede'],
+          },
+          rationale: { type: 'string', minLength: 1 },
+          receipt_ref: { type: ['object', 'null'] },
+        },
+      },
+    },
+    handler: controller.reconcileCommand,
+  });
+
+  app.post(
+    '/paper-workspaces/:id/topic-selection/n7/rematerialize-checkpoint',
+    controller.rematerializeN7Checkpoint,
+  );
 }

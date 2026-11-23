@@ -1,0 +1,994 @@
+import crypto from 'node:crypto';
+import EventEmitter from 'node:events';
+import path from 'node:path';
+import type {
+  ApproveProposalRequest,
+  CreatePaperWorkspaceTurnRequest,
+  PaperWorkspaceAutonomyMode,
+  PaperWorkspaceCommandLedgerRecord,
+  PaperWorkspaceFileDiffSnapshotRecord,
+  PaperWorkspaceOperatorRunRecord,
+  PaperWorkspaceOrchestratorTraceStep,
+  PaperWorkspaceOriginChannel,
+  PaperWorkspacePendingProposalRecord,
+  PaperWorkspaceThreadEventRecord,
+  ReconcileWorkspaceCommandRequest,
+  RejectProposalRequest,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
+import { resolveRuntimeDir } from '@paper-engineering-assistant/shared/research-lifecycle/loopback-authority';
+import {
+  assertPathNotN7Protected,
+  N7ProtectedAccessError,
+  readUnprotectedFile,
+  withOsFileLock,
+  writeUnprotectedFileAtomically,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
+import { AppError } from '../errors/app-error.js';
+import { normalizeCanonicalDir } from '../repositories/in-memory-paper-workspace-repository.js';
+import type { PaperWorkspaceRepository } from '../repositories/paper-workspace-repository.js';
+import type { PaperWorkspaceProjectionService } from './paper-workspace-projection-service.js';
+import {
+  OperatorAdapterRegistry,
+  type OperatorProposedAction,
+  validateBrokerAdvanceRequest,
+} from './paper-workspace-operator-adapter.js';
+
+export interface ContinuationEnvelopeCheckResult {
+  decision: 'allow' | 'refresh_envelope' | 'stop_for_human' | 'require_confirmation';
+  blockers: string[];
+  manifest_rejected?: boolean;
+}
+
+export interface PaperWorkspaceBrokerDeps {
+  workspaceRepo: PaperWorkspaceRepository;
+  projectionService: PaperWorkspaceProjectionService;
+  adapterRegistry?: OperatorAdapterRegistry;
+  evaluateContinuation?: (input: {
+    workspaceId: string;
+    actionScope: string;
+    sourceHash: string;
+    attempt: number;
+  }) => Promise<ContinuationEnvelopeCheckResult>;
+  rematerializeN7Checkpoint?: (titleCardId: string) => Promise<Record<string, unknown>>;
+  reconcileNativeCodexClaim?: (
+    claimArtifactId: string,
+    input: { disposition: string; rationale: string },
+  ) => Promise<Record<string, unknown>>;
+  now?: () => string;
+}
+
+function sha256Hex(content: Buffer | string): string {
+  return crypto.createHash('sha256').update(content).digest('hex');
+}
+
+function buildUnifiedDiff(relPath: string, beforeText: string | null, afterText: string): string {
+  const beforeLines = beforeText === null ? [] : beforeText.split('\n');
+  const afterLines = afterText.split('\n');
+  const out: string[] = [
+    `--- ${beforeText === null ? '/dev/null' : `a/${relPath}`}`,
+    `+++ b/${relPath}`,
+    `@@ -1,${beforeLines.length} +1,${afterLines.length} @@`,
+  ];
+  for (const line of beforeLines) {
+    out.push(`-${line}`);
+  }
+  for (const line of afterLines) {
+    out.push(`+${line}`);
+  }
+  const text = out.join('\n') + '\n';
+  return text.length > 64 * 1024 ? `${text.slice(0, 64 * 1024)}\n... (truncated)\n` : text;
+}
+
+function validateSafeRelPath(rawPath: string): string {
+  const normalized = path.posix.normalize(String(rawPath).replace(/\\/g, '/')).replace(/^\/+/, '');
+  if (
+    normalized.length === 0
+    || normalized === '.'
+    || normalized === '..'
+    || normalized.startsWith('../')
+    || path.isAbsolute(rawPath)
+  ) {
+    throw new AppError(400, 'INVALID_PAYLOAD', `Invalid workspace relative path "${rawPath}".`);
+  }
+  return normalized;
+}
+
+export class PaperWorkspaceBrokerService {
+  private readonly now: () => string;
+  private readonly adapterRegistry: OperatorAdapterRegistry;
+  private readonly eventBus = new EventEmitter();
+  private readonly runningTurns = new Map<string, AbortController>();
+
+  constructor(private readonly deps: PaperWorkspaceBrokerDeps) {
+    this.now = deps.now ?? (() => new Date().toISOString());
+    this.adapterRegistry = deps.adapterRegistry ?? new OperatorAdapterRegistry();
+    this.eventBus.setMaxListeners(100);
+  }
+
+  subscribeThreadEvents(
+    threadId: string,
+    listener: (event: PaperWorkspaceThreadEventRecord) => void,
+  ): () => void {
+    const channel = `thread:${threadId}`;
+    this.eventBus.on(channel, listener);
+    return () => {
+      this.eventBus.off(channel, listener);
+    };
+  }
+
+  private async emitAndPersistEvent(
+    input: Parameters<PaperWorkspaceRepository['appendThreadEvent']>[0],
+  ): Promise<PaperWorkspaceThreadEventRecord> {
+    const event = await this.deps.workspaceRepo.appendThreadEvent(input);
+    this.eventBus.emit(`thread:${input.thread_id}`, event);
+    return event;
+  }
+
+  async listThreadEventsForStream(
+    workspaceId: string,
+    threadId: string,
+    afterSeq: number,
+  ): Promise<{
+    reset_required: boolean;
+    snapshot_seq: number;
+    events: PaperWorkspaceThreadEventRecord[];
+  }> {
+    const thread = await this.deps.workspaceRepo.findThreadById(threadId);
+    if (!thread || thread.workspace_id !== workspaceId) {
+      throw new AppError(404, 'NOT_FOUND', `Thread "${threadId}" not found in workspace.`);
+    }
+    const events = await this.deps.workspaceRepo.listThreadEventsAfter(threadId, afterSeq);
+    // If the client's afterSeq falls behind pruned events, force a consistent REPEATABLE READ snapshot resync
+    const firstAvailable = events[0]?.seq ?? thread.last_event_seq + 1;
+    const resetRequired =
+      afterSeq < thread.materialized_snapshot_seq
+      && events.length > 0
+      && firstAvailable > afterSeq + 1;
+
+    return {
+      reset_required: resetRequired,
+      snapshot_seq: thread.materialized_snapshot_seq,
+      events: resetRequired ? [] : events,
+    };
+  }
+
+  /**
+   * Starts a workspace conversation turn.
+   * When originChannel === 'browser_fallback' (unauthenticated loopback browser),
+   * autonomy_mode is unconditionally clamped to 'discuss_only'.
+   */
+  async startTurn(
+    workspaceId: string,
+    threadId: string,
+    input: CreatePaperWorkspaceTurnRequest,
+    context: { originChannel: PaperWorkspaceOriginChannel },
+  ): Promise<{
+    run: PaperWorkspaceOperatorRunRecord;
+    user_message_id: string;
+    assistant_message_id: string | null;
+    pending_proposal_id: string | null;
+    clamped_autonomy_mode: PaperWorkspaceAutonomyMode;
+  }> {
+    const content = input.content_markdown.trim();
+    if (content.length === 0) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'content_markdown cannot be empty.');
+    }
+
+    const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
+    if (!workspace) {
+      throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
+    }
+    const thread = await this.deps.workspaceRepo.findThreadById(threadId);
+    if (!thread || thread.workspace_id !== workspaceId) {
+      throw new AppError(404, 'NOT_FOUND', `Thread "${threadId}" not found in workspace.`);
+    }
+
+    // Fail-closed: block new runs if the thread already has an active running turn
+    if (thread.active_operator_run_id) {
+      const existingRun = await this.deps.workspaceRepo.findOperatorRunById(
+        thread.active_operator_run_id,
+      );
+      if (existingRun && existingRun.run_status === 'running') {
+        throw new AppError(
+          409,
+          'CONCURRENT_ADVANCE',
+          'Another operator turn is currently running on this thread.',
+          { active_operator_run_id: existingRun.id },
+        );
+      }
+    }
+
+    // Fail-closed: block mutating modes if workspace has unreconciled ambiguous commands
+    const effectiveMode: PaperWorkspaceAutonomyMode =
+      context.originChannel === 'browser_fallback'
+        ? 'discuss_only'
+        : (input.autonomy_mode ?? thread.autonomy_mode);
+
+    if (effectiveMode !== 'discuss_only') {
+      const ambiguous = await this.deps.workspaceRepo.listCommandLedgersByWorkspace(workspaceId, {
+        claimStatuses: ['ambiguous'],
+      });
+      if (ambiguous.length > 0) {
+        throw new AppError(
+          409,
+          'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED',
+          'Cannot run non-discussion turn while unreconciled ambiguous commands exist on this workspace.',
+          { ambiguous_command_ids: ambiguous.map((c) => c.id) },
+        );
+      }
+    }
+
+    const provider = input.provider ?? thread.provider;
+    const adapter = this.adapterRegistry.getAdapter(provider);
+    const now = this.now();
+    const runId = `pwor_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    const userMessageId = `pwm_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+
+    const run = await this.deps.workspaceRepo.createOperatorRun({
+      id: runId,
+      workspace_id: workspaceId,
+      thread_id: threadId,
+      origin_channel: context.originChannel,
+      provider,
+      title_card_id: workspace.title_card_id,
+      accepted_bridge_id: workspace.accepted_bridge_id,
+      paper_project_id: workspace.paper_project_id,
+      implementation_project_id: workspace.implementation_project_id,
+      originating_workflow_run_id: workspace.adopted_waiting_workflow_run_id,
+      run_status: 'running',
+      now,
+    });
+
+    await this.emitAndPersistEvent({
+      thread_id: threadId,
+      operator_run_id: runId,
+      event_type: 'user_message_committed',
+      payload: {
+        message_id: userMessageId,
+        origin_channel: context.originChannel,
+        autonomy_mode: effectiveMode,
+      },
+      materialize: {
+        message: {
+          id: userMessageId,
+          operator_run_id: runId,
+          role: 'user',
+          content_markdown: content,
+        },
+        thread_status: 'running',
+      },
+      now,
+    });
+
+    const abortController = new AbortController();
+    this.runningTurns.set(runId, abortController);
+    const traceSteps: PaperWorkspaceOrchestratorTraceStep[] = [];
+    let accumulatedText = '';
+    let createdProposalId: string | null = null;
+
+    try {
+      const projection = await this.deps.projectionService.projectWorkspace(workspace);
+      const turnResult = await adapter.runTurn({
+        run_id: runId,
+        workspace,
+        thread_id: threadId,
+        user_message: content,
+        autonomy_mode: effectiveMode,
+        projection,
+        signal: abortController.signal,
+        emitTrace: async (step) => {
+          traceSteps.push(step);
+          await this.emitAndPersistEvent({
+            thread_id: threadId,
+            operator_run_id: runId,
+            event_type: 'trace_step',
+            payload: { step },
+            materialize: {
+              run_id: runId,
+              orchestrator_trace: [...traceSteps],
+            },
+            now: this.now(),
+          });
+        },
+        emitTextDelta: async (delta) => {
+          accumulatedText += delta;
+          await this.emitAndPersistEvent({
+            thread_id: threadId,
+            operator_run_id: runId,
+            event_type: 'assistant_delta',
+            payload: { delta },
+            materialize: {
+              run_id: runId,
+              partial_assistant_text: accumulatedText,
+            },
+            now: this.now(),
+          });
+        },
+        proposeAction: async (proposal: OperatorProposedAction) => {
+          if (effectiveMode === 'discuss_only') {
+            throw new AppError(
+              403,
+              'FORBIDDEN',
+              'Proposals cannot be created in discuss_only mode.',
+            );
+          }
+          if (proposal.target_action_scope === 'topic_selection.advance_single_step') {
+            validateBrokerAdvanceRequest(proposal.payload);
+          }
+          const proposalId = `pwpp_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+          const saved = await this.deps.workspaceRepo.createPendingProposal({
+            id: proposalId,
+            workspace_id: workspaceId,
+            thread_id: threadId,
+            operator_run_id: runId,
+            proposal_kind: proposal.proposal_kind,
+            command_class: proposal.command_class,
+            target_action_scope: proposal.target_action_scope,
+            payload: proposal.payload,
+            preview_hash: proposal.preview_hash ?? null,
+            source_hash: proposal.source_hash,
+            now: this.now(),
+          });
+          createdProposalId = saved.id;
+          await this.emitAndPersistEvent({
+            thread_id: threadId,
+            operator_run_id: runId,
+            event_type: 'proposal_created',
+            payload: { proposal: saved },
+            now: this.now(),
+          });
+          return saved.id;
+        },
+      });
+
+      const completedAt = this.now();
+      const assistantMessageId = `pwm_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+      const finalRunStatus = turnResult.waiting_human ? 'waiting_human' : 'completed';
+      const finalThreadStatus = turnResult.waiting_human ? 'waiting_human' : 'idle';
+
+      await this.deps.workspaceRepo.updateOperatorRun(runId, {
+        provider_thread_id: turnResult.provider_thread_id,
+        provider_turn_id: turnResult.provider_turn_id,
+        pending_proposal_id: turnResult.pending_proposal_id ?? createdProposalId,
+        now: completedAt,
+      });
+
+      await this.emitAndPersistEvent({
+        thread_id: threadId,
+        operator_run_id: runId,
+        event_type: 'turn_completed',
+        payload: {
+          message_id: assistantMessageId,
+          run_status: finalRunStatus,
+          pending_proposal_id: turnResult.pending_proposal_id ?? createdProposalId,
+        },
+        materialize: {
+          run_id: runId,
+          run_status: finalRunStatus,
+          partial_assistant_text: turnResult.assistant_markdown,
+          orchestrator_trace: traceSteps,
+          ended_at: completedAt,
+          thread_status: finalThreadStatus,
+          clear_active_run: !turnResult.waiting_human,
+          message: {
+            id: assistantMessageId,
+            operator_run_id: runId,
+            role: 'assistant',
+            content_markdown: turnResult.assistant_markdown,
+            orchestrator_trace: traceSteps,
+            bound_action_ref:
+              (turnResult.pending_proposal_id ?? createdProposalId)
+                ? { proposal_id: turnResult.pending_proposal_id ?? createdProposalId }
+                : null,
+          },
+        },
+        now: completedAt,
+      });
+
+      const finalRun = await this.deps.workspaceRepo.findOperatorRunById(runId);
+      return {
+        run: finalRun ?? run,
+        user_message_id: userMessageId,
+        assistant_message_id: assistantMessageId,
+        pending_proposal_id: turnResult.pending_proposal_id ?? createdProposalId,
+        clamped_autonomy_mode: effectiveMode,
+      };
+    } catch (error) {
+      const failedAt = this.now();
+      const isCancelled = abortController.signal.aborted;
+      const errCode = error instanceof AppError ? error.errorCode : 'OPERATOR_TURN_FAILED';
+      const errMsg = error instanceof Error ? error.message : String(error);
+
+      await this.emitAndPersistEvent({
+        thread_id: threadId,
+        operator_run_id: runId,
+        event_type: isCancelled ? 'turn_cancelled' : 'turn_failed',
+        payload: { error_code: errCode, error_message: errMsg },
+        materialize: {
+          run_id: runId,
+          run_status: isCancelled ? 'cancelled' : 'failed',
+          error_code: errCode,
+          error_message: errMsg,
+          ended_at: failedAt,
+          thread_status: 'idle',
+          clear_active_run: true,
+        },
+        now: failedAt,
+      });
+      throw error;
+    } finally {
+      this.runningTurns.delete(runId);
+    }
+  }
+
+  /**
+   * Interrupts the active run on a thread.
+   * Security invariant: a browser_fallback caller can NEVER interrupt a desktop_privileged run.
+   */
+  async interruptThread(
+    workspaceId: string,
+    threadId: string,
+    context: { originChannel: PaperWorkspaceOriginChannel },
+  ): Promise<{ interrupted_run_id: string | null }> {
+    const thread = await this.deps.workspaceRepo.findThreadById(threadId);
+    if (!thread || thread.workspace_id !== workspaceId) {
+      throw new AppError(404, 'NOT_FOUND', `Thread "${threadId}" not found in workspace.`);
+    }
+    if (!thread.active_operator_run_id) {
+      return { interrupted_run_id: null };
+    }
+    const run = await this.deps.workspaceRepo.findOperatorRunById(thread.active_operator_run_id);
+    if (!run || run.run_status !== 'running') {
+      return { interrupted_run_id: null };
+    }
+
+    if (
+      context.originChannel === 'browser_fallback'
+      && run.origin_channel === 'desktop_privileged'
+    ) {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'An unauthenticated browser fallback session cannot interrupt a desktop-privileged operator run.',
+      );
+    }
+
+    const ctrl = this.runningTurns.get(run.id);
+    if (ctrl && !ctrl.signal.aborted) {
+      ctrl.abort(new Error('Interrupted via API'));
+    }
+    const adapter = this.adapterRegistry.getAdapter(run.provider);
+    await adapter.interruptTurn(run.id);
+
+    const now = this.now();
+    await this.emitAndPersistEvent({
+      thread_id: threadId,
+      operator_run_id: run.id,
+      event_type: 'turn_interrupted',
+      payload: { interrupted_by: context.originChannel },
+      materialize: {
+        run_id: run.id,
+        run_status: 'cancelled',
+        ended_at: now,
+        thread_status: 'idle',
+        clear_active_run: true,
+      },
+      now,
+    });
+    return { interrupted_run_id: run.id };
+  }
+
+  async listProposals(workspaceId: string): Promise<PaperWorkspacePendingProposalRecord[]> {
+    const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
+    if (!workspace) {
+      throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
+    }
+    return this.deps.workspaceRepo.listPendingProposalsByWorkspace(workspaceId);
+  }
+
+  async listCommands(workspaceId: string): Promise<PaperWorkspaceCommandLedgerRecord[]> {
+    const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
+    if (!workspace) {
+      throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
+    }
+    return this.deps.workspaceRepo.listCommandLedgersByWorkspace(workspaceId);
+  }
+
+  /**
+   * Privileged single-use proposal approval:
+   * - Re-evaluates continuation envelope for workflow_continuing proposals (auto-refreshing ENVELOPE_STALE
+   *   up to 2 times) and NEVER exempts HUMAN_DECISION_BOUNDARY_REACHED or manifest rejection (409, unconsumed).
+   * - Executes workspace_write_confirm under per-workspace OS lock verifying beforeSha256 & N7 guard.
+   */
+  async approveProposal(
+    workspaceId: string,
+    proposalId: string,
+    input: ApproveProposalRequest = {},
+  ): Promise<{
+    proposal: PaperWorkspacePendingProposalRecord;
+    command: PaperWorkspaceCommandLedgerRecord;
+    diff_snapshot?: PaperWorkspaceFileDiffSnapshotRecord;
+  }> {
+    const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
+    if (!workspace) {
+      throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
+    }
+    const proposal = await this.deps.workspaceRepo.findPendingProposalById(proposalId);
+    if (!proposal || proposal.workspace_id !== workspaceId) {
+      throw new AppError(404, 'NOT_FOUND', `Pending proposal "${proposalId}" not found.`);
+    }
+    if (proposal.status !== 'pending') {
+      throw new AppError(
+        409,
+        'PROPOSAL_NOT_PENDING',
+        `Proposal "${proposalId}" is "${proposal.status}" and cannot be approved.`,
+      );
+    }
+
+    // Re-evaluate live continuation envelope for workflow_continuing actions (max 2 ENVELOPE_STALE refreshes)
+    if (proposal.command_class === 'workflow_continuing' && this.deps.evaluateContinuation) {
+      let check: ContinuationEnvelopeCheckResult | null = null;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        check = await this.deps.evaluateContinuation({
+          workspaceId,
+          actionScope: proposal.target_action_scope,
+          sourceHash: proposal.source_hash,
+          attempt,
+        });
+        if (check.decision !== 'refresh_envelope') {
+          break;
+        }
+      }
+      if (
+        check
+        && (check.manifest_rejected
+          || check.blockers.includes('HUMAN_DECISION_BOUNDARY_REACHED')
+          || check.decision === 'stop_for_human')
+      ) {
+        // Proposal stays UNCONSUMED!
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'Continuation envelope re-evaluation hit HUMAN_DECISION_BOUNDARY_REACHED or manifest rejection; workflow_continuing proposal cannot bypass human decision gates.',
+          {
+            blockers: check.blockers,
+            manifest_rejected: check.manifest_rejected ?? false,
+          },
+        );
+      }
+    }
+
+    if (proposal.proposal_kind === 'workspace_write_confirm') {
+      return this.executeWorkspaceWriteProposal(workspace.id, workspace.workspace_dir, proposal, input);
+    }
+
+    // Standard domain/preview proposal claim + consume
+    const now = this.now();
+    const requestHash = sha256Hex(JSON.stringify(proposal.payload));
+    const commandId = `pwcl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+
+    const consumed = await this.deps.workspaceRepo.updatePendingProposal(proposal.id, {
+      expected_current_status: 'pending',
+      status: 'consumed',
+      consumed_at: now,
+      now,
+    });
+
+    const command = await this.deps.workspaceRepo.createCommandLedger({
+      id: commandId,
+      operator_run_id: proposal.operator_run_id,
+      workspace_id: workspaceId,
+      thread_id: proposal.thread_id,
+      action_scope: proposal.target_action_scope,
+      target_source_hash: proposal.source_hash,
+      idempotency_key: `proposal:${proposal.id}`,
+      canonical_request: proposal.payload,
+      request_hash: requestHash,
+      claim_status: 'completed',
+      now,
+    });
+
+    await this.emitAndPersistEvent({
+      thread_id: proposal.thread_id,
+      operator_run_id: proposal.operator_run_id,
+      event_type: 'proposal_approved',
+      payload: { proposal_id: proposal.id, command_id: command.id },
+      materialize: {
+        thread_status: 'idle',
+        clear_active_run: true,
+      },
+      now,
+    });
+
+    return { proposal: consumed, command };
+  }
+
+  private async executeWorkspaceWriteProposal(
+    workspaceId: string,
+    workspaceDir: string,
+    proposal: PaperWorkspacePendingProposalRecord,
+    _input: ApproveProposalRequest,
+  ): Promise<{
+    proposal: PaperWorkspacePendingProposalRecord;
+    command: PaperWorkspaceCommandLedgerRecord;
+    diff_snapshot: PaperWorkspaceFileDiffSnapshotRecord;
+  }> {
+    const relPath = validateSafeRelPath(String(proposal.payload.rel_path ?? ''));
+    const nextContent = typeof proposal.payload.content === 'string' ? proposal.payload.content : '';
+    const expectedBeforeSha =
+      typeof proposal.payload.before_sha256 === 'string' ? proposal.payload.before_sha256 : null;
+
+    const rootDir = normalizeCanonicalDir(workspaceDir);
+    const absPath = path.resolve(rootDir, relPath);
+    if (path.relative(rootDir, absPath).startsWith('..')) {
+      throw new AppError(403, 'FORBIDDEN', 'Write target escapes workspace root.');
+    }
+
+    const lockPath = path.join(resolveRuntimeDir(), `workspace-write.${workspaceId}.lock`);
+    return withOsFileLock(lockPath, async () => {
+      try {
+        await assertPathNotN7Protected(absPath);
+      } catch (err) {
+        if (err instanceof N7ProtectedAccessError) {
+          throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', err.message, err.details);
+        }
+        throw err;
+      }
+
+      let beforeText: string | null = null;
+      let actualBeforeSha: string | null = null;
+      try {
+        const existingBytes = await readUnprotectedFile(absPath);
+        beforeText = existingBytes.toString('utf8');
+        actualBeforeSha = sha256Hex(existingBytes);
+      } catch (err) {
+        if (err instanceof N7ProtectedAccessError) {
+          throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', err.message, err.details);
+        }
+        if (!(err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'ENOENT')) {
+          throw err;
+        }
+      }
+
+      if (expectedBeforeSha !== actualBeforeSha) {
+        throw new AppError(
+          409,
+          'PROPOSAL_STALE',
+          `File "${relPath}" changed on disk before approval (expected beforeSha256=${expectedBeforeSha ?? 'null'}, actual=${actualBeforeSha ?? 'null'}).`,
+        );
+      }
+
+      const now = this.now();
+      const commandId = `pwcl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+      const command = await this.deps.workspaceRepo.createCommandLedger({
+        id: commandId,
+        operator_run_id: proposal.operator_run_id,
+        workspace_id: workspaceId,
+        thread_id: proposal.thread_id,
+        action_scope: 'workspace.write_file',
+        target_source_hash: proposal.source_hash,
+        idempotency_key: `proposal:${proposal.id}`,
+        canonical_request: { rel_path: relPath, before_sha256: expectedBeforeSha },
+        request_hash: sha256Hex(nextContent),
+        claim_status: 'claimed',
+        now,
+      });
+
+      const consumed = await this.deps.workspaceRepo.updatePendingProposal(proposal.id, {
+        expected_current_status: 'pending',
+        status: 'consumed',
+        consumed_at: now,
+        now,
+      });
+
+      try {
+        await writeUnprotectedFileAtomically(absPath, nextContent);
+      } catch (err) {
+        await this.deps.workspaceRepo.updateCommandLedger(command.id, {
+          expected_current_status: 'claimed',
+          claim_status: 'failed_recoverable',
+          now: this.now(),
+        });
+        if (err instanceof N7ProtectedAccessError) {
+          throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', err.message, err.details);
+        }
+        throw err;
+      }
+
+      const afterSha = sha256Hex(Buffer.from(nextContent, 'utf8'));
+      const diffSnapshot = await this.deps.workspaceRepo.createFileDiffSnapshot({
+        id: `pwfds_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
+        workspace_id: workspaceId,
+        operator_run_id: proposal.operator_run_id,
+        rel_path: relPath,
+        before_sha256: actualBeforeSha,
+        after_sha256: afterSha,
+        unified_diff_text: buildUnifiedDiff(relPath, beforeText, nextContent),
+        captured_at: now,
+      });
+
+      const completedCommand = await this.deps.workspaceRepo.updateCommandLedger(command.id, {
+        expected_current_status: 'claimed',
+        claim_status: 'completed',
+        receipt_ref: {
+          diff_snapshot_id: diffSnapshot.id,
+          rel_path: relPath,
+          after_sha256: afterSha,
+        },
+        now: this.now(),
+      });
+
+      await this.emitAndPersistEvent({
+        thread_id: proposal.thread_id,
+        operator_run_id: proposal.operator_run_id,
+        event_type: 'workspace_file_written',
+        payload: {
+          proposal_id: proposal.id,
+          command_id: completedCommand.id,
+          diff_snapshot: diffSnapshot,
+        },
+        materialize: {
+          thread_status: 'idle',
+          clear_active_run: true,
+        },
+        now: this.now(),
+      });
+
+      return { proposal: consumed, command: completedCommand, diff_snapshot: diffSnapshot };
+    });
+  }
+
+  async rejectProposal(
+    workspaceId: string,
+    proposalId: string,
+    input: RejectProposalRequest,
+  ): Promise<PaperWorkspacePendingProposalRecord> {
+    if (!input.rationale?.trim()) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'Rejecting a proposal requires a non-empty rationale.');
+    }
+    const proposal = await this.deps.workspaceRepo.findPendingProposalById(proposalId);
+    if (!proposal || proposal.workspace_id !== workspaceId) {
+      throw new AppError(404, 'NOT_FOUND', `Pending proposal "${proposalId}" not found.`);
+    }
+    const now = this.now();
+    const rejected = await this.deps.workspaceRepo.updatePendingProposal(proposalId, {
+      expected_current_status: 'pending',
+      status: 'rejected',
+      payload: {
+        ...proposal.payload,
+        rejection_rationale: input.rationale.trim(),
+      },
+      now,
+    });
+
+    await this.emitAndPersistEvent({
+      thread_id: proposal.thread_id,
+      operator_run_id: proposal.operator_run_id,
+      event_type: 'proposal_rejected',
+      payload: { proposal_id: proposal.id, rationale: input.rationale.trim() },
+      materialize: {
+        thread_status: 'idle',
+        clear_active_run: true,
+      },
+      now,
+    });
+    return rejected;
+  }
+
+  async reconcileCommand(
+    workspaceId: string,
+    commandId: string,
+    input: ReconcileWorkspaceCommandRequest,
+  ): Promise<PaperWorkspaceCommandLedgerRecord> {
+    if (!input.rationale?.trim()) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'Reconciling a command requires a non-empty rationale.');
+    }
+    const cmd = await this.deps.workspaceRepo.findCommandLedgerById(commandId);
+    if (!cmd || cmd.workspace_id !== workspaceId) {
+      throw new AppError(404, 'NOT_FOUND', `Command ledger entry "${commandId}" not found.`);
+    }
+    if (cmd.claim_status !== 'ambiguous') {
+      throw new AppError(
+        409,
+        'VERSION_CONFLICT',
+        `Only ambiguous commands can be reconciled; command "${commandId}" is "${cmd.claim_status}".`,
+      );
+    }
+
+    const nextStatus =
+      input.disposition === 'mark_completed'
+        ? 'completed'
+        : input.disposition === 'mark_failed_recoverable'
+          ? 'failed_recoverable'
+          : 'disposed_superseded';
+
+    const now = this.now();
+    const updated = await this.deps.workspaceRepo.updateCommandLedger(commandId, {
+      expected_current_status: 'ambiguous',
+      claim_status: nextStatus,
+      receipt_ref: input.receipt_ref ?? cmd.receipt_ref,
+      human_disposition: {
+        disposition: input.disposition,
+        rationale: input.rationale.trim(),
+        reconciled_at: now,
+      },
+      now,
+    });
+
+    const remainingAmbiguous = await this.deps.workspaceRepo.listCommandLedgersByWorkspace(
+      workspaceId,
+      { claimStatuses: ['ambiguous'] },
+    );
+    if (remainingAmbiguous.length === 0) {
+      await this.deps.workspaceRepo.updateThread(cmd.thread_id, {
+        thread_status: 'idle',
+        active_operator_run_id: null,
+        now,
+      });
+    }
+
+    return updated;
+  }
+
+  async reconcileNativeCodexClaim(
+    claimArtifactId: string,
+    input: { disposition: string; rationale: string },
+  ): Promise<Record<string, unknown>> {
+    if (!input.rationale?.trim()) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'Reconciling a native Codex claim requires a non-empty rationale.');
+    }
+    if (this.deps.reconcileNativeCodexClaim) {
+      return this.deps.reconcileNativeCodexClaim(claimArtifactId, input);
+    }
+    return {
+      claim_artifact_id: claimArtifactId,
+      disposition: input.disposition,
+      rationale: input.rationale.trim(),
+      reconciled_at: this.now(),
+    };
+  }
+
+  async rematerializeN7Checkpoint(workspaceId: string): Promise<Record<string, unknown>> {
+    const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
+    if (!workspace || !workspace.title_card_id) {
+      throw new AppError(
+        404,
+        'NOT_FOUND',
+        `Workspace "${workspaceId}" not found or has no bound title_card_id.`,
+      );
+    }
+    if (!this.deps.rematerializeN7Checkpoint) {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        'N7 checkpoint rematerialization handler is not wired.',
+      );
+    }
+    return this.deps.rematerializeN7Checkpoint(workspace.title_card_id);
+  }
+
+  /**
+   * Privileged local literature import-file parser (BibTeX / RIS / JSON) invoked via Electron IPC.
+   * Reads strictly through the shared N7 unprotected single-handle guard.
+   */
+  async parseLocalLiteratureImportFile(filePath: string): Promise<{
+    format: 'bibtex' | 'ris' | 'json';
+    items: Array<{
+      title: string;
+      authors: string[];
+      year: number | null;
+      doi?: string;
+      arxiv_id?: string;
+      source_url: string;
+      abstract?: string;
+    }>;
+  }> {
+    if (typeof filePath !== 'string' || !path.isAbsolute(filePath.trim())) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'file_path must be an absolute local path.');
+    }
+    let rawBytes: Buffer;
+    try {
+      rawBytes = await readUnprotectedFile(filePath.trim());
+    } catch (err) {
+      if (err instanceof N7ProtectedAccessError) {
+        throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', err.message, err.details);
+      }
+      throw new AppError(400, 'INVALID_PAYLOAD', `Unable to read import file: ${(err as Error).message}`);
+    }
+
+    const text = rawBytes.toString('utf8').trim();
+    if (text.startsWith('[') || text.startsWith('{')) {
+      const parsed = JSON.parse(text) as unknown;
+      const arr = Array.isArray(parsed)
+        ? parsed
+        : (parsed && typeof parsed === 'object' && Array.isArray((parsed as { items?: unknown }).items)
+            ? (parsed as { items: unknown[] }).items
+            : [parsed]);
+      const items = arr
+        .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
+        .map((entry) => {
+          const doi = typeof entry.doi === 'string' ? entry.doi.trim() : undefined;
+          const arxiv = typeof entry.arxiv_id === 'string' ? entry.arxiv_id.trim() : undefined;
+          const url =
+            typeof entry.source_url === 'string' && entry.source_url.trim().length > 0
+              ? entry.source_url.trim()
+              : doi
+                ? `https://doi.org/${doi}`
+                : arxiv
+                  ? `https://arxiv.org/abs/${arxiv}`
+                  : '';
+          return {
+            title: typeof entry.title === 'string' ? entry.title.trim() : '',
+            authors: Array.isArray(entry.authors)
+              ? entry.authors.filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
+              : [],
+            year: typeof entry.year === 'number' && Number.isInteger(entry.year) ? entry.year : null,
+            doi,
+            arxiv_id: arxiv,
+            source_url: url,
+            abstract: typeof entry.abstract === 'string' ? entry.abstract.trim() : undefined,
+          };
+        })
+        .filter((item) => item.title.length > 0);
+      return { format: 'json', items };
+    }
+
+    if (/^TY\s+-/m.test(text)) {
+      const records = text.split(/^ER\s+-.*$/m);
+      const items = records
+        .map((block) => {
+          const title = block.match(/^(?:TI|T1)\s+-\s+(.+)$/m)?.[1]?.trim() ?? '';
+          const authors = [...block.matchAll(/^(?:AU|A1)\s+-\s+(.+)$/gm)].map((m) => m[1].trim());
+          const yearStr = block.match(/^(?:PY|Y1)\s+-\s+(\d{4})/m)?.[1];
+          const doi = block.match(/^DO\s+-\s+(.+)$/m)?.[1]?.trim();
+          const url =
+            block.match(/^UR\s+-\s+(.+)$/m)?.[1]?.trim()
+            ?? (doi ? `https://doi.org/${doi}` : '');
+          const abstract = block.match(/^AB\s+-\s+(.+)$/m)?.[1]?.trim();
+          return {
+            title,
+            authors,
+            year: yearStr ? Number(yearStr) : null,
+            doi,
+            source_url: url,
+            abstract,
+          };
+        })
+        .filter((item) => item.title.length > 0);
+      return { format: 'ris', items };
+    }
+
+    // BibTeX fallback
+    const entries = text.split(/@[A-Za-z]+\s*\{/).slice(1);
+    const items = entries
+      .map((chunk) => {
+        const readField = (field: string): string | undefined => {
+          const re = new RegExp(`\\b${field}\\s*=\\s*(?:\\{([^{}]+)\\}|"([^"]+)"|(\\d{4}))`, 'i');
+          const m = chunk.match(re);
+          return (m?.[1] ?? m?.[2] ?? m?.[3])?.replace(/\s+/g, ' ').trim();
+        };
+        const title = readField('title') ?? '';
+        const authorRaw = readField('author') ?? '';
+        const authors = authorRaw
+          ? authorRaw.split(/\s+and\s+/i).map((a) => a.trim()).filter(Boolean)
+          : [];
+        const yearStr = readField('year');
+        const doi = readField('doi');
+        const eprint = readField('eprint');
+        const url =
+          readField('url')
+          ?? (doi ? `https://doi.org/${doi}` : eprint ? `https://arxiv.org/abs/${eprint}` : '');
+        return {
+          title,
+          authors,
+          year: yearStr && /^\d{4}$/.test(yearStr) ? Number(yearStr) : null,
+          doi,
+          arxiv_id: eprint,
+          source_url: url,
+          abstract: readField('abstract'),
+        };
+      })
+      .filter((item) => item.title.length > 0);
+    return { format: 'bibtex', items };
+  }
+}

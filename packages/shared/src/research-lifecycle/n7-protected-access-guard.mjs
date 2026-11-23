@@ -1,0 +1,707 @@
+import crypto from 'node:crypto';
+import * as rawFs from 'node:fs';
+import * as rawFsPromises from 'node:fs/promises';
+import path from 'node:path';
+import { resolveRuntimeDir } from './loopback-authority.mjs';
+
+// Capture pristine fs bindings at load time so build-runner module/fs interception
+// can never hijack or recurse into the N7 guard itself.
+const fsConstants = rawFs.constants;
+const openSync = rawFs.openSync.bind(rawFs);
+const fstatSync = rawFs.fstatSync.bind(rawFs);
+const readFileSync = rawFs.readFileSync.bind(rawFs);
+const closeSync = rawFs.closeSync.bind(rawFs);
+const statSync = rawFs.statSync.bind(rawFs);
+const lstatSync = rawFs.lstatSync.bind(rawFs);
+const realpathSync = rawFs.realpathSync.bind(rawFs);
+const mkdirSync = rawFs.mkdirSync.bind(rawFs);
+const writeFileSync = rawFs.writeFileSync.bind(rawFs);
+const renameSync = rawFs.renameSync.bind(rawFs);
+const unlinkSync = rawFs.unlinkSync.bind(rawFs);
+
+const openAsync = rawFsPromises.open.bind(rawFsPromises);
+const statAsync = rawFsPromises.stat.bind(rawFsPromises);
+const lstatAsync = rawFsPromises.lstat.bind(rawFsPromises);
+const realpathAsync = rawFsPromises.realpath.bind(rawFsPromises);
+const mkdirAsync = rawFsPromises.mkdir.bind(rawFsPromises);
+const renameAsync = rawFsPromises.rename.bind(rawFsPromises);
+const unlinkAsync = rawFsPromises.unlink.bind(rawFsPromises);
+const writeFileAsync = rawFsPromises.writeFile.bind(rawFsPromises);
+
+const READ_OPEN_FLAGS =
+  fsConstants.O_RDONLY
+  | (typeof fsConstants.O_NOFOLLOW === 'number' ? fsConstants.O_NOFOLLOW : 0)
+  | (typeof fsConstants.O_NONBLOCK === 'number' ? fsConstants.O_NONBLOCK : 0);
+
+export class N7ProtectedAccessError extends Error {
+  constructor(code, message, details = undefined) {
+    super(message);
+    this.name = 'N7ProtectedAccessError';
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export function normalizeCanonicalPath(inputPath) {
+  const resolved = path.resolve(String(inputPath));
+  try {
+    return realpathSync(resolved);
+  } catch {
+    const parent = path.dirname(resolved);
+    if (parent !== resolved) {
+      try {
+        return path.join(realpathSync(parent), path.basename(resolved));
+      } catch {
+        return resolved;
+      }
+    }
+    return resolved;
+  }
+}
+
+export function pathsOverlap(pathA, pathB) {
+  const normA = normalizeCanonicalPath(pathA).replace(/[\\/]+$/, '') || path.parse(pathA).root;
+  const normB = normalizeCanonicalPath(pathB).replace(/[\\/]+$/, '') || path.parse(pathB).root;
+  if (normA === normB) return true;
+  const relA = path.relative(normA, normB);
+  if (relA.length > 0 && !relA.startsWith('..') && !path.isAbsolute(relA)) return true;
+  const relB = path.relative(normB, normA);
+  if (relB.length > 0 && !relB.startsWith('..') && !path.isAbsolute(relB)) return true;
+  return false;
+}
+
+export function formatFileId(statObj) {
+  return `${statObj.dev.toString()}:${statObj.ino.toString()}`;
+}
+
+export function resolveN7JournalPath(options = {}) {
+  const env = options.env ?? process.env;
+  const raw = options.journalPath ?? env.N7_MANAGED_ACCESS_JOURNAL;
+  if (typeof raw !== 'string' || raw.trim().length === 0) {
+    return null;
+  }
+  return normalizeCanonicalPath(raw.trim());
+}
+
+/**
+ * Separate sibling identity registry file per journal:
+ *   .<basename(canonicalJournal)>.identities.json
+ */
+export function resolveN7IdentityRegistryPath(journalPath) {
+  const canonicalJournal = normalizeCanonicalPath(journalPath);
+  const dir = path.dirname(canonicalJournal);
+  const base = path.basename(canonicalJournal);
+  return path.join(dir, `.${base}.identities.json`);
+}
+
+export function assertPathOutsideStaticRoots(targetPath, staticRoots = []) {
+  const canonicalTarget = normalizeCanonicalPath(targetPath);
+  for (const root of staticRoots) {
+    if (!root) continue;
+    if (pathsOverlap(canonicalTarget, root)) {
+      throw new N7ProtectedAccessError(
+        'N7_MANAGED_PATH_IN_STATIC_SERVING_ROOT',
+        `Protected/runtime path "${canonicalTarget}" must not reside inside static or repository root "${root}".`,
+        { target_path: canonicalTarget, static_root: root },
+      );
+    }
+  }
+}
+
+function readJsonFileSafeSync(filePath) {
+  try {
+    const raw = readFileSync(filePath, 'utf8');
+    return JSON.parse(raw);
+  } catch (err) {
+    if (err && (err.code === 'ENOENT' || err.code === 'ENOTDIR')) {
+      return null;
+    }
+    throw err;
+  }
+}
+
+/**
+ * Loads all currently protected N7 canonical paths and dev:ino fileIds from:
+ *   1. The configured journal file & its sibling .<basename>.identities.json
+ *   2. Any explicitly provided extraProtectedPaths / extraProtectedFileIds
+ *   3. Cross-process path-reservations.json N7 entries (if runtimeDir exists)
+ */
+export function loadN7ProtectedIdentitiesSync(options = {}) {
+  const paths = new Set();
+  const fileIds = new Set();
+
+  for (const extraPath of options.extraProtectedPaths ?? []) {
+    if (typeof extraPath === 'string' && extraPath.trim().length > 0) {
+      const canonical = normalizeCanonicalPath(extraPath);
+      paths.add(canonical);
+      try {
+        const st = lstatSync(canonical, { bigint: true });
+        if (st.isFile()) {
+          fileIds.add(formatFileId(st));
+        }
+      } catch {
+        // File may not exist yet (e.g., confirmation_result pin)
+      }
+    }
+  }
+  for (const extraId of options.extraProtectedFileIds ?? []) {
+    if (typeof extraId === 'string' && extraId.length > 0) {
+      fileIds.add(extraId);
+    }
+  }
+
+  const journalPath = resolveN7JournalPath(options);
+  if (journalPath) {
+    paths.add(journalPath);
+    const registryPath = resolveN7IdentityRegistryPath(journalPath);
+    paths.add(registryPath);
+    for (const metaPath of [journalPath, registryPath]) {
+      try {
+        const st = lstatSync(metaPath, { bigint: true });
+        if (st.isFile()) fileIds.add(formatFileId(st));
+      } catch {
+        // May not exist yet
+      }
+    }
+
+    const registry = readJsonFileSafeSync(registryPath);
+    if (registry && Array.isArray(registry.entries)) {
+      for (const entry of registry.entries) {
+        if (entry && typeof entry.canonicalPath === 'string') {
+          paths.add(normalizeCanonicalPath(entry.canonicalPath));
+        }
+        if (entry && typeof entry.fileId === 'string' && entry.fileId.length > 0) {
+          fileIds.add(entry.fileId);
+        }
+      }
+    }
+
+    // Also parse JSONL journal targets if present
+    try {
+      const rawJournal = readFileSync(journalPath, 'utf8');
+      for (const line of rawJournal.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        try {
+          const evt = JSON.parse(trimmed);
+          if (evt && typeof evt.target === 'string' && evt.target.trim().length > 0) {
+            const canonicalTarget = normalizeCanonicalPath(evt.target);
+            paths.add(canonicalTarget);
+            try {
+              const st = lstatSync(canonicalTarget, { bigint: true });
+              if (st.isFile()) fileIds.add(formatFileId(st));
+            } catch {
+              // Target may not exist on disk yet
+            }
+          }
+        } catch {
+          // Fail-closed handled by journal owner; skip non-JSON lines here
+        }
+      }
+    } catch (err) {
+      if (!err || err.code !== 'ENOENT') {
+        throw new N7ProtectedAccessError(
+          'N7_PROTECTED_PATH_ACCESS_DENIED',
+          `Unable to inspect configured N7 journal "${journalPath}": ${err?.message ?? String(err)}`,
+        );
+      }
+    }
+  }
+
+  // Also include cross-process N7 reservations from runtimeDir/path-reservations.json
+  try {
+    const runtimeDir = options.runtimeDir ?? resolveRuntimeDir(options);
+    const reservationsPath = path.join(runtimeDir, 'path-reservations.json');
+    const reservations = readJsonFileSafeSync(reservationsPath);
+    if (reservations && Array.isArray(reservations.entries)) {
+      for (const entry of reservations.entries) {
+        if (entry && entry.kind === 'n7_protected' && typeof entry.canonicalPath === 'string') {
+          paths.add(normalizeCanonicalPath(entry.canonicalPath));
+          if (typeof entry.fileId === 'string' && entry.fileId.length > 0) {
+            fileIds.add(entry.fileId);
+          }
+        }
+      }
+    }
+  } catch {
+    // Runtime dir may not be initialized yet
+  }
+
+  return { paths, fileIds };
+}
+
+export async function registerN7ProtectedIdentity(targetPath, options = {}) {
+  const journalPath = resolveN7JournalPath(options);
+  if (!journalPath) {
+    return null;
+  }
+  const canonicalTarget = normalizeCanonicalPath(targetPath);
+  if (options.staticRoots && options.staticRoots.length > 0) {
+    assertPathOutsideStaticRoots(canonicalTarget, options.staticRoots);
+    assertPathOutsideStaticRoots(journalPath, options.staticRoots);
+  }
+
+  let fileId = null;
+  try {
+    const st = await statAsync(canonicalTarget, { bigint: true });
+    if (st.isFile()) {
+      fileId = formatFileId(st);
+    }
+  } catch {
+    // Target may be registered before creation
+  }
+
+  const registryPath = resolveN7IdentityRegistryPath(journalPath);
+  const lockPath = `${registryPath}.lock`;
+  return withOsFileLock(lockPath, async () => {
+    await mkdirAsync(path.dirname(registryPath), { recursive: true });
+    const existing = readJsonFileSafeSync(registryPath) ?? { version: 1, entries: [] };
+    const entries = Array.isArray(existing.entries) ? existing.entries : [];
+    const now = new Date().toISOString();
+    const idx = entries.findIndex((e) => e && e.canonicalPath === canonicalTarget);
+    const nextEntry = {
+      canonicalPath: canonicalTarget,
+      fileId: fileId ?? (idx >= 0 ? entries[idx].fileId ?? null : null),
+      updatedAt: now,
+    };
+    if (idx >= 0) {
+      entries[idx] = nextEntry;
+    } else {
+      entries.push(nextEntry);
+    }
+    const payload = JSON.stringify({ version: 1, entries }, null, 2) + '\n';
+    const tmpPath = `${registryPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    await writeFileAsync(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
+    await renameAsync(tmpPath, registryPath);
+    return nextEntry;
+  });
+}
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && err.code === 'EPERM');
+  }
+}
+
+/**
+ * Cross-process OS lockfile acquisition using atomic O_CREAT | O_EXCL with stale-PID recovery.
+ */
+export async function withOsFileLock(lockPath, fn, options = {}) {
+  const timeoutMs = options.timeoutMs ?? 5000;
+  const retryDelayMs = options.retryDelayMs ?? 25;
+  const staleMs = options.staleMs ?? 30000;
+  const deadline = Date.now() + timeoutMs;
+
+  await mkdirAsync(path.dirname(lockPath), { recursive: true });
+  let acquired = false;
+  const token = `${process.pid}:${Date.now()}:${crypto.randomBytes(6).toString('hex')}`;
+
+  while (!acquired) {
+    try {
+      const fd = openSync(
+        lockPath,
+        fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY,
+        0o600,
+      );
+      try {
+        rawFs.writeSync(fd, token);
+      } finally {
+        closeSync(fd);
+      }
+      acquired = true;
+    } catch (err) {
+      if (!err || err.code !== 'EEXIST') {
+        throw err;
+      }
+      // Check stale lock
+      try {
+        const st = statSync(lockPath);
+        const content = readFileSync(lockPath, 'utf8').trim();
+        const ownerPid = Number(content.split(':')[0]);
+        if (
+          Date.now() - st.mtimeMs > staleMs
+          || (Number.isInteger(ownerPid) && ownerPid > 0 && !isPidAlive(ownerPid))
+        ) {
+          try {
+            unlinkSync(lockPath);
+            continue;
+          } catch {
+            // Lost stale-cleanup race
+          }
+        }
+      } catch {
+        // Lock released concurrently
+      }
+
+      if (Date.now() >= deadline) {
+        throw new N7ProtectedAccessError(
+          'N7_PATH_RESERVATION_CONFLICT',
+          `Timed out acquiring OS file lock "${lockPath}".`,
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+    }
+  }
+
+  try {
+    return await fn();
+  } finally {
+    try {
+      const current = readFileSync(lockPath, 'utf8').trim();
+      if (current === token) {
+        unlinkSync(lockPath);
+      }
+    } catch {
+      // Ignore cleanup errors
+    }
+  }
+}
+
+export async function reservePathInProtocol(entry, options = {}) {
+  const runtimeDir = options.runtimeDir ?? resolveRuntimeDir(options);
+  const lockPath = path.join(runtimeDir, 'path-reservations.lock');
+  const dataPath = path.join(runtimeDir, 'path-reservations.json');
+  const canonicalPath = normalizeCanonicalPath(entry.path);
+
+  return withOsFileLock(lockPath, async () => {
+    const existing = readJsonFileSafeSync(dataPath) ?? { version: 1, entries: [] };
+    const entries = Array.isArray(existing.entries) ? existing.entries : [];
+
+    for (const other of entries) {
+      if (!other || typeof other.canonicalPath !== 'string') continue;
+      if (other.ownerId === entry.ownerId && other.kind === entry.kind && other.canonicalPath === canonicalPath) {
+        continue;
+      }
+      if (pathsOverlap(other.canonicalPath, canonicalPath)) {
+        throw new N7ProtectedAccessError(
+          'N7_PATH_RESERVATION_CONFLICT',
+          `Path "${canonicalPath}" overlaps reserved ${other.kind} path "${other.canonicalPath}".`,
+          { requested_path: canonicalPath, conflicting_entry: other },
+        );
+      }
+    }
+
+    const filtered = entries.filter(
+      (e) => !(e && e.ownerId === entry.ownerId && e.kind === entry.kind),
+    );
+    const nextRecord = {
+      ownerId: entry.ownerId,
+      kind: entry.kind,
+      canonicalPath,
+      fileId: entry.fileId ?? null,
+      updatedAt: new Date().toISOString(),
+    };
+    filtered.push(nextRecord);
+    const tmpPath = `${dataPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    await writeFileAsync(tmpPath, JSON.stringify({ version: 1, entries: filtered }, null, 2) + '\n', {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    await renameAsync(tmpPath, dataPath);
+    return nextRecord;
+  });
+}
+
+export async function releasePathReservation(ownerId, kind, options = {}) {
+  const runtimeDir = options.runtimeDir ?? resolveRuntimeDir(options);
+  const lockPath = path.join(runtimeDir, 'path-reservations.lock');
+  const dataPath = path.join(runtimeDir, 'path-reservations.json');
+
+  return withOsFileLock(lockPath, async () => {
+    const existing = readJsonFileSafeSync(dataPath);
+    if (!existing || !Array.isArray(existing.entries)) return;
+    const filtered = existing.entries.filter(
+      (e) => !(e && e.ownerId === ownerId && (!kind || e.kind === kind)),
+    );
+    const tmpPath = `${dataPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    await writeFileAsync(tmpPath, JSON.stringify({ version: 1, entries: filtered }, null, 2) + '\n', {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    await renameAsync(tmpPath, dataPath);
+  });
+}
+
+export function assertPathNotN7ProtectedSync(targetPath, options = {}) {
+  const canonicalTarget = normalizeCanonicalPath(targetPath);
+  const { paths, fileIds } = loadN7ProtectedIdentitiesSync(options);
+
+  for (const protectedPath of paths) {
+    if (pathsOverlap(canonicalTarget, protectedPath)) {
+      throw new N7ProtectedAccessError(
+        'N7_PROTECTED_PATH_ACCESS_DENIED',
+        `Access denied: "${canonicalTarget}" is protected by N7 managed access policy.`,
+        { target_path: canonicalTarget, protected_path: protectedPath },
+      );
+    }
+  }
+
+  try {
+    const st = lstatSync(canonicalTarget, { bigint: true });
+    if (st.isSymbolicLink() && !options.allowSymlink) {
+      throw new N7ProtectedAccessError(
+        'N7_SYMLINK_REJECTED',
+        `Symlink access rejected for "${canonicalTarget}".`,
+        { target_path: canonicalTarget },
+      );
+    }
+    if (st.isFile()) {
+      const fid = formatFileId(st);
+      if (fileIds.has(fid)) {
+        throw new N7ProtectedAccessError(
+          'N7_PROTECTED_PATH_ACCESS_DENIED',
+          `Access denied: inode "${fid}" of "${canonicalTarget}" aliases an N7 protected target.`,
+          { target_path: canonicalTarget, file_id: fid },
+        );
+      }
+    }
+  } catch (err) {
+    if (err instanceof N7ProtectedAccessError) throw err;
+    if (err && err.code !== 'ENOENT') {
+      throw err;
+    }
+  }
+
+  return canonicalTarget;
+}
+
+export async function assertPathNotN7Protected(targetPath, options = {}) {
+  return assertPathNotN7ProtectedSync(targetPath, options);
+}
+
+/**
+ * Single-handle non-blocking O_NOFOLLOW read with fstat(bigint) inode verification against N7 identities.
+ */
+export function readUnprotectedFileWithIdentitySync(filePath, options = {}) {
+  const resolved = path.resolve(String(filePath));
+  const { paths, fileIds } = loadN7ProtectedIdentitiesSync(options);
+
+  let canonicalPath;
+  try {
+    canonicalPath = realpathSync(resolved);
+  } catch {
+    canonicalPath = resolved;
+  }
+
+  for (const protectedPath of paths) {
+    if (pathsOverlap(canonicalPath, protectedPath) || pathsOverlap(resolved, protectedPath)) {
+      throw new N7ProtectedAccessError(
+        'N7_PROTECTED_PATH_ACCESS_DENIED',
+        `Read denied: "${canonicalPath}" matches N7 protected path.`,
+        { target_path: canonicalPath },
+      );
+    }
+  }
+
+  let fd;
+  try {
+    fd = openSync(resolved, READ_OPEN_FLAGS);
+  } catch (err) {
+    if (err && err.code === 'ELOOP') {
+      throw new N7ProtectedAccessError(
+        'N7_SYMLINK_REJECTED',
+        `Symlink rejected during single-handle open of "${resolved}".`,
+        { target_path: resolved },
+      );
+    }
+    throw err;
+  }
+
+  try {
+    const st = fstatSync(fd, { bigint: true });
+    if (!st.isFile()) {
+      throw new N7ProtectedAccessError(
+        'N7_SPECIAL_FILE_REJECTED',
+        `Refused to read non-regular file "${resolved}".`,
+        { target_path: resolved },
+      );
+    }
+    const fileId = formatFileId(st);
+    if (fileIds.has(fileId)) {
+      throw new N7ProtectedAccessError(
+        'N7_PROTECTED_PATH_ACCESS_DENIED',
+        `Read denied: inode "${fileId}" of "${resolved}" aliases an N7 protected file.`,
+        { target_path: canonicalPath, file_id: fileId },
+      );
+    }
+    const content = readFileSync(fd);
+    return {
+      content,
+      canonicalPath,
+      fileId,
+      size: Number(st.size),
+      nlink: st.nlink,
+    };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+export async function readUnprotectedFileWithIdentity(filePath, options = {}) {
+  const resolved = path.resolve(String(filePath));
+  const { paths, fileIds } = loadN7ProtectedIdentitiesSync(options);
+
+  let canonicalPath;
+  try {
+    canonicalPath = await realpathAsync(resolved);
+  } catch {
+    canonicalPath = resolved;
+  }
+
+  for (const protectedPath of paths) {
+    if (pathsOverlap(canonicalPath, protectedPath) || pathsOverlap(resolved, protectedPath)) {
+      throw new N7ProtectedAccessError(
+        'N7_PROTECTED_PATH_ACCESS_DENIED',
+        `Read denied: "${canonicalPath}" matches N7 protected path.`,
+        { target_path: canonicalPath },
+      );
+    }
+  }
+
+  let handle;
+  try {
+    handle = await openAsync(resolved, READ_OPEN_FLAGS);
+  } catch (err) {
+    if (err && err.code === 'ELOOP') {
+      throw new N7ProtectedAccessError(
+        'N7_SYMLINK_REJECTED',
+        `Symlink rejected during single-handle open of "${resolved}".`,
+        { target_path: resolved },
+      );
+    }
+    throw err;
+  }
+
+  try {
+    const st = await handle.stat({ bigint: true });
+    if (!st.isFile()) {
+      throw new N7ProtectedAccessError(
+        'N7_SPECIAL_FILE_REJECTED',
+        `Refused to read non-regular file "${resolved}".`,
+        { target_path: resolved },
+      );
+    }
+    const fileId = formatFileId(st);
+    if (fileIds.has(fileId)) {
+      throw new N7ProtectedAccessError(
+        'N7_PROTECTED_PATH_ACCESS_DENIED',
+        `Read denied: inode "${fileId}" of "${resolved}" aliases an N7 protected file.`,
+        { target_path: canonicalPath, file_id: fileId },
+      );
+    }
+    const content = await handle.readFile();
+    return {
+      content,
+      canonicalPath,
+      fileId,
+      size: Number(st.size),
+      nlink: st.nlink,
+    };
+  } finally {
+    await handle.close();
+  }
+}
+
+export async function readUnprotectedFile(filePath, options = {}) {
+  const result = await readUnprotectedFileWithIdentity(filePath, options);
+  return result.content;
+}
+
+/**
+ * Revalidates that none of the recorded build input identities have since become N7-protected,
+ * then reads the target snapshot asset via single-handle unprotected read.
+ */
+export async function readUnprotectedFileWithInputRevalidation(
+  filePath,
+  buildInputIdentities = [],
+  options = {},
+) {
+  const { paths, fileIds } = loadN7ProtectedIdentitiesSync(options);
+  for (const input of buildInputIdentities) {
+    if (!input) continue;
+    if (typeof input.fileId === 'string' && fileIds.has(input.fileId)) {
+      throw new N7ProtectedAccessError(
+        'N7_PROTECTED_PATH_ACCESS_DENIED',
+        `Snapshot serving denied: build input inode "${input.fileId}" is now N7-protected.`,
+        { input },
+      );
+    }
+    if (typeof input.canonicalPath === 'string') {
+      for (const protectedPath of paths) {
+        if (pathsOverlap(input.canonicalPath, protectedPath)) {
+          throw new N7ProtectedAccessError(
+            'N7_PROTECTED_PATH_ACCESS_DENIED',
+            `Snapshot serving denied: build input "${input.canonicalPath}" overlaps N7 protected path.`,
+            { input, protected_path: protectedPath },
+          );
+        }
+      }
+    }
+  }
+  return readUnprotectedFileWithIdentity(filePath, options);
+}
+
+/**
+ * Atomically writes an unprotected file using a sibling temp file + fsync + rename.
+ * Rejects symlinks and N7-protected paths/inodes before writing.
+ */
+export async function writeUnprotectedFileAtomically(targetPath, content, options = {}) {
+  const resolved = path.resolve(String(targetPath));
+  await assertPathNotN7Protected(resolved, options);
+
+  try {
+    const existingStat = await lstatAsync(resolved, { bigint: true });
+    if (existingStat.isSymbolicLink()) {
+      throw new N7ProtectedAccessError(
+        'N7_SYMLINK_REJECTED',
+        `Atomic write rejected: target "${resolved}" is a symbolic link.`,
+      );
+    }
+    const { fileIds } = loadN7ProtectedIdentitiesSync(options);
+    if (existingStat.isFile() && fileIds.has(formatFileId(existingStat))) {
+      throw new N7ProtectedAccessError(
+        'N7_PROTECTED_PATH_ACCESS_DENIED',
+        `Atomic write rejected: target "${resolved}" aliases an N7 protected inode.`,
+      );
+    }
+  } catch (err) {
+    if (err instanceof N7ProtectedAccessError) throw err;
+    if (!err || err.code !== 'ENOENT') throw err;
+  }
+
+  const parentDir = path.dirname(resolved);
+  await mkdirAsync(parentDir, { recursive: true });
+  const tmpPath = path.join(
+    parentDir,
+    `.${path.basename(resolved)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`,
+  );
+
+  const handle = await openAsync(
+    tmpPath,
+    fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY,
+    options.mode ?? 0o644,
+  );
+  try {
+    await handle.writeFile(content);
+    await handle.sync();
+  } catch (err) {
+    await handle.close().catch(() => {});
+    await unlinkAsync(tmpPath).catch(() => {});
+    throw err;
+  }
+  await handle.close();
+  await renameAsync(tmpPath, resolved);
+  return normalizeCanonicalPath(resolved);
+}
+
+export function ensureDirPrivateSync(dirPath) {
+  mkdirSync(dirPath, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') {
+    rawFs.chmodSync(dirPath, 0o700);
+  }
+  return normalizeCanonicalPath(dirPath);
+}

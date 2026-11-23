@@ -91,6 +91,10 @@
     "./research-lifecycle/loopback-authority": {
       "types": "./src/research-lifecycle/loopback-authority.d.mts",
       "default": "./src/research-lifecycle/loopback-authority.mjs"
+    },
+    "./research-lifecycle/n7-protected-access-guard": {
+      "types": "./src/research-lifecycle/n7-protected-access-guard.d.mts",
+      "default": "./src/research-lifecycle/n7-protected-access-guard.mjs"
     }
   },
   "scripts": {

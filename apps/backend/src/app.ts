@@ -1,3 +1,9 @@
+import {
+  assertPathNotN7Protected,
+  N7ProtectedAccessError,
+  readUnprotectedFile,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
+import path from 'node:path';
 import { PaperWorkspaceController } from './controllers/paper-workspace-controller.js';
 import { InMemoryPaperWorkspaceRepository } from './repositories/in-memory-paper-workspace-repository.js';
 import type { PaperWorkspaceRepository } from './repositories/paper-workspace-repository.js';
@@ -8,6 +14,14 @@ import {
   type WriterLeaseManager,
 } from './repositories/prisma/writer-lease.js';
 import { registerPaperWorkspaceRoutes } from './routes/paper-workspace-routes.js';
+import {
+  createLoopbackSecurityGuardHook,
+  DesktopPrivilegedAuthManager,
+} from './services/desktop-privileged-auth.js';
+import {
+  PaperWorkspaceBrokerService,
+  type ContinuationEnvelopeCheckResult,
+} from './services/paper-workspace-broker-service.js';
 import { PaperWorkspaceProjectionService } from './services/paper-workspace-projection-service.js';
 import { PaperWorkspaceService } from './services/paper-workspace-service.js';
 import { TopicSelectionDecisionMemoryProjectionService } from './services/topic-selection-decision-memory-projection-service.js';
@@ -504,8 +518,19 @@ export type BuildAppOptions = {
   paperImplementationExperimentContinuityEnabled?: () => boolean;
   backgroundWorkEnabled?: boolean;
   autoStartBackgroundWork?: boolean;
+  loopbackSecurityGuardEnabled?: boolean;
+  loopbackBoundPort?: number | null;
+  devServerPort?: number;
+  repoRoot?: string;
   paperWorkspaceRepository?: PaperWorkspaceRepository;
   writerLeaseManager?: WriterLeaseManager;
+  privilegedAuthManager?: DesktopPrivilegedAuthManager;
+  evaluateContinuationEnvelope?: (input: {
+    workspaceId: string;
+    actionScope: string;
+    sourceHash: string;
+    attempt: number;
+  }) => Promise<ContinuationEnvelopeCheckResult>;
   paperImplementationBridgeService?: TopicSelectionPaperProjectBridgeHandoffProvider;
   paperImplementationPromotionInputReader?: PaperImplementationTopicScopeReader;
   paperImplementationDownstreamFeedbackService?: PaperImplementationDownstreamFeedbackService;
@@ -514,8 +539,11 @@ export type BuildAppOptions = {
 export type BackendAppControl = {
   startBackgroundWork: () => Promise<void>;
   stopBackgroundWork: () => Promise<void>;
+  setBoundPort: (port: number) => void;
   paperWorkspaceService: PaperWorkspaceService;
+  paperWorkspaceBroker: PaperWorkspaceBrokerService;
   writerLeaseManager: WriterLeaseManager;
+  privilegedAuth: DesktopPrivilegedAuthManager;
   storeConfig: ReturnType<typeof resolveTitleCardManagementStoreConfig>;
 };
 
@@ -2321,6 +2349,25 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     piDossierRepo: paperImplementationResultClaimDossierRepository,
     efAuthRepo: experimentFoundationExecutionAuthorizationV2Repository,
   });
+  const privilegedAuth =
+    options.privilegedAuthManager
+    ?? new DesktopPrivilegedAuthManager({ repoRoot: options.repoRoot });
+
+  let boundPort: number | null = options.loopbackBoundPort ?? null;
+  const devServerPort =
+    options.devServerPort ?? (Number(process.env.DESKTOP_DEV_PORT ?? '5173') || 5173);
+  const loopbackSecurityGuardEnabled = options.loopbackSecurityGuardEnabled ?? false;
+
+  app.addHook(
+    'onRequest',
+    createLoopbackSecurityGuardHook({
+      enabled: loopbackSecurityGuardEnabled,
+      getBoundPort: () => boundPort,
+      devServerPort,
+      authManager: privilegedAuth,
+    }),
+  );
+
   const paperWorkspaceService = new PaperWorkspaceService({
     workspaceRepo: paperWorkspaceRepository,
     projectionService: paperWorkspaceProjectionService,
@@ -2330,8 +2377,119 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     piRepo: paperImplementationRepository,
     v1bIntakeRepo: topicSelectionV1bIntakeRepository,
     v1bSliceRepo: topicSelectionV1bResearchSliceRepository,
+    pathGuard: {
+      async assertWorkspaceDirAllowed(workspaceDir: string) {
+        try {
+          return await assertPathNotN7Protected(workspaceDir);
+        } catch (err) {
+          if (err instanceof N7ProtectedAccessError) {
+            throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', err.message, err.details);
+          }
+          throw err;
+        }
+      },
+      async readWorkspaceFileSafe(workspaceDir: string, relPath: string) {
+        try {
+          return await readUnprotectedFile(path.resolve(workspaceDir, relPath));
+        } catch (err) {
+          if (err instanceof N7ProtectedAccessError) {
+            throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', err.message, err.details);
+          }
+          throw err;
+        }
+      },
+    },
   });
-  const paperWorkspaceController = new PaperWorkspaceController(paperWorkspaceService);
+  const paperWorkspaceBroker = new PaperWorkspaceBrokerService({
+    workspaceRepo: paperWorkspaceRepository,
+    projectionService: paperWorkspaceProjectionService,
+    evaluateContinuation: options.evaluateContinuationEnvelope,
+    rematerializeN7Checkpoint: async (titleCardId) => {
+      const current = await topicSelectionResearchCheckpointRepository.findCurrentCheckpoint(
+        titleCardId,
+        'question_contract',
+      );
+      if (!current) {
+        throw new AppError(
+          404,
+          'NOT_FOUND',
+          `No current question_contract checkpoint found for title_card_id "${titleCardId}".`,
+        );
+      }
+      const contract = await topicSelectionV1bTopicQuestionRepository.findTopicQuestionContractById(
+        current.target_ref.ref_id,
+      );
+      if (!contract) {
+        throw new AppError(
+          404,
+          'NOT_FOUND',
+          `TopicQuestionContract "${current.target_ref.ref_id}" not found.`,
+        );
+      }
+      const [
+        question,
+        candidate,
+        answerabilityPlan,
+        evidenceRefs,
+        boundaryRefs,
+        assumptionRefs,
+        falsificationConditions,
+      ] = await Promise.all([
+        topicSelectionV1bTopicQuestionRepository.findTopicQuestionById(contract.topic_question_id),
+        topicSelectionV1bTopicQuestionRepository.findCandidateById(contract.source_candidate_id),
+        topicSelectionV1bTopicQuestionRepository.findAnswerabilityPlanById(
+          contract.answerability_plan_id,
+        ),
+        topicSelectionV1bTopicQuestionRepository.listEvidenceRefsByContractId(
+          contract.topic_question_contract_id,
+        ),
+        topicSelectionV1bTopicQuestionRepository.listBoundaryRefsByContractId(
+          contract.topic_question_contract_id,
+        ),
+        topicSelectionV1bTopicQuestionRepository.listAssumptionRefsByContractId(
+          contract.topic_question_contract_id,
+        ),
+        topicSelectionV1bTopicQuestionRepository.listFalsificationConditionsByContractId(
+          contract.topic_question_contract_id,
+        ),
+      ]);
+      if (!question || !candidate || !answerabilityPlan) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'Incomplete frozen question contract lineage; cannot rematerialize N7 checkpoint.',
+        );
+      }
+      const questionFrame = await topicSelectionV1bTopicQuestionRepository.findQuestionFrameById(
+        candidate.question_frame_id,
+      );
+      if (!questionFrame) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'Missing frozen question frame; cannot rematerialize N7 checkpoint.',
+        );
+      }
+      const rematerialized =
+        await topicSelectionResearchCheckpointService.materializeQuestionContractCheckpoint({
+          contract,
+          question,
+          candidate,
+          question_frame: questionFrame,
+          answerability_plan: answerabilityPlan,
+          evidence_refs: evidenceRefs,
+          boundary_refs: boundaryRefs,
+          assumption_refs: assumptionRefs,
+          falsification_conditions: falsificationConditions,
+        });
+      return rematerialized as unknown as Record<string, unknown>;
+    },
+  });
+  const paperWorkspaceController = new PaperWorkspaceController(
+    paperWorkspaceService,
+    paperWorkspaceBroker,
+    privilegedAuth,
+  );
 
   app.addHook('onRequest', async (request, reply) => {
     if (
@@ -2426,9 +2584,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   writerLeaseManager.onLeaseLost(() => {
     void stopBackgroundWork();
+    void privilegedAuth.revokePublishedFile();
   });
 
   app.addHook('onClose', async () => {
+    await privilegedAuth.revokePublishedFile();
     await stopBackgroundWork();
     await writerLeaseManager.release();
   });
@@ -2563,8 +2723,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   backendAppControls.set(app, {
     startBackgroundWork,
     stopBackgroundWork,
+    setBoundPort: (port: number) => {
+      boundPort = port;
+    },
     paperWorkspaceService,
+    paperWorkspaceBroker,
     writerLeaseManager,
+    privilegedAuth,
     storeConfig,
   });
 

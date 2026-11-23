@@ -693,6 +693,7 @@ export interface LiteratureCollectionImportItem {
 
 export interface LiteratureCollectionImportRequest {
   items: LiteratureCollectionImportItem[];
+  skip_auto_advance?: boolean;
 }
 
 export interface LiteratureCollectionImportResult {
@@ -839,6 +840,7 @@ export interface ZoteroImportRequest {
   scope_reason?: string;
   tags?: string[];
   rights_class?: RightsClass;
+  skip_auto_advance?: boolean;
 }
 
 export type ZoteroPreviewRequest = ZoteroImportRequest;
@@ -1679,6 +1681,7 @@ export const literatureCollectionImportRequestSchema = {
         additionalProperties: false,
       },
     },
+    skip_auto_advance: { type: 'boolean' },
   },
   additionalProperties: false,
 } as const;
@@ -1701,6 +1704,7 @@ export const zoteroImportRequestSchema = {
       default: [],
     },
     rights_class: { type: 'string', enum: RIGHTS_CLASSES, default: 'UNKNOWN' },
+    skip_auto_advance: { type: 'boolean' },
   },
   additionalProperties: false,
 } as const;

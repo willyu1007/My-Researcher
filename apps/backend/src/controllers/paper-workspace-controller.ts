@@ -1,14 +1,24 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
 import type {
   AdoptPaperWorkspaceRequest,
+  ApproveProposalRequest,
   BranchPaperWorkspaceDirectionRequest,
   CreatePaperWorkspaceRequest,
   CreatePaperWorkspaceThreadRequest,
+  CreatePaperWorkspaceTurnRequest,
   DeletePaperWorkspaceRequest,
+  PaperWorkspaceOriginChannel,
+  ReconcileWorkspaceCommandRequest,
+  RejectProposalRequest,
   UpdatePaperWorkspaceRequest,
   UpdatePaperWorkspaceThreadRequest,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import { AppError } from '../errors/app-error.js';
+import {
+  DESKTOP_PRIVILEGED_TOKEN_HEADER,
+  type DesktopPrivilegedAuthManager,
+} from '../services/desktop-privileged-auth.js';
+import type { PaperWorkspaceBrokerService } from '../services/paper-workspace-broker-service.js';
 import type { PaperWorkspaceService } from '../services/paper-workspace-service.js';
 
 function handleError(reply: FastifyReply, error: unknown) {
@@ -37,7 +47,18 @@ function handleError(reply: FastifyReply, error: unknown) {
 }
 
 export class PaperWorkspaceController {
-  constructor(private readonly service: PaperWorkspaceService) {}
+  constructor(
+    private readonly service: PaperWorkspaceService,
+    private readonly broker: PaperWorkspaceBrokerService,
+    private readonly authManager: DesktopPrivilegedAuthManager,
+  ) {}
+
+  private resolveOriginChannel(request: FastifyRequest): PaperWorkspaceOriginChannel {
+    if (this.authManager.verifyHeader(request.headers[DESKTOP_PRIVILEGED_TOKEN_HEADER])) {
+      return 'desktop_privileged';
+    }
+    return 'browser_fallback';
+  }
 
   listWorkspaces = async (
     request: FastifyRequest<{ Querystring: { include_archived?: string } }>,
@@ -230,6 +251,248 @@ export class PaperWorkspaceController {
         request.params.threadId,
       );
       return reply.status(200).send(snapshot);
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  startTurn = async (
+    request: FastifyRequest<{
+      Params: { id: string; threadId: string };
+      Body: CreatePaperWorkspaceTurnRequest;
+    }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      const originChannel = this.resolveOriginChannel(request);
+      const result = await this.broker.startTurn(
+        request.params.id,
+        request.params.threadId,
+        request.body,
+        { originChannel },
+      );
+      return reply.status(201).send(result);
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  interruptThread = async (
+    request: FastifyRequest<{ Params: { id: string; threadId: string } }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      const originChannel = this.resolveOriginChannel(request);
+      const result = await this.broker.interruptThread(
+        request.params.id,
+        request.params.threadId,
+        { originChannel },
+      );
+      return reply.status(200).send(result);
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  streamThreadEvents = async (
+    request: FastifyRequest<{
+      Params: { id: string; threadId: string };
+      Querystring: { after_seq?: string; once?: string };
+    }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      const afterSeq = Math.max(0, Number.parseInt(request.query.after_seq ?? '0', 10) || 0);
+      const once = request.query.once === '1' || request.query.once === 'true';
+      const initial = await this.broker.listThreadEventsForStream(
+        request.params.id,
+        request.params.threadId,
+        afterSeq,
+      );
+
+      if (once) {
+        let body = '';
+        if (initial.reset_required) {
+          body += `event: reset_required\ndata: ${JSON.stringify({ snapshot_seq: initial.snapshot_seq })}\n\n`;
+        } else {
+          for (const evt of initial.events) {
+            body += `id: ${evt.seq}\nevent: ${evt.event_type}\ndata: ${JSON.stringify(evt)}\n\n`;
+          }
+        }
+        return reply
+          .status(200)
+          .header('content-type', 'text/event-stream; charset=utf-8')
+          .header('cache-control', 'no-cache, no-transform')
+          .send(body);
+      }
+
+      reply.hijack();
+      reply.raw.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      });
+
+      if (initial.reset_required) {
+        reply.raw.write(
+          `event: reset_required\ndata: ${JSON.stringify({ snapshot_seq: initial.snapshot_seq })}\n\n`,
+        );
+        reply.raw.end();
+        return;
+      }
+
+      let lastSentSeq = afterSeq;
+      for (const evt of initial.events) {
+        reply.raw.write(`id: ${evt.seq}\nevent: ${evt.event_type}\ndata: ${JSON.stringify(evt)}\n\n`);
+        if (evt.seq > lastSentSeq) lastSentSeq = evt.seq;
+      }
+
+      const unsubscribe = this.broker.subscribeThreadEvents(request.params.threadId, (evt) => {
+        if (evt.seq <= lastSentSeq) return;
+        lastSentSeq = evt.seq;
+        reply.raw.write(`id: ${evt.seq}\nevent: ${evt.event_type}\ndata: ${JSON.stringify(evt)}\n\n`);
+      });
+
+      const heartbeat = setInterval(() => {
+        if (!reply.raw.destroyed) {
+          reply.raw.write(': keepalive\n\n');
+        }
+      }, 15_000);
+      heartbeat.unref();
+
+      request.raw.once('close', () => {
+        clearInterval(heartbeat);
+        unsubscribe();
+      });
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  listProposals = async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      const items = await this.broker.listProposals(request.params.id);
+      return reply.status(200).send({ items });
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  approveProposal = async (
+    request: FastifyRequest<{
+      Params: { id: string; proposalId: string };
+      Body?: ApproveProposalRequest;
+    }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      this.authManager.assertPrivilegedRequest(request);
+      const result = await this.broker.approveProposal(
+        request.params.id,
+        request.params.proposalId,
+        request.body ?? {},
+      );
+      return reply.status(200).send(result);
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  rejectProposal = async (
+    request: FastifyRequest<{
+      Params: { id: string; proposalId: string };
+      Body: RejectProposalRequest;
+    }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      this.authManager.assertPrivilegedRequest(request);
+      const proposal = await this.broker.rejectProposal(
+        request.params.id,
+        request.params.proposalId,
+        request.body,
+      );
+      return reply.status(200).send({ proposal });
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  listCommands = async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      const items = await this.broker.listCommands(request.params.id);
+      return reply.status(200).send({ items });
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  reconcileCommand = async (
+    request: FastifyRequest<{
+      Params: { id: string; commandId: string };
+      Body: ReconcileWorkspaceCommandRequest;
+    }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      this.authManager.assertPrivilegedRequest(request);
+      const command = await this.broker.reconcileCommand(
+        request.params.id,
+        request.params.commandId,
+        request.body,
+      );
+      return reply.status(200).send({ command });
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  reconcileNativeCodexClaim = async (
+    request: FastifyRequest<{
+      Params: { claimArtifactId: string };
+      Body: { disposition: string; rationale: string };
+    }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      this.authManager.assertPrivilegedRequest(request);
+      const result = await this.broker.reconcileNativeCodexClaim(
+        request.params.claimArtifactId,
+        request.body,
+      );
+      return reply.status(200).send(result);
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  rematerializeN7Checkpoint = async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      this.authManager.assertPrivilegedRequest(request);
+      const result = await this.broker.rematerializeN7Checkpoint(request.params.id);
+      return reply.status(200).send(result);
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  parseLiteratureImportFile = async (
+    request: FastifyRequest<{ Body: { file_path: string } }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      this.authManager.assertPrivilegedRequest(request);
+      const result = await this.broker.parseLocalLiteratureImportFile(request.body.file_path);
+      return reply.status(200).send(result);
     } catch (error) {
       return handleError(reply, error);
     }

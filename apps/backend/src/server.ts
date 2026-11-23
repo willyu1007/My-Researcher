@@ -1,13 +1,22 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { normalizeLoopbackHost } from '@paper-engineering-assistant/shared/research-lifecycle/loopback-authority';
 import { buildApp, getBackendAppControl } from './app.js';
 import { setActiveWriterLeaseManager } from './repositories/prisma/writer-lease.js';
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 async function main(): Promise<void> {
   const port = Number(process.env.PORT ?? '3000');
   const rawHost = process.env.HOST ?? '127.0.0.1';
   const normalizedHost = normalizeLoopbackHost(rawHost);
 
-  const app = buildApp({ autoStartBackgroundWork: false });
+  const app = buildApp({
+    autoStartBackgroundWork: false,
+    loopbackSecurityGuardEnabled: true,
+    loopbackBoundPort: port,
+    repoRoot: REPO_ROOT,
+  });
   const control = getBackendAppControl(app);
 
   const shutdown = async (signalName: string) => {
@@ -24,7 +33,7 @@ async function main(): Promise<void> {
     setActiveWriterLeaseManager(control.writerLeaseManager);
 
     control.writerLeaseManager.onLeaseLost((error) => {
-      app.log.error({ err: error }, 'Single-writer database lease lost; stopping backend.');
+      app.log.error({ err: error }, 'Single-writer database lease lost; revoking pairing file and stopping backend.');
       void app.close().finally(() => {
         process.exit(1);
       });
@@ -33,8 +42,15 @@ async function main(): Promise<void> {
     // Step 2 & 3: Reconcile orphaned commands/runs, await literature orphan cleanup, then start background schedulers.
     await control.startBackgroundWork();
 
-    // Step 4: Listen strictly on the normalized loopback address.
+    // Step 4: Listen strictly on the normalized loopback address, then publish single-authority pairing token file.
     await app.listen({ port, host: normalizedHost.bindHost });
+    const address = app.server.address();
+    const actualPort =
+      typeof address === 'object' && address !== null && typeof address.port === 'number'
+        ? address.port
+        : port;
+    control.setBoundPort(actualPort);
+    await control.privilegedAuth.publishForListener(normalizedHost.bindHost, actualPort);
   } catch (error) {
     app.log.error(error);
     await app.close().catch(() => {});

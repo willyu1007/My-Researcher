@@ -5,6 +5,9 @@ import { basename, dirname, join, isAbsolute } from 'node:path';
 import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import { Ajv } from 'ajv';
 import { AppError } from '../errors/app-error.js';
+import {
+  registerN7ProtectedIdentity,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { stableStringify } from './literature-content-processing-utils.js';
 import { assertN7ConfirmationScoreLedger, readN7ConfirmationScoringPlan } from './n7-score-ledger.js';
 import { n7ManagedReceiptSnapshotSchema, type N7ReceiptSource, type N7ManagedObligationReceipt,
@@ -405,6 +408,15 @@ export class N7OfflineAccessService {
       await file.sync();
     } finally {
       await file.close();
+    }
+    const seenTargets = new Set<string>();
+    for (const event of events) {
+      if (event.target && !seenTargets.has(event.target)) {
+        seenTargets.add(event.target);
+        await registerN7ProtectedIdentity(event.target, { journalPath: this.journal }).catch(
+          () => {},
+        );
+      }
     }
   }
 }

@@ -1,0 +1,102 @@
+import type { LocalDataRootOptions } from './loopback-authority.js';
+
+export class N7ProtectedAccessError extends Error {
+  readonly code: string;
+  readonly details?: Record<string, unknown>;
+  constructor(code: string, message: string, details?: Record<string, unknown>);
+}
+
+export interface N7GuardOptions extends LocalDataRootOptions {
+  journalPath?: string;
+  runtimeDir?: string;
+  staticRoots?: readonly string[];
+  extraProtectedPaths?: readonly string[];
+  extraProtectedFileIds?: readonly string[];
+  allowSymlink?: boolean;
+  mode?: number;
+}
+
+export interface UnprotectedFileReadResult {
+  content: Buffer;
+  canonicalPath: string;
+  fileId: string;
+  size: number;
+  nlink: bigint;
+}
+
+export interface BuildInputIdentity {
+  canonicalPath: string;
+  fileId: string;
+}
+
+export interface PathReservationInput {
+  ownerId: string;
+  kind: 'workspace_dir' | 'n7_protected' | 'static_root';
+  path: string;
+  fileId?: string | null;
+}
+
+export interface PathReservationRecord {
+  ownerId: string;
+  kind: string;
+  canonicalPath: string;
+  fileId: string | null;
+  updatedAt: string;
+}
+
+export function normalizeCanonicalPath(inputPath: string): string;
+export function pathsOverlap(pathA: string, pathB: string): boolean;
+export function formatFileId(statObj: { dev: bigint; ino: bigint }): string;
+export function resolveN7JournalPath(options?: N7GuardOptions): string | null;
+export function resolveN7IdentityRegistryPath(journalPath: string): string;
+export function assertPathOutsideStaticRoots(
+  targetPath: string,
+  staticRoots?: readonly string[],
+): void;
+export function loadN7ProtectedIdentitiesSync(options?: N7GuardOptions): {
+  paths: Set<string>;
+  fileIds: Set<string>;
+};
+export function registerN7ProtectedIdentity(
+  targetPath: string,
+  options?: N7GuardOptions,
+): Promise<{ canonicalPath: string; fileId: string | null; updatedAt: string } | null>;
+export function withOsFileLock<T>(
+  lockPath: string,
+  fn: () => Promise<T>,
+  options?: { timeoutMs?: number; retryDelayMs?: number; staleMs?: number },
+): Promise<T>;
+export function reservePathInProtocol(
+  entry: PathReservationInput,
+  options?: N7GuardOptions,
+): Promise<PathReservationRecord>;
+export function releasePathReservation(
+  ownerId: string,
+  kind?: string,
+  options?: N7GuardOptions,
+): Promise<void>;
+export function assertPathNotN7ProtectedSync(targetPath: string, options?: N7GuardOptions): string;
+export function assertPathNotN7Protected(
+  targetPath: string,
+  options?: N7GuardOptions,
+): Promise<string>;
+export function readUnprotectedFileWithIdentitySync(
+  filePath: string,
+  options?: N7GuardOptions,
+): UnprotectedFileReadResult;
+export function readUnprotectedFileWithIdentity(
+  filePath: string,
+  options?: N7GuardOptions,
+): Promise<UnprotectedFileReadResult>;
+export function readUnprotectedFile(filePath: string, options?: N7GuardOptions): Promise<Buffer>;
+export function readUnprotectedFileWithInputRevalidation(
+  filePath: string,
+  buildInputIdentities?: readonly BuildInputIdentity[],
+  options?: N7GuardOptions,
+): Promise<UnprotectedFileReadResult>;
+export function writeUnprotectedFileAtomically(
+  targetPath: string,
+  content: Buffer | string,
+  options?: N7GuardOptions,
+): Promise<string>;
+export function ensureDirPrivateSync(dirPath: string): string;

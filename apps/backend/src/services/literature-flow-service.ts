@@ -211,12 +211,12 @@ export class LiteratureFlowService {
   }
 
   async getContentProcessing(literatureId: string): Promise<GetLiteratureContentProcessingResponse> {
-    await this.ensurePipelineScaffold(literatureId);
-    const state = await this.repository.findPipelineStateByLiteratureId(literatureId);
-    if (!state) {
-      throw new AppError(500, 'INTERNAL_ERROR', `Content processing state for ${literatureId} was not initialized.`);
-    }
-    const stageStates = await this.repository.listPipelineStageStatesByLiteratureId(literatureId);
+    const literature = await this.assertLiteratureExists(literatureId);
+    // T-158 Phase 3: pure read-only synthesis when scaffold rows do not yet exist (zero DB writes).
+    const existingState = await this.repository.findPipelineStateByLiteratureId(literatureId);
+    const persistedStages = await this.repository.listPipelineStageStatesByLiteratureId(literatureId);
+    const state = existingState ?? (await this.computeVirtualPipelineState(literature, persistedStages));
+    const stageStates = this.materializeVirtualStageStates(literatureId, persistedStages);
 
     return {
       literature_id: literatureId,
@@ -232,9 +232,8 @@ export class LiteratureFlowService {
   }
 
   async getKeyContentCurationBundle(literatureId: string): Promise<LiteratureKeyContentCurationBundleResponse> {
-    await this.ensurePipelineScaffold(literatureId);
-    await this.assertKeyContentCurationPrerequisites(literatureId);
     const literature = await this.assertLiteratureExists(literatureId);
+    await this.assertKeyContentCurationPrerequisites(literatureId);
     const bundle = await this.loadLatestReadyFulltextBundle(literatureId);
     if (!bundle) {
       throw new AppError(409, 'INVALID_PAYLOAD', 'FULLTEXT_PREPROCESSED artifact is required before exporting a key-content curation bundle.');
@@ -474,23 +473,83 @@ export class LiteratureFlowService {
 
     const missingLiteratureIds = uniqueIds.filter((literatureId) => !stateByLiteratureId.has(literatureId));
     if (missingLiteratureIds.length > 0) {
-      const initializedStates = await Promise.all(
+      // T-158 Phase 3: read-only GET /literature/overview must synthesize missing states in memory (zero DB writes).
+      const virtualStates = await Promise.all(
         missingLiteratureIds.map(async (literatureId) => {
-          await this.ensurePipelineScaffold(literatureId);
-          const state = await this.repository.findPipelineStateByLiteratureId(literatureId);
-          if (state) {
-            return state;
+          const literature = await this.repository.findLiteratureById(literatureId);
+          if (!literature) {
+            return null;
           }
-          return this.refreshPipelineState(literatureId);
+          const stageStates = await this.repository.listPipelineStageStatesByLiteratureId(literatureId);
+          return this.computeVirtualPipelineState(literature, stageStates);
         }),
       );
 
-      for (const record of initializedStates) {
-        stateByLiteratureId.set(record.literatureId, record);
+      for (const record of virtualStates) {
+        if (record) {
+          stateByLiteratureId.set(record.literatureId, record);
+        }
       }
     }
 
     return stateByLiteratureId;
+  }
+
+  private async computeVirtualPipelineState(
+    literature: LiteratureRecord,
+    stageStates: LiteraturePipelineStageStateRecord[],
+  ): Promise<LiteraturePipelineStateRecord> {
+    const [sources, citationProfile, abstractProfile, keyContentArtifact] = await Promise.all([
+      this.repository.listSourcesByLiteratureId(literature.id),
+      this.repository.findCitationProfileByLiteratureId(literature.id),
+      this.repository.findAbstractProfileByLiteratureId(literature.id),
+      this.repository.findPipelineArtifact(literature.id, 'KEY_CONTENT_READY', 'KEY_CONTENT_DOSSIER'),
+    ]);
+    const keyContentStageStatus =
+      stageStates.find((stage) => stage.stageCode === 'KEY_CONTENT_READY')?.status ?? 'NOT_STARTED';
+    const keyContentReady = Boolean(
+      keyContentArtifact && this.isArtifactPresentStatus(keyContentStageStatus),
+    );
+    const signals = this.deriveSignals(
+      literature,
+      sources.map((source) => source.sourceUrl),
+      {
+        citationComplete: citationProfile?.citationComplete ?? false,
+        abstractReady: abstractProfile ? this.abstractReadinessService.isReady(abstractProfile) : false,
+      },
+    );
+    return {
+      id: `virtual_${literature.id}`,
+      literatureId: literature.id,
+      citationComplete: signals.citationComplete,
+      abstractReady: signals.abstractReady,
+      keyContentReady,
+      dedupStatus: 'unknown',
+      updatedAt: literature.updatedAt,
+    };
+  }
+
+  private materializeVirtualStageStates(
+    literatureId: string,
+    persistedStages: LiteraturePipelineStageStateRecord[],
+  ): LiteraturePipelineStageStateRecord[] {
+    const stageMap = new Map(persistedStages.map((stage) => [stage.stageCode, stage]));
+    const now = new Date().toISOString();
+    const result: LiteraturePipelineStageStateRecord[] = [...persistedStages];
+    for (const stageCode of PIPELINE_STAGE_CODES) {
+      if (!stageMap.has(stageCode)) {
+        result.push({
+          id: `virtual_${literatureId}_${stageCode}`,
+          literatureId,
+          stageCode,
+          status: 'NOT_STARTED',
+          lastRunId: null,
+          detail: {},
+          updatedAt: now,
+        });
+      }
+    }
+    return result;
   }
 
   private async assertKeyContentCurationPrerequisites(literatureId: string): Promise<void> {
