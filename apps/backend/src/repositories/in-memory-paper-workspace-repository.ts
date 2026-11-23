@@ -15,6 +15,7 @@ import type {
 import { AppError } from '../errors/app-error.js';
 import type {
   AppendThreadEventInput,
+  AtomicWorkspaceCreationSideEffects,
   CreateCommandLedgerInput,
   CreateFileDiffSnapshotInput,
   CreateMessageInput,
@@ -141,6 +142,55 @@ export class InMemoryPaperWorkspaceRepository implements PaperWorkspaceRepositor
     };
     this.workspaces.set(record.id, record);
     return clone(record);
+  }
+
+  async createWorkspaceWithInitialThread(
+    workspaceInput: CreateWorkspaceRecordInput,
+    threadInput: CreateThreadRecordInput,
+    sideEffects?: AtomicWorkspaceCreationSideEffects,
+  ): Promise<{ workspace: PaperWorkspaceRecord; thread: PaperWorkspaceThreadRecord }> {
+    const canonicalDir = normalizeCanonicalDir(workspaceInput.workspace_dir);
+    for (const existing of this.workspaces.values()) {
+      if (directoriesOverlap(existing.workspace_dir, canonicalDir)) {
+        throw new AppError(
+          409,
+          'WORKSPACE_DIR_OVERLAP',
+          `Workspace directory "${canonicalDir}" overlaps with existing workspace "${existing.id}" (${existing.workspace_dir}).`,
+          { existing_workspace_id: existing.id, existing_workspace_dir: existing.workspace_dir },
+        );
+      }
+    }
+    let titleCardId = workspaceInput.title_card_id ?? null;
+    let literatureTopicId = workspaceInput.literature_topic_id ?? null;
+    if (sideEffects?.create_title_card?.fallbackCreate) {
+      const created = await sideEffects.create_title_card.fallbackCreate();
+      titleCardId = created.title_card_id;
+    }
+    if (sideEffects?.create_topic_profile?.fallbackCreate) {
+      const created = await sideEffects.create_topic_profile.fallbackCreate();
+      literatureTopicId = created.topic_id;
+    }
+    const workspace = await this.createWorkspace({
+      ...workspaceInput,
+      title_card_id: titleCardId,
+      literature_topic_id: literatureTopicId,
+      last_active_thread_id: workspaceInput.last_active_thread_id ?? threadInput.id,
+    });
+    const thread = await this.createThread({
+      ...threadInput,
+      workspace_id: workspace.id,
+    });
+    return { workspace, thread };
+  }
+
+  async findOverlappingWorkspace(workspaceDir: string): Promise<PaperWorkspaceRecord | null> {
+    const canonicalDir = normalizeCanonicalDir(workspaceDir);
+    for (const existing of this.workspaces.values()) {
+      if (directoriesOverlap(existing.workspace_dir, canonicalDir)) {
+        return clone(existing);
+      }
+    }
+    return null;
   }
 
   async findWorkspaceById(workspaceId: string): Promise<PaperWorkspaceRecord | null> {
@@ -368,6 +418,27 @@ export class InMemoryPaperWorkspaceRepository implements PaperWorkspaceRepositor
     const thread = this.threads.get(input.thread_id);
     if (!thread || thread.workspace_id !== input.workspace_id) {
       throw new AppError(404, 'NOT_FOUND', `Thread "${input.thread_id}" not found in workspace.`);
+    }
+    if (input.run_status === 'running') {
+      if (thread.thread_status === 'running') {
+        throw new AppError(
+          409,
+          'CONCURRENT_TURN_ACTIVE',
+          'This thread already has an active running turn.',
+          { active_run_id: thread.active_operator_run_id },
+        );
+      }
+      if (thread.active_operator_run_id) {
+        const existingRun = this.runs.get(thread.active_operator_run_id);
+        if (existingRun && existingRun.run_status === 'running') {
+          throw new AppError(
+            409,
+            'CONCURRENT_TURN_ACTIVE',
+            'This thread already has an active running turn.',
+            { active_run_id: existingRun.id },
+          );
+        }
+      }
     }
     const record: PaperWorkspaceOperatorRunRecord = {
       id: input.id,

@@ -1,4 +1,5 @@
 import { PrismaClient } from '@prisma/client';
+import { attachWriterEpochFence } from './writer-lease.js';
 
 const globalForPrisma = globalThis as unknown as {
   prisma?: PrismaClient;
@@ -6,7 +7,7 @@ const globalForPrisma = globalThis as unknown as {
 
 export function getPrismaClient(): PrismaClient {
   if (!globalForPrisma.prisma) {
-    globalForPrisma.prisma = new PrismaClient();
+    globalForPrisma.prisma = attachWriterEpochFence(new PrismaClient());
   }
 
   return globalForPrisma.prisma;

@@ -94,14 +94,18 @@ const actorRefSchema = {
 } as const;
 
 const sliceHumanSelectionSchema = {
-  ...bodySchema(['selected_option_id', 'selection_rationale', 'actor'], {
-    selected_option_id: stringId,
+  ...bodySchema(['selection_rationale', 'actor'], {
+    decision: { enum: ['select', 'request_more_options', 'park', 'reject'] },
+    selected_option_id: nullableStringId,
     selection_rationale: stringId,
     actor: actorRefSchema,
     confidence: nullableNumber,
     decision_basis: recordPayload,
     required_actions: stringArray,
     accepted_risk_refs: { type: 'array', items: recordPayload },
+    loopback_target: nullableStringId,
+    loopback_target_ref: { anyOf: [recordPayload, { type: 'null' }] },
+    loopback_reason_code: nullableStringId,
     workflow_run_id: nullableStringId,
   }),
   ...paramsSchema({ optionSetId: stringId }),

@@ -41,6 +41,7 @@ import {
 } from '../in-memory-paper-workspace-repository.js';
 import type {
   AppendThreadEventInput,
+  AtomicWorkspaceCreationSideEffects,
   CreateCommandLedgerInput,
   CreateFileDiffSnapshotInput,
   CreateMessageInput,
@@ -57,6 +58,7 @@ import type {
 } from '../paper-workspace-repository.js';
 import {
   acquireWorkspaceDirRegLock,
+  runReadOnlySnapshotTransaction,
   withWriterEpochFence,
   type WriterLeaseManager,
 } from './writer-lease.js';
@@ -318,6 +320,140 @@ export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository 
     }
   }
 
+  async createWorkspaceWithInitialThread(
+    workspaceInput: CreateWorkspaceRecordInput,
+    threadInput: CreateThreadRecordInput,
+    sideEffects?: AtomicWorkspaceCreationSideEffects,
+  ): Promise<{ workspace: PaperWorkspaceRecord; thread: PaperWorkspaceThreadRecord }> {
+    const canonicalDir = normalizeCanonicalDir(workspaceInput.workspace_dir);
+    try {
+      const result = await this.fence(async (tx) => {
+        await acquireWorkspaceDirRegLock(tx);
+        const existingDirs = await tx.paperWorkspace.findMany({
+          select: { id: true, workspaceDir: true },
+        });
+        for (const existing of existingDirs) {
+          if (directoriesOverlap(existing.workspaceDir, canonicalDir)) {
+            throw new AppError(
+              409,
+              'WORKSPACE_DIR_OVERLAP',
+              `Workspace directory "${canonicalDir}" overlaps with existing workspace "${existing.id}" (${existing.workspaceDir}).`,
+              { existing_workspace_id: existing.id, existing_workspace_dir: existing.workspaceDir },
+            );
+          }
+        }
+
+        const nowDate = new Date(workspaceInput.now);
+        let titleCardId = workspaceInput.title_card_id ?? null;
+        if (sideEffects?.create_title_card) {
+          const card = await tx.titleCard.create({
+            data: {
+              id: sideEffects.create_title_card.id,
+              workingTitle: sideEffects.create_title_card.working_title,
+              brief: sideEffects.create_title_card.brief,
+              status: sideEffects.create_title_card.status,
+              basketUpdatedAt: nowDate,
+              createdAt: nowDate,
+              updatedAt: nowDate,
+            },
+          });
+          titleCardId = card.id;
+        }
+
+        let literatureTopicId = workspaceInput.literature_topic_id ?? null;
+        if (sideEffects?.create_topic_profile) {
+          const existingTopic = await tx.topicProfile.findUnique({
+            where: { id: sideEffects.create_topic_profile.id },
+            select: { id: true },
+          });
+          if (!existingTopic) {
+            const topic = await tx.topicProfile.create({
+              data: {
+                id: sideEffects.create_topic_profile.id,
+                name: sideEffects.create_topic_profile.name,
+                isActive: true,
+                initialPullPending: false,
+                includeKeywords: [],
+                excludeKeywords: [],
+                venueFilters: [],
+                defaultLookbackDays: 30,
+                createdAt: nowDate,
+                updatedAt: nowDate,
+              },
+            });
+            literatureTopicId = topic.id;
+          } else {
+            literatureTopicId = existingTopic.id;
+          }
+        }
+
+        const workspace = await tx.paperWorkspace.create({
+          data: {
+            id: workspaceInput.id,
+            displayTitle: workspaceInput.display_title,
+            workspaceDir: canonicalDir,
+            shelfStatus: workspaceInput.shelf_status,
+            lineageKind: workspaceInput.lineage_kind,
+            titleCardId,
+            literatureTopicId,
+            acceptedBridgeId: workspaceInput.accepted_bridge_id ?? null,
+            paperProjectId: workspaceInput.paper_project_id ?? null,
+            implementationProjectId: workspaceInput.implementation_project_id ?? null,
+            adoptedWaitingWorkflowRunId: workspaceInput.adopted_waiting_workflow_run_id ?? null,
+            defaultProvider: workspaceInput.default_provider,
+            defaultAutonomyMode: workspaceInput.default_autonomy_mode,
+            lastActiveThreadId: workspaceInput.last_active_thread_id ?? threadInput.id,
+            archivedAt: workspaceInput.archived_at ? new Date(workspaceInput.archived_at) : null,
+            createdAt: nowDate,
+            updatedAt: nowDate,
+          },
+        });
+
+        const thread = await tx.paperWorkspaceThread.create({
+          data: {
+            id: threadInput.id,
+            workspaceId: workspace.id,
+            title: threadInput.title,
+            provider: threadInput.provider,
+            providerThreadId: threadInput.provider_thread_id ?? null,
+            autonomyMode: threadInput.autonomy_mode,
+            threadStatus: threadInput.thread_status ?? 'idle',
+            createdAt: new Date(threadInput.now),
+            updatedAt: new Date(threadInput.now),
+          },
+        });
+
+        return { workspace, thread };
+      });
+      return {
+        workspace: mapWorkspace(result.workspace),
+        thread: mapThread(result.thread),
+      };
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          'A PaperWorkspace with the same unique identity or directory already exists.',
+          { target: error.meta?.target ?? null },
+        );
+      }
+      throw error;
+    }
+  }
+
+  async findOverlappingWorkspace(workspaceDir: string): Promise<PaperWorkspaceRecord | null> {
+    const canonicalDir = normalizeCanonicalDir(workspaceDir);
+    const rows = await this.prisma.paperWorkspace.findMany();
+    for (const row of rows) {
+      if (directoriesOverlap(row.workspaceDir, canonicalDir)) {
+        return mapWorkspace(row);
+      }
+    }
+    return null;
+  }
+
   async findWorkspaceById(workspaceId: string): Promise<PaperWorkspaceRecord | null> {
     const row = await this.prisma.paperWorkspace.findUnique({ where: { id: workspaceId } });
     return row ? mapWorkspace(row) : null;
@@ -493,9 +629,46 @@ export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository 
 
   async createOperatorRun(input: CreateOperatorRunInput): Promise<PaperWorkspaceOperatorRunRecord> {
     const created = await this.fence(async (tx) => {
-      const thread = await tx.paperWorkspaceThread.findUnique({ where: { id: input.thread_id } });
+      const lockedThreads = await tx.$queryRaw<
+        Array<{
+          id: string;
+          workspaceId: string;
+          threadStatus: string;
+          activeOperatorRunId: string | null;
+        }>
+      >`
+        SELECT "id", "workspaceId", "threadStatus", "activeOperatorRunId"
+        FROM "PaperWorkspaceThread"
+        WHERE "id" = ${input.thread_id}
+        FOR UPDATE
+      `;
+      const thread = lockedThreads[0];
       if (!thread || thread.workspaceId !== input.workspace_id) {
         throw new AppError(404, 'NOT_FOUND', `Thread "${input.thread_id}" not found in workspace.`);
+      }
+      if (input.run_status === 'running') {
+        if (thread.threadStatus === 'running') {
+          throw new AppError(
+            409,
+            'CONCURRENT_TURN_ACTIVE',
+            'This thread already has an active running turn.',
+            { active_run_id: thread.activeOperatorRunId },
+          );
+        }
+        if (thread.activeOperatorRunId) {
+          const existingRun = await tx.paperWorkspaceOperatorRun.findUnique({
+            where: { id: thread.activeOperatorRunId },
+            select: { id: true, runStatus: true },
+          });
+          if (existingRun && existingRun.runStatus === 'running') {
+            throw new AppError(
+              409,
+              'CONCURRENT_TURN_ACTIVE',
+              'This thread already has an active running turn.',
+              { active_run_id: existingRun.id },
+            );
+          }
+        }
       }
       const run = await tx.paperWorkspaceOperatorRun.create({
         data: {
@@ -1000,9 +1173,10 @@ export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository 
     workspaceId: string,
     threadId: string,
   ): Promise<PaperWorkspaceThreadSnapshot | null> {
-    return this.prisma.$transaction(
+    return runReadOnlySnapshotTransaction(
+      this.prisma,
       async (tx) => {
-        await tx.$executeRawUnsafe('SET TRANSACTION READ ONLY');
+        await tx.$executeRawUnsafe('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY');
         const workspace = await tx.paperWorkspace.findUnique({ where: { id: workspaceId } });
         const thread = await tx.paperWorkspaceThread.findUnique({ where: { id: threadId } });
         if (!workspace || !thread || thread.workspaceId !== workspaceId) {
@@ -1035,7 +1209,6 @@ export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository 
           snapshot_seq: thread.materializedSnapshotSeq,
         };
       },
-      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
     );
   }
 

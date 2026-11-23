@@ -442,6 +442,7 @@ export type LiteratureContentAssetRecord = {
   rightsClass: RightsClass;
   status: LiteratureContentAssetStatus;
   metadata: Record<string, unknown>;
+  registrationSeq?: string | null;
   createdAt: string;
   updatedAt: string;
 };

@@ -249,6 +249,7 @@ export interface PaperWorkspaceDeleteEligibility {
     | 'HAS_EXECUTION_AUTHORIZATION_OR_RESERVATION'
     | 'HAS_WRITING_DELIVERY'
     | 'HAS_RESEARCH_REJECTION'
+    | 'DELETE_ELIGIBILITY_UNVERIFIED'
   >;
 }
 
@@ -281,6 +282,14 @@ export interface PaperWorkspacePhaseProjection {
   steps: PaperWorkspaceStepProjection[];
 }
 
+export interface PaperWorkspaceSliceOptionSummary {
+  option_id: string;
+  label: string;
+  summary: string;
+  option_ref: Record<string, unknown>;
+  option_hash: string;
+}
+
 export interface PaperWorkspaceActiveGateSummary {
   gate_kind:
     | 'evidence_landscape'
@@ -296,6 +305,10 @@ export interface PaperWorkspaceActiveGateSummary {
   checkpoint_id: string | null;
   workflow_run_id: string | null;
   option_set_id: string | null;
+  intake_snapshot_id?: string | null;
+  promotion_gate_check_id?: string | null;
+  promotion_input_snapshot_id?: string | null;
+  option_set_options?: PaperWorkspaceSliceOptionSummary[];
   requires_rematerialize: boolean;
   allowed_actions: string[];
   summary: string;

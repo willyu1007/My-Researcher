@@ -31,6 +31,38 @@ export class InMemoryTopicSelectionEvidenceMapRepository implements TopicSelecti
   ): Promise<TopicSelectionInitialEvidenceMapCreateRecords> {
     assertInitialEvidenceMapCreateRecords(records);
     this.assertEvidenceMapRecordsAbsent(records);
+    if (
+      records.evidence_map.status === 'ready'
+      && records.evidence_map.freshness_status === 'current'
+    ) {
+      for (const [id, prior] of this.evidenceMaps.entries()) {
+        if (
+          prior.title_card_id === records.evidence_map.title_card_id
+          && !prior.successor_evidence_map_ref
+          && prior.freshness_status !== 'superseded'
+        ) {
+          this.evidenceMaps.set(id, {
+            ...prior,
+            status: 'stale',
+            freshness_status: 'stale',
+            stale_reason_codes: [
+              ...new Set([...prior.stale_reason_codes, 'REPLACED_BY_NEW_EVIDENCE_MAP']),
+            ],
+          });
+          for (const [aId, assessment] of this.strengthAssessments.entries()) {
+            if (assessment.evidence_map_id === id && assessment.freshness_status === 'current') {
+              this.strengthAssessments.set(aId, {
+                ...assessment,
+                freshness_status: 'stale',
+                stale_reason_codes: [
+                  ...new Set([...assessment.stale_reason_codes, 'REPLACED_BY_NEW_EVIDENCE_MAP']),
+                ],
+              });
+            }
+          }
+        }
+      }
+    }
     this.storeEvidenceMapRecords(records);
     return records;
   }

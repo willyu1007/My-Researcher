@@ -41,6 +41,18 @@ export interface TitleCardManager {
   updateTitleCard(titleCardId: string, input: UpdateTitleCardRequest): Promise<TitleCardDTO>;
 }
 
+export interface TopicProfileCreator {
+  createTopicProfile(input: {
+    topic_id: string;
+    name: string;
+    is_active?: boolean;
+    initial_pull_pending?: boolean;
+    include_keywords?: string[];
+    exclude_keywords?: string[];
+    venue_filters?: string[];
+  }): Promise<{ topic_id: string }>;
+}
+
 export interface WorkspacePathGuard {
   assertWorkspaceDirAllowed(workspaceDir: string): Promise<string>;
   readWorkspaceFileSafe(workspaceDir: string, relPath: string): Promise<Buffer>;
@@ -50,6 +62,7 @@ export interface PaperWorkspaceServiceDeps {
   workspaceRepo: PaperWorkspaceRepository;
   projectionService: PaperWorkspaceProjectionService;
   titleCardManager?: TitleCardManager;
+  topicProfileCreator?: TopicProfileCreator;
   researchLifecycleRepo?: ResearchLifecycleRepository;
   bridgeRepo?: TopicSelectionV1cPaperProjectBridgeRepository;
   piRepo?: PaperImplementationRepository;
@@ -135,46 +148,83 @@ export class PaperWorkspaceService {
     }
 
     const workspaceDir = await this.validateAndPrepareWorkspaceDir(input.workspace_dir);
-    const now = this.now();
-
-    let titleCardId: string | null = null;
-    if (this.deps.titleCardManager) {
-      const brief = (input.brief ?? input.research_question ?? displayTitle).trim();
-      const createdCard = await this.deps.titleCardManager.createTitleCard({
-        working_title: displayTitle,
-        brief: brief.length > 0 ? brief : displayTitle,
-        status: 'active',
-      });
-      titleCardId = createdCard.title_card_id;
+    // Pre-check directory overlap before creating any TitleCard or TopicProfile to avoid orphan records
+    const overlapping = await this.deps.workspaceRepo.findOverlappingWorkspace(workspaceDir);
+    if (overlapping) {
+      throw new AppError(
+        409,
+        'WORKSPACE_DIR_OVERLAP',
+        `Workspace directory "${workspaceDir}" overlaps with existing workspace "${overlapping.id}" (${overlapping.workspace_dir}).`,
+        {
+          existing_workspace_id: overlapping.id,
+          existing_workspace_dir: overlapping.workspace_dir,
+        },
+      );
     }
 
+    const now = this.now();
     const workspaceId = `pw_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
     const threadId = `pwt_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
     const defaultProvider = input.default_provider ?? 'codex';
     const defaultAutonomyMode = input.default_autonomy_mode ?? 'stop_at_human_gates';
+    const brief = (input.brief ?? input.research_question ?? displayTitle).trim() || displayTitle;
+    const explicitTopicId = input.literature_topic_id?.trim() || null;
+    const generatedTopicId = `TOPIC-${workspaceId.slice(3, 11).toUpperCase()}`;
+    const generatedTitleCardId = `tc_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
-    const workspace = await this.deps.workspaceRepo.createWorkspace({
-      id: workspaceId,
-      display_title: displayTitle,
-      workspace_dir: workspaceDir,
-      shelf_status: 'active',
-      lineage_kind: 'topic_card',
-      title_card_id: titleCardId,
-      literature_topic_id: input.literature_topic_id ?? null,
-      default_provider: defaultProvider,
-      default_autonomy_mode: defaultAutonomyMode,
-      last_active_thread_id: threadId,
-      now,
-    });
-
-    const thread = await this.deps.workspaceRepo.createThread({
-      id: threadId,
-      workspace_id: workspace.id,
-      title: input.initial_thread_title?.trim() || '研究方向与问题收敛',
-      provider: defaultProvider,
-      autonomy_mode: defaultAutonomyMode,
-      now,
-    });
+    const { workspace, thread } = await this.deps.workspaceRepo.createWorkspaceWithInitialThread(
+      {
+        id: workspaceId,
+        display_title: displayTitle,
+        workspace_dir: workspaceDir,
+        shelf_status: 'active',
+        lineage_kind: 'topic_card',
+        title_card_id: null,
+        literature_topic_id: explicitTopicId,
+        default_provider: defaultProvider,
+        default_autonomy_mode: defaultAutonomyMode,
+        last_active_thread_id: threadId,
+        now,
+      },
+      {
+        id: threadId,
+        workspace_id: workspaceId,
+        title: input.initial_thread_title?.trim() || '研究方向与问题收敛',
+        provider: defaultProvider,
+        autonomy_mode: defaultAutonomyMode,
+        now,
+      },
+      {
+        create_title_card: this.deps.titleCardManager
+          ? {
+              id: generatedTitleCardId,
+              working_title: displayTitle,
+              brief,
+              status: 'active',
+              fallbackCreate: () =>
+                this.deps.titleCardManager!.createTitleCard({
+                  working_title: displayTitle,
+                  brief,
+                  status: 'active',
+                }),
+            }
+          : undefined,
+        create_topic_profile:
+          !explicitTopicId && this.deps.topicProfileCreator
+            ? {
+                id: generatedTopicId,
+                name: displayTitle,
+                fallbackCreate: () =>
+                  this.deps.topicProfileCreator!.createTopicProfile({
+                    topic_id: generatedTopicId,
+                    name: displayTitle,
+                    is_active: true,
+                    initial_pull_pending: false,
+                  }),
+              }
+            : undefined,
+      },
+    );
 
     const projection = await this.deps.projectionService.projectWorkspace(workspace);
     return { workspace, thread, projection };
@@ -340,32 +390,65 @@ export class PaperWorkspaceService {
       }
     }
 
-    const workspace = await this.deps.workspaceRepo.createWorkspace({
-      id: workspaceId,
-      display_title: displayTitle,
-      workspace_dir: workspaceDir,
-      shelf_status: shelfStatus,
-      lineage_kind: lineageKind,
-      title_card_id: titleCardId,
-      literature_topic_id: input.literature_topic_id ?? null,
-      accepted_bridge_id: acceptedBridgeId,
-      paper_project_id: paperProjectId,
-      implementation_project_id: implementationProjectId,
-      adopted_waiting_workflow_run_id: adoptedWaitingWorkflowRunId,
-      default_provider: defaultProvider,
-      default_autonomy_mode: defaultAutonomyMode,
-      last_active_thread_id: threadId,
-      now,
-    });
+    const overlapping = await this.deps.workspaceRepo.findOverlappingWorkspace(workspaceDir);
+    if (overlapping) {
+      throw new AppError(
+        409,
+        'WORKSPACE_DIR_OVERLAP',
+        `Workspace directory "${workspaceDir}" overlaps with existing workspace "${overlapping.id}" (${overlapping.workspace_dir}).`,
+        {
+          existing_workspace_id: overlapping.id,
+          existing_workspace_dir: overlapping.workspace_dir,
+        },
+      );
+    }
 
-    const thread = await this.deps.workspaceRepo.createThread({
-      id: threadId,
-      workspace_id: workspace.id,
-      title: '主研究会话',
-      provider: defaultProvider,
-      autonomy_mode: defaultAutonomyMode,
-      now,
-    });
+    const explicitTopicId = input.literature_topic_id?.trim() || null;
+    const generatedTopicId = `TOPIC-${workspaceId.slice(3, 11).toUpperCase()}`;
+
+    const { workspace, thread } = await this.deps.workspaceRepo.createWorkspaceWithInitialThread(
+      {
+        id: workspaceId,
+        display_title: displayTitle,
+        workspace_dir: workspaceDir,
+        shelf_status: shelfStatus,
+        lineage_kind: lineageKind,
+        title_card_id: titleCardId,
+        literature_topic_id: explicitTopicId,
+        accepted_bridge_id: acceptedBridgeId,
+        paper_project_id: paperProjectId,
+        implementation_project_id: implementationProjectId,
+        adopted_waiting_workflow_run_id: adoptedWaitingWorkflowRunId,
+        default_provider: defaultProvider,
+        default_autonomy_mode: defaultAutonomyMode,
+        last_active_thread_id: threadId,
+        now,
+      },
+      {
+        id: threadId,
+        workspace_id: workspaceId,
+        title: '主研究会话',
+        provider: defaultProvider,
+        autonomy_mode: defaultAutonomyMode,
+        now,
+      },
+      {
+        create_topic_profile:
+          !explicitTopicId && this.deps.topicProfileCreator
+            ? {
+                id: generatedTopicId,
+                name: displayTitle,
+                fallbackCreate: () =>
+                  this.deps.topicProfileCreator!.createTopicProfile({
+                    topic_id: generatedTopicId,
+                    name: displayTitle,
+                    is_active: true,
+                    initial_pull_pending: false,
+                  }),
+              }
+            : undefined,
+      },
+    );
 
     const projection = await this.deps.projectionService.projectWorkspace(workspace);
     return {
@@ -391,8 +474,12 @@ export class PaperWorkspaceService {
             claimStatuses: ['ambiguous'],
           }),
         ]);
+        const effectiveWorkspace: PaperWorkspaceRecord = {
+          ...workspace,
+          shelf_status: projection.shelf_status,
+        };
         return {
-          workspace,
+          workspace: effectiveWorkspace,
           threads,
           stage_badge: projection.current_stage_label,
           has_pending_human_gate: projection.active_gate.gate_kind !== 'none',
@@ -416,7 +503,14 @@ export class PaperWorkspaceService {
       this.deps.workspaceRepo.listThreadsByWorkspace(workspace.id),
       this.deps.projectionService.projectWorkspace(workspace),
     ]);
-    return { workspace, threads, projection };
+    return {
+      workspace: {
+        ...workspace,
+        shelf_status: projection.shelf_status,
+      },
+      threads,
+      projection,
+    };
   }
 
   async getProjection(workspaceId: string): Promise<PaperWorkspaceProjection> {
@@ -448,21 +542,34 @@ export class PaperWorkspaceService {
       throw new AppError(400, 'INVALID_PAYLOAD', 'display_title cannot be empty.');
     }
 
+    const wantsMetadataMutation =
+      nextTitle !== undefined || input.shelf_status !== undefined;
+
     let existingCard: TitleCardDTO | null = null;
     if (workspace.title_card_id && this.deps.titleCardManager) {
-      existingCard = await this.deps.titleCardManager
-        .getTitleCard(workspace.title_card_id)
-        .catch(() => null);
+      try {
+        existingCard = await this.deps.titleCardManager.getTitleCard(workspace.title_card_id);
+      } catch (err) {
+        if (wantsMetadataMutation) {
+          throw new AppError(
+            503,
+            'VERSION_CONFLICT',
+            'Unable to verify authoritative TitleCard rejection state before mutating workspace metadata.',
+            { cause: err instanceof Error ? err.message : String(err) },
+          );
+        }
+        existingCard = null;
+      }
     }
 
-    if (
-      input.shelf_status !== undefined
-      && (workspace.shelf_status === 'rejected' || existingCard?.research_rejection != null)
-    ) {
+    const authoritativelyRejected =
+      workspace.shelf_status === 'rejected' || existingCard?.research_rejection != null;
+
+    if (wantsMetadataMutation && authoritativelyRejected) {
       throw new AppError(
         409,
         'VERSION_CONFLICT',
-        'A research-rejected paper cannot overwrite its rejection status. Use branch-new-direction or archive-hide instead.',
+        'A research-rejected paper is audit-read-only and cannot be renamed or reactivated. Use branch-new-direction or archive-hide instead.',
       );
     }
 

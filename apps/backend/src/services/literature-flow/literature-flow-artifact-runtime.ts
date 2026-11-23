@@ -164,10 +164,9 @@ export class LiteratureFlowArtifactRuntime {
   }
 
   async ensureFulltextPreprocessed(literature: LiteratureRecord): Promise<FulltextPreprocessingResult> {
-    const sourceAsset = (await this.repository.listContentAssetsByLiteratureId(literature.id))
-      .filter((asset) => asset.assetKind === 'raw_fulltext')
-      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
-    if (!sourceAsset) {
+    const rawFulltextAssets = (await this.repository.listContentAssetsByLiteratureId(literature.id))
+      .filter((asset) => asset.assetKind === 'raw_fulltext');
+    if (rawFulltextAssets.length === 0) {
       return {
         ready: false,
         reasonCode: 'FULLTEXT_SOURCE_MISSING',
@@ -175,6 +174,23 @@ export class LiteratureFlowArtifactRuntime {
         diagnostics: [{ code: 'FULLTEXT_SOURCE_MISSING', severity: 'blocker' }],
       };
     }
+
+    const sequencedAssets = rawFulltextAssets
+      .filter((asset) => asset.registrationSeq != null)
+      .sort((left, right) => {
+        const diff = BigInt(right.registrationSeq!) - BigInt(left.registrationSeq!);
+        return diff > 0n ? 1 : diff < 0n ? -1 : 0;
+      });
+    if (sequencedAssets.length === 0 && rawFulltextAssets.length > 1) {
+      return {
+        ready: false,
+        reasonCode: 'LEGACY_SOURCE_ORDER_UNVERIFIED',
+        reasonMessage:
+          'Multiple legacy raw_fulltext assets lack registrationSeq; re-register the authoritative PDF before preprocessing.',
+        diagnostics: [{ code: 'LEGACY_SOURCE_ORDER_UNVERIFIED', severity: 'blocker' }],
+      };
+    }
+    const sourceAsset = sequencedAssets[0] ?? rawFulltextAssets[0];
 
     if (this.isPdfAsset(sourceAsset.mimeType, sourceAsset.localPath)) {
       let parsed: GrobidFulltextParseResult;

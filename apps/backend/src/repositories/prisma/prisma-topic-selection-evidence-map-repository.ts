@@ -23,6 +23,10 @@ import type {
   TopicSelectionInitialEvidenceMapCreateRecords,
 } from '../topic-selection-evidence-map.repository.js';
 import { assertInitialEvidenceMapCreateRecords } from '../topic-selection-evidence-map.repository.js';
+import {
+  acquireCheckpointObjectionLock,
+  withWriterEpochFence,
+} from './writer-lease.js';
 
 function toJsonValue(value: unknown): Prisma.InputJsonValue {
   return value as Prisma.InputJsonValue;
@@ -354,11 +358,95 @@ function toStrengthAssessmentRecord(row: {
 export class PrismaTopicSelectionEvidenceMapRepository implements TopicSelectionEvidenceMapRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
+  private async retireActiveEvidenceMapsForTitleCard(
+    tx: Prisma.TransactionClient,
+    titleCardId: string,
+    newEvidenceMapId: string,
+    excludeMapId?: string,
+  ): Promise<void> {
+    const activePriorMaps = await tx.topicSelectionEvidenceMap.findMany({
+      where: {
+        titleCardId,
+        retiredByEvidenceMapId: null,
+        successorEvidenceMapId: null,
+        ...(excludeMapId ? { id: { not: excludeMapId } } : {}),
+        OR: [
+          { status: 'ready', freshnessStatus: 'current' },
+          { freshnessStatus: { not: 'superseded' } },
+        ],
+      },
+      select: {
+        id: true,
+        freshnessStatus: true,
+        staleReasonCodes: true,
+      },
+    });
+
+    for (const prior of activePriorMaps) {
+      const nextReasons = new Set<string>(prior.staleReasonCodes);
+      if (prior.freshnessStatus !== 'current' && nextReasons.size === 0) {
+        nextReasons.add('PRIOR_STALE_BEFORE_REPLACEMENT');
+      }
+      nextReasons.add('REPLACED_BY_NEW_EVIDENCE_MAP');
+
+      await tx.topicSelectionEvidenceMap.update({
+        where: { id: prior.id },
+        data: {
+          status: 'stale',
+          freshnessStatus: 'stale',
+          retiredByEvidenceMapId: newEvidenceMapId,
+          staleReasonCodes: [...nextReasons],
+        },
+      });
+
+      const currentAssessments = await tx.topicSelectionEvidenceStrengthAssessment.findMany({
+        where: {
+          evidenceMapId: prior.id,
+          freshnessStatus: 'current',
+        },
+        select: { id: true, staleReasonCodes: true },
+      });
+      for (const assessment of currentAssessments) {
+        await tx.topicSelectionEvidenceStrengthAssessment.update({
+          where: { id: assessment.id },
+          data: {
+            freshnessStatus: 'stale',
+            staleReasonCodes: [
+              ...new Set([...assessment.staleReasonCodes, 'REPLACED_BY_NEW_EVIDENCE_MAP']),
+            ],
+          },
+        });
+      }
+
+      await tx.topicSelectionResearchArenaSession.updateMany({
+        where: {
+          targetRefId: prior.id,
+          currentArenaKey: { not: null },
+        },
+        data: {
+          currentArenaKey: null,
+          retiredByEvidenceMapId: newEvidenceMapId,
+        },
+      });
+    }
+  }
+
   async createEvidenceMapWithRecords(
     records: TopicSelectionInitialEvidenceMapCreateRecords,
   ): Promise<TopicSelectionInitialEvidenceMapCreateRecords> {
     assertInitialEvidenceMapCreateRecords(records);
-    return this.prisma.$transaction(async (tx) => {
+    return withWriterEpochFence(this.prisma, async (tx) => {
+      await acquireCheckpointObjectionLock(tx, records.evidence_map.title_card_id);
+      if (
+        records.evidence_map.status === 'ready'
+        && records.evidence_map.freshness_status === 'current'
+      ) {
+        await this.retireActiveEvidenceMapsForTitleCard(
+          tx,
+          records.evidence_map.title_card_id,
+          records.evidence_map.evidence_map_id,
+        );
+      }
       const evidenceMap = await tx.topicSelectionEvidenceMap.create({
         data: this.toEvidenceMapCreateInput(records.evidence_map),
       });
@@ -413,7 +501,8 @@ export class PrismaTopicSelectionEvidenceMapRepository implements TopicSelection
       || successorRecord.material_evidence_delta_ref?.ref_id !== publication.material_evidence_delta_ref.ref_id) {
       throw new Error('EvidenceMap successor compare-and-swap failed.');
     }
-    return this.prisma.$transaction(async (tx) => {
+    return withWriterEpochFence(this.prisma, async (tx) => {
+      await acquireCheckpointObjectionLock(tx, successorRecord.title_card_id);
       const predecessor = await tx.topicSelectionEvidenceMap.findUnique({
         where: { id: publication.expected_predecessor_id },
       });
@@ -448,6 +537,17 @@ export class PrismaTopicSelectionEvidenceMapRepository implements TopicSelection
       });
       if (claimed.count !== 1) {
         throw new Error('EvidenceMap successor compare-and-swap failed.');
+      }
+      if (
+        successorRecord.status === 'ready'
+        && successorRecord.freshness_status === 'current'
+      ) {
+        await this.retireActiveEvidenceMapsForTitleCard(
+          tx,
+          successorRecord.title_card_id,
+          successorRecord.evidence_map_id,
+          publication.expected_predecessor_id,
+        );
       }
 
       const normalizedSuccessor: TopicSelectionEvidenceMapRecord = {

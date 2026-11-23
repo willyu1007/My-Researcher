@@ -128,60 +128,93 @@ export class PrismaLiteratureContentStore {
     return row ? toAbstractProfileRecord(row) : null;
   }
 
+  private async allocateRegistrationSeq(tx: Prisma.TransactionClient): Promise<bigint> {
+    const rows = await tx.$queryRaw<Array<{ seq: string }>>`
+      SELECT nextval('"LiteratureContentAsset_registrationSeq_seq"')::text AS seq
+    `;
+    const seq = rows[0]?.seq;
+    if (!seq) {
+      throw new Error('Failed to allocate LiteratureContentAsset.registrationSeq');
+    }
+    return BigInt(seq);
+  }
+
   async upsertContentAsset(
     record: LiteratureContentAssetRecord,
   ): Promise<{ record: LiteratureContentAssetRecord; created: boolean }> {
-    const existing = await this.prisma.literatureContentAsset.findUnique({
-      where: {
-        literatureId_localPath: {
-          literatureId: record.literatureId,
-          localPath: record.localPath,
+    return this.prisma.$transaction(async (tx) => {
+      const existing = await tx.literatureContentAsset.findUnique({
+        where: {
+          literatureId_localPath: {
+            literatureId: record.literatureId,
+            localPath: record.localPath,
+          },
         },
-      },
-    });
+      });
 
-    if (existing) {
-      const updated = await this.prisma.literatureContentAsset.update({
-        where: { id: existing.id },
+      if (existing) {
+        const isReplacement =
+          record.status === 'registered'
+          && (
+            record.checksum !== existing.checksum
+            || record.byteSize !== existing.byteSize
+            || record.sourceKind !== existing.sourceKind
+            || existing.registrationSeq === null
+          );
+        const nextRegistrationSeq = isReplacement
+          ? await this.allocateRegistrationSeq(tx)
+          : existing.registrationSeq;
+        const updated = await tx.literatureContentAsset.update({
+          where: { id: existing.id },
+          data: {
+            assetKind: record.assetKind,
+            sourceKind: record.sourceKind,
+            checksum: record.checksum,
+            mimeType: record.mimeType,
+            byteSize: record.byteSize,
+            rightsClass: record.rightsClass,
+            status: record.status,
+            metadata: record.metadata as Prisma.InputJsonValue,
+            registrationSeq: nextRegistrationSeq,
+            updatedAt: new Date(record.updatedAt),
+          },
+        });
+        return { record: toContentAssetRecord(updated), created: false };
+      }
+
+      const registrationSeq = record.registrationSeq
+        ? BigInt(record.registrationSeq)
+        : await this.allocateRegistrationSeq(tx);
+      const created = await tx.literatureContentAsset.create({
         data: {
+          id: record.id,
+          literatureId: record.literatureId,
           assetKind: record.assetKind,
           sourceKind: record.sourceKind,
+          localPath: record.localPath,
           checksum: record.checksum,
           mimeType: record.mimeType,
           byteSize: record.byteSize,
           rightsClass: record.rightsClass,
           status: record.status,
           metadata: record.metadata as Prisma.InputJsonValue,
+          registrationSeq,
+          createdAt: new Date(record.createdAt),
           updatedAt: new Date(record.updatedAt),
         },
       });
-      return { record: toContentAssetRecord(updated), created: false };
-    }
-
-    const created = await this.prisma.literatureContentAsset.create({
-      data: {
-        id: record.id,
-        literatureId: record.literatureId,
-        assetKind: record.assetKind,
-        sourceKind: record.sourceKind,
-        localPath: record.localPath,
-        checksum: record.checksum,
-        mimeType: record.mimeType,
-        byteSize: record.byteSize,
-        rightsClass: record.rightsClass,
-        status: record.status,
-        metadata: record.metadata as Prisma.InputJsonValue,
-        createdAt: new Date(record.createdAt),
-        updatedAt: new Date(record.updatedAt),
-      },
+      return { record: toContentAssetRecord(created), created: true };
     });
-    return { record: toContentAssetRecord(created), created: true };
   }
 
   async listContentAssetsByLiteratureId(literatureId: string): Promise<LiteratureContentAssetRecord[]> {
     const rows = await this.prisma.literatureContentAsset.findMany({
       where: { literatureId },
-      orderBy: { updatedAt: 'desc' },
+      orderBy: [
+        { registrationSeq: { sort: 'desc', nulls: 'last' } },
+        { createdAt: 'desc' },
+        { id: 'desc' },
+      ],
     });
     return rows.map((row) => toContentAssetRecord(row));
   }

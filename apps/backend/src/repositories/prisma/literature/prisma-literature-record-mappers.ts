@@ -208,6 +208,7 @@ export function toContentAssetRecord(row: {
   rightsClass: string;
   status: string;
   metadata: unknown;
+  registrationSeq?: bigint | null;
   createdAt: Date;
   updatedAt: Date;
 }): LiteratureContentAssetRecord {
@@ -223,6 +224,10 @@ export function toContentAssetRecord(row: {
     rightsClass: row.rightsClass as LiteratureContentAssetRecord['rightsClass'],
     status: row.status as LiteratureContentAssetRecord['status'],
     metadata: asRecord(row.metadata),
+    registrationSeq:
+      row.registrationSeq !== undefined && row.registrationSeq !== null
+        ? row.registrationSeq.toString()
+        : null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import {
   PAPER_WORKSPACE_LEAF_CATALOG,
   PAPER_WORKSPACE_TOTAL_LEAF_COUNT,
@@ -8,6 +9,7 @@ import {
   type PaperWorkspacePhaseProjection,
   type PaperWorkspaceProjection,
   type PaperWorkspaceRecord,
+  type PaperWorkspaceSliceOptionSummary,
   type PaperWorkspaceStepProjection,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type { TitleCardDTO } from '@paper-engineering-assistant/shared/research-lifecycle/title-card-management-contracts';
@@ -65,57 +67,111 @@ export class PaperWorkspaceProjectionService {
     workspace: PaperWorkspaceRecord,
     cachedTitleCard?: TitleCardDTO | null,
   ): Promise<PaperWorkspaceDeleteEligibility> {
-    const blocked: PaperWorkspaceDeleteEligibility['blocked_reason_codes'] = [];
+    const blocked = new Set<PaperWorkspaceDeleteEligibility['blocked_reason_codes'][number]>();
 
     let titleCard = cachedTitleCard;
     if (titleCard === undefined && workspace.title_card_id && this.deps.titleCardReader) {
       try {
         titleCard = await this.deps.titleCardReader.getTitleCard(workspace.title_card_id);
       } catch {
+        // Fail closed when protected TitleCard / rejection state cannot be verified.
+        blocked.add('DELETE_ELIGIBILITY_UNVERIFIED');
         titleCard = null;
       }
     }
 
     if (workspace.shelf_status === 'rejected' || titleCard?.research_rejection != null) {
-      blocked.push('HAS_RESEARCH_REJECTION');
+      blocked.add('HAS_RESEARCH_REJECTION');
     }
 
-    const implId = workspace.implementation_project_id;
-    if (implId) {
-      if (this.deps.piWorkorderRepo) {
-        const workOrders = await this.deps.piWorkorderRepo
-          .listWorkOrders(implId)
-          .catch(() => []);
-        if (workOrders.length > 0) {
-          blocked.push('HAS_EXPERIMENT_RUNS');
+    // Resolve live implementation project lineage (even if workspace.implementation_project_id was null at adopt time).
+    const implIds = new Set<string>();
+    if (workspace.implementation_project_id) {
+      implIds.add(workspace.implementation_project_id);
+    }
+
+    const bridgeIds = new Set<string>();
+    if (workspace.accepted_bridge_id) {
+      bridgeIds.add(workspace.accepted_bridge_id);
+    }
+    if (workspace.title_card_id && this.deps.v1cBridgeRepo) {
+      try {
+        const bridges = await this.deps.v1cBridgeRepo.listBridgesByTitleCardId(
+          workspace.title_card_id,
+        );
+        for (const bridge of bridges) {
+          bridgeIds.add(bridge.paper_project_bridge_id);
         }
+      } catch {
+        blocked.add('DELETE_ELIGIBILITY_UNVERIFIED');
+      }
+    }
+
+    if (bridgeIds.size > 0 && this.deps.piRepo) {
+      for (const bridgeId of bridgeIds) {
+        try {
+          const piProject = await this.deps.piRepo.findProjectByBridgeId(bridgeId);
+          if (piProject) {
+            implIds.add(piProject.implementation_project_id);
+          }
+        } catch {
+          blocked.add('DELETE_ELIGIBILITY_UNVERIFIED');
+        }
+      }
+    } else if (bridgeIds.size > 0 && !this.deps.piRepo) {
+      blocked.add('DELETE_ELIGIBILITY_UNVERIFIED');
+    }
+
+    for (const implId of implIds) {
+      if (this.deps.piWorkorderRepo) {
+        try {
+          const workOrders = await this.deps.piWorkorderRepo.listWorkOrders(implId);
+          if (workOrders.length > 0) {
+            blocked.add('HAS_EXPERIMENT_RUNS');
+          }
+        } catch {
+          blocked.add('DELETE_ELIGIBILITY_UNVERIFIED');
+        }
+      } else {
+        blocked.add('DELETE_ELIGIBILITY_UNVERIFIED');
       }
 
       if (this.deps.efAuthRepo) {
-        const authorizations = await this.deps.efAuthRepo
-          .listByImplementationProject(implId)
-          .catch(() => []);
-        if (authorizations.length > 0) {
-          blocked.push('HAS_EXECUTION_AUTHORIZATION_OR_RESERVATION');
+        try {
+          const authorizations = await this.deps.efAuthRepo.listByImplementationProject(implId);
+          if (authorizations.length > 0) {
+            blocked.add('HAS_EXECUTION_AUTHORIZATION_OR_RESERVATION');
+          }
+        } catch {
+          blocked.add('DELETE_ELIGIBILITY_UNVERIFIED');
         }
+      } else {
+        blocked.add('DELETE_ELIGIBILITY_UNVERIFIED');
       }
 
       if (this.deps.piDossierRepo) {
-        const [dossiers, writingPackets] = await Promise.all([
-          this.deps.piDossierRepo.listImplementationDossiers(implId).catch(() => []),
-          this.deps.piDossierRepo.listWritingEntryPackets(implId).catch(() => []),
-        ]);
-        if (dossiers.length > 0 || writingPackets.length > 0) {
-          blocked.push('HAS_WRITING_DELIVERY');
+        try {
+          const [dossiers, writingPackets] = await Promise.all([
+            this.deps.piDossierRepo.listImplementationDossiers(implId),
+            this.deps.piDossierRepo.listWritingEntryPackets(implId),
+          ]);
+          if (dossiers.length > 0 || writingPackets.length > 0) {
+            blocked.add('HAS_WRITING_DELIVERY');
+          }
+        } catch {
+          blocked.add('DELETE_ELIGIBILITY_UNVERIFIED');
         }
+      } else {
+        blocked.add('DELETE_ELIGIBILITY_UNVERIFIED');
       }
     }
 
-    const canDelete = blocked.length === 0;
+    const blockedCodes = Array.from(blocked);
+    const canDelete = blockedCodes.length === 0;
     return {
       can_delete: canDelete,
       recommended_action: canDelete ? 'delete' : 'archive_hide',
-      blocked_reason_codes: blocked,
+      blocked_reason_codes: blockedCodes,
     };
   }
 
@@ -131,20 +187,26 @@ export class PaperWorkspaceProjectionService {
 
     const alerts: PaperWorkspaceProjection['alerts'] = [];
 
-    let titleCard: TitleCardDTO | null = null;
+    let titleCard: TitleCardDTO | null | undefined = undefined;
+    let titleCardReadFailed = false;
     if (workspace.title_card_id && this.deps.titleCardReader) {
       try {
         titleCard = await this.deps.titleCardReader.getTitleCard(workspace.title_card_id);
       } catch {
         titleCard = null;
+        titleCardReadFailed = true;
       }
+    } else {
+      titleCard = null;
     }
 
     const [ambiguousCommands, deleteEligibility] = await Promise.all([
       this.deps.workspaceRepo.listCommandLedgersByWorkspace(workspace.id, {
         claimStatuses: ['ambiguous'],
       }),
-      this.evaluateDeleteEligibility(workspace, titleCard),
+      titleCardReadFailed
+        ? this.evaluateDeleteEligibility(workspace, undefined)
+        : this.evaluateDeleteEligibility(workspace, titleCard),
     ]);
 
     let activeGate: PaperWorkspaceActiveGateSummary = {
@@ -300,9 +362,10 @@ export class PaperWorkspaceProjectionService {
             workflow_run_id:
               latestIntake.workflow_run_id ?? workspace.adopted_waiting_workflow_run_id,
             option_set_id: null,
+            intake_snapshot_id: latestIntake.v1b_intake_snapshot_id,
             requires_rematerialize: false,
             allowed_actions: ['submit_constraints'],
-            summary: '请确认研究周期、资源约束与方法边界，以启动研究切片生成。',
+            summary: '请确认研究周期、目标社区、主张上限与资源约束，以启动研究切片生成。',
           };
         }
       }
@@ -310,10 +373,33 @@ export class PaperWorkspaceProjectionService {
       if (sliceOptionSets.length > 0) {
         setLeaf('ts_n4_slice_options', 'done');
         const latestOptionSet = sliceOptionSets[0];
-        if (questionCandidateSets.length > 0) {
+        if (questionCandidateSets.length > 0 || latestOptionSet.status !== 'ready_for_selection') {
           setLeaf('ts_n5_slice_selection', 'done');
         } else {
           setLeaf('ts_n5_slice_selection', 'waiting_human');
+          const rawOptions = await this.deps.v1bSliceRepo
+            ?.listOptionsByOptionSetId(latestOptionSet.research_slice_option_set_id)
+            .catch(() => []) ?? [];
+          const optionSummaries: PaperWorkspaceSliceOptionSummary[] = rawOptions.map((opt) => ({
+            option_id: opt.research_slice_option_id,
+            label: opt.option_key || `方案 ${opt.option_ordinal}`,
+            summary: opt.slice_statement,
+            option_ref: {
+              ref_type: 'research_slice_option',
+              ref_id: opt.research_slice_option_id,
+              title_card_id: opt.title_card_id,
+            },
+            option_hash: crypto
+              .createHash('sha256')
+              .update(
+                JSON.stringify({
+                  research_slice_option_id: opt.research_slice_option_id,
+                  slice_statement: opt.slice_statement,
+                  expected_claim: opt.expected_claim,
+                }),
+              )
+              .digest('hex'),
+          }));
           activeGate = {
             gate_kind: 'n5_slice_selection',
             label: '研究切片选择',
@@ -321,6 +407,7 @@ export class PaperWorkspaceProjectionService {
             workflow_run_id:
               latestOptionSet.workflow_run_id ?? workspace.adopted_waiting_workflow_run_id,
             option_set_id: latestOptionSet.research_slice_option_set_id,
+            option_set_options: optionSummaries,
             requires_rematerialize: false,
             allowed_actions: ['select', 'request_more_options', 'park', 'reject'],
             summary: '请比较候选研究切片后决定选定哪条方向、要求补充候选、搁置或拒绝。',
@@ -388,6 +475,8 @@ export class PaperWorkspaceProjectionService {
           checkpoint_id: promotionGates[0].promotion_gate_check_id,
           workflow_run_id: promotionGates[0].workflow_run_id ?? null,
           option_set_id: null,
+          promotion_gate_check_id: promotionGates[0].promotion_gate_check_id,
+          promotion_input_snapshot_id: promotionGates[0].promotion_input_snapshot_id,
           requires_rematerialize: false,
           allowed_actions: promotionGates[0].promote_allowed
             ? ['promote', 'hold', 'loopback', 'reject']

@@ -26,6 +26,19 @@ export interface WriterFenceTransactionContext {
 }
 
 const activeTxStorage = new AsyncLocalStorage<WriterFenceTransactionContext>();
+const skipFenceStorage = new AsyncLocalStorage<boolean>();
+const fencedPrismaClients = new WeakSet<PrismaClient>();
+
+const MUTATING_PRISMA_ACTIONS = new Set([
+  'create',
+  'createMany',
+  'createManyAndReturn',
+  'update',
+  'updateMany',
+  'upsert',
+  'delete',
+  'deleteMany',
+]);
 
 export interface WriterLeaseManager {
   readonly mode: 'postgres' | 'memory';
@@ -98,7 +111,9 @@ export class PostgresWriterLeaseManager implements WriterLeaseManager {
   private releasing = false;
   private acquired = false;
 
-  constructor(private readonly options: PostgresWriterLeaseOptions) {}
+  constructor(private readonly options: PostgresWriterLeaseOptions) {
+    attachWriterEpochFence(options.prisma);
+  }
 
   get signal(): AbortSignal {
     return this.abortController.signal;
@@ -173,22 +188,24 @@ export class PostgresWriterLeaseManager implements WriterLeaseManager {
     });
 
     try {
-      const nextEpoch = await this.options.prisma.$transaction(async (tx) => {
-        await tx.$queryRaw`SELECT pg_advisory_xact_lock(${WRITER_COMMIT_FENCE_NS}::int4, ${WRITER_COMMIT_FENCE_ID}::int4)::text`;
-        const rows = await tx.$queryRaw<Array<{ writerEpoch: bigint }>>`
-          INSERT INTO "PaperWorkspaceWriterLease" ("id", "writerEpoch", "updatedAt")
-          VALUES ('singleton', 1, NOW())
-          ON CONFLICT ("id") DO UPDATE
-          SET "writerEpoch" = "PaperWorkspaceWriterLease"."writerEpoch" + 1,
-              "updatedAt" = NOW()
-          RETURNING "writerEpoch"
-        `;
-        const epochValue = rows[0]?.writerEpoch;
-        if (epochValue === undefined || epochValue === null) {
-          throw new Error('Failed to increment PaperWorkspaceWriterLease.writerEpoch');
-        }
-        return BigInt(epochValue);
-      });
+      const nextEpoch = await skipFenceStorage.run(true, () =>
+        this.options.prisma.$transaction(async (tx) => {
+          await tx.$queryRaw`SELECT pg_advisory_xact_lock(${WRITER_COMMIT_FENCE_NS}::int4, ${WRITER_COMMIT_FENCE_ID}::int4)::text`;
+          const rows = await tx.$queryRaw<Array<{ writerEpoch: bigint }>>`
+            INSERT INTO "PaperWorkspaceWriterLease" ("id", "writerEpoch", "updatedAt")
+            VALUES ('singleton', 1, NOW())
+            ON CONFLICT ("id") DO UPDATE
+            SET "writerEpoch" = "PaperWorkspaceWriterLease"."writerEpoch" + 1,
+                "updatedAt" = NOW()
+            RETURNING "writerEpoch"
+          `;
+          const epochValue = rows[0]?.writerEpoch;
+          if (epochValue === undefined || epochValue === null) {
+            throw new Error('Failed to increment PaperWorkspaceWriterLease.writerEpoch');
+          }
+          return BigInt(epochValue);
+        }),
+      );
 
       this.writerEpoch = nextEpoch;
       this.acquired = true;
@@ -417,24 +434,175 @@ export async function withWriterEpochFence<T>(
     return currentEpoch;
   };
 
-  return prisma.$transaction(
-    async (tx) => {
-      const epoch = await runFenceInTx(tx);
-      return activeTxStorage.run(
-        {
-          tx,
-          fenced: epoch !== null,
-          writerEpoch: epoch,
-        },
-        () => fn(tx),
-      );
-    },
-    {
-      isolationLevel: options.isolationLevel,
-      maxWait: options.maxWait,
-      timeout: options.timeout,
-    },
+  return skipFenceStorage.run(true, () =>
+    prisma.$transaction(
+      async (tx) => {
+        const epoch = await runFenceInTx(tx);
+        return activeTxStorage.run(
+          {
+            tx,
+            fenced: epoch !== null,
+            writerEpoch: epoch,
+          },
+          () => fn(tx),
+        );
+      },
+      {
+        isolationLevel: options.isolationLevel,
+        maxWait: options.maxWait,
+        timeout: options.timeout,
+      },
+    ),
   );
+}
+
+/**
+ * Runs a read-only Prisma interactive transaction without attempting a write-epoch
+ * FOR SHARE lock (which PostgreSQL forbids inside SET TRANSACTION READ ONLY).
+ */
+export async function runReadOnlySnapshotTransaction<T>(
+  prisma: PrismaClient,
+  fn: (tx: Prisma.TransactionClient) => Promise<T>,
+  options?: { maxWait?: number; timeout?: number },
+): Promise<T> {
+  return skipFenceStorage.run(true, () =>
+    prisma.$transaction(fn, options),
+  );
+}
+
+/**
+ * Attaches automatic writer-epoch commit fencing to a PrismaClient instance so that
+ * ALL native repository mutations (interactive $transaction, batch $transaction([...]),
+ * and standalone model create/update/upsert/delete calls) are atomically fenced
+ * whenever a PostgresWriterLeaseManager is active in this process.
+ */
+export function attachWriterEpochFence(prisma: PrismaClient): PrismaClient {
+  if (fencedPrismaClients.has(prisma)) {
+    return prisma;
+  }
+  fencedPrismaClients.add(prisma);
+
+  const rawTransaction = prisma.$transaction.bind(prisma);
+
+  // Intercept $transaction so native interactive and batch transactions inherit the commit fence
+  const wrappedTransaction = (async (
+    arg: unknown,
+    options?: Record<string, unknown>,
+  ): Promise<unknown> => {
+    const leaseManager = activeWriterLeaseManager;
+    if (
+      !leaseManager
+      || leaseManager.mode !== 'postgres'
+      || skipFenceStorage.getStore()
+      || activeTxStorage.getStore()
+    ) {
+      return rawTransaction(arg as never, options as never);
+    }
+
+    if (typeof arg === 'function') {
+      return withWriterEpochFence(
+        prisma,
+        arg as (tx: Prisma.TransactionClient) => Promise<unknown>,
+        {
+          leaseManager,
+          isolationLevel: options?.isolationLevel as Prisma.TransactionIsolationLevel | undefined,
+          maxWait: typeof options?.maxWait === 'number' ? options.maxWait : undefined,
+          timeout: typeof options?.timeout === 'number' ? options.timeout : undefined,
+        },
+      );
+    }
+
+    if (Array.isArray(arg)) {
+      leaseManager.assertHealthy();
+      const expectedEpoch = leaseManager.getWriterEpoch();
+      if (expectedEpoch === null) {
+        throw createLeaseLostError('missing writerEpoch for batch transaction');
+      }
+      const lockQuery = prisma.$queryRaw`SELECT pg_advisory_xact_lock_shared(${WRITER_COMMIT_FENCE_NS}::int4, ${WRITER_COMMIT_FENCE_ID}::int4)::text`;
+      const epochAssertQuery = prisma.$queryRaw`
+        SELECT CASE
+          WHEN EXISTS (
+            SELECT 1 FROM (
+              SELECT "writerEpoch"
+              FROM "PaperWorkspaceWriterLease"
+              WHERE "id" = 'singleton'
+              FOR SHARE
+            ) lease
+            WHERE lease."writerEpoch" = ${expectedEpoch}::bigint
+          )
+          THEN 1
+          ELSE 1 / 0
+        END AS ok
+      `;
+      try {
+        const results = (await skipFenceStorage.run(true, () =>
+          rawTransaction([lockQuery, epochAssertQuery, ...arg] as never, options as never),
+        )) as unknown[];
+        return results.slice(2);
+      } catch (error) {
+        const msg = error instanceof Error ? error.message : String(error);
+        if (
+          isPostgresSerializationConflict(error)
+          || msg.includes('22012')
+          || msg.includes('division by zero')
+        ) {
+          throw createLeaseLostError('writerEpoch mismatch or serialization conflict in batch transaction', {
+            expected_epoch: expectedEpoch.toString(),
+          });
+        }
+        throw error;
+      }
+    }
+
+    return rawTransaction(arg as never, options as never);
+  }) as PrismaClient['$transaction'];
+
+  Object.defineProperty(prisma, '$transaction', {
+    value: wrappedTransaction,
+    writable: true,
+    configurable: true,
+  });
+
+  // Intercept standalone mutating model queries executed outside an interactive transaction
+  prisma.$use(async (params, next) => {
+    const leaseManager = activeWriterLeaseManager;
+    if (
+      !leaseManager
+      || leaseManager.mode !== 'postgres'
+      || skipFenceStorage.getStore()
+      || activeTxStorage.getStore()
+    ) {
+      return next(params);
+    }
+
+    if (params.model && MUTATING_PRISMA_ACTIONS.has(params.action)) {
+      const delegateKey = params.model.charAt(0).toLowerCase() + params.model.slice(1);
+      return withWriterEpochFence(
+        prisma,
+        async (tx) => {
+          const txRecord = tx as unknown as Record<
+            string,
+            Record<string, (args: unknown) => Promise<unknown>> | undefined
+          >;
+          const delegate = txRecord[delegateKey];
+          const method = delegate?.[params.action];
+          if (typeof method !== 'function') {
+            return next(params);
+          }
+          return method.call(delegate, params.args);
+        },
+        { leaseManager },
+      );
+    }
+
+    if (!params.model && params.action === 'executeRaw') {
+      leaseManager.assertHealthy();
+    }
+
+    return next(params);
+  });
+
+  return prisma;
 }
 
 export async function acquireWorkspaceDirRegLock(tx: Prisma.TransactionClient): Promise<void> {

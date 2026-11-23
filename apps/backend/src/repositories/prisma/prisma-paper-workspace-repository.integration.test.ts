@@ -3,8 +3,11 @@ import crypto from 'node:crypto';
 import { after, describe, it } from 'node:test';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { PrismaPaperWorkspaceRepository } from './prisma-paper-workspace-repository.js';
+import { PrismaTopicSelectionEvidenceMapRepository } from './prisma-topic-selection-evidence-map-repository.js';
+import { PrismaLiteratureContentStore } from './literature/prisma-literature-content-store.js';
 import {
   PostgresWriterLeaseManager,
+  setActiveWriterLeaseManager,
   withWriterEpochFence,
 } from './writer-lease.js';
 
@@ -237,6 +240,198 @@ describe(
       assert.equal(snapshot.active_run, null);
     } finally {
       await lease.release();
+    }
+  });
+
+  it('retires prior ready/current evidence map on new publication, fences native Prisma mutations, and allocates registrationSeq', async () => {
+    const suffix = crypto.randomUUID().slice(0, 8);
+    const titleCardId = `tc_em_${suffix}`;
+    const litId = `lit_reg_${suffix}`;
+    const now = new Date();
+    const nowIso = now.toISOString();
+
+    const leaseA = new PostgresWriterLeaseManager({
+      connectionString: databaseUrl!,
+      prisma,
+      keepaliveIntervalMs: 0,
+    });
+    const leaseB = new PostgresWriterLeaseManager({
+      connectionString: databaseUrl!,
+      prisma,
+      keepaliveIntervalMs: 0,
+    });
+
+    try {
+      await leaseA.acquireOrFailFast();
+      setActiveWriterLeaseManager(leaseA);
+
+      await prisma.titleCard.create({
+        data: {
+          id: titleCardId,
+          workingTitle: 'Evidence Map Head Test',
+          brief: 'Test one-head retirement',
+          status: 'active',
+          basketUpdatedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      const evRepo = new PrismaTopicSelectionEvidenceMapRepository(prisma);
+      const ref = (refType: string, refId: string) => ({
+        ref_type: refType as 'search_run',
+        ref_id: refId,
+        title_card_id: titleCardId,
+        version_id: null,
+      });
+      const baseMap = (id: string) => ({
+        evidence_map: {
+          evidence_map_id: id,
+          workspace_id: null,
+          title_card_id: titleCardId,
+          evidence_map_version: '1.0',
+          status: 'ready' as const,
+          review_status: 'draft' as const,
+          freshness_status: 'current' as const,
+          search_run_ref: ref('search_run', `sr_${id}`),
+          search_plan_ref: ref('search_plan', `sp_${id}`),
+          literature_snapshot_ref: ref('literature_snapshot', `ls_${id}`),
+          unit_count: 0,
+          support_unit_count: 0,
+          challenge_unit_count: 0,
+          baseline_unit_count: 0,
+          context_unit_count: 0,
+          digest_payload: {},
+          stale_reason_codes: [],
+          input_snapshot_id: null,
+          workflow_run_id: null,
+          gate_result_id: null,
+          transition_attempt_id: null,
+          trace_snapshot_id: null,
+          artifact_refs: [],
+          predecessor_evidence_map_ref: null,
+          successor_evidence_map_ref: null,
+          material_evidence_delta_ref: null,
+          lineage_revision: 0 as const,
+          created_by: 'system' as const,
+          created_at: nowIso,
+        },
+        evidence_units: [],
+        typed_links: [],
+        clusters: [],
+        patterns: [],
+        conflict_sets: [],
+      });
+
+      // P1-6: Publishing a second ready/current EvidenceMap atomically retires the first
+      await evRepo.createEvidenceMapWithRecords(baseMap(`em_1_${suffix}`));
+      await evRepo.createEvidenceMapWithRecords(baseMap(`em_2_${suffix}`));
+      const firstRow = await prisma.topicSelectionEvidenceMap.findUniqueOrThrow({
+        where: { id: `em_1_${suffix}` },
+      });
+      const secondRow = await prisma.topicSelectionEvidenceMap.findUniqueOrThrow({
+        where: { id: `em_2_${suffix}` },
+      });
+      assert.equal(firstRow.freshnessStatus, 'stale');
+      assert.equal(firstRow.retiredByEvidenceMapId, `em_2_${suffix}`);
+      assert.equal(secondRow.status, 'ready');
+      assert.equal(secondRow.freshnessStatus, 'current');
+
+      // P2-5: PrismaLiteratureContentStore allocates monotonic registrationSeq and preserves it on status update
+      await prisma.literatureRecord.create({
+        data: {
+          id: litId,
+          title: 'Seq Test Paper',
+          authors: ['Alice'],
+          normalizedTitle: 'seq test paper',
+          rightsClass: 'OA',
+          tags: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      const contentStore = new PrismaLiteratureContentStore(prisma);
+      const a1 = (
+        await contentStore.upsertContentAsset({
+          id: `ast_1_${suffix}`,
+          literatureId: litId,
+          assetKind: 'raw_fulltext',
+          sourceKind: 'local_path',
+          localPath: `/tmp/${suffix}/1.pdf`,
+          checksum: 'sha1',
+          mimeType: 'application/pdf',
+          byteSize: 100,
+          rightsClass: 'OA',
+          status: 'registered',
+          metadata: {},
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        })
+      ).record;
+      const a2 = (
+        await contentStore.upsertContentAsset({
+          id: `ast_2_${suffix}`,
+          literatureId: litId,
+          assetKind: 'raw_fulltext',
+          sourceKind: 'local_path',
+          localPath: `/tmp/${suffix}/2.pdf`,
+          checksum: 'sha2',
+          mimeType: 'application/pdf',
+          byteSize: 200,
+          rightsClass: 'OA',
+          status: 'registered',
+          metadata: {},
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        })
+      ).record;
+      assert.ok(a1.registrationSeq && a2.registrationSeq);
+      assert.ok(BigInt(a2.registrationSeq) > BigInt(a1.registrationSeq));
+
+      // Worker status update on a1 preserves registrationSeq
+      const a1Updated = (
+        await contentStore.upsertContentAsset({
+          ...a1,
+          status: 'ready',
+          updatedAt: '2099-01-01T00:00:00.000Z',
+        })
+      ).record;
+      assert.equal(a1Updated.registrationSeq, a1.registrationSeq);
+
+      // P1-8: Lease takeover fences native Prisma mutations from stale writer lease
+      await leaseA.release();
+      await leaseB.acquireOrFailFast();
+      // Keep active lease pointed at stale leaseA to simulate an unfenced stale process trying a native write
+      setActiveWriterLeaseManager(leaseA);
+      await assert.rejects(
+        () =>
+          prisma.titleCard.create({
+            data: {
+              id: `tc_stale_${suffix}`,
+              workingTitle: 'Should Be Fenced',
+              brief: 'Should fail with 503',
+              status: 'active',
+              basketUpdatedAt: now,
+              createdAt: now,
+              updatedAt: now,
+            },
+          }),
+        (err: unknown) =>
+          typeof err === 'object'
+          && err !== null
+          && 'errorCode' in err
+          && (err as { errorCode: string }).errorCode === 'WORKSPACE_WRITER_LEASE_LOST',
+      );
+      setActiveWriterLeaseManager(leaseB);
+      const leaked = await prisma.titleCard.findUnique({ where: { id: `tc_stale_${suffix}` } });
+      assert.equal(leaked, null);
+    } finally {
+      setActiveWriterLeaseManager(null);
+      await prisma.literatureRecord.deleteMany({ where: { id: litId } }).catch(() => {});
+      await prisma.topicSelectionEvidenceMap.deleteMany({ where: { titleCardId } }).catch(() => {});
+      await prisma.titleCard.deleteMany({ where: { id: titleCardId } }).catch(() => {});
+      await leaseA.release();
+      await leaseB.release();
     }
   });
 });

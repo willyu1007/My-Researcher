@@ -39,6 +39,17 @@ export interface ContinuationEnvelopeCheckResult {
   manifest_rejected?: boolean;
 }
 
+export interface WorkflowAdvanceDispatchInput {
+  workspace_id: string;
+  title_card_id: string | null;
+  command_id: string;
+  workflow_run_id: string;
+  expected_target_node_id: string;
+  expected_source_hash: string;
+  max_steps: 1;
+  execution_spec?: { execution_mode: 'codex_cli'; model_option_id: string | null };
+}
+
 export interface PaperWorkspaceBrokerDeps {
   workspaceRepo: PaperWorkspaceRepository;
   projectionService: PaperWorkspaceProjectionService;
@@ -49,6 +60,9 @@ export interface PaperWorkspaceBrokerDeps {
     sourceHash: string;
     attempt: number;
   }) => Promise<ContinuationEnvelopeCheckResult>;
+  dispatchWorkflowAdvance?: (
+    input: WorkflowAdvanceDispatchInput,
+  ) => Promise<Record<string, unknown>>;
   rematerializeN7Checkpoint?: (titleCardId: string) => Promise<Record<string, unknown>>;
   reconcileNativeCodexClaim?: (
     claimArtifactId: string,
@@ -183,21 +197,6 @@ export class PaperWorkspaceBrokerService {
       throw new AppError(404, 'NOT_FOUND', `Thread "${threadId}" not found in workspace.`);
     }
 
-    // Fail-closed: block new runs if the thread already has an active running turn
-    if (thread.active_operator_run_id) {
-      const existingRun = await this.deps.workspaceRepo.findOperatorRunById(
-        thread.active_operator_run_id,
-      );
-      if (existingRun && existingRun.run_status === 'running') {
-        throw new AppError(
-          409,
-          'CONCURRENT_ADVANCE',
-          'Another operator turn is currently running on this thread.',
-          { active_operator_run_id: existingRun.id },
-        );
-      }
-    }
-
     // Fail-closed: block mutating modes if workspace has unreconciled ambiguous commands
     const effectiveMode: PaperWorkspaceAutonomyMode =
       context.originChannel === 'browser_fallback'
@@ -224,6 +223,7 @@ export class PaperWorkspaceBrokerService {
     const runId = `pwor_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
     const userMessageId = `pwm_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
+    // Atomic occupancy claim inside the repository (FOR UPDATE in Prisma, synchronous check in Memory)
     const run = await this.deps.workspaceRepo.createOperatorRun({
       id: runId,
       workspace_id: workspaceId,
@@ -562,45 +562,121 @@ export class PaperWorkspaceBrokerService {
       return this.executeWorkspaceWriteProposal(workspace.id, workspace.workspace_dir, proposal, input);
     }
 
-    // Standard domain/preview proposal claim + consume
-    const now = this.now();
-    const requestHash = sha256Hex(JSON.stringify(proposal.payload));
-    const commandId = `pwcl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+    // Standard domain/workflow proposal: validate first, claim ledger BEFORE dispatch,
+    // invoke native coordinator, and mark completed ONLY after receiving native result.
+    if (proposal.command_class === 'workflow_continuing') {
+      const { summary: _ignoredSummary, ...advanceRaw } = proposal.payload;
+      const validated = validateBrokerAdvanceRequest(advanceRaw);
+      if (!this.deps.dispatchWorkflowAdvance) {
+        throw new AppError(
+          503,
+          'GATE_CONSTRAINT_FAILED',
+          'Workflow advance coordinator dispatcher is not wired in this runtime.',
+        );
+      }
 
-    const consumed = await this.deps.workspaceRepo.updatePendingProposal(proposal.id, {
-      expected_current_status: 'pending',
-      status: 'consumed',
-      consumed_at: now,
-      now,
-    });
+      const now = this.now();
+      const requestHash = sha256Hex(JSON.stringify(validated));
+      const commandId = `pwcl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
-    const command = await this.deps.workspaceRepo.createCommandLedger({
-      id: commandId,
-      operator_run_id: proposal.operator_run_id,
-      workspace_id: workspaceId,
-      thread_id: proposal.thread_id,
-      action_scope: proposal.target_action_scope,
-      target_source_hash: proposal.source_hash,
-      idempotency_key: `proposal:${proposal.id}`,
-      canonical_request: proposal.payload,
-      request_hash: requestHash,
-      claim_status: 'completed',
-      now,
-    });
+      const consumed = await this.deps.workspaceRepo.updatePendingProposal(proposal.id, {
+        expected_current_status: 'pending',
+        status: 'consumed',
+        consumed_at: now,
+        now,
+      });
 
-    await this.emitAndPersistEvent({
-      thread_id: proposal.thread_id,
-      operator_run_id: proposal.operator_run_id,
-      event_type: 'proposal_approved',
-      payload: { proposal_id: proposal.id, command_id: command.id },
-      materialize: {
-        thread_status: 'idle',
-        clear_active_run: true,
-      },
-      now,
-    });
+      await this.deps.workspaceRepo.createCommandLedger({
+        id: commandId,
+        operator_run_id: proposal.operator_run_id,
+        workspace_id: workspaceId,
+        thread_id: proposal.thread_id,
+        action_scope: proposal.target_action_scope,
+        target_source_hash: proposal.source_hash,
+        idempotency_key: `proposal:${proposal.id}`,
+        canonical_request: validated as unknown as Record<string, unknown>,
+        request_hash: requestHash,
+        claim_status: 'claimed',
+        now,
+      });
 
-    return { proposal: consumed, command };
+      try {
+        const receipt = await this.deps.dispatchWorkflowAdvance({
+          workspace_id: workspace.id,
+          title_card_id: workspace.title_card_id,
+          command_id: commandId,
+          workflow_run_id: validated.workflow_run_id,
+          expected_target_node_id: validated.expected_target_node_id,
+          expected_source_hash: validated.expected_source_hash,
+          max_steps: 1,
+          execution_spec: validated.execution_spec,
+        });
+
+        const completedAt = this.now();
+        const completedCommand = await this.deps.workspaceRepo.updateCommandLedger(commandId, {
+          expected_current_status: 'claimed',
+          claim_status: 'completed',
+          receipt_ref: receipt,
+          now: completedAt,
+        });
+
+        await this.emitAndPersistEvent({
+          thread_id: proposal.thread_id,
+          operator_run_id: proposal.operator_run_id,
+          event_type: 'proposal_approved',
+          payload: {
+            proposal_id: proposal.id,
+            command_id: completedCommand.id,
+            receipt_ref: receipt,
+          },
+          materialize: {
+            thread_status: 'idle',
+            clear_active_run: true,
+          },
+          now: completedAt,
+        });
+
+        return { proposal: consumed, command: completedCommand };
+      } catch (err) {
+        const failedAt = this.now();
+        const isDeterministicRejection =
+          err instanceof AppError
+          && (err.statusCode === 400 || err.statusCode === 404 || err.statusCode === 409);
+        const nextStatus = isDeterministicRejection ? 'failed_recoverable' : 'ambiguous';
+        await this.deps.workspaceRepo.updateCommandLedger(commandId, {
+          expected_current_status: 'claimed',
+          claim_status: nextStatus,
+          receipt_ref: {
+            error_code: err instanceof AppError ? err.errorCode : 'DISPATCH_INTERRUPTED',
+            message: err instanceof Error ? err.message : String(err),
+          },
+          now: failedAt,
+        });
+        await this.emitAndPersistEvent({
+          thread_id: proposal.thread_id,
+          operator_run_id: proposal.operator_run_id,
+          event_type: nextStatus === 'ambiguous' ? 'command_ambiguous' : 'proposal_failed',
+          payload: {
+            proposal_id: proposal.id,
+            command_id: commandId,
+            claim_status: nextStatus,
+            message: err instanceof Error ? err.message : String(err),
+          },
+          materialize: {
+            thread_status: nextStatus === 'ambiguous' ? 'waiting_human' : 'idle',
+            clear_active_run: true,
+          },
+          now: failedAt,
+        });
+        throw err;
+      }
+    }
+
+    throw new AppError(
+      400,
+      'INVALID_PAYLOAD',
+      `Unsupported proposal kind "${proposal.proposal_kind}" / command class "${proposal.command_class}" with no native executor.`,
+    );
   }
 
   private async executeWorkspaceWriteProposal(
@@ -837,15 +913,14 @@ export class PaperWorkspaceBrokerService {
     if (!input.rationale?.trim()) {
       throw new AppError(400, 'INVALID_PAYLOAD', 'Reconciling a native Codex claim requires a non-empty rationale.');
     }
-    if (this.deps.reconcileNativeCodexClaim) {
-      return this.deps.reconcileNativeCodexClaim(claimArtifactId, input);
+    if (!this.deps.reconcileNativeCodexClaim) {
+      throw new AppError(
+        503,
+        'GATE_CONSTRAINT_FAILED',
+        'Native Codex claim reconciliation handler is not configured in this runtime.',
+      );
     }
-    return {
-      claim_artifact_id: claimArtifactId,
-      disposition: input.disposition,
-      rationale: input.rationale.trim(),
-      reconciled_at: this.now(),
-    };
+    return this.deps.reconcileNativeCodexClaim(claimArtifactId, input);
   }
 
   async rematerializeN7Checkpoint(workspaceId: string): Promise<Record<string, unknown>> {

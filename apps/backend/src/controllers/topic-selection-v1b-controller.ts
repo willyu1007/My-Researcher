@@ -22,6 +22,7 @@ import type {
   TopicSelectionFunctionalRef,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import type {
+  TopicSelectionV1bAcceptedSliceSelectionPayload,
   TopicSelectionV1bResearchSliceOptionSetDraftPayload,
   TopicSelectionV1bTopicValueAssessmentDraftPayload,
   TopicSelectionV1bWorkflowHarnessRunRequest,
@@ -44,13 +45,17 @@ function readAttemptNonce(request: FastifyRequest): string | null {
 }
 
 export type SliceHumanSelectionBody = {
-  selected_option_id: string;
+  decision?: 'select' | 'request_more_options' | 'park' | 'reject';
+  selected_option_id?: string | null;
   selection_rationale: string;
   actor: TopicSelectionActorRef;
   confidence?: number | null;
   decision_basis?: Record<string, unknown>;
   required_actions?: string[];
   accepted_risk_refs?: TopicSelectionFunctionalRef[];
+  loopback_target?: TopicSelectionV1bAcceptedSliceSelectionPayload['loopback_target'];
+  loopback_target_ref?: TopicSelectionFunctionalRef | null;
+  loopback_reason_code?: string | null;
   /** Join an existing coordinator-driven run; the attempt id is always service-generated
    * (a caller-supplied stale id would replay or drift-block the run's frontier). */
   workflow_run_id?: string | null;
@@ -258,26 +263,32 @@ export class TopicSelectionV1bController {
   ) => {
     try {
       const workflowRunId = request.body.workflow_run_id ?? undefined;
-      if (workflowRunId) {
-        await this.assertHumanRunBinding(workflowRunId, {
-          human_node_id: 'topic-selection.v1b.select-research-slice.v1',
-          upstream_node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
-          route_target_ref_id: request.params.optionSetId,
-          route_target_label: 'research_slice_option_set_id',
-        });
-      }
       const service = new V1bSliceHumanSelectionService(this.workflowHarness, this.researchSlice);
-      const invoke = () => service.selectSlice({
-        research_slice_option_set_id: request.params.optionSetId,
-        selected_option_id: request.body.selected_option_id,
-        selection_rationale: request.body.selection_rationale,
-        actor: request.body.actor,
-        confidence: request.body.confidence ?? null,
-        decision_basis: request.body.decision_basis,
-        required_actions: request.body.required_actions,
-        accepted_risk_refs: request.body.accepted_risk_refs,
-        workflow_run_id: workflowRunId,
-      });
+      const invoke = async () => {
+        if (workflowRunId) {
+          await this.assertHumanRunBinding(workflowRunId, {
+            human_node_id: 'topic-selection.v1b.select-research-slice.v1',
+            upstream_node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+            route_target_ref_id: request.params.optionSetId,
+            route_target_label: 'research_slice_option_set_id',
+          });
+        }
+        return service.selectSlice({
+          research_slice_option_set_id: request.params.optionSetId,
+          decision: request.body.decision,
+          selected_option_id: request.body.selected_option_id ?? null,
+          selection_rationale: request.body.selection_rationale,
+          actor: request.body.actor,
+          confidence: request.body.confidence ?? null,
+          decision_basis: request.body.decision_basis,
+          required_actions: request.body.required_actions,
+          accepted_risk_refs: request.body.accepted_risk_refs,
+          loopback_target: request.body.loopback_target ?? null,
+          loopback_target_ref: request.body.loopback_target_ref ?? null,
+          loopback_reason_code: request.body.loopback_reason_code ?? null,
+          workflow_run_id: workflowRunId,
+        });
+      };
       // Same-run human writes share the coordinator's per-run mutex so they cannot interleave with
       // an in-progress advance; an optional X-Coordinator-Attempt-Nonce guards double-submits (W-04).
       const result = workflowRunId
@@ -300,21 +311,23 @@ export class TopicSelectionV1bController {
   ) => {
     try {
       const workflowRunId = request.body.workflow_run_id ?? undefined;
-      if (workflowRunId) {
-        await this.assertHumanRunBinding(workflowRunId, {
-          human_node_id: 'topic-selection.v1b.record-research-constraint-profile.v1',
-          upstream_node_id: 'topic-selection.v1b.create-intake-snapshot.v1',
-          route_target_ref_id: request.params.intakeSnapshotId,
-          route_target_label: 'intake_snapshot_id',
-        });
-      }
       const service = new V1bConstraintProfileHumanService(this.workflowHarness);
-      const invoke = () => service.recordConstraintProfile({
-        intake_snapshot_id: request.params.intakeSnapshotId,
-        profile: request.body.profile,
-        actor: request.body.actor,
-        workflow_run_id: workflowRunId,
-      });
+      const invoke = async () => {
+        if (workflowRunId) {
+          await this.assertHumanRunBinding(workflowRunId, {
+            human_node_id: 'topic-selection.v1b.record-research-constraint-profile.v1',
+            upstream_node_id: 'topic-selection.v1b.create-intake-snapshot.v1',
+            route_target_ref_id: request.params.intakeSnapshotId,
+            route_target_label: 'intake_snapshot_id',
+          });
+        }
+        return service.recordConstraintProfile({
+          intake_snapshot_id: request.params.intakeSnapshotId,
+          profile: request.body.profile,
+          actor: request.body.actor,
+          workflow_run_id: workflowRunId,
+        });
+      };
       // Per-run mutex + opt-in X-Coordinator-Attempt-Nonce double-submit guard (W-04).
       const result = workflowRunId
         ? await this.runCoordinator.runHumanSubmissionExclusive(workflowRunId, readAttemptNonce(request), invoke)

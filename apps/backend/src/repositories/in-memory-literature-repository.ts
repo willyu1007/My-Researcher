@@ -273,6 +273,8 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
     return this.abstractProfilesByLiterature.get(literatureId) ?? null;
   }
 
+  private nextContentAssetRegistrationSeq = 1n;
+
   async upsertContentAsset(
     record: LiteratureContentAssetRecord,
   ): Promise<{ record: LiteratureContentAssetRecord; created: boolean }> {
@@ -283,20 +285,40 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
       if (!existing) {
         throw new Error(`Content asset ${existingId} not found.`);
       }
+      const isReplacement =
+        record.status === 'registered'
+        && (
+          record.checksum !== existing.checksum
+          || record.byteSize !== existing.byteSize
+          || record.sourceKind !== existing.sourceKind
+          || !existing.registrationSeq
+        );
+      const registrationSeq = isReplacement
+        ? (this.nextContentAssetRegistrationSeq++).toString()
+        : (existing.registrationSeq ?? null);
       const next: LiteratureContentAssetRecord = {
         ...record,
         id: existing.id,
+        registrationSeq,
         createdAt: existing.createdAt,
       };
       this.contentAssets.set(existing.id, next);
       return { record: next, created: false };
     }
 
-    this.contentAssets.set(record.id, record);
-    this.contentAssetByLiteraturePath.set(key, record.id);
-    const ids = this.contentAssetIdsByLiterature.get(record.literatureId) ?? [];
-    this.contentAssetIdsByLiterature.set(record.literatureId, [...ids, record.id]);
-    return { record, created: true };
+    const registrationSeq =
+      record.registrationSeq !== undefined
+        ? record.registrationSeq
+        : (this.nextContentAssetRegistrationSeq++).toString();
+    const createdRecord: LiteratureContentAssetRecord = {
+      ...record,
+      registrationSeq,
+    };
+    this.contentAssets.set(createdRecord.id, createdRecord);
+    this.contentAssetByLiteraturePath.set(key, createdRecord.id);
+    const ids = this.contentAssetIdsByLiterature.get(createdRecord.literatureId) ?? [];
+    this.contentAssetIdsByLiterature.set(createdRecord.literatureId, [...ids, createdRecord.id]);
+    return { record: createdRecord, created: true };
   }
 
   async listContentAssetsByLiteratureId(literatureId: string): Promise<LiteratureContentAssetRecord[]> {
@@ -304,7 +326,19 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
     return ids
       .map((id) => this.contentAssets.get(id))
       .filter((record): record is LiteratureContentAssetRecord => record !== undefined)
-      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+      .sort((left, right) => {
+        const leftSeq = left.registrationSeq != null ? BigInt(left.registrationSeq) : null;
+        const rightSeq = right.registrationSeq != null ? BigInt(right.registrationSeq) : null;
+        if (leftSeq !== null && rightSeq !== null && leftSeq !== rightSeq) {
+          return rightSeq > leftSeq ? 1 : -1;
+        }
+        if (leftSeq !== null && rightSeq === null) return -1;
+        if (leftSeq === null && rightSeq !== null) return 1;
+        if (left.createdAt !== right.createdAt) {
+          return right.createdAt.localeCompare(left.createdAt);
+        }
+        return right.id.localeCompare(left.id);
+      });
   }
 
   async listContentAssetsByChecksum(checksum: string): Promise<LiteratureContentAssetRecord[]> {

@@ -9,6 +9,14 @@ import type {
   PaperWorkspaceRecord,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import { AppError } from '../errors/app-error.js';
+import type {
+  TopicSelectionCodexCliRunInput,
+  TopicSelectionCodexCliRunOutcome,
+} from './topic-selection-codex-cli-runner-service.js';
+
+export interface CodexWorkspaceCliRunner {
+  run(input: TopicSelectionCodexCliRunInput): Promise<TopicSelectionCodexCliRunOutcome>;
+}
 
 /**
  * Narrow whitelist of non-human Broker actions allowed to be proposed or invoked by an operator.
@@ -178,15 +186,83 @@ export interface OperatorProviderAdapter {
   interruptTurn(runId: string): Promise<void>;
 }
 
+const CODEX_OPERATOR_TURN_OUTPUT_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['assistant_markdown', 'proposed_action'],
+  properties: {
+    assistant_markdown: { type: 'string', minLength: 1 },
+    proposed_action: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['kind', 'summary', 'rel_path', 'content', 'workflow_run_id', 'retry_node_id'],
+      properties: {
+        kind: { type: 'string', enum: ['none', 'workspace_write', 'workflow_advance'] },
+        summary: { type: 'string' },
+        rel_path: { type: ['string', 'null'] },
+        content: { type: ['string', 'null'] },
+        workflow_run_id: { type: ['string', 'null'] },
+        retry_node_id: { type: ['string', 'null'] },
+      },
+    },
+  },
+};
+
+interface CodexOperatorTurnOutput {
+  assistant_markdown: string;
+  proposed_action: {
+    kind: 'none' | 'workspace_write' | 'workflow_advance';
+    summary: string;
+    rel_path: string | null;
+    content: string | null;
+    workflow_run_id: string | null;
+    retry_node_id: string | null;
+  };
+}
+
+export interface CodexWorkspaceOperatorAdapterOptions {
+  codexCliRunner?: CodexWorkspaceCliRunner | null;
+}
+
 /**
- * Default Codex operator adapter grounded directly in real live workspace projection.
- * Respects discuss_only (zero proposals/writes), active human gates (stops cleanly without
- * fabricating approvals), and proposes typed workspace_write_confirm or advance proposals
- * when permitted.
+ * Real Codex operator adapter backed by `TopicSelectionCodexCliRunnerService` (codex app-server).
+ * - Never fabricates template responses or synthetic `codex_thread_*` / `codex_turn_*` IDs when
+ *   Codex CLI is not configured — fails closed with 503 CODEX_OPERATOR_NOT_CONFIGURED.
+ * - Respects `discuss_only` (zero proposals/writes), active human gates (stops cleanly without
+ *   fabricating human approvals), and validates any proposed `workflow_advance` through
+ *   `validateBrokerAdvanceRequest`.
  */
 export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
   readonly provider: PaperWorkspaceProvider = 'codex';
   private readonly activeAbortControllers = new Map<string, AbortController>();
+  private readonly codexCliRunner: CodexWorkspaceCliRunner | null;
+
+  constructor(options: CodexWorkspaceOperatorAdapterOptions = {}) {
+    this.codexCliRunner = options.codexCliRunner ?? null;
+  }
+
+  private buildOperatorPrompt(input: OperatorTurnInput): string {
+    const gate = input.projection.active_gate;
+    return [
+      'You are the My-Researcher paper workspace research assistant.',
+      'Respond concisely in clear researcher-facing Chinese without exposing internal state-machine jargon.',
+      'Never fabricate human research approvals or bypass human decision boundaries.',
+      '',
+      `Paper title: ${input.workspace.display_title}`,
+      `Workspace dir: ${input.workspace.workspace_dir}`,
+      `Autonomy mode: ${input.autonomy_mode}`,
+      `Current stage: ${input.projection.current_stage_label} (${input.projection.completed_leaf_count}/${input.projection.total_leaf_count})`,
+      `Active human gate: ${gate.gate_kind} (${gate.label}) — ${gate.summary}`,
+      `Active workflow_run_id: ${gate.workflow_run_id ?? input.workspace.adopted_waiting_workflow_run_id ?? 'none'}`,
+      '',
+      'Rules for proposed_action:',
+      '- If autonomy_mode is "discuss_only" or an active human gate != "none", proposed_action.kind MUST be "none".',
+      '- Use "workspace_write" only when proposing a relative markdown/text draft file inside the paper workspace.',
+      '- Use "workflow_advance" only when proposing a single bounded v1b coordinator advance step (`max_steps: 1`, `run_mode: "product"`).',
+      '',
+      `User message: ${input.user_message.trim()}`,
+    ].join('\n');
+  }
 
   async runTurn(input: OperatorTurnInput): Promise<OperatorTurnResult> {
     const localAbort = new AbortController();
@@ -208,45 +284,77 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
         throw new AppError(409, 'CONCURRENT_ADVANCE', 'Operator turn was interrupted.');
       }
 
+      if (!this.codexCliRunner) {
+        throw new AppError(
+          503,
+          'CODEX_OPERATOR_NOT_CONFIGURED',
+          'Codex CLI operator is not configured (set TOPIC_SELECTION_CODEX_HOME and TOPIC_SELECTION_CODEX_MODEL).',
+        );
+      }
+
+      await input.emitTrace({
+        id: `trace_${crypto.randomUUID().slice(0, 8)}`,
+        label: '调用 Codex 会话引擎',
+        status: 'running',
+        detail: `模式：${input.autonomy_mode}`,
+        recorded_at: now(),
+      });
+
+      const outcome = await this.codexCliRunner.run({
+        prompt: this.buildOperatorPrompt(input),
+        output_schema: CODEX_OPERATOR_TURN_OUTPUT_SCHEMA,
+        invocation_attempt_id: input.run_id,
+        reasoning_tier: 'standard',
+      });
+
+      if (localAbort.signal.aborted) {
+        throw new AppError(409, 'CONCURRENT_ADVANCE', 'Operator turn was interrupted.');
+      }
+
+      if (outcome.status !== 'succeeded') {
+        throw new AppError(
+          502,
+          'CODEX_OPERATOR_TURN_FAILED',
+          `Codex operator turn failed (${outcome.error_code}): ${outcome.message}`,
+          {
+            error_code: outcome.error_code,
+            provider_thread_id: outcome.thread_id,
+          },
+        );
+      }
+
+      let parsed: CodexOperatorTurnOutput;
+      try {
+        parsed = JSON.parse(outcome.final_message) as CodexOperatorTurnOutput;
+      } catch (err) {
+        throw new AppError(
+          502,
+          'CODEX_OPERATOR_UNPARSABLE_OUTPUT',
+          `Codex operator returned non-JSON structured output: ${(err as Error).message}`,
+        );
+      }
+
+      if (
+        !parsed
+        || typeof parsed.assistant_markdown !== 'string'
+        || !parsed.assistant_markdown.trim()
+        || !parsed.proposed_action
+      ) {
+        throw new AppError(
+          502,
+          'CODEX_OPERATOR_UNPARSABLE_OUTPUT',
+          'Codex operator output missed required assistant_markdown or proposed_action fields.',
+        );
+      }
+
       const gate = input.projection.active_gate;
       let pendingProposalId: string | null = null;
-      let waitingHuman = false;
-      const lines: string[] = [];
+      let waitingHuman = gate.gate_kind !== 'none';
 
-      if (input.autonomy_mode === 'discuss_only') {
-        lines.push(
-          `当前处于「仅讨论」模式（不会触发任何状态推进或文件改写）。`,
-          '',
-          `- **当前论文**：${input.workspace.display_title}`,
-          `- **当前阶段**：${input.projection.current_stage_label}（已完成 ${input.projection.completed_leaf_count}/${input.projection.total_leaf_count} 项）`,
-          `- **下一停顿点**：${input.projection.next_stop_label}`,
-        );
-        if (gate.gate_kind !== 'none') {
-          lines.push(`- **待处理人工关卡**：${gate.label} — ${gate.summary}`);
-        }
-        lines.push('', `针对你的说明「${input.user_message.trim()}」，我们可以继续围绕研究边界、反证准则与文献证据进行讨论；需要正式落盘或推进时请切换为「关键节点停顿」模式。`);
-      } else if (gate.gate_kind !== 'none') {
-        waitingHuman = true;
-        await input.emitTrace({
-          id: `trace_${crypto.randomUUID().slice(0, 8)}`,
-          label: `检测到人工研究判断关卡：${gate.label}`,
-          status: 'blocked',
-          detail: gate.summary,
-          recorded_at: now(),
-        });
-        lines.push(
-          `当前推进已停在人工判断边界：**${gate.label}**。`,
-          '',
-          gate.summary,
-          '',
-          `请直接在上方/当前对话中的决策卡片完成逐项核验与决定，系统不会代为提交任何人工研究判断。`,
-        );
-      } else {
-        // Check if user explicitly asks to draft/write a workspace note
-        const writeMatch = input.user_message.match(/(?:写入|起草|保存|创建)\s*([A-Za-z0-9_./-]+\.md)/i);
-        if (writeMatch) {
-          const relPath = writeMatch[1].replace(/^\/+/, '');
-          const draftBody = `# ${input.workspace.display_title}\n\n> 由研究助手起草于 ${now()}\n\n## 当前阶段\n${input.projection.current_stage_label}\n\n## 研究说明\n${input.user_message.trim()}\n`;
+      if (input.autonomy_mode !== 'discuss_only' && gate.gate_kind === 'none') {
+        const action = parsed.proposed_action;
+        if (action.kind === 'workspace_write' && action.rel_path && typeof action.content === 'string') {
+          const relPath = action.rel_path.replace(/^\/+/, '');
           const sourceHash = crypto
             .createHash('sha256')
             .update(`${input.workspace.id}:${relPath}`)
@@ -256,12 +364,12 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
             command_class: 'workspace_write',
             target_action_scope: 'workspace.write_file',
             source_hash: sourceHash,
-            preview_hash: crypto.createHash('sha256').update(draftBody).digest('hex'),
+            preview_hash: crypto.createHash('sha256').update(action.content).digest('hex'),
             payload: {
               rel_path: relPath,
               before_sha256: null,
-              content: draftBody,
-              summary: `写入工作区材料 ${relPath}`,
+              content: action.content,
+              summary: action.summary || `写入工作区材料 ${relPath}`,
             },
           });
           waitingHuman = true;
@@ -272,31 +380,47 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
             detail: '等待研究者确认落盘',
             recorded_at: now(),
           });
-          lines.push(
-            `已为你准备好 \`${relPath}\` 的草稿写入提案。为保护本地工作区材料，文件落盘需要你确认批准后才会原子写入并生成可追溯 Diff。`,
-          );
-        } else {
-          await input.emitTrace({
-            id: `trace_${crypto.randomUUID().slice(0, 8)}`,
-            label: '核对工作区状态与下一步研究动作',
-            status: 'completed',
-            detail: input.projection.status_badge,
-            recorded_at: now(),
-          });
-          lines.push(
-            `已同步论文「${input.workspace.display_title}」的最新状态（当前阶段：**${input.projection.current_stage_label}**，进度 ${input.projection.completed_leaf_count}/${input.projection.total_leaf_count}）。`,
-            '',
-            `结合你的指令「${input.user_message.trim()}」，你可以：`,
-            `- 在左侧文献库或顶部「+」为本论文快速补充检索文献；`,
-            `- 推进当前选题流程并在人工判断关卡处直接审阅确认；`,
-            `- 让我起草研究备忘或大纲文件（例如「起草 notes/outline.md」），经你确认后原子写入工作区并记录 Diff。`,
-          );
+        } else if (action.kind === 'workflow_advance') {
+          const workflowRunId =
+            action.workflow_run_id?.trim()
+            || input.workspace.adopted_waiting_workflow_run_id
+            || null;
+          const targetNodeId = action.retry_node_id?.trim() || 'frontier';
+          if (workflowRunId) {
+            const sourceHash = crypto
+              .createHash('sha256')
+              .update(`${input.workspace.id}:${workflowRunId}:${targetNodeId}`)
+              .digest('hex');
+            const validated = validateBrokerAdvanceRequest({
+              workflow_run_id: workflowRunId,
+              expected_target_node_id: targetNodeId,
+              expected_source_hash: sourceHash,
+              max_steps: 1,
+            });
+            pendingProposalId = await input.proposeAction({
+              proposal_kind: 'domain_action_confirm',
+              command_class: 'workflow_continuing',
+              target_action_scope: 'topic_selection.advance_single_step',
+              source_hash: sourceHash,
+              payload: {
+                ...validated,
+                summary: action.summary || '推进当前选题工作流一步',
+              },
+            });
+            waitingHuman = true;
+            await input.emitTrace({
+              id: `trace_${crypto.randomUUID().slice(0, 8)}`,
+              label: '已生成受限工作流单步推进提案',
+              status: 'completed',
+              detail: `workflow_run_id=${workflowRunId}`,
+              recorded_at: now(),
+            });
+          }
         }
       }
 
-      const fullText = lines.join('\n');
-      // Stream in clean semantic chunks so SSE snapshot/delta contract is exercised end-to-end
-      const chunkSize = 64;
+      const fullText = parsed.assistant_markdown.trim();
+      const chunkSize = 128;
       for (let offset = 0; offset < fullText.length; offset += chunkSize) {
         if (localAbort.signal.aborted) {
           throw new AppError(409, 'CONCURRENT_ADVANCE', 'Operator turn was interrupted.');
@@ -306,8 +430,8 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
 
       return {
         assistant_markdown: fullText,
-        provider_thread_id: `codex_thread_${input.thread_id}`,
-        provider_turn_id: `codex_turn_${input.run_id}`,
+        provider_thread_id: outcome.thread_id,
+        provider_turn_id: null,
         pending_proposal_id: pendingProposalId,
         waiting_human: waitingHuman,
       };

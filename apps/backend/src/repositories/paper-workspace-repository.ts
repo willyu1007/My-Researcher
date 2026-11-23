@@ -213,8 +213,31 @@ export interface CreateFileDiffSnapshotInput {
   captured_at: string;
 }
 
+export interface AtomicWorkspaceCreationSideEffects {
+  create_title_card?: {
+    id: string;
+    working_title: string;
+    brief: string;
+    status: 'draft' | 'active';
+    /** In-memory repository callback; Prisma commits the row in the same SQL transaction. */
+    fallbackCreate?: () => Promise<{ title_card_id: string }>;
+  };
+  create_topic_profile?: {
+    id: string;
+    name: string;
+    /** In-memory repository callback; Prisma commits the row in the same SQL transaction. */
+    fallbackCreate?: () => Promise<{ topic_id: string }>;
+  };
+}
+
 export interface PaperWorkspaceRepository {
   createWorkspace(input: CreateWorkspaceRecordInput): Promise<PaperWorkspaceRecord>;
+  createWorkspaceWithInitialThread(
+    workspaceInput: CreateWorkspaceRecordInput,
+    threadInput: CreateThreadRecordInput,
+    sideEffects?: AtomicWorkspaceCreationSideEffects,
+  ): Promise<{ workspace: PaperWorkspaceRecord; thread: PaperWorkspaceThreadRecord }>;
+  findOverlappingWorkspace(workspaceDir: string): Promise<PaperWorkspaceRecord | null>;
   findWorkspaceById(workspaceId: string): Promise<PaperWorkspaceRecord | null>;
   findWorkspaceByDir(workspaceDir: string): Promise<PaperWorkspaceRecord | null>;
   findTopicCardWorkspace(titleCardId: string): Promise<PaperWorkspaceRecord | null>;

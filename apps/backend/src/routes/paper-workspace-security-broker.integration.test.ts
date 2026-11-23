@@ -18,8 +18,15 @@ import {
   DESKTOP_PRIVILEGED_TOKEN_HEADER,
   DesktopPrivilegedAuthManager,
 } from '../services/desktop-privileged-auth.js';
-import { validateBrokerAdvanceRequest } from '../services/paper-workspace-operator-adapter.js';
+import {
+  CodexWorkspaceOperatorAdapter,
+  validateBrokerAdvanceRequest,
+  type CodexWorkspaceCliRunner,
+} from '../services/paper-workspace-operator-adapter.js';
 import { InMemoryPaperWorkspaceRepository } from '../repositories/in-memory-paper-workspace-repository.js';
+import { InMemoryLiteratureRepository } from '../repositories/in-memory-literature-repository.js';
+import { LiteratureFlowArtifactRuntime } from '../services/literature-flow/literature-flow-artifact-runtime.js';
+import { PaperWorkspaceProjectionService } from '../services/paper-workspace-projection-service.js';
 
 const tmpDirs: string[] = [];
 
@@ -182,12 +189,53 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     const tokenJson = JSON.parse(await fs.readFile(tokenFile, 'utf8'));
     assert.equal(tokenJson.token, authManager.getToken());
 
+    const scriptedCodexRunner: CodexWorkspaceCliRunner = {
+      async run(input) {
+        const writeMatch = input.prompt.match(/起草\s+([A-Za-z0-9_./-]+\.md)/);
+        const relPath = writeMatch ? writeMatch[1] : null;
+        return {
+          status: 'succeeded',
+          runner_version: 'codex-test-1.0',
+          codex_home: '/tmp/test-codex-home',
+          thread_id: 'real_codex_thread_sec_1',
+          final_message: JSON.stringify({
+            assistant_markdown: relPath
+              ? `已为你起草 \`${relPath}\`（安全边界测试论文）。`
+              : '已核对当前论文进度，可以继续讨论。',
+            proposed_action: relPath
+              ? {
+                  kind: 'workspace_write',
+                  summary: `写入 ${relPath}`,
+                  rel_path: relPath,
+                  content: '# 安全边界测试论文\n\n由真实 Codex CLI 输出的草稿。\n',
+                  workflow_run_id: null,
+                  retry_node_id: null,
+                }
+              : {
+                  kind: 'none',
+                  summary: '',
+                  rel_path: null,
+                  content: null,
+                  workflow_run_id: null,
+                  retry_node_id: null,
+                },
+          }),
+          usage: null,
+          tool_calls: [],
+          trace_events: [],
+        };
+      },
+    };
+
     const app = buildApp({
       backgroundWorkEnabled: false,
       loopbackSecurityGuardEnabled: true,
       loopbackBoundPort: 3000,
       devServerPort: 5173,
       privilegedAuthManager: authManager,
+      paperWorkspaceOperatorAdapter: new CodexWorkspaceOperatorAdapter({
+        codexCliRunner: scriptedCodexRunner,
+      }),
     });
 
     try {
@@ -452,6 +500,243 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       assert.equal(interruptRes.statusCode, 403);
     } finally {
       await app.close();
+    }
+  });
+
+  it('fails closed without Codex CLI, claims concurrent turns atomically, reconciles native claims, avoids orphan title cards, and honors registrationSeq', async () => {
+    const root = await makeTempDir('t158-batch-ab-');
+    const wsDir = path.join(root, 'paper-ab');
+    const wsOverlapDir = path.join(wsDir, 'child');
+
+    // 1. Unconfigured Codex operator fails closed (503 CODEX_OPERATOR_NOT_CONFIGURED, never synthetic template)
+    const unconfiguredApp = buildApp({
+      backgroundWorkEnabled: false,
+      topicSelectionCodexCli: null,
+    });
+    const unconfiguredControl = getBackendAppControl(unconfiguredApp);
+    try {
+      const created = await unconfiguredApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        payload: { display_title: '真实 Codex 校验论文', workspace_dir: wsDir },
+      });
+      assert.equal(created.statusCode, 201, created.body);
+      const { workspace, thread } = created.json();
+      // P2-2: real literature_topic_id automatically created & bound!
+      assert.ok(workspace.literature_topic_id && workspace.literature_topic_id.startsWith('TOPIC-'));
+
+      const turnRes = await unconfiguredApp.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
+        headers: { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: unconfiguredControl.privilegedAuth.getToken() },
+        payload: { content_markdown: '帮我推进选题', autonomy_mode: 'stop_at_human_gates' },
+      });
+      assert.equal(turnRes.statusCode, 503, turnRes.body);
+      assert.equal(turnRes.json().error.code, 'CODEX_OPERATOR_NOT_CONFIGURED');
+
+      // 2. P1-14: Reconciling a nonexistent native Codex claim returns 404 (never fake success!)
+      const badClaimRes = await unconfiguredApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces/native-codex-claims/nonexistent_claim_id/reconcile',
+        headers: { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: unconfiguredControl.privilegedAuth.getToken() },
+        payload: { disposition: 'mark_failed_recoverable', rationale: 'Verified absent in logs.' },
+      });
+      assert.equal(badClaimRes.statusCode, 404, badClaimRes.body);
+
+      // 3. P2-8: Overlapping createWorkspace returns 409 and leaves ZERO orphan TitleCards!
+      const cardsBefore = (await unconfiguredApp.inject({ method: 'GET', url: '/title-cards' })).json().items.length;
+      const overlapRes = await unconfiguredApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        payload: { display_title: '冲突目录论文', workspace_dir: wsOverlapDir },
+      });
+      assert.equal(overlapRes.statusCode, 409);
+      const cardsAfter = (await unconfiguredApp.inject({ method: 'GET', url: '/title-cards' })).json().items.length;
+      assert.equal(cardsAfter, cardsBefore);
+    } finally {
+      await unconfiguredApp.close();
+    }
+
+    // 4. P1-12: Simultaneous /turns on an idle thread claim atomically (only 1 succeeds, other gets 409)
+    let releaseFirstTurn: (() => void) | null = null;
+    const firstTurnGate = new Promise<void>((resolve) => {
+      releaseFirstTurn = resolve;
+    });
+    const slowCodexRunner: CodexWorkspaceCliRunner = {
+      async run() {
+        await firstTurnGate;
+        return {
+          status: 'succeeded',
+          runner_version: 'codex-test-1.0',
+          codex_home: '/tmp/test-codex-home',
+          thread_id: 'real_codex_thread_race_1',
+          final_message: JSON.stringify({
+            assistant_markdown: '完成并发测试回合。',
+            proposed_action: {
+              kind: 'none',
+              summary: '',
+              rel_path: null,
+              content: null,
+              workflow_run_id: null,
+              retry_node_id: null,
+            },
+          }),
+          usage: null,
+          tool_calls: [],
+          trace_events: [],
+        };
+      },
+    };
+    const raceDir = path.join(root, 'paper-race');
+    const raceApp = buildApp({
+      backgroundWorkEnabled: false,
+      paperWorkspaceOperatorAdapter: new CodexWorkspaceOperatorAdapter({
+        codexCliRunner: slowCodexRunner,
+      }),
+    });
+    const raceControl = getBackendAppControl(raceApp);
+    try {
+      const created = await raceApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        payload: { display_title: '并发占用测试', workspace_dir: raceDir },
+      });
+      const { workspace, thread } = created.json();
+      const headers = { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: raceControl.privilegedAuth.getToken() };
+      const p1 = raceApp.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
+        headers,
+        payload: { content_markdown: 'Turn 1', autonomy_mode: 'stop_at_human_gates' },
+      });
+      const p2 = raceApp.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
+        headers,
+        payload: { content_markdown: 'Turn 2', autonomy_mode: 'stop_at_human_gates' },
+      });
+      // Release first turn shortly after both requests enter
+      setTimeout(() => releaseFirstTurn?.(), 30);
+      const [r1, r2] = await Promise.all([p1, p2]);
+      const statuses = [r1.statusCode, r2.statusCode].sort();
+      assert.deepEqual(statuses, [201, 409]);
+    } finally {
+      await raceApp.close();
+    }
+
+    // 5. P1-7: evaluateDeleteEligibility fails closed on read errors & resolves live bridge -> PI work orders
+    const wsRepo = new InMemoryPaperWorkspaceRepository();
+    const failClosedProjection = new PaperWorkspaceProjectionService({
+      workspaceRepo: wsRepo,
+      titleCardReader: {
+        async getTitleCard() {
+          throw new Error('DB read error');
+        },
+      },
+    });
+    const wsFake = {
+      id: 'pw_fc_1',
+      display_title: 'Fail Closed Check',
+      workspace_dir: '/tmp/fc',
+      shelf_status: 'active' as const,
+      lineage_kind: 'topic_card' as const,
+      title_card_id: 'tc_1',
+      literature_topic_id: null,
+      accepted_bridge_id: null,
+      paper_project_id: null,
+      implementation_project_id: null,
+      adopted_waiting_workflow_run_id: null,
+      default_provider: 'codex' as const,
+      default_autonomy_mode: 'stop_at_human_gates' as const,
+      last_active_thread_id: null,
+      archived_at: null,
+      created_at: new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+    const elig = await failClosedProjection.evaluateDeleteEligibility(wsFake);
+    assert.equal(elig.can_delete, false);
+    assert.ok(elig.blocked_reason_codes.includes('DELETE_ELIGIBILITY_UNVERIFIED'));
+
+    // 6. P2-5: registrationSeq selects newer registered fulltext even if older asset has newer updatedAt
+    const litRepo = new InMemoryLiteratureRepository();
+    const oldFile = path.join(root, 'old.txt');
+    const newFile = path.join(root, 'new.txt');
+    await fs.writeFile(oldFile, 'OLD FULLTEXT BODY CONTENT FOR TESTING', 'utf8');
+    await fs.writeFile(newFile, 'NEW AUTHORITATIVE FULLTEXT BODY CONTENT', 'utf8');
+    const nowIso = new Date().toISOString();
+    const lit = await litRepo.createLiterature({
+      id: 'lit_seq_1',
+      title: 'Seq Ordering Test',
+      abstractText: 'Abstract',
+      keyContentDigest: null,
+      authors: ['Alice'],
+      year: 2025,
+      doiNormalized: null,
+      arxivId: null,
+      normalizedTitle: 'seq ordering test',
+      titleAuthorsYearHash: 'hash_seq_1',
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+    const firstAsset = (await litRepo.upsertContentAsset({
+      id: 'asset_old',
+      literatureId: lit.id,
+      assetKind: 'raw_fulltext',
+      sourceKind: 'local_path',
+      localPath: oldFile,
+      checksum: 'sha_old',
+      mimeType: 'text/plain',
+      byteSize: 37,
+      rightsClass: 'OA',
+      status: 'registered',
+      metadata: {},
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })).record;
+    const secondAsset = (await litRepo.upsertContentAsset({
+      id: 'asset_new',
+      literatureId: lit.id,
+      assetKind: 'raw_fulltext',
+      sourceKind: 'local_path',
+      localPath: newFile,
+      checksum: 'sha_new',
+      mimeType: 'text/plain',
+      byteSize: 39,
+      rightsClass: 'OA',
+      status: 'registered',
+      metadata: {},
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    })).record;
+    assert.ok(BigInt(secondAsset.registrationSeq!) > BigInt(firstAsset.registrationSeq!));
+    // Simulate a worker status-only update on the OLDER asset with a much newer updatedAt
+    const updatedOld = (await litRepo.upsertContentAsset({
+      ...firstAsset,
+      status: 'ready',
+      updatedAt: '2099-01-01T00:00:00.000Z',
+    })).record;
+    assert.equal(updatedOld.registrationSeq, firstAsset.registrationSeq);
+    const runtime = new LiteratureFlowArtifactRuntime(litRepo, {
+      refreshPipelineState: async () => {
+        const existing = await litRepo.findPipelineStateByLiteratureId(lit.id);
+        return existing ?? {
+          id: 'ps_1',
+          literatureId: lit.id,
+          citationComplete: true,
+          abstractReady: true,
+          keyContentReady: false,
+          dedupStatus: 'unique',
+          updatedAt: nowIso,
+        };
+      },
+    });
+    const prep = await runtime.ensureFulltextPreprocessed(lit);
+    assert.equal(prep.ready, true);
+    if (prep.ready) {
+      assert.equal(prep.sourceAssetId, secondAsset.id);
     }
   });
 });

@@ -22,6 +22,12 @@ import {
   PaperWorkspaceBrokerService,
   type ContinuationEnvelopeCheckResult,
 } from './services/paper-workspace-broker-service.js';
+import {
+  CodexWorkspaceOperatorAdapter,
+  OperatorAdapterRegistry,
+  type OperatorProviderAdapter,
+} from './services/paper-workspace-operator-adapter.js';
+import { canonicalHash } from './services/topic-selection-v1b-harness-authority-hash.js';
 import { PaperWorkspaceProjectionService } from './services/paper-workspace-projection-service.js';
 import { PaperWorkspaceService } from './services/paper-workspace-service.js';
 import { TopicSelectionDecisionMemoryProjectionService } from './services/topic-selection-decision-memory-projection-service.js';
@@ -523,6 +529,7 @@ export type BuildAppOptions = {
   devServerPort?: number;
   repoRoot?: string;
   paperWorkspaceRepository?: PaperWorkspaceRepository;
+  paperWorkspaceOperatorAdapter?: OperatorProviderAdapter;
   writerLeaseManager?: WriterLeaseManager;
   privilegedAuthManager?: DesktopPrivilegedAuthManager;
   evaluateContinuationEnvelope?: (input: {
@@ -2372,6 +2379,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     workspaceRepo: paperWorkspaceRepository,
     projectionService: paperWorkspaceProjectionService,
     titleCardManager: titleCardManagementService,
+    topicProfileCreator: autoPullService,
     researchLifecycleRepo: repository,
     bridgeRepo: topicSelectionV1cPaperProjectBridgeRepository,
     piRepo: paperImplementationRepository,
@@ -2400,10 +2408,90 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       },
     },
   });
+  const paperWorkspaceAdapterRegistry = new OperatorAdapterRegistry([
+    options.paperWorkspaceOperatorAdapter
+      ?? new CodexWorkspaceOperatorAdapter({
+        codexCliRunner: topicSelectionCodexCli?.runner ?? null,
+      }),
+  ]);
   const paperWorkspaceBroker = new PaperWorkspaceBrokerService({
     workspaceRepo: paperWorkspaceRepository,
     projectionService: paperWorkspaceProjectionService,
+    adapterRegistry: paperWorkspaceAdapterRegistry,
     evaluateContinuation: options.evaluateContinuationEnvelope,
+    dispatchWorkflowAdvance: async (dispatchInput) => {
+      const report = await topicSelectionV1bRunCoordinatorService.advanceUntilBlocked({
+        workflow_run_id: dispatchInput.workflow_run_id,
+        max_steps: 1,
+        run_mode: 'product',
+        node_inputs: dispatchInput.execution_spec
+          ? {
+              [dispatchInput.expected_target_node_id]: {
+                execution_spec: dispatchInput.execution_spec,
+              },
+            }
+          : undefined,
+      });
+      return {
+        workflow_run_id: dispatchInput.workflow_run_id,
+        expected_target_node_id: dispatchInput.expected_target_node_id,
+        halt_reason: report.halt?.reason ?? null,
+        halt_node_id: report.halt?.node_id ?? null,
+        steps_executed: report.steps?.length ?? 0,
+        next_node_id: report.run_state?.next_node_id ?? null,
+      };
+    },
+    reconcileNativeCodexClaim: async (claimArtifactId, input) => {
+      const claim = await topicSelectionControlPlaneService.getArtifactRef(claimArtifactId);
+      if (!claim) {
+        throw new AppError(
+          404,
+          'NOT_FOUND',
+          `Native Codex attempt claim artifact "${claimArtifactId}" not found.`,
+        );
+      }
+      if (
+        !claim.stable_key
+        || !claim.stable_key.startsWith('codex-attempt:')
+        || claim.payload?.schema_version !== 'TopicSelectionCodexAttemptClaim@v1'
+      ) {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `Artifact "${claimArtifactId}" is not a valid TopicSelectionCodexAttemptClaim@v1 record.`,
+        );
+      }
+      const nowIso = new Date().toISOString();
+      const dispositionKey = `${claim.stable_key}:disposition`;
+      const dispositionPayload = {
+        schema_version: 'TopicSelectionCodexAttemptDisposition@v1',
+        claim_artifact_id: claim.artifact_ref_id,
+        claim_stable_key: claim.stable_key,
+        identity_hash: claim.payload.identity_hash ?? null,
+        disposition: input.disposition,
+        rationale: input.rationale.trim(),
+        reconciled_at: nowIso,
+      };
+      const persisted = await topicSelectionControlPlaneService.recordArtifactRef({
+        workspace_id: claim.workspace_id,
+        title_card_id: claim.title_card_id,
+        workflow_run_id: claim.workflow_run_id,
+        artifact_kind: 'diagnostic',
+        storage_kind: 'inline',
+        stable_key: dispositionKey,
+        payload: dispositionPayload,
+        checksum: canonicalHash(dispositionPayload),
+        created_by: 'human',
+      });
+      return {
+        claim_artifact_id: claim.artifact_ref_id,
+        disposition_artifact_id: persisted.artifact_ref_id,
+        disposition_stable_key: persisted.stable_key,
+        disposition: input.disposition,
+        rationale: input.rationale.trim(),
+        reconciled_at: nowIso,
+      };
+    },
     rematerializeN7Checkpoint: async (titleCardId) => {
       const current = await topicSelectionResearchCheckpointRepository.findCurrentCheckpoint(
         titleCardId,
