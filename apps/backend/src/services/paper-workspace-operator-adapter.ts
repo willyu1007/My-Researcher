@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
   PaperWorkspaceAutonomyMode,
@@ -9,7 +10,9 @@ import type {
   PaperWorkspaceProjection,
   PaperWorkspaceRecord,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
+import type { TopicSelectionResearchContinuationEffectClass } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
 import {
+  assertPathNotN7Protected,
   N7ProtectedAccessError,
   readUnprotectedFile,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
@@ -182,7 +185,14 @@ export interface ResolvedWorkflowAdvanceTarget {
   expected_source_hash: string;
   retry_node_id?: string;
   execution_spec?: { execution_mode: 'codex_cli'; model_option_id: string | null };
+  requested_effects?: TopicSelectionResearchContinuationEffectClass[];
   summary_hint?: string;
+}
+
+export interface AuthorizedRoutineChainResult {
+  executed_steps: Array<{ target_node_id: string; summary: string; receipt: Record<string, unknown> }>;
+  next_confirmation_target: ResolvedWorkflowAdvanceTarget | null;
+  stopped_reason: string;
 }
 
 export interface OperatorConversationTurnMessage {
@@ -205,6 +215,9 @@ export interface OperatorTurnInput {
   resolveWorkflowAdvanceTarget?: (
     requestedRunId: string | null,
   ) => Promise<ResolvedWorkflowAdvanceTarget | null>;
+  executeAuthorizedRoutineChain?: (
+    requestedRunId: string | null,
+  ) => Promise<AuthorizedRoutineChainResult>;
 }
 
 export interface OperatorTurnResult {
@@ -230,14 +243,26 @@ const CODEX_OPERATOR_TURN_OUTPUT_SCHEMA: Record<string, unknown> = {
     proposed_action: {
       type: 'object',
       additionalProperties: false,
-      required: ['kind', 'summary', 'rel_path', 'content', 'workflow_run_id', 'retry_node_id'],
+      required: [
+        'kind',
+        'summary',
+        'rel_path',
+        'content',
+        'workflow_run_id',
+        'retry_node_id',
+        'read_scope',
+      ],
       properties: {
-        kind: { type: 'string', enum: ['none', 'workspace_write', 'workflow_advance'] },
+        kind: {
+          type: 'string',
+          enum: ['none', 'workspace_write', 'workflow_advance', 'read_context'],
+        },
         summary: { type: 'string' },
         rel_path: { type: ['string', 'null'] },
         content: { type: ['string', 'null'] },
         workflow_run_id: { type: ['string', 'null'] },
         retry_node_id: { type: ['string', 'null'] },
+        read_scope: { type: ['string', 'null'], enum: ['paper_workspace', 'product_repo', null] },
       },
     },
   },
@@ -246,18 +271,128 @@ const CODEX_OPERATOR_TURN_OUTPUT_SCHEMA: Record<string, unknown> = {
 interface CodexOperatorTurnOutput {
   assistant_markdown: string;
   proposed_action: {
-    kind: 'none' | 'workspace_write' | 'workflow_advance';
+    kind: 'none' | 'workspace_write' | 'workflow_advance' | 'read_context';
     summary: string;
     rel_path: string | null;
     content: string | null;
     workflow_run_id: string | null;
     retry_node_id: string | null;
+    read_scope?: 'paper_workspace' | 'product_repo' | null;
   };
+}
+
+const GUARDED_CONTEXT_MAX_BYTES = 24 * 1024;
+const GUARDED_WORKSPACE_LIST_LIMIT = 40;
+const GUARDED_CONTEXT_MAX_ROUNDS = 3;
+const FORBIDDEN_CONTEXT_SEGMENTS = new Set(['.git', 'node_modules', 'runtime', '.renderer-snapshots']);
+const FORBIDDEN_CONTEXT_FILE_PATTERNS = [
+  /^\.env(?:\..+)?$/i,
+  /^desktop-privileged\..+\.token$/i,
+  /^\..+\.identities\.json$/i,
+  /^path-reservations\.(?:json|lock)$/i,
+];
+
+function isForbiddenContextRelPath(relPath: string): boolean {
+  const segments = relPath.split('/').filter(Boolean);
+  if (segments.length === 0) return true;
+  for (const seg of segments) {
+    if (seg === '.' || seg === '..' || FORBIDDEN_CONTEXT_SEGMENTS.has(seg)) {
+      return true;
+    }
+  }
+  const base = segments[segments.length - 1]!;
+  return FORBIDDEN_CONTEXT_FILE_PATTERNS.some((re) => re.test(base));
+}
+
+async function listGuardedWorkspaceFiles(workspaceDir: string): Promise<string[]> {
+  const results: string[] = [];
+  const rootAbs = path.resolve(workspaceDir);
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (depth > 3 || results.length >= GUARDED_WORKSPACE_LIST_LIMIT) return;
+    let entries: import('node:fs').Dirent[];
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      if (results.length >= GUARDED_WORKSPACE_LIST_LIMIT) break;
+      if (entry.isSymbolicLink()) continue;
+      if (entry.name.startsWith('.') || FORBIDDEN_CONTEXT_SEGMENTS.has(entry.name)) continue;
+      const abs = path.join(dir, entry.name);
+      const rel = path.relative(rootAbs, abs).split(path.sep).join('/');
+      if (isForbiddenContextRelPath(rel)) continue;
+      if (entry.isDirectory()) {
+        await walk(abs, depth + 1);
+      } else if (entry.isFile()) {
+        try {
+          await assertPathNotN7Protected(abs);
+          results.push(rel);
+        } catch {
+          // Never reveal N7 protected entries in operator listings
+        }
+      }
+    }
+  };
+  await walk(rootAbs, 0);
+  return results.sort();
+}
+
+export async function readGuardedOperatorContextFile(
+  scope: 'paper_workspace' | 'product_repo',
+  rawRelPath: string,
+  roots: { workspaceDir: string; productRepoRoot: string },
+): Promise<{ ok: true; scope: 'paper_workspace' | 'product_repo'; rel_path: string; content: string; truncated: boolean } | { ok: false; reason: string }> {
+  const normalized = path.posix.normalize(rawRelPath.replace(/\\/g, '/')).replace(/^\/+/, '');
+  if (!normalized || normalized.startsWith('..') || path.isAbsolute(rawRelPath) || isForbiddenContextRelPath(normalized)) {
+    return { ok: false, reason: `Path "${rawRelPath}" is outside the allowed read-only scope.` };
+  }
+  const baseRoot = path.resolve(scope === 'paper_workspace' ? roots.workspaceDir : roots.productRepoRoot);
+  const absPath = path.resolve(baseRoot, normalized);
+  const relCheck = path.relative(baseRoot, absPath);
+  if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+    return { ok: false, reason: `Path "${rawRelPath}" escapes root boundary.` };
+  }
+  try {
+    // Reject symlink parent directories before guarded open
+    const realRoot = await fs.realpath(baseRoot).catch(() => baseRoot);
+    const realParent = await fs.realpath(path.dirname(absPath));
+    const parentRel = path.relative(realRoot, realParent);
+    if (parentRel.startsWith('..') || path.isAbsolute(parentRel)) {
+      return { ok: false, reason: `Path "${rawRelPath}" traverses symlink outside root boundary.` };
+    }
+    const buf = await readUnprotectedFile(absPath);
+    const truncated = buf.byteLength > GUARDED_CONTEXT_MAX_BYTES;
+    const text = buf.subarray(0, GUARDED_CONTEXT_MAX_BYTES).toString('utf8');
+    return { ok: true, scope, rel_path: normalized, content: text, truncated };
+  } catch (err) {
+    if (err instanceof N7ProtectedAccessError) {
+      return { ok: false, reason: `Access denied by N7 guard (${err.code}).` };
+    }
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+function extractReferencedPathsFromMessage(message: string): string[] {
+  const matches = message.match(/(?:^|[\s`"'（(])([A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*\.(?:md|txt|json|ts|tsx|mjs|yaml|yml|prisma|css))(?=$|[\s`"'）),，。！？])/g);
+  if (!matches) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const m of matches) {
+    const cleaned = m.trim().replace(/^[`"'（(]+|[`"'）),，。！？]+$/g, '');
+    if (cleaned && !seen.has(cleaned)) {
+      seen.add(cleaned);
+      out.push(cleaned);
+      if (out.length >= 2) break;
+    }
+  }
+  return out;
 }
 
 export interface CodexWorkspaceOperatorAdapterOptions {
   codexCliRunner?: CodexWorkspaceCliRunner | null;
   llmConfig?: LlmConfigReader;
+  productRepoRoot?: string;
 }
 
 /**
@@ -275,13 +410,19 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
   private readonly activeAbortControllers = new Map<string, AbortController>();
   private readonly codexCliRunner: CodexWorkspaceCliRunner | null;
   private readonly llmConfig: LlmConfigReader;
+  private readonly productRepoRoot: string;
 
   constructor(options: CodexWorkspaceOperatorAdapterOptions = {}) {
     this.codexCliRunner = options.codexCliRunner ?? null;
     this.llmConfig = options.llmConfig ?? new LlmConfigLoader();
+    this.productRepoRoot = path.resolve(options.productRepoRoot ?? process.cwd());
   }
 
-  private buildOperatorPrompt(input: OperatorTurnInput): string {
+  private buildOperatorPrompt(
+    input: OperatorTurnInput,
+    workspaceFiles: string[],
+    groundedExcerpts: Array<{ scope: 'paper_workspace' | 'product_repo'; rel_path: string; content: string; truncated?: boolean }>,
+  ): string {
     const systemPrompt = this.llmConfig
       .getPrompt('topic-selection', 'paper-workspace-operator-turn')
       .system.trim();
@@ -295,6 +436,23 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
             ...history.map((m) => `[${m.role}]: ${m.content_markdown}`),
           ]
         : [];
+    const workspaceFileSection = [
+      '',
+      'Guarded read-only contexts available via proposed_action.kind="read_context":',
+      `1. paper_workspace files (${workspaceFiles.length}): ${workspaceFiles.length > 0 ? workspaceFiles.join(', ') : '(empty)'}`,
+      '2. product_repo key authority docs: AGENTS.md, docs/context/INDEX.md, docs/context/ui/current-state-alignment.md',
+    ];
+    const excerptLines =
+      groundedExcerpts.length > 0
+        ? [
+            '',
+            'Grounded read-only file excerpts (loaded via N7-guarded broker):',
+            ...groundedExcerpts.flatMap((ex) => [
+              `--- [${ex.scope}] ${ex.rel_path}${ex.truncated ? ' (truncated)' : ''} ---`,
+              ex.content,
+            ]),
+          ]
+        : [];
     return [
       systemPrompt,
       '',
@@ -305,6 +463,8 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
       `Current stage: ${input.projection.current_stage_label} (${input.projection.completed_leaf_count}/${input.projection.total_leaf_count})`,
       `Active human gate: ${gate.gate_kind} (${gate.label}) — ${gate.summary}`,
       `Active workflow_run_id: ${gate.workflow_run_id ?? input.workspace.adopted_waiting_workflow_run_id ?? 'none'}`,
+      ...workspaceFileSection,
+      ...excerptLines,
       ...historyLines,
       '',
       `Current user message: ${input.user_message.trim()}`,
@@ -339,65 +499,166 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
         );
       }
 
-      await input.emitTrace({
-        id: `trace_${crypto.randomUUID().slice(0, 8)}`,
-        label: '调用 Codex 会话引擎',
-        status: 'running',
-        detail: `模式：${input.autonomy_mode}`,
-        recorded_at: now(),
-      });
+      const contextRoots = {
+        workspaceDir: input.workspace.workspace_dir,
+        productRepoRoot: this.productRepoRoot,
+      };
+      const workspaceFiles = await listGuardedWorkspaceFiles(input.workspace.workspace_dir);
+      const groundedExcerpts: Array<{
+        scope: 'paper_workspace' | 'product_repo';
+        rel_path: string;
+        content: string;
+        truncated?: boolean;
+      }> = [];
+      const loadedKeys = new Set<string>();
 
-      const outcome = await this.codexCliRunner.run({
-        prompt: this.buildOperatorPrompt(input),
-        output_schema: CODEX_OPERATOR_TURN_OUTPUT_SCHEMA,
-        invocation_attempt_id: input.run_id,
-        reasoning_tier: 'standard',
-        signal: localAbort.signal,
-      });
-
-      if (localAbort.signal.aborted) {
-        throw new AppError(409, 'CONCURRENT_ADVANCE', 'Operator turn was interrupted.');
+      // Proactively preload explicitly referenced paths from either workspace or product repo
+      for (const candidateRel of extractReferencedPathsFromMessage(input.user_message)) {
+        const wsTry = await readGuardedOperatorContextFile('paper_workspace', candidateRel, contextRoots);
+        if (wsTry.ok) {
+          loadedKeys.add(`paper_workspace:${wsTry.rel_path}`);
+          groundedExcerpts.push(wsTry);
+          await input.emitTrace({
+            id: `trace_${crypto.randomUUID().slice(0, 8)}`,
+            label: `已读取工作区文件：${wsTry.rel_path}`,
+            status: 'completed',
+            detail: 'paper_workspace',
+            recorded_at: now(),
+          });
+          continue;
+        }
+        const repoTry = await readGuardedOperatorContextFile('product_repo', candidateRel, contextRoots);
+        if (repoTry.ok) {
+          loadedKeys.add(`product_repo:${repoTry.rel_path}`);
+          groundedExcerpts.push(repoTry);
+          await input.emitTrace({
+            id: `trace_${crypto.randomUUID().slice(0, 8)}`,
+            label: `已读取仓库文件：${repoTry.rel_path}`,
+            status: 'completed',
+            detail: 'product_repo',
+            recorded_at: now(),
+          });
+        }
       }
 
-      if (outcome.status !== 'succeeded') {
-        throw new AppError(
-          502,
-          'CODEX_OPERATOR_TURN_FAILED',
-          `Codex operator turn failed (${outcome.error_code}): ${outcome.message}`,
-          {
-            error_code: outcome.error_code,
-            provider_thread_id: outcome.thread_id,
-          },
-        );
+      let outcome: TopicSelectionCodexCliRunOutcome | null = null;
+      let parsed: CodexOperatorTurnOutput | null = null;
+
+      for (let round = 0; round <= GUARDED_CONTEXT_MAX_ROUNDS; round += 1) {
+        await input.emitTrace({
+          id: `trace_${crypto.randomUUID().slice(0, 8)}`,
+          label: round === 0 ? '调用 Codex 会话引擎' : `基于已读上下文继续推理（第 ${round + 1} 轮）`,
+          status: 'running',
+          detail: `模式：${input.autonomy_mode}`,
+          recorded_at: now(),
+        });
+
+        outcome = await this.codexCliRunner.run({
+          prompt: this.buildOperatorPrompt(input, workspaceFiles, groundedExcerpts),
+          output_schema: CODEX_OPERATOR_TURN_OUTPUT_SCHEMA,
+          invocation_attempt_id: round === 0 ? input.run_id : `${input.run_id}_ctx_${round}`,
+          reasoning_tier: 'standard',
+          signal: localAbort.signal,
+        });
+
+        if (localAbort.signal.aborted) {
+          throw new AppError(409, 'CONCURRENT_ADVANCE', 'Operator turn was interrupted.');
+        }
+
+        if (outcome.status !== 'succeeded') {
+          throw new AppError(
+            502,
+            'CODEX_OPERATOR_TURN_FAILED',
+            `Codex operator turn failed (${outcome.error_code}): ${outcome.message}`,
+            {
+              error_code: outcome.error_code,
+              provider_thread_id: outcome.thread_id,
+            },
+          );
+        }
+
+        let currentParsed: CodexOperatorTurnOutput;
+        try {
+          currentParsed = JSON.parse(outcome.final_message) as CodexOperatorTurnOutput;
+        } catch (err) {
+          throw new AppError(
+            502,
+            'CODEX_OPERATOR_UNPARSABLE_OUTPUT',
+            `Codex operator returned non-JSON structured output: ${(err as Error).message}`,
+          );
+        }
+
+        if (
+          !currentParsed
+          || typeof currentParsed.assistant_markdown !== 'string'
+          || !currentParsed.assistant_markdown.trim()
+          || !currentParsed.proposed_action
+        ) {
+          throw new AppError(
+            502,
+            'CODEX_OPERATOR_UNPARSABLE_OUTPUT',
+            'Codex operator output missed required assistant_markdown or proposed_action fields.',
+          );
+        }
+
+        parsed = currentParsed;
+
+        // Bounded broker read loop for paper_workspace and product_repo contexts
+        if (
+          currentParsed.proposed_action.kind === 'read_context'
+          && round < GUARDED_CONTEXT_MAX_ROUNDS
+          && currentParsed.proposed_action.rel_path
+        ) {
+          const scope: 'paper_workspace' | 'product_repo' =
+            currentParsed.proposed_action.read_scope === 'product_repo'
+              ? 'product_repo'
+              : 'paper_workspace';
+          const relPath = currentParsed.proposed_action.rel_path.trim();
+          const key = `${scope}:${relPath}`;
+          if (loadedKeys.has(key)) {
+            break;
+          }
+          loadedKeys.add(key);
+          const readRes = await readGuardedOperatorContextFile(scope, relPath, contextRoots);
+          if (readRes.ok) {
+            groundedExcerpts.push(readRes);
+            await input.emitTrace({
+              id: `trace_${crypto.randomUUID().slice(0, 8)}`,
+              label:
+                scope === 'paper_workspace'
+                  ? `已读取工作区文件：${readRes.rel_path}`
+                  : `已读取仓库文件：${readRes.rel_path}`,
+              status: 'completed',
+              detail: readRes.truncated ? '已截断前 24KB' : `${readRes.content.length} 字符`,
+              recorded_at: now(),
+            });
+          } else {
+            groundedExcerpts.push({
+              scope,
+              rel_path: relPath,
+              content: `[READ_DENIED_OR_UNAVAILABLE]: ${readRes.reason}`,
+            });
+            await input.emitTrace({
+              id: `trace_${crypto.randomUUID().slice(0, 8)}`,
+              label: `受限上下文读取未通过：${relPath}`,
+              status: 'blocked',
+              detail: readRes.reason,
+              recorded_at: now(),
+            });
+          }
+          continue;
+        }
+        break;
       }
 
-      let parsed: CodexOperatorTurnOutput;
-      try {
-        parsed = JSON.parse(outcome.final_message) as CodexOperatorTurnOutput;
-      } catch (err) {
-        throw new AppError(
-          502,
-          'CODEX_OPERATOR_UNPARSABLE_OUTPUT',
-          `Codex operator returned non-JSON structured output: ${(err as Error).message}`,
-        );
-      }
-
-      if (
-        !parsed
-        || typeof parsed.assistant_markdown !== 'string'
-        || !parsed.assistant_markdown.trim()
-        || !parsed.proposed_action
-      ) {
-        throw new AppError(
-          502,
-          'CODEX_OPERATOR_UNPARSABLE_OUTPUT',
-          'Codex operator output missed required assistant_markdown or proposed_action fields.',
-        );
+      if (!outcome || !parsed) {
+        throw new AppError(502, 'CODEX_OPERATOR_TURN_FAILED', 'Codex operator produced no output.');
       }
 
       const gate = input.projection.active_gate;
       let pendingProposalId: string | null = null;
       let waitingHuman = gate.gate_kind !== 'none';
+      const executedAutoSteps: string[] = [];
 
       if (input.autonomy_mode !== 'discuss_only' && gate.gate_kind === 'none') {
         const action = parsed.proposed_action;
@@ -446,65 +707,88 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
             recorded_at: now(),
           });
         } else if (action.kind === 'workflow_advance') {
-          // Resolve target strictly through the backend's trusted domain state resolver
-          // (supports existing v1b runs, v1b intake bootstrap, and new-workspace v1a seed bootstrap).
           const requestedRunId =
             action.workflow_run_id?.trim()
             || input.workspace.adopted_waiting_workflow_run_id
             || null;
-          const resolved = input.resolveWorkflowAdvanceTarget
-            ? await input.resolveWorkflowAdvanceTarget(requestedRunId)
-            : requestedRunId
-              ? {
-                  workflow_run_id: requestedRunId,
-                  expected_target_node_id: action.retry_node_id?.trim() || 'frontier',
-                  expected_source_hash: crypto
-                    .createHash('sha256')
-                    .update(`${input.workspace.id}:${requestedRunId}:${action.retry_node_id?.trim() || 'frontier'}`)
-                    .digest('hex'),
-                }
-              : null;
-          if (resolved) {
+
+          // R8: In authorized autonomy modes (stop_at_human_gates / auto_safe), chain
+          // safe deterministic one-step dispatches until hitting a human gate or an effect
+          // requiring explicit confirmation (e.g. provider_or_material_cost).
+          let proposalTarget: ResolvedWorkflowAdvanceTarget | null = null;
+          if (input.executeAuthorizedRoutineChain) {
+            const chain = await input.executeAuthorizedRoutineChain(requestedRunId);
+            for (const step of chain.executed_steps) {
+              executedAutoSteps.push(step.summary || step.target_node_id);
+            }
+            proposalTarget = chain.next_confirmation_target;
+            if (chain.stopped_reason === 'human_gate_reached') {
+              waitingHuman = true;
+            }
+          } else if (input.resolveWorkflowAdvanceTarget) {
+            proposalTarget = await input.resolveWorkflowAdvanceTarget(requestedRunId);
+          } else if (requestedRunId) {
+            proposalTarget = {
+              workflow_run_id: requestedRunId,
+              expected_target_node_id: action.retry_node_id?.trim() || 'frontier',
+              expected_source_hash: crypto
+                .createHash('sha256')
+                .update(`${input.workspace.id}:${requestedRunId}:${action.retry_node_id?.trim() || 'frontier'}`)
+                .digest('hex'),
+              requested_effects: ['deterministic_local_write'],
+            };
+          }
+
+          if (proposalTarget) {
             const validated = validateBrokerAdvanceRequest({
-              workflow_run_id: resolved.workflow_run_id,
-              expected_target_node_id: resolved.expected_target_node_id,
-              expected_source_hash: resolved.expected_source_hash,
+              workflow_run_id: proposalTarget.workflow_run_id,
+              expected_target_node_id: proposalTarget.expected_target_node_id,
+              expected_source_hash: proposalTarget.expected_source_hash,
               max_steps: 1,
-              ...(resolved.retry_node_id ? { retry_node_id: resolved.retry_node_id } : {}),
-              ...(resolved.execution_spec ? { execution_spec: resolved.execution_spec } : {}),
+              ...(proposalTarget.retry_node_id ? { retry_node_id: proposalTarget.retry_node_id } : {}),
+              ...(proposalTarget.execution_spec ? { execution_spec: proposalTarget.execution_spec } : {}),
             });
-            // Keep display summary OUTSIDE command_request so strict broker whitelist validation
-            // inspects only command_request at both creation and approval.
+            const requestedEffects = proposalTarget.requested_effects ?? ['deterministic_local_write'];
+            // Keep display summary and requested_effects OUTSIDE command_request so strict broker
+            // whitelist validation inspects only command_request at both creation and approval.
             pendingProposalId = await input.proposeAction({
               proposal_kind: 'domain_action_confirm',
               command_class: 'workflow_continuing',
               target_action_scope: 'topic_selection.advance_single_step',
               source_hash: validated.expected_source_hash,
               payload: {
-                summary: action.summary || resolved.summary_hint || '推进当前选题工作流一步',
+                summary:
+                  proposalTarget.summary_hint
+                  || action.summary
+                  || '推进当前选题工作流一步',
+                requested_effects: requestedEffects,
                 command_request: validated,
               },
             });
             waitingHuman = true;
             await input.emitTrace({
               id: `trace_${crypto.randomUUID().slice(0, 8)}`,
-              label: '已生成受限工作流单步推进提案',
+              label: '已生成需确认工作流推进提案',
               status: 'completed',
-              detail: `target=${validated.expected_target_node_id}`,
+              detail: `${validated.expected_target_node_id}（effects: ${requestedEffects.join(', ')}）`,
               recorded_at: now(),
             });
           }
         }
       }
 
-      const fullText = parsed.assistant_markdown.trim();
-      const chunkSize = 128;
-      for (let offset = 0; offset < fullText.length; offset += chunkSize) {
-        if (localAbort.signal.aborted) {
-          throw new AppError(409, 'CONCURRENT_ADVANCE', 'Operator turn was interrupted.');
+      let fullText = parsed.assistant_markdown.trim();
+      if (executedAutoSteps.length > 0) {
+        const suffix = `\n\n已按授权连续完成 ${executedAutoSteps.length} 项常规推进：${executedAutoSteps.join(' → ')}。`;
+        if (!fullText.includes(executedAutoSteps[0]!)) {
+          fullText += suffix;
         }
-        await input.emitTextDelta(fullText.slice(offset, offset + chunkSize));
       }
+      if (localAbort.signal.aborted) {
+        throw new AppError(409, 'CONCURRENT_ADVANCE', 'Operator turn was interrupted.');
+      }
+      // Emit assistant text only once available (no artificial post-completion slicing)
+      await input.emitTextDelta(fullText);
 
       return {
         assistant_markdown: fullText,

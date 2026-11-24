@@ -628,6 +628,31 @@ export class TopicSelectionV1bRunCoordinatorService {
     return this.applyQuestionCheckpointBarrier(this.project(workflowRunId, traces));
   }
 
+  /**
+   * Read-only classification of a pending N7 question-contract recovery frontier.
+   * Returns 'substantive' when a bounded delta Debate (codex_cli) is required,
+   * 'canonical_no_op' when canonicalization-neutral recovery reuses current authority
+   * without invoking Codex (and forbids execution_spec/debate), or null if no recovery is active.
+   */
+  async classifyPendingN7Recovery(
+    workflowRunId: string,
+  ): Promise<'substantive' | 'canonical_no_op' | null> {
+    const projection = await this.getRunState(workflowRunId);
+    if (projection.recovery_frontier?.kind !== 'n6_refinement_delta_debate') {
+      return null;
+    }
+    try {
+      const recovery = await this.buildRefinementDeltaRecovery(
+        { workflow_run_id: workflowRunId, max_steps: 1 },
+        projection,
+        projection.recovery_frontier,
+      );
+      return recovery.classification.kind;
+    } catch {
+      return null;
+    }
+  }
+
   async advanceUntilBlocked(
     input: AdvanceTopicSelectionV1bRunInput,
   ): Promise<TopicSelectionV1bRunAdvanceReport> {

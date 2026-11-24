@@ -1,5 +1,6 @@
 import type { PaperWorkspaceRecord } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
+import type { TopicSelectionResearchContinuationEffectClass } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
 import {
   TOPIC_SELECTION_SEARCH_RUN_HANDOFF_SCHEMA_VERSION,
   type TopicSelectionSearchRunHandoff,
@@ -60,6 +61,34 @@ const V1B_N8_NODE_ID = 'topic-selection.v1b.assess-topic-value.v1';
 
 const V1B_HUMAN_HALT_NODES = new Set([V1B_N2_NODE_ID, V1B_N5_NODE_ID]);
 const V1B_CODEX_CLI_MODEL_NODES = new Set([V1B_N4_NODE_ID, V1B_N6_NODE_ID, V1B_N8_NODE_ID]);
+
+const PAID_PROVIDER_WORKFLOW_NODES = new Set([
+  'topic-selection.v1a.build-evidence-map.v1',
+  'topic-selection.v1a.generate-need-candidate.v1',
+  'topic-selection.v1a.validate-need-adjudication.v1',
+  V1B_N4_NODE_ID,
+  V1B_N6_NODE_ID,
+  V1B_N8_NODE_ID,
+  'topic-selection.v1c.create-promotion-decision-support.v1',
+]);
+
+/**
+ * Derives the real continuation-envelope effect classes for a validated workflow target.
+ * Paid Codex extraction/adjudication/debate/support steps require 'provider_or_material_cost'
+ * so the checkpoint service's CONFIRMATION_REQUIRED_EFFECT gate is reachable.
+ */
+export function deriveWorkflowTargetEffects(
+  targetNodeId: string,
+  options?: { n7RecoveryKind?: 'substantive' | 'canonical_no_op' | null },
+): TopicSelectionResearchContinuationEffectClass[] {
+  if (
+    PAID_PROVIDER_WORKFLOW_NODES.has(targetNodeId)
+    || (targetNodeId === V1B_N7_NODE_ID && options?.n7RecoveryKind === 'substantive')
+  ) {
+    return ['provider_or_material_cost'];
+  }
+  return ['deterministic_local_write'];
+}
 
 const DEFAULT_CODEX_SPEC = { execution_mode: 'codex_cli' as const, model_option_id: null };
 
@@ -194,11 +223,58 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     const workflowRunId = `v1c_promo_${snapshotId}`;
     const nodeAttemptId = `v1c_support_${snapshotId}`;
     const cliRunKey = `v1c-cli-promotion:${canonicalHash([workflowRunId, nodeAttemptId])}`;
-    const debateRunKey = `v1c-n2-bounded-debate:${canonicalHash([workflowRunId, nodeAttemptId])}`;
+    // Exact native key from TopicSelectionV1cN2BoundedDebateCoordinatorService
+    const debateRunKey = canonicalHash([
+      'v1c-n2-bounded-debate-v1',
+      snapshotId,
+      workflowRunId,
+      nodeAttemptId,
+    ]);
     return { workflowRunId, nodeAttemptId, cliRunKey, debateRunKey };
   }
 
+  private async findExistingV1cSupportForSnapshot(snapshotId: string) {
+    const ids = this.deterministicV1cSupportIds(snapshotId);
+    const byKey =
+      (await this.deps.v1cPromotionGateRepo
+        .findSupportBundleBySupportRunKey(ids.cliRunKey)
+        .catch(() => null))
+      ?? (await this.deps.v1cPromotionGateRepo
+        .findSupportBundleBySupportRunKey(ids.debateRunKey)
+        .catch(() => null));
+    if (byKey) {
+      return byKey;
+    }
+    const latestBundle = await this.deps.v1cPromotionGateRepo
+      .findLatestBundleByPromotionInputSnapshotId(snapshotId)
+      .catch(() => null);
+    if (!latestBundle) {
+      return null;
+    }
+    return {
+      promotion_decision_support: latestBundle.promotion_decision_support,
+      promotion_dossier: latestBundle.promotion_dossier,
+    };
+  }
+
   async resolveWorkflowAdvanceTarget(
+    workspace: Pick<PaperWorkspaceRecord, 'id' | 'title_card_id' | 'adopted_waiting_workflow_run_id'>,
+    requestedRunId: string | null,
+  ): Promise<ResolvedWorkflowAdvanceTarget | null> {
+    const resolved = await this.resolveWorkflowAdvanceTargetRaw(workspace, requestedRunId);
+    if (!resolved) {
+      return null;
+    }
+    if (resolved.requested_effects && resolved.requested_effects.length > 0) {
+      return resolved;
+    }
+    return {
+      ...resolved,
+      requested_effects: deriveWorkflowTargetEffects(resolved.expected_target_node_id),
+    };
+  }
+
+  private async resolveWorkflowAdvanceTargetRaw(
     workspace: Pick<PaperWorkspaceRecord, 'id' | 'title_card_id' | 'adopted_waiting_workflow_run_id'>,
     requestedRunId: string | null,
   ): Promise<ResolvedWorkflowAdvanceTarget | null> {
@@ -236,13 +312,9 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       );
       if (!gateForSnapshot && snapshot.closure_status === 'ready_for_gate') {
         const ids = this.deterministicV1cSupportIds(snapshot.promotion_input_snapshot_id);
-        const existingSupport =
-          (await this.deps.v1cPromotionGateRepo
-            .findSupportBundleBySupportRunKey(ids.cliRunKey)
-            .catch(() => null))
-          ?? (await this.deps.v1cPromotionGateRepo
-            .findSupportBundleBySupportRunKey(ids.debateRunKey)
-            .catch(() => null));
+        const existingSupport = await this.findExistingV1cSupportForSnapshot(
+          snapshot.promotion_input_snapshot_id,
+        );
         if (!existingSupport) {
           return {
             workflow_run_id: ids.workflowRunId,
@@ -256,6 +328,9 @@ export class PaperWorkspaceWorkflowOrchestratorService {
               }),
             ),
             execution_spec: DEFAULT_CODEX_SPEC,
+            requested_effects: deriveWorkflowTargetEffects(
+              'topic-selection.v1c.create-promotion-decision-support.v1',
+            ),
             summary_hint: '基于立项输入快照生成立项决策支持档案（PromotionDecisionSupport）',
           };
         }
@@ -269,6 +344,9 @@ export class PaperWorkspaceWorkflowOrchestratorService {
               promotion_decision_support_id:
                 existingSupport.promotion_decision_support.promotion_decision_support_id,
             }),
+          ),
+          requested_effects: deriveWorkflowTargetEffects(
+            'topic-selection.v1c.create-promotion-gate-check.v1',
           ),
           summary_hint: '执行立项门控检查以开启研究者立项决定（PromotionGateCheck）',
         };
@@ -319,14 +397,21 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         // Human gate active — researcher must act via inline gate card
         return null;
       }
+      const n7RecoveryKind =
+        state.next_node_id === V1B_N7_NODE_ID && state.recovery_frontier != null
+          ? await this.deps.v1bRunCoordinator
+              .classifyPendingN7Recovery(candidateRunId)
+              .catch(() => null)
+          : null;
       const needsCodexSpec =
         V1B_CODEX_CLI_MODEL_NODES.has(state.next_node_id)
-        || (state.next_node_id === V1B_N7_NODE_ID && state.recovery_frontier != null);
+        || (state.next_node_id === V1B_N7_NODE_ID && n7RecoveryKind === 'substantive');
       return {
         workflow_run_id: candidateRunId,
         expected_target_node_id: state.next_node_id,
         expected_source_hash: computeV1bRunSourceHash(state),
         ...(needsCodexSpec ? { execution_spec: DEFAULT_CODEX_SPEC } : {}),
+        requested_effects: deriveWorkflowTargetEffects(state.next_node_id, { n7RecoveryKind }),
         summary_hint: `推进当前研究工作流下一步（${state.next_node_id}）`,
       };
     }
@@ -684,25 +769,29 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       const rowIntents = await this.deps.searchResourceRepo.listCoverageRowIntentsBySearchPlanId(
         latestPlan.search_plan_id,
       );
-      const primaryLitRef = snapshot.literature_refs[0]!;
       const sourceRefs =
         snapshot.content_source_refs.length > 0
           ? snapshot.content_source_refs.slice(0, 4)
           : [makeRef('literature_source', `snapshot_source_${snapshot.literature_resource_pool_snapshot_id}`, titleCardId)];
+      // Record curated basket honestly as seeded_resource input without fabricating
+      // live retrieval hits or claiming unverified coverage intents are satisfied.
+      const contextIntent =
+        rowIntents.find((intent) => intent.expected_evidence_role === 'context') ?? rowIntents[0];
       const runResult = await this.deps.searchResourceService.recordSearchRun({
         workspace_id: dispatchInput.workspace_id,
         title_card_id: titleCardId,
         search_plan_id: latestPlan.search_plan_id,
         literature_resource_pool_snapshot_id: snapshot.literature_resource_pool_snapshot_id,
-        run_kind: 'planned_search',
-        run_status: 'succeeded',
+        run_kind: 'manual_import',
+        run_status: 'partial',
         query_provenance: rowIntents.map((intent) => ({
           coverage_key: intent.coverage_key,
           query: intent.query,
-          source: 'paper_workspace_evidence_basket',
+          source: 'paper_workspace_curated_basket',
+          executed: false,
         })),
         result_accounting: {
-          total_result_count: rowIntents.length * snapshot.literature_refs.length,
+          total_result_count: snapshot.literature_refs.length,
           unique_literature_count: snapshot.literature_refs.length,
           duplicate_result_count: 0,
           failed_source_count: 0,
@@ -711,7 +800,7 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         source_health_summary: {
           source_count: sourceRefs.length,
           failed_source_count: 0,
-          warning_codes: [],
+          warning_codes: ['CURATED_BASKET_LIVE_SEARCH_NOT_EXECUTED'],
         },
         dedup_summary: {
           duplicate_groups: 0,
@@ -720,23 +809,26 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         evidence_map_input_refs: [...snapshot.literature_refs, ...sourceRefs],
         coverage_observations: rowIntents.map((intent) => ({
           coverage_row_intent_id: intent.coverage_row_intent_id,
-          status: 'succeeded' as const,
-          result_count: snapshot.literature_refs.length,
-          source_count: sourceRefs.length,
-          missing_reason_codes: [],
+          status: 'not_run' as const,
+          result_count: 0,
+          source_count: 0,
+          missing_reason_codes: ['CURATED_BASKET_LIVE_SEARCH_NOT_EXECUTED'],
+          notes: 'Curated basket recorded as seeded input; live retrieval queries were not executed.',
         })),
-        evidence_bindings: rowIntents.map((intent, idx) => ({
-          coverage_row_intent_id: intent.coverage_row_intent_id,
-          literature_ref: snapshot.literature_refs[idx % snapshot.literature_refs.length] ?? primaryLitRef,
-          source_refs: sourceRefs,
-          binding_kind: 'retrieval_hit' as const,
-          result_rank: idx + 1,
-        })),
+        evidence_bindings: contextIntent
+          ? snapshot.literature_refs.map((litRef) => ({
+              coverage_row_intent_id: contextIntent.coverage_row_intent_id,
+              literature_ref: litRef,
+              source_refs: sourceRefs,
+              binding_kind: 'seeded_resource' as const,
+              result_rank: null,
+            }))
+          : [],
         coverage_assessments: rowIntents.map((intent) => ({
           coverage_row_intent_id: intent.coverage_row_intent_id,
-          verdict: 'satisfied' as const,
-          issue_codes: [],
-          confidence: 0.85,
+          verdict: 'missing' as const,
+          issue_codes: ['UNVERIFIED_BASKET_COVERAGE'],
+          confidence: null,
           assessed_by: 'system' as const,
         })),
         coverage_risk_acceptances: [],
@@ -785,7 +877,7 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         search_run_ref: makeRef('search_run', searchRun.search_run_id, titleCardId),
         search_plan_ref: makeRef('search_plan', latestPlan.search_plan_id, titleCardId, latestPlan.plan_version),
         literature_resource_pool_snapshot_ref: latestPlan.literature_snapshot_ref,
-        literature_snapshot_hash: canonicalHash(snapshot),
+        literature_snapshot_hash: snapshot.snapshot_hash,
         coverage_row_intent_refs: rowIntents.map((r) =>
           makeRef('coverage_row_intent', r.coverage_row_intent_id, titleCardId),
         ),
@@ -1200,10 +1292,9 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       if (!snapshot) {
         throw new AppError(409, 'PROPOSAL_STALE', 'PromotionInputSnapshot not found.');
       }
-      const ids = this.deterministicV1cSupportIds(snapshot.promotion_input_snapshot_id);
-      const existingSupport =
-        (await this.deps.v1cPromotionGateRepo.findSupportBundleBySupportRunKey(ids.cliRunKey))
-        ?? (await this.deps.v1cPromotionGateRepo.findSupportBundleBySupportRunKey(ids.debateRunKey));
+      const existingSupport = await this.findExistingV1cSupportForSnapshot(
+        snapshot.promotion_input_snapshot_id,
+      );
       if (!existingSupport) {
         throw new AppError(409, 'PROPOSAL_STALE', 'PromotionDecisionSupport not found.');
       }
@@ -1374,11 +1465,17 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       } else {
         nodeInput = { execution_spec: dispatchInput.execution_spec ?? DEFAULT_CODEX_SPEC };
       }
-    } else if (
-      V1B_CODEX_CLI_MODEL_NODES.has(target)
-      || (target === V1B_N7_NODE_ID && preState?.recovery_frontier != null)
-      || dispatchInput.execution_spec
-    ) {
+    } else if (target === V1B_N7_NODE_ID && preState?.recovery_frontier != null) {
+      const recoveryKind = await this.deps.v1bRunCoordinator
+        .classifyPendingN7Recovery(dispatchInput.workflow_run_id)
+        .catch(() => null);
+      if (recoveryKind === 'substantive') {
+        nodeInput = { execution_spec: dispatchInput.execution_spec ?? DEFAULT_CODEX_SPEC };
+      } else {
+        // canonical_no_op recovery forbids execution_spec/debate (otherwise halts with debate_not_applicable)
+        nodeInput = null;
+      }
+    } else if (V1B_CODEX_CLI_MODEL_NODES.has(target) || dispatchInput.execution_spec) {
       nodeInput = { execution_spec: dispatchInput.execution_spec ?? DEFAULT_CODEX_SPEC };
     }
 

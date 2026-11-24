@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from 'electron';
 
 type DesktopMeta = {
   appName: string;
@@ -58,7 +58,7 @@ type ParsedLiteratureImportItem = {
 type SelectAndParseLiteratureImportResponse = {
   canceled: boolean;
   file_path?: string;
-  format?: 'bibtex' | 'ris' | 'json';
+  format?: 'bibtex' | 'ris' | 'json' | 'csv';
   items?: ParsedLiteratureImportItem[];
   error?: string;
 };
@@ -86,6 +86,18 @@ const desktopApi = {
     ipcRenderer.invoke(
       'desktop:select-and-parse-literature-import',
     ) as Promise<SelectAndParseLiteratureImportResponse>,
+  parseDroppedLiteratureImportFile: (file: File): Promise<SelectAndParseLiteratureImportResponse> => {
+    const filePath = webUtils.getPathForFile(file);
+    if (!filePath) {
+      return Promise.resolve({
+        canceled: false,
+        error: '无法解析拖拽文件的本地路径，请使用文件选择器导入。',
+      });
+    }
+    return ipcRenderer.invoke('desktop:parse-literature-import-path', {
+      file_path: filePath,
+    }) as Promise<SelectAndParseLiteratureImportResponse>;
+  },
   setWindowTheme: (request: SetWindowThemeRequest): Promise<{ ok: boolean }> =>
     ipcRenderer.invoke('desktop:set-window-theme', request) as Promise<{ ok: boolean }>,
   getLiteratureContentProcessingLocalSecrets: (): Promise<LiteratureLocalSecretsStatus> =>

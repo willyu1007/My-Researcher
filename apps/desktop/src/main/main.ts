@@ -686,26 +686,26 @@ ipcMain.handle(
   },
 );
 
-ipcMain.handle('desktop:select-and-parse-literature-import', async (event) => {
-  assertTrustedSenderOrigin(event);
-  const owner = BrowserWindow.fromWebContents(event.sender) ?? mainWindow ?? undefined;
-  const options: OpenDialogOptions = {
-    title: '选择文献导入文件（BibTeX / RIS / JSON / CSV）',
-    properties: ['openFile'],
-    filters: [{ name: '文献文件', extensions: ['bib', 'bibtex', 'ris', 'json', 'csv'] }],
-  };
-  const result = owner
-    ? await dialog.showOpenDialog(owner, options)
-    : await dialog.showOpenDialog(options);
-  if (result.canceled || !result.filePaths[0]) {
-    return { canceled: true };
+async function parseLiteratureImportPathWithPairing(filePath: string): Promise<{
+  canceled: boolean;
+  file_path?: string;
+  format?: 'bibtex' | 'ris' | 'json' | 'csv';
+  items?: unknown[];
+  error?: string;
+}> {
+  const cleanPath = typeof filePath === 'string' ? filePath.trim() : '';
+  if (!cleanPath || !path.isAbsolute(cleanPath)) {
+    return {
+      canceled: false,
+      file_path: cleanPath,
+      error: '无效的本地导入文件路径。',
+    };
   }
-  const filePath = result.filePaths[0];
   const token = await readPairingToken();
   if (!token) {
     return {
       canceled: false,
-      file_path: filePath,
+      file_path: cleanPath,
       error: '桌面配对令牌缺失，请确认本地后端已启动并重新打开窗口。',
     };
   }
@@ -713,35 +713,60 @@ ipcMain.handle('desktop:select-and-parse-literature-import', async (event) => {
     const res = await loopbackHttpRequest({
       method: 'POST',
       reqPath: '/paper-workspaces/literature-intake/parse-import-file',
-      body: { file_path: filePath },
+      body: { file_path: cleanPath },
       privilegedToken: token,
     });
     const parsed = parseJsonBridgeResponse(res);
     if (!parsed.ok) {
       return {
         canceled: false,
-        file_path: filePath,
+        file_path: cleanPath,
         error: readBackendErrorMessage(parsed.payload, parsed.status),
       };
     }
     const payload = parsed.payload as {
-      format: 'bibtex' | 'ris' | 'json';
+      format: 'bibtex' | 'ris' | 'json' | 'csv';
       items: unknown[];
     };
     return {
       canceled: false,
-      file_path: filePath,
+      file_path: cleanPath,
       format: payload.format,
       items: payload.items,
     };
   } catch (error) {
     return {
       canceled: false,
-      file_path: filePath,
+      file_path: cleanPath,
       error: error instanceof Error ? error.message : String(error),
     };
   }
+}
+
+ipcMain.handle('desktop:select-and-parse-literature-import', async (event) => {
+  assertTrustedSenderOrigin(event);
+  const owner = BrowserWindow.fromWebContents(event.sender) ?? mainWindow ?? undefined;
+  const options: OpenDialogOptions = {
+    title: '选择文献导入文件（BibTeX / RIS / JSON / CSV / TXT）',
+    properties: ['openFile'],
+    filters: [{ name: '文献文件', extensions: ['bib', 'bibtex', 'ris', 'json', 'csv', 'txt'] }],
+  };
+  const result = owner
+    ? await dialog.showOpenDialog(owner, options)
+    : await dialog.showOpenDialog(options);
+  if (result.canceled || !result.filePaths[0]) {
+    return { canceled: true };
+  }
+  return parseLiteratureImportPathWithPairing(result.filePaths[0]);
 });
+
+ipcMain.handle(
+  'desktop:parse-literature-import-path',
+  async (event, request: { file_path?: string }) => {
+    assertTrustedSenderOrigin(event);
+    return parseLiteratureImportPathWithPairing(request?.file_path ?? '');
+  },
+);
 
 ipcMain.handle('desktop:set-window-theme', (event, request: SetWindowThemeRequest) => {
   assertTrustedSenderOrigin(event);

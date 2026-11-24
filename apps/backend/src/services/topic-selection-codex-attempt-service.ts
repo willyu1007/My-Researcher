@@ -1,4 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import {
+  NATIVE_CODEX_CLAIM_DISPOSITIONS,
+  type NativeCodexClaimDisposition,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type { TopicSelectionArtifactRefRecord } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import { AppError } from '../errors/app-error.js';
 import type { TopicSelectionControlPlaneService } from './topic-selection-control-plane-service.js';
@@ -132,7 +136,18 @@ export async function executeClaimedCodexAttempt(
 
     const dispositionRecord = await readDisposition();
     if (dispositionRecord) {
-      const disposition = dispositionRecord.payload?.disposition;
+      const rawDisposition = dispositionRecord.payload?.disposition;
+      if (
+        typeof rawDisposition !== 'string'
+        || !(NATIVE_CODEX_CLAIM_DISPOSITIONS as readonly string[]).includes(rawDisposition)
+      ) {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `Codex attempt disposition "${String(rawDisposition)}" is not supported by the executor.`,
+        );
+      }
+      const disposition = rawDisposition as NativeCodexClaimDisposition;
       if (disposition === 'allow_retry') {
         const retrySuffix = canonicalHash({
           disposition_artifact_id: dispositionRecord.artifact_ref_id,

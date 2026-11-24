@@ -2,20 +2,24 @@ import crypto from 'node:crypto';
 import EventEmitter from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import type {
-  ApproveProposalRequest,
-  CreatePaperWorkspaceTurnRequest,
-  PaperWorkspaceAutonomyMode,
-  PaperWorkspaceCommandLedgerRecord,
-  PaperWorkspaceFileDiffSnapshotRecord,
-  PaperWorkspaceOperatorRunRecord,
-  PaperWorkspaceOrchestratorTraceStep,
-  PaperWorkspaceOriginChannel,
-  PaperWorkspacePendingProposalRecord,
-  PaperWorkspaceThreadEventRecord,
-  ReconcileWorkspaceCommandRequest,
-  RejectProposalRequest,
+import {
+  NATIVE_CODEX_CLAIM_DISPOSITIONS,
+  type ApproveProposalRequest,
+  type CreatePaperWorkspaceTurnRequest,
+  type NativeCodexClaimDisposition,
+  type PaperWorkspaceAutonomyMode,
+  type PaperWorkspaceCommandLedgerRecord,
+  type PaperWorkspaceFileDiffSnapshotRecord,
+  type PaperWorkspaceOperatorRunRecord,
+  type PaperWorkspaceOrchestratorTraceStep,
+  type PaperWorkspaceOriginChannel,
+  type PaperWorkspacePendingProposalRecord,
+  type PaperWorkspaceRecord,
+  type PaperWorkspaceThreadEventRecord,
+  type ReconcileWorkspaceCommandRequest,
+  type RejectProposalRequest,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
+import type { TopicSelectionResearchContinuationEffectClass } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
 import { resolveRuntimeDir } from '@paper-engineering-assistant/shared/research-lifecycle/loopback-authority';
 import {
   assertPathNotN7Protected,
@@ -30,11 +34,13 @@ import type { PaperWorkspaceRepository } from '../repositories/paper-workspace-r
 import type { PaperWorkspaceProjectionService } from './paper-workspace-projection-service.js';
 import {
   OperatorAdapterRegistry,
+  type AuthorizedRoutineChainResult,
   type OperatorConversationTurnMessage,
   type OperatorProposedAction,
   type ResolvedWorkflowAdvanceTarget,
   validateBrokerAdvanceRequest,
 } from './paper-workspace-operator-adapter.js';
+import { deriveWorkflowTargetEffects } from './paper-workspace-workflow-orchestrator.js';
 
 export interface ContinuationEnvelopeCheckResult {
   decision: 'allow' | 'refresh_envelope' | 'stop_for_human' | 'require_confirmation';
@@ -62,6 +68,7 @@ export interface PaperWorkspaceBrokerDeps {
     workspaceId: string;
     actionScope: string;
     sourceHash: string;
+    proposedEffects?: TopicSelectionResearchContinuationEffectClass[];
     attempt: number;
   }) => Promise<ContinuationEnvelopeCheckResult>;
   dispatchWorkflowAdvance?: (
@@ -78,7 +85,7 @@ export interface PaperWorkspaceBrokerDeps {
   rematerializeN7Checkpoint?: (titleCardId: string) => Promise<Record<string, unknown>>;
   reconcileNativeCodexClaim?: (
     claimArtifactId: string,
-    input: { disposition: string; rationale: string },
+    input: { disposition: NativeCodexClaimDisposition; rationale: string },
   ) => Promise<Record<string, unknown>>;
   now?: () => string;
 }
@@ -263,6 +270,7 @@ export class PaperWorkspaceBrokerService {
       event_type: 'user_message_committed',
       payload: {
         message_id: userMessageId,
+        content_markdown: content,
         origin_channel: context.originChannel,
         autonomy_mode: effectiveMode,
       },
@@ -322,6 +330,26 @@ export class PaperWorkspaceBrokerService {
         resolveWorkflowAdvanceTarget: this.deps.resolveWorkflowAdvanceTarget
           ? (requestedRunId) => this.deps.resolveWorkflowAdvanceTarget!(workspace, requestedRunId)
           : undefined,
+        executeAuthorizedRoutineChain:
+          effectiveMode !== 'discuss_only'
+          && this.deps.resolveWorkflowAdvanceTarget
+          && this.deps.dispatchWorkflowAdvance
+            ? (requestedRunId) =>
+                this.runAuthorizedRoutineChain(workspace, threadId, runId, requestedRunId, async (step) => {
+                  traceSteps.push(step);
+                  await this.emitAndPersistEvent({
+                    thread_id: threadId,
+                    operator_run_id: runId,
+                    event_type: 'trace_step',
+                    payload: { step },
+                    materialize: {
+                      run_id: runId,
+                      orchestrator_trace: [...traceSteps],
+                    },
+                    now: this.now(),
+                  });
+                })
+            : undefined,
         emitTrace: async (step) => {
           traceSteps.push(step);
           await this.emitAndPersistEvent({
@@ -524,24 +552,40 @@ export class PaperWorkspaceBrokerService {
     }
 
     const now = this.now();
-    await this.emitAndPersistEvent({
-      thread_id: threadId,
-      operator_run_id: run.id,
-      event_type: 'turn_interrupted',
-      payload: {
-        interrupted_by: context.originChannel,
-        stop_confirmed: stopConfirmed,
-        cancellation_state: stopConfirmed ? 'confirmed_stopped' : 'cancel_requested',
-      },
-      materialize: {
-        run_id: run.id,
-        run_status: 'cancelled',
-        ended_at: now,
-        thread_status: 'idle',
-        clear_active_run: true,
-      },
-      now,
-    });
+    if (stopConfirmed) {
+      await this.emitAndPersistEvent({
+        thread_id: threadId,
+        operator_run_id: run.id,
+        event_type: 'turn_interrupted',
+        payload: {
+          interrupted_by: context.originChannel,
+          stop_confirmed: true,
+          cancellation_state: 'confirmed_stopped',
+        },
+        materialize: {
+          run_id: run.id,
+          run_status: 'cancelled',
+          ended_at: now,
+          thread_status: 'idle',
+          clear_active_run: true,
+        },
+        now,
+      });
+    } else {
+      // Do NOT clear active_operator_run_id or mark cancelled while the in-flight adapter
+      // is still settling; keep the thread slot occupied until the turn's catch/finally settles.
+      await this.emitAndPersistEvent({
+        thread_id: threadId,
+        operator_run_id: run.id,
+        event_type: 'turn_interrupt_requested',
+        payload: {
+          interrupted_by: context.originChannel,
+          stop_confirmed: false,
+          cancellation_state: 'cancel_requested',
+        },
+        now,
+      });
+    }
     return { interrupted_run_id: run.id, stop_confirmed: stopConfirmed };
   }
 
@@ -561,10 +605,203 @@ export class PaperWorkspaceBrokerService {
     return this.deps.workspaceRepo.listCommandLedgersByWorkspace(workspaceId);
   }
 
+  private async evaluateContinuationWithRefresh(input: {
+    workspaceId: string;
+    actionScope: string;
+    sourceHash: string;
+    proposedEffects: TopicSelectionResearchContinuationEffectClass[];
+  }): Promise<ContinuationEnvelopeCheckResult | null> {
+    if (!this.deps.evaluateContinuation) {
+      return null;
+    }
+    let check: ContinuationEnvelopeCheckResult | null = null;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      check = await this.deps.evaluateContinuation({
+        workspaceId: input.workspaceId,
+        actionScope: input.actionScope,
+        sourceHash: input.sourceHash,
+        proposedEffects: input.proposedEffects,
+        attempt,
+      });
+      if (check.decision !== 'refresh_envelope') {
+        break;
+      }
+    }
+    return check;
+  }
+
+  /**
+   * Chains authorized deterministic routine one-step dispatches (`max_steps: 1` per ledgered step)
+   * until hitting a human gate, an effect requiring confirmation (e.g. provider_or_material_cost),
+   * an unmet precondition, or completion. Required by R8 without relaxing the one-step dispatch bound.
+   */
+  private async runAuthorizedRoutineChain(
+    workspace: PaperWorkspaceRecord,
+    threadId: string,
+    operatorRunId: string,
+    requestedRunId: string | null,
+    emitTrace?: (step: PaperWorkspaceOrchestratorTraceStep) => Promise<void>,
+  ): Promise<AuthorizedRoutineChainResult> {
+    const MAX_ROUTINE_CHAIN_STEPS = 6;
+    const executedSteps: AuthorizedRoutineChainResult['executed_steps'] = [];
+    if (!this.deps.resolveWorkflowAdvanceTarget || !this.deps.dispatchWorkflowAdvance) {
+      return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'unwired' };
+    }
+
+    for (let stepIdx = 0; stepIdx < MAX_ROUTINE_CHAIN_STEPS; stepIdx += 1) {
+      const projection = await this.deps.projectionService.projectWorkspace(workspace);
+      if (workspace.shelf_status === 'rejected' || projection.shelf_status === 'rejected') {
+        return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'rejected' };
+      }
+      if (projection.active_gate.gate_kind !== 'none') {
+        return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'human_gate_reached' };
+      }
+
+      const target = await this.deps.resolveWorkflowAdvanceTarget(workspace, requestedRunId);
+      if (!target) {
+        return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'no_target' };
+      }
+
+      const requestedEffects =
+        target.requested_effects && target.requested_effects.length > 0
+          ? target.requested_effects
+          : deriveWorkflowTargetEffects(target.expected_target_node_id);
+
+      const check = await this.evaluateContinuationWithRefresh({
+        workspaceId: workspace.id,
+        actionScope: 'topic_selection.advance_single_step',
+        sourceHash: target.expected_source_hash,
+        proposedEffects: requestedEffects,
+      });
+
+      if (
+        check
+        && (check.manifest_rejected || check.blockers.includes('HUMAN_DECISION_BOUNDARY_REACHED'))
+      ) {
+        return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'human_gate_reached' };
+      }
+
+      const hasConfirmationEffect = requestedEffects.some(
+        (effect) => effect !== 'deterministic_local_write',
+      );
+      if (
+        hasConfirmationEffect
+        || (check
+          && (check.decision === 'stop_for_human' || check.decision === 'require_confirmation'))
+      ) {
+        return {
+          executed_steps: executedSteps,
+          next_confirmation_target: {
+            ...target,
+            requested_effects: requestedEffects,
+          },
+          stopped_reason: 'confirmation_required',
+        };
+      }
+      if (check && check.decision !== 'allow') {
+        return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'envelope_stale' };
+      }
+
+      const validated = validateBrokerAdvanceRequest({
+        workflow_run_id: target.workflow_run_id,
+        expected_target_node_id: target.expected_target_node_id,
+        expected_source_hash: target.expected_source_hash,
+        max_steps: 1,
+        ...(target.retry_node_id ? { retry_node_id: target.retry_node_id } : {}),
+        ...(target.execution_spec ? { execution_spec: target.execution_spec } : {}),
+      });
+
+      const now = this.now();
+      const commandId = `pwcl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+      const requestHash = sha256Hex(JSON.stringify(validated));
+      await this.deps.workspaceRepo.createCommandLedger({
+        id: commandId,
+        operator_run_id: operatorRunId,
+        workspace_id: workspace.id,
+        thread_id: threadId,
+        action_scope: 'topic_selection.advance_single_step',
+        target_source_hash: validated.expected_source_hash,
+        idempotency_key: `auto:${operatorRunId}:${stepIdx}:${validated.expected_source_hash}`,
+        canonical_request: validated as unknown as Record<string, unknown>,
+        request_hash: requestHash,
+        claim_status: 'claimed',
+        now,
+      });
+
+      try {
+        const receipt = await this.deps.dispatchWorkflowAdvance({
+          workspace_id: workspace.id,
+          title_card_id: workspace.title_card_id,
+          command_id: commandId,
+          workflow_run_id: validated.workflow_run_id,
+          expected_target_node_id: validated.expected_target_node_id,
+          expected_source_hash: validated.expected_source_hash,
+          max_steps: 1,
+          retry_node_id: validated.retry_node_id,
+          execution_spec: validated.execution_spec,
+        });
+        await this.deps.workspaceRepo.updateCommandLedger(commandId, {
+          expected_current_status: 'claimed',
+          claim_status: 'completed',
+          receipt_ref: receipt,
+          now: this.now(),
+        });
+        const label = target.summary_hint || validated.expected_target_node_id;
+        executedSteps.push({
+          target_node_id: validated.expected_target_node_id,
+          summary: label,
+          receipt,
+        });
+        if (emitTrace) {
+          await emitTrace({
+            id: `trace_${crypto.randomUUID().slice(0, 8)}`,
+            label: `已自动推进：${label}`,
+            status: 'completed',
+            detail: validated.expected_target_node_id,
+            node_id: validated.expected_target_node_id,
+            recorded_at: this.now(),
+          });
+        }
+      } catch (err) {
+        const isDeterministic =
+          err instanceof AppError
+          && (err.statusCode === 400 || err.statusCode === 404 || err.statusCode === 409);
+        const nextStatus = isDeterministic ? 'failed_recoverable' : 'ambiguous';
+        await this.deps.workspaceRepo.updateCommandLedger(commandId, {
+          expected_current_status: 'claimed',
+          claim_status: nextStatus,
+          receipt_ref: {
+            error_code: err instanceof AppError ? err.errorCode : 'DISPATCH_INTERRUPTED',
+            message: err instanceof Error ? err.message : String(err),
+          },
+          now: this.now(),
+        });
+        if (emitTrace) {
+          await emitTrace({
+            id: `trace_${crypto.randomUUID().slice(0, 8)}`,
+            label: `常规推进已停顿：${target.summary_hint || validated.expected_target_node_id}`,
+            status: 'blocked',
+            detail: err instanceof Error ? err.message : String(err),
+            node_id: validated.expected_target_node_id,
+            recorded_at: this.now(),
+          });
+        }
+        return {
+          executed_steps: executedSteps,
+          next_confirmation_target: null,
+          stopped_reason: isDeterministic ? 'precondition_unmet' : 'ambiguous_error',
+        };
+      }
+    }
+
+    return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'step_budget_reached' };
+  }
+
   /**
    * Privileged single-use proposal approval:
    * - Re-evaluates continuation envelope for workflow_continuing proposals (auto-refreshing ENVELOPE_STALE
-   *   up to 2 times) and NEVER exempts HUMAN_DECISION_BOUNDARY_REACHED or manifest rejection (409, unconsumed).
+   *   up to 2 times) with real derived effects, applies the exact-approval exception ONLY to
+   *   CONFIRMATION_REQUIRED_EFFECT, and NEVER exempts HUMAN_DECISION_BOUNDARY_REACHED or manifest rejection.
    * - Executes workspace_write_confirm under per-workspace OS lock verifying beforeSha256 & N7 guard.
    */
   async approveProposal(
@@ -575,6 +812,8 @@ export class PaperWorkspaceBrokerService {
     proposal: PaperWorkspacePendingProposalRecord;
     command: PaperWorkspaceCommandLedgerRecord;
     diff_snapshot?: PaperWorkspaceFileDiffSnapshotRecord;
+    chained_steps?: Array<{ target_node_id: string; summary: string; receipt: Record<string, unknown> }>;
+    next_pending_proposal_id?: string | null;
   }> {
     const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
     if (!workspace) {
@@ -602,48 +841,91 @@ export class PaperWorkspaceBrokerService {
       );
     }
 
-    // Re-evaluate live continuation envelope for workflow_continuing actions (max 2 ENVELOPE_STALE refreshes)
+    const extractCommandPayload = () =>
+      proposal.payload.command_request !== undefined
+        ? proposal.payload.command_request
+        : (() => {
+            const {
+              summary: _ignoredSummary,
+              requested_effects: _ignoredEffects,
+              ...rest
+            } = proposal.payload;
+            return rest;
+          })();
+
+    // Re-evaluate live continuation envelope for workflow_continuing actions with real derived effects
     if (proposal.command_class === 'workflow_continuing' && this.deps.evaluateContinuation) {
-      let check: ContinuationEnvelopeCheckResult | null = null;
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        check = await this.deps.evaluateContinuation({
-          workspaceId,
-          actionScope: proposal.target_action_scope,
-          sourceHash: proposal.source_hash,
-          attempt,
-        });
-        if (check.decision !== 'refresh_envelope') {
-          break;
+      const storedEffects = Array.isArray(proposal.payload.requested_effects)
+        ? proposal.payload.requested_effects.filter(
+            (e): e is TopicSelectionResearchContinuationEffectClass => typeof e === 'string',
+          )
+        : [];
+      const rawCmd = extractCommandPayload();
+      const targetNodeId =
+        rawCmd && typeof rawCmd === 'object' && typeof (rawCmd as Record<string, unknown>).expected_target_node_id === 'string'
+          ? String((rawCmd as Record<string, unknown>).expected_target_node_id)
+          : '';
+      const proposedEffects: TopicSelectionResearchContinuationEffectClass[] =
+        storedEffects.length > 0
+          ? storedEffects
+          : targetNodeId
+            ? deriveWorkflowTargetEffects(targetNodeId)
+            : ['deterministic_local_write'];
+
+      const check = await this.evaluateContinuationWithRefresh({
+        workspaceId,
+        actionScope: proposal.target_action_scope,
+        sourceHash: proposal.source_hash,
+        proposedEffects,
+      });
+      if (check) {
+        if (check.decision === 'refresh_envelope') {
+          // Exhausted refresh_envelope retries: reject as stale and keep proposal pending!
+          throw new AppError(
+            409,
+            'PROPOSAL_STALE',
+            'Continuation envelope remained stale after maximum refresh retries; proposal remains pending.',
+            {
+              decision: check.decision,
+              blockers: check.blockers,
+            },
+          );
         }
-      }
-      if (
-        check
-        && (check.manifest_rejected
+        const hasUnexemptedBlockers =
+          Boolean(check.manifest_rejected)
           || check.blockers.includes('HUMAN_DECISION_BOUNDARY_REACHED')
-          || check.decision === 'stop_for_human')
-      ) {
-        // Proposal stays UNCONSUMED!
-        throw new AppError(
-          409,
-          'GATE_CONSTRAINT_FAILED',
-          'Continuation envelope re-evaluation hit HUMAN_DECISION_BOUNDARY_REACHED or manifest rejection; workflow_continuing proposal cannot bypass human decision gates.',
-          {
-            blockers: check.blockers,
-            manifest_rejected: check.manifest_rejected ?? false,
-          },
-        );
-      }
-      if (check && check.decision !== 'allow') {
-        // Exhausted refresh_envelope retries or require_confirmation: reject as stale and keep proposal pending!
-        throw new AppError(
-          409,
-          'PROPOSAL_STALE',
-          'Continuation envelope remained stale or unverified after maximum refresh retries; proposal remains pending.',
-          {
-            decision: check.decision,
-            blockers: check.blockers,
-          },
-        );
+          || check.blockers.some((b) => b !== 'CONFIRMATION_REQUIRED_EFFECT');
+        // Exact-approval exception (02-architecture.md:85): exempt ONLY CONFIRMATION_REQUIRED_EFFECT
+        // for the explicitly approved confirmation-requiring proposal, never suppressing human gates or other blockers.
+        const isExactApprovalExempt =
+          check.decision === 'stop_for_human'
+          && !hasUnexemptedBlockers
+          && check.blockers.includes('CONFIRMATION_REQUIRED_EFFECT')
+          && proposedEffects.some((e) => e !== 'deterministic_local_write');
+
+        if (hasUnexemptedBlockers || (check.decision === 'stop_for_human' && !isExactApprovalExempt)) {
+          // Proposal stays UNCONSUMED!
+          throw new AppError(
+            409,
+            'GATE_CONSTRAINT_FAILED',
+            'Continuation envelope re-evaluation hit HUMAN_DECISION_BOUNDARY_REACHED or manifest rejection; workflow_continuing proposal cannot bypass human decision gates.',
+            {
+              blockers: check.blockers,
+              manifest_rejected: check.manifest_rejected ?? false,
+            },
+          );
+        }
+        if (check.decision !== 'allow' && !isExactApprovalExempt) {
+          throw new AppError(
+            409,
+            'PROPOSAL_STALE',
+            'Continuation envelope remained unverified after maximum refresh retries; proposal remains pending.',
+            {
+              decision: check.decision,
+              blockers: check.blockers,
+            },
+          );
+        }
       }
     }
 
@@ -654,14 +936,7 @@ export class PaperWorkspaceBrokerService {
     // Standard domain/workflow proposal: validate first, claim ledger BEFORE dispatch,
     // invoke native coordinator, and mark completed ONLY after receiving native result.
     if (proposal.command_class === 'workflow_continuing') {
-      const commandPayload =
-        proposal.payload.command_request !== undefined
-          ? proposal.payload.command_request
-          : (() => {
-              const { summary: _ignoredSummary, ...rest } = proposal.payload;
-              return rest;
-            })();
-      const validated = validateBrokerAdvanceRequest(commandPayload);
+      const validated = validateBrokerAdvanceRequest(extractCommandPayload());
       if (!this.deps.dispatchWorkflowAdvance) {
         throw new AppError(
           503,
@@ -714,6 +989,68 @@ export class PaperWorkspaceBrokerService {
           now: completedAt,
         });
 
+        // R8: After completing an approved workflow step, chain any immediately-following
+        // authorized routine steps on non-discuss_only threads, stopping at a human gate or new confirmation effect.
+        const thread = await this.deps.workspaceRepo.findThreadById(proposal.thread_id);
+        let chainedSteps: AuthorizedRoutineChainResult['executed_steps'] = [];
+        let nextPendingProposalId: string | null = null;
+        if (
+          thread
+          && thread.autonomy_mode !== 'discuss_only'
+          && this.deps.resolveWorkflowAdvanceTarget
+        ) {
+          const chain = await this.runAuthorizedRoutineChain(
+            workspace,
+            proposal.thread_id,
+            proposal.operator_run_id,
+            validated.workflow_run_id,
+          );
+          chainedSteps = chain.executed_steps;
+          if (chain.next_confirmation_target) {
+            const nextValidated = validateBrokerAdvanceRequest({
+              workflow_run_id: chain.next_confirmation_target.workflow_run_id,
+              expected_target_node_id: chain.next_confirmation_target.expected_target_node_id,
+              expected_source_hash: chain.next_confirmation_target.expected_source_hash,
+              max_steps: 1,
+              ...(chain.next_confirmation_target.retry_node_id
+                ? { retry_node_id: chain.next_confirmation_target.retry_node_id }
+                : {}),
+              ...(chain.next_confirmation_target.execution_spec
+                ? { execution_spec: chain.next_confirmation_target.execution_spec }
+                : {}),
+            });
+            const nextEffects =
+              chain.next_confirmation_target.requested_effects
+              ?? deriveWorkflowTargetEffects(nextValidated.expected_target_node_id);
+            const nextProp = await this.deps.workspaceRepo.createPendingProposal({
+              id: `pwpp_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
+              workspace_id: workspaceId,
+              thread_id: proposal.thread_id,
+              operator_run_id: proposal.operator_run_id,
+              proposal_kind: 'domain_action_confirm',
+              command_class: 'workflow_continuing',
+              target_action_scope: 'topic_selection.advance_single_step',
+              payload: {
+                summary:
+                  chain.next_confirmation_target.summary_hint
+                  || '推进下一项需确认研究步骤',
+                requested_effects: nextEffects,
+                command_request: nextValidated,
+              },
+              source_hash: nextValidated.expected_source_hash,
+              now: this.now(),
+            });
+            nextPendingProposalId = nextProp.id;
+            await this.emitAndPersistEvent({
+              thread_id: proposal.thread_id,
+              operator_run_id: proposal.operator_run_id,
+              event_type: 'proposal_created',
+              payload: { proposal: nextProp },
+              now: this.now(),
+            });
+          }
+        }
+
         await this.emitAndPersistEvent({
           thread_id: proposal.thread_id,
           operator_run_id: proposal.operator_run_id,
@@ -722,15 +1059,22 @@ export class PaperWorkspaceBrokerService {
             proposal_id: proposal.id,
             command_id: completedCommand.id,
             receipt_ref: receipt,
+            chained_step_count: chainedSteps.length,
+            next_pending_proposal_id: nextPendingProposalId,
           },
           materialize: {
-            thread_status: 'idle',
-            clear_active_run: true,
+            thread_status: nextPendingProposalId ? 'waiting_human' : 'idle',
+            clear_active_run: !nextPendingProposalId,
           },
-          now: completedAt,
+          now: this.now(),
         });
 
-        return { proposal: consumed, command: completedCommand };
+        return {
+          proposal: consumed,
+          command: completedCommand,
+          ...(chainedSteps.length > 0 ? { chained_steps: chainedSteps } : {}),
+          ...(nextPendingProposalId ? { next_pending_proposal_id: nextPendingProposalId } : {}),
+        };
       } catch (err) {
         const failedAt = this.now();
         const isDeterministicRejection =
@@ -1036,8 +1380,15 @@ export class PaperWorkspaceBrokerService {
 
   async reconcileNativeCodexClaim(
     claimArtifactId: string,
-    input: { disposition: string; rationale: string },
+    input: { disposition: NativeCodexClaimDisposition; rationale: string },
   ): Promise<Record<string, unknown>> {
+    if (!(NATIVE_CODEX_CLAIM_DISPOSITIONS as readonly string[]).includes(input.disposition)) {
+      throw new AppError(
+        400,
+        'INVALID_PAYLOAD',
+        `Unsupported native Codex claim disposition "${String(input.disposition)}". Allowed: ${NATIVE_CODEX_CLAIM_DISPOSITIONS.join(', ')}.`,
+      );
+    }
     if (!input.rationale?.trim()) {
       throw new AppError(400, 'INVALID_PAYLOAD', 'Reconciling a native Codex claim requires a non-empty rationale.');
     }

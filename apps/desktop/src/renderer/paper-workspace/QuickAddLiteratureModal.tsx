@@ -141,8 +141,12 @@ export function QuickAddLiteratureModal({
       })
       .then((res) => {
         if (!active) return;
-        setExistingItems(res.items ?? []);
-        setExistingTotalCount(res.total_count ?? res.items?.length ?? 0);
+        const nextItems = res.items ?? [];
+        setExistingItems(nextItems);
+        setExistingTotalCount(res.total_count ?? nextItems.length);
+        setSelectedLiteratureId((prev) =>
+          prev && nextItems.some((item) => item.literature_id === prev) ? prev : '',
+        );
       })
       .catch((err) => {
         if (!active) return;
@@ -248,8 +252,11 @@ export function QuickAddLiteratureModal({
     setFeedback(null);
 
     if (mode === 'attach_existing') {
-      if (!selectedLiteratureId) {
-        setError('请先选择一条已有文献记录。');
+      if (
+        !selectedLiteratureId
+        || !existingItems.some((item) => item.literature_id === selectedLiteratureId)
+      ) {
+        setError('请先从当前可见列表中选择一条已有文献记录。');
         return;
       }
       if (!localPdfPath.trim()) {

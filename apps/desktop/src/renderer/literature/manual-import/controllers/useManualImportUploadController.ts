@@ -77,8 +77,10 @@ export function useManualImportUploadController(input: ManualImportControllerInp
     pushLiteratureFeedback,
   } as const;
 
-  const importThroughPrivilegedDesktopPicker = async () => {
-    if (typeof window === 'undefined' || !window.desktopApi?.selectAndParseLiteratureImportFile) {
+  const importThroughPrivilegedDesktopPath = async (droppedFile?: File | null) => {
+    const parseDropped = window.desktopApi?.parseDroppedLiteratureImportFile;
+    const selectAndParse = window.desktopApi?.selectAndParseLiteratureImportFile;
+    if (typeof window === 'undefined' || (!selectAndParse && !parseDropped)) {
       const message = '本地文件导入仅在受信任桌面客户端中可用（浏览器回退态已禁用本地文件读取）。';
       setManualUploadStatus('error');
       setManualUploadError(message);
@@ -96,12 +98,15 @@ export function useManualImportUploadController(input: ManualImportControllerInp
     const batchId = `manual-upload-${Date.now()}-1`;
 
     try {
-      const result = await window.desktopApi.selectAndParseLiteratureImportFile();
+      const result =
+        droppedFile && parseDropped
+          ? await parseDropped(droppedFile)
+          : await selectAndParse!();
       if (result.canceled) {
         setManualUploadStatus('idle');
         return;
       }
-      const rawPath = result.file_path ?? 'selected-file';
+      const rawPath = result.file_path ?? droppedFile?.name ?? 'selected-file';
       const fileName = rawPath.split(/[\\/]/).pop() || rawPath;
       const format = detectManualUploadFileFormat(fileName);
 
@@ -193,14 +198,16 @@ export function useManualImportUploadController(input: ManualImportControllerInp
     if (event?.target) {
       event.target.value = '';
     }
-    await importThroughPrivilegedDesktopPicker();
+    await importThroughPrivilegedDesktopPath(null);
   };
 
   const handleManualUploadDrop = async (event: DragEvent<HTMLElement>) => {
     event.preventDefault();
     setManualDropActive(false);
-    // Renderer never reads dropped File bytes via file.text() (N7 guard); route through native privileged picker
-    await importThroughPrivilegedDesktopPicker();
+    const droppedFile = event.dataTransfer?.files?.[0] ?? null;
+    // Renderer never reads dropped File bytes via file.text() (N7 guard);
+    // preload resolves the real path via webUtils.getPathForFile and posts to N7-guarded backend parser.
+    await importThroughPrivilegedDesktopPath(droppedFile);
   };
 
   const upsertDevTopicProfiles = async (): Promise<{ created: number; updated: number; failed: number }> => {

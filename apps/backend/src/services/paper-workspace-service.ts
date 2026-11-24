@@ -62,6 +62,15 @@ export interface PaperWorkspaceServiceDeps {
   workspaceRepo: PaperWorkspaceRepository;
   projectionService: PaperWorkspaceProjectionService;
   titleCardManager?: TitleCardManager;
+  titleCardBasketReader?: {
+    getEvidenceBasket(titleCardId: string): Promise<{ items: Array<{ literature_id: string }> }>;
+  };
+  literatureScopeReader?: {
+    listTopicScopesByLiteratureId(literatureId: string): Promise<Array<{ topicId: string }>>;
+  };
+  topicProfileReader?: {
+    listTopicProfiles(): Promise<Array<{ id: string; name: string }>>;
+  };
   topicProfileCreator?: TopicProfileCreator;
   researchLifecycleRepo?: ResearchLifecycleRepository;
   bridgeRepo?: TopicSelectionV1cPaperProjectBridgeRepository;
@@ -270,12 +279,16 @@ export class PaperWorkspaceService {
     if (existing) {
       const threads = await this.deps.workspaceRepo.listThreadsByWorkspace(existing.id);
       const projection = await this.deps.projectionService.projectWorkspace(existing);
+      const pendingCandidates =
+        existing.title_card_id && !existing.adopted_waiting_workflow_run_id
+          ? await this.discoverWaitingV1bRunIds(existing.title_card_id)
+          : [];
       return {
         workspace: existing,
         threads,
         adopted_existing: true,
-        waiting_run_disambiguation_required: false,
-        candidate_waiting_workflow_run_ids: [],
+        waiting_run_disambiguation_required: pendingCandidates.length > 1,
+        candidate_waiting_workflow_run_ids: pendingCandidates.length > 1 ? pendingCandidates : [],
         projection,
       };
     }
@@ -367,22 +380,11 @@ export class PaperWorkspaceService {
         displayTitle = `选题 ${titleCardId.slice(0, 8)}`;
       }
 
-      // Discover waiting v1b workflow_run_id if not explicitly provided
+      // Discover genuinely waiting v1b workflow_run_ids if not explicitly provided
       if (!adoptedWaitingWorkflowRunId && titleCardId) {
-        const runIds = new Set<string>();
-        const [intakes, optionSets] = await Promise.all([
-          this.deps.v1bIntakeRepo?.listIntakeSnapshotsByTitleCardId(titleCardId).catch(() => []) ?? [],
-          this.deps.v1bSliceRepo?.listOptionSetsByTitleCardId(titleCardId).catch(() => []) ?? [],
-        ]);
-        for (const intake of intakes) {
-          if (intake.workflow_run_id) runIds.add(intake.workflow_run_id);
-        }
-        for (const optSet of optionSets) {
-          if (optSet.workflow_run_id) runIds.add(optSet.workflow_run_id);
-        }
-        const candidates = Array.from(runIds);
+        const candidates = await this.discoverWaitingV1bRunIds(titleCardId);
         if (candidates.length === 1) {
-          adoptedWaitingWorkflowRunId = candidates[0];
+          adoptedWaitingWorkflowRunId = candidates[0]!;
         } else if (candidates.length > 1) {
           waitingRunDisambiguationRequired = true;
           candidateWaitingRunIds.push(...candidates);
@@ -403,8 +405,11 @@ export class PaperWorkspaceService {
       );
     }
 
-    const explicitTopicId = input.literature_topic_id?.trim() || null;
-    const generatedTopicId = `TOPIC-${workspaceId.slice(3, 11).toUpperCase()}`;
+    // R4-P2-7: Resolve existing literature topic lineage on adoption; leave unresolved scope
+    // unbound (null) rather than synthesizing a fresh empty TOPIC-xxxx profile.
+    const resolvedTopicId =
+      input.literature_topic_id?.trim()
+      || (await this.resolveExistingLiteratureTopicId(titleCardId, displayTitle));
 
     const { workspace, thread } = await this.deps.workspaceRepo.createWorkspaceWithInitialThread(
       {
@@ -414,7 +419,7 @@ export class PaperWorkspaceService {
         shelf_status: shelfStatus,
         lineage_kind: lineageKind,
         title_card_id: titleCardId,
-        literature_topic_id: explicitTopicId,
+        literature_topic_id: resolvedTopicId,
         accepted_bridge_id: acceptedBridgeId,
         paper_project_id: paperProjectId,
         implementation_project_id: implementationProjectId,
@@ -432,22 +437,6 @@ export class PaperWorkspaceService {
         autonomy_mode: defaultAutonomyMode,
         now,
       },
-      {
-        create_topic_profile:
-          !explicitTopicId && this.deps.topicProfileCreator
-            ? {
-                id: generatedTopicId,
-                name: displayTitle,
-                fallbackCreate: () =>
-                  this.deps.topicProfileCreator!.createTopicProfile({
-                    topic_id: generatedTopicId,
-                    name: displayTitle,
-                    is_active: true,
-                    initial_pull_pending: false,
-                  }),
-              }
-            : undefined,
-      },
     );
 
     const projection = await this.deps.projectionService.projectWorkspace(workspace);
@@ -459,6 +448,71 @@ export class PaperWorkspaceService {
       candidate_waiting_workflow_run_ids: candidateWaitingRunIds,
       projection,
     };
+  }
+
+  private async discoverWaitingV1bRunIds(titleCardId: string): Promise<string[]> {
+    const runIds = new Set<string>();
+    const [intakes, optionSets] = await Promise.all([
+      this.deps.v1bIntakeRepo?.listIntakeSnapshotsByTitleCardId(titleCardId).catch(() => []) ?? [],
+      this.deps.v1bSliceRepo?.listOptionSetsByTitleCardId(titleCardId).catch(() => []) ?? [],
+    ]);
+    for (const intake of intakes) {
+      if (!intake.workflow_run_id) continue;
+      const profiles = await this.deps.v1bIntakeRepo
+        ?.listResearchConstraintProfilesByBundleId(intake.v1b_input_bundle_id)
+        .catch(() => []) ?? [];
+      if (profiles.length === 0) {
+        runIds.add(intake.workflow_run_id);
+      }
+    }
+    for (const optSet of optionSets) {
+      if (optSet.status === 'ready_for_selection' && optSet.workflow_run_id) {
+        runIds.add(optSet.workflow_run_id);
+      }
+    }
+    return Array.from(runIds);
+  }
+
+  private async resolveExistingLiteratureTopicId(
+    titleCardId: string | null,
+    displayTitle: string,
+  ): Promise<string | null> {
+    if (titleCardId && this.deps.titleCardBasketReader && this.deps.literatureScopeReader) {
+      const basket = await this.deps.titleCardBasketReader
+        .getEvidenceBasket(titleCardId)
+        .catch(() => null);
+      const candidateTopics = new Set<string>();
+      for (const item of basket?.items ?? []) {
+        const scopes = await this.deps.literatureScopeReader
+          .listTopicScopesByLiteratureId(item.literature_id)
+          .catch(() => []);
+        for (const scope of scopes) {
+          if (scope.topicId) {
+            candidateTopics.add(scope.topicId);
+          }
+        }
+      }
+      if (candidateTopics.size === 1) {
+        return Array.from(candidateTopics)[0]!;
+      }
+      if (candidateTopics.size > 1) {
+        // Ambiguous across multiple topics -> leave unresolved rather than guessing
+        return null;
+      }
+    }
+
+    const trimmedTitle = displayTitle.trim().toLowerCase();
+    if (trimmedTitle && this.deps.topicProfileReader) {
+      const profiles = await this.deps.topicProfileReader.listTopicProfiles().catch(() => []);
+      const exactMatches = profiles.filter(
+        (profile) => profile.name.trim().toLowerCase() === trimmedTitle,
+      );
+      if (exactMatches.length === 1) {
+        return exactMatches[0]!.id;
+      }
+    }
+
+    return null;
   }
 
   async listWorkspaces(

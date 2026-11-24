@@ -4,7 +4,10 @@ import {
   N7ProtectedAccessError,
   readUnprotectedFile,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
+import { NATIVE_CODEX_CLAIM_DISPOSITIONS } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
+import type { TopicSelectionResearchContinuationEffectClass } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PaperWorkspaceController } from './controllers/paper-workspace-controller.js';
 import { InMemoryPaperWorkspaceRepository } from './repositories/in-memory-paper-workspace-repository.js';
 import type { PaperWorkspaceRepository } from './repositories/paper-workspace-repository.js';
@@ -538,6 +541,7 @@ export type BuildAppOptions = {
     workspaceId: string;
     actionScope: string;
     sourceHash: string;
+    proposedEffects?: TopicSelectionResearchContinuationEffectClass[];
     attempt: number;
   }) => Promise<ContinuationEnvelopeCheckResult>;
   paperImplementationBridgeService?: TopicSelectionPaperProjectBridgeHandoffProvider;
@@ -2382,6 +2386,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     workspaceRepo: paperWorkspaceRepository,
     projectionService: paperWorkspaceProjectionService,
     titleCardManager: titleCardManagementService,
+    titleCardBasketReader: titleCardManagementService,
+    literatureScopeReader: literatureRepository,
+    topicProfileReader: autoPullRepository,
     topicProfileCreator: autoPullService,
     researchLifecycleRepo: repository,
     bridgeRepo: topicSelectionV1cPaperProjectBridgeRepository,
@@ -2441,6 +2448,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       ?? new CodexWorkspaceOperatorAdapter({
         codexCliRunner: topicSelectionCodexCli?.runner ?? null,
         llmConfig: paperWorkspaceLlmConfig,
+        productRepoRoot:
+          options.repoRoot ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..'),
       }),
   ]);
   const paperWorkspaceBroker = new PaperWorkspaceBrokerService({
@@ -2449,7 +2458,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     adapterRegistry: paperWorkspaceAdapterRegistry,
     evaluateContinuation:
       options.evaluateContinuationEnvelope
-      ?? (async ({ workspaceId }) => {
+      ?? (async ({ workspaceId, proposedEffects }) => {
         const workspace = await paperWorkspaceRepository.findWorkspaceById(workspaceId);
         if (!workspace?.title_card_id) {
           return { decision: 'allow', blockers: [] };
@@ -2458,13 +2467,17 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           const envelope = await topicSelectionResearchCheckpointService.getContinuationEnvelope(
             workspace.title_card_id,
           );
+          const effects =
+            proposedEffects && proposedEffects.length > 0
+              ? proposedEffects
+              : (['deterministic_local_write'] as const);
           const evaluation = await topicSelectionResearchCheckpointService.evaluateContinuationEnvelope(
             workspace.title_card_id,
             {
               schema_version: 'TopicSelectionResearchContinuationEnvelopeEvaluationInput@v1',
               envelope_hash: envelope.envelope_hash,
               manifest_hash: envelope.manifest_hash,
-              proposed_effects: ['deterministic_local_write'],
+              proposed_effects: [...effects],
             },
           );
           if (evaluation.decision === 'continue') {
@@ -2489,6 +2502,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     dispatchWorkflowAdvance: (dispatchInput) =>
       paperWorkspaceWorkflowOrchestrator.dispatchWorkflowAdvance(dispatchInput),
     reconcileNativeCodexClaim: async (claimArtifactId, input) => {
+      if (!(NATIVE_CODEX_CLAIM_DISPOSITIONS as readonly string[]).includes(input.disposition)) {
+        throw new AppError(
+          400,
+          'INVALID_PAYLOAD',
+          `Unsupported native Codex claim disposition "${String(input.disposition)}".`,
+        );
+      }
       const claim = await topicSelectionControlPlaneService.getArtifactRef(claimArtifactId);
       if (!claim) {
         throw new AppError(

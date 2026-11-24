@@ -1,4 +1,5 @@
 import type { FastifyInstance } from 'fastify';
+import { NATIVE_CODEX_CLAIM_DISPOSITIONS } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type { PaperWorkspaceController } from '../controllers/paper-workspace-controller.js';
 
 export async function registerPaperWorkspaceRoutes(
@@ -64,7 +65,7 @@ export async function registerPaperWorkspaceRoutes(
         properties: {
           disposition: {
             type: 'string',
-            enum: ['mark_completed', 'mark_failed_recoverable', 'supersede', 'allow_retry'],
+            enum: [...NATIVE_CODEX_CLAIM_DISPOSITIONS],
           },
           rationale: { type: 'string', minLength: 1 },
         },

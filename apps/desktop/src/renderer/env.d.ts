@@ -90,6 +90,7 @@ declare global {
       selectDirectory: (request?: SelectDirectoryRequest) => Promise<string | null>;
       selectLocalPdf?: (request?: { title?: string }) => Promise<string | null>;
       selectAndParseLiteratureImportFile?: () => Promise<SelectAndParseLiteratureImportResponse>;
+      parseDroppedLiteratureImportFile?: (file: File) => Promise<SelectAndParseLiteratureImportResponse>;
       setWindowTheme?: (request: SetWindowThemeRequest) => Promise<{ ok: boolean }>;
       getLiteratureContentProcessingLocalSecrets: () => Promise<LiteratureLocalSecretsStatus>;
       setLiteratureContentProcessingLocalOpenAIKey: (

@@ -506,7 +506,7 @@ export class PaperWorkspaceController {
   reconcileNativeCodexClaim = async (
     request: FastifyRequest<{
       Params: { claimArtifactId: string };
-      Body: { disposition: string; rationale: string };
+      Body: { disposition: 'allow_retry' | 'mark_completed' | 'mark_failed_terminal'; rationale: string };
     }>,
     reply: FastifyReply,
   ) => {

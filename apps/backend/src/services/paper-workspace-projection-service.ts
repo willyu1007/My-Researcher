@@ -241,6 +241,7 @@ export class PaperWorkspaceProjectionService {
     // ------------------------------------------------------------------
     if (titleCardId) {
       const [
+        topicSeeds,
         searchPlans,
         evidenceMaps,
         checkpoints,
@@ -257,6 +258,7 @@ export class PaperWorkspaceProjectionService {
         promotionDecisions,
         bridges,
       ] = await Promise.all([
+        this.deps.searchResourceRepo?.listTopicSeedsByTitleCardId(titleCardId).catch(() => []) ?? [],
         this.deps.searchResourceRepo?.listSearchPlansByTitleCardId(titleCardId).catch(() => []) ?? [],
         this.deps.evidenceMapRepo?.listEvidenceMapsByTitleCardId(titleCardId).catch(() => []) ?? [],
         this.deps.checkpointRepo?.listCheckpointsByTitleCardId(titleCardId).catch(() => []) ?? [],
@@ -274,12 +276,24 @@ export class PaperWorkspaceProjectionService {
         this.deps.v1cBridgeRepo?.listBridgesByTitleCardId(titleCardId).catch(() => []) ?? [],
       ]);
 
-      // Step 1: 证据版图 (6 leaves)
-      if (searchPlans.length > 0 || evidenceMaps.length > 0) {
+      // Step 1: 证据版图 (6 leaves) — check each leaf against its own persisted artifact
+      const latestSearchRun =
+        searchPlans.length > 0 && this.deps.searchResourceRepo
+          ? await this.deps.searchResourceRepo
+              .findSearchRunBySearchPlanId(searchPlans[0]!.search_plan_id)
+              .catch(() => null)
+          : null;
+      if (topicSeeds.length > 0 || searchPlans.length > 0 || evidenceMaps.length > 0) {
         setLeaf('ts_seed', 'done');
+      }
+      if (searchPlans.length > 0 || evidenceMaps.length > 0) {
         setLeaf('ts_sample_set', 'done');
         setLeaf('ts_pool_snapshot', 'done');
+      }
+      if (latestSearchRun || evidenceMaps.length > 0) {
         setLeaf('ts_search_plan_run', 'done');
+      } else if (searchPlans.length > 0) {
+        setLeaf('ts_search_plan_run', 'active');
       }
       const currentMap = evidenceMaps.find((m) => m.status === 'ready' && m.freshness_status === 'current')
         ?? evidenceMaps[0];
@@ -570,12 +584,16 @@ export class PaperWorkspaceProjectionService {
         setLeaf('ts_v1c_support_dossier', 'done');
         setLeaf('ts_v1c_gate_check', 'done');
       }
-      const promoDecision = promotionDecisions[0];
-      if (promoDecision) {
+      const latestGate = promotionGates[0] ?? null;
+      const decisionForLatestGate = latestGate
+        ? promotionDecisions.find(
+            (decision) => decision.promotion_gate_check_id === latestGate.promotion_gate_check_id,
+          )
+        : null;
+      if (decisionForLatestGate) {
         setLeaf('ts_v1c_promotion_decision', 'done');
-      } else if (promotionGates.length > 0) {
+      } else if (latestGate) {
         setLeaf('ts_v1c_promotion_decision', 'waiting_human');
-        const latestGate = promotionGates[0];
         activeGate = {
           gate_kind: 'promotion',
           label: '附条件立项决定',

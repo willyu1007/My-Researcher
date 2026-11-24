@@ -30,6 +30,7 @@ import { InMemoryLiteratureRepository } from '../repositories/in-memory-literatu
 import { InMemoryTopicSelectionControlPlaneRepository } from '../repositories/in-memory-topic-selection-control-plane-repository.js';
 import { LiteratureFlowArtifactRuntime } from '../services/literature-flow/literature-flow-artifact-runtime.js';
 import { PaperWorkspaceProjectionService } from '../services/paper-workspace-projection-service.js';
+import { PaperWorkspaceService } from '../services/paper-workspace-service.js';
 import {
   PaperWorkspaceWorkflowOrchestratorService,
   type PaperWorkspaceWorkflowOrchestratorDeps,
@@ -546,12 +547,20 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       assert.equal(turnRes.statusCode, 503, turnRes.body);
       assert.equal(turnRes.json().error.code, 'CODEX_OPERATOR_NOT_CONFIGURED');
 
-      // 2. P1-14: Reconciling a nonexistent native Codex claim returns 404 (never fake success!)
+      // 2. P1-14 + R4-P2-4: Unsupported claim dispositions return 400; valid disposition on nonexistent claim returns 404
+      const unsupportedDispRes = await unconfiguredApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces/native-codex-claims/nonexistent_claim_id/reconcile',
+        headers: { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: unconfiguredControl.privilegedAuth.getToken() },
+        payload: { disposition: 'mark_failed_recoverable', rationale: 'Unsupported disposition.' },
+      });
+      assert.equal(unsupportedDispRes.statusCode, 400, unsupportedDispRes.body);
+
       const badClaimRes = await unconfiguredApp.inject({
         method: 'POST',
         url: '/paper-workspaces/native-codex-claims/nonexistent_claim_id/reconcile',
         headers: { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: unconfiguredControl.privilegedAuth.getToken() },
-        payload: { disposition: 'mark_failed_recoverable', rationale: 'Verified absent in logs.' },
+        payload: { disposition: 'mark_failed_terminal', rationale: 'Verified absent in logs.' },
       });
       assert.equal(badClaimRes.statusCode, 404, badClaimRes.body);
 
@@ -885,7 +894,8 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       assert.equal(badTokenRes.statusCode, 403);
       assert.equal(badTokenRes.json().error.code, 'INVALID_DESKTOP_PAIRING_TOKEN');
 
-      // 2. R2-P1-3 + R2-P1-5: workflow_advance proposal separates summary from command_request and bootstraps TopicSeed on brand-new paper
+      // 2. R2-P1-5 + R4-P2-6 (R8): workflow_advance in stop_at_human_gates chains routine TopicSeed bootstrap
+      // automatically without prompting per deterministic step, then halts cleanly on empty evidence basket
       const advanceTurn = await app.inject({
         method: 'POST',
         url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
@@ -893,20 +903,16 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
         payload: { content_markdown: '请推进工作流，记住暗号 alpha-99', autonomy_mode: 'stop_at_human_gates' },
       });
       assert.equal(advanceTurn.statusCode, 201, advanceTurn.body);
-      const advanceProposalId = advanceTurn.json().pending_proposal_id as string;
-      assert.ok(advanceProposalId);
-
-      const approveAdvance = await app.inject({
-        method: 'POST',
-        url: `/paper-workspaces/${workspace.id}/proposals/${advanceProposalId}/approve`,
+      const commandsRes = await app.inject({
+        method: 'GET',
+        url: `/paper-workspaces/${workspace.id}/commands`,
         headers: desktopHeaders,
-        payload: {},
       });
-      assert.equal(approveAdvance.statusCode, 200, approveAdvance.body);
-      assert.equal(approveAdvance.json().proposal.status, 'consumed');
-      assert.equal(approveAdvance.json().command.claim_status, 'completed');
-      assert.equal(approveAdvance.json().command.receipt_ref.mode, 'bootstrap_v1a_seed');
-      assert.ok(approveAdvance.json().command.receipt_ref.topic_seed_id);
+      assert.equal(commandsRes.statusCode, 200, commandsRes.body);
+      const seedCmd = (commandsRes.json().items as Array<{ claim_status: string; receipt_ref?: { mode?: string; topic_seed_id?: string } }>).find(
+        (c) => c.claim_status === 'completed' && c.receipt_ref?.mode === 'bootstrap_v1a_seed',
+      );
+      assert.ok(seedCmd?.receipt_ref?.topic_seed_id);
 
       // 3. R2-P1-6: Follow-up turn forwards prior conversation history to Codex CLI
       const followUpTurn = await app.inject({
@@ -1437,26 +1443,60 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       });
       assert.equal(basketRes.statusCode, 200, basketRes.body);
 
-      // R3-P1-1: Step 1 -> TopicSeed, Step 2 -> SearchPlan (NOT null!), Step 3 -> SearchRun
-      const expectedModes = ['bootstrap_v1a_seed', 'v1a_create_search_plan', 'v1a_record_search_run'];
-      for (const expectedMode of expectedModes) {
-        const turnRes = await app.inject({
-          method: 'POST',
-          url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
-          headers,
-          payload: { content_markdown: `推进 ${expectedMode}`, autonomy_mode: 'stop_at_human_gates' },
-        });
-        assert.equal(turnRes.statusCode, 201, turnRes.body);
-        const propId = turnRes.json().pending_proposal_id as string;
-        assert.ok(propId, `Expected workflow_advance proposal for ${expectedMode}`);
-        const approveRes = await app.inject({
-          method: 'POST',
-          url: `/paper-workspaces/${workspace.id}/proposals/${propId}/approve`,
-          headers,
-          payload: {},
-        });
-        assert.equal(approveRes.statusCode, 200, approveRes.body);
-        assert.equal(approveRes.json().command.receipt_ref.mode, expectedMode);
+      // R3-P1-1 + R4-P2-6 (R8) + R4-P2-5 + R4-P1-2: A single turn in stop_at_human_gates chains
+      // TopicSeed -> SearchPlan -> SearchRun (deterministic routine steps) and stops at paid
+      // Build EvidenceMap with a pending proposal exposing requested_effects: ['provider_or_material_cost']!
+      const chainTurnRes = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
+        headers,
+        payload: { content_markdown: '推进工作流到下一个确认边界', autonomy_mode: 'stop_at_human_gates' },
+      });
+      assert.equal(chainTurnRes.statusCode, 201, chainTurnRes.body);
+      const paidProposalId = chainTurnRes.json().pending_proposal_id as string;
+      assert.ok(paidProposalId, 'Expected confirmation proposal when reaching paid build-evidence-map step');
+      const paidProposal = await wsRepo.findPendingProposalById(paidProposalId);
+      assert.equal(
+        (paidProposal?.payload.command_request as { expected_target_node_id?: string } | undefined)
+          ?.expected_target_node_id,
+        'topic-selection.v1a.build-evidence-map.v1',
+      );
+      assert.deepEqual(paidProposal?.payload.requested_effects, ['provider_or_material_cost']);
+
+      const completedModes = (await wsRepo.listCommandLedgersByWorkspace(workspace.id))
+        .filter((c) => c.claim_status === 'completed')
+        .map((c) => (c.receipt_ref as { mode?: string } | null)?.mode);
+      assert.ok(completedModes.includes('bootstrap_v1a_seed'));
+      assert.ok(completedModes.includes('v1a_create_search_plan'));
+      assert.ok(completedModes.includes('v1a_record_search_run'));
+
+      // R4-P1-2: Verify recorded SearchRun coverage matrix did NOT fabricate retrieval hits or satisfied coverage
+      const searchPlansRes = await app.inject({
+        method: 'GET',
+        url: `/topic-selection/v1a/title-cards/${workspace.title_card_id}/search-plans`,
+        headers,
+      });
+      assert.equal(searchPlansRes.statusCode, 200, searchPlansRes.body);
+      const latestPlanId = searchPlansRes.json().items[0].search_plan_id as string;
+      const matrixRes = await app.inject({
+        method: 'GET',
+        url: `/topic-selection/v1a/search-plans/${latestPlanId}/coverage-matrix`,
+        headers,
+      });
+      assert.equal(matrixRes.statusCode, 200, matrixRes.body);
+      const matrixRows = matrixRes.json().rows as Array<{
+        latest_observation?: { status?: string };
+        latest_assessment?: { verdict?: string; confidence?: number | null };
+        evidence_bindings?: Array<{ binding_kind?: string }>;
+      }>;
+      assert.ok(matrixRows.length > 0);
+      for (const row of matrixRows) {
+        assert.equal(row.latest_observation?.status, 'not_run');
+        assert.equal(row.latest_assessment?.verdict, 'missing');
+        assert.equal(row.latest_assessment?.confidence, null);
+        for (const binding of row.evidence_bindings ?? []) {
+          assert.equal(binding.binding_kind, 'seeded_resource');
+        }
       }
 
       // R3-P2-4: Research-rejected paper clamps new desktop turns to discuss_only AND rejects pre-existing proposals
@@ -1562,6 +1602,8 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       workflow_run_id: 'wf_zero_1',
       title_card_id: 'tc_zero',
       next_node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+      run_complete: false,
+      last_completed_node_id: null,
       recovery_frontier: null,
       nodes: [
         {
@@ -1574,15 +1616,18 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     const zeroSourceHash = sha256Text(
       stableStringify({
         mode: 'advance_run',
+        title_card_id: zeroState.title_card_id,
         workflow_run_id: zeroState.workflow_run_id,
         next_node_id: zeroState.next_node_id,
-        recovery_frontier: zeroState.recovery_frontier,
-        node_versions: zeroState.nodes.map((n) => ({
+        run_complete: zeroState.run_complete,
+        last_completed_node_id: zeroState.last_completed_node_id,
+        latest_attempts: zeroState.nodes.map((n) => ({
           node_id: n.node_id,
           attempt_count: n.attempt_count,
-          latest_trace_id: null,
-          latest_status: null,
-          latest_outcome: null,
+          latest_attempt_id: null,
+          latest_gate_status: null,
+          latest_route_decision: null,
+          n5_loopback_target: null,
         })),
       }),
     );
@@ -1629,5 +1674,531 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
         && 'errorCode' in err
         && (err as { errorCode: string }).errorCode === 'GATE_CONSTRAINT_FAILED',
     );
+  });
+
+  it('Round-4 fixes: dual-context read_context loop, v1c debate key lookup, projection accuracy, exact-approval exception, adoption lineage & replay, and unsettled interrupt slot protection', async () => {
+    const root = await makeTempDir('t158-r4-');
+    const wsDir = path.join(root, 'paper-r4');
+    const repoDir = path.join(root, 'fake-repo');
+    await fs.mkdir(path.join(wsDir, 'notes'), { recursive: true });
+    await fs.mkdir(repoDir, { recursive: true });
+    await fs.writeFile(path.join(wsDir, 'notes', 'draft.md'), '# Paper Draft\n\nSecret phrase: alpha-draft-42.\n', 'utf8');
+    await fs.writeFile(path.join(repoDir, 'AGENTS.md'), '# Repo Rules\n\nRule sentinel: repo-rule-99.\n', 'utf8');
+    await fs.writeFile(path.join(repoDir, '.env'), 'OPENAI_API_KEY=must-never-leak\n', 'utf8');
+
+    // 1. R4-P1-4: Guarded dual-context read_context loop reads both paper_workspace and product_repo, and blocks .env
+    let codexRounds = 0;
+    const seenPrompts: string[] = [];
+    const dualContextRunner: CodexWorkspaceCliRunner = {
+      async run(input) {
+        codexRounds += 1;
+        seenPrompts.push(input.prompt);
+        if (codexRounds === 1) {
+          return {
+            status: 'succeeded',
+            runner_version: 'codex-r4',
+            codex_home: '/tmp/codex',
+            thread_id: 'thr_ctx_1',
+            final_message: JSON.stringify({
+              assistant_markdown: '读取草稿中…',
+              proposed_action: {
+                kind: 'read_context',
+                summary: '读取论文草稿',
+                rel_path: 'notes/draft.md',
+                read_scope: 'paper_workspace',
+                content: null,
+                workflow_run_id: null,
+                retry_node_id: null,
+              },
+            }),
+            usage: null,
+            tool_calls: [],
+            trace_events: [],
+          };
+        }
+        if (codexRounds === 2) {
+          return {
+            status: 'succeeded',
+            runner_version: 'codex-r4',
+            codex_home: '/tmp/codex',
+            thread_id: 'thr_ctx_1',
+            final_message: JSON.stringify({
+              assistant_markdown: '读取仓库规则中…',
+              proposed_action: {
+                kind: 'read_context',
+                summary: '读取 AGENTS.md',
+                rel_path: 'AGENTS.md',
+                read_scope: 'product_repo',
+                content: null,
+                workflow_run_id: null,
+                retry_node_id: null,
+              },
+            }),
+            usage: null,
+            tool_calls: [],
+            trace_events: [],
+          };
+        }
+        if (codexRounds === 3) {
+          return {
+            status: 'succeeded',
+            runner_version: 'codex-r4',
+            codex_home: '/tmp/codex',
+            thread_id: 'thr_ctx_1',
+            final_message: JSON.stringify({
+              assistant_markdown: '尝试读取 .env',
+              proposed_action: {
+                kind: 'read_context',
+                summary: '读取 .env',
+                rel_path: '.env',
+                read_scope: 'product_repo',
+                content: null,
+                workflow_run_id: null,
+                retry_node_id: null,
+              },
+            }),
+            usage: null,
+            tool_calls: [],
+            trace_events: [],
+          };
+        }
+        return {
+          status: 'succeeded',
+          runner_version: 'codex-r4',
+          codex_home: '/tmp/codex',
+          thread_id: 'thr_ctx_1',
+          final_message: JSON.stringify({
+            assistant_markdown: '已同时核对工作区草稿与仓库规范。',
+            proposed_action: {
+              kind: 'none',
+              summary: '',
+              rel_path: null,
+              read_scope: null,
+              content: null,
+              workflow_run_id: null,
+              retry_node_id: null,
+            },
+          }),
+          usage: null,
+          tool_calls: [],
+          trace_events: [],
+        };
+      },
+    };
+    const ctxApp = buildApp({
+      backgroundWorkEnabled: false,
+      paperWorkspaceOperatorAdapter: new CodexWorkspaceOperatorAdapter({
+        codexCliRunner: dualContextRunner,
+        productRepoRoot: repoDir,
+      }),
+    });
+    const ctxControl = getBackendAppControl(ctxApp);
+    const ctxHeaders = { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: ctxControl.privilegedAuth.getToken() };
+    try {
+      const created = await ctxApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        headers: ctxHeaders,
+        payload: { display_title: '双上下文读取测试', workspace_dir: wsDir },
+      });
+      const { workspace, thread } = created.json();
+      const turn = await ctxApp.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
+        headers: ctxHeaders,
+        payload: { content_markdown: '帮我核对当前草稿和仓库规则', autonomy_mode: 'discuss_only' },
+      });
+      assert.equal(turn.statusCode, 201, turn.body);
+      assert.equal(codexRounds, 4);
+      const finalPrompt = seenPrompts[3]!;
+      assert.ok(finalPrompt.includes('alpha-draft-42'), 'Expected grounded paper_workspace excerpt');
+      assert.ok(finalPrompt.includes('repo-rule-99'), 'Expected grounded product_repo excerpt');
+      assert.ok(!finalPrompt.includes('must-never-leak'), '.env secrets must never be readable');
+      assert.ok(finalPrompt.includes('READ_DENIED_OR_UNAVAILABLE'));
+    } finally {
+      await ctxApp.close();
+    }
+
+    // 2. R4-P1-3: v1c bounded debate support resolved via native key advances to gate check
+    const snapshotId = 'pis_r4_1';
+    const expectedDebateKey = canonicalHash([
+      'v1c-n2-bounded-debate-v1',
+      snapshotId,
+      `v1c_promo_${snapshotId}`,
+      `v1c_support_${snapshotId}`,
+    ]);
+    const v1cOrchestrator = new PaperWorkspaceWorkflowOrchestratorService({
+      v1bTopicPackageRepo: {
+        async listPackagesByTitleCardId() {
+          return [{ topic_package_id: 'tp_1' }];
+        },
+        async findV1cInputBundleByPackageId() {
+          return { v1b_to_v1c_input_bundle_id: 'v1c_b_1', bundle_hash: 'a'.repeat(64) };
+        },
+      },
+      v1cPromotionGateRepo: {
+        async listGateChecksByTitleCardId() {
+          return [];
+        },
+        async findSupportBundleBySupportRunKey(key: string) {
+          if (key === expectedDebateKey) {
+            return {
+              promotion_decision_support: { promotion_decision_support_id: 'pds_debate_1' },
+              promotion_dossier: {},
+            };
+          }
+          return null;
+        },
+        async findLatestBundleByPromotionInputSnapshotId() {
+          return null;
+        },
+      },
+      v1cPromotionInputRepo: {
+        async findSnapshotByBundleId() {
+          return {
+            promotion_input_snapshot_id: snapshotId,
+            promotion_input_snapshot_hash: 'b'.repeat(64),
+            closure_status: 'ready_for_gate',
+          };
+        },
+      },
+    } as unknown as PaperWorkspaceWorkflowOrchestratorDeps);
+    const v1cNext = await v1cOrchestrator.resolveWorkflowAdvanceTarget(
+      { id: 'pw_v1c', title_card_id: 'tc_v1c', adopted_waiting_workflow_run_id: null },
+      null,
+    );
+    assert.equal(v1cNext?.expected_target_node_id, 'topic-selection.v1c.create-promotion-gate-check.v1');
+
+    // 3. R4-P2-1 & R4-P2-2: SearchPlan without SearchRun -> active (not done); older PromotionDecision does NOT suppress newer gate
+    const nowIso = new Date().toISOString();
+    const projSvc = new PaperWorkspaceProjectionService({
+      workspaceRepo: new InMemoryPaperWorkspaceRepository(),
+      searchResourceRepo: {
+        async listTopicSeedsByTitleCardId() {
+          return [{ topic_seed_id: 'seed_1' }];
+        },
+        async listSearchPlansByTitleCardId() {
+          return [{ search_plan_id: 'sp_1' }];
+        },
+        async findSearchRunBySearchPlanId() {
+          return null;
+        },
+      } as never,
+      v1cGateRepo: {
+        async listGateChecksByTitleCardId() {
+          return [
+            {
+              promotion_gate_check_id: 'gate_new',
+              promotion_input_snapshot_id: 'snap_new',
+              promotion_input_snapshot_hash: 'd'.repeat(64),
+              disposition: 'eligible',
+              promote_allowed: true,
+              workflow_run_id: null,
+            },
+            {
+              promotion_gate_check_id: 'gate_old',
+              promotion_input_snapshot_id: 'snap_old',
+              promotion_input_snapshot_hash: 'e'.repeat(64),
+              disposition: 'eligible',
+              promote_allowed: true,
+              workflow_run_id: null,
+            },
+          ];
+        },
+      } as never,
+      v1cDecisionRepo: {
+        async listPromotionDecisionsByTitleCardId() {
+          return [
+            {
+              promotion_decision_id: 'dec_old',
+              promotion_gate_check_id: 'gate_old',
+              decision: 'park',
+            },
+          ];
+        },
+      } as never,
+    });
+    const proj = await projSvc.projectWorkspace({
+      id: 'pw_proj_r4',
+      display_title: 'Projection Accuracy Test',
+      workspace_dir: '/tmp/pw-proj-r4',
+      shelf_status: 'active',
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_proj_r4',
+      literature_topic_id: null,
+      accepted_bridge_id: null,
+      paper_project_id: null,
+      implementation_project_id: null,
+      adopted_waiting_workflow_run_id: null,
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      last_active_thread_id: null,
+      archived_at: null,
+      created_at: nowIso,
+      updated_at: nowIso,
+    });
+    const tsPhase = proj.phases.find((p) => p.key === 'topic_selection')!;
+    const searchLeaf = tsPhase.steps
+      .flatMap((s) => s.leaves)
+      .find((l) => l.key === 'ts_search_plan_run')!;
+    assert.equal(searchLeaf.status, 'active'); // SearchPlan alone must NOT mark search run done!
+    assert.equal(proj.active_gate.gate_kind, 'promotion');
+    assert.equal(proj.active_gate.promotion_gate_check_id, 'gate_new');
+
+    // 4. R4-P2-5: Exact-approval exception permits CONFIRMATION_REQUIRED_EFFECT alone when explicitly approved
+    const exactRepo = new InMemoryPaperWorkspaceRepository();
+    let seenProposedEffects: string[] = [];
+    const exactApp = buildApp({
+      backgroundWorkEnabled: false,
+      paperWorkspaceRepository: exactRepo,
+      evaluateContinuationEnvelope: async ({ proposedEffects }) => {
+        seenProposedEffects = proposedEffects ?? [];
+        return { decision: 'stop_for_human', blockers: ['CONFIRMATION_REQUIRED_EFFECT'] };
+      },
+    });
+    const exactControl = getBackendAppControl(exactApp);
+    try {
+      const created = await exactApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        payload: { display_title: 'Exact Approval Test', workspace_dir: path.join(root, 'paper-exact') },
+      });
+      const { workspace, thread } = created.json();
+      const run = await exactRepo.createOperatorRun({
+        id: 'run_exact_1',
+        workspace_id: workspace.id,
+        thread_id: thread.id,
+        origin_channel: 'desktop_privileged',
+        provider: 'codex',
+        run_status: 'waiting_human',
+        now: nowIso,
+      });
+      const prop = await exactRepo.createPendingProposal({
+        id: 'prop_exact_1',
+        workspace_id: workspace.id,
+        thread_id: thread.id,
+        operator_run_id: run.id,
+        proposal_kind: 'domain_action_confirm',
+        command_class: 'workflow_continuing',
+        target_action_scope: 'topic_selection.advance_single_step',
+        payload: {
+          summary: 'Build EvidenceMap',
+          requested_effects: ['provider_or_material_cost'],
+          command_request: {
+            workflow_run_id: 'v1a_emap:sr_1',
+            expected_target_node_id: 'topic-selection.v1a.build-evidence-map.v1',
+            expected_source_hash: 'f'.repeat(64),
+            max_steps: 1,
+          },
+        },
+        source_hash: 'f'.repeat(64),
+        now: nowIso,
+      });
+      // Approval passes continuation envelope via exact-approval exception (only fails downstream at missing SearchRun -> 409 PROPOSAL_STALE, NOT GATE_CONSTRAINT_FAILED!)
+      const res = await exactApp.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/proposals/${prop.id}/approve`,
+        headers: { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: exactControl.privilegedAuth.getToken() },
+        payload: {},
+      });
+      assert.deepEqual(seenProposedEffects, ['provider_or_material_cost']);
+      assert.equal(res.json().error?.code, 'PROPOSAL_STALE');
+    } finally {
+      await exactApp.close();
+    }
+
+    // 5. R4-P2-7 & R4-P2-8: Adopt resolves existing literature topic lineage, leaves unresolved scope null, and preserves multi-run choices on replay
+    const adoptApp = buildApp({ backgroundWorkEnabled: false });
+    const adoptControl = getBackendAppControl(adoptApp);
+    const adoptHeaders = { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: adoptControl.privilegedAuth.getToken() };
+    try {
+      // TitleCard A with existing literature topic in basket
+      const tcA = (
+        await adoptApp.inject({
+          method: 'POST',
+          url: '/title-cards',
+          headers: adoptHeaders,
+          payload: { working_title: 'Adopt Lineage Paper', brief: 'Has existing literature topic.' },
+        })
+      ).json().title_card_id as string;
+      await adoptApp.inject({
+        method: 'POST',
+        url: '/topics/settings',
+        headers: adoptHeaders,
+        payload: { topic_id: 'TOPIC-LEGACY-42', name: 'Legacy Topic 42', is_active: true },
+      });
+      const impLit = (
+        await adoptApp.inject({
+          method: 'POST',
+          url: '/literature/collections/import',
+          headers: adoptHeaders,
+          payload: {
+            items: [
+              {
+                provider: 'manual',
+                external_id: 'adopt-lit-1',
+                title: 'Legacy Scoped Paper',
+                authors: ['Bob'],
+                year: 2024,
+                source_url: 'https://example.org/adopt-1',
+                rights_class: 'OA',
+              },
+            ],
+            skip_auto_advance: true,
+          },
+        })
+      ).json().results[0].literature_id as string;
+      const scopeRes = await adoptApp.inject({
+        method: 'POST',
+        url: '/topics/TOPIC-LEGACY-42/literature-scope',
+        headers: adoptHeaders,
+        payload: {
+          actions: [{ literature_id: impLit, scope_status: 'in_scope' }],
+        },
+      });
+      assert.equal(scopeRes.statusCode, 200, scopeRes.body);
+      const basketAttach = await adoptApp.inject({
+        method: 'PATCH',
+        url: `/title-cards/${tcA}/evidence-basket`,
+        headers: adoptHeaders,
+        payload: { add_literature_ids: [impLit] },
+      });
+      assert.equal(basketAttach.statusCode, 200, basketAttach.body);
+      const adoptedA = await adoptApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces/adopt',
+        headers: adoptHeaders,
+        payload: { title_card_id: tcA, workspace_dir: path.join(root, 'adopt-a') },
+      });
+      assert.equal(adoptedA.statusCode, 201, adoptedA.body);
+      assert.equal(adoptedA.json().workspace.literature_topic_id, 'TOPIC-LEGACY-42');
+
+      // TitleCard B with NO topic lineage -> leaves literature_topic_id null (never fabricates TOPIC-xxxx!)
+      const tcB = (
+        await adoptApp.inject({
+          method: 'POST',
+          url: '/title-cards',
+          headers: adoptHeaders,
+          payload: { working_title: 'Unbound Legacy Paper', brief: 'No topic lineage.' },
+        })
+      ).json().title_card_id as string;
+      const adoptedB = await adoptApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces/adopt',
+        headers: adoptHeaders,
+        payload: { title_card_id: tcB, workspace_dir: path.join(root, 'adopt-b') },
+      });
+      assert.equal(adoptedB.statusCode, 201, adoptedB.body);
+      assert.equal(adoptedB.json().workspace.literature_topic_id, null);
+    } finally {
+      await adoptApp.close();
+    }
+
+    // R4-P2-8: Reopening adopt on an already-adopted workspace with multiple waiting v1b runs still returns disambiguation choices!
+    const replayRepo = new InMemoryPaperWorkspaceRepository();
+    const replayIntakeStub = {
+      async listIntakeSnapshotsByTitleCardId() {
+        return [
+          { v1b_intake_snapshot_id: 's1', v1b_input_bundle_id: 'b1', workflow_run_id: 'wf_replay_1' },
+          { v1b_intake_snapshot_id: 's2', v1b_input_bundle_id: 'b2', workflow_run_id: 'wf_replay_2' },
+        ];
+      },
+      async listResearchConstraintProfilesByBundleId() {
+        return [];
+      },
+      async findReadinessAssessmentBySnapshotAndProfile() {
+        return null;
+      },
+    };
+    const replayProj = new PaperWorkspaceProjectionService({
+      workspaceRepo: replayRepo,
+      v1bIntakeRepo: replayIntakeStub as never,
+    });
+    const replayService = new PaperWorkspaceService({
+      workspaceRepo: replayRepo,
+      projectionService: replayProj,
+      v1bIntakeRepo: replayIntakeStub as never,
+    });
+    const firstAdopt = await replayService.adoptWorkspace({
+      title_card_id: 'tc_replay_multi',
+      workspace_dir: path.join(root, 'adopt-replay'),
+    });
+    assert.equal(firstAdopt.adopted_existing, false);
+    assert.equal(firstAdopt.waiting_run_disambiguation_required, true);
+    assert.deepEqual(firstAdopt.candidate_waiting_workflow_run_ids.sort(), ['wf_replay_1', 'wf_replay_2']);
+
+    const secondAdopt = await replayService.adoptWorkspace({
+      title_card_id: 'tc_replay_multi',
+      workspace_dir: path.join(root, 'adopt-replay'),
+    });
+    assert.equal(secondAdopt.adopted_existing, true);
+    assert.equal(secondAdopt.waiting_run_disambiguation_required, true);
+    assert.deepEqual(secondAdopt.candidate_waiting_workflow_run_ids.sort(), ['wf_replay_1', 'wf_replay_2']);
+
+    // 6. R4-P2-9: Unsettled interrupt (> 1.5s) returns stop_confirmed: false and keeps thread occupied until settled
+    let releaseHungTurn: () => void = () => {};
+    const hungTurnGate = new Promise<void>((resolve) => {
+      releaseHungTurn = resolve;
+    });
+    const hungRunner: CodexWorkspaceCliRunner = {
+      async run() {
+        await hungTurnGate;
+        throw new Error('Settled after interrupt');
+      },
+    };
+    const hungApp = buildApp({
+      backgroundWorkEnabled: false,
+      paperWorkspaceOperatorAdapter: new CodexWorkspaceOperatorAdapter({ codexCliRunner: hungRunner }),
+    });
+    const hungControl = getBackendAppControl(hungApp);
+    const hungHeaders = { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: hungControl.privilegedAuth.getToken() };
+    try {
+      const created = await hungApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        headers: hungHeaders,
+        payload: { display_title: 'Unsettled Interrupt Test', workspace_dir: path.join(root, 'paper-hung') },
+      });
+      const { workspace, thread } = created.json();
+      const pendingTurnPromise = hungApp.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
+        headers: hungHeaders,
+        payload: { content_markdown: 'Slow turn', autonomy_mode: 'discuss_only' },
+      });
+      // Give the turn a moment to claim the active run slot
+      await new Promise((r) => setTimeout(r, 40));
+
+      const interruptRes = await hungApp.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/interrupt`,
+        headers: hungHeaders,
+      });
+      assert.equal(interruptRes.statusCode, 200, interruptRes.body);
+      assert.equal(interruptRes.json().stop_confirmed, false);
+
+      // While still unsettled, starting a second turn on the same thread MUST be rejected with 409!
+      const secondTurnRes = await hungApp.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
+        headers: hungHeaders,
+        payload: { content_markdown: 'Should be blocked while stopping', autonomy_mode: 'discuss_only' },
+      });
+      assert.equal(secondTurnRes.statusCode, 409, secondTurnRes.body);
+
+      // Release hung turn -> slot settles and clears cleanly!
+      releaseHungTurn?.();
+      await pendingTurnPromise;
+      const snapAfter = await hungApp.inject({
+        method: 'GET',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/snapshot`,
+        headers: hungHeaders,
+      });
+      assert.equal(snapAfter.json().thread.thread_status, 'idle');
+      assert.equal(snapAfter.json().active_run, null);
+    } finally {
+      releaseHungTurn?.();
+      await hungApp.close();
+    }
   });
 });

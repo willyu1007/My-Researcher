@@ -75,10 +75,11 @@ export function WorkspaceLiteratureView({
       && activeTargetRef.current.scope === reqScope
       && activeTargetRef.current.debouncedQuery === reqQuery;
 
-    // Clear stale rows/basket immediately when switching target to prevent cross-paper leakage
+    // Clear stale rows/basket/pagination state immediately when switching target to prevent cross-paper leakage
     setItems([]);
     setGlobalTotalCount(0);
     setBasketIds(new Set());
+    setLoadingMore(false);
     setLoading(true);
     setError(null);
     try {

@@ -429,6 +429,19 @@ export interface ReconcileWorkspaceCommandRequest {
   receipt_ref?: Record<string, unknown> | null;
 }
 
+export const NATIVE_CODEX_CLAIM_DISPOSITIONS = [
+  'allow_retry',
+  'mark_completed',
+  'mark_failed_terminal',
+] as const;
+
+export type NativeCodexClaimDisposition = (typeof NATIVE_CODEX_CLAIM_DISPOSITIONS)[number];
+
+export interface ReconcileNativeCodexClaimRequest {
+  disposition: NativeCodexClaimDisposition;
+  rationale: string;
+}
+
 export interface ApproveProposalRequest {
   rationale?: string;
   confirmed_by_actor_id?: string;

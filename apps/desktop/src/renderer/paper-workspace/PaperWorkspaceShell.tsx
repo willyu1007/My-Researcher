@@ -4,6 +4,7 @@ import type {
   PaperWorkspaceListItem,
   PaperWorkspaceMaterialDiffResponse,
   PaperWorkspaceMaterialEntry,
+  PaperWorkspaceOrchestratorTraceStep,
   PaperWorkspaceProjection,
   PaperWorkspaceProvider,
   PaperWorkspaceThreadSnapshot,
@@ -93,13 +94,16 @@ export function PaperWorkspaceShell({
   const [loadingDiff, setLoadingDiff] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
-  // Composer state (drafts strictly scoped per workspace+thread to avoid cross-paper leakage)
+  // Composer state (drafts & in-flight/stopping flags strictly scoped per workspace+thread)
   const [composerDrafts, setComposerDrafts] = useState<Record<string, string>>({});
   const [provider, setProvider] = useState<PaperWorkspaceProvider>('codex');
   const [autonomyMode, setAutonomyMode] = useState<PaperWorkspaceAutonomyMode>(
     desktopWriteReady ? 'stop_at_human_gates' : 'discuss_only',
   );
-  const [sendingTurn, setSendingTurn] = useState(false);
+  const [sendingByThread, setSendingByThread] = useState<Record<string, boolean>>({});
+  const [stoppingByThread, setStoppingByThread] = useState<Record<string, boolean>>({});
+  const [liveUserMessages, setLiveUserMessages] = useState<Array<{ id: string; content_markdown: string }>>([]);
+  const [liveTraceSteps, setLiveTraceSteps] = useState<PaperWorkspaceOrchestratorTraceStep[]>([]);
   const [streamingText, setStreamingText] = useState('');
 
   // Modals
@@ -192,10 +196,18 @@ export function PaperWorkspaceShell({
           setStreamingText(
             snap.active_run?.run_status === 'running' ? snap.active_run.partial_assistant_text : '',
           );
+          setLiveUserMessages([]);
+          setLiveTraceSteps(
+            snap.active_run?.run_status === 'running'
+              ? (snap.active_run.orchestrator_trace ?? [])
+              : [],
+          );
         } else {
           setSnapshot(null);
           lastAppliedSeqRef.current = 0;
           setStreamingText('');
+          setLiveUserMessages([]);
+          setLiveTraceSteps([]);
         }
       } catch (err) {
         if (!isCurrentTarget()) {
@@ -219,6 +231,8 @@ export function PaperWorkspaceShell({
     setMaterials([]);
     setSelectedDiff(null);
     setStreamingText('');
+    setLiveUserMessages([]);
+    setLiveTraceSteps([]);
     setBannerError(null);
     void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
   }, [selectedWorkspaceId, selectedThreadId, refreshActiveWorkspaceDetails]);
@@ -237,6 +251,7 @@ export function PaperWorkspaceShell({
 
     const subscribedWsId = selectedWorkspaceId;
     const subscribedThreadId = selectedThreadId;
+    const subscribedThreadKey = `${subscribedWsId}:${subscribedThreadId}`;
     const afterSeq = snapshot.snapshot_seq;
     lastAppliedSeqRef.current = Math.max(lastAppliedSeqRef.current, afterSeq);
     const handleEvent = (eventType: string, data: unknown) => {
@@ -260,9 +275,29 @@ export function PaperWorkspaceShell({
         }
         lastAppliedSeqRef.current = seq;
       }
-      if (eventType === 'assistant_delta' && data && typeof data === 'object') {
-        const payload = (data as { payload?: { delta?: string } }).payload;
-        if (typeof payload?.delta === 'string') {
+      const payload =
+        data && typeof data === 'object'
+          ? ((data as { payload?: Record<string, unknown> }).payload ?? {})
+          : {};
+      if (eventType === 'user_message_committed') {
+        const msgId = typeof payload.message_id === 'string' ? payload.message_id : `live_${Date.now()}`;
+        const contentMd = typeof payload.content_markdown === 'string' ? payload.content_markdown : '';
+        if (contentMd) {
+          setLiveUserMessages((prev) =>
+            prev.some((m) => m.id === msgId) ? prev : [...prev, { id: msgId, content_markdown: contentMd }],
+          );
+        }
+      } else if (eventType === 'trace_step') {
+        const step = payload.step as PaperWorkspaceOrchestratorTraceStep | undefined;
+        if (step && typeof step.id === 'string' && typeof step.label === 'string') {
+          setLiveTraceSteps((prev) =>
+            prev.some((s) => s.id === step.id) ? prev : [...prev, step],
+          );
+        }
+      } else if (eventType === 'turn_interrupt_requested') {
+        setStoppingByThread((prev) => ({ ...prev, [subscribedThreadKey]: true }));
+      } else if (eventType === 'assistant_delta') {
+        if (typeof payload.delta === 'string') {
           setStreamingText((prev) => prev + payload.delta);
         }
       } else if (
@@ -275,6 +310,14 @@ export function PaperWorkspaceShell({
         || eventType === 'workspace_file_written'
       ) {
         setStreamingText('');
+        setLiveUserMessages([]);
+        setLiveTraceSteps([]);
+        setStoppingByThread((prev) => {
+          if (!prev[subscribedThreadKey]) return prev;
+          const next = { ...prev };
+          delete next[subscribedThreadKey];
+          return next;
+        });
         void refreshActiveWorkspaceDetails(subscribedWsId, subscribedThreadId);
         void refreshWorkspaceList();
       }
@@ -292,6 +335,9 @@ export function PaperWorkspaceShell({
       const es = new EventSource(url);
       const eventTypes = [
         'reset_required',
+        'user_message_committed',
+        'trace_step',
+        'turn_interrupt_requested',
         'assistant_delta',
         'turn_completed',
         'turn_failed',
@@ -323,34 +369,34 @@ export function PaperWorkspaceShell({
     refreshWorkspaceList,
   ]);
 
-  // Auto-scroll chat stream when new messages arrive
+  // Auto-scroll chat stream when new messages or live trace steps arrive
   useEffect(() => {
     const el = chatScrollRef.current;
     if (el) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [snapshot?.messages.length, streamingText]);
+  }, [snapshot?.messages.length, liveUserMessages.length, liveTraceSteps.length, streamingText]);
 
   const handleSendTurn = async () => {
     const text = composerText.trim();
     const targetWsId = selectedWorkspaceId;
     const targetThId = selectedThreadId;
+    if (!targetWsId || !targetThId) return;
+    const submittedDraftKey = `${targetWsId}:${targetThId}`;
     if (
       !text
-      || !targetWsId
-      || !targetThId
-      || sendingTurn
+      || sendingByThread[submittedDraftKey]
+      || stoppingByThread[submittedDraftKey]
       || !snapshot
       || snapshot.workspace.id !== targetWsId
       || snapshot.thread.id !== targetThId
     ) {
       return;
     }
-    const submittedDraftKey = `${targetWsId}:${targetThId}`;
     const effectiveMode: PaperWorkspaceAutonomyMode = desktopWriteReady
       ? autonomyMode
       : 'discuss_only';
-    setSendingTurn(true);
+    setSendingByThread((prev) => ({ ...prev, [submittedDraftKey]: true }));
     setBannerError(null);
     setComposerDrafts((prev) => ({ ...prev, [submittedDraftKey]: '' }));
     setStreamingText('');
@@ -368,6 +414,10 @@ export function PaperWorkspaceShell({
       }
       await refreshWorkspaceList();
     } catch (err) {
+      // Restore draft on pre-admission failure without overwriting newer typing
+      setComposerDrafts((prev) =>
+        prev[submittedDraftKey]?.trim() ? prev : { ...prev, [submittedDraftKey]: text },
+      );
       if (
         selectedWorkspaceIdRef.current === targetWsId
         && selectedThreadIdRef.current === targetThId
@@ -375,7 +425,11 @@ export function PaperWorkspaceShell({
         setBannerError(err instanceof Error ? err.message : String(err));
       }
     } finally {
-      setSendingTurn(false);
+      setSendingByThread((prev) => {
+        const next = { ...prev };
+        delete next[submittedDraftKey];
+        return next;
+      });
     }
   };
 
@@ -383,8 +437,17 @@ export function PaperWorkspaceShell({
     const targetWsId = selectedWorkspaceId;
     const targetThId = selectedThreadId;
     if (!targetWsId || !targetThId) return;
+    const targetKey = `${targetWsId}:${targetThId}`;
+    setStoppingByThread((prev) => ({ ...prev, [targetKey]: true }));
     try {
-      await paperWorkspaceApi.interruptThread(targetWsId, targetThId);
+      const res = await paperWorkspaceApi.interruptThread(targetWsId, targetThId);
+      if (res.stop_confirmed) {
+        setStoppingByThread((prev) => {
+          const next = { ...prev };
+          delete next[targetKey];
+          return next;
+        });
+      }
       if (
         selectedWorkspaceIdRef.current === targetWsId
         && selectedThreadIdRef.current === targetThId
@@ -392,6 +455,11 @@ export function PaperWorkspaceShell({
         await refreshActiveWorkspaceDetails(targetWsId, targetThId);
       }
     } catch (err) {
+      setStoppingByThread((prev) => {
+        const next = { ...prev };
+        delete next[targetKey];
+        return next;
+      });
       if (
         selectedWorkspaceIdRef.current === targetWsId
         && selectedThreadIdRef.current === targetThId
@@ -444,7 +512,14 @@ export function PaperWorkspaceShell({
     }
   };
 
-  const isRunning = sendingTurn || snapshot?.active_run?.run_status === 'running';
+  const isCurrentSending = Boolean(activeDraftKey && sendingByThread[activeDraftKey]);
+  const isCurrentStopping = Boolean(activeDraftKey && stoppingByThread[activeDraftKey]);
+  const isRunning =
+    isCurrentSending
+    || isCurrentStopping
+    || (snapshot?.workspace.id === selectedWorkspaceId
+      && snapshot?.thread.id === selectedThreadId
+      && snapshot?.active_run?.run_status === 'running');
 
   return (
     <div className="pw-shell" data-platform={platform}>
@@ -624,7 +699,9 @@ export function PaperWorkspaceShell({
           <div className="pw-canvas-wrap">
             <div className="pw-chat-scroll pw-scroll" ref={chatScrollRef}>
               <div className="pw-chat-inner">
-                {snapshot?.messages.length === 0 && !streamingText && (
+                {snapshot?.messages.length === 0
+                  && liveUserMessages.length === 0
+                  && !streamingText && (
                   <div className="pw-assistant-turn">
                     <div className="pw-assistant-body">
                       已进入论文「<strong>{activeWorkspace.display_title}</strong>」的研究会话。你可以直接描述当前研究想法、让我比较候选问题，或起草工作区材料文件。
@@ -661,9 +738,34 @@ export function PaperWorkspaceShell({
                   ),
                 )}
 
-                {streamingText && (
+                {liveUserMessages
+                  .filter((live) => !snapshot?.messages.some((m) => m.id === live.id))
+                  .map((live) => (
+                    <div className="pw-user-row" key={live.id}>
+                      <div className="pw-user-message">{live.content_markdown}</div>
+                    </div>
+                  ))}
+
+                {(liveTraceSteps.length > 0 || streamingText) && (
                   <section className="pw-assistant-turn" aria-live="polite">
-                    <div className="pw-assistant-body">{renderAssistantMarkdown(streamingText)}</div>
+                    {liveTraceSteps.length > 0 && (
+                      <details className="pw-trace-fold" open>
+                        <summary>
+                          <span>正在推进（已记录 {liveTraceSteps.length} 步）▸</span>
+                        </summary>
+                        <div className="pw-trace-body">
+                          {liveTraceSteps.map((step) => (
+                            <div className="pw-trace-line" key={step.id}>
+                              <span>{step.label}</span>
+                              <span>{step.detail ?? ''}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </details>
+                    )}
+                    {streamingText && (
+                      <div className="pw-assistant-body">{renderAssistantMarkdown(streamingText)}</div>
+                    )}
                   </section>
                 )}
 
@@ -699,7 +801,12 @@ export function PaperWorkspaceShell({
                   value={composerText}
                   onChange={(e) => updateComposerText(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
+                    if (
+                      e.key === 'Enter'
+                      && !e.shiftKey
+                      && !e.nativeEvent.isComposing
+                      && e.keyCode !== 229
+                    ) {
                       e.preventDefault();
                       void handleSendTurn();
                     }
@@ -741,9 +848,10 @@ export function PaperWorkspaceShell({
                       <button
                         type="button"
                         className="pw-btn danger"
+                        disabled={isCurrentStopping}
                         onClick={() => void handleInterrupt()}
                       >
-                        停止本轮
+                        {isCurrentStopping ? '正在停止…' : '停止本轮'}
                       </button>
                     ) : (
                       <button

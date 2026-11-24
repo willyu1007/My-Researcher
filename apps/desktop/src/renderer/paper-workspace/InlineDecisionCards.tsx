@@ -1204,6 +1204,19 @@ export function InlineDecisionCards({
               <p className="pw-decision-sub">
                 {String(proposal.payload.summary ?? '此操作经你确认后才会落盘执行，并记录可核验的基线 Diff。')}
               </p>
+              {Array.isArray(proposal.payload.requested_effects)
+                && proposal.payload.requested_effects.length > 0 && (
+                  <p className="pw-decision-sub">
+                    涉及效果：
+                    {proposal.payload.requested_effects
+                      .map((eff) =>
+                        eff === 'provider_or_material_cost'
+                          ? '外部模型调用（provider_or_material_cost）'
+                          : String(eff),
+                      )
+                      .join('、')}
+                  </p>
+                )}
             </div>
             <span className="pw-status-chip warm">待确认</span>
           </div>
