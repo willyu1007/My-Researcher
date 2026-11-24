@@ -65,6 +65,8 @@ export interface TopicProfileCreator {
 export interface WorkspacePathGuard {
   assertWorkspaceDirAllowed(workspaceDir: string): Promise<string>;
   readWorkspaceFileSafe(workspaceDir: string, relPath: string): Promise<Buffer>;
+  reserveWorkspaceDir?(ownerId: string, workspaceDir: string): Promise<void>;
+  releaseWorkspaceDir?(ownerId: string): Promise<void>;
 }
 
 export interface PaperWorkspaceServiceDeps {
@@ -200,59 +202,79 @@ export class PaperWorkspaceService {
     const generatedTopicId = `TOPIC-${workspaceId.slice(3, 11).toUpperCase()}`;
     const generatedTitleCardId = `tc_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
-    const { workspace, thread } = await this.deps.workspaceRepo.createWorkspaceWithInitialThread(
-      {
-        id: workspaceId,
-        display_title: displayTitle,
-        workspace_dir: workspaceDir,
-        shelf_status: 'active',
-        lineage_kind: 'topic_card',
-        title_card_id: null,
-        literature_topic_id: explicitTopicId,
-        default_provider: defaultProvider,
-        default_autonomy_mode: defaultAutonomyMode,
-        last_active_thread_id: threadId,
-        now,
-      },
-      {
-        id: threadId,
-        workspace_id: workspaceId,
-        title: input.initial_thread_title?.trim() || '研究方向与问题收敛',
-        provider: defaultProvider,
-        autonomy_mode: defaultAutonomyMode,
-        now,
-      },
-      {
-        create_title_card: this.deps.titleCardManager
-          ? {
-              id: generatedTitleCardId,
-              working_title: displayTitle,
-              brief,
-              status: 'active',
-              fallbackCreate: () =>
-                this.deps.titleCardManager!.createTitleCard({
-                  working_title: displayTitle,
-                  brief,
-                  status: 'active',
-                }),
-            }
-          : undefined,
-        create_topic_profile:
-          !explicitTopicId && this.deps.topicProfileCreator
+    // R9-P1-1: Reserve workspace directory in the shared cross-process filesystem protocol
+    // BEFORE DB insertion so two local backends on separate PostgreSQL databases cannot
+    // register overlapping workspace directories.
+    let dirReserved = false;
+    if (this.deps.pathGuard?.reserveWorkspaceDir) {
+      await this.deps.pathGuard.reserveWorkspaceDir(workspaceId, workspaceDir);
+      dirReserved = true;
+    }
+
+    let workspace: PaperWorkspaceRecord;
+    let thread: PaperWorkspaceThreadRecord;
+    try {
+      const created = await this.deps.workspaceRepo.createWorkspaceWithInitialThread(
+        {
+          id: workspaceId,
+          display_title: displayTitle,
+          workspace_dir: workspaceDir,
+          shelf_status: 'active',
+          lineage_kind: 'topic_card',
+          title_card_id: null,
+          literature_topic_id: explicitTopicId,
+          default_provider: defaultProvider,
+          default_autonomy_mode: defaultAutonomyMode,
+          last_active_thread_id: threadId,
+          now,
+        },
+        {
+          id: threadId,
+          workspace_id: workspaceId,
+          title: input.initial_thread_title?.trim() || '研究方向与问题收敛',
+          provider: defaultProvider,
+          autonomy_mode: defaultAutonomyMode,
+          now,
+        },
+        {
+          create_title_card: this.deps.titleCardManager
             ? {
-                id: generatedTopicId,
-                name: displayTitle,
+                id: generatedTitleCardId,
+                working_title: displayTitle,
+                brief,
+                status: 'active',
                 fallbackCreate: () =>
-                  this.deps.topicProfileCreator!.createTopicProfile({
-                    topic_id: generatedTopicId,
-                    name: displayTitle,
-                    is_active: true,
-                    initial_pull_pending: false,
+                  this.deps.titleCardManager!.createTitleCard({
+                    working_title: displayTitle,
+                    brief,
+                    status: 'active',
                   }),
               }
             : undefined,
-      },
-    );
+          create_topic_profile:
+            !explicitTopicId && this.deps.topicProfileCreator
+              ? {
+                  id: generatedTopicId,
+                  name: displayTitle,
+                  fallbackCreate: () =>
+                    this.deps.topicProfileCreator!.createTopicProfile({
+                      topic_id: generatedTopicId,
+                      name: displayTitle,
+                      is_active: true,
+                      initial_pull_pending: false,
+                    }),
+                }
+              : undefined,
+        },
+      );
+      workspace = created.workspace;
+      thread = created.thread;
+    } catch (err) {
+      if (dirReserved) {
+        await this.deps.pathGuard?.releaseWorkspaceDir?.(workspaceId).catch(() => {});
+      }
+      throw err;
+    }
 
     const projection = await this.deps.projectionService.projectWorkspace(workspace);
     return { workspace, thread, projection };
@@ -375,7 +397,25 @@ export class PaperWorkspaceService {
         throw new AppError(404, 'NOT_FOUND', `PaperProject "${input.paper_project_id}" not found.`);
       }
       if (project) {
-        titleCardId = project.titleCardId || titleCardId;
+        // R9-P2-4: Verify whether a directly created legacy PaperProject's titleCardId actually
+        // exists as a TitleCard row; leave unbound (null) on confirmed 404, while propagating
+        // transient lookup errors so rename/park never fail later with spurious 503s.
+        if (project.titleCardId) {
+          if (this.deps.titleCardManager) {
+            try {
+              await this.deps.titleCardManager.getTitleCard(project.titleCardId);
+              titleCardId = project.titleCardId;
+            } catch (err) {
+              if (err instanceof AppError && err.statusCode === 404) {
+                titleCardId = null;
+              } else {
+                throw err;
+              }
+            }
+          } else {
+            titleCardId = project.titleCardId;
+          }
+        }
         if (!displayTitle) displayTitle = project.title;
       }
       if (!displayTitle) {
@@ -430,33 +470,51 @@ export class PaperWorkspaceService {
       input.literature_topic_id?.trim()
       || (await this.resolveExistingLiteratureTopicId(titleCardId, displayTitle));
 
-    const { workspace, thread } = await this.deps.workspaceRepo.createWorkspaceWithInitialThread(
-      {
-        id: workspaceId,
-        display_title: displayTitle,
-        workspace_dir: workspaceDir,
-        shelf_status: shelfStatus,
-        lineage_kind: lineageKind,
-        title_card_id: titleCardId,
-        literature_topic_id: resolvedTopicId,
-        accepted_bridge_id: acceptedBridgeId,
-        paper_project_id: paperProjectId,
-        implementation_project_id: implementationProjectId,
-        adopted_waiting_workflow_run_id: adoptedWaitingWorkflowRunId,
-        default_provider: defaultProvider,
-        default_autonomy_mode: defaultAutonomyMode,
-        last_active_thread_id: threadId,
-        now,
-      },
-      {
-        id: threadId,
-        workspace_id: workspaceId,
-        title: '主研究会话',
-        provider: defaultProvider,
-        autonomy_mode: defaultAutonomyMode,
-        now,
-      },
-    );
+    // R9-P1-1: Reserve workspace directory in the shared filesystem protocol on adoption too
+    let dirReserved = false;
+    if (this.deps.pathGuard?.reserveWorkspaceDir) {
+      await this.deps.pathGuard.reserveWorkspaceDir(workspaceId, workspaceDir);
+      dirReserved = true;
+    }
+
+    let workspace: PaperWorkspaceRecord;
+    let thread: PaperWorkspaceThreadRecord;
+    try {
+      const created = await this.deps.workspaceRepo.createWorkspaceWithInitialThread(
+        {
+          id: workspaceId,
+          display_title: displayTitle,
+          workspace_dir: workspaceDir,
+          shelf_status: shelfStatus,
+          lineage_kind: lineageKind,
+          title_card_id: titleCardId,
+          literature_topic_id: resolvedTopicId,
+          accepted_bridge_id: acceptedBridgeId,
+          paper_project_id: paperProjectId,
+          implementation_project_id: implementationProjectId,
+          adopted_waiting_workflow_run_id: adoptedWaitingWorkflowRunId,
+          default_provider: defaultProvider,
+          default_autonomy_mode: defaultAutonomyMode,
+          last_active_thread_id: threadId,
+          now,
+        },
+        {
+          id: threadId,
+          workspace_id: workspaceId,
+          title: '主研究会话',
+          provider: defaultProvider,
+          autonomy_mode: defaultAutonomyMode,
+          now,
+        },
+      );
+      workspace = created.workspace;
+      thread = created.thread;
+    } catch (err) {
+      if (dirReserved) {
+        await this.deps.pathGuard?.releaseWorkspaceDir?.(workspaceId).catch(() => {});
+      }
+      throw err;
+    }
 
     const projection = await this.deps.projectionService.projectWorkspace(workspace);
     return {
@@ -478,11 +536,58 @@ export class PaperWorkspaceService {
     ]);
     for (const intake of intakes) {
       if (!intake.workflow_run_id) continue;
-      const profiles = await this.deps.v1bIntakeRepo
-        ?.listResearchConstraintProfilesByBundleId(intake.v1b_input_bundle_id)
-        .catch(() => []) ?? [];
-      if (profiles.length === 0) {
+      // R9-P1-2: Resolve N2 completion strictly for THIS run's intake / admitted N2 authority
+      // so a profile created by Run A on a shared input bundle never masks Run B's pending N2 gate!
+      let runHasAdmittedN2: boolean | null = null;
+      if (this.deps.v1bRunCoordinator) {
+        const state = await this.deps.v1bRunCoordinator
+          .getRunState(intake.workflow_run_id)
+          .catch(() => null);
+        if (state && state.nodes.some((n) => n.attempt_count > 0)) {
+          const n2Node = state.nodes.find(
+            (n) => n.node_id === 'topic-selection.v1b.record-research-constraint-profile.v1',
+          );
+          runHasAdmittedN2 = Boolean(n2Node?.latest_admitted?.authority_ref?.ref_id);
+        }
+      }
+      if (runHasAdmittedN2 === null && this.deps.controlPlane) {
+        const artifacts = await this.deps.controlPlane
+          .listArtifactRefsByWorkflowRunId(intake.workflow_run_id)
+          .catch(() => []);
+        const traceArtifacts = artifacts.filter((art) => {
+          const trace = art.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | null;
+          return (
+            art.artifact_kind === 'trace'
+            && trace?.payload_schema === TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION
+          );
+        });
+        if (traceArtifacts.length > 0) {
+          runHasAdmittedN2 = traceArtifacts.some((art) => {
+            const trace = art.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload;
+            return (
+              trace.node_id === 'topic-selection.v1b.record-research-constraint-profile.v1'
+              && Boolean(trace.result?.authority_ref?.ref_id)
+              && (trace.result.gate_status === 'admitted'
+                || trace.result.gate_status === 'admitted_with_warnings'
+                || trace.result.route_decision === 'invoke_next')
+            );
+          });
+        }
+      }
+      if (runHasAdmittedN2 === false) {
         runIds.add(intake.workflow_run_id);
+        continue;
+      }
+      if (runHasAdmittedN2 === null) {
+        const profiles = await this.deps.v1bIntakeRepo
+          ?.listResearchConstraintProfilesByBundleId(intake.v1b_input_bundle_id)
+          .catch(() => []) ?? [];
+        const intakeProfiles = profiles.filter(
+          (p) => !p.v1b_intake_snapshot_id || p.v1b_intake_snapshot_id === intake.v1b_intake_snapshot_id,
+        );
+        if (intakeProfiles.length === 0) {
+          runIds.add(intake.workflow_run_id);
+        }
       }
     }
     for (const optSet of optionSets) {
@@ -820,6 +925,7 @@ export class PaperWorkspaceService {
     }
 
     await this.deps.workspaceRepo.deleteWorkspace(workspaceId);
+    await this.deps.pathGuard?.releaseWorkspaceDir?.(workspaceId).catch(() => {});
     return { deleted_workspace_id: workspaceId };
   }
 

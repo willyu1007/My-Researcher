@@ -3,6 +3,8 @@ import {
   assertPathNotN7Protected,
   N7ProtectedAccessError,
   readUnprotectedFile,
+  releasePathReservation,
+  reservePathInProtocol,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { NATIVE_CODEX_CLAIM_DISPOSITIONS } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import {
@@ -541,6 +543,7 @@ export type BuildAppOptions = {
   loopbackBoundPort?: number | null;
   devServerPort?: number;
   repoRoot?: string;
+  runtimeDir?: string;
   paperWorkspaceRepository?: PaperWorkspaceRepository;
   paperWorkspaceOperatorAdapter?: OperatorProviderAdapter;
   writerLeaseManager?: WriterLeaseManager;
@@ -2414,7 +2417,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     pathGuard: {
       async assertWorkspaceDirAllowed(workspaceDir: string) {
         try {
-          return await assertPathNotN7Protected(workspaceDir, { repoRoot: resolvedRepoRoot });
+          return await assertPathNotN7Protected(workspaceDir, {
+            repoRoot: resolvedRepoRoot,
+            ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
+          });
         } catch (err) {
           if (err instanceof N7ProtectedAccessError) {
             throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', err.message, err.details);
@@ -2426,6 +2432,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         try {
           return await readUnprotectedFile(path.resolve(workspaceDir, relPath), {
             repoRoot: resolvedRepoRoot,
+            ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
           });
         } catch (err) {
           if (err instanceof N7ProtectedAccessError) {
@@ -2433,6 +2440,35 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           }
           throw err;
         }
+      },
+      async reserveWorkspaceDir(ownerId: string, workspaceDir: string) {
+        try {
+          await reservePathInProtocol(
+            {
+              ownerId,
+              kind: 'workspace_dir',
+              path: workspaceDir,
+            },
+            {
+              repoRoot: resolvedRepoRoot,
+              ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
+            },
+          );
+        } catch (err) {
+          if (err instanceof N7ProtectedAccessError && err.code === 'N7_PATH_RESERVATION_CONFLICT') {
+            throw new AppError(409, 'WORKSPACE_DIR_OVERLAP', err.message, err.details);
+          }
+          if (err instanceof N7ProtectedAccessError) {
+            throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', err.message, err.details);
+          }
+          throw err;
+        }
+      },
+      async releaseWorkspaceDir(ownerId: string) {
+        await releasePathReservation(ownerId, 'workspace_dir', {
+          repoRoot: resolvedRepoRoot,
+          ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
+        });
       },
     },
     // R7-P2-6: Verify durable native receipts/traces for orphaned 'claimed' commands during startup

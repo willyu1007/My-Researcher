@@ -113,6 +113,26 @@ export class LiteratureGrobidFulltextParser {
 
     const body = new FormData();
     const fileBuffer = await readUnprotectedFile(sourceAsset.localPath);
+    // R9-P2-2: Verify that the bytes actually read from disk match the registered asset checksum
+    // so an in-place file replacement without re-registration cannot be stamped with the old checksum.
+    const actualChecksum = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+    if (sourceAsset.checksum && actualChecksum !== sourceAsset.checksum) {
+      return {
+        ready: false,
+        reasonCode: 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH',
+        reasonMessage:
+          'Attached PDF bytes changed on disk since registration; please reattach the file to register the updated generation.',
+        diagnostics: [
+          {
+            code: 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH',
+            severity: 'blocker',
+            source_asset_id: sourceAsset.id,
+            expected_checksum: sourceAsset.checksum,
+            actual_checksum: actualChecksum,
+          },
+        ],
+      };
+    }
     const fileData = fileBuffer.buffer.slice(
       fileBuffer.byteOffset,
       fileBuffer.byteOffset + fileBuffer.byteLength,

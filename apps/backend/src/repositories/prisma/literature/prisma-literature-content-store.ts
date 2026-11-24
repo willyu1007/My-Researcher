@@ -147,6 +147,9 @@ export class PrismaLiteratureContentStore {
     },
   ): Promise<{ record: LiteratureContentAssetRecord; created: boolean; rejectedStaleGeneration?: boolean }> {
     return this.prisma.$transaction(async (tx) => {
+      // R9-P2-1: Serialize PDF registration/reattachment and worker writes per literatureId
+      // inside PostgreSQL so a concurrent reattach cannot interleave between generation check and write.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(2147481101::int4, hashtext(${record.literatureId})::int4)`;
       const existing = await tx.literatureContentAsset.findUnique({
         where: {
           literatureId_localPath: {
@@ -172,13 +175,30 @@ export class PrismaLiteratureContentStore {
             rejectedStaleGeneration: true,
           };
         }
-        const updatedWorker = await tx.literatureContentAsset.update({
-          where: { id: existing.id },
+        const expectedBigIntSeq =
+          options.expectedGeneration.registrationSeq != null
+            ? BigInt(options.expectedGeneration.registrationSeq)
+            : null;
+        const countRes = await tx.literatureContentAsset.updateMany({
+          where: {
+            id: existing.id,
+            registrationSeq: expectedBigIntSeq,
+            checksum: options.expectedGeneration.checksum,
+          },
           data: {
             status: record.status,
             updatedAt: new Date(record.updatedAt),
           },
         });
+        if (countRes.count === 0) {
+          const refreshed = await tx.literatureContentAsset.findUnique({ where: { id: existing.id } });
+          return {
+            record: refreshed ? toContentAssetRecord(refreshed) : toContentAssetRecord(existing),
+            created: false,
+            rejectedStaleGeneration: true,
+          };
+        }
+        const updatedWorker = await tx.literatureContentAsset.findUniqueOrThrow({ where: { id: existing.id } });
         return { record: toContentAssetRecord(updatedWorker), created: false };
       }
 
@@ -286,6 +306,9 @@ export class PrismaLiteratureContentStore {
     const documentId = existing?.id ?? bundle.document.id;
 
     await this.prisma.$transaction(async (tx) => {
+      // R9-P2-1: Hold the same per-literature advisory lock as upsertContentAsset so extraction
+      // bundle persistence and generation validation are strictly atomic against reattachment.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(2147481101::int4, hashtext(${bundle.document.literatureId})::int4)`;
       if (options?.expectedGeneration) {
         const asset = await tx.literatureContentAsset.findUnique({
           where: { id: bundle.document.sourceAssetId },

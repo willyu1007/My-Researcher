@@ -412,6 +412,7 @@ export function PaperWorkspaceShell({
     const effectiveMode: PaperWorkspaceAutonomyMode = desktopWriteReady
       ? autonomyMode
       : 'discuss_only';
+    const priorMessageCount = snapshot.messages.length;
     setSendingByThread((prev) => ({ ...prev, [submittedDraftKey]: true }));
     setBannerError(null);
     setComposerDrafts((prev) => ({ ...prev, [submittedDraftKey]: '' }));
@@ -430,16 +431,33 @@ export function PaperWorkspaceShell({
       }
       await refreshWorkspaceList();
     } catch (err) {
-      // Restore draft on pre-admission failure without overwriting newer typing
-      setComposerDrafts((prev) =>
-        prev[submittedDraftKey]?.trim() ? prev : { ...prev, [submittedDraftKey]: text },
-      );
+      // R9-P2-6: Reconcile against the persisted thread snapshot before restoring the draft so
+      // an already-committed user message (e.g. Codex failure or Stop after admission) is NEVER
+      // re-inserted as an unsent draft that would duplicate the turn.
+      let alreadyCommitted = false;
+      try {
+        const latestSnap = await paperWorkspaceApi.getThreadSnapshot(targetWsId, targetThId);
+        const newMessages = latestSnap.messages.slice(priorMessageCount);
+        alreadyCommitted = newMessages.some(
+          (msg) => msg.role === 'user' && msg.content_markdown.trim() === text,
+        );
+      } catch {
+        // Unable to confirm pre-admission failure against snapshot -> do not blindly duplicate
+        alreadyCommitted = true;
+      }
+      if (!alreadyCommitted) {
+        setComposerDrafts((prev) =>
+          prev[submittedDraftKey]?.trim() ? prev : { ...prev, [submittedDraftKey]: text },
+        );
+      }
       if (
         selectedWorkspaceIdRef.current === targetWsId
         && selectedThreadIdRef.current === targetThId
       ) {
         setBannerError(err instanceof Error ? err.message : String(err));
+        await refreshActiveWorkspaceDetails(targetWsId, targetThId).catch(() => {});
       }
+      await refreshWorkspaceList().catch(() => {});
     } finally {
       setSendingByThread((prev) => {
         const next = { ...prev };

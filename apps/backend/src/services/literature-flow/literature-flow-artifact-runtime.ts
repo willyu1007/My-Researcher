@@ -314,9 +314,9 @@ export class LiteratureFlowArtifactRuntime {
       };
     }
 
-    let rawText: string;
+    let rawBytes: Buffer;
     try {
-      rawText = (await readUnprotectedFile(sourceAsset.localPath)).toString('utf8');
+      rawBytes = await readUnprotectedFile(sourceAsset.localPath);
     } catch (error) {
       if (error instanceof N7ProtectedAccessError) {
         await this.repository.upsertContentAsset(
@@ -357,6 +357,33 @@ export class LiteratureFlowArtifactRuntime {
         }],
       };
     }
+
+    // R9-P2-2: Verify SHA-256 of bytes actually read from disk against registered checksum.
+    const actualChecksum = crypto.createHash('sha256').update(rawBytes).digest('hex');
+    if (sourceAsset.checksum && actualChecksum !== sourceAsset.checksum) {
+      await this.repository.upsertContentAsset(
+        {
+          ...sourceAsset,
+          status: 'failed',
+          updatedAt: new Date().toISOString(),
+        },
+        { expectedGeneration },
+      );
+      return {
+        ready: false,
+        reasonCode: 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH',
+        reasonMessage:
+          'Attached fulltext file bytes changed on disk since registration; please reattach the file to register the updated generation.',
+        diagnostics: [{
+          code: 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH',
+          severity: 'blocker',
+          source_asset_id: sourceAsset.id,
+          expected_checksum: sourceAsset.checksum,
+          actual_checksum: actualChecksum,
+        }],
+      };
+    }
+    const rawText = rawBytes.toString('utf8');
 
     const preprocessedText = this.normalizeFulltext(rawText);
     if (!preprocessedText) {

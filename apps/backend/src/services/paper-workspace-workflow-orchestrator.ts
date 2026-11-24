@@ -272,11 +272,53 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       this.deps.checkpointRepo?.listCheckpointsByTitleCardId(titleCardId).catch(() => []) ?? [],
     ]);
     for (const snap of intakeSnapshots) {
-      const profiles = await this.deps.v1bIntakeRepo
-        .listResearchConstraintProfilesByBundleId(snap.v1b_input_bundle_id)
-        .catch(() => []);
-      if (profiles.length === 0 && snap.workflow_run_id) {
+      if (!snap.workflow_run_id) continue;
+      // R9-P1-2: Resolve N2 completion per run/intake so a constraint profile from Run A on a
+      // shared input bundle never hides Run B's pending N2 gate during waiting-run discovery.
+      let runHasAdmittedN2: boolean | null = null;
+      const runState = await this.deps.v1bRunCoordinator
+        ?.getRunState?.(snap.workflow_run_id)
+        .catch(() => null);
+      if (runState && Array.isArray(runState.nodes) && runState.nodes.some((n) => n.attempt_count > 0)) {
+        const n2Node = runState.nodes.find((n) => n.node_id === V1B_N2_NODE_ID);
+        runHasAdmittedN2 = Boolean(n2Node?.latest_admitted?.authority_ref?.ref_id);
+      }
+      if (runHasAdmittedN2 === null && this.deps.controlPlane) {
+        const artifacts = await this.deps.controlPlane
+          .listArtifactRefsByWorkflowRunId(snap.workflow_run_id)
+          .catch(() => []);
+        const traces = artifacts.filter((art) => {
+          const trace = art.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | null;
+          return (
+            art.artifact_kind === 'trace'
+            && trace?.payload_schema === TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION
+          );
+        });
+        if (traces.length > 0) {
+          runHasAdmittedN2 = traces.some((art) => {
+            const trace = art.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload;
+            return (
+              trace.node_id === V1B_N2_NODE_ID
+              && Boolean(trace.result?.authority_ref?.ref_id)
+              && (trace.result.gate_status === 'admitted'
+                || trace.result.gate_status === 'admitted_with_warnings'
+                || trace.result.route_decision === 'invoke_next')
+            );
+          });
+        }
+      }
+      if (runHasAdmittedN2 === false) {
         waiting.add(snap.workflow_run_id);
+      } else if (runHasAdmittedN2 === null) {
+        const profiles = await this.deps.v1bIntakeRepo
+          .listResearchConstraintProfilesByBundleId(snap.v1b_input_bundle_id)
+          .catch(() => []);
+        const intakeProfiles = profiles.filter(
+          (p) => !p.v1b_intake_snapshot_id || p.v1b_intake_snapshot_id === snap.v1b_intake_snapshot_id,
+        );
+        if (intakeProfiles.length === 0) {
+          waiting.add(snap.workflow_run_id);
+        }
       }
     }
     for (const optSet of sliceOptionSets) {

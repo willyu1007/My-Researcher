@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PaperWorkspaceRecord } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type {
   LiteratureOverviewItem,
@@ -129,10 +129,17 @@ export function QuickAddLiteratureModal({
     return () => window.clearTimeout(timer);
   }, [existingSearch]);
 
+  const catalogQueryGenRef = useRef(0);
+
   useEffect(() => {
-    if (!open || mode !== 'attach_existing') return;
+    if (!open || mode !== 'attach_existing') {
+      catalogQueryGenRef.current += 1;
+      return;
+    }
+    const queryGen = ++catalogQueryGenRef.current;
     let active = true;
     setLoadingExisting(true);
+    setLoadingMoreExisting(false);
     void paperWorkspaceApi
       .getLiteratureCatalog({
         q: debouncedExistingSearch || undefined,
@@ -140,7 +147,7 @@ export function QuickAddLiteratureModal({
         offset: 0,
       })
       .then((res) => {
-        if (!active) return;
+        if (!active || queryGen !== catalogQueryGenRef.current) return;
         const nextItems = res.items ?? [];
         setExistingItems(nextItems);
         setExistingTotalCount(res.total_count ?? nextItems.length);
@@ -149,11 +156,11 @@ export function QuickAddLiteratureModal({
         );
       })
       .catch((err) => {
-        if (!active) return;
+        if (!active || queryGen !== catalogQueryGenRef.current) return;
         setError(err instanceof Error ? err.message : String(err));
       })
       .finally(() => {
-        if (active) setLoadingExisting(false);
+        if (active && queryGen === catalogQueryGenRef.current) setLoadingExisting(false);
       });
     return () => {
       active = false;
@@ -167,6 +174,9 @@ export function QuickAddLiteratureModal({
 
   const handleLoadMoreExisting = async () => {
     if (loadingMoreExisting || !hasMoreExisting) return;
+    // R9-P3-1: Capture active query generation so late Load More responses from a superseded
+    // search query are discarded rather than appended onto the new search results.
+    const queryGen = catalogQueryGenRef.current;
     setLoadingMoreExisting(true);
     try {
       const res = await paperWorkspaceApi.getLiteratureCatalog({
@@ -174,6 +184,7 @@ export function QuickAddLiteratureModal({
         limit: CATALOG_PAGE_SIZE,
         offset: existingItems.length,
       });
+      if (queryGen !== catalogQueryGenRef.current) return;
       setExistingItems((prev) => {
         const seen = new Set(prev.map((item) => item.literature_id));
         const next = [...prev];
@@ -186,9 +197,12 @@ export function QuickAddLiteratureModal({
       });
       setExistingTotalCount(res.total_count ?? existingTotalCount);
     } catch (err) {
+      if (queryGen !== catalogQueryGenRef.current) return;
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoadingMoreExisting(false);
+      if (queryGen === catalogQueryGenRef.current) {
+        setLoadingMoreExisting(false);
+      }
     }
   };
 

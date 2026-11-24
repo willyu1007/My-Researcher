@@ -444,13 +444,86 @@ export class PaperWorkspaceProjectionService {
       // Step 3: 约束与研究切片 (5 leaves) — strictly scoped to adopted_waiting_workflow_run_id
       // when present, and withheld while multiple waiting v1b runs remain ambiguous.
       const waitingV1bRunIds = new Set<string>();
-      const intakeProfilePresence = new Map<string, boolean>();
+      const resolveAdmittedN2ProfileIdForRun = async (
+        snap: (typeof intakeSnapshots)[number],
+      ): Promise<{ determined: boolean; admittedProfileId: string | null }> => {
+        if (snap.workflow_run_id && this.deps.v1bRunCoordinator) {
+          const state = await this.deps.v1bRunCoordinator
+            .getRunState(snap.workflow_run_id)
+            .catch(() => null);
+          if (state && state.nodes.some((n) => n.attempt_count > 0)) {
+            const n2Node = state.nodes.find(
+              (n) => n.node_id === 'topic-selection.v1b.record-research-constraint-profile.v1',
+            );
+            return {
+              determined: true,
+              admittedProfileId: n2Node?.latest_admitted?.authority_ref?.ref_id ?? null,
+            };
+          }
+        }
+        if (snap.workflow_run_id && this.deps.controlPlane) {
+          const artifacts = await this.deps.controlPlane
+            .listArtifactRefsByWorkflowRunId(snap.workflow_run_id)
+            .catch(() => []);
+          const traceArtifacts = artifacts.filter((art) => {
+            const trace = art.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | null;
+            return (
+              art.artifact_kind === 'trace'
+              && trace?.payload_schema === TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION
+            );
+          });
+          if (traceArtifacts.length > 0) {
+            const admittedN2 = [...traceArtifacts].reverse().find((art) => {
+              const trace = art.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload;
+              return (
+                trace.node_id === 'topic-selection.v1b.record-research-constraint-profile.v1'
+                && Boolean(trace.result?.authority_ref?.ref_id)
+                && (trace.result.gate_status === 'admitted'
+                  || trace.result.gate_status === 'admitted_with_warnings'
+                  || trace.result.route_decision === 'invoke_next')
+              );
+            });
+            const admittedTrace = admittedN2?.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | undefined;
+            return {
+              determined: true,
+              admittedProfileId: admittedTrace?.result?.authority_ref?.ref_id ?? null,
+            };
+          }
+        }
+        return { determined: false, admittedProfileId: null };
+      };
+
+      const intakeProfileBySnapshotId = new Map<
+        string,
+        { hasProfile: boolean; profileId: string | null; profileVersion: string | null }
+      >();
       for (const snap of intakeSnapshots) {
         const snapProfiles = await this.deps.v1bIntakeRepo
           ?.listResearchConstraintProfilesByBundleId(snap.v1b_input_bundle_id)
           .catch(() => []) ?? [];
-        const hasProfile = snapProfiles.length > 0;
-        intakeProfilePresence.set(snap.v1b_intake_snapshot_id, hasProfile);
+        const runN2 = await resolveAdmittedN2ProfileIdForRun(snap);
+        let matchedProfile: (typeof snapProfiles)[number] | null = null;
+        let hasProfile = false;
+        if (runN2.determined) {
+          hasProfile = runN2.admittedProfileId !== null;
+          if (runN2.admittedProfileId) {
+            matchedProfile =
+              snapProfiles.find((p) => p.research_constraint_profile_id === runN2.admittedProfileId)
+              ?? null;
+          }
+        } else {
+          // R9-P1-2: Match profiles strictly to THIS intake snapshot (not another run sharing the bundle)
+          const intakeScopedProfiles = snapProfiles.filter(
+            (p) => !p.v1b_intake_snapshot_id || p.v1b_intake_snapshot_id === snap.v1b_intake_snapshot_id,
+          );
+          matchedProfile = intakeScopedProfiles[0] ?? null;
+          hasProfile = intakeScopedProfiles.length > 0;
+        }
+        intakeProfileBySnapshotId.set(snap.v1b_intake_snapshot_id, {
+          hasProfile,
+          profileId: matchedProfile?.research_constraint_profile_id ?? runN2.admittedProfileId,
+          profileVersion: matchedProfile?.profile_version ?? null,
+        });
         if (!hasProfile && snap.workflow_run_id) {
           waitingV1bRunIds.add(snap.workflow_run_id);
         }
@@ -541,18 +614,23 @@ export class PaperWorkspaceProjectionService {
       const selectedIntake = scopedIntakeSnapshots[0] ?? null;
       if (selectedIntake) {
         setLeaf('ts_n1_intake', 'done');
-        const profiles = await this.deps.v1bIntakeRepo
-          ?.listResearchConstraintProfilesByBundleId(selectedIntake.v1b_input_bundle_id)
-          .catch(() => []) ?? [];
-        if (profiles.length > 0) {
+        const resolvedN2 = intakeProfileBySnapshotId.get(selectedIntake.v1b_intake_snapshot_id) ?? {
+          hasProfile: false,
+          profileId: null,
+          profileVersion: null,
+        };
+        if (resolvedN2.hasProfile) {
           setLeaf('ts_n2_constraints', 'done');
-          const readiness = await this.deps.v1bIntakeRepo
-            ?.findReadinessAssessmentBySnapshotAndProfile(
-              selectedIntake.v1b_intake_snapshot_id,
-              profiles[0].research_constraint_profile_id,
-              profiles[0].profile_version,
-            )
-            .catch(() => null);
+          const readiness =
+            resolvedN2.profileId && resolvedN2.profileVersion
+              ? await this.deps.v1bIntakeRepo
+                  ?.findReadinessAssessmentBySnapshotAndProfile(
+                    selectedIntake.v1b_intake_snapshot_id,
+                    resolvedN2.profileId,
+                    resolvedN2.profileVersion,
+                  )
+                  .catch(() => null)
+              : null;
           if (readiness) {
             setLeaf('ts_n3_readiness', 'done');
           }

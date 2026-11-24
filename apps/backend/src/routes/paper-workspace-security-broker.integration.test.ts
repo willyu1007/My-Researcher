@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -13,8 +14,10 @@ import {
   registerN7ProtectedIdentity,
   reservePathInProtocol,
   releasePathReservation,
+  withOsFileLock,
   writeUnprotectedFileAtomically,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
+import { AppError } from '../errors/app-error.js';
 import { buildApp, getBackendAppControl } from '../app.js';
 import {
   DESKTOP_PRIVILEGED_TOKEN_HEADER,
@@ -261,6 +264,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
 
     const app = buildApp({
       backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
       loopbackSecurityGuardEnabled: true,
       loopbackBoundPort: 3000,
       devServerPort: 5173,
@@ -458,6 +462,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
 
     const app = buildApp({
       backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
       paperWorkspaceRepository: repo,
       evaluateContinuationEnvelope: async ({ attempt }) => {
         evalCalls += 1;
@@ -543,6 +548,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     // 1. Unconfigured Codex operator fails closed (503 CODEX_OPERATOR_NOT_CONFIGURED, never synthetic template)
     const unconfiguredApp = buildApp({
       backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
       topicSelectionCodexCli: null,
     });
     const unconfiguredControl = getBackendAppControl(unconfiguredApp);
@@ -630,6 +636,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     const raceDir = path.join(root, 'paper-race');
     const raceApp = buildApp({
       backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
       paperWorkspaceOperatorAdapter: new CodexWorkspaceOperatorAdapter({
         codexCliRunner: slowCodexRunner,
       }),
@@ -701,8 +708,12 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     const litRepo = new InMemoryLiteratureRepository();
     const oldFile = path.join(root, 'old.txt');
     const newFile = path.join(root, 'new.txt');
-    await fs.writeFile(oldFile, 'OLD FULLTEXT BODY CONTENT FOR TESTING', 'utf8');
-    await fs.writeFile(newFile, 'NEW AUTHORITATIVE FULLTEXT BODY CONTENT', 'utf8');
+    const oldContent = 'OLD FULLTEXT BODY CONTENT FOR TESTING';
+    const newContent = 'NEW AUTHORITATIVE FULLTEXT BODY CONTENT';
+    await fs.writeFile(oldFile, oldContent, 'utf8');
+    await fs.writeFile(newFile, newContent, 'utf8');
+    const oldChecksum = crypto.createHash('sha256').update(oldContent, 'utf8').digest('hex');
+    const newChecksum = crypto.createHash('sha256').update(newContent, 'utf8').digest('hex');
     const nowIso = new Date().toISOString();
     const lit = await litRepo.createLiterature({
       id: 'lit_seq_1',
@@ -727,9 +738,9 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       assetKind: 'raw_fulltext',
       sourceKind: 'local_path',
       localPath: oldFile,
-      checksum: 'sha_old',
+      checksum: oldChecksum,
       mimeType: 'text/plain',
-      byteSize: 37,
+      byteSize: Buffer.byteLength(oldContent, 'utf8'),
       rightsClass: 'OA',
       status: 'registered',
       metadata: {},
@@ -742,9 +753,9 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       assetKind: 'raw_fulltext',
       sourceKind: 'local_path',
       localPath: newFile,
-      checksum: 'sha_new',
+      checksum: newChecksum,
       mimeType: 'text/plain',
-      byteSize: 39,
+      byteSize: Buffer.byteLength(newContent, 'utf8'),
       rightsClass: 'OA',
       status: 'registered',
       metadata: {},
@@ -871,6 +882,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
 
     const app = buildApp({
       backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
       loopbackSecurityGuardEnabled: true,
       loopbackBoundPort: 3000,
       devServerPort: 5173,
@@ -1299,6 +1311,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     let staleEvalCalls = 0;
     const staleApp = buildApp({
       backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
       paperWorkspaceRepository: staleRepo,
       evaluateContinuationEnvelope: async () => {
         staleEvalCalls += 1;
@@ -1400,6 +1413,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     };
     const app = buildApp({
       backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
       paperWorkspaceRepository: wsRepo,
       paperWorkspaceOperatorAdapter: new CodexWorkspaceOperatorAdapter({ codexCliRunner: runner }),
     });
@@ -1810,6 +1824,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     };
     const ctxApp = buildApp({
       backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
       paperWorkspaceOperatorAdapter: new CodexWorkspaceOperatorAdapter({
         codexCliRunner: dualContextRunner,
         productRepoRoot: repoDir,
@@ -1973,6 +1988,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     let seenProposedEffects: string[] = [];
     const exactApp = buildApp({
       backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
       paperWorkspaceRepository: exactRepo,
       evaluateContinuationEnvelope: async ({ proposedEffects }) => {
         seenProposedEffects = proposedEffects ?? [];
@@ -2031,7 +2047,10 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     }
 
     // 5. R4-P2-7 & R4-P2-8: Adopt resolves existing literature topic lineage, leaves unresolved scope null, and preserves multi-run choices on replay
-    const adoptApp = buildApp({ backgroundWorkEnabled: false });
+    const adoptApp = buildApp({
+      backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
+    });
     const adoptControl = getBackendAppControl(adoptApp);
     const adoptHeaders = { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: adoptControl.privilegedAuth.getToken() };
     try {
@@ -2171,6 +2190,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     };
     const hungApp = buildApp({
       backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
       paperWorkspaceOperatorAdapter: new CodexWorkspaceOperatorAdapter({ codexCliRunner: hungRunner }),
     });
     const hungControl = getBackendAppControl(hungApp);
@@ -2255,6 +2275,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     };
     const confirmApp = buildApp({
       backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
       paperWorkspaceOperatorAdapter: new CodexWorkspaceOperatorAdapter({ codexCliRunner: confirmRunner }),
     });
     const confirmControl = getBackendAppControl(confirmApp);
@@ -2914,6 +2935,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     };
     const dualApp = buildApp({
       backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
       paperWorkspaceOperatorAdapter: new CodexWorkspaceOperatorAdapter({ codexCliRunner: dualSeedRunner }),
     });
     const dualControl = getBackendAppControl(dualApp);
@@ -3324,7 +3346,11 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
 
     // 7. R6-P2-7: SSE replay drains > 500 persisted events across multiple pages without skipping!
     const sseRepo = new InMemoryPaperWorkspaceRepository();
-    const sseApp = buildApp({ backgroundWorkEnabled: false, paperWorkspaceRepository: sseRepo });
+    const sseApp = buildApp({
+      backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
+      paperWorkspaceRepository: sseRepo,
+    });
     const sseControl = getBackendAppControl(sseApp);
     const sseHeaders = { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: sseControl.privilegedAuth.getToken() };
     try {
@@ -4492,6 +4518,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     const recAppWsRepo = new InMemoryPaperWorkspaceRepository();
     const recApp = buildApp({
       backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
       paperWorkspaceRepository: recAppWsRepo,
     });
     const recControl = getBackendAppControl(recApp);
@@ -4558,5 +4585,506 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     } finally {
       await recApp.close();
     }
+  });
+
+  it('Round-9 remediations: cross-DB workspace_dir reservation, per-run N2 isolation, fulltext checksum verification, live-PID lock safety, legacy TitleCard verification, and pre-admission Stop correlation', async () => {
+    const root = await makeTempDir('t158-r9-');
+    const now = new Date().toISOString();
+
+    // 1. R9-P1-1: Cross-DB workspace_dir reservation across independent backends sharing runtimeDir
+    const sharedRuntimeDir = path.join(root, 'shared-runtime');
+    const sharedWsDir = path.join(root, 'shared-paper-dir');
+    const appA = buildApp({
+      backgroundWorkEnabled: false,
+      runtimeDir: sharedRuntimeDir,
+      paperWorkspaceRepository: new InMemoryPaperWorkspaceRepository(),
+    });
+    const appB = buildApp({
+      backgroundWorkEnabled: false,
+      runtimeDir: sharedRuntimeDir,
+      paperWorkspaceRepository: new InMemoryPaperWorkspaceRepository(),
+    });
+    const headersA = {
+      [DESKTOP_PRIVILEGED_TOKEN_HEADER]: getBackendAppControl(appA).privilegedAuth.getToken(),
+    };
+    const headersB = {
+      [DESKTOP_PRIVILEGED_TOKEN_HEADER]: getBackendAppControl(appB).privilegedAuth.getToken(),
+    };
+    try {
+      const createA = await appA.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        headers: headersA,
+        payload: { display_title: 'Backend A Paper', workspace_dir: sharedWsDir },
+      });
+      assert.equal(createA.statusCode, 201, createA.body);
+      const wsAId = createA.json().workspace.id as string;
+
+      // Second independent backend (separate repository) cannot create exact or nested workspace dir
+      const overlapCreateB = await appB.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        headers: headersB,
+        payload: { display_title: 'Backend B Paper', workspace_dir: path.join(sharedWsDir, 'nested') },
+      });
+      assert.equal(overlapCreateB.statusCode, 409, overlapCreateB.body);
+      assert.equal(overlapCreateB.json().error.code, 'WORKSPACE_DIR_OVERLAP');
+
+      // Second backend also cannot adopt into an already-reserved directory
+      const tcBRes = await appB.inject({
+        method: 'POST',
+        url: '/title-cards',
+        headers: headersB,
+        payload: { working_title: 'Legacy B Card', brief: 'Adopt overlap check' },
+      });
+      assert.equal(tcBRes.statusCode, 201, tcBRes.body);
+      const tcBId = tcBRes.json().title_card_id as string;
+      const overlapAdoptB = await appB.inject({
+        method: 'POST',
+        url: '/paper-workspaces/adopt',
+        headers: headersB,
+        payload: { title_card_id: tcBId, workspace_dir: sharedWsDir },
+      });
+      assert.equal(overlapAdoptB.statusCode, 409, overlapAdoptB.body);
+      assert.equal(overlapAdoptB.json().error.code, 'WORKSPACE_DIR_OVERLAP');
+
+      // Deleting workspace on Backend A releases the reservation so Backend B can create it
+      const delA = await appA.inject({
+        method: 'DELETE',
+        url: `/paper-workspaces/${wsAId}`,
+        headers: headersA,
+        payload: { confirm_delete: true },
+      });
+      assert.equal(delA.statusCode, 200, delA.body);
+
+      const createBAfterDelete = await appB.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        headers: headersB,
+        payload: { display_title: 'Backend B Reclaimed Paper', workspace_dir: sharedWsDir },
+      });
+      assert.equal(createBAfterDelete.statusCode, 201, createBAfterDelete.body);
+
+      // Schema-corrupt path-reservations.json fails closed on reservePathInProtocol too
+      const corruptDir = path.join(root, 'corrupt-reserve-runtime');
+      await fs.mkdir(corruptDir, { recursive: true });
+      await fs.writeFile(
+        path.join(corruptDir, 'path-reservations.json'),
+        '{"version":1,"entries":"corrupt"}',
+        'utf8',
+      );
+      await assert.rejects(
+        () =>
+          reservePathInProtocol(
+            { ownerId: 'pw_corrupt', kind: 'workspace_dir', path: path.join(root, 'any-dir') },
+            { runtimeDir: corruptDir },
+          ),
+        (err: unknown) =>
+          err instanceof N7ProtectedAccessError && err.code === 'N7_PROTECTED_PATH_ACCESS_DENIED',
+      );
+    } finally {
+      await appA.close();
+      await appB.close();
+    }
+
+    // 2. R9-P1-2: Per-run N2 gate & waiting-run discovery on a shared v1b_input_bundle_id
+    const n2WsRepo = new InMemoryPaperWorkspaceRepository();
+    const sharedBundleId = 'bundle_shared_r9';
+    const intakeSnapA = {
+      v1b_intake_snapshot_id: 'snap_r9_a',
+      title_card_id: 'tc_r9_n2',
+      v1b_input_bundle_id: sharedBundleId,
+      workflow_run_id: 'wf_r9_a',
+      created_at: now,
+    };
+    const intakeSnapB = {
+      v1b_intake_snapshot_id: 'snap_r9_b',
+      title_card_id: 'tc_r9_n2',
+      v1b_input_bundle_id: sharedBundleId,
+      workflow_run_id: 'wf_r9_b',
+      created_at: now,
+    };
+    const profileOnlyForA = {
+      research_constraint_profile_id: 'rcp_r9_a',
+      v1b_input_bundle_id: sharedBundleId,
+      v1b_intake_snapshot_id: 'snap_r9_a',
+      profile_version: 'v1',
+      created_at: now,
+    };
+    const sharedV1bIntakeRepo = {
+      listInputBundlesByTitleCardId: async () => [{ v1b_input_bundle_id: sharedBundleId }],
+      listIntakeSnapshotsByTitleCardId: async () => [intakeSnapA, intakeSnapB],
+      listResearchConstraintProfilesByBundleId: async () => [profileOnlyForA],
+      findInputBundleById: async () => ({ v1b_input_bundle_id: sharedBundleId }),
+      findLatestIntakeSnapshotByTitleCardId: async () => intakeSnapB,
+    };
+    const fakeCoordinator = {
+      getRunState: async (runId: string) => ({
+        workflow_run_id: runId,
+        nodes: [
+          {
+            node_id: 'topic-selection.v1b.ingest-evidence-and-seed.v1',
+            attempt_count: 1,
+            latest_admitted: {
+              authority_ref: {
+                ref_id: runId === 'wf_r9_a' ? 'snap_r9_a' : 'snap_r9_b',
+                ref_kind: 'v1b_intake_snapshot',
+              },
+            },
+          },
+          {
+            node_id: 'topic-selection.v1b.record-research-constraint-profile.v1',
+            attempt_count: runId === 'wf_r9_a' ? 1 : 0,
+            latest_admitted:
+              runId === 'wf_r9_a'
+                ? { authority_ref: { ref_id: 'rcp_r9_a', ref_kind: 'research_constraint_profile' } }
+                : null,
+          },
+        ],
+      }),
+    };
+    const n2ProjSvc = new PaperWorkspaceProjectionService({
+      workspaceRepo: n2WsRepo,
+      v1bIntakeRepo: sharedV1bIntakeRepo as never,
+      v1bRunCoordinator: fakeCoordinator as never,
+    });
+    const n2PaperSvc = new PaperWorkspaceService({
+      workspaceRepo: n2WsRepo,
+      projectionService: n2ProjSvc,
+      titleCardManager: {
+        getTitleCard: async (id: string) => ({
+          title_card_id: id,
+          working_title: 'Shared Bundle N2 Isolation',
+          brief: 'brief',
+          status: 'active' as const,
+        }),
+      } as never,
+      v1bIntakeRepo: sharedV1bIntakeRepo as never,
+      v1bRunCoordinator: fakeCoordinator as never,
+    });
+    const adoptedR9 = await n2PaperSvc.adoptWorkspace({
+      title_card_id: 'tc_r9_n2',
+      workspace_dir: path.join(root, 'paper-r9-n2'),
+    });
+    assert.equal(adoptedR9.waiting_run_disambiguation_required, false);
+    assert.equal(
+      adoptedR9.workspace.adopted_waiting_workflow_run_id,
+      'wf_r9_b',
+      'Waiting-run discovery must auto-adopt wf_r9_b even though wf_r9_a admitted N2 on the same bundle',
+    );
+    assert.equal(
+      adoptedR9.projection.active_gate.gate_kind,
+      'n2_constraints',
+      'Projected workspace adopted onto wf_r9_b must still surface pending n2_constraints gate',
+    );
+    const n2Leaf = adoptedR9.projection.phases
+      .flatMap((p) => p.steps)
+      .flatMap((s) => s.leaves)
+      .find((l) => l.key === 'ts_n2_constraints');
+    assert.notEqual(n2Leaf?.status, 'done');
+
+    // Also verify orchestrator waiting-run discovery sees wf_r9_b + wf_r9_c (never masked by wf_r9_a)
+    const intakeSnapC = {
+      v1b_intake_snapshot_id: 'snap_r9_c',
+      title_card_id: 'tc_r9_n2',
+      v1b_input_bundle_id: sharedBundleId,
+      workflow_run_id: 'wf_r9_c',
+      created_at: now,
+    };
+    const multiWaitIntakeRepo = {
+      ...sharedV1bIntakeRepo,
+      listIntakeSnapshotsByTitleCardId: async () => [intakeSnapA, intakeSnapB, intakeSnapC],
+    };
+    const multiWaitCoordinator = {
+      getRunState: async (runId: string) => ({
+        workflow_run_id: runId,
+        title_card_id: 'tc_r9_n2',
+        run_complete: false,
+        next_node_id:
+          runId === 'wf_r9_a'
+            ? 'topic-selection.v1b.assess-research-readiness.v1'
+            : 'topic-selection.v1b.record-research-constraint-profile.v1',
+        recovery_frontier: null,
+        nodes: (await fakeCoordinator.getRunState(runId)).nodes,
+      }),
+    };
+    const orch = new PaperWorkspaceWorkflowOrchestratorService({
+      v1bIntakeRepo: multiWaitIntakeRepo as never,
+      v1bRunCoordinator: multiWaitCoordinator as never,
+      v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+      v1bTopicPackageRepo: { listPackagesByTitleCardId: async () => [] } as never,
+    } as unknown as PaperWorkspaceWorkflowOrchestratorDeps);
+    const withheldWhenUnadopted = await orch.resolveWorkflowAdvanceTarget(
+      { id: adoptedR9.workspace.id, title_card_id: 'tc_r9_n2', adopted_waiting_workflow_run_id: null },
+      'wf_r9_a',
+    );
+    assert.equal(
+      withheldWhenUnadopted,
+      null,
+      'Orchestrator must withhold unadopted advance when wf_r9_b and wf_r9_c are both still waiting at N2 on the shared bundle',
+    );
+    const targetedWhenAdopted = await orch.resolveWorkflowAdvanceTarget(
+      { id: adoptedR9.workspace.id, title_card_id: 'tc_r9_n2', adopted_waiting_workflow_run_id: 'wf_r9_a' },
+      null,
+    );
+    assert.equal(targetedWhenAdopted?.workflow_run_id, 'wf_r9_a');
+
+    // 3. R9-P2-2: In-place disk mutation after registration fails closed with FULLTEXT_SOURCE_CHECKSUM_MISMATCH
+    const chkLitRepo = new InMemoryLiteratureRepository();
+    const txtPath = path.join(root, 'mutated-source.txt');
+    const origBytes = 'ORIGINAL REGISTERED FULLTEXT CONTENT';
+    await fs.writeFile(txtPath, origBytes, 'utf8');
+    const origSha = crypto.createHash('sha256').update(origBytes, 'utf8').digest('hex');
+    const chkLit = await chkLitRepo.createLiterature({
+      id: 'lit_r9_chk',
+      title: 'Checksum Tamper Test',
+      abstractText: 'Abstract',
+      keyContentDigest: null,
+      authors: ['Bob'],
+      year: 2025,
+      doiNormalized: null,
+      arxivId: null,
+      normalizedTitle: 'checksum tamper test',
+      titleAuthorsYearHash: 'hash_r9_chk',
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const regAsset = (await chkLitRepo.upsertContentAsset({
+      id: 'asset_r9_chk',
+      literatureId: chkLit.id,
+      assetKind: 'raw_fulltext',
+      sourceKind: 'local_path',
+      localPath: txtPath,
+      checksum: origSha,
+      mimeType: 'text/plain',
+      byteSize: Buffer.byteLength(origBytes, 'utf8'),
+      rightsClass: 'OA',
+      status: 'registered',
+      metadata: {},
+      createdAt: now,
+      updatedAt: now,
+    })).record;
+    // Mutate disk bytes in-place without updating registered checksum
+    await fs.writeFile(txtPath, 'TAMPERED DIFFERENT FULLTEXT BYTES ON DISK', 'utf8');
+    const chkRuntime = new LiteratureFlowArtifactRuntime(chkLitRepo, {
+      refreshPipelineState: async () => ({
+        id: 'ps_r9_chk',
+        literatureId: chkLit.id,
+        citationComplete: true,
+        abstractReady: true,
+        keyContentReady: false,
+        dedupStatus: 'unique',
+        updatedAt: now,
+      }),
+    });
+    const prepTampered = await chkRuntime.ensureFulltextPreprocessed(chkLit);
+    assert.equal(prepTampered.ready, false);
+    if (!prepTampered.ready) {
+      assert.equal(prepTampered.reasonCode, 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH');
+    }
+    const persistedDocs = await chkLitRepo.listFulltextDocumentsByLiteratureId(chkLit.id);
+    assert.equal(persistedDocs.length, 0, 'Checksum mismatch must not publish any extracted document');
+
+    // GROBID parser also rejects drifted bytes before contacting GROBID endpoint
+    const pdfPath = path.join(root, 'mutated-source.pdf');
+    await fs.writeFile(pdfPath, Buffer.from('%PDF-1.4 tampered bytes', 'utf8'));
+    const grobidParser = new LiteratureGrobidFulltextParser({
+      resolveGrobidEndpointUrl: async () => 'http://127.0.0.1:9',
+    } as never);
+    const grobidResult = await grobidParser.parse({
+      ...regAsset,
+      localPath: pdfPath,
+      mimeType: 'application/pdf',
+      checksum: origSha,
+    });
+    assert.equal(grobidResult.ready, false);
+    if (!grobidResult.ready) {
+      assert.equal(grobidResult.reasonCode, 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH');
+    }
+
+    // 4. R9-P2-3: withOsFileLock NEVER unlinks a lock held by a live PID even past staleMs,
+    // while still reclaiming a lock owned by a dead PID.
+    const liveLockPath = path.join(root, 'live-owner.lock');
+    const liveToken = `${process.pid}:${Date.now() - 3_600_000}:liveholder`;
+    await fs.writeFile(liveLockPath, liveToken, 'utf8');
+    const oneHourAgo = new Date(Date.now() - 3_600_000);
+    await fs.utimes(liveLockPath, oneHourAgo, oneHourAgo);
+    await assert.rejects(
+      () => withOsFileLock(liveLockPath, async () => 'should-not-run', { staleMs: 25, timeoutMs: 90, retryDelayMs: 15 }),
+      (err: unknown) => err instanceof N7ProtectedAccessError && err.code === 'N7_PATH_RESERVATION_CONFLICT',
+    );
+    assert.equal(
+      (await fs.readFile(liveLockPath, 'utf8')).trim(),
+      liveToken,
+      'Live-PID lockfile must remain untouched after timeout',
+    );
+
+    const exitedChild = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
+    assert.ok(exitedChild.pid && exitedChild.pid > 0);
+    const deadLockPath = path.join(root, 'dead-owner.lock');
+    await fs.writeFile(deadLockPath, `${exitedChild.pid}:${Date.now()}:deadholder`, 'utf8');
+    const reclaimed = await withOsFileLock(deadLockPath, async () => 'reclaimed-ok', {
+      staleMs: 60_000,
+      timeoutMs: 500,
+    });
+    assert.equal(reclaimed, 'reclaimed-ok');
+
+    // 5. R9-P2-4: Legacy PaperProject adoption verifies TitleCard existence (clears on 404, propagates non-404)
+    const legRepo = new InMemoryPaperWorkspaceRepository();
+    const legSvc404 = new PaperWorkspaceService({
+      workspaceRepo: legRepo,
+      projectionService: new PaperWorkspaceProjectionService({ workspaceRepo: legRepo }),
+      researchLifecycleRepo: {
+        findPaperById: async (id: string) => ({
+          id,
+          title: 'Direct Legacy Paper',
+          titleCardId: 'tc_missing_404',
+        }),
+      } as never,
+      titleCardManager: {
+        getTitleCard: async () => {
+          throw new AppError(404, 'NOT_FOUND', 'TitleCard does not exist');
+        },
+        updateTitleCard: async () => {
+          throw new Error('Should not update nonexistent TitleCard');
+        },
+      } as never,
+    });
+    const adoptedLegacy = await legSvc404.adoptWorkspace({
+      paper_project_id: 'paper_legacy_r9',
+      workspace_dir: path.join(root, 'paper-legacy-r9'),
+    });
+    assert.equal(adoptedLegacy.workspace.title_card_id, null);
+    const renamedLegacy = await legSvc404.updateWorkspace(adoptedLegacy.workspace.id, {
+      display_title: 'Renamed Direct Legacy Paper',
+      shelf_status: 'parked',
+    });
+    assert.equal(renamedLegacy.display_title, 'Renamed Direct Legacy Paper');
+    assert.equal(renamedLegacy.shelf_status, 'parked');
+
+    const legSvc503 = new PaperWorkspaceService({
+      workspaceRepo: new InMemoryPaperWorkspaceRepository(),
+      projectionService: new PaperWorkspaceProjectionService({ workspaceRepo: legRepo }),
+      researchLifecycleRepo: {
+        findPaperById: async (id: string) => ({
+          id,
+          title: 'Transient Error Legacy Paper',
+          titleCardId: 'tc_transient_503',
+        }),
+      } as never,
+      titleCardManager: {
+        getTitleCard: async () => {
+          throw new AppError(503, 'INTERNAL_ERROR', 'Transient database timeout');
+        },
+      } as never,
+    });
+    await assert.rejects(
+      () =>
+        legSvc503.adoptWorkspace({
+          paper_project_id: 'paper_legacy_503',
+          workspace_dir: path.join(root, 'paper-legacy-503'),
+        }),
+      (err: unknown) => err instanceof AppError && err.statusCode === 503,
+    );
+
+    // 6. R9-P2-5: Pre-admission Stop correlates with pending startTurn before createOperatorRun
+    const stopRepo = new InMemoryPaperWorkspaceRepository();
+    const stopWs = await stopRepo.createWorkspace({
+      id: 'pw_r9_stop',
+      display_title: 'Pre-Admission Stop Paper',
+      workspace_dir: path.join(root, 'paper-r9-stop'),
+      lineage_kind: 'topic_card',
+      title_card_id: null,
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const stopThread = await stopRepo.createThread({
+      id: 'pwt_r9_stop',
+      workspace_id: stopWs.id,
+      title: 'Thread 1',
+      provider: 'codex',
+      autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    let enteredProject!: () => void;
+    const projectEntered = new Promise<void>((resolve) => {
+      enteredProject = resolve;
+    });
+    let releaseProject!: () => void;
+    const projectGate = new Promise<void>((resolve) => {
+      releaseProject = resolve;
+    });
+    const realProj = new PaperWorkspaceProjectionService({ workspaceRepo: stopRepo });
+    let runTurnCalls = 0;
+    const stopRegistry = new OperatorAdapterRegistry([
+      {
+        provider: 'codex',
+        runTurn: async () => {
+          runTurnCalls += 1;
+          return {
+            assistant_markdown: 'Should never execute',
+            orchestrator_trace: [],
+            provider_thread_id: null,
+            provider_turn_id: null,
+            pending_proposal_id: null,
+            waiting_human: false,
+          };
+        },
+        interruptTurn: async () => {},
+      },
+    ]);
+    const stopBroker = new PaperWorkspaceBrokerService({
+      workspaceRepo: stopRepo,
+      adapterRegistry: stopRegistry,
+      projectionService: {
+        projectWorkspace: async (ws: typeof stopWs) => {
+          enteredProject();
+          await projectGate;
+          return realProj.projectWorkspace(ws);
+        },
+      } as unknown as PaperWorkspaceProjectionService,
+    });
+
+    const startPromise = stopBroker.startTurn(
+      stopWs.id,
+      stopThread.id,
+      { content_markdown: 'Start while user hits Stop immediately' },
+      { originChannel: 'desktop_privileged' },
+    );
+    await projectEntered;
+
+    // Cross-channel browser_fallback cannot cancel a desktop_privileged pending turn submission
+    await assert.rejects(
+      () => stopBroker.interruptThread(stopWs.id, stopThread.id, { originChannel: 'browser_fallback' }),
+      (err: unknown) => err instanceof AppError && err.statusCode === 403,
+    );
+
+    // Same-channel desktop_privileged Stop aborts pending submission and waits for settlement
+    let stopResolved = false;
+    const stopPromise = stopBroker
+      .interruptThread(stopWs.id, stopThread.id, { originChannel: 'desktop_privileged' })
+      .then((res) => {
+        stopResolved = true;
+        return res;
+      });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(stopResolved, false, 'Stop must wait for pre-admission submission to settle');
+
+    releaseProject();
+    await assert.rejects(
+      () => startPromise,
+      (err: unknown) =>
+        err instanceof AppError
+        && err.errorCode === 'GATE_CONSTRAINT_FAILED'
+        && /interrupted before admission/i.test(err.message),
+    );
+    const stopResult = await stopPromise;
+    assert.equal(stopResult.stop_confirmed, true);
+    assert.equal(runTurnCalls, 0, 'Pre-admission Stop must prevent adapter.runTurn from ever executing');
   });
 });

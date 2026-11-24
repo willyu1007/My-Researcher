@@ -85,7 +85,10 @@ describe('Paper Workspace Slice 3.1 — loopback, mixed-store, D12 status, 52-le
     const wsDirNested = path.join(wsDirA, 'nested-child');
     const wsDirB = path.join(rootDir, 'paper-b');
 
-    const app = buildApp({ backgroundWorkEnabled: false });
+    const app = buildApp({
+      backgroundWorkEnabled: false,
+      runtimeDir: path.join(rootDir, 'runtime'),
+    });
     try {
       assert.equal(PAPER_WORKSPACE_TOTAL_LEAF_COUNT, 52);
 
@@ -206,6 +209,7 @@ describe('Paper Workspace Slice 3.1 — loopback, mixed-store, D12 status, 52-le
       backgroundWorkEnabled: false,
       paperWorkspaceRepository: repo,
       writerLeaseManager: lease,
+      runtimeDir: path.join(rootDir, 'runtime'),
     });
     const control = getBackendAppControl(app);
 
@@ -345,6 +349,7 @@ describe('Paper Workspace Slice 3.1 — loopback, mixed-store, D12 status, 52-le
       paperWorkspaceRepository: repo,
       writerLeaseManager: lease,
       paperWorkspaceOperatorAdapter: slowAdapter,
+      runtimeDir: path.join(rootDir, 'runtime'),
     });
 
     try {

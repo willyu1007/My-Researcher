@@ -268,8 +268,15 @@ async function publishSharedN7ProtectedIdentity(canonicalTarget, fileId, options
 
   await withOsFileLock(lockPath, async () => {
     await mkdirAsync(path.dirname(dataPath), { recursive: true });
-    const existing = readJsonFileSafeSync(dataPath) ?? { version: 1, entries: [] };
-    const entries = Array.isArray(existing.entries) ? existing.entries : [];
+    const existing = readJsonFileSafeSync(dataPath);
+    if (existing !== null && (typeof existing !== 'object' || !Array.isArray(existing.entries))) {
+      throw new N7ProtectedAccessError(
+        'N7_PROTECTED_PATH_ACCESS_DENIED',
+        `Corrupt shared N7 path reservations "${dataPath}": expected an object with an entries array.`,
+        { reservations_path: dataPath },
+      );
+    }
+    const entries = existing ? existing.entries : [];
     const ownerId = `n7_identity:${canonicalTarget}`;
     const idx = entries.findIndex(
       (e) => e && e.kind === 'n7_protected' && e.canonicalPath === canonicalTarget,
@@ -386,15 +393,17 @@ export async function withOsFileLock(lockPath, fn, options = {}) {
       if (!err || err.code !== 'EEXIST') {
         throw err;
       }
-      // Check stale lock
+      // Check stale lock (R9-P2-3): NEVER remove a lock held by a live owner PID even if
+      // the guarded operation runs longer than staleMs. Only reclaim when the owner PID has
+      // exited, or when the lockfile content is corrupt/empty past the grace window.
       try {
         const st = statSync(lockPath);
         const content = readFileSync(lockPath, 'utf8').trim();
         const ownerPid = Number(content.split(':')[0]);
-        if (
-          Date.now() - st.mtimeMs > staleMs
-          || (Number.isInteger(ownerPid) && ownerPid > 0 && !isPidAlive(ownerPid))
-        ) {
+        const hasValidPid = Number.isInteger(ownerPid) && ownerPid > 0;
+        const ownerDead = hasValidPid && !isPidAlive(ownerPid);
+        const corruptPastGrace = !hasValidPid && Date.now() - st.mtimeMs > staleMs;
+        if (ownerDead || corruptPastGrace) {
           try {
             unlinkSync(lockPath);
             continue;
@@ -437,8 +446,15 @@ export async function reservePathInProtocol(entry, options = {}) {
   const canonicalPath = normalizeCanonicalPath(entry.path);
 
   return withOsFileLock(lockPath, async () => {
-    const existing = readJsonFileSafeSync(dataPath) ?? { version: 1, entries: [] };
-    const entries = Array.isArray(existing.entries) ? existing.entries : [];
+    const existing = readJsonFileSafeSync(dataPath);
+    if (existing !== null && (typeof existing !== 'object' || !Array.isArray(existing.entries))) {
+      throw new N7ProtectedAccessError(
+        'N7_PROTECTED_PATH_ACCESS_DENIED',
+        `Corrupt shared N7 path reservations "${dataPath}": expected an object with an entries array.`,
+        { reservations_path: dataPath },
+      );
+    }
+    const entries = existing ? existing.entries : [];
 
     for (const other of entries) {
       if (!other || typeof other.canonicalPath !== 'string') continue;

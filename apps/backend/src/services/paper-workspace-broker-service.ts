@@ -145,6 +145,15 @@ export class PaperWorkspaceBrokerService {
   private readonly eventBus = new EventEmitter();
   private readonly runningTurns = new Map<string, AbortController>();
   private readonly inFlightTurnSettlements = new Map<string, Promise<void>>();
+  private readonly pendingTurnSubmissions = new Map<
+    string,
+    {
+      runId: string;
+      originChannel: PaperWorkspaceOriginChannel;
+      controller: AbortController;
+      settled: Promise<void>;
+    }
+  >();
 
   constructor(private readonly deps: PaperWorkspaceBrokerDeps) {
     this.now = deps.now ?? (() => new Date().toISOString());
@@ -230,47 +239,31 @@ export class PaperWorkspaceBrokerService {
       throw new AppError(404, 'NOT_FOUND', `Thread "${threadId}" not found in workspace.`);
     }
 
-    // Project authoritative live status first so research-rejected papers are strictly audit-read-only
-    const preTurnProjection = await this.deps.projectionService.projectWorkspace(workspace);
-    const isRejectedPaper =
-      workspace.shelf_status === 'rejected' || preTurnProjection.shelf_status === 'rejected';
-
-    // Fail-closed: clamp browser fallback and research-rejected papers to discuss_only
-    const effectiveMode: PaperWorkspaceAutonomyMode =
-      context.originChannel === 'browser_fallback' || isRejectedPaper
-        ? 'discuss_only'
-        : (input.autonomy_mode ?? thread.autonomy_mode);
-
-    if (effectiveMode !== 'discuss_only') {
-      const ambiguous = await this.deps.workspaceRepo.listCommandLedgersByWorkspace(workspaceId, {
-        claimStatuses: ['ambiguous'],
-      });
-      if (ambiguous.length > 0) {
-        throw new AppError(
-          409,
-          'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED',
-          'Cannot run non-discussion turn while unreconciled ambiguous commands exist on this workspace.',
-          { ambiguous_command_ids: ambiguous.map((c) => c.id) },
-        );
-      }
-    }
-
-    const provider = input.provider ?? thread.provider;
-    const adapter = this.adapterRegistry.getAdapter(provider);
-    const now = this.now();
+    // R8-P1-1 & R9-P2-5: Register a pre-admission cancellation handle BEFORE any async
+    // projection/ledger check or createOperatorRun so Stop arriving right after Send never
+    // returns stop_confirmed:true while startTurn goes on to launch Codex.
     const runId = `pwor_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
     const userMessageId = `pwm_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-
-    // Atomic occupancy claim inside the repository (FOR UPDATE in Prisma, synchronous check in Memory)
-    // R8-P1-1: Register abortController and settlementPromise BEFORE createOperatorRun exposes
-    // the active run so any concurrent interruptThread arriving during initial message persistence
-    // sees the live controller + settlement handle and prevents adapter.runTurn from executing.
     const abortController = new AbortController();
-    this.runningTurns.set(runId, abortController);
     let resolveSettlement: (() => void) | null = null;
     const settlementPromise = new Promise<void>((resolve) => {
       resolveSettlement = resolve;
     });
+    if (this.pendingTurnSubmissions.has(threadId)) {
+      throw new AppError(
+        409,
+        'CONCURRENT_TURN_ACTIVE',
+        `Thread "${threadId}" already has an operator turn submission in progress.`,
+      );
+    }
+    const pendingEntry = {
+      runId,
+      originChannel: context.originChannel,
+      controller: abortController,
+      settled: settlementPromise,
+    };
+    this.pendingTurnSubmissions.set(threadId, pendingEntry);
+    this.runningTurns.set(runId, abortController);
     this.inFlightTurnSettlements.set(runId, settlementPromise);
     const traceSteps: PaperWorkspaceOrchestratorTraceStep[] = [];
     let accumulatedText = '';
@@ -278,6 +271,42 @@ export class PaperWorkspaceBrokerService {
     let runCreated = false;
 
     try {
+      // Project authoritative live status first so research-rejected papers are strictly audit-read-only
+      const preTurnProjection = await this.deps.projectionService.projectWorkspace(workspace);
+      if (abortController.signal.aborted) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Operator turn was interrupted before admission.');
+      }
+      const isRejectedPaper =
+        workspace.shelf_status === 'rejected' || preTurnProjection.shelf_status === 'rejected';
+
+      // Fail-closed: clamp browser fallback and research-rejected papers to discuss_only
+      const effectiveMode: PaperWorkspaceAutonomyMode =
+        context.originChannel === 'browser_fallback' || isRejectedPaper
+          ? 'discuss_only'
+          : (input.autonomy_mode ?? thread.autonomy_mode);
+
+      if (effectiveMode !== 'discuss_only') {
+        const ambiguous = await this.deps.workspaceRepo.listCommandLedgersByWorkspace(workspaceId, {
+          claimStatuses: ['ambiguous'],
+        });
+        if (ambiguous.length > 0) {
+          throw new AppError(
+            409,
+            'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED',
+            'Cannot run non-discussion turn while unreconciled ambiguous commands exist on this workspace.',
+            { ambiguous_command_ids: ambiguous.map((c) => c.id) },
+          );
+        }
+      }
+
+      if (abortController.signal.aborted) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Operator turn was interrupted before admission.');
+      }
+
+      const provider = input.provider ?? thread.provider;
+      const adapter = this.adapterRegistry.getAdapter(provider);
+      const now = this.now();
+
       const run = await this.deps.workspaceRepo.createOperatorRun({
         id: runId,
         workspace_id: workspaceId,
@@ -554,6 +583,9 @@ export class PaperWorkspaceBrokerService {
       });
       throw error;
     } finally {
+      if (this.pendingTurnSubmissions.get(threadId) === pendingEntry) {
+        this.pendingTurnSubmissions.delete(threadId);
+      }
       this.runningTurns.delete(runId);
       this.inFlightTurnSettlements.delete(runId);
       if (resolveSettlement) (resolveSettlement as () => void)();
@@ -576,6 +608,29 @@ export class PaperWorkspaceBrokerService {
       throw new AppError(404, 'NOT_FOUND', `Thread "${threadId}" not found in workspace.`);
     }
     if (!thread.active_operator_run_id) {
+      // R9-P2-5: Check whether a turn submission is currently in pre-admission (before createOperatorRun).
+      // Abort it and wait for it to settle so Stop never confirms while Codex still launches!
+      const pending = this.pendingTurnSubmissions.get(threadId);
+      if (pending) {
+        if (
+          context.originChannel === 'browser_fallback'
+          && pending.originChannel === 'desktop_privileged'
+        ) {
+          throw new AppError(
+            403,
+            'FORBIDDEN',
+            'An unauthenticated browser fallback session cannot interrupt a desktop-privileged operator run.',
+          );
+        }
+        if (!pending.controller.signal.aborted) {
+          pending.controller.abort(new Error('Interrupted during pre-admission via API'));
+        }
+        const settled = await Promise.race([
+          pending.settled.then(() => true),
+          new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1500).unref()),
+        ]);
+        return { interrupted_run_id: pending.runId, stop_confirmed: settled };
+      }
       return { interrupted_run_id: null, stop_confirmed: true };
     }
     const run = await this.deps.workspaceRepo.findOperatorRunById(thread.active_operator_run_id);
