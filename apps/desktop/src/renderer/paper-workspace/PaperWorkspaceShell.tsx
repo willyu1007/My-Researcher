@@ -193,15 +193,16 @@ export function PaperWorkspaceShell({
           lastAppliedSeqRef.current = snap.snapshot_seq;
           setProvider(snap.thread.provider);
           setAutonomyMode(desktopWriteReady ? snap.thread.autonomy_mode : 'discuss_only');
-          setStreamingText(
-            snap.active_run?.run_status === 'running' ? snap.active_run.partial_assistant_text : '',
-          );
+          const runIsActive = snap.active_run?.run_status === 'running';
+          setStreamingText(runIsActive ? snap.active_run?.partial_assistant_text ?? '' : '');
           setLiveUserMessages([]);
-          setLiveTraceSteps(
-            snap.active_run?.run_status === 'running'
-              ? (snap.active_run.orchestrator_trace ?? [])
-              : [],
-          );
+          setLiveTraceSteps(runIsActive ? (snap.active_run?.orchestrator_trace ?? []) : []);
+          // R6-P2-6: Reconcile local stopping/sending flags with snapshot state so reopening a
+          // thread that settled after an unsettled Stop never leaves the composer permanently disabled.
+          if (!runIsActive) {
+            setStoppingByThread((prev) => (prev[snap.thread.id] ? { ...prev, [snap.thread.id]: false } : prev));
+            setSendingByThread((prev) => (prev[snap.thread.id] ? { ...prev, [snap.thread.id]: false } : prev));
+          }
         } else {
           setSnapshot(null);
           lastAppliedSeqRef.current = 0;

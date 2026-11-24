@@ -17,7 +17,12 @@ import {
   TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2,
   type TopicSelectionResearchCheckpointPacket,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
+import {
+  TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION,
+  type TopicSelectionV1bWorkflowHarnessTracePayload,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-workflow-harness-contracts';
 import type { TitleCardDTO } from '@paper-engineering-assistant/shared/research-lifecycle/title-card-management-contracts';
+import type { TopicSelectionControlPlaneService } from './topic-selection-control-plane-service.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
 import type { PaperWorkspaceRepository } from '../repositories/paper-workspace-repository.js';
 import type { TopicSelectionEvidenceMapRepository } from '../repositories/topic-selection-evidence-map.repository.js';
@@ -63,6 +68,7 @@ export interface PaperWorkspaceProjectionDeps {
   v1cGateRepo?: TopicSelectionV1cPromotionGateRepository;
   v1cDecisionRepo?: TopicSelectionV1cHumanPromotionDecisionRepository;
   v1cBridgeRepo?: TopicSelectionV1cPaperProjectBridgeRepository;
+  controlPlane?: TopicSelectionControlPlaneService;
   piRepo?: PaperImplementationRepository;
   piMotiveRepo?: PaperImplementationMotiveRepository;
   piValidationRepo?: PaperImplementationValidationRepository;
@@ -239,7 +245,37 @@ export class PaperWorkspaceProjectionService {
     // ------------------------------------------------------------------
     // Phase 1: Topic Selection (27 leaves across 6 steps)
     // ------------------------------------------------------------------
-    if (titleCardId) {
+    const isPromotedBridgeLineage =
+      workspace.lineage_kind === 'promoted_bridge' && workspace.accepted_bridge_id != null;
+
+    if (isPromotedBridgeLineage) {
+      // R6-P1-4: A promoted workspace stays frozen on its accepted bridge lineage and never
+      // displays newer TitleCard-wide promotion gates or upstream checkpoints from later cycles.
+      const frozenBridge =
+        (await this.deps.v1cBridgeRepo
+          ?.findBridgeById(workspace.accepted_bridge_id!)
+          .catch(() => null)) ?? null;
+      const frozenDecision =
+        frozenBridge?.source_promotion_decision_id && this.deps.v1cDecisionRepo
+          ? await this.deps.v1cDecisionRepo
+              .findPromotionDecisionById(frozenBridge.source_promotion_decision_id)
+              .catch(() => null)
+          : null;
+      if (frozenBridge || workspace.accepted_bridge_id) {
+        for (const phase of PAPER_WORKSPACE_LEAF_CATALOG) {
+          if (phase.key !== 'topic_selection') continue;
+          for (const step of phase.steps) {
+            for (const leaf of step.leaves) {
+              setLeaf(leaf.key, 'done');
+            }
+          }
+        }
+        if (frozenDecision && !['promote_to_paper_project', 'promote_with_conditions'].includes(frozenDecision.decision)) {
+          setLeaf('ts_v1c_promotion_decision', 'blocked');
+        }
+        topicPhaseDone = true;
+      }
+    } else if (titleCardId) {
       const [
         topicSeeds,
         searchPlans,
@@ -422,6 +458,38 @@ export class PaperWorkspaceProjectionService {
           waitingV1bRunIds.add(optSet.workflow_run_id);
         }
       }
+      // R6-P2-4: Include any run waiting on a pending N7 question_contract checkpoint in ambiguity detection.
+      const pendingQCheckpoint = checkpoints.find(
+        (c) => c.checkpoint_kind === 'question_contract' && c.current_checkpoint_key != null && c.status === 'pending',
+      );
+      if (pendingQCheckpoint?.target_ref?.ref_id) {
+        const contractId = pendingQCheckpoint.target_ref.ref_id;
+        const contract = await this.deps.v1bQuestionRepo
+          ?.findTopicQuestionContractById(contractId)
+          .catch(() => null);
+        if (contract?.created_by_workflow_run_id) {
+          waitingV1bRunIds.add(contract.created_by_workflow_run_id);
+        } else if (this.deps.controlPlane) {
+          for (const snap of intakeSnapshots) {
+            if (!snap.workflow_run_id || waitingV1bRunIds.has(snap.workflow_run_id)) continue;
+            const artifacts = await this.deps.controlPlane
+              .listArtifactRefsByWorkflowRunId(snap.workflow_run_id)
+              .catch(() => []);
+            const matchedN7 = artifacts.some((art) => {
+              const trace = art.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | null;
+              return (
+                art.artifact_kind === 'trace'
+                && trace?.payload_schema === TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION
+                && trace.node_id === 'topic-selection.v1b.materialize-topic-question-contract.v1'
+                && trace.result?.authority_ref?.ref_id === contractId
+              );
+            });
+            if (matchedN7) {
+              waitingV1bRunIds.add(snap.workflow_run_id);
+            }
+          }
+        }
+      }
       const adoptedRunId = workspace.adopted_waiting_workflow_run_id?.trim() || null;
       const waitingRunsAmbiguous = !adoptedRunId && waitingV1bRunIds.size > 1;
 
@@ -469,12 +537,21 @@ export class PaperWorkspaceProjectionService {
       const selectedOptionSet = scopedOptionSets[0] ?? null;
       if (selectedOptionSet) {
         setLeaf('ts_n4_slice_options', 'done');
-        if (
-          (adoptedRunId ? false : questionCandidateSets.length > 0)
-          || selectedOptionSet.status !== 'ready_for_selection'
-        ) {
+        // R6-P2-5: Mark slice selection 'done' ONLY when a ResearchSlice was actually selected
+        // (or downstream N6 candidates already exist for the non-scoped run), never on non-selection
+        // outcomes like needs_more_options, parked, or rejected!
+        const hasSelectedSlice =
+          (selectedOptionSet.status === 'selected' && selectedOptionSet.selected_option_id != null)
+          || (!adoptedRunId && questionCandidateSets.length > 0);
+        if (hasSelectedSlice) {
           setLeaf('ts_n5_slice_selection', 'done');
-        } else if (!waitingRunsAmbiguous) {
+        } else if (selectedOptionSet.status === 'needs_more_options') {
+          setLeaf('ts_n5_slice_selection', 'active');
+        } else if (selectedOptionSet.status === 'parked') {
+          setLeaf('ts_n5_slice_selection', 'parked');
+        } else if (selectedOptionSet.status === 'rejected') {
+          setLeaf('ts_n5_slice_selection', 'rejected');
+        } else if (selectedOptionSet.status === 'ready_for_selection' && !waitingRunsAmbiguous) {
           setLeaf('ts_n5_slice_selection', 'waiting_human');
           const rawOptions = await this.deps.v1bSliceRepo
             ?.listOptionsByOptionSetId(selectedOptionSet.research_slice_option_set_id)

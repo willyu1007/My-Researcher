@@ -2356,6 +2356,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     v1cGateRepo: topicSelectionV1cPromotionGateRepository,
     v1cDecisionRepo: topicSelectionV1cHumanPromotionDecisionRepository,
     v1cBridgeRepo: topicSelectionV1cPaperProjectBridgeRepository,
+    controlPlane: topicSelectionControlPlaneService,
     piRepo: paperImplementationRepository,
     piMotiveRepo: paperImplementationMotiveRepository,
     piValidationRepo: paperImplementationValidationRepository,
@@ -2395,6 +2396,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     piRepo: paperImplementationRepository,
     v1bIntakeRepo: topicSelectionV1bIntakeRepository,
     v1bSliceRepo: topicSelectionV1bResearchSliceRepository,
+    v1bQuestionRepo: topicSelectionV1bTopicQuestionRepository,
+    checkpointRepo: topicSelectionResearchCheckpointRepository,
+    controlPlane: topicSelectionControlPlaneService,
     pathGuard: {
       async assertWorkspaceDirAllowed(workspaceDir: string) {
         try {
@@ -2434,8 +2438,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     v1aHarnessService: topicSelectionWorkflowHarnessService,
     v1bIntakeRepo: topicSelectionV1bIntakeRepository,
     v1bSliceRepo: topicSelectionV1bResearchSliceRepository,
+    v1bQuestionRepo: topicSelectionV1bTopicQuestionRepository,
     v1bTopicPackageRepo: topicSelectionV1bTopicPackageRepository,
     v1bRunCoordinator: topicSelectionV1bRunCoordinatorService,
+    controlPlane: topicSelectionControlPlaneService,
     v1cPromotionInputRepo: topicSelectionV1cPromotionInputRepository,
     v1cPromotionInputService: topicSelectionV1cPromotionInputService,
     v1cPromotionGateRepo: topicSelectionV1cPromotionGateRepository,

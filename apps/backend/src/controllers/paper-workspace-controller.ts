@@ -323,19 +323,39 @@ export class PaperWorkspaceController {
       const afterSeq = Math.max(queryAfterSeq, headerAfterSeq);
       const once = request.query.once === '1' || request.query.once === 'true';
 
-      if (once) {
-        const initial = await this.broker.listThreadEventsForStream(
-          request.params.id,
-          request.params.threadId,
-          afterSeq,
-        );
-        let body = '';
-        if (initial.reset_required) {
-          body += `event: reset_required\ndata: ${JSON.stringify({ snapshot_seq: initial.snapshot_seq })}\n\n`;
-        } else {
-          for (const evt of initial.events) {
-            body += `id: ${evt.seq}\nevent: ${evt.event_type}\ndata: ${JSON.stringify(evt)}\n\n`;
+      const REPLAY_PAGE_SIZE = 500;
+      const drainReplayBacklog = async (
+        startCursor: number,
+        onEvent: (evt: { seq: number; event_type: string; [key: string]: unknown }) => void,
+      ): Promise<{ reset_required: boolean; snapshot_seq: number }> => {
+        let cursor = startCursor;
+        for (;;) {
+          const page = await this.broker.listThreadEventsForStream(
+            request.params.id,
+            request.params.threadId,
+            cursor,
+          );
+          if (page.reset_required) {
+            return { reset_required: true, snapshot_seq: page.snapshot_seq };
           }
+          for (const evt of page.events) {
+            onEvent(evt as unknown as { seq: number; event_type: string; [key: string]: unknown });
+          }
+          const lastEvt = page.events[page.events.length - 1];
+          if (!lastEvt || page.events.length < REPLAY_PAGE_SIZE || lastEvt.seq <= cursor) {
+            return { reset_required: false, snapshot_seq: page.snapshot_seq };
+          }
+          cursor = lastEvt.seq;
+        }
+      };
+
+      if (once) {
+        let body = '';
+        const drained = await drainReplayBacklog(afterSeq, (evt) => {
+          body += `id: ${evt.seq}\nevent: ${evt.event_type}\ndata: ${JSON.stringify(evt)}\n\n`;
+        });
+        if (drained.reset_required) {
+          body = `event: reset_required\ndata: ${JSON.stringify({ snapshot_seq: drained.snapshot_seq })}\n\n`;
         }
         return reply
           .status(200)
@@ -365,9 +385,10 @@ export class PaperWorkspaceController {
         writeEvent(evt as unknown as { seq: number; event_type: string; [key: string]: unknown });
       });
 
-      let initial: Awaited<ReturnType<PaperWorkspaceBrokerService['listThreadEventsForStream']>>;
+      // Validate workspace/thread and drain first page BEFORE hijacking reply so 404/400 still return JSON errors.
+      let firstPage: Awaited<ReturnType<PaperWorkspaceBrokerService['listThreadEventsForStream']>>;
       try {
-        initial = await this.broker.listThreadEventsForStream(
+        firstPage = await this.broker.listThreadEventsForStream(
           request.params.id,
           request.params.threadId,
           afterSeq,
@@ -384,17 +405,31 @@ export class PaperWorkspaceController {
         Connection: 'keep-alive',
       });
 
-      if (initial.reset_required) {
+      if (firstPage.reset_required) {
         unsubscribe();
         reply.raw.write(
-          `event: reset_required\ndata: ${JSON.stringify({ snapshot_seq: initial.snapshot_seq })}\n\n`,
+          `event: reset_required\ndata: ${JSON.stringify({ snapshot_seq: firstPage.snapshot_seq })}\n\n`,
         );
         reply.raw.end();
         return;
       }
 
-      for (const evt of initial.events) {
+      for (const evt of firstPage.events) {
         writeEvent(evt as unknown as { seq: number; event_type: string; [key: string]: unknown });
+      }
+      // R6-P2-7: Drain any remaining backlog pages (> 500 retained events) BEFORE switching to live delivery!
+      if (firstPage.events.length >= REPLAY_PAGE_SIZE) {
+        const tail = await drainReplayBacklog(lastSentSeq, writeEvent);
+        if (tail.reset_required) {
+          unsubscribe();
+          if (!reply.raw.destroyed) {
+            reply.raw.write(
+              `event: reset_required\ndata: ${JSON.stringify({ snapshot_seq: tail.snapshot_seq })}\n\n`,
+            );
+            reply.raw.end();
+          }
+          return;
+        }
       }
       bufferedEvents.sort((a, b) => a.seq - b.seq);
       replaying = false;

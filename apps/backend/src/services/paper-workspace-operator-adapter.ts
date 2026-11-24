@@ -475,6 +475,13 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
     const localAbort = new AbortController();
     this.activeAbortControllers.set(input.run_id, localAbort);
     const onParentAbort = () => localAbort.abort(input.signal.reason);
+    // R6-P1-5: If parent signal aborted BEFORE adapter entry (while broker was loading projection/history),
+    // addEventListener will NOT replay the abort event — abort locally and fail closed immediately!
+    if (input.signal.aborted) {
+      localAbort.abort(input.signal.reason);
+      this.activeAbortControllers.delete(input.run_id);
+      throw new AppError(409, 'CONCURRENT_ADVANCE', 'Operator turn was interrupted.');
+    }
     input.signal.addEventListener('abort', onParentAbort, { once: true });
 
     try {
@@ -545,6 +552,9 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
       let parsed: CodexOperatorTurnOutput | null = null;
 
       for (let round = 0; round <= GUARDED_CONTEXT_MAX_ROUNDS; round += 1) {
+        if (localAbort.signal.aborted || input.signal.aborted) {
+          throw new AppError(409, 'CONCURRENT_ADVANCE', 'Operator turn was interrupted.');
+        }
         await input.emitTrace({
           id: `trace_${crypto.randomUUID().slice(0, 8)}`,
           label: round === 0 ? '调用 Codex 会话引擎' : `基于已读上下文继续推理（第 ${round + 1} 轮）`,

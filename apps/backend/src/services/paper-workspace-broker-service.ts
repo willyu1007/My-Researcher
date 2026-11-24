@@ -58,6 +58,12 @@ export interface WorkflowAdvanceDispatchInput {
   max_steps: 1;
   retry_node_id?: string;
   execution_spec?: { execution_mode: 'codex_cli'; model_option_id: string | null };
+  /**
+   * R6-P1-1: Optional callback invoked ONLY AFTER the native orchestrator/coordinator
+   * verifies the live workflow frontier and lock eligibility (before executing any mutation),
+   * so stale or in-flight approvals leave the proposal unconsumed and create zero command rows.
+   */
+  onFrontierValidated?: () => Promise<void>;
 }
 
 export interface PaperWorkspaceBrokerDeps {
@@ -780,6 +786,21 @@ export class PaperWorkspaceBrokerService {
         now,
       });
 
+      // R6-P2-1: Recheck cancellation AFTER createCommandLedger commits so a Stop arriving
+      // during claim persistence neither dispatches the step nor leaves an ambiguous/orphaned claim!
+      if (signal?.aborted) {
+        await this.deps.workspaceRepo.updateCommandLedger(commandId, {
+          expected_current_status: 'claimed',
+          claim_status: 'failed_recoverable',
+          receipt_ref: {
+            error_code: 'INTERRUPTED_BEFORE_DISPATCH',
+            message: 'Routine workflow step was cancelled before dispatch.',
+          },
+          now: this.now(),
+        });
+        return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'interrupted' };
+      }
+
       try {
         const receipt = await this.deps.dispatchWorkflowAdvance({
           workspace_id: workspace.id,
@@ -792,13 +813,37 @@ export class PaperWorkspaceBrokerService {
           retry_node_id: validated.retry_node_id,
           execution_spec: validated.execution_spec,
         });
+        const label = target.summary_hint || validated.expected_target_node_id;
+        // R6-P2-3: Distinguish a blocked/retry/loopback harness attempt from an admitted advance!
+        if (receipt.advanced === false) {
+          await this.deps.workspaceRepo.updateCommandLedger(commandId, {
+            expected_current_status: 'claimed',
+            claim_status: 'failed_recoverable',
+            receipt_ref: receipt,
+            now: this.now(),
+          });
+          if (emitTrace) {
+            await emitTrace({
+              id: `trace_${crypto.randomUUID().slice(0, 8)}`,
+              label: `节点未推进：${label}`,
+              status: 'failed',
+              detail: `${String(receipt.gate_status ?? 'blocked')}/${String(receipt.route_decision ?? 'blocked')}`,
+              node_id: validated.expected_target_node_id,
+              recorded_at: this.now(),
+            });
+          }
+          return {
+            executed_steps: executedSteps,
+            next_confirmation_target: null,
+            stopped_reason: 'error',
+          };
+        }
         await this.deps.workspaceRepo.updateCommandLedger(commandId, {
           expected_current_status: 'claimed',
           claim_status: 'completed',
           receipt_ref: receipt,
           now: this.now(),
         });
-        const label = target.summary_hint || validated.expected_target_node_id;
         executedSteps.push({
           target_node_id: validated.expected_target_node_id,
           summary: label,
@@ -1002,24 +1047,33 @@ export class PaperWorkspaceBrokerService {
       const requestHash = sha256Hex(JSON.stringify(validated));
       const commandId = `pwcl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
-      const { proposal: consumed } = await this.deps.workspaceRepo.claimProposalAndCreateCommandLedger({
-        proposal_id: proposal.id,
-        workspace_id: workspaceId,
-        command: {
-          id: commandId,
-          operator_run_id: proposal.operator_run_id,
+      // R6-P1-1: Defer consuming the proposal and creating the command ledger until the
+      // orchestrator/coordinator validates the live workflow frontier under its lock.
+      let claimed = false;
+      let consumedProposal: PaperWorkspacePendingProposalRecord | null = null;
+      const claimProposalAndLedgerOnce = async () => {
+        if (claimed) return;
+        const result = await this.deps.workspaceRepo.claimProposalAndCreateCommandLedger({
+          proposal_id: proposal.id,
           workspace_id: workspaceId,
-          thread_id: proposal.thread_id,
-          action_scope: proposal.target_action_scope,
-          target_source_hash: proposal.source_hash,
-          idempotency_key: `proposal:${proposal.id}`,
-          canonical_request: validated as unknown as Record<string, unknown>,
-          request_hash: requestHash,
-          claim_status: 'claimed',
+          command: {
+            id: commandId,
+            operator_run_id: proposal.operator_run_id,
+            workspace_id: workspaceId,
+            thread_id: proposal.thread_id,
+            action_scope: proposal.target_action_scope,
+            target_source_hash: proposal.source_hash,
+            idempotency_key: `proposal:${proposal.id}`,
+            canonical_request: validated as unknown as Record<string, unknown>,
+            request_hash: requestHash,
+            claim_status: 'claimed',
+            now,
+          },
           now,
-        },
-        now,
-      });
+        });
+        claimed = true;
+        consumedProposal = result.proposal;
+      };
 
       try {
         const receipt = await this.deps.dispatchWorkflowAdvance({
@@ -1032,9 +1086,47 @@ export class PaperWorkspaceBrokerService {
           max_steps: 1,
           retry_node_id: validated.retry_node_id,
           execution_spec: validated.execution_spec,
+          onFrontierValidated: claimProposalAndLedgerOnce,
         });
 
+        // Compatibility fallback for minimal unit-test dispatch stubs that do not call onFrontierValidated.
+        if (!claimed) {
+          await claimProposalAndLedgerOnce();
+        }
+        const consumed = consumedProposal!;
         const completedAt = this.now();
+
+        // R6-P2-3: If the native node attempt ran but ended in blocked/retry/loopback (did NOT advance),
+        // record the ledger honestly as failed_recoverable and do NOT mark completed or chain further steps!
+        if (receipt.advanced === false) {
+          const haltedCommand = await this.deps.workspaceRepo.updateCommandLedger(commandId, {
+            expected_current_status: 'claimed',
+            claim_status: 'failed_recoverable',
+            receipt_ref: receipt,
+            now: completedAt,
+          });
+          await this.emitAndPersistEvent({
+            thread_id: proposal.thread_id,
+            operator_run_id: proposal.operator_run_id,
+            event_type: 'proposal_failed',
+            payload: {
+              proposal_id: proposal.id,
+              command_id: haltedCommand.id,
+              claim_status: 'failed_recoverable',
+              receipt_ref: receipt,
+            },
+            materialize: {
+              thread_status: 'idle',
+              clear_active_run: true,
+            },
+            now: completedAt,
+          });
+          return {
+            proposal: consumed,
+            command: haltedCommand,
+          };
+        }
+
         const completedCommand = await this.deps.workspaceRepo.updateCommandLedger(commandId, {
           expected_current_status: 'claimed',
           claim_status: 'completed',
@@ -1134,6 +1226,11 @@ export class PaperWorkspaceBrokerService {
           ...(nextPendingProposalId ? { next_pending_proposal_id: nextPendingProposalId } : {}),
         };
       } catch (err) {
+        // R6-P1-1: If frontier validation failed BEFORE claimProposalAndLedgerOnce ran,
+        // the proposal remains cleanly 'pending' and no command ledger row exists.
+        if (!claimed) {
+          throw err;
+        }
         const failedAt = this.now();
         const isDeterministicRejection =
           err instanceof AppError

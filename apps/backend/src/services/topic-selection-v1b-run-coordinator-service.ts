@@ -1194,6 +1194,21 @@ export class TopicSelectionV1bRunCoordinatorService {
     }
   }
 
+  /**
+   * Read-only inspection of any active non-advancing halt on a v1b projection
+   * (loopback, blocked, retryable failure, wait, or human review), including
+   * the executable loopback retry target node when applicable.
+   */
+  inspectPendingHalt(projection: TopicSelectionV1bRunStateProjection): {
+    reason: TopicSelectionV1bRunCoordinatorHaltReason;
+    node_id: string;
+    message: string;
+    blockers: Array<{ code: string; message: string }>;
+    loopback_target_node_id?: string | null;
+  } | null {
+    return this.pendingHalt(projection);
+  }
+
   private pendingHalt(projection: TopicSelectionV1bRunStateProjection): {
     reason: TopicSelectionV1bRunCoordinatorHaltReason;
     node_id: string;

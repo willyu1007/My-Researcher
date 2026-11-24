@@ -166,15 +166,23 @@ export class LiteratureFlowArtifactRuntime {
     };
   }
 
-  async ensureFulltextPreprocessed(literature: LiteratureRecord): Promise<FulltextPreprocessingResult> {
-    const rawFulltextAssets = (await this.repository.listContentAssetsByLiteratureId(literature.id))
+  /**
+   * Selects the authoritative raw_fulltext asset for a literature record using monotonic
+   * registrationSeq ordering (failing closed when multiple legacy assets lack registrationSeq).
+   */
+  async selectAuthoritativeRawFulltextAsset(
+    literatureId: string,
+  ): Promise<
+    | { ok: true; asset: LiteratureContentAssetRecord }
+    | { ok: false; reasonCode: 'FULLTEXT_SOURCE_MISSING' | 'LEGACY_SOURCE_ORDER_UNVERIFIED'; reasonMessage: string }
+  > {
+    const rawFulltextAssets = (await this.repository.listContentAssetsByLiteratureId(literatureId))
       .filter((asset) => asset.assetKind === 'raw_fulltext');
     if (rawFulltextAssets.length === 0) {
       return {
-        ready: false,
+        ok: false,
         reasonCode: 'FULLTEXT_SOURCE_MISSING',
         reasonMessage: 'A registered raw fulltext asset is required before FULLTEXT_PREPROCESSED can complete.',
-        diagnostics: [{ code: 'FULLTEXT_SOURCE_MISSING', severity: 'blocker' }],
       };
     }
 
@@ -186,14 +194,26 @@ export class LiteratureFlowArtifactRuntime {
       });
     if (sequencedAssets.length === 0 && rawFulltextAssets.length > 1) {
       return {
-        ready: false,
+        ok: false,
         reasonCode: 'LEGACY_SOURCE_ORDER_UNVERIFIED',
         reasonMessage:
           'Multiple legacy raw_fulltext assets lack registrationSeq; re-register the authoritative PDF before preprocessing.',
-        diagnostics: [{ code: 'LEGACY_SOURCE_ORDER_UNVERIFIED', severity: 'blocker' }],
       };
     }
-    const sourceAsset = sequencedAssets[0] ?? rawFulltextAssets[0];
+    return { ok: true, asset: sequencedAssets[0] ?? rawFulltextAssets[0] };
+  }
+
+  async ensureFulltextPreprocessed(literature: LiteratureRecord): Promise<FulltextPreprocessingResult> {
+    const selected = await this.selectAuthoritativeRawFulltextAsset(literature.id);
+    if (!selected.ok) {
+      return {
+        ready: false,
+        reasonCode: selected.reasonCode,
+        reasonMessage: selected.reasonMessage,
+        diagnostics: [{ code: selected.reasonCode, severity: 'blocker' }],
+      };
+    }
+    const sourceAsset = selected.asset;
 
     if (this.isPdfAsset(sourceAsset.mimeType, sourceAsset.localPath)) {
       let parsed: GrobidFulltextParseResult;

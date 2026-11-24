@@ -383,6 +383,75 @@ export class LiteratureGrobidFulltextParser {
     const divs = this.descendants(body, 'div');
     const sectionNodes = divs.length > 0 ? divs : [body];
 
+    // R6-P1-2: GROBID places paper abstracts under <teiHeader><profileDesc><abstract>.
+    // Materialize it as a leading "Abstract" section (unless <body> already contains an Abstract
+    // section) so bounded preprocessing on newly attached PDFs resolves parsed_fulltext abstracts.
+    const bodyHasAbstractSection = sectionNodes.some((node) => {
+      const heading = this.readSectionTitle(node);
+      return heading ? /\babstract\b/i.test(heading.trim()) : false;
+    });
+    const teiHeader = this.firstDescendant(root, 'teiHeader');
+    const profileDesc = teiHeader ? this.firstDescendant(teiHeader, 'profileDesc') : null;
+    const headerAbstractNode = profileDesc ? this.firstDescendant(profileDesc, 'abstract') : null;
+    if (headerAbstractNode && !bodyHasAbstractSection) {
+      const abstractParagraphNodes = this.directOrNestedParagraphs(headerAbstractNode);
+      const abstractParagraphEntries =
+        abstractParagraphNodes.length > 0
+          ? abstractParagraphNodes
+              .map((node) => ({
+                xmlId: this.xmlId(node),
+                coords: this.attr(node, 'coords'),
+                text: normalizeWhitespace(this.textContent(node)),
+              }))
+              .filter((entry) => entry.text.length > 0)
+          : (() => {
+              const fallbackText = normalizeWhitespace(this.textContent(headerAbstractNode));
+              return fallbackText.length > 0
+                ? [
+                    {
+                      xmlId: this.xmlId(headerAbstractNode),
+                      coords: this.attr(headerAbstractNode, 'coords'),
+                      text: fallbackText,
+                    },
+                  ]
+                : [];
+            })();
+      if (abstractParagraphEntries.length > 0) {
+        const abstractSectionId = this.xmlId(headerAbstractNode) ?? 'sec-abstract';
+        const abstractTitle = 'Abstract';
+        const startOffset = this.currentOffset(normalizedParts);
+        this.appendPart(normalizedParts, `# ${abstractTitle}`);
+        for (const entry of abstractParagraphEntries) {
+          const paragraphStart = this.currentOffset(normalizedParts);
+          this.appendPart(normalizedParts, entry.text);
+          const paragraphEnd = paragraphStart + entry.text.length;
+          paragraphs.push({
+            paragraphId: entry.xmlId ?? `p-${paragraphs.length + 1}`,
+            sectionId: abstractSectionId,
+            orderIndex: paragraphs.length,
+            text: entry.text,
+            startOffset: paragraphStart,
+            endOffset: paragraphEnd,
+            pageNumber: this.pageFromCoords(entry.coords),
+            checksum: sha256Text(entry.text),
+            confidence: 0.95,
+          });
+        }
+        const endOffset = this.currentOffset(normalizedParts);
+        sections.push({
+          sectionId: abstractSectionId,
+          title: abstractTitle,
+          level: 1,
+          orderIndex: sections.length,
+          startOffset,
+          endOffset,
+          pageStart: this.pageFromCoords(this.attr(headerAbstractNode, 'coords')),
+          pageEnd: this.pageFromCoords(this.attr(headerAbstractNode, 'coords')),
+          checksum: sha256Text(`${abstractTitle}:${startOffset}:${endOffset}`),
+        });
+      }
+    }
+
     for (const sectionNode of sectionNodes) {
       const title = this.readSectionTitle(sectionNode) ?? 'Body';
       const sectionId = this.xmlId(sectionNode) ?? `sec-${sections.length + 1}`;

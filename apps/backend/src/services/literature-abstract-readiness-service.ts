@@ -90,8 +90,27 @@ export class LiteratureAbstractReadinessService {
   }
 
   private async findParsedFulltextAbstract(literatureId: string): Promise<AbstractCandidate | null> {
+    const rawFulltextAssets = (await this.repository.listContentAssetsByLiteratureId(literatureId))
+      .filter((asset) => asset.assetKind === 'raw_fulltext');
+    let authoritativeAssetId: string | null = null;
+    if (rawFulltextAssets.length > 0) {
+      const sequenced = rawFulltextAssets
+        .filter((asset) => asset.registrationSeq != null)
+        .sort((left, right) => {
+          const diff = BigInt(right.registrationSeq!) - BigInt(left.registrationSeq!);
+          return diff > 0n ? 1 : diff < 0n ? -1 : 0;
+        });
+      if (sequenced.length === 0 && rawFulltextAssets.length > 1) {
+        return null;
+      }
+      authoritativeAssetId = (sequenced[0] ?? rawFulltextAssets[0]).id;
+    }
+
     const documents = await this.repository.listFulltextDocumentsByLiteratureId(literatureId);
-    for (const document of documents) {
+    const eligibleDocuments = authoritativeAssetId
+      ? documents.filter((doc) => doc.sourceAssetId === authoritativeAssetId)
+      : documents;
+    for (const document of eligibleDocuments) {
       const candidate = await this.extractAbstractFromDocument(document);
       if (candidate) {
         return candidate;

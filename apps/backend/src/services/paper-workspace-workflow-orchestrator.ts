@@ -7,7 +7,9 @@ import {
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-search-resource-contracts';
 import {
   TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_RUN_REQUEST_SCHEMA_VERSION,
+  TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION,
   type TopicSelectionV1bWorkflowHarnessRunRequest,
+  type TopicSelectionV1bWorkflowHarnessTracePayload,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-workflow-harness-contracts';
 import { AppError } from '../errors/app-error.js';
 import type { PaperWorkspaceRepository } from '../repositories/paper-workspace-repository.js';
@@ -18,12 +20,14 @@ import type { TopicSelectionSearchResourceRepository } from '../repositories/top
 import type { TopicSelectionV1bIntakeRepository } from '../repositories/topic-selection-v1b-intake.repository.js';
 import type { TopicSelectionV1bResearchSliceRepository } from '../repositories/topic-selection-v1b-research-slice.repository.js';
 import type { TopicSelectionV1bTopicPackageRepository } from '../repositories/topic-selection-v1b-topic-package.repository.js';
+import type { TopicSelectionV1bTopicQuestionRepository } from '../repositories/topic-selection-v1b-topic-question.repository.js';
 import type { TopicSelectionV1cPromotionGateRepository } from '../repositories/topic-selection-v1c-promotion-gate.repository.js';
 import type { TopicSelectionV1cPromotionInputRepository } from '../repositories/topic-selection-v1c-promotion-input.repository.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
 import type { WorkflowAdvanceDispatchInput } from './paper-workspace-broker-service.js';
 import type { ResolvedWorkflowAdvanceTarget } from './paper-workspace-operator-adapter.js';
 import type { TitleCardManagementService } from './title-card-management.service.js';
+import type { TopicSelectionControlPlaneService } from './topic-selection-control-plane-service.js';
 import type { TopicSelectionEvidenceMapService } from './topic-selection-evidence-map-service.js';
 import {
   TOPIC_SELECTION_EVIDENCE_MAP_EXTRACTION_SINGLE_AGENT_PROFILE_ID,
@@ -105,8 +109,10 @@ export interface PaperWorkspaceWorkflowOrchestratorDeps {
   v1aHarnessService: TopicSelectionWorkflowHarnessService;
   v1bIntakeRepo: TopicSelectionV1bIntakeRepository;
   v1bSliceRepo: TopicSelectionV1bResearchSliceRepository;
+  v1bQuestionRepo?: TopicSelectionV1bTopicQuestionRepository;
   v1bTopicPackageRepo: TopicSelectionV1bTopicPackageRepository;
   v1bRunCoordinator: TopicSelectionV1bRunCoordinatorService;
+  controlPlane?: TopicSelectionControlPlaneService;
   v1cPromotionInputRepo: TopicSelectionV1cPromotionInputRepository;
   v1cPromotionInputService: TopicSelectionV1cPromotionInputService;
   v1cPromotionGateRepo: TopicSelectionV1cPromotionGateRepository;
@@ -182,13 +188,82 @@ function detectPendingN5MoreOptionsLoopback(state: TopicSelectionV1bRunStateProj
  *          [promotion human gate]
  */
 export class PaperWorkspaceWorkflowOrchestratorService {
+  private readonly workspaceAdvanceLocks = new Map<string, Promise<void>>();
+
   constructor(private readonly deps: PaperWorkspaceWorkflowOrchestratorDeps) {}
+
+  private async withWorkspaceAdvanceLock<T>(
+    workspaceId: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const previous = this.workspaceAdvanceLocks.get(workspaceId) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const chained = previous.then(() => current);
+    this.workspaceAdvanceLocks.set(workspaceId, chained);
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (this.workspaceAdvanceLocks.get(workspaceId) === chained) {
+        this.workspaceAdvanceLocks.delete(workspaceId);
+      }
+    }
+  }
+
+  private resolveRetryTargetFromState(state: TopicSelectionV1bRunStateProjection): {
+    targetNodeId: string;
+    reason: string;
+    sourceNodeId: string;
+  } | null {
+    const pendingHalt = this.deps.v1bRunCoordinator.inspectPendingHalt?.(state) ?? null;
+    if (pendingHalt) {
+      const retryable =
+        pendingHalt.reason === 'harness_loopback'
+        || pendingHalt.reason === 'harness_blocked'
+        || pendingHalt.reason === 'harness_retryable_failure';
+      if (!retryable) {
+        return null;
+      }
+      if (pendingHalt.loopback_target_node_id) {
+        // N9 -> N7 refine_question requires researcher-authored refinement_payload via UI, not broker advance.
+        if (pendingHalt.node_id === 'topic-selection.v1b.decide-value-disposition.v1') {
+          return null;
+        }
+        return {
+          targetNodeId: pendingHalt.loopback_target_node_id,
+          reason: pendingHalt.reason,
+          sourceNodeId: pendingHalt.node_id,
+        };
+      }
+      if (!V1B_HUMAN_HALT_NODES.has(pendingHalt.node_id)) {
+        return {
+          targetNodeId: pendingHalt.node_id,
+          reason: pendingHalt.reason,
+          sourceNodeId: pendingHalt.node_id,
+        };
+      }
+      return null;
+    }
+    if (detectPendingN5MoreOptionsLoopback(state)) {
+      return {
+        targetNodeId: V1B_N4_NODE_ID,
+        reason: 'harness_loopback',
+        sourceNodeId: V1B_N5_NODE_ID,
+      };
+    }
+    return null;
+  }
 
   private async listWaitingV1bRunIds(titleCardId: string): Promise<string[]> {
     const waiting = new Set<string>();
-    const [intakeSnapshots, sliceOptionSets] = await Promise.all([
+    const [intakeSnapshots, sliceOptionSets, checkpoints] = await Promise.all([
       this.deps.v1bIntakeRepo.listIntakeSnapshotsByTitleCardId(titleCardId).catch(() => []),
       this.deps.v1bSliceRepo.listOptionSetsByTitleCardId(titleCardId).catch(() => []),
+      this.deps.checkpointRepo?.listCheckpointsByTitleCardId(titleCardId).catch(() => []) ?? [],
     ]);
     for (const snap of intakeSnapshots) {
       const profiles = await this.deps.v1bIntakeRepo
@@ -201,6 +276,38 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     for (const optSet of sliceOptionSets) {
       if (optSet.status === 'ready_for_selection' && optSet.workflow_run_id) {
         waiting.add(optSet.workflow_run_id);
+      }
+    }
+    // R6-P2-4: Include any run waiting on a pending N7 question_contract checkpoint.
+    const pendingN7Checkpoint = checkpoints.find(
+      (c) => c.checkpoint_kind === 'question_contract' && c.current_checkpoint_key != null && c.status === 'pending',
+    );
+    if (pendingN7Checkpoint?.target_ref?.ref_id) {
+      const contractId = pendingN7Checkpoint.target_ref.ref_id;
+      const contract = await this.deps.v1bQuestionRepo
+        ?.findTopicQuestionContractById(contractId)
+        .catch(() => null);
+      if (contract?.created_by_workflow_run_id) {
+        waiting.add(contract.created_by_workflow_run_id);
+      } else if (this.deps.controlPlane) {
+        for (const snap of intakeSnapshots) {
+          if (!snap.workflow_run_id || waiting.has(snap.workflow_run_id)) continue;
+          const artifacts = await this.deps.controlPlane
+            .listArtifactRefsByWorkflowRunId(snap.workflow_run_id)
+            .catch(() => []);
+          const matchedN7 = artifacts.some((art) => {
+            const trace = art.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | null;
+            return (
+              art.artifact_kind === 'trace'
+              && trace?.payload_schema === TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION
+              && trace.node_id === V1B_N7_NODE_ID
+              && trace.result?.authority_ref?.ref_id === contractId
+            );
+          });
+          if (matchedN7) {
+            waiting.add(snap.workflow_run_id);
+          }
+        }
       }
     }
     return [...waiting];
@@ -275,10 +382,18 @@ export class PaperWorkspaceWorkflowOrchestratorService {
   }
 
   private async resolveWorkflowAdvanceTargetRaw(
-    workspace: Pick<PaperWorkspaceRecord, 'id' | 'title_card_id' | 'adopted_waiting_workflow_run_id'>,
+    workspace: Pick<PaperWorkspaceRecord, 'id' | 'title_card_id' | 'adopted_waiting_workflow_run_id'> & {
+      lineage_kind?: PaperWorkspaceRecord['lineage_kind'];
+      accepted_bridge_id?: string | null;
+    },
     requestedRunId: string | null,
   ): Promise<ResolvedWorkflowAdvanceTarget | null> {
     if (!workspace.title_card_id) {
+      return null;
+    }
+    // R6-P1-4: A workspace already bound to an accepted promotion bridge has a frozen topic-selection
+    // lineage and must never advance newer TitleCard-wide v1a/v1b/v1c steps.
+    if (workspace.lineage_kind === 'promoted_bridge' && workspace.accepted_bridge_id != null) {
       return null;
     }
     const titleCardId = workspace.title_card_id;
@@ -379,17 +494,31 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       if (!state || !state.title_card_id || state.title_card_id !== titleCardId) {
         continue;
       }
-      // R3-P2-1: N5 request_more_options targeting plan_research_slice_run -> N4 retry
-      if (detectPendingN5MoreOptionsLoopback(state)) {
+      // R6-P1-3: Derive retry targets directly from the native v1b halt frontier (covering
+      // retryable N4 failures, N6 debate escalation/gate failures, N5->N4 more-options loopbacks,
+      // and N8->N7 feedback re-entries) rather than only the N5->N4 special case!
+      const retryTarget = this.resolveRetryTargetFromState(state);
+      if (retryTarget) {
+        const needsCodexForRetry =
+          V1B_CODEX_CLI_MODEL_NODES.has(retryTarget.targetNodeId)
+          || (retryTarget.targetNodeId === V1B_N7_NODE_ID
+            && retryTarget.sourceNodeId === 'topic-selection.v1b.assess-topic-value.v1');
         return {
           workflow_run_id: candidateRunId,
-          expected_target_node_id: V1B_N4_NODE_ID,
+          expected_target_node_id: retryTarget.targetNodeId,
           expected_source_hash: computeV1bRunSourceHash(state),
-          retry_node_id: V1B_N4_NODE_ID,
-          execution_spec: DEFAULT_CODEX_SPEC,
-          requested_effects: deriveWorkflowTargetEffects(V1B_N4_NODE_ID),
-          summary_hint: '按 N5 补充切片要求重新生成候选研究切片（N4）',
+          retry_node_id: retryTarget.targetNodeId,
+          ...(needsCodexForRetry ? { execution_spec: DEFAULT_CODEX_SPEC } : {}),
+          requested_effects: deriveWorkflowTargetEffects(retryTarget.targetNodeId),
+          summary_hint:
+            retryTarget.sourceNodeId === V1B_N5_NODE_ID && retryTarget.targetNodeId === V1B_N4_NODE_ID
+              ? '按 N5 补充切片要求重新生成候选研究切片（N4）'
+              : `按原生回退/重试前沿重新执行节点（${retryTarget.targetNodeId}）`,
         };
+      }
+      if (this.deps.v1bRunCoordinator.inspectPendingHalt?.(state)) {
+        // Non-retryable native halt (e.g. human review / wait / N9 human refinement) -> stop for human
+        return null;
       }
       if (state.run_complete || !state.next_node_id) {
         continue;
@@ -647,8 +776,52 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     const titleCardId = dispatchInput.title_card_id;
     const target = dispatchInput.expected_target_node_id;
 
+    // R6-P1-1: Non-v1b steps (v1a / v1c) serialize per workspace, validate the live pending
+    // frontier BEFORE consuming the approval / claiming the command ledger, and reject stale approvals.
+    if (target.startsWith('topic-selection.v1a.') || target.startsWith('topic-selection.v1c.')) {
+      return this.withWorkspaceAdvanceLock(dispatchInput.workspace_id, async () => {
+        if (dispatchInput.onFrontierValidated) {
+          const liveWorkspace = await this.deps.workspaceRepo.findWorkspaceById(
+            dispatchInput.workspace_id,
+          );
+          if (!liveWorkspace) {
+            throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${dispatchInput.workspace_id}" not found.`);
+          }
+          const liveTarget = await this.resolveWorkflowAdvanceTarget(
+            liveWorkspace,
+            dispatchInput.workflow_run_id,
+          );
+          if (
+            !liveTarget
+            || liveTarget.expected_target_node_id !== target
+            || liveTarget.expected_source_hash !== dispatchInput.expected_source_hash
+          ) {
+            throw new AppError(
+              409,
+              'PROPOSAL_STALE',
+              `Workflow frontier moved from "${target}" to "${liveTarget?.expected_target_node_id ?? 'none'}" before approval.`,
+            );
+          }
+          await dispatchInput.onFrontierValidated();
+        }
+        return this.dispatchNonV1bAdvance(dispatchInput, titleCardId, target);
+      });
+    }
+
+    return this.dispatchV1bAdvance(dispatchInput, titleCardId, target);
+  }
+
+  private async dispatchNonV1bAdvance(
+    dispatchInput: WorkflowAdvanceDispatchInput,
+    titleCardId: string,
+    target: string,
+  ): Promise<Record<string, unknown>> {
     // --- v1a paths ---
     if (target === 'topic-selection.v1a.bootstrap-topic-seed.v1') {
+      const existingSeeds = await this.deps.searchResourceRepo.listTopicSeedsByTitleCardId(titleCardId);
+      if (existingSeeds.length > 0) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'TopicSeed has already been initialized for this TitleCard.');
+      }
       const titleCard = await this.deps.titleCardService.getTitleCard(titleCardId);
       const currentHash = sha256Text(
         stableStringify({
@@ -1322,6 +1495,14 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       };
     }
 
+    throw new AppError(400, 'INVALID_PAYLOAD', `Unsupported non-v1b workflow target "${target}".`);
+  }
+
+  private async dispatchV1bAdvance(
+    dispatchInput: WorkflowAdvanceDispatchInput,
+    titleCardId: string,
+    target: string,
+  ): Promise<Record<string, unknown>> {
     // --- v1b N1 intake bootstrap ---
     if (target === V1B_N1_NODE_ID) {
       const validatedNeeds = await this.deps.needValidationRepo.listValidatedNeedsByTitleCardId(titleCardId);
@@ -1385,7 +1566,7 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         bootstrap_request: bootstrapRequest,
         max_steps: 1,
         run_mode: 'product',
-        precheck: (state) => {
+        precheck: async (state) => {
           if (state.title_card_id && state.title_card_id !== titleCardId) {
             throw new AppError(
               403,
@@ -1393,29 +1574,63 @@ export class PaperWorkspaceWorkflowOrchestratorService {
               `Workflow run ${dispatchInput.workflow_run_id} belongs to another TitleCard.`,
             );
           }
+          if (state.nodes.some((n) => n.attempt_count > 0)) {
+            throw new AppError(
+              409,
+              'PROPOSAL_STALE',
+              `Workflow run ${dispatchInput.workflow_run_id} was already initialized before approval.`,
+            );
+          }
+          await dispatchInput.onFrontierValidated?.();
         },
       });
       if ((report.steps?.length ?? 0) === 0) {
+        const haltReason = report.halt?.reason ?? null;
+        if (haltReason === 'node_timeout' || haltReason === 'run_timeout') {
+          throw new AppError(
+            504,
+            'WORKFLOW_NODE_TIMEOUT',
+            report.halt?.message
+              || `v1b intake bootstrap timed out (${haltReason}); outcome is ambiguous until confirmed or reconciled.`,
+            {
+              halt_reason: haltReason,
+              halt_node_id: report.halt?.node_id ?? null,
+              blockers: report.halt?.blockers ?? [],
+            },
+          );
+        }
         throw new AppError(
           409,
           'GATE_CONSTRAINT_FAILED',
-          report.halt?.message || `v1b intake bootstrap halted without executing a step (${report.halt?.reason ?? 'unknown'}).`,
+          report.halt?.message || `v1b intake bootstrap halted without executing a step (${haltReason ?? 'unknown'}).`,
           {
-            halt_reason: report.halt?.reason ?? null,
+            halt_reason: haltReason,
             halt_node_id: report.halt?.node_id ?? null,
             blockers: report.halt?.blockers ?? [],
           },
         );
       }
-      await this.deps.workspaceRepo.updateWorkspace(dispatchInput.workspace_id, {
-        adopted_waiting_workflow_run_id: dispatchInput.workflow_run_id,
-        now: new Date().toISOString(),
-      });
+      const lastBootstrapStep = report.steps[report.steps.length - 1]!;
+      const bootstrapAdvanced =
+        lastBootstrapStep.gate_status === 'admitted'
+        && (lastBootstrapStep.route_decision === 'invoke_next'
+          || lastBootstrapStep.route_decision === 'stop_v1b_complete');
+      if (bootstrapAdvanced) {
+        await this.deps.workspaceRepo.updateWorkspace(dispatchInput.workspace_id, {
+          adopted_waiting_workflow_run_id: dispatchInput.workflow_run_id,
+          now: new Date().toISOString(),
+        });
+      }
       return {
         mode: 'bootstrap_v1b',
         workflow_run_id: dispatchInput.workflow_run_id,
         v1b_input_bundle_id: matchedBundle.v1b_input_bundle_id,
         expected_target_node_id: target,
+        advanced: bootstrapAdvanced,
+        gate_status: lastBootstrapStep.gate_status,
+        route_decision: lastBootstrapStep.route_decision,
+        step_node_id: lastBootstrapStep.node_id,
+        step_attempt_id: lastBootstrapStep.node_attempt_id,
         halt_reason: report.halt?.reason ?? null,
         halt_node_id: report.halt?.node_id ?? null,
         steps_executed: report.steps.length,
@@ -1486,7 +1701,7 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       max_steps: 1,
       run_mode: 'product',
       node_inputs: nodeInput ? { [target]: nodeInput } : undefined,
-      precheck: (state) => {
+      precheck: async (state) => {
         if (!state.title_card_id) {
           throw new AppError(
             409,
@@ -1501,15 +1716,16 @@ export class PaperWorkspaceWorkflowOrchestratorService {
             `Workflow run ${dispatchInput.workflow_run_id} does not belong to workspace TitleCard ${titleCardId}.`,
           );
         }
-        const isN5MoreOptionsRetry =
-          dispatchInput.retry_node_id === V1B_N4_NODE_ID
-          && target === V1B_N4_NODE_ID
-          && detectPendingN5MoreOptionsLoopback(state);
-        if (!isN5MoreOptionsRetry && state.next_node_id !== target) {
+        const liveRetryTarget = this.resolveRetryTargetFromState(state);
+        const matchesRetryTarget =
+          liveRetryTarget != null
+          && dispatchInput.retry_node_id === liveRetryTarget.targetNodeId
+          && target === liveRetryTarget.targetNodeId;
+        if (!matchesRetryTarget && state.next_node_id !== target) {
           throw new AppError(
             409,
             'PROPOSAL_STALE',
-            `Workflow run frontier moved from "${target}" to "${state.next_node_id ?? 'none'}" before approval.`,
+            `Workflow run frontier moved from "${target}" to "${liveRetryTarget?.targetNodeId ?? state.next_node_id ?? 'none'}" before approval.`,
           );
         }
         const liveHash = computeV1bRunSourceHash(state);
@@ -1520,6 +1736,9 @@ export class PaperWorkspaceWorkflowOrchestratorService {
             'Workflow run state changed between proposal preview and approval.',
           );
         }
+        // R6-P1-1: Consume approval and claim command ledger inside the native withRunLock
+        // critical section ONLY AFTER confirming live frontier + source_hash match!
+        await dispatchInput.onFrontierValidated?.();
       },
     });
 
@@ -1554,12 +1773,26 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       );
     }
 
+    // R6-P2-3: Inspect the executed step's actual gate_status and route_decision so a
+    // blocked/retry/loopback attempt is never reported as a completed advance!
+    const lastStep = report.steps[report.steps.length - 1]!;
+    const advanced =
+      lastStep.gate_status === 'admitted'
+      && (lastStep.route_decision === 'invoke_next'
+        || lastStep.route_decision === 'stop_v1b_complete');
+
     return {
       workflow_run_id: dispatchInput.workflow_run_id,
       expected_target_node_id: target,
       retry_node_id: dispatchInput.retry_node_id ?? null,
+      advanced,
+      gate_status: lastStep.gate_status,
+      route_decision: lastStep.route_decision,
+      step_node_id: lastStep.node_id,
+      step_attempt_id: lastStep.node_attempt_id,
       halt_reason: report.halt?.reason ?? null,
       halt_node_id: report.halt?.node_id ?? null,
+      blockers: report.halt?.blockers ?? [],
       steps_executed: report.steps.length,
       next_node_id: report.run_state?.next_node_id ?? null,
     };

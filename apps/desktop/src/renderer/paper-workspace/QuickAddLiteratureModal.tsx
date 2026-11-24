@@ -224,17 +224,19 @@ export function QuickAddLiteratureModal({
       setError('未能从所选文件中解析出有效文献条目。');
       return;
     }
-    setTitle(first.title);
-    setAuthorsText(first.authors.join(', '));
+    setTitle(first.title ?? '');
+    setAuthorsText(Array.isArray(first.authors) ? first.authors.join(', ') : '');
     setYearText(first.year ? String(first.year) : '');
-    setSourceUrl(first.source_url);
+    setSourceUrl(first.source_url ?? '');
     setDoiText(first.doi ?? '');
     setArxivIdText(first.arxiv_id ?? '');
     setImportedProvider(first.provider);
     setImportedExternalId(first.external_id);
     setImportedTags(Array.isArray(first.tags) ? first.tags : []);
-    if (first.rights_class) setRightsClass(first.rights_class);
-    if (first.abstract) setAbstractText(first.abstract);
+    // R6-P2-8: Reset optional fields unconditionally so loading a second citation file without
+    // an abstract or rights_class never retains metadata from the previously loaded file.
+    setRightsClass(first.rights_class ?? 'OA');
+    setAbstractText(first.abstract ?? '');
     setFeedback(`已从本地 ${res.format?.toUpperCase() ?? ''} 文件载入首条题录，核对后即可入库。`);
   };
 

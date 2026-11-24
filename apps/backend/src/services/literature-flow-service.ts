@@ -122,7 +122,12 @@ export class LiteratureFlowService {
   private readonly abstractReadinessService: LiteratureAbstractReadinessService;
   private readonly inRunPreprocessedCache = new Map<
     string,
-    Awaited<ReturnType<LiteratureFlowArtifactRuntime['ensureFulltextPreprocessed']>>
+    {
+      assetId: string;
+      registrationSeq: string | null;
+      checksum: string | null;
+      preprocessed: Awaited<ReturnType<LiteratureFlowArtifactRuntime['ensureFulltextPreprocessed']>>;
+    }
   >();
 
   constructor(
@@ -1135,11 +1140,28 @@ export class LiteratureFlowService {
         && this.checkDeepStageRights(literature.rightsClass).ok
       ) {
         const cacheKey = `${context.runId}:${context.literatureId}`;
+        const assetBefore = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(context.literatureId);
         const preprocessed = await this.artifactRuntime.ensureFulltextPreprocessed(literature);
-        this.inRunPreprocessedCache.set(cacheKey, preprocessed);
-        if (preprocessed.ready) {
+        const assetAfter = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(context.literatureId);
+        // R6-P2-2: Bind the cached preprocessing result strictly to the authoritative asset's
+        // (id, registrationSeq, checksum) generation so replacing the PDF invalidates the cache.
+        if (
+          preprocessed.ready
+          && assetBefore.ok
+          && assetAfter.ok
+          && assetBefore.asset.id === assetAfter.asset.id
+          && (assetBefore.asset.registrationSeq ?? null) === (assetAfter.asset.registrationSeq ?? null)
+          && (assetBefore.asset.checksum ?? null) === (assetAfter.asset.checksum ?? null)
+          && preprocessed.sourceAssetId === assetAfter.asset.id
+        ) {
+          this.inRunPreprocessedCache.set(cacheKey, {
+            assetId: assetAfter.asset.id,
+            registrationSeq: assetAfter.asset.registrationSeq ?? null,
+            checksum: assetAfter.asset.checksum ?? null,
+            preprocessed,
+          });
           profile = await this.abstractReadinessService.resolveAndPersist(literature, sources);
-        } else if (preprocessed.reasonCode === 'N7_PROTECTED_PATH_ACCESS_DENIED') {
+        } else if (!preprocessed.ready && preprocessed.reasonCode === 'N7_PROTECTED_PATH_ACCESS_DENIED') {
           return this.failedResult(preprocessed.reasonCode, preprocessed.reasonMessage);
         }
       }
@@ -1192,16 +1214,42 @@ export class LiteratureFlowService {
         return this.blockedResult(context.stageCode, 'PREREQUISITE_NOT_READY', 'ABSTRACT_READY stage is required first.');
       }
       const cacheKey = `${context.runId}:${context.literatureId}`;
-      const cachedPreprocessed = this.inRunPreprocessedCache.get(cacheKey);
+      const cachedEntry = this.inRunPreprocessedCache.get(cacheKey);
       this.inRunPreprocessedCache.delete(cacheKey);
-      const preprocessed =
-        cachedPreprocessed ?? (await this.artifactRuntime.ensureFulltextPreprocessed(literature));
+      // R6-P2-2: Fence cached preprocessing against mid-run PDF replacement by checking live
+      // authoritative raw_fulltext asset (id, registrationSeq, checksum) BEFORE reusing cache AND before publishing!
+      const liveBefore = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(context.literatureId);
+      const cacheMatchesLive =
+        cachedEntry != null
+        && cachedEntry.preprocessed.ready
+        && liveBefore.ok
+        && cachedEntry.assetId === liveBefore.asset.id
+        && cachedEntry.registrationSeq === (liveBefore.asset.registrationSeq ?? null)
+        && cachedEntry.checksum === (liveBefore.asset.checksum ?? null);
+      const preprocessed = cacheMatchesLive
+        ? cachedEntry.preprocessed
+        : await this.artifactRuntime.ensureFulltextPreprocessed(literature);
       if (!preprocessed.ready) {
         return this.blockedResult(
           context.stageCode,
           preprocessed.reasonCode,
           preprocessed.reasonMessage,
           preprocessed.diagnostics,
+        );
+      }
+      const liveAfter = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(context.literatureId);
+      if (
+        !liveAfter.ok
+        || preprocessed.sourceAssetId !== liveAfter.asset.id
+        || (liveBefore.ok
+          && (liveBefore.asset.id !== liveAfter.asset.id
+            || (liveBefore.asset.registrationSeq ?? null) !== (liveAfter.asset.registrationSeq ?? null)
+            || (liveBefore.asset.checksum ?? null) !== (liveAfter.asset.checksum ?? null)))
+      ) {
+        return this.blockedResult(
+          context.stageCode,
+          'FULLTEXT_SOURCE_SUPERSEDED',
+          'A newer raw fulltext asset was registered during preprocessing; rerun FULLTEXT_PREPROCESSED for the active PDF.',
         );
       }
       return {

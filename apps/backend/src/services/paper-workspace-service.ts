@@ -32,7 +32,14 @@ import type { ResearchLifecycleRepository } from '../repositories/research-lifec
 import type { PaperImplementationRepository } from '../repositories/paper-implementation.repository.js';
 import type { TopicSelectionV1cPaperProjectBridgeRepository } from '../repositories/topic-selection-v1c-paper-project-bridge.repository.js';
 import type { TopicSelectionV1bIntakeRepository } from '../repositories/topic-selection-v1b-intake.repository.js';
+import {
+  TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION,
+  type TopicSelectionV1bWorkflowHarnessTracePayload,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-workflow-harness-contracts';
+import type { TopicSelectionResearchCheckpointRepository } from '../repositories/topic-selection-research-checkpoint.repository.js';
 import type { TopicSelectionV1bResearchSliceRepository } from '../repositories/topic-selection-v1b-research-slice.repository.js';
+import type { TopicSelectionV1bTopicQuestionRepository } from '../repositories/topic-selection-v1b-topic-question.repository.js';
+import type { TopicSelectionControlPlaneService } from './topic-selection-control-plane-service.js';
 import type { PaperWorkspaceProjectionService } from './paper-workspace-projection-service.js';
 
 export interface TitleCardManager {
@@ -77,6 +84,9 @@ export interface PaperWorkspaceServiceDeps {
   piRepo?: PaperImplementationRepository;
   v1bIntakeRepo?: TopicSelectionV1bIntakeRepository;
   v1bSliceRepo?: TopicSelectionV1bResearchSliceRepository;
+  v1bQuestionRepo?: TopicSelectionV1bTopicQuestionRepository;
+  checkpointRepo?: TopicSelectionResearchCheckpointRepository;
+  controlPlane?: TopicSelectionControlPlaneService;
   pathGuard?: WorkspacePathGuard;
   restrictedDirs?: string[];
   now?: () => string;
@@ -452,9 +462,10 @@ export class PaperWorkspaceService {
 
   private async discoverWaitingV1bRunIds(titleCardId: string): Promise<string[]> {
     const runIds = new Set<string>();
-    const [intakes, optionSets] = await Promise.all([
+    const [intakes, optionSets, checkpoints] = await Promise.all([
       this.deps.v1bIntakeRepo?.listIntakeSnapshotsByTitleCardId(titleCardId).catch(() => []) ?? [],
       this.deps.v1bSliceRepo?.listOptionSetsByTitleCardId(titleCardId).catch(() => []) ?? [],
+      this.deps.checkpointRepo?.listCheckpointsByTitleCardId(titleCardId).catch(() => []) ?? [],
     ]);
     for (const intake of intakes) {
       if (!intake.workflow_run_id) continue;
@@ -468,6 +479,39 @@ export class PaperWorkspaceService {
     for (const optSet of optionSets) {
       if (optSet.status === 'ready_for_selection' && optSet.workflow_run_id) {
         runIds.add(optSet.workflow_run_id);
+      }
+    }
+    // R6-P2-4: Also discover any run waiting at a pending N7 question_contract checkpoint
+    // via its frozen contract record or admitted N7 trace so adoption triggers disambiguation.
+    const pendingN7Checkpoint = checkpoints.find(
+      (c) => c.checkpoint_kind === 'question_contract' && c.current_checkpoint_key != null && c.status === 'pending',
+    );
+    if (pendingN7Checkpoint?.target_ref?.ref_id) {
+      const contractId = pendingN7Checkpoint.target_ref.ref_id;
+      const contract = await this.deps.v1bQuestionRepo
+        ?.findTopicQuestionContractById(contractId)
+        .catch(() => null);
+      if (contract?.created_by_workflow_run_id) {
+        runIds.add(contract.created_by_workflow_run_id);
+      } else if (this.deps.controlPlane) {
+        for (const intake of intakes) {
+          if (!intake.workflow_run_id || runIds.has(intake.workflow_run_id)) continue;
+          const artifacts = await this.deps.controlPlane
+            .listArtifactRefsByWorkflowRunId(intake.workflow_run_id)
+            .catch(() => []);
+          const matchedN7 = artifacts.some((art) => {
+            const trace = art.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | null;
+            return (
+              art.artifact_kind === 'trace'
+              && trace?.payload_schema === TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION
+              && trace.node_id === 'topic-selection.v1b.materialize-topic-question-contract.v1'
+              && trace.result?.authority_ref?.ref_id === contractId
+            );
+          });
+          if (matchedN7) {
+            runIds.add(intake.workflow_run_id);
+          }
+        }
       }
     }
     return Array.from(runIds);

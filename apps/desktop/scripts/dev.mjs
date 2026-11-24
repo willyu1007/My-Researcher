@@ -215,9 +215,25 @@ async function resolveBackendAndDevPort() {
     return { backend: null, baseUrl: defaultBaseUrl, managed: false, devPort: requestedDevPort };
   }
 
+  // R6-P2-9: Probe the managed backend port range for an already-healthy backend before spawning
+  // a new process, preventing a second writer on 3311 from colliding with an existing healthy 3310!
+  const backendBasePort = parsePort(process.env.DESKTOP_BACKEND_PORT, DEFAULT_BACKEND_BASE_PORT);
+  for (let offset = 0; offset < MAX_PORT_ATTEMPTS; offset += 1) {
+    const candidatePort = backendBasePort + offset;
+    // eslint-disable-next-line no-await-in-loop
+    if (!(await isPortOpen(candidatePort))) {
+      continue;
+    }
+    const candidateBaseUrl = `http://${DEV_HOST}:${candidatePort}`;
+    // eslint-disable-next-line no-await-in-loop
+    if (await isBackendHealthy(candidateBaseUrl)) {
+      console.log(`[desktop-dev] Reusing healthy backend at ${candidateBaseUrl}.`);
+      return { backend: null, baseUrl: candidateBaseUrl, managed: false, devPort: requestedDevPort };
+    }
+  }
+
   // Managed backend: choose a free devPort FIRST and inject the exact same DESKTOP_DEV_PORT to both sides
   const devPort = await findFreePort(requestedDevPort);
-  const backendBasePort = parsePort(process.env.DESKTOP_BACKEND_PORT, DEFAULT_BACKEND_BASE_PORT);
   const backendPort = await findFreePort(backendBasePort);
   const baseUrl = `http://${DEV_HOST}:${backendPort}`;
   const envFileValues = readDotEnvFile(envFilePath);
