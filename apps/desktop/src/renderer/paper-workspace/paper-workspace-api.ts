@@ -436,7 +436,7 @@ export const paperWorkspaceApi = {
   listPaperProjectBridgesByTitleCard(titleCardId: string): Promise<{
     items?: Array<{
       paper_project_bridge_id: string;
-      promotion_decision_id?: string;
+      source_promotion_decision_id?: string;
       title_card_id?: string;
     }>;
   }> {

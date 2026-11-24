@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -12,6 +13,7 @@ import {
   registerN7ProtectedIdentity,
   reservePathInProtocol,
   releasePathReservation,
+  writeUnprotectedFileAtomically,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { buildApp, getBackendAppControl } from '../app.js';
 import {
@@ -25,8 +27,17 @@ import {
 } from '../services/paper-workspace-operator-adapter.js';
 import { InMemoryPaperWorkspaceRepository } from '../repositories/in-memory-paper-workspace-repository.js';
 import { InMemoryLiteratureRepository } from '../repositories/in-memory-literature-repository.js';
+import { InMemoryTopicSelectionControlPlaneRepository } from '../repositories/in-memory-topic-selection-control-plane-repository.js';
 import { LiteratureFlowArtifactRuntime } from '../services/literature-flow/literature-flow-artifact-runtime.js';
 import { PaperWorkspaceProjectionService } from '../services/paper-workspace-projection-service.js';
+import {
+  PaperWorkspaceWorkflowOrchestratorService,
+  type PaperWorkspaceWorkflowOrchestratorDeps,
+} from '../services/paper-workspace-workflow-orchestrator.js';
+import { TopicSelectionControlPlaneService } from '../services/topic-selection-control-plane-service.js';
+import { executeClaimedCodexAttempt } from '../services/topic-selection-codex-attempt-service.js';
+import { canonicalHash } from '../services/topic-selection-v1b-harness-authority-hash.js';
+import { sha256Text, stableStringify } from '../services/literature-content-processing-utils.js';
 
 const tmpDirs: string[] = [];
 
@@ -1089,5 +1100,534 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     } finally {
       await app.close();
     }
+  });
+
+  it('Round-3 N7 cross-journal protection, atomic write lock, and Codex claim allow_retry disposition', async () => {
+    const root = await makeTempDir('t158-r3-n7-claim-');
+    const runtimeDir = path.join(root, 'runtime');
+    const journalA = path.join(root, 'journal-a.jsonl');
+    const journalB = path.join(root, 'journal-b.jsonl');
+    const secretFile = path.join(root, 'cross-journal-secret.json');
+    await fs.writeFile(secretFile, '{"heldout":true}\n', 'utf8');
+
+    // R3-P1-7: Register under journalA -> protected even when accessed via independent journalB
+    await registerN7ProtectedIdentity(secretFile, { journalPath: journalA, runtimeDir });
+    await assert.rejects(
+      () => readUnprotectedFile(secretFile, { journalPath: journalB, runtimeDir }),
+      (err: unknown) =>
+        err instanceof N7ProtectedAccessError && err.code === 'N7_PROTECTED_PATH_ACCESS_DENIED',
+    );
+
+    // R3-P1-8: Atomic write refuses overwriting N7 target under reservation lock and preserves bytes
+    await assert.rejects(
+      () => writeUnprotectedFileAtomically(secretFile, 'tampered', { journalPath: journalB, runtimeDir }),
+      (err: unknown) =>
+        err instanceof N7ProtectedAccessError && err.code === 'N7_PROTECTED_PATH_ACCESS_DENIED',
+    );
+    assert.equal(await fs.readFile(secretFile, 'utf8'), '{"heldout":true}\n');
+
+    // R3-P2-2: Interrupted native Codex claim blocks auto-retry until allow_retry disposition is recorded
+    const cpRepo = new InMemoryTopicSelectionControlPlaneRepository();
+    const controlPlane = new TopicSelectionControlPlaneService(cpRepo);
+    const identity = {
+      workspace_id: 'pw_r3_claim',
+      title_card_id: 'tc_r3_claim',
+      workflow_run_id: 'wf_r3_claim',
+      node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+      invocation_attempt_id: 'inv_r3_1',
+      request_hash: 'b'.repeat(64),
+    };
+    const claimKey = `codex-attempt:${canonicalHash({ ...identity, request_hash: null })}`;
+    const interruptedClaim = {
+      schema_version: 'TopicSelectionCodexAttemptClaim@v1',
+      identity_hash: canonicalHash(identity),
+      owner: 'interrupted-owner-1',
+    };
+    await controlPlane.recordArtifactRef({
+      workspace_id: identity.workspace_id,
+      title_card_id: identity.title_card_id,
+      workflow_run_id: identity.workflow_run_id,
+      artifact_kind: 'diagnostic',
+      storage_kind: 'inline',
+      stable_key: claimKey,
+      payload: interruptedClaim,
+      checksum: canonicalHash(interruptedClaim),
+      created_by: 'system',
+    });
+
+    let execCount = 0;
+    const execute = async () => {
+      execCount += 1;
+      return {
+        status: 'succeeded' as const,
+        runner_version: 'codex-r3-test',
+        codex_home: '/tmp/codex-home',
+        thread_id: 'thr_retry_1',
+        final_message: '{"ok":true}',
+        usage: null,
+        tool_calls: [],
+        trace_events: [],
+      };
+    };
+
+    await assert.rejects(
+      () => executeClaimedCodexAttempt(controlPlane, identity, execute),
+      (err: unknown) =>
+        typeof err === 'object'
+        && err !== null
+        && 'errorCode' in err
+        && (err as { errorCode: string }).errorCode === 'GATE_CONSTRAINT_FAILED',
+    );
+    assert.equal(execCount, 0);
+
+    // Record allow_retry disposition -> executes ONCE under distinct :retry:... key and replays thereafter
+    const allowRetryPayload = {
+      schema_version: 'TopicSelectionCodexAttemptDisposition@v1',
+      claim_stable_key: claimKey,
+      identity_hash: canonicalHash(identity),
+      disposition: 'allow_retry',
+      rationale: 'Verified process crashed before remote call.',
+    };
+    await controlPlane.recordArtifactRef({
+      workspace_id: identity.workspace_id,
+      title_card_id: identity.title_card_id,
+      workflow_run_id: identity.workflow_run_id,
+      artifact_kind: 'diagnostic',
+      storage_kind: 'inline',
+      stable_key: `${claimKey}:disposition`,
+      payload: allowRetryPayload,
+      checksum: canonicalHash(allowRetryPayload),
+      created_by: 'human',
+    });
+
+    const firstRetryOutcome = await executeClaimedCodexAttempt(controlPlane, identity, execute);
+    assert.equal(firstRetryOutcome.status, 'succeeded');
+    assert.equal(execCount, 1);
+
+    const replayOutcome = await executeClaimedCodexAttempt(controlPlane, identity, execute);
+    assert.equal(replayOutcome.thread_id, 'thr_retry_1');
+    assert.equal(execCount, 1); // Replayed from persisted retry outcome!
+
+    // mark_failed_terminal blocks duplicate execution
+    const identity2 = { ...identity, invocation_attempt_id: 'inv_r3_2' };
+    const claimKey2 = `codex-attempt:${canonicalHash({ ...identity2, request_hash: null })}`;
+    const claim2 = {
+      schema_version: 'TopicSelectionCodexAttemptClaim@v1',
+      identity_hash: canonicalHash(identity2),
+      owner: 'interrupted-owner-2',
+    };
+    await controlPlane.recordArtifactRef({
+      workspace_id: identity2.workspace_id,
+      title_card_id: identity2.title_card_id,
+      workflow_run_id: identity2.workflow_run_id,
+      artifact_kind: 'diagnostic',
+      storage_kind: 'inline',
+      stable_key: claimKey2,
+      payload: claim2,
+      checksum: canonicalHash(claim2),
+      created_by: 'system',
+    });
+    const terminalDisp = {
+      schema_version: 'TopicSelectionCodexAttemptDisposition@v1',
+      claim_stable_key: claimKey2,
+      identity_hash: canonicalHash(identity2),
+      disposition: 'mark_failed_terminal',
+      rationale: 'Permanent failure.',
+    };
+    await controlPlane.recordArtifactRef({
+      workspace_id: identity2.workspace_id,
+      title_card_id: identity2.title_card_id,
+      workflow_run_id: identity2.workflow_run_id,
+      artifact_kind: 'diagnostic',
+      storage_kind: 'inline',
+      stable_key: `${claimKey2}:disposition`,
+      payload: terminalDisp,
+      checksum: canonicalHash(terminalDisp),
+      created_by: 'human',
+    });
+    await assert.rejects(
+      () => executeClaimedCodexAttempt(controlPlane, identity2, execute),
+      (err: unknown) =>
+        typeof err === 'object'
+        && err !== null
+        && 'errorCode' in err
+        && (err as { errorCode: string }).errorCode === 'GATE_CONSTRAINT_FAILED',
+    );
+    assert.equal(execCount, 1);
+  });
+
+  it('Round-3 broker & orchestrator checks: v1a post-seed progression, exhausted refresh_envelope, existing draft before_sha256, research-rejected lock, adopted-run scoping, and zero-step halt rejection', async () => {
+    const root = await makeTempDir('t158-r3-broker-');
+    const wsDir = path.join(root, 'paper-r3');
+    await fs.mkdir(path.join(wsDir, 'notes'), { recursive: true });
+    const existingDraftPath = path.join(wsDir, 'notes', 'existing.md');
+    const initialDraft = '# Existing Draft\n\nInitial version.\n';
+    await fs.writeFile(existingDraftPath, initialDraft, 'utf8');
+    const expectedBeforeSha = crypto.createHash('sha256').update(initialDraft, 'utf8').digest('hex');
+
+    // 1. R3-P2-3: Exhausted refresh_envelope (3x) returns 409 PROPOSAL_STALE and leaves proposal pending
+    const staleRepo = new InMemoryPaperWorkspaceRepository();
+    let staleEvalCalls = 0;
+    const staleApp = buildApp({
+      backgroundWorkEnabled: false,
+      paperWorkspaceRepository: staleRepo,
+      evaluateContinuationEnvelope: async () => {
+        staleEvalCalls += 1;
+        return { decision: 'refresh_envelope', blockers: ['ENVELOPE_STALE'] };
+      },
+    });
+    const staleControl = getBackendAppControl(staleApp);
+    try {
+      const created = await staleApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        payload: { display_title: 'Exhausted Refresh Test', workspace_dir: path.join(root, 'paper-stale') },
+      });
+      const { workspace, thread } = created.json();
+      const now = new Date().toISOString();
+      const run = await staleRepo.createOperatorRun({
+        id: 'run_stale_1',
+        workspace_id: workspace.id,
+        thread_id: thread.id,
+        origin_channel: 'desktop_privileged',
+        provider: 'codex',
+        run_status: 'waiting_human',
+        now,
+      });
+      const prop = await staleRepo.createPendingProposal({
+        id: 'prop_stale_1',
+        workspace_id: workspace.id,
+        thread_id: thread.id,
+        operator_run_id: run.id,
+        proposal_kind: 'domain_action_confirm',
+        command_class: 'workflow_continuing',
+        target_action_scope: 'topic_selection.advance_single_step',
+        payload: { workflow_run_id: 'wf_stale' },
+        source_hash: 'c'.repeat(64),
+        now,
+      });
+      const approveRes = await staleApp.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/proposals/${prop.id}/approve`,
+        headers: { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: staleControl.privilegedAuth.getToken() },
+        payload: {},
+      });
+      assert.equal(approveRes.statusCode, 409, approveRes.body);
+      assert.equal(approveRes.json().error.code, 'PROPOSAL_STALE');
+      assert.equal(staleEvalCalls, 3);
+      assert.equal((await staleRepo.findPendingProposalById(prop.id))?.status, 'pending');
+    } finally {
+      await staleApp.close();
+    }
+
+    // 2. R3-P1-1 + R3-P2-4 + R3-P2-5: v1a post-seed progression, existing draft before_sha256, and research-rejected lock
+    const wsRepo = new InMemoryPaperWorkspaceRepository();
+    const runner: CodexWorkspaceCliRunner = {
+      async run(input) {
+        const latestUser = input.prompt.split('Current user message:').pop() ?? input.prompt;
+        if (latestUser.includes('更新草稿')) {
+          return {
+            status: 'succeeded',
+            runner_version: 'codex-r3',
+            codex_home: '/tmp/codex',
+            thread_id: 'thr_r3_1',
+            final_message: JSON.stringify({
+              assistant_markdown: '已准备更新已有草稿 notes/existing.md。',
+              proposed_action: {
+                kind: 'workspace_write',
+                summary: '更新 notes/existing.md',
+                rel_path: 'notes/existing.md',
+                content: '# Existing Draft\n\nUpdated version.\n',
+                workflow_run_id: null,
+                retry_node_id: null,
+              },
+            }),
+            usage: null,
+            tool_calls: [],
+            trace_events: [],
+          };
+        }
+        return {
+          status: 'succeeded',
+          runner_version: 'codex-r3',
+          codex_home: '/tmp/codex',
+          thread_id: 'thr_r3_1',
+          final_message: JSON.stringify({
+            assistant_markdown: '已准备推进当前 v1a 研究步骤。',
+            proposed_action: {
+              kind: 'workflow_advance',
+              summary: '推进下一步',
+              rel_path: null,
+              content: null,
+              workflow_run_id: null,
+              retry_node_id: null,
+            },
+          }),
+          usage: null,
+          tool_calls: [],
+          trace_events: [],
+        };
+      },
+    };
+    const app = buildApp({
+      backgroundWorkEnabled: false,
+      paperWorkspaceRepository: wsRepo,
+      paperWorkspaceOperatorAdapter: new CodexWorkspaceOperatorAdapter({ codexCliRunner: runner }),
+    });
+    const control = getBackendAppControl(app);
+    const headers = { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: control.privilegedAuth.getToken() };
+
+    try {
+      const created = await app.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        headers,
+        payload: { display_title: 'R3 全链路推进测试', workspace_dir: wsDir, brief: '测试 v1a 连续推进与草稿修订。' },
+      });
+      assert.equal(created.statusCode, 201, created.body);
+      const { workspace, thread } = created.json();
+
+      // R3-P2-5: Existing draft edit captures non-null before_sha256 and approves cleanly
+      const editTurn = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
+        headers,
+        payload: { content_markdown: '更新草稿', autonomy_mode: 'stop_at_human_gates' },
+      });
+      assert.equal(editTurn.statusCode, 201, editTurn.body);
+      const editProposalId = editTurn.json().pending_proposal_id as string;
+      const editProposal = await wsRepo.findPendingProposalById(editProposalId);
+      assert.equal(editProposal?.payload.before_sha256, expectedBeforeSha);
+      const editApprove = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/proposals/${editProposalId}/approve`,
+        headers,
+        payload: {},
+      });
+      assert.equal(editApprove.statusCode, 200, editApprove.body);
+      assert.ok((await fs.readFile(existingDraftPath, 'utf8')).includes('Updated version.'));
+
+      // Seed 1 literature item into this paper's evidence basket so v1a SearchPlan + SearchRun can advance
+      const litImport = await app.inject({
+        method: 'POST',
+        url: '/literature/collections/import',
+        headers,
+        payload: {
+          items: [
+            {
+              provider: 'manual',
+              external_id: 'r3-lit-1',
+              title: 'Grounded Multi-Hop Verification',
+              authors: ['Alice Zhang'],
+              year: 2025,
+              source_url: 'https://example.org/r3-lit-1',
+              rights_class: 'OA',
+            },
+          ],
+          skip_auto_advance: true,
+        },
+      });
+      assert.equal(litImport.statusCode, 200, litImport.body);
+      const litId = litImport.json().results[0].literature_id as string;
+      const basketRes = await app.inject({
+        method: 'PATCH',
+        url: `/title-cards/${workspace.title_card_id}/evidence-basket`,
+        headers,
+        payload: { add_literature_ids: [litId] },
+      });
+      assert.equal(basketRes.statusCode, 200, basketRes.body);
+
+      // R3-P1-1: Step 1 -> TopicSeed, Step 2 -> SearchPlan (NOT null!), Step 3 -> SearchRun
+      const expectedModes = ['bootstrap_v1a_seed', 'v1a_create_search_plan', 'v1a_record_search_run'];
+      for (const expectedMode of expectedModes) {
+        const turnRes = await app.inject({
+          method: 'POST',
+          url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
+          headers,
+          payload: { content_markdown: `推进 ${expectedMode}`, autonomy_mode: 'stop_at_human_gates' },
+        });
+        assert.equal(turnRes.statusCode, 201, turnRes.body);
+        const propId = turnRes.json().pending_proposal_id as string;
+        assert.ok(propId, `Expected workflow_advance proposal for ${expectedMode}`);
+        const approveRes = await app.inject({
+          method: 'POST',
+          url: `/paper-workspaces/${workspace.id}/proposals/${propId}/approve`,
+          headers,
+          payload: {},
+        });
+        assert.equal(approveRes.statusCode, 200, approveRes.body);
+        assert.equal(approveRes.json().command.receipt_ref.mode, expectedMode);
+      }
+
+      // R3-P2-4: Research-rejected paper clamps new desktop turns to discuss_only AND rejects pre-existing proposals
+      const preRejectTurn = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
+        headers,
+        payload: { content_markdown: '更新草稿', autonomy_mode: 'stop_at_human_gates' },
+      });
+      const preRejectProposalId = preRejectTurn.json().pending_proposal_id as string;
+      assert.ok(preRejectProposalId);
+
+      await wsRepo.updateWorkspace(workspace.id, {
+        shelf_status: 'rejected',
+        now: new Date().toISOString(),
+      });
+
+      const rejectedTurn = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
+        headers,
+        payload: { content_markdown: '更新草稿', autonomy_mode: 'stop_at_human_gates' },
+      });
+      assert.equal(rejectedTurn.statusCode, 201, rejectedTurn.body);
+      assert.equal(rejectedTurn.json().clamped_autonomy_mode, 'discuss_only');
+      assert.equal(rejectedTurn.json().pending_proposal_id, null);
+
+      const rejectApprove = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/proposals/${preRejectProposalId}/approve`,
+        headers,
+        payload: {},
+      });
+      assert.equal(rejectApprove.statusCode, 409, rejectApprove.body);
+      assert.equal(rejectApprove.json().error.code, 'VERSION_CONFLICT');
+    } finally {
+      await app.close();
+    }
+
+    // 3. R3-P1-5: Multiple waiting v1b runs withhold gate actions when unassigned, and scope strictly when adopted
+    const nowIso = new Date().toISOString();
+    const fakeIntakeSnapshots = [
+      {
+        v1b_intake_snapshot_id: 'snap_newer',
+        v1b_input_bundle_id: 'bundle_newer',
+        workflow_run_id: 'wf_newer',
+      },
+      {
+        v1b_intake_snapshot_id: 'snap_older',
+        v1b_input_bundle_id: 'bundle_older',
+        workflow_run_id: 'wf_older',
+      },
+    ];
+    const scopedProjection = new PaperWorkspaceProjectionService({
+      workspaceRepo: new InMemoryPaperWorkspaceRepository(),
+      v1bIntakeRepo: {
+        async listIntakeSnapshotsByTitleCardId() {
+          return fakeIntakeSnapshots as never;
+        },
+        async listResearchConstraintProfilesByBundleId() {
+          return [];
+        },
+        async findReadinessAssessmentBySnapshotAndProfile() {
+          return null;
+        },
+      } as never,
+    });
+    const baseWs = {
+      id: 'pw_multi_run',
+      display_title: 'Multi Run Scoping',
+      workspace_dir: '/tmp/pw-multi',
+      shelf_status: 'active' as const,
+      lineage_kind: 'topic_card' as const,
+      title_card_id: 'tc_multi',
+      literature_topic_id: null,
+      accepted_bridge_id: null,
+      paper_project_id: null,
+      implementation_project_id: null,
+      adopted_waiting_workflow_run_id: null as string | null,
+      default_provider: 'codex' as const,
+      default_autonomy_mode: 'stop_at_human_gates' as const,
+      last_active_thread_id: null,
+      archived_at: null,
+      created_at: nowIso,
+      updated_at: nowIso,
+    };
+    const ambiguousProj = await scopedProjection.projectWorkspace(baseWs);
+    assert.equal(ambiguousProj.active_gate.gate_kind, 'none');
+    assert.deepEqual(ambiguousProj.active_gate.allowed_actions, []);
+    assert.equal(ambiguousProj.active_gate.workflow_run_id, null);
+
+    const adoptedProj = await scopedProjection.projectWorkspace({
+      ...baseWs,
+      adopted_waiting_workflow_run_id: 'wf_older',
+    });
+    assert.equal(adoptedProj.active_gate.gate_kind, 'n2_constraints');
+    assert.equal(adoptedProj.active_gate.workflow_run_id, 'wf_older');
+    assert.equal(adoptedProj.active_gate.intake_snapshot_id, 'snap_older');
+    assert.deepEqual(adoptedProj.active_gate.allowed_actions, ['submit_constraints']);
+
+    // 4. R3-P1-2: Zero-step v1b coordinator halt throws 409 GATE_CONSTRAINT_FAILED (never marks completed)
+    const zeroState = {
+      workflow_run_id: 'wf_zero_1',
+      title_card_id: 'tc_zero',
+      next_node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+      recovery_frontier: null,
+      nodes: [
+        {
+          node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+          attempt_count: 0,
+          latest: null,
+        },
+      ],
+    };
+    const zeroSourceHash = sha256Text(
+      stableStringify({
+        mode: 'advance_run',
+        workflow_run_id: zeroState.workflow_run_id,
+        next_node_id: zeroState.next_node_id,
+        recovery_frontier: zeroState.recovery_frontier,
+        node_versions: zeroState.nodes.map((n) => ({
+          node_id: n.node_id,
+          attempt_count: n.attempt_count,
+          latest_trace_id: null,
+          latest_status: null,
+          latest_outcome: null,
+        })),
+      }),
+    );
+    const orchestrator = new PaperWorkspaceWorkflowOrchestratorService({
+      workspaceRepo: {
+        async findWorkspaceById() {
+          return { ...baseWs, id: 'pw_zero', title_card_id: 'tc_zero' };
+        },
+      },
+      v1bRunCoordinator: {
+        async getRunState() {
+          return zeroState;
+        },
+        async advanceUntilBlocked(input: { precheck?: (state: unknown) => void }) {
+          input.precheck?.(zeroState);
+          return {
+            steps: [],
+            halt: {
+              reason: 'missing_required_node_input',
+              node_id: zeroState.next_node_id,
+              message: 'Simulated zero-step halt',
+              blockers: ['MISSING_EXECUTION_SPEC'],
+            },
+            run_state: zeroState,
+          };
+        },
+      },
+    } as unknown as PaperWorkspaceWorkflowOrchestratorDeps);
+
+    await assert.rejects(
+      () =>
+        orchestrator.dispatchWorkflowAdvance({
+          workspace_id: 'pw_zero',
+          title_card_id: 'tc_zero',
+          command_id: 'cmd_zero_1',
+          workflow_run_id: 'wf_zero_1',
+          expected_target_node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+          expected_source_hash: zeroSourceHash,
+          max_steps: 1,
+        }),
+      (err: unknown) =>
+        typeof err === 'object'
+        && err !== null
+        && 'errorCode' in err
+        && (err as { errorCode: string }).errorCode === 'GATE_CONSTRAINT_FAILED',
+    );
   });
 });

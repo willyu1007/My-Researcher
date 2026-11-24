@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PaperWorkspaceRecord } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type { LiteratureOverviewItem } from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
 import { isDesktopClientAvailable, paperWorkspaceApi } from './paper-workspace-api';
@@ -31,6 +31,20 @@ export function WorkspaceLiteratureView({
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const loadGenerationRef = useRef(0);
+  const activeTargetRef = useRef({
+    workspaceId: activeWorkspace?.id ?? null,
+    titleCardId: activeWorkspace?.title_card_id ?? null,
+    scope,
+    debouncedQuery,
+  });
+  activeTargetRef.current = {
+    workspaceId: activeWorkspace?.id ?? null,
+    titleCardId: activeWorkspace?.title_card_id ?? null,
+    scope,
+    debouncedQuery,
+  };
+
   const hasPaperScope = Boolean(
     activeWorkspace?.literature_topic_id || activeWorkspace?.paper_project_id,
   );
@@ -49,42 +63,64 @@ export function WorkspaceLiteratureView({
   }, [scope, hasPaperScope]);
 
   const load = useCallback(async () => {
+    const requestGen = ++loadGenerationRef.current;
+    const reqWorkspaceId = activeWorkspace?.id ?? null;
+    const reqTitleCardId = activeWorkspace?.title_card_id ?? null;
+    const reqScope = scope;
+    const reqQuery = debouncedQuery;
+
+    const isStillCurrent = () =>
+      loadGenerationRef.current === requestGen
+      && activeTargetRef.current.workspaceId === reqWorkspaceId
+      && activeTargetRef.current.scope === reqScope
+      && activeTargetRef.current.debouncedQuery === reqQuery;
+
+    // Clear stale rows/basket immediately when switching target to prevent cross-paper leakage
+    setItems([]);
+    setGlobalTotalCount(0);
+    setBasketIds(new Set());
     setLoading(true);
     setError(null);
     try {
-      if (scope === 'paper') {
+      let nextItems: LiteratureOverviewItem[] = [];
+      let nextTotal = 0;
+      if (reqScope === 'paper') {
         const topicId = activeWorkspace?.literature_topic_id ?? null;
         const paperId = activeWorkspace?.paper_project_id ?? null;
         if (topicId || paperId) {
           const overview = await paperWorkspaceApi.getLiteratureOverview({ topicId, paperId });
-          setItems(overview.items ?? []);
-          setGlobalTotalCount(overview.items?.length ?? 0);
-        } else {
-          setItems([]);
-          setGlobalTotalCount(0);
+          nextItems = overview.items ?? [];
+          nextTotal = nextItems.length;
         }
       } else {
         const catalog = await paperWorkspaceApi.getLiteratureCatalog({
-          q: debouncedQuery || undefined,
+          q: reqQuery || undefined,
           limit: GLOBAL_CATALOG_PAGE_SIZE,
           offset: 0,
         });
-        setItems(catalog.items ?? []);
-        setGlobalTotalCount(catalog.total_count ?? catalog.items?.length ?? 0);
+        nextItems = catalog.items ?? [];
+        nextTotal = catalog.total_count ?? nextItems.length;
       }
 
-      if (activeWorkspace?.title_card_id) {
-        const basket = await paperWorkspaceApi
-          .getEvidenceBasket(activeWorkspace.title_card_id)
-          .catch(() => null);
-        setBasketIds(new Set((basket?.items ?? []).map((entry) => entry.literature_id)));
-      } else {
-        setBasketIds(new Set());
+      const nextBasket = reqTitleCardId
+        ? await paperWorkspaceApi.getEvidenceBasket(reqTitleCardId).catch(() => null)
+        : null;
+
+      if (!isStillCurrent()) {
+        return;
       }
+      setItems(nextItems);
+      setGlobalTotalCount(nextTotal);
+      setBasketIds(new Set((nextBasket?.items ?? []).map((entry) => entry.literature_id)));
     } catch (err) {
+      if (!isStillCurrent()) {
+        return;
+      }
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoading(false);
+      if (isStillCurrent()) {
+        setLoading(false);
+      }
     }
   }, [activeWorkspace, scope, debouncedQuery]);
 
@@ -94,14 +130,26 @@ export function WorkspaceLiteratureView({
 
   const handleLoadMoreGlobal = async () => {
     if (scope !== 'global' || loadingMore || items.length >= globalTotalCount) return;
+    const requestGen = loadGenerationRef.current;
+    const reqWorkspaceId = activeWorkspace?.id ?? null;
+    const reqQuery = debouncedQuery;
+    const isStillCurrent = () =>
+      loadGenerationRef.current === requestGen
+      && activeTargetRef.current.workspaceId === reqWorkspaceId
+      && activeTargetRef.current.scope === 'global'
+      && activeTargetRef.current.debouncedQuery === reqQuery;
+
     setLoadingMore(true);
     setError(null);
     try {
       const catalog = await paperWorkspaceApi.getLiteratureCatalog({
-        q: debouncedQuery || undefined,
+        q: reqQuery || undefined,
         limit: GLOBAL_CATALOG_PAGE_SIZE,
         offset: items.length,
       });
+      if (!isStillCurrent()) {
+        return;
+      }
       setItems((prev) => {
         const seen = new Set(prev.map((item) => item.literature_id));
         const next = [...prev];
@@ -114,24 +162,36 @@ export function WorkspaceLiteratureView({
       });
       setGlobalTotalCount(catalog.total_count ?? globalTotalCount);
     } catch (err) {
+      if (!isStillCurrent()) {
+        return;
+      }
       setError(err instanceof Error ? err.message : String(err));
     } finally {
-      setLoadingMore(false);
+      if (isStillCurrent()) {
+        setLoadingMore(false);
+      }
     }
   };
 
   const toggleEvidenceBasket = async (literatureId: string) => {
-    if (!desktopWriteReady || !activeWorkspace?.title_card_id) return;
+    const targetTitleCardId = activeWorkspace?.title_card_id ?? null;
+    if (!desktopWriteReady || !targetTitleCardId) return;
     const inBasket = basketIds.has(literatureId);
     try {
       const updated = await paperWorkspaceApi.updateEvidenceBasket(
-        activeWorkspace.title_card_id,
+        targetTitleCardId,
         inBasket
           ? { remove_literature_ids: [literatureId] }
           : { add_literature_ids: [literatureId] },
       );
+      if (activeTargetRef.current.titleCardId !== targetTitleCardId) {
+        return;
+      }
       setBasketIds(new Set((updated.items ?? []).map((entry) => entry.literature_id)));
     } catch (err) {
+      if (activeTargetRef.current.titleCardId !== targetTitleCardId) {
+        return;
+      }
       setError(err instanceof Error ? err.message : String(err));
     }
   };

@@ -120,6 +120,10 @@ export class LiteratureFlowService {
   private readonly artifactRuntime: LiteratureFlowArtifactRuntime;
   private readonly citationNormalizationService: LiteratureCitationNormalizationService;
   private readonly abstractReadinessService: LiteratureAbstractReadinessService;
+  private readonly inRunPreprocessedCache = new Map<
+    string,
+    Awaited<ReturnType<LiteratureFlowArtifactRuntime['ensureFulltextPreprocessed']>>
+  >();
 
   constructor(
     private readonly repository: LiteratureRepository,
@@ -136,7 +140,8 @@ export class LiteratureFlowService {
     });
     this.pipelineOrchestrator = new PipelineOrchestrator(repository, {
       executeStage: async (context) => this.executeStage(context),
-      onRunCompleted: async ({ literatureId }) => {
+      onRunCompleted: async ({ literatureId, runId }) => {
+        this.inRunPreprocessedCache.delete(`${runId}:${literatureId}`);
         await this.refreshPipelineState(literatureId);
       },
     });
@@ -1129,7 +1134,9 @@ export class LiteratureFlowService {
         && context.requestedStages.includes('FULLTEXT_PREPROCESSED')
         && this.checkDeepStageRights(literature.rightsClass).ok
       ) {
+        const cacheKey = `${context.runId}:${context.literatureId}`;
         const preprocessed = await this.artifactRuntime.ensureFulltextPreprocessed(literature);
+        this.inRunPreprocessedCache.set(cacheKey, preprocessed);
         if (preprocessed.ready) {
           profile = await this.abstractReadinessService.resolveAndPersist(literature, sources);
         } else if (preprocessed.reasonCode === 'N7_PROTECTED_PATH_ACCESS_DENIED') {
@@ -1184,7 +1191,11 @@ export class LiteratureFlowService {
       if (!state.abstractReady || !(await this.isStageUsable(context.literatureId, 'ABSTRACT_READY'))) {
         return this.blockedResult(context.stageCode, 'PREREQUISITE_NOT_READY', 'ABSTRACT_READY stage is required first.');
       }
-      const preprocessed = await this.artifactRuntime.ensureFulltextPreprocessed(literature);
+      const cacheKey = `${context.runId}:${context.literatureId}`;
+      const cachedPreprocessed = this.inRunPreprocessedCache.get(cacheKey);
+      this.inRunPreprocessedCache.delete(cacheKey);
+      const preprocessed =
+        cachedPreprocessed ?? (await this.artifactRuntime.ensureFulltextPreprocessed(literature));
       if (!preprocessed.ready) {
         return this.blockedResult(
           context.stageCode,

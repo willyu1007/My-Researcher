@@ -322,13 +322,13 @@ export class PaperWorkspaceController {
         : 0;
       const afterSeq = Math.max(queryAfterSeq, headerAfterSeq);
       const once = request.query.once === '1' || request.query.once === 'true';
-      const initial = await this.broker.listThreadEventsForStream(
-        request.params.id,
-        request.params.threadId,
-        afterSeq,
-      );
 
       if (once) {
+        const initial = await this.broker.listThreadEventsForStream(
+          request.params.id,
+          request.params.threadId,
+          afterSeq,
+        );
         let body = '';
         if (initial.reset_required) {
           body += `event: reset_required\ndata: ${JSON.stringify({ snapshot_seq: initial.snapshot_seq })}\n\n`;
@@ -344,6 +344,39 @@ export class PaperWorkspaceController {
           .send(body);
       }
 
+      // Subscribe and buffer BEFORE reading persisted replay so no event committed between
+      // replay query and live subscription can ever be dropped.
+      let replaying = true;
+      let lastSentSeq = afterSeq;
+      const bufferedEvents: Array<{ seq: number; event_type: string; [key: string]: unknown }> = [];
+      const writeEvent = (evt: { seq: number; event_type: string; [key: string]: unknown }) => {
+        if (evt.seq <= lastSentSeq) return;
+        lastSentSeq = evt.seq;
+        if (!reply.raw.destroyed) {
+          reply.raw.write(`id: ${evt.seq}\nevent: ${evt.event_type}\ndata: ${JSON.stringify(evt)}\n\n`);
+        }
+      };
+
+      const unsubscribe = this.broker.subscribeThreadEvents(request.params.threadId, (evt) => {
+        if (replaying) {
+          bufferedEvents.push(evt as unknown as { seq: number; event_type: string; [key: string]: unknown });
+          return;
+        }
+        writeEvent(evt as unknown as { seq: number; event_type: string; [key: string]: unknown });
+      });
+
+      let initial: Awaited<ReturnType<PaperWorkspaceBrokerService['listThreadEventsForStream']>>;
+      try {
+        initial = await this.broker.listThreadEventsForStream(
+          request.params.id,
+          request.params.threadId,
+          afterSeq,
+        );
+      } catch (replayErr) {
+        unsubscribe();
+        throw replayErr;
+      }
+
       reply.hijack();
       reply.raw.writeHead(200, {
         'Content-Type': 'text/event-stream; charset=utf-8',
@@ -352,6 +385,7 @@ export class PaperWorkspaceController {
       });
 
       if (initial.reset_required) {
+        unsubscribe();
         reply.raw.write(
           `event: reset_required\ndata: ${JSON.stringify({ snapshot_seq: initial.snapshot_seq })}\n\n`,
         );
@@ -359,17 +393,15 @@ export class PaperWorkspaceController {
         return;
       }
 
-      let lastSentSeq = afterSeq;
       for (const evt of initial.events) {
-        reply.raw.write(`id: ${evt.seq}\nevent: ${evt.event_type}\ndata: ${JSON.stringify(evt)}\n\n`);
-        if (evt.seq > lastSentSeq) lastSentSeq = evt.seq;
+        writeEvent(evt as unknown as { seq: number; event_type: string; [key: string]: unknown });
       }
-
-      const unsubscribe = this.broker.subscribeThreadEvents(request.params.threadId, (evt) => {
-        if (evt.seq <= lastSentSeq) return;
-        lastSentSeq = evt.seq;
-        reply.raw.write(`id: ${evt.seq}\nevent: ${evt.event_type}\ndata: ${JSON.stringify(evt)}\n\n`);
-      });
+      bufferedEvents.sort((a, b) => a.seq - b.seq);
+      replaying = false;
+      for (const evt of bufferedEvents) {
+        writeEvent(evt);
+      }
+      bufferedEvents.length = 0;
 
       const heartbeat = setInterval(() => {
         if (!reply.raw.destroyed) {

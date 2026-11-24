@@ -50,6 +50,7 @@ export interface WorkflowAdvanceDispatchInput {
   expected_target_node_id: string;
   expected_source_hash: string;
   max_steps: 1;
+  retry_node_id?: string;
   execution_spec?: { execution_mode: 'codex_cli'; model_option_id: string | null };
 }
 
@@ -209,9 +210,14 @@ export class PaperWorkspaceBrokerService {
       throw new AppError(404, 'NOT_FOUND', `Thread "${threadId}" not found in workspace.`);
     }
 
-    // Fail-closed: block mutating modes if workspace has unreconciled ambiguous commands
+    // Project authoritative live status first so research-rejected papers are strictly audit-read-only
+    const preTurnProjection = await this.deps.projectionService.projectWorkspace(workspace);
+    const isRejectedPaper =
+      workspace.shelf_status === 'rejected' || preTurnProjection.shelf_status === 'rejected';
+
+    // Fail-closed: clamp browser fallback and research-rejected papers to discuss_only
     const effectiveMode: PaperWorkspaceAutonomyMode =
-      context.originChannel === 'browser_fallback'
+      context.originChannel === 'browser_fallback' || isRejectedPaper
         ? 'discuss_only'
         : (input.autonomy_mode ?? thread.autonomy_mode);
 
@@ -586,6 +592,16 @@ export class PaperWorkspaceBrokerService {
       );
     }
 
+    // Enforce D12 audit-read-only boundary at approval time as well (including proposals created before rejection)
+    const liveProjection = await this.deps.projectionService.projectWorkspace(workspace);
+    if (workspace.shelf_status === 'rejected' || liveProjection.shelf_status === 'rejected') {
+      throw new AppError(
+        409,
+        'VERSION_CONFLICT',
+        'A research-rejected paper is audit-read-only and cannot approve mutating proposals.',
+      );
+    }
+
     // Re-evaluate live continuation envelope for workflow_continuing actions (max 2 ENVELOPE_STALE refreshes)
     if (proposal.command_class === 'workflow_continuing' && this.deps.evaluateContinuation) {
       let check: ContinuationEnvelopeCheckResult | null = null;
@@ -614,6 +630,18 @@ export class PaperWorkspaceBrokerService {
           {
             blockers: check.blockers,
             manifest_rejected: check.manifest_rejected ?? false,
+          },
+        );
+      }
+      if (check && check.decision !== 'allow') {
+        // Exhausted refresh_envelope retries or require_confirmation: reject as stale and keep proposal pending!
+        throw new AppError(
+          409,
+          'PROPOSAL_STALE',
+          'Continuation envelope remained stale or unverified after maximum refresh retries; proposal remains pending.',
+          {
+            decision: check.decision,
+            blockers: check.blockers,
           },
         );
       }
@@ -674,6 +702,7 @@ export class PaperWorkspaceBrokerService {
           expected_target_node_id: validated.expected_target_node_id,
           expected_source_hash: validated.expected_source_hash,
           max_steps: 1,
+          retry_node_id: validated.retry_node_id,
           execution_spec: validated.execution_spec,
         });
 

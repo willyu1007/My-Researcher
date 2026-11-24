@@ -9,6 +9,7 @@ import { InMemoryLiteratureRepository } from '../repositories/in-memory-literatu
 import type { LiteratureRepository } from '../repositories/literature-repository.js';
 import { AppError } from '../errors/app-error.js';
 import type { LiteratureContentProcessingSettingsService } from './literature-content-processing-settings-service.js';
+import { LiteratureFlowArtifactRuntime } from './literature-flow/literature-flow-artifact-runtime.js';
 import { LiteratureFlowService, PIPELINE_STAGE_CODES } from './literature-flow-service.js';
 
 const tempDirs = new Set<string>();
@@ -466,7 +467,7 @@ test('literature flow keeps active embedding version unchanged when INDEXED stag
   }
 });
 
-test('literature flow resolves ABSTRACT_READY from attached fulltext when metadata abstract is absent and FULLTEXT_PREPROCESSED is requested', async () => {
+test('literature flow resolves ABSTRACT_READY from attached fulltext with a single fulltext preprocess parse when FULLTEXT_PREPROCESSED is requested', async () => {
   const repository = new InMemoryLiteratureRepository();
   const service = new LiteratureFlowService(repository, createMockSettingsService());
   await seedLiterature(repository, 'LIT-FLOW-PDF-ABSTRACT', 'OA', {
@@ -475,21 +476,35 @@ test('literature flow resolves ABSTRACT_READY from attached fulltext when metada
     fulltextText: '# Abstract\n\nExtracted abstract solely from attached local fulltext document.\n\n# Method\n\nDetailed experimental pipeline.',
   });
 
-  const run = await service.triggerContentProcessingRun('LIT-FLOW-PDF-ABSTRACT', [
-    'ABSTRACT_READY',
-    'FULLTEXT_PREPROCESSED',
-  ]);
-  const terminal = await waitForTerminalRun(repository, run.run_id);
-  assert.equal(terminal.status, 'SUCCESS');
+  const origEnsure = LiteratureFlowArtifactRuntime.prototype.ensureFulltextPreprocessed;
+  let preprocessCalls = 0;
+  LiteratureFlowArtifactRuntime.prototype.ensureFulltextPreprocessed = async function (
+    ...args: Parameters<typeof origEnsure>
+  ) {
+    preprocessCalls += 1;
+    return origEnsure.apply(this, args);
+  };
 
-  const stageStates = await repository.listPipelineStageStatesByLiteratureId('LIT-FLOW-PDF-ABSTRACT');
-  const statusMap = new Map(stageStates.map((item) => [item.stageCode, item.status]));
-  assert.equal(statusMap.get('ABSTRACT_READY'), 'SUCCEEDED');
-  assert.equal(statusMap.get('FULLTEXT_PREPROCESSED'), 'SUCCEEDED');
-  assert.notEqual(statusMap.get('KEY_CONTENT_READY'), 'SUCCEEDED');
-  assert.notEqual(statusMap.get('INDEXED'), 'SUCCEEDED');
+  try {
+    const run = await service.triggerContentProcessingRun('LIT-FLOW-PDF-ABSTRACT', [
+      'ABSTRACT_READY',
+      'FULLTEXT_PREPROCESSED',
+    ]);
+    const terminal = await waitForTerminalRun(repository, run.run_id);
+    assert.equal(terminal.status, 'SUCCESS');
+    assert.equal(preprocessCalls, 1);
 
-  const abstractProfile = await repository.findAbstractProfileByLiteratureId('LIT-FLOW-PDF-ABSTRACT');
-  assert.equal(abstractProfile?.abstractSource, 'parsed_fulltext');
-  assert.ok(abstractProfile?.abstractText?.includes('Extracted abstract solely'));
+    const stageStates = await repository.listPipelineStageStatesByLiteratureId('LIT-FLOW-PDF-ABSTRACT');
+    const statusMap = new Map(stageStates.map((item) => [item.stageCode, item.status]));
+    assert.equal(statusMap.get('ABSTRACT_READY'), 'SUCCEEDED');
+    assert.equal(statusMap.get('FULLTEXT_PREPROCESSED'), 'SUCCEEDED');
+    assert.notEqual(statusMap.get('KEY_CONTENT_READY'), 'SUCCEEDED');
+    assert.notEqual(statusMap.get('INDEXED'), 'SUCCEEDED');
+
+    const abstractProfile = await repository.findAbstractProfileByLiteratureId('LIT-FLOW-PDF-ABSTRACT');
+    assert.equal(abstractProfile?.abstractSource, 'parsed_fulltext');
+    assert.ok(abstractProfile?.abstractText?.includes('Extracted abstract solely'));
+  } finally {
+    LiteratureFlowArtifactRuntime.prototype.ensureFulltextPreprocessed = origEnsure;
+  }
 });

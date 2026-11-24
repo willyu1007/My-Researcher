@@ -418,14 +418,35 @@ export class PrismaTopicSelectionEvidenceMapRepository implements TopicSelection
         });
       }
 
+      const retiredAt = new Date();
+      // Live Arena sessions ('open' | 'executing') must transition to 'superseded' with
+      // supersededAt so tsras_current_chk stays satisfied while clearing currentArenaKey.
       await tx.topicSelectionResearchArenaSession.updateMany({
         where: {
           targetRefId: prior.id,
           currentArenaKey: { not: null },
+          status: { in: ['open', 'executing'] },
+        },
+        data: {
+          status: 'superseded',
+          supersededAt: retiredAt,
+          currentArenaKey: null,
+          retiredByEvidenceMapId: newEvidenceMapId,
+          updatedAt: retiredAt,
+        },
+      });
+      // Terminal Arena sessions ('blocked' | 'synthesized') preserve their status & receipts
+      // while clearing currentArenaKey and recording retiredByEvidenceMapId.
+      await tx.topicSelectionResearchArenaSession.updateMany({
+        where: {
+          targetRefId: prior.id,
+          currentArenaKey: { not: null },
+          status: { in: ['blocked', 'synthesized'] },
         },
         data: {
           currentArenaKey: null,
           retiredByEvidenceMapId: newEvidenceMapId,
+          updatedAt: retiredAt,
         },
       });
     }

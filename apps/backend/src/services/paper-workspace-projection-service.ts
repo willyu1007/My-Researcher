@@ -389,18 +389,46 @@ export class PaperWorkspaceProjectionService {
         }
       }
 
-      // Step 3: 约束与研究切片 (5 leaves)
-      if (intakeSnapshots.length > 0) {
+      // Step 3: 约束与研究切片 (5 leaves) — strictly scoped to adopted_waiting_workflow_run_id
+      // when present, and withheld while multiple waiting v1b runs remain ambiguous.
+      const waitingV1bRunIds = new Set<string>();
+      const intakeProfilePresence = new Map<string, boolean>();
+      for (const snap of intakeSnapshots) {
+        const snapProfiles = await this.deps.v1bIntakeRepo
+          ?.listResearchConstraintProfilesByBundleId(snap.v1b_input_bundle_id)
+          .catch(() => []) ?? [];
+        const hasProfile = snapProfiles.length > 0;
+        intakeProfilePresence.set(snap.v1b_intake_snapshot_id, hasProfile);
+        if (!hasProfile && snap.workflow_run_id) {
+          waitingV1bRunIds.add(snap.workflow_run_id);
+        }
+      }
+      for (const optSet of sliceOptionSets) {
+        if (optSet.status === 'ready_for_selection' && optSet.workflow_run_id) {
+          waitingV1bRunIds.add(optSet.workflow_run_id);
+        }
+      }
+      const adoptedRunId = workspace.adopted_waiting_workflow_run_id?.trim() || null;
+      const waitingRunsAmbiguous = !adoptedRunId && waitingV1bRunIds.size > 1;
+
+      const scopedIntakeSnapshots = adoptedRunId
+        ? intakeSnapshots.filter((s) => s.workflow_run_id === adoptedRunId)
+        : intakeSnapshots;
+      const scopedOptionSets = adoptedRunId
+        ? sliceOptionSets.filter((o) => o.workflow_run_id === adoptedRunId)
+        : sliceOptionSets;
+
+      const selectedIntake = scopedIntakeSnapshots[0] ?? null;
+      if (selectedIntake) {
         setLeaf('ts_n1_intake', 'done');
-        const latestIntake = intakeSnapshots[0];
         const profiles = await this.deps.v1bIntakeRepo
-          ?.listResearchConstraintProfilesByBundleId(latestIntake.v1b_input_bundle_id)
+          ?.listResearchConstraintProfilesByBundleId(selectedIntake.v1b_input_bundle_id)
           .catch(() => []) ?? [];
         if (profiles.length > 0) {
           setLeaf('ts_n2_constraints', 'done');
           const readiness = await this.deps.v1bIntakeRepo
             ?.findReadinessAssessmentBySnapshotAndProfile(
-              latestIntake.v1b_intake_snapshot_id,
+              selectedIntake.v1b_intake_snapshot_id,
               profiles[0].research_constraint_profile_id,
               profiles[0].profile_version,
             )
@@ -408,16 +436,15 @@ export class PaperWorkspaceProjectionService {
           if (readiness) {
             setLeaf('ts_n3_readiness', 'done');
           }
-        } else {
+        } else if (!waitingRunsAmbiguous) {
           setLeaf('ts_n2_constraints', 'waiting_human');
           activeGate = {
             gate_kind: 'n2_constraints',
             label: '研究约束画像',
             checkpoint_id: null,
-            workflow_run_id:
-              latestIntake.workflow_run_id ?? workspace.adopted_waiting_workflow_run_id,
+            workflow_run_id: selectedIntake.workflow_run_id ?? adoptedRunId,
             option_set_id: null,
-            intake_snapshot_id: latestIntake.v1b_intake_snapshot_id,
+            intake_snapshot_id: selectedIntake.v1b_intake_snapshot_id,
             requires_rematerialize: false,
             allowed_actions: ['submit_constraints'],
             summary: '请确认研究周期、目标社区、主张上限与资源约束，以启动研究切片生成。',
@@ -425,15 +452,18 @@ export class PaperWorkspaceProjectionService {
         }
       }
 
-      if (sliceOptionSets.length > 0) {
+      const selectedOptionSet = scopedOptionSets[0] ?? null;
+      if (selectedOptionSet) {
         setLeaf('ts_n4_slice_options', 'done');
-        const latestOptionSet = sliceOptionSets[0];
-        if (questionCandidateSets.length > 0 || latestOptionSet.status !== 'ready_for_selection') {
+        if (
+          (adoptedRunId ? false : questionCandidateSets.length > 0)
+          || selectedOptionSet.status !== 'ready_for_selection'
+        ) {
           setLeaf('ts_n5_slice_selection', 'done');
-        } else {
+        } else if (!waitingRunsAmbiguous) {
           setLeaf('ts_n5_slice_selection', 'waiting_human');
           const rawOptions = await this.deps.v1bSliceRepo
-            ?.listOptionsByOptionSetId(latestOptionSet.research_slice_option_set_id)
+            ?.listOptionsByOptionSetId(selectedOptionSet.research_slice_option_set_id)
             .catch(() => []) ?? [];
           const optionSummaries: PaperWorkspaceSliceOptionSummary[] = rawOptions.map((opt) => ({
             option_id: opt.research_slice_option_id,
@@ -459,15 +489,27 @@ export class PaperWorkspaceProjectionService {
             gate_kind: 'n5_slice_selection',
             label: '研究切片选择',
             checkpoint_id: null,
-            workflow_run_id:
-              latestOptionSet.workflow_run_id ?? workspace.adopted_waiting_workflow_run_id,
-            option_set_id: latestOptionSet.research_slice_option_set_id,
+            workflow_run_id: selectedOptionSet.workflow_run_id ?? adoptedRunId,
+            option_set_id: selectedOptionSet.research_slice_option_set_id,
             option_set_options: optionSummaries,
             requires_rematerialize: false,
             allowed_actions: ['select', 'request_more_options', 'park', 'reject'],
             summary: '请比较候选研究切片后决定选定哪条方向、要求补充候选、搁置或拒绝。',
           };
         }
+      }
+
+      if (waitingRunsAmbiguous) {
+        activeGate = {
+          gate_kind: 'none',
+          label: '需指定待继续的选题工作流运行',
+          checkpoint_id: null,
+          workflow_run_id: null,
+          option_set_id: null,
+          requires_rematerialize: false,
+          allowed_actions: [],
+          summary: `检测到 ${waitingV1bRunIds.size} 条等待人工判断的选题工作流运行（${[...waitingV1bRunIds].join(', ')}），请先绑定目标工作流运行后再执行门控操作。`,
+        };
       }
 
       // Step 4: 研究问题与探索契约 (3 leaves)
@@ -481,7 +523,11 @@ export class PaperWorkspaceProjectionService {
         setLeaf('ts_n7_contract_materialize', 'done');
         if (qCheckpoint.status === 'decided') {
           setLeaf('ts_n7_contract_gate', 'done');
-        } else if (qCheckpoint.status === 'pending') {
+        } else if (
+          qCheckpoint.status === 'pending'
+          && !waitingRunsAmbiguous
+          && activeGate.gate_kind === 'none'
+        ) {
           const qPacket = await this.deps.checkpointService
             ?.getPacket(qCheckpoint.research_checkpoint_id)
             .catch(() => null);

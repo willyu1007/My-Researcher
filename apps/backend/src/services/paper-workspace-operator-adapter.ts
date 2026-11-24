@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
 import type {
   PaperWorkspaceAutonomyMode,
   PaperWorkspaceCommandClass,
@@ -8,6 +9,10 @@ import type {
   PaperWorkspaceProjection,
   PaperWorkspaceRecord,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
+import {
+  N7ProtectedAccessError,
+  readUnprotectedFile,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { AppError } from '../errors/app-error.js';
 import { LlmConfigLoader, type LlmConfigReader } from './llm-config-loader.js';
 import type {
@@ -56,6 +61,7 @@ export function validateBrokerAdvanceRequest(rawPayload: unknown): {
   expected_target_node_id: string;
   expected_source_hash: string;
   max_steps: 1;
+  retry_node_id?: string;
   execution_spec?: { execution_mode: 'codex_cli'; model_option_id: string | null };
 } {
   if (!rawPayload || typeof rawPayload !== 'object' || Array.isArray(rawPayload)) {
@@ -88,6 +94,7 @@ export function validateBrokerAdvanceRequest(rawPayload: unknown): {
     'expected_target_node_id',
     'expected_source_hash',
     'max_steps',
+    'retry_node_id',
     'execution_spec',
   ]);
   for (const key of Object.keys(obj)) {
@@ -122,6 +129,14 @@ export function validateBrokerAdvanceRequest(rawPayload: unknown): {
     );
   }
 
+  let retryNodeId: string | undefined;
+  if (obj.retry_node_id !== undefined && obj.retry_node_id !== null) {
+    if (typeof obj.retry_node_id !== 'string' || obj.retry_node_id.trim().length === 0) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'retry_node_id must be a non-empty string.');
+    }
+    retryNodeId = obj.retry_node_id.trim();
+  }
+
   let executionSpec: { execution_mode: 'codex_cli'; model_option_id: string | null } | undefined;
   if (obj.execution_spec !== undefined) {
     if (
@@ -147,7 +162,8 @@ export function validateBrokerAdvanceRequest(rawPayload: unknown): {
     expected_target_node_id: targetNodeId,
     expected_source_hash: sourceHash,
     max_steps: 1,
-    execution_spec: executionSpec,
+    ...(retryNodeId ? { retry_node_id: retryNodeId } : {}),
+    ...(executionSpec ? { execution_spec: executionSpec } : {}),
   };
 }
 
@@ -164,6 +180,8 @@ export interface ResolvedWorkflowAdvanceTarget {
   workflow_run_id: string;
   expected_target_node_id: string;
   expected_source_hash: string;
+  retry_node_id?: string;
+  execution_spec?: { execution_mode: 'codex_cli'; model_option_id: string | null };
   summary_hint?: string;
 }
 
@@ -385,9 +403,26 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
         const action = parsed.proposed_action;
         if (action.kind === 'workspace_write' && action.rel_path && typeof action.content === 'string') {
           const relPath = action.rel_path.replace(/^\/+/, '');
+          const absTarget = path.resolve(input.workspace.workspace_dir, relPath);
+          const relCheck = path.relative(path.resolve(input.workspace.workspace_dir), absTarget);
+          let beforeSha256: string | null = null;
+          if (!relCheck.startsWith('..') && !path.isAbsolute(relCheck)) {
+            try {
+              const existingBuf = await readUnprotectedFile(absTarget);
+              beforeSha256 = crypto.createHash('sha256').update(existingBuf).digest('hex');
+            } catch (err) {
+              if (err instanceof N7ProtectedAccessError) {
+                throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', err.message, err.details);
+              }
+              if (!(err && typeof err === 'object' && 'code' in err && (err as { code?: string }).code === 'ENOENT')) {
+                throw err;
+              }
+              beforeSha256 = null;
+            }
+          }
           const sourceHash = crypto
             .createHash('sha256')
-            .update(`${input.workspace.id}:${relPath}`)
+            .update(`${input.workspace.id}:${relPath}:${beforeSha256 ?? 'new'}`)
             .digest('hex');
           pendingProposalId = await input.proposeAction({
             proposal_kind: 'workspace_write_confirm',
@@ -397,7 +432,7 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
             preview_hash: crypto.createHash('sha256').update(action.content).digest('hex'),
             payload: {
               rel_path: relPath,
-              before_sha256: null,
+              before_sha256: beforeSha256,
               content: action.content,
               summary: action.summary || `写入工作区材料 ${relPath}`,
             },
@@ -435,6 +470,8 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
               expected_target_node_id: resolved.expected_target_node_id,
               expected_source_hash: resolved.expected_source_hash,
               max_steps: 1,
+              ...(resolved.retry_node_id ? { retry_node_id: resolved.retry_node_id } : {}),
+              ...(resolved.execution_spec ? { execution_spec: resolved.execution_spec } : {}),
             });
             // Keep display summary OUTSIDE command_request so strict broker whitelist validation
             // inspects only command_request at both creation and approval.

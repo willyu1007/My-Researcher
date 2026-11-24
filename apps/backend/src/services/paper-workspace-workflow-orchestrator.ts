@@ -1,0 +1,1452 @@
+import type { PaperWorkspaceRecord } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
+import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
+import {
+  TOPIC_SELECTION_SEARCH_RUN_HANDOFF_SCHEMA_VERSION,
+  type TopicSelectionSearchRunHandoff,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-search-resource-contracts';
+import {
+  TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_RUN_REQUEST_SCHEMA_VERSION,
+  type TopicSelectionV1bWorkflowHarnessRunRequest,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-workflow-harness-contracts';
+import { AppError } from '../errors/app-error.js';
+import type { PaperWorkspaceRepository } from '../repositories/paper-workspace-repository.js';
+import type { TopicSelectionEvidenceMapRepository } from '../repositories/topic-selection-evidence-map.repository.js';
+import type { TopicSelectionNeedValidationRepository } from '../repositories/topic-selection-need-validation.repository.js';
+import type { TopicSelectionResearchCheckpointRepository } from '../repositories/topic-selection-research-checkpoint.repository.js';
+import type { TopicSelectionSearchResourceRepository } from '../repositories/topic-selection-search-resource.repository.js';
+import type { TopicSelectionV1bIntakeRepository } from '../repositories/topic-selection-v1b-intake.repository.js';
+import type { TopicSelectionV1bResearchSliceRepository } from '../repositories/topic-selection-v1b-research-slice.repository.js';
+import type { TopicSelectionV1bTopicPackageRepository } from '../repositories/topic-selection-v1b-topic-package.repository.js';
+import type { TopicSelectionV1cPromotionGateRepository } from '../repositories/topic-selection-v1c-promotion-gate.repository.js';
+import type { TopicSelectionV1cPromotionInputRepository } from '../repositories/topic-selection-v1c-promotion-input.repository.js';
+import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
+import type { WorkflowAdvanceDispatchInput } from './paper-workspace-broker-service.js';
+import type { ResolvedWorkflowAdvanceTarget } from './paper-workspace-operator-adapter.js';
+import type { TitleCardManagementService } from './title-card-management.service.js';
+import type { TopicSelectionEvidenceMapService } from './topic-selection-evidence-map-service.js';
+import {
+  TOPIC_SELECTION_EVIDENCE_MAP_EXTRACTION_SINGLE_AGENT_PROFILE_ID,
+  TOPIC_SELECTION_GENERATE_NEED_CANDIDATE_SINGLE_AGENT_PROFILE_ID,
+  TOPIC_SELECTION_NEED_ADJUDICATION_SINGLE_AGENT_PROFILE_ID,
+} from './topic-selection-model-profile-registry-service.js';
+import type { TopicSelectionNeedValidationService } from './topic-selection-need-validation-service.js';
+import type { TopicSelectionSearchResourceService } from './topic-selection-search-resource-service.js';
+import {
+  canonicalHash,
+  hashV1bFrozenInput,
+} from './topic-selection-v1b-harness-authority-hash.js';
+import {
+  bundleRef as buildV1aBundleRef,
+  v1aBundleSourceRefs,
+} from './topic-selection-v1b-harness-ref-builders.js';
+import type {
+  TopicSelectionV1bRunCoordinatorNodeInput,
+  TopicSelectionV1bRunCoordinatorService,
+  TopicSelectionV1bRunStateProjection,
+} from './topic-selection-v1b-run-coordinator-service.js';
+import type { TopicSelectionV1cN2BoundedDebateCoordinatorService } from './topic-selection-v1c-n2-bounded-debate-coordinator-service.js';
+import type { TopicSelectionV1cPromotionGateService } from './topic-selection-v1c-promotion-gate-service.js';
+import type { TopicSelectionV1cPromotionInputService } from './topic-selection-v1c-promotion-input-service.js';
+import { promotionSupportDebateRequired } from './topic-selection-v1c-promotion-support-policy.js';
+import type { TopicSelectionWorkflowHarnessService } from './topic-selection-workflow-harness-service.js';
+
+const V1B_N1_NODE_ID = 'topic-selection.v1b.create-intake-snapshot.v1';
+const V1B_N2_NODE_ID = 'topic-selection.v1b.record-research-constraint-profile.v1';
+const V1B_N4_NODE_ID = 'topic-selection.v1b.generate-research-slice-options.v1';
+const V1B_N5_NODE_ID = 'topic-selection.v1b.select-research-slice.v1';
+const V1B_N6_NODE_ID = 'topic-selection.v1b.generate-topic-question-candidates.v1';
+const V1B_N7_NODE_ID = 'topic-selection.v1b.materialize-topic-question-contract.v1';
+const V1B_N8_NODE_ID = 'topic-selection.v1b.assess-topic-value.v1';
+
+const V1B_HUMAN_HALT_NODES = new Set([V1B_N2_NODE_ID, V1B_N5_NODE_ID]);
+const V1B_CODEX_CLI_MODEL_NODES = new Set([V1B_N4_NODE_ID, V1B_N6_NODE_ID, V1B_N8_NODE_ID]);
+
+const DEFAULT_CODEX_SPEC = { execution_mode: 'codex_cli' as const, model_option_id: null };
+
+export interface PaperWorkspaceWorkflowOrchestratorDeps {
+  workspaceRepo: PaperWorkspaceRepository;
+  titleCardService: TitleCardManagementService;
+  searchResourceRepo: TopicSelectionSearchResourceRepository;
+  searchResourceService: TopicSelectionSearchResourceService;
+  evidenceMapRepo: TopicSelectionEvidenceMapRepository;
+  evidenceMapService: TopicSelectionEvidenceMapService;
+  needValidationRepo: TopicSelectionNeedValidationRepository;
+  needValidationService: TopicSelectionNeedValidationService;
+  checkpointRepo: TopicSelectionResearchCheckpointRepository;
+  v1aHarnessService: TopicSelectionWorkflowHarnessService;
+  v1bIntakeRepo: TopicSelectionV1bIntakeRepository;
+  v1bSliceRepo: TopicSelectionV1bResearchSliceRepository;
+  v1bTopicPackageRepo: TopicSelectionV1bTopicPackageRepository;
+  v1bRunCoordinator: TopicSelectionV1bRunCoordinatorService;
+  v1cPromotionInputRepo: TopicSelectionV1cPromotionInputRepository;
+  v1cPromotionInputService: TopicSelectionV1cPromotionInputService;
+  v1cPromotionGateRepo: TopicSelectionV1cPromotionGateRepository;
+  v1cPromotionGateService: TopicSelectionV1cPromotionGateService;
+  v1cBoundedDebateCoordinator: TopicSelectionV1cN2BoundedDebateCoordinatorService;
+}
+
+function makeRef(
+  refType: string,
+  refId: string,
+  titleCardId: string,
+  versionId: string | null = null,
+): TopicSelectionFunctionalRef {
+  return {
+    ref_type: refType,
+    ref_id: refId,
+    version_id: versionId,
+    title_card_id: titleCardId,
+  };
+}
+
+function computeV1bRunSourceHash(state: TopicSelectionV1bRunStateProjection): string {
+  return sha256Text(
+    stableStringify({
+      mode: 'advance_run',
+      title_card_id: state.title_card_id,
+      workflow_run_id: state.workflow_run_id,
+      next_node_id: state.next_node_id,
+      run_complete: state.run_complete,
+      last_completed_node_id: state.last_completed_node_id,
+      latest_attempts: state.nodes.map((node) => ({
+        node_id: node.node_id,
+        attempt_count: node.attempt_count,
+        latest_attempt_id: node.latest?.node_attempt_id ?? null,
+        latest_gate_status: node.latest?.gate_status ?? null,
+        latest_route_decision: node.latest?.route_decision ?? null,
+        n5_loopback_target: node.latest?.n5_loopback_target ?? null,
+      })),
+    }),
+  );
+}
+
+function detectPendingN5MoreOptionsLoopback(state: TopicSelectionV1bRunStateProjection): boolean {
+  let latestNodeId: string | null = null;
+  let latestSeq = -1;
+  let latestN5Target: string | null = null;
+  let latestRoute: string | null = null;
+  for (const node of state.nodes) {
+    if (node.latest && node.latest.seq > latestSeq) {
+      latestSeq = node.latest.seq;
+      latestNodeId = node.node_id;
+      latestRoute = node.latest.route_decision;
+      latestN5Target = node.latest.n5_loopback_target ?? null;
+    }
+  }
+  return (
+    latestNodeId === V1B_N5_NODE_ID
+    && latestRoute === 'loopback'
+    && latestN5Target === 'plan_research_slice_run'
+  );
+}
+
+/**
+ * Server-owned single-step topic-selection workflow resolver and dispatcher for Paper Workspace.
+ *
+ * Strictly delegates every mutation to its native domain owner across:
+ *   - v1a: TopicSeed -> LiteratureSnapshot & SearchPlan -> SearchRun -> EvidenceMap -> Strength ->
+ *          [evidence_landscape human gate] -> NeedCandidate -> Adjudication ->
+ *          [gap_selection human gate] -> V1aToV1bInputBundle
+ *   - v1b: N1 intake bootstrap -> N2..N11 coordinator steps (with codex_cli specs, N5->N4 retry,
+ *          strict adopted-run scoping, lock-held precheck, and zero-step halt rejection)
+ *   - v1c: PromotionInputSnapshot -> PromotionDecisionSupport -> PromotionGateCheck ->
+ *          [promotion human gate]
+ */
+export class PaperWorkspaceWorkflowOrchestratorService {
+  constructor(private readonly deps: PaperWorkspaceWorkflowOrchestratorDeps) {}
+
+  private async listWaitingV1bRunIds(titleCardId: string): Promise<string[]> {
+    const waiting = new Set<string>();
+    const [intakeSnapshots, sliceOptionSets] = await Promise.all([
+      this.deps.v1bIntakeRepo.listIntakeSnapshotsByTitleCardId(titleCardId).catch(() => []),
+      this.deps.v1bSliceRepo.listOptionSetsByTitleCardId(titleCardId).catch(() => []),
+    ]);
+    for (const snap of intakeSnapshots) {
+      const profiles = await this.deps.v1bIntakeRepo
+        .listResearchConstraintProfilesByBundleId(snap.v1b_input_bundle_id)
+        .catch(() => []);
+      if (profiles.length === 0 && snap.workflow_run_id) {
+        waiting.add(snap.workflow_run_id);
+      }
+    }
+    for (const optSet of sliceOptionSets) {
+      if (optSet.status === 'ready_for_selection' && optSet.workflow_run_id) {
+        waiting.add(optSet.workflow_run_id);
+      }
+    }
+    return [...waiting];
+  }
+
+  private async findLatestV1bToV1cBundle(titleCardId: string) {
+    const packages = await this.deps.v1bTopicPackageRepo
+      .listPackagesByTitleCardId(titleCardId)
+      .catch(() => []);
+    for (const pkg of packages) {
+      const bundle = await this.deps.v1bTopicPackageRepo
+        .findV1cInputBundleByPackageId(pkg.topic_package_id)
+        .catch(() => null);
+      if (bundle) return bundle;
+    }
+    return null;
+  }
+
+  private deterministicV1cSupportIds(snapshotId: string) {
+    const workflowRunId = `v1c_promo_${snapshotId}`;
+    const nodeAttemptId = `v1c_support_${snapshotId}`;
+    const cliRunKey = `v1c-cli-promotion:${canonicalHash([workflowRunId, nodeAttemptId])}`;
+    const debateRunKey = `v1c-n2-bounded-debate:${canonicalHash([workflowRunId, nodeAttemptId])}`;
+    return { workflowRunId, nodeAttemptId, cliRunKey, debateRunKey };
+  }
+
+  async resolveWorkflowAdvanceTarget(
+    workspace: Pick<PaperWorkspaceRecord, 'id' | 'title_card_id' | 'adopted_waiting_workflow_run_id'>,
+    requestedRunId: string | null,
+  ): Promise<ResolvedWorkflowAdvanceTarget | null> {
+    if (!workspace.title_card_id) {
+      return null;
+    }
+    const titleCardId = workspace.title_card_id;
+
+    // 1. v1c promotion handoff once a V1bToV1cInputBundle is published and no PromotionGateCheck exists
+    const v1cBundle = await this.findLatestV1bToV1cBundle(titleCardId);
+    if (v1cBundle) {
+      const existingGates = await this.deps.v1cPromotionGateRepo
+        .listGateChecksByTitleCardId(titleCardId)
+        .catch(() => []);
+      const snapshot = await this.deps.v1cPromotionInputRepo
+        .findSnapshotByBundleId(v1cBundle.v1b_to_v1c_input_bundle_id)
+        .catch(() => null);
+      if (!snapshot) {
+        return {
+          workflow_run_id: `v1c_promo:${v1cBundle.v1b_to_v1c_input_bundle_id}`,
+          expected_target_node_id: 'topic-selection.v1c.create-promotion-input-snapshot.v1',
+          expected_source_hash: sha256Text(
+            stableStringify({
+              mode: 'v1c_snapshot',
+              title_card_id: titleCardId,
+              v1b_to_v1c_input_bundle_id: v1cBundle.v1b_to_v1c_input_bundle_id,
+              bundle_hash: v1cBundle.bundle_hash,
+            }),
+          ),
+          summary_hint: '基于已发布的选题包创建立项输入快照（PromotionInputSnapshot）',
+        };
+      }
+      const gateForSnapshot = existingGates.find(
+        (g) => g.promotion_input_snapshot_id === snapshot.promotion_input_snapshot_id,
+      );
+      if (!gateForSnapshot && snapshot.closure_status === 'ready_for_gate') {
+        const ids = this.deterministicV1cSupportIds(snapshot.promotion_input_snapshot_id);
+        const existingSupport =
+          (await this.deps.v1cPromotionGateRepo
+            .findSupportBundleBySupportRunKey(ids.cliRunKey)
+            .catch(() => null))
+          ?? (await this.deps.v1cPromotionGateRepo
+            .findSupportBundleBySupportRunKey(ids.debateRunKey)
+            .catch(() => null));
+        if (!existingSupport) {
+          return {
+            workflow_run_id: ids.workflowRunId,
+            expected_target_node_id: 'topic-selection.v1c.create-promotion-decision-support.v1',
+            expected_source_hash: sha256Text(
+              stableStringify({
+                mode: 'v1c_support',
+                title_card_id: titleCardId,
+                promotion_input_snapshot_id: snapshot.promotion_input_snapshot_id,
+                promotion_input_snapshot_hash: snapshot.promotion_input_snapshot_hash,
+              }),
+            ),
+            execution_spec: DEFAULT_CODEX_SPEC,
+            summary_hint: '基于立项输入快照生成立项决策支持档案（PromotionDecisionSupport）',
+          };
+        }
+        return {
+          workflow_run_id: ids.workflowRunId,
+          expected_target_node_id: 'topic-selection.v1c.create-promotion-gate-check.v1',
+          expected_source_hash: sha256Text(
+            stableStringify({
+              mode: 'v1c_gate_check',
+              title_card_id: titleCardId,
+              promotion_decision_support_id:
+                existingSupport.promotion_decision_support.promotion_decision_support_id,
+            }),
+          ),
+          summary_hint: '执行立项门控检查以开启研究者立项决定（PromotionGateCheck）',
+        };
+      }
+      // Promotion gate already exists (human gate active or already decided)
+      return null;
+    }
+
+    // 2. Existing v1b workflow run (strictly honoring adopted_waiting_workflow_run_id & ambiguity guard)
+    const waitingRuns = await this.listWaitingV1bRunIds(titleCardId);
+    const adoptedRunId = workspace.adopted_waiting_workflow_run_id?.trim() || null;
+    if (!adoptedRunId && waitingRuns.length > 1) {
+      // Withhold broker advance while multiple waiting v1b runs remain disambiguation-pending
+      return null;
+    }
+
+    const intakeSnapshots = await this.deps.v1bIntakeRepo
+      .listIntakeSnapshotsByTitleCardId(titleCardId)
+      .catch(() => []);
+    const candidateRunIds = adoptedRunId
+      ? [adoptedRunId]
+      : [requestedRunId, intakeSnapshots[0]?.workflow_run_id ?? null].filter(
+          (id): id is string => typeof id === 'string' && id.trim().length > 0,
+        );
+
+    for (const candidateRunId of candidateRunIds) {
+      const state = await this.deps.v1bRunCoordinator
+        .getRunState(candidateRunId)
+        .catch(() => null);
+      if (!state || !state.title_card_id || state.title_card_id !== titleCardId) {
+        continue;
+      }
+      // R3-P2-1: N5 request_more_options targeting plan_research_slice_run -> N4 retry
+      if (detectPendingN5MoreOptionsLoopback(state)) {
+        return {
+          workflow_run_id: candidateRunId,
+          expected_target_node_id: V1B_N4_NODE_ID,
+          expected_source_hash: computeV1bRunSourceHash(state),
+          retry_node_id: V1B_N4_NODE_ID,
+          execution_spec: DEFAULT_CODEX_SPEC,
+          summary_hint: '按 N5 补充切片要求重新生成候选研究切片（N4）',
+        };
+      }
+      if (state.run_complete || !state.next_node_id) {
+        continue;
+      }
+      if (V1B_HUMAN_HALT_NODES.has(state.next_node_id)) {
+        // Human gate active — researcher must act via inline gate card
+        return null;
+      }
+      const needsCodexSpec =
+        V1B_CODEX_CLI_MODEL_NODES.has(state.next_node_id)
+        || (state.next_node_id === V1B_N7_NODE_ID && state.recovery_frontier != null);
+      return {
+        workflow_run_id: candidateRunId,
+        expected_target_node_id: state.next_node_id,
+        expected_source_hash: computeV1bRunSourceHash(state),
+        ...(needsCodexSpec ? { execution_spec: DEFAULT_CODEX_SPEC } : {}),
+        summary_hint: `推进当前研究工作流下一步（${state.next_node_id}）`,
+      };
+    }
+
+    // 3. Trusted server-built v1b N1 intake bootstrap when a verified V1aToV1bInputBundle exists
+    const validatedNeeds = await this.deps.needValidationRepo
+      .listValidatedNeedsByTitleCardId(titleCardId)
+      .catch(() => []);
+    if (intakeSnapshots.length === 0) {
+      for (const need of validatedNeeds) {
+        const bundles = await this.deps.needValidationRepo
+          .listV1aToV1bInputBundlesByValidatedNeedId(need.validated_need_id)
+          .catch(() => []);
+        const latestBundle = bundles[0];
+        if (latestBundle) {
+          const workflowRunId = `v1b_run_${latestBundle.v1b_input_bundle_id}`;
+          const existingRun = await this.deps.v1bRunCoordinator
+            .getRunState(workflowRunId)
+            .catch(() => null);
+          if (existingRun?.title_card_id) {
+            continue;
+          }
+          return {
+            workflow_run_id: workflowRunId,
+            expected_target_node_id: V1B_N1_NODE_ID,
+            expected_source_hash: sha256Text(
+              stableStringify({
+                mode: 'bootstrap_v1b',
+                title_card_id: titleCardId,
+                v1b_input_bundle_id: latestBundle.v1b_input_bundle_id,
+              }),
+            ),
+            summary_hint: '基于已确认研究需求启动问题收敛与约束画像流程（N1）',
+          };
+        }
+      }
+    }
+
+    // 4. v1a step-by-step native progression from brand-new TitleCard up to V1aToV1bInputBundle
+    const existingSeeds = await this.deps.searchResourceRepo
+      .listTopicSeedsByTitleCardId(titleCardId)
+      .catch(() => []);
+    if (existingSeeds.length === 0) {
+      const titleCard = await this.deps.titleCardService.getTitleCard(titleCardId).catch(() => null);
+      if (!titleCard) return null;
+      return {
+        workflow_run_id: `v1a_seed:${titleCardId}`,
+        expected_target_node_id: 'topic-selection.v1a.bootstrap-topic-seed.v1',
+        expected_source_hash: sha256Text(
+          stableStringify({
+            mode: 'bootstrap_v1a_seed',
+            title_card_id: titleCardId,
+            working_title: titleCard.working_title,
+            brief: titleCard.brief,
+          }),
+        ),
+        summary_hint: '根据当前论文工作标题与研究简介初始化选题种子（TopicSeed）',
+      };
+    }
+
+    // 4b. If human already confirmed a ValidatedNeed, publish V1aToV1bInputBundle
+    if (validatedNeeds.length > 0) {
+      const latestNeed = validatedNeeds[0]!;
+      const existingBundles = await this.deps.needValidationRepo
+        .listV1aToV1bInputBundlesByValidatedNeedId(latestNeed.validated_need_id)
+        .catch(() => []);
+      if (existingBundles.length === 0) {
+        return {
+          workflow_run_id: `v1a_bundle:${latestNeed.validated_need_id}`,
+          expected_target_node_id: 'topic-selection.v1a.publish-v1b-input-bundle.v1',
+          expected_source_hash: sha256Text(
+            stableStringify({
+              mode: 'v1a_publish_v1b_bundle',
+              title_card_id: titleCardId,
+              validated_need_id: latestNeed.validated_need_id,
+            }),
+          ),
+          summary_hint: '发布 v1a 到 v1b 的已确认研究需求交接包',
+        };
+      }
+      return null;
+    }
+
+    // 4c. SearchPlan (with LiteratureResourcePoolSnapshot from TitleCard evidence basket)
+    const latestSeed = existingSeeds[0]!;
+    const searchPlans = await this.deps.searchResourceRepo
+      .listSearchPlansByTitleCardId(titleCardId)
+      .catch(() => []);
+    if (searchPlans.length === 0) {
+      const basket = await this.deps.titleCardService.getEvidenceBasket(titleCardId).catch(() => null);
+      const basketIds = (basket?.items ?? []).map((item) => item.literature_id).sort();
+      return {
+        workflow_run_id: `v1a_plan:${latestSeed.topic_seed_id}`,
+        expected_target_node_id: 'topic-selection.v1a.create-search-plan.v1',
+        expected_source_hash: sha256Text(
+          stableStringify({
+            mode: 'v1a_create_search_plan',
+            title_card_id: titleCardId,
+            topic_seed_id: latestSeed.topic_seed_id,
+            basket_ids: basketIds,
+          }),
+        ),
+        summary_hint: '基于证据篮快照创建初始检索与覆盖计划（SearchPlan）',
+      };
+    }
+
+    // 4d. SearchRun for the latest SearchPlan
+    const latestPlan = searchPlans[0]!;
+    const searchRun = await this.deps.searchResourceRepo
+      .findSearchRunBySearchPlanId(latestPlan.search_plan_id)
+      .catch(() => null);
+    if (!searchRun) {
+      return {
+        workflow_run_id: `v1a_run:${latestPlan.search_plan_id}`,
+        expected_target_node_id: 'topic-selection.v1a.record-search-run.v1',
+        expected_source_hash: sha256Text(
+          stableStringify({
+            mode: 'v1a_record_search_run',
+            title_card_id: titleCardId,
+            search_plan_id: latestPlan.search_plan_id,
+          }),
+        ),
+        summary_hint: '记录检索执行与证据覆盖绑定结果（SearchRun）',
+      };
+    }
+
+    // 4e. Build current EvidenceMap
+    const evidenceMaps = await this.deps.evidenceMapRepo
+      .listEvidenceMapsByTitleCardId(titleCardId)
+      .catch(() => []);
+    const currentEvidenceMap =
+      evidenceMaps.find((m) => m.status === 'ready' && m.freshness_status === 'current') ?? null;
+    if (!currentEvidenceMap) {
+      return {
+        workflow_run_id: `v1a_emap:${searchRun.search_run_id}`,
+        expected_target_node_id: 'topic-selection.v1a.build-evidence-map.v1',
+        expected_source_hash: sha256Text(
+          stableStringify({
+            mode: 'v1a_build_evidence_map',
+            title_card_id: titleCardId,
+            search_run_id: searchRun.search_run_id,
+          }),
+        ),
+        execution_spec: DEFAULT_CODEX_SPEC,
+        summary_hint: '从检索运行构建可溯源证据版图（EvidenceMap）',
+      };
+    }
+
+    // 4f. Assess EvidenceStrength (opens evidence_landscape human checkpoint)
+    const strengths = await this.deps.evidenceMapRepo
+      .listEvidenceStrengthAssessmentsByEvidenceMapId(currentEvidenceMap.evidence_map_id)
+      .catch(() => []);
+    if (strengths.length === 0) {
+      return {
+        workflow_run_id: `v1a_strength:${currentEvidenceMap.evidence_map_id}`,
+        expected_target_node_id: 'topic-selection.v1a.assess-evidence-strength.v1',
+        expected_source_hash: sha256Text(
+          stableStringify({
+            mode: 'v1a_assess_evidence_strength',
+            title_card_id: titleCardId,
+            evidence_map_id: currentEvidenceMap.evidence_map_id,
+          }),
+        ),
+        summary_hint: '评估当前证据版图强弱并开启证据格局人工审阅门控',
+      };
+    }
+
+    // Stop if evidence_landscape checkpoint is still waiting for human review
+    const evCheckpoint = await this.deps.checkpointRepo
+      .findCurrentCheckpoint(titleCardId, 'evidence_landscape')
+      .catch(() => null);
+    if (evCheckpoint && evCheckpoint.status === 'pending') {
+      return null;
+    }
+
+    // 4g. Generate NeedCandidate batch after evidence_landscape human review advances
+    const needCandidates = await this.deps.needValidationRepo
+      .listNeedCandidatesByTitleCardId(titleCardId)
+      .catch(() => []);
+    if (needCandidates.length === 0) {
+      return {
+        workflow_run_id: `v1a_need:${currentEvidenceMap.evidence_map_id}`,
+        expected_target_node_id: 'topic-selection.v1a.generate-need-candidate.v1',
+        expected_source_hash: sha256Text(
+          stableStringify({
+            mode: 'v1a_generate_need_candidate',
+            title_card_id: titleCardId,
+            evidence_map_id: currentEvidenceMap.evidence_map_id,
+            evidence_strength_id: strengths[0]!.evidence_strength_assessment_id,
+          }),
+        ),
+        execution_spec: DEFAULT_CODEX_SPEC,
+        summary_hint: '基于已审阅的证据版图生成候选研究缺口（NeedCandidate）',
+      };
+    }
+
+    // 4h. Validate Need Adjudication (opens gap_selection human checkpoint)
+    const adjudications = await this.deps.needValidationRepo
+      .listAdjudicationResultsByTitleCardId(titleCardId)
+      .catch(() => []);
+    if (adjudications.length === 0) {
+      const latestCandidate = needCandidates[0]!;
+      return {
+        workflow_run_id: `v1a_adj:${latestCandidate.need_candidate_id}`,
+        expected_target_node_id: 'topic-selection.v1a.validate-need-adjudication.v1',
+        expected_source_hash: sha256Text(
+          stableStringify({
+            mode: 'v1a_validate_need_adjudication',
+            title_card_id: titleCardId,
+            need_candidate_id: latestCandidate.need_candidate_id,
+          }),
+        ),
+        execution_spec: DEFAULT_CODEX_SPEC,
+        summary_hint: '执行研究缺口裁决并开启缺口选择人工确认门控',
+      };
+    }
+
+    // Waiting for human confirmation at gap_selection gate
+    return null;
+  }
+
+  async dispatchWorkflowAdvance(
+    dispatchInput: WorkflowAdvanceDispatchInput,
+  ): Promise<Record<string, unknown>> {
+    if (!dispatchInput.title_card_id) {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        'Workspace has no bound title_card_id for topic-selection workflow dispatch.',
+      );
+    }
+    const titleCardId = dispatchInput.title_card_id;
+    const target = dispatchInput.expected_target_node_id;
+
+    // --- v1a paths ---
+    if (target === 'topic-selection.v1a.bootstrap-topic-seed.v1') {
+      const titleCard = await this.deps.titleCardService.getTitleCard(titleCardId);
+      const currentHash = sha256Text(
+        stableStringify({
+          mode: 'bootstrap_v1a_seed',
+          title_card_id: titleCardId,
+          working_title: titleCard.working_title,
+          brief: titleCard.brief,
+        }),
+      );
+      if (currentHash !== dispatchInput.expected_source_hash) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'TitleCard changed between proposal preview and approval.');
+      }
+      const seed = await this.deps.searchResourceService.createTopicSeedFromTitleCard({
+        title_card_id: titleCardId,
+        workspace_id: dispatchInput.workspace_id,
+        intent_summary: titleCard.brief.trim() || titleCard.working_title.trim(),
+        created_by: 'system',
+      });
+      return {
+        mode: 'bootstrap_v1a_seed',
+        title_card_id: titleCardId,
+        topic_seed_id: seed.topic_seed_id,
+        expected_target_node_id: target,
+        steps_executed: 1,
+      };
+    }
+
+    if (target === 'topic-selection.v1a.create-search-plan.v1') {
+      const seeds = await this.deps.searchResourceRepo.listTopicSeedsByTitleCardId(titleCardId);
+      const latestSeed = seeds[0];
+      if (!latestSeed) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'No TopicSeed exists for SearchPlan creation.');
+      }
+      const basket = await this.deps.titleCardService.getEvidenceBasket(titleCardId);
+      const basketIds = basket.items.map((item) => item.literature_id).sort();
+      const currentHash = sha256Text(
+        stableStringify({
+          mode: 'v1a_create_search_plan',
+          title_card_id: titleCardId,
+          topic_seed_id: latestSeed.topic_seed_id,
+          basket_ids: basketIds,
+        }),
+      );
+      if (currentHash !== dispatchInput.expected_source_hash) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'Evidence basket or TopicSeed changed before approval.');
+      }
+      if (basket.items.length === 0) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          '创建检索计划前，请先在文献库中将至少一篇文献加入当前论文的证据篮。',
+        );
+      }
+      const snapshot = await this.deps.searchResourceService.createLiteratureResourcePoolSnapshot({
+        workspace_id: dispatchInput.workspace_id,
+        title_card_id: titleCardId,
+        topic_seed_id: latestSeed.topic_seed_id,
+        source_scope: 'title_card_evidence_basket',
+        created_by: 'system',
+      });
+      const focus = latestSeed.working_title.trim() || latestSeed.intent_summary.trim();
+      const refs = snapshot.literature_refs.slice(0, 8);
+      const roleIntents: Array<{ role: 'support' | 'challenge' | 'baseline' | 'context'; label: string }> = [
+        { role: 'support', label: `supporting evidence for ${focus}` },
+        { role: 'challenge', label: `counter-evidence and limitations for ${focus}` },
+        { role: 'baseline', label: `comparison baselines for ${focus}` },
+        { role: 'context', label: `problem context and setting for ${focus}` },
+      ];
+      const createdPlan = await this.deps.searchResourceService.createSearchPlan({
+        workspace_id: dispatchInput.workspace_id,
+        title_card_id: titleCardId,
+        topic_seed_id: latestSeed.topic_seed_id,
+        literature_resource_pool_snapshot_id: snapshot.literature_resource_pool_snapshot_id,
+        query_intents: roleIntents.map((r) => r.label),
+        coverage_intents: roleIntents.map((r, idx) => ({
+          coverage_key: `${r.role}-${idx + 1}`,
+          intent_type: r.role,
+          query: r.label,
+          expected_evidence_role: r.role,
+          rationale: `Grounded ${r.role} coverage intent for ${focus}.`,
+          required: true,
+          priority: idx,
+          target_source_types: ['paper'],
+          refs,
+        })),
+        created_by: 'system',
+      });
+      return {
+        mode: 'v1a_create_search_plan',
+        title_card_id: titleCardId,
+        literature_resource_pool_snapshot_id: snapshot.literature_resource_pool_snapshot_id,
+        search_plan_id: createdPlan.search_plan.search_plan_id,
+        steps_executed: 1,
+      };
+    }
+
+    if (target === 'topic-selection.v1a.record-search-run.v1') {
+      const plans = await this.deps.searchResourceRepo.listSearchPlansByTitleCardId(titleCardId);
+      const latestPlan = plans[0];
+      if (!latestPlan) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'No SearchPlan found to record SearchRun.');
+      }
+      const currentHash = sha256Text(
+        stableStringify({
+          mode: 'v1a_record_search_run',
+          title_card_id: titleCardId,
+          search_plan_id: latestPlan.search_plan_id,
+        }),
+      );
+      if (currentHash !== dispatchInput.expected_source_hash) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'SearchPlan changed between proposal preview and approval.');
+      }
+      const snapshot = await this.deps.searchResourceRepo.findLiteratureResourcePoolSnapshotById(
+        latestPlan.literature_snapshot_ref.ref_id,
+      );
+      if (!snapshot || snapshot.literature_refs.length === 0) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'SearchPlan literature snapshot is missing or empty.');
+      }
+      const rowIntents = await this.deps.searchResourceRepo.listCoverageRowIntentsBySearchPlanId(
+        latestPlan.search_plan_id,
+      );
+      const primaryLitRef = snapshot.literature_refs[0]!;
+      const sourceRefs =
+        snapshot.content_source_refs.length > 0
+          ? snapshot.content_source_refs.slice(0, 4)
+          : [makeRef('literature_source', `snapshot_source_${snapshot.literature_resource_pool_snapshot_id}`, titleCardId)];
+      const runResult = await this.deps.searchResourceService.recordSearchRun({
+        workspace_id: dispatchInput.workspace_id,
+        title_card_id: titleCardId,
+        search_plan_id: latestPlan.search_plan_id,
+        literature_resource_pool_snapshot_id: snapshot.literature_resource_pool_snapshot_id,
+        run_kind: 'planned_search',
+        run_status: 'succeeded',
+        query_provenance: rowIntents.map((intent) => ({
+          coverage_key: intent.coverage_key,
+          query: intent.query,
+          source: 'paper_workspace_evidence_basket',
+        })),
+        result_accounting: {
+          total_result_count: rowIntents.length * snapshot.literature_refs.length,
+          unique_literature_count: snapshot.literature_refs.length,
+          duplicate_result_count: 0,
+          failed_source_count: 0,
+          skipped_source_count: 0,
+        },
+        source_health_summary: {
+          source_count: sourceRefs.length,
+          failed_source_count: 0,
+          warning_codes: [],
+        },
+        dedup_summary: {
+          duplicate_groups: 0,
+          canonical_work_refs: snapshot.literature_refs,
+        },
+        evidence_map_input_refs: [...snapshot.literature_refs, ...sourceRefs],
+        coverage_observations: rowIntents.map((intent) => ({
+          coverage_row_intent_id: intent.coverage_row_intent_id,
+          status: 'succeeded' as const,
+          result_count: snapshot.literature_refs.length,
+          source_count: sourceRefs.length,
+          missing_reason_codes: [],
+        })),
+        evidence_bindings: rowIntents.map((intent, idx) => ({
+          coverage_row_intent_id: intent.coverage_row_intent_id,
+          literature_ref: snapshot.literature_refs[idx % snapshot.literature_refs.length] ?? primaryLitRef,
+          source_refs: sourceRefs,
+          binding_kind: 'retrieval_hit' as const,
+          result_rank: idx + 1,
+        })),
+        coverage_assessments: rowIntents.map((intent) => ({
+          coverage_row_intent_id: intent.coverage_row_intent_id,
+          verdict: 'satisfied' as const,
+          issue_codes: [],
+          confidence: 0.85,
+          assessed_by: 'system' as const,
+        })),
+        coverage_risk_acceptances: [],
+        created_by: 'system',
+      });
+      return {
+        mode: 'v1a_record_search_run',
+        title_card_id: titleCardId,
+        search_run_id: runResult.search_run.search_run_id,
+        steps_executed: 1,
+      };
+    }
+
+    if (target === 'topic-selection.v1a.build-evidence-map.v1') {
+      const plans = await this.deps.searchResourceRepo.listSearchPlansByTitleCardId(titleCardId);
+      const latestPlan = plans[0];
+      const searchRun = latestPlan
+        ? await this.deps.searchResourceRepo.findSearchRunBySearchPlanId(latestPlan.search_plan_id)
+        : null;
+      if (!latestPlan || !searchRun) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'No SearchRun found to build EvidenceMap.');
+      }
+      const currentHash = sha256Text(
+        stableStringify({
+          mode: 'v1a_build_evidence_map',
+          title_card_id: titleCardId,
+          search_run_id: searchRun.search_run_id,
+        }),
+      );
+      if (currentHash !== dispatchInput.expected_source_hash) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'SearchRun changed between proposal preview and approval.');
+      }
+      const [snapshot, rowIntents, bindings, assessments] = await Promise.all([
+        this.deps.searchResourceRepo.findLiteratureResourcePoolSnapshotById(
+          latestPlan.literature_snapshot_ref.ref_id,
+        ),
+        this.deps.searchResourceRepo.listCoverageRowIntentsBySearchPlanId(latestPlan.search_plan_id),
+        this.deps.searchResourceRepo.listCoverageEvidenceBindingsBySearchPlanId(latestPlan.search_plan_id),
+        this.deps.searchResourceRepo.listCoverageAssessmentsBySearchPlanId(latestPlan.search_plan_id),
+      ]);
+      if (!snapshot) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'SearchRun literature snapshot not found.');
+      }
+      const handoff: TopicSelectionSearchRunHandoff = {
+        schema_version: TOPIC_SELECTION_SEARCH_RUN_HANDOFF_SCHEMA_VERSION,
+        search_run_ref: makeRef('search_run', searchRun.search_run_id, titleCardId),
+        search_plan_ref: makeRef('search_plan', latestPlan.search_plan_id, titleCardId, latestPlan.plan_version),
+        literature_resource_pool_snapshot_ref: latestPlan.literature_snapshot_ref,
+        literature_snapshot_hash: canonicalHash(snapshot),
+        coverage_row_intent_refs: rowIntents.map((r) =>
+          makeRef('coverage_row_intent', r.coverage_row_intent_id, titleCardId),
+        ),
+        coverage_role_expectations: rowIntents.map((r) => ({
+          coverage_row_intent_ref: makeRef('coverage_row_intent', r.coverage_row_intent_id, titleCardId),
+          coverage_key: r.coverage_key,
+          expected_evidence_role: r.expected_evidence_role,
+          required: r.required,
+        })),
+        method_family_targets: [],
+        evidence_map_input_refs: searchRun.evidence_map_input_refs,
+        coverage_binding_refs: bindings.map((b) =>
+          makeRef('coverage_evidence_binding', b.coverage_evidence_binding_id, titleCardId),
+        ),
+        coverage_assessment_refs: assessments.map((a) =>
+          makeRef('coverage_assessment', a.coverage_assessment_id, titleCardId),
+        ),
+        coverage_summary: {
+          row_count: rowIntents.length,
+          satisfied_count: assessments.filter((a) => a.verdict === 'satisfied').length,
+        },
+        source_health_summary: searchRun.source_health_summary,
+        result_accounting: searchRun.result_accounting,
+        raw_log_artifact_refs: searchRun.artifact_refs,
+        policy_version: 'v1',
+        output_schema_version: 'v1',
+      };
+      const result = await this.deps.v1aHarnessService.runBuildEvidenceMapScenario({
+        scenario_id: 'paper-workspace.v1a.build-evidence-map.v1',
+        scenario_case_id: dispatchInput.command_id,
+        workspace_id: dispatchInput.workspace_id,
+        title_card_id: titleCardId,
+        workflow_run_id: dispatchInput.workflow_run_id,
+        node_attempt_id: `pw_v1a_emap_${dispatchInput.command_id}`,
+        search_run_handoff: handoff,
+        extraction_draft: null,
+        execution_mode: 'codex_cli',
+        run_mode: 'product',
+        profile_id: TOPIC_SELECTION_EVIDENCE_MAP_EXTRACTION_SINGLE_AGENT_PROFILE_ID,
+        policy_version: 'v1',
+        output_schema_version: 'v1',
+        created_by: 'system',
+      });
+      if (result.node_result.status !== 'succeeded' || !result.node_result.evidence_map_ref) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          `Build EvidenceMap did not succeed (status=${result.node_result.status}).`,
+          { node_result: result.node_result },
+        );
+      }
+      return {
+        mode: 'v1a_build_evidence_map',
+        title_card_id: titleCardId,
+        evidence_map_id: result.node_result.evidence_map_ref.ref_id,
+        steps_executed: 1,
+      };
+    }
+
+    if (target === 'topic-selection.v1a.assess-evidence-strength.v1') {
+      const maps = await this.deps.evidenceMapRepo.listEvidenceMapsByTitleCardId(titleCardId);
+      const currentMap = maps.find((m) => m.status === 'ready' && m.freshness_status === 'current');
+      if (!currentMap) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'No current ready EvidenceMap found.');
+      }
+      const currentHash = sha256Text(
+        stableStringify({
+          mode: 'v1a_assess_evidence_strength',
+          title_card_id: titleCardId,
+          evidence_map_id: currentMap.evidence_map_id,
+        }),
+      );
+      if (currentHash !== dispatchInput.expected_source_hash) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'EvidenceMap changed before approval.');
+      }
+      const units = await this.deps.evidenceMapRepo.listEvidenceUnitsByEvidenceMapId(
+        currentMap.evidence_map_id,
+      );
+      const byRole = (role: string) =>
+        units.filter((u) => u.evidence_role === role).map((u) => u.evidence_unit_id);
+      const assessment = await this.deps.evidenceMapService.assessEvidenceStrength({
+        workspace_id: dispatchInput.workspace_id,
+        evidence_map_id: currentMap.evidence_map_id,
+        target_ref: makeRef('evidence_map', currentMap.evidence_map_id, titleCardId, currentMap.evidence_map_version),
+        purpose: 'need_validation',
+        role_bundle: {
+          support_unit_ids: byRole('support'),
+          challenge_unit_ids: byRole('challenge'),
+          baseline_unit_ids: byRole('baseline'),
+          context_unit_ids: byRole('context'),
+        },
+        assessment_workflow_version: 'v1',
+        policy_version_id: 'v1',
+        created_by: 'system',
+      });
+      return {
+        mode: 'v1a_assess_evidence_strength',
+        title_card_id: titleCardId,
+        evidence_strength_assessment_id: assessment.evidence_strength_assessment_id,
+        steps_executed: 1,
+      };
+    }
+
+    if (target === 'topic-selection.v1a.generate-need-candidate.v1') {
+      const [seeds, plans, maps] = await Promise.all([
+        this.deps.searchResourceRepo.listTopicSeedsByTitleCardId(titleCardId),
+        this.deps.searchResourceRepo.listSearchPlansByTitleCardId(titleCardId),
+        this.deps.evidenceMapRepo.listEvidenceMapsByTitleCardId(titleCardId),
+      ]);
+      const latestSeed = seeds[0];
+      const latestPlan = plans[0];
+      const currentMap = maps.find((m) => m.status === 'ready' && m.freshness_status === 'current');
+      const searchRun = latestPlan
+        ? await this.deps.searchResourceRepo.findSearchRunBySearchPlanId(latestPlan.search_plan_id)
+        : null;
+      const strengths = currentMap
+        ? await this.deps.evidenceMapRepo.listEvidenceStrengthAssessmentsByEvidenceMapId(
+            currentMap.evidence_map_id,
+          )
+        : [];
+      if (!latestSeed || !latestPlan || !currentMap || !searchRun || strengths.length === 0) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'Required v1a evidence lineage is incomplete.');
+      }
+      const latestStrength = strengths[0]!;
+      const currentHash = sha256Text(
+        stableStringify({
+          mode: 'v1a_generate_need_candidate',
+          title_card_id: titleCardId,
+          evidence_map_id: currentMap.evidence_map_id,
+          evidence_strength_id: latestStrength.evidence_strength_assessment_id,
+        }),
+      );
+      if (currentHash !== dispatchInput.expected_source_hash) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'Evidence lineage changed before approval.');
+      }
+      const [evidenceUnits, conflictSets] = await Promise.all([
+        this.deps.evidenceMapRepo.listEvidenceUnitsByEvidenceMapId(currentMap.evidence_map_id),
+        this.deps.evidenceMapRepo.listConflictSetsByEvidenceMapId(currentMap.evidence_map_id),
+      ]);
+      const strengthRef = makeRef(
+        'evidence_strength_assessment',
+        latestStrength.evidence_strength_assessment_id,
+        titleCardId,
+      );
+      const evidenceRefTable = [
+        ...evidenceUnits.map((unit) => ({
+          evidence_ref: makeRef('evidence_unit', unit.evidence_unit_id, titleCardId, currentMap.evidence_map_version),
+          role: unit.evidence_role,
+        })),
+        ...conflictSets.map((conflict) => ({
+          evidence_ref: makeRef('evidence_conflict', conflict.evidence_conflict_set_id, titleCardId, currentMap.evidence_map_version),
+          role: 'conflict',
+        })),
+        { evidence_ref: strengthRef, role: 'strength_assessment' },
+      ];
+      const res = await this.deps.v1aHarnessService.runGenerateNeedCandidateScenario({
+        scenario_id: 'paper-workspace.v1a.generate-need-candidate.v1',
+        scenario_case_id: dispatchInput.command_id,
+        workspace_id: dispatchInput.workspace_id,
+        title_card_id: titleCardId,
+        workflow_run_id: dispatchInput.workflow_run_id,
+        node_attempt_id: `pw_v1a_need_${dispatchInput.command_id}`,
+        topic_scope_ref: makeRef('topic_seed', latestSeed.topic_seed_id, titleCardId, latestSeed.seed_version),
+        evidence_map_ref: makeRef('evidence_map', currentMap.evidence_map_id, titleCardId, currentMap.evidence_map_version),
+        evidence_strength_ref: strengthRef,
+        resource_sample_set_ref: null,
+        search_snapshot_refs: [makeRef('search_run', searchRun.search_run_id, titleCardId)],
+        resource_snapshot_refs: [latestPlan.literature_snapshot_ref],
+        policy_version: 'v1',
+        output_schema_version: 'v1',
+        profile_id: TOPIC_SELECTION_GENERATE_NEED_CANDIDATE_SINGLE_AGENT_PROFILE_ID,
+        execution_mode: 'codex_cli',
+        run_mode: 'product',
+        exploration_payload: {
+          topic_scope: {
+            working_title: latestSeed.working_title,
+            intent_summary: latestSeed.intent_summary,
+          },
+          evidence_signal_digest: {
+            support_count: currentMap.support_unit_count,
+            challenge_count: currentMap.challenge_unit_count,
+            baseline_count: currentMap.baseline_unit_count,
+            context_count: currentMap.context_unit_count,
+          },
+          resource_sample_digest: {
+            unit_count: currentMap.unit_count,
+          },
+          search_coverage_digest: {
+            search_plan_id: latestPlan.search_plan_id,
+            search_run_id: searchRun.search_run_id,
+          },
+          sibling_candidate_digest: { candidate_count: 0 },
+          decision_memory_digest: { required_challenges: [] },
+          exploration_prompts: ['Generate traceable research need candidates grounded in the current evidence map.'],
+          challenge_prompts: ['Preserve counter-evidence, limitations, and unresolved conflicts into validation.'],
+          allowed_outputs: ['ranked_candidate_draft_batch'],
+          forbidden_outputs: ['authority_write_outside_harness'],
+        },
+        arbiter_payload: {
+          node_policy_ref: makeRef('node_policy', 'generate_need_candidate_v1', titleCardId),
+          output_schema_ref: makeRef('schema', 'ranked_candidate_draft_batch_v1', titleCardId),
+          authority_boundary: {
+            authority_object: 'NeedCandidate',
+            forbidden: ['NeedCandidateSet', 'ValidatedNeed', 'TopicQuestionContract'],
+          },
+          max_persisted_candidates: 5,
+          deterministic_gate_checklist: ['schema_validation', 'admission_gates'],
+          role_level_summaries: [{ role: 'single_agent', summary: 'paper-workspace-product-cli' }],
+          candidate_pool_digest: { candidate_count: 0 },
+          evidence_ref_table: evidenceRefTable,
+          rejected_framing_table: [],
+          unresolved_points: [],
+          batch_ranking_rules: ['rank grounded drafts first'],
+          persistence_rules: ['persist only admitted candidates'],
+          failure_rules: ['block malformed drafts'],
+        },
+        current_round_index: 1,
+        remaining_round_budget: 0,
+        persist_admitted_candidates: true,
+        persistence_context: {
+          search_run_ref: makeRef('search_run', searchRun.search_run_id, titleCardId),
+          search_plan_ref: makeRef('search_plan', latestPlan.search_plan_id, titleCardId, latestPlan.plan_version),
+          literature_snapshot_ref: latestPlan.literature_snapshot_ref,
+        },
+        created_by: 'system',
+      });
+      const persistedCount =
+        res.adapter_result.persist_need_candidate_batch_result?.persisted_candidates.length ?? 0;
+      if (res.scenario_status !== 'passed' || persistedCount === 0) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          `Generate NeedCandidate halted without persisting candidates (status=${res.scenario_status}).`,
+        );
+      }
+      return {
+        mode: 'v1a_generate_need_candidate',
+        title_card_id: titleCardId,
+        persisted_candidate_count: persistedCount,
+        steps_executed: 1,
+      };
+    }
+
+    if (target === 'topic-selection.v1a.validate-need-adjudication.v1') {
+      const candidates = await this.deps.needValidationRepo.listNeedCandidatesByTitleCardId(titleCardId);
+      const latestCandidate = candidates[0];
+      if (!latestCandidate) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'No NeedCandidate available for adjudication.');
+      }
+      const currentHash = sha256Text(
+        stableStringify({
+          mode: 'v1a_validate_need_adjudication',
+          title_card_id: titleCardId,
+          need_candidate_id: latestCandidate.need_candidate_id,
+        }),
+      );
+      if (currentHash !== dispatchInput.expected_source_hash) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'NeedCandidate changed before approval.');
+      }
+      const res = await this.deps.v1aHarnessService.runValidateNeedAdjudicationScenario({
+        scenario_id: 'paper-workspace.v1a.validate-need-adjudication.v1',
+        scenario_case_id: dispatchInput.command_id,
+        workspace_id: dispatchInput.workspace_id,
+        title_card_id: titleCardId,
+        workflow_run_id: dispatchInput.workflow_run_id,
+        node_attempt_id: `pw_v1a_adj_${dispatchInput.command_id}`,
+        need_candidate_ref: makeRef(
+          'need_candidate',
+          latestCandidate.need_candidate_id,
+          titleCardId,
+          latestCandidate.candidate_version,
+        ),
+        evidence_map_ref: latestCandidate.evidence_map_ref,
+        search_run_ref: latestCandidate.search_run_ref,
+        search_plan_ref: latestCandidate.search_plan_ref,
+        literature_snapshot_ref: latestCandidate.literature_snapshot_ref,
+        execution_mode: 'codex_cli',
+        run_mode: 'product',
+        executor_kind: 'single_agent',
+        profile_id: TOPIC_SELECTION_NEED_ADJUDICATION_SINGLE_AGENT_PROFILE_ID,
+        fixture_human_decision: false,
+        policy_version: 'v1',
+        output_schema_version: 'v1',
+        created_by: 'system',
+      });
+      if (!res.node_result.adjudication_result_ref) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          `Validate Need Adjudication did not produce an adjudication result (status=${res.node_result.status}).`,
+        );
+      }
+      return {
+        mode: 'v1a_validate_need_adjudication',
+        title_card_id: titleCardId,
+        adjudication_result_id: res.node_result.adjudication_result_ref.ref_id,
+        steps_executed: 1,
+      };
+    }
+
+    if (target === 'topic-selection.v1a.publish-v1b-input-bundle.v1') {
+      const validatedNeeds = await this.deps.needValidationRepo.listValidatedNeedsByTitleCardId(titleCardId);
+      const latestNeed = validatedNeeds[0];
+      if (!latestNeed) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'No ValidatedNeed found for v1b bundle publication.');
+      }
+      const currentHash = sha256Text(
+        stableStringify({
+          mode: 'v1a_publish_v1b_bundle',
+          title_card_id: titleCardId,
+          validated_need_id: latestNeed.validated_need_id,
+        }),
+      );
+      if (currentHash !== dispatchInput.expected_source_hash) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'ValidatedNeed changed before approval.');
+      }
+      const bundle = await this.deps.needValidationService.publishV1bInputBundle({
+        validated_need_id: latestNeed.validated_need_id,
+        created_by: 'system',
+      });
+      return {
+        mode: 'v1a_publish_v1b_bundle',
+        title_card_id: titleCardId,
+        v1b_input_bundle_id: bundle.v1b_input_bundle_id,
+        steps_executed: 1,
+      };
+    }
+
+    // --- v1c paths (R3-P1-3) ---
+    if (target === 'topic-selection.v1c.create-promotion-input-snapshot.v1') {
+      const v1cBundle = await this.findLatestV1bToV1cBundle(titleCardId);
+      if (!v1cBundle) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'No V1bToV1cInputBundle exists for promotion handoff.');
+      }
+      const currentHash = sha256Text(
+        stableStringify({
+          mode: 'v1c_snapshot',
+          title_card_id: titleCardId,
+          v1b_to_v1c_input_bundle_id: v1cBundle.v1b_to_v1c_input_bundle_id,
+          bundle_hash: v1cBundle.bundle_hash,
+        }),
+      );
+      if (currentHash !== dispatchInput.expected_source_hash) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'V1bToV1cInputBundle changed before approval.');
+      }
+      const snapshot = await this.deps.v1cPromotionInputService.createPromotionInputSnapshot({
+        v1b_to_v1c_input_bundle_id: v1cBundle.v1b_to_v1c_input_bundle_id,
+        workspace_id: dispatchInput.workspace_id,
+        created_by: 'system',
+      });
+      return {
+        mode: 'v1c_snapshot',
+        title_card_id: titleCardId,
+        promotion_input_snapshot_id: snapshot.promotion_input_snapshot_id,
+        closure_status: snapshot.closure_status,
+        steps_executed: 1,
+      };
+    }
+
+    if (target === 'topic-selection.v1c.create-promotion-decision-support.v1') {
+      const v1cBundle = await this.findLatestV1bToV1cBundle(titleCardId);
+      const snapshot = v1cBundle
+        ? await this.deps.v1cPromotionInputRepo.findSnapshotByBundleId(v1cBundle.v1b_to_v1c_input_bundle_id)
+        : null;
+      if (!snapshot) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'PromotionInputSnapshot not found.');
+      }
+      const currentHash = sha256Text(
+        stableStringify({
+          mode: 'v1c_support',
+          title_card_id: titleCardId,
+          promotion_input_snapshot_id: snapshot.promotion_input_snapshot_id,
+          promotion_input_snapshot_hash: snapshot.promotion_input_snapshot_hash,
+        }),
+      );
+      if (currentHash !== dispatchInput.expected_source_hash) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'PromotionInputSnapshot changed before approval.');
+      }
+      const handoff = await this.deps.v1cPromotionInputService.getPromotionInputHandoff(
+        snapshot.promotion_input_snapshot_id,
+      );
+      const ids = this.deterministicV1cSupportIds(snapshot.promotion_input_snapshot_id);
+      const supportRes = promotionSupportDebateRequired(handoff)
+        ? await this.deps.v1cBoundedDebateCoordinator.createPromotionDecisionSupportFromBoundedDebate({
+            promotion_input_snapshot_id: snapshot.promotion_input_snapshot_id,
+            workspace_id: dispatchInput.workspace_id,
+            workflow_run_id: ids.workflowRunId,
+            node_attempt_id: ids.nodeAttemptId,
+            execution_spec: DEFAULT_CODEX_SPEC,
+          })
+        : await this.deps.v1cPromotionGateService.createPromotionDecisionSupport({
+            promotion_input_snapshot_id: snapshot.promotion_input_snapshot_id,
+            workspace_id: dispatchInput.workspace_id,
+            workflow_run_id: ids.workflowRunId,
+            node_attempt_id: ids.nodeAttemptId,
+            execution_spec: DEFAULT_CODEX_SPEC,
+          });
+      return {
+        mode: 'v1c_support',
+        title_card_id: titleCardId,
+        promotion_decision_support_id:
+          supportRes.promotion_decision_support.promotion_decision_support_id,
+        steps_executed: 1,
+      };
+    }
+
+    if (target === 'topic-selection.v1c.create-promotion-gate-check.v1') {
+      const v1cBundle = await this.findLatestV1bToV1cBundle(titleCardId);
+      const snapshot = v1cBundle
+        ? await this.deps.v1cPromotionInputRepo.findSnapshotByBundleId(v1cBundle.v1b_to_v1c_input_bundle_id)
+        : null;
+      if (!snapshot) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'PromotionInputSnapshot not found.');
+      }
+      const ids = this.deterministicV1cSupportIds(snapshot.promotion_input_snapshot_id);
+      const existingSupport =
+        (await this.deps.v1cPromotionGateRepo.findSupportBundleBySupportRunKey(ids.cliRunKey))
+        ?? (await this.deps.v1cPromotionGateRepo.findSupportBundleBySupportRunKey(ids.debateRunKey));
+      if (!existingSupport) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'PromotionDecisionSupport not found.');
+      }
+      const supportId = existingSupport.promotion_decision_support.promotion_decision_support_id;
+      const currentHash = sha256Text(
+        stableStringify({
+          mode: 'v1c_gate_check',
+          title_card_id: titleCardId,
+          promotion_decision_support_id: supportId,
+        }),
+      );
+      if (currentHash !== dispatchInput.expected_source_hash) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'PromotionDecisionSupport changed before approval.');
+      }
+      const gateRes = await this.deps.v1cPromotionGateService.createPromotionGateCheckFromSupport({
+        promotion_decision_support_id: supportId,
+      });
+      return {
+        mode: 'v1c_gate_check',
+        title_card_id: titleCardId,
+        promotion_gate_check_id: gateRes.promotion_gate_check.promotion_gate_check_id,
+        disposition: gateRes.promotion_gate_check.disposition,
+        steps_executed: 1,
+      };
+    }
+
+    // --- v1b N1 intake bootstrap ---
+    if (target === V1B_N1_NODE_ID) {
+      const validatedNeeds = await this.deps.needValidationRepo.listValidatedNeedsByTitleCardId(titleCardId);
+      let matchedBundle:
+        | Awaited<ReturnType<TopicSelectionNeedValidationRepository['listV1aToV1bInputBundlesByValidatedNeedId']>>[number]
+        | null = null;
+      for (const need of validatedNeeds) {
+        const bundles = await this.deps.needValidationRepo.listV1aToV1bInputBundlesByValidatedNeedId(
+          need.validated_need_id,
+        );
+        const candidate = bundles.find(
+          (b) =>
+            sha256Text(
+              stableStringify({
+                mode: 'bootstrap_v1b',
+                title_card_id: titleCardId,
+                v1b_input_bundle_id: b.v1b_input_bundle_id,
+              }),
+            ) === dispatchInput.expected_source_hash,
+        );
+        if (candidate) {
+          matchedBundle = candidate;
+          break;
+        }
+      }
+      if (!matchedBundle) {
+        throw new AppError(
+          409,
+          'PROPOSAL_STALE',
+          'Verified V1aToV1bInputBundle no longer matches the approved bootstrap hash.',
+        );
+      }
+      const matchedBundleRef = buildV1aBundleRef(matchedBundle);
+      const sourceRefs = v1aBundleSourceRefs(matchedBundle, matchedBundleRef);
+      const frozen = {
+        input_contract: 'V1aToV1bInputBundleFrozenRef@v1',
+        snapshot_kind: 'v1a_valid_need_bundle',
+        source_refs: sourceRefs,
+        payload: {
+          v1b_input_bundle_id: matchedBundle.v1b_input_bundle_id,
+          v1a_bundle_ref: matchedBundleRef,
+          v1a_bundle_hash: canonicalHash(matchedBundle),
+          source_refs_hash: canonicalHash(sourceRefs),
+        },
+      };
+      const bootstrapRequest: TopicSelectionV1bWorkflowHarnessRunRequest = {
+        schema_version: TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_RUN_REQUEST_SCHEMA_VERSION,
+        title_card_id: titleCardId,
+        workflow_run_id: dispatchInput.workflow_run_id,
+        node_attempt_id: `pw_n1_${dispatchInput.command_id}`,
+        node_id: V1B_N1_NODE_ID,
+        policy_version: 'topic-selection-v1b-node-policy-v1',
+        frozen_input: {
+          ...frozen,
+          frozen_input_hash: hashV1bFrozenInput(frozen),
+        },
+        created_by: 'system',
+      };
+      const report = await this.deps.v1bRunCoordinator.advanceUntilBlocked({
+        workflow_run_id: dispatchInput.workflow_run_id,
+        bootstrap_request: bootstrapRequest,
+        max_steps: 1,
+        run_mode: 'product',
+        precheck: (state) => {
+          if (state.title_card_id && state.title_card_id !== titleCardId) {
+            throw new AppError(
+              403,
+              'FORBIDDEN',
+              `Workflow run ${dispatchInput.workflow_run_id} belongs to another TitleCard.`,
+            );
+          }
+        },
+      });
+      if ((report.steps?.length ?? 0) === 0) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          report.halt?.message || `v1b intake bootstrap halted without executing a step (${report.halt?.reason ?? 'unknown'}).`,
+          {
+            halt_reason: report.halt?.reason ?? null,
+            halt_node_id: report.halt?.node_id ?? null,
+            blockers: report.halt?.blockers ?? [],
+          },
+        );
+      }
+      await this.deps.workspaceRepo.updateWorkspace(dispatchInput.workspace_id, {
+        adopted_waiting_workflow_run_id: dispatchInput.workflow_run_id,
+        now: new Date().toISOString(),
+      });
+      return {
+        mode: 'bootstrap_v1b',
+        workflow_run_id: dispatchInput.workflow_run_id,
+        v1b_input_bundle_id: matchedBundle.v1b_input_bundle_id,
+        expected_target_node_id: target,
+        halt_reason: report.halt?.reason ?? null,
+        halt_node_id: report.halt?.node_id ?? null,
+        steps_executed: report.steps.length,
+        next_node_id: report.run_state?.next_node_id ?? null,
+      };
+    }
+
+    // --- Existing v1b run advance (including N5->N4 retry & server-resolved codex_cli node_inputs) ---
+    const workspace = await this.deps.workspaceRepo.findWorkspaceById(dispatchInput.workspace_id);
+    if (
+      workspace?.adopted_waiting_workflow_run_id
+      && workspace.adopted_waiting_workflow_run_id !== dispatchInput.workflow_run_id
+    ) {
+      throw new AppError(
+        409,
+        'PROPOSAL_STALE',
+        `Workflow run ${dispatchInput.workflow_run_id} does not match workspace adopted run ${workspace.adopted_waiting_workflow_run_id}.`,
+      );
+    }
+
+    // Build server-owned node_inputs for model-backed v1b nodes
+    const preState = await this.deps.v1bRunCoordinator
+      .getRunState(dispatchInput.workflow_run_id)
+      .catch(() => null);
+    let nodeInput: TopicSelectionV1bRunCoordinatorNodeInput | null = null;
+    if (target === V1B_N6_NODE_ID) {
+      const n6State = preState?.nodes.find((n) => n.node_id === V1B_N6_NODE_ID);
+      const hasEscalation = Boolean(
+        n6State?.latest?.warnings.some((w) => w.code === 'N6_DEBATE_ESCALATION_RECOMMENDED'),
+      );
+      const isInitialN6 = (n6State?.attempt_count ?? 0) === 0;
+      if (isInitialN6) {
+        nodeInput = {
+          debate: {
+            kind: 'n6_divergent',
+            execution_mode: 'codex_cli',
+            generation_mode: 'initial_from_n5',
+          },
+        };
+      } else if (hasEscalation) {
+        nodeInput = {
+          debate: {
+            kind: 'n6_divergent',
+            execution_mode: 'codex_cli',
+            generation_mode: 'regeneration_after_n6_gate_failure',
+          },
+        };
+      } else {
+        nodeInput = { execution_spec: dispatchInput.execution_spec ?? DEFAULT_CODEX_SPEC };
+      }
+    } else if (
+      V1B_CODEX_CLI_MODEL_NODES.has(target)
+      || (target === V1B_N7_NODE_ID && preState?.recovery_frontier != null)
+      || dispatchInput.execution_spec
+    ) {
+      nodeInput = { execution_spec: dispatchInput.execution_spec ?? DEFAULT_CODEX_SPEC };
+    }
+
+    const report = await this.deps.v1bRunCoordinator.advanceUntilBlocked({
+      workflow_run_id: dispatchInput.workflow_run_id,
+      retry_node_id: dispatchInput.retry_node_id ?? null,
+      max_steps: 1,
+      run_mode: 'product',
+      node_inputs: nodeInput ? { [target]: nodeInput } : undefined,
+      precheck: (state) => {
+        if (!state.title_card_id) {
+          throw new AppError(
+            409,
+            'PROPOSAL_STALE',
+            `Workflow run ${dispatchInput.workflow_run_id} has no initialized traces.`,
+          );
+        }
+        if (state.title_card_id !== titleCardId) {
+          throw new AppError(
+            403,
+            'FORBIDDEN',
+            `Workflow run ${dispatchInput.workflow_run_id} does not belong to workspace TitleCard ${titleCardId}.`,
+          );
+        }
+        const isN5MoreOptionsRetry =
+          dispatchInput.retry_node_id === V1B_N4_NODE_ID
+          && target === V1B_N4_NODE_ID
+          && detectPendingN5MoreOptionsLoopback(state);
+        if (!isN5MoreOptionsRetry && state.next_node_id !== target) {
+          throw new AppError(
+            409,
+            'PROPOSAL_STALE',
+            `Workflow run frontier moved from "${target}" to "${state.next_node_id ?? 'none'}" before approval.`,
+          );
+        }
+        const liveHash = computeV1bRunSourceHash(state);
+        if (liveHash !== dispatchInput.expected_source_hash) {
+          throw new AppError(
+            409,
+            'PROPOSAL_STALE',
+            'Workflow run state changed between proposal preview and approval.',
+          );
+        }
+      },
+    });
+
+    if ((report.steps?.length ?? 0) === 0) {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        report.halt?.message
+          || `Workflow advance halted without executing a step (${report.halt?.reason ?? 'unknown'}).`,
+        {
+          halt_reason: report.halt?.reason ?? null,
+          halt_node_id: report.halt?.node_id ?? null,
+          blockers: report.halt?.blockers ?? [],
+        },
+      );
+    }
+
+    return {
+      workflow_run_id: dispatchInput.workflow_run_id,
+      expected_target_node_id: target,
+      retry_node_id: dispatchInput.retry_node_id ?? null,
+      halt_reason: report.halt?.reason ?? null,
+      halt_node_id: report.halt?.node_id ?? null,
+      steps_executed: report.steps.length,
+      next_node_id: report.run_state?.next_node_id ?? null,
+    };
+  }
+}

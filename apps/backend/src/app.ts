@@ -1,10 +1,4 @@
-import {
-  TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_RUN_REQUEST_SCHEMA_VERSION,
-  type TopicSelectionV1bWorkflowHarnessRunRequest,
-} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-workflow-harness-contracts';
 import { LlmConfigLoader } from './services/llm-config-loader.js';
-import { sha256Text, stableStringify } from './services/literature-content-processing-utils.js';
-import type { TopicSelectionV1bRunStateProjection } from './services/topic-selection-v1b-run-coordinator-service.js';
 import {
   assertPathNotN7Protected,
   N7ProtectedAccessError,
@@ -34,14 +28,8 @@ import {
   OperatorAdapterRegistry,
   type OperatorProviderAdapter,
 } from './services/paper-workspace-operator-adapter.js';
-import {
-  canonicalHash,
-  hashV1bFrozenInput,
-} from './services/topic-selection-v1b-harness-authority-hash.js';
-import {
-  bundleRef as buildV1aBundleRef,
-  v1aBundleSourceRefs,
-} from './services/topic-selection-v1b-harness-ref-builders.js';
+import { PaperWorkspaceWorkflowOrchestratorService } from './services/paper-workspace-workflow-orchestrator.js';
+import { canonicalHash } from './services/topic-selection-v1b-harness-authority-hash.js';
 import { PaperWorkspaceProjectionService } from './services/paper-workspace-projection-service.js';
 import { PaperWorkspaceService } from './services/paper-workspace-service.js';
 import { TopicSelectionDecisionMemoryProjectionService } from './services/topic-selection-decision-memory-projection-service.js';
@@ -2426,23 +2414,27 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const paperWorkspaceLlmConfig = new LlmConfigLoader({
     llmRoot: options.repoRoot ? path.join(options.repoRoot, '.ai', 'llm') : undefined,
   });
-  const computeV1bRunSourceHash = (state: TopicSelectionV1bRunStateProjection): string =>
-    sha256Text(
-      stableStringify({
-        mode: 'advance_run',
-        title_card_id: state.title_card_id,
-        workflow_run_id: state.workflow_run_id,
-        next_node_id: state.next_node_id,
-        run_complete: state.run_complete,
-        last_completed_node_id: state.last_completed_node_id,
-        latest_attempts: state.nodes.map((node) => ({
-          node_id: node.node_id,
-          attempt_count: node.attempt_count,
-          latest_attempt_id: node.latest?.node_attempt_id ?? null,
-          latest_gate_status: node.latest?.gate_status ?? null,
-        })),
-      }),
-    );
+  const paperWorkspaceWorkflowOrchestrator = new PaperWorkspaceWorkflowOrchestratorService({
+    workspaceRepo: paperWorkspaceRepository,
+    titleCardService: titleCardManagementService,
+    searchResourceRepo: topicSelectionSearchResourceRepository,
+    searchResourceService: topicSelectionSearchResourceService,
+    evidenceMapRepo: topicSelectionEvidenceMapRepository,
+    evidenceMapService: topicSelectionEvidenceMapService,
+    needValidationRepo: topicSelectionNeedValidationRepository,
+    needValidationService: topicSelectionNeedValidationService,
+    checkpointRepo: topicSelectionResearchCheckpointRepository,
+    v1aHarnessService: topicSelectionWorkflowHarnessService,
+    v1bIntakeRepo: topicSelectionV1bIntakeRepository,
+    v1bSliceRepo: topicSelectionV1bResearchSliceRepository,
+    v1bTopicPackageRepo: topicSelectionV1bTopicPackageRepository,
+    v1bRunCoordinator: topicSelectionV1bRunCoordinatorService,
+    v1cPromotionInputRepo: topicSelectionV1cPromotionInputRepository,
+    v1cPromotionInputService: topicSelectionV1cPromotionInputService,
+    v1cPromotionGateRepo: topicSelectionV1cPromotionGateRepository,
+    v1cPromotionGateService: topicSelectionV1cPromotionGateService,
+    v1cBoundedDebateCoordinator: topicSelectionV1cN2BoundedDebateCoordinator,
+  });
 
   const paperWorkspaceAdapterRegistry = new OperatorAdapterRegistry([
     options.paperWorkspaceOperatorAdapter
@@ -2492,287 +2484,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           throw err;
         }
       }),
-    resolveWorkflowAdvanceTarget: async (workspace, requestedRunId) => {
-      if (!workspace.title_card_id) {
-        return null;
-      }
-      const titleCardId = workspace.title_card_id;
-
-      // 1. Check existing v1b workflow run (strictly verifying title_card_id ownership)
-      const intakeSnapshots = await topicSelectionV1bIntakeRepository
-        .listIntakeSnapshotsByTitleCardId(titleCardId)
-        .catch(() => []);
-      const candidateRunIds = [
-        requestedRunId,
-        workspace.adopted_waiting_workflow_run_id,
-        intakeSnapshots[0]?.workflow_run_id ?? null,
-      ].filter((id): id is string => typeof id === 'string' && id.trim().length > 0);
-
-      for (const candidateRunId of candidateRunIds) {
-        const state = await topicSelectionV1bRunCoordinatorService
-          .getRunState(candidateRunId)
-          .catch(() => null);
-        if (!state || !state.title_card_id || state.title_card_id !== titleCardId) {
-          continue;
-        }
-        if (state.run_complete || !state.next_node_id) {
-          continue;
-        }
-        return {
-          workflow_run_id: candidateRunId,
-          expected_target_node_id: state.next_node_id,
-          expected_source_hash: computeV1bRunSourceHash(state),
-          summary_hint: `推进当前研究工作流下一步（${state.next_node_id}）`,
-        };
-      }
-
-      // 2. Trusted server-built v1b intake bootstrap when a verified V1aToV1bInputBundle exists
-      //    and no v1b intake run has started for this TitleCard yet.
-      if (intakeSnapshots.length === 0) {
-        const validatedNeeds = await topicSelectionNeedValidationRepository
-          .listValidatedNeedsByTitleCardId(titleCardId)
-          .catch(() => []);
-        for (const need of validatedNeeds) {
-          const bundles = await topicSelectionNeedValidationRepository
-            .listV1aToV1bInputBundlesByValidatedNeedId(need.validated_need_id)
-            .catch(() => []);
-          const latestBundle = bundles[0];
-          if (latestBundle) {
-            const workflowRunId = `v1b_run_${latestBundle.v1b_input_bundle_id}`;
-            const existingRun = await topicSelectionV1bRunCoordinatorService
-              .getRunState(workflowRunId)
-              .catch(() => null);
-            if (existingRun?.title_card_id) {
-              continue;
-            }
-            return {
-              workflow_run_id: workflowRunId,
-              expected_target_node_id: 'topic-selection.v1b.create-intake-snapshot.v1',
-              expected_source_hash: sha256Text(
-                stableStringify({
-                  mode: 'bootstrap_v1b',
-                  title_card_id: titleCardId,
-                  v1b_input_bundle_id: latestBundle.v1b_input_bundle_id,
-                }),
-              ),
-              summary_hint: '基于已确认研究需求启动问题收敛与约束画像流程',
-            };
-          }
-        }
-      }
-
-      // 3. Brand-new workspace with TitleCard only: trusted v1a TopicSeed bootstrap
-      const existingSeeds = await topicSelectionSearchResourceRepository
-        .listTopicSeedsByTitleCardId(titleCardId)
-        .catch(() => []);
-      if (existingSeeds.length === 0) {
-        const titleCard = await titleCardManagementService.getTitleCard(titleCardId).catch(() => null);
-        if (titleCard) {
-          return {
-            workflow_run_id: `v1a_seed:${titleCardId}`,
-            expected_target_node_id: 'topic-selection.v1a.bootstrap-topic-seed.v1',
-            expected_source_hash: sha256Text(
-              stableStringify({
-                mode: 'bootstrap_v1a_seed',
-                title_card_id: titleCardId,
-                working_title: titleCard.working_title,
-                brief: titleCard.brief,
-              }),
-            ),
-            summary_hint: '根据当前论文工作标题与研究简介初始化选题种子（TopicSeed）',
-          };
-        }
-      }
-
-      return null;
-    },
-    dispatchWorkflowAdvance: async (dispatchInput) => {
-      if (!dispatchInput.title_card_id) {
-        throw new AppError(
-          409,
-          'GATE_CONSTRAINT_FAILED',
-          'Workspace has no bound title_card_id for topic-selection workflow dispatch.',
-        );
-      }
-      const titleCardId = dispatchInput.title_card_id;
-
-      // Path A: Trusted server-side v1a TopicSeed bootstrap for brand-new papers
-      if (dispatchInput.expected_target_node_id === 'topic-selection.v1a.bootstrap-topic-seed.v1') {
-        const titleCard = await titleCardManagementService.getTitleCard(titleCardId);
-        const currentHash = sha256Text(
-          stableStringify({
-            mode: 'bootstrap_v1a_seed',
-            title_card_id: titleCardId,
-            working_title: titleCard.working_title,
-            brief: titleCard.brief,
-          }),
-        );
-        if (currentHash !== dispatchInput.expected_source_hash) {
-          throw new AppError(
-            409,
-            'PROPOSAL_STALE',
-            'TitleCard changed between proposal preview and approval.',
-          );
-        }
-        const seed = await topicSelectionSearchResourceService.createTopicSeedFromTitleCard({
-          title_card_id: titleCardId,
-          workspace_id: dispatchInput.workspace_id,
-          intent_summary: titleCard.brief.trim() || titleCard.working_title.trim(),
-          created_by: 'system',
-        });
-        return {
-          mode: 'bootstrap_v1a_seed',
-          title_card_id: titleCardId,
-          topic_seed_id: seed.topic_seed_id,
-          expected_target_node_id: dispatchInput.expected_target_node_id,
-          steps_executed: 1,
-        };
-      }
-
-      // Path B: Trusted server-built v1b intake bootstrap from verified V1aToV1bInputBundle
-      if (dispatchInput.expected_target_node_id === 'topic-selection.v1b.create-intake-snapshot.v1') {
-        const validatedNeeds = await topicSelectionNeedValidationRepository
-          .listValidatedNeedsByTitleCardId(titleCardId);
-        let matchedBundle:
-          | Awaited<ReturnType<typeof topicSelectionNeedValidationRepository.listV1aToV1bInputBundlesByValidatedNeedId>>[number]
-          | null = null;
-        for (const need of validatedNeeds) {
-          const bundles = await topicSelectionNeedValidationRepository
-            .listV1aToV1bInputBundlesByValidatedNeedId(need.validated_need_id);
-          const candidate = bundles.find(
-            (b) =>
-              sha256Text(
-                stableStringify({
-                  mode: 'bootstrap_v1b',
-                  title_card_id: titleCardId,
-                  v1b_input_bundle_id: b.v1b_input_bundle_id,
-                }),
-              ) === dispatchInput.expected_source_hash,
-          );
-          if (candidate) {
-            matchedBundle = candidate;
-            break;
-          }
-        }
-        if (!matchedBundle) {
-          throw new AppError(
-            409,
-            'PROPOSAL_STALE',
-            'Verified V1aToV1bInputBundle no longer matches the approved bootstrap hash.',
-          );
-        }
-
-        const matchedBundleRef = buildV1aBundleRef(matchedBundle);
-        const sourceRefs = v1aBundleSourceRefs(matchedBundle, matchedBundleRef);
-        const frozen = {
-          input_contract: 'V1aToV1bInputBundleFrozenRef@v1',
-          snapshot_kind: 'v1a_valid_need_bundle',
-          source_refs: sourceRefs,
-          payload: {
-            v1b_input_bundle_id: matchedBundle.v1b_input_bundle_id,
-            v1a_bundle_ref: matchedBundleRef,
-            v1a_bundle_hash: canonicalHash(matchedBundle),
-            source_refs_hash: canonicalHash(sourceRefs),
-          },
-        };
-        const bootstrapRequest: TopicSelectionV1bWorkflowHarnessRunRequest = {
-          schema_version: TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_RUN_REQUEST_SCHEMA_VERSION,
-          title_card_id: titleCardId,
-          workflow_run_id: dispatchInput.workflow_run_id,
-          node_attempt_id: `pw_n1_${dispatchInput.command_id}`,
-          node_id: 'topic-selection.v1b.create-intake-snapshot.v1',
-          policy_version: 'topic-selection-v1b-node-policy-v1',
-          frozen_input: {
-            ...frozen,
-            frozen_input_hash: hashV1bFrozenInput(frozen),
-          },
-          created_by: 'system',
-        };
-
-        const report = await topicSelectionV1bRunCoordinatorService.advanceUntilBlocked({
-          workflow_run_id: dispatchInput.workflow_run_id,
-          bootstrap_request: bootstrapRequest,
-          max_steps: 1,
-          run_mode: 'product',
-          precheck: (state) => {
-            if (state.title_card_id && state.title_card_id !== titleCardId) {
-              throw new AppError(
-                403,
-                'FORBIDDEN',
-                `Workflow run ${dispatchInput.workflow_run_id} belongs to another TitleCard.`,
-              );
-            }
-          },
-        });
-        await paperWorkspaceRepository.updateWorkspace(dispatchInput.workspace_id, {
-          adopted_waiting_workflow_run_id: dispatchInput.workflow_run_id,
-          now: new Date().toISOString(),
-        });
-        return {
-          mode: 'bootstrap_v1b',
-          workflow_run_id: dispatchInput.workflow_run_id,
-          v1b_input_bundle_id: matchedBundle.v1b_input_bundle_id,
-          expected_target_node_id: dispatchInput.expected_target_node_id,
-          halt_reason: report.halt?.reason ?? null,
-          halt_node_id: report.halt?.node_id ?? null,
-          steps_executed: report.steps?.length ?? 0,
-          next_node_id: report.run_state?.next_node_id ?? null,
-        };
-      }
-
-      // Path C: Existing v1b run — revalidate ownership, frontier, and source hash UNDER coordinator run lock
-      const report = await topicSelectionV1bRunCoordinatorService.advanceUntilBlocked({
-        workflow_run_id: dispatchInput.workflow_run_id,
-        max_steps: 1,
-        run_mode: 'product',
-        node_inputs: dispatchInput.execution_spec
-          ? {
-              [dispatchInput.expected_target_node_id]: {
-                execution_spec: dispatchInput.execution_spec,
-              },
-            }
-          : undefined,
-        precheck: (state) => {
-          if (!state.title_card_id) {
-            throw new AppError(
-              409,
-              'PROPOSAL_STALE',
-              `Workflow run ${dispatchInput.workflow_run_id} has no initialized traces.`,
-            );
-          }
-          if (state.title_card_id !== titleCardId) {
-            throw new AppError(
-              403,
-              'FORBIDDEN',
-              `Workflow run ${dispatchInput.workflow_run_id} does not belong to workspace TitleCard ${titleCardId}.`,
-            );
-          }
-          if (state.next_node_id !== dispatchInput.expected_target_node_id) {
-            throw new AppError(
-              409,
-              'PROPOSAL_STALE',
-              `Workflow run frontier moved from "${dispatchInput.expected_target_node_id}" to "${state.next_node_id ?? 'none'}" before approval.`,
-            );
-          }
-          const liveHash = computeV1bRunSourceHash(state);
-          if (liveHash !== dispatchInput.expected_source_hash) {
-            throw new AppError(
-              409,
-              'PROPOSAL_STALE',
-              'Workflow run state changed between proposal preview and approval.',
-            );
-          }
-        },
-      });
-      return {
-        workflow_run_id: dispatchInput.workflow_run_id,
-        expected_target_node_id: dispatchInput.expected_target_node_id,
-        halt_reason: report.halt?.reason ?? null,
-        halt_node_id: report.halt?.node_id ?? null,
-        steps_executed: report.steps?.length ?? 0,
-        next_node_id: report.run_state?.next_node_id ?? null,
-      };
-    },
+    resolveWorkflowAdvanceTarget: (workspace, requestedRunId) =>
+      paperWorkspaceWorkflowOrchestrator.resolveWorkflowAdvanceTarget(workspace, requestedRunId),
+    dispatchWorkflowAdvance: (dispatchInput) =>
+      paperWorkspaceWorkflowOrchestrator.dispatchWorkflowAdvance(dispatchInput),
     reconcileNativeCodexClaim: async (claimArtifactId, input) => {
       const claim = await topicSelectionControlPlaneService.getArtifactRef(claimArtifactId);
       if (!claim) {

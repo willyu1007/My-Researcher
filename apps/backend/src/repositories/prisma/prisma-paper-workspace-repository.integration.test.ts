@@ -323,8 +323,64 @@ describe(
         conflict_sets: [],
       });
 
-      // P1-6: Publishing a second ready/current EvidenceMap atomically retires the first
+      // P1-6 + R3-P1-4: Publishing a second ready/current EvidenceMap atomically retires the first
+      // AND transitions live (open/executing) Arena sessions to superseded while retiring terminal
+      // (blocked/synthesized) Arena sessions in-place without violating tsras_current_chk.
       await evRepo.createEvidenceMapWithRecords(baseMap(`em_1_${suffix}`));
+      const hash64 = 'a'.repeat(64);
+      const openArenaId = `arena_open_${suffix}`;
+      const synthArenaId = `arena_synth_${suffix}`;
+      await prisma.topicSelectionResearchArenaSession.create({
+        data: {
+          id: openArenaId,
+          schemaVersion: 'TopicSelectionResearchArenaSession@v1',
+          sessionKey: `sk_open_${suffix}`,
+          currentArenaKey: `ck_open_${suffix}`,
+          titleCardId,
+          arenaKind: 'evidence_landscape',
+          targetRefType: 'evidence_map',
+          targetRefId: `em_1_${suffix}`,
+          inputSnapshotId: `in_open_${suffix}`,
+          inputSnapshotHash: hash64,
+          participantPlanHash: hash64,
+          participantRoles: ['opportunity_scout', 'synthesis_arbiter'],
+          executionPlanRef: { plan: 'v1' },
+          status: 'open',
+          loopDeltaRefs: [],
+          supportOnly: true,
+          createdBy: 'system',
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      await prisma.topicSelectionResearchArenaSession.create({
+        data: {
+          id: synthArenaId,
+          schemaVersion: 'TopicSelectionResearchArenaSession@v1',
+          sessionKey: `sk_synth_${suffix}`,
+          currentArenaKey: `ck_synth_${suffix}`,
+          titleCardId,
+          arenaKind: 'gap_portfolio',
+          targetRefType: 'evidence_map',
+          targetRefId: `em_1_${suffix}`,
+          inputSnapshotId: `in_synth_${suffix}`,
+          inputSnapshotHash: hash64,
+          participantPlanHash: hash64,
+          participantRoles: ['opportunity_scout', 'synthesis_arbiter'],
+          executionPlanRef: { plan: 'v1' },
+          status: 'synthesized',
+          terminationReason: 'recommendation_ready',
+          loopTranscriptRef: { ref_id: `tr_${suffix}` },
+          loopTranscriptHash: hash64,
+          loopDeltaRefs: [],
+          supportOnly: true,
+          createdBy: 'system',
+          createdAt: now,
+          updatedAt: now,
+          synthesizedAt: now,
+        },
+      });
+
       await evRepo.createEvidenceMapWithRecords(baseMap(`em_2_${suffix}`));
       const firstRow = await prisma.topicSelectionEvidenceMap.findUniqueOrThrow({
         where: { id: `em_1_${suffix}` },
@@ -336,6 +392,22 @@ describe(
       assert.equal(firstRow.retiredByEvidenceMapId, `em_2_${suffix}`);
       assert.equal(secondRow.status, 'ready');
       assert.equal(secondRow.freshnessStatus, 'current');
+
+      const openArenaAfter = await prisma.topicSelectionResearchArenaSession.findUniqueOrThrow({
+        where: { id: openArenaId },
+      });
+      assert.equal(openArenaAfter.status, 'superseded');
+      assert.ok(openArenaAfter.supersededAt !== null);
+      assert.equal(openArenaAfter.currentArenaKey, null);
+      assert.equal(openArenaAfter.retiredByEvidenceMapId, `em_2_${suffix}`);
+
+      const synthArenaAfter = await prisma.topicSelectionResearchArenaSession.findUniqueOrThrow({
+        where: { id: synthArenaId },
+      });
+      assert.equal(synthArenaAfter.status, 'synthesized');
+      assert.equal(synthArenaAfter.supersededAt, null);
+      assert.equal(synthArenaAfter.currentArenaKey, null);
+      assert.equal(synthArenaAfter.retiredByEvidenceMapId, `em_2_${suffix}`);
 
       // P2-5: PrismaLiteratureContentStore allocates monotonic registrationSeq and preserves it on status update
       await prisma.literatureRecord.create({
@@ -475,6 +547,7 @@ describe(
     } finally {
       setActiveWriterLeaseManager(null);
       await prisma.literatureRecord.deleteMany({ where: { id: litId } }).catch(() => {});
+      await prisma.topicSelectionResearchArenaSession.deleteMany({ where: { titleCardId } }).catch(() => {});
       await prisma.topicSelectionEvidenceMap.deleteMany({ where: { titleCardId } }).catch(() => {});
       await prisma.titleCard.deleteMany({ where: { id: { in: [titleCardId, `tc_batch_ok_${suffix}`] } } }).catch(() => {});
       await leaseA.release();

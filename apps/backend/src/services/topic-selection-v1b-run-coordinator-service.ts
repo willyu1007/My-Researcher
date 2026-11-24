@@ -291,6 +291,8 @@ export type TopicSelectionV1bRunNodeAttemptSnapshot = {
   /** Gate warnings from the trace result. Carries the N6 debate-escalation signal
    *  (N6_DEBATE_ESCALATION_RECOMMENDED) the coordinator keys the divergent-debate frontier on. */
   warnings: Array<{ code: string; message: string }>;
+  /** For N5 request_more_options loopbacks: persisted loopback_target (e.g. 'plan_research_slice_run'). */
+  n5_loopback_target?: string | null;
 };
 
 export type TopicSelectionV1bRunNodeState = {
@@ -1201,16 +1203,26 @@ export class TopicSelectionV1bRunCoordinatorService {
         ?.route_edges.find((edge) => edge.route_decision === route)?.next_node_id ?? null;
       // The loopback target re-enters in feedback mode only if its recipe declares how to
       // assemble that frozen input from this source's loopback (DP-3.6). Otherwise the only
-      // resume is re-invoking the source itself with a fresh draft.
+      // resume is re-invoking the source itself with a fresh draft — EXCEPT N5 request_more_options
+      // explicitly targeting plan_research_slice_run, which re-invokes N4 to generate more options.
       const feedbackReentry = target != null
         && HANDOFF_BUILDER_TABLE[target]?.feedback_reentry?.loopback_source_node_id === node.node_id;
       const refinementReentry = target != null
         && HANDOFF_BUILDER_TABLE[target]?.refinement_reentry?.loopback_source_node_id === node.node_id;
-      loopbackTargetNodeId = feedbackReentry || refinementReentry ? target : null;
+      const n5MoreOptionsToN4 = node.node_id === N5_NODE_ID
+        && route === 'loopback'
+        && node.latest!.n5_loopback_target === 'plan_research_slice_run';
+      loopbackTargetNodeId = feedbackReentry || refinementReentry
+        ? target
+        : n5MoreOptionsToN4
+          ? N4_NODE_ID
+          : null;
       message = `latest attempt of ${node.node_id} ended with route_decision=${route} (research-management target: ${target ?? 'unknown'}). `
         + (feedbackReentry || refinementReentry
           ? `advance again with retry_node_id=${target} to re-enter ${target} in ${feedbackReentry ? 'feedback' : 'refinement'} mode, or retry_node_id=${node.node_id} to re-invoke the source.`
-          : `retry_node_id=${node.node_id} re-invokes the source with fresh node_inputs; this loopback target has no coordinator feedback recipe — drive upstream re-entry via the harness route.`);
+          : n5MoreOptionsToN4
+            ? `advance again with retry_node_id=${N4_NODE_ID} to generate additional research slice options for N5.`
+            : `retry_node_id=${node.node_id} re-invokes the source with fresh node_inputs; this loopback target has no coordinator feedback recipe — drive upstream re-entry via the harness route.`);
     }
     return {
       reason,
@@ -1276,6 +1288,19 @@ export class TopicSelectionV1bRunCoordinatorService {
       if (trace.result.route_decision === 'loopback') {
         node.loopback_count += 1;
       }
+      let n5LoopbackTarget: string | null = null;
+      if (trace.node_id === N5_NODE_ID && trace.result.route_decision === 'loopback') {
+        const rawN5 = trace.request.frozen_input?.payload as
+          | { accepted_selection_payload?: { decision?: unknown; loopback_target?: unknown } }
+          | undefined;
+        const accepted = rawN5?.accepted_selection_payload;
+        if (accepted?.decision === 'request_more_options') {
+          n5LoopbackTarget =
+            typeof accepted.loopback_target === 'string' && accepted.loopback_target.trim().length > 0
+              ? accepted.loopback_target.trim()
+              : 'plan_research_slice_run';
+        }
+      }
       const snapshot: TopicSelectionV1bRunNodeAttemptSnapshot = {
         node_attempt_id: trace.node_attempt_id,
         gate_status: trace.result.gate_status,
@@ -1296,6 +1321,7 @@ export class TopicSelectionV1bRunCoordinatorService {
           code: String((issue as { code?: unknown }).code ?? 'UNKNOWN'),
           message: String((issue as { message?: unknown }).message ?? ''),
         })),
+        ...(n5LoopbackTarget ? { n5_loopback_target: n5LoopbackTarget } : {}),
       };
       if (!node.latest || snapshot.seq > node.latest.seq) {
         node.latest = snapshot;

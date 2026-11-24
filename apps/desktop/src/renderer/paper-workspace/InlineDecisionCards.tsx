@@ -1084,10 +1084,9 @@ export function InlineDecisionCards({
             const existing = await paperWorkspaceApi
               .listPaperProjectBridgesByTitleCard(workspace.title_card_id)
               .catch(() => null);
-            const matched =
-              existing?.items?.find(
-                (item) => item.promotion_decision_id === promoRecord.promotion_decision_id,
-              ) ?? existing?.items?.[0];
+            const matched = existing?.items?.find(
+              (item) => item.source_promotion_decision_id === promoRecord.promotion_decision_id,
+            );
             bridgeId = matched?.paper_project_bridge_id ?? null;
           }
           if (!bridgeId) {

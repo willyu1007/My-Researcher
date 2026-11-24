@@ -16508,6 +16508,8 @@ components:
           minItems: 1
           items:
             $ref: '#/components/schemas/LiteratureCollectionImportItem'
+        skip_auto_advance:
+          type: boolean
       additionalProperties: false
 
     LiteratureCollectionImportResult:
@@ -16572,6 +16574,8 @@ components:
             minLength: 1
         rights_class:
           $ref: '#/components/schemas/RightsClass'
+        skip_auto_advance:
+          type: boolean
       additionalProperties: false
 
     ZoteroImportResponse:

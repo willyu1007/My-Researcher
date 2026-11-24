@@ -43,41 +43,125 @@ export async function executeClaimedCodexAttempt(
     }
     return outcome;
   };
+  const readDisposition = async () => {
+    const dispositionRecord = await controlPlane.getArtifactRefByStableKey(`${key}:disposition`);
+    if (!dispositionRecord) return null;
+    if (
+      dispositionRecord.artifact_kind !== 'diagnostic'
+      || !dispositionRecord.payload
+      || dispositionRecord.checksum !== canonicalHash(dispositionRecord.payload)
+      || dispositionRecord.workflow_run_id !== identity.workflow_run_id
+      || (dispositionRecord.title_card_id ?? null) !== identity.title_card_id
+      || dispositionRecord.payload.schema_version !== 'TopicSelectionCodexAttemptDisposition@v1'
+      || dispositionRecord.payload.claim_stable_key !== key
+      || dispositionRecord.payload.identity_hash !== canonicalHash(identity)
+    ) {
+      throw new AppError(409, 'VERSION_CONFLICT', 'Codex attempt disposition record is invalid or mismatched.');
+    }
+    return dispositionRecord;
+  };
+
+  const executeOnKey = async (
+    claimKey: string,
+    extraClaimFields: Record<string, unknown> = {},
+  ): Promise<TopicSelectionCodexCliRunOutcome> => {
+    const outKey = `${claimKey}:outcome`;
+    const readOutcomeFor = async () => {
+      const record = await controlPlane.getArtifactRefByStableKey(outKey);
+      if (!record) return null;
+      assertRecord(record);
+      const outcome = record.payload?.outcome as TopicSelectionCodexCliRunOutcome | undefined;
+      if (record.payload?.schema_version !== 'TopicSelectionCodexAttemptOutcome@v1'
+        || !outcome || !['succeeded', 'failed'].includes(outcome.status)
+        || !Array.isArray(outcome.trace_events)) {
+        throw new AppError(409, 'VERSION_CONFLICT', 'Codex attempt terminal record is invalid.');
+      }
+      return outcome;
+    };
+
+    const existing = await controlPlane.getArtifactRefByStableKey(claimKey);
+    if (existing) {
+      assertRecord(existing);
+      const outcome = await readOutcomeFor();
+      if (outcome) return outcome;
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED',
+        'Codex attempt is already claimed; no duplicate execution was started.');
+    }
+
+    const owner = randomUUID();
+    const claim = {
+      schema_version: 'TopicSelectionCodexAttemptClaim@v1',
+      identity_hash: canonicalHash(identity),
+      owner,
+      ...extraClaimFields,
+    };
+    const scope = {
+      workspace_id: identity.workspace_id, title_card_id: identity.title_card_id,
+      workflow_run_id: identity.workflow_run_id,
+      artifact_kind: 'diagnostic' as const, storage_kind: 'inline' as const, created_by: 'system' as const,
+    };
+    try {
+      const persisted = await controlPlane.recordArtifactRef({
+        ...scope, stable_key: claimKey, payload: claim, checksum: canonicalHash(claim),
+      });
+      if (persisted.payload?.owner !== owner) throw new Error('Attempt claim belongs to another owner.');
+    } catch (error) {
+      // The unique stable key arbitrates concurrent callers in both relational and memory repositories.
+      const winner = await controlPlane.getArtifactRefByStableKey(claimKey);
+      if (!winner) throw error;
+      assertRecord(winner);
+      const outcome = await readOutcomeFor();
+      if (outcome) return outcome;
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Codex attempt is already claimed; no duplicate execution was started.');
+    }
+    const outcome = await execute();
+    const terminal = {
+      schema_version: 'TopicSelectionCodexAttemptOutcome@v1', identity_hash: canonicalHash(identity), owner, outcome,
+    };
+    await controlPlane.recordArtifactRef({
+      ...scope, stable_key: outKey, payload: terminal, checksum: canonicalHash(terminal),
+    });
+    return outcome;
+  };
+
   const prior = await controlPlane.getArtifactRefByStableKey(key);
   if (prior) {
     assertRecord(prior);
     const outcome = await readOutcome();
     if (outcome) return outcome;
+
+    const dispositionRecord = await readDisposition();
+    if (dispositionRecord) {
+      const disposition = dispositionRecord.payload?.disposition;
+      if (disposition === 'allow_retry') {
+        const retrySuffix = canonicalHash({
+          disposition_artifact_id: dispositionRecord.artifact_ref_id,
+          disposition_checksum: dispositionRecord.checksum,
+        }).slice(0, 24);
+        const retryKey = `${key}:retry:${retrySuffix}`;
+        return executeOnKey(retryKey, {
+          authorized_by_disposition_id: dispositionRecord.artifact_ref_id,
+          supersedes_claim_artifact_id: prior.artifact_ref_id,
+        });
+      }
+      if (disposition === 'mark_completed') {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'Codex attempt was reconciled as externally completed; no duplicate execution was started.',
+        );
+      }
+      if (disposition === 'mark_failed_terminal') {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'Codex attempt was reconciled as terminally failed; explicit new attempt identity is required.',
+        );
+      }
+    }
+
     throw new AppError(409, 'GATE_CONSTRAINT_FAILED',
       'Codex attempt is in progress or interrupted; retry requires an explicit new attempt identity.');
   }
-  const owner = randomUUID();
-  const claim = { schema_version: 'TopicSelectionCodexAttemptClaim@v1', identity_hash: canonicalHash(identity), owner };
-  const scope = {
-    workspace_id: identity.workspace_id, title_card_id: identity.title_card_id,
-    workflow_run_id: identity.workflow_run_id,
-    artifact_kind: 'diagnostic' as const, storage_kind: 'inline' as const, created_by: 'system' as const,
-  };
-  try {
-    const persisted = await controlPlane.recordArtifactRef({
-      ...scope, stable_key: key, payload: claim, checksum: canonicalHash(claim),
-    });
-    if (persisted.payload?.owner !== owner) throw new Error('Attempt claim belongs to another owner.');
-  } catch (error) {
-    // The unique stable key arbitrates concurrent callers in both relational and memory repositories.
-    const winner = await controlPlane.getArtifactRefByStableKey(key);
-    if (!winner) throw error;
-    assertRecord(winner);
-    const outcome = await readOutcome();
-    if (outcome) return outcome;
-    throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Codex attempt is already claimed; no duplicate execution was started.');
-  }
-  const outcome = await execute();
-  const terminal = {
-    schema_version: 'TopicSelectionCodexAttemptOutcome@v1', identity_hash: canonicalHash(identity), owner, outcome,
-  };
-  await controlPlane.recordArtifactRef({
-    ...scope, stable_key: terminalKey, payload: terminal, checksum: canonicalHash(terminal),
-  });
-  return outcome;
+  return executeOnKey(key);
 }

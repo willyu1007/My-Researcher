@@ -230,6 +230,41 @@ export function loadN7ProtectedIdentitiesSync(options = {}) {
   return { paths, fileIds };
 }
 
+async function publishSharedN7ProtectedIdentity(canonicalTarget, fileId, options = {}) {
+  const runtimeDir = options.runtimeDir ?? resolveRuntimeDir(options);
+  const lockPath = path.join(runtimeDir, 'path-reservations.lock');
+  const dataPath = path.join(runtimeDir, 'path-reservations.json');
+  const now = new Date().toISOString();
+
+  await withOsFileLock(lockPath, async () => {
+    await mkdirAsync(path.dirname(dataPath), { recursive: true });
+    const existing = readJsonFileSafeSync(dataPath) ?? { version: 1, entries: [] };
+    const entries = Array.isArray(existing.entries) ? existing.entries : [];
+    const ownerId = `n7_identity:${canonicalTarget}`;
+    const idx = entries.findIndex(
+      (e) => e && e.kind === 'n7_protected' && e.canonicalPath === canonicalTarget,
+    );
+    const nextRecord = {
+      ownerId,
+      kind: 'n7_protected',
+      canonicalPath: canonicalTarget,
+      fileId: fileId ?? (idx >= 0 ? entries[idx].fileId ?? null : null),
+      updatedAt: now,
+    };
+    if (idx >= 0) {
+      entries[idx] = nextRecord;
+    } else {
+      entries.push(nextRecord);
+    }
+    const tmpPath = `${dataPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    await writeFileAsync(tmpPath, JSON.stringify({ version: 1, entries }, null, 2) + '\n', {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    await renameAsync(tmpPath, dataPath);
+  });
+}
+
 export async function registerN7ProtectedIdentity(targetPath, options = {}) {
   const journalPath = resolveN7JournalPath(options);
   if (!journalPath) {
@@ -250,6 +285,10 @@ export async function registerN7ProtectedIdentity(targetPath, options = {}) {
   } catch {
     // Target may be registered before creation
   }
+
+  // Publish to the shared cross-process reservation authority FIRST so any process using a
+  // different N7 journal (desktop, literature pipeline, or another runner) sees the protection.
+  await publishSharedN7ProtectedIdentity(canonicalTarget, fileId, options);
 
   const registryPath = resolveN7IdentityRegistryPath(journalPath);
   const lockPath = `${registryPath}.lock`;
@@ -668,31 +707,38 @@ export async function readUnprotectedFileWithInputRevalidation(
 
 /**
  * Atomically writes an unprotected file using a sibling temp file + fsync + rename.
- * Rejects symlinks and N7-protected paths/inodes before writing.
+ * Rejects symlinks and N7-protected paths/inodes and holds the shared reservation lock
+ * across the final protection check and atomic publication so an offline runner cannot
+ * reserve the destination between staging and rename.
  */
 export async function writeUnprotectedFileAtomically(targetPath, content, options = {}) {
   const resolved = path.resolve(String(targetPath));
-  await assertPathNotN7Protected(resolved, options);
 
-  try {
-    const existingStat = await lstatAsync(resolved, { bigint: true });
-    if (existingStat.isSymbolicLink()) {
-      throw new N7ProtectedAccessError(
-        'N7_SYMLINK_REJECTED',
-        `Atomic write rejected: target "${resolved}" is a symbolic link.`,
-      );
+  const verifyDestinationUnprotected = async () => {
+    await assertPathNotN7Protected(resolved, options);
+    try {
+      const existingStat = await lstatAsync(resolved, { bigint: true });
+      if (existingStat.isSymbolicLink()) {
+        throw new N7ProtectedAccessError(
+          'N7_SYMLINK_REJECTED',
+          `Atomic write rejected: target "${resolved}" is a symbolic link.`,
+        );
+      }
+      const { fileIds } = loadN7ProtectedIdentitiesSync(options);
+      if (existingStat.isFile() && fileIds.has(formatFileId(existingStat))) {
+        throw new N7ProtectedAccessError(
+          'N7_PROTECTED_PATH_ACCESS_DENIED',
+          `Atomic write rejected: target "${resolved}" aliases an N7 protected inode.`,
+        );
+      }
+    } catch (err) {
+      if (err instanceof N7ProtectedAccessError) throw err;
+      if (!err || err.code !== 'ENOENT') throw err;
     }
-    const { fileIds } = loadN7ProtectedIdentitiesSync(options);
-    if (existingStat.isFile() && fileIds.has(formatFileId(existingStat))) {
-      throw new N7ProtectedAccessError(
-        'N7_PROTECTED_PATH_ACCESS_DENIED',
-        `Atomic write rejected: target "${resolved}" aliases an N7 protected inode.`,
-      );
-    }
-  } catch (err) {
-    if (err instanceof N7ProtectedAccessError) throw err;
-    if (!err || err.code !== 'ENOENT') throw err;
-  }
+  };
+
+  // Fast fail before creating staging temp file
+  await verifyDestinationUnprotected();
 
   const parentDir = path.dirname(resolved);
   await mkdirAsync(parentDir, { recursive: true });
@@ -715,8 +761,19 @@ export async function writeUnprotectedFileAtomically(targetPath, content, option
     throw err;
   }
   await handle.close();
-  await renameAsync(tmpPath, resolved);
-  return normalizeCanonicalPath(resolved);
+
+  const runtimeDir = options.runtimeDir ?? resolveRuntimeDir(options);
+  const sharedLockPath = path.join(runtimeDir, 'path-reservations.lock');
+  try {
+    return await withOsFileLock(sharedLockPath, async () => {
+      await verifyDestinationUnprotected();
+      await renameAsync(tmpPath, resolved);
+      return normalizeCanonicalPath(resolved);
+    });
+  } catch (err) {
+    await unlinkAsync(tmpPath).catch(() => {});
+    throw err;
+  }
 }
 
 export function ensureDirPrivateSync(dirPath) {

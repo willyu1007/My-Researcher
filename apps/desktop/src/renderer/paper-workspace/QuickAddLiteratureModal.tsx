@@ -36,17 +36,25 @@ function inferProviderAndIdentifiers(
   const trimmedUrl = sourceUrl.trim();
 
   const arxivUrlMatch = trimmedUrl.match(/arxiv\.org\/(?:abs|pdf)\/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)/i);
+  const bareArxivMatch = !arxivUrlMatch
+    ? trimmedUrl.match(/^(?:arxiv:\s*)?([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)$/i)
+    : null;
   const doiUrlMatch = trimmedUrl.match(/^https?:\/\/(?:dx\.)?doi\.org\/(.+)$/i);
-  const rawDoiMatch = !doiUrlMatch && /^10\.\d{4,9}\/\S+$/i.test(trimmedUrl) ? trimmedUrl : null;
+  const bareDoiMatch = !doiUrlMatch
+    ? trimmedUrl.match(/^(?:doi:\s*)?(10\.\d{4,9}\/\S+)$/i)
+    : null;
 
-  const canonicalArxiv = trimmedArxiv || arxivUrlMatch?.[1]?.replace(/\.pdf$/i, '') || undefined;
-  const canonicalDoi = trimmedDoi || doiUrlMatch?.[1] || rawDoiMatch || undefined;
+  const canonicalArxiv =
+    trimmedArxiv || arxivUrlMatch?.[1]?.replace(/\.pdf$/i, '') || bareArxivMatch?.[1] || undefined;
+  const canonicalDoi = trimmedDoi || doiUrlMatch?.[1] || bareDoiMatch?.[1] || undefined;
 
   if (canonicalArxiv) {
     return {
       provider: 'arxiv',
       externalId: importedExternalId?.trim() || canonicalArxiv,
-      normalizedUrl: trimmedUrl || `https://arxiv.org/abs/${canonicalArxiv}`,
+      normalizedUrl: /^https?:\/\//i.test(trimmedUrl)
+        ? trimmedUrl
+        : `https://arxiv.org/abs/${canonicalArxiv}`,
       arxivId: canonicalArxiv,
       ...(canonicalDoi ? { doi: canonicalDoi } : {}),
     };
@@ -292,8 +300,16 @@ export function QuickAddLiteratureModal({
       setError('请填写论文标题。');
       return;
     }
-    if (!/^https?:\/\//i.test(cleanUrl)) {
-      setError('必须提供有效的来源链接（DOI / arXiv / HTTP(S) URL），不支持无定位符的纯标题建档。');
+
+    const inferred = inferProviderAndIdentifiers(
+      cleanUrl,
+      doiText,
+      arxivIdText,
+      importedProvider,
+      importedExternalId,
+    );
+    if (!inferred.doi && !inferred.arxivId && !/^https?:\/\//i.test(inferred.normalizedUrl)) {
+      setError('必须提供有效的来源定位符（DOI、arXiv ID 或 HTTP(S) URL），不支持无定位符的纯标题建档。');
       return;
     }
 
@@ -306,14 +322,6 @@ export function QuickAddLiteratureModal({
       setError('年份须为 1900–2100 之间的整数。');
       return;
     }
-
-    const inferred = inferProviderAndIdentifiers(
-      cleanUrl,
-      doiText,
-      arxivIdText,
-      importedProvider,
-      importedExternalId,
-    );
 
     setSubmitting(true);
     try {
