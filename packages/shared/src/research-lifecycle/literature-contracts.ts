@@ -1354,6 +1354,7 @@ export interface LiteratureOverviewQuery {
 export interface LiteratureCatalogQuery {
   q?: string;
   limit?: number;
+  offset?: number;
 }
 
 export interface LiteratureCatalogResponse {
@@ -1734,6 +1735,7 @@ export const literatureCatalogQuerySchema = {
   properties: {
     q: { type: 'string' },
     limit: { type: 'integer', minimum: 1, maximum: 500 },
+    offset: { type: 'integer', minimum: 0 },
   },
   additionalProperties: false,
 } as const;

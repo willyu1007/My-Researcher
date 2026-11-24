@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { PaperWorkspaceListItem } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type { TitleCardDTO } from '@paper-engineering-assistant/shared/research-lifecycle/title-card-management-contracts';
-import { paperWorkspaceApi } from './paper-workspace-api';
+import { isDesktopClientAvailable, paperWorkspaceApi } from './paper-workspace-api';
+
+const BROWSER_FALLBACK_WRITE_NOTICE =
+  '当前处于浏览器只读预览模式，新建、纳管、重命名与删除论文仅在 Electron 桌面客户端中可用。';
 
 export interface NewPaperModalProps {
   open: boolean;
@@ -15,6 +18,7 @@ export function NewPaperModal({ open, onClose, onSubmit }: NewPaperModalProps) {
   const [brief, setBrief] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const desktopWriteReady = isDesktopClientAvailable();
 
   if (!open) return null;
 
@@ -24,6 +28,10 @@ export function NewPaperModal({ open, onClose, onSubmit }: NewPaperModalProps) {
   };
 
   const handleConfirm = async () => {
+    if (!desktopWriteReady) {
+      setError(BROWSER_FALLBACK_WRITE_NOTICE);
+      return;
+    }
     setError(null);
     if (!title.trim() || !dir.trim()) {
       setError('请填写论文标题并指定本地工作区绝对目录。');
@@ -53,6 +61,9 @@ export function NewPaperModal({ open, onClose, onSubmit }: NewPaperModalProps) {
           </button>
         </div>
         <div className="pw-modal-body pw-scroll">
+          {!desktopWriteReady && (
+            <div className="pw-decision-callout">{BROWSER_FALLBACK_WRITE_NOTICE}</div>
+          )}
           {error && <div className="pw-decision-callout danger">{error}</div>}
           <div className="pw-field">
             <label className="pw-field-label" htmlFor="pw-new-title">
@@ -62,6 +73,7 @@ export function NewPaperModal({ open, onClose, onSubmit }: NewPaperModalProps) {
               id="pw-new-title"
               className="pw-input"
               placeholder="例如：多跳检索中的组合证据对齐"
+              disabled={!desktopWriteReady}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
@@ -75,6 +87,7 @@ export function NewPaperModal({ open, onClose, onSubmit }: NewPaperModalProps) {
                 id="pw-new-dir"
                 className="pw-input"
                 placeholder="/path/to/my-papers/paper-01"
+                disabled={!desktopWriteReady}
                 value={dir}
                 onChange={(e) => setDir(e.target.value)}
               />
@@ -93,6 +106,7 @@ export function NewPaperModal({ open, onClose, onSubmit }: NewPaperModalProps) {
               id="pw-new-brief"
               className="pw-textarea"
               placeholder="简要描述你关心的研究问题、评测场景或初步假设..."
+              disabled={!desktopWriteReady}
               value={brief}
               onChange={(e) => setBrief(e.target.value)}
             />
@@ -105,7 +119,7 @@ export function NewPaperModal({ open, onClose, onSubmit }: NewPaperModalProps) {
           <button
             type="button"
             className="pw-btn primary"
-            disabled={submitting}
+            disabled={submitting || !desktopWriteReady}
             onClick={() => void handleConfirm()}
           >
             {submitting ? '正在创建...' : '创建并进入会话'}
@@ -130,9 +144,19 @@ export function AdoptPaperModal({ open, onClose, onAdopted }: AdoptPaperModalPro
   const [workspaceDir, setWorkspaceDir] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [disambiguation, setDisambiguation] = useState<{
+    workspaceId: string;
+    candidates: string[];
+    selectedRunId: string;
+  } | null>(null);
+  const desktopWriteReady = isDesktopClientAvailable();
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      setDisambiguation(null);
+      setError(null);
+      return;
+    }
     void paperWorkspaceApi
       .listTitleCards()
       .then((res) => setTitleCards(res.items ?? []))
@@ -142,6 +166,10 @@ export function AdoptPaperModal({ open, onClose, onAdopted }: AdoptPaperModalPro
   if (!open) return null;
 
   const handleAdopt = async () => {
+    if (!desktopWriteReady) {
+      setError(BROWSER_FALLBACK_WRITE_NOTICE);
+      return;
+    }
     setError(null);
     if (!workspaceDir.trim()) {
       setError('请指定要绑定的本地工作区目录。');
@@ -153,13 +181,46 @@ export function AdoptPaperModal({ open, onClose, onAdopted }: AdoptPaperModalPro
     }
     setSubmitting(true);
     try {
-      await paperWorkspaceApi.adoptWorkspace({
+      const res = await paperWorkspaceApi.adoptWorkspace({
         workspace_dir: workspaceDir.trim(),
         title_card_id: selectedTitleCardId || null,
         accepted_bridge_id: bridgeId.trim() || null,
         paper_project_id: paperProjectId.trim() || null,
       });
+      if (
+        res.waiting_run_disambiguation_required
+        && res.candidate_waiting_workflow_run_ids.length > 0
+      ) {
+        setDisambiguation({
+          workspaceId: res.workspace.id,
+          candidates: res.candidate_waiting_workflow_run_ids,
+          selectedRunId: res.candidate_waiting_workflow_run_ids[0] ?? '',
+        });
+        await onAdopted();
+        return;
+      }
       await onAdopted();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleConfirmDisambiguation = async () => {
+    if (!disambiguation || !disambiguation.selectedRunId) {
+      setError('请先选择一条待继续的选题工作流运行。');
+      return;
+    }
+    setSubmitting(true);
+    setError(null);
+    try {
+      await paperWorkspaceApi.updateWorkspace(disambiguation.workspaceId, {
+        adopted_waiting_workflow_run_id: disambiguation.selectedRunId,
+      });
+      await onAdopted();
+      setDisambiguation(null);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -172,97 +233,146 @@ export function AdoptPaperModal({ open, onClose, onAdopted }: AdoptPaperModalPro
     <div className="pw-modal-backdrop" role="dialog" aria-modal="true" aria-label="纳管存量论文">
       <div className="pw-modal">
         <div className="pw-modal-head">
-          <h3>纳管存量选题 / 论文</h3>
+          <h3>{disambiguation ? '确认绑定的选题工作流运行' : '纳管存量选题 / 论文'}</h3>
           <button type="button" className="pw-icon-btn" onClick={onClose} aria-label="关闭">
             ✕
           </button>
         </div>
         <div className="pw-modal-body pw-scroll">
+          {!desktopWriteReady && (
+            <div className="pw-decision-callout">{BROWSER_FALLBACK_WRITE_NOTICE}</div>
+          )}
           {error && <div className="pw-decision-callout danger">{error}</div>}
-          <div className="pw-field">
-            <label className="pw-field-label" htmlFor="pw-adopt-tc">
-              选择已有选题卡
-            </label>
-            <select
-              id="pw-adopt-tc"
-              className="pw-select"
-              value={selectedTitleCardId}
-              onChange={(e) => setSelectedTitleCardId(e.target.value)}
-            >
-              <option value="">-- 不选（或改填下方桥接/项目 ID）--</option>
-              {titleCards.map((card) => (
-                <option key={card.title_card_id} value={card.title_card_id}>
-                  {card.working_title}（{card.status}）
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="pw-field">
-            <label className="pw-field-label" htmlFor="pw-adopt-bridge">
-              或填写已接受晋升桥接 ID（可选）
-            </label>
-            <input
-              id="pw-adopt-bridge"
-              className="pw-input"
-              placeholder="bridge_..."
-              value={bridgeId}
-              onChange={(e) => setBridgeId(e.target.value)}
-            />
-          </div>
-          <div className="pw-field">
-            <label className="pw-field-label" htmlFor="pw-adopt-pp">
-              或填写存量直建论文项目 ID（可选）
-            </label>
-            <input
-              id="pw-adopt-pp"
-              className="pw-input"
-              placeholder="paper_..."
-              value={paperProjectId}
-              onChange={(e) => setPaperProjectId(e.target.value)}
-            />
-          </div>
-          <div className="pw-field">
-            <label className="pw-field-label" htmlFor="pw-adopt-dir">
-              绑定本地工作区目录
-            </label>
-            <div className="pw-field-row">
-              <input
-                id="pw-adopt-dir"
-                className="pw-input"
-                placeholder="/path/to/paper-workspace"
-                value={workspaceDir}
-                onChange={(e) => setWorkspaceDir(e.target.value)}
-              />
-              {window.desktopApi?.selectDirectory && (
-                <button
-                  type="button"
-                  className="pw-btn"
-                  onClick={() =>
-                    void window.desktopApi
-                      ?.selectDirectory({ title: '选择本地工作区目录' })
-                      .then((picked) => {
-                        if (picked) setWorkspaceDir(picked);
-                      })
+          {disambiguation ? (
+            <>
+              <div className="pw-decision-callout">
+                该存量选题存在多条处于等待人工判断状态的选题工作流运行，请显式选择其中一条作为当前工作区的活跃运行，再启用门控提交。
+              </div>
+              <div className="pw-field">
+                <label className="pw-field-label" htmlFor="pw-adopt-run-select">
+                  选择待绑定的工作流运行
+                </label>
+                <select
+                  id="pw-adopt-run-select"
+                  className="pw-select"
+                  value={disambiguation.selectedRunId}
+                  onChange={(e) =>
+                    setDisambiguation((prev) =>
+                      prev ? { ...prev, selectedRunId: e.target.value } : prev,
+                    )
                   }
                 >
-                  浏览
-                </button>
-              )}
-            </div>
-          </div>
+                  {disambiguation.candidates.map((runId) => (
+                    <option key={runId} value={runId}>
+                      {runId}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="pw-field">
+                <label className="pw-field-label" htmlFor="pw-adopt-tc">
+                  选择已有选题卡
+                </label>
+                <select
+                  id="pw-adopt-tc"
+                  className="pw-select"
+                  disabled={!desktopWriteReady}
+                  value={selectedTitleCardId}
+                  onChange={(e) => setSelectedTitleCardId(e.target.value)}
+                >
+                  <option value="">-- 不选（或改填下方桥接/项目 ID）--</option>
+                  {titleCards.map((card) => (
+                    <option key={card.title_card_id} value={card.title_card_id}>
+                      {card.working_title}（{card.status}）
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="pw-field">
+                <label className="pw-field-label" htmlFor="pw-adopt-bridge">
+                  或填写已接受晋升桥接 ID（可选）
+                </label>
+                <input
+                  id="pw-adopt-bridge"
+                  className="pw-input"
+                  placeholder="bridge_..."
+                  disabled={!desktopWriteReady}
+                  value={bridgeId}
+                  onChange={(e) => setBridgeId(e.target.value)}
+                />
+              </div>
+              <div className="pw-field">
+                <label className="pw-field-label" htmlFor="pw-adopt-pp">
+                  或填写存量直建论文项目 ID（可选）
+                </label>
+                <input
+                  id="pw-adopt-pp"
+                  className="pw-input"
+                  placeholder="paper_..."
+                  disabled={!desktopWriteReady}
+                  value={paperProjectId}
+                  onChange={(e) => setPaperProjectId(e.target.value)}
+                />
+              </div>
+              <div className="pw-field">
+                <label className="pw-field-label" htmlFor="pw-adopt-dir">
+                  绑定本地工作区目录
+                </label>
+                <div className="pw-field-row">
+                  <input
+                    id="pw-adopt-dir"
+                    className="pw-input"
+                    placeholder="/path/to/paper-workspace"
+                    disabled={!desktopWriteReady}
+                    value={workspaceDir}
+                    onChange={(e) => setWorkspaceDir(e.target.value)}
+                  />
+                  {window.desktopApi?.selectDirectory && (
+                    <button
+                      type="button"
+                      className="pw-btn"
+                      onClick={() =>
+                        void window.desktopApi
+                          ?.selectDirectory({ title: '选择本地工作区目录' })
+                          .then((picked) => {
+                            if (picked) setWorkspaceDir(picked);
+                          })
+                      }
+                    >
+                      浏览
+                    </button>
+                  )}
+                </div>
+              </div>
+            </>
+          )}
         </div>
         <div className="pw-modal-foot">
           <button type="button" className="pw-btn" onClick={onClose} disabled={submitting}>
-            取消
+            {disambiguation ? '稍后选择' : '取消'}
           </button>
-          <button
-            type="button"
-            className="pw-btn primary"
-            disabled={submitting}
-            onClick={() => void handleAdopt()}
-          >
-            {submitting ? '正在纳管...' : '纳管到工作台'}
-          </button>
+          {disambiguation ? (
+            <button
+              type="button"
+              className="pw-btn primary"
+              disabled={submitting || !disambiguation.selectedRunId || !desktopWriteReady}
+              onClick={() => void handleConfirmDisambiguation()}
+            >
+              {submitting ? '正在绑定...' : '确认绑定工作流运行'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="pw-btn primary"
+              disabled={submitting || !desktopWriteReady}
+              onClick={() => void handleAdopt()}
+            >
+              {submitting ? '正在纳管...' : '纳管到工作台'}
+            </button>
+          )}
         </div>
       </div>
     </div>
@@ -279,6 +389,7 @@ export function RenamePaperModal({ target, onClose, onConfirm }: RenamePaperModa
   const [title, setTitle] = useState(target?.workspace.display_title ?? '');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const desktopWriteReady = isDesktopClientAvailable();
 
   useEffect(() => {
     setTitle(target?.workspace.display_title ?? '');
@@ -288,6 +399,10 @@ export function RenamePaperModal({ target, onClose, onConfirm }: RenamePaperModa
   if (!target) return null;
 
   const submit = async () => {
+    if (!desktopWriteReady) {
+      setError(BROWSER_FALLBACK_WRITE_NOTICE);
+      return;
+    }
     if (!title.trim()) {
       setError('论文标题不能为空。');
       return;
@@ -313,6 +428,9 @@ export function RenamePaperModal({ target, onClose, onConfirm }: RenamePaperModa
           </button>
         </div>
         <div className="pw-modal-body">
+          {!desktopWriteReady && (
+            <div className="pw-decision-callout">{BROWSER_FALLBACK_WRITE_NOTICE}</div>
+          )}
           {error && <div className="pw-decision-callout danger">{error}</div>}
           <div className="pw-field">
             <label className="pw-field-label" htmlFor="pw-rename-input">
@@ -321,6 +439,7 @@ export function RenamePaperModal({ target, onClose, onConfirm }: RenamePaperModa
             <input
               id="pw-rename-input"
               className="pw-input"
+              disabled={!desktopWriteReady}
               value={title}
               onChange={(e) => setTitle(e.target.value)}
             />
@@ -333,7 +452,7 @@ export function RenamePaperModal({ target, onClose, onConfirm }: RenamePaperModa
           <button
             type="button"
             className="pw-btn primary"
-            disabled={saving}
+            disabled={saving || !desktopWriteReady}
             onClick={() => void submit()}
           >
             保存
@@ -357,10 +476,15 @@ export function ConfirmDeletePaperModal({
 }: ConfirmDeletePaperModalProps) {
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const desktopWriteReady = isDesktopClientAvailable();
 
   if (!target) return null;
 
   const submit = async () => {
+    if (!desktopWriteReady) {
+      setError(BROWSER_FALLBACK_WRITE_NOTICE);
+      return;
+    }
     setDeleting(true);
     setError(null);
     try {
@@ -383,6 +507,9 @@ export function ConfirmDeletePaperModal({
           </button>
         </div>
         <div className="pw-modal-body">
+          {!desktopWriteReady && (
+            <div className="pw-decision-callout">{BROWSER_FALLBACK_WRITE_NOTICE}</div>
+          )}
           {error && <div className="pw-decision-callout danger">{error}</div>}
           <p>
             确定要删除「<strong>{target.workspace.display_title}</strong>」的工作区索引与会话记录吗？本地工作区目录中的文件不会被删除。
@@ -395,7 +522,7 @@ export function ConfirmDeletePaperModal({
           <button
             type="button"
             className="pw-btn danger"
-            disabled={deleting}
+            disabled={deleting || !desktopWriteReady}
             onClick={() => void submit()}
           >
             {deleting ? '正在删除...' : '确认删除'}

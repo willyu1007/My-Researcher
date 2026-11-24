@@ -63,6 +63,10 @@ import type {
 } from '@paper-engineering-assistant/shared/research-lifecycle/title-card-management-contracts';
 import { requestGovernance } from '../literature/shared/api';
 
+export function isDesktopClientAvailable(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.desktopApi);
+}
+
 async function requestPrivileged<T>(path: string, body?: unknown): Promise<T> {
   const privBridge = window.desktopApi?.requestWorkspacePrivileged;
   if (privBridge) {
@@ -220,7 +224,10 @@ export const paperWorkspaceApi = {
     });
   },
 
-  interruptThread(workspaceId: string, threadId: string): Promise<{ interrupted_run_id: string | null }> {
+  interruptThread(
+    workspaceId: string,
+    threadId: string,
+  ): Promise<{ interrupted_run_id: string | null; stop_confirmed?: boolean }> {
     return requestGovernance({
       method: 'POST',
       path: `/paper-workspaces/${encodeURIComponent(workspaceId)}/threads/${encodeURIComponent(threadId)}/interrupt`,
@@ -394,7 +401,14 @@ export const paperWorkspaceApi = {
     conditions?: TopicSelectionPromotionCondition[];
     required_actions?: TopicSelectionPromotionGateRequiredAction[];
     loopback_target?: TopicSelectionPromotionLoopbackTarget | null;
-  }): Promise<Record<string, unknown>> {
+  }): Promise<{
+    promotion_decision?: {
+      promotion_decision_id: string;
+      decision?: string;
+      bridge_eligible?: boolean;
+    };
+    [key: string]: unknown;
+  }> {
     return requestGovernance({
       method: 'POST',
       path: '/topic-selection/v1c/promotion-decisions',
@@ -402,10 +416,43 @@ export const paperWorkspaceApi = {
     });
   },
 
-  getLiteratureCatalog(params: { q?: string; limit?: number } = {}): Promise<LiteratureCatalogResponse> {
+  createPaperProjectBridge(body: {
+    promotion_decision_id: string;
+  }): Promise<{
+    paper_project_bridge?: {
+      paper_project_bridge_id: string;
+      bridge_payload_hash?: string;
+      title_card_id?: string;
+    };
+    [key: string]: unknown;
+  }> {
+    return requestGovernance({
+      method: 'POST',
+      path: '/topic-selection/v1c/paper-project-bridges',
+      body,
+    });
+  },
+
+  listPaperProjectBridgesByTitleCard(titleCardId: string): Promise<{
+    items?: Array<{
+      paper_project_bridge_id: string;
+      promotion_decision_id?: string;
+      title_card_id?: string;
+    }>;
+  }> {
+    return requestGovernance({
+      method: 'GET',
+      path: `/topic-selection/v1c/title-cards/${encodeURIComponent(titleCardId)}/paper-project-bridges`,
+    });
+  },
+
+  getLiteratureCatalog(
+    params: { q?: string; limit?: number; offset?: number } = {},
+  ): Promise<LiteratureCatalogResponse> {
     const query = new URLSearchParams();
     if (params.q && params.q.trim().length > 0) query.set('q', params.q.trim());
     if (params.limit !== undefined) query.set('limit', String(params.limit));
+    if (params.offset !== undefined && params.offset > 0) query.set('offset', String(params.offset));
     const qs = query.toString();
     return requestGovernance({
       method: 'GET',

@@ -543,7 +543,9 @@ export class PaperWorkspaceService {
     }
 
     const wantsMetadataMutation =
-      nextTitle !== undefined || input.shelf_status !== undefined;
+      nextTitle !== undefined
+      || input.shelf_status !== undefined
+      || input.accepted_bridge_id !== undefined;
 
     let existingCard: TitleCardDTO | null = null;
     if (workspace.title_card_id && this.deps.titleCardManager) {
@@ -573,6 +575,44 @@ export class PaperWorkspaceService {
       );
     }
 
+    let nextLineageKind: PaperWorkspaceRecord['lineage_kind'] | undefined;
+    let nextAcceptedBridgeId: string | null | undefined = input.accepted_bridge_id;
+    if (typeof input.accepted_bridge_id === 'string') {
+      const trimmedBridgeId = input.accepted_bridge_id.trim();
+      if (!trimmedBridgeId) {
+        throw new AppError(400, 'INVALID_PAYLOAD', 'accepted_bridge_id cannot be empty.');
+      }
+      if (this.deps.bridgeRepo) {
+        const bridge = await this.deps.bridgeRepo.findBridgeById(trimmedBridgeId);
+        if (!bridge) {
+          throw new AppError(
+            404,
+            'NOT_FOUND',
+            `PaperProjectBridge "${trimmedBridgeId}" not found.`,
+          );
+        }
+        if (workspace.title_card_id && bridge.title_card_id !== workspace.title_card_id) {
+          throw new AppError(
+            409,
+            'VERSION_CONFLICT',
+            `PaperProjectBridge "${trimmedBridgeId}" belongs to TitleCard "${bridge.title_card_id}", not "${workspace.title_card_id}".`,
+          );
+        }
+      }
+      const existingOwner = await this.deps.workspaceRepo.findWorkspaceByAcceptedBridgeId(
+        trimmedBridgeId,
+      );
+      if (existingOwner && existingOwner.id !== workspaceId) {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `PaperProjectBridge "${trimmedBridgeId}" is already bound to another workspace.`,
+        );
+      }
+      nextAcceptedBridgeId = trimmedBridgeId;
+      nextLineageKind = 'promoted_bridge';
+    }
+
     if (workspace.title_card_id && this.deps.titleCardManager) {
       const cardPatch: UpdateTitleCardRequest = {};
       if (nextTitle !== undefined) {
@@ -596,6 +636,8 @@ export class PaperWorkspaceService {
     return this.deps.workspaceRepo.updateWorkspace(workspaceId, {
       display_title: nextTitle,
       shelf_status: input.shelf_status,
+      lineage_kind: nextLineageKind,
+      accepted_bridge_id: nextAcceptedBridgeId,
       archived_at: archivedAt,
       default_provider: input.default_provider,
       default_autonomy_mode: input.default_autonomy_mode,

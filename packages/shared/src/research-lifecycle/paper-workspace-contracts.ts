@@ -390,6 +390,7 @@ export interface UpdatePaperWorkspaceRequest {
   default_autonomy_mode?: PaperWorkspaceAutonomyMode;
   last_active_thread_id?: string | null;
   adopted_waiting_workflow_run_id?: string | null;
+  accepted_bridge_id?: string | null;
 }
 
 export interface DeletePaperWorkspaceRequest {

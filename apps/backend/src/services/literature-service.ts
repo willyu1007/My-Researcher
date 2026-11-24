@@ -633,7 +633,8 @@ export class LiteratureService {
     });
 
     const limit = Math.min(Math.max(query.limit ?? 200, 1), 500);
-    const pageRecords = sortedRecords.slice(0, limit);
+    const offset = Math.max(query.offset ?? 0, 0);
+    const pageRecords = sortedRecords.slice(offset, offset + limit);
     const literatureIds = pageRecords.map((row) => row.id);
 
     const pipelineStateMap = await this.literatureFlowService.refreshPipelineStatesByLiteratureIds(literatureIds);

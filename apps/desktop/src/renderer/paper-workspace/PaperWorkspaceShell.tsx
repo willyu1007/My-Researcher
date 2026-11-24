@@ -9,7 +9,7 @@ import type {
   PaperWorkspaceThreadSnapshot,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type { ThemeMode } from '../theme';
-import { paperWorkspaceApi } from './paper-workspace-api';
+import { isDesktopClientAvailable, paperWorkspaceApi } from './paper-workspace-api';
 import {
   PaperWorkspaceSidebar,
   type SidebarActiveSurface,
@@ -78,6 +78,7 @@ export function PaperWorkspaceShell({
   onChangeThemeMode,
   onSwitchToLegacyShell,
 }: PaperWorkspaceShellProps) {
+  const desktopWriteReady = isDesktopClientAvailable();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
   const [activeSurface, setActiveSurface] = useState<SidebarActiveSurface>('chat');
@@ -92,11 +93,12 @@ export function PaperWorkspaceShell({
   const [loadingDiff, setLoadingDiff] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
 
-  // Composer state
-  const [composerText, setComposerText] = useState('');
+  // Composer state (drafts strictly scoped per workspace+thread to avoid cross-paper leakage)
+  const [composerDrafts, setComposerDrafts] = useState<Record<string, string>>({});
   const [provider, setProvider] = useState<PaperWorkspaceProvider>('codex');
-  const [autonomyMode, setAutonomyMode] =
-    useState<PaperWorkspaceAutonomyMode>('stop_at_human_gates');
+  const [autonomyMode, setAutonomyMode] = useState<PaperWorkspaceAutonomyMode>(
+    desktopWriteReady ? 'stop_at_human_gates' : 'discuss_only',
+  );
   const [sendingTurn, setSendingTurn] = useState(false);
   const [streamingText, setStreamingText] = useState('');
 
@@ -115,6 +117,15 @@ export function PaperWorkspaceShell({
   const selectedThreadIdRef = useRef<string | null>(selectedThreadId);
   selectedThreadIdRef.current = selectedThreadId;
   const fetchGenerationRef = useRef(0);
+  const lastAppliedSeqRef = useRef(0);
+
+  const activeDraftKey =
+    selectedWorkspaceId && selectedThreadId ? `${selectedWorkspaceId}:${selectedThreadId}` : '';
+  const composerText = activeDraftKey ? (composerDrafts[activeDraftKey] ?? '') : '';
+  const updateComposerText = (next: string) => {
+    if (!activeDraftKey) return;
+    setComposerDrafts((prev) => ({ ...prev, [activeDraftKey]: next }));
+  };
 
   const activeListItem = useMemo(
     () => workspaces.find((w) => w.workspace.id === selectedWorkspaceId) ?? null,
@@ -175,13 +186,15 @@ export function PaperWorkspaceShell({
         setMaterials(mat.entries);
         if (snap) {
           setSnapshot(snap);
+          lastAppliedSeqRef.current = snap.snapshot_seq;
           setProvider(snap.thread.provider);
-          setAutonomyMode(snap.thread.autonomy_mode);
+          setAutonomyMode(desktopWriteReady ? snap.thread.autonomy_mode : 'discuss_only');
           setStreamingText(
             snap.active_run?.run_status === 'running' ? snap.active_run.partial_assistant_text : '',
           );
         } else {
           setSnapshot(null);
+          lastAppliedSeqRef.current = 0;
           setStreamingText('');
         }
       } catch (err) {
@@ -225,6 +238,7 @@ export function PaperWorkspaceShell({
     const subscribedWsId = selectedWorkspaceId;
     const subscribedThreadId = selectedThreadId;
     const afterSeq = snapshot.snapshot_seq;
+    lastAppliedSeqRef.current = Math.max(lastAppliedSeqRef.current, afterSeq);
     const handleEvent = (eventType: string, data: unknown) => {
       if (
         selectedWorkspaceIdRef.current !== subscribedWsId
@@ -235,6 +249,16 @@ export function PaperWorkspaceShell({
       if (eventType === 'reset_required') {
         void refreshActiveWorkspaceDetails(subscribedWsId, subscribedThreadId);
         return;
+      }
+      const seq =
+        data && typeof data === 'object' && typeof (data as { seq?: unknown }).seq === 'number'
+          ? (data as { seq: number }).seq
+          : null;
+      if (seq !== null) {
+        if (seq <= lastAppliedSeqRef.current) {
+          return;
+        }
+        lastAppliedSeqRef.current = seq;
       }
       if (eventType === 'assistant_delta' && data && typeof data === 'object') {
         const payload = (data as { payload?: { delta?: string } }).payload;
@@ -322,15 +346,19 @@ export function PaperWorkspaceShell({
     ) {
       return;
     }
+    const submittedDraftKey = `${targetWsId}:${targetThId}`;
+    const effectiveMode: PaperWorkspaceAutonomyMode = desktopWriteReady
+      ? autonomyMode
+      : 'discuss_only';
     setSendingTurn(true);
     setBannerError(null);
-    setComposerText('');
+    setComposerDrafts((prev) => ({ ...prev, [submittedDraftKey]: '' }));
     setStreamingText('');
     try {
       await paperWorkspaceApi.startTurn(targetWsId, targetThId, {
         content_markdown: text,
         provider,
-        autonomy_mode: autonomyMode,
+        autonomy_mode: effectiveMode,
       });
       if (
         selectedWorkspaceIdRef.current === targetWsId
@@ -427,6 +455,7 @@ export function PaperWorkspaceShell({
         selectedWorkspaceId={selectedWorkspaceId}
         selectedThreadId={selectedThreadId}
         activeSurface={activeSurface}
+        readOnlyBrowserMode={!desktopWriteReady}
         themeMode={themeMode}
         onChangeThemeMode={onChangeThemeMode}
         onSelectWorkspaceThread={(wsId, thId) => {
@@ -545,6 +574,12 @@ export function PaperWorkspaceShell({
           </details>
         )}
 
+        {!desktopWriteReady && (
+          <div className="pw-decision-callout" role="status">
+            当前在浏览器只读预览模式下运行：可查看论文进度、文献与对话讨论；新建/纳管论文、文献入库、审批提案、门控提交与本地文件写入请在 Electron 桌面客户端中执行。
+          </div>
+        )}
+
         {bannerError && (
           <div className="pw-decision-callout danger" role="alert">
             {bannerError}
@@ -568,6 +603,8 @@ export function PaperWorkspaceShell({
               <button
                 type="button"
                 className="pw-btn primary"
+                disabled={!desktopWriteReady}
+                title={desktopWriteReady ? '新建论文' : '仅桌面客户端支持新建论文'}
                 onClick={() => setNewPaperOpen(true)}
               >
                 ＋ 新建论文
@@ -575,6 +612,8 @@ export function PaperWorkspaceShell({
               <button
                 type="button"
                 className="pw-btn"
+                disabled={!desktopWriteReady}
+                title={desktopWriteReady ? '纳管存量论文' : '仅桌面客户端支持纳管存量论文'}
                 onClick={() => setAdoptPaperOpen(true)}
               >
                 纳管存量论文
@@ -652,9 +691,13 @@ export function PaperWorkspaceShell({
               <div className="pw-composer-box">
                 <textarea
                   className="pw-composer-input"
-                  placeholder="继续推进研究、讨论问题边界，或让我起草工作区笔记（Enter 发送，Shift+Enter 换行）..."
+                  placeholder={
+                    desktopWriteReady
+                      ? '继续推进研究、讨论问题边界，或让我起草工作区笔记（Enter 发送，Shift+Enter 换行）...'
+                      : '浏览器预览仅支持「仅讨论」模式对话（Enter 发送，Shift+Enter 换行）...'
+                  }
                   value={composerText}
-                  onChange={(e) => setComposerText(e.target.value)}
+                  onChange={(e) => updateComposerText(e.target.value)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
@@ -667,7 +710,8 @@ export function PaperWorkspaceShell({
                     <select
                       className="pw-pill-select"
                       aria-label="执行模式"
-                      value={autonomyMode}
+                      value={desktopWriteReady ? autonomyMode : 'discuss_only'}
+                      disabled={!desktopWriteReady}
                       onChange={(e) =>
                         setAutonomyMode(e.target.value as PaperWorkspaceAutonomyMode)
                       }

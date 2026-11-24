@@ -187,8 +187,16 @@
   text-align: left;
 }
 
-.pw-nav-action:hover {
+.pw-nav-action:hover:not(:disabled) {
   background: var(--pw-surface-hover);
+}
+
+.pw-nav-action:disabled,
+.pw-nav-quick-add:disabled,
+.pw-menu-item:disabled,
+.pw-thread-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 .pw-nav-action.active {
@@ -401,7 +409,7 @@
   text-align: left;
 }
 
-.pw-menu-item:hover {
+.pw-menu-item:hover:not(:disabled) {
   background: var(--pw-surface-hover);
 }
 
@@ -409,7 +417,7 @@
   color: var(--pw-danger);
 }
 
-.pw-menu-item.danger:hover {
+.pw-menu-item.danger:hover:not(:disabled) {
   background: var(--pw-danger-soft);
 }
 

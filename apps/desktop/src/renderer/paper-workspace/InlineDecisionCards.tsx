@@ -39,7 +39,7 @@ import type {
   TopicSelectionPromotionCondition,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1c-human-promotion-decision-contracts';
 import type { TopicSelectionPromotionGateCheckRecord } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1c-promotion-gate-contracts';
-import { paperWorkspaceApi } from './paper-workspace-api';
+import { isDesktopClientAvailable, paperWorkspaceApi } from './paper-workspace-api';
 
 const HUMAN_ACTOR = { actor_type: 'human' as const, actor_id: 'desktop_researcher' };
 
@@ -183,7 +183,9 @@ export function InlineDecisionCards({
   ambiguousCommands,
   onRefreshAll,
 }: InlineDecisionCardsProps) {
+  const desktopWriteReady = isDesktopClientAvailable();
   const [busy, setBusy] = useState(false);
+  const actionsDisabled = busy || !desktopWriteReady;
   const [error, setError] = useState<string | null>(null);
   const [rejectRationaleByProposal, setRejectRationaleByProposal] = useState<Record<string, string>>({});
   const [reconcileRationale, setReconcileRationale] = useState('');
@@ -1061,7 +1063,7 @@ export function InlineDecisionCards({
     setBusy(true);
     setError(null);
     try {
-      await paperWorkspaceApi.submitPromotionDecision({
+      const decisionRes = await paperWorkspaceApi.submitPromotionDecision({
         promotion_gate_check_id: gateCheckId,
         decision: promoDecision,
         human_actor: HUMAN_ACTOR,
@@ -1069,6 +1071,35 @@ export function InlineDecisionCards({
         confirmed_snapshot_hash: snapshotHash,
         ...(conditions ? { conditions } : {}),
       });
+      const promoRecord = decisionRes.promotion_decision;
+      if (promoRecord?.bridge_eligible && promoRecord.promotion_decision_id) {
+        let bridgeId: string | null = null;
+        try {
+          const bridgeRes = await paperWorkspaceApi.createPaperProjectBridge({
+            promotion_decision_id: promoRecord.promotion_decision_id,
+          });
+          bridgeId = bridgeRes.paper_project_bridge?.paper_project_bridge_id ?? null;
+        } catch (bridgeErr) {
+          if (workspace.title_card_id) {
+            const existing = await paperWorkspaceApi
+              .listPaperProjectBridgesByTitleCard(workspace.title_card_id)
+              .catch(() => null);
+            const matched =
+              existing?.items?.find(
+                (item) => item.promotion_decision_id === promoRecord.promotion_decision_id,
+              ) ?? existing?.items?.[0];
+            bridgeId = matched?.paper_project_bridge_id ?? null;
+          }
+          if (!bridgeId) {
+            throw bridgeErr;
+          }
+        }
+        if (bridgeId) {
+          await paperWorkspaceApi.updateWorkspace(workspace.id, {
+            accepted_bridge_id: bridgeId,
+          });
+        }
+      }
       await onRefreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1080,9 +1111,18 @@ export function InlineDecisionCards({
   const promoteAllowed =
     promotionGateCheck?.promote_allowed
     ?? activeGate.allowed_actions.includes('promote_to_paper_project');
+  const hasInteractiveCards =
+    ambiguousCommands.length > 0
+    || pendingProposals.length > 0
+    || activeGate.gate_kind !== 'none';
 
   return (
     <>
+      {!desktopWriteReady && hasInteractiveCards && (
+        <div className="pw-decision-callout">
+          当前处于浏览器只读预览模式，提案审批、命令和解与研究门控提交请在 Electron 桌面客户端中执行。
+        </div>
+      )}
       {error && <div className="pw-decision-callout danger">{error}</div>}
 
       {/* 1. Ambiguous command reconciliation surface */}
@@ -1142,7 +1182,7 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn primary"
-                disabled={busy}
+                disabled={actionsDisabled}
                 onClick={() => void handleReconcileAmbiguous(cmd)}
               >
                 提交和解决定
@@ -1203,7 +1243,7 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn primary"
-                disabled={busy}
+                disabled={actionsDisabled}
                 onClick={() => void handleApproveProposal(proposal)}
               >
                 确认并执行
@@ -1211,7 +1251,7 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn danger"
-                disabled={busy}
+                disabled={actionsDisabled}
                 onClick={() => void handleRejectProposal(proposal)}
               >
                 拒绝该提案
@@ -1328,7 +1368,7 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn primary"
-                disabled={busy || !packetData || !activeGate.allowed_actions.includes('advance')}
+                disabled={actionsDisabled || !packetData || !activeGate.allowed_actions.includes('advance')}
                 onClick={() => void handleEvidenceLandscapeDecision('advance')}
               >
                 确认证据版图并继续
@@ -1336,7 +1376,7 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn"
-                disabled={busy || !packetData || !activeGate.allowed_actions.includes('loopback')}
+                disabled={actionsDisabled || !packetData || !activeGate.allowed_actions.includes('loopback')}
                 onClick={() => void handleEvidenceLandscapeDecision('loopback')}
               >
                 退回补充检索
@@ -1344,7 +1384,7 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn"
-                disabled={busy || !packetData || !activeGate.allowed_actions.includes('hold')}
+                disabled={actionsDisabled || !packetData || !activeGate.allowed_actions.includes('hold')}
                 onClick={() => void handleEvidenceLandscapeDecision('hold')}
               >
                 暂存搁置
@@ -1353,7 +1393,7 @@ export function InlineDecisionCards({
                 <button
                   type="button"
                   className="pw-btn danger"
-                  disabled={busy || !packetData}
+                  disabled={actionsDisabled || !packetData}
                   onClick={() => void handleEvidenceLandscapeDecision('reject')}
                 >
                   拒绝当前方向
@@ -1547,7 +1587,7 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn primary"
-                disabled={busy || !packetData || !activeGate.allowed_actions.includes('advance')}
+                disabled={actionsDisabled || !packetData || !activeGate.allowed_actions.includes('advance')}
                 onClick={() => void handleGapConfirm()}
               >
                 确认选定研究需求并推进
@@ -1584,7 +1624,7 @@ export function InlineDecisionCards({
                 <button
                   type="button"
                   className="pw-btn danger"
-                  disabled={busy || !packetData}
+                  disabled={actionsDisabled || !packetData}
                   onClick={() => void handleGapBlockingObjection()}
                 >
                   记录阻断异议并退回
@@ -1677,7 +1717,7 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn primary"
-                disabled={busy || !activeGate.intake_snapshot_id}
+                disabled={actionsDisabled || !activeGate.intake_snapshot_id}
                 onClick={() => void handleN2Submit()}
               >
                 保存研究约束并继续
@@ -1745,7 +1785,7 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn primary"
-                disabled={busy}
+                disabled={actionsDisabled}
                 onClick={() => void handleN5Decision('select')}
               >
                 选定该方向并继续
@@ -1753,7 +1793,7 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn"
-                disabled={busy}
+                disabled={actionsDisabled}
                 onClick={() => void handleN5Decision('request_more_options')}
               >
                 要求补充候选方向
@@ -1761,7 +1801,7 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn"
-                disabled={busy}
+                disabled={actionsDisabled}
                 onClick={() => void handleN5Decision('park')}
               >
                 暂存搁置
@@ -1769,7 +1809,7 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn danger"
-                disabled={busy}
+                disabled={actionsDisabled}
                 onClick={() => void handleN5Decision('reject')}
               >
                 拒绝全部方向
@@ -1801,7 +1841,7 @@ export function InlineDecisionCards({
                 <button
                   type="button"
                   className="pw-btn primary"
-                  disabled={busy}
+                  disabled={actionsDisabled}
                   onClick={async () => {
                     setBusy(true);
                     setError(null);
@@ -2016,7 +2056,7 @@ export function InlineDecisionCards({
                   <button
                     type="button"
                     className="pw-btn primary"
-                    disabled={busy || !packetData || !activeGate.allowed_actions.includes('advance')}
+                    disabled={actionsDisabled || !packetData || !activeGate.allowed_actions.includes('advance')}
                     onClick={() => void handleN7Decision('advance')}
                   >
                     接受当前契约并继续
@@ -2024,7 +2064,7 @@ export function InlineDecisionCards({
                   <button
                     type="button"
                     className="pw-btn"
-                    disabled={busy || !packetData || !activeGate.allowed_actions.includes('loopback')}
+                    disabled={actionsDisabled || !packetData || !activeGate.allowed_actions.includes('loopback')}
                     onClick={() => void handleN7Decision('loopback')}
                   >
                     记录回退决定
@@ -2032,7 +2072,7 @@ export function InlineDecisionCards({
                   <button
                     type="button"
                     className="pw-btn"
-                    disabled={busy || !packetData || !activeGate.allowed_actions.includes('hold')}
+                    disabled={actionsDisabled || !packetData || !activeGate.allowed_actions.includes('hold')}
                     onClick={() => void handleN7Decision('hold')}
                   >
                     暂存搁置
@@ -2040,7 +2080,7 @@ export function InlineDecisionCards({
                   <button
                     type="button"
                     className="pw-btn danger"
-                    disabled={busy || !packetData || !activeGate.allowed_actions.includes('reject')}
+                    disabled={actionsDisabled || !packetData || !activeGate.allowed_actions.includes('reject')}
                     onClick={() => void handleN7Decision('reject')}
                   >
                     拒绝当前问题
@@ -2196,7 +2236,7 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn primary"
-                disabled={busy || !promoDecision}
+                disabled={actionsDisabled || !promoDecision}
                 onClick={() => void handlePromotionSubmit()}
               >
                 提交立项决定

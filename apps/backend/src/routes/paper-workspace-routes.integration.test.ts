@@ -475,6 +475,70 @@ describe('Paper Workspace Slice 3.1 — loopback, mixed-store, D12 status, 52-le
         },
       });
       assert.equal(n5ParkRes.statusCode, 404, `expected 404 NOT_FOUND (passed schema validation), got ${n5ParkRes.statusCode}: ${n5ParkRes.body}`);
+
+      // 6. R2-P2-9: GET /literature/catalog supports server-side q filter + offset/limit pagination
+      await app.inject({
+        method: 'POST',
+        url: '/literature/collections/import',
+        payload: {
+          items: [
+            {
+              provider: 'arxiv',
+              external_id: '2501.00001',
+              title: 'Pagination Alpha Retrieval',
+              authors: ['Alice'],
+              year: 2025,
+              arxiv_id: '2501.00001',
+              source_url: 'https://arxiv.org/abs/2501.00001',
+              rights_class: 'OA',
+            },
+            {
+              provider: 'crossref',
+              external_id: '10.1000/pag-beta',
+              title: 'Pagination Beta Alignment',
+              authors: ['Bob'],
+              year: 2025,
+              doi: '10.1000/pag-beta',
+              source_url: 'https://doi.org/10.1000/pag-beta',
+              rights_class: 'OA',
+            },
+            {
+              provider: 'manual',
+              external_id: 'manual-pag-gamma',
+              title: 'Pagination Gamma Verification',
+              authors: ['Carol'],
+              year: 2025,
+              source_url: 'https://example.org/pag-gamma',
+              rights_class: 'OA',
+            },
+          ],
+          skip_auto_advance: true,
+        },
+      });
+      const page1 = await app.inject({
+        method: 'GET',
+        url: '/literature/catalog?q=Pagination&limit=2&offset=0',
+      });
+      assert.equal(page1.statusCode, 200, page1.body);
+      assert.equal(page1.json().total_count, 3);
+      assert.equal(page1.json().items.length, 2);
+
+      const page2 = await app.inject({
+        method: 'GET',
+        url: '/literature/catalog?q=Pagination&limit=2&offset=2',
+      });
+      assert.equal(page2.statusCode, 200, page2.body);
+      assert.equal(page2.json().total_count, 3);
+      assert.equal(page2.json().items.length, 1);
+      assert.notEqual(page2.json().items[0].literature_id, page1.json().items[0].literature_id);
+
+      // 7. R2-P1-7: PATCH /paper-workspaces/:id validates accepted_bridge_id against authoritative bridge store
+      const missingBridgeRes = await app.inject({
+        method: 'PATCH',
+        url: `/paper-workspaces/${wsA.id}`,
+        payload: { accepted_bridge_id: 'bridge_does_not_exist' },
+      });
+      assert.equal(missingBridgeRes.statusCode, 404, missingBridgeRes.body);
     } finally {
       await app.close();
     }

@@ -104,6 +104,7 @@ export async function registerPaperWorkspaceRoutes(
           },
           last_active_thread_id: { type: ['string', 'null'] },
           adopted_waiting_workflow_run_id: { type: ['string', 'null'] },
+          accepted_bridge_id: { type: ['string', 'null'] },
         },
       },
     },

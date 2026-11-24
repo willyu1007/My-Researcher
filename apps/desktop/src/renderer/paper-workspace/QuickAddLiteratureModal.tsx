@@ -5,7 +5,7 @@ import type {
   LiteratureProvider,
   RightsClass,
 } from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
-import { paperWorkspaceApi } from './paper-workspace-api';
+import { isDesktopClientAvailable, paperWorkspaceApi } from './paper-workspace-api';
 
 export interface QuickAddLiteratureModalProps {
   open: boolean;
@@ -16,35 +16,65 @@ export interface QuickAddLiteratureModalProps {
 
 type QuickAddMode = 'new_record' | 'attach_existing';
 
-function inferProviderAndExternalId(sourceUrl: string, doi: string, arxivId: string): {
+const CATALOG_PAGE_SIZE = 50;
+
+function inferProviderAndIdentifiers(
+  sourceUrl: string,
+  explicitDoi: string,
+  explicitArxivId: string,
+  importedProvider?: string,
+  importedExternalId?: string,
+): {
   provider: LiteratureProvider;
   externalId: string;
   normalizedUrl: string;
+  doi?: string;
+  arxivId?: string;
 } {
-  const trimmedDoi = doi.trim();
-  const trimmedArxiv = arxivId.trim();
+  const trimmedDoi = explicitDoi.trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').replace(/^doi:\s*/i, '');
+  const trimmedArxiv = explicitArxivId.trim().replace(/^arxiv:\s*/i, '');
   const trimmedUrl = sourceUrl.trim();
 
-  if (trimmedArxiv || /arxiv\.org\/(?:abs|pdf)\/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)/i.test(trimmedUrl)) {
-    const match = trimmedUrl.match(/arxiv\.org\/(?:abs|pdf)\/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)/i);
-    const id = trimmedArxiv || match?.[1] || `arxiv_${Date.now()}`;
+  const arxivUrlMatch = trimmedUrl.match(/arxiv\.org\/(?:abs|pdf)\/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)/i);
+  const doiUrlMatch = trimmedUrl.match(/^https?:\/\/(?:dx\.)?doi\.org\/(.+)$/i);
+  const rawDoiMatch = !doiUrlMatch && /^10\.\d{4,9}\/\S+$/i.test(trimmedUrl) ? trimmedUrl : null;
+
+  const canonicalArxiv = trimmedArxiv || arxivUrlMatch?.[1]?.replace(/\.pdf$/i, '') || undefined;
+  const canonicalDoi = trimmedDoi || doiUrlMatch?.[1] || rawDoiMatch || undefined;
+
+  if (canonicalArxiv) {
     return {
       provider: 'arxiv',
-      externalId: id,
-      normalizedUrl: trimmedUrl || `https://arxiv.org/abs/${id}`,
+      externalId: importedExternalId?.trim() || canonicalArxiv,
+      normalizedUrl: trimmedUrl || `https://arxiv.org/abs/${canonicalArxiv}`,
+      arxivId: canonicalArxiv,
+      ...(canonicalDoi ? { doi: canonicalDoi } : {}),
     };
   }
-  if (trimmedDoi || /^https?:\/\/(?:dx\.)?doi\.org\//i.test(trimmedUrl)) {
-    const extracted = trimmedDoi || trimmedUrl.replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '');
+  if (canonicalDoi) {
     return {
       provider: 'crossref',
-      externalId: extracted,
-      normalizedUrl: trimmedUrl || `https://doi.org/${extracted}`,
+      externalId: importedExternalId?.trim() || canonicalDoi,
+      normalizedUrl: /^https?:\/\//i.test(trimmedUrl)
+        ? trimmedUrl
+        : `https://doi.org/${canonicalDoi}`,
+      doi: canonicalDoi,
     };
   }
+  const allowedProviders: LiteratureProvider[] = [
+    'crossref',
+    'arxiv',
+    'manual',
+    'web',
+    'zotero',
+  ];
+  const resolvedProvider: LiteratureProvider =
+    importedProvider && allowedProviders.includes(importedProvider as LiteratureProvider)
+      ? (importedProvider as LiteratureProvider)
+      : 'manual';
   return {
-    provider: 'manual',
-    externalId: trimmedUrl || `manual_${Date.now()}`,
+    provider: resolvedProvider,
+    externalId: importedExternalId?.trim() || trimmedUrl || `manual_${Date.now()}`,
     normalizedUrl: trimmedUrl,
   };
 }
@@ -55,11 +85,17 @@ export function QuickAddLiteratureModal({
   onClose,
   onCompleted,
 }: QuickAddLiteratureModalProps) {
+  const desktopWriteReady = isDesktopClientAvailable();
   const [mode, setMode] = useState<QuickAddMode>('new_record');
   const [sourceUrl, setSourceUrl] = useState('');
   const [title, setTitle] = useState('');
   const [authorsText, setAuthorsText] = useState('');
   const [yearText, setYearText] = useState('');
+  const [doiText, setDoiText] = useState('');
+  const [arxivIdText, setArxivIdText] = useState('');
+  const [importedProvider, setImportedProvider] = useState<string | undefined>(undefined);
+  const [importedExternalId, setImportedExternalId] = useState<string | undefined>(undefined);
+  const [importedTags, setImportedTags] = useState<string[]>([]);
   const [abstractText, setAbstractText] = useState('');
   const [rightsClass, setRightsClass] = useState<RightsClass>('OA');
   const [localPdfPath, setLocalPdfPath] = useState('');
@@ -69,21 +105,36 @@ export function QuickAddLiteratureModal({
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Existing-record PDF attachment state (D11)
+  // Existing-record PDF attachment state (D11) with server-side search & pagination
   const [existingItems, setExistingItems] = useState<LiteratureOverviewItem[]>([]);
+  const [existingTotalCount, setExistingTotalCount] = useState(0);
   const [loadingExisting, setLoadingExisting] = useState(false);
+  const [loadingMoreExisting, setLoadingMoreExisting] = useState(false);
   const [existingSearch, setExistingSearch] = useState('');
+  const [debouncedExistingSearch, setDebouncedExistingSearch] = useState('');
   const [selectedLiteratureId, setSelectedLiteratureId] = useState('');
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setDebouncedExistingSearch(existingSearch.trim());
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [existingSearch]);
 
   useEffect(() => {
     if (!open || mode !== 'attach_existing') return;
     let active = true;
     setLoadingExisting(true);
     void paperWorkspaceApi
-      .getLiteratureCatalog({ limit: 200 })
+      .getLiteratureCatalog({
+        q: debouncedExistingSearch || undefined,
+        limit: CATALOG_PAGE_SIZE,
+        offset: 0,
+      })
       .then((res) => {
         if (!active) return;
         setExistingItems(res.items ?? []);
+        setExistingTotalCount(res.total_count ?? res.items?.length ?? 0);
       })
       .catch((err) => {
         if (!active) return;
@@ -95,23 +146,39 @@ export function QuickAddLiteratureModal({
     return () => {
       active = false;
     };
-  }, [open, mode]);
+  }, [open, mode, debouncedExistingSearch]);
 
   if (!open) return null;
 
   const canIncludeInPaper = Boolean(activeWorkspace?.literature_topic_id);
+  const hasMoreExisting = existingItems.length < existingTotalCount;
 
-  const filteredExistingItems = existingSearch.trim()
-    ? existingItems.filter((item) => {
-        const q = existingSearch.trim().toLowerCase();
-        return (
-          item.title.toLowerCase().includes(q)
-          || item.authors.some((a) => a.toLowerCase().includes(q))
-          || (item.doi?.toLowerCase().includes(q) ?? false)
-          || (item.arxiv_id?.toLowerCase().includes(q) ?? false)
-        );
-      })
-    : existingItems;
+  const handleLoadMoreExisting = async () => {
+    if (loadingMoreExisting || !hasMoreExisting) return;
+    setLoadingMoreExisting(true);
+    try {
+      const res = await paperWorkspaceApi.getLiteratureCatalog({
+        q: debouncedExistingSearch || undefined,
+        limit: CATALOG_PAGE_SIZE,
+        offset: existingItems.length,
+      });
+      setExistingItems((prev) => {
+        const seen = new Set(prev.map((item) => item.literature_id));
+        const next = [...prev];
+        for (const item of res.items ?? []) {
+          if (!seen.has(item.literature_id)) {
+            next.push(item);
+          }
+        }
+        return next;
+      });
+      setExistingTotalCount(res.total_count ?? existingTotalCount);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setLoadingMoreExisting(false);
+    }
+  };
 
   const handleImportLocalBibFile = async () => {
     setError(null);
@@ -126,7 +193,21 @@ export function QuickAddLiteratureModal({
       setError(res.error);
       return;
     }
-    const first = res.items?.[0];
+    const first = res.items?.[0] as
+      | {
+          title: string;
+          authors: string[];
+          year?: number;
+          source_url: string;
+          abstract?: string;
+          doi?: string;
+          arxiv_id?: string;
+          provider?: string;
+          external_id?: string;
+          tags?: string[];
+          rights_class?: RightsClass;
+        }
+      | undefined;
     if (!first) {
       setError('未能从所选文件中解析出有效文献条目。');
       return;
@@ -135,6 +216,12 @@ export function QuickAddLiteratureModal({
     setAuthorsText(first.authors.join(', '));
     setYearText(first.year ? String(first.year) : '');
     setSourceUrl(first.source_url);
+    setDoiText(first.doi ?? '');
+    setArxivIdText(first.arxiv_id ?? '');
+    setImportedProvider(first.provider);
+    setImportedExternalId(first.external_id);
+    setImportedTags(Array.isArray(first.tags) ? first.tags : []);
+    if (first.rights_class) setRightsClass(first.rights_class);
     if (first.abstract) setAbstractText(first.abstract);
     setFeedback(`已从本地 ${res.format?.toUpperCase() ?? ''} 文件载入首条题录，核对后即可入库。`);
   };
@@ -145,6 +232,10 @@ export function QuickAddLiteratureModal({
   };
 
   const handleSubmit = async () => {
+    if (!desktopWriteReady) {
+      setError('当前处于浏览器只读预览模式，文献入库与 PDF 挂载仅在 Electron 桌面客户端中可用。');
+      return;
+    }
     setError(null);
     setFeedback(null);
 
@@ -216,7 +307,13 @@ export function QuickAddLiteratureModal({
       return;
     }
 
-    const inferred = inferProviderAndExternalId(cleanUrl, '', '');
+    const inferred = inferProviderAndIdentifiers(
+      cleanUrl,
+      doiText,
+      arxivIdText,
+      importedProvider,
+      importedExternalId,
+    );
 
     setSubmitting(true);
     try {
@@ -230,8 +327,11 @@ export function QuickAddLiteratureModal({
             abstract: abstractText.trim() || undefined,
             authors,
             year: parsedYear,
+            ...(inferred.doi ? { doi: inferred.doi } : {}),
+            ...(inferred.arxivId ? { arxiv_id: inferred.arxivId } : {}),
             source_url: inferred.normalizedUrl,
             rights_class: rightsClass,
+            ...(importedTags.length > 0 ? { tags: importedTags } : {}),
           },
         ],
         skip_auto_advance: true,
@@ -272,6 +372,11 @@ export function QuickAddLiteratureModal({
       setTitle('');
       setAuthorsText('');
       setYearText('');
+      setDoiText('');
+      setArxivIdText('');
+      setImportedProvider(undefined);
+      setImportedExternalId(undefined);
+      setImportedTags([]);
       setAbstractText('');
       setLocalPdfPath('');
       setRunBoundedPreprocess(false);
@@ -294,6 +399,11 @@ export function QuickAddLiteratureModal({
         </div>
 
         <div className="pw-modal-body pw-scroll">
+          {!desktopWriteReady && (
+            <div className="pw-decision-callout">
+              当前处于浏览器只读预览模式，文献入库、本地题录解析与 PDF 挂载仅在 Electron 桌面客户端中可用。
+            </div>
+          )}
           {error && <div className="pw-decision-callout danger">{error}</div>}
           {feedback && <div className="pw-decision-callout">{feedback}</div>}
 
@@ -327,7 +437,12 @@ export function QuickAddLiteratureModal({
           {mode === 'new_record' ? (
             <>
               <div className="pw-action-row">
-                <button type="button" className="pw-btn" onClick={() => void handleImportLocalBibFile()}>
+                <button
+                  type="button"
+                  className="pw-btn"
+                  disabled={!desktopWriteReady}
+                  onClick={() => void handleImportLocalBibFile()}
+                >
                   从本地文件导入题录（BibTeX / RIS / JSON / CSV）
                 </button>
               </div>
@@ -340,6 +455,7 @@ export function QuickAddLiteratureModal({
                   id="qa-url"
                   className="pw-input"
                   placeholder="https://arxiv.org/abs/2405.01234 或 https://doi.org/10.xxxx/..."
+                  disabled={!desktopWriteReady}
                   value={sourceUrl}
                   onChange={(e) => setSourceUrl(e.target.value)}
                 />
@@ -351,6 +467,7 @@ export function QuickAddLiteratureModal({
                   id="qa-title"
                   className="pw-input"
                   placeholder="输入论文完整标题"
+                  disabled={!desktopWriteReady}
                   value={title}
                   onChange={(e) => setTitle(e.target.value)}
                 />
@@ -363,6 +480,7 @@ export function QuickAddLiteratureModal({
                     id="qa-authors"
                     className="pw-input"
                     placeholder="Alice Smith, Bob Lee"
+                    disabled={!desktopWriteReady}
                     value={authorsText}
                     onChange={(e) => setAuthorsText(e.target.value)}
                   />
@@ -373,6 +491,7 @@ export function QuickAddLiteratureModal({
                     id="qa-year"
                     className="pw-input"
                     placeholder="2025"
+                    disabled={!desktopWriteReady}
                     value={yearText}
                     onChange={(e) => setYearText(e.target.value)}
                   />
@@ -385,6 +504,7 @@ export function QuickAddLiteratureModal({
                   id="qa-abstract"
                   className="pw-textarea"
                   placeholder="粘贴可信来源摘要（用于摘要就绪校验）..."
+                  disabled={!desktopWriteReady}
                   value={abstractText}
                   onChange={(e) => setAbstractText(e.target.value)}
                 />
@@ -394,13 +514,13 @@ export function QuickAddLiteratureModal({
             <>
               <div className="pw-field">
                 <label className="pw-field-label" htmlFor="qa-existing-search">
-                  筛选已有文献记录（标题 / 作者 / DOI / arXiv）
+                  检索全局文献库（标题 / 作者 / DOI / arXiv）
                 </label>
                 <input
                   id="qa-existing-search"
                   type="search"
                   className="pw-input"
-                  placeholder="输入关键词缩小范围..."
+                  placeholder="输入关键词按服务端检索..."
                   value={existingSearch}
                   onChange={(e) => setExistingSearch(e.target.value)}
                 />
@@ -426,17 +546,31 @@ export function QuickAddLiteratureModal({
                   <option value="">
                     {loadingExisting
                       ? '正在读取文献库...'
-                      : filteredExistingItems.length === 0
-                        ? '-- 暂无可选文献记录 --'
-                        : `-- 选择文献记录（共 ${filteredExistingItems.length} 条）--`}
+                      : existingItems.length === 0
+                        ? '-- 暂无匹配文献记录 --'
+                        : `-- 选择文献记录（已载入 ${existingItems.length} / ${existingTotalCount} 条）--`}
                   </option>
-                  {filteredExistingItems.map((item) => (
+                  {existingItems.map((item) => (
                     <option key={item.literature_id} value={item.literature_id}>
                       {item.title}
                       {item.year ? ` (${item.year})` : ''}
                     </option>
                   ))}
                 </select>
+                {hasMoreExisting && (
+                  <div className="pw-action-row">
+                    <button
+                      type="button"
+                      className="pw-btn"
+                      disabled={loadingMoreExisting}
+                      onClick={() => void handleLoadMoreExisting()}
+                    >
+                      {loadingMoreExisting
+                        ? '正在加载更多...'
+                        : `加载更多已有文献（${existingItems.length}/${existingTotalCount}）`}
+                    </button>
+                  </div>
+                )}
               </div>
             </>
           )}
@@ -446,6 +580,7 @@ export function QuickAddLiteratureModal({
             <select
               id="qa-rights"
               className="pw-select"
+              disabled={!desktopWriteReady}
               value={rightsClass}
               onChange={(e) => setRightsClass(e.target.value as RightsClass)}
             >
@@ -465,6 +600,7 @@ export function QuickAddLiteratureModal({
                 id="qa-pdf"
                 className="pw-input"
                 placeholder="本地 PDF 绝对路径"
+                disabled={!desktopWriteReady}
                 value={localPdfPath}
                 onChange={(e) => setLocalPdfPath(e.target.value)}
               />
@@ -479,7 +615,7 @@ export function QuickAddLiteratureModal({
           <label className="pw-check-row">
             <input
               type="checkbox"
-              disabled={!canIncludeInPaper}
+              disabled={!desktopWriteReady || !canIncludeInPaper}
               checked={canIncludeInPaper && includeInCurrentPaper}
               onChange={(e) => setIncludeInCurrentPaper(e.target.checked)}
             />
@@ -493,6 +629,7 @@ export function QuickAddLiteratureModal({
           <label className="pw-check-row">
             <input
               type="checkbox"
+              disabled={!desktopWriteReady}
               checked={runBoundedPreprocess}
               onChange={(e) => setRunBoundedPreprocess(e.target.checked)}
             />
@@ -511,7 +648,7 @@ export function QuickAddLiteratureModal({
           <button
             type="button"
             className="pw-btn primary"
-            disabled={submitting}
+            disabled={submitting || !desktopWriteReady}
             onClick={() => void handleSubmit()}
           >
             {submitting

@@ -21,6 +21,7 @@ type StageExecutionContext = {
   literatureId: string;
   runId: string;
   stageCode: LiteraturePipelineStageCode;
+  requestedStages: LiteraturePipelineStageCode[];
 };
 
 type PipelineOrchestratorCallbacks = {
@@ -203,6 +204,7 @@ export class PipelineOrchestrator {
           literatureId: running.literatureId,
           runId: running.id,
           stageCode,
+          requestedStages: running.requestedStages,
         });
       } catch (error) {
         result = {

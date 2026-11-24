@@ -1123,7 +1123,19 @@ export class LiteratureFlowService {
 
     if (context.stageCode === 'ABSTRACT_READY') {
       const sources = await this.repository.listSourcesByLiteratureId(context.literatureId);
-      const profile = await this.abstractReadinessService.resolveAndPersist(literature, sources);
+      let profile = await this.abstractReadinessService.resolveAndPersist(literature, sources);
+      if (
+        !this.abstractReadinessService.isReady(profile)
+        && context.requestedStages.includes('FULLTEXT_PREPROCESSED')
+        && this.checkDeepStageRights(literature.rightsClass).ok
+      ) {
+        const preprocessed = await this.artifactRuntime.ensureFulltextPreprocessed(literature);
+        if (preprocessed.ready) {
+          profile = await this.abstractReadinessService.resolveAndPersist(literature, sources);
+        } else if (preprocessed.reasonCode === 'N7_PROTECTED_PATH_ACCESS_DENIED') {
+          return this.failedResult(preprocessed.reasonCode, preprocessed.reasonMessage);
+        }
+      }
       await this.refreshPipelineState(context.literatureId);
       const profileRef = {
         abstract_profile_id: profile.id,

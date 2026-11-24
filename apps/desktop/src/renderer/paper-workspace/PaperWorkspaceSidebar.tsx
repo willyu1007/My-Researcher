@@ -11,6 +11,7 @@ export interface PaperWorkspaceSidebarProps {
   selectedWorkspaceId: string | null;
   selectedThreadId: string | null;
   activeSurface: SidebarActiveSurface;
+  readOnlyBrowserMode?: boolean;
   themeMode: ThemeMode;
   onChangeThemeMode: (mode: ThemeMode) => void;
   onSelectWorkspaceThread: (workspaceId: string, threadId: string | null) => void;
@@ -37,6 +38,7 @@ export function PaperWorkspaceSidebar({
   selectedWorkspaceId,
   selectedThreadId,
   activeSurface,
+  readOnlyBrowserMode = false,
   themeMode,
   onChangeThemeMode,
   onSelectWorkspaceThread,
@@ -128,11 +130,17 @@ export function PaperWorkspaceSidebar({
                 onClick={() => setOpenMenuWorkspaceId(null)}
               />
               <div className="pw-paper-menu" role="menu">
+                {readOnlyBrowserMode && (
+                  <div className="pw-menu-hint">
+                    浏览器预览模式为只读，论文状态修改请在桌面客户端执行。
+                  </div>
+                )}
                 {!isRejected && (
                   <button
                     type="button"
                     role="menuitem"
                     className="pw-menu-item"
+                    disabled={readOnlyBrowserMode}
                     onClick={() => {
                       setOpenMenuWorkspaceId(null);
                       onRequestRename(item);
@@ -147,6 +155,7 @@ export function PaperWorkspaceSidebar({
                     type="button"
                     role="menuitem"
                     className="pw-menu-item"
+                    disabled={readOnlyBrowserMode}
                     onClick={() => {
                       setOpenMenuWorkspaceId(null);
                       onParkWorkspace(item);
@@ -161,6 +170,7 @@ export function PaperWorkspaceSidebar({
                     type="button"
                     role="menuitem"
                     className="pw-menu-item"
+                    disabled={readOnlyBrowserMode}
                     onClick={() => {
                       setOpenMenuWorkspaceId(null);
                       onReactivateWorkspace(item);
@@ -175,6 +185,7 @@ export function PaperWorkspaceSidebar({
                     type="button"
                     role="menuitem"
                     className="pw-menu-item"
+                    disabled={readOnlyBrowserMode}
                     onClick={() => {
                       setOpenMenuWorkspaceId(null);
                       onRequestBranchDirection(item);
@@ -191,6 +202,7 @@ export function PaperWorkspaceSidebar({
                     type="button"
                     role="menuitem"
                     className="pw-menu-item danger"
+                    disabled={readOnlyBrowserMode}
                     onClick={() => {
                       setOpenMenuWorkspaceId(null);
                       onRequestDeleteWorkspace(item);
@@ -204,6 +216,7 @@ export function PaperWorkspaceSidebar({
                       type="button"
                       role="menuitem"
                       className="pw-menu-item"
+                      disabled={readOnlyBrowserMode}
                       onClick={() => {
                         setOpenMenuWorkspaceId(null);
                         onArchiveHideWorkspace(item);
@@ -236,6 +249,8 @@ export function PaperWorkspaceSidebar({
             <button
               type="button"
               className="pw-thread-btn pw-thread-add"
+              disabled={readOnlyBrowserMode}
+              title={readOnlyBrowserMode ? '仅桌面客户端支持新建会话' : '新建会话'}
               onClick={() => onCreateThread(ws.id)}
             >
               <span>+ 新建会话</span>
@@ -261,7 +276,13 @@ export function PaperWorkspaceSidebar({
       </div>
 
       <div className="pw-sidebar-actions">
-        <button type="button" className="pw-nav-action" onClick={onOpenNewPaperModal}>
+        <button
+          type="button"
+          className="pw-nav-action"
+          disabled={readOnlyBrowserMode}
+          title={readOnlyBrowserMode ? '仅桌面客户端支持新建论文' : '新建论文'}
+          onClick={onOpenNewPaperModal}
+        >
           <span className="pw-nav-action-left">
             <span>＋</span>
             <span>新建论文</span>
@@ -293,7 +314,8 @@ export function PaperWorkspaceSidebar({
           <button
             type="button"
             className="pw-nav-quick-add"
-            title="快速添加文献"
+            disabled={readOnlyBrowserMode}
+            title={readOnlyBrowserMode ? '仅桌面客户端支持快速添加文献' : '快速添加文献'}
             aria-label="快速添加文献"
             onClick={(event) => {
               event.stopPropagation();
@@ -364,6 +386,7 @@ export function PaperWorkspaceSidebar({
                 type="button"
                 role="menuitem"
                 className="pw-menu-item"
+                disabled={readOnlyBrowserMode}
                 onClick={() => {
                   setUserMenuOpen(false);
                   onOpenAdoptPaperModal();
