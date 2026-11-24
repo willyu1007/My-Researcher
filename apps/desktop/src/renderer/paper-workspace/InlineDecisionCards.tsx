@@ -1776,14 +1776,10 @@ export function InlineDecisionCards({
               <select
                 id="n5-loopback-target"
                 className="pw-select"
-                value={n5LoopbackTarget}
-                onChange={(e) => setN5LoopbackTarget(e.target.value as TopicSelectionSliceLoopbackTarget)}
+                value="plan_research_slice_run"
+                onChange={() => setN5LoopbackTarget('plan_research_slice_run')}
               >
-                <option value="plan_research_slice_run">重规划研究切片生成（plan_research_slice_run）</option>
-                <option value="research_constraint_profile">调整研究约束画像（research_constraint_profile）</option>
-                <option value="validated_need">退回审阅已确认需求（validated_need）</option>
-                <option value="evidence_map">退回证据版图（evidence_map）</option>
-                <option value="search_plan">退回检索计划（search_plan）</option>
+                <option value="plan_research_slice_run">重规划研究切片生成（补充新候选方向）</option>
               </select>
             </div>
 

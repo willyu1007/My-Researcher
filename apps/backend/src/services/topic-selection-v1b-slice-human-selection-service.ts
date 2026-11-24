@@ -142,13 +142,22 @@ export class V1bSliceHumanSelectionService {
           `ResearchSliceOption ${input.selected_option_id} not found in option set ${input.research_slice_option_set_id}.`,
         );
       }
-    } else if (decision === 'request_more_options') {
-      if (!input.loopback_target || !input.loopback_reason_code?.trim()) {
+    } else {
+      if (input.selected_option_id) {
         throw new AppError(
           400,
           'INVALID_PAYLOAD',
-          'N5 request_more_options requires explicit loopback_target and non-empty loopback_reason_code.',
+          `Human slice selection with decision="${decision}" must not specify selected_option_id.`,
         );
+      }
+      if (decision === 'request_more_options') {
+        if (input.loopback_target !== 'plan_research_slice_run' || !input.loopback_reason_code?.trim()) {
+          throw new AppError(
+            400,
+            'INVALID_PAYLOAD',
+            'N5 request_more_options requires loopback_target="plan_research_slice_run" and a non-empty loopback_reason_code.',
+          );
+        }
       }
     }
 

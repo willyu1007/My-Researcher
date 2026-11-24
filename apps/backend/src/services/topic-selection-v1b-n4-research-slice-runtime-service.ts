@@ -223,6 +223,7 @@ export class TopicSelectionV1bN4ResearchSliceRuntimeService {
       binding,
       sourceHashes,
       requiredStructureManifest,
+      frozenPayload,
     );
     const contextPacket = this.buildContextPacket({
       request: input.request,
@@ -394,6 +395,7 @@ export class TopicSelectionV1bN4ResearchSliceRuntimeService {
       binding,
       sourceHashes,
       requiredStructureManifest,
+      input.frozenPayload,
     );
     const contextPacket = this.buildContextPacket({
       request: input.request,
@@ -727,6 +729,9 @@ export class TopicSelectionV1bN4ResearchSliceRuntimeService {
       memory_suggestion_refs_hash: this.hash(planningInput.memory_suggestion_refs),
       recheck_request_refs_hash: this.hash(planningInput.recheck_request_refs),
       handoff_payload_hash: this.hash(planningInput.handoff_payload),
+      ...(payload.n5_loopback_feedback
+        ? { n5_loopback_feedback_hash: this.hash(payload.n5_loopback_feedback) }
+        : {}),
     };
   }
 
@@ -740,6 +745,12 @@ export class TopicSelectionV1bN4ResearchSliceRuntimeService {
       payload.intake_snapshot_ref,
       payload.constraint_profile_ref,
       payload.intake_readiness_ref,
+      ...(payload.n5_loopback_feedback
+        ? [
+            payload.n5_loopback_feedback.prior_selection_decision_ref,
+            payload.n5_loopback_feedback.prior_option_set_ref,
+          ]
+        : []),
       planningInput.v1b_input_bundle_ref,
       planningInput.v1b_intake_snapshot_ref,
       planningInput.research_constraint_profile_ref,
@@ -850,24 +861,26 @@ export class TopicSelectionV1bN4ResearchSliceRuntimeService {
     binding: N4RuntimeSlotBinding,
     sourceHashes: Record<string, string>,
     manifest: TopicSelectionV1bN4RequiredStructureManifest,
+    frozenPayload?: TopicSelectionV1bN4HarnessFrozenInputPayload,
   ): string {
+    const loopback = frozenPayload?.n5_loopback_feedback ?? null;
     return this.hash({
       schema_version: TOPIC_SELECTION_RUNTIME_INVOCATION_CONTEXT_SCHEMA_VERSION,
       invocation_slot_id: binding.invocation_slot_id,
       scenario_context: {
         identity_policy: 'semantic_identity',
         scenario_id: 'v1b_n4_research_slice_option_generation',
-        scenario_case_id: 'initial_from_n3',
+        scenario_case_id: loopback ? 'loopback_from_n5' : 'initial_from_n3',
         semantic_scenario_key: this.hash(sourceHashes),
       },
       loop_context: {
-        loop_kind: 'initial',
-        loop_stage: 'n4_initial_from_n3',
+        loop_kind: loopback ? 'loopback' : 'initial',
+        loop_stage: loopback ? 'n4_loopback_from_n5' : 'n4_initial_from_n3',
         current_round_index: 1,
         remaining_round_budget: null,
-        loopback_source_node_id: null,
-        repair_origin_ref: null,
-        repair_origin_hash: null,
+        loopback_source_node_id: loopback ? 'topic-selection.v1b.select-research-slice.v1' : null,
+        repair_origin_ref: loopback ? loopback.prior_selection_decision_ref : null,
+        repair_origin_hash: loopback ? loopback.prior_selection_decision_hash : null,
       },
       debate_context: {
         debate_loop_id: null,

@@ -14265,10 +14265,14 @@ components:
 
     TopicSelectionV1bHumanSliceSelectionRequest:
       type: object
-      required: [selected_option_id, selection_rationale, actor]
+      required: [selection_rationale, actor]
       additionalProperties: true
       properties:
-        selected_option_id: { type: string, minLength: 1 }
+        decision:
+          type: string
+          enum: [select, request_more_options, park, reject]
+          description: Optional; defaults to 'select' when omitted for backward compatibility.
+        selected_option_id: { type: string, minLength: 1, nullable: true }
         selection_rationale: { type: string, minLength: 1 }
         actor:
           $ref: '#/components/schemas/TopicSelectionV1bHumanOrHybridActorRef'
@@ -14282,6 +14286,16 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/JsonObject'
+        loopback_target:
+          type: string
+          enum: [plan_research_slice_run]
+          nullable: true
+          description: Required (must be 'plan_research_slice_run') when decision is 'request_more_options'.
+        loopback_target_ref:
+          allOf:
+            - $ref: '#/components/schemas/JsonObject'
+          nullable: true
+        loopback_reason_code: { type: string, minLength: 1, nullable: true }
         workflow_run_id: { type: string, nullable: true }
 
     TopicSelectionV1bWorkflowHarnessReplayIdentity:

@@ -9,6 +9,7 @@ export type PaperWorkspaceProvider = 'codex' | 'claude' | 'cursor';
 
 export type PaperWorkspaceAutonomyMode =
   | 'stop_at_human_gates'
+  | 'confirm_each_step'
   | 'discuss_only'
   | 'auto_safe';
 

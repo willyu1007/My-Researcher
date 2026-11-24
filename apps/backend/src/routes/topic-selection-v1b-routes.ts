@@ -103,7 +103,8 @@ const sliceHumanSelectionSchema = {
     decision_basis: recordPayload,
     required_actions: stringArray,
     accepted_risk_refs: { type: 'array', items: recordPayload },
-    loopback_target: nullableStringId,
+    // Phase 3 N5 human-selection contract narrows request_more_options to the executable N4 re-entry target.
+    loopback_target: { anyOf: [{ const: 'plan_research_slice_run' }, { type: 'null' }] },
     loopback_target_ref: { anyOf: [recordPayload, { type: 'null' }] },
     loopback_reason_code: nullableStringId,
     workflow_run_id: nullableStringId,

@@ -561,6 +561,56 @@ export function attachWriterEpochFence(prisma: PrismaClient): PrismaClient {
     configurable: true,
   });
 
+  // Fence standalone $executeRaw and $executeRawUnsafe mutations against the writer epoch
+  // (closing the in-process lease-loss window before PostgreSQL error/end fires, e.g. writeEmbeddingRetrievalVectors).
+  const rawExecuteRaw = prisma.$executeRaw.bind(prisma);
+  const rawExecuteRawUnsafe = prisma.$executeRawUnsafe.bind(prisma);
+
+  const wrappedExecuteRaw = ((...args: unknown[]) => {
+    const leaseManager = activeWriterLeaseManager;
+    if (
+      !leaseManager
+      || leaseManager.mode !== 'postgres'
+      || skipFenceStorage.getStore()
+      || activeTxStorage.getStore()
+    ) {
+      return (rawExecuteRaw as (...a: unknown[]) => unknown)(...args);
+    }
+    return withWriterEpochFence(
+      prisma,
+      async (tx) => (tx.$executeRaw as (...a: unknown[]) => Promise<number>)(...args),
+      { leaseManager },
+    );
+  }) as PrismaClient['$executeRaw'];
+
+  const wrappedExecuteRawUnsafe = ((query: string, ...values: unknown[]) => {
+    const leaseManager = activeWriterLeaseManager;
+    if (
+      !leaseManager
+      || leaseManager.mode !== 'postgres'
+      || skipFenceStorage.getStore()
+      || activeTxStorage.getStore()
+    ) {
+      return rawExecuteRawUnsafe(query, ...values);
+    }
+    return withWriterEpochFence(
+      prisma,
+      async (tx) => tx.$executeRawUnsafe(query, ...values),
+      { leaseManager },
+    );
+  }) as PrismaClient['$executeRawUnsafe'];
+
+  Object.defineProperty(prisma, '$executeRaw', {
+    value: wrappedExecuteRaw,
+    writable: true,
+    configurable: true,
+  });
+  Object.defineProperty(prisma, '$executeRawUnsafe', {
+    value: wrappedExecuteRawUnsafe,
+    writable: true,
+    configurable: true,
+  });
+
   // Intercept standalone mutating model queries executed outside an interactive transaction
   prisma.$use(async (params, next) => {
     const leaseManager = activeWriterLeaseManager;
@@ -594,6 +644,8 @@ export function attachWriterEpochFence(prisma: PrismaClient): PrismaClient {
     }
 
     if (!params.model && params.action === 'executeRaw') {
+      // Standalone $executeRaw / $executeRawUnsafe calls are fenced above via wrappedExecuteRaw*;
+      // assertHealthy remains a fail-fast defense-in-depth check.
       leaseManager.assertHealthy();
     }
 

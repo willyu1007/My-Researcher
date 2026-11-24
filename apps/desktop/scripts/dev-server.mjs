@@ -149,7 +149,21 @@ function proxyApiRequest(req, res, backendUrl) {
       proxyRes.pipe(res);
     },
   );
+  const cleanupUpstream = () => {
+    if (!proxyReq.destroyed) {
+      proxyReq.destroy();
+    }
+  };
+  req.on('aborted', cleanupUpstream);
+  res.on('close', () => {
+    if (!res.writableEnded) {
+      cleanupUpstream();
+    }
+  });
   proxyReq.on('error', (error) => {
+    if (res.destroyed || res.writableEnded) {
+      return;
+    }
     if (!res.headersSent) {
       res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(

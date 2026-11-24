@@ -1938,6 +1938,16 @@ export interface TopicSelectionV1bN3HarnessFrozenInputPayload {
 export type TopicSelectionV1bResearchSliceOptionSetDraftPayload =
   TopicSelectionResearchSliceOptionSetLlmOutput;
 
+export interface TopicSelectionV1bN4LoopbackFeedback {
+  prior_selection_decision_ref: TopicSelectionFunctionalRef;
+  prior_selection_decision_hash: string;
+  prior_option_set_ref: TopicSelectionFunctionalRef;
+  prior_option_set_hash: string;
+  loopback_reason_code: string;
+  human_rationale: string;
+  required_actions?: string[];
+}
+
 export interface TopicSelectionV1bN4HarnessFrozenInputPayload {
   intake_snapshot_ref: TopicSelectionFunctionalRef;
   intake_snapshot_hash: string;
@@ -1947,6 +1957,8 @@ export interface TopicSelectionV1bN4HarnessFrozenInputPayload {
   intake_readiness_hash: string;
   n2_handoff_hash: string;
   n3_handoff_hash: string;
+  /** Optional frozen N5 request_more_options feedback when retrying N4 on a plan_research_slice_run loopback. */
+  n5_loopback_feedback?: TopicSelectionV1bN4LoopbackFeedback;
 }
 
 export interface TopicSelectionV1bAcceptedSliceSelectionPayload {

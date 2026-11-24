@@ -751,6 +751,17 @@ export class PaperWorkspaceProjectionService {
 
     // Materialize the 3-phase x 16-step x 52-leaf tree
     let totalCompleted = 0;
+    // Derive effective shelf status from the live TitleCard whenever one is bound
+    // so parking/reactivating via TitleCard API immediately updates badges & sidebar grouping (D12).
+    const effectiveShelfStatus: PaperWorkspaceProjection['shelf_status'] =
+      workspace.shelf_status === 'rejected' || titleCard?.research_rejection != null
+        ? 'rejected'
+        : titleCard
+          ? titleCard.status === 'parked'
+            ? 'parked'
+            : 'active'
+          : workspace.shelf_status;
+
     const phases: PaperWorkspacePhaseProjection[] = PAPER_WORKSPACE_LEAF_CATALOG.map((phaseDef) => {
       let phaseCompleted = 0;
       let phaseTotal = 0;
@@ -813,10 +824,10 @@ export class PaperWorkspaceProjectionService {
       let statusTag = '未开始';
       let phaseStatus: PaperWorkspaceLeafStatus = 'todo';
       if (phaseDef.key === 'topic_selection') {
-        if (workspace.shelf_status === 'rejected' || titleCard?.research_rejection != null) {
+        if (effectiveShelfStatus === 'rejected') {
           statusTag = '研究已拒绝';
           phaseStatus = 'rejected';
-        } else if (workspace.shelf_status === 'parked') {
+        } else if (effectiveShelfStatus === 'parked') {
           statusTag = '已搁置';
           phaseStatus = 'parked';
         } else if (topicPhaseDone || phaseCompleted === phaseTotal) {
@@ -862,9 +873,9 @@ export class PaperWorkspaceProjectionService {
         : 'topic_selection';
 
     const currentStageLabel =
-      workspace.shelf_status === 'rejected' || titleCard?.research_rejection != null
+      effectiveShelfStatus === 'rejected'
         ? '选题 · 研究已拒绝'
-        : workspace.shelf_status === 'parked'
+        : effectiveShelfStatus === 'parked'
           ? '选题 · 已搁置'
           : currentPhase === 'writing'
             ? '正文起草与核验'
@@ -877,9 +888,9 @@ export class PaperWorkspaceProjectionService {
     const statusBadge =
       ambiguousCommands.length > 0
         ? '需要人工核对'
-        : workspace.shelf_status === 'rejected' || titleCard?.research_rejection != null
+        : effectiveShelfStatus === 'rejected'
           ? '研究已拒绝'
-          : workspace.shelf_status === 'parked'
+          : effectiveShelfStatus === 'parked'
             ? '已搁置'
             : activeGate.gate_kind !== 'none'
               ? '需要你的研究判断'
@@ -890,8 +901,7 @@ export class PaperWorkspaceProjectionService {
     return {
       workspace_id: workspace.id,
       lineage_kind: workspace.lineage_kind,
-      shelf_status:
-        titleCard?.research_rejection != null ? 'rejected' : workspace.shelf_status,
+      shelf_status: effectiveShelfStatus,
       current_phase: currentPhase,
       current_stage_label: currentStageLabel,
       status_badge: statusBadge,

@@ -387,6 +387,7 @@ export class PaperWorkspaceWorkflowOrchestratorService {
           expected_source_hash: computeV1bRunSourceHash(state),
           retry_node_id: V1B_N4_NODE_ID,
           execution_spec: DEFAULT_CODEX_SPEC,
+          requested_effects: deriveWorkflowTargetEffects(V1B_N4_NODE_ID),
           summary_hint: '按 N5 补充切片要求重新生成候选研究切片（N4）',
         };
       }
@@ -1523,13 +1524,30 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     });
 
     if ((report.steps?.length ?? 0) === 0) {
+      const haltReason = report.halt?.reason ?? null;
+      // node_timeout / run_timeout are soft timeouts: the underlying invocation may still
+      // publish its result, so throw 504 (non-deterministic) so the broker preserves 'ambiguous'
+      // command status until outcome is confirmed or reconciled!
+      if (haltReason === 'node_timeout' || haltReason === 'run_timeout') {
+        throw new AppError(
+          504,
+          'WORKFLOW_NODE_TIMEOUT',
+          report.halt?.message
+            || `Workflow advance timed out (${haltReason}); outcome is ambiguous until confirmed or reconciled.`,
+          {
+            halt_reason: haltReason,
+            halt_node_id: report.halt?.node_id ?? null,
+            blockers: report.halt?.blockers ?? [],
+          },
+        );
+      }
       throw new AppError(
         409,
         'GATE_CONSTRAINT_FAILED',
         report.halt?.message
-          || `Workflow advance halted without executing a step (${report.halt?.reason ?? 'unknown'}).`,
+          || `Workflow advance halted without executing a step (${haltReason ?? 'unknown'}).`,
         {
-          halt_reason: report.halt?.reason ?? null,
+          halt_reason: haltReason,
           halt_node_id: report.halt?.node_id ?? null,
           blockers: report.halt?.blockers ?? [],
         },

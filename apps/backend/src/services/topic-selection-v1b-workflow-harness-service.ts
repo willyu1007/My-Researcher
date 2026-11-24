@@ -43,6 +43,7 @@ import type {
   TopicSelectionV1bIntakeReadinessAssessmentRecord,
   TopicSelectionV1bIntakeReadinessRecommendation,
   TopicSelectionV1bIntakeSnapshotRecord,
+  TopicSelectionV1bN4PlanningLoopbackFeedback,
   TopicSelectionV1bResearchSlicePlanningInput,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-intake-contracts';
 import type {
@@ -1424,7 +1425,13 @@ export class TopicSelectionV1bWorkflowHarnessService {
         target_claim: stableStringify(planningInput.claim_ceiling),
         rationale: 'Resolve frozen research evidence without changing its scope.',
       });
-      return { frozen_domain: { snapshot, profile, readiness }, evidence_packets: evidencePackets };
+      return {
+        frozen_domain: { snapshot, profile, readiness },
+        evidence_packets: evidencePackets,
+        ...(planningInput.n5_loopback_feedback
+          ? { prior_slice_review_feedback: planningInput.n5_loopback_feedback }
+          : {}),
+      };
     }
     let bodies: N6LoadedContext | N8LoadedContext | (N7LoadedContext & Pick<N6LoadedContext, 'researchSlice' | 'evidenceRefs'>);
     let admissibleCitationRefs: TopicSelectionFunctionalRef[] | undefined;
@@ -1834,6 +1841,85 @@ export class TopicSelectionV1bWorkflowHarnessService {
         message: 'N4 can only generate ResearchSlice options from an N3 ready_for_slice handoff.',
       };
     }
+    let planningFeedback: TopicSelectionV1bN4PlanningLoopbackFeedback | undefined;
+    if (payload.value.n5_loopback_feedback) {
+      const fb = payload.value.n5_loopback_feedback;
+      const researchSliceRepository = this.runnerDependencies.researchSliceRepository!;
+      const [priorOptionSet, priorDecision] = await Promise.all([
+        researchSliceRepository.findOptionSetById(fb.prior_option_set_ref.ref_id),
+        researchSliceRepository.findSelectionDecisionById(fb.prior_selection_decision_ref.ref_id),
+      ]);
+      if (
+        !priorOptionSet
+        || priorOptionSet.title_card_id !== snapshot.title_card_id
+        || !refsEqual(fb.prior_option_set_ref, buildOptionSetRef(priorOptionSet))
+        || priorOptionSet.comparison_payload.authority_hash !== fb.prior_option_set_hash
+      ) {
+        return {
+          ok: false,
+          code: 'N4_N5_LOOPBACK_OPTION_SET_MISMATCH',
+          message: 'N4 n5_loopback_feedback prior option set ref/hash does not match persisted authority.',
+        };
+      }
+      if (
+        !priorDecision
+        || priorDecision.title_card_id !== snapshot.title_card_id
+        || priorDecision.research_slice_option_set_id !== priorOptionSet.research_slice_option_set_id
+        || priorDecision.decision !== 'request_more_options'
+        || priorDecision.loopback_target !== 'plan_research_slice_run'
+        || priorDecision.selection_rationale !== fb.human_rationale
+        || priorDecision.loopback_reason_code !== fb.loopback_reason_code
+        || canonicalHash(priorDecision.required_actions) !== canonicalHash(fb.required_actions ?? [])
+      ) {
+        return {
+          ok: false,
+          code: 'N4_N5_LOOPBACK_DECISION_MISMATCH',
+          message: 'N4 n5_loopback_feedback prior N5 selection decision does not match persisted authority.',
+        };
+      }
+      const runArtifacts = await this.controlPlane.listArtifactRefsByWorkflowRunId(input.workflow_run_id);
+      const matchingN5Trace = runArtifacts.find((artifact) => {
+        const trace = artifact.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | null;
+        return (
+          artifact.artifact_kind === 'trace'
+          && trace?.payload_schema === TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION
+          && trace.node_id === 'topic-selection.v1b.select-research-slice.v1'
+          && trace.result?.route_decision === 'loopback'
+          && trace.result?.authority_ref?.ref_id === priorDecision.slice_selection_decision_id
+          && trace.result?.hashes?.authority_hash === fb.prior_selection_decision_hash
+        );
+      });
+      if (!matchingN5Trace) {
+        return {
+          ok: false,
+          code: 'N4_N5_LOOPBACK_DECISION_HASH_MISMATCH',
+          message: 'N4 n5_loopback_feedback prior selection decision hash does not match any admitted N5 loopback trace in this run.',
+        };
+      }
+      const priorOptions = await researchSliceRepository.listOptionsByOptionSetId(
+        priorOptionSet.research_slice_option_set_id,
+      );
+      planningFeedback = {
+        prior_selection_decision_ref: fb.prior_selection_decision_ref,
+        prior_selection_decision_hash: fb.prior_selection_decision_hash,
+        prior_option_set_ref: fb.prior_option_set_ref,
+        prior_option_set_hash: fb.prior_option_set_hash,
+        loopback_reason_code: fb.loopback_reason_code,
+        human_rationale: fb.human_rationale,
+        required_actions: fb.required_actions ?? [],
+        prior_option_summaries: [...priorOptions]
+          .sort((a, b) => a.option_ordinal - b.option_ordinal)
+          .map((opt) => ({
+            option_key: opt.option_key,
+            slice_statement: opt.slice_statement,
+            problem_space: opt.problem_space,
+            target_setting: opt.target_setting,
+            contribution_type_candidate: opt.contribution_type_candidate,
+            evaluation_path: opt.evaluation_path,
+            expected_claim: opt.expected_claim,
+          })),
+      };
+    }
     return {
       ok: true,
       value: {
@@ -1844,7 +1930,7 @@ export class TopicSelectionV1bWorkflowHarnessService {
         snapshotHash,
         profileHash,
         readinessHash,
-        planningInput: buildN4PlanningInput(snapshot, profile, readiness),
+        planningInput: buildN4PlanningInput(snapshot, profile, readiness, planningFeedback),
       },
     };
   }

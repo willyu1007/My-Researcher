@@ -331,24 +331,31 @@ export class PaperWorkspaceBrokerService {
           ? (requestedRunId) => this.deps.resolveWorkflowAdvanceTarget!(workspace, requestedRunId)
           : undefined,
         executeAuthorizedRoutineChain:
-          effectiveMode !== 'discuss_only'
+          (effectiveMode === 'stop_at_human_gates' || effectiveMode === 'auto_safe')
           && this.deps.resolveWorkflowAdvanceTarget
           && this.deps.dispatchWorkflowAdvance
             ? (requestedRunId) =>
-                this.runAuthorizedRoutineChain(workspace, threadId, runId, requestedRunId, async (step) => {
-                  traceSteps.push(step);
-                  await this.emitAndPersistEvent({
-                    thread_id: threadId,
-                    operator_run_id: runId,
-                    event_type: 'trace_step',
-                    payload: { step },
-                    materialize: {
-                      run_id: runId,
-                      orchestrator_trace: [...traceSteps],
-                    },
-                    now: this.now(),
-                  });
-                })
+                this.runAuthorizedRoutineChain(
+                  workspace,
+                  threadId,
+                  runId,
+                  requestedRunId,
+                  abortController.signal,
+                  async (step) => {
+                    traceSteps.push(step);
+                    await this.emitAndPersistEvent({
+                      thread_id: threadId,
+                      operator_run_id: runId,
+                      event_type: 'trace_step',
+                      payload: { step },
+                      materialize: {
+                        run_id: runId,
+                        orchestrator_trace: [...traceSteps],
+                      },
+                      now: this.now(),
+                    });
+                  },
+                )
             : undefined,
         emitTrace: async (step) => {
           traceSteps.push(step);
@@ -402,7 +409,10 @@ export class PaperWorkspaceBrokerService {
             proposal_kind: proposal.proposal_kind,
             command_class: proposal.command_class,
             target_action_scope: proposal.target_action_scope,
-            payload: proposal.payload,
+            payload: {
+              ...proposal.payload,
+              autonomy_mode: effectiveMode,
+            },
             preview_hash: proposal.preview_hash ?? null,
             source_hash: proposal.source_hash,
             now: this.now(),
@@ -420,9 +430,29 @@ export class PaperWorkspaceBrokerService {
       });
 
       const completedAt = this.now();
+      const wasInterrupted = abortController.signal.aborted;
+      const ambiguousOnRun = wasInterrupted
+        ? (
+            await this.deps.workspaceRepo.listCommandLedgersByWorkspace(workspaceId, {
+              claimStatuses: ['ambiguous'],
+            })
+          ).some((c) => c.operator_run_id === runId)
+        : false;
       const assistantMessageId = `pwm_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-      const finalRunStatus = turnResult.waiting_human ? 'waiting_human' : 'completed';
-      const finalThreadStatus = turnResult.waiting_human ? 'waiting_human' : 'idle';
+      const finalRunStatus = wasInterrupted
+        ? ambiguousOnRun
+          ? 'interrupted_ambiguous'
+          : 'interrupted_recoverable'
+        : turnResult.waiting_human
+          ? 'waiting_human'
+          : 'completed';
+      const finalThreadStatus = wasInterrupted
+        ? ambiguousOnRun
+          ? 'interrupted_ambiguous'
+          : 'idle'
+        : turnResult.waiting_human
+          ? 'waiting_human'
+          : 'idle';
 
       await this.deps.workspaceRepo.updateOperatorRun(runId, {
         provider_thread_id: turnResult.provider_thread_id,
@@ -434,7 +464,7 @@ export class PaperWorkspaceBrokerService {
       await this.emitAndPersistEvent({
         thread_id: threadId,
         operator_run_id: runId,
-        event_type: 'turn_completed',
+        event_type: wasInterrupted ? 'turn_cancelled' : 'turn_completed',
         payload: {
           message_id: assistantMessageId,
           run_status: finalRunStatus,
@@ -447,7 +477,7 @@ export class PaperWorkspaceBrokerService {
           orchestrator_trace: traceSteps,
           ended_at: completedAt,
           thread_status: finalThreadStatus,
-          clear_active_run: !turnResult.waiting_human,
+          clear_active_run: wasInterrupted ? !ambiguousOnRun : !turnResult.waiting_human,
           message: {
             id: assistantMessageId,
             operator_run_id: runId,
@@ -553,6 +583,11 @@ export class PaperWorkspaceBrokerService {
 
     const now = this.now();
     if (stopConfirmed) {
+      const hasAmbiguousOnRun = (
+        await this.deps.workspaceRepo.listCommandLedgersByWorkspace(workspaceId, {
+          claimStatuses: ['ambiguous'],
+        })
+      ).some((c) => c.operator_run_id === run.id);
       await this.emitAndPersistEvent({
         thread_id: threadId,
         operator_run_id: run.id,
@@ -564,10 +599,10 @@ export class PaperWorkspaceBrokerService {
         },
         materialize: {
           run_id: run.id,
-          run_status: 'cancelled',
+          run_status: hasAmbiguousOnRun ? 'interrupted_ambiguous' : 'interrupted_recoverable',
           ended_at: now,
-          thread_status: 'idle',
-          clear_active_run: true,
+          thread_status: hasAmbiguousOnRun ? 'interrupted_ambiguous' : 'idle',
+          clear_active_run: !hasAmbiguousOnRun,
         },
         now,
       });
@@ -640,6 +675,7 @@ export class PaperWorkspaceBrokerService {
     threadId: string,
     operatorRunId: string,
     requestedRunId: string | null,
+    signal?: AbortSignal,
     emitTrace?: (step: PaperWorkspaceOrchestratorTraceStep) => Promise<void>,
   ): Promise<AuthorizedRoutineChainResult> {
     const MAX_ROUTINE_CHAIN_STEPS = 6;
@@ -649,6 +685,10 @@ export class PaperWorkspaceBrokerService {
     }
 
     for (let stepIdx = 0; stepIdx < MAX_ROUTINE_CHAIN_STEPS; stepIdx += 1) {
+      if (signal?.aborted) {
+        return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'interrupted' };
+      }
+
       const projection = await this.deps.projectionService.projectWorkspace(workspace);
       if (workspace.shelf_status === 'rejected' || projection.shelf_status === 'rejected') {
         return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'rejected' };
@@ -662,6 +702,10 @@ export class PaperWorkspaceBrokerService {
         return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'no_target' };
       }
 
+      if (signal?.aborted) {
+        return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'interrupted' };
+      }
+
       const requestedEffects =
         target.requested_effects && target.requested_effects.length > 0
           ? target.requested_effects
@@ -673,6 +717,10 @@ export class PaperWorkspaceBrokerService {
         sourceHash: target.expected_source_hash,
         proposedEffects: requestedEffects,
       });
+
+      if (signal?.aborted) {
+        return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'interrupted' };
+      }
 
       if (
         check
@@ -710,6 +758,10 @@ export class PaperWorkspaceBrokerService {
         ...(target.retry_node_id ? { retry_node_id: target.retry_node_id } : {}),
         ...(target.execution_spec ? { execution_spec: target.execution_spec } : {}),
       });
+
+      if (signal?.aborted) {
+        return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'interrupted' };
+      }
 
       const now = this.now();
       const commandId = `pwcl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
@@ -848,6 +900,7 @@ export class PaperWorkspaceBrokerService {
             const {
               summary: _ignoredSummary,
               requested_effects: _ignoredEffects,
+              autonomy_mode: _ignoredMode,
               ...rest
             } = proposal.payload;
             return rest;
@@ -989,16 +1042,21 @@ export class PaperWorkspaceBrokerService {
           now: completedAt,
         });
 
-        // R8: After completing an approved workflow step, chain any immediately-following
-        // authorized routine steps on non-discuss_only threads, stopping at a human gate or new confirmation effect.
+        // R8 + R5-P1-1: After completing an approved workflow step, chain any immediately-following
+        // authorized routine steps ONLY when the effective mode permits automatic routine continuation
+        // (stop_at_human_gates / auto_safe) — NEVER in confirm_each_step or discuss_only!
         const thread = await this.deps.workspaceRepo.findThreadById(proposal.thread_id);
+        const proposalMode =
+          typeof proposal.payload.autonomy_mode === 'string'
+            ? (proposal.payload.autonomy_mode as PaperWorkspaceAutonomyMode)
+            : thread?.autonomy_mode;
+        const allowsPostApprovalChain =
+          (proposalMode === 'stop_at_human_gates' || proposalMode === 'auto_safe')
+          && thread?.autonomy_mode !== 'confirm_each_step'
+          && thread?.autonomy_mode !== 'discuss_only';
         let chainedSteps: AuthorizedRoutineChainResult['executed_steps'] = [];
         let nextPendingProposalId: string | null = null;
-        if (
-          thread
-          && thread.autonomy_mode !== 'discuss_only'
-          && this.deps.resolveWorkflowAdvanceTarget
-        ) {
+        if (allowsPostApprovalChain && this.deps.resolveWorkflowAdvanceTarget) {
           const chain = await this.runAuthorizedRoutineChain(
             workspace,
             proposal.thread_id,
@@ -1368,11 +1426,31 @@ export class PaperWorkspaceBrokerService {
       { claimStatuses: ['ambiguous'] },
     );
     if (remainingAmbiguous.length === 0) {
-      await this.deps.workspaceRepo.updateThread(cmd.thread_id, {
-        thread_status: 'idle',
-        active_operator_run_id: null,
-        now,
-      });
+      // R5-P2-1: Preserve any live turn running on this thread (e.g. a concurrent discuss_only turn).
+      // Only clear thread state via atomic slot-owner check when no live run occupies the thread.
+      const currentThread = await this.deps.workspaceRepo.findThreadById(cmd.thread_id);
+      const activeRunId = currentThread?.active_operator_run_id ?? null;
+      const activeRunIsLive =
+        Boolean(activeRunId && this.runningTurns.has(activeRunId))
+        || (activeRunId !== null
+          && (await this.deps.workspaceRepo.findOperatorRunById(activeRunId))?.run_status === 'running');
+      if (currentThread && !activeRunIsLive) {
+        await this.emitAndPersistEvent({
+          thread_id: cmd.thread_id,
+          operator_run_id: cmd.operator_run_id,
+          event_type: 'command_reconciled',
+          payload: {
+            command_id: commandId,
+            disposition: input.disposition,
+          },
+          materialize: {
+            run_id: activeRunId ?? cmd.operator_run_id,
+            thread_status: 'idle',
+            clear_active_run: activeRunId === null || activeRunId === cmd.operator_run_id,
+          },
+          now,
+        });
+      }
     }
 
     return updated;

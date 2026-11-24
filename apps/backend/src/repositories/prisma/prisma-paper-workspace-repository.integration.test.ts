@@ -536,8 +536,33 @@ describe(
           && 'errorCode' in err
           && (err as { errorCode: string }).errorCode === 'WORKSPACE_WRITER_LEASE_LOST',
       );
+      // R5-P1-3: Stale epoch must also fence standalone $executeRawUnsafe & $executeRaw mutations in PostgreSQL!
+      await assert.rejects(
+        () =>
+          prisma.$executeRawUnsafe(
+            'UPDATE "TitleCard" SET "workingTitle" = $1 WHERE "id" = $2',
+            'Stale Raw Unsafe Write Must Fail',
+            titleCardId,
+          ),
+        (err: unknown) =>
+          typeof err === 'object'
+          && err !== null
+          && 'errorCode' in err
+          && (err as { errorCode: string }).errorCode === 'WORKSPACE_WRITER_LEASE_LOST',
+      );
+      await assert.rejects(
+        () =>
+          prisma.$executeRaw`UPDATE "TitleCard" SET "workingTitle" = ${'Stale Raw Tagged Write Must Fail'} WHERE "id" = ${titleCardId}`,
+        (err: unknown) =>
+          typeof err === 'object'
+          && err !== null
+          && 'errorCode' in err
+          && (err as { errorCode: string }).errorCode === 'WORKSPACE_WRITER_LEASE_LOST',
+      );
       (leaseA as unknown as { active: boolean }).active = false;
       setActiveWriterLeaseManager(leaseB);
+      const intactCard = await prisma.titleCard.findUnique({ where: { id: titleCardId } });
+      assert.equal(intactCard?.workingTitle, 'Evidence Map Head Test');
       const leaked = await prisma.titleCard.findUnique({ where: { id: `tc_stale_${suffix}` } });
       assert.equal(leaked, null);
       const batchLeaked = await prisma.titleCard.findUnique({

@@ -22,9 +22,11 @@ import {
 } from '../services/desktop-privileged-auth.js';
 import {
   CodexWorkspaceOperatorAdapter,
+  OperatorAdapterRegistry,
   validateBrokerAdvanceRequest,
   type CodexWorkspaceCliRunner,
 } from '../services/paper-workspace-operator-adapter.js';
+import { PaperWorkspaceBrokerService } from '../services/paper-workspace-broker-service.js';
 import { InMemoryPaperWorkspaceRepository } from '../repositories/in-memory-paper-workspace-repository.js';
 import { InMemoryLiteratureRepository } from '../repositories/in-memory-literature-repository.js';
 import { InMemoryTopicSelectionControlPlaneRepository } from '../repositories/in-memory-topic-selection-control-plane-repository.js';
@@ -36,9 +38,16 @@ import {
   type PaperWorkspaceWorkflowOrchestratorDeps,
 } from '../services/paper-workspace-workflow-orchestrator.js';
 import { TopicSelectionControlPlaneService } from '../services/topic-selection-control-plane-service.js';
+import { TopicSelectionV1bRunCoordinatorService } from '../services/topic-selection-v1b-run-coordinator-service.js';
+import { parseN4Payload } from '../services/topic-selection-v1b-harness-parsers.js';
 import { executeClaimedCodexAttempt } from '../services/topic-selection-codex-attempt-service.js';
 import { canonicalHash } from '../services/topic-selection-v1b-harness-authority-hash.js';
 import { sha256Text, stableStringify } from '../services/literature-content-processing-utils.js';
+import {
+  TOPIC_SELECTION_LOOPBACK_BUDGET_RAISE_SCHEMA_VERSION,
+  TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION,
+  type TopicSelectionV1bWorkflowHarnessRunRequest,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-workflow-harness-contracts';
 
 const tmpDirs: string[] = [];
 
@@ -2200,5 +2209,664 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       releaseHungTurn?.();
       await hungApp.close();
     }
+  });
+
+  it('enforces Round-5 guarantees: confirm_each_step, interrupt-safe routine chain, live-turn reconcile safety, 504 timeout ambiguity, N5->N4 budget/feedback/target, adopted N1 owner & live TitleCard shelf status', async () => {
+    const root = await makeTempDir('t158-r5-');
+
+    // 1. R5-P1-1: confirm_each_step creates a proposal even for deterministic bootstrap_v1a_seed and approves ONLY 1 step (no auto-chaining)
+    const confirmRunner: CodexWorkspaceCliRunner = {
+      async run() {
+        return {
+          status: 'succeeded',
+          runner_version: 'codex-r5',
+          codex_home: '/tmp/codex',
+          thread_id: 'thr_r5_confirm',
+          final_message: JSON.stringify({
+            assistant_markdown: '建议先初始化检索上下文。',
+            proposed_action: {
+              kind: 'workflow_advance',
+              summary: '初始化文献检索上下文',
+              rel_path: null,
+              content: null,
+              workflow_run_id: null,
+              retry_node_id: null,
+            },
+          }),
+          usage: null,
+          tool_calls: [],
+          trace_events: [],
+        };
+      },
+    };
+    const confirmApp = buildApp({
+      backgroundWorkEnabled: false,
+      paperWorkspaceOperatorAdapter: new CodexWorkspaceOperatorAdapter({ codexCliRunner: confirmRunner }),
+    });
+    const confirmControl = getBackendAppControl(confirmApp);
+    const confirmHeaders = { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: confirmControl.privilegedAuth.getToken() };
+    try {
+      const created = await confirmApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        headers: confirmHeaders,
+        payload: { display_title: 'Confirm Each Step Paper', workspace_dir: path.join(root, 'paper-confirm') },
+      });
+      assert.equal(created.statusCode, 201, created.body);
+      const { workspace, thread } = created.json();
+
+      // Switch thread autonomy mode to confirm_each_step
+      const patchRes = await confirmApp.inject({
+        method: 'PATCH',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}`,
+        headers: confirmHeaders,
+        payload: { autonomy_mode: 'confirm_each_step' },
+      });
+      assert.equal(patchRes.statusCode, 200, patchRes.body);
+      assert.equal(patchRes.json().thread.autonomy_mode, 'confirm_each_step');
+
+      // Turn MUST NOT auto-execute bootstrap_v1a_seed; it MUST emit a pending proposal!
+      const turnRes = await confirmApp.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
+        headers: confirmHeaders,
+        payload: { content_markdown: '准备推进检索阶段', autonomy_mode: 'confirm_each_step' },
+      });
+      assert.equal(turnRes.statusCode, 201, turnRes.body);
+      const turnBody = turnRes.json();
+      assert.ok(turnBody.pending_proposal_id, 'confirm_each_step must create a pending proposal instead of auto-executing');
+      assert.equal(turnBody.clamped_autonomy_mode, 'confirm_each_step');
+
+      // Approving executes ONLY bootstrap_v1a_seed (must NOT auto-chain create-search-plan!)
+      const approveRes = await confirmApp.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/proposals/${turnBody.pending_proposal_id}/approve`,
+        headers: confirmHeaders,
+      });
+      assert.equal(approveRes.statusCode, 200, approveRes.body);
+      const approveBody = approveRes.json();
+      assert.equal(approveBody.command.receipt_ref.mode, 'bootstrap_v1a_seed');
+      assert.equal(approveBody.chained_steps ?? undefined, undefined);
+      // Confirm no second chained step (ts_search_plan_run) was auto-executed!
+      const detailAfterApprove = await confirmApp.inject({
+        method: 'GET',
+        url: `/paper-workspaces/${workspace.id}`,
+        headers: confirmHeaders,
+      });
+      assert.equal(detailAfterApprove.statusCode, 200, detailAfterApprove.body);
+      const tsPhase = (
+        detailAfterApprove.json().projection.phases as Array<{
+          phase_key: string;
+          items: Array<{ item_key: string; status: string }>;
+        }>
+      ).find((p) => p.phase_key === 'topic_selection');
+      const searchPlanItem = tsPhase?.items.find((i) => i.item_key === 'ts_search_plan_run');
+      assert.notEqual(
+        searchPlanItem?.status,
+        'done',
+        'confirm_each_step approval must NOT auto-chain ts_search_plan_run',
+      );
+
+      // Verify R5-P2-5: N5 human-selection rejects non-plan_research_slice_run loopback_target with 400
+      const badTargetRes = await confirmApp.inject({
+        method: 'POST',
+        url: '/topic-selection/v1b/research-slice-option-sets/rsos_any/human-selection',
+        headers: confirmHeaders,
+        payload: {
+          decision: 'request_more_options',
+          selection_rationale: 'Want upstream evidence map',
+          loopback_target: 'evidence_map',
+          loopback_reason_code: 'need_more_evidence',
+          actor: { actor_type: 'human', actor_id: 'researcher' },
+        },
+      });
+      assert.equal(badTargetRes.statusCode, 400, badTargetRes.body);
+    } finally {
+      await confirmApp.close();
+    }
+
+    // 2. R5-P1-2: Interrupting during routine chain step 1 prevents step 2 from ever dispatching!
+    let stepDispatchCount = 0;
+    let releaseStep1: () => void = () => {};
+    let signalStep1Entered: () => void = () => {};
+    const step1Entered = new Promise<void>((resolve) => {
+      signalStep1Entered = resolve;
+    });
+    const step1Gate = new Promise<void>((resolve) => {
+      releaseStep1 = resolve;
+    });
+    const chainRepo = new InMemoryPaperWorkspaceRepository();
+    const chainProj = new PaperWorkspaceProjectionService({ workspaceRepo: chainRepo });
+    const chainBroker = new PaperWorkspaceBrokerService({
+      workspaceRepo: chainRepo,
+      projectionService: chainProj,
+      adapterRegistry: new OperatorAdapterRegistry([
+        {
+          provider: 'codex',
+          async runTurn(input) {
+            assert.ok(input.executeAuthorizedRoutineChain, 'stop_at_human_gates must supply routine chain callback');
+            const chain = await input.executeAuthorizedRoutineChain(null);
+            return {
+              assistant_markdown: `stopped:${chain.stopped_reason}:steps=${chain.executed_steps.length}`,
+              provider_thread_id: null,
+              provider_turn_id: null,
+              pending_proposal_id: null,
+              waiting_human: false,
+            };
+          },
+          async interruptTurn() {},
+        },
+      ]),
+      resolveWorkflowAdvanceTarget: async () => ({
+        workflow_run_id: 'wf_chain_interrupt',
+        expected_target_node_id: stepDispatchCount === 0 ? 'bootstrap_v1a_seed' : 'ts_search_plan_run',
+        expected_source_hash: `hash_step_${stepDispatchCount + 1}`,
+        requested_effects: ['deterministic_local_write'],
+        summary_hint: `Step ${stepDispatchCount + 1}`,
+      }),
+      dispatchWorkflowAdvance: async () => {
+        stepDispatchCount += 1;
+        if (stepDispatchCount === 1) {
+          signalStep1Entered();
+          await step1Gate;
+        }
+        return { ok: true, step: stepDispatchCount };
+      },
+    });
+    const chainNow = new Date().toISOString();
+    const chainWs = await chainRepo.createWorkspace({
+      id: 'pw_r5_chain',
+      display_title: 'Chain Interrupt Paper',
+      workspace_dir: path.join(root, 'paper-chain'),
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r5_chain',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now: chainNow,
+    });
+    const chainThread = await chainRepo.createThread({
+      id: 'pwt_r5_chain',
+      workspace_id: chainWs.id,
+      title: 'Main',
+      provider: 'codex',
+      autonomy_mode: 'stop_at_human_gates',
+      now: chainNow,
+    });
+    const chainTurnPromise = chainBroker.startTurn(
+      chainWs.id,
+      chainThread.id,
+      { content_markdown: '自动推进', autonomy_mode: 'stop_at_human_gates' },
+      { originChannel: 'desktop_privileged' },
+    );
+    await step1Entered;
+    const chainInterruptPromise = chainBroker.interruptThread(chainWs.id, chainThread.id, {
+      originChannel: 'desktop_privileged',
+    });
+    await new Promise((r) => setTimeout(r, 25));
+    releaseStep1();
+    const [chainTurnResult, chainInterruptResult] = await Promise.all([
+      chainTurnPromise,
+      chainInterruptPromise,
+    ]);
+    assert.equal(stepDispatchCount, 1, 'Interrupt during step 1 must stop before dispatching step 2');
+    assert.equal(chainInterruptResult.stop_confirmed, true);
+    assert.equal(chainTurnResult.run.run_status, 'interrupted_recoverable');
+
+    // 3. R5-P2-1: Reconciling an older ambiguous command while a concurrent discuss_only turn is running preserves the live turn!
+    let releaseLiveDiscuss: () => void = () => {};
+    let signalDiscussEntered: () => void = () => {};
+    const discussEntered = new Promise<void>((resolve) => {
+      signalDiscussEntered = resolve;
+    });
+    const discussGate = new Promise<void>((resolve) => {
+      releaseLiveDiscuss = resolve;
+    });
+    const recRepo = new InMemoryPaperWorkspaceRepository();
+    const recProj = new PaperWorkspaceProjectionService({ workspaceRepo: recRepo });
+    const recBroker = new PaperWorkspaceBrokerService({
+      workspaceRepo: recRepo,
+      projectionService: recProj,
+      adapterRegistry: new OperatorAdapterRegistry([
+        {
+          provider: 'codex',
+          async runTurn({ signal }) {
+            signalDiscussEntered();
+            await Promise.race([
+              discussGate,
+              new Promise<void>((resolve) => {
+                signal?.addEventListener('abort', () => resolve(), { once: true });
+              }),
+            ]);
+            return {
+              assistant_markdown: 'Live discuss finished',
+              provider_thread_id: null,
+              provider_turn_id: null,
+              pending_proposal_id: null,
+              waiting_human: false,
+            };
+          },
+          async interruptTurn() {},
+        },
+      ]),
+    });
+    const recNow = new Date().toISOString();
+    const recWs = await recRepo.createWorkspace({
+      id: 'pw_r5_rec',
+      display_title: 'Reconcile Live Turn Paper',
+      workspace_dir: path.join(root, 'paper-rec'),
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r5_rec',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'discuss_only',
+      now: recNow,
+    });
+    const recThread = await recRepo.createThread({
+      id: 'pwt_r5_rec',
+      workspace_id: recWs.id,
+      title: 'Main',
+      provider: 'codex',
+      autonomy_mode: 'discuss_only',
+      now: recNow,
+    });
+    await recRepo.createCommandLedger({
+      id: 'pwcl_old_ambig',
+      operator_run_id: 'pwor_old_ambig',
+      workspace_id: recWs.id,
+      thread_id: recThread.id,
+      action_scope: 'topic_selection.advance_single_step',
+      target_source_hash: 'h_old',
+      idempotency_key: 'idem_old_ambig',
+      canonical_request: { expected_target_node_id: 'bootstrap_v1a_seed' },
+      request_hash: 'rh_old',
+      claim_status: 'ambiguous',
+      now: recNow,
+    });
+    const liveDiscussPromise = recBroker.startTurn(
+      recWs.id,
+      recThread.id,
+      { content_markdown: '仅讨论', autonomy_mode: 'discuss_only' },
+      { originChannel: 'desktop_privileged' },
+    );
+    await discussEntered;
+
+    // Reconcile the older ambiguous command while live discuss turn is running!
+    const reconciled = await recBroker.reconcileCommand(recWs.id, 'pwcl_old_ambig', {
+      disposition: 'mark_failed_recoverable',
+      rationale: 'Verified old attempt did not mutate',
+    });
+    assert.equal(reconciled.claim_status, 'failed_recoverable');
+
+    // Live discuss turn MUST remain running and occupied!
+    const threadAfterRec = await recRepo.findThreadById(recThread.id);
+    assert.equal(threadAfterRec?.thread_status, 'running');
+    assert.ok(threadAfterRec?.active_operator_run_id);
+
+    // Concurrent second turn MUST still get 409 CONCURRENT_TURN_ACTIVE
+    await assert.rejects(
+      () =>
+        recBroker.startTurn(
+          recWs.id,
+          recThread.id,
+          { content_markdown: 'Should be rejected', autonomy_mode: 'discuss_only' },
+          { originChannel: 'desktop_privileged' },
+        ),
+      (err: unknown) =>
+        typeof err === 'object'
+        && err !== null
+        && 'statusCode' in err
+        && (err as { statusCode: number }).statusCode === 409,
+    );
+    // Interrupt still finds & stops the live discuss turn cleanly
+    const recInterrupt = await recBroker.interruptThread(recWs.id, recThread.id, {
+      originChannel: 'desktop_privileged',
+    });
+    releaseLiveDiscuss();
+    await liveDiscussPromise;
+    assert.equal(recInterrupt.stop_confirmed, true);
+
+    // 4. R5-P2-2: Zero-step node_timeout maps to 504 WORKFLOW_NODE_TIMEOUT (stays ambiguous in broker)
+    const timeoutOrch = new PaperWorkspaceWorkflowOrchestratorService({
+      workspaceRepo: recRepo,
+      literatureRepo: new InMemoryLiteratureRepository(),
+      titleCardRepo: { findTitleCardById: async () => ({ title_card_id: 'tc_timeout' }) } as never,
+      searchResourceRepo: {} as never,
+      evidenceMapRepo: {} as never,
+      needValidationRepo: {} as never,
+      v1bIntakeRepo: {} as never,
+      researchSliceRepo: {} as never,
+      v1bTopicQuestionRepo: {} as never,
+      v1bValueAssessmentRepo: {} as never,
+      searchResourceService: {} as never,
+      evidenceMapService: {} as never,
+      needValidationService: {} as never,
+      v1bRunCoordinator: {
+        getRunState: async () => ({
+          workflow_run_id: 'wf_timeout',
+          title_card_id: 'tc_timeout',
+          next_node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+          run_complete: false,
+          nodes: [],
+        }),
+        advanceUntilBlocked: async () => ({
+          steps: [],
+          halt: {
+            reason: 'node_timeout',
+            node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+            message: 'N4 soft timeout',
+            blockers: [],
+          },
+          state: { workflow_run_id: 'wf_timeout', title_card_id: 'tc_timeout', next_node_id: 'topic-selection.v1b.generate-research-slice-options.v1', run_complete: false, nodes: [] },
+        }),
+      } as never,
+      v1cPromotionGateService: {} as never,
+      controlPlane: new TopicSelectionControlPlaneService(new InMemoryTopicSelectionControlPlaneRepository()),
+    } as unknown as PaperWorkspaceWorkflowOrchestratorDeps);
+    await assert.rejects(
+      () =>
+        timeoutOrch.dispatchWorkflowAdvance({
+          workspace_id: recWs.id,
+          title_card_id: 'tc_timeout',
+          command_id: 'pwcl_timeout',
+          workflow_run_id: 'wf_timeout',
+          expected_target_node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+          expected_source_hash: 'h_any',
+          max_steps: 1,
+        }),
+      (err: unknown) =>
+        typeof err === 'object'
+        && err !== null
+        && 'statusCode' in err
+        && (err as { statusCode: number }).statusCode === 504
+        && 'errorCode' in err
+        && (err as { errorCode: string }).errorCode === 'WORKFLOW_NODE_TIMEOUT',
+    );
+
+    // 5. R5-P2-3, R5-P2-4, R5-P2-6: Coordinator N1 omitted title_card_id resolution, N5->N4 budget attribution, and typed n5_loopback_feedback assembly + parseN4Payload
+    const cpRepo = new InMemoryTopicSelectionControlPlaneRepository();
+    const cp = new TopicSelectionControlPlaneService(cpRepo);
+    const wfRunId = 'wf_r5_n5_n4';
+    const tcOwner = 'tc_derived_r5';
+    const h = (label: string) => sha256Text(label);
+    const ref = (ref_type: 'v1b_intake_snapshot' | 'research_constraint_profile' | 'intake_readiness_assessment' | 'research_slice_option_set' | 'slice_selection_decision' | 'artifact_ref', ref_id: string) => ({
+      ref_type,
+      ref_id,
+      title_card_id: tcOwner,
+      version_id: null,
+    });
+    const recordTrace = async (args: {
+      node_id: string;
+      attempt: string;
+      route_decision: 'invoke_next' | 'loopback';
+      authority_ref: ReturnType<typeof ref>;
+      authority_hash: string;
+      handoff_ref?: ReturnType<typeof ref> | null;
+      handoff_hash?: string | null;
+      request_title_card_id?: string | null;
+      frozen_payload?: Record<string, unknown>;
+    }) => {
+      const payload = {
+        payload_schema: TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION,
+        workflow_run_id: wfRunId,
+        node_id: args.node_id,
+        node_attempt_id: args.attempt,
+        request: {
+          workflow_run_id: wfRunId,
+          node_id: args.node_id,
+          node_attempt_id: args.attempt,
+          title_card_id: args.request_title_card_id === undefined ? tcOwner : args.request_title_card_id,
+          frozen_input: {
+            input_contract: 'test',
+            snapshot_kind: 'test',
+            source_refs: [],
+            payload: args.frozen_payload ?? {},
+          },
+        },
+        result: {
+          gate_status: args.route_decision === 'loopback' ? 'terminal_no_advance' : 'admitted',
+          route_decision: args.route_decision,
+          authority_ref: args.authority_ref,
+          handoff_ref: args.handoff_ref ?? null,
+          trace_snapshot_ref: null,
+          hashes: {
+            authority_hash: args.authority_hash,
+            handoff_hash: args.handoff_hash ?? null,
+          },
+          blockers: [],
+          warnings: [],
+        },
+      };
+      await cp.recordArtifactRef({
+        title_card_id: tcOwner,
+        workflow_run_id: wfRunId,
+        artifact_kind: 'trace',
+        stable_key: `trace:${wfRunId}:${args.node_id}:${args.attempt}`,
+        payload,
+      });
+    };
+    const n3HandoffArt = await cp.recordArtifactRef({
+      title_card_id: tcOwner,
+      workflow_run_id: wfRunId,
+      artifact_kind: 'other',
+      stable_key: `handoff:${wfRunId}:n3`,
+      payload: {
+        envelope: { handoff_kind: 'N3ToN4Handoff' },
+        payload: {
+          constraint_profile_ref: ref('research_constraint_profile', 'rcp_1'),
+          constraint_profile_hash: h('rcp_1'),
+          intake_readiness_ref: ref('intake_readiness_assessment', 'ira_1'),
+          intake_readiness_hash: h('ira_1'),
+        },
+        required_refs: [ref('research_constraint_profile', 'rcp_1'), ref('intake_readiness_assessment', 'ira_1')],
+      },
+    });
+    // N1 omits request.title_card_id -> must resolve from result.authority_ref.title_card_id (R5-P2-6)!
+    await recordTrace({
+      node_id: 'topic-selection.v1b.create-intake-snapshot.v1',
+      attempt: 'n1_1',
+      route_decision: 'invoke_next',
+      authority_ref: ref('v1b_intake_snapshot', 'snap_1'),
+      authority_hash: h('snap_1'),
+      request_title_card_id: null,
+    });
+    await recordTrace({
+      node_id: 'topic-selection.v1b.record-research-constraint-profile.v1',
+      attempt: 'n2_1',
+      route_decision: 'invoke_next',
+      authority_ref: ref('research_constraint_profile', 'rcp_1'),
+      authority_hash: h('rcp_1'),
+      handoff_ref: ref('artifact_ref', 'h_n2'),
+      handoff_hash: h('n2_handoff'),
+    });
+    await recordTrace({
+      node_id: 'topic-selection.v1b.assess-intake-readiness.v1',
+      attempt: 'n3_1',
+      route_decision: 'invoke_next',
+      authority_ref: ref('intake_readiness_assessment', 'ira_1'),
+      authority_hash: h('ira_1'),
+      handoff_ref: ref('artifact_ref', n3HandoffArt.artifact_ref_id),
+      handoff_hash: h('n3_handoff'),
+    });
+    await recordTrace({
+      node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+      attempt: 'n4_1',
+      route_decision: 'invoke_next',
+      authority_ref: ref('research_slice_option_set', 'rsos_1'),
+      authority_hash: h('rsos_1'),
+    });
+    // Two N5 request_more_options loopbacks (N5 loopback_count = 2 >= default budget 2, while N4 loopback_count = 0!)
+    await recordTrace({
+      node_id: 'topic-selection.v1b.select-research-slice.v1',
+      attempt: 'n5_1',
+      route_decision: 'loopback',
+      authority_ref: ref('slice_selection_decision', 'ssd_1'),
+      authority_hash: h('ssd_1'),
+      frozen_payload: {
+        research_slice_option_set_ref: ref('research_slice_option_set', 'rsos_1'),
+        research_slice_option_set_hash: h('rsos_1'),
+        accepted_selection_payload: {
+          decision: 'request_more_options',
+          selection_rationale: 'First round options too narrow',
+          loopback_target: 'plan_research_slice_run',
+          loopback_reason_code: 'need_broader_slices',
+          required_actions: ['cover_systems_angle'],
+        },
+      },
+    });
+    await recordTrace({
+      node_id: 'topic-selection.v1b.select-research-slice.v1',
+      attempt: 'n5_2',
+      route_decision: 'loopback',
+      authority_ref: ref('slice_selection_decision', 'ssd_2'),
+      authority_hash: h('ssd_2'),
+      frozen_payload: {
+        research_slice_option_set_ref: ref('research_slice_option_set', 'rsos_1'),
+        research_slice_option_set_hash: h('rsos_1'),
+        accepted_selection_payload: {
+          decision: 'request_more_options',
+          selection_rationale: 'Need distinct evaluation methodology slice',
+          loopback_target: 'plan_research_slice_run',
+          loopback_reason_code: 'need_eval_diversity',
+          required_actions: ['include_empirical_ablation_slice'],
+        },
+      },
+    });
+
+    let capturedN4Request: TopicSelectionV1bWorkflowHarnessRunRequest | null = null;
+    const coord = new TopicSelectionV1bRunCoordinatorService({
+      controlPlane: cp,
+      researchCheckpointStatus: {} as never,
+      topicQuestionRepository: {} as never,
+      n6DivergentDebateRuntime: {} as never,
+      n8BoundedDebateRuntime: {} as never,
+      n6RefinementDeltaDebateRuntime: {} as never,
+      harness: {
+        async invokeNode(req) {
+          capturedN4Request = req;
+          return {
+            schema_version: 'TopicSelectionV1bWorkflowHarnessRunResult@v1',
+            workflow_run_id: wfRunId,
+            node_id: req.node_id,
+            node_attempt_id: req.node_attempt_id,
+            policy_version: req.policy_version,
+            gate_status: 'admitted',
+            route_decision: 'invoke_next',
+            authority_ref: ref('research_slice_option_set', 'rsos_2'),
+            handoff_ref: null,
+            trace_snapshot_ref: null,
+            hashes: { authority_hash: h('rsos_2'), handoff_hash: null, frozen_input_hash: h('fi') },
+            blockers: [],
+            warnings: [],
+            replay_identity: {
+              workflow_run_id: wfRunId,
+              node_attempt_id: req.node_attempt_id,
+              attempt_family_key: 'af',
+              node_replay_key: 'nr',
+            },
+            replay_provenance: { replayed: false, source_attempt_id: null },
+          } as never;
+        },
+      },
+    });
+
+    // R5-P2-6: getRunState resolves title_card_id even though N1 request.title_card_id was null!
+    const runState = await coord.getRunState(wfRunId);
+    assert.equal(runState.title_card_id, tcOwner);
+
+    // R5-P2-3: With N5 loopback_count === 2 and default budget 2, retrying N4 MUST halt with loopback_budget_exhausted on N5!
+    const exhaustedReport = await coord.advanceUntilBlocked({
+      workflow_run_id: wfRunId,
+      retry_node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+      max_steps: 1,
+    });
+    assert.equal(exhaustedReport.steps.length, 0);
+    assert.equal(exhaustedReport.halt?.reason, 'loopback_budget_exhausted');
+    assert.equal(exhaustedReport.halt?.node_id, 'topic-selection.v1b.select-research-slice.v1');
+
+    // Record audited budget raise on N5 to 3 -> retrying N4 now passes budget check AND carries typed n5_loopback_feedback (R5-P2-4)!
+    await coord.recordLoopbackBudgetRaise({
+      workflow_run_id: wfRunId,
+      created_by: 'human',
+      payload: {
+        schema_version: TOPIC_SELECTION_LOOPBACK_BUDGET_RAISE_SCHEMA_VERSION,
+        raise_id: 'raise_n5_r5',
+        workflow_run_id: wfRunId,
+        node_id: 'topic-selection.v1b.select-research-slice.v1',
+        raised_to: 3,
+        rationale: 'Allow one more N4 slice regeneration round',
+        raised_by: { actor_type: 'human', actor_id: 'researcher' },
+        raised_at: new Date().toISOString(),
+      },
+    });
+    const retriedReport = await coord.advanceUntilBlocked({
+      workflow_run_id: wfRunId,
+      retry_node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+      node_inputs: {
+        'topic-selection.v1b.generate-research-slice-options.v1': {
+          execution_spec: { execution_mode: 'codex_cli', model_option_id: null },
+        },
+      },
+      max_steps: 1,
+    });
+    assert.equal(retriedReport.steps.length, 1, JSON.stringify(retriedReport.halt));
+    assert.ok(capturedN4Request, 'N4 retry request must have been invoked');
+    const parsedN4 = parseN4Payload((capturedN4Request as TopicSelectionV1bWorkflowHarnessRunRequest).frozen_input.payload);
+    assert.equal(parsedN4.ok, true);
+    if (parsedN4.ok) {
+      assert.ok(parsedN4.value.n5_loopback_feedback);
+      assert.equal(parsedN4.value.n5_loopback_feedback.prior_selection_decision_ref.ref_id, 'ssd_2');
+      assert.equal(parsedN4.value.n5_loopback_feedback.prior_selection_decision_hash, h('ssd_2'));
+      assert.equal(parsedN4.value.n5_loopback_feedback.prior_option_set_ref.ref_id, 'rsos_1');
+      assert.equal(parsedN4.value.n5_loopback_feedback.loopback_reason_code, 'need_eval_diversity');
+      assert.equal(parsedN4.value.n5_loopback_feedback.human_rationale, 'Need distinct evaluation methodology slice');
+      assert.deepEqual(parsedN4.value.n5_loopback_feedback.required_actions, ['include_empirical_ablation_slice']);
+    }
+
+    // 6. R5-P2-7: Live TitleCard parked/reactivated status immediately propagates to projection & listWorkspaces
+    let liveCardStatus: 'active' | 'parked' = 'parked';
+    const shelfRepo = new InMemoryPaperWorkspaceRepository();
+    const shelfWs = await shelfRepo.createWorkspace({
+      id: 'pw_r5_shelf',
+      display_title: 'Live Parked Card Paper',
+      workspace_dir: path.join(root, 'paper-shelf'),
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r5_shelf',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now: new Date().toISOString(),
+    });
+    const shelfProj = new PaperWorkspaceProjectionService({
+      workspaceRepo: shelfRepo,
+      titleCardReader: {
+        async getTitleCard() {
+          return {
+            title_card_id: 'tc_r5_shelf',
+            working_title: 'Live Parked Card Paper',
+            brief: 'Live status check',
+            status: liveCardStatus,
+            research_rejection: null,
+          } as never;
+        },
+      },
+    });
+    const shelfService = new PaperWorkspaceService({
+      workspaceRepo: shelfRepo,
+      projectionService: shelfProj,
+    });
+    const listedParked = await shelfService.listWorkspaces();
+    const wsParked = listedParked.find((item) => item.workspace.id === shelfWs.id);
+    assert.equal(wsParked?.workspace.shelf_status, 'parked');
+    const detailParked = await shelfService.getWorkspace(shelfWs.id);
+    assert.equal(detailParked.projection.shelf_status, 'parked');
+    assert.equal(detailParked.projection.status_badge, '已搁置');
+
+    liveCardStatus = 'active';
+    const listedActive = await shelfService.listWorkspaces();
+    const wsActive = listedActive.find((item) => item.workspace.id === shelfWs.id);
+    assert.equal(wsActive?.workspace.shelf_status, 'active');
+    const detailActive = await shelfService.getWorkspace(shelfWs.id);
+    assert.equal(detailActive.projection.shelf_status, 'active');
   });
 });

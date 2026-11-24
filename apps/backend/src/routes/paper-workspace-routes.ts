@@ -22,7 +22,7 @@ export async function registerPaperWorkspaceRoutes(
           default_provider: { type: 'string', enum: ['codex', 'claude', 'cursor'] },
           default_autonomy_mode: {
             type: 'string',
-            enum: ['stop_at_human_gates', 'discuss_only', 'auto_safe'],
+            enum: ['stop_at_human_gates', 'confirm_each_step', 'discuss_only', 'auto_safe'],
           },
           initial_thread_title: { type: 'string' },
         },
@@ -48,7 +48,7 @@ export async function registerPaperWorkspaceRoutes(
           default_provider: { type: 'string', enum: ['codex', 'claude', 'cursor'] },
           default_autonomy_mode: {
             type: 'string',
-            enum: ['stop_at_human_gates', 'discuss_only', 'auto_safe'],
+            enum: ['stop_at_human_gates', 'confirm_each_step', 'discuss_only', 'auto_safe'],
           },
         },
       },
@@ -101,7 +101,7 @@ export async function registerPaperWorkspaceRoutes(
           default_provider: { type: 'string', enum: ['codex', 'claude', 'cursor'] },
           default_autonomy_mode: {
             type: 'string',
-            enum: ['stop_at_human_gates', 'discuss_only', 'auto_safe'],
+            enum: ['stop_at_human_gates', 'confirm_each_step', 'discuss_only', 'auto_safe'],
           },
           last_active_thread_id: { type: ['string', 'null'] },
           adopted_waiting_workflow_run_id: { type: ['string', 'null'] },
@@ -146,7 +146,7 @@ export async function registerPaperWorkspaceRoutes(
           provider: { type: 'string', enum: ['codex', 'claude', 'cursor'] },
           autonomy_mode: {
             type: 'string',
-            enum: ['stop_at_human_gates', 'discuss_only', 'auto_safe'],
+            enum: ['stop_at_human_gates', 'confirm_each_step', 'discuss_only', 'auto_safe'],
           },
         },
       },
@@ -164,7 +164,7 @@ export async function registerPaperWorkspaceRoutes(
           provider: { type: 'string', enum: ['codex', 'claude', 'cursor'] },
           autonomy_mode: {
             type: 'string',
-            enum: ['stop_at_human_gates', 'discuss_only', 'auto_safe'],
+            enum: ['stop_at_human_gates', 'confirm_each_step', 'discuss_only', 'auto_safe'],
           },
           archived: { type: 'boolean' },
         },
@@ -187,7 +187,7 @@ export async function registerPaperWorkspaceRoutes(
           provider: { type: 'string', enum: ['codex', 'claude', 'cursor'] },
           autonomy_mode: {
             type: 'string',
-            enum: ['stop_at_human_gates', 'discuss_only', 'auto_safe'],
+            enum: ['stop_at_human_gates', 'confirm_each_step', 'discuss_only', 'auto_safe'],
           },
         },
       },

@@ -134,6 +134,27 @@ export interface TopicSelectionV1bIntakeReadinessAssessmentRecord {
   created_at: string;
 }
 
+export interface TopicSelectionV1bN4PriorOptionSummary {
+  option_key: string;
+  slice_statement: string;
+  problem_space: string;
+  target_setting: string;
+  contribution_type_candidate: string;
+  evaluation_path: string;
+  expected_claim: string;
+}
+
+export interface TopicSelectionV1bN4PlanningLoopbackFeedback {
+  prior_selection_decision_ref: TopicSelectionFunctionalRef;
+  prior_selection_decision_hash: string;
+  prior_option_set_ref: TopicSelectionFunctionalRef;
+  prior_option_set_hash: string;
+  loopback_reason_code: string;
+  human_rationale: string;
+  required_actions: string[];
+  prior_option_summaries: TopicSelectionV1bN4PriorOptionSummary[];
+}
+
 export interface TopicSelectionV1bResearchSlicePlanningInput {
   v1b_input_bundle_ref: TopicSelectionFunctionalRef;
   v1b_intake_snapshot_ref: TopicSelectionFunctionalRef;
@@ -159,6 +180,7 @@ export interface TopicSelectionV1bResearchSlicePlanningInput {
   memory_suggestion_refs: TopicSelectionFunctionalRef[];
   recheck_request_refs: TopicSelectionFunctionalRef[];
   handoff_payload: Record<string, unknown>;
+  n5_loopback_feedback?: TopicSelectionV1bN4PlanningLoopbackFeedback;
 }
 
 const stringId = { type: 'string', minLength: 1 } as const;
@@ -418,5 +440,53 @@ export const topicSelectionV1bResearchSlicePlanningInputSchema = {
     memory_suggestion_refs: functionalRefArray,
     recheck_request_refs: functionalRefArray,
     handoff_payload: objectPayload,
+    n5_loopback_feedback: {
+      type: 'object',
+      additionalProperties: false,
+      required: [
+        'prior_selection_decision_ref',
+        'prior_selection_decision_hash',
+        'prior_option_set_ref',
+        'prior_option_set_hash',
+        'loopback_reason_code',
+        'human_rationale',
+        'required_actions',
+        'prior_option_summaries',
+      ],
+      properties: {
+        prior_selection_decision_ref: topicSelectionFunctionalRefSchema,
+        prior_selection_decision_hash: stringId,
+        prior_option_set_ref: topicSelectionFunctionalRefSchema,
+        prior_option_set_hash: stringId,
+        loopback_reason_code: stringId,
+        human_rationale: stringId,
+        required_actions: stringArray,
+        prior_option_summaries: {
+          type: 'array',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: [
+              'option_key',
+              'slice_statement',
+              'problem_space',
+              'target_setting',
+              'contribution_type_candidate',
+              'evaluation_path',
+              'expected_claim',
+            ],
+            properties: {
+              option_key: stringId,
+              slice_statement: stringValue,
+              problem_space: stringValue,
+              target_setting: stringValue,
+              contribution_type_candidate: stringValue,
+              evaluation_path: stringValue,
+              expected_claim: stringValue,
+            },
+          },
+        },
+      },
+    },
   },
 } as const;

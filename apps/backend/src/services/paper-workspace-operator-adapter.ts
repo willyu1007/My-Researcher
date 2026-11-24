@@ -721,6 +721,9 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
             for (const step of chain.executed_steps) {
               executedAutoSteps.push(step.summary || step.target_node_id);
             }
+            if (localAbort.signal.aborted || chain.stopped_reason === 'interrupted') {
+              throw new AppError(409, 'CONCURRENT_ADVANCE', 'Operator turn was interrupted.');
+            }
             proposalTarget = chain.next_confirmation_target;
             if (chain.stopped_reason === 'human_gate_reached') {
               waitingHuman = true;

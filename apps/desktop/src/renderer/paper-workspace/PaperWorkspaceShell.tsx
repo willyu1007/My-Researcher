@@ -819,11 +819,20 @@ export function PaperWorkspaceShell({
                       aria-label="执行模式"
                       value={desktopWriteReady ? autonomyMode : 'discuss_only'}
                       disabled={!desktopWriteReady}
-                      onChange={(e) =>
-                        setAutonomyMode(e.target.value as PaperWorkspaceAutonomyMode)
-                      }
+                      onChange={(e) => {
+                        const nextMode = e.target.value as PaperWorkspaceAutonomyMode;
+                        setAutonomyMode(nextMode);
+                        if (selectedWorkspaceId && selectedThreadId && desktopWriteReady) {
+                          void paperWorkspaceApi
+                            .updateThread(selectedWorkspaceId, selectedThreadId, {
+                              autonomy_mode: nextMode,
+                            })
+                            .catch(() => {});
+                        }
+                      }}
                     >
-                      <option value="stop_at_human_gates">关键节点停顿</option>
+                      <option value="stop_at_human_gates">自动推进（关键节点停顿）</option>
+                      <option value="confirm_each_step">每步确认</option>
                       <option value="discuss_only">仅讨论</option>
                       <option value="auto_safe">安全自动</option>
                     </select>
