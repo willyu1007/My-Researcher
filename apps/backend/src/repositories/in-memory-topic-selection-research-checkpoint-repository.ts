@@ -6,6 +6,7 @@ import type {
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
 import {
   TopicSelectionResearchCheckpointCurrentConflictError,
+  type ReplaceCurrentCheckpointOptions,
   type TopicSelectionResearchCheckpointDecisionPersistence,
   type TopicSelectionResearchCheckpointRepository,
 } from './topic-selection-research-checkpoint.repository.js';
@@ -26,24 +27,42 @@ implements TopicSelectionResearchCheckpointRepository {
 
   async replaceCurrentCheckpoint(
     record: TopicSelectionResearchCheckpointRecord,
-    options: { preserve_decided_current?: boolean } = {},
+    options: ReplaceCurrentCheckpointOptions = {},
   ): Promise<TopicSelectionResearchCheckpointRecord> {
     const currentKey = record.current_checkpoint_key;
     if (!currentKey) {
       throw new Error('A new ResearchCheckpoint requires current_checkpoint_key.');
     }
     const previousId = this.currentCheckpointIds.get(currentKey);
-    if (previousId && options.preserve_decided_current) {
-      const current = this.requireCheckpoint(previousId);
-      if (current.status === 'decided') return current;
-    }
-    const existingId = this.checkpointIdsByKey.get(record.checkpoint_key);
-    if (existingId) {
-      return this.requireCheckpoint(existingId);
+    const previous = previousId ? this.requireCheckpoint(previousId) : null;
+    const hasExpectedCas = Boolean(
+      options.expected_current_checkpoint_id
+      || options.expected_current_target_snapshot_hash
+      || options.expected_current_status,
+    );
+    if (hasExpectedCas) {
+      if (
+        !previous
+        || (options.expected_current_checkpoint_id && previous.research_checkpoint_id !== options.expected_current_checkpoint_id)
+        || (options.expected_current_target_snapshot_hash && previous.target_snapshot_hash !== options.expected_current_target_snapshot_hash)
+        || (options.expected_current_status && previous.status !== options.expected_current_status)
+      ) {
+        throw new TopicSelectionResearchCheckpointCurrentConflictError(currentKey);
+      }
+      if (this.checkpointIdsByKey.has(record.checkpoint_key)) {
+        throw new TopicSelectionResearchCheckpointCurrentConflictError(currentKey);
+      }
+    } else {
+      if (previous && options.preserve_decided_current && previous.status === 'decided') {
+        return previous;
+      }
+      const existingId = this.checkpointIdsByKey.get(record.checkpoint_key);
+      if (existingId) {
+        return this.requireCheckpoint(existingId);
+      }
     }
     const now = record.created_at;
-    if (previousId) {
-      const previous = this.requireCheckpoint(previousId);
+    if (previousId && previous) {
       this.checkpoints.set(previousId, {
         ...previous,
         current_checkpoint_key: null,

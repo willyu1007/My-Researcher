@@ -23,6 +23,7 @@ import {
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-workflow-harness-contracts';
 import type { TitleCardDTO } from '@paper-engineering-assistant/shared/research-lifecycle/title-card-management-contracts';
 import type { TopicSelectionControlPlaneService } from './topic-selection-control-plane-service.js';
+import type { TopicSelectionV1bRunCoordinatorService } from './topic-selection-v1b-run-coordinator-service.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
 import type { PaperWorkspaceRepository } from '../repositories/paper-workspace-repository.js';
 import type { TopicSelectionEvidenceMapRepository } from '../repositories/topic-selection-evidence-map.repository.js';
@@ -65,6 +66,7 @@ export interface PaperWorkspaceProjectionDeps {
   v1bQuestionRepo?: TopicSelectionV1bTopicQuestionRepository;
   v1bValueRepo?: TopicSelectionV1bValueAssessmentRepository;
   v1bPackageRepo?: TopicSelectionV1bTopicPackageRepository;
+  v1bRunCoordinator?: Pick<TopicSelectionV1bRunCoordinatorService, 'getRunState' | 'inspectPendingHalt'>;
   v1cGateRepo?: TopicSelectionV1cPromotionGateRepository;
   v1cDecisionRepo?: TopicSelectionV1cHumanPromotionDecisionRepository;
   v1cBridgeRepo?: TopicSelectionV1cPaperProjectBridgeRepository;
@@ -502,6 +504,30 @@ export class PaperWorkspaceProjectionService {
           waitingV1bRunIds.add(pendingOwnerRunId);
         }
       }
+      // R8-P1-3: Detect any v1b run halted at N9 refine_question loopback to N7 (requires researcher refinement_payload).
+      const pendingN9RefinementByRunId = new Map<string, string>();
+      if (this.deps.v1bRunCoordinator) {
+        for (const snap of intakeSnapshots) {
+          if (!snap.workflow_run_id) continue;
+          const runState = await this.deps.v1bRunCoordinator
+            .getRunState(snap.workflow_run_id)
+            .catch(() => null);
+          const pendingHalt = runState
+            ? this.deps.v1bRunCoordinator.inspectPendingHalt?.(runState) ?? null
+            : null;
+          if (
+            pendingHalt
+            && pendingHalt.node_id === 'topic-selection.v1b.decide-value-disposition.v1'
+            && pendingHalt.loopback_target_node_id === 'topic-selection.v1b.materialize-topic-question-contract.v1'
+          ) {
+            waitingV1bRunIds.add(snap.workflow_run_id);
+            pendingN9RefinementByRunId.set(
+              snap.workflow_run_id,
+              pendingHalt.message || 'N9 价值处置要求修订研究问题契约，请提交人工修订内容以推进 N7。',
+            );
+          }
+        }
+      }
       const adoptedRunId = workspace.adopted_waiting_workflow_run_id?.trim() || null;
       const waitingRunsAmbiguous = !adoptedRunId && waitingV1bRunIds.size > 1;
 
@@ -651,6 +677,7 @@ export class PaperWorkspaceProjectionService {
             gate_kind: 'n7_question_contract',
             label: '问题契约与方向确认',
             checkpoint_id: qCheckpoint.research_checkpoint_id,
+            checkpoint_snapshot_hash: qCheckpoint.target_snapshot_hash,
             workflow_run_id: qCheckpointOwnerRunId,
             option_set_id: null,
             requires_rematerialize: isLegacyOrPairing,
@@ -671,6 +698,30 @@ export class PaperWorkspaceProjectionService {
       if (valueDispositions.length > 0) {
         setLeaf('ts_n9_value_disposition', 'done');
       }
+      // R8-P1-3: Surface the N9 -> N7 human refinement gate whenever the active/adopted run is
+      // halted at N9 refine_question (broker declines to fabricate human refinement_payload).
+      if (!waitingRunsAmbiguous && activeGate.gate_kind === 'none' && pendingN9RefinementByRunId.size > 0) {
+        const matchedRefinementRunId = adoptedRunId
+          ? (pendingN9RefinementByRunId.has(adoptedRunId) ? adoptedRunId : null)
+          : [...pendingN9RefinementByRunId.keys()][0] ?? null;
+        if (matchedRefinementRunId) {
+          const refinementReason = pendingN9RefinementByRunId.get(matchedRefinementRunId) ?? null;
+          setLeaf('ts_n9_value_disposition', 'waiting_human');
+          activeGate = {
+            gate_kind: 'n9_refine_question',
+            label: '问题契约人工修订（N9→N7）',
+            checkpoint_id: null,
+            workflow_run_id: matchedRefinementRunId,
+            option_set_id: null,
+            n9_refinement_reason: refinementReason,
+            requires_rematerialize: false,
+            allowed_actions: ['submit_n9_refinement'],
+            summary:
+              refinementReason
+              ?? 'N9 价值处置要求修订研究问题契约，请填写修订理由与具体更新项并提交至 N7。',
+          };
+        }
+      }
 
       // Step 6: 选题包与立项晋升 (6 leaves)
       if (topicPackages.length > 0) {
@@ -687,8 +738,34 @@ export class PaperWorkspaceProjectionService {
             (decision) => decision.promotion_gate_check_id === latestGate.promotion_gate_check_id,
           )
         : null;
+      const promoteDecisionNeedsBridgePublish =
+        decisionForLatestGate != null
+        && (decisionForLatestGate.decision === 'promote_to_paper_project'
+          || decisionForLatestGate.decision === 'promote_with_conditions')
+        && !workspace.accepted_bridge_id
+        && workspace.lineage_kind === 'topic_card';
       if (decisionForLatestGate) {
         setLeaf('ts_v1c_promotion_decision', 'done');
+        // R8-P2-2: Keep bridge publication & in-place binding retryable when the promotion decision
+        // already persisted but the workspace has not yet bound its accepted_bridge_id.
+        if (promoteDecisionNeedsBridgePublish && latestGate && activeGate.gate_kind === 'none') {
+          setLeaf('ts_v1c_bridge_handoff', 'waiting_human');
+          activeGate = {
+            gate_kind: 'promotion',
+            label: '完成立项桥接发布',
+            checkpoint_id: latestGate.promotion_gate_check_id,
+            workflow_run_id: latestGate.workflow_run_id ?? null,
+            option_set_id: null,
+            promotion_gate_check_id: latestGate.promotion_gate_check_id,
+            promotion_input_snapshot_id: latestGate.promotion_input_snapshot_id,
+            promotion_input_snapshot_hash: latestGate.promotion_input_snapshot_hash,
+            promotion_gate_disposition: latestGate.disposition,
+            existing_promotion_decision_id: decisionForLatestGate.promotion_decision_id,
+            requires_rematerialize: false,
+            allowed_actions: ['publish_promotion_bridge'],
+            summary: '立项晋升决定已保存，但工作区尚未完成晋升桥接发布与原地绑定；点击下方按钮即可幂等重试并绑定。',
+          };
+        }
       } else if (latestGate) {
         setLeaf('ts_v1c_promotion_decision', 'waiting_human');
         activeGate = {

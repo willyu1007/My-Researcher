@@ -41,6 +41,7 @@ import type { TopicSelectionResearchCheckpointRepository } from '../repositories
 import type { TopicSelectionV1bResearchSliceRepository } from '../repositories/topic-selection-v1b-research-slice.repository.js';
 import type { TopicSelectionV1bTopicQuestionRepository } from '../repositories/topic-selection-v1b-topic-question.repository.js';
 import type { TopicSelectionControlPlaneService } from './topic-selection-control-plane-service.js';
+import type { TopicSelectionV1bRunCoordinatorService } from './topic-selection-v1b-run-coordinator-service.js';
 import type { PaperWorkspaceProjectionService } from './paper-workspace-projection-service.js';
 
 export interface TitleCardManager {
@@ -88,6 +89,7 @@ export interface PaperWorkspaceServiceDeps {
   v1bQuestionRepo?: TopicSelectionV1bTopicQuestionRepository;
   checkpointRepo?: TopicSelectionResearchCheckpointRepository;
   controlPlane?: TopicSelectionControlPlaneService;
+  v1bRunCoordinator?: Pick<TopicSelectionV1bRunCoordinatorService, 'getRunState' | 'inspectPendingHalt'>;
   pathGuard?: WorkspacePathGuard;
   verifyOrphanedCommandOutcome?: (
     cmd: PaperWorkspaceCommandLedgerRecord,
@@ -521,6 +523,24 @@ export class PaperWorkspaceService {
         }
       }
     }
+    if (this.deps.v1bRunCoordinator) {
+      for (const intake of intakes) {
+        if (!intake.workflow_run_id || runIds.has(intake.workflow_run_id)) continue;
+        const runState = await this.deps.v1bRunCoordinator
+          .getRunState(intake.workflow_run_id)
+          .catch(() => null);
+        const pendingHalt = runState
+          ? this.deps.v1bRunCoordinator.inspectPendingHalt?.(runState) ?? null
+          : null;
+        if (
+          pendingHalt
+          && pendingHalt.node_id === 'topic-selection.v1b.decide-value-disposition.v1'
+          && pendingHalt.loopback_target_node_id === 'topic-selection.v1b.materialize-topic-question-contract.v1'
+        ) {
+          runIds.add(intake.workflow_run_id);
+        }
+      }
+    }
     return Array.from(runIds);
   }
 
@@ -682,7 +702,20 @@ export class PaperWorkspaceService {
 
     let nextLineageKind: PaperWorkspaceRecord['lineage_kind'] | undefined;
     let nextAcceptedBridgeId: string | null | undefined = input.accepted_bridge_id;
-    if (typeof input.accepted_bridge_id === 'string') {
+    // R8-P2-3: Once a workspace is bound to an accepted_bridge_id, freeze its bridge lineage:
+    // forbid clearing to null or reassigning to another bridge (only allow exact idempotent replay).
+    if (input.accepted_bridge_id !== undefined && workspace.accepted_bridge_id != null) {
+      const normalizedRequested =
+        typeof input.accepted_bridge_id === 'string' ? input.accepted_bridge_id.trim() : null;
+      if (normalizedRequested !== workspace.accepted_bridge_id) {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `Workspace "${workspaceId}" is already bound to bridge "${workspace.accepted_bridge_id}" and cannot be reassigned or cleared; adopt additional bridges in a separate workspace.`,
+        );
+      }
+      nextAcceptedBridgeId = workspace.accepted_bridge_id;
+    } else if (typeof input.accepted_bridge_id === 'string') {
       const trimmedBridgeId = input.accepted_bridge_id.trim();
       if (!trimmedBridgeId) {
         throw new AppError(400, 'INVALID_PAYLOAD', 'accepted_bridge_id cannot be empty.');

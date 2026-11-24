@@ -243,6 +243,14 @@ export function InlineDecisionCards({
     'question_contract' | 'research_slice' | 'validated_need' | 'evidence_map' | 'search_plan'
   >('question_contract');
 
+  // N9 -> N7 question refinement drafts (unprefilled, R8-P1-3)
+  const [n9RefineMainQuestion, setN9RefineMainQuestion] = useState('');
+  const [n9RefineExpectedClaim, setN9RefineExpectedClaim] = useState('');
+  const [n9RefineEvalSetting, setN9RefineEvalSetting] = useState('');
+  const [n9RefineMetricsText, setN9RefineMetricsText] = useState('');
+  const [n9RefineBaselinesText, setN9RefineBaselinesText] = useState('');
+  const [n9RefineRiskNotesText, setN9RefineRiskNotesText] = useState('');
+
   // Promotion decision drafts (unprefilled)
   const [promoDecision, setPromoDecision] = useState<'' | TopicSelectionHumanPromotionDecisionKind>('');
   const [promoConditionCode, setPromoConditionCode] = useState('');
@@ -279,6 +287,12 @@ export function InlineDecisionCards({
     setN2HumanNotes('');
     setN7Checks({});
     setDepDrafts({});
+    setN9RefineMainQuestion('');
+    setN9RefineExpectedClaim('');
+    setN9RefineEvalSetting('');
+    setN9RefineMetricsText('');
+    setN9RefineBaselinesText('');
+    setN9RefineRiskNotesText('');
     setPromoDecision('');
     setPromoConditionCode('');
     setPromoConditionObligationsText('');
@@ -524,6 +538,9 @@ export function InlineDecisionCards({
       await onRefreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      // R8-P2-6: Refresh after approval error (e.g. 504 timeout -> ambiguous command) so the
+      // researcher immediately sees the reconciliation card instead of the stale consumed proposal.
+      await onRefreshAll().catch(() => {});
     } finally {
       setBusy(false);
     }
@@ -1001,6 +1018,99 @@ export function InlineDecisionCards({
     }
   };
 
+  const publishAndBindPromotionBridge = async (promotionDecisionId: string) => {
+    let bridgeId: string | null = null;
+    try {
+      const bridgeRes = await paperWorkspaceApi.createPaperProjectBridge({
+        promotion_decision_id: promotionDecisionId,
+      });
+      bridgeId = bridgeRes.paper_project_bridge?.paper_project_bridge_id ?? null;
+    } catch (bridgeErr) {
+      if (workspace.title_card_id) {
+        const existing = await paperWorkspaceApi
+          .listPaperProjectBridgesByTitleCard(workspace.title_card_id)
+          .catch(() => null);
+        const matched = existing?.items?.find(
+          (item) => item.source_promotion_decision_id === promotionDecisionId,
+        );
+        bridgeId = matched?.paper_project_bridge_id ?? null;
+      }
+      if (!bridgeId) {
+        throw bridgeErr;
+      }
+    }
+    if (bridgeId) {
+      await paperWorkspaceApi.updateWorkspace(workspace.id, {
+        accepted_bridge_id: bridgeId,
+      });
+    }
+  };
+
+  const handleRetryPublishPromotionBridge = async () => {
+    const decisionId = activeGate.existing_promotion_decision_id;
+    if (!decisionId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await publishAndBindPromotionBridge(decisionId);
+      await onRefreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      await onRefreshAll().catch(() => {});
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSubmitN9Refinement = async () => {
+    const workflowRunId = activeGate.workflow_run_id;
+    if (!workflowRunId) {
+      setError('缺少待修订的 v1b 工作流运行 ID，无法提交 N9→N7 人工修订。');
+      return;
+    }
+    if (!decisionRationale.trim()) {
+      setError('请填写人工修订理由。');
+      return;
+    }
+    const splitItems = (raw: string) =>
+      raw
+        .split(/[\n,，]+/)
+        .map((item) => item.trim())
+        .filter(Boolean);
+    const updates: Record<string, unknown> = {};
+    if (n9RefineMainQuestion.trim()) updates.main_question = n9RefineMainQuestion.trim();
+    if (n9RefineExpectedClaim.trim()) updates.expected_claim = n9RefineExpectedClaim.trim();
+    if (n9RefineEvalSetting.trim()) updates.evaluation_setting = n9RefineEvalSetting.trim();
+    const metrics = splitItems(n9RefineMetricsText);
+    if (metrics.length > 0) updates.metrics = metrics;
+    const baselines = splitItems(n9RefineBaselinesText);
+    if (baselines.length > 0) updates.baselines = baselines;
+    const riskNotes = splitItems(n9RefineRiskNotesText);
+    if (riskNotes.length > 0) updates.risk_notes = riskNotes;
+    if (Object.keys(updates).length === 0) {
+      setError('请至少填写一项需要修订的契约字段（主问题、预期主张、评测设置、指标、基线或风险说明）。');
+      return;
+    }
+
+    setBusy(true);
+    setError(null);
+    try {
+      await paperWorkspaceApi.submitV1bN9QuestionRefinement(workflowRunId, {
+        schema_version: 'TopicSelectionV1bN9QuestionRefinement@v1',
+        refinement_id: generateUniqueKey('n9_refinement'),
+        actor: HUMAN_ACTOR,
+        rationale: decisionRationale.trim(),
+        updates,
+      });
+      await onRefreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      await onRefreshAll().catch(() => {});
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handlePromotionSubmit = async () => {
     const gateCheckId = activeGate.promotion_gate_check_id ?? activeGate.checkpoint_id;
     const snapshotHash =
@@ -1073,35 +1183,14 @@ export function InlineDecisionCards({
       });
       const promoRecord = decisionRes.promotion_decision;
       if (promoRecord?.bridge_eligible && promoRecord.promotion_decision_id) {
-        let bridgeId: string | null = null;
-        try {
-          const bridgeRes = await paperWorkspaceApi.createPaperProjectBridge({
-            promotion_decision_id: promoRecord.promotion_decision_id,
-          });
-          bridgeId = bridgeRes.paper_project_bridge?.paper_project_bridge_id ?? null;
-        } catch (bridgeErr) {
-          if (workspace.title_card_id) {
-            const existing = await paperWorkspaceApi
-              .listPaperProjectBridgesByTitleCard(workspace.title_card_id)
-              .catch(() => null);
-            const matched = existing?.items?.find(
-              (item) => item.source_promotion_decision_id === promoRecord.promotion_decision_id,
-            );
-            bridgeId = matched?.paper_project_bridge_id ?? null;
-          }
-          if (!bridgeId) {
-            throw bridgeErr;
-          }
-        }
-        if (bridgeId) {
-          await paperWorkspaceApi.updateWorkspace(workspace.id, {
-            accepted_bridge_id: bridgeId,
-          });
-        }
+        await publishAndBindPromotionBridge(promoRecord.promotion_decision_id);
       }
       await onRefreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
+      // R8-P2-2: Refresh even on error so if the promotion decision already committed before
+      // bridge publication failed, the UI exposes the idempotent retry action immediately.
+      await onRefreshAll().catch(() => {});
     } finally {
       setBusy(false);
     }
@@ -1851,13 +1940,25 @@ export function InlineDecisionCards({
                   className="pw-btn primary"
                   disabled={actionsDisabled}
                   onClick={async () => {
+                    if (!activeGate.checkpoint_id) {
+                      setError('缺少待重物化的 N7 检查点 ID。');
+                      return;
+                    }
                     setBusy(true);
                     setError(null);
                     try {
-                      await paperWorkspaceApi.rematerializeN7Checkpoint(workspace.id);
+                      await paperWorkspaceApi.rematerializeN7Checkpoint(workspace.id, {
+                        expected_checkpoint_id: activeGate.checkpoint_id,
+                        expected_target_snapshot_hash:
+                          activeGate.checkpoint_snapshot_hash
+                          ?? packetData?.target_snapshot_hash
+                          ?? null,
+                        expected_workflow_run_id: activeGate.workflow_run_id,
+                      });
                       await onRefreshAll();
                     } catch (err) {
                       setError(err instanceof Error ? err.message : String(err));
+                      await onRefreshAll().catch(() => {});
                     } finally {
                       setBusy(false);
                     }
@@ -2100,15 +2201,141 @@ export function InlineDecisionCards({
         </section>
       )}
 
-      {/* 3F. V1c Human Promotion Decision Gate (P1-5) */}
+      {/* 3E-2. N9 -> N7 Human Question Refinement Gate (R8-P1-3) */}
+      {activeGate.gate_kind === 'n9_refine_question' && (
+        <section className="pw-decision-surface" aria-label="问题契约人工修订（N9→N7）">
+          <div className="pw-decision-head">
+            <div>
+              <h4 className="pw-decision-title">问题契约人工修订（N9→N7）</h4>
+              <p className="pw-decision-sub">{activeGate.summary}</p>
+            </div>
+            <span className="pw-status-chip warm">待人工修订</span>
+          </div>
+
+          <div className="pw-decision-section">
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="n9-refinement-rationale">
+                修订说明（必填）
+              </label>
+              <textarea
+                id="n9-refinement-rationale"
+                className="pw-textarea"
+                rows={2}
+                placeholder="请说明为何按 N9 价值处置意见调整问题契约..."
+                value={decisionRationale}
+                onChange={(e) => setDecisionRationale(e.target.value)}
+              />
+            </div>
+
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="n9-refine-main-question">
+                修订主问题（选填）
+              </label>
+              <textarea
+                id="n9-refine-main-question"
+                className="pw-textarea"
+                rows={2}
+                placeholder="如需调整主研究问题，请填写更新后的问题表述"
+                value={n9RefineMainQuestion}
+                onChange={(e) => setN9RefineMainQuestion(e.target.value)}
+              />
+            </div>
+
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="n9-refine-expected-claim">
+                修订预期主张（选填）
+              </label>
+              <textarea
+                id="n9-refine-expected-claim"
+                className="pw-textarea"
+                rows={2}
+                placeholder="如需收敛预期主张，请填写更新后的主张表述"
+                value={n9RefineExpectedClaim}
+                onChange={(e) => setN9RefineExpectedClaim(e.target.value)}
+              />
+            </div>
+
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="n9-refine-eval-setting">
+                修订评测设置（选填）
+              </label>
+              <input
+                id="n9-refine-eval-setting"
+                className="pw-input"
+                type="text"
+                placeholder="例如：固定覆盖率下的受控对照评测"
+                value={n9RefineEvalSetting}
+                onChange={(e) => setN9RefineEvalSetting(e.target.value)}
+              />
+            </div>
+
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="n9-refine-metrics">
+                修订指标列表（每行或逗号分隔，选填）
+              </label>
+              <textarea
+                id="n9-refine-metrics"
+                className="pw-textarea"
+                rows={2}
+                placeholder="每行一项评测指标"
+                value={n9RefineMetricsText}
+                onChange={(e) => setN9RefineMetricsText(e.target.value)}
+              />
+            </div>
+
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="n9-refine-baselines">
+                修订基线列表（每行或逗号分隔，选填）
+              </label>
+              <textarea
+                id="n9-refine-baselines"
+                className="pw-textarea"
+                rows={2}
+                placeholder="每行一项对照基线"
+                value={n9RefineBaselinesText}
+                onChange={(e) => setN9RefineBaselinesText(e.target.value)}
+              />
+            </div>
+
+            <div className="pw-field">
+              <label className="pw-field-label" htmlFor="n9-refine-risk-notes">
+                补充风险说明（每行或逗号分隔，选填）
+              </label>
+              <textarea
+                id="n9-refine-risk-notes"
+                className="pw-textarea"
+                rows={2}
+                placeholder="每行一条补充风险或边界备注"
+                value={n9RefineRiskNotesText}
+                onChange={(e) => setN9RefineRiskNotesText(e.target.value)}
+              />
+            </div>
+
+            <div className="pw-action-row">
+              <button
+                type="button"
+                className="pw-btn primary"
+                disabled={actionsDisabled}
+                onClick={() => void handleSubmitN9Refinement()}
+              >
+                提交人工修订至 N7
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* 3F. V1c Human Promotion Decision Gate (P1-5 + R8-P2-2 retryable bridge publish) */}
       {activeGate.gate_kind === 'promotion' && (
         <section className="pw-decision-surface" aria-label="立项晋升决定">
           <div className="pw-decision-head">
             <div>
-              <h4 className="pw-decision-title">立项晋升决定</h4>
+              <h4 className="pw-decision-title">
+                {activeGate.existing_promotion_decision_id ? '完成立项桥接发布' : '立项晋升决定'}
+              </h4>
               <p className="pw-decision-sub">
                 {activeGate.summary}
-                {promotionGateCheck && (
+                {promotionGateCheck && !activeGate.existing_promotion_decision_id && (
                   <>
                     {' '}门控结论：<strong>{promotionGateCheck.disposition}</strong>
                     （{promotionGateCheck.promote_allowed ? '允许立项晋升' : '当前存在门控阻断，仅允许非晋升处置'}）
@@ -2116,12 +2343,37 @@ export function InlineDecisionCards({
                 )}
               </p>
             </div>
-            <span className={`pw-status-chip ${promoteAllowed ? 'warm' : 'rejected'}`}>
-              {promoteAllowed ? '待立项决定' : '门控受阻'}
+            <span
+              className={`pw-status-chip ${
+                activeGate.existing_promotion_decision_id || promoteAllowed ? 'warm' : 'rejected'
+              }`}
+            >
+              {activeGate.existing_promotion_decision_id
+                ? '待发布桥接'
+                : promoteAllowed
+                  ? '待立项决定'
+                  : '门控受阻'}
             </span>
           </div>
 
-          <div className="pw-decision-section">
+          {activeGate.existing_promotion_decision_id ? (
+            <div className="pw-decision-section">
+              <div className="pw-decision-callout warm">
+                立项晋升决定已持久化，当前工作区尚未完成晋升桥接发布与原地绑定。点击下方按钮可幂等发布或复查既有桥接并绑定到当前工作区。
+              </div>
+              <div className="pw-action-row">
+                <button
+                  type="button"
+                  className="pw-btn primary"
+                  disabled={actionsDisabled}
+                  onClick={() => void handleRetryPublishPromotionBridge()}
+                >
+                  发布晋升桥接并绑定工作区
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="pw-decision-section">
             {loadingPacket && <div className="pw-decision-sub">正在载入立项门控检查结果...</div>}
 
             {promotionGateCheck && promotionGateCheck.blockers.length > 0 && (
@@ -2251,6 +2503,7 @@ export function InlineDecisionCards({
               </button>
             </div>
           </div>
+          )}
         </section>
       )}
     </>

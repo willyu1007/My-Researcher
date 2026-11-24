@@ -277,10 +277,34 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
 
   async upsertContentAsset(
     record: LiteratureContentAssetRecord,
-    options?: { advanceRegistrationSeq?: boolean },
-  ): Promise<{ record: LiteratureContentAssetRecord; created: boolean }> {
+    options?: {
+      advanceRegistrationSeq?: boolean;
+      expectedGeneration?: { registrationSeq: string | null; checksum: string };
+    },
+  ): Promise<{ record: LiteratureContentAssetRecord; created: boolean; rejectedStaleGeneration?: boolean }> {
     const key = this.contentAssetPathKey(record.literatureId, record.localPath);
     const existingId = this.contentAssetByLiteraturePath.get(key);
+    if (options?.expectedGeneration) {
+      const existing = existingId ? this.contentAssets.get(existingId) : undefined;
+      if (
+        !existing
+        || (existing.registrationSeq ?? null) !== options.expectedGeneration.registrationSeq
+        || existing.checksum !== options.expectedGeneration.checksum
+      ) {
+        return {
+          record: existing ?? record,
+          created: false,
+          rejectedStaleGeneration: true,
+        };
+      }
+      const next: LiteratureContentAssetRecord = {
+        ...existing,
+        status: record.status,
+        updatedAt: record.updatedAt,
+      };
+      this.contentAssets.set(existing.id, next);
+      return { record: next, created: false };
+    }
     if (existingId) {
       const existing = this.contentAssets.get(existingId);
       if (!existing) {
@@ -514,7 +538,18 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
 
   async upsertFulltextExtractionBundle(
     bundle: LiteratureFulltextExtractionBundle,
+    options?: { expectedGeneration?: { registrationSeq: string | null; checksum: string } },
   ): Promise<LiteratureFulltextExtractionBundle> {
+    if (options?.expectedGeneration) {
+      const asset = this.contentAssets.get(bundle.document.sourceAssetId);
+      if (
+        !asset
+        || (asset.registrationSeq ?? null) !== options.expectedGeneration.registrationSeq
+        || asset.checksum !== options.expectedGeneration.checksum
+      ) {
+        throw new Error('STALE_CONTENT_ASSET_GENERATION');
+      }
+    }
     const existingId = this.fulltextDocumentBySourceAsset.get(bundle.document.sourceAssetId);
     const document = existingId
       ? {

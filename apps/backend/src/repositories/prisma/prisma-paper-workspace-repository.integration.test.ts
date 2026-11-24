@@ -493,6 +493,63 @@ describe(
       ).record;
       assert.equal(a1WorkerAfterReattach.registrationSeq, a1Reattached.registrationSeq);
 
+      // R8-P2-1: Worker status update and extraction bundle write from a superseded PDF generation
+      // (a1's old registrationSeq) are rejected without clobbering a1Reattached.
+      const staleWorkerRes = await contentStore.upsertContentAsset(
+        {
+          ...a1,
+          checksum: 'stale_sha_should_not_overwrite',
+          byteSize: 1,
+          status: 'failed',
+          metadata: { stale: true },
+          updatedAt: '2099-01-03T00:00:00.000Z',
+        },
+        {
+          expectedGeneration: {
+            registrationSeq: a1.registrationSeq ?? null,
+            checksum: a1.checksum,
+          },
+        },
+      );
+      assert.equal(staleWorkerRes.rejectedStaleGeneration, true);
+      const a1AfterStaleWorker = await contentStore.findContentAssetById(a1Reattached.id);
+      assert.equal(a1AfterStaleWorker?.checksum, a1Reattached.checksum);
+      assert.equal(a1AfterStaleWorker?.byteSize, a1Reattached.byteSize);
+      assert.equal(a1AfterStaleWorker?.status, 'ready');
+      await assert.rejects(
+        () =>
+          contentStore.upsertFulltextExtractionBundle(
+            {
+              document: {
+                id: `doc_stale_${suffix}`,
+                literatureId: litId,
+                sourceAssetId: a1.id,
+                normalizedText: 'stale',
+                normalizedTextPath: null,
+                normalizedTextChecksum: 'stale_chk',
+                parserName: 'grobid',
+                parserVersion: '0.8',
+                parserArtifactPath: null,
+                parserArtifactMimeType: null,
+                status: 'READY',
+                diagnostics: [],
+                createdAt: nowIso,
+                updatedAt: nowIso,
+              },
+              sections: [],
+              paragraphs: [],
+              anchors: [],
+            },
+            {
+              expectedGeneration: {
+                registrationSeq: a1.registrationSeq ?? null,
+                checksum: a1.checksum,
+              },
+            },
+          ),
+        /STALE_CONTENT_ASSET_GENERATION/,
+      );
+
       // R2-P1-1: Array-form batch prisma.$transaction([...]) succeeds when writer epoch matches
       const batchOkId = `tc_batch_ok_${suffix}`;
       const [batchCreated, batchCount] = await prisma.$transaction([

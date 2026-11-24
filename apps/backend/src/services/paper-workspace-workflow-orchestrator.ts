@@ -731,9 +731,14 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     }
 
     // 4g. Generate NeedCandidate batch after evidence_landscape human review advances
-    const needCandidates = await this.deps.needValidationRepo
+    // R8-P1-4: Scope both need generation and adjudication strictly to the CURRENT evidence map
+    // so retired map candidates/adjudications never block or hijack a replacement evidence map!
+    const allNeedCandidates = await this.deps.needValidationRepo
       .listNeedCandidatesByTitleCardId(titleCardId)
       .catch(() => []);
+    const needCandidates = allNeedCandidates.filter(
+      (candidate) => candidate.evidence_map_ref?.ref_id === currentEvidenceMap.evidence_map_id,
+    );
     if (needCandidates.length === 0) {
       return {
         workflow_run_id: `v1a_need:${currentEvidenceMap.evidence_map_id}`,
@@ -752,9 +757,13 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     }
 
     // 4h. Validate Need Adjudication (opens gap_selection human checkpoint)
-    const adjudications = await this.deps.needValidationRepo
+    const currentCandidateIds = new Set(needCandidates.map((c) => c.need_candidate_id));
+    const allAdjudications = await this.deps.needValidationRepo
       .listAdjudicationResultsByTitleCardId(titleCardId)
       .catch(() => []);
+    const adjudications = allAdjudications.filter(
+      (adj) => currentCandidateIds.has(adj.need_candidate_id),
+    );
     if (adjudications.length === 0) {
       const latestCandidate = needCandidates[0]!;
       return {
@@ -1324,10 +1333,24 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     }
 
     if (target === 'topic-selection.v1a.validate-need-adjudication.v1') {
-      const candidates = await this.deps.needValidationRepo.listNeedCandidatesByTitleCardId(titleCardId);
+      const [maps, allCandidates] = await Promise.all([
+        this.deps.evidenceMapRepo.listEvidenceMapsByTitleCardId(titleCardId),
+        this.deps.needValidationRepo.listNeedCandidatesByTitleCardId(titleCardId),
+      ]);
+      const currentMap = maps.find((m) => m.status === 'ready' && m.freshness_status === 'current');
+      if (!currentMap) {
+        throw new AppError(409, 'PROPOSAL_STALE', 'No current ready EvidenceMap found for need adjudication.');
+      }
+      const candidates = allCandidates.filter(
+        (candidate) => candidate.evidence_map_ref?.ref_id === currentMap.evidence_map_id,
+      );
       const latestCandidate = candidates[0];
       if (!latestCandidate) {
-        throw new AppError(409, 'PROPOSAL_STALE', 'No NeedCandidate available for adjudication.');
+        throw new AppError(
+          409,
+          'PROPOSAL_STALE',
+          'No NeedCandidate bound to the current EvidenceMap is available for adjudication.',
+        );
       }
       const currentHash = sha256Text(
         stableStringify({

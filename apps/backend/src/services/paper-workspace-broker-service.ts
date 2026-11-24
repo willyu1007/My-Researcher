@@ -88,7 +88,14 @@ export interface PaperWorkspaceBrokerDeps {
     },
     requestedRunId: string | null,
   ) => Promise<ResolvedWorkflowAdvanceTarget | null>;
-  rematerializeN7Checkpoint?: (titleCardId: string) => Promise<Record<string, unknown>>;
+  rematerializeN7Checkpoint?: (
+    workspace: PaperWorkspaceRecord,
+    input: {
+      expected_checkpoint_id: string;
+      expected_target_snapshot_hash?: string | null;
+      expected_workflow_run_id?: string | null;
+    },
+  ) => Promise<Record<string, unknown>>;
   reconcileNativeCodexClaim?: (
     claimArtifactId: string,
     input: { disposition: NativeCodexClaimDisposition; rationale: string },
@@ -255,43 +262,9 @@ export class PaperWorkspaceBrokerService {
     const userMessageId = `pwm_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
     // Atomic occupancy claim inside the repository (FOR UPDATE in Prisma, synchronous check in Memory)
-    const run = await this.deps.workspaceRepo.createOperatorRun({
-      id: runId,
-      workspace_id: workspaceId,
-      thread_id: threadId,
-      origin_channel: context.originChannel,
-      provider,
-      title_card_id: workspace.title_card_id,
-      accepted_bridge_id: workspace.accepted_bridge_id,
-      paper_project_id: workspace.paper_project_id,
-      implementation_project_id: workspace.implementation_project_id,
-      originating_workflow_run_id: workspace.adopted_waiting_workflow_run_id,
-      run_status: 'running',
-      now,
-    });
-
-    await this.emitAndPersistEvent({
-      thread_id: threadId,
-      operator_run_id: runId,
-      event_type: 'user_message_committed',
-      payload: {
-        message_id: userMessageId,
-        content_markdown: content,
-        origin_channel: context.originChannel,
-        autonomy_mode: effectiveMode,
-      },
-      materialize: {
-        message: {
-          id: userMessageId,
-          operator_run_id: runId,
-          role: 'user',
-          content_markdown: content,
-        },
-        thread_status: 'running',
-      },
-      now,
-    });
-
+    // R8-P1-1: Register abortController and settlementPromise BEFORE createOperatorRun exposes
+    // the active run so any concurrent interruptThread arriving during initial message persistence
+    // sees the live controller + settlement handle and prevents adapter.runTurn from executing.
     const abortController = new AbortController();
     this.runningTurns.set(runId, abortController);
     let resolveSettlement: (() => void) | null = null;
@@ -302,12 +275,59 @@ export class PaperWorkspaceBrokerService {
     const traceSteps: PaperWorkspaceOrchestratorTraceStep[] = [];
     let accumulatedText = '';
     let createdProposalId: string | null = null;
+    let runCreated = false;
 
     try {
+      const run = await this.deps.workspaceRepo.createOperatorRun({
+        id: runId,
+        workspace_id: workspaceId,
+        thread_id: threadId,
+        origin_channel: context.originChannel,
+        provider,
+        title_card_id: workspace.title_card_id,
+        accepted_bridge_id: workspace.accepted_bridge_id,
+        paper_project_id: workspace.paper_project_id,
+        implementation_project_id: workspace.implementation_project_id,
+        originating_workflow_run_id: workspace.adopted_waiting_workflow_run_id,
+        run_status: 'running',
+        now,
+      });
+      runCreated = true;
+
+      await this.emitAndPersistEvent({
+        thread_id: threadId,
+        operator_run_id: runId,
+        event_type: 'user_message_committed',
+        payload: {
+          message_id: userMessageId,
+          content_markdown: content,
+          origin_channel: context.originChannel,
+          autonomy_mode: effectiveMode,
+        },
+        materialize: {
+          message: {
+            id: userMessageId,
+            operator_run_id: runId,
+            role: 'user',
+            content_markdown: content,
+          },
+          thread_status: 'running',
+        },
+        now,
+      });
+
+      if (abortController.signal.aborted) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Operator turn was interrupted before execution started.');
+      }
+
       const [projection, threadMessages] = await Promise.all([
         this.deps.projectionService.projectWorkspace(workspace),
         this.deps.workspaceRepo.listMessagesByThread(threadId),
       ]);
+
+      if (abortController.signal.aborted) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Operator turn was interrupted before adapter invocation.');
+      }
       // Supply bounded prior conversation history (excluding the just-persisted current user message)
       const MAX_HISTORY_MESSAGES = 20;
       const MAX_HISTORY_CHARS = 12_000;
@@ -508,6 +528,9 @@ export class PaperWorkspaceBrokerService {
         clamped_autonomy_mode: effectiveMode,
       };
     } catch (error) {
+      if (!runCreated) {
+        throw error;
+      }
       const failedAt = this.now();
       const isCancelled = abortController.signal.aborted;
       const errCode = error instanceof AppError ? error.errorCode : 'OPERATOR_TURN_FAILED';
@@ -1603,13 +1626,27 @@ export class PaperWorkspaceBrokerService {
     return this.deps.reconcileNativeCodexClaim(claimArtifactId, input);
   }
 
-  async rematerializeN7Checkpoint(workspaceId: string): Promise<Record<string, unknown>> {
+  async rematerializeN7Checkpoint(
+    workspaceId: string,
+    input: {
+      expected_checkpoint_id: string;
+      expected_target_snapshot_hash?: string | null;
+      expected_workflow_run_id?: string | null;
+    },
+  ): Promise<Record<string, unknown>> {
     const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
     if (!workspace || !workspace.title_card_id) {
       throw new AppError(
         404,
         'NOT_FOUND',
         `Workspace "${workspaceId}" not found or has no bound title_card_id.`,
+      );
+    }
+    if (!input.expected_checkpoint_id || !input.expected_checkpoint_id.trim()) {
+      throw new AppError(
+        400,
+        'INVALID_PAYLOAD',
+        'expected_checkpoint_id is required to compare-and-swap the N7 checkpoint.',
       );
     }
     if (!this.deps.rematerializeN7Checkpoint) {
@@ -1619,7 +1656,11 @@ export class PaperWorkspaceBrokerService {
         'N7 checkpoint rematerialization handler is not wired.',
       );
     }
-    return this.deps.rematerializeN7Checkpoint(workspace.title_card_id);
+    return this.deps.rematerializeN7Checkpoint(workspace, {
+      expected_checkpoint_id: input.expected_checkpoint_id.trim(),
+      expected_target_snapshot_hash: input.expected_target_snapshot_hash?.trim() || null,
+      expected_workflow_run_id: input.expected_workflow_run_id?.trim() || null,
+    });
   }
 
   /**

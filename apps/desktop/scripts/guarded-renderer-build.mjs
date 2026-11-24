@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import Module from 'node:module';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { MessageChannel } from 'node:worker_threads';
 import {
   assertPathNotN7ProtectedSync,
   assertPathOutsideStaticRoots,
@@ -364,7 +365,10 @@ async function main() {
     };
   }
 
-  // 3. Install ESM/CJS single-handle load hook before dynamically importing vite & plugins
+  // 3. Install ESM/CJS single-handle load hook before dynamically importing vite & plugins.
+  // R8-P1-5: Require an active ESM load guard (Module.registerHooks on Node >= 22.15/23.5+,
+  // or Module.register + MessageChannel on Node >= 20.12); fail closed if neither exists!
+  let flushRegisteredLoaderIdentities = null;
   if (typeof Module.registerHooks === 'function') {
     Module.registerHooks({
       load(url, context, nextLoad) {
@@ -394,6 +398,47 @@ async function main() {
         return nextLoad(url, context);
       },
     });
+  } else if (typeof Module.register === 'function') {
+    const loaderHookPath = path.join(__dirname, 'n7-esm-loader-hook.mjs');
+    readVerifiedBuildInputSync(loaderHookPath);
+    const { port1, port2 } = new MessageChannel();
+    port1.unref();
+    Module.register(pathToFileURL(loaderHookPath).href, {
+      parentURL: import.meta.url,
+      data: {
+        port: port2,
+        repoRoot,
+        runtimeDir,
+        canonicalSnapshotDir,
+        allowedSourceRoots: ALLOWED_SOURCE_ROOTS,
+      },
+      transferList: [port2],
+    });
+    flushRegisteredLoaderIdentities = () =>
+      new Promise((resolve, reject) => {
+        const timer = setTimeout(
+          () => reject(new Error('Timed out flushing N7 ESM loader identities.')),
+          5000,
+        );
+        port1.once('message', (msg) => {
+          clearTimeout(timer);
+          if (msg && msg.type === 'flushed' && Array.isArray(msg.identities)) {
+            for (const entry of msg.identities) {
+              if (entry && typeof entry.canonicalPath === 'string' && typeof entry.fileId === 'string') {
+                buildInputIdentities.set(entry.canonicalPath, entry);
+              }
+            }
+          }
+          port1.close();
+          resolve();
+        });
+        port1.postMessage({ type: 'flush' });
+      });
+  } else {
+    throw new N7ProtectedAccessError(
+      'N7_BUILD_UNGUARDED_OPEN_REJECTED',
+      `Node runtime ${process.version} provides neither Module.registerHooks nor Module.register; refusing unguarded renderer build (Node >= 20.12 required).`,
+    );
   }
 
   // 4. Route process-level fs.readFileSync / fs.readFile / fsp.readFile through single-handle N7 guard
@@ -620,6 +665,10 @@ async function main() {
       assetsInlineLimit: 0,
     },
   });
+
+  if (flushRegisteredLoaderIdentities) {
+    await flushRegisteredLoaderIdentities();
+  }
 
   const files = await listSnapshotFiles(snapshotDir);
   const metaPayload = {

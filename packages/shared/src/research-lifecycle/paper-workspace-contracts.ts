@@ -309,12 +309,14 @@ export interface PaperWorkspaceActiveGateSummary {
     | 'n2_constraints'
     | 'n5_slice_selection'
     | 'n7_question_contract'
+    | 'n9_refine_question'
     | 'promotion'
     | 'pi_handoff_pending'
     | 'ambiguous_command_reconcile'
     | 'none';
   label: string;
   checkpoint_id: string | null;
+  checkpoint_snapshot_hash?: string | null;
   workflow_run_id: string | null;
   option_set_id: string | null;
   intake_snapshot_id?: string | null;
@@ -322,6 +324,8 @@ export interface PaperWorkspaceActiveGateSummary {
   promotion_input_snapshot_id?: string | null;
   promotion_input_snapshot_hash?: string | null;
   promotion_gate_disposition?: string | null;
+  existing_promotion_decision_id?: string | null;
+  n9_refinement_reason?: string | null;
   gap_input_snapshot_id?: string | null;
   gap_arena_advisory_snapshot_hash?: string | null;
   gap_selection_candidates?: PaperWorkspaceGapCandidateSummary[];

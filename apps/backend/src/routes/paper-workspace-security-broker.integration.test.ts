@@ -30,6 +30,8 @@ import { PaperWorkspaceBrokerService } from '../services/paper-workspace-broker-
 import { InMemoryPaperWorkspaceRepository } from '../repositories/in-memory-paper-workspace-repository.js';
 import { InMemoryLiteratureRepository } from '../repositories/in-memory-literature-repository.js';
 import { InMemoryTopicSelectionControlPlaneRepository } from '../repositories/in-memory-topic-selection-control-plane-repository.js';
+import { InMemoryTopicSelectionResearchCheckpointRepository } from '../repositories/in-memory-topic-selection-research-checkpoint-repository.js';
+import { TopicSelectionResearchCheckpointCurrentConflictError } from '../repositories/topic-selection-research-checkpoint.repository.js';
 import { LiteratureFlowArtifactRuntime } from '../services/literature-flow/literature-flow-artifact-runtime.js';
 import { LiteratureGrobidFulltextParser } from '../services/literature-flow/literature-grobid-fulltext-parser.js';
 import { LiteratureAbstractReadinessService } from '../services/literature-abstract-readiness-service.js';
@@ -4075,5 +4077,486 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     assert.equal(retry2Executed, 1);
     assert.equal(retry2Outcome.status, 'succeeded');
     assert.equal(retry2Outcome.thread_id, 'thread_retry_2');
+  });
+
+  it('enforces Round-8 remediations: pre-run Stop cancellation registration, N7 checkpoint CAS, N9->N7 refinement gate projection, current-EvidenceMap need/adjudication scoping, stale PDF worker generation rejection, retryable promotion bridge projection, immutable accepted_bridge_id, and canonical v1a startup recovery', async () => {
+    const root = await makeTempDir('t158-r8-');
+    const now = new Date().toISOString();
+
+    // 1. R8-P1-1: Stop arriving during initial user_message_committed persistence confirms stop and NEVER calls adapter.runTurn
+    const stopBaseRepo = new InMemoryPaperWorkspaceRepository();
+    let releaseMessageCommit!: () => void;
+    let notifyMessageCommitStarted!: () => void;
+    const messageCommitStarted = new Promise<void>((resolve) => {
+      notifyMessageCommitStarted = resolve;
+    });
+    const messageCommitGate = new Promise<void>((resolve) => {
+      releaseMessageCommit = resolve;
+    });
+    const origAppend = stopBaseRepo.appendThreadEvent.bind(stopBaseRepo);
+    stopBaseRepo.appendThreadEvent = async (input) => {
+      if (input.event_type === 'user_message_committed') {
+        notifyMessageCommitStarted();
+        await messageCommitGate;
+      }
+      return origAppend(input);
+    };
+    const stopWs = await stopBaseRepo.createWorkspace({
+      id: 'pw_r8_stop',
+      display_title: 'Pre-Run Stop Race Paper',
+      workspace_dir: path.join(root, 'paper-r8-stop'),
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r8_stop',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const stopThread = await stopBaseRepo.createThread({
+      id: 'pwth_r8_stop',
+      workspace_id: stopWs.id,
+      title: '主线程',
+      provider: 'codex',
+      autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    let adapterInvokedAfterStop = 0;
+    const stopBroker = new PaperWorkspaceBrokerService({
+      workspaceRepo: stopBaseRepo,
+      projectionService: new PaperWorkspaceProjectionService({ workspaceRepo: stopBaseRepo }),
+      adapterRegistry: new OperatorAdapterRegistry([
+        {
+          provider: 'codex',
+          runTurn: async () => {
+            adapterInvokedAfterStop += 1;
+            return {
+              assistant_markdown: 'should never run',
+              provider_thread_id: null,
+              provider_turn_id: null,
+              pending_proposal_id: null,
+              waiting_human: false,
+            };
+          },
+          interruptTurn: async () => {},
+        },
+      ]),
+    });
+    const turnPromise = stopBroker
+      .startTurn(
+        stopWs.id,
+        stopThread.id,
+        { content_markdown: '开始分析' },
+        { originChannel: 'desktop_privileged' },
+      )
+      .catch((err: unknown) => err);
+    await messageCommitStarted;
+    const interruptPromise = stopBroker.interruptThread(stopWs.id, stopThread.id, {
+      originChannel: 'desktop_privileged',
+    });
+    // Release message persistence AFTER interrupt has already signaled abort
+    releaseMessageCommit();
+    const [interruptRes, turnOutcome] = await Promise.all([interruptPromise, turnPromise]);
+    assert.equal(interruptRes.stop_confirmed, true);
+    assert.equal(
+      adapterInvokedAfterStop,
+      0,
+      'adapter.runTurn MUST NEVER execute when Stop arrived while user_message_committed was persisting',
+    );
+    assert.ok(turnOutcome instanceof Error);
+
+    // 2. R8-P1-2: replaceCurrentCheckpoint enforces expected_current_* CAS atomically
+    const ckRepo = new InMemoryTopicSelectionResearchCheckpointRepository();
+    const mkCk = (id: string, hash: string, key: string, status: 'pending' | 'decided' = 'pending') => ({
+      research_checkpoint_id: id,
+      checkpoint_key: key,
+      current_checkpoint_key: 'tc_r8_cas:question_contract',
+      workspace_id: null,
+      title_card_id: 'tc_r8_cas',
+      checkpoint_kind: 'question_contract' as const,
+      contract_version: 'v1' as const,
+      provenance_class: 'native' as const,
+      policy_version_id: 'v1',
+      target_ref: { ref_type: 'topic_question_contract', ref_id: 'tqc_1', title_card_id: 'tc_r8_cas', version_id: null },
+      target_snapshot_hash: hash,
+      packet_hash: hash,
+      input_snapshot_id: `is_${id}`,
+      source_refs: [],
+      allowed_actions: ['advance' as const],
+      required_action_refs: [],
+      decision_authority_ref: null,
+      status,
+      supersedes_checkpoint_id: null,
+      superseded_by_checkpoint_id: null,
+      created_at: now,
+      updated_at: now,
+      decided_at: status === 'decided' ? now : null,
+      superseded_at: null,
+    });
+    const ck1 = await ckRepo.replaceCurrentCheckpoint(mkCk('rc_old', 'a'.repeat(64), 'key_old'));
+    // Wrong expected checkpoint ID -> conflict
+    await assert.rejects(
+      () =>
+        ckRepo.replaceCurrentCheckpoint(mkCk('rc_new_1', 'b'.repeat(64), 'key_new_1'), {
+          expected_current_checkpoint_id: 'rc_wrong',
+          expected_current_status: 'pending',
+        }),
+      (err: unknown) => err instanceof TopicSelectionResearchCheckpointCurrentConflictError,
+    );
+    // Wrong expected hash -> conflict
+    await assert.rejects(
+      () =>
+        ckRepo.replaceCurrentCheckpoint(mkCk('rc_new_2', 'b'.repeat(64), 'key_new_2'), {
+          expected_current_checkpoint_id: ck1.research_checkpoint_id,
+          expected_current_target_snapshot_hash: 'f'.repeat(64),
+          expected_current_status: 'pending',
+        }),
+      (err: unknown) => err instanceof TopicSelectionResearchCheckpointCurrentConflictError,
+    );
+    // Exact matching CAS -> succeeds and supersedes ck1
+    const ck2 = await ckRepo.replaceCurrentCheckpoint(mkCk('rc_new_ok', 'c'.repeat(64), 'key_new_ok'), {
+      expected_current_checkpoint_id: ck1.research_checkpoint_id,
+      expected_current_target_snapshot_hash: ck1.target_snapshot_hash,
+      expected_current_status: 'pending',
+    });
+    assert.equal(ck2.research_checkpoint_id, 'rc_new_ok');
+    assert.equal((await ckRepo.findCheckpointById('rc_old'))?.status, 'superseded');
+    // Second stale CAS targeting ck1 now fails cleanly (never returns ck2 as false replay!)
+    await assert.rejects(
+      () =>
+        ckRepo.replaceCurrentCheckpoint(mkCk('rc_new_dup', 'c'.repeat(64), 'key_new_ok'), {
+          expected_current_checkpoint_id: ck1.research_checkpoint_id,
+          expected_current_target_snapshot_hash: ck1.target_snapshot_hash,
+          expected_current_status: 'pending',
+        }),
+      (err: unknown) => err instanceof TopicSelectionResearchCheckpointCurrentConflictError,
+    );
+
+    // 3. R8-P1-3: Projection surfaces n9_refine_question gate when a v1b run halts at N9 refine_question loopback to N7
+    const n9ProjRepo = new InMemoryPaperWorkspaceRepository();
+    const n9Ws = await n9ProjRepo.createWorkspace({
+      id: 'pw_r8_n9',
+      display_title: 'N9 Refine Paper',
+      workspace_dir: path.join(root, 'paper-r8-n9'),
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r8_n9',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const n9ProjService = new PaperWorkspaceProjectionService({
+      workspaceRepo: n9ProjRepo,
+      v1bIntakeRepo: {
+        listIntakeSnapshotsByTitleCardId: async () => [
+          { v1b_intake_snapshot_id: 'snap_n9', v1b_input_bundle_id: 'b_n9', workflow_run_id: 'wf_n9_refine' },
+        ],
+        listResearchConstraintProfilesByBundleId: async () => [
+          { research_constraint_profile_id: 'rcp_n9', profile_version: 'v1' },
+        ],
+        findReadinessAssessmentBySnapshotAndProfile: async () => ({ readiness_id: 'rd_1' }),
+      } as never,
+      v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+      v1bRunCoordinator: {
+        getRunState: async () => ({ workflow_run_id: 'wf_n9_refine', title_card_id: 'tc_r8_n9', nodes: [] }) as never,
+        inspectPendingHalt: () => ({
+          node_id: 'topic-selection.v1b.decide-value-disposition.v1',
+          reason: 'harness_loopback',
+          loopback_target_node_id: 'topic-selection.v1b.materialize-topic-question-contract.v1',
+          message: 'N9 requested human question refinement',
+        }) as never,
+      },
+    });
+    const n9Proj = await n9ProjService.projectWorkspace(n9Ws);
+    assert.equal(n9Proj.active_gate.gate_kind, 'n9_refine_question');
+    assert.equal(n9Proj.active_gate.workflow_run_id, 'wf_n9_refine');
+
+    // 4. R8-P1-4: Replacement EvidenceMap scopes need candidate generation & adjudication to CURRENT map only
+    const emWs = await n9ProjRepo.createWorkspace({
+      id: 'pw_r8_em',
+      display_title: 'Replacement EvidenceMap Paper',
+      workspace_dir: path.join(root, 'paper-r8-em'),
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r8_em',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const makeEmOrch = (candidatesForNewMap: Array<{ need_candidate_id: string; evidence_map_ref: { ref_id: string } }>) =>
+      new PaperWorkspaceWorkflowOrchestratorService({
+        workspaceRepo: n9ProjRepo,
+        titleCardService: {
+          getEvidenceBasket: async () => ({ items: [{ literature_id: 'lit_1' }] }),
+        } as never,
+        searchResourceRepo: {
+          listTopicSeedsByTitleCardId: async () => [{ topic_seed_id: 'ts_1' }],
+          listSearchPlansByTitleCardId: async () => [{ search_plan_id: 'sp_1' }],
+          findSearchRunBySearchPlanId: async () => ({ search_run_id: 'sr_1' }),
+        } as never,
+        searchResourceService: {} as never,
+        evidenceMapRepo: {
+          listEvidenceMapsByTitleCardId: async () => [
+            { evidence_map_id: 'em_new', status: 'ready', freshness_status: 'current' },
+            { evidence_map_id: 'em_old', status: 'ready', freshness_status: 'retired' },
+          ],
+          listEvidenceStrengthAssessmentsByEvidenceMapId: async () => [
+            { evidence_strength_assessment_id: 'esa_new' },
+          ],
+        } as never,
+        evidenceMapService: {} as never,
+        needValidationRepo: {
+          listValidatedNeedsByTitleCardId: async () => [],
+          listNeedCandidatesByTitleCardId: async () => [
+            ...candidatesForNewMap,
+            { need_candidate_id: 'cand_old', evidence_map_ref: { ref_id: 'em_old' } },
+          ],
+          listAdjudicationResultsByTitleCardId: async () => [
+            { adjudication_result_id: 'adj_old', need_candidate_id: 'cand_old' },
+          ],
+        } as never,
+        needValidationService: {} as never,
+        checkpointRepo: {
+          listCheckpointsByTitleCardId: async () => [],
+          findCurrentCheckpoint: async () => ({ status: 'decided' }),
+        } as never,
+        v1aHarnessService: {} as never,
+        v1bIntakeRepo: { listIntakeSnapshotsByTitleCardId: async () => [] } as never,
+        v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+        v1bTopicPackageRepo: { listPackagesByTitleCardId: async () => [] } as never,
+        v1bRunCoordinator: {} as never,
+        v1cPromotionInputRepo: {} as never,
+        v1cPromotionInputService: {} as never,
+        v1cPromotionGateRepo: { listGateChecksByTitleCardId: async () => [] } as never,
+        v1cPromotionGateService: {} as never,
+        v1cBoundedDebateCoordinator: {} as never,
+      });
+    const nextForNewMap = await makeEmOrch([]).resolveWorkflowAdvanceTarget(emWs, null);
+    assert.ok(nextForNewMap);
+    assert.equal(nextForNewMap.expected_target_node_id, 'topic-selection.v1a.generate-need-candidate.v1');
+    assert.equal(nextForNewMap.workflow_run_id, 'v1a_need:em_new');
+
+    const nextAdjForNewMap = await makeEmOrch([
+      { need_candidate_id: 'cand_new', evidence_map_ref: { ref_id: 'em_new' } },
+    ]).resolveWorkflowAdvanceTarget(emWs, null);
+    assert.ok(nextAdjForNewMap);
+    assert.equal(nextAdjForNewMap.expected_target_node_id, 'topic-selection.v1a.validate-need-adjudication.v1');
+    assert.equal(nextAdjForNewMap.workflow_run_id, 'v1a_adj:cand_new');
+
+    // 5. R8-P2-1: Worker status & extraction bundle writes from superseded PDF generation are rejected without clobbering
+    const litR8Repo = new InMemoryLiteratureRepository();
+    const pdfPath = path.join(root, 'replaceable.pdf');
+    const gen1 = (
+      await litR8Repo.upsertContentAsset(
+        {
+          id: 'ast_r8_1',
+          literatureId: 'lit_r8_1',
+          assetKind: 'raw_fulltext',
+          sourceKind: 'local_path',
+          localPath: pdfPath,
+          checksum: 'sha_old_pdf',
+          mimeType: 'application/pdf',
+          byteSize: 100,
+          rightsClass: 'OA',
+          status: 'registered',
+          metadata: { tag: 'old' },
+          createdAt: now,
+          updatedAt: now,
+        },
+        { advanceRegistrationSeq: true },
+      )
+    ).record;
+    // User replaces PDF at the SAME path while worker is still parsing gen1
+    const gen2 = (
+      await litR8Repo.upsertContentAsset(
+        {
+          ...gen1,
+          checksum: 'sha_new_pdf',
+          byteSize: 999,
+          metadata: { tag: 'new' },
+          status: 'registered',
+          updatedAt: now,
+        },
+        { advanceRegistrationSeq: true },
+      )
+    ).record;
+    // Stale worker attempts to write status='ready' with old gen1 record + expectedGeneration
+    const staleWrite = await litR8Repo.upsertContentAsset(
+      { ...gen1, status: 'ready', updatedAt: now },
+      { expectedGeneration: { registrationSeq: gen1.registrationSeq ?? null, checksum: gen1.checksum } },
+    );
+    assert.equal(staleWrite.rejectedStaleGeneration, true);
+    const liveAsset = await litR8Repo.findContentAssetById(gen2.id);
+    assert.equal(liveAsset?.checksum, 'sha_new_pdf');
+    assert.equal(liveAsset?.byteSize, 999);
+    assert.equal(liveAsset?.status, 'registered');
+    assert.equal((liveAsset?.metadata as { tag?: string })?.tag, 'new');
+    // Stale worker extraction bundle write also rejected
+    await assert.rejects(
+      () =>
+        litR8Repo.upsertFulltextExtractionBundle(
+          {
+            document: {
+              id: 'doc_stale_r8',
+              literatureId: 'lit_r8_1',
+              sourceAssetId: gen1.id,
+              normalizedText: 'stale',
+              normalizedTextPath: null,
+              normalizedTextChecksum: 'chk_stale',
+              parserName: 'grobid',
+              parserVersion: '0.8',
+              parserArtifactPath: null,
+              parserArtifactMimeType: null,
+              status: 'READY',
+              diagnostics: [],
+              createdAt: now,
+              updatedAt: now,
+            },
+            sections: [],
+            paragraphs: [],
+            anchors: [],
+          },
+          { expectedGeneration: { registrationSeq: gen1.registrationSeq ?? null, checksum: gen1.checksum } },
+        ),
+      /STALE_CONTENT_ASSET_GENERATION/,
+    );
+
+    // 6. R8-P2-2: Persisted promote decision without bound accepted_bridge_id keeps promotion bridge retryable
+    const promoProj = await new PaperWorkspaceProjectionService({
+      workspaceRepo: n9ProjRepo,
+      v1cGateRepo: {
+        listGateChecksByTitleCardId: async () => [
+          {
+            promotion_gate_check_id: 'pgc_r8_1',
+            promotion_input_snapshot_id: 'pis_r8_1',
+            promotion_input_snapshot_hash: 'd'.repeat(64),
+            disposition: 'ready',
+            promote_allowed: true,
+            workflow_run_id: 'wf_v1c_r8',
+          },
+        ],
+      } as never,
+      v1cDecisionRepo: {
+        listPromotionDecisionsByTitleCardId: async () => [
+          {
+            promotion_decision_id: 'pd_r8_1',
+            promotion_gate_check_id: 'pgc_r8_1',
+            decision: 'promote_with_conditions',
+          },
+        ],
+      } as never,
+      v1cBridgeRepo: { listBridgesByTitleCardId: async () => [] } as never,
+    }).projectWorkspace(n9Ws);
+    assert.equal(promoProj.active_gate.gate_kind, 'promotion');
+    assert.equal(promoProj.active_gate.existing_promotion_decision_id, 'pd_r8_1');
+    assert.deepEqual(promoProj.active_gate.allowed_actions, ['publish_promotion_bridge']);
+
+    // 7. R8-P2-3: accepted_bridge_id is immutable once bound (allows idempotent replay; blocks reassignment or clearing)
+    const bridgeSvcRepo = new InMemoryPaperWorkspaceRepository();
+    const bridgeSvc = new PaperWorkspaceService({
+      workspaceRepo: bridgeSvcRepo,
+      projectionService: new PaperWorkspaceProjectionService({ workspaceRepo: bridgeSvcRepo }),
+      bridgeRepo: {
+        findBridgeById: async (id: string) =>
+          ({ paper_project_bridge_id: id, title_card_id: 'tc_r8_br' }) as never,
+      } as never,
+    });
+    const brWs = await bridgeSvcRepo.createWorkspace({
+      id: 'pw_r8_br',
+      display_title: 'Immutable Bridge Paper',
+      workspace_dir: path.join(root, 'paper-r8-br'),
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r8_br',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const bound = await bridgeSvc.updateWorkspace(brWs.id, { accepted_bridge_id: 'br_1' });
+    assert.equal(bound.accepted_bridge_id, 'br_1');
+    assert.equal(bound.lineage_kind, 'promoted_bridge');
+    // Idempotent replay succeeds
+    const replayed = await bridgeSvc.updateWorkspace(brWs.id, { accepted_bridge_id: 'br_1' });
+    assert.equal(replayed.accepted_bridge_id, 'br_1');
+    // Reassignment to another bridge fails with 409
+    await assert.rejects(
+      () => bridgeSvc.updateWorkspace(brWs.id, { accepted_bridge_id: 'br_2' }),
+      /already bound to bridge/i,
+    );
+    // Clearing to null fails with 409
+    await assert.rejects(
+      () => bridgeSvc.updateWorkspace(brWs.id, { accepted_bridge_id: null }),
+      /already bound to bridge/i,
+    );
+
+    // 8. R8-P2-4: Wired app.ts startup recovery verifies canonical v1a_seed:* / bootstrap-topic-seed.v1 claim
+    const recAppWsRepo = new InMemoryPaperWorkspaceRepository();
+    const recApp = buildApp({
+      backgroundWorkEnabled: false,
+      paperWorkspaceRepository: recAppWsRepo,
+    });
+    const recControl = getBackendAppControl(recApp);
+    const recHeaders = { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: recControl.privilegedAuth.getToken() };
+    try {
+      const createdRec = await recApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        headers: recHeaders,
+        payload: { display_title: 'V1a Recovery Paper', workspace_dir: path.join(root, 'paper-v1a-rec') },
+      });
+      const { workspace: v1aWs, thread: v1aTh } = createdRec.json();
+      const tcId = v1aWs.title_card_id as string;
+      const beforeSeedIso = new Date(Date.now() - 5000).toISOString();
+      // Create a durable TopicSeed via native API
+      const seedRes = await recApp.inject({
+        method: 'POST',
+        url: '/topic-selection/v1a/topic-seeds/from-title-card',
+        headers: recHeaders,
+        payload: {
+          title_card_id: tcId,
+          intent_summary: 'Seed created right before simulated crash',
+          seed_version: 'v1',
+          created_by: 'system',
+        },
+      });
+      assert.equal(seedRes.statusCode, 201, seedRes.body);
+      // Plant an orphaned 'claimed' command using the orchestrator's EXACT v1a_seed:* & bootstrap-topic-seed.v1 IDs
+      const orphanRun = await recAppWsRepo.createOperatorRun({
+        id: 'pwor_v1a_orphan',
+        workspace_id: v1aWs.id,
+        thread_id: v1aTh.id,
+        provider: 'codex',
+        origin_channel: 'desktop_privileged',
+        run_status: 'running',
+        now: beforeSeedIso,
+      });
+      await recAppWsRepo.createCommandLedger({
+        id: 'pwcl_v1a_seed_orphan',
+        operator_run_id: orphanRun.id,
+        workspace_id: v1aWs.id,
+        thread_id: v1aTh.id,
+        action_scope: 'topic_selection.advance_single_step',
+        target_source_hash: 'h_seed',
+        idempotency_key: 'idem_v1a_seed_orphan',
+        canonical_request: {
+          workflow_run_id: `v1a_seed:${tcId}`,
+          expected_target_node_id: 'topic-selection.v1a.bootstrap-topic-seed.v1',
+          expected_source_hash: 'h_seed',
+          max_steps: 1,
+        },
+        request_hash: 'req_v1a_seed',
+        claim_status: 'claimed',
+        now: beforeSeedIso,
+      });
+      await recControl.paperWorkspaceService.reconcileOrphanedOnStartup();
+      const settledCmd = await recAppWsRepo.findCommandLedgerById('pwcl_v1a_seed_orphan');
+      assert.equal(
+        settledCmd?.claim_status,
+        'completed',
+        'Startup recovery must verify canonical v1a_seed:* bootstrap-topic-seed.v1 receipt as completed',
+      );
+      assert.equal((await recAppWsRepo.findOperatorRunById(orphanRun.id))?.run_status, 'interrupted_recoverable');
+    } finally {
+      await recApp.close();
+    }
   });
 });

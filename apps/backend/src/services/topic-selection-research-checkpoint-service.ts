@@ -177,6 +177,9 @@ export type MaterializeResearchCheckpointInput = {
   required_action_refs?: TopicSelectionFunctionalRef[];
   packet_payload?: Record<string, unknown>;
   preserve_decided_current?: boolean;
+  expected_current_checkpoint_id?: string;
+  expected_current_target_snapshot_hash?: string;
+  expected_current_status?: TopicSelectionResearchCheckpointRecord['status'];
 };
 
 export type AssertResearchTransitionInput = {
@@ -437,8 +440,15 @@ export class TopicSelectionResearchCheckpointService {
     };
     const packetHash = this.hash(packetIdentity);
     const checkpointKey = this.hash(packetIdentity);
-    const existing = await this.repository.findCheckpointByKey(checkpointKey);
-    if (existing) return existing;
+    const hasExpectedCas = Boolean(
+      input.expected_current_checkpoint_id
+      || input.expected_current_target_snapshot_hash
+      || input.expected_current_status,
+    );
+    if (!hasExpectedCas) {
+      const existing = await this.repository.findCheckpointByKey(checkpointKey);
+      if (existing) return existing;
+    }
 
     // Older linked rounds replay the same evidence inputs without these additive limitations.
     // Match their complete original identity before creating a checkpoint or replacing the current head.
@@ -494,6 +504,9 @@ export class TopicSelectionResearchCheckpointService {
     try {
       return await this.repository.replaceCurrentCheckpoint(record, {
         preserve_decided_current: input.preserve_decided_current,
+        expected_current_checkpoint_id: input.expected_current_checkpoint_id,
+        expected_current_target_snapshot_hash: input.expected_current_target_snapshot_hash,
+        expected_current_status: input.expected_current_status,
       });
     } catch (error) {
       if (error instanceof TopicSelectionResearchCheckpointCurrentConflictError) {
@@ -816,6 +829,12 @@ export class TopicSelectionResearchCheckpointService {
 
   async materializeQuestionContractCheckpoint(
     input: MaterializeQuestionContractCheckpointInput,
+    options?: {
+      preserve_decided_current?: boolean;
+      expected_current_checkpoint_id?: string;
+      expected_current_target_snapshot_hash?: string;
+      expected_current_status?: TopicSelectionResearchCheckpointRecord['status'];
+    },
   ): Promise<TopicSelectionResearchCheckpointRecord> {
     if (this.questionContractPolicy === TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2) {
       const prepared = this.buildQuestionContractCheckpointV2(input, 'action_review_required');
@@ -824,7 +843,10 @@ export class TopicSelectionResearchCheckpointService {
         const packet = await this.getPacket(current.research_checkpoint_id);
         await this.questionSourceVersion(current, packet.packet_payload, packet.decision?.review_payload);
       }
-      const result = await this.persistCheckpoint(prepared);
+      const result = await this.persistCheckpoint({
+        ...prepared,
+        ...(options ?? {}),
+      });
       const latest = await this.repository.findCurrentCheckpoint(input.contract.title_card_id, 'question_contract');
       if (!result.current_checkpoint_key || result.status === 'superseded'
         || latest?.research_checkpoint_id !== result.research_checkpoint_id) {
@@ -832,7 +854,10 @@ export class TopicSelectionResearchCheckpointService {
       }
       return result;
     }
-    return this.materializeCheckpoint(this.questionContractCheckpointInput(input));
+    return this.materializeCheckpoint({
+      ...this.questionContractCheckpointInput(input),
+      ...(options ?? {}),
+    });
   }
 
   /** Staged native writer: freezes owner-built v2 for review; never replaces an advancing head. */

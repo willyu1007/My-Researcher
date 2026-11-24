@@ -214,6 +214,10 @@ export class LiteratureFlowArtifactRuntime {
       };
     }
     const sourceAsset = selected.asset;
+    const expectedGeneration = {
+      registrationSeq: sourceAsset.registrationSeq ?? null,
+      checksum: sourceAsset.checksum,
+    };
 
     if (this.isPdfAsset(sourceAsset.mimeType, sourceAsset.localPath)) {
       let parsed: GrobidFulltextParseResult;
@@ -221,11 +225,14 @@ export class LiteratureFlowArtifactRuntime {
         parsed = await this.grobidParser.parse(sourceAsset);
       } catch (error) {
         if (error instanceof N7ProtectedAccessError) {
-          await this.repository.upsertContentAsset({
-            ...sourceAsset,
-            status: 'failed',
-            updatedAt: new Date().toISOString(),
-          });
+          await this.repository.upsertContentAsset(
+            {
+              ...sourceAsset,
+              status: 'failed',
+              updatedAt: new Date().toISOString(),
+            },
+            { expectedGeneration },
+          );
           return {
             ready: false,
             reasonCode: 'N7_PROTECTED_PATH_ACCESS_DENIED',
@@ -237,11 +244,14 @@ export class LiteratureFlowArtifactRuntime {
             }],
           };
         }
-        await this.repository.upsertContentAsset({
-          ...sourceAsset,
-          status: 'missing',
-          updatedAt: new Date().toISOString(),
-        });
+        await this.repository.upsertContentAsset(
+          {
+            ...sourceAsset,
+            status: 'missing',
+            updatedAt: new Date().toISOString(),
+          },
+          { expectedGeneration },
+        );
         return {
           ready: false,
           reasonCode: 'FULLTEXT_SOURCE_MISSING',
@@ -254,11 +264,14 @@ export class LiteratureFlowArtifactRuntime {
         };
       }
       if (!parsed.ready) {
-        await this.repository.upsertContentAsset({
-          ...sourceAsset,
-          status: parsed.reasonCode === 'FULLTEXT_PARSER_UNAVAILABLE' ? 'registered' : 'failed',
-          updatedAt: new Date().toISOString(),
-        });
+        await this.repository.upsertContentAsset(
+          {
+            ...sourceAsset,
+            status: parsed.reasonCode === 'FULLTEXT_PARSER_UNAVAILABLE' ? 'registered' : 'failed',
+            updatedAt: new Date().toISOString(),
+          },
+          { expectedGeneration },
+        );
         return parsed;
       }
       return this.persistFulltextPreprocessingResult({
@@ -280,11 +293,14 @@ export class LiteratureFlowArtifactRuntime {
     }
 
     if (!this.isTextLikeAsset(sourceAsset.mimeType, sourceAsset.localPath)) {
-      await this.repository.upsertContentAsset({
-        ...sourceAsset,
-        status: 'unsupported',
-        updatedAt: new Date().toISOString(),
-      });
+      await this.repository.upsertContentAsset(
+        {
+          ...sourceAsset,
+          status: 'unsupported',
+          updatedAt: new Date().toISOString(),
+        },
+        { expectedGeneration },
+      );
       return {
         ready: false,
         reasonCode: 'FULLTEXT_PARSER_UNSUPPORTED',
@@ -303,11 +319,14 @@ export class LiteratureFlowArtifactRuntime {
       rawText = (await readUnprotectedFile(sourceAsset.localPath)).toString('utf8');
     } catch (error) {
       if (error instanceof N7ProtectedAccessError) {
-        await this.repository.upsertContentAsset({
-          ...sourceAsset,
-          status: 'failed',
-          updatedAt: new Date().toISOString(),
-        });
+        await this.repository.upsertContentAsset(
+          {
+            ...sourceAsset,
+            status: 'failed',
+            updatedAt: new Date().toISOString(),
+          },
+          { expectedGeneration },
+        );
         return {
           ready: false,
           reasonCode: 'N7_PROTECTED_PATH_ACCESS_DENIED',
@@ -319,11 +338,14 @@ export class LiteratureFlowArtifactRuntime {
           }],
         };
       }
-      await this.repository.upsertContentAsset({
-        ...sourceAsset,
-        status: 'missing',
-        updatedAt: new Date().toISOString(),
-      });
+      await this.repository.upsertContentAsset(
+        {
+          ...sourceAsset,
+          status: 'missing',
+          updatedAt: new Date().toISOString(),
+        },
+        { expectedGeneration },
+      );
       return {
         ready: false,
         reasonCode: 'FULLTEXT_SOURCE_MISSING',
@@ -425,36 +447,76 @@ export class LiteratureFlowArtifactRuntime {
       updatedAt: now,
     };
 
-    const bundle = await this.repository.upsertFulltextExtractionBundle({
-      document,
-      sections: input.sections.map((section) => ({
-        ...section,
-        id: crypto.randomUUID(),
-        documentId,
-        createdAt: now,
-        updatedAt: now,
-      })),
-      paragraphs: input.paragraphs.map((paragraph) => ({
-        ...paragraph,
-        id: crypto.randomUUID(),
-        documentId,
-        createdAt: now,
-        updatedAt: now,
-      })),
-      anchors: input.anchors.map((anchor) => ({
-        ...anchor,
-        id: crypto.randomUUID(),
-        documentId,
-        createdAt: now,
-        updatedAt: now,
-      })),
-    });
+    const expectedGeneration = {
+      registrationSeq: sourceAsset.registrationSeq ?? null,
+      checksum: sourceAsset.checksum,
+    };
 
-    await this.repository.upsertContentAsset({
-      ...sourceAsset,
-      status: 'ready',
-      updatedAt: now,
-    });
+    let bundle;
+    try {
+      bundle = await this.repository.upsertFulltextExtractionBundle(
+        {
+          document,
+          sections: input.sections.map((section) => ({
+            ...section,
+            id: crypto.randomUUID(),
+            documentId,
+            createdAt: now,
+            updatedAt: now,
+          })),
+          paragraphs: input.paragraphs.map((paragraph) => ({
+            ...paragraph,
+            id: crypto.randomUUID(),
+            documentId,
+            createdAt: now,
+            updatedAt: now,
+          })),
+          anchors: input.anchors.map((anchor) => ({
+            ...anchor,
+            id: crypto.randomUUID(),
+            documentId,
+            createdAt: now,
+            updatedAt: now,
+          })),
+        },
+        { expectedGeneration },
+      );
+    } catch (error) {
+      if (error instanceof Error && error.message === 'STALE_CONTENT_ASSET_GENERATION') {
+        return {
+          ready: false,
+          reasonCode: 'FULLTEXT_SOURCE_SUPERSEDED',
+          reasonMessage: 'A newer raw fulltext asset was registered while preprocessing was in flight.',
+          diagnostics: [{
+            code: 'FULLTEXT_SOURCE_SUPERSEDED',
+            severity: 'warning',
+            source_asset_id: sourceAsset.id,
+          }],
+        };
+      }
+      throw error;
+    }
+
+    const assetWrite = await this.repository.upsertContentAsset(
+      {
+        ...sourceAsset,
+        status: 'ready',
+        updatedAt: now,
+      },
+      { expectedGeneration },
+    );
+    if (assetWrite.rejectedStaleGeneration) {
+      return {
+        ready: false,
+        reasonCode: 'FULLTEXT_SOURCE_SUPERSEDED',
+        reasonMessage: 'A newer raw fulltext asset was registered while preprocessing was in flight.',
+        diagnostics: [{
+          code: 'FULLTEXT_SOURCE_SUPERSEDED',
+          severity: 'warning',
+          source_asset_id: sourceAsset.id,
+        }],
+      };
+    }
 
     const payload = {
       normalized_text_ref: {

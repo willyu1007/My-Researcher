@@ -163,6 +163,11 @@ export function PaperWorkspaceShell({
 
   const refreshActiveWorkspaceDetails = useCallback(
     async (wsId: string | null, thId: string | null) => {
+      // R8-P2-5: Ignore stale refreshes for previously-selected workspaces/threads BEFORE
+      // incrementing fetchGenerationRef so a late callback from thread A never cancels thread B's load.
+      if (selectedWorkspaceIdRef.current !== wsId || selectedThreadIdRef.current !== thId) {
+        return;
+      }
       const requestGen = ++fetchGenerationRef.current;
       const isCurrentTarget = () =>
         requestGen === fetchGenerationRef.current
@@ -312,8 +317,12 @@ export function PaperWorkspaceShell({
         || eventType === 'turn_failed'
         || eventType === 'turn_cancelled'
         || eventType === 'turn_interrupted'
+        || eventType === 'proposal_created'
         || eventType === 'proposal_approved'
         || eventType === 'proposal_rejected'
+        || eventType === 'proposal_failed'
+        || eventType === 'command_ambiguous'
+        || eventType === 'command_reconciled'
         || eventType === 'workspace_file_written'
       ) {
         setStreamingText('');
@@ -899,6 +908,7 @@ export function PaperWorkspaceShell({
               onRefreshMaterials={() =>
                 void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId)
               }
+              onOpenExperimentFoundation={() => onSwitchToLegacyShell('experiment_foundation')}
             />
           </div>
         )}

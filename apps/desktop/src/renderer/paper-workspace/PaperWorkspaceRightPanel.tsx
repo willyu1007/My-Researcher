@@ -15,6 +15,7 @@ export interface PaperWorkspaceRightPanelProps {
   loadingDiff: boolean;
   onSelectMaterialPath: (relPath: string) => void;
   onRefreshMaterials: () => void;
+  onOpenExperimentFoundation: () => void;
 }
 
 export function PaperWorkspaceRightPanel({
@@ -25,6 +26,7 @@ export function PaperWorkspaceRightPanel({
   loadingDiff,
   onSelectMaterialPath,
   onRefreshMaterials,
+  onOpenExperimentFoundation,
 }: PaperWorkspaceRightPanelProps) {
   const [activeTab, setActiveTab] = useState<RightPanelTab>('progress');
 
@@ -158,9 +160,18 @@ export function PaperWorkspaceRightPanel({
               </div>
             ) : (
               <div className="pw-decision-callout warm">
-                当前论文已关联实施血缘。完整的实验准备接受、项目级执行与费用授权以及固定写作交付交互将在下一阶段（Phase 4）开放；期间可通过底部菜单切换到经典模块页查看既有实验记录。
+                当前论文已关联实施血缘。完整的实验准备接受、项目级执行与费用授权以及固定写作交付交互将在下一阶段（Phase 4）开放；可从下方入口直接进入实验基础工作台查看或继续操作。
               </div>
             )}
+            <div className="pw-action-row">
+              <button
+                type="button"
+                className="pw-btn primary"
+                onClick={onOpenExperimentFoundation}
+              >
+                打开实验基础工作台
+              </button>
+            </div>
           </div>
         )}
 

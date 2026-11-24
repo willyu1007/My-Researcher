@@ -565,6 +565,20 @@ export type LiteratureFulltextAnchorRecord = {
   updatedAt: string;
 };
 
+export type LiteratureContentAssetExpectedGeneration = {
+  registrationSeq: string | null;
+  checksum: string;
+};
+
+export type UpsertContentAssetOptions = {
+  advanceRegistrationSeq?: boolean;
+  expectedGeneration?: LiteratureContentAssetExpectedGeneration;
+};
+
+export type UpsertFulltextExtractionBundleOptions = {
+  expectedGeneration?: LiteratureContentAssetExpectedGeneration;
+};
+
 export type LiteratureFulltextExtractionBundle = {
   document: LiteratureFulltextDocumentRecord;
   sections: LiteratureFulltextSectionRecord[];
@@ -636,8 +650,8 @@ export interface LiteratureRepository {
 
   upsertContentAsset(
     record: LiteratureContentAssetRecord,
-    options?: { advanceRegistrationSeq?: boolean },
-  ): Promise<{ record: LiteratureContentAssetRecord; created: boolean }>;
+    options?: UpsertContentAssetOptions,
+  ): Promise<{ record: LiteratureContentAssetRecord; created: boolean; rejectedStaleGeneration?: boolean }>;
   listContentAssetsByLiteratureId(literatureId: string): Promise<LiteratureContentAssetRecord[]>;
   listContentAssetsByChecksum(checksum: string): Promise<LiteratureContentAssetRecord[]>;
   findContentAssetById(assetId: string): Promise<LiteratureContentAssetRecord | null>;
@@ -659,7 +673,10 @@ export interface LiteratureRepository {
     patch: Partial<Omit<LiteratureClusterMemberRecord, 'id' | 'clusterId' | 'literatureId' | 'createdAt'>>,
   ): Promise<LiteratureClusterMemberRecord>;
 
-  upsertFulltextExtractionBundle(bundle: LiteratureFulltextExtractionBundle): Promise<LiteratureFulltextExtractionBundle>;
+  upsertFulltextExtractionBundle(
+    bundle: LiteratureFulltextExtractionBundle,
+    options?: UpsertFulltextExtractionBundleOptions,
+  ): Promise<LiteratureFulltextExtractionBundle>;
   findFulltextDocumentBySourceAssetId(sourceAssetId: string): Promise<LiteratureFulltextDocumentRecord | null>;
   listFulltextDocumentsByLiteratureId(literatureId: string): Promise<LiteratureFulltextDocumentRecord[]>;
   listFulltextSectionsByDocumentId(documentId: string): Promise<LiteratureFulltextSectionRecord[]>;

@@ -271,11 +271,37 @@ export const paperWorkspaceApi = {
     );
   },
 
-  rematerializeN7Checkpoint(workspaceId: string): Promise<Record<string, unknown>> {
+  rematerializeN7Checkpoint(
+    workspaceId: string,
+    input: {
+      expected_checkpoint_id: string;
+      expected_target_snapshot_hash?: string | null;
+      expected_workflow_run_id?: string | null;
+    },
+  ): Promise<Record<string, unknown>> {
     return requestPrivileged(
       `/paper-workspaces/${encodeURIComponent(workspaceId)}/topic-selection/n7/rematerialize-checkpoint`,
-      {},
+      input,
     );
+  },
+
+  submitV1bN9QuestionRefinement(
+    workflowRunId: string,
+    refinementPayload: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    return requestGovernance({
+      method: 'POST',
+      path: `/topic-selection/v1b/workflow-runs/${encodeURIComponent(workflowRunId)}/advance`,
+      body: {
+        retry_node_id: 'topic-selection.v1b.materialize-topic-question-contract.v1',
+        max_steps: 1,
+        node_inputs: {
+          'topic-selection.v1b.materialize-topic-question-contract.v1': {
+            refinement_payload: refinementPayload,
+          },
+        },
+      },
+    });
   },
 
   // Native domain reads/actions reused cleanly by inline cards and literature view

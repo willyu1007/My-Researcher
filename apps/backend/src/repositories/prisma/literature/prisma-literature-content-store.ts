@@ -141,8 +141,11 @@ export class PrismaLiteratureContentStore {
 
   async upsertContentAsset(
     record: LiteratureContentAssetRecord,
-    options?: { advanceRegistrationSeq?: boolean },
-  ): Promise<{ record: LiteratureContentAssetRecord; created: boolean }> {
+    options?: {
+      advanceRegistrationSeq?: boolean;
+      expectedGeneration?: { registrationSeq: string | null; checksum: string };
+    },
+  ): Promise<{ record: LiteratureContentAssetRecord; created: boolean; rejectedStaleGeneration?: boolean }> {
     return this.prisma.$transaction(async (tx) => {
       const existing = await tx.literatureContentAsset.findUnique({
         where: {
@@ -152,6 +155,32 @@ export class PrismaLiteratureContentStore {
           },
         },
       });
+
+      // R8-P2-1: Worker status updates pass expectedGeneration; if a newer PDF registration
+      // replaced this asset while the worker was in flight, refuse the stale write without
+      // clobbering checksum, byteSize, metadata, or status.
+      if (options?.expectedGeneration) {
+        const currentSeq = existing?.registrationSeq != null ? existing.registrationSeq.toString() : null;
+        if (
+          !existing
+          || currentSeq !== options.expectedGeneration.registrationSeq
+          || existing.checksum !== options.expectedGeneration.checksum
+        ) {
+          return {
+            record: existing ? toContentAssetRecord(existing) : record,
+            created: false,
+            rejectedStaleGeneration: true,
+          };
+        }
+        const updatedWorker = await tx.literatureContentAsset.update({
+          where: { id: existing.id },
+          data: {
+            status: record.status,
+            updatedAt: new Date(record.updatedAt),
+          },
+        });
+        return { record: toContentAssetRecord(updatedWorker), created: false };
+      }
 
       if (existing) {
         // R7-P2-3: Advance registrationSeq unconditionally on explicit attachment/reattachment
@@ -249,6 +278,7 @@ export class PrismaLiteratureContentStore {
 
   async upsertFulltextExtractionBundle(
     bundle: LiteratureFulltextExtractionBundle,
+    options?: { expectedGeneration?: { registrationSeq: string | null; checksum: string } },
   ): Promise<LiteratureFulltextExtractionBundle> {
     const existing = await this.prisma.literatureFulltextDocument.findUnique({
       where: { sourceAssetId: bundle.document.sourceAssetId },
@@ -256,6 +286,19 @@ export class PrismaLiteratureContentStore {
     const documentId = existing?.id ?? bundle.document.id;
 
     await this.prisma.$transaction(async (tx) => {
+      if (options?.expectedGeneration) {
+        const asset = await tx.literatureContentAsset.findUnique({
+          where: { id: bundle.document.sourceAssetId },
+        });
+        const currentSeq = asset?.registrationSeq != null ? asset.registrationSeq.toString() : null;
+        if (
+          !asset
+          || currentSeq !== options.expectedGeneration.registrationSeq
+          || asset.checksum !== options.expectedGeneration.checksum
+        ) {
+          throw new Error('STALE_CONTENT_ASSET_GENERATION');
+        }
+      }
       await tx.literatureFulltextDocument.upsert({
         where: { sourceAssetId: bundle.document.sourceAssetId },
         create: {

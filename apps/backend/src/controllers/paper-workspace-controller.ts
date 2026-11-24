@@ -558,12 +558,24 @@ export class PaperWorkspaceController {
   };
 
   rematerializeN7Checkpoint = async (
-    request: FastifyRequest<{ Params: { id: string } }>,
+    request: FastifyRequest<{
+      Params: { id: string };
+      Body?: {
+        expected_checkpoint_id?: string;
+        expected_target_snapshot_hash?: string | null;
+        expected_workflow_run_id?: string | null;
+      };
+    }>,
     reply: FastifyReply,
   ) => {
     try {
       this.authManager.assertPrivilegedRequest(request);
-      const result = await this.broker.rematerializeN7Checkpoint(request.params.id);
+      const body = request.body ?? {};
+      const result = await this.broker.rematerializeN7Checkpoint(request.params.id, {
+        expected_checkpoint_id: body.expected_checkpoint_id ?? '',
+        expected_target_snapshot_hash: body.expected_target_snapshot_hash ?? null,
+        expected_workflow_run_id: body.expected_workflow_run_id ?? null,
+      });
       return reply.status(200).send(result);
     } catch (error) {
       return handleError(reply, error);

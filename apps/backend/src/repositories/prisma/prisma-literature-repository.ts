@@ -165,8 +165,11 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
 
   async upsertContentAsset(
     record: LiteratureContentAssetRecord,
-    options?: { advanceRegistrationSeq?: boolean },
-  ): Promise<{ record: LiteratureContentAssetRecord; created: boolean }> {
+    options?: {
+      advanceRegistrationSeq?: boolean;
+      expectedGeneration?: { registrationSeq: string | null; checksum: string };
+    },
+  ): Promise<{ record: LiteratureContentAssetRecord; created: boolean; rejectedStaleGeneration?: boolean }> {
     return this.contentStore.upsertContentAsset(record, options);
   }
 
@@ -215,8 +218,9 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
 
   async upsertFulltextExtractionBundle(
     bundle: LiteratureFulltextExtractionBundle,
+    options?: { expectedGeneration?: { registrationSeq: string | null; checksum: string } },
   ): Promise<LiteratureFulltextExtractionBundle> {
-    return this.contentStore.upsertFulltextExtractionBundle(bundle);
+    return this.contentStore.upsertFulltextExtractionBundle(bundle, options);
   }
 
   async findFulltextDocumentBySourceAssetId(sourceAssetId: string): Promise<LiteratureFulltextDocumentRecord | null> {

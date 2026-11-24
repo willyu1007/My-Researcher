@@ -5,7 +5,10 @@ import {
   readUnprotectedFile,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { NATIVE_CODEX_CLAIM_DISPOSITIONS } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
-import type { TopicSelectionResearchContinuationEffectClass } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
+import {
+  TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2,
+  type TopicSelectionResearchContinuationEffectClass,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
 import {
   TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION,
   type TopicSelectionV1bWorkflowHarnessTracePayload,
@@ -2358,6 +2361,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     v1bQuestionRepo: topicSelectionV1bTopicQuestionRepository,
     v1bValueRepo: topicSelectionV1bValueAssessmentRepository,
     v1bPackageRepo: topicSelectionV1bTopicPackageRepository,
+    v1bRunCoordinator: topicSelectionV1bRunCoordinatorService,
     v1cGateRepo: topicSelectionV1cPromotionGateRepository,
     v1cDecisionRepo: topicSelectionV1cHumanPromotionDecisionRepository,
     v1cBridgeRepo: topicSelectionV1cPaperProjectBridgeRepository,
@@ -2406,6 +2410,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     v1bQuestionRepo: topicSelectionV1bTopicQuestionRepository,
     checkpointRepo: topicSelectionResearchCheckpointRepository,
     controlPlane: topicSelectionControlPlaneService,
+    v1bRunCoordinator: topicSelectionV1bRunCoordinatorService,
     pathGuard: {
       async assertWorkspaceDirAllowed(workspaceDir: string) {
         try {
@@ -2448,10 +2453,26 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         if (!workflowRunId || !targetNodeId) {
           return null;
         }
+        const workspace = await paperWorkspaceRepository
+          .findWorkspaceById(cmd.workspace_id)
+          .catch(() => null);
+        const titleCardId =
+          workspace?.title_card_id
+          ?? (workflowRunId.startsWith('v1a_seed:')
+            ? workflowRunId.slice('v1a_seed:'.length)
+            : workflowRunId.startsWith('v1a:')
+              ? workflowRunId.slice(4)
+              : workflowRunId.startsWith('v1c:')
+                ? workflowRunId.slice(4)
+                : null);
 
-        if (workflowRunId.startsWith('v1a:')) {
-          const titleCardId = workflowRunId.slice(4);
-          if (targetNodeId === 'topic-selection.v1a.create-topic-seed.v1') {
+        // R8-P2-4: Match the dispatcher's exact canonical target node IDs & workflow_run_id prefixes.
+        if (targetNodeId.startsWith('topic-selection.v1a.')) {
+          if (!titleCardId) return null;
+          if (
+            targetNodeId === 'topic-selection.v1a.bootstrap-topic-seed.v1'
+            || targetNodeId === 'topic-selection.v1a.create-topic-seed.v1'
+          ) {
             const seeds = await topicSelectionSearchResourceRepository
               .listTopicSeedsByTitleCardId(titleCardId)
               .catch(() => []);
@@ -2474,13 +2495,20 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
               };
             }
           } else if (targetNodeId === 'topic-selection.v1a.record-search-run.v1') {
-            const plans = await topicSelectionSearchResourceRepository
-              .listSearchPlansByTitleCardId(titleCardId)
-              .catch(() => []);
-            const latestPlan = plans[0];
-            const run = latestPlan
+            const explicitPlanId = workflowRunId.startsWith('v1a_run:')
+              ? workflowRunId.slice('v1a_run:'.length)
+              : null;
+            const targetPlanId =
+              explicitPlanId
+              ?? (
+                await topicSelectionSearchResourceRepository
+                  .listSearchPlansByTitleCardId(titleCardId)
+                  .catch(() => [])
+              )[0]?.search_plan_id
+              ?? null;
+            const run = targetPlanId
               ? await topicSelectionSearchResourceRepository
-                  .findSearchRunBySearchPlanId(latestPlan.search_plan_id)
+                  .findSearchRunBySearchPlanId(targetPlanId)
                   .catch(() => null)
               : null;
             if (run && isAtOrAfterCmd(run.created_at)) {
@@ -2500,24 +2528,92 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
                 receipt_ref: { verified_from: 'v1a_evidence_map', evidence_map_id: hit.evidence_map_id },
               };
             }
-          } else if (targetNodeId === 'topic-selection.v1a.validate-need.v1') {
-            const needs = await topicSelectionNeedValidationRepository
-              .listValidatedNeedsByTitleCardId(titleCardId)
-              .catch(() => []);
-            const hit = needs.find((n) => isAtOrAfterCmd(n.created_at));
+          } else if (targetNodeId === 'topic-selection.v1a.assess-evidence-strength.v1') {
+            const explicitMapId = workflowRunId.startsWith('v1a_strength:')
+              ? workflowRunId.slice('v1a_strength:'.length)
+              : null;
+            const mapId =
+              explicitMapId
+              ?? (
+                await topicSelectionEvidenceMapRepository
+                  .listEvidenceMapsByTitleCardId(titleCardId)
+                  .catch(() => [])
+              ).find((m) => m.status === 'ready' && m.freshness_status === 'current')?.evidence_map_id
+              ?? null;
+            const strengths = mapId
+              ? await topicSelectionEvidenceMapRepository
+                  .listEvidenceStrengthAssessmentsByEvidenceMapId(mapId)
+                  .catch(() => [])
+              : [];
+            const hit = strengths.find((s) => isAtOrAfterCmd(s.created_at));
             if (hit) {
               return {
                 claim_status: 'completed',
-                receipt_ref: { verified_from: 'v1a_validated_need', validated_need_id: hit.validated_need_id },
+                receipt_ref: {
+                  verified_from: 'v1a_evidence_strength',
+                  evidence_strength_assessment_id: hit.evidence_strength_assessment_id,
+                },
               };
             }
-          } else if (targetNodeId === 'topic-selection.v1a.export-v1b-bundle.v1') {
-            const needs = await topicSelectionNeedValidationRepository
-              .listValidatedNeedsByTitleCardId(titleCardId)
+          } else if (targetNodeId === 'topic-selection.v1a.generate-need-candidate.v1') {
+            const explicitMapId = workflowRunId.startsWith('v1a_need:')
+              ? workflowRunId.slice('v1a_need:'.length)
+              : null;
+            const candidates = await topicSelectionNeedValidationRepository
+              .listNeedCandidatesByTitleCardId(titleCardId)
               .catch(() => []);
-            for (const need of needs) {
+            const hit = candidates.find(
+              (c) =>
+                isAtOrAfterCmd(c.created_at)
+                && (!explicitMapId || c.evidence_map_ref?.ref_id === explicitMapId),
+            );
+            if (hit) {
+              return {
+                claim_status: 'completed',
+                receipt_ref: {
+                  verified_from: 'v1a_need_candidate',
+                  need_candidate_id: hit.need_candidate_id,
+                },
+              };
+            }
+          } else if (targetNodeId === 'topic-selection.v1a.validate-need-adjudication.v1') {
+            const explicitCandidateId = workflowRunId.startsWith('v1a_adj:')
+              ? workflowRunId.slice('v1a_adj:'.length)
+              : null;
+            const adjs = await topicSelectionNeedValidationRepository
+              .listAdjudicationResultsByTitleCardId(titleCardId)
+              .catch(() => []);
+            const hit = adjs.find(
+              (a) =>
+                isAtOrAfterCmd(a.created_at)
+                && (!explicitCandidateId || a.need_candidate_id === explicitCandidateId),
+            );
+            if (hit) {
+              return {
+                claim_status: 'completed',
+                receipt_ref: {
+                  verified_from: 'v1a_need_adjudication',
+                  adjudication_result_id: hit.adjudication_result_id,
+                },
+              };
+            }
+          } else if (
+            targetNodeId === 'topic-selection.v1a.publish-v1b-input-bundle.v1'
+            || targetNodeId === 'topic-selection.v1a.export-v1b-bundle.v1'
+          ) {
+            const explicitNeedId = workflowRunId.startsWith('v1a_bundle:')
+              ? workflowRunId.slice('v1a_bundle:'.length)
+              : null;
+            const needIds = explicitNeedId
+              ? [explicitNeedId]
+              : (
+                  await topicSelectionNeedValidationRepository
+                    .listValidatedNeedsByTitleCardId(titleCardId)
+                    .catch(() => [])
+                ).map((n) => n.validated_need_id);
+            for (const needId of needIds) {
               const bundles = await topicSelectionNeedValidationRepository
-                .listV1aToV1bInputBundlesByValidatedNeedId(need.validated_need_id)
+                .listV1aToV1bInputBundlesByValidatedNeedId(needId)
                 .catch(() => []);
               const hit = bundles.find((b) => isAtOrAfterCmd(b.created_at));
               if (hit) {
@@ -2534,19 +2630,18 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           return null;
         }
 
-        if (workflowRunId.startsWith('v1c:')) {
-          const titleCardId = workflowRunId.slice(4);
-          if (targetNodeId === 'topic-selection.v1c.capture-promotion-input-snapshot.v1') {
-            const packages = await topicSelectionV1bTopicPackageRepository
-              .listPackagesByTitleCardId(titleCardId)
-              .catch(() => []);
-            for (const pkg of packages) {
-              const bundle = await topicSelectionV1bTopicPackageRepository
-                .findV1cInputBundleByPackageId(pkg.topic_package_id)
-                .catch(() => null);
-              if (!bundle) continue;
+        if (targetNodeId.startsWith('topic-selection.v1c.')) {
+          if (!titleCardId) return null;
+          if (
+            targetNodeId === 'topic-selection.v1c.create-promotion-input-snapshot.v1'
+            || targetNodeId === 'topic-selection.v1c.capture-promotion-input-snapshot.v1'
+          ) {
+            const explicitBundleId = workflowRunId.startsWith('v1c_promo:')
+              ? workflowRunId.slice('v1c_promo:'.length)
+              : null;
+            if (explicitBundleId) {
               const snap = await topicSelectionV1cPromotionInputRepository
-                .findSnapshotByBundleId(bundle.v1b_to_v1c_input_bundle_id)
+                .findSnapshotByBundleId(explicitBundleId)
                 .catch(() => null);
               if (snap && isAtOrAfterCmd(snap.created_at)) {
                 return {
@@ -2557,8 +2652,52 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
                   },
                 };
               }
+            } else {
+              const packages = await topicSelectionV1bTopicPackageRepository
+                .listPackagesByTitleCardId(titleCardId)
+                .catch(() => []);
+              for (const pkg of packages) {
+                const bundle = await topicSelectionV1bTopicPackageRepository
+                  .findV1cInputBundleByPackageId(pkg.topic_package_id)
+                  .catch(() => null);
+                if (!bundle) continue;
+                const snap = await topicSelectionV1cPromotionInputRepository
+                  .findSnapshotByBundleId(bundle.v1b_to_v1c_input_bundle_id)
+                  .catch(() => null);
+                if (snap && isAtOrAfterCmd(snap.created_at)) {
+                  return {
+                    claim_status: 'completed',
+                    receipt_ref: {
+                      verified_from: 'v1c_promotion_input_snapshot',
+                      promotion_input_snapshot_id: snap.promotion_input_snapshot_id,
+                    },
+                  };
+                }
+              }
             }
-          } else if (targetNodeId === 'topic-selection.v1c.run-promotion-gate-check.v1') {
+          } else if (targetNodeId === 'topic-selection.v1c.create-promotion-decision-support.v1') {
+            const supportArtifacts = await topicSelectionControlPlaneService
+              .listArtifactRefsByWorkflowRunId(workflowRunId)
+              .catch(() => []);
+            const hit = supportArtifacts.find(
+              (art) =>
+                isAtOrAfterCmd(art.created_at)
+                && (art.stable_key?.startsWith('v1c_n2_bounded_debate:admission:')
+                  || art.artifact_kind === 'trace'),
+            );
+            if (hit) {
+              return {
+                claim_status: 'completed',
+                receipt_ref: {
+                  verified_from: 'v1c_promotion_decision_support',
+                  artifact_ref_id: hit.artifact_ref_id,
+                },
+              };
+            }
+          } else if (
+            targetNodeId === 'topic-selection.v1c.create-promotion-gate-check.v1'
+            || targetNodeId === 'topic-selection.v1c.run-promotion-gate-check.v1'
+          ) {
             const gates = await topicSelectionV1cPromotionGateRepository
               .listGateChecksByTitleCardId(titleCardId)
               .catch(() => []);
@@ -2582,27 +2721,22 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
             ? `pw_n1_${cmd.id}`
             : workflowRunId;
 
-        if (targetNodeId === 'topic-selection.v1b.create-intake-snapshot.v1') {
-          const workspace = await paperWorkspaceRepository
-            .findWorkspaceById(cmd.workspace_id)
-            .catch(() => null);
-          if (workspace?.title_card_id) {
-            const snaps = await topicSelectionV1bIntakeRepository
-              .listIntakeSnapshotsByTitleCardId(workspace.title_card_id)
-              .catch(() => []);
-            const hit = snaps.find(
-              (s) => s.workflow_run_id === effectiveRunId && isAtOrAfterCmd(s.created_at),
-            );
-            if (hit) {
-              return {
-                claim_status: 'completed',
-                receipt_ref: {
-                  verified_from: 'v1b_intake_snapshot',
-                  v1b_intake_snapshot_id: hit.v1b_intake_snapshot_id,
-                  workflow_run_id: hit.workflow_run_id,
-                },
-              };
-            }
+        if (targetNodeId === 'topic-selection.v1b.create-intake-snapshot.v1' && titleCardId) {
+          const snaps = await topicSelectionV1bIntakeRepository
+            .listIntakeSnapshotsByTitleCardId(titleCardId)
+            .catch(() => []);
+          const hit = snaps.find(
+            (s) => s.workflow_run_id === effectiveRunId && isAtOrAfterCmd(s.created_at),
+          );
+          if (hit) {
+            return {
+              claim_status: 'completed',
+              receipt_ref: {
+                verified_from: 'v1b_intake_snapshot',
+                v1b_intake_snapshot_id: hit.v1b_intake_snapshot_id,
+                workflow_run_id: hit.workflow_run_id,
+              },
+            };
           }
         }
 
@@ -2865,7 +2999,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         reconciled_at: nowIso,
       };
     },
-    rematerializeN7Checkpoint: async (titleCardId) => {
+    rematerializeN7Checkpoint: async (workspace, input) => {
+      const titleCardId = workspace.title_card_id!;
       const current = await topicSelectionResearchCheckpointRepository.findCurrentCheckpoint(
         titleCardId,
         'question_contract',
@@ -2877,6 +3012,48 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           `No current question_contract checkpoint found for title_card_id "${titleCardId}".`,
         );
       }
+      // R8-P1-2: Verify exact checkpoint identity, pending status, target snapshot hash,
+      // legacy/pairing_pending eligibility, and owning workflow run BEFORE rematerializing,
+      // then enforce transactional CAS inside replaceCurrentCheckpoint.
+      if (current.research_checkpoint_id !== input.expected_checkpoint_id) {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `Current question_contract checkpoint "${current.research_checkpoint_id}" does not match expected "${input.expected_checkpoint_id}".`,
+        );
+      }
+      if (current.status !== 'pending') {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `Question_contract checkpoint "${current.research_checkpoint_id}" is "${current.status}", not pending.`,
+        );
+      }
+      if (
+        input.expected_target_snapshot_hash
+        && current.target_snapshot_hash !== input.expected_target_snapshot_hash
+      ) {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `Question_contract checkpoint snapshot hash changed before rematerialization.`,
+        );
+      }
+      const currentPacket = await topicSelectionResearchCheckpointService
+        .getPacket(current.research_checkpoint_id)
+        .catch(() => null);
+      const isLegacyOrPairing =
+        current.policy_version_id !== TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2
+        || currentPacket?.packet_payload?.review_release_status === 'pairing_pending'
+        || current.allowed_actions.length === 0;
+      if (!isLegacyOrPairing) {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          'Current question_contract checkpoint is already an actionable v2 checkpoint and does not require rematerialization.',
+        );
+      }
+
       const contract = await topicSelectionV1bTopicQuestionRepository.findTopicQuestionContractById(
         current.target_ref.ref_id,
       );
@@ -2887,6 +3064,36 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           `TopicQuestionContract "${current.target_ref.ref_id}" not found.`,
         );
       }
+      const requiredWorkflowRunId =
+        input.expected_workflow_run_id ?? workspace.adopted_waiting_workflow_run_id ?? null;
+      if (requiredWorkflowRunId) {
+        let ownerRunId = contract.created_by_workflow_run_id ?? null;
+        if (!ownerRunId) {
+          const artifacts = await topicSelectionControlPlaneService
+            .listArtifactRefsByWorkflowRunId(requiredWorkflowRunId)
+            .catch(() => []);
+          const matchedN7 = artifacts.some((art) => {
+            const trace = art.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | null;
+            return (
+              art.artifact_kind === 'trace'
+              && trace?.payload_schema === TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION
+              && trace.node_id === 'topic-selection.v1b.materialize-topic-question-contract.v1'
+              && trace.result?.authority_ref?.ref_id === contract.topic_question_contract_id
+            );
+          });
+          if (matchedN7) {
+            ownerRunId = requiredWorkflowRunId;
+          }
+        }
+        if (ownerRunId !== requiredWorkflowRunId) {
+          throw new AppError(
+            409,
+            'VERSION_CONFLICT',
+            `Question_contract checkpoint "${current.research_checkpoint_id}" belongs to workflow run "${ownerRunId ?? 'unknown'}", not "${requiredWorkflowRunId}".`,
+          );
+        }
+      }
+
       const [
         question,
         candidate,
@@ -2932,17 +3139,25 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         );
       }
       const rematerialized =
-        await topicSelectionResearchCheckpointService.materializeQuestionContractCheckpoint({
-          contract,
-          question,
-          candidate,
-          question_frame: questionFrame,
-          answerability_plan: answerabilityPlan,
-          evidence_refs: evidenceRefs,
-          boundary_refs: boundaryRefs,
-          assumption_refs: assumptionRefs,
-          falsification_conditions: falsificationConditions,
-        });
+        await topicSelectionResearchCheckpointService.materializeQuestionContractCheckpoint(
+          {
+            contract,
+            question,
+            candidate,
+            question_frame: questionFrame,
+            answerability_plan: answerabilityPlan,
+            evidence_refs: evidenceRefs,
+            boundary_refs: boundaryRefs,
+            assumption_refs: assumptionRefs,
+            falsification_conditions: falsificationConditions,
+          },
+          {
+            preserve_decided_current: true,
+            expected_current_checkpoint_id: current.research_checkpoint_id,
+            expected_current_target_snapshot_hash: current.target_snapshot_hash,
+            expected_current_status: 'pending',
+          },
+        );
       return rematerialized as unknown as Record<string, unknown>;
     },
   });
