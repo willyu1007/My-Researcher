@@ -14264,39 +14264,88 @@ components:
         actor_id: { type: string, nullable: true }
 
     TopicSelectionV1bHumanSliceSelectionRequest:
-      type: object
-      required: [selection_rationale, actor]
-      additionalProperties: true
-      properties:
-        decision:
-          type: string
-          enum: [select, request_more_options, park, reject]
-          description: Optional; defaults to 'select' when omitted for backward compatibility.
-        selected_option_id: { type: string, minLength: 1, nullable: true }
-        selection_rationale: { type: string, minLength: 1 }
-        actor:
-          $ref: '#/components/schemas/TopicSelectionV1bHumanOrHybridActorRef'
-        confidence: { type: number, nullable: true }
-        decision_basis:
-          $ref: '#/components/schemas/JsonObject'
-        required_actions:
-          type: array
-          items: { type: string, minLength: 1 }
-        accepted_risk_refs:
-          type: array
-          items:
-            $ref: '#/components/schemas/JsonObject'
-        loopback_target:
-          type: string
-          enum: [plan_research_slice_run]
-          nullable: true
-          description: Required (must be 'plan_research_slice_run') when decision is 'request_more_options'.
-        loopback_target_ref:
-          allOf:
-            - $ref: '#/components/schemas/JsonObject'
-          nullable: true
-        loopback_reason_code: { type: string, minLength: 1, nullable: true }
-        workflow_run_id: { type: string, nullable: true }
+      description: >-
+        Decision-specific human research-slice selection contract matching
+        TopicSelectionV1bSliceHumanSelectionService: 'select' (or omitted decision for
+        backward compatibility) requires selected_option_id; 'request_more_options' forbids
+        selected_option_id and requires loopback_target='plan_research_slice_run' plus a
+        non-empty loopback_reason_code; 'park' and 'reject' forbid selected_option_id.
+      oneOf:
+        - type: object
+          required: [selected_option_id, selection_rationale, actor]
+          additionalProperties: true
+          properties:
+            decision:
+              type: string
+              enum: [select]
+              description: Optional; defaults to 'select' when omitted for backward compatibility.
+            selected_option_id: { type: string, minLength: 1 }
+            selection_rationale: { type: string, minLength: 1 }
+            actor:
+              $ref: '#/components/schemas/TopicSelectionV1bHumanOrHybridActorRef'
+            confidence: { type: number, nullable: true }
+            decision_basis:
+              $ref: '#/components/schemas/JsonObject'
+            required_actions:
+              type: array
+              items: { type: string, minLength: 1 }
+            accepted_risk_refs:
+              type: array
+              items:
+                $ref: '#/components/schemas/JsonObject'
+            workflow_run_id: { type: string, nullable: true }
+        - type: object
+          required: [decision, selection_rationale, actor, loopback_target, loopback_reason_code]
+          additionalProperties: true
+          properties:
+            decision:
+              type: string
+              enum: [request_more_options]
+            selected_option_id: { nullable: true, enum: [null] }
+            selection_rationale: { type: string, minLength: 1 }
+            actor:
+              $ref: '#/components/schemas/TopicSelectionV1bHumanOrHybridActorRef'
+            confidence: { type: number, nullable: true }
+            decision_basis:
+              $ref: '#/components/schemas/JsonObject'
+            required_actions:
+              type: array
+              items: { type: string, minLength: 1 }
+            accepted_risk_refs:
+              type: array
+              items:
+                $ref: '#/components/schemas/JsonObject'
+            loopback_target:
+              type: string
+              enum: [plan_research_slice_run]
+            loopback_target_ref:
+              allOf:
+                - $ref: '#/components/schemas/JsonObject'
+              nullable: true
+            loopback_reason_code: { type: string, minLength: 1 }
+            workflow_run_id: { type: string, nullable: true }
+        - type: object
+          required: [decision, selection_rationale, actor]
+          additionalProperties: true
+          properties:
+            decision:
+              type: string
+              enum: [park, reject]
+            selected_option_id: { nullable: true, enum: [null] }
+            selection_rationale: { type: string, minLength: 1 }
+            actor:
+              $ref: '#/components/schemas/TopicSelectionV1bHumanOrHybridActorRef'
+            confidence: { type: number, nullable: true }
+            decision_basis:
+              $ref: '#/components/schemas/JsonObject'
+            required_actions:
+              type: array
+              items: { type: string, minLength: 1 }
+            accepted_risk_refs:
+              type: array
+              items:
+                $ref: '#/components/schemas/JsonObject'
+            workflow_run_id: { type: string, nullable: true }
 
     TopicSelectionV1bWorkflowHarnessReplayIdentity:
       type: object

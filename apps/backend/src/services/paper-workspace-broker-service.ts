@@ -2311,7 +2311,7 @@ export class PaperWorkspaceBrokerService {
         const authorsIdx = idxOf('authors', 'author');
         const yearIdx = idxOf('year', 'pub_year');
         const doiIdx = idxOf('doi');
-        const arxivIdx = idxOf('arxiv_id', 'arxiv');
+        const arxivIdx = idxOf('arxiv_id', 'arxiv', 'eprint');
         const externalIdIdx = idxOf('external_id', 'id');
         const providerIdx = idxOf('provider');
         const tagsIdx = idxOf('tags', 'keywords');

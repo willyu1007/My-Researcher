@@ -204,6 +204,9 @@ export class LiteratureFlowService {
         updatedAt: now,
       });
     }
+    // R15-P2-4: Refresh pipeline state after marking stages stale (notably when a replaced PDF
+    // invalidates a parsed_fulltext abstract profile) so abstractReady reflects live freshness.
+    await this.refreshPipelineState(input.literatureId);
   }
 
   async triggerContentProcessingRun(
@@ -538,12 +541,15 @@ export class LiteratureFlowService {
     const keyContentReady = Boolean(
       keyContentArtifact && this.isArtifactPresentStatus(keyContentStageStatus),
     );
+    const abstractReady = abstractProfile
+      ? await this.abstractReadinessService.isProfileFreshForActiveSources(literature.id, abstractProfile)
+      : false;
     const signals = this.deriveSignals(
       literature,
       sources.map((source) => source.sourceUrl),
       {
         citationComplete: citationProfile?.citationComplete ?? false,
-        abstractReady: abstractProfile ? this.abstractReadinessService.isReady(abstractProfile) : false,
+        abstractReady,
       },
     );
     return {
@@ -1593,9 +1599,12 @@ export class LiteratureFlowService {
     ]);
     const keyContentStageStatus = stageStates.find((stage) => stage.stageCode === 'KEY_CONTENT_READY')?.status ?? 'NOT_STARTED';
     const keyContentReady = Boolean(keyContentArtifact && this.isArtifactPresentStatus(keyContentStageStatus));
+    const abstractReady = abstractProfile
+      ? await this.abstractReadinessService.isProfileFreshForActiveSources(literatureId, abstractProfile)
+      : false;
     const signals = this.deriveSignals(literature, sources.map((source) => source.sourceUrl), {
       citationComplete: citationProfile?.citationComplete ?? false,
-      abstractReady: abstractProfile ? this.abstractReadinessService.isReady(abstractProfile) : false,
+      abstractReady,
     });
     const existing = await this.repository.findPipelineStateByLiteratureId(literatureId);
     const now = new Date().toISOString();
@@ -1657,8 +1666,26 @@ export class LiteratureFlowService {
     stageCode: LiteratureContentProcessingStageCode,
   ): Promise<boolean> {
     const stageStates = await this.repository.listPipelineStageStatesByLiteratureId(literatureId);
-    const status = stageStates.find((stage) => stage.stageCode === stageCode)?.status ?? 'NOT_STARTED';
-    return this.isArtifactPresentStatus(status);
+    const stage = stageStates.find((item) => item.stageCode === stageCode);
+    const status = stage?.status ?? 'NOT_STARTED';
+    if (!this.isArtifactPresentStatus(status)) {
+      return false;
+    }
+    // R15-P2-4: Never treat a STALE ABSTRACT_READY stage whose parsed_fulltext abstract was
+    // invalidated by a PDF replacement as usable for downstream stages.
+    if (stageCode === 'ABSTRACT_READY') {
+      if (status === 'STALE' && stage?.detail?.reason_code === 'RAW_FULLTEXT_PARSED_ABSTRACT_INVALIDATED') {
+        return false;
+      }
+      const abstractProfile = await this.repository.findAbstractProfileByLiteratureId(literatureId);
+      if (
+        abstractProfile
+        && !(await this.abstractReadinessService.isProfileFreshForActiveSources(literatureId, abstractProfile))
+      ) {
+        return false;
+      }
+    }
+    return true;
   }
 
   private async assertLiteratureExists(literatureId: string): Promise<LiteratureRecord> {

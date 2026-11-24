@@ -7810,4 +7810,521 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       globalThis.fetch = origGlobalFetch;
     }
   });
+
+  it('Round-15 regressions: gap_selection awaits adjudication & continues across multi-candidate batches, locked writer-lease fence inside publishLocked, evidence_landscape loopback routing, stale SearchRun paragraph recovery, superseded PDF abstract invalidation, N7-guarded displaced startup read, adopted-run bridge scoping, and CSV eprint column', async () => {
+    const root = await makeTempDir('mr-r15-');
+    const now = new Date().toISOString();
+
+    // ------------------------------------------------------------------
+    // 1. R15-P1-1 & R15-P2-2: Pending gap_selection checkpoint does NOT block adjudication
+    //    and multi-candidate batches continue adjudicating after a non-validate candidate.
+    // ------------------------------------------------------------------
+    const r15Repo = new InMemoryPaperWorkspaceRepository();
+    const r15Ws = await r15Repo.createWorkspace({
+      id: 'pw_r15_gap',
+      display_title: 'R15 Gap Adjudication Paper',
+      workspace_dir: path.join(root, 'ws-r15-gap'),
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r15_gap',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const evMap = {
+      evidence_map_id: 'em_r15_1',
+      title_card_id: 'tc_r15_gap',
+      status: 'ready',
+      freshness_status: 'current',
+      search_plan_ref: { ref_type: 'search_plan', ref_id: 'sp_r15_1', title_card_id: 'tc_r15_gap' },
+      search_run_ref: { ref_type: 'search_run', ref_id: 'sr_r15_1', title_card_id: 'tc_r15_gap' },
+    };
+    const cand1 = {
+      need_candidate_id: 'nc_r15_1',
+      title_card_id: 'tc_r15_gap',
+      candidate_need: 'Candidate 1',
+      unmet_need_statement: 'Stmt 1',
+      evidence_map_ref: { ref_type: 'evidence_map', ref_id: 'em_r15_1', title_card_id: 'tc_r15_gap' },
+    };
+    const cand2 = {
+      need_candidate_id: 'nc_r15_2',
+      title_card_id: 'tc_r15_gap',
+      candidate_need: 'Candidate 2',
+      unmet_need_statement: 'Stmt 2',
+      evidence_map_ref: { ref_type: 'evidence_map', ref_id: 'em_r15_1', title_card_id: 'tc_r15_gap' },
+    };
+    const pendingGapCp = {
+      research_checkpoint_id: 'rc_r15_gap',
+      checkpoint_key: 'ck_r15_gap',
+      current_checkpoint_key: 'tc_r15_gap:gap_selection',
+      workspace_id: null,
+      title_card_id: 'tc_r15_gap',
+      checkpoint_kind: 'gap_selection',
+      contract_version: 'v1',
+      provenance_class: 'native',
+      policy_version_id: 'v1',
+      target_ref: { ref_type: 'evidence_map', ref_id: 'em_r15_1', title_card_id: 'tc_r15_gap' },
+      target_snapshot_hash: sha256Text('gap_pool'),
+      input_snapshot_id: 'ins_r15_gap',
+      status: 'pending',
+      allowed_actions: ['advance', 'loopback', 'hold', 'reject'],
+      required_action_refs: [],
+      decision_authority_ref: null,
+      created_at: now,
+      updated_at: now,
+      decided_at: null,
+    };
+    let currentAdjudications: Array<{
+      adjudication_result_id: string;
+      need_candidate_id: string;
+      final_decision: string;
+      support_packet_id: string;
+      output_validated_need_id: string | null;
+      residual_risk_refs: Array<Record<string, unknown>>;
+    }> = [];
+    const gapProjSvc = new PaperWorkspaceProjectionService({
+      workspaceRepo: r15Repo,
+      evidenceMapRepo: { listEvidenceMapsByTitleCardId: async () => [evMap] } as never,
+      checkpointRepo: { listCheckpointsByTitleCardId: async () => [pendingGapCp] } as never,
+      needValidationRepo: {
+        listNeedCandidatesByTitleCardId: async () => [cand1, cand2],
+        listAdjudicationResultsByTitleCardId: async () => currentAdjudications,
+        listValidatedNeedsByTitleCardId: async () => [],
+        listValidationDecisionSupportPacketsByNeedCandidateId: async () => [],
+      } as never,
+    });
+    const gapOrch = new PaperWorkspaceWorkflowOrchestratorService({
+      workspaceRepo: r15Repo,
+      titleCardService: {
+        getEvidenceBasket: async () => ({ items: [{ literature_id: 'lit_1' }] }),
+      },
+      searchResourceRepo: {
+        listTopicSeedsByTitleCardId: async () => [{ topic_seed_id: 'ts_r15_1' }],
+        listSearchPlansByTitleCardId: async () => [{ search_plan_id: 'sp_r15_1', created_at: now }],
+        findSearchRunBySearchPlanId: async () => ({
+          search_run_id: 'sr_r15_1',
+          evidence_map_input_refs: [],
+          evidence_bindings: [],
+        }),
+      },
+      evidenceMapRepo: {
+        listEvidenceMapsByTitleCardId: async () => [evMap],
+        listEvidenceStrengthAssessmentsByEvidenceMapId: async () => [{ evidence_strength_assessment_id: 'es_r15_1' }],
+      },
+      checkpointRepo: {
+        listCheckpointsByTitleCardId: async () => [pendingGapCp],
+        findCurrentCheckpoint: async () => null,
+      },
+      needValidationRepo: {
+        listValidatedNeedsByTitleCardId: async () => [],
+        listNeedCandidatesByTitleCardId: async () => [cand1, cand2],
+        listAdjudicationResultsByTitleCardId: async () => currentAdjudications,
+      },
+      v1bTopicPackageRepo: { listPackagesByTitleCardId: async () => [] },
+      v1bIntakeRepo: { listIntakeSnapshotsByTitleCardId: async () => [] },
+      v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] },
+    } as unknown as PaperWorkspaceWorkflowOrchestratorDeps);
+
+    // (a) Before any adjudication: projection must keep active_gate = 'none' so adjudication can proceed!
+    const projBeforeAdj = await gapProjSvc.projectWorkspace(r15Ws);
+    assert.equal(projBeforeAdj.active_gate.gate_kind, 'none');
+    assert.ok(projBeforeAdj.alerts.some((a) => a.code === 'GAP_ADJUDICATION_PENDING'));
+    const firstAdjTarget = await gapOrch.resolveWorkflowAdvanceTarget(r15Ws, null);
+    assert.equal(firstAdjTarget?.expected_target_node_id, 'topic-selection.v1a.validate-need-adjudication.v1');
+    assert.equal(firstAdjTarget?.workflow_run_id, 'v1a_adj:nc_r15_1');
+
+    // (b) After candidate 1 is rejected: still unadjudicated candidate 2 -> resolve nc_r15_2!
+    currentAdjudications = [{
+      adjudication_result_id: 'adj_1',
+      need_candidate_id: 'nc_r15_1',
+      final_decision: 'reject',
+      support_packet_id: 'spkt_1',
+      output_validated_need_id: null,
+      residual_risk_refs: [],
+    }];
+    const projAfterReject = await gapProjSvc.projectWorkspace(r15Ws);
+    assert.equal(projAfterReject.active_gate.gate_kind, 'none');
+    const secondAdjTarget = await gapOrch.resolveWorkflowAdvanceTarget(r15Ws, null);
+    assert.equal(secondAdjTarget?.expected_target_node_id, 'topic-selection.v1a.validate-need-adjudication.v1');
+    assert.equal(secondAdjTarget?.workflow_run_id, 'v1a_adj:nc_r15_2');
+
+    // (c) Once candidate 2 is validated: projection opens human gap_selection gate & resolver stops!
+    currentAdjudications.push({
+      adjudication_result_id: 'adj_2',
+      need_candidate_id: 'nc_r15_2',
+      final_decision: 'validate',
+      support_packet_id: 'spkt_2',
+      output_validated_need_id: 'vn_r15_2',
+      residual_risk_refs: [],
+    });
+    const projAfterValidate = await gapProjSvc.projectWorkspace(r15Ws);
+    assert.equal(projAfterValidate.active_gate.gate_kind, 'gap_selection');
+    assert.equal(await gapOrch.resolveWorkflowAdvanceTarget(r15Ws, null), null);
+
+    // ------------------------------------------------------------------
+    // 2. R15-P1-2: Live writer lease rechecked INSIDE publishLocked before first fs mutation
+    // ------------------------------------------------------------------
+    const r15Runtime = path.join(root, 'r15-runtime');
+    const wsDir = path.join(root, 'ws-r15-lease');
+    await fs.mkdir(wsDir, { recursive: true });
+    const leaseTargetFile = path.join(wsDir, 'paper.md');
+    await fs.writeFile(leaseTargetFile, 'original safe content\n', 'utf8');
+    let leaseStillHeld = true;
+    const { publishUnprotectedWorkspaceFileSafely } = await import(
+      '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard'
+    );
+    await assert.rejects(
+      () =>
+        publishUnprotectedWorkspaceFileSafely({
+          targetPath: leaseTargetFile,
+          workspaceRoot: wsDir,
+          relPath: 'paper.md',
+          commandId: 'pwcl_r15_lease_lost',
+          content: 'mutated by deposed writer\n',
+          expectedBeforeSha256: sha256Text('original safe content\n'),
+          verifyWriterLease: async () => {
+            if (!leaseStillHeld) {
+              throw new AppError(503, 'WORKSPACE_WRITER_LEASE_LOST', 'Deposed while waiting for lock.');
+            }
+          },
+          onBeforePublishStep: async (phase) => {
+            if (phase === 'before_rename') {
+              // Lease is lost AFTER pre-lock check & AFTER acquiring path-reservations.lock!
+              leaseStillHeld = false;
+            }
+          },
+          options: { runtimeDir: r15Runtime },
+        }),
+      (err: unknown) => err instanceof AppError && err.errorCode === 'WORKSPACE_WRITER_LEASE_LOST',
+    );
+    assert.equal(
+      await fs.readFile(leaseTargetFile, 'utf8'),
+      'original safe content\n',
+      'Deposed writer must NEVER mutate target file after losing lease during lock wait',
+    );
+    const displacedExistsAfterLoss = await fs
+      .lstat(path.join(wsDir, '.my-researcher-backups', 'pwcl_r15_lease_lost.displaced'))
+      .then(() => true)
+      .catch(() => false);
+    assert.equal(displacedExistsAfterLoss, false, 'Deposed writer must NOT displace targetPath');
+
+    // ------------------------------------------------------------------
+    // 3. R15-P2-1 & R15-P2-3: evidence_landscape loopback routing + stale SearchRun paragraph recovery
+    // ------------------------------------------------------------------
+    let evLoopDecision: { decision: string; loopback_target: string | null; created_at: string } | null = {
+      decision: 'loopback',
+      loopback_target: 'search_plan',
+      created_at: now,
+    };
+    const r15LitRepo = new InMemoryLiteratureRepository();
+    const r15Lit = await r15LitRepo.createLiterature({
+      id: 'lit_r15_pdf',
+      title: 'Replaced PDF Paper',
+      abstractText: null,
+      keyContentDigest: null,
+      authors: ['Alice'],
+      year: 2025,
+      doiNormalized: null,
+      arxivId: null,
+      normalizedTitle: 'replaced pdf paper',
+      titleAuthorsYearHash: 'hash_r15_pdf',
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const pdfV1Path = path.join(root, 'r15-v1.pdf');
+    await fs.writeFile(pdfV1Path, '%PDF-1.4 v1', 'utf8');
+    const assetV1 = (await r15LitRepo.upsertContentAsset({
+      id: 'ast_r15_v1',
+      literatureId: r15Lit.id,
+      assetKind: 'raw_fulltext',
+      sourceKind: 'local_path',
+      localPath: pdfV1Path,
+      mimeType: 'application/pdf',
+      checksum: sha256Text('%PDF-1.4 v1'),
+      byteSize: 11,
+      rightsClass: 'OA',
+      status: 'registered',
+      metadata: {},
+      createdAt: now,
+      updatedAt: now,
+    }, { advanceRegistrationSeq: true })).record;
+    await r15LitRepo.upsertFulltextExtractionBundle({
+      document: {
+        id: 'ftdoc_r15_v1',
+        literatureId: r15Lit.id,
+        sourceAssetId: assetV1.id,
+        parserName: 'grobid-tei-v1',
+        parserVersion: '0.8.0',
+        parserArtifactPath: null,
+        parserArtifactMimeType: null,
+        status: 'READY',
+        normalizedText: 'Abstract v1 body text',
+        normalizedTextPath: null,
+        normalizedTextChecksum: sha256Text('Abstract v1 body text'),
+        diagnostics: [{
+          code: 'SOURCE_ASSET_GENERATION',
+          source_asset_id: assetV1.id,
+          registration_seq: assetV1.registrationSeq,
+          checksum: assetV1.checksum,
+        }],
+        createdAt: now,
+        updatedAt: now,
+      },
+      sections: [{
+        id: 'sec_r15_v1',
+        documentId: 'ftdoc_r15_v1',
+        sectionId: 's1',
+        orderIndex: 0,
+        title: 'Abstract',
+        level: 1,
+        startOffset: 0,
+        endOffset: 21,
+        pageStart: 1,
+        pageEnd: 1,
+        checksum: sha256Text('Abstract'),
+        createdAt: now,
+        updatedAt: now,
+      }],
+      paragraphs: [{
+        id: 'para_r15_v1_old',
+        documentId: 'ftdoc_r15_v1',
+        sectionId: 's1',
+        paragraphId: 'p1',
+        orderIndex: 0,
+        text: 'Abstract v1 body text',
+        startOffset: 0,
+        endOffset: 21,
+        pageNumber: 1,
+        checksum: sha256Text('Abstract v1 body text'),
+        confidence: 0.95,
+        createdAt: now,
+        updatedAt: now,
+      }],
+      anchors: [],
+    });
+
+    const loopbackOrch = new PaperWorkspaceWorkflowOrchestratorService({
+      workspaceRepo: r15Repo,
+      literatureRepo: r15LitRepo,
+      titleCardService: {
+        getEvidenceBasket: async () => ({ items: [{ literature_id: r15Lit.id }] }),
+      },
+      searchResourceRepo: {
+        listTopicSeedsByTitleCardId: async () => [{ topic_seed_id: 'ts_r15_1' }],
+        listSearchPlansByTitleCardId: async () => [{ search_plan_id: 'sp_r15_1', created_at: now }],
+        findSearchRunBySearchPlanId: async () => ({
+          search_run_id: 'sr_r15_1',
+          evidence_map_input_refs: [
+            { ref_type: 'literature', ref_id: r15Lit.id, title_card_id: 'tc_r15_gap' },
+            { ref_type: 'fulltext_paragraph', ref_id: 'para_r15_v1_old', title_card_id: 'tc_r15_gap' },
+          ],
+          evidence_bindings: [],
+        }),
+      },
+      evidenceMapRepo: {
+        listEvidenceMapsByTitleCardId: async () => (evLoopDecision ? [evMap] : []),
+        listEvidenceStrengthAssessmentsByEvidenceMapId: async () => [{ evidence_strength_assessment_id: 'es_r15_1' }],
+      },
+      checkpointRepo: {
+        listCheckpointsByTitleCardId: async () => [],
+        findCurrentCheckpoint: async () =>
+          evLoopDecision
+            ? {
+                research_checkpoint_id: 'rc_r15_ev',
+                status: 'decided',
+                target_ref: { ref_type: 'evidence_map', ref_id: 'em_r15_1', title_card_id: 'tc_r15_gap' },
+                decided_at: now,
+              }
+            : null,
+        findDecisionByCheckpointId: async () => evLoopDecision,
+      },
+      needValidationRepo: { listValidatedNeedsByTitleCardId: async () => [] },
+      v1bTopicPackageRepo: { listPackagesByTitleCardId: async () => [] },
+      v1bIntakeRepo: { listIntakeSnapshotsByTitleCardId: async () => [] },
+      v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] },
+    } as unknown as PaperWorkspaceWorkflowOrchestratorDeps);
+
+    const lbPlan = await loopbackOrch.resolveWorkflowAdvanceTarget(r15Ws, null);
+    assert.equal(lbPlan?.expected_target_node_id, 'topic-selection.v1a.create-search-plan.v1');
+    evLoopDecision = { decision: 'loopback', loopback_target: 'evidence_map', created_at: now };
+    const lbMap = await loopbackOrch.resolveWorkflowAdvanceTarget(r15Ws, null);
+    assert.equal(lbMap?.expected_target_node_id, 'topic-selection.v1a.build-evidence-map.v1');
+    evLoopDecision = { decision: 'hold', loopback_target: null, created_at: now };
+    assert.equal(await loopbackOrch.resolveWorkflowAdvanceTarget(r15Ws, null), null);
+
+    // ------------------------------------------------------------------
+    // 4. R15-P2-4 + R15-P2-3: Replacing PDF invalidates parsed_fulltext abstract readiness
+    //    AND marks stale SearchRun paragraphs for fresh plan/run recovery!
+    // ------------------------------------------------------------------
+    const absSvc = new LiteratureAbstractReadinessService(r15LitRepo);
+    const absProfileV1 = await absSvc.resolveAndPersist(r15Lit, []);
+    assert.equal(absProfileV1.abstractSource, 'parsed_fulltext');
+    assert.equal(await absSvc.isProfileFreshForActiveSources(r15Lit.id, absProfileV1), true);
+    // Replace PDF with v2 bytes at same path
+    await fs.writeFile(pdfV1Path, '%PDF-1.4 v2 replaced', 'utf8');
+    await r15LitRepo.upsertContentAsset({
+      id: 'ast_r15_v2',
+      literatureId: r15Lit.id,
+      assetKind: 'raw_fulltext',
+      sourceKind: 'local_path',
+      localPath: pdfV1Path,
+      mimeType: 'application/pdf',
+      checksum: sha256Text('%PDF-1.4 v2 replaced'),
+      byteSize: 20,
+      rightsClass: 'OA',
+      status: 'registered',
+      metadata: {},
+      createdAt: new Date(Date.now() + 1000).toISOString(),
+      updatedAt: new Date(Date.now() + 1000).toISOString(),
+    }, { advanceRegistrationSeq: true });
+    assert.equal(
+      await absSvc.isProfileFreshForActiveSources(r15Lit.id, absProfileV1),
+      false,
+      'Parsed fulltext abstract from superseded PDF generation must NOT report fresh/ready',
+    );
+    // Now with no current EvidenceMap and old paragraph ref from v1, orchestrator refreshes SearchPlan!
+    evLoopDecision = null;
+    const staleRunRecovery = await loopbackOrch.resolveWorkflowAdvanceTarget(r15Ws, null);
+    assert.equal(
+      staleRunRecovery?.expected_target_node_id,
+      'topic-selection.v1a.create-search-plan.v1',
+      'Stale SearchRun paragraph binding after PDF replacement must recover via create-search-plan.v1',
+    );
+
+    // ------------------------------------------------------------------
+    // 5. R15-P2-5: Startup recovery guards displaced backup with N7 guard (leaves ambiguous if N7-protected)
+    // ------------------------------------------------------------------
+    const n7RecApp = buildApp({
+      backgroundWorkEnabled: false,
+      loopbackSecurityGuardEnabled: false,
+      runtimeDir: r15Runtime,
+    });
+    const n7RecCtrl = getBackendAppControl(n7RecApp);
+    try {
+      const wsN7Dir = path.join(root, 'ws-r15-n7rec');
+      await fs.mkdir(wsN7Dir, { recursive: true });
+      const created = await n7RecApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        payload: { display_title: 'R15 N7 Displaced Guard', workspace_dir: wsN7Dir },
+      });
+      const recWsId = created.json().workspace.id as string;
+      const recThId = created.json().thread.id as string;
+      const recRunId = 'pwrun_r15_n7rec';
+      const recCmdId = 'pwcl_r15_n7_displaced';
+      await n7RecCtrl.paperWorkspaceService['deps'].workspaceRepo.createOperatorRun({
+        id: recRunId,
+        workspace_id: recWsId,
+        thread_id: recThId,
+        provider: 'codex',
+        run_status: 'waiting_human',
+        origin_channel: 'desktop_privileged',
+        now,
+      });
+      const liveTarget = path.join(wsN7Dir, 'draft.md');
+      await fs.writeFile(liveTarget, 'agent written content\n', 'utf8');
+      const displacedFile = path.join(wsN7Dir, '.my-researcher-backups', `${recCmdId}.displaced`);
+      await fs.mkdir(path.dirname(displacedFile), { recursive: true });
+      // Register an external N7 protected file and hardlink it onto displacedFile (same dev:ino alias)
+      const n7ExternalFile = path.join(root, 'r15-n7-external-secret.txt');
+      await fs.writeFile(n7ExternalFile, 'secret n7 bytes\n', 'utf8');
+      await fs.link(n7ExternalFile, displacedFile);
+      const st = await fs.stat(n7ExternalFile, { bigint: true });
+      await reservePathInProtocol(
+        {
+          ownerId: 'n7_r15_displaced',
+          kind: 'n7_protected',
+          path: n7ExternalFile,
+          fileId: `${st.dev}:${st.ino}`,
+        },
+        { runtimeDir: r15Runtime },
+      );
+      await n7RecCtrl.paperWorkspaceService['deps'].workspaceRepo.createCommandLedger({
+        id: recCmdId,
+        operator_run_id: recRunId,
+        workspace_id: recWsId,
+        thread_id: recThId,
+        action_scope: 'workspace.write_file',
+        target_source_hash: sha256Text('draft.md'),
+        idempotency_key: `idem:${recCmdId}`,
+        canonical_request: { rel_path: 'draft.md', before_sha256: sha256Text('expected-before\n') },
+        request_hash: sha256Text('agent written content\n'),
+        claim_status: 'claimed',
+        now,
+      });
+      await n7RecCtrl.paperWorkspaceService.reconcileOrphanedOnStartup();
+      const recLedger = await n7RecCtrl.paperWorkspaceService['deps'].workspaceRepo.findCommandLedgerById(recCmdId);
+      assert.equal(
+        recLedger?.claim_status,
+        'ambiguous',
+        'Startup recovery must refuse reading an N7-protected displaced backup and leave command ambiguous',
+      );
+    } finally {
+      await n7RecApp.close();
+    }
+
+    // ------------------------------------------------------------------
+    // 6. R15-P2-6: Adopted v1b run without accepted_bridge_id ignores older TitleCard bridge
+    // ------------------------------------------------------------------
+    const bridgeWs = await r15Repo.createWorkspace({
+      id: 'pw_r15_bridge',
+      display_title: 'R15 Adopted Run Bridge Isolation',
+      workspace_dir: path.join(root, 'ws-r15-bridge'),
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r15_bridge',
+      adopted_waiting_workflow_run_id: 'wf_r15_new',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const bridgeProjSvc = new PaperWorkspaceProjectionService({
+      workspaceRepo: r15Repo,
+      v1bPackageRepo: { listPackagesByTitleCardId: async () => [{ topic_package_id: 'tp_old', workflow_run_id: 'wf_r15_old' }] } as never,
+      v1cGateRepo: { listGateChecksByTitleCardId: async () => [] } as never,
+      v1cDecisionRepo: { listPromotionDecisionsByTitleCardId: async () => [] } as never,
+      v1cBridgeRepo: {
+        listBridgesByTitleCardId: async () => [{
+          paper_project_bridge_id: 'br_old_run',
+          source_promotion_decision_id: 'pd_old_run',
+        }],
+      } as never,
+      v1bIntakeRepo: { listIntakeSnapshotsByTitleCardId: async () => [] } as never,
+      v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+      checkpointRepo: { listCheckpointsByTitleCardId: async () => [] } as never,
+    });
+    const bridgeProj = await bridgeProjSvc.projectWorkspace(bridgeWs);
+    const bridgeLeaf = bridgeProj.phases
+      .flatMap((p) => p.steps)
+      .flatMap((st) => st.leaves)
+      .find((leaf) => leaf.key === 'ts_v1c_bridge_handoff');
+    assert.notEqual(
+      bridgeLeaf?.status,
+      'done',
+      'Older TitleCard bridge must NOT mark adopted run topic-selection handoff done',
+    );
+    assert.equal(bridgeProj.current_phase, 'topic_selection');
+
+    // ------------------------------------------------------------------
+    // 7. R15-P3-1: CSV import recognizes legacy `eprint` column as arXiv ID
+    // ------------------------------------------------------------------
+    const csvBroker = new PaperWorkspaceBrokerService({
+      workspaceRepo: r15Repo,
+      projectionService: bridgeProjSvc,
+      runtimeDir: r15Runtime,
+    });
+    const eprintCsv = path.join(root, 'legacy-eprint.csv');
+    await fs.writeFile(
+      eprintCsv,
+      'title,authors,year,eprint\n"Legacy Eprint Paper","Alice Smith and Bob Lee",2024,2405.09876\n',
+      'utf8',
+    );
+    const csvParsed = await csvBroker.parseLocalLiteratureImportFile(eprintCsv);
+    assert.equal(csvParsed.format, 'csv');
+    assert.equal(csvParsed.items[0]?.arxiv_id, '2405.09876');
+    assert.equal(csvParsed.items[0]?.source_url, 'https://arxiv.org/abs/2405.09876');
+  });
 });

@@ -118,6 +118,9 @@ export function QuickAddLiteratureModal({
   const [importedProvider, setImportedProvider] = useState<string | undefined>(undefined);
   const [importedExternalId, setImportedExternalId] = useState<string | undefined>(undefined);
   const [importedTags, setImportedTags] = useState<string[]>([]);
+  // R15-P2-7: Track which source locator autofilled the current metadata so editing the source
+  // from Paper A to Paper B invalidates Paper A's autofilled title/authors/year/abstract/tags.
+  const [autofilledSourceKey, setAutofilledSourceKey] = useState<string | null>(null);
   const [abstractText, setAbstractText] = useState('');
   const [rightsClass, setRightsClass] = useState<RightsClass>('OA');
   const [localPdfPath, setLocalPdfPath] = useState('');
@@ -284,6 +287,7 @@ export function QuickAddLiteratureModal({
     // an abstract or rights_class never retains metadata from the previously loaded file.
     setRightsClass(first.rights_class ?? 'OA');
     setAbstractText(first.abstract ?? '');
+    setAutofilledSourceKey((first.source_url ?? '').trim() || first.doi?.trim() || first.arxiv_id?.trim() || '__imported__');
     setFeedback(`已从本地 ${res.format?.toUpperCase() ?? ''} 文件载入首条题录，核对后即可入库。`);
   };
 
@@ -303,12 +307,21 @@ export function QuickAddLiteratureModal({
 
   const handleSourceUrlChange = (nextValue: string) => {
     setSourceUrl(nextValue);
-    // R14-P2-5: Clear derived hidden citation identity whenever the user edits the source field
-    // so Paper A's DOI/arXiv/externalId can never silently persist when switching to Paper B.
+    // R14-P2-5 & R15-P2-7: Clear derived hidden citation identity AND any metadata autofilled
+    // from an earlier resolved/imported paper whenever the user edits the source field.
     setDoiText('');
     setArxivIdText('');
     setImportedProvider(undefined);
     setImportedExternalId(undefined);
+    if (autofilledSourceKey !== null && nextValue.trim() !== autofilledSourceKey) {
+      setTitle('');
+      setAuthorsText('');
+      setYearText('');
+      setAbstractText('');
+      setImportedTags([]);
+      setAutofilledSourceKey(null);
+      setFeedback(null);
+    }
   };
 
   const handleResolveIdentifier = async () => {
@@ -329,6 +342,8 @@ export function QuickAddLiteratureModal({
         setAbstractText(item.abstract ?? '');
         setImportedProvider(item.provider);
         setImportedExternalId(item.external_id);
+        setImportedTags([]);
+        setAutofilledSourceKey(item.source_url.trim());
         setFeedback(`已自动解析 ${item.provider === 'arxiv' ? 'arXiv' : 'Crossref DOI'} 题录，可在下方核对或修改后入库。`);
       } else {
         if (res.source_url) setSourceUrl(res.source_url);
@@ -336,6 +351,7 @@ export function QuickAddLiteratureModal({
         setArxivIdText(res.arxiv_id ?? '');
         setImportedProvider(undefined);
         setImportedExternalId(undefined);
+        setAutofilledSourceKey(null);
         setError(res.reason_message);
       }
     } catch (err) {
@@ -578,7 +594,7 @@ export function QuickAddLiteratureModal({
           : rightsClass !== 'RESTRICTED' && (rightsClass !== 'USER_AUTH' || userAuthProcessingEnabled);
         const hasPdf = cp.has_authoritative_fulltext_asset ?? Boolean(localPdfPath.trim());
         const hasAbstractOrEligiblePdf = Boolean(
-          abstractText.trim() || cp.state.abstract_ready || (hasPdf && deepAllowed),
+          effectiveAbstractText.trim() || cp.state.abstract_ready || (hasPdf && deepAllowed),
         );
         const stages: Array<'ABSTRACT_READY' | 'FULLTEXT_PREPROCESSED'> = [];
         if (hasAbstractOrEligiblePdf) {
@@ -612,6 +628,7 @@ export function QuickAddLiteratureModal({
       setImportedProvider(undefined);
       setImportedExternalId(undefined);
       setImportedTags([]);
+      setAutofilledSourceKey(null);
       setAbstractText('');
       setLocalPdfPath('');
       setRunBoundedPreprocess(false);

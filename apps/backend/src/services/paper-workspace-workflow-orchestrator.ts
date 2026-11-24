@@ -374,6 +374,71 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     return [...waiting];
   }
 
+  /**
+   * R15-P2-3: Detect when a recorded SearchRun's bound fulltext_paragraph refs were replaced
+   * by a subsequent PDF reattachment/reprocessing so the resolver can issue a fresh plan/run
+   * instead of repeatedly failing EvidenceMap construction against stale paragraph IDs.
+   */
+  private async isSearchRunParagraphBindingStale(searchRun: {
+    evidence_map_input_refs?: readonly TopicSelectionFunctionalRef[];
+    evidence_bindings?: ReadonlyArray<{
+      literature_ref?: TopicSelectionFunctionalRef;
+      source_refs?: readonly TopicSelectionFunctionalRef[];
+    }>;
+  }): Promise<boolean> {
+    if (
+      !this.deps.literatureRepo?.listContentAssetsByLiteratureId
+      || !this.deps.literatureRepo?.listFulltextDocumentsByLiteratureId
+      || !this.deps.literatureRepo?.listFulltextParagraphsByDocumentId
+    ) {
+      return false;
+    }
+    const boundParagraphIds = new Set<string>();
+    const literatureIds = new Set<string>();
+    for (const ref of searchRun.evidence_map_input_refs ?? []) {
+      if (ref.ref_type === 'fulltext_paragraph') boundParagraphIds.add(ref.ref_id);
+      if (ref.ref_type === 'literature') literatureIds.add(ref.ref_id);
+    }
+    for (const binding of searchRun.evidence_bindings ?? []) {
+      if (binding.literature_ref?.ref_type === 'literature') {
+        literatureIds.add(binding.literature_ref.ref_id);
+      }
+      for (const ref of binding.source_refs ?? []) {
+        if (ref.ref_type === 'fulltext_paragraph') boundParagraphIds.add(ref.ref_id);
+      }
+    }
+    if (boundParagraphIds.size === 0 || literatureIds.size === 0) {
+      return false;
+    }
+    const liveAuthoritativeParagraphIds = new Set<string>();
+    for (const litId of literatureIds) {
+      const assets = await this.deps.literatureRepo
+        .listContentAssetsByLiteratureId(litId)
+        .catch(() => []);
+      const authoritative = selectAuthoritativeRawFulltextAssetFromList(assets);
+      if (!authoritative.ok) continue;
+      const documents = await this.deps.literatureRepo
+        .listFulltextDocumentsByLiteratureId(litId)
+        .catch(() => []);
+      for (const doc of documents) {
+        if (!['READY', 'PARTIAL_READY'].includes(doc.status)) continue;
+        if (!fulltextDocumentMatchesAuthoritativeAsset(doc, authoritative.asset)) continue;
+        const paragraphs = await this.deps.literatureRepo
+          .listFulltextParagraphsByDocumentId(doc.id)
+          .catch(() => []);
+        for (const p of paragraphs) {
+          liveAuthoritativeParagraphIds.add(p.id);
+        }
+      }
+    }
+    for (const boundId of boundParagraphIds) {
+      if (!liveAuthoritativeParagraphIds.has(boundId)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private async findLatestV1bToV1cBundle(
     titleCardId: string,
     adoptedRunId?: string | null,
@@ -768,6 +833,26 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       };
     }
 
+    const buildCreateSearchPlanTarget = async (summaryHint: string): Promise<ResolvedWorkflowAdvanceTarget> => {
+      const basket = await this.deps.titleCardService
+        .getEvidenceBasket(titleCardId)
+        .catch(() => ({ items: [] as Array<{ literature_id: string }> }));
+      const basketIds = (basket?.items ?? []).map((item) => item.literature_id).sort();
+      return {
+        workflow_run_id: `v1a_plan:${latestSeed.topic_seed_id}`,
+        expected_target_node_id: 'topic-selection.v1a.create-search-plan.v1',
+        expected_source_hash: sha256Text(
+          stableStringify({
+            mode: 'v1a_create_search_plan',
+            title_card_id: titleCardId,
+            topic_seed_id: latestSeed.topic_seed_id,
+            basket_ids: basketIds,
+          }),
+        ),
+        summary_hint: summaryHint,
+      };
+    };
+
     // 4d. SearchRun for the latest SearchPlan
     const latestPlan = searchPlans[0]!;
     const searchRun = await this.deps.searchResourceRepo
@@ -788,26 +873,37 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       };
     }
 
-    // 4e. Build current EvidenceMap
+    // 4e. Build current EvidenceMap (and recover stale PDF paragraph bindings or active evidence_landscape loopbacks)
     const evidenceMaps = await this.deps.evidenceMapRepo
       .listEvidenceMapsByTitleCardId(titleCardId)
       .catch(() => []);
     const currentEvidenceMap =
       evidenceMaps.find((m) => m.status === 'ready' && m.freshness_status === 'current') ?? null;
+
+    const buildEvidenceMapTargetForRun = (
+      runId: string,
+      summaryHint = '从检索运行构建可溯源证据版图（EvidenceMap）',
+    ): ResolvedWorkflowAdvanceTarget => ({
+      workflow_run_id: `v1a_emap:${runId}`,
+      expected_target_node_id: 'topic-selection.v1a.build-evidence-map.v1',
+      expected_source_hash: sha256Text(
+        stableStringify({
+          mode: 'v1a_build_evidence_map',
+          title_card_id: titleCardId,
+          search_run_id: runId,
+        }),
+      ),
+      execution_spec: DEFAULT_CODEX_SPEC,
+      summary_hint: summaryHint,
+    });
+
     if (!currentEvidenceMap) {
-      return {
-        workflow_run_id: `v1a_emap:${searchRun.search_run_id}`,
-        expected_target_node_id: 'topic-selection.v1a.build-evidence-map.v1',
-        expected_source_hash: sha256Text(
-          stableStringify({
-            mode: 'v1a_build_evidence_map',
-            title_card_id: titleCardId,
-            search_run_id: searchRun.search_run_id,
-          }),
-        ),
-        execution_spec: DEFAULT_CODEX_SPEC,
-        summary_hint: '从检索运行构建可溯源证据版图（EvidenceMap）',
-      };
+      // R15-P2-3: If bound fulltext paragraphs in this SearchRun were replaced by a newer PDF
+      // reprocessing, refresh via a new SearchPlan/SearchRun instead of looping on a broken run.
+      if (await this.isSearchRunParagraphBindingStale(searchRun)) {
+        return buildCreateSearchPlanTarget('已检测到全文段落修订更新，重新创建检索计划与绑定快照（SearchPlan）');
+      }
+      return buildEvidenceMapTargetForRun(searchRun.search_run_id);
     }
 
     // 4f. Assess EvidenceStrength (opens evidence_landscape human checkpoint)
@@ -829,17 +925,54 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       };
     }
 
-    // Stop if evidence_landscape checkpoint is still pending or decided non-advancing (loopback/hold/reject)
+    // Stop if evidence_landscape checkpoint is pending or decided hold/reject;
+    // R15-P2-1: Route decided 'loopback' to its selected upstream target ('search_plan' or 'evidence_map').
     const evCheckpoint = await this.deps.checkpointRepo
       .findCurrentCheckpoint(titleCardId, 'evidence_landscape')
       .catch(() => null);
     if (evCheckpoint && evCheckpoint.status === 'pending') {
       return null;
     }
-    if (evCheckpoint && evCheckpoint.status === 'decided' && evCheckpoint.research_checkpoint_id) {
+    if (
+      evCheckpoint
+      && evCheckpoint.status === 'decided'
+      && evCheckpoint.research_checkpoint_id
+      && (!evCheckpoint.target_ref?.ref_id || evCheckpoint.target_ref.ref_id === currentEvidenceMap.evidence_map_id)
+    ) {
       const evDecision = await this.deps.checkpointRepo
         .findDecisionByCheckpointId?.(evCheckpoint.research_checkpoint_id)
         .catch(() => null);
+      if (evDecision && evDecision.decision === 'loopback') {
+        const loopbackTarget = evDecision.loopback_target ?? 'search_plan';
+        if (loopbackTarget === 'search_plan') {
+          const decidedAtMs = Date.parse(evDecision.created_at ?? evCheckpoint.decided_at ?? '');
+          const planCreatedAtMs = Date.parse(latestPlan.created_at ?? '');
+          const planPredatesLoopback =
+            latestPlan.search_plan_id === currentEvidenceMap.search_plan_ref?.ref_id
+            || (Number.isFinite(decidedAtMs) && Number.isFinite(planCreatedAtMs) && planCreatedAtMs <= decidedAtMs);
+          if (planPredatesLoopback) {
+            return buildCreateSearchPlanTarget('按证据景观回退决定重新制定检索计划（SearchPlan）');
+          }
+          // A newer SearchPlan & SearchRun already landed after loopback: rebuild EvidenceMap against it
+          if (await this.isSearchRunParagraphBindingStale(searchRun)) {
+            return buildCreateSearchPlanTarget('已检测到全文段落修订更新，重新创建检索计划与绑定快照（SearchPlan）');
+          }
+          return buildEvidenceMapTargetForRun(
+            searchRun.search_run_id,
+            '基于回退后的最新检索运行重建证据版图（EvidenceMap）',
+          );
+        }
+        if (loopbackTarget === 'evidence_map') {
+          if (await this.isSearchRunParagraphBindingStale(searchRun)) {
+            return buildCreateSearchPlanTarget('已检测到全文段落修订更新，重新创建检索计划与绑定快照（SearchPlan）');
+          }
+          return buildEvidenceMapTargetForRun(
+            searchRun.search_run_id,
+            '按证据景观回退决定重建证据版图（EvidenceMap）',
+          );
+        }
+        return null;
+      }
       if (evDecision && evDecision.decision !== 'advance') {
         return null;
       }
@@ -871,7 +1004,8 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       };
     }
 
-    // 4h. Validate Need Adjudication (opens gap_selection human checkpoint)
+    // 4h. Validate Need Adjudication (R15-P2-2: keep adjudicating remaining unadjudicated candidates
+    // until at least one candidate has a 'validate' adjudication or all candidates are adjudicated)
     const currentCandidateIds = new Set(needCandidates.map((c) => c.need_candidate_id));
     const allAdjudications = await this.deps.needValidationRepo
       .listAdjudicationResultsByTitleCardId(titleCardId)
@@ -879,16 +1013,20 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     const adjudications = allAdjudications.filter(
       (adj) => currentCandidateIds.has(adj.need_candidate_id),
     );
-    if (adjudications.length === 0) {
-      const latestCandidate = needCandidates[0]!;
+    const hasValidatedAdjudication = adjudications.some((adj) => adj.final_decision === 'validate');
+    const adjudicatedCandidateIds = new Set(adjudications.map((adj) => adj.need_candidate_id));
+    const nextUnadjudicatedCandidate =
+      needCandidates.find((candidate) => !adjudicatedCandidateIds.has(candidate.need_candidate_id))
+      ?? null;
+    if (!hasValidatedAdjudication && nextUnadjudicatedCandidate) {
       return {
-        workflow_run_id: `v1a_adj:${latestCandidate.need_candidate_id}`,
+        workflow_run_id: `v1a_adj:${nextUnadjudicatedCandidate.need_candidate_id}`,
         expected_target_node_id: 'topic-selection.v1a.validate-need-adjudication.v1',
         expected_source_hash: sha256Text(
           stableStringify({
             mode: 'v1a_validate_need_adjudication',
             title_card_id: titleCardId,
-            need_candidate_id: latestCandidate.need_candidate_id,
+            need_candidate_id: nextUnadjudicatedCandidate.need_candidate_id,
           }),
         ),
         execution_spec: DEFAULT_CODEX_SPEC,
@@ -1548,9 +1686,10 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     }
 
     if (target === 'topic-selection.v1a.validate-need-adjudication.v1') {
-      const [maps, allCandidates] = await Promise.all([
+      const [maps, allCandidates, allAdjudications] = await Promise.all([
         this.deps.evidenceMapRepo.listEvidenceMapsByTitleCardId(titleCardId),
         this.deps.needValidationRepo.listNeedCandidatesByTitleCardId(titleCardId),
+        this.deps.needValidationRepo.listAdjudicationResultsByTitleCardId(titleCardId),
       ]);
       const currentMap = maps.find((m) => m.status === 'ready' && m.freshness_status === 'current');
       if (!currentMap) {
@@ -1559,8 +1698,17 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       const candidates = allCandidates.filter(
         (candidate) => candidate.evidence_map_ref?.ref_id === currentMap.evidence_map_id,
       );
-      const latestCandidate = candidates[0];
-      if (!latestCandidate) {
+      const requestedCandidateId = dispatchInput.workflow_run_id.startsWith('v1a_adj:')
+        ? dispatchInput.workflow_run_id.slice('v1a_adj:'.length)
+        : null;
+      const adjudicatedIds = new Set(allAdjudications.map((adj) => adj.need_candidate_id));
+      const targetCandidate =
+        (requestedCandidateId
+          ? candidates.find((candidate) => candidate.need_candidate_id === requestedCandidateId)
+          : null)
+        ?? candidates.find((candidate) => !adjudicatedIds.has(candidate.need_candidate_id))
+        ?? candidates[0];
+      if (!targetCandidate) {
         throw new AppError(
           409,
           'PROPOSAL_STALE',
@@ -1571,7 +1719,7 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         stableStringify({
           mode: 'v1a_validate_need_adjudication',
           title_card_id: titleCardId,
-          need_candidate_id: latestCandidate.need_candidate_id,
+          need_candidate_id: targetCandidate.need_candidate_id,
         }),
       );
       if (currentHash !== dispatchInput.expected_source_hash) {
@@ -1586,14 +1734,14 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         node_attempt_id: `pw_v1a_adj_${dispatchInput.command_id}`,
         need_candidate_ref: makeRef(
           'need_candidate',
-          latestCandidate.need_candidate_id,
+          targetCandidate.need_candidate_id,
           titleCardId,
-          latestCandidate.candidate_version,
+          targetCandidate.candidate_version,
         ),
-        evidence_map_ref: latestCandidate.evidence_map_ref,
-        search_run_ref: latestCandidate.search_run_ref,
-        search_plan_ref: latestCandidate.search_plan_ref,
-        literature_snapshot_ref: latestCandidate.literature_snapshot_ref,
+        evidence_map_ref: targetCandidate.evidence_map_ref,
+        search_run_ref: targetCandidate.search_run_ref,
+        search_plan_ref: targetCandidate.search_plan_ref,
+        literature_snapshot_ref: targetCandidate.literature_snapshot_ref,
         execution_mode: 'codex_cli',
         run_mode: 'product',
         executor_kind: 'single_agent',

@@ -64,6 +64,90 @@ export class LiteratureAbstractReadinessService {
     return Boolean((profile.abstractText ?? '').trim()) && !profile.generated && profile.reasonCodes.length === 0;
   }
 
+  /**
+   * R15-P2-4: Verify that a persisted abstract profile is not only structurally ready,
+   * but when derived from `parsed_fulltext` still matches the active authoritative raw_fulltext
+   * PDF asset generation (never reusing an abstract extracted from a superseded PDF).
+   */
+  async isProfileFreshForActiveSources(
+    literatureId: string,
+    profile: LiteratureAbstractProfileRecord,
+  ): Promise<boolean> {
+    if (!this.isReady(profile)) {
+      return false;
+    }
+    if (profile.abstractSource !== 'parsed_fulltext') {
+      return true;
+    }
+
+    const rawFulltextAssets = (await this.repository.listContentAssetsByLiteratureId(literatureId))
+      .filter((asset) => asset.assetKind === 'raw_fulltext');
+    if (rawFulltextAssets.length === 0) {
+      return false;
+    }
+    const sequenced = rawFulltextAssets
+      .filter((asset) => asset.registrationSeq != null)
+      .sort((left, right) => {
+        const diff = BigInt(right.registrationSeq!) - BigInt(left.registrationSeq!);
+        return diff > 0n ? 1 : diff < 0n ? -1 : 0;
+      });
+    if (sequenced.length === 0 && rawFulltextAssets.length > 1) {
+      return false;
+    }
+    const authoritativeAsset = sequenced[0] ?? rawFulltextAssets[0]!;
+    const sourceRef = profile.sourceRef ?? {};
+    const refDocId = typeof sourceRef.document_id === 'string' ? sourceRef.document_id : null;
+    const refAssetId = typeof sourceRef.source_asset_id === 'string' ? sourceRef.source_asset_id : null;
+    if (refAssetId && refAssetId !== authoritativeAsset.id) {
+      return false;
+    }
+    if (
+      typeof sourceRef.source_asset_registration_seq === 'string'
+      && sourceRef.source_asset_registration_seq !== (authoritativeAsset.registrationSeq ?? null)
+    ) {
+      return false;
+    }
+    if (
+      typeof sourceRef.source_asset_checksum === 'string'
+      && sourceRef.source_asset_checksum !== authoritativeAsset.checksum
+    ) {
+      return false;
+    }
+
+    const documents = await this.repository.listFulltextDocumentsByLiteratureId(literatureId);
+    const matchingDoc = documents.find((doc) => {
+      if (refDocId && doc.id !== refDocId) return false;
+      if (doc.sourceAssetId !== authoritativeAsset.id) return false;
+      const genDiag = Array.isArray(doc.diagnostics)
+        ? doc.diagnostics.find((entry) => entry && entry.code === 'SOURCE_ASSET_GENERATION')
+        : undefined;
+      if (genDiag) {
+        const docSeq = typeof genDiag.registration_seq === 'string' ? genDiag.registration_seq : null;
+        const assetSeq = authoritativeAsset.registrationSeq ?? null;
+        const docChecksum = typeof genDiag.checksum === 'string' ? genDiag.checksum : null;
+        if (docSeq !== assetSeq || docChecksum !== authoritativeAsset.checksum) {
+          return false;
+        }
+      } else {
+        const docUpdatedMs = Date.parse(doc.updatedAt);
+        const assetUpdatedMs = Date.parse(authoritativeAsset.updatedAt);
+        if (Number.isFinite(docUpdatedMs) && Number.isFinite(assetUpdatedMs) && docUpdatedMs < assetUpdatedMs) {
+          return false;
+        }
+      }
+      if (
+        typeof sourceRef.normalized_text_checksum === 'string'
+        && doc.normalizedTextChecksum
+        && sourceRef.normalized_text_checksum !== doc.normalizedTextChecksum
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    return Boolean(matchingDoc);
+  }
+
   private async chooseCandidate(
     literature: LiteratureRecord,
     sources: LiteratureSourceRecord[],
@@ -133,7 +217,7 @@ export class LiteratureAbstractReadinessService {
         })
       : documents;
     for (const document of eligibleDocuments) {
-      const candidate = await this.extractAbstractFromDocument(document);
+      const candidate = await this.extractAbstractFromDocument(document, authoritativeAsset);
       if (candidate) {
         return candidate;
       }
@@ -141,7 +225,10 @@ export class LiteratureAbstractReadinessService {
     return null;
   }
 
-  private async extractAbstractFromDocument(document: LiteratureFulltextDocumentRecord): Promise<AbstractCandidate | null> {
+  private async extractAbstractFromDocument(
+    document: LiteratureFulltextDocumentRecord,
+    authoritativeAsset?: { registrationSeq?: string | null; checksum?: string | null } | null,
+  ): Promise<AbstractCandidate | null> {
     const sections = await this.repository.listFulltextSectionsByDocumentId(document.id);
     const abstractSection = sections.find((section) => /\babstract\b/i.test(section.title.trim()));
     if (!abstractSection) {
@@ -160,6 +247,12 @@ export class LiteratureAbstractReadinessService {
         ref_type: 'fulltext_section',
         document_id: document.id,
         source_asset_id: document.sourceAssetId,
+        ...(authoritativeAsset?.registrationSeq != null
+          ? { source_asset_registration_seq: authoritativeAsset.registrationSeq }
+          : {}),
+        ...(authoritativeAsset?.checksum
+          ? { source_asset_checksum: authoritativeAsset.checksum }
+          : {}),
         section_id: abstractSection.sectionId,
         normalized_text_checksum: document.normalizedTextChecksum,
       },

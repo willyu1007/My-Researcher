@@ -420,9 +420,46 @@ export class PaperWorkspaceProjectionService {
       const gapCheckpoint = checkpoints.find(
         (c) => c.checkpoint_kind === 'gap_selection' && c.current_checkpoint_key != null,
       );
+      const currentMapNeedCandidates = currentMap
+        ? needCandidates.filter(
+            (candidate) =>
+              !candidate.evidence_map_ref?.ref_id
+              || candidate.evidence_map_ref.ref_id === currentMap.evidence_map_id,
+          )
+        : needCandidates;
+      const currentMapCandidateIds = new Set(
+        currentMapNeedCandidates.map((candidate) => candidate.need_candidate_id),
+      );
+      const currentMapAdjudications = adjudications.filter((adj) =>
+        currentMapCandidateIds.has(adj.need_candidate_id),
+      );
+      const adjudicatedCandidateIds = new Set(
+        currentMapAdjudications.map((adj) => adj.need_candidate_id),
+      );
+      const hasValidatedGapCandidate = currentMapAdjudications.some(
+        (adj) => adj.final_decision === 'validate',
+      );
+      const hasUnadjudicatedGapCandidates = currentMapNeedCandidates.some(
+        (candidate) => !adjudicatedCandidateIds.has(candidate.need_candidate_id),
+      );
+      // R15-P1-1: The native candidate-batch writer opens a pending gap_selection checkpoint before
+      // any candidate is adjudicated. Keep machine adjudication eligible until at least one
+      // candidate receives a 'validate' adjudication (or all candidates have been adjudicated).
+      const gapAwaitingMachineAdjudication =
+        currentMapNeedCandidates.length > 0
+        && !hasValidatedGapCandidate
+        && hasUnadjudicatedGapCandidates;
+
       if (gapCheckpoint) {
         if (gapCheckpoint.status === 'decided') {
           setLeaf('ts_gap_selection_gate', await resolveDecidedCheckpointLeafStatus(gapCheckpoint));
+        } else if (gapCheckpoint.status === 'pending' && gapAwaitingMachineAdjudication) {
+          setLeaf('ts_need_validation', 'active');
+          alerts.push({
+            code: 'GAP_ADJUDICATION_PENDING',
+            severity: 'info',
+            message: '候选研究需求已生成，正等待机审裁决完成后开启研究需求人工确认。',
+          });
         } else if (gapCheckpoint.status === 'pending') {
           setLeaf('ts_gap_selection_gate', 'waiting_human');
           const gapPacket = await this.deps.checkpointService
@@ -434,8 +471,8 @@ export class PaperWorkspaceProjectionService {
               ? sha256Text(stableStringify(rawArenaAdvisory))
               : null;
           const gapCandidates: PaperWorkspaceGapCandidateSummary[] = await Promise.all(
-            needCandidates.map(async (candidate) => {
-              const candidateAdjudications = adjudications.filter(
+            currentMapNeedCandidates.map(async (candidate) => {
+              const candidateAdjudications = currentMapAdjudications.filter(
                 (adj) => adj.need_candidate_id === candidate.need_candidate_id,
               );
               const preferredAdj =
@@ -1010,9 +1047,19 @@ export class PaperWorkspaceProjectionService {
         };
       }
 
+      // R15-P2-6: When bound to an adopted v1b run without accepted_bridge_id, never inherit an
+      // older TitleCard-wide promotion bridge to mark topic selection complete!
+      const scopedGateIds = new Set(scopedPromotionGates.map((gate) => gate.promotion_gate_check_id));
+      const scopedDecisionIds = new Set(
+        promotionDecisions
+          .filter((decision) => scopedGateIds.has(decision.promotion_gate_check_id))
+          .map((decision) => decision.promotion_decision_id),
+      );
       const matchedBridge = workspace.accepted_bridge_id
         ? bridges.find((b) => b.paper_project_bridge_id === workspace.accepted_bridge_id)
-        : bridges[0];
+        : adoptedRunId
+          ? bridges.find((b) => scopedDecisionIds.has(b.source_promotion_decision_id))
+          : bridges[0];
       if (matchedBridge || workspace.accepted_bridge_id) {
         setLeaf('ts_v1c_bridge_handoff', 'done');
         topicPhaseDone = true;

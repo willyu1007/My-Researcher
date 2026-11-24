@@ -3058,23 +3058,28 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           }
 
           if (displacedExists && liveBuf && expectedBeforeSha !== null) {
-            const displacedBuf = await fs.readFile(displacedPath).catch(() => null);
-            if (displacedBuf) {
-              const displacedSha = crypto.createHash('sha256').update(displacedBuf).digest('hex');
-              if (displacedSha !== expectedBeforeSha) {
-                await fs.mkdir(path.dirname(conflictPath), { recursive: true });
-                await fs.rename(displacedPath, conflictPath);
-                return {
-                  claim_status: 'failed_recoverable' as const,
-                  receipt_ref: {
-                    verified_from: 'workspace_file_conflict_backup',
-                    error_code: 'WORKSPACE_FILE_MODIFIED_EXTERNALLY',
-                    rel_path: relPath,
-                    target_path: absPath,
-                    conflict_backup_path: conflictPath,
-                  },
-                };
-              }
+            // R15-P2-5: Read displaced backup strictly through the N7 unprotected-access guard
+            // and leave the command unresolved ('ambiguous') if N7 validation denies access.
+            let displacedBuf: Buffer;
+            try {
+              displacedBuf = await readUnprotectedFile(displacedPath, guardOpts);
+            } catch {
+              return null;
+            }
+            const displacedSha = crypto.createHash('sha256').update(displacedBuf).digest('hex');
+            if (displacedSha !== expectedBeforeSha) {
+              await fs.mkdir(path.dirname(conflictPath), { recursive: true });
+              await fs.rename(displacedPath, conflictPath);
+              return {
+                claim_status: 'failed_recoverable' as const,
+                receipt_ref: {
+                  verified_from: 'workspace_file_conflict_backup',
+                  error_code: 'WORKSPACE_FILE_MODIFIED_EXTERNALLY',
+                  rel_path: relPath,
+                  target_path: absPath,
+                  conflict_backup_path: conflictPath,
+                },
+              };
             }
           }
 

@@ -1038,6 +1038,11 @@ export async function publishUnprotectedWorkspaceFileSafely(input) {
       if (typeof onBeforePublishStep === 'function') {
         await onBeforePublishStep('before_rename');
       }
+      // R15-P1-2: Re-verify live single-writer lease INSIDE the publication locks immediately
+      // before the first filesystem mutation so a writer deposed while waiting for locks cannot mutate disk.
+      if (typeof verifyWriterLease === 'function') {
+        await verifyWriterLease();
+      }
       try {
         await linkAsync(tmpPath, resolvedTarget);
       } catch (err) {
@@ -1097,6 +1102,12 @@ export async function publishUnprotectedWorkspaceFileSafely(input) {
       await onBeforePublishStep('before_rename');
     }
 
+    // R15-P1-2: Re-verify live single-writer lease INSIDE the publication locks immediately
+    // before the first filesystem mutation (`rename(targetPath, displacedPath)`).
+    if (typeof verifyWriterLease === 'function') {
+      await verifyWriterLease();
+    }
+
     const displacedPath = path.join(backupsDir, `${safeCommandId}.displaced`);
     try {
       await renameAsync(resolvedTarget, displacedPath);
@@ -1149,9 +1160,9 @@ export async function publishUnprotectedWorkspaceFileSafely(input) {
       await onBeforePublishStep('after_link');
     }
 
-    // Verify displaced pre-image bytes match expectedBeforeSha256
-    const displacedBytes = readFileSync(displacedPath);
-    const displacedSha = sha256HexBuffer(displacedBytes);
+    // Verify displaced pre-image bytes through the unprotected single-handle guard
+    const displacedRead = await readUnprotectedFileWithIdentityUnlocked(displacedPath, options);
+    const displacedSha = sha256HexBuffer(displacedRead.content);
     if (displacedSha !== expectedBeforeSha256) {
       // External edit 1 landed between re-read and rename:
       // NEVER touch or roll back targetPath (a newer external edit 2 could already be there).
