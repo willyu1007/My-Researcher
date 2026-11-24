@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import EventEmitter from 'node:events';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import {
   NATIVE_CODEX_CLAIM_DISPOSITIONS,
@@ -24,9 +25,11 @@ import { resolveRuntimeDir } from '@paper-engineering-assistant/shared/research-
 import {
   assertPathNotN7Protected,
   N7ProtectedAccessError,
+  normalizeCanonicalPath,
+  pathsOverlap,
+  publishUnprotectedWorkspaceFileSafely,
   readUnprotectedFile,
   withOsFileLock,
-  writeUnprotectedFileAtomically,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { AppError } from '../errors/app-error.js';
 import { normalizeCanonicalDir } from '../repositories/in-memory-paper-workspace-repository.js';
@@ -101,7 +104,163 @@ export interface PaperWorkspaceBrokerDeps {
     claimArtifactId: string,
     input: { disposition: NativeCodexClaimDisposition; rationale: string },
   ) => Promise<Record<string, unknown>>;
+  verifyWriterLease?: () => Promise<void>;
+  runtimeDir?: string;
+  onBeforeWorkspaceWritePublish?: (ctx: {
+    commandId: string;
+    targetPath: string;
+    phase: 'before_lock' | 'before_rename' | 'after_rename' | 'after_link';
+  }) => Promise<void>;
   now?: () => string;
+}
+
+const ALLOWED_BIBLIOGRAPHY_IMPORT_EXTENSIONS = new Set([
+  '.bib',
+  '.bibtex',
+  '.ris',
+  '.json',
+  '.csv',
+  '.txt',
+]);
+
+const FORBIDDEN_IMPORT_PATH_SEGMENTS = new Set([
+  '.git',
+  '.ssh',
+  '.aws',
+  '.gnupg',
+  '.kube',
+  '.codex',
+  '.secrets-store',
+  '.my-researcher-backups',
+  '.my-researcher-conflicts',
+]);
+
+function isSensitiveImportBasename(fileName: string): boolean {
+  const lower = fileName.toLowerCase();
+  if (
+    lower === '.env'
+    || lower.startsWith('.env.')
+    || lower.endsWith('.token')
+    || lower.endsWith('.pem')
+    || lower.endsWith('.key')
+    || lower.endsWith('.p12')
+    || lower.endsWith('.pfx')
+    || lower.endsWith('.identities.json')
+    || lower === 'path-reservations.json'
+    || lower.startsWith('desktop-privileged.')
+    || lower === '.npmrc'
+    || lower === '.netrc'
+    || lower === '.pypirc'
+    || lower === '.git-credentials'
+    || lower === 'auth.json'
+    || lower.startsWith('id_rsa')
+    || lower.startsWith('id_ed25519')
+    || lower.startsWith('id_ecdsa')
+    || lower.startsWith('id_dsa')
+    || lower.includes('credential')
+    || lower.includes('secret')
+    || lower.includes('keychain')
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/**
+ * R14-P2-1: Validate extension and canonical path before reading any local bibliography file.
+ * Blocks runtime tokens/metadata, credential directories, VCS/secrets folders, and disallowed extensions.
+ */
+export async function validateLocalLiteratureImportFilePath(
+  filePath: string,
+  options?: { runtimeDir?: string },
+): Promise<string> {
+  if (typeof filePath !== 'string' || !path.isAbsolute(filePath.trim())) {
+    throw new AppError(400, 'INVALID_PAYLOAD', 'file_path must be an absolute local path.');
+  }
+  const trimmed = filePath.trim();
+  const rawExt = path.extname(trimmed).toLowerCase();
+  if (!ALLOWED_BIBLIOGRAPHY_IMPORT_EXTENSIONS.has(rawExt)) {
+    throw new AppError(
+      400,
+      'INVALID_PAYLOAD',
+      `Unsupported bibliography import file extension "${rawExt || '(none)'}". Allowed: .bib, .bibtex, .ris, .json, .csv, .txt.`,
+    );
+  }
+
+  let canonicalPath: string;
+  try {
+    const stat = await fs.lstat(trimmed);
+    if (stat.isSymbolicLink()) {
+      throw new AppError(403, 'FORBIDDEN', 'Symbolic links are not allowed for bibliography import files.');
+    }
+    canonicalPath = await fs.realpath(trimmed);
+  } catch (err) {
+    if (err instanceof AppError) throw err;
+    canonicalPath = normalizeCanonicalPath(trimmed);
+  }
+
+  const canonicalExt = path.extname(canonicalPath).toLowerCase();
+  if (!ALLOWED_BIBLIOGRAPHY_IMPORT_EXTENSIONS.has(canonicalExt)) {
+    throw new AppError(
+      400,
+      'INVALID_PAYLOAD',
+      `Resolved bibliography import file extension "${canonicalExt || '(none)'}" is not supported.`,
+    );
+  }
+
+  const segments = canonicalPath
+    .split(/[\\/]/)
+    .filter(Boolean)
+    .map((segment) => segment.toLowerCase());
+  for (const segment of segments) {
+    if (FORBIDDEN_IMPORT_PATH_SEGMENTS.has(segment)) {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        `Refused to read bibliography import file inside restricted directory "${segment}".`,
+      );
+    }
+  }
+
+  const baseName = path.basename(canonicalPath);
+  if (isSensitiveImportBasename(baseName)) {
+    throw new AppError(
+      403,
+      'FORBIDDEN',
+      `Refused to read sensitive file "${baseName}" as a bibliography import.`,
+    );
+  }
+
+  const runtimeDir = options?.runtimeDir ?? resolveRuntimeDir();
+  const restrictedRoots: string[] = [runtimeDir];
+  if (process.env.TOPIC_SELECTION_CODEX_HOME?.trim()) {
+    restrictedRoots.push(process.env.TOPIC_SELECTION_CODEX_HOME.trim());
+  }
+  const homeDir = os.homedir();
+  if (homeDir) {
+    restrictedRoots.push(
+      path.join(homeDir, '.ssh'),
+      path.join(homeDir, '.aws'),
+      path.join(homeDir, '.gnupg'),
+      path.join(homeDir, '.kube'),
+      path.join(homeDir, '.codex'),
+      path.join(homeDir, '.config', 'gh'),
+      path.join(homeDir, '.config', 'gcloud'),
+      path.join(homeDir, '.docker'),
+      path.join(homeDir, 'Library', 'Keychains'),
+    );
+  }
+  for (const restricted of restrictedRoots) {
+    if (pathsOverlap(canonicalPath, restricted)) {
+      throw new AppError(
+        403,
+        'FORBIDDEN',
+        'Refused to read bibliography import file from a protected runtime or credential directory.',
+      );
+    }
+  }
+
+  return trimmed;
 }
 
 function sha256Hex(content: Buffer | string): string {
@@ -136,6 +295,18 @@ function validateSafeRelPath(rawPath: string): string {
     || path.isAbsolute(rawPath)
   ) {
     throw new AppError(400, 'INVALID_PAYLOAD', `Invalid workspace relative path "${rawPath}".`);
+  }
+  const firstSegment = normalized.split('/')[0]?.toLowerCase() ?? '';
+  if (
+    firstSegment === '.my-researcher-backups'
+    || firstSegment === '.my-researcher-conflicts'
+    || firstSegment === '.git'
+  ) {
+    throw new AppError(
+      403,
+      'FORBIDDEN',
+      `Writing to reserved workspace directory "${firstSegment}" is forbidden.`,
+    );
   }
   return normalized;
 }
@@ -581,6 +752,11 @@ export class PaperWorkspaceBrokerService {
       };
     } catch (error) {
       if (!runCreated) {
+        throw error;
+      }
+      // R14-P1-3: If the single-writer DB lease was lost mid-turn, propagate 503 immediately
+      // without attempting further fenced writes on the deposed writer.
+      if (error instanceof AppError && error.errorCode === 'WORKSPACE_WRITER_LEASE_LOST') {
         throw error;
       }
       const failedAt = this.now();
@@ -1561,10 +1737,12 @@ export class PaperWorkspaceBrokerService {
       }
     }
 
-    const lockPath = path.join(resolveRuntimeDir(), `workspace-write.${workspaceId}.lock`);
+    const runtimeDir = this.deps.runtimeDir ?? resolveRuntimeDir();
+    const guardOptions = { runtimeDir };
+    const lockPath = path.join(runtimeDir, `workspace-write.${workspaceId}.lock`);
     return withOsFileLock(lockPath, async () => {
       try {
-        await assertPathNotN7Protected(absPath);
+        await assertPathNotN7Protected(absPath, guardOptions);
       } catch (err) {
         if (err instanceof N7ProtectedAccessError) {
           throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', err.message, err.details);
@@ -1575,7 +1753,7 @@ export class PaperWorkspaceBrokerService {
       let beforeText: string | null = null;
       let actualBeforeSha: string | null = null;
       try {
-        const existingBytes = await readUnprotectedFile(absPath);
+        const existingBytes = await readUnprotectedFile(absPath, guardOptions);
         beforeText = existingBytes.toString('utf8');
         actualBeforeSha = sha256Hex(existingBytes);
       } catch (err) {
@@ -1617,21 +1795,107 @@ export class PaperWorkspaceBrokerService {
           now,
         });
 
+      const afterSha = sha256Hex(Buffer.from(nextContent, 'utf8'));
+      let publishResult;
       try {
-        await writeUnprotectedFileAtomically(absPath, nextContent);
+        publishResult = await publishUnprotectedWorkspaceFileSafely({
+          targetPath: absPath,
+          workspaceRoot: rootReal,
+          relPath,
+          commandId: command.id,
+          content: nextContent,
+          expectedBeforeSha256: expectedBeforeSha,
+          verifyWriterLease: this.deps.verifyWriterLease,
+          onBeforePublishStep: this.deps.onBeforeWorkspaceWritePublish
+            ? (phase) =>
+                this.deps.onBeforeWorkspaceWritePublish!({
+                  commandId: command.id,
+                  targetPath: absPath,
+                  phase,
+                })
+            : undefined,
+          options: guardOptions,
+        });
       } catch (err) {
+        if (err instanceof AppError && err.errorCode === 'WORKSPACE_WRITER_LEASE_LOST') {
+          throw err;
+        }
         await this.deps.workspaceRepo.updateCommandLedger(command.id, {
           expected_current_status: 'claimed',
           claim_status: 'failed_recoverable',
+          receipt_ref: {
+            error_code:
+              err instanceof N7ProtectedAccessError
+                ? err.code
+                : err instanceof AppError
+                  ? err.errorCode
+                  : 'WORKSPACE_FILE_WRITE_FAILED',
+            rel_path: relPath,
+          },
           now: this.now(),
         });
         if (err instanceof N7ProtectedAccessError) {
+          if (err.code === 'WORKSPACE_HARDLINK_UNSUPPORTED') {
+            throw new AppError(409, 'WORKSPACE_HARDLINK_UNSUPPORTED', err.message, err.details);
+          }
           throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', err.message, err.details);
         }
         throw err;
       }
 
-      const afterSha = sha256Hex(Buffer.from(nextContent, 'utf8'));
+      if (publishResult.status === 'conflict') {
+        const conflictNow = this.now();
+        let conflictDiffSnapshotId: string | null = null;
+        if (publishResult.conflictKind === 'displaced_mismatch') {
+          const conflictDiff = await this.deps.workspaceRepo.createFileDiffSnapshot({
+            id: `pwfds_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
+            workspace_id: workspaceId,
+            operator_run_id: proposal.operator_run_id,
+            rel_path: relPath,
+            before_sha256: actualBeforeSha,
+            after_sha256: afterSha,
+            unified_diff_text: buildUnifiedDiff(relPath, beforeText, nextContent),
+            captured_at: conflictNow,
+          });
+          conflictDiffSnapshotId = conflictDiff.id;
+        }
+        await this.deps.workspaceRepo.updateCommandLedger(command.id, {
+          expected_current_status: 'claimed',
+          claim_status: 'failed_recoverable',
+          receipt_ref: {
+            error_code: 'WORKSPACE_FILE_MODIFIED_EXTERNALLY',
+            conflict_kind: publishResult.conflictKind,
+            rel_path: relPath,
+            target_path: publishResult.canonicalPath,
+            conflict_backup_path: publishResult.conflictBackupPath,
+            after_sha256: afterSha,
+            ...(conflictDiffSnapshotId ? { diff_snapshot_id: conflictDiffSnapshotId } : {}),
+          },
+          now: conflictNow,
+        });
+        await this.deps.workspaceRepo
+          .updatePendingProposal(proposal.id, {
+            expected_current_status: 'consumed',
+            status: 'stale',
+            now: conflictNow,
+          })
+          .catch(() => {});
+        throw new AppError(
+          409,
+          'WORKSPACE_FILE_MODIFIED_EXTERNALLY',
+          publishResult.conflictBackupPath
+            ? `File "${relPath}" was modified externally during approval; external contents were preserved at "${publishResult.conflictBackupPath}".`
+            : `File "${relPath}" was modified externally during approval; external contents were preserved untouched.`,
+          {
+            rel_path: relPath,
+            target_path: publishResult.canonicalPath,
+            conflict_kind: publishResult.conflictKind,
+            conflict_backup_path: publishResult.conflictBackupPath,
+            command_id: command.id,
+          },
+        );
+      }
+
       const diffSnapshot = await this.deps.workspaceRepo.createFileDiffSnapshot({
         id: `pwfds_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
         workspace_id: workspaceId,
@@ -1650,6 +1914,9 @@ export class PaperWorkspaceBrokerService {
           diff_snapshot_id: diffSnapshot.id,
           rel_path: relPath,
           after_sha256: afterSha,
+          ...(publishResult.displacedBackupPath
+            ? { displaced_backup_path: publishResult.displacedBackupPath }
+            : {}),
         },
         now: this.now(),
       });
@@ -1869,12 +2136,15 @@ export class PaperWorkspaceBrokerService {
       abstract?: string;
     }>;
   }> {
-    if (typeof filePath !== 'string' || !path.isAbsolute(filePath.trim())) {
-      throw new AppError(400, 'INVALID_PAYLOAD', 'file_path must be an absolute local path.');
-    }
+    const validatedPath = await validateLocalLiteratureImportFilePath(filePath, {
+      runtimeDir: this.deps.runtimeDir,
+    });
     let rawBytes: Buffer;
     try {
-      rawBytes = await readUnprotectedFile(filePath.trim());
+      rawBytes = await readUnprotectedFile(
+        validatedPath,
+        this.deps.runtimeDir ? { runtimeDir: this.deps.runtimeDir } : {},
+      );
     } catch (err) {
       if (err instanceof N7ProtectedAccessError) {
         throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', err.message, err.details);

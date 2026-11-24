@@ -914,15 +914,31 @@ export class PaperWorkspaceProjectionService {
       }
 
       // Step 6: 选题包与立项晋升 (6 leaves)
-      if (topicPackages.length > 0) {
+      // R14-P1-4: When bound to an adopted v1b workflow run, scope package & promotion gate
+      // projection strictly to that adopted run so an older run's package/gate never overrides it.
+      const scopedTopicPackages = adoptedRunId
+        ? topicPackages.filter((pkg) => pkg.workflow_run_id === adoptedRunId)
+        : topicPackages;
+      const scopedPackageIds = new Set(scopedTopicPackages.map((pkg) => pkg.topic_package_id));
+      const scopedPromotionGates = adoptedRunId
+        ? promotionGates.filter(
+            (gate) =>
+              gate.workflow_run_id === adoptedRunId
+              || gate.source_refs.some(
+                (ref) => ref.ref_type === 'topic_package' && scopedPackageIds.has(ref.ref_id),
+              ),
+          )
+        : promotionGates;
+
+      if (scopedTopicPackages.length > 0) {
         setLeaf('ts_n10_n11_package', 'done');
       }
-      if (promotionGates.length > 0) {
+      if (scopedPromotionGates.length > 0) {
         setLeaf('ts_v1c_input_snapshot', 'done');
         setLeaf('ts_v1c_support_dossier', 'done');
         setLeaf('ts_v1c_gate_check', 'done');
       }
-      const latestGate = promotionGates[0] ?? null;
+      const latestGate = scopedPromotionGates[0] ?? null;
       const decisionForLatestGate = latestGate
         ? promotionDecisions.find(
             (decision) => decision.promotion_gate_check_id === latestGate.promotion_gate_check_id,
@@ -956,7 +972,7 @@ export class PaperWorkspaceProjectionService {
             summary: '立项晋升决定已保存，但工作区尚未完成晋升桥接发布与原地绑定；点击下方按钮即可幂等重试并绑定。',
           };
         }
-      } else if (latestGate) {
+      } else if (latestGate && activeGate.gate_kind === 'none') {
         setLeaf('ts_v1c_promotion_decision', 'waiting_human');
         activeGate = {
           gate_kind: 'promotion',

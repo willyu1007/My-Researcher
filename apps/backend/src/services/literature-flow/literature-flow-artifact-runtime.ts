@@ -354,10 +354,61 @@ export class LiteratureFlowArtifactRuntime {
       checksum: sourceAsset.checksum,
     };
 
+    const effectiveRightsCheck = options?.rightsCheck ?? defaultRightsCheck;
+    const verifyLiveAssetAndRights = async () => {
+      const liveSelected = await this.selectAuthoritativeRawFulltextAsset(literature.id);
+      if (!liveSelected.ok) {
+        return {
+          ok: false as const,
+          reasonCode: liveSelected.reasonCode,
+          reasonMessage: liveSelected.reasonMessage,
+          diagnostics: [{ code: liveSelected.reasonCode, severity: 'blocker' }],
+        };
+      }
+      const liveAsset = liveSelected.asset;
+      const liveLiterature = (await this.repository.findLiteratureById(literature.id)) ?? literature;
+      const liveRights = effectiveRightsCheck(liveLiterature.rightsClass, liveAsset.rightsClass);
+      if (!liveRights.ok) {
+        return {
+          ok: false as const,
+          reasonCode: liveRights.reasonCode,
+          reasonMessage: liveRights.reasonMessage,
+          diagnostics: [{
+            code: liveRights.reasonCode,
+            severity: 'blocker',
+            source_asset_id: liveAsset.id,
+            record_rights_class: liveLiterature.rightsClass,
+            asset_rights_class: liveAsset.rightsClass,
+          }],
+        };
+      }
+      if (
+        liveAsset.id !== sourceAsset.id
+        || (liveAsset.registrationSeq ?? null) !== (sourceAsset.registrationSeq ?? null)
+        || liveAsset.checksum !== sourceAsset.checksum
+      ) {
+        return {
+          ok: false as const,
+          reasonCode: 'FULLTEXT_SOURCE_SUPERSEDED',
+          reasonMessage:
+            'Authoritative raw fulltext asset generation changed before GROBID transfer; aborting stale send.',
+          diagnostics: [{
+            code: 'FULLTEXT_SOURCE_SUPERSEDED',
+            severity: 'warning',
+            source_asset_id: liveAsset.id,
+            expected_asset_id: sourceAsset.id,
+          }],
+        };
+      }
+      return { ok: true as const };
+    };
+
     if (this.isPdfAsset(sourceAsset.mimeType, sourceAsset.localPath)) {
       let parsed: GrobidFulltextParseResult;
       try {
-        parsed = await this.grobidParser.parse(sourceAsset);
+        parsed = await this.grobidParser.parse(sourceAsset, {
+          beforeSend: verifyLiveAssetAndRights,
+        });
       } catch (error) {
         if (error instanceof N7ProtectedAccessError) {
           await this.repository.upsertContentAsset(

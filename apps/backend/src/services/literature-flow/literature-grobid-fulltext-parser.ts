@@ -44,6 +44,20 @@ type ParserQualityAssessment = {
   };
 };
 
+export type GrobidBeforeSendCheckResult =
+  | { ok: true }
+  | {
+      ok: false;
+      reasonCode: string;
+      reasonMessage: string;
+      diagnostics?: Record<string, unknown>[];
+    };
+
+export type GrobidFulltextParseOptions = {
+  /** R14-P2-4: Revalidated immediately before reading bytes and before every GROBID POST attempt (initial + retries). */
+  beforeSend?: () => Promise<GrobidBeforeSendCheckResult>;
+};
+
 export type GrobidFulltextParseResult =
   | {
       ready: true;
@@ -81,7 +95,10 @@ export class LiteratureGrobidFulltextParser {
     private readonly runtimeStateStore?: GrobidRuntimeStateStore,
   ) {}
 
-  async parse(sourceAsset: LiteratureContentAssetRecord): Promise<GrobidFulltextParseResult> {
+  async parse(
+    sourceAsset: LiteratureContentAssetRecord,
+    options?: GrobidFulltextParseOptions,
+  ): Promise<GrobidFulltextParseResult> {
     if (!this.settingsService) {
       return {
         ready: false,
@@ -109,6 +126,25 @@ export class LiteratureGrobidFulltextParser {
       if (probeBlock) {
         return probeBlock;
       }
+    }
+
+    const runBeforeSendCheck = async (): Promise<GrobidFulltextParseResult | null> => {
+      if (!options?.beforeSend) return null;
+      const gate = await options.beforeSend();
+      if (gate.ok) return null;
+      return {
+        ready: false,
+        reasonCode: gate.reasonCode,
+        reasonMessage: gate.reasonMessage,
+        diagnostics: gate.diagnostics ?? [{ code: gate.reasonCode, severity: 'blocker' }],
+      };
+    };
+
+    // R14-P2-4: Re-verify live generation & effective rights after endpoint/health-probe awaits
+    // and BEFORE reading the PDF bytes from disk.
+    const preReadBlock = await runBeforeSendCheck();
+    if (preReadBlock) {
+      return preReadBlock;
     }
 
     const body = new FormData();
@@ -151,6 +187,12 @@ export class LiteratureGrobidFulltextParser {
     let lastFailure: { failureClass: 'timeout' | 'connection' | 'http_503'; message: string } | null = null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      // R14-P2-4: Revalidate live generation & effective rights IMMEDIATELY BEFORE EVERY
+      // GROBID transfer (both the initial attempt and every retry after backoff).
+      const preSendBlock = await runBeforeSendCheck();
+      if (preSendBlock) {
+        return preSendBlock;
+      }
       try {
         response = await fetch(`${endpointUrl}/api/processFulltextDocument`, {
           method: 'POST',

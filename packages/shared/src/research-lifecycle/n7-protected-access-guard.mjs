@@ -24,6 +24,7 @@ const statAsync = rawFsPromises.stat.bind(rawFsPromises);
 const lstatAsync = rawFsPromises.lstat.bind(rawFsPromises);
 const realpathAsync = rawFsPromises.realpath.bind(rawFsPromises);
 const mkdirAsync = rawFsPromises.mkdir.bind(rawFsPromises);
+const linkAsync = rawFsPromises.link.bind(rawFsPromises);
 const renameAsync = rawFsPromises.rename.bind(rawFsPromises);
 const unlinkAsync = rawFsPromises.unlink.bind(rawFsPromises);
 const writeFileAsync = rawFsPromises.writeFile.bind(rawFsPromises);
@@ -749,12 +750,19 @@ async function readUnprotectedFileWithIdentityUnlocked(filePath, options = {}) {
 }
 
 export async function readUnprotectedFileWithIdentity(filePath, options = {}) {
+  const runtimeDir = options.runtimeDir ?? resolveRuntimeDir(options);
+  const sharedLockPath = path.join(runtimeDir, 'path-reservations.lock');
   const journalPath = resolveN7JournalPath(options);
-  if (journalPath) {
-    const lockPath = `${resolveN7IdentityRegistryPath(journalPath)}.lock`;
-    return withOsFileLock(lockPath, () => readUnprotectedFileWithIdentityUnlocked(filePath, options));
-  }
-  return readUnprotectedFileWithIdentityUnlocked(filePath, options);
+  const journalLockPath = journalPath ? `${resolveN7IdentityRegistryPath(journalPath)}.lock` : null;
+
+  return withOsFileLock(sharedLockPath, async () => {
+    if (journalLockPath && journalLockPath !== sharedLockPath) {
+      return withOsFileLock(journalLockPath, () =>
+        readUnprotectedFileWithIdentityUnlocked(filePath, options),
+      );
+    }
+    return readUnprotectedFileWithIdentityUnlocked(filePath, options);
+  });
 }
 
 export async function readUnprotectedFile(filePath, options = {}) {
@@ -881,6 +889,299 @@ export async function writeUnprotectedFileAtomically(targetPath, content, option
       await verifyDestinationUnprotected();
       await renameAsync(tmpPath, resolved);
       return normalizeCanonicalPath(resolved);
+    });
+  } catch (err) {
+    await unlinkAsync(tmpPath).catch(() => {});
+    throw err;
+  }
+}
+
+function sha256HexBuffer(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+/**
+ * Non-overwriting workspace file publication with conflict backup protocol (T-158 D1 / 02-architecture.md#L98):
+ * - Probes atomic hardlink capability inside `<workspaceRoot>/.my-researcher-backups/` BEFORE touching `targetPath`.
+ * - Stages complete bytes into a sibling `tmpPath` + `fsync`, rechecks single-writer lease BEFORE publication.
+ * - Serializes final N7 check, live pre-image revalidation, displacement rename, and atomic non-overwriting
+ *   `link(tmpPath, targetPath)` under the shared `path-reservations.lock` (and journal lock when configured).
+ * - Preserves external concurrent edits without silent overwrite or blind rollback.
+ */
+export async function publishUnprotectedWorkspaceFileSafely(input) {
+  const {
+    targetPath,
+    workspaceRoot,
+    relPath,
+    commandId,
+    content,
+    expectedBeforeSha256 = null,
+    verifyWriterLease = undefined,
+    onBeforePublishStep = undefined,
+    options = {},
+  } = input;
+
+  const resolvedTarget = path.resolve(String(targetPath));
+  const resolvedRoot = path.resolve(String(workspaceRoot));
+  const backupsDir = path.join(resolvedRoot, '.my-researcher-backups');
+  const conflictsDir = path.join(resolvedRoot, '.my-researcher-conflicts');
+  const safeCommandId = String(commandId).replace(/[^A-Za-z0-9_.-]/g, '_');
+
+  const moveDisplacedToConflict = async (displacedPath) => {
+    const normalizedRel = String(relPath).replace(/\\/g, '/').replace(/^\/+/, '');
+    const conflictPath = path.join(conflictsDir, `${normalizedRel}.external-${safeCommandId}`);
+    await mkdirAsync(path.dirname(conflictPath), { recursive: true });
+    await renameAsync(displacedPath, conflictPath);
+    return normalizeCanonicalPath(conflictPath);
+  };
+
+  const verifyDestinationUnprotected = async () => {
+    await assertPathNotN7Protected(resolvedTarget, options);
+    try {
+      const existingStat = await lstatAsync(resolvedTarget, { bigint: true });
+      if (existingStat.isSymbolicLink()) {
+        throw new N7ProtectedAccessError(
+          'N7_SYMLINK_REJECTED',
+          `Atomic write rejected: target "${resolvedTarget}" is a symbolic link.`,
+        );
+      }
+      const { fileIds } = loadN7ProtectedIdentitiesSync(options);
+      if (existingStat.isFile() && fileIds.has(formatFileId(existingStat))) {
+        throw new N7ProtectedAccessError(
+          'N7_PROTECTED_PATH_ACCESS_DENIED',
+          `Atomic write rejected: target "${resolvedTarget}" aliases an N7 protected inode.`,
+        );
+      }
+    } catch (err) {
+      if (err instanceof N7ProtectedAccessError) throw err;
+      if (!err || err.code !== 'ENOENT') throw err;
+    }
+  };
+
+  // (a) Probe hardlink support on the workspace filesystem BEFORE touching targetPath.
+  await mkdirAsync(backupsDir, { recursive: true });
+  const probeNonce = crypto.randomBytes(6).toString('hex');
+  const probeA = path.join(backupsDir, `.hardlink-probe-${safeCommandId}-${probeNonce}.a`);
+  const probeB = path.join(backupsDir, `.hardlink-probe-${safeCommandId}-${probeNonce}.b`);
+  try {
+    const probeHandle = await openAsync(
+      probeA,
+      fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY,
+      0o600,
+    );
+    await probeHandle.close();
+    await linkAsync(probeA, probeB);
+  } catch (err) {
+    const code = err && typeof err === 'object' && 'code' in err ? String(err.code) : '';
+    if (['EPERM', 'ENOTSUP', 'EOPNOTSUPP', 'EXDEV', 'EACCES', 'EROFS'].includes(code)) {
+      throw new N7ProtectedAccessError(
+        'WORKSPACE_HARDLINK_UNSUPPORTED',
+        `Workspace filesystem does not support atomic non-overwriting hardlinks (${code}); refusing write without modifying "${relPath}".`,
+        { rel_path: relPath, fs_error_code: code },
+      );
+    }
+    throw err;
+  } finally {
+    await unlinkAsync(probeB).catch(() => {});
+    await unlinkAsync(probeA).catch(() => {});
+  }
+
+  // Fast-fail N7 check before staging sibling temp file
+  await verifyDestinationUnprotected();
+
+  // (2) Stage complete content into sibling tmpPath + fsync
+  const parentDir = path.dirname(resolvedTarget);
+  await mkdirAsync(parentDir, { recursive: true });
+  const tmpPath = path.join(
+    parentDir,
+    `.${path.basename(resolvedTarget)}.${process.pid}.${crypto.randomBytes(6).toString('hex')}.tmp`,
+  );
+
+  const tmpHandle = await openAsync(
+    tmpPath,
+    fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY,
+    options.mode ?? 0o644,
+  );
+  try {
+    await tmpHandle.writeFile(content);
+    await tmpHandle.sync();
+  } catch (err) {
+    await tmpHandle.close().catch(() => {});
+    await unlinkAsync(tmpPath).catch(() => {});
+    throw err;
+  }
+  await tmpHandle.close();
+
+  // Recheck live single-writer lease BEFORE publication (zero target mutation on lease loss)
+  try {
+    if (typeof verifyWriterLease === 'function') {
+      await verifyWriterLease();
+    }
+    if (typeof onBeforePublishStep === 'function') {
+      await onBeforePublishStep('before_lock');
+    }
+  } catch (err) {
+    await unlinkAsync(tmpPath).catch(() => {});
+    throw err;
+  }
+
+  const runtimeDir = options.runtimeDir ?? resolveRuntimeDir(options);
+  const sharedLockPath = path.join(runtimeDir, 'path-reservations.lock');
+  const journalPath = resolveN7JournalPath(options);
+  const journalLockPath = journalPath ? `${resolveN7IdentityRegistryPath(journalPath)}.lock` : null;
+
+  const publishLocked = async () => {
+    await verifyDestinationUnprotected();
+
+    // (b) New file creation: atomic non-overwriting link(tmpPath, targetPath) + unlink(tmpPath)
+    if (expectedBeforeSha256 === null) {
+      if (typeof onBeforePublishStep === 'function') {
+        await onBeforePublishStep('before_rename');
+      }
+      try {
+        await linkAsync(tmpPath, resolvedTarget);
+      } catch (err) {
+        if (err && err.code === 'EEXIST') {
+          await unlinkAsync(tmpPath).catch(() => {});
+          return {
+            status: 'conflict',
+            conflictKind: 'created_externally',
+            conflictBackupPath: null,
+            displacedBackupPath: null,
+            canonicalPath: normalizeCanonicalPath(resolvedTarget),
+          };
+        }
+        throw err;
+      }
+      await unlinkAsync(tmpPath).catch(() => {});
+      return {
+        status: 'published',
+        conflictKind: null,
+        conflictBackupPath: null,
+        displacedBackupPath: null,
+        canonicalPath: normalizeCanonicalPath(resolvedTarget),
+      };
+    }
+
+    // (c) Overwrite existing file: re-read & check pre-image, displace via rename, publish via link
+    let liveBefore;
+    try {
+      liveBefore = await readUnprotectedFileWithIdentityUnlocked(resolvedTarget, options);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        await unlinkAsync(tmpPath).catch(() => {});
+        return {
+          status: 'conflict',
+          conflictKind: 'modified_before_rename',
+          conflictBackupPath: null,
+          displacedBackupPath: null,
+          canonicalPath: normalizeCanonicalPath(resolvedTarget),
+        };
+      }
+      throw err;
+    }
+
+    const liveSha = sha256HexBuffer(liveBefore.content);
+    if (liveSha !== expectedBeforeSha256) {
+      await unlinkAsync(tmpPath).catch(() => {});
+      return {
+        status: 'conflict',
+        conflictKind: 'modified_before_rename',
+        conflictBackupPath: null,
+        displacedBackupPath: null,
+        canonicalPath: normalizeCanonicalPath(resolvedTarget),
+      };
+    }
+
+    if (typeof onBeforePublishStep === 'function') {
+      await onBeforePublishStep('before_rename');
+    }
+
+    const displacedPath = path.join(backupsDir, `${safeCommandId}.displaced`);
+    try {
+      await renameAsync(resolvedTarget, displacedPath);
+    } catch (err) {
+      if (err && err.code === 'ENOENT') {
+        await unlinkAsync(tmpPath).catch(() => {});
+        return {
+          status: 'conflict',
+          conflictKind: 'modified_before_rename',
+          conflictBackupPath: null,
+          displacedBackupPath: null,
+          canonicalPath: normalizeCanonicalPath(resolvedTarget),
+        };
+      }
+      throw err;
+    }
+
+    if (typeof onBeforePublishStep === 'function') {
+      await onBeforePublishStep('after_rename');
+    }
+
+    try {
+      await linkAsync(tmpPath, resolvedTarget);
+    } catch (err) {
+      if (err && err.code === 'EEXIST') {
+        // External editor recreated targetPath between rename and link:
+        // preserve external targetPath untouched and move displacedPath into conflicts dir!
+        const conflictBackupPath = await moveDisplacedToConflict(displacedPath);
+        await unlinkAsync(tmpPath).catch(() => {});
+        return {
+          status: 'conflict',
+          conflictKind: 'recreated_during_publish',
+          conflictBackupPath,
+          displacedBackupPath: null,
+          canonicalPath: normalizeCanonicalPath(resolvedTarget),
+        };
+      }
+      // Best-effort non-overwriting restore on unexpected non-EEXIST error
+      try {
+        await linkAsync(displacedPath, resolvedTarget);
+        await unlinkAsync(displacedPath).catch(() => {});
+      } catch {
+        // Leave displacedPath preserved in backups dir if restore cannot safely proceed
+      }
+      throw err;
+    }
+
+    await unlinkAsync(tmpPath).catch(() => {});
+    if (typeof onBeforePublishStep === 'function') {
+      await onBeforePublishStep('after_link');
+    }
+
+    // Verify displaced pre-image bytes match expectedBeforeSha256
+    const displacedBytes = readFileSync(displacedPath);
+    const displacedSha = sha256HexBuffer(displacedBytes);
+    if (displacedSha !== expectedBeforeSha256) {
+      // External edit 1 landed between re-read and rename:
+      // NEVER touch or roll back targetPath (a newer external edit 2 could already be there).
+      // Move displacedPath to conflictsDir and report conflict so researcher can review.
+      const conflictBackupPath = await moveDisplacedToConflict(displacedPath);
+      return {
+        status: 'conflict',
+        conflictKind: 'displaced_mismatch',
+        conflictBackupPath,
+        displacedBackupPath: null,
+        canonicalPath: normalizeCanonicalPath(resolvedTarget),
+      };
+    }
+
+    // Keep displacedPath as a named recoverable backup inside .my-researcher-backups/
+    return {
+      status: 'published',
+      conflictKind: null,
+      conflictBackupPath: null,
+      displacedBackupPath: normalizeCanonicalPath(displacedPath),
+      canonicalPath: normalizeCanonicalPath(resolvedTarget),
+    };
+  };
+
+  try {
+    return await withOsFileLock(sharedLockPath, async () => {
+      if (journalLockPath && journalLockPath !== sharedLockPath) {
+        return withOsFileLock(journalLockPath, publishLocked);
+      }
+      return publishLocked();
     });
   } catch (err) {
     await unlinkAsync(tmpPath).catch(() => {});

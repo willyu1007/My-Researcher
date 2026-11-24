@@ -1,4 +1,5 @@
 import { LlmConfigLoader } from './services/llm-config-loader.js';
+import { resolveRuntimeDir } from '@paper-engineering-assistant/shared/research-lifecycle/loopback-authority';
 import {
   assertPathNotN7Protected,
   N7ProtectedAccessError,
@@ -6,6 +7,7 @@ import {
   reconcileStorePathReservations,
   releasePathReservation,
   reservePathInProtocol,
+  withOsFileLock,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { NATIVE_CODEX_CLAIM_DISPOSITIONS } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import {
@@ -17,6 +19,7 @@ import {
   type TopicSelectionV1bWorkflowHarnessTracePayload,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-workflow-harness-contracts';
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PaperWorkspaceController } from './controllers/paper-workspace-controller.js';
@@ -548,6 +551,11 @@ export type BuildAppOptions = {
   workspaceStoreId?: string;
   paperWorkspaceRepository?: PaperWorkspaceRepository;
   paperWorkspaceOperatorAdapter?: OperatorProviderAdapter;
+  onBeforeWorkspaceWritePublish?: (ctx: {
+    commandId: string;
+    targetPath: string;
+    phase: 'before_lock' | 'before_rename' | 'after_rename' | 'after_link';
+  }) => Promise<void>;
   literatureIdentifierFetchImpl?: typeof fetch;
   writerLeaseManager?: WriterLeaseManager;
   privilegedAuthManager?: DesktopPrivilegedAuthManager;
@@ -2963,6 +2971,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       if (cmd.action_scope === 'workspace.write_file') {
         const req = cmd.canonical_request;
         const relPath = typeof req.rel_path === 'string' ? req.rel_path : '';
+        const expectedBeforeSha =
+          typeof req.before_sha256 === 'string' ? req.before_sha256 : null;
         const expectedSha =
           typeof req.content === 'string'
             ? crypto.createHash('sha256').update(req.content, 'utf8').digest('hex')
@@ -2976,26 +2986,113 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           .findWorkspaceById(cmd.workspace_id)
           .catch(() => null);
         if (!workspace) return null;
-        const absPath = path.resolve(workspace.workspace_dir, relPath);
-        const relCheck = path.relative(workspace.workspace_dir, absPath);
+        const rootReal = await fs.realpath(workspace.workspace_dir).catch(() => workspace.workspace_dir);
+        const absPath = path.resolve(rootReal, relPath);
+        const relCheck = path.relative(rootReal, absPath);
         if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
           return null;
         }
-        const liveBuf = await readUnprotectedFile(absPath, { repoRoot: resolvedRepoRoot }).catch(
-          () => null,
-        );
-        if (!liveBuf) return null;
-        const liveSha = crypto.createHash('sha256').update(liveBuf).digest('hex');
-        if (liveSha === expectedSha) {
-          return {
-            claim_status: 'completed',
-            receipt_ref: {
-              verified_from: 'workspace_file_sha256',
-              rel_path: relPath,
-              after_sha256: liveSha,
-            },
-          };
-        }
+        const effectiveRuntimeDir = options.runtimeDir ?? resolveRuntimeDir({ repoRoot: resolvedRepoRoot });
+        const writeLockPath = path.join(effectiveRuntimeDir, `workspace-write.${workspace.id}.lock`);
+        const guardOpts = {
+          repoRoot: resolvedRepoRoot,
+          runtimeDir: effectiveRuntimeDir,
+        };
+        return withOsFileLock(writeLockPath, async () => {
+          const safeCmdId = cmd.id.replace(/[^A-Za-z0-9_.-]/g, '_');
+          const normalizedRel = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+          const conflictsDir = path.join(rootReal, '.my-researcher-conflicts');
+          const conflictPath = path.join(conflictsDir, `${normalizedRel}.external-${safeCmdId}`);
+          const displacedPath = path.join(rootReal, '.my-researcher-backups', `${safeCmdId}.displaced`);
+
+          // R14-P1-1 / 02-architecture.md#L98 step (4): Check conflict backup FIRST so a crashed
+          // writer that already detected an external edit is never misclassified as 'completed'.
+          const conflictExists = await fs.lstat(conflictPath).then((st) => st.isFile()).catch(() => false);
+          if (conflictExists) {
+            return {
+              claim_status: 'failed_recoverable' as const,
+              receipt_ref: {
+                verified_from: 'workspace_file_conflict_backup',
+                error_code: 'WORKSPACE_FILE_MODIFIED_EXTERNALLY',
+                rel_path: relPath,
+                target_path: absPath,
+                conflict_backup_path: conflictPath,
+              },
+            };
+          }
+
+          const displacedExists = await fs.lstat(displacedPath).then((st) => st.isFile()).catch(() => false);
+          const liveBuf = await readUnprotectedFile(absPath, guardOpts).catch(() => null);
+
+          if (displacedExists && !liveBuf) {
+            // Interrupted after displacing targetPath and before link(tmpPath, targetPath):
+            // restore non-overwriting via link(displacedPath, targetPath) + unlink(displacedPath).
+            try {
+              await fs.link(displacedPath, absPath);
+              await fs.unlink(displacedPath).catch(() => {});
+              return {
+                claim_status: 'failed_recoverable' as const,
+                receipt_ref: {
+                  verified_from: 'workspace_file_restored_from_displaced',
+                  rel_path: relPath,
+                  target_path: absPath,
+                },
+              };
+            } catch (err) {
+              if (err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'EEXIST') {
+                await fs.mkdir(path.dirname(conflictPath), { recursive: true });
+                await fs.rename(displacedPath, conflictPath);
+                return {
+                  claim_status: 'failed_recoverable' as const,
+                  receipt_ref: {
+                    verified_from: 'workspace_file_conflict_backup',
+                    error_code: 'WORKSPACE_FILE_MODIFIED_EXTERNALLY',
+                    rel_path: relPath,
+                    target_path: absPath,
+                    conflict_backup_path: conflictPath,
+                  },
+                };
+              }
+              return null;
+            }
+          }
+
+          if (displacedExists && liveBuf && expectedBeforeSha !== null) {
+            const displacedBuf = await fs.readFile(displacedPath).catch(() => null);
+            if (displacedBuf) {
+              const displacedSha = crypto.createHash('sha256').update(displacedBuf).digest('hex');
+              if (displacedSha !== expectedBeforeSha) {
+                await fs.mkdir(path.dirname(conflictPath), { recursive: true });
+                await fs.rename(displacedPath, conflictPath);
+                return {
+                  claim_status: 'failed_recoverable' as const,
+                  receipt_ref: {
+                    verified_from: 'workspace_file_conflict_backup',
+                    error_code: 'WORKSPACE_FILE_MODIFIED_EXTERNALLY',
+                    rel_path: relPath,
+                    target_path: absPath,
+                    conflict_backup_path: conflictPath,
+                  },
+                };
+              }
+            }
+          }
+
+          if (!liveBuf) return null;
+          const liveSha = crypto.createHash('sha256').update(liveBuf).digest('hex');
+          if (liveSha === expectedSha) {
+            return {
+              claim_status: 'completed' as const,
+              receipt_ref: {
+                verified_from: 'workspace_file_sha256',
+                rel_path: relPath,
+                after_sha256: liveSha,
+                ...(displacedExists ? { displaced_backup_path: displacedPath } : {}),
+              },
+            };
+          }
+          return null;
+        });
       }
       return null;
     },
@@ -3035,12 +3132,18 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         llmConfig: paperWorkspaceLlmConfig,
         productRepoRoot:
           options.repoRoot ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..'),
+        verifyWriterLease: () => writerLeaseManager.verifyHeldOrThrow(),
       }),
   ]);
   const paperWorkspaceBroker = new PaperWorkspaceBrokerService({
     workspaceRepo: paperWorkspaceRepository,
     projectionService: paperWorkspaceProjectionService,
     adapterRegistry: paperWorkspaceAdapterRegistry,
+    verifyWriterLease: () => writerLeaseManager.verifyHeldOrThrow(),
+    ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
+    ...(options.onBeforeWorkspaceWritePublish
+      ? { onBeforeWorkspaceWritePublish: options.onBeforeWorkspaceWritePublish }
+      : {}),
     evaluateContinuation:
       options.evaluateContinuationEnvelope
       ?? (async ({ workspaceId, proposedEffects }) => {

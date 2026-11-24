@@ -103,9 +103,39 @@ export function readUnprotectedFileWithInputRevalidation(
   options?: N7GuardOptions,
   commitResponse?: (verified: UnprotectedFileReadResult) => Promise<void> | void,
 ): Promise<UnprotectedFileReadResult>;
+export interface PublishWorkspaceFileSafelyInput {
+  targetPath: string;
+  workspaceRoot: string;
+  relPath: string;
+  commandId: string;
+  content: Buffer | string;
+  expectedBeforeSha256?: string | null;
+  verifyWriterLease?: () => Promise<void>;
+  onBeforePublishStep?: (
+    phase: 'before_lock' | 'before_rename' | 'after_rename' | 'after_link',
+  ) => Promise<void>;
+  options?: N7GuardOptions;
+}
+
+export interface PublishWorkspaceFileSafelyResult {
+  status: 'published' | 'conflict';
+  conflictKind:
+    | 'created_externally'
+    | 'modified_before_rename'
+    | 'recreated_during_publish'
+    | 'displaced_mismatch'
+    | null;
+  conflictBackupPath: string | null;
+  displacedBackupPath: string | null;
+  canonicalPath: string;
+}
+
 export function writeUnprotectedFileAtomically(
   targetPath: string,
   content: Buffer | string,
   options?: N7GuardOptions,
 ): Promise<string>;
+export function publishUnprotectedWorkspaceFileSafely(
+  input: PublishWorkspaceFileSafelyInput,
+): Promise<PublishWorkspaceFileSafelyResult>;
 export function ensureDirPrivateSync(dirPath: string): string;

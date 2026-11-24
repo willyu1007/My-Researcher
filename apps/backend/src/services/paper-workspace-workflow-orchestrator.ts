@@ -374,15 +374,66 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     return [...waiting];
   }
 
-  private async findLatestV1bToV1cBundle(titleCardId: string) {
+  private async findLatestV1bToV1cBundle(
+    titleCardId: string,
+    adoptedRunId?: string | null,
+  ) {
     const packages = await this.deps.v1bTopicPackageRepo
       .listPackagesByTitleCardId(titleCardId)
       .catch(() => []);
+    const scopedRunId = adoptedRunId?.trim() || null;
+
+    // R14-P1-4: When the workspace is explicitly bound to an adopted v1b workflow run,
+    // strictly scope promotion bundle resolution to packages/bundles proven to belong to
+    // that adopted run so an older run's bundle never hijacks or blocks the adopted run.
+    let adoptedRunAuthorityRefIds: Set<string> | null = null;
+    const ensureAdoptedAuthorityRefIds = async (): Promise<Set<string>> => {
+      if (adoptedRunAuthorityRefIds) return adoptedRunAuthorityRefIds;
+      adoptedRunAuthorityRefIds = new Set<string>();
+      if (scopedRunId && this.deps.controlPlane) {
+        const artifacts = await this.deps.controlPlane
+          .listArtifactRefsByWorkflowRunId(scopedRunId)
+          .catch(() => []);
+        for (const art of artifacts) {
+          const trace = art.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | null;
+          if (
+            art.artifact_kind === 'trace'
+            && trace?.payload_schema === TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION
+            && trace.result?.authority_ref?.ref_id
+          ) {
+            adoptedRunAuthorityRefIds.add(trace.result.authority_ref.ref_id);
+          }
+        }
+      }
+      return adoptedRunAuthorityRefIds;
+    };
+
     for (const pkg of packages) {
       const bundle = await this.deps.v1bTopicPackageRepo
         .findV1cInputBundleByPackageId(pkg.topic_package_id)
         .catch(() => null);
-      if (bundle) return bundle;
+      if (!bundle) continue;
+      if (!scopedRunId) {
+        return bundle;
+      }
+      const explicitOwnerRunId =
+        bundle.workflow_run_id
+        ?? pkg.workflow_run_id
+        ?? bundle.package_snapshot?.workflow_run_id
+        ?? null;
+      if (explicitOwnerRunId) {
+        if (explicitOwnerRunId === scopedRunId) {
+          return bundle;
+        }
+        continue;
+      }
+      const ownedAuthorityIds = await ensureAdoptedAuthorityRefIds();
+      if (
+        ownedAuthorityIds.has(pkg.topic_package_id)
+        || ownedAuthorityIds.has(bundle.v1b_to_v1c_input_bundle_id)
+      ) {
+        return bundle;
+      }
     }
     return null;
   }
@@ -458,9 +509,11 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       return null;
     }
     const titleCardId = workspace.title_card_id;
+    const adoptedRunId = workspace.adopted_waiting_workflow_run_id?.trim() || null;
 
-    // 1. v1c promotion handoff once a V1bToV1cInputBundle is published and no PromotionGateCheck exists
-    const v1cBundle = await this.findLatestV1bToV1cBundle(titleCardId);
+    // 1. v1c promotion handoff once a V1bToV1cInputBundle is published for the active lineage
+    // (R14-P1-4: strictly scoped to adoptedRunId when the workspace is bound to a specific v1b run)
+    const v1cBundle = await this.findLatestV1bToV1cBundle(titleCardId, adoptedRunId);
     if (v1cBundle) {
       const existingGates = await this.deps.v1cPromotionGateRepo
         .listGateChecksByTitleCardId(titleCardId)
@@ -533,7 +586,6 @@ export class PaperWorkspaceWorkflowOrchestratorService {
 
     // 2. Existing v1b workflow run (strictly honoring adopted_waiting_workflow_run_id & ambiguity guard)
     const waitingRuns = await this.listWaitingV1bRunIds(titleCardId);
-    const adoptedRunId = workspace.adopted_waiting_workflow_run_id?.trim() || null;
     if (!adoptedRunId && waitingRuns.length > 1) {
       // Withhold broker advance while multiple waiting v1b runs remain disambiguation-pending
       return null;
@@ -1594,119 +1646,126 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       };
     }
 
-    // --- v1c paths (R3-P1-3) ---
-    if (target === 'topic-selection.v1c.create-promotion-input-snapshot.v1') {
-      const v1cBundle = await this.findLatestV1bToV1cBundle(titleCardId);
-      if (!v1cBundle) {
-        throw new AppError(409, 'PROPOSAL_STALE', 'No V1bToV1cInputBundle exists for promotion handoff.');
-      }
-      const currentHash = sha256Text(
-        stableStringify({
+    // --- v1c paths (R3-P1-3 & R14-P1-4 adopted-run lineage scoping) ---
+    if (target.startsWith('topic-selection.v1c.')) {
+      const workspace = await this.deps.workspaceRepo
+        .findWorkspaceById(dispatchInput.workspace_id)
+        .catch(() => null);
+      const adoptedRunId = workspace?.adopted_waiting_workflow_run_id?.trim() || null;
+
+      if (target === 'topic-selection.v1c.create-promotion-input-snapshot.v1') {
+        const v1cBundle = await this.findLatestV1bToV1cBundle(titleCardId, adoptedRunId);
+        if (!v1cBundle) {
+          throw new AppError(409, 'PROPOSAL_STALE', 'No V1bToV1cInputBundle exists for promotion handoff.');
+        }
+        const currentHash = sha256Text(
+          stableStringify({
+            mode: 'v1c_snapshot',
+            title_card_id: titleCardId,
+            v1b_to_v1c_input_bundle_id: v1cBundle.v1b_to_v1c_input_bundle_id,
+            bundle_hash: v1cBundle.bundle_hash,
+          }),
+        );
+        if (currentHash !== dispatchInput.expected_source_hash) {
+          throw new AppError(409, 'PROPOSAL_STALE', 'V1bToV1cInputBundle changed before approval.');
+        }
+        const snapshot = await this.deps.v1cPromotionInputService.createPromotionInputSnapshot({
+          v1b_to_v1c_input_bundle_id: v1cBundle.v1b_to_v1c_input_bundle_id,
+          workspace_id: dispatchInput.workspace_id,
+          created_by: 'system',
+        });
+        return {
           mode: 'v1c_snapshot',
           title_card_id: titleCardId,
-          v1b_to_v1c_input_bundle_id: v1cBundle.v1b_to_v1c_input_bundle_id,
-          bundle_hash: v1cBundle.bundle_hash,
-        }),
-      );
-      if (currentHash !== dispatchInput.expected_source_hash) {
-        throw new AppError(409, 'PROPOSAL_STALE', 'V1bToV1cInputBundle changed before approval.');
+          promotion_input_snapshot_id: snapshot.promotion_input_snapshot_id,
+          closure_status: snapshot.closure_status,
+          steps_executed: 1,
+        };
       }
-      const snapshot = await this.deps.v1cPromotionInputService.createPromotionInputSnapshot({
-        v1b_to_v1c_input_bundle_id: v1cBundle.v1b_to_v1c_input_bundle_id,
-        workspace_id: dispatchInput.workspace_id,
-        created_by: 'system',
-      });
-      return {
-        mode: 'v1c_snapshot',
-        title_card_id: titleCardId,
-        promotion_input_snapshot_id: snapshot.promotion_input_snapshot_id,
-        closure_status: snapshot.closure_status,
-        steps_executed: 1,
-      };
-    }
 
-    if (target === 'topic-selection.v1c.create-promotion-decision-support.v1') {
-      const v1cBundle = await this.findLatestV1bToV1cBundle(titleCardId);
-      const snapshot = v1cBundle
-        ? await this.deps.v1cPromotionInputRepo.findSnapshotByBundleId(v1cBundle.v1b_to_v1c_input_bundle_id)
-        : null;
-      if (!snapshot) {
-        throw new AppError(409, 'PROPOSAL_STALE', 'PromotionInputSnapshot not found.');
-      }
-      const currentHash = sha256Text(
-        stableStringify({
+      if (target === 'topic-selection.v1c.create-promotion-decision-support.v1') {
+        const v1cBundle = await this.findLatestV1bToV1cBundle(titleCardId, adoptedRunId);
+        const snapshot = v1cBundle
+          ? await this.deps.v1cPromotionInputRepo.findSnapshotByBundleId(v1cBundle.v1b_to_v1c_input_bundle_id)
+          : null;
+        if (!snapshot) {
+          throw new AppError(409, 'PROPOSAL_STALE', 'PromotionInputSnapshot not found.');
+        }
+        const currentHash = sha256Text(
+          stableStringify({
+            mode: 'v1c_support',
+            title_card_id: titleCardId,
+            promotion_input_snapshot_id: snapshot.promotion_input_snapshot_id,
+            promotion_input_snapshot_hash: snapshot.promotion_input_snapshot_hash,
+          }),
+        );
+        if (currentHash !== dispatchInput.expected_source_hash) {
+          throw new AppError(409, 'PROPOSAL_STALE', 'PromotionInputSnapshot changed before approval.');
+        }
+        const handoff = await this.deps.v1cPromotionInputService.getPromotionInputHandoff(
+          snapshot.promotion_input_snapshot_id,
+        );
+        const ids = this.deterministicV1cSupportIds(snapshot.promotion_input_snapshot_id);
+        const supportRes = promotionSupportDebateRequired(handoff)
+          ? await this.deps.v1cBoundedDebateCoordinator.createPromotionDecisionSupportFromBoundedDebate({
+              promotion_input_snapshot_id: snapshot.promotion_input_snapshot_id,
+              workspace_id: dispatchInput.workspace_id,
+              workflow_run_id: ids.workflowRunId,
+              node_attempt_id: ids.nodeAttemptId,
+              execution_spec: DEFAULT_CODEX_SPEC,
+            })
+          : await this.deps.v1cPromotionGateService.createPromotionDecisionSupport({
+              promotion_input_snapshot_id: snapshot.promotion_input_snapshot_id,
+              workspace_id: dispatchInput.workspace_id,
+              workflow_run_id: ids.workflowRunId,
+              node_attempt_id: ids.nodeAttemptId,
+              execution_spec: DEFAULT_CODEX_SPEC,
+            });
+        return {
           mode: 'v1c_support',
           title_card_id: titleCardId,
-          promotion_input_snapshot_id: snapshot.promotion_input_snapshot_id,
-          promotion_input_snapshot_hash: snapshot.promotion_input_snapshot_hash,
-        }),
-      );
-      if (currentHash !== dispatchInput.expected_source_hash) {
-        throw new AppError(409, 'PROPOSAL_STALE', 'PromotionInputSnapshot changed before approval.');
+          promotion_decision_support_id:
+            supportRes.promotion_decision_support.promotion_decision_support_id,
+          steps_executed: 1,
+        };
       }
-      const handoff = await this.deps.v1cPromotionInputService.getPromotionInputHandoff(
-        snapshot.promotion_input_snapshot_id,
-      );
-      const ids = this.deterministicV1cSupportIds(snapshot.promotion_input_snapshot_id);
-      const supportRes = promotionSupportDebateRequired(handoff)
-        ? await this.deps.v1cBoundedDebateCoordinator.createPromotionDecisionSupportFromBoundedDebate({
-            promotion_input_snapshot_id: snapshot.promotion_input_snapshot_id,
-            workspace_id: dispatchInput.workspace_id,
-            workflow_run_id: ids.workflowRunId,
-            node_attempt_id: ids.nodeAttemptId,
-            execution_spec: DEFAULT_CODEX_SPEC,
-          })
-        : await this.deps.v1cPromotionGateService.createPromotionDecisionSupport({
-            promotion_input_snapshot_id: snapshot.promotion_input_snapshot_id,
-            workspace_id: dispatchInput.workspace_id,
-            workflow_run_id: ids.workflowRunId,
-            node_attempt_id: ids.nodeAttemptId,
-            execution_spec: DEFAULT_CODEX_SPEC,
-          });
-      return {
-        mode: 'v1c_support',
-        title_card_id: titleCardId,
-        promotion_decision_support_id:
-          supportRes.promotion_decision_support.promotion_decision_support_id,
-        steps_executed: 1,
-      };
-    }
 
-    if (target === 'topic-selection.v1c.create-promotion-gate-check.v1') {
-      const v1cBundle = await this.findLatestV1bToV1cBundle(titleCardId);
-      const snapshot = v1cBundle
-        ? await this.deps.v1cPromotionInputRepo.findSnapshotByBundleId(v1cBundle.v1b_to_v1c_input_bundle_id)
-        : null;
-      if (!snapshot) {
-        throw new AppError(409, 'PROPOSAL_STALE', 'PromotionInputSnapshot not found.');
-      }
-      const existingSupport = await this.findExistingV1cSupportForSnapshot(
-        snapshot.promotion_input_snapshot_id,
-      );
-      if (!existingSupport) {
-        throw new AppError(409, 'PROPOSAL_STALE', 'PromotionDecisionSupport not found.');
-      }
-      const supportId = existingSupport.promotion_decision_support.promotion_decision_support_id;
-      const currentHash = sha256Text(
-        stableStringify({
+      if (target === 'topic-selection.v1c.create-promotion-gate-check.v1') {
+        const v1cBundle = await this.findLatestV1bToV1cBundle(titleCardId, adoptedRunId);
+        const snapshot = v1cBundle
+          ? await this.deps.v1cPromotionInputRepo.findSnapshotByBundleId(v1cBundle.v1b_to_v1c_input_bundle_id)
+          : null;
+        if (!snapshot) {
+          throw new AppError(409, 'PROPOSAL_STALE', 'PromotionInputSnapshot not found.');
+        }
+        const existingSupport = await this.findExistingV1cSupportForSnapshot(
+          snapshot.promotion_input_snapshot_id,
+        );
+        if (!existingSupport) {
+          throw new AppError(409, 'PROPOSAL_STALE', 'PromotionDecisionSupport not found.');
+        }
+        const supportId = existingSupport.promotion_decision_support.promotion_decision_support_id;
+        const currentHash = sha256Text(
+          stableStringify({
+            mode: 'v1c_gate_check',
+            title_card_id: titleCardId,
+            promotion_decision_support_id: supportId,
+          }),
+        );
+        if (currentHash !== dispatchInput.expected_source_hash) {
+          throw new AppError(409, 'PROPOSAL_STALE', 'PromotionDecisionSupport changed before approval.');
+        }
+        const gateRes = await this.deps.v1cPromotionGateService.createPromotionGateCheckFromSupport({
+          promotion_decision_support_id: supportId,
+        });
+        return {
           mode: 'v1c_gate_check',
           title_card_id: titleCardId,
-          promotion_decision_support_id: supportId,
-        }),
-      );
-      if (currentHash !== dispatchInput.expected_source_hash) {
-        throw new AppError(409, 'PROPOSAL_STALE', 'PromotionDecisionSupport changed before approval.');
+          promotion_gate_check_id: gateRes.promotion_gate_check.promotion_gate_check_id,
+          disposition: gateRes.promotion_gate_check.disposition,
+          steps_executed: 1,
+        };
       }
-      const gateRes = await this.deps.v1cPromotionGateService.createPromotionGateCheckFromSupport({
-        promotion_decision_support_id: supportId,
-      });
-      return {
-        mode: 'v1c_gate_check',
-        title_card_id: titleCardId,
-        promotion_gate_check_id: gateRes.promotion_gate_check.promotion_gate_check_id,
-        disposition: gateRes.promotion_gate_check.disposition,
-        steps_executed: 1,
-      };
     }
 
     throw new AppError(400, 'INVALID_PAYLOAD', `Unsupported non-v1b workflow target "${target}".`);

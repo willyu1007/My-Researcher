@@ -489,6 +489,54 @@ export function InlineDecisionCards({
     return asRecord(packetData.packet_payload.semantic_basis);
   }, [packetData]);
 
+  const n7AnswerabilityPlan = useMemo(() => {
+    if (!packetData || packetData.checkpoint_kind !== 'question_contract') return null;
+    return asRecord(packetData.packet_payload.answerability_plan);
+  }, [packetData]);
+
+  const n7QuestionFrame = useMemo(
+    () => asRecord(n7SemanticBasis?.question_frame),
+    [n7SemanticBasis],
+  );
+
+  // R14-P2-2: Gate all checkpoint buttons and submit guards on the freshly fetched packet's
+  // effective allowed_actions (which reflects live open blocking objections) rather than the
+  // coarser projection summary.
+  const packetAllowedActions = packetData?.allowed_actions ?? [];
+  const packetBlockingObjections = useMemo(
+    () => (packetData?.open_objections ?? []).filter((obj) => obj.severity === 'blocking'),
+    [packetData],
+  );
+
+  const asStringList = (value: unknown): string[] =>
+    Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      : [];
+
+  const n7Assumptions = useMemo(() => {
+    const raw = n7SemanticBasis?.assumptions;
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((item) => asRecord(item))
+      .filter((rec): rec is Record<string, unknown> => rec !== null && typeof rec.statement === 'string');
+  }, [n7SemanticBasis]);
+
+  const n7Boundaries = useMemo(() => {
+    const raw = n7SemanticBasis?.boundaries;
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((item) => asRecord(item))
+      .filter((rec): rec is Record<string, unknown> => rec !== null);
+  }, [n7SemanticBasis]);
+
+  const n7Falsifications = useMemo(() => {
+    const raw = n7SemanticBasis?.falsification_conditions;
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .map((item) => asRecord(item))
+      .filter((rec): rec is Record<string, unknown> => rec !== null && typeof rec.statement === 'string');
+  }, [n7SemanticBasis]);
+
   const n7NeedsRematerialize =
     activeGate.requires_rematerialize
     || (packetData?.checkpoint_kind === 'question_contract'
@@ -591,6 +639,10 @@ export function InlineDecisionCards({
       setError('审阅包尚未加载完成，请稍候重试。');
       return;
     }
+    if (!packetData.allowed_actions.includes(action)) {
+      setError('当前冻结审阅包不允许执行该操作（可能存在未关闭的阻断异议或前置条件未满足）。');
+      return;
+    }
     if (!decisionRationale.trim()) {
       setError('请填写决定理由（不可留空）。');
       return;
@@ -647,6 +699,10 @@ export function InlineDecisionCards({
   const handleGapConfirm = async () => {
     if (!activeGate.checkpoint_id || !packetData || packetData.checkpoint_kind !== 'gap_selection') {
       setError('需求确认审阅包尚未加载完成，请稍候重试。');
+      return;
+    }
+    if (!packetData.allowed_actions.includes('advance')) {
+      setError('当前候选池审阅包禁止直接推进（存在未关闭的阻断异议或策略阻断），请先处置阻断项或退回上游。');
       return;
     }
     if (!decisionRationale.trim()) {
@@ -903,6 +959,10 @@ export function InlineDecisionCards({
     if (!activeGate.checkpoint_id) return;
     if (!packetData || packetData.checkpoint_kind !== 'question_contract') {
       setError('问题契约审阅包尚未加载完成，请稍候重试。');
+      return;
+    }
+    if (!packetData.allowed_actions.includes(action)) {
+      setError('当前冻结问题契约审阅包不允许执行该操作（存在未关闭的阻断异议或策略阻断）。');
       return;
     }
     if (!decisionRationale.trim()) {
@@ -1465,11 +1525,21 @@ export function InlineDecisionCards({
               </details>
             )}
 
+            {packetData && !packetAllowedActions.includes('advance') && (
+              <div className="pw-decision-callout warm">
+                当前审阅包暂不允许推进
+                {packetBlockingObjections.length > 0
+                  ? `（存在 ${packetBlockingObjections.length} 条未关闭阻断异议：${packetBlockingObjections.map((o) => o.summary).join('；')}）`
+                  : '（策略门控要求回退、搁置或拒绝）'}
+                。
+              </div>
+            )}
+
             <div className="pw-action-row">
               <button
                 type="button"
                 className="pw-btn primary"
-                disabled={actionsDisabled || !packetData || !activeGate.allowed_actions.includes('advance')}
+                disabled={actionsDisabled || !packetData || !packetAllowedActions.includes('advance')}
                 onClick={() => void handleEvidenceLandscapeDecision('advance')}
               >
                 确认证据版图并继续
@@ -1477,7 +1547,7 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn"
-                disabled={actionsDisabled || !packetData || !activeGate.allowed_actions.includes('loopback')}
+                disabled={actionsDisabled || !packetData || !packetAllowedActions.includes('loopback')}
                 onClick={() => void handleEvidenceLandscapeDecision('loopback')}
               >
                 退回补充检索
@@ -1485,12 +1555,12 @@ export function InlineDecisionCards({
               <button
                 type="button"
                 className="pw-btn"
-                disabled={actionsDisabled || !packetData || !activeGate.allowed_actions.includes('hold')}
+                disabled={actionsDisabled || !packetData || !packetAllowedActions.includes('hold')}
                 onClick={() => void handleEvidenceLandscapeDecision('hold')}
               >
                 暂存搁置
               </button>
-              {activeGate.allowed_actions.includes('reject') && (
+              {packetAllowedActions.includes('reject') && (
                 <button
                   type="button"
                   className="pw-btn danger"
@@ -1684,11 +1754,21 @@ export function InlineDecisionCards({
               />
             </div>
 
+            {packetData && !packetAllowedActions.includes('advance') && (
+              <div className="pw-decision-callout warm">
+                当前候选池审阅包禁止直接推进
+                {packetBlockingObjections.length > 0
+                  ? `（存在 ${packetBlockingObjections.length} 条未关闭阻断异议：${packetBlockingObjections.map((o) => o.summary).join('；')}）`
+                  : '（请先处理前置阻断或退回上游）'}
+                。
+              </div>
+            )}
+
             <div className="pw-action-row">
               <button
                 type="button"
                 className="pw-btn primary"
-                disabled={actionsDisabled || !packetData || !activeGate.allowed_actions.includes('advance')}
+                disabled={actionsDisabled || !packetData || !packetAllowedActions.includes('advance')}
                 onClick={() => void handleGapConfirm()}
               >
                 确认选定研究需求并推进
@@ -1977,15 +2057,193 @@ export function InlineDecisionCards({
 
                 {loadingPacket && <div className="pw-decision-sub">正在载入冻结问题契约审阅包...</div>}
 
-                {n7SemanticBasis && (
-                  <div className="pw-decision-callout">
-                    <strong>主研究问题与评测路径：</strong>
-                    {String(
-                      n7SemanticBasis.main_question
-                        ?? '请对照下方冻结问题契约与反证条件逐项核验。',
+                {(n7SemanticBasis || n7AnswerabilityPlan) && (
+                  <div className="pw-n7-evidence">
+                    {n7SemanticBasis && (
+                      <div className="pw-n7-evidence-group">
+                        <div className="pw-n7-evidence-heading">冻结问题契约与评测路径</div>
+                        <div className="pw-n7-evidence-lead">
+                          {String(
+                            n7SemanticBasis.main_question
+                              ?? '请对照下方冻结问题契约与反证条件逐项核验。',
+                          )}
+                        </div>
+                        <div className="pw-n7-meta-row">
+                          {typeof n7SemanticBasis.question_type === 'string' && n7SemanticBasis.question_type && (
+                            <span className="pw-micro-tag">问题类型：{n7SemanticBasis.question_type}</span>
+                          )}
+                          {typeof n7SemanticBasis.contribution_hypothesis === 'string'
+                            && n7SemanticBasis.contribution_hypothesis && (
+                              <span className="pw-micro-tag">贡献假设：{n7SemanticBasis.contribution_hypothesis}</span>
+                            )}
+                          {typeof n7SemanticBasis.target_community === 'string' && n7SemanticBasis.target_community && (
+                            <span className="pw-micro-tag">目标社区：{n7SemanticBasis.target_community}</span>
+                          )}
+                          {typeof n7SemanticBasis.target_setting === 'string' && n7SemanticBasis.target_setting && (
+                            <span className="pw-micro-tag">目标场景：{n7SemanticBasis.target_setting}</span>
+                          )}
+                        </div>
+                        {typeof n7SemanticBasis.evaluation_route === 'string' && n7SemanticBasis.evaluation_route && (
+                          <div className="pw-decision-sub">评测路径：{n7SemanticBasis.evaluation_route}</div>
+                        )}
+                      </div>
                     )}
-                    {typeof n7SemanticBasis.evaluation_route === 'string' && n7SemanticBasis.evaluation_route && (
-                      <div className="pw-decision-sub">评测路径：{n7SemanticBasis.evaluation_route}</div>
+
+                    {n7QuestionFrame && (
+                      <div className="pw-n7-evidence-group">
+                        <div className="pw-n7-evidence-heading">核心关系与可检验框架</div>
+                        <dl className="pw-n7-dl">
+                          {typeof n7QuestionFrame.object_scope === 'string' && n7QuestionFrame.object_scope && (
+                            <div className="pw-n7-dl-row">
+                              <dt>研究对象</dt>
+                              <dd>{n7QuestionFrame.object_scope}</dd>
+                            </div>
+                          )}
+                          {typeof n7QuestionFrame.task_scope === 'string' && n7QuestionFrame.task_scope && (
+                            <div className="pw-n7-dl-row">
+                              <dt>任务范围</dt>
+                              <dd>{n7QuestionFrame.task_scope}</dd>
+                            </div>
+                          )}
+                          {typeof n7QuestionFrame.intervention_or_approach === 'string'
+                            && n7QuestionFrame.intervention_or_approach && (
+                              <div className="pw-n7-dl-row">
+                                <dt>干预/机制</dt>
+                                <dd>{n7QuestionFrame.intervention_or_approach}</dd>
+                              </div>
+                            )}
+                          {typeof n7QuestionFrame.comparison_baseline === 'string'
+                            && n7QuestionFrame.comparison_baseline && (
+                              <div className="pw-n7-dl-row">
+                                <dt>对照基线</dt>
+                                <dd>{n7QuestionFrame.comparison_baseline}</dd>
+                              </div>
+                            )}
+                          {typeof n7QuestionFrame.observable_outcome === 'string'
+                            && n7QuestionFrame.observable_outcome && (
+                              <div className="pw-n7-dl-row">
+                                <dt>可观测结果</dt>
+                                <dd>{n7QuestionFrame.observable_outcome}</dd>
+                              </div>
+                            )}
+                        </dl>
+                      </div>
+                    )}
+
+                    {n7AnswerabilityPlan && (
+                      <div className="pw-n7-evidence-group">
+                        <div className="pw-n7-evidence-heading">
+                          操作化代理与可答复性方案
+                          {typeof n7AnswerabilityPlan.answerability_verdict === 'string'
+                            && n7AnswerabilityPlan.answerability_verdict && (
+                              <span className="pw-micro-tag">{n7AnswerabilityPlan.answerability_verdict}</span>
+                            )}
+                        </div>
+                        <dl className="pw-n7-dl">
+                          {typeof n7AnswerabilityPlan.evaluation_setting === 'string'
+                            && n7AnswerabilityPlan.evaluation_setting && (
+                              <div className="pw-n7-dl-row">
+                                <dt>评测环境</dt>
+                                <dd>{n7AnswerabilityPlan.evaluation_setting}</dd>
+                              </div>
+                            )}
+                          {asStringList(n7AnswerabilityPlan.metrics).length > 0 && (
+                            <div className="pw-n7-dl-row">
+                              <dt>核心指标</dt>
+                              <dd>{asStringList(n7AnswerabilityPlan.metrics).join('；')}</dd>
+                            </div>
+                          )}
+                          {asStringList(n7AnswerabilityPlan.datasets_or_resources).length > 0 && (
+                            <div className="pw-n7-dl-row">
+                              <dt>数据/资源</dt>
+                              <dd>{asStringList(n7AnswerabilityPlan.datasets_or_resources).join('；')}</dd>
+                            </div>
+                          )}
+                          {asStringList(n7AnswerabilityPlan.baselines).length > 0 && (
+                            <div className="pw-n7-dl-row">
+                              <dt>对比基线</dt>
+                              <dd>{asStringList(n7AnswerabilityPlan.baselines).join('；')}</dd>
+                            </div>
+                          )}
+                          {asStringList(n7AnswerabilityPlan.ablations_or_comparisons).length > 0 && (
+                            <div className="pw-n7-dl-row">
+                              <dt>消融/对照</dt>
+                              <dd>{asStringList(n7AnswerabilityPlan.ablations_or_comparisons).join('；')}</dd>
+                            </div>
+                          )}
+                        </dl>
+                      </div>
+                    )}
+
+                    {n7Assumptions.length > 0 && (
+                      <div className="pw-n7-evidence-group">
+                        <div className="pw-n7-evidence-heading">关键假设与混杂因素（{n7Assumptions.length}）</div>
+                        <ul className="pw-n7-list">
+                          {n7Assumptions.map((assumption, idx) => (
+                            <li key={String(assumption.topic_question_assumption_ref_id ?? idx)}>
+                              <span className="pw-micro-tag">
+                                {String(assumption.assumption_type ?? 'assumption')} · 风险 {String(assumption.risk_level ?? 'unknown')}
+                              </span>
+                              {' '}
+                              {String(assumption.statement)}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {(n7Falsifications.length > 0
+                      || asStringList(n7SemanticBasis?.stop_reopen_conditions).length > 0) && (
+                      <div className="pw-n7-evidence-group">
+                        <div className="pw-n7-evidence-heading">反证条件与中止/重开条件</div>
+                        {n7Falsifications.length > 0 && (
+                          <ul className="pw-n7-list">
+                            {n7Falsifications.map((cond, idx) => (
+                              <li key={String(cond.topic_question_falsification_condition_id ?? idx)}>
+                                <span className="pw-micro-tag">
+                                  {String(cond.severity ?? 'hard')} · {String(cond.condition_type ?? 'falsification')}
+                                </span>
+                                {' '}
+                                {String(cond.statement)}
+                                {typeof cond.expected_action === 'string' && cond.expected_action && (
+                                  <span className="pw-decision-sub">（触发动作：{cond.expected_action}）</span>
+                                )}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {asStringList(n7SemanticBasis?.stop_reopen_conditions).length > 0 && (
+                          <div className="pw-decision-sub">
+                            中止/重开条件：{asStringList(n7SemanticBasis?.stop_reopen_conditions).join('；')}
+                          </div>
+                        )}
+                      </div>
+                    )}
+
+                    {(n7Boundaries.length > 0
+                      || asStringList(n7SemanticBasis?.allowed_refinements).length > 0) && (
+                      <div className="pw-n7-evidence-group">
+                        <div className="pw-n7-evidence-heading">边界约束、主张上限与允许细化</div>
+                        {n7Boundaries.length > 0 && (
+                          <ul className="pw-n7-list">
+                            {n7Boundaries.map((boundary, idx) => (
+                              <li key={String(boundary.topic_question_boundary_ref_id ?? idx)}>
+                                <span className="pw-micro-tag">{String(boundary.boundary_kind ?? 'boundary')}</span>
+                                {' '}
+                                {typeof boundary.question_part === 'string' && boundary.question_part
+                                  ? `${boundary.question_part}：`
+                                  : ''}
+                                {String(boundary.note ?? '')}
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {asStringList(n7SemanticBasis?.allowed_refinements).length > 0 && (
+                          <div className="pw-decision-sub">
+                            允许细化范围：{asStringList(n7SemanticBasis?.allowed_refinements).join('；')}
+                          </div>
+                        )}
+                      </div>
                     )}
                   </div>
                 )}
@@ -2161,11 +2419,21 @@ export function InlineDecisionCards({
                   </details>
                 )}
 
+                {packetData && !packetAllowedActions.includes('advance') && (
+                  <div className="pw-decision-callout warm">
+                    当前问题契约审阅包暂不允许推进
+                    {packetBlockingObjections.length > 0
+                      ? `（存在 ${packetBlockingObjections.length} 条未关闭阻断异议：${packetBlockingObjections.map((o) => o.summary).join('；')}）`
+                      : '（策略门控要求回退、搁置或拒绝）'}
+                    。
+                  </div>
+                )}
+
                 <div className="pw-action-row">
                   <button
                     type="button"
                     className="pw-btn primary"
-                    disabled={actionsDisabled || !packetData || !activeGate.allowed_actions.includes('advance')}
+                    disabled={actionsDisabled || !packetData || !packetAllowedActions.includes('advance')}
                     onClick={() => void handleN7Decision('advance')}
                   >
                     接受当前契约并继续
@@ -2173,7 +2441,7 @@ export function InlineDecisionCards({
                   <button
                     type="button"
                     className="pw-btn"
-                    disabled={actionsDisabled || !packetData || !activeGate.allowed_actions.includes('loopback')}
+                    disabled={actionsDisabled || !packetData || !packetAllowedActions.includes('loopback')}
                     onClick={() => void handleN7Decision('loopback')}
                   >
                     记录回退决定
@@ -2181,7 +2449,7 @@ export function InlineDecisionCards({
                   <button
                     type="button"
                     className="pw-btn"
-                    disabled={actionsDisabled || !packetData || !activeGate.allowed_actions.includes('hold')}
+                    disabled={actionsDisabled || !packetData || !packetAllowedActions.includes('hold')}
                     onClick={() => void handleN7Decision('hold')}
                   >
                     暂存搁置
@@ -2189,7 +2457,7 @@ export function InlineDecisionCards({
                   <button
                     type="button"
                     className="pw-btn danger"
-                    disabled={actionsDisabled || !packetData || !activeGate.allowed_actions.includes('reject')}
+                    disabled={actionsDisabled || !packetData || !packetAllowedActions.includes('reject')}
                     onClick={() => void handleN7Decision('reject')}
                   >
                     拒绝当前问题

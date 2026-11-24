@@ -363,7 +363,12 @@ export class TopicSelectionCodexAppServerClient {
    *  `turn/completed`. A timeout or AbortSignal interrupts the turn and fails; a dead server fails immediately. */
   async runTurn(
     params: v2.TurnStartParams,
-    options: { timeout_ms: number; signal?: AbortSignal },
+    options: {
+      timeout_ms: number;
+      signal?: AbortSignal;
+      /** R14-P1-3: Optional live fence invoked right before sending JSON-RPC `turn/start`. */
+      beforeTurnStart?: () => Promise<void>;
+    },
   ): Promise<TopicSelectionCodexAppServerTurn> {
     const notifications: CodexAppServerNotification[] = [];
     const serverRequests: CodexAppServerAnsweredRequest[] = [];
@@ -395,6 +400,12 @@ export class TopicSelectionCodexAppServerClient {
     try {
       if (options.signal?.aborted) {
         throw abort('cancelled', 'turn was cancelled before start');
+      }
+      if (options.beforeTurnStart) {
+        await options.beforeTurnStart();
+        if (options.signal?.aborted) {
+          throw abort('cancelled', 'turn was cancelled before start');
+        }
       }
       let started: v2.TurnStartResponse;
       try {

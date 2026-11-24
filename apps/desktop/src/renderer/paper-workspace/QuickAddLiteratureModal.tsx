@@ -44,14 +44,25 @@ function inferProviderAndIdentifiers(
     ? trimmedUrl.match(/^(?:doi:\s*)?(10\.\d{4,9}\/\S+)$/i)
     : null;
 
-  const canonicalArxiv =
-    trimmedArxiv || arxivUrlMatch?.[1]?.replace(/\.pdf$/i, '') || bareArxivMatch?.[1] || undefined;
-  const canonicalDoi = trimmedDoi || doiUrlMatch?.[1] || bareDoiMatch?.[1] || undefined;
+  const urlArxiv = arxivUrlMatch?.[1]?.replace(/\.pdf$/i, '') || bareArxivMatch?.[1] || undefined;
+  const urlDoi = doiUrlMatch?.[1] || bareDoiMatch?.[1] || undefined;
+
+  // R14-P2-5: Prefer identifiers parsed directly from the current source locator so a stale
+  // hidden DOI/arXiv/externalId from an earlier paper can never hijack a newly edited locator.
+  const canonicalArxiv = urlArxiv || (!urlDoi ? trimmedArxiv || undefined : undefined);
+  const canonicalDoi = urlDoi || trimmedDoi || undefined;
+  const locatorMatchesExternalId =
+    Boolean(importedExternalId?.trim())
+    && (
+      (canonicalArxiv && importedExternalId!.trim().toLowerCase() === canonicalArxiv.toLowerCase())
+      || (canonicalDoi && importedExternalId!.trim().toLowerCase() === canonicalDoi.toLowerCase())
+      || (!urlArxiv && !urlDoi && Boolean(trimmedUrl) && importedExternalId!.trim() === trimmedUrl)
+    );
 
   if (canonicalArxiv) {
     return {
       provider: 'arxiv',
-      externalId: importedExternalId?.trim() || canonicalArxiv,
+      externalId: locatorMatchesExternalId ? importedExternalId!.trim() : canonicalArxiv,
       normalizedUrl: /^https?:\/\//i.test(trimmedUrl)
         ? trimmedUrl
         : `https://arxiv.org/abs/${canonicalArxiv}`,
@@ -62,7 +73,7 @@ function inferProviderAndIdentifiers(
   if (canonicalDoi) {
     return {
       provider: 'crossref',
-      externalId: importedExternalId?.trim() || canonicalDoi,
+      externalId: locatorMatchesExternalId ? importedExternalId!.trim() : canonicalDoi,
       normalizedUrl: /^https?:\/\//i.test(trimmedUrl)
         ? trimmedUrl
         : `https://doi.org/${canonicalDoi}`,
@@ -82,7 +93,10 @@ function inferProviderAndIdentifiers(
       : 'manual';
   return {
     provider: resolvedProvider,
-    externalId: importedExternalId?.trim() || trimmedUrl || `manual_${Date.now()}`,
+    externalId:
+      importedExternalId?.trim() && (!trimmedUrl || locatorMatchesExternalId)
+        ? importedExternalId.trim()
+        : trimmedUrl || `manual_${Date.now()}`,
     normalizedUrl: trimmedUrl,
   };
 }
@@ -287,6 +301,16 @@ export function QuickAddLiteratureModal({
   );
   const resolvableIdentifier = currentInferred.arxivId ?? currentInferred.doi ?? null;
 
+  const handleSourceUrlChange = (nextValue: string) => {
+    setSourceUrl(nextValue);
+    // R14-P2-5: Clear derived hidden citation identity whenever the user edits the source field
+    // so Paper A's DOI/arXiv/externalId can never silently persist when switching to Paper B.
+    setDoiText('');
+    setArxivIdText('');
+    setImportedProvider(undefined);
+    setImportedExternalId(undefined);
+  };
+
   const handleResolveIdentifier = async () => {
     if (!desktopWriteReady || !resolvableIdentifier || resolvingIdentifier) return;
     setError(null);
@@ -297,19 +321,21 @@ export function QuickAddLiteratureModal({
       if (res.resolved) {
         const item = res.item;
         setTitle(item.title);
-        if (item.authors.length > 0) setAuthorsText(item.authors.join(', '));
-        if (item.year) setYearText(String(item.year));
-        if (item.doi) setDoiText(item.doi);
-        if (item.arxiv_id) setArxivIdText(item.arxiv_id);
+        setAuthorsText(item.authors.length > 0 ? item.authors.join(', ') : '');
+        setYearText(item.year ? String(item.year) : '');
+        setDoiText(item.doi ?? '');
+        setArxivIdText(item.arxiv_id ?? '');
         setSourceUrl(item.source_url);
-        if (item.abstract) setAbstractText(item.abstract);
+        setAbstractText(item.abstract ?? '');
         setImportedProvider(item.provider);
         setImportedExternalId(item.external_id);
         setFeedback(`已自动解析 ${item.provider === 'arxiv' ? 'arXiv' : 'Crossref DOI'} 题录，可在下方核对或修改后入库。`);
       } else {
         if (res.source_url) setSourceUrl(res.source_url);
-        if (res.doi) setDoiText(res.doi);
-        if (res.arxiv_id) setArxivIdText(res.arxiv_id);
+        setDoiText(res.doi ?? '');
+        setArxivIdText(res.arxiv_id ?? '');
+        setImportedProvider(undefined);
+        setImportedExternalId(undefined);
         setError(res.reason_message);
       }
     } catch (err) {
@@ -451,14 +477,10 @@ export function QuickAddLiteratureModal({
           effectiveYearText = String(item.year);
           setYearText(effectiveYearText);
         }
-        if (item.doi) {
-          effectiveDoiText = item.doi;
-          setDoiText(item.doi);
-        }
-        if (item.arxiv_id) {
-          effectiveArxivIdText = item.arxiv_id;
-          setArxivIdText(item.arxiv_id);
-        }
+        effectiveDoiText = item.doi ?? '';
+        setDoiText(effectiveDoiText);
+        effectiveArxivIdText = item.arxiv_id ?? '';
+        setArxivIdText(effectiveArxivIdText);
         if (!effectiveAbstractText.trim() && item.abstract) {
           effectiveAbstractText = item.abstract;
           setAbstractText(effectiveAbstractText);
@@ -675,7 +697,7 @@ export function QuickAddLiteratureModal({
                     placeholder="10.1145/...、2405.01234、https://arxiv.org/abs/... 或 HTTP(S) 链接"
                     disabled={!desktopWriteReady || resolvingIdentifier}
                     value={sourceUrl}
-                    onChange={(e) => setSourceUrl(e.target.value)}
+                    onChange={(e) => handleSourceUrlChange(e.target.value)}
                   />
                   <button
                     type="button"

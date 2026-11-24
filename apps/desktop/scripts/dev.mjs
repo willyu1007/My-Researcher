@@ -50,9 +50,10 @@ function isPortOpen(port, host = DEV_HOST) {
   });
 }
 
-async function findFreePort(basePort) {
+async function findFreePort(basePort, excludePorts = new Set()) {
   for (let offset = 0; offset < MAX_PORT_ATTEMPTS; offset += 1) {
     const port = basePort + offset;
+    if (excludePorts.has(port)) continue;
     // eslint-disable-next-line no-await-in-loop
     if (!(await isPortOpen(port))) {
       return port;
@@ -233,9 +234,10 @@ async function resolveBackendAndDevPort() {
     }
   }
 
-  // Managed backend: choose a free devPort FIRST and inject the exact same DESKTOP_DEV_PORT to both sides
+  // Managed backend: choose a free devPort FIRST, then choose a DISTINCT free backendPort
+  // and inject the exact same DESKTOP_DEV_PORT to both sides (R14-P2-6).
   const devPort = await findFreePort(requestedDevPort);
-  const backendPort = await findFreePort(backendBasePort);
+  const backendPort = await findFreePort(backendBasePort, new Set([devPort]));
   const baseUrl = `http://${DEV_HOST}:${backendPort}`;
   const envFileValues = readDotEnvFile(envFilePath);
 

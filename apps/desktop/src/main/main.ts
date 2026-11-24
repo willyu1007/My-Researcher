@@ -13,6 +13,7 @@ import {
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -21,6 +22,8 @@ import {
   resolveRuntimeDir,
 } from '@paper-engineering-assistant/shared/research-lifecycle/loopback-authority';
 import {
+  normalizeCanonicalPath,
+  pathsOverlap,
   readUnprotectedFileWithInputRevalidation,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 
@@ -450,6 +453,16 @@ function createWindow(): BrowserWindow {
       navEvent.preventDefault();
     }
   });
+  // R14-P3-1: Tear down thread SSE streams & reconnect timers whenever the top-level document
+  // reloads or navigates away (e.g. dev snapshot rebuild), because React unmount handlers do not run.
+  window.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
+    if (isMainFrame && !isInPlace) {
+      closeSseSubscriptionsForWebContents(window.webContents.id);
+    }
+  });
+  window.webContents.on('render-process-gone', () => {
+    closeSseSubscriptionsForWebContents(window.webContents.id);
+  });
   window.webContents.on('will-attach-webview', (webviewEvent) => {
     webviewEvent.preventDefault();
   });
@@ -465,9 +478,7 @@ function createWindow(): BrowserWindow {
   });
 
   window.once('closed', () => {
-    for (const id of Array.from(activeSseSubscriptions.keys())) {
-      closeSseSubscription(id);
-    }
+    closeSseSubscriptionsForWebContents(window.webContents.id);
     if (mainWindow === window) {
       mainWindow = null;
     }
@@ -727,6 +738,89 @@ ipcMain.handle(
   },
 );
 
+const ALLOWED_IMPORT_EXTENSIONS = new Set(['.bib', '.bibtex', '.ris', '.json', '.csv', '.txt']);
+const FORBIDDEN_IMPORT_SEGMENTS = new Set([
+  '.git',
+  '.ssh',
+  '.aws',
+  '.gnupg',
+  '.kube',
+  '.codex',
+  '.secrets-store',
+  '.my-researcher-backups',
+  '.my-researcher-conflicts',
+]);
+
+async function validateDesktopImportFilePath(filePath: string): Promise<string | null> {
+  const cleanPath = typeof filePath === 'string' ? filePath.trim() : '';
+  if (!cleanPath || !path.isAbsolute(cleanPath)) {
+    return '无效的本地导入文件路径。';
+  }
+  const ext = path.extname(cleanPath).toLowerCase();
+  if (!ALLOWED_IMPORT_EXTENSIONS.has(ext)) {
+    return `不支持的文献导入文件扩展名（${ext || '无扩展名'}），仅允许 .bib / .bibtex / .ris / .json / .csv / .txt。`;
+  }
+  let canonicalPath: string;
+  try {
+    const st = await fsp.lstat(cleanPath);
+    if (st.isSymbolicLink()) {
+      return '出于安全限制，不允许导入符号链接文件。';
+    }
+    canonicalPath = await fsp.realpath(cleanPath);
+  } catch {
+    canonicalPath = normalizeCanonicalPath(cleanPath);
+  }
+  if (!ALLOWED_IMPORT_EXTENSIONS.has(path.extname(canonicalPath).toLowerCase())) {
+    return '解析后的本地导入文件扩展名不受支持。';
+  }
+  const segments = canonicalPath
+    .split(/[\\/]/)
+    .filter(Boolean)
+    .map((s) => s.toLowerCase());
+  if (segments.some((s) => FORBIDDEN_IMPORT_SEGMENTS.has(s))) {
+    return '拒绝读取受限目录中的敏感或内部文件。';
+  }
+  const baseLower = path.basename(canonicalPath).toLowerCase();
+  if (
+    baseLower === '.env'
+    || baseLower.startsWith('.env.')
+    || baseLower.endsWith('.token')
+    || baseLower.endsWith('.pem')
+    || baseLower.endsWith('.key')
+    || baseLower.endsWith('.identities.json')
+    || baseLower === 'path-reservations.json'
+    || baseLower.startsWith('desktop-privileged.')
+    || baseLower === 'auth.json'
+    || baseLower.includes('credential')
+    || baseLower.includes('secret')
+    || baseLower.includes('keychain')
+  ) {
+    return '拒绝读取敏感凭据或运行期配置文件。';
+  }
+  const restrictedRoots: string[] = [resolveRuntimeDir({ repoRoot })];
+  if (process.env.TOPIC_SELECTION_CODEX_HOME?.trim()) {
+    restrictedRoots.push(process.env.TOPIC_SELECTION_CODEX_HOME.trim());
+  }
+  const homeDir = os.homedir();
+  if (homeDir) {
+    restrictedRoots.push(
+      path.join(homeDir, '.ssh'),
+      path.join(homeDir, '.aws'),
+      path.join(homeDir, '.gnupg'),
+      path.join(homeDir, '.kube'),
+      path.join(homeDir, '.codex'),
+      path.join(homeDir, '.config', 'gh'),
+      path.join(homeDir, '.config', 'gcloud'),
+      path.join(homeDir, '.docker'),
+      path.join(homeDir, 'Library', 'Keychains'),
+    );
+  }
+  if (restrictedRoots.some((root) => pathsOverlap(canonicalPath, root))) {
+    return '拒绝读取运行期目录或系统凭据目录中的文件。';
+  }
+  return null;
+}
+
 async function parseLiteratureImportPathWithPairing(filePath: string): Promise<{
   canceled: boolean;
   file_path?: string;
@@ -735,11 +829,12 @@ async function parseLiteratureImportPathWithPairing(filePath: string): Promise<{
   error?: string;
 }> {
   const cleanPath = typeof filePath === 'string' ? filePath.trim() : '';
-  if (!cleanPath || !path.isAbsolute(cleanPath)) {
+  const validationError = await validateDesktopImportFilePath(cleanPath);
+  if (validationError) {
     return {
       canceled: false,
       file_path: cleanPath,
-      error: '无效的本地导入文件路径。',
+      error: validationError,
     };
   }
   const token = await readPairingToken();
@@ -956,6 +1051,14 @@ ipcMain.handle(
   },
 );
 
+function closeSseSubscriptionsForWebContents(webContentsId: number): void {
+  for (const [id, sub] of Array.from(activeSseSubscriptions.entries())) {
+    if (sub.sender.isDestroyed() || sub.sender.id === webContentsId) {
+      closeSseSubscription(id);
+    }
+  }
+}
+
 function connectSseSubscription(sub: ActiveSseSubscription, isReconnect: boolean): void {
   if (sub.closed || sub.sender.isDestroyed()) {
     closeSseSubscription(sub.subscriptionId);
@@ -1131,6 +1234,7 @@ function startDevSnapshotReloadWatcher(): void {
         if (nextBuildId && nextBuildId !== lastLoadedBuildId) {
           lastLoadedBuildId = nextBuildId;
           if (mainWindow && !mainWindow.isDestroyed()) {
+            closeSseSubscriptionsForWebContents(mainWindow.webContents.id);
             mainWindow.webContents.reloadIgnoringCache();
           }
         }

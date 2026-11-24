@@ -17,6 +17,7 @@ import {
   readUnprotectedFile,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { AppError } from '../errors/app-error.js';
+import { getActiveWriterLeaseManager } from '../repositories/prisma/writer-lease.js';
 import { LlmConfigLoader, type LlmConfigReader } from './llm-config-loader.js';
 import type {
   TopicSelectionCodexCliRunInput,
@@ -444,6 +445,8 @@ export interface CodexWorkspaceOperatorAdapterOptions {
   codexCliRunner?: CodexWorkspaceCliRunner | null;
   llmConfig?: LlmConfigReader;
   productRepoRoot?: string;
+  /** R14-P1-3: Live writer-lease verifier checked right before dispatching Codex `turn/start`. */
+  verifyWriterLease?: () => Promise<void>;
 }
 
 /**
@@ -462,11 +465,15 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
   private readonly codexCliRunner: CodexWorkspaceCliRunner | null;
   private readonly llmConfig: LlmConfigReader;
   private readonly productRepoRoot: string;
+  private readonly verifyWriterLease: () => Promise<void>;
 
   constructor(options: CodexWorkspaceOperatorAdapterOptions = {}) {
     this.codexCliRunner = options.codexCliRunner ?? null;
     this.llmConfig = options.llmConfig ?? new LlmConfigLoader();
     this.productRepoRoot = path.resolve(options.productRepoRoot ?? process.cwd());
+    this.verifyWriterLease =
+      options.verifyWriterLease
+      ?? (() => getActiveWriterLeaseManager()?.verifyHeldOrThrow() ?? Promise.resolve());
   }
 
   private buildOperatorPrompt(
@@ -614,12 +621,16 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
           recorded_at: now(),
         });
 
+        // R14-P1-3: Re-verify single-writer lease immediately before Codex dispatch and again
+        // inside the app-server client right before writing JSON-RPC `turn/start`.
+        await this.verifyWriterLease();
         outcome = await this.codexCliRunner.run({
           prompt: this.buildOperatorPrompt(input, workspaceFiles, groundedExcerpts),
           output_schema: CODEX_OPERATOR_TURN_OUTPUT_SCHEMA,
           invocation_attempt_id: round === 0 ? input.run_id : `${input.run_id}_ctx_${round}`,
           reasoning_tier: 'standard',
           signal: localAbort.signal,
+          before_turn_start: () => this.verifyWriterLease(),
         });
 
         if (localAbort.signal.aborted) {

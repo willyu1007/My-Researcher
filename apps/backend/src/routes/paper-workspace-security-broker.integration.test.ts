@@ -51,6 +51,10 @@ import {
 } from '../services/paper-workspace-workflow-orchestrator.js';
 import { TopicSelectionControlPlaneService } from '../services/topic-selection-control-plane-service.js';
 import { TopicSelectionV1bRunCoordinatorService } from '../services/topic-selection-v1b-run-coordinator-service.js';
+import { TopicSelectionCodexCliRunnerService } from '../services/topic-selection-codex-cli-runner-service.js';
+import { TopicSelectionCodexAppServerClient } from '../services/topic-selection-codex-app-server-client.js';
+import { PassThrough } from 'node:stream';
+import { EventEmitter } from 'node:events';
 import { parseN4Payload } from '../services/topic-selection-v1b-harness-parsers.js';
 import { executeClaimedCodexAttempt } from '../services/topic-selection-codex-attempt-service.js';
 import { canonicalHash } from '../services/topic-selection-v1b-harness-authority-hash.js';
@@ -7229,6 +7233,581 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       assert.equal(fetchCalls, callsBefore, 'Non-DOI/arXiv URLs must NEVER trigger outbound fetch');
     } finally {
       await r13App.close();
+    }
+  });
+
+  it('Round-14 regressions: non-overwriting workspace write & orphan recovery, shared-lock N7 read serialization, live Codex turn/start lease fence, adopted-run v1c scoping, import path guard, and live GROBID per-attempt rights recheck', async () => {
+    const root = await makeTempDir('mr-r14-');
+    const now = new Date().toISOString();
+
+    // ------------------------------------------------------------------
+    // 1. R14-P1-1: Non-overwriting workspace write, conflict backup & startup orphan recovery
+    // ------------------------------------------------------------------
+    const r14Runtime = path.join(root, 'r14-runtime');
+    const wsDir = path.join(root, 'ws-r14-write');
+    await fs.mkdir(wsDir, { recursive: true });
+    let writeHookMode: 'none' | 'create_conflict' | 'displaced_mismatch' = 'none';
+
+    const r14WriteApp = buildApp({
+      backgroundWorkEnabled: false,
+      loopbackSecurityGuardEnabled: false,
+      runtimeDir: r14Runtime,
+      onBeforeWorkspaceWritePublish: async ({ targetPath, phase }) => {
+        if (writeHookMode === 'create_conflict' && phase === 'before_lock') {
+          await fs.writeFile(targetPath, 'external user created this first\n', 'utf8');
+        } else if (writeHookMode === 'displaced_mismatch' && phase === 'before_rename') {
+          await fs.writeFile(targetPath, 'external edit 1 right before rename\n', 'utf8');
+        }
+      },
+    });
+    const r14Ctrl = getBackendAppControl(r14WriteApp);
+    const r14Token = r14Ctrl.privilegedAuth.getToken();
+    const r14Hdr = { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: r14Token };
+    try {
+      const wsRes = await r14WriteApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        payload: { display_title: 'R14 Write Safety Paper', workspace_dir: wsDir },
+      });
+      assert.equal(wsRes.statusCode, 201, wsRes.body);
+      const wsId = wsRes.json().workspace.id as string;
+      const thId = wsRes.json().thread.id as string;
+      const runId = 'pwrun_r14_write';
+      await r14Ctrl.paperWorkspaceService['deps'].workspaceRepo.createOperatorRun({
+        id: runId,
+        workspace_id: wsId,
+        thread_id: thId,
+        provider: 'codex',
+        run_status: 'waiting_human',
+        origin_channel: 'desktop_privileged',
+        now,
+      });
+
+      // (a) New file created externally during approval -> 409 WORKSPACE_FILE_MODIFIED_EXTERNALLY, external file untouched!
+      writeHookMode = 'create_conflict';
+      const propNew = await r14Ctrl.paperWorkspaceService['deps'].workspaceRepo.createPendingProposal({
+        id: 'pwp_r14_new',
+        workspace_id: wsId,
+        thread_id: thId,
+        operator_run_id: runId,
+        proposal_kind: 'workspace_write_confirm',
+        command_class: 'workspace_write',
+        target_action_scope: 'workspace.write_file',
+        payload: { rel_path: 'draft-new.md', before_sha256: null, content: 'agent draft content\n' },
+        source_hash: sha256Text('draft-new.md:null'),
+        now,
+      });
+      const resNew = await r14WriteApp.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${wsId}/proposals/${propNew.id}/approve`,
+        headers: r14Hdr,
+        payload: { expected_source_hash: propNew.source_hash },
+      });
+      assert.equal(resNew.statusCode, 409, resNew.body);
+      assert.equal(resNew.json().error.code, 'WORKSPACE_FILE_MODIFIED_EXTERNALLY');
+      assert.equal(
+        await fs.readFile(path.join(wsDir, 'draft-new.md'), 'utf8'),
+        'external user created this first\n',
+        'External newly created file must be preserved untouched',
+      );
+      const stalePropNew = await r14Ctrl.paperWorkspaceService['deps'].workspaceRepo.findPendingProposalById(propNew.id);
+      assert.equal(stalePropNew?.status, 'stale');
+
+      // (b) Existing file edited in the microsecond window between re-read and rename -> preserved in .my-researcher-conflicts/
+      const existingPath = path.join(wsDir, 'notes.md');
+      await fs.writeFile(existingPath, 'original v1\n', 'utf8');
+      const v1Sha = sha256Text('original v1\n');
+      writeHookMode = 'displaced_mismatch';
+      const propEdit = await r14Ctrl.paperWorkspaceService['deps'].workspaceRepo.createPendingProposal({
+        id: 'pwp_r14_edit',
+        workspace_id: wsId,
+        thread_id: thId,
+        operator_run_id: runId,
+        proposal_kind: 'workspace_write_confirm',
+        command_class: 'workspace_write',
+        target_action_scope: 'workspace.write_file',
+        payload: { rel_path: 'notes.md', before_sha256: v1Sha, content: 'agent v2\n' },
+        source_hash: sha256Text(`notes.md:${v1Sha}`),
+        now,
+      });
+      const resEdit = await r14WriteApp.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${wsId}/proposals/${propEdit.id}/approve`,
+        headers: r14Hdr,
+        payload: { expected_source_hash: propEdit.source_hash },
+      });
+      assert.equal(resEdit.statusCode, 409, resEdit.body);
+      assert.equal(resEdit.json().error.code, 'WORKSPACE_FILE_MODIFIED_EXTERNALLY');
+      const conflictBackupPath = resEdit.json().error.details?.conflict_backup_path as string;
+      assert.ok(conflictBackupPath && conflictBackupPath.includes('.my-researcher-conflicts'));
+      assert.equal(
+        await fs.readFile(conflictBackupPath, 'utf8'),
+        'external edit 1 right before rename\n',
+        'Intervening external edit must be preserved verbatim in .my-researcher-conflicts',
+      );
+      // targetPath itself was NOT blindly rolled back
+      assert.equal(await fs.readFile(existingPath, 'utf8'), 'agent v2\n');
+
+      // (c) Clean overwrite keeps recoverable displaced backup in .my-researcher-backups/
+      writeHookMode = 'none';
+      const v2Sha = sha256Text('agent v2\n');
+      const propClean = await r14Ctrl.paperWorkspaceService['deps'].workspaceRepo.createPendingProposal({
+        id: 'pwp_r14_clean',
+        workspace_id: wsId,
+        thread_id: thId,
+        operator_run_id: runId,
+        proposal_kind: 'workspace_write_confirm',
+        command_class: 'workspace_write',
+        target_action_scope: 'workspace.write_file',
+        payload: { rel_path: 'notes.md', before_sha256: v2Sha, content: 'agent v3 clean\n' },
+        source_hash: sha256Text(`notes.md:${v2Sha}`),
+        now,
+      });
+      const resClean = await r14WriteApp.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${wsId}/proposals/${propClean.id}/approve`,
+        headers: r14Hdr,
+        payload: { expected_source_hash: propClean.source_hash },
+      });
+      assert.equal(resClean.statusCode, 200, resClean.body);
+      const cleanBackup = resClean.json().command.receipt_ref.displaced_backup_path as string;
+      assert.ok(cleanBackup && cleanBackup.includes('.my-researcher-backups'));
+      assert.equal(await fs.readFile(cleanBackup, 'utf8'), 'agent v2\n');
+
+      // (d) Startup orphan recovery checks conflict backup BEFORE targetPath hash (never misclassifies as completed!)
+      const orphanCmdId = 'pwcl_r14_orphan_conflict';
+      const orphanContent = 'agent orphan content\n';
+      const orphanPath = path.join(wsDir, 'orphan.md');
+      await fs.writeFile(orphanPath, orphanContent, 'utf8');
+      const orphanConflictPath = path.join(wsDir, '.my-researcher-conflicts', `orphan.md.external-${orphanCmdId}`);
+      await fs.mkdir(path.dirname(orphanConflictPath), { recursive: true });
+      await fs.writeFile(orphanConflictPath, 'external edit preserved before crash\n', 'utf8');
+      await r14Ctrl.paperWorkspaceService['deps'].workspaceRepo.createCommandLedger({
+        id: orphanCmdId,
+        operator_run_id: runId,
+        workspace_id: wsId,
+        thread_id: thId,
+        action_scope: 'workspace.write_file',
+        target_source_hash: sha256Text('orphan'),
+        idempotency_key: `idem:${orphanCmdId}`,
+        canonical_request: { rel_path: 'orphan.md', before_sha256: sha256Text('old\n') },
+        request_hash: sha256Text(orphanContent),
+        claim_status: 'claimed',
+        now,
+      });
+      await r14Ctrl.paperWorkspaceService.reconcileOrphanedOnStartup();
+      const settledOrphan = await r14Ctrl.paperWorkspaceService['deps'].workspaceRepo.findCommandLedgerById(orphanCmdId);
+      assert.equal(
+        settledOrphan?.claim_status,
+        'failed_recoverable',
+        'Orphaned write with existing conflict backup must settle as failed_recoverable, NOT completed',
+      );
+      assert.equal(settledOrphan?.receipt_ref?.error_code, 'WORKSPACE_FILE_MODIFIED_EXTERNALLY');
+    } finally {
+      await r14WriteApp.close();
+    }
+
+    // ------------------------------------------------------------------
+    // 2. R14-P1-2: readUnprotectedFileWithIdentity serializes under path-reservations.lock
+    // ------------------------------------------------------------------
+    const n7Runtime = path.join(root, 'r14-n7-runtime');
+    const n7Target = path.join(root, 'r14-n7-protected.txt');
+    await fs.writeFile(n7Target, 'CONFIDENTIAL_N7_DATA', 'utf8');
+    const sharedLockPath = path.join(n7Runtime, 'path-reservations.lock');
+    let registrationPublished = false;
+    let readResolvedBeforeLockReleased = false;
+    const regDone = withOsFileLock(sharedLockPath, async () => {
+      await new Promise((r) => setTimeout(r, 80));
+      // Simulate atomic N7 reservation write inside path-reservations.lock before releasing lock
+      const resFile = path.join(n7Runtime, 'path-reservations.json');
+      const st = await fs.stat(n7Target, { bigint: true });
+      await fs.writeFile(
+        resFile,
+        JSON.stringify({
+          schema_version: 'PathReservations@v1',
+          entries: [
+            {
+              ownerId: 'n7_owner_r14',
+              kind: 'n7_protected',
+              canonicalPath: await fs.realpath(n7Target),
+              fileId: `${st.dev}:${st.ino}`,
+              updatedAt: now,
+            },
+          ],
+        }),
+        'utf8',
+      );
+      registrationPublished = true;
+    });
+    // Wait briefly so lock is definitely held by regDone, then launch concurrent ordinary read
+    await new Promise((r) => setTimeout(r, 15));
+    const readAttempt = readUnprotectedFileWithIdentity(n7Target, { runtimeDir: n7Runtime }).then(
+      () => {
+        if (!registrationPublished) readResolvedBeforeLockReleased = true;
+        return 'allowed';
+      },
+      (err) => {
+        if (!registrationPublished) readResolvedBeforeLockReleased = true;
+        return err;
+      },
+    );
+    const [, readOutcome] = await Promise.all([regDone, readAttempt]);
+    assert.equal(
+      readResolvedBeforeLockReleased,
+      false,
+      'readUnprotectedFileWithIdentity must block on path-reservations.lock until N7 registration releases it',
+    );
+    assert.ok(readOutcome instanceof N7ProtectedAccessError);
+    assert.equal(readOutcome.code, 'N7_PROTECTED_PATH_ACCESS_DENIED');
+
+    // ------------------------------------------------------------------
+    // 3. R14-P1-3: Live writer lease fence blocks Codex `turn/start` after initialization
+    // ------------------------------------------------------------------
+    let leaseHeld = true;
+    const sentMethods: string[] = [];
+    const stdin = new PassThrough();
+    const stdout = new PassThrough();
+    const stderr = new PassThrough();
+    const fakeChild = Object.assign(new EventEmitter(), {
+      stdin,
+      stdout,
+      stderr,
+      pid: undefined,
+      kill: () => true,
+    });
+    stdin.setEncoding('utf8');
+    let stdinBuf = '';
+    stdin.on('data', (chunk: string) => {
+      stdinBuf += chunk;
+      let nl: number;
+      while ((nl = stdinBuf.indexOf('\n')) !== -1) {
+        const line = stdinBuf.slice(0, nl).trim();
+        stdinBuf = stdinBuf.slice(nl + 1);
+        if (!line) continue;
+        const msg = JSON.parse(line) as { id?: number; method?: string };
+        if (msg.method) sentMethods.push(msg.method);
+        if (msg.method === 'initialize' && msg.id !== undefined) {
+          stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { userAgent: 'codex-test/0.162.1', codexHome: '/tmp/codex-test' } })}\n`);
+        } else if (msg.method === 'thread/start' && msg.id !== undefined) {
+          // Simulate writer lease loss right during thread/start initialization BEFORE turn/start!
+          leaseHeld = false;
+          stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: { thread: { id: 'thr_r14_fence' } } })}\n`);
+        } else if (msg.method === 'thread/unsubscribe' && msg.id !== undefined) {
+          stdout.write(`${JSON.stringify({ jsonrpc: '2.0', id: msg.id, result: {} })}\n`);
+        }
+      }
+    });
+    const fakeClient = await TopicSelectionCodexAppServerClient.attach(fakeChild as never);
+    const fencedRunner = new TopicSelectionCodexCliRunnerService(
+      { codex_home: '/tmp/codex-test', model: 'gpt-6.2-sol', reasoning_effort: 'medium' },
+      async () => fakeClient,
+    );
+    const fencedAdapter = new CodexWorkspaceOperatorAdapter({
+      codexCliRunner: fencedRunner,
+      verifyWriterLease: async () => {
+        if (!leaseHeld) {
+          throw new AppError(503, 'WORKSPACE_WRITER_LEASE_LOST', 'Writer lease lost before turn/start.');
+        }
+      },
+    });
+    const r14WsRepo = new InMemoryPaperWorkspaceRepository();
+    const r14Ws = await r14WsRepo.createWorkspace({
+      id: 'pw_r14_lease',
+      display_title: 'Lease Fence Paper',
+      workspace_dir: wsDir,
+      lineage_kind: 'topic_card',
+      title_card_id: null,
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'discuss_only',
+      now,
+    });
+    const r14Proj = await new PaperWorkspaceProjectionService({ workspaceRepo: r14WsRepo }).projectWorkspace(r14Ws);
+    await assert.rejects(
+      () =>
+        fencedAdapter.runTurn({
+          workspace: r14Ws,
+          thread_id: 'pwt_r14_lease',
+          run_id: 'pwrun_r14_lease',
+          user_message: '请分析现状',
+          autonomy_mode: 'discuss_only',
+          projection: r14Proj,
+          signal: new AbortController().signal,
+          emitTrace: async () => {},
+          emitTextDelta: async () => {},
+          proposeAction: async () => 'unused',
+        }),
+      (err: unknown) => err instanceof AppError && err.statusCode === 503 && err.errorCode === 'WORKSPACE_WRITER_LEASE_LOST',
+    );
+    assert.ok(sentMethods.includes('thread/start'), 'thread/start should have run while lease was held');
+    assert.ok(!sentMethods.includes('turn/start'), 'turn/start must NEVER be dispatched after writer lease loss');
+    fakeChild.emit('exit', 0, null);
+    await fencedRunner.shutdown();
+
+    // ------------------------------------------------------------------
+    // 4. R14-P1-4: Adopted workflow run scopes v1c promotion lookup, dispatch, and projection
+    // ------------------------------------------------------------------
+    const adoptedRepo = new InMemoryPaperWorkspaceRepository();
+    const adoptedWs = await adoptedRepo.createWorkspace({
+      id: 'pw_r14_adopted',
+      display_title: 'Adopted Run Scoping Paper',
+      workspace_dir: path.join(root, 'ws-r14-adopted'),
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r14_adopted',
+      adopted_waiting_workflow_run_id: 'wf_r14_new',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const oldPkg = {
+      topic_package_id: 'tp_old_run',
+      title_card_id: 'tc_r14_adopted',
+      workflow_run_id: 'wf_r14_old',
+    };
+    const oldBundle = {
+      v1b_to_v1c_input_bundle_id: 'bundle_old_run',
+      title_card_id: 'tc_r14_adopted',
+      topic_package_id: 'tp_old_run',
+      workflow_run_id: 'wf_r14_old',
+      bundle_hash: sha256Text('bundle_old_run'),
+      package_snapshot: oldPkg,
+    };
+    const oldGate = {
+      promotion_gate_check_id: 'pgc_old_run',
+      title_card_id: 'tc_r14_adopted',
+      promotion_input_snapshot_id: 'pis_old_run',
+      promotion_input_snapshot_hash: sha256Text('pis_old_run'),
+      disposition: 'ready_for_human_decision',
+      promote_allowed: true,
+      workflow_run_id: 'v1c_promo_pis_old_run',
+      source_refs: [{ ref_type: 'topic_package', ref_id: 'tp_old_run', title_card_id: 'tc_r14_adopted' }],
+    };
+    const r14Orch = new PaperWorkspaceWorkflowOrchestratorService({
+      workspaceRepo: adoptedRepo,
+      v1bTopicPackageRepo: {
+        listPackagesByTitleCardId: async () => [oldPkg],
+        findV1cInputBundleByPackageId: async (pkgId: string) => (pkgId === 'tp_old_run' ? oldBundle : null),
+      },
+      v1cPromotionGateRepo: {
+        listGateChecksByTitleCardId: async () => [oldGate],
+      },
+      v1cPromotionInputRepo: {
+        findSnapshotByBundleId: async () => ({
+          promotion_input_snapshot_id: 'pis_old_run',
+          promotion_input_snapshot_hash: sha256Text('pis_old_run'),
+          closure_status: 'ready_for_gate',
+        }),
+      },
+      v1bIntakeRepo: {
+        listIntakeSnapshotsByTitleCardId: async () => [
+          { v1b_intake_snapshot_id: 'in_new', workflow_run_id: 'wf_r14_new', v1b_input_bundle_id: 'b_in_new' },
+        ],
+        listResearchConstraintProfilesByBundleId: async () => [{ research_constraint_profile_id: 'rcp_new', v1b_intake_snapshot_id: 'in_new' }],
+      },
+      v1bSliceRepo: {
+        listOptionSetsByTitleCardId: async () => [],
+      },
+      checkpointRepo: {
+        listCheckpointsByTitleCardId: async () => [],
+      },
+      v1bRunCoordinator: {
+        getRunState: async (runId: string) =>
+          runId === 'wf_r14_new'
+            ? {
+                workflow_run_id: 'wf_r14_new',
+                title_card_id: 'tc_r14_adopted',
+                run_status: 'in_progress',
+                next_node_id: 'topic-selection.v1b.plan-research-slice-run.v1',
+                nodes: [
+                  {
+                    node_id: 'topic-selection.v1b.capture-research-constraint-profile.v1',
+                    attempt_count: 1,
+                    latest_admitted: { authority_ref: { ref_type: 'research_constraint_profile', ref_id: 'rcp_new' } },
+                  },
+                ],
+                recovery_frontier: null,
+              }
+            : null,
+      },
+    } as unknown as PaperWorkspaceWorkflowOrchestratorDeps);
+
+    const resolvedAdopted = await r14Orch.resolveWorkflowAdvanceTarget(adoptedWs, null);
+    assert.ok(resolvedAdopted, 'Adopted v1b run must NOT be blocked by an older run promotion bundle/gate');
+    assert.equal(resolvedAdopted?.workflow_run_id, 'wf_r14_new');
+    assert.equal(resolvedAdopted?.expected_target_node_id, 'topic-selection.v1b.plan-research-slice-run.v1');
+    await assert.rejects(
+      () =>
+        r14Orch.dispatchWorkflowAdvance({
+          workspace_id: adoptedWs.id,
+          title_card_id: 'tc_r14_adopted',
+          command_id: 'cmd_r14_v1c_stale',
+          workflow_run_id: 'v1c_promo:bundle_old_run',
+          expected_target_node_id: 'topic-selection.v1c.create-promotion-input-snapshot.v1',
+          expected_source_hash: sha256Text('anything'),
+          max_steps: 1,
+        }),
+      (err: unknown) => err instanceof AppError && err.statusCode === 409 && err.errorCode === 'PROPOSAL_STALE',
+    );
+    const r14ProjSvc = new PaperWorkspaceProjectionService({
+      workspaceRepo: adoptedRepo,
+      v1bPackageRepo: { listPackagesByTitleCardId: async () => [oldPkg] } as never,
+      v1cGateRepo: { listGateChecksByTitleCardId: async () => [oldGate] } as never,
+      v1cDecisionRepo: { listPromotionDecisionsByTitleCardId: async () => [] } as never,
+      v1cBridgeRepo: { listBridgesByTitleCardId: async () => [] } as never,
+      v1bIntakeRepo: {
+        listIntakeSnapshotsByTitleCardId: async () => [
+          { v1b_intake_snapshot_id: 'in_new', workflow_run_id: 'wf_r14_new', v1b_input_bundle_id: 'b_in_new', created_at: now },
+        ],
+        listResearchConstraintProfilesByBundleId: async () => [
+          { research_constraint_profile_id: 'rcp_new', v1b_intake_snapshot_id: 'in_new', created_at: now },
+        ],
+      } as never,
+      v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+      checkpointRepo: { listCheckpointsByTitleCardId: async () => [] } as never,
+    });
+    const adoptedProjection = await r14ProjSvc.projectWorkspace(adoptedWs);
+    assert.notEqual(
+      adoptedProjection.active_gate.gate_kind,
+      'promotion',
+      'Older run promotion gate must NOT hijack workspace bound to adopted run wf_r14_new',
+    );
+
+    // ------------------------------------------------------------------
+    // 5. R14-P2-1: Bibliography import parser rejects sensitive paths and unsupported extensions
+    // ------------------------------------------------------------------
+    const importBroker = new PaperWorkspaceBrokerService({
+      workspaceRepo: adoptedRepo,
+      projectionService: r14ProjSvc,
+      runtimeDir: r14Runtime,
+    });
+    const envPath = path.join(root, '.env');
+    await fs.writeFile(envPath, 'SECRET=1\n', 'utf8');
+    const tokenPath = path.join(r14Runtime, 'desktop-privileged.127.0.0.1.3000.token');
+    await fs.mkdir(r14Runtime, { recursive: true });
+    await fs.writeFile(tokenPath, '{"token":"abc"}\n', 'utf8');
+    const runtimeJson = path.join(r14Runtime, 'path-reservations.json');
+    await fs.writeFile(runtimeJson, '{"entries":[]}\n', 'utf8');
+    const secretJson = path.join(root, 'credentials-secret.json');
+    await fs.writeFile(secretJson, '{"apiKey":"xyz"}\n', 'utf8');
+    const shellFile = path.join(root, 'script.sh');
+    await fs.writeFile(shellFile, '#!/bin/sh\n', 'utf8');
+    const validBib = path.join(root, 'papers.bib');
+    await fs.writeFile(
+      validBib,
+      '@article{smith2025,\n  title = {Safe Import Paper},\n  author = {Alice Smith and Bob Lee},\n  year = {2025}\n}\n',
+      'utf8',
+    );
+    for (const badPath of [envPath, tokenPath, shellFile]) {
+      await assert.rejects(
+        () => importBroker.parseLocalLiteratureImportFile(badPath),
+        (err: unknown) => err instanceof AppError && (err.statusCode === 400 || err.statusCode === 403),
+      );
+    }
+    for (const forbiddenPath of [runtimeJson, secretJson]) {
+      await assert.rejects(
+        () => importBroker.parseLocalLiteratureImportFile(forbiddenPath),
+        (err: unknown) => err instanceof AppError && err.statusCode === 403,
+      );
+    }
+    const parsedValid = await importBroker.parseLocalLiteratureImportFile(validBib);
+    assert.equal(parsedValid.format, 'bibtex');
+    assert.equal(parsedValid.items.length, 1);
+    assert.equal(parsedValid.items[0]?.title, 'Safe Import Paper');
+
+    // ------------------------------------------------------------------
+    // 6. R14-P2-4: Live generation & rights recheck BEFORE every GROBID dispatch (initial + retry)
+    // ------------------------------------------------------------------
+    const r14LitRepo = new InMemoryLiteratureRepository();
+    const r14Lit = await r14LitRepo.createLiterature({
+      id: 'lit_r14_grobid',
+      title: 'Live Rights Recheck Paper',
+      abstractText: 'Abstract',
+      keyContentDigest: null,
+      authors: ['Alice'],
+      year: 2025,
+      doiNormalized: null,
+      arxivId: null,
+      normalizedTitle: 'live rights recheck paper',
+      titleAuthorsYearHash: 'hash_r14_grobid',
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const pdfBytes = Buffer.from('%PDF-1.4\nR14 Live Rights Test\n');
+    const pdfPath = path.join(root, 'r14-grobid.pdf');
+    await fs.writeFile(pdfPath, pdfBytes);
+    const pdfChecksum = crypto.createHash('sha256').update(pdfBytes).digest('hex');
+    await r14LitRepo.upsertContentAsset({
+      id: 'asset_r14_oa',
+      literatureId: r14Lit.id,
+      assetKind: 'raw_fulltext',
+      sourceKind: 'local_path',
+      localPath: pdfPath,
+      mimeType: 'application/pdf',
+      checksum: pdfChecksum,
+      byteSize: pdfBytes.byteLength,
+      rightsClass: 'OA',
+      status: 'registered',
+      metadata: {},
+      createdAt: now,
+      updatedAt: now,
+    }, { advanceRegistrationSeq: true });
+    const parser = new LiteratureGrobidFulltextParser({
+      resolveGrobidEndpointUrl: async () => 'http://127.0.0.1:8070',
+      resolveGrobidRequestTimeoutMs: async () => 5000,
+    } as never);
+    // Avoid real backoff sleep in unit test
+    (parser as unknown as { delay: (ms: number) => Promise<void> }).delay = async () => {};
+    let grobidFetchCount = 0;
+    const origGlobalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => {
+      grobidFetchCount += 1;
+      // On attempt 1, return 503 AND flip rights of the same PDF bytes to RESTRICTED before retry!
+      await r14LitRepo.upsertContentAsset({
+        id: 'asset_r14_restricted',
+        literatureId: r14Lit.id,
+        assetKind: 'raw_fulltext',
+        sourceKind: 'local_path',
+        localPath: pdfPath,
+        mimeType: 'application/pdf',
+        checksum: pdfChecksum,
+        byteSize: pdfBytes.byteLength,
+        rightsClass: 'RESTRICTED',
+        status: 'registered',
+        metadata: {},
+        createdAt: new Date(Date.now() + 1000).toISOString(),
+        updatedAt: new Date(Date.now() + 1000).toISOString(),
+      }, { advanceRegistrationSeq: true });
+      return new Response('busy', { status: 503 });
+    }) as typeof fetch;
+    try {
+      const r14ArtRuntime = new LiteratureFlowArtifactRuntime(r14LitRepo, {
+        refreshPipelineState: async () => ({
+          id: 'ps_r14',
+          literatureId: r14Lit.id,
+          citationComplete: true,
+          abstractReady: true,
+          keyContentReady: false,
+          dedupStatus: 'unique',
+          updatedAt: now,
+        }),
+      });
+      (r14ArtRuntime as unknown as { grobidParser: LiteratureGrobidFulltextParser }).grobidParser = parser;
+      const retryBlocked = await r14ArtRuntime.ensureFulltextPreprocessed(r14Lit);
+      assert.equal(retryBlocked.ready, false);
+      if (!retryBlocked.ready) {
+        assert.equal(retryBlocked.reasonCode, 'RIGHTS_RESTRICTED');
+      }
+      assert.equal(
+        grobidFetchCount,
+        1,
+        'GROBID retry attempt 2 MUST be aborted before fetch once PDF bytes are re-registered RESTRICTED',
+      );
+    } finally {
+      globalThis.fetch = origGlobalFetch;
     }
   });
 });

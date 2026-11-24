@@ -1387,3 +1387,88 @@
   padding-top: 4px;
   border-top: 1px solid var(--pw-border-subtle);
 }
+
+/* R14-P2-3: Calm de-nested N7 frozen evidence summary above checklist */
+.pw-n7-evidence {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-left: 2px solid var(--pw-border);
+  background: var(--pw-surface-soft);
+  border-radius: 0 8px 8px 0;
+}
+
+.pw-n7-evidence-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 8px;
+  border-top: 1px solid var(--pw-border-subtle);
+}
+
+.pw-n7-evidence-group:first-child {
+  padding-top: 0;
+  border-top: none;
+}
+
+.pw-n7-evidence-heading {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--pw-text-secondary);
+}
+
+.pw-n7-evidence-lead {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--pw-text);
+  line-height: 1.5;
+}
+
+.pw-n7-meta-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pw-n7-dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.pw-n7-dl-row {
+  display: grid;
+  grid-template-columns: 76px 1fr;
+  gap: 8px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.pw-n7-dl-row dt {
+  margin: 0;
+  color: var(--pw-text-muted);
+  font-weight: 500;
+}
+
+.pw-n7-dl-row dd {
+  margin: 0;
+  color: var(--pw-text);
+  word-break: break-word;
+}
+
+.pw-n7-list {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--pw-text);
+  line-height: 1.45;
+}
