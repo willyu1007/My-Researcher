@@ -59,11 +59,12 @@ export interface WorkflowAdvanceDispatchInput {
   retry_node_id?: string;
   execution_spec?: { execution_mode: 'codex_cli'; model_option_id: string | null };
   /**
-   * R6-P1-1: Optional callback invoked ONLY AFTER the native orchestrator/coordinator
+   * R6-P1-1 & R11-P1-2: Optional callback invoked ONLY AFTER the native orchestrator/coordinator
    * verifies the live workflow frontier and lock eligibility (before executing any mutation),
-   * so stale or in-flight approvals leave the proposal unconsumed and create zero command rows.
+   * passing the exact native attempt identity (`dispatched_node_attempt_id`) to persist on the
+   * command ledger before invoking the node.
    */
-  onFrontierValidated?: () => Promise<void>;
+  onFrontierValidated?: (meta?: { dispatched_node_attempt_id?: string | null }) => Promise<void>;
 }
 
 export interface PaperWorkspaceBrokerDeps {
@@ -230,18 +231,11 @@ export class PaperWorkspaceBrokerService {
       throw new AppError(400, 'INVALID_PAYLOAD', 'content_markdown cannot be empty.');
     }
 
-    const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
-    if (!workspace) {
-      throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
-    }
-    const thread = await this.deps.workspaceRepo.findThreadById(threadId);
-    if (!thread || thread.workspace_id !== workspaceId) {
-      throw new AppError(404, 'NOT_FOUND', `Thread "${threadId}" not found in workspace.`);
-    }
-
-    // R8-P1-1 & R9-P2-5: Register a pre-admission cancellation handle BEFORE any async
-    // projection/ledger check or createOperatorRun so Stop arriving right after Send never
-    // returns stop_confirmed:true while startTurn goes on to launch Codex.
+    // R8-P1-1, R9-P2-5 & R11-P2-3: Register the pre-admission cancellation handle BEFORE
+    // ANY repository read (findWorkspaceById / findThreadById / projection / ledger check) so
+    // Stop arriving while Send awaits its initial DB lookup still cancels and awaits settlement.
+    // Keyed by `${workspaceId}:${threadId}` to prevent cross-workspace key collisions.
+    const submissionKey = `${workspaceId}:${threadId}`;
     const runId = `pwor_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
     const userMessageId = `pwm_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
     const abortController = new AbortController();
@@ -249,7 +243,7 @@ export class PaperWorkspaceBrokerService {
     const settlementPromise = new Promise<void>((resolve) => {
       resolveSettlement = resolve;
     });
-    if (this.pendingTurnSubmissions.has(threadId)) {
+    if (this.pendingTurnSubmissions.has(submissionKey)) {
       throw new AppError(
         409,
         'CONCURRENT_TURN_ACTIVE',
@@ -262,7 +256,7 @@ export class PaperWorkspaceBrokerService {
       controller: abortController,
       settled: settlementPromise,
     };
-    this.pendingTurnSubmissions.set(threadId, pendingEntry);
+    this.pendingTurnSubmissions.set(submissionKey, pendingEntry);
     this.runningTurns.set(runId, abortController);
     this.inFlightTurnSettlements.set(runId, settlementPromise);
     const traceSteps: PaperWorkspaceOrchestratorTraceStep[] = [];
@@ -271,6 +265,21 @@ export class PaperWorkspaceBrokerService {
     let runCreated = false;
 
     try {
+      const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
+      if (abortController.signal.aborted) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Operator turn was interrupted before admission.');
+      }
+      if (!workspace) {
+        throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
+      }
+      const thread = await this.deps.workspaceRepo.findThreadById(threadId);
+      if (abortController.signal.aborted) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Operator turn was interrupted before admission.');
+      }
+      if (!thread || thread.workspace_id !== workspaceId) {
+        throw new AppError(404, 'NOT_FOUND', `Thread "${threadId}" not found in workspace.`);
+      }
+
       // Project authoritative live status first so research-rejected papers are strictly audit-read-only
       const preTurnProjection = await this.deps.projectionService.projectWorkspace(workspace);
       if (abortController.signal.aborted) {
@@ -583,8 +592,8 @@ export class PaperWorkspaceBrokerService {
       });
       throw error;
     } finally {
-      if (this.pendingTurnSubmissions.get(threadId) === pendingEntry) {
-        this.pendingTurnSubmissions.delete(threadId);
+      if (this.pendingTurnSubmissions.get(submissionKey) === pendingEntry) {
+        this.pendingTurnSubmissions.delete(submissionKey);
       }
       this.runningTurns.delete(runId);
       this.inFlightTurnSettlements.delete(runId);
@@ -611,10 +620,10 @@ export class PaperWorkspaceBrokerService {
       ? await this.deps.workspaceRepo.findOperatorRunById(thread.active_operator_run_id)
       : null;
     if (!run || run.run_status !== 'running') {
-      // R9-P2-5 & R10-P1-4: Check pending pre-admission turn submissions whenever there is NO
-      // currently running run — INCLUDING when a prior turn left a non-running `waiting_human`
-      // run in thread.active_operator_run_id! Abort it and wait for settlement before confirming.
-      const pending = this.pendingTurnSubmissions.get(threadId);
+      // R9-P2-5, R10-P1-4 & R11-P2-3: Check pending pre-admission turn submissions whenever there
+      // is NO currently running run — including when a prior turn left `waiting_human` or while
+      // startTurn is awaiting initial workspace/thread lookup.
+      const pending = this.pendingTurnSubmissions.get(`${workspaceId}:${threadId}`);
       if (pending) {
         if (
           context.originChannel === 'browser_fallback'
@@ -852,34 +861,56 @@ export class PaperWorkspaceBrokerService {
       const now = this.now();
       const commandId = `pwcl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
       const requestHash = sha256Hex(JSON.stringify(validated));
-      await this.deps.workspaceRepo.createCommandLedger({
-        id: commandId,
-        operator_run_id: operatorRunId,
-        workspace_id: workspace.id,
-        thread_id: threadId,
-        action_scope: 'topic_selection.advance_single_step',
-        target_source_hash: validated.expected_source_hash,
-        idempotency_key: `auto:${operatorRunId}:${stepIdx}:${validated.expected_source_hash}`,
-        canonical_request: validated as unknown as Record<string, unknown>,
-        request_hash: requestHash,
-        claim_status: 'claimed',
-        now,
-      });
-
-      // R6-P2-1: Recheck cancellation AFTER createCommandLedger commits so a Stop arriving
-      // during claim persistence neither dispatches the step nor leaves an ambiguous/orphaned claim!
-      if (signal?.aborted) {
-        await this.deps.workspaceRepo.updateCommandLedger(commandId, {
-          expected_current_status: 'claimed',
-          claim_status: 'failed_recoverable',
-          receipt_ref: {
-            error_code: 'INTERRUPTED_BEFORE_DISPATCH',
-            message: 'Routine workflow step was cancelled before dispatch.',
+      let routineClaimed = false;
+      let routineCancelledAfterClaim = false;
+      const claimRoutineCommandOnce = async (meta?: { dispatched_node_attempt_id?: string | null }) => {
+        if (routineClaimed) return;
+        if (signal?.aborted) {
+          throw new AppError(
+            409,
+            'GATE_CONSTRAINT_FAILED',
+            'Routine workflow step was cancelled before dispatch.',
+          );
+        }
+        await this.deps.workspaceRepo.createCommandLedger({
+          id: commandId,
+          operator_run_id: operatorRunId,
+          workspace_id: workspace.id,
+          thread_id: threadId,
+          action_scope: 'topic_selection.advance_single_step',
+          target_source_hash: validated.expected_source_hash,
+          idempotency_key: `auto:${operatorRunId}:${stepIdx}:${validated.expected_source_hash}`,
+          canonical_request: {
+            ...(validated as unknown as Record<string, unknown>),
+            ...(meta?.dispatched_node_attempt_id
+              ? { dispatched_node_attempt_id: meta.dispatched_node_attempt_id }
+              : {}),
           },
-          now: this.now(),
+          request_hash: requestHash,
+          claim_status: 'claimed',
+          now,
         });
-        return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'interrupted' };
-      }
+        routineClaimed = true;
+        // R6-P2-1: Recheck cancellation AFTER createCommandLedger commits so a Stop arriving
+        // during claim persistence neither dispatches the step nor leaves an ambiguous/orphaned claim!
+        if (signal?.aborted) {
+          await this.deps.workspaceRepo.updateCommandLedger(commandId, {
+            expected_current_status: 'claimed',
+            claim_status: 'failed_recoverable',
+            receipt_ref: {
+              error_code: 'INTERRUPTED_BEFORE_DISPATCH',
+              message: 'Routine workflow step was cancelled before dispatch.',
+            },
+            now: this.now(),
+          });
+          routineCancelledAfterClaim = true;
+          throw new AppError(
+            409,
+            'GATE_CONSTRAINT_FAILED',
+            'Routine workflow step was cancelled before dispatch.',
+          );
+        }
+      };
 
       try {
         const receipt = await this.deps.dispatchWorkflowAdvance({
@@ -892,7 +923,11 @@ export class PaperWorkspaceBrokerService {
           max_steps: 1,
           retry_node_id: validated.retry_node_id,
           execution_spec: validated.execution_spec,
+          onFrontierValidated: claimRoutineCommandOnce,
         });
+        if (!routineClaimed) {
+          await claimRoutineCommandOnce();
+        }
         const label = target.summary_hint || validated.expected_target_node_id;
         // R6-P2-3: Distinguish a blocked/retry/loopback harness attempt from an admitted advance!
         if (receipt.advanced === false) {
@@ -940,6 +975,13 @@ export class PaperWorkspaceBrokerService {
           });
         }
       } catch (err) {
+        if (!routineClaimed || routineCancelledAfterClaim) {
+          return {
+            executed_steps: executedSteps,
+            next_confirmation_target: null,
+            stopped_reason: signal?.aborted ? 'interrupted' : 'precondition_unmet',
+          };
+        }
         const isDeterministic =
           err instanceof AppError
           && (err.statusCode === 400 || err.statusCode === 404 || err.statusCode === 409);
@@ -1138,7 +1180,7 @@ export class PaperWorkspaceBrokerService {
       // orchestrator/coordinator validates the live workflow frontier under its lock.
       let claimed = false;
       let consumedProposal: PaperWorkspacePendingProposalRecord | null = null;
-      const claimProposalAndLedgerOnce = async () => {
+      const claimProposalAndLedgerOnce = async (meta?: { dispatched_node_attempt_id?: string | null }) => {
         if (claimed) return;
         const result = await this.deps.workspaceRepo.claimProposalAndCreateCommandLedger({
           proposal_id: proposal.id,
@@ -1151,7 +1193,12 @@ export class PaperWorkspaceBrokerService {
             action_scope: proposal.target_action_scope,
             target_source_hash: proposal.source_hash,
             idempotency_key: `proposal:${proposal.id}`,
-            canonical_request: validated as unknown as Record<string, unknown>,
+            canonical_request: {
+              ...(validated as unknown as Record<string, unknown>),
+              ...(meta?.dispatched_node_attempt_id
+                ? { dispatched_node_attempt_id: meta.dispatched_node_attempt_id }
+                : {}),
+            },
             request_hash: requestHash,
             claim_status: 'claimed',
             now,

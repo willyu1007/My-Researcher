@@ -47,6 +47,7 @@ export interface WriterLeaseManager {
   isActive(): boolean;
   acquireOrFailFast(): Promise<bigint>;
   assertHealthy(): void;
+  verifyHeldOrThrow(): Promise<void>;
   onLeaseLost(listener: (error: AppError) => void): () => void;
   release(): Promise<void>;
 }
@@ -143,6 +144,42 @@ export class PostgresWriterLeaseManager implements WriterLeaseManager {
     }
     if (!this.acquired || this.writerEpoch === null) {
       throw createLeaseLostError('writer lease has not been acquired');
+    }
+  }
+
+  /**
+   * Live PostgreSQL verification of both the dedicated advisory-lock session and the
+   * singleton PaperWorkspaceWriterLease.writerEpoch row — used right before irreversible
+   * billable external side effects (e.g., HF Jobs POST /jobs).
+   */
+  async verifyHeldOrThrow(): Promise<void> {
+    this.assertHealthy();
+    const client = this.pgClient;
+    const expectedEpoch = this.writerEpoch;
+    if (!client || expectedEpoch === null) {
+      throw createLeaseLostError('writer lease session is unavailable');
+    }
+    try {
+      await client.query('SELECT 1');
+      const rows = await this.options.prisma.$queryRaw<Array<{ writerEpoch: bigint | number }>>`
+        SELECT "writerEpoch" FROM "PaperWorkspaceWriterLease" WHERE "id" = 'singleton'
+      `;
+      const liveEpoch = rows[0]?.writerEpoch;
+      if (liveEpoch === undefined || liveEpoch === null || BigInt(liveEpoch) !== expectedEpoch) {
+        const reason = `writer epoch changed on database (expected ${expectedEpoch.toString()}, live ${String(liveEpoch ?? 'missing')})`;
+        this.handleUnexpectedLoss(reason);
+        throw createLeaseLostError(reason, {
+          expected_epoch: expectedEpoch.toString(),
+          live_epoch: liveEpoch !== undefined && liveEpoch !== null ? BigInt(liveEpoch).toString() : null,
+        });
+      }
+    } catch (error) {
+      if (error instanceof AppError && error.errorCode === 'WORKSPACE_WRITER_LEASE_LOST') {
+        throw error;
+      }
+      const message = error instanceof Error ? error.message : String(error);
+      this.handleUnexpectedLoss(`live writer lease verification failed: ${message}`);
+      throw createLeaseLostError(`live writer lease verification failed: ${message}`);
     }
   }
 
@@ -324,6 +361,18 @@ export class InMemoryWriterLeaseManager implements WriterLeaseManager {
     }
     if (!this.acquired || this.writerEpoch === null) {
       throw createLeaseLostError('in-memory writer lease not acquired');
+    }
+  }
+
+  async verifyHeldOrThrow(): Promise<void> {
+    if (this.abortController.signal.aborted) {
+      const reason = this.abortController.signal.reason;
+      throw reason instanceof AppError
+        ? reason
+        : createLeaseLostError('in-memory writer lease signal aborted');
+    }
+    if (this.writerEpoch !== null && !this.acquired) {
+      throw createLeaseLostError('in-memory writer lease released');
     }
   }
 

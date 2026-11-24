@@ -867,41 +867,42 @@ export function PaperWorkspaceShell({
             </div>
 
             <div className="pw-composer-dock">
-              {activeDeliveryUnknownDraft && (
-                <div className="pw-decision-callout" role="status">
-                  <div>
-                    上一条消息因连接中断暂时无法确认是否已送达，草稿已保留（请先核对服务端状态，确认未送达后会自动恢复到输入框）：
-                    「{activeDeliveryUnknownDraft.text.slice(0, 120)}
-                    {activeDeliveryUnknownDraft.text.length > 120 ? '…' : ''}」
-                  </div>
-                  <div className="pw-action-row">
-                    <button
-                      type="button"
-                      className="pw-btn primary"
-                      onClick={() =>
-                        void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId)
-                      }
-                    >
-                      重新核对并恢复草稿
-                    </button>
-                    <button
-                      type="button"
-                      className="pw-btn"
-                      onClick={() => {
-                        if (!activeDraftKey) return;
-                        setDeliveryUnknownDrafts((prev) => {
-                          const next = { ...prev };
-                          delete next[activeDraftKey];
-                          return next;
-                        });
-                      }}
-                    >
-                      放弃草稿
-                    </button>
-                  </div>
-                </div>
-              )}
               <div className="pw-composer-box">
+                {/* R11-P2-8: Keep draft recovery callout inside pointer-enabled .pw-composer-box so Retry/Discard are clickable */}
+                {activeDeliveryUnknownDraft && (
+                  <div className="pw-decision-callout" role="status">
+                    <div>
+                      上一条消息因连接中断暂时无法确认是否已送达，草稿已保留（请先核对服务端状态，确认未送达后会自动恢复到输入框）：
+                      「{activeDeliveryUnknownDraft.text.slice(0, 120)}
+                      {activeDeliveryUnknownDraft.text.length > 120 ? '…' : ''}」
+                    </div>
+                    <div className="pw-action-row">
+                      <button
+                        type="button"
+                        className="pw-btn primary"
+                        onClick={() =>
+                          void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId)
+                        }
+                      >
+                        重新核对并恢复草稿
+                      </button>
+                      <button
+                        type="button"
+                        className="pw-btn"
+                        onClick={() => {
+                          if (!activeDraftKey) return;
+                          setDeliveryUnknownDrafts((prev) => {
+                            const next = { ...prev };
+                            delete next[activeDraftKey];
+                            return next;
+                          });
+                        }}
+                      >
+                        放弃草稿
+                      </button>
+                    </div>
+                  </div>
+                )}
                 <textarea
                   className="pw-composer-input"
                   placeholder={

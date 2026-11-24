@@ -38,7 +38,10 @@ import type {
   LiteratureRepository,
 } from '../repositories/literature-repository.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
-import { LiteratureFlowArtifactRuntime } from './literature-flow/literature-flow-artifact-runtime.js';
+import {
+  fulltextDocumentMatchesAuthoritativeAsset,
+  LiteratureFlowArtifactRuntime,
+} from './literature-flow/literature-flow-artifact-runtime.js';
 import type { LiteratureContentProcessingSettingsService } from './literature-content-processing-settings-service.js';
 import { LiteratureAbstractReadinessService } from './literature-abstract-readiness-service.js';
 import { LiteratureCitationNormalizationService } from './literature-citation-normalization-service.js';
@@ -228,6 +231,9 @@ export class LiteratureFlowService {
     const state = existingState ?? (await this.computeVirtualPipelineState(literature, persistedStages));
     const stageStates = this.materializeVirtualStageStates(literatureId, persistedStages);
 
+    const rightsGate = this.checkDeepStageRights(literature.rightsClass);
+    const authoritativeAsset = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(literatureId);
+
     return {
       literature_id: literatureId,
       state: this.toPipelineStateDTO(state, stageStates),
@@ -238,6 +244,15 @@ export class LiteratureFlowService {
         detail: stage.detail,
         updated_at: stage.updatedAt,
       })),
+      deep_stage_rights: {
+        allowed: rightsGate.ok,
+        reason_code: rightsGate.ok ? 'READY' : rightsGate.reasonCode,
+        reason_message: rightsGate.ok
+          ? '允许执行有界全文预处理。'
+          : rightsGate.reasonMessage,
+        user_auth_enabled: this.isUserAuthContentProcessingEnabled(),
+      },
+      has_authoritative_fulltext_asset: authoritativeAsset.ok,
     };
   }
 
@@ -563,18 +578,33 @@ export class LiteratureFlowService {
   }
 
   private async assertKeyContentCurationPrerequisites(literatureId: string): Promise<void> {
-    if (!(await this.isStageUsable(literatureId, 'ABSTRACT_READY'))) {
-      throw new AppError(409, 'INVALID_PAYLOAD', 'ABSTRACT_READY stage is required before key-content curation.');
+    // R11-P2-1: Refuse curation when ABSTRACT_READY or FULLTEXT_PREPROCESSED is STALE/unverified
+    // (e.g., after migration invalidated legacy fulltext or after a new PDF was reattached).
+    const stageStates = await this.repository.listPipelineStageStatesByLiteratureId(literatureId);
+    const abstractStatus = stageStates.find((stage) => stage.stageCode === 'ABSTRACT_READY')?.status ?? 'NOT_STARTED';
+    const fulltextStatus = stageStates.find((stage) => stage.stageCode === 'FULLTEXT_PREPROCESSED')?.status ?? 'NOT_STARTED';
+    if (abstractStatus !== 'SUCCEEDED') {
+      throw new AppError(409, 'INVALID_PAYLOAD', 'ABSTRACT_READY stage must be SUCCEEDED (not stale) before key-content curation.');
     }
-    if (!(await this.isStageUsable(literatureId, 'FULLTEXT_PREPROCESSED'))) {
-      throw new AppError(409, 'INVALID_PAYLOAD', 'FULLTEXT_PREPROCESSED stage is required before key-content curation.');
+    if (fulltextStatus !== 'SUCCEEDED') {
+      throw new AppError(409, 'INVALID_PAYLOAD', 'FULLTEXT_PREPROCESSED stage must be SUCCEEDED (not stale) before key-content curation.');
     }
   }
 
   private async loadLatestReadyFulltextBundle(literatureId: string): Promise<KeyContentCurationFulltextBundle | null> {
+    // R11-P2-1: Require the extracted document to match the authoritative current raw_fulltext
+    // asset generation (asset id, registrationSeq, checksum) so legacy/superseded PDFs cannot be curated.
+    const selected = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(literatureId);
+    if (!selected.ok) {
+      return null;
+    }
     const documents = await this.repository.listFulltextDocumentsByLiteratureId(literatureId);
     const document = documents
-      .filter((item) => item.status === 'READY')
+      .filter(
+        (item) =>
+          item.status === 'READY'
+          && fulltextDocumentMatchesAuthoritativeAsset(item, selected.asset),
+      )
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))[0];
     if (!document) {
       return null;
@@ -1680,7 +1710,7 @@ export class LiteratureFlowService {
     };
   }
 
-  private isUserAuthContentProcessingEnabled(): boolean {
+  isUserAuthContentProcessingEnabled(): boolean {
     const raw = (process.env.LITERATURE_USER_AUTH_CONTENT_PROCESSING_ENABLED ?? 'false').trim().toLowerCase();
     return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on';
   }

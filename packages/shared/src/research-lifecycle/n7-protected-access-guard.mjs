@@ -478,6 +478,7 @@ export async function reservePathInProtocol(entry, options = {}) {
       kind: entry.kind,
       canonicalPath,
       fileId: entry.fileId ?? null,
+      storeId: typeof entry.storeId === 'string' && entry.storeId.length > 0 ? entry.storeId : null,
       updatedAt: new Date().toISOString(),
     };
     filtered.push(nextRecord);
@@ -488,6 +489,50 @@ export async function reservePathInProtocol(entry, options = {}) {
     });
     await renameAsync(tmpPath, dataPath);
     return nextRecord;
+  });
+}
+
+/**
+ * R11-P2-5: Reconciles orphaned reservations owned strictly by `storeId` (e.g., after a crash
+ * between reserveWorkspaceDir and DB commit), without ever removing reservations belonging to
+ * other stores/databases or non-matching reservation kinds (such as n7_protected).
+ */
+export async function reconcileStorePathReservations(storeId, kind, activeOwnerIds, options = {}) {
+  if (typeof storeId !== 'string' || storeId.trim().length === 0) {
+    return 0;
+  }
+  const runtimeDir = options.runtimeDir ?? resolveRuntimeDir(options);
+  const lockPath = path.join(runtimeDir, 'path-reservations.lock');
+  const dataPath = path.join(runtimeDir, 'path-reservations.json');
+  const activeSet = new Set(activeOwnerIds ?? []);
+
+  return withOsFileLock(lockPath, async () => {
+    const existing = readJsonFileSafeSync(dataPath);
+    if (existing === null) return 0;
+    if (typeof existing !== 'object' || !Array.isArray(existing.entries)) {
+      throw new N7ProtectedAccessError(
+        'N7_PROTECTED_PATH_ACCESS_DENIED',
+        `Corrupt shared N7 path reservations "${dataPath}": expected an object with an entries array.`,
+        { reservations_path: dataPath },
+      );
+    }
+    const before = existing.entries.length;
+    const kept = existing.entries.filter((e) => {
+      if (!e || e.kind !== kind) return true;
+      if (e.storeId !== storeId) return true;
+      return activeSet.has(e.ownerId);
+    });
+    const removed = before - kept.length;
+    if (removed === 0) {
+      return 0;
+    }
+    const tmpPath = `${dataPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    await writeFileAsync(tmpPath, JSON.stringify({ version: 1, entries: kept }, null, 2) + '\n', {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    await renameAsync(tmpPath, dataPath);
+    return removed;
   });
 }
 

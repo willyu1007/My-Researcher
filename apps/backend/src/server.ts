@@ -9,7 +9,15 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 async function main(): Promise<void> {
   const port = Number(process.env.PORT ?? '3000');
   const rawHost = process.env.HOST ?? '127.0.0.1';
-  const normalizedHost = normalizeLoopbackHost(rawHost);
+  let normalizedHost: ReturnType<typeof normalizeLoopbackHost>;
+  try {
+    normalizedHost = normalizeLoopbackHost(rawHost);
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err);
+    throw new Error(
+      `${detail} Update HOST in your local environment file (e.g. replace legacy HOST=0.0.0.0 with HOST=127.0.0.1 or HOST=::1).`,
+    );
+  }
 
   const app = buildApp({
     autoStartBackgroundWork: false,

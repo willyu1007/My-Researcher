@@ -67,6 +67,7 @@ export interface WorkspacePathGuard {
   readWorkspaceFileSafe(workspaceDir: string, relPath: string): Promise<Buffer>;
   reserveWorkspaceDir?(ownerId: string, workspaceDir: string): Promise<void>;
   releaseWorkspaceDir?(ownerId: string): Promise<void>;
+  reconcileWorkspaceDirReservations?(activeWorkspaceIds: readonly string[]): Promise<number>;
 }
 
 export interface PaperWorkspaceServiceDeps {
@@ -1169,8 +1170,23 @@ export class PaperWorkspaceService {
     ambiguous_commands_marked: number;
     recovered_commands_settled: number;
     interrupted_runs_marked: number;
+    orphaned_dir_reservations_released: number;
   }> {
     const now = this.now();
+    // R11-P2-5: Reconcile provisional workspace_dir reservations owned strictly by THIS store
+    // (left behind by a crash between reserveWorkspaceDir and createWorkspaceWithInitialThread),
+    // without touching reservations owned by backends on other databases or N7 protections.
+    let orphanedDirReservationsReleased = 0;
+    if (this.deps.pathGuard?.reconcileWorkspaceDirReservations) {
+      const existingWorkspaces = await this.deps.workspaceRepo.listWorkspaces({
+        includeArchived: true,
+      });
+      orphanedDirReservationsReleased =
+        await this.deps.pathGuard.reconcileWorkspaceDirReservations(
+          existingWorkspaces.map((ws) => ws.id),
+        );
+    }
+
     const orphanedCommands = await this.deps.workspaceRepo.listClaimedOrphanedCommands();
     const ambiguousRunIds = new Set<string>();
     let ambiguousMarked = 0;
@@ -1229,6 +1245,7 @@ export class PaperWorkspaceService {
       ambiguous_commands_marked: ambiguousMarked,
       recovered_commands_settled: recoveredSettled,
       interrupted_runs_marked: runningRuns.length,
+      orphaned_dir_reservations_released: orphanedDirReservationsReleased,
     };
   }
 }

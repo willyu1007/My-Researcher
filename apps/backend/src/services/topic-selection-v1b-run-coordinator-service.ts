@@ -2524,6 +2524,15 @@ export class TopicSelectionV1bRunCoordinatorService {
       ? this.deps.decisionMemory.freezeForRequest(request) : request;
   }
 
+  /**
+   * Public deterministic forecast of the next node_attempt_id that advanceUntilBlocked will
+   * mint for (projection, nodeId) under withRunLock (used by paper-workspace command recovery
+   * to persist exact native attempt identity before invoking the node).
+   */
+  predictNextAttemptId(projection: TopicSelectionV1bRunStateProjection, nodeId: string): string {
+    return this.nextAttemptId(projection, nodeId);
+  }
+
   private nextAttemptId(projection: TopicSelectionV1bRunStateProjection, nodeId: string): string {
     const node = projection.nodes.find((candidate) => candidate.node_id === nodeId);
     const ordinal = (node?.attempt_count ?? 0) + 1;

@@ -22,6 +22,7 @@ import type {
   UpdatePaperWorkspaceThreadRequest,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type {
+  GetLiteratureContentProcessingResponse,
   LiteratureCatalogResponse,
   LiteratureCollectionImportRequest,
   LiteratureCollectionImportResponse,
@@ -560,6 +561,15 @@ export const paperWorkspaceApi = {
       method: 'POST',
       path: `/literature/${encodeURIComponent(literatureId)}/content-assets`,
       body,
+    });
+  },
+
+  getLiteratureContentProcessing(
+    literatureId: string,
+  ): Promise<GetLiteratureContentProcessingResponse> {
+    return requestGovernance<GetLiteratureContentProcessingResponse>({
+      method: 'GET',
+      path: `/literature/${encodeURIComponent(literatureId)}/content-processing`,
     });
   },
 

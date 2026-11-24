@@ -83,6 +83,72 @@ type ParsedSection = Omit<LiteratureFulltextSectionRecord, 'id' | 'documentId' |
 type ParsedParagraph = Omit<LiteratureFulltextParagraphRecord, 'id' | 'documentId' | 'createdAt' | 'updatedAt'>;
 type ParsedAnchor = Omit<LiteratureFulltextAnchorRecord, 'id' | 'documentId' | 'createdAt' | 'updatedAt'>;
 
+/**
+ * Selects the authoritative raw_fulltext asset from a literature record's asset list using
+ * monotonic registrationSeq ordering (failing closed when multiple legacy assets lack registrationSeq).
+ */
+export function selectAuthoritativeRawFulltextAssetFromList(
+  assets: LiteratureContentAssetRecord[],
+):
+  | { ok: true; asset: LiteratureContentAssetRecord }
+  | { ok: false; reasonCode: 'FULLTEXT_SOURCE_MISSING' | 'LEGACY_SOURCE_ORDER_UNVERIFIED'; reasonMessage: string } {
+  const rawFulltextAssets = assets.filter((asset) => asset.assetKind === 'raw_fulltext');
+  if (rawFulltextAssets.length === 0) {
+    return {
+      ok: false,
+      reasonCode: 'FULLTEXT_SOURCE_MISSING',
+      reasonMessage: 'A registered raw fulltext asset is required before FULLTEXT_PREPROCESSED can complete.',
+    };
+  }
+  const sequencedAssets = rawFulltextAssets
+    .filter((asset) => asset.registrationSeq != null)
+    .sort((left, right) => {
+      const diff = BigInt(right.registrationSeq!) - BigInt(left.registrationSeq!);
+      return diff > 0n ? 1 : diff < 0n ? -1 : 0;
+    });
+  if (sequencedAssets.length === 0 && rawFulltextAssets.length > 1) {
+    return {
+      ok: false,
+      reasonCode: 'LEGACY_SOURCE_ORDER_UNVERIFIED',
+      reasonMessage:
+        'Multiple legacy raw_fulltext assets lack registrationSeq; re-register the authoritative PDF before preprocessing.',
+    };
+  }
+  return { ok: true, asset: sequencedAssets[0] ?? rawFulltextAssets[0]! };
+}
+
+/**
+ * Verifies that a persisted LiteratureFulltextDocument was extracted from the exact
+ * authoritative raw_fulltext asset generation (asset id, registrationSeq, and checksum).
+ * Rejects legacy unverified documents and documents extracted from superseded PDFs.
+ */
+export function fulltextDocumentMatchesAuthoritativeAsset(
+  document: Pick<LiteratureFulltextDocumentRecord, 'sourceAssetId' | 'diagnostics'>,
+  asset: Pick<LiteratureContentAssetRecord, 'id' | 'registrationSeq' | 'checksum'>,
+): boolean {
+  if (document.sourceAssetId !== asset.id) {
+    return false;
+  }
+  if (!Array.isArray(document.diagnostics)) {
+    return false;
+  }
+  const genEntry = document.diagnostics.find(
+    (entry): entry is Record<string, unknown> =>
+      Boolean(entry && typeof entry === 'object' && (entry as Record<string, unknown>).code === 'SOURCE_ASSET_GENERATION'),
+  );
+  if (!genEntry) {
+    return false;
+  }
+  const docAssetId = typeof genEntry.source_asset_id === 'string' ? genEntry.source_asset_id : null;
+  const docRegSeq = typeof genEntry.registration_seq === 'string' ? genEntry.registration_seq : null;
+  const docChecksum = typeof genEntry.checksum === 'string' ? genEntry.checksum : null;
+  return (
+    docAssetId === asset.id
+    && docRegSeq === (asset.registrationSeq ?? null)
+    && docChecksum === asset.checksum
+  );
+}
+
 export class LiteratureFlowArtifactRuntime {
   private readonly keyContentExtractionService: LiteratureKeyContentExtractionService;
   private readonly fileStore: LiteratureContentProcessingFileStore;
@@ -176,31 +242,8 @@ export class LiteratureFlowArtifactRuntime {
     | { ok: true; asset: LiteratureContentAssetRecord }
     | { ok: false; reasonCode: 'FULLTEXT_SOURCE_MISSING' | 'LEGACY_SOURCE_ORDER_UNVERIFIED'; reasonMessage: string }
   > {
-    const rawFulltextAssets = (await this.repository.listContentAssetsByLiteratureId(literatureId))
-      .filter((asset) => asset.assetKind === 'raw_fulltext');
-    if (rawFulltextAssets.length === 0) {
-      return {
-        ok: false,
-        reasonCode: 'FULLTEXT_SOURCE_MISSING',
-        reasonMessage: 'A registered raw fulltext asset is required before FULLTEXT_PREPROCESSED can complete.',
-      };
-    }
-
-    const sequencedAssets = rawFulltextAssets
-      .filter((asset) => asset.registrationSeq != null)
-      .sort((left, right) => {
-        const diff = BigInt(right.registrationSeq!) - BigInt(left.registrationSeq!);
-        return diff > 0n ? 1 : diff < 0n ? -1 : 0;
-      });
-    if (sequencedAssets.length === 0 && rawFulltextAssets.length > 1) {
-      return {
-        ok: false,
-        reasonCode: 'LEGACY_SOURCE_ORDER_UNVERIFIED',
-        reasonMessage:
-          'Multiple legacy raw_fulltext assets lack registrationSeq; re-register the authoritative PDF before preprocessing.',
-      };
-    }
-    return { ok: true, asset: sequencedAssets[0] ?? rawFulltextAssets[0] };
+    const assets = await this.repository.listContentAssetsByLiteratureId(literatureId);
+    return selectAuthoritativeRawFulltextAssetFromList(assets);
   }
 
   async ensureFulltextPreprocessed(literature: LiteratureRecord): Promise<FulltextPreprocessingResult> {

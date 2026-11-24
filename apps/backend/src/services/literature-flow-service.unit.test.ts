@@ -508,3 +508,63 @@ test('literature flow resolves ABSTRACT_READY from attached fulltext with a sing
     LiteratureFlowArtifactRuntime.prototype.ensureFulltextPreprocessed = origEnsure;
   }
 });
+
+test('R11-P2-1: key-content curation refuses STALE FULLTEXT_PREPROCESSED and superseded PDF generations until reprocessed', async () => {
+  const repository = new InMemoryLiteratureRepository();
+  const service = new LiteratureFlowService(repository, createMockSettingsService());
+  const litId = 'LIT-FLOW-R11-CURATION-GEN';
+  await seedLiterature(repository, litId, 'OA', {
+    abstractText: 'Trusted abstract for curation lineage check.',
+    fulltextText: '# Intro\n\nOriginal PDF generation paragraph.',
+  });
+  const prepRun = await service.triggerContentProcessingRun(litId, ['ABSTRACT_READY', 'FULLTEXT_PREPROCESSED']);
+  assert.equal((await waitForTerminalRun(repository, prepRun.run_id)).status, 'SUCCESS');
+
+  // Freshly processed current generation succeeds
+  const initialBundle = await service.getKeyContentCurationBundle(litId);
+  assert.ok(initialBundle.document.id);
+
+  // 1. If FULLTEXT_PREPROCESSED is marked STALE (e.g. migration or reattach), curation must reject
+  await service.markStagesStale({
+    literatureId: litId,
+    stages: ['FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY', 'CHUNKED', 'EMBEDDED', 'INDEXED'],
+    reasonCode: 'RAW_FULLTEXT_ASSET_CHANGED',
+    reasonMessage: 'New PDF attached.',
+  });
+  await assert.rejects(
+    () => service.getKeyContentCurationBundle(litId),
+    (err: unknown) => err instanceof AppError && err.statusCode === 409,
+  );
+
+  // 2. Even if stage status were SUCCEEDED, registering a newer raw_fulltext asset generation
+  // invalidates the previous document in loadLatestReadyFulltextBundle until reprocessed!
+  const nowIso = new Date().toISOString();
+  await repository.upsertPipelineStageState({
+    id: 'st_r11_force_ok',
+    literatureId: litId,
+    stageCode: 'FULLTEXT_PREPROCESSED',
+    status: 'SUCCEEDED',
+    lastRunId: prepRun.run_id,
+    detail: {},
+    updatedAt: nowIso,
+  });
+  await repository.upsertContentAsset({
+    id: 'asset_r11_v2',
+    literatureId: litId,
+    assetKind: 'raw_fulltext',
+    sourceKind: 'local_path',
+    localPath: '/tmp/nonexistent-v2.pdf',
+    checksum: 'sha256_v2_new_generation',
+    mimeType: 'application/pdf',
+    byteSize: 128,
+    rightsClass: 'OA',
+    status: 'registered',
+    metadata: {},
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  });
+  await assert.rejects(
+    () => service.getKeyContentCurationBundle(litId),
+    (err: unknown) => err instanceof AppError && err.statusCode === 409,
+  );
+});

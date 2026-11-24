@@ -439,9 +439,9 @@
       "type": "bool"
     },
     "HOST": {
-      "default": "0.0.0.0",
+      "default": "127.0.0.1",
       "deprecate_after": null,
-      "description": "Service listen host.",
+      "description": "Loopback-only service listen host (127.0.0.1, localhost, or ::1). Existing operators migrating from HOST=0.0.0.0 must update HOST to 127.0.0.1 or ::1.",
       "legacy": {
         "deprecated": false,
         "replaced_by": null

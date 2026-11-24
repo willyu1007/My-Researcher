@@ -721,6 +721,8 @@ export class LiteratureService {
     return {
       total_count: sortedRecords.length,
       items,
+      user_auth_content_processing_enabled:
+        this.literatureFlowService.isUserAuthContentProcessingEnabled(),
     };
   }
 

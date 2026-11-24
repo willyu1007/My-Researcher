@@ -73,6 +73,8 @@ export async function executeClaimedCodexAttempt(
     const claim = {
       schema_version: 'TopicSelectionCodexAttemptClaim@v1',
       identity_hash: canonicalHash(identity),
+      node_id: identity.node_id,
+      invocation_attempt_id: identity.invocation_attempt_id,
       owner,
       ...extraClaimFields,
     };
@@ -97,7 +99,12 @@ export async function executeClaimedCodexAttempt(
     }
     const outcome = await execute();
     const terminal = {
-      schema_version: 'TopicSelectionCodexAttemptOutcome@v1', identity_hash: canonicalHash(identity), owner, outcome,
+      schema_version: 'TopicSelectionCodexAttemptOutcome@v1',
+      identity_hash: canonicalHash(identity),
+      node_id: identity.node_id,
+      invocation_attempt_id: identity.invocation_attempt_id,
+      owner,
+      outcome,
     };
     await controlPlane.recordArtifactRef({
       ...scope, stable_key: outKey, payload: terminal, checksum: canonicalHash(terminal),

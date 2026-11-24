@@ -928,6 +928,13 @@ export interface GetLiteratureContentProcessingResponse {
   literature_id: string;
   state: LiteratureContentProcessingStateDTO;
   stage_states: LiteratureContentProcessingStageStateDTO[];
+  deep_stage_rights?: {
+    allowed: boolean;
+    reason_code: 'READY' | 'RIGHTS_RESTRICTED' | 'USER_AUTH_DISABLED';
+    reason_message: string;
+    user_auth_enabled: boolean;
+  };
+  has_authoritative_fulltext_asset?: boolean;
 }
 
 export interface CreateLiteratureContentProcessingRunRequest {
@@ -1360,6 +1367,7 @@ export interface LiteratureCatalogQuery {
 export interface LiteratureCatalogResponse {
   total_count: number;
   items: LiteratureOverviewItem[];
+  user_auth_content_processing_enabled?: boolean;
 }
 
 export interface LiteratureOverviewResponse {

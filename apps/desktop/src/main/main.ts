@@ -264,6 +264,18 @@ function loopbackHttpRequest(options: {
   }
 
   return new Promise((resolve, reject) => {
+    let settled = false;
+    let responseEnded = false;
+    const finishResolve = (value: { status: number; contentType: string; rawBody: string }) => {
+      if (settled) return;
+      settled = true;
+      resolve(value);
+    };
+    const finishReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
     const req = http.request(
       {
         hostname: endpoint.bindHost,
@@ -276,15 +288,29 @@ function loopbackHttpRequest(options: {
         const chunks: Buffer[] = [];
         res.on('data', (chunk: Buffer) => chunks.push(chunk));
         res.on('end', () => {
-          resolve({
+          responseEnded = true;
+          finishResolve({
             status: res.statusCode ?? 500,
             contentType: String(res.headers['content-type'] ?? ''),
             rawBody: Buffer.concat(chunks).toString('utf8'),
           });
         });
+        // R11-P2-2: Reject promptly if the backend closes or aborts the stream mid-body
+        // so desktop IPC calls never hang indefinitely and the renderer can enter draft recovery.
+        res.on('error', (err) => finishReject(err instanceof Error ? err : new Error(String(err))));
+        res.on('aborted', () => {
+          if (!responseEnded) {
+            finishReject(new Error('Backend HTTP response aborted before body completed.'));
+          }
+        });
+        res.on('close', () => {
+          if (!responseEnded) {
+            finishReject(new Error('Backend HTTP response closed prematurely before body completed.'));
+          }
+        });
       },
     );
-    req.on('error', reject);
+    req.on('error', (err) => finishReject(err instanceof Error ? err : new Error(String(err))));
     if (bodyBuffer) {
       req.write(bodyBuffer);
     }

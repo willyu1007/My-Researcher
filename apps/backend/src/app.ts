@@ -3,6 +3,7 @@ import {
   assertPathNotN7Protected,
   N7ProtectedAccessError,
   readUnprotectedFile,
+  reconcileStorePathReservations,
   releasePathReservation,
   reservePathInProtocol,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
@@ -544,6 +545,7 @@ export type BuildAppOptions = {
   devServerPort?: number;
   repoRoot?: string;
   runtimeDir?: string;
+  workspaceStoreId?: string;
   paperWorkspaceRepository?: PaperWorkspaceRepository;
   paperWorkspaceOperatorAdapter?: OperatorProviderAdapter;
   writerLeaseManager?: WriterLeaseManager;
@@ -1128,6 +1130,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           canSubmitSource: async (attempt) => canStartPreparationSource({ implementation_project_id: attempt.implementation_project_id,
             validation_cycle_id: attempt.validation_cycle_id, branch_id: attempt.external_pi_branch_id,
             work_order_revision_id: attempt.external_pi_work_order_revision_id }),
+          verifyWriterLeaseBeforeCreate: () => writerLeaseManager.verifyHeldOrThrow(),
           // Sealing belongs to collection; later Result/validation intake keeps its own flag.
           scientificSourcePreparationService: new ExperimentFoundationScientificSourcePreparationServiceV1({
             protocolResolver: (runId) => (
@@ -2398,6 +2401,27 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     }),
   );
 
+  // R11-P2-5: Derive a stable per-store identity so startup reservation reconciliation clears
+  // orphaned provisional directory reservations belonging strictly to THIS store/database
+  // without ever touching valid reservations held by backends connected to other databases.
+  const resolveWorkspaceStoreId = (): string => {
+    if (options.workspaceStoreId?.trim()) {
+      return options.workspaceStoreId.trim();
+    }
+    if (storeConfig.paperWorkspaceStrategy === 'prisma' && process.env.DATABASE_URL) {
+      try {
+        const parsed = new URL(process.env.DATABASE_URL);
+        const schema = parsed.searchParams.get('schema') ?? 'public';
+        const canonical = `${parsed.protocol}//${parsed.hostname}:${parsed.port || '5432'}${parsed.pathname}?schema=${schema}`;
+        return `prisma:${crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 24)}`;
+      } catch {
+        return `prisma:${crypto.createHash('sha256').update(process.env.DATABASE_URL).digest('hex').slice(0, 24)}`;
+      }
+    }
+    return `memory:${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+  };
+  const workspaceStoreId = resolveWorkspaceStoreId();
+
   const paperWorkspaceService = new PaperWorkspaceService({
     workspaceRepo: paperWorkspaceRepository,
     projectionService: paperWorkspaceProjectionService,
@@ -2449,6 +2473,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
               ownerId,
               kind: 'workspace_dir',
               path: workspaceDir,
+              storeId: workspaceStoreId,
             },
             {
               repoRoot: resolvedRepoRoot,
@@ -2470,6 +2495,17 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           repoRoot: resolvedRepoRoot,
           ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
         });
+      },
+      async reconcileWorkspaceDirReservations(activeWorkspaceIds: readonly string[]) {
+        return reconcileStorePathReservations(
+          workspaceStoreId,
+          'workspace_dir',
+          activeWorkspaceIds,
+          {
+            repoRoot: resolvedRepoRoot,
+            ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
+          },
+        );
       },
     },
     // R7-P2-6: Verify durable native receipts/traces for orphaned 'claimed' commands during startup
@@ -2777,17 +2813,31 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           }
         }
 
+        // R11-P1-2: Recover orphaned v1b commands ONLY from their exact dispatched native
+        // node_attempt_id (never from loose timestamp matches or unauthenticated outcome blobs).
+        // When exact attempt identity is absent or unmatched, return null to preserve 'ambiguous'.
+        const rawDispatchedAttemptId =
+          typeof req.dispatched_node_attempt_id === 'string' && req.dispatched_node_attempt_id.trim().length > 0
+            ? req.dispatched_node_attempt_id.trim()
+            : targetNodeId === 'topic-selection.v1b.create-intake-snapshot.v1'
+              ? `pw_n1_${cmd.id}`
+              : null;
+        if (!rawDispatchedAttemptId) {
+          return null;
+        }
+
         const artifacts = await topicSelectionControlPlaneService
           .listArtifactRefsByWorkflowRunId(effectiveRunId)
           .catch(() => []);
         const matchingTrace = [...artifacts]
           .reverse()
           .find((art) => {
-            if (art.artifact_kind !== 'trace' || !isAtOrAfterCmd(art.created_at)) return false;
+            if (art.artifact_kind !== 'trace') return false;
             const trace = art.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | null;
             return (
               trace?.payload_schema === TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION
               && trace.node_id === targetNodeId
+              && trace.node_attempt_id === rawDispatchedAttemptId
             );
           });
         if (matchingTrace) {
@@ -2804,50 +2854,106 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
                 artifact_ref_id: matchingTrace.artifact_ref_id,
                 workflow_run_id: effectiveRunId,
                 node_id: targetNodeId,
+                node_attempt_id: rawDispatchedAttemptId,
                 gate_status: trace.result.gate_status,
                 route_decision: trace.result.route_decision,
               },
             };
           }
-          return {
-            claim_status: 'completed',
-            receipt_ref: {
-              verified_from: 'v1b_trace',
-              artifact_ref_id: matchingTrace.artifact_ref_id,
-              workflow_run_id: effectiveRunId,
-              node_id: targetNodeId,
-              authority_ref: trace.result?.authority_ref ?? null,
-            },
-          };
+          if (
+            (trace.result?.gate_status === 'admitted'
+              || trace.result?.gate_status === 'admitted_with_warnings')
+            && (trace.result.route_decision === 'invoke_next'
+              || trace.result.route_decision === 'stop_v1b_complete')
+          ) {
+            return {
+              claim_status: 'completed',
+              receipt_ref: {
+                verified_from: 'v1b_trace',
+                artifact_ref_id: matchingTrace.artifact_ref_id,
+                workflow_run_id: effectiveRunId,
+                node_id: targetNodeId,
+                node_attempt_id: rawDispatchedAttemptId,
+                gate_status: trace.result.gate_status,
+                authority_ref: trace.result.authority_ref ?? null,
+              },
+            };
+          }
+          return null;
         }
 
-        const confirmedNotDispatched = [...artifacts]
-          .reverse()
-          .find((art) => {
-            if (art.artifact_kind !== 'diagnostic' || !isAtOrAfterCmd(art.created_at)) return false;
-            const payload = art.payload as Record<string, unknown> | null;
-            if (payload?.schema_version !== 'TopicSelectionCodexAttemptOutcome@v1') return false;
-            const outcome = payload.outcome as Record<string, unknown> | null | undefined;
-            return (
-              outcome?.status === 'failed'
-              && outcome?.dispatch_outcome_certainty === 'confirmed_not_dispatched'
-            );
-          });
-        if (confirmedNotDispatched) {
-          const outcome = (confirmedNotDispatched.payload as Record<string, unknown>)
-            .outcome as Record<string, unknown>;
-          return {
-            claim_status: 'failed_recoverable',
-            receipt_ref: {
-              verified_from: 'codex_attempt_outcome',
-              artifact_ref_id: confirmedNotDispatched.artifact_ref_id,
+        // Authenticate Codex attempt claims & outcomes strictly for (effectiveRunId, targetNodeId, rawDispatchedAttemptId):
+        // EVERY claim belonging to this dispatched attempt must have a checksum-verified, owner/identity-matched
+        // TopicSelectionCodexAttemptOutcome@v1 proving status === 'failed' and dispatch_outcome_certainty === 'confirmed_not_dispatched'.
+        const byStableKey = new Map(
+          artifacts
+            .filter((art) => typeof art.stable_key === 'string' && art.stable_key.length > 0)
+            .map((art) => [art.stable_key!, art]),
+        );
+        const matchingClaims = artifacts.filter((art) => {
+          if (art.artifact_kind !== 'diagnostic' || !art.payload || !art.stable_key) return false;
+          if (art.checksum !== canonicalHash(art.payload)) return false;
+          const payload = art.payload as Record<string, unknown>;
+          if (payload.schema_version !== 'TopicSelectionCodexAttemptClaim@v1') return false;
+          if (payload.node_id !== targetNodeId) return false;
+          const invAttemptId =
+            typeof payload.invocation_attempt_id === 'string' ? payload.invocation_attempt_id : '';
+          return (
+            invAttemptId === rawDispatchedAttemptId
+            || invAttemptId.startsWith(`${rawDispatchedAttemptId}:`)
+          );
+        });
+        if (matchingClaims.length > 0) {
+          const verifiedOutcomes: Array<{ artifact_ref_id: string; error_code: string }> = [];
+          let allConfirmedNotDispatched = true;
+          for (const claimArt of matchingClaims) {
+            const claimPayload = claimArt.payload as Record<string, unknown>;
+            const outcomeArt = byStableKey.get(`${claimArt.stable_key!}:outcome`);
+            if (
+              !outcomeArt
+              || outcomeArt.artifact_kind !== 'diagnostic'
+              || !outcomeArt.payload
+              || outcomeArt.checksum !== canonicalHash(outcomeArt.payload)
+            ) {
+              allConfirmedNotDispatched = false;
+              break;
+            }
+            const outPayload = outcomeArt.payload as Record<string, unknown>;
+            const outcome = outPayload.outcome as Record<string, unknown> | null | undefined;
+            if (
+              outPayload.schema_version !== 'TopicSelectionCodexAttemptOutcome@v1'
+              || outPayload.identity_hash !== claimPayload.identity_hash
+              || outPayload.owner !== claimPayload.owner
+              || outPayload.node_id !== targetNodeId
+              || outPayload.invocation_attempt_id !== claimPayload.invocation_attempt_id
+              || outcome?.status !== 'failed'
+              || outcome?.dispatch_outcome_certainty !== 'confirmed_not_dispatched'
+            ) {
+              allConfirmedNotDispatched = false;
+              break;
+            }
+            verifiedOutcomes.push({
+              artifact_ref_id: outcomeArt.artifact_ref_id,
               error_code:
                 typeof outcome.error_code === 'string'
                   ? outcome.error_code
                   : 'CONFIRMED_NOT_DISPATCHED',
-              dispatch_outcome_certainty: 'confirmed_not_dispatched',
-            },
-          };
+            });
+          }
+          if (allConfirmedNotDispatched && verifiedOutcomes.length === matchingClaims.length) {
+            return {
+              claim_status: 'failed_recoverable',
+              receipt_ref: {
+                verified_from: 'codex_attempt_outcome',
+                node_id: targetNodeId,
+                node_attempt_id: rawDispatchedAttemptId,
+                artifact_ref_id: verifiedOutcomes[0]!.artifact_ref_id,
+                verified_outcome_artifact_ids: verifiedOutcomes.map((v) => v.artifact_ref_id),
+                error_code: verifiedOutcomes[0]!.error_code,
+                dispatch_outcome_certainty: 'confirmed_not_dispatched',
+              },
+            };
+          }
         }
         return null;
       }

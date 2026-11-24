@@ -34,6 +34,7 @@ export interface PathReservationInput {
   kind: 'workspace_dir' | 'n7_protected' | 'static_root';
   path: string;
   fileId?: string | null;
+  storeId?: string | null;
 }
 
 export interface PathReservationRecord {
@@ -41,6 +42,7 @@ export interface PathReservationRecord {
   kind: string;
   canonicalPath: string;
   fileId: string | null;
+  storeId?: string | null;
   updatedAt: string;
 }
 
@@ -75,6 +77,12 @@ export function releasePathReservation(
   kind?: string,
   options?: N7GuardOptions,
 ): Promise<void>;
+export function reconcileStorePathReservations(
+  storeId: string,
+  kind: 'workspace_dir' | 'n7_protected' | 'static_root',
+  activeOwnerIds: readonly string[],
+  options?: N7GuardOptions,
+): Promise<number>;
 export function assertPathNotN7ProtectedSync(targetPath: string, options?: N7GuardOptions): string;
 export function assertPathNotN7Protected(
   targetPath: string,

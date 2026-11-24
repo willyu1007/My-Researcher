@@ -112,6 +112,7 @@ export function QuickAddLiteratureModal({
   const [submitting, setSubmitting] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [userAuthProcessingEnabled, setUserAuthProcessingEnabled] = useState<boolean>(false);
 
   // Existing-record PDF attachment state (D11) with server-side search & pagination
   const [existingItems, setExistingItems] = useState<LiteratureOverviewItem[]>([]);
@@ -130,6 +131,22 @@ export function QuickAddLiteratureModal({
   }, [existingSearch]);
 
   const catalogQueryGenRef = useRef(0);
+
+  // R11-P2-6: Fetch backend effective USER_AUTH processing capability whenever the modal opens
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    void paperWorkspaceApi
+      .getLiteratureCatalog({ limit: 1, offset: 0 })
+      .then((res) => {
+        if (!active) return;
+        setUserAuthProcessingEnabled(Boolean(res.user_auth_content_processing_enabled));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open || mode !== 'attach_existing') {
@@ -151,6 +168,7 @@ export function QuickAddLiteratureModal({
         const nextItems = res.items ?? [];
         setExistingItems(nextItems);
         setExistingTotalCount(res.total_count ?? nextItems.length);
+        setUserAuthProcessingEnabled(Boolean(res.user_auth_content_processing_enabled));
         setSelectedLiteratureId((prev) =>
           prev && nextItems.some((item) => item.literature_id === prev) ? prev : '',
         );
@@ -296,11 +314,35 @@ export function QuickAddLiteratureModal({
           );
         }
 
-        if (runBoundedPreprocess && rightsClass !== 'RESTRICTED') {
-          await paperWorkspaceApi.triggerBoundedContentProcessing(selectedLiteratureId, [
-            'ABSTRACT_READY',
-            'FULLTEXT_PREPROCESSED',
-          ]);
+        // R11-P2-6: Check backend's effective rights gate and post-attachment readiness before
+        // queuing bounded preprocessing; never enqueue a blocked USER_AUTH/RESTRICTED fulltext job.
+        let skippedNotice: string | null = null;
+        if (runBoundedPreprocess) {
+          const cp = await paperWorkspaceApi.getLiteratureContentProcessing(selectedLiteratureId);
+          const deepAllowed = cp.deep_stage_rights
+            ? cp.deep_stage_rights.allowed
+            : rightsClass !== 'RESTRICTED' && (rightsClass !== 'USER_AUTH' || userAuthProcessingEnabled);
+          const hasPdf = cp.has_authoritative_fulltext_asset ?? Boolean(localPdfPath.trim());
+          const stages: Array<'ABSTRACT_READY' | 'FULLTEXT_PREPROCESSED'> = [];
+          if (cp.state.abstract_ready || (hasPdf && deepAllowed)) {
+            stages.push('ABSTRACT_READY');
+          }
+          if (deepAllowed && hasPdf) {
+            stages.push('FULLTEXT_PREPROCESSED');
+          }
+          if (stages.length > 0) {
+            await paperWorkspaceApi.triggerBoundedContentProcessing(selectedLiteratureId, stages);
+          }
+          if (!deepAllowed || !hasPdf) {
+            const reason =
+              !deepAllowed
+                ? (cp.deep_stage_rights?.reason_message || '当前版权策略禁止自动执行全文预处理。')
+                : '未检测到可处理的 PDF 全文资产。';
+            skippedNotice =
+              stages.length > 0
+                ? `PDF 挂载已完成（已执行摘要阶段）；全文预处理已跳过：${reason}`
+                : `PDF 挂载已完成；未触发全文预处理：${reason}`;
+          }
         }
 
         await onCompleted();
@@ -308,7 +350,11 @@ export function QuickAddLiteratureModal({
         setExistingSearch('');
         setLocalPdfPath('');
         setRunBoundedPreprocess(false);
-        onClose();
+        if (skippedNotice) {
+          setFeedback(skippedNotice);
+        } else {
+          onClose();
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -386,15 +432,37 @@ export function QuickAddLiteratureModal({
         await paperWorkspaceApi.registerLocalPdfAsset(litId, localPdfPath.trim(), rightsClass);
       }
 
-      // Bounded preprocessing strictly gated on user opt-in, rightsClass, and abstract/PDF source availability
+      // R11-P2-6: Choose bounded preprocessing stages strictly from backend effective rights
+      // and post-attachment readiness, informing the researcher when only import/attachment ran.
+      let skippedNotice: string | null = null;
       if (runBoundedPreprocess) {
-        const hasRights = rightsClass !== 'RESTRICTED';
-        const hasSource = Boolean(abstractText.trim() || localPdfPath.trim());
-        if (hasRights && hasSource) {
-          await paperWorkspaceApi.triggerBoundedContentProcessing(litId, [
-            'ABSTRACT_READY',
-            'FULLTEXT_PREPROCESSED',
-          ]);
+        const cp = await paperWorkspaceApi.getLiteratureContentProcessing(litId);
+        const deepAllowed = cp.deep_stage_rights
+          ? cp.deep_stage_rights.allowed
+          : rightsClass !== 'RESTRICTED' && (rightsClass !== 'USER_AUTH' || userAuthProcessingEnabled);
+        const hasPdf = cp.has_authoritative_fulltext_asset ?? Boolean(localPdfPath.trim());
+        const hasAbstractOrEligiblePdf = Boolean(
+          abstractText.trim() || cp.state.abstract_ready || (hasPdf && deepAllowed),
+        );
+        const stages: Array<'ABSTRACT_READY' | 'FULLTEXT_PREPROCESSED'> = [];
+        if (hasAbstractOrEligiblePdf) {
+          stages.push('ABSTRACT_READY');
+        }
+        if (deepAllowed && hasPdf) {
+          stages.push('FULLTEXT_PREPROCESSED');
+        }
+        if (stages.length > 0) {
+          await paperWorkspaceApi.triggerBoundedContentProcessing(litId, stages);
+        }
+        if (!deepAllowed && hasPdf) {
+          const reason =
+            cp.deep_stage_rights?.reason_message || '当前版权策略禁止自动执行全文预处理。';
+          skippedNotice =
+            stages.length > 0
+              ? `文献入库与 PDF 挂载已完成（已执行摘要阶段）；全文预处理已跳过：${reason}`
+              : `文献入库与 PDF 挂载已完成；未触发全文预处理：${reason}`;
+        } else if (stages.length === 0) {
+          skippedNotice = '文献入库已完成；因缺少摘要或可处理的 PDF 来源，已跳过预处理。';
         }
       }
 
@@ -411,7 +479,11 @@ export function QuickAddLiteratureModal({
       setAbstractText('');
       setLocalPdfPath('');
       setRunBoundedPreprocess(false);
-      onClose();
+      if (skippedNotice) {
+        setFeedback(skippedNotice);
+      } else {
+        onClose();
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -616,7 +688,11 @@ export function QuickAddLiteratureModal({
               onChange={(e) => setRightsClass(e.target.value as RightsClass)}
             >
               <option value="OA">开放获取（允许全文预处理）</option>
-              <option value="USER_AUTH">个人已授权副本（允许全文预处理）</option>
+              <option value="USER_AUTH">
+                {userAuthProcessingEnabled
+                  ? '个人已授权副本（当前环境允许全文预处理）'
+                  : '个人已授权副本（当前环境未开启 USER_AUTH 预处理，仅入库/挂载）'}
+              </option>
               <option value="UNKNOWN">未确认版权</option>
               <option value="RESTRICTED">受限版权（仅保留题录与摘要）</option>
             </select>

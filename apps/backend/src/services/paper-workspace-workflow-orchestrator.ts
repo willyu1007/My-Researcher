@@ -26,6 +26,10 @@ import type { TopicSelectionV1bTopicQuestionRepository } from '../repositories/t
 import type { TopicSelectionV1cPromotionGateRepository } from '../repositories/topic-selection-v1c-promotion-gate.repository.js';
 import type { TopicSelectionV1cPromotionInputRepository } from '../repositories/topic-selection-v1c-promotion-input.repository.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
+import {
+  fulltextDocumentMatchesAuthoritativeAsset,
+  selectAuthoritativeRawFulltextAssetFromList,
+} from './literature-flow/literature-flow-artifact-runtime.js';
 import type { WorkflowAdvanceDispatchInput } from './paper-workspace-broker-service.js';
 import type { ResolvedWorkflowAdvanceTarget } from './paper-workspace-operator-adapter.js';
 import type { TitleCardManagementService } from './title-card-management.service.js';
@@ -109,7 +113,9 @@ export interface PaperWorkspaceWorkflowOrchestratorDeps {
     & Partial<
       Pick<
         LiteratureRepository,
-        'listFulltextDocumentsByLiteratureId' | 'listFulltextParagraphsByDocumentId'
+        | 'listContentAssetsByLiteratureId'
+        | 'listFulltextDocumentsByLiteratureId'
+        | 'listFulltextParagraphsByDocumentId'
       >
     >;
   searchResourceRepo: TopicSelectionSearchResourceRepository;
@@ -1039,68 +1045,75 @@ export class PaperWorkspaceWorkflowOrchestratorService {
             .map((source) => snapshotSourceRefById.get(source.id))
             .filter((ref): ref is TopicSelectionFunctionalRef => Boolean(ref));
           const paperParagraphRefs: TopicSelectionFunctionalRef[] = [];
-          // R10-P1-1: Bind eligible, checksum-verified fulltext_paragraph refs through the native
-          // search-run contract so TopicSelectionV1aCodexContextService.extraction compiles real
-          // full-text paragraphs (not abstract-only units) for papers with processed PDFs.
-          // Extraction requires sourceRefs.length === 1 and unambiguous paragraph ref_ids.
+          // R10-P1-1 & R11-P1-3: Bind eligible, checksum-verified fulltext_paragraph refs ONLY from
+          // a document proven to belong to the authoritative current raw_fulltext asset generation
+          // (never from a superseded PDF or unverified legacy document).
           if (
             matchedRefs.length === 1
+            && this.deps.literatureRepo.listContentAssetsByLiteratureId
             && this.deps.literatureRepo.listFulltextDocumentsByLiteratureId
             && this.deps.literatureRepo.listFulltextParagraphsByDocumentId
           ) {
-            const documents = await this.deps.literatureRepo
-              .listFulltextDocumentsByLiteratureId(litRef.ref_id)
+            const assets = await this.deps.literatureRepo
+              .listContentAssetsByLiteratureId(litRef.ref_id)
               .catch(() => []);
-            const docParagraphEntries = await Promise.all(
-              documents.map(async (document) => ({
-                document,
-                paragraphs: await this.deps.literatureRepo!
-                  .listFulltextParagraphsByDocumentId!(document.id)
-                  .catch(() => []),
-              })),
-            );
-            const refIdCounts = new Map<string, number>();
-            for (const { paragraphs } of docParagraphEntries) {
-              for (const p of paragraphs) {
-                refIdCounts.set(p.id, (refIdCounts.get(p.id) ?? 0) + 1);
-                if (p.paragraphId && p.paragraphId !== p.id) {
-                  refIdCounts.set(p.paragraphId, (refIdCounts.get(p.paragraphId) ?? 0) + 1);
+            const authoritative = selectAuthoritativeRawFulltextAssetFromList(assets);
+            if (authoritative.ok) {
+              const documents = await this.deps.literatureRepo
+                .listFulltextDocumentsByLiteratureId(litRef.ref_id)
+                .catch(() => []);
+              const docParagraphEntries = await Promise.all(
+                documents.map(async (document) => ({
+                  document,
+                  paragraphs: await this.deps.literatureRepo!
+                    .listFulltextParagraphsByDocumentId!(document.id)
+                    .catch(() => []),
+                })),
+              );
+              const refIdCounts = new Map<string, number>();
+              for (const { paragraphs } of docParagraphEntries) {
+                for (const p of paragraphs) {
+                  refIdCounts.set(p.id, (refIdCounts.get(p.id) ?? 0) + 1);
+                  if (p.paragraphId && p.paragraphId !== p.id) {
+                    refIdCounts.set(p.paragraphId, (refIdCounts.get(p.paragraphId) ?? 0) + 1);
+                  }
                 }
               }
-            }
-            const sortedDocs = [...docParagraphEntries].sort((a, b) =>
-              b.document.updatedAt.localeCompare(a.document.updatedAt),
-            );
-            for (const { document, paragraphs } of sortedDocs) {
-              if (!['READY', 'PARTIAL_READY'].includes(document.status)) continue;
-              const normalizedText =
-                document.normalizedText
-                ?? (document.normalizedTextPath
-                  ? await readUnprotectedFile(document.normalizedTextPath)
-                      .then((buf) => buf.toString('utf8'))
-                      .catch(() => null)
-                  : null);
-              if (!normalizedText?.trim() || document.normalizedTextChecksum !== sha256Text(normalizedText)) {
-                continue;
-              }
-              const normalizedWs = normalizedText.replace(/\s+/g, ' ');
-              const verifiedRefs: TopicSelectionFunctionalRef[] = [];
-              for (const paragraph of paragraphs) {
-                if (verifiedRefs.length >= MAX_BOUND_PARAGRAPHS_PER_PAPER) break;
-                const trimmed = paragraph.text.trim();
-                if (!trimmed || paragraph.checksum !== sha256Text(paragraph.text)) continue;
-                if (!normalizedWs.includes(paragraph.text.replace(/\s+/g, ' ').trim())) continue;
-                if ((refIdCounts.get(paragraph.id) ?? 0) !== 1) continue;
-                verifiedRefs.push({
-                  ref_type: 'fulltext_paragraph',
-                  ref_id: paragraph.id,
-                  title_card_id: titleCardId,
-                  version_id: null,
-                });
-              }
-              if (verifiedRefs.length > 0) {
-                paperParagraphRefs.push(...verifiedRefs);
-                break;
+              const sortedDocs = [...docParagraphEntries].sort((a, b) =>
+                b.document.updatedAt.localeCompare(a.document.updatedAt),
+              );
+              for (const { document, paragraphs } of sortedDocs) {
+                if (!['READY', 'PARTIAL_READY'].includes(document.status)) continue;
+                if (!fulltextDocumentMatchesAuthoritativeAsset(document, authoritative.asset)) continue;
+                const normalizedText =
+                  document.normalizedText
+                  ?? (document.normalizedTextPath
+                    ? await readUnprotectedFile(document.normalizedTextPath)
+                        .then((buf) => buf.toString('utf8'))
+                        .catch(() => null)
+                    : null);
+                if (!normalizedText?.trim() || document.normalizedTextChecksum !== sha256Text(normalizedText)) {
+                  continue;
+                }
+                const normalizedWs = normalizedText.replace(/\s+/g, ' ');
+                const verifiedRefs: TopicSelectionFunctionalRef[] = [];
+                for (const paragraph of paragraphs) {
+                  if (verifiedRefs.length >= MAX_BOUND_PARAGRAPHS_PER_PAPER) break;
+                  const trimmed = paragraph.text.trim();
+                  if (!trimmed || paragraph.checksum !== sha256Text(paragraph.text)) continue;
+                  if (!normalizedWs.includes(paragraph.text.replace(/\s+/g, ' ').trim())) continue;
+                  if ((refIdCounts.get(paragraph.id) ?? 0) !== 1) continue;
+                  verifiedRefs.push({
+                    ref_type: 'fulltext_paragraph',
+                    ref_id: paragraph.id,
+                    title_card_id: titleCardId,
+                    version_id: null,
+                  });
+                }
+                if (verifiedRefs.length > 0) {
+                  paperParagraphRefs.push(...verifiedRefs);
+                  break;
+                }
               }
             }
           }
@@ -1762,7 +1775,9 @@ export class PaperWorkspaceWorkflowOrchestratorService {
               `Workflow run ${dispatchInput.workflow_run_id} was already initialized before approval.`,
             );
           }
-          await dispatchInput.onFrontierValidated?.();
+          await dispatchInput.onFrontierValidated?.({
+            dispatched_node_attempt_id: bootstrapRequest.node_attempt_id,
+          });
         },
       });
       if ((report.steps?.length ?? 0) === 0) {
@@ -1792,8 +1807,11 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         );
       }
       const lastBootstrapStep = report.steps[report.steps.length - 1]!;
+      // R11-P2-4: Count both 'admitted' and 'admitted_with_warnings' as advances when the
+      // native route decision advances or completes, retaining warnings in the receipt.
       const bootstrapAdvanced =
-        lastBootstrapStep.gate_status === 'admitted'
+        (lastBootstrapStep.gate_status === 'admitted'
+          || lastBootstrapStep.gate_status === 'admitted_with_warnings')
         && (lastBootstrapStep.route_decision === 'invoke_next'
           || lastBootstrapStep.route_decision === 'stop_v1b_complete');
       if (bootstrapAdvanced) {
@@ -1809,11 +1827,13 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         expected_target_node_id: target,
         advanced: bootstrapAdvanced,
         gate_status: lastBootstrapStep.gate_status,
+        admitted_with_warnings: lastBootstrapStep.gate_status === 'admitted_with_warnings',
         route_decision: lastBootstrapStep.route_decision,
         step_node_id: lastBootstrapStep.node_id,
         step_attempt_id: lastBootstrapStep.node_attempt_id,
         halt_reason: report.halt?.reason ?? null,
         halt_node_id: report.halt?.node_id ?? null,
+        halt_blockers: report.halt?.blockers ?? [],
         steps_executed: report.steps.length,
         next_node_id: report.run_state?.next_node_id ?? null,
       };
@@ -1917,9 +1937,14 @@ export class PaperWorkspaceWorkflowOrchestratorService {
             'Workflow run state changed between proposal preview and approval.',
           );
         }
-        // R6-P1-1: Consume approval and claim command ledger inside the native withRunLock
-        // critical section ONLY AFTER confirming live frontier + source_hash match!
-        await dispatchInput.onFrontierValidated?.();
+        // R6-P1-1 & R11-P1-2: Consume approval and claim command ledger inside the native
+        // withRunLock critical section ONLY AFTER confirming live frontier + source_hash match,
+        // persisting the exact predicted native node_attempt_id before invoking the node!
+        const predictedAttemptId =
+          this.deps.v1bRunCoordinator.predictNextAttemptId?.(state, target) ?? null;
+        await dispatchInput.onFrontierValidated?.({
+          dispatched_node_attempt_id: predictedAttemptId,
+        });
       },
     });
 
@@ -1954,11 +1979,12 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       );
     }
 
-    // R6-P2-3: Inspect the executed step's actual gate_status and route_decision so a
-    // blocked/retry/loopback attempt is never reported as a completed advance!
+    // R6-P2-3 & R11-P2-4: Inspect the executed step's actual gate_status and route_decision so a
+    // blocked/retry/loopback attempt is never reported as a completed advance, while both
+    // 'admitted' and 'admitted_with_warnings' count as advances when the route advances or completes.
     const lastStep = report.steps[report.steps.length - 1]!;
     const advanced =
-      lastStep.gate_status === 'admitted'
+      (lastStep.gate_status === 'admitted' || lastStep.gate_status === 'admitted_with_warnings')
       && (lastStep.route_decision === 'invoke_next'
         || lastStep.route_decision === 'stop_v1b_complete');
 
@@ -1968,11 +1994,13 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       retry_node_id: dispatchInput.retry_node_id ?? null,
       advanced,
       gate_status: lastStep.gate_status,
+      admitted_with_warnings: lastStep.gate_status === 'admitted_with_warnings',
       route_decision: lastStep.route_decision,
       step_node_id: lastStep.node_id,
       step_attempt_id: lastStep.node_attempt_id,
       halt_reason: report.halt?.reason ?? null,
       halt_node_id: report.halt?.node_id ?? null,
+      halt_blockers: report.halt?.blockers ?? [],
       blockers: report.halt?.blockers ?? [],
       steps_executed: report.steps.length,
       next_node_id: report.run_state?.next_node_id ?? null,
