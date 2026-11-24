@@ -110,6 +110,7 @@ export function QuickAddLiteratureModal({
   const [includeInCurrentPaper, setIncludeInCurrentPaper] = useState(true);
   const [runBoundedPreprocess, setRunBoundedPreprocess] = useState(false); // Default UNCHECKED per D11
   const [submitting, setSubmitting] = useState(false);
+  const [resolvingIdentifier, setResolvingIdentifier] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [userAuthProcessingEnabled, setUserAuthProcessingEnabled] = useState<boolean>(false);
@@ -277,6 +278,47 @@ export function QuickAddLiteratureModal({
     if (picked) setLocalPdfPath(picked);
   };
 
+  const currentInferred = inferProviderAndIdentifiers(
+    sourceUrl,
+    doiText,
+    arxivIdText,
+    importedProvider,
+    importedExternalId,
+  );
+  const resolvableIdentifier = currentInferred.arxivId ?? currentInferred.doi ?? null;
+
+  const handleResolveIdentifier = async () => {
+    if (!desktopWriteReady || !resolvableIdentifier || resolvingIdentifier) return;
+    setError(null);
+    setFeedback(null);
+    setResolvingIdentifier(true);
+    try {
+      const res = await paperWorkspaceApi.resolveLiteratureIdentifier(resolvableIdentifier);
+      if (res.resolved) {
+        const item = res.item;
+        setTitle(item.title);
+        if (item.authors.length > 0) setAuthorsText(item.authors.join(', '));
+        if (item.year) setYearText(String(item.year));
+        if (item.doi) setDoiText(item.doi);
+        if (item.arxiv_id) setArxivIdText(item.arxiv_id);
+        setSourceUrl(item.source_url);
+        if (item.abstract) setAbstractText(item.abstract);
+        setImportedProvider(item.provider);
+        setImportedExternalId(item.external_id);
+        setFeedback(`已自动解析 ${item.provider === 'arxiv' ? 'arXiv' : 'Crossref DOI'} 题录，可在下方核对或修改后入库。`);
+      } else {
+        if (res.source_url) setSourceUrl(res.source_url);
+        if (res.doi) setDoiText(res.doi);
+        if (res.arxiv_id) setArxivIdText(res.arxiv_id);
+        setError(res.reason_message);
+      }
+    } catch (err) {
+      setError(`题录自动识别失败（${err instanceof Error ? err.message : String(err)}），请手动补充标题后入库。`);
+    } finally {
+      setResolvingIdentifier(false);
+    }
+  };
+
   const handleSubmit = async () => {
     if (!desktopWriteReady) {
       setError('当前处于浏览器只读预览模式，文献入库与 PDF 挂载仅在 Electron 桌面客户端中可用。');
@@ -363,32 +405,104 @@ export function QuickAddLiteratureModal({
       return;
     }
 
-    const cleanTitle = title.trim();
-    const cleanUrl = sourceUrl.trim();
+    let cleanTitle = title.trim();
+    let cleanUrl = sourceUrl.trim();
+    let effectiveAuthorsText = authorsText;
+    let effectiveYearText = yearText;
+    let effectiveDoiText = doiText;
+    let effectiveArxivIdText = arxivIdText;
+    let effectiveAbstractText = abstractText;
+    let effectiveImportedProvider = importedProvider;
+    let effectiveImportedExternalId = importedExternalId;
+
+    let inferred = inferProviderAndIdentifiers(
+      cleanUrl,
+      effectiveDoiText,
+      effectiveArxivIdText,
+      effectiveImportedProvider,
+      effectiveImportedExternalId,
+    );
+
+    // R13-P2-6: Resolve bare DOI or arXiv inputs before rejecting a blank title, populating
+    // editable citation fields while falling back gracefully to manual entry if unresolvable.
+    if (!cleanTitle && (inferred.arxivId || inferred.doi)) {
+      setSubmitting(true);
+      try {
+        const lookupId = inferred.arxivId ?? inferred.doi!;
+        const resolved = await paperWorkspaceApi.resolveLiteratureIdentifier(lookupId);
+        if (!resolved.resolved) {
+          if (resolved.source_url) setSourceUrl(resolved.source_url);
+          if (resolved.doi) setDoiText(resolved.doi);
+          if (resolved.arxiv_id) setArxivIdText(resolved.arxiv_id);
+          setError(`${resolved.reason_message}`);
+          setSubmitting(false);
+          return;
+        }
+        const item = resolved.item;
+        cleanTitle = item.title;
+        cleanUrl = item.source_url;
+        setTitle(item.title);
+        setSourceUrl(item.source_url);
+        if (!effectiveAuthorsText.trim() && item.authors.length > 0) {
+          effectiveAuthorsText = item.authors.join(', ');
+          setAuthorsText(effectiveAuthorsText);
+        }
+        if (!effectiveYearText.trim() && item.year) {
+          effectiveYearText = String(item.year);
+          setYearText(effectiveYearText);
+        }
+        if (item.doi) {
+          effectiveDoiText = item.doi;
+          setDoiText(item.doi);
+        }
+        if (item.arxiv_id) {
+          effectiveArxivIdText = item.arxiv_id;
+          setArxivIdText(item.arxiv_id);
+        }
+        if (!effectiveAbstractText.trim() && item.abstract) {
+          effectiveAbstractText = item.abstract;
+          setAbstractText(effectiveAbstractText);
+        }
+        effectiveImportedProvider = item.provider;
+        effectiveImportedExternalId = item.external_id;
+        setImportedProvider(item.provider);
+        setImportedExternalId(item.external_id);
+        inferred = inferProviderAndIdentifiers(
+          cleanUrl,
+          effectiveDoiText,
+          effectiveArxivIdText,
+          effectiveImportedProvider,
+          effectiveImportedExternalId,
+        );
+      } catch (err) {
+        setError(
+          `无法自动解析该 DOI / arXiv 题录（${err instanceof Error ? err.message : String(err)}），请手动填写论文标题后重试。`,
+        );
+        setSubmitting(false);
+        return;
+      }
+    }
+
     if (!cleanTitle) {
-      setError('请填写论文标题。');
+      setError('请填写论文标题，或输入标准 DOI / arXiv 编号以自动解析题录。');
+      setSubmitting(false);
       return;
     }
 
-    const inferred = inferProviderAndIdentifiers(
-      cleanUrl,
-      doiText,
-      arxivIdText,
-      importedProvider,
-      importedExternalId,
-    );
     if (!inferred.doi && !inferred.arxivId && !/^https?:\/\//i.test(inferred.normalizedUrl)) {
       setError('必须提供有效的来源定位符（DOI、arXiv ID 或 HTTP(S) URL），不支持无定位符的纯标题建档。');
+      setSubmitting(false);
       return;
     }
 
-    const authors = authorsText
+    const authors = effectiveAuthorsText
       .split(/[,，;；]/)
       .map((a) => a.trim())
       .filter(Boolean);
-    const parsedYear = yearText.trim() ? Number(yearText.trim()) : undefined;
+    const parsedYear = effectiveYearText.trim() ? Number(effectiveYearText.trim()) : undefined;
     if (parsedYear !== undefined && (!Number.isInteger(parsedYear) || parsedYear < 1900 || parsedYear > 2100)) {
       setError('年份须为 1900–2100 之间的整数。');
+      setSubmitting(false);
       return;
     }
 
@@ -401,7 +515,7 @@ export function QuickAddLiteratureModal({
             provider: inferred.provider,
             external_id: inferred.externalId,
             title: cleanTitle,
-            abstract: abstractText.trim() || undefined,
+            abstract: effectiveAbstractText.trim() || undefined,
             authors,
             year: parsedYear,
             ...(inferred.doi ? { doi: inferred.doi } : {}),
@@ -552,20 +666,33 @@ export function QuickAddLiteratureModal({
 
               <div className="pw-field">
                 <label className="pw-field-label" htmlFor="qa-url">
-                  来源链接（必填 · DOI / arXiv / HTTP(S)）
+                  DOI / arXiv ID / 来源链接（必填）
                 </label>
-                <input
-                  id="qa-url"
-                  className="pw-input"
-                  placeholder="https://arxiv.org/abs/2405.01234 或 https://doi.org/10.xxxx/..."
-                  disabled={!desktopWriteReady}
-                  value={sourceUrl}
-                  onChange={(e) => setSourceUrl(e.target.value)}
-                />
+                <div className="pw-field-row">
+                  <input
+                    id="qa-url"
+                    className="pw-input"
+                    placeholder="10.1145/...、2405.01234、https://arxiv.org/abs/... 或 HTTP(S) 链接"
+                    disabled={!desktopWriteReady || resolvingIdentifier}
+                    value={sourceUrl}
+                    onChange={(e) => setSourceUrl(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="pw-btn"
+                    disabled={!desktopWriteReady || !resolvableIdentifier || resolvingIdentifier || submitting}
+                    title="根据 DOI 或 arXiv 编号自动获取题录元数据"
+                    onClick={() => void handleResolveIdentifier()}
+                  >
+                    {resolvingIdentifier ? '解析中…' : '自动识别题录'}
+                  </button>
+                </div>
               </div>
 
               <div className="pw-field">
-                <label className="pw-field-label" htmlFor="qa-title">论文标题（必填）</label>
+                <label className="pw-field-label" htmlFor="qa-title">
+                  论文标题（可由上方 DOI / arXiv 自动填充，或手动填写）
+                </label>
                 <input
                   id="qa-title"
                   className="pw-input"

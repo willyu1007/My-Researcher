@@ -38,6 +38,8 @@ import type {
   UpsertTopicLiteratureScopeRequest,
   RegisterLiteratureContentAssetRequest,
   RegisterLiteratureContentAssetResponse,
+  ResolveLiteratureIdentifierRequest,
+  ResolveLiteratureIdentifierResponse,
   ZoteroImportRequest,
   ZoteroImportResponse,
   ZoteroPreviewRequest,
@@ -132,6 +134,18 @@ export class LiteratureController {
     try {
       const result = await this.service.zoteroCollectionPreview(request.body);
       reply.status(200).send(result satisfies ZoteroPreviewResponse);
+    } catch (error) {
+      this.handleError(reply, error);
+    }
+  }
+
+  async resolveIdentifier(
+    request: FastifyRequest<{ Body: ResolveLiteratureIdentifierRequest }>,
+    reply: FastifyReply,
+  ): Promise<void> {
+    try {
+      const result = await this.service.resolveIdentifierMetadata(request.body);
+      reply.status(200).send(result satisfies ResolveLiteratureIdentifierResponse);
     } catch (error) {
       this.handleError(reply, error);
     }

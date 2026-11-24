@@ -524,7 +524,7 @@ export class PaperWorkspaceBrokerService {
       const finalThreadStatus = wasInterrupted
         ? ambiguousOnRun
           ? 'interrupted_ambiguous'
-          : 'idle'
+          : 'interrupted_recoverable'
         : turnResult.waiting_human
           ? 'waiting_human'
           : 'idle';
@@ -543,9 +543,19 @@ export class PaperWorkspaceBrokerService {
           run_status: finalRunStatus,
           partial_assistant_text: turnResult.assistant_markdown,
           orchestrator_trace: traceSteps,
+          ...(wasInterrupted
+            ? {
+                error_code: ambiguousOnRun
+                  ? 'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED'
+                  : 'OPERATOR_TURN_INTERRUPTED',
+                error_message: ambiguousOnRun
+                  ? '本轮在存在结果未明的高影响命令时被中断，请先人工核对并和解。'
+                  : '本轮已按你的请求停止，已完成的工作记录已保存，可安全从保存位置继续。',
+              }
+            : {}),
           ended_at: completedAt,
           thread_status: finalThreadStatus,
-          clear_active_run: wasInterrupted ? !ambiguousOnRun : !turnResult.waiting_human,
+          clear_active_run: wasInterrupted ? false : !turnResult.waiting_human,
           message: {
             id: assistantMessageId,
             operator_run_id: runId,
@@ -578,14 +588,60 @@ export class PaperWorkspaceBrokerService {
       const errCode = error instanceof AppError ? error.errorCode : 'OPERATOR_TURN_FAILED';
       const errMsg = error instanceof Error ? error.message : String(error);
 
+      // R13-P2-2: Real Codex adapters throw on AbortSignal. Use the same ledger-aware
+      // classification (interrupted_ambiguous vs interrupted_recoverable) and retain the
+      // active_run + saved trace/partial text so reopening the thread displays recovery state.
+      if (isCancelled) {
+        const ambiguousOnRun = (
+          await this.deps.workspaceRepo.listCommandLedgersByWorkspace(workspaceId, {
+            claimStatuses: ['ambiguous'],
+          })
+        ).some((c) => c.operator_run_id === runId);
+        const interruptedStatus = ambiguousOnRun
+          ? 'interrupted_ambiguous'
+          : 'interrupted_recoverable';
+        const interruptedCode = ambiguousOnRun
+          ? 'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED'
+          : 'OPERATOR_TURN_INTERRUPTED';
+        const interruptedMessage = ambiguousOnRun
+          ? '本轮在存在结果未明的高影响命令时被中断，请先人工核对并和解。'
+          : '本轮已按你的请求停止，已完成的工作记录已保存，可安全从保存位置继续。';
+
+        await this.emitAndPersistEvent({
+          thread_id: threadId,
+          operator_run_id: runId,
+          event_type: 'turn_cancelled',
+          payload: {
+            run_status: interruptedStatus,
+            error_code: interruptedCode,
+            error_message: interruptedMessage,
+          },
+          materialize: {
+            run_id: runId,
+            run_status: interruptedStatus,
+            partial_assistant_text: accumulatedText,
+            orchestrator_trace: traceSteps,
+            error_code: interruptedCode,
+            error_message: interruptedMessage,
+            ended_at: failedAt,
+            thread_status: interruptedStatus,
+            clear_active_run: false,
+          },
+          now: failedAt,
+        });
+        throw error;
+      }
+
       await this.emitAndPersistEvent({
         thread_id: threadId,
         operator_run_id: runId,
-        event_type: isCancelled ? 'turn_cancelled' : 'turn_failed',
+        event_type: 'turn_failed',
         payload: { error_code: errCode, error_message: errMsg },
         materialize: {
           run_id: runId,
-          run_status: isCancelled ? 'cancelled' : 'failed',
+          run_status: 'failed',
+          partial_assistant_text: accumulatedText,
+          orchestrator_trace: traceSteps,
           error_code: errCode,
           error_message: errMsg,
           ended_at: failedAt,

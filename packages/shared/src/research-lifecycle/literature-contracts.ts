@@ -1666,6 +1666,45 @@ export interface UpdateLiteratureClusterResponse {
   item: LiteratureClusterDTO;
 }
 
+export interface ResolveLiteratureIdentifierRequest {
+  identifier: string;
+}
+
+export type ResolveLiteratureIdentifierResponse =
+  | {
+      resolved: true;
+      item: {
+        provider: 'crossref' | 'arxiv';
+        external_id: string;
+        title: string;
+        authors: string[];
+        year: number | null;
+        doi?: string;
+        arxiv_id?: string;
+        source_url: string;
+        abstract?: string;
+      };
+    }
+  | {
+      resolved: false;
+      reason_code: 'UNSUPPORTED_IDENTIFIER' | 'IDENTIFIER_NOT_FOUND' | 'IDENTIFIER_LOOKUP_FAILED';
+      reason_message: string;
+      provider: 'crossref' | 'arxiv' | 'manual';
+      normalized_identifier: string;
+      source_url: string;
+      doi?: string;
+      arxiv_id?: string;
+    };
+
+export const resolveLiteratureIdentifierRequestSchema = {
+  type: 'object',
+  required: ['identifier'],
+  properties: {
+    identifier: { type: 'string', minLength: 1, maxLength: 512 },
+  },
+  additionalProperties: false,
+} as const;
+
 export const literatureCollectionImportRequestSchema = {
   type: 'object',
   required: ['items'],

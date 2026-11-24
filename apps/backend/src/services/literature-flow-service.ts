@@ -1172,9 +1172,17 @@ export class LiteratureFlowService {
           literature.rightsClass,
           assetBefore.ok ? assetBefore.asset.rightsClass : null,
         );
-        if (fallbackRightsGate.ok) {
+        if (assetBefore.ok && fallbackRightsGate.ok) {
           const cacheKey = `${context.runId}:${context.literatureId}`;
-          const preprocessed = await this.artifactRuntime.ensureFulltextPreprocessed(literature);
+          const preprocessed = await this.artifactRuntime.ensureFulltextPreprocessed(literature, {
+            expectedAssetGeneration: {
+              assetId: assetBefore.asset.id,
+              registrationSeq: assetBefore.asset.registrationSeq ?? null,
+              checksum: assetBefore.asset.checksum,
+            },
+            rightsCheck: (recordRights, assetRights) =>
+              this.checkDeepStageRights(recordRights, assetRights),
+          });
           const assetAfter = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(context.literatureId);
           // R6-P2-2: Bind the cached preprocessing result strictly to the authoritative asset's
           // (id, registrationSeq, checksum) generation so replacing the PDF invalidates the cache.
@@ -1257,6 +1265,19 @@ export class LiteratureFlowService {
       // R6-P2-2: Fence cached preprocessing against mid-run PDF replacement by checking live
       // authoritative raw_fulltext asset (id, registrationSeq, checksum) BEFORE reusing cache AND before publishing!
       const liveBefore = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(context.literatureId);
+      if (liveBefore.ok) {
+        const liveBeforeRights = this.checkDeepStageRights(
+          literature.rightsClass,
+          liveBefore.asset.rightsClass,
+        );
+        if (!liveBeforeRights.ok) {
+          return this.blockedResult(
+            context.stageCode,
+            liveBeforeRights.reasonCode,
+            liveBeforeRights.reasonMessage,
+          );
+        }
+      }
       const cacheMatchesLive =
         cachedEntry != null
         && cachedEntry.preprocessed.ready
@@ -1266,7 +1287,17 @@ export class LiteratureFlowService {
         && cachedEntry.checksum === (liveBefore.asset.checksum ?? null);
       const preprocessed = cacheMatchesLive
         ? cachedEntry.preprocessed
-        : await this.artifactRuntime.ensureFulltextPreprocessed(literature);
+        : await this.artifactRuntime.ensureFulltextPreprocessed(literature, {
+            expectedAssetGeneration: liveBefore.ok
+              ? {
+                  assetId: liveBefore.asset.id,
+                  registrationSeq: liveBefore.asset.registrationSeq ?? null,
+                  checksum: liveBefore.asset.checksum,
+                }
+              : undefined,
+            rightsCheck: (recordRights, assetRights) =>
+              this.checkDeepStageRights(recordRights, assetRights),
+          });
       if (!preprocessed.ready) {
         return this.blockedResult(
           context.stageCode,
@@ -1292,6 +1323,11 @@ export class LiteratureFlowService {
       }
       return {
         status: 'SUCCEEDED',
+        expectedContentAssetGeneration: {
+          assetId: liveAfter.asset.id,
+          registrationSeq: liveAfter.asset.registrationSeq ?? null,
+          checksum: liveAfter.asset.checksum,
+        },
         detail: {
           stage_code: context.stageCode,
           artifact_type: preprocessed.artifactType,

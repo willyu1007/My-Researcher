@@ -548,6 +548,7 @@ export type BuildAppOptions = {
   workspaceStoreId?: string;
   paperWorkspaceRepository?: PaperWorkspaceRepository;
   paperWorkspaceOperatorAdapter?: OperatorProviderAdapter;
+  literatureIdentifierFetchImpl?: typeof fetch;
   writerLeaseManager?: WriterLeaseManager;
   privilegedAuthManager?: DesktopPrivilegedAuthManager;
   evaluateContinuationEnvelope?: (input: {
@@ -2234,6 +2235,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       evidenceActivationService: literatureEvidenceActivationService,
       literatureAcquisitionSettingsService,
       llmGateway,
+      identifierFetchImpl: options.literatureIdentifierFetchImpl,
     },
   );
   const localSnapshotLiteratureRetrievalService = new LiteratureRetrievalService(

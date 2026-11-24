@@ -10,6 +10,7 @@ import {
   literatureRetrieveRequestSchema,
   literatureCollectionImportRequestSchema,
   registerLiteratureContentAssetRequestSchema,
+  resolveLiteratureIdentifierRequestSchema,
   syncPaperLiteratureFromTopicRequestSchema,
   updateLiteratureClusterRequestSchema,
   updateLiteratureMetadataRequestSchema,
@@ -28,6 +29,7 @@ import {
   type DownloadLiteratureContentAssetRequest,
   type ImportLiteratureKeyContentDossierRequest,
   type RegisterLiteratureContentAssetRequest,
+  type ResolveLiteratureIdentifierRequest,
   type SyncPaperLiteratureFromTopicRequest,
   type UpdateLiteratureClusterRequest,
   type UpdateLiteratureMetadataRequest,
@@ -98,6 +100,16 @@ export async function registerLiteratureRoutes(
       },
     },
     async (request, reply) => controller.collectionImport(request, reply),
+  );
+
+  app.post<{ Body: ResolveLiteratureIdentifierRequest }>(
+    '/literature/resolve-identifier',
+    {
+      schema: {
+        body: resolveLiteratureIdentifierRequestSchema,
+      },
+    },
+    async (request, reply) => controller.resolveIdentifier(request, reply),
   );
 
   app.post<{ Body: ZoteroImportRequest }>(

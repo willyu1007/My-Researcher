@@ -2233,7 +2233,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       });
       assert.equal(secondTurnRes.statusCode, 409, secondTurnRes.body);
 
-      // Release hung turn -> slot settles and clears cleanly!
+      // Release hung turn -> slot settles cleanly into interrupted_recoverable (R13-P2-2) and allows a new turn!
       releaseHungTurn?.();
       await pendingTurnPromise;
       const snapAfter = await hungApp.inject({
@@ -2241,8 +2241,9 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
         url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/snapshot`,
         headers: hungHeaders,
       });
-      assert.equal(snapAfter.json().thread.thread_status, 'idle');
-      assert.equal(snapAfter.json().active_run, null);
+      assert.equal(snapAfter.json().thread.thread_status, 'interrupted_recoverable');
+      assert.equal(snapAfter.json().active_run?.run_status, 'interrupted_recoverable');
+      assert.equal(snapAfter.json().active_run?.error_code, 'OPERATOR_TURN_INTERRUPTED');
     } finally {
       releaseHungTurn?.();
       await hungApp.close();
@@ -6853,5 +6854,381 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     const byAuthor = await pageRepo.listLiteraturesPage({ q: 'yuri', limit: 10, offset: 0 });
     assert.equal(byAuthor.totalCount, 3);
     assert.deepEqual(byAuthor.items.map((i) => i.id), ['lit_p_b', 'lit_p_c', 'lit_p_old']);
+  });
+
+  it('Round-13 remediations: exact-generation pre-GROBID rights guard, locked stage-completion fence, Codex abort recovery preservation, selected-run N7-N9 scoping, and guarded DOI/arXiv identifier resolver', async () => {
+    const root = await makeTempDir('t158-r13-');
+    const now = new Date().toISOString();
+
+    // 1. R13-P1-1: Replacing an OA PDF with a RESTRICTED PDF before ensureFulltextPreprocessed runs
+    //    rejects BEFORE reading bytes or contacting GROBID (0 GROBID calls!).
+    const r13LitRepo = new InMemoryLiteratureRepository();
+    const oaPdfPath = path.join(root, 'oa.pdf');
+    const restrictedPdfPath = path.join(root, 'restricted.pdf');
+    await fs.writeFile(oaPdfPath, '%PDF-1.4 OA content', 'utf8');
+    await fs.writeFile(restrictedPdfPath, '%PDF-1.4 RESTRICTED content', 'utf8');
+    const r13Lit = await r13LitRepo.createLiterature({
+      id: 'lit_r13_grobid_guard',
+      title: 'GROBID Pre-Transfer Rights Guard Paper',
+      abstractText: 'Abstract',
+      keyContentDigest: null,
+      authors: ['Alice'],
+      year: 2025,
+      doiNormalized: null,
+      arxivId: null,
+      normalizedTitle: 'grobid pre-transfer rights guard paper',
+      titleAuthorsYearHash: 'hash_r13_grobid',
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const oaAsset = (await r13LitRepo.upsertContentAsset({
+      id: 'ast_r13_oa',
+      literatureId: r13Lit.id,
+      assetKind: 'raw_fulltext',
+      sourceKind: 'local_path',
+      localPath: oaPdfPath,
+      checksum: sha256Text('%PDF-1.4 OA content'),
+      mimeType: 'application/pdf',
+      byteSize: 19,
+      rightsClass: 'OA',
+      status: 'registered',
+      metadata: {},
+      createdAt: now,
+      updatedAt: now,
+    }, { advanceRegistrationSeq: true })).record;
+    // Researcher attaches a RESTRICTED PDF right after OA asset was cleared
+    await r13LitRepo.upsertContentAsset({
+      id: 'ast_r13_restricted',
+      literatureId: r13Lit.id,
+      assetKind: 'raw_fulltext',
+      sourceKind: 'local_path',
+      localPath: restrictedPdfPath,
+      checksum: sha256Text('%PDF-1.4 RESTRICTED content'),
+      mimeType: 'application/pdf',
+      byteSize: 27,
+      rightsClass: 'RESTRICTED',
+      status: 'registered',
+      metadata: {},
+      createdAt: now,
+      updatedAt: now,
+    }, { advanceRegistrationSeq: true });
+
+    let grobidParseCalls = 0;
+    const origGrobidParse = LiteratureGrobidFulltextParser.prototype.parse;
+    LiteratureGrobidFulltextParser.prototype.parse = async function () {
+      grobidParseCalls += 1;
+      throw new Error('GROBID must NOT be invoked for superseded or restricted asset');
+    };
+    try {
+      const r13Runtime = new LiteratureFlowArtifactRuntime(r13LitRepo, {
+        refreshPipelineState: async () => ({
+          id: 'ps_r13',
+          literatureId: r13Lit.id,
+          citationComplete: true,
+          abstractReady: true,
+          keyContentReady: false,
+          dedupStatus: 'unique',
+          updatedAt: now,
+        }),
+      });
+      // (a) Caller passes expectedAssetGeneration for OA asset -> rejected with FULLTEXT_SOURCE_SUPERSEDED before GROBID
+      const resSuperseded = await r13Runtime.ensureFulltextPreprocessed(r13Lit, {
+        expectedAssetGeneration: {
+          assetId: oaAsset.id,
+          registrationSeq: oaAsset.registrationSeq ?? null,
+          checksum: oaAsset.checksum,
+        },
+      });
+      assert.equal(resSuperseded.ready, false);
+      if (!resSuperseded.ready) {
+        assert.equal(resSuperseded.reasonCode, 'FULLTEXT_SOURCE_SUPERSEDED');
+      }
+      // (b) Direct call without expectedAssetGeneration -> rejected with RIGHTS_RESTRICTED before GROBID
+      const resRestricted = await r13Runtime.ensureFulltextPreprocessed(r13Lit);
+      assert.equal(resRestricted.ready, false);
+      if (!resRestricted.ready) {
+        assert.equal(resRestricted.reasonCode, 'RIGHTS_RESTRICTED');
+      }
+      assert.equal(grobidParseCalls, 0, 'GROBID must never be called when asset generation or rights fail');
+    } finally {
+      LiteratureGrobidFulltextParser.prototype.parse = origGrobidParse;
+    }
+
+    // 2. R13-P2-1 (InMemory): Late PDF replacement before upsertPipelineStageState blocks SUCCEEDED commit
+    const stageWrite = await r13LitRepo.upsertPipelineStageState(
+      {
+        id: 'st_r13_ft',
+        literatureId: r13Lit.id,
+        stageCode: 'FULLTEXT_PREPROCESSED',
+        status: 'SUCCEEDED',
+        lastRunId: 'run_r13_1',
+        detail: { source_asset_id: oaAsset.id },
+        updatedAt: now,
+      },
+      {
+        expectedContentAssetGeneration: {
+          assetId: oaAsset.id,
+          registrationSeq: oaAsset.registrationSeq ?? null,
+          checksum: oaAsset.checksum,
+        },
+      },
+    );
+    assert.equal(stageWrite.rejectedStaleGeneration, true);
+    assert.equal(stageWrite.record.status, 'BLOCKED');
+    assert.equal(stageWrite.record.detail.reason_code, 'FULLTEXT_SOURCE_SUPERSEDED');
+
+    // 3. R13-P2-2: Codex adapter throwing on abort preserves interrupted_recoverable + trace + partial text
+    //    (and interrupted_ambiguous when an ambiguous command exists on the run), and allows resume.
+    const abortRepo = new InMemoryPaperWorkspaceRepository();
+    const abortWs = await abortRepo.createWorkspace({
+      id: 'pw_r13_abort',
+      display_title: 'Abort Recovery Paper',
+      workspace_dir: path.join(root, 'ws-r13-abort'),
+      lineage_kind: 'topic_card',
+      title_card_id: null,
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const abortTh = await abortRepo.createThread({
+      id: 'pwt_r13_abort',
+      workspace_id: abortWs.id,
+      title: 'Thread 1',
+      provider: 'codex',
+      autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    let turnAttemptCount = 0;
+    let enteredAbortTurn!: () => void;
+    const abortTurnEntered = new Promise<void>((resolve) => { enteredAbortTurn = resolve; });
+    const abortBroker = new PaperWorkspaceBrokerService({
+      workspaceRepo: abortRepo,
+      projectionService: new PaperWorkspaceProjectionService({ workspaceRepo: abortRepo }),
+      adapterRegistry: new OperatorAdapterRegistry([{
+        provider: 'codex',
+        runTurn: async (ctx) => {
+          turnAttemptCount += 1;
+          if (turnAttemptCount === 1) {
+            await ctx.emitTrace({
+              id: 'tr_r13_1',
+              label: '证据来源复核（6 段正文绑定）',
+              status: 'completed',
+              detail: '已保存',
+              recorded_at: now,
+            });
+            await ctx.emitTextDelta('已核对证据来源，准备比较候选方向…');
+            enteredAbortTurn();
+            await new Promise<void>((_, reject) => {
+              ctx.signal.addEventListener('abort', () => reject(new Error('Codex aborted by Stop')), { once: true });
+            });
+          }
+          return {
+            assistant_markdown: '已从保存点继续完成候选比较。',
+            orchestrator_trace: [],
+            provider_thread_id: 'pt_r13_resume',
+            provider_turn_id: 'pturn_r13_resume',
+            pending_proposal_id: null,
+            waiting_human: false,
+          };
+        },
+        interruptTurn: async () => {},
+      }]),
+    });
+    const firstAbortTurn = abortBroker.startTurn(
+      abortWs.id,
+      abortTh.id,
+      { content_markdown: '开始比较候选问题', provider: 'codex', autonomy_mode: 'stop_at_human_gates' },
+      { originChannel: 'desktop_privileged' },
+    );
+    await abortTurnEntered;
+    const stopRes = await abortBroker.interruptThread(abortWs.id, abortTh.id, { originChannel: 'desktop_privileged' });
+    assert.equal(stopRes.stop_confirmed, true);
+    await assert.rejects(() => firstAbortTurn, /Codex aborted by Stop/);
+    const abortSnap = await abortRepo.getThreadSnapshotConsistent(abortWs.id, abortTh.id);
+    assert.equal(abortSnap?.thread.thread_status, 'interrupted_recoverable');
+    assert.equal(abortSnap?.active_run?.run_status, 'interrupted_recoverable');
+    assert.equal(abortSnap?.active_run?.orchestrator_trace.length, 1);
+    assert.equal(abortSnap?.active_run?.partial_assistant_text, '已核对证据来源，准备比较候选方向…');
+    // Starting a follow-up resume turn immediately succeeds and transitions back to completed/idle!
+    const resumed = await abortBroker.startTurn(
+      abortWs.id,
+      abortTh.id,
+      { content_markdown: '继续上一轮', provider: 'codex', autonomy_mode: 'stop_at_human_gates' },
+      { originChannel: 'desktop_privileged' },
+    );
+    assert.equal(resumed.run.run_status, 'completed');
+
+    // 4. R13-P2-4: Older workflow run's N8/N9 value assessments do NOT overwrite adopted run's pending N7 gate
+    const n7ScopeRepo = new InMemoryPaperWorkspaceRepository();
+    const n7ScopeWs = await n7ScopeRepo.createWorkspace({
+      id: 'pw_r13_n7_scope',
+      display_title: 'Scoped N7-N9 Paper',
+      workspace_dir: path.join(root, 'ws-r13-n7'),
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r13_n7',
+      adopted_waiting_workflow_run_id: 'wf_new_waiting_n7',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const n7ProjSvc = new PaperWorkspaceProjectionService({
+      workspaceRepo: n7ScopeRepo,
+      v1bQuestionRepo: {
+        listCandidateSetsByTitleCardId: async () => [],
+        findTopicQuestionContractById: async (id: string) =>
+          id === 'tqc_new_n7'
+            ? { topic_question_contract_id: id, created_by_workflow_run_id: 'wf_new_waiting_n7' }
+            : null,
+      } as never,
+      checkpointRepo: {
+        listCheckpointsByTitleCardId: async () => [{
+          research_checkpoint_id: 'rc_r13_n7',
+          checkpoint_key: 'ck_r13_n7',
+          current_checkpoint_key: 'tc_r13_n7:question_contract',
+          workspace_id: null,
+          title_card_id: 'tc_r13_n7',
+          checkpoint_kind: 'question_contract',
+          contract_version: 'v1',
+          provenance_class: 'native',
+          policy_version_id: 'topic-selection-question-contract@v2',
+          target_ref: { ref_type: 'topic_question_contract', ref_id: 'tqc_new_n7', title_card_id: 'tc_r13_n7' },
+          target_snapshot_hash: sha256Text('tqc_new_n7'),
+          packet_hash: sha256Text('tqc_new_n7'),
+          input_snapshot_id: 'in_r13_n7',
+          source_refs: [],
+          allowed_actions: ['advance', 'loopback', 'hold', 'reject'],
+          required_action_refs: [],
+          decision_authority_ref: null,
+          status: 'pending',
+          supersedes_checkpoint_id: null,
+          superseded_by_checkpoint_id: null,
+          created_at: now,
+          updated_at: now,
+          decided_at: null,
+          superseded_at: null,
+        }],
+        findDecisionByCheckpointId: async () => null,
+      } as never,
+      v1bValueRepo: {
+        listAssessmentsByTitleCardId: async () => [{
+          topic_value_assessment_id: 'tva_old_run',
+          title_card_id: 'tc_r13_n7',
+          topic_question_contract_id: 'tqc_old_run',
+          workflow_run_id: 'wf_old_completed_n8',
+        }],
+        listDispositionDecisionsByTitleCardId: async () => [{
+          value_disposition_decision_id: 'vdd_old_run',
+          title_card_id: 'tc_r13_n7',
+          topic_question_contract_id: 'tqc_old_run',
+          workflow_run_id: 'wf_old_completed_n8',
+        }],
+      } as never,
+    });
+    const n7Proj = await n7ProjSvc.projectWorkspace(n7ScopeWs);
+    const leafOf = (key: string) =>
+      n7Proj.phases.flatMap((p) => p.steps).flatMap((s) => s.leaves).find((l) => l.key === key)?.status;
+    assert.equal(n7Proj.active_gate.gate_kind, 'n7_question_contract');
+    assert.equal(leafOf('ts_n7_contract_gate'), 'waiting_human', 'Pending N7 gate must not be overwritten by older run N8');
+    assert.equal(leafOf('ts_n8_value_assessment'), 'todo', 'Older run N8 must not mark selected run N8 done');
+    assert.equal(leafOf('ts_n9_value_disposition'), 'todo', 'Older run N9 must not mark selected run N9 done');
+
+    // 5. R13-P2-6: POST /literature/resolve-identifier resolves bare DOI & arXiv safely (zero SSRF)
+    let fetchCalls = 0;
+    const mockIdFetch = (async (input: string | URL | Request) => {
+      fetchCalls += 1;
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('export.arxiv.org/api/query')) {
+        return new Response(
+          `<feed><entry><title>Compositional Multi-Hop Retrieval</title><published>2025-05-01T00:00:00Z</published><summary>An arXiv abstract for Quick Add.</summary><author><name>Alice Zhang</name></author><author><name>Bob Liu</name></author></entry></feed>`,
+          { status: 200, headers: { 'content-type': 'application/atom+xml' } },
+        );
+      }
+      if (url.includes('api.crossref.org/works/')) {
+        return new Response(
+          JSON.stringify({
+            message: {
+              title: ['Verified DOI Paper Title'],
+              author: [{ given: 'Carol', family: 'Wu' }],
+              published: { 'date-parts': [[2024, 9, 1]] },
+              abstract: '<jats:p>Crossref JATS abstract.</jats:p>',
+            },
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      throw new Error(`Unexpected outbound URL: ${url}`);
+    }) as typeof fetch;
+    const r13App = buildApp({
+      backgroundWorkEnabled: false,
+      loopbackSecurityGuardEnabled: true,
+      loopbackBoundPort: 3000,
+      runtimeDir: path.join(root, 'r13-app-runtime'),
+      literatureIdentifierFetchImpl: mockIdFetch,
+    });
+    const r13Ctrl = getBackendAppControl(r13App);
+    const r13Hdr = {
+      host: '127.0.0.1:3000',
+      [DESKTOP_PRIVILEGED_TOKEN_HEADER]: r13Ctrl.privilegedAuth.getToken(),
+    };
+    try {
+      // Unauthenticated browser fallback cannot invoke POST /literature/resolve-identifier
+      const unauthResolve = await r13App.inject({
+        method: 'POST',
+        url: '/literature/resolve-identifier',
+        headers: { host: '127.0.0.1:3000', origin: 'http://127.0.0.1:5173' },
+        payload: { identifier: '2405.01234' },
+      });
+      assert.equal(unauthResolve.statusCode, 403);
+
+      // Bare arXiv ID resolves cleanly
+      const arxivRes = await r13App.inject({
+        method: 'POST',
+        url: '/literature/resolve-identifier',
+        headers: r13Hdr,
+        payload: { identifier: '2405.01234' },
+      });
+      assert.equal(arxivRes.statusCode, 200, arxivRes.body);
+      assert.equal(arxivRes.json().resolved, true);
+      assert.equal(arxivRes.json().item.provider, 'arxiv');
+      assert.equal(arxivRes.json().item.title, 'Compositional Multi-Hop Retrieval');
+      assert.deepEqual(arxivRes.json().item.authors, ['Alice Zhang', 'Bob Liu']);
+      assert.equal(arxivRes.json().item.year, 2025);
+      assert.equal(arxivRes.json().item.arxiv_id, '2405.01234');
+
+      // Bare DOI resolves cleanly
+      const doiRes = await r13App.inject({
+        method: 'POST',
+        url: '/literature/resolve-identifier',
+        headers: r13Hdr,
+        payload: { identifier: '10.1145/1234567.8901234' },
+      });
+      assert.equal(doiRes.statusCode, 200, doiRes.body);
+      assert.equal(doiRes.json().resolved, true);
+      assert.equal(doiRes.json().item.provider, 'crossref');
+      assert.equal(doiRes.json().item.title, 'Verified DOI Paper Title');
+      assert.deepEqual(doiRes.json().item.authors, ['Carol Wu']);
+      assert.equal(doiRes.json().item.year, 2024);
+      assert.equal(doiRes.json().item.abstract, 'Crossref JATS abstract.');
+
+      // Arbitrary internal URL is NOT fetched (zero SSRF) and returns UNSUPPORTED_IDENTIFIER
+      const callsBefore = fetchCalls;
+      const ssrfRes = await r13App.inject({
+        method: 'POST',
+        url: '/literature/resolve-identifier',
+        headers: r13Hdr,
+        payload: { identifier: 'http://169.254.169.254/latest/meta-data/' },
+      });
+      assert.equal(ssrfRes.statusCode, 200);
+      assert.equal(ssrfRes.json().resolved, false);
+      assert.equal(ssrfRes.json().reason_code, 'UNSUPPORTED_IDENTIFIER');
+      assert.equal(fetchCalls, callsBefore, 'Non-DOI/arXiv URLs must NEVER trigger outbound fetch');
+    } finally {
+      await r13App.close();
+    }
   });
 });

@@ -44,7 +44,9 @@ import type {
   ListLiteratureClustersFilter,
   PaperLiteratureLinkRecord,
   TopicLiteratureScopeRecord,
+  UpsertPipelineStageStateOptions,
 } from './literature-repository.js';
+import { selectAuthoritativeRawFulltextAssetFromList } from '../services/literature-flow/literature-flow-artifact-runtime.js';
 
 export class InMemoryLiteratureRepository implements LiteratureRepository {
   private readonly literatures = new Map<string, LiteratureRecord>();
@@ -798,25 +800,66 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
 
   async upsertPipelineStageState(
     record: LiteraturePipelineStageStateRecord,
-  ): Promise<{ record: LiteraturePipelineStageStateRecord; created: boolean }> {
-    const key = this.pipelineStageKey(record.literatureId, record.stageCode);
+    options?: UpsertPipelineStageStateOptions,
+  ): Promise<{
+    record: LiteraturePipelineStageStateRecord;
+    created: boolean;
+    rejectedStaleGeneration?: boolean;
+  }> {
+    let effectiveRecord = record;
+    let rejectedStaleGeneration = false;
+    const expectedGen = options?.expectedContentAssetGeneration;
+    if (expectedGen && record.status === 'SUCCEEDED') {
+      const assets = await this.listContentAssetsByLiteratureId(record.literatureId);
+      const live = selectAuthoritativeRawFulltextAssetFromList(assets);
+      const matchesLive =
+        live.ok
+        && live.asset.id === expectedGen.assetId
+        && (live.asset.registrationSeq ?? null) === expectedGen.registrationSeq
+        && live.asset.checksum === expectedGen.checksum;
+      if (!matchesLive) {
+        rejectedStaleGeneration = true;
+        effectiveRecord = {
+          ...record,
+          status: 'BLOCKED',
+          detail: {
+            stage_code: record.stageCode,
+            reason_code: 'FULLTEXT_SOURCE_SUPERSEDED',
+            reason_message:
+              'A newer raw fulltext asset was registered before stage completion; rerun FULLTEXT_PREPROCESSED for the active PDF.',
+            superseded_asset_id: expectedGen.assetId,
+            active_asset_id: live.ok ? live.asset.id : null,
+          },
+        };
+      }
+    }
+
+    const key = this.pipelineStageKey(effectiveRecord.literatureId, effectiveRecord.stageCode);
     const existing = this.pipelineStageStates.get(key);
     if (existing) {
       const next: LiteraturePipelineStageStateRecord = {
         ...existing,
-        status: record.status,
-        lastRunId: record.lastRunId,
-        detail: record.detail,
-        updatedAt: record.updatedAt,
+        status: effectiveRecord.status,
+        lastRunId: effectiveRecord.lastRunId,
+        detail: effectiveRecord.detail,
+        updatedAt: effectiveRecord.updatedAt,
       };
       this.pipelineStageStates.set(key, next);
-      return { record: next, created: false };
+      return {
+        record: next,
+        created: false,
+        ...(rejectedStaleGeneration ? { rejectedStaleGeneration: true } : {}),
+      };
     }
 
-    this.pipelineStageStates.set(key, record);
-    const ids = this.pipelineStageIdsByLiterature.get(record.literatureId) ?? [];
-    this.pipelineStageIdsByLiterature.set(record.literatureId, [...ids, key]);
-    return { record, created: true };
+    this.pipelineStageStates.set(key, effectiveRecord);
+    const ids = this.pipelineStageIdsByLiterature.get(effectiveRecord.literatureId) ?? [];
+    this.pipelineStageIdsByLiterature.set(effectiveRecord.literatureId, [...ids, key]);
+    return {
+      record: effectiveRecord,
+      created: true,
+      ...(rejectedStaleGeneration ? { rejectedStaleGeneration: true } : {}),
+    };
   }
 
   async listPipelineStageStatesByLiteratureId(literatureId: string): Promise<LiteraturePipelineStageStateRecord[]> {

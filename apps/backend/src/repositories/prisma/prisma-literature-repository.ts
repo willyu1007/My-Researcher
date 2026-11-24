@@ -44,6 +44,7 @@ import type {
   LiteratureSourceRecord,
   PaperLiteratureLinkRecord,
   TopicLiteratureScopeRecord,
+  UpsertPipelineStageStateOptions,
 } from '../literature-repository.js';
 import { PrismaLiteratureBatchStore } from './literature/prisma-literature-batch-store.js';
 import { PrismaLiteratureClusterStore } from './literature/prisma-literature-cluster-store.js';
@@ -314,8 +315,13 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
 
   async upsertPipelineStageState(
     record: LiteraturePipelineStageStateRecord,
-  ): Promise<{ record: LiteraturePipelineStageStateRecord; created: boolean }> {
-    return this.pipelineStore.upsertPipelineStageState(record);
+    options?: UpsertPipelineStageStateOptions,
+  ): Promise<{
+    record: LiteraturePipelineStageStateRecord;
+    created: boolean;
+    rejectedStaleGeneration?: boolean;
+  }> {
+    return this.pipelineStore.upsertPipelineStageState(record, options);
   }
 
   async listPipelineStageStatesByLiteratureId(literatureId: string): Promise<LiteraturePipelineStageStateRecord[]> {

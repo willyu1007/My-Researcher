@@ -5,6 +5,7 @@ import {
   readUnprotectedFile,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { AppError } from '../../errors/app-error.js';
+import type { RightsClass } from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
 import type {
   LiteratureContentAssetRecord,
   LiteratureEmbeddingChunkRecord,
@@ -258,7 +259,22 @@ export class LiteratureFlowArtifactRuntime {
     return selectAuthoritativeRawFulltextAssetFromList(assets);
   }
 
-  async ensureFulltextPreprocessed(literature: LiteratureRecord): Promise<FulltextPreprocessingResult> {
+  async ensureFulltextPreprocessed(
+    literature: LiteratureRecord,
+    options?: {
+      expectedAssetGeneration?: {
+        assetId: string;
+        registrationSeq: string | null;
+        checksum: string;
+      };
+      rightsCheck?: (
+        recordRightsClass: RightsClass,
+        assetRightsClass: RightsClass,
+      ) =>
+        | { ok: true }
+        | { ok: false; reasonCode: 'RIGHTS_RESTRICTED' | 'USER_AUTH_DISABLED'; reasonMessage: string };
+    },
+  ): Promise<FulltextPreprocessingResult> {
     const selected = await this.selectAuthoritativeRawFulltextAsset(literature.id);
     if (!selected.ok) {
       return {
@@ -269,6 +285,70 @@ export class LiteratureFlowArtifactRuntime {
       };
     }
     const sourceAsset = selected.asset;
+    // R13-P1-1: Verify the selected PDF asset still matches the exact generation cleared by the
+    // caller AND re-enforce effective rights on BOTH the literature record and this exact asset
+    // BEFORE reading bytes from disk or transferring the PDF to GROBID.
+    const expectedFromCaller = options?.expectedAssetGeneration;
+    if (
+      expectedFromCaller
+      && (sourceAsset.id !== expectedFromCaller.assetId
+        || (sourceAsset.registrationSeq ?? null) !== expectedFromCaller.registrationSeq
+        || sourceAsset.checksum !== expectedFromCaller.checksum)
+    ) {
+      return {
+        ready: false,
+        reasonCode: 'FULLTEXT_SOURCE_SUPERSEDED',
+        reasonMessage:
+          'A newer raw fulltext asset was registered before preprocessing started; rerun FULLTEXT_PREPROCESSED for the active PDF.',
+        diagnostics: [{
+          code: 'FULLTEXT_SOURCE_SUPERSEDED',
+          severity: 'warning',
+          source_asset_id: sourceAsset.id,
+          expected_asset_id: expectedFromCaller.assetId,
+        }],
+      };
+    }
+    const defaultRightsCheck = (
+      recordRights: RightsClass,
+      assetRights: RightsClass,
+    ): { ok: true } | { ok: false; reasonCode: 'RIGHTS_RESTRICTED' | 'USER_AUTH_DISABLED'; reasonMessage: string } => {
+      if (recordRights === 'RESTRICTED' || assetRights === 'RESTRICTED') {
+        return {
+          ok: false,
+          reasonCode: 'RIGHTS_RESTRICTED',
+          reasonMessage: '当前文献版权受限（RESTRICTED），不支持深度全文处理。',
+        };
+      }
+      const raw = (process.env.LITERATURE_USER_AUTH_CONTENT_PROCESSING_ENABLED ?? 'false').trim().toLowerCase();
+      const userAuthEnabled = raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on';
+      if ((recordRights === 'USER_AUTH' || assetRights === 'USER_AUTH') && !userAuthEnabled) {
+        return {
+          ok: false,
+          reasonCode: 'USER_AUTH_DISABLED',
+          reasonMessage: 'USER_AUTH 文献深度内容处理默认关闭，需显式开启后端配置后执行。',
+        };
+      }
+      return { ok: true };
+    };
+    const rightsGate = (options?.rightsCheck ?? defaultRightsCheck)(
+      literature.rightsClass,
+      sourceAsset.rightsClass,
+    );
+    if (!rightsGate.ok) {
+      return {
+        ready: false,
+        reasonCode: rightsGate.reasonCode,
+        reasonMessage: rightsGate.reasonMessage,
+        diagnostics: [{
+          code: rightsGate.reasonCode,
+          severity: 'blocker',
+          source_asset_id: sourceAsset.id,
+          record_rights_class: literature.rightsClass,
+          asset_rights_class: sourceAsset.rightsClass,
+        }],
+      };
+    }
+
     const expectedGeneration = {
       registrationSeq: sourceAsset.registrationSeq ?? null,
       checksum: sourceAsset.checksum,

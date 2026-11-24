@@ -6,6 +6,7 @@ import {
   nativeTheme,
   protocol,
   safeStorage,
+  shell,
   type IpcMainInvokeEvent,
   type OpenDialogOptions,
 } from 'electron';
@@ -430,8 +431,20 @@ function createWindow(): BrowserWindow {
     },
   });
 
-  // Enforce top-frame navigation, popup, and webview lockdown to app-renderer://bundle/
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  // Enforce top-frame navigation, popup, and webview lockdown to app-renderer://bundle/.
+  // R13-P2-5: Keep app-window popups denied, while opening validated external http(s) links
+  // (such as retained literature source links using target="_blank") in the system browser.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        void shell.openExternal(parsed.toString());
+      }
+    } catch {
+      // Ignore malformed or non-HTTP(S) URLs
+    }
+    return { action: 'deny' };
+  });
   window.webContents.on('will-navigate', (navEvent, navUrl) => {
     if (!isAllowedRendererUrl(navUrl)) {
       navEvent.preventDefault();

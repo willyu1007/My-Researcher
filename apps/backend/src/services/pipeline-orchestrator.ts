@@ -15,6 +15,11 @@ type StageExecutionResult = {
   outputRef?: Record<string, unknown>;
   errorCode?: string | null;
   errorMessage?: string | null;
+  expectedContentAssetGeneration?: {
+    assetId: string;
+    registrationSeq: string | null;
+    checksum: string;
+  };
 };
 
 type StageExecutionContext = {
@@ -218,31 +223,51 @@ export class PipelineOrchestrator {
       }
 
       const stageFinishedAt = new Date().toISOString();
+      // R13-P2-1: Commit FULLTEXT_PREPROCESSED stage state under the same per-literature lock as
+      // PDF registration so a late replacement PDF prevents a stale SUCCEEDED commit and stops
+      // dependent stages in this run from consuming the superseded PDF.
+      const stageWrite = await this.repository.upsertPipelineStageState(
+        {
+          id: crypto.randomUUID(),
+          literatureId: running.literatureId,
+          stageCode,
+          status: result.status,
+          lastRunId: running.id,
+          detail: result.detail ?? {},
+          updatedAt: stageFinishedAt,
+        },
+        result.expectedContentAssetGeneration
+          ? { expectedContentAssetGeneration: result.expectedContentAssetGeneration }
+          : undefined,
+      );
+
+      const effectiveStatus = stageWrite.rejectedStaleGeneration ? 'BLOCKED' : result.status;
+      const effectiveErrorCode = stageWrite.rejectedStaleGeneration
+        ? 'FULLTEXT_SOURCE_SUPERSEDED'
+        : (result.errorCode ?? null);
+      const effectiveErrorMessage = stageWrite.rejectedStaleGeneration
+        ? 'A newer raw fulltext asset was registered before stage completion; rerun FULLTEXT_PREPROCESSED for the active PDF.'
+        : (result.errorMessage ?? null);
+
       await this.repository.updatePipelineRunStep(stepId, {
-        status: result.status,
+        status: effectiveStatus,
         inputRef: result.inputRef ?? {},
-        outputRef: result.outputRef ?? {},
-        errorCode: result.errorCode ?? null,
-        errorMessage: result.errorMessage ?? null,
+        outputRef: stageWrite.rejectedStaleGeneration ? {} : (result.outputRef ?? {}),
+        errorCode: effectiveErrorCode,
+        errorMessage: effectiveErrorMessage,
         finishedAt: stageFinishedAt,
       });
 
-      await this.repository.upsertPipelineStageState({
-        id: crypto.randomUUID(),
-        literatureId: running.literatureId,
-        stageCode,
-        status: result.status,
-        lastRunId: running.id,
-        detail: result.detail ?? {},
-        updatedAt: stageFinishedAt,
-      });
-
-      terminalStatuses.push(result.status);
-      if (!firstFailure && (result.status === 'FAILED' || result.status === 'BLOCKED')) {
+      terminalStatuses.push(effectiveStatus);
+      if (!firstFailure && (effectiveStatus === 'FAILED' || effectiveStatus === 'BLOCKED')) {
         firstFailure = {
-          code: result.errorCode ?? 'CONTENT_PROCESSING_STAGE_FAILED',
-          message: result.errorMessage ?? `Stage ${stageCode} failed.`,
+          code: effectiveErrorCode ?? 'CONTENT_PROCESSING_STAGE_FAILED',
+          message: effectiveErrorMessage ?? `Stage ${stageCode} failed.`,
         };
+      }
+      if (stageWrite.rejectedStaleGeneration) {
+        // Stop dependent stages immediately rather than consuming the superseded fulltext.
+        break;
       }
     }
 

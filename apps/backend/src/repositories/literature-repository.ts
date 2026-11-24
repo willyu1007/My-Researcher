@@ -575,6 +575,14 @@ export type UpsertContentAssetOptions = {
   expectedGeneration?: LiteratureContentAssetExpectedGeneration;
 };
 
+export type UpsertPipelineStageStateOptions = {
+  expectedContentAssetGeneration?: {
+    assetId: string;
+    registrationSeq: string | null;
+    checksum: string;
+  };
+};
+
 export type UpsertFulltextExtractionBundleOptions = {
   expectedGeneration?: LiteratureContentAssetExpectedGeneration;
 };
@@ -730,7 +738,12 @@ export interface LiteratureRepository {
 
   upsertPipelineStageState(
     record: LiteraturePipelineStageStateRecord,
-  ): Promise<{ record: LiteraturePipelineStageStateRecord; created: boolean }>;
+    options?: UpsertPipelineStageStateOptions,
+  ): Promise<{
+    record: LiteraturePipelineStageStateRecord;
+    created: boolean;
+    rejectedStaleGeneration?: boolean;
+  }>;
   listPipelineStageStatesByLiteratureId(literatureId: string): Promise<LiteraturePipelineStageStateRecord[]>;
   listPipelineStageStatesByLiteratureIds(literatureIds: string[]): Promise<LiteraturePipelineStageStateRecord[]>;
 

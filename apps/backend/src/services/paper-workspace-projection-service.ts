@@ -818,12 +818,74 @@ export class PaperWorkspaceProjectionService {
       }
 
       // Step 5: 价值与可行性 (2 leaves)
-      if (valueAssessments.length > 0) {
+      // R13-P2-4: Derive N7–N9 progress strictly from the selected workflow run's admitted
+      // artifacts / matching contract so an older run's N8/N9 records never overwrite a newer
+      // run's pending N7 checkpoint gate with 'done'.
+      const selectedWorkflowRunId =
+        adoptedRunId
+        ?? (qCheckpoint && qCheckpoint.status === 'pending' && qCheckpointOwnerRunId
+          ? qCheckpointOwnerRunId
+          : !waitingRunsAmbiguous && waitingV1bRunIds.size === 1
+            ? [...waitingV1bRunIds][0]!
+            : null);
+      const selectedContractId =
+        qCheckpoint && qCheckpointMatchesAdoptedRun ? (qCheckpoint.target_ref?.ref_id ?? null) : null;
+      const n7GateIsPending =
+        activeGate.gate_kind === 'n7_question_contract'
+        || Boolean(qCheckpoint && qCheckpointMatchesAdoptedRun && qCheckpoint.status === 'pending');
+
+      let runAdmittedN8 = false;
+      let runAdmittedN9 = false;
+      if (selectedWorkflowRunId && this.deps.v1bRunCoordinator) {
+        const selectedRunState = await this.deps.v1bRunCoordinator
+          .getRunState(selectedWorkflowRunId)
+          .catch(() => null);
+        if (selectedRunState?.nodes) {
+          const n8Node = selectedRunState.nodes.find(
+            (n) => n.node_id === 'topic-selection.v1b.assess-value-and-feasibility.v1',
+          );
+          const n9Node = selectedRunState.nodes.find(
+            (n) => n.node_id === 'topic-selection.v1b.decide-value-disposition.v1',
+          );
+          runAdmittedN8 = Boolean(n8Node?.latest_admitted);
+          runAdmittedN9 = Boolean(n9Node?.latest_admitted);
+        }
+      }
+      const scopedValueAssessments = selectedWorkflowRunId
+        ? valueAssessments.filter((assessment) =>
+            assessment.workflow_run_id
+              ? assessment.workflow_run_id === selectedWorkflowRunId
+              : selectedContractId
+                ? assessment.topic_question_contract_id === selectedContractId
+                : false,
+          )
+        : selectedContractId && n7GateIsPending
+          ? valueAssessments.filter(
+              (assessment) => assessment.topic_question_contract_id === selectedContractId,
+            )
+          : valueAssessments;
+      const scopedValueDispositions = selectedWorkflowRunId
+        ? valueDispositions.filter((disposition) =>
+            disposition.workflow_run_id
+              ? disposition.workflow_run_id === selectedWorkflowRunId
+              : selectedContractId
+                ? disposition.topic_question_contract_id === selectedContractId
+                : false,
+          )
+        : selectedContractId && n7GateIsPending
+          ? valueDispositions.filter(
+              (disposition) => disposition.topic_question_contract_id === selectedContractId,
+            )
+          : valueDispositions;
+
+      if (runAdmittedN8 || scopedValueAssessments.length > 0) {
         setLeaf('ts_n8_value_assessment', 'done');
         setLeaf('ts_n7_contract_materialize', 'done');
-        setLeaf('ts_n7_contract_gate', 'done');
+        if (!n7GateIsPending) {
+          setLeaf('ts_n7_contract_gate', 'done');
+        }
       }
-      if (valueDispositions.length > 0) {
+      if (runAdmittedN9 || scopedValueDispositions.length > 0) {
         setLeaf('ts_n9_value_disposition', 'done');
       }
       // R8-P1-3: Surface the N9 -> N7 human refinement gate whenever the active/adopted run is

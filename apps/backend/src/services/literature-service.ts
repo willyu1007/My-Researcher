@@ -34,6 +34,8 @@ import type {
   PaperCitationStatus,
   RegisterLiteratureContentAssetRequest,
   RegisterLiteratureContentAssetResponse,
+  ResolveLiteratureIdentifierRequest,
+  ResolveLiteratureIdentifierResponse,
   RightsClass,
   SyncPaperLiteratureFromTopicRequest,
   SyncPaperLiteratureFromTopicResponse,
@@ -107,6 +109,7 @@ type LiteratureServiceDependencies = {
   evidenceActivationService?: LiteratureEvidenceActivationService;
   literatureAcquisitionSettingsService?: Pick<LiteratureAcquisitionSettingsService, 'resolveDownloaderOptions'>;
   llmGateway?: BackendLlmGateway;
+  identifierFetchImpl?: typeof fetch;
 };
 
 const DEFAULT_DOWNLOAD_MAX_BYTES = 100 * 1024 * 1024;
@@ -137,12 +140,234 @@ export class LiteratureService {
         this.evidenceActivationService,
       );
     this.literatureAcquisitionSettingsService = dependencies.literatureAcquisitionSettingsService;
+    this.identifierFetchImpl = dependencies.identifierFetchImpl ?? fetch;
   }
 
   private readonly evidenceActivationService: LiteratureEvidenceActivationService;
   private readonly literatureFlowService: LiteratureFlowService;
   private readonly literatureRetrievalService: LiteratureRetrievalService;
   private readonly literatureAcquisitionSettingsService?: Pick<LiteratureAcquisitionSettingsService, 'resolveDownloaderOptions'>;
+  private readonly identifierFetchImpl: typeof fetch;
+
+  /**
+   * R13-P2-6: Resolves a bare DOI or arXiv identifier (or canonical DOI/arXiv URL) into editable
+   * citation metadata via Crossref / arXiv APIs with strict identifier allowlisting (zero arbitrary URL fetch).
+   */
+  async resolveIdentifierMetadata(
+    input: ResolveLiteratureIdentifierRequest,
+  ): Promise<ResolveLiteratureIdentifierResponse> {
+    const raw = input.identifier.trim();
+    if (!raw) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'identifier cannot be empty.');
+    }
+
+    const arxivUrlMatch = raw.match(/arxiv\.org\/(?:abs|pdf)\/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)(?:\.pdf)?/i);
+    const bareArxivMatch = !arxivUrlMatch
+      ? raw.match(/^(?:arxiv:\s*)?([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)$/i)
+      : null;
+    const doiUrlMatch = raw.match(/^https?:\/\/(?:dx\.)?doi\.org\/(10\.\d{4,9}\/\S+)$/i);
+    const bareDoiMatch = !doiUrlMatch
+      ? raw.match(/^(?:doi:\s*)?(10\.\d{4,9}\/\S+)$/i)
+      : null;
+
+    const arxivId = (arxivUrlMatch?.[1] ?? bareArxivMatch?.[1] ?? '').trim() || undefined;
+    const doi = (doiUrlMatch?.[1] ?? bareDoiMatch?.[1] ?? '').trim().replace(/[.,;]+$/, '') || undefined;
+
+    const decodeXmlEntities = (value: string): string =>
+      value
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&apos;/g, "'");
+
+    if (arxivId) {
+      const sourceUrl = `https://arxiv.org/abs/${arxivId}`;
+      try {
+        const response = await this.identifierFetchImpl(
+          `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId)}`,
+          {
+            headers: { Accept: 'application/atom+xml' },
+            signal: AbortSignal.timeout(8_000),
+          },
+        );
+        if (!response.ok) {
+          return {
+            resolved: false,
+            reason_code: 'IDENTIFIER_LOOKUP_FAILED',
+            reason_message: `arXiv 查询返回状态 ${response.status}，请手动补充题录信息。`,
+            provider: 'arxiv',
+            normalized_identifier: arxivId,
+            source_url: sourceUrl,
+            arxiv_id: arxivId,
+          };
+        }
+        const xml = await response.text();
+        const entryMatch = xml.match(/<entry>([\s\S]*?)<\/entry>/i);
+        const entryXml = entryMatch?.[1] ?? '';
+        const titleRaw = entryXml.match(/<title>([\s\S]*?)<\/title>/i)?.[1] ?? '';
+        const title = decodeXmlEntities(titleRaw).replace(/\s+/g, ' ').trim();
+        if (!entryXml || !title || /^error$/i.test(title)) {
+          return {
+            resolved: false,
+            reason_code: 'IDENTIFIER_NOT_FOUND',
+            reason_message: `未在 arXiv 找到编号 ${arxivId} 的题录，请手动填写标题与作者。`,
+            provider: 'arxiv',
+            normalized_identifier: arxivId,
+            source_url: sourceUrl,
+            arxiv_id: arxivId,
+          };
+        }
+        const authors = [...entryXml.matchAll(/<author>[\s\S]*?<name>([\s\S]*?)<\/name>[\s\S]*?<\/author>/gi)]
+          .map((m) => decodeXmlEntities(m[1] ?? '').replace(/\s+/g, ' ').trim())
+          .filter(Boolean);
+        const publishedYearStr = entryXml.match(/<published>(\d{4})-/i)?.[1];
+        const parsedYear = publishedYearStr ? Number(publishedYearStr) : null;
+        const year =
+          parsedYear !== null && Number.isInteger(parsedYear) && parsedYear >= 1900 && parsedYear <= 2100
+            ? parsedYear
+            : null;
+        const summaryRaw = entryXml.match(/<summary>([\s\S]*?)<\/summary>/i)?.[1] ?? '';
+        const abstract = decodeXmlEntities(summaryRaw).replace(/\s+/g, ' ').trim() || undefined;
+        const arxivDoiRaw = entryXml.match(/<arxiv:doi[^>]*>([\s\S]*?)<\/arxiv:doi>/i)?.[1]?.trim();
+        return {
+          resolved: true,
+          item: {
+            provider: 'arxiv',
+            external_id: arxivId,
+            title,
+            authors,
+            year,
+            arxiv_id: arxivId,
+            ...(arxivDoiRaw ? { doi: arxivDoiRaw } : {}),
+            source_url: sourceUrl,
+            ...(abstract ? { abstract } : {}),
+          },
+        };
+      } catch (err) {
+        return {
+          resolved: false,
+          reason_code: 'IDENTIFIER_LOOKUP_FAILED',
+          reason_message: `无法连接 arXiv 解析 ${arxivId}（${err instanceof Error ? err.message : String(err)}），请手动补充题录。`,
+          provider: 'arxiv',
+          normalized_identifier: arxivId,
+          source_url: sourceUrl,
+          arxiv_id: arxivId,
+        };
+      }
+    }
+
+    if (doi) {
+      const sourceUrl = `https://doi.org/${doi}`;
+      try {
+        const response = await this.identifierFetchImpl(
+          `https://api.crossref.org/works/${encodeURIComponent(doi)}`,
+          {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(8_000),
+          },
+        );
+        if (response.status === 404) {
+          return {
+            resolved: false,
+            reason_code: 'IDENTIFIER_NOT_FOUND',
+            reason_message: `未在 Crossref 找到 DOI ${doi}，请手动填写标题与作者。`,
+            provider: 'crossref',
+            normalized_identifier: doi,
+            source_url: sourceUrl,
+            doi,
+          };
+        }
+        if (!response.ok) {
+          return {
+            resolved: false,
+            reason_code: 'IDENTIFIER_LOOKUP_FAILED',
+            reason_message: `Crossref 查询返回状态 ${response.status}，请手动补充题录信息。`,
+            provider: 'crossref',
+            normalized_identifier: doi,
+            source_url: sourceUrl,
+            doi,
+          };
+        }
+        const payload = (await response.json()) as {
+          message?: {
+            title?: string[];
+            author?: Array<{ given?: string; family?: string; name?: string }>;
+            published?: { 'date-parts'?: number[][] };
+            'published-print'?: { 'date-parts'?: number[][] };
+            'published-online'?: { 'date-parts'?: number[][] };
+            issued?: { 'date-parts'?: number[][] };
+            abstract?: string;
+            URL?: string;
+          };
+        };
+        const msg = payload.message;
+        const title = (msg?.title?.[0] ?? '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+        if (!title) {
+          return {
+            resolved: false,
+            reason_code: 'IDENTIFIER_NOT_FOUND',
+            reason_message: `DOI ${doi} 未返回可用标题，请手动补充题录。`,
+            provider: 'crossref',
+            normalized_identifier: doi,
+            source_url: sourceUrl,
+            doi,
+          };
+        }
+        const authors = (msg?.author ?? [])
+          .map((author) => {
+            if (author.name?.trim()) return author.name.trim();
+            return [author.given?.trim(), author.family?.trim()].filter(Boolean).join(' ').trim();
+          })
+          .filter(Boolean);
+        const rawYear =
+          msg?.published?.['date-parts']?.[0]?.[0]
+          ?? msg?.['published-print']?.['date-parts']?.[0]?.[0]
+          ?? msg?.['published-online']?.['date-parts']?.[0]?.[0]
+          ?? msg?.issued?.['date-parts']?.[0]?.[0]
+          ?? null;
+        const year =
+          typeof rawYear === 'number' && Number.isInteger(rawYear) && rawYear >= 1900 && rawYear <= 2100
+            ? rawYear
+            : null;
+        const abstractClean = msg?.abstract
+          ? decodeXmlEntities(msg.abstract.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim()
+          : undefined;
+        return {
+          resolved: true,
+          item: {
+            provider: 'crossref',
+            external_id: doi,
+            title,
+            authors,
+            year,
+            doi,
+            source_url: sourceUrl,
+            ...(abstractClean ? { abstract: abstractClean } : {}),
+          },
+        };
+      } catch (err) {
+        return {
+          resolved: false,
+          reason_code: 'IDENTIFIER_LOOKUP_FAILED',
+          reason_message: `无法连接 Crossref 解析 DOI ${doi}（${err instanceof Error ? err.message : String(err)}），请手动补充题录。`,
+          provider: 'crossref',
+          normalized_identifier: doi,
+          source_url: sourceUrl,
+          doi,
+        };
+      }
+    }
+
+    return {
+      resolved: false,
+      reason_code: 'UNSUPPORTED_IDENTIFIER',
+      reason_message: '当前输入不是标准 DOI 或 arXiv 编号；请填写论文标题与 HTTP(S) 来源链接手动入库。',
+      provider: 'manual',
+      normalized_identifier: raw,
+      source_url: /^https?:\/\//i.test(raw) ? raw : '',
+    };
+  }
 
   async collectionImport(request: LiteratureCollectionImportRequest): Promise<LiteratureCollectionImportResponse> {
     if (request.items.length === 0) {

@@ -28,6 +28,7 @@ import type {
   LiteratureCollectionImportResponse,
   LiteratureOverviewResponse,
   RegisterLiteratureContentAssetRequest,
+  ResolveLiteratureIdentifierResponse,
   RightsClass,
   UpsertTopicLiteratureScopeRequest,
 } from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
@@ -526,6 +527,14 @@ export const paperWorkspaceApi = {
       method: 'POST',
       path: '/literature/collections/import',
       body: input,
+    });
+  },
+
+  resolveLiteratureIdentifier(identifier: string): Promise<ResolveLiteratureIdentifierResponse> {
+    return requestGovernance({
+      method: 'POST',
+      path: '/literature/resolve-identifier',
+      body: { identifier },
     });
   },
 

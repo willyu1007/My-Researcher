@@ -1050,6 +1050,59 @@ describe(
       const pgByAuthor = await litRepo.listLiteraturesPage({ q: 'Mei Takahashi', limit: 10, offset: 0 });
       assert.ok(pgByAuthor.items.some((i) => i.id === litIds[0]));
       assert.ok(!pgByAuthor.items.some((i) => i.id === litIds[1]));
+
+      // 4. R13-P2-1 on PostgreSQL: locked upsertPipelineStageState rejects stale PDF SUCCEEDED commit
+      const assetA = (await litRepo.upsertContentAsset({
+        id: `ast_r13_pg_a_${suffix}`,
+        literatureId: litIds[0]!,
+        assetKind: 'raw_fulltext',
+        sourceKind: 'local_path',
+        localPath: `/tmp/r13-pg-${suffix}/a.pdf`,
+        checksum: 'sha_a',
+        mimeType: 'application/pdf',
+        byteSize: 10,
+        rightsClass: 'OA',
+        status: 'registered',
+        metadata: {},
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      }, { advanceRegistrationSeq: true })).record;
+      await litRepo.upsertContentAsset({
+        id: `ast_r13_pg_b_${suffix}`,
+        literatureId: litIds[0]!,
+        assetKind: 'raw_fulltext',
+        sourceKind: 'local_path',
+        localPath: `/tmp/r13-pg-${suffix}/b.pdf`,
+        checksum: 'sha_b',
+        mimeType: 'application/pdf',
+        byteSize: 12,
+        rightsClass: 'OA',
+        status: 'registered',
+        metadata: {},
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      }, { advanceRegistrationSeq: true });
+      const fencedStage = await litRepo.upsertPipelineStageState(
+        {
+          id: `st_r13_pg_${suffix}`,
+          literatureId: litIds[0]!,
+          stageCode: 'FULLTEXT_PREPROCESSED',
+          status: 'SUCCEEDED',
+          lastRunId: null,
+          detail: { source_asset_id: assetA.id },
+          updatedAt: nowIso,
+        },
+        {
+          expectedContentAssetGeneration: {
+            assetId: assetA.id,
+            registrationSeq: assetA.registrationSeq ?? null,
+            checksum: assetA.checksum,
+          },
+        },
+      );
+      assert.equal(fencedStage.rejectedStaleGeneration, true);
+      assert.equal(fencedStage.record.status, 'BLOCKED');
+      assert.equal(fencedStage.record.detail.reason_code, 'FULLTEXT_SOURCE_SUPERSEDED');
     } finally {
       setActiveWriterLeaseManager(null);
       await prisma.literatureRecord.deleteMany({ where: { id: { in: litIds } } }).catch(() => {});

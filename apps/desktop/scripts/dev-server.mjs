@@ -136,6 +136,27 @@ function proxyApiRequest(req, res, backendUrl) {
   }
   outboundHeaders.host = `${normalized.urlHost}:${port}`;
 
+  const abortDownstream = (err) => {
+    if (res.destroyed || res.writableEnded) {
+      return;
+    }
+    if (!res.headersSent) {
+      res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(
+        JSON.stringify({
+          error: {
+            code: 'BAD_GATEWAY',
+            message: err ? `Backend proxy error: ${err.message}` : 'Backend upstream closed unexpectedly.',
+          },
+        }),
+      );
+    } else {
+      // R13-P2-3: Close/destroy downstream browser response once headers are sent so EventSource
+      // reconnects immediately and partially delivered turn responses do not hang indefinitely.
+      res.destroy(err);
+    }
+  };
+
   const proxyReq = http.request(
     {
       hostname: normalized.bindHost,
@@ -146,6 +167,13 @@ function proxyApiRequest(req, res, backendUrl) {
     },
     (proxyRes) => {
       res.writeHead(proxyRes.statusCode ?? 502, proxyRes.headers);
+      proxyRes.on('aborted', () => abortDownstream());
+      proxyRes.on('error', (error) => abortDownstream(error));
+      proxyRes.on('close', () => {
+        if (!proxyRes.complete) {
+          abortDownstream();
+        }
+      });
       proxyRes.pipe(res);
     },
   );
@@ -161,17 +189,7 @@ function proxyApiRequest(req, res, backendUrl) {
     }
   });
   proxyReq.on('error', (error) => {
-    if (res.destroyed || res.writableEnded) {
-      return;
-    }
-    if (!res.headersSent) {
-      res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' });
-      res.end(
-        JSON.stringify({
-          error: { code: 'BAD_GATEWAY', message: `Backend proxy error: ${error.message}` },
-        }),
-      );
-    }
+    abortDownstream(error);
   });
   req.pipe(proxyReq);
 }
