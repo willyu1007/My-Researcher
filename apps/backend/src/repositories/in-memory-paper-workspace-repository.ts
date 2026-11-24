@@ -321,6 +321,23 @@ export class InMemoryPaperWorkspaceRepository implements PaperWorkspaceRepositor
     if (!this.workspaces.has(workspaceId)) {
       throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
     }
+    const unsettledCount = Array.from(this.ledgers.values()).filter(
+      (ledger) =>
+        ledger.workspace_id === workspaceId
+        && (ledger.claim_status === 'claimed' || ledger.claim_status === 'ambiguous'),
+    ).length;
+    if (unsettledCount > 0) {
+      throw new AppError(
+        409,
+        'WORKSPACE_DELETE_FORBIDDEN_AUDIT_RETAINED',
+        '该论文存在尚未结算或结果未明的高影响命令记录，禁止物理删除；请先核对和解或使用「归档隐藏」以保留完整溯源。',
+        {
+          blocked_reason_codes: ['HAS_UNSETTLED_COMMANDS'],
+          recommended_action: 'archive_hide',
+          unsettled_command_count: unsettledCount,
+        },
+      );
+    }
     this.workspaces.delete(workspaceId);
     const threadIds = new Set<string>();
     for (const [id, thread] of this.threads.entries()) {
@@ -770,6 +787,18 @@ export class InMemoryPaperWorkspaceRepository implements PaperWorkspaceRepositor
         409,
         'PROPOSAL_NOT_PENDING',
         `Proposal "${input.proposal_id}" expected status "pending", found "${current.status}".`,
+      );
+    }
+    // R12-P2-2: Block proposal consumption while any command on the workspace is ambiguous.
+    const ambiguousCommands = Array.from(this.ledgers.values()).filter(
+      (ledger) => ledger.workspace_id === input.workspace_id && ledger.claim_status === 'ambiguous',
+    );
+    if (ambiguousCommands.length > 0) {
+      throw new AppError(
+        409,
+        'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED',
+        'Workspace has unreconciled ambiguous commands; reconcile them before approving proposals.',
+        { ambiguous_command_ids: ambiguousCommands.map((c) => c.id) },
       );
     }
     // Check workspace command mutex & idempotency BEFORE mutating proposal state

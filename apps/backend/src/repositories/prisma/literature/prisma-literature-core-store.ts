@@ -4,6 +4,8 @@ import type {
   LiteratureRecord,
   LiteratureQualityAssessmentRecord,
   LiteratureSourceRecord,
+  ListLiteraturesPageQuery,
+  ListLiteraturesPageResult,
   PaperLiteratureLinkRecord,
   TopicLiteratureScopeRecord,
 } from '../../literature-repository.js';
@@ -129,9 +131,84 @@ export class PrismaLiteratureCoreStore {
 
   async listLiteratures(): Promise<LiteratureRecord[]> {
     const rows = await this.prisma.literatureRecord.findMany({
-      orderBy: { updatedAt: 'desc' },
+      orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
     });
     return rows.map((row) => toLiteratureRecord(row));
+  }
+
+  async listLiteraturesPage(query: ListLiteraturesPageQuery): Promise<ListLiteraturesPageResult> {
+    const trimmedQuery = query.q?.trim() ?? '';
+    const limit = Math.max(query.limit, 1);
+    const offset = Math.max(query.offset, 0);
+
+    if (!trimmedQuery) {
+      const [rows, totalCount] = await Promise.all([
+        this.prisma.literatureRecord.findMany({
+          orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }],
+          take: limit,
+          skip: offset,
+        }),
+        this.prisma.literatureRecord.count(),
+      ]);
+      return {
+        items: rows.map((row) => toLiteratureRecord(row)),
+        totalCount,
+      };
+    }
+
+    // R12-P2-8: Filter, count, sort (with deterministic id tie-breaker), and page in PostgreSQL
+    // including case-insensitive substring matching across title, authors[], doiNormalized, arxivId.
+    const escapedPattern = `%${trimmedQuery.replace(/[\\%_]/g, '\\$&')}%`;
+    const [countRows, idRows] = await Promise.all([
+      this.prisma.$queryRaw<Array<{ total: number }>>`
+        SELECT COUNT(*)::int AS total
+        FROM "LiteratureRecord"
+        WHERE (
+          "title" ILIKE ${escapedPattern} ESCAPE '\\'
+          OR "doiNormalized" ILIKE ${escapedPattern} ESCAPE '\\'
+          OR "arxivId" ILIKE ${escapedPattern} ESCAPE '\\'
+          OR EXISTS (
+            SELECT 1
+            FROM unnest("authors") AS author_name
+            WHERE author_name ILIKE ${escapedPattern} ESCAPE '\\'
+          )
+        )
+      `,
+      this.prisma.$queryRaw<Array<{ id: string }>>`
+        SELECT "id"
+        FROM "LiteratureRecord"
+        WHERE (
+          "title" ILIKE ${escapedPattern} ESCAPE '\\'
+          OR "doiNormalized" ILIKE ${escapedPattern} ESCAPE '\\'
+          OR "arxivId" ILIKE ${escapedPattern} ESCAPE '\\'
+          OR EXISTS (
+            SELECT 1
+            FROM unnest("authors") AS author_name
+            WHERE author_name ILIKE ${escapedPattern} ESCAPE '\\'
+          )
+        )
+        ORDER BY "updatedAt" DESC, "id" ASC
+        LIMIT ${limit}
+        OFFSET ${offset}
+      `,
+    ]);
+
+    const totalCount = Number(countRows[0]?.total ?? 0);
+    const pageIds = idRows.map((row) => row.id);
+    if (pageIds.length === 0) {
+      return { items: [], totalCount };
+    }
+    const rows = await this.prisma.literatureRecord.findMany({
+      where: { id: { in: pageIds } },
+    });
+    const rowById = new Map(rows.map((row) => [row.id, toLiteratureRecord(row)]));
+    const orderedItems = pageIds
+      .map((id) => rowById.get(id))
+      .filter((item): item is LiteratureRecord => item !== undefined);
+    return {
+      items: orderedItems,
+      totalCount,
+    };
   }
 
   async findLiteratureByDoi(doiNormalized: string): Promise<LiteratureRecord | null> {

@@ -471,6 +471,36 @@ export class TopicSelectionResearchCheckpointService {
       if (legacy) return legacy;
     }
 
+    // R12-P2-1: Refuse to publish a new current evidence_landscape checkpoint for a retired or
+    // non-current EvidenceMap (covering both InMemory and Prisma repositories).
+    if (input.checkpoint_kind === 'evidence_landscape' && this.evidenceMapRepository) {
+      const targetMap = await this.evidenceMapRepository.findEvidenceMapById(input.target_ref.ref_id);
+      if (targetMap) {
+        if (
+          targetMap.title_card_id !== input.title_card_id
+          || targetMap.status !== 'ready'
+          || targetMap.freshness_status !== 'current'
+        ) {
+          throw new AppError(
+            409,
+            'VERSION_CONFLICT',
+            'Cannot publish an evidence_landscape checkpoint for a retired or non-current EvidenceMap.',
+          );
+        }
+      } else {
+        const existingMaps = await this.evidenceMapRepository.listEvidenceMapsByTitleCardId(
+          input.title_card_id,
+        );
+        if (existingMaps.length > 0) {
+          throw new AppError(
+            409,
+            'VERSION_CONFLICT',
+            'Target EvidenceMap does not match a current EvidenceMap for this TitleCard.',
+          );
+        }
+      }
+    }
+
     const inputSnapshot = await this.controlPlane.compileInputSnapshot({
       input_snapshot_id: `input_snapshot_research_checkpoint_${checkpointKey}`,
       workspace_id: input.workspace_id ?? null,

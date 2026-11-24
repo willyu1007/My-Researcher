@@ -36,6 +36,8 @@ import type {
   LiteraturePipelineStateRecord,
   LiteratureQualityAssessmentRecord,
   LiteratureRecord,
+  ListLiteraturesPageQuery,
+  ListLiteraturesPageResult,
   LiteratureSourceRuntimeStateRecord,
   LiteratureSourceRecord,
   LiteratureFulltextAnchorRecord,
@@ -139,7 +141,35 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
   }
 
   async listLiteratures(): Promise<LiteratureRecord[]> {
-    return [...this.literatures.values()].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    return [...this.literatures.values()].sort((left, right) => {
+      const updatedCmp = right.updatedAt.localeCompare(left.updatedAt);
+      if (updatedCmp !== 0) return updatedCmp;
+      return left.id.localeCompare(right.id);
+    });
+  }
+
+  async listLiteraturesPage(query: ListLiteraturesPageQuery): Promise<ListLiteraturesPageResult> {
+    const trimmedQuery = query.q?.trim().toLowerCase() ?? '';
+    const all = [...this.literatures.values()];
+    const matched = trimmedQuery
+      ? all.filter((lit) => (
+          lit.title.toLowerCase().includes(trimmedQuery)
+          || lit.authors.some((author) => author.toLowerCase().includes(trimmedQuery))
+          || (lit.doiNormalized?.toLowerCase().includes(trimmedQuery) ?? false)
+          || (lit.arxivId?.toLowerCase().includes(trimmedQuery) ?? false)
+        ))
+      : all;
+    matched.sort((left, right) => {
+      const updatedCmp = right.updatedAt.localeCompare(left.updatedAt);
+      if (updatedCmp !== 0) return updatedCmp;
+      return left.id.localeCompare(right.id);
+    });
+    const limit = Math.max(query.limit, 1);
+    const offset = Math.max(query.offset, 0);
+    return {
+      items: matched.slice(offset, offset + limit),
+      totalCount: matched.length,
+    };
   }
 
   async findLiteratureByDoi(doiNormalized: string): Promise<LiteratureRecord | null> {

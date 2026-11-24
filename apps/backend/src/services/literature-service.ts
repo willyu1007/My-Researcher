@@ -63,6 +63,7 @@ import type {
 } from '../repositories/literature-repository.js';
 import type { ResearchLifecycleRepository } from '../repositories/research-lifecycle-repository.js';
 import { LiteratureFlowService } from './literature-flow-service.js';
+import { selectAuthoritativeRawFulltextAssetFromList } from './literature-flow/literature-flow-artifact-runtime.js';
 import { LiteratureEvidenceActivationService } from './literature-evidence-activation-service.js';
 import type { EvidenceActivationClassification } from './literature-evidence-activation-service.js';
 import type { LiteratureAcquisitionSettingsService } from './literature-acquisition-settings-service.js';
@@ -500,9 +501,12 @@ export class LiteratureService {
         stageStates,
       );
       const stageStatusMap = this.literatureFlowService.buildStageStatusMap(stageStates);
+      const contentAssets = await this.literatureRepository.listContentAssetsByLiteratureId(literature.id);
+      const authoritativeAsset = selectAuthoritativeRawFulltextAssetFromList(contentAssets);
       const pipelineActions = this.literatureFlowService.buildOverviewPipelineActions({
         topicScopeStatus: scopeStatusByLiterature.get(literature.id) ?? null,
         rightsClass: literature.rightsClass,
+        assetRightsClass: authoritativeAsset.ok ? authoritativeAsset.asset.rightsClass : null,
         pipelineState: normalizedPipelineState,
         stageStatusMap,
       });
@@ -615,26 +619,13 @@ export class LiteratureService {
    * Powers the workspace global literature tab and existing-record PDF attachment picker.
    */
   async getCatalog(query: LiteratureCatalogQuery = {}): Promise<LiteratureCatalogResponse> {
-    const allLiteratures = await this.literatureRepository.listLiteratures();
-    const trimmedQuery = query.q?.trim().toLowerCase() ?? '';
-    const matched = trimmedQuery
-      ? allLiteratures.filter((lit) => (
-          lit.title.toLowerCase().includes(trimmedQuery)
-          || lit.authors.some((author) => author.toLowerCase().includes(trimmedQuery))
-          || (lit.doiNormalized?.toLowerCase().includes(trimmedQuery) ?? false)
-          || (lit.arxivId?.toLowerCase().includes(trimmedQuery) ?? false)
-        ))
-      : allLiteratures;
-
-    const sortedRecords = [...matched].sort((left, right) => {
-      const updatedCmp = right.updatedAt.localeCompare(left.updatedAt);
-      if (updatedCmp !== 0) return updatedCmp;
-      return left.title.localeCompare(right.title);
-    });
-
     const limit = Math.min(Math.max(query.limit ?? 200, 1), 500);
     const offset = Math.max(query.offset ?? 0, 0);
-    const pageRecords = sortedRecords.slice(offset, offset + limit);
+    const { items: pageRecords, totalCount } = await this.literatureRepository.listLiteraturesPage({
+      q: query.q,
+      limit,
+      offset,
+    });
     const literatureIds = pageRecords.map((row) => row.id);
 
     const pipelineStateMap = await this.literatureFlowService.refreshPipelineStatesByLiteratureIds(literatureIds);
@@ -668,9 +659,12 @@ export class LiteratureService {
         stageStates,
       );
       const stageStatusMap = this.literatureFlowService.buildStageStatusMap(stageStates);
+      const contentAssets = await this.literatureRepository.listContentAssetsByLiteratureId(literature.id);
+      const authoritativeAsset = selectAuthoritativeRawFulltextAssetFromList(contentAssets);
       const pipelineActions = this.literatureFlowService.buildOverviewPipelineActions({
         topicScopeStatus: null,
         rightsClass: literature.rightsClass,
+        assetRightsClass: authoritativeAsset.ok ? authoritativeAsset.asset.rightsClass : null,
         pipelineState: normalizedPipelineState,
         stageStatusMap,
       });
@@ -719,7 +713,7 @@ export class LiteratureService {
     }
 
     return {
-      total_count: sortedRecords.length,
+      total_count: totalCount,
       items,
       user_auth_content_processing_enabled:
         this.literatureFlowService.isUserAuthContentProcessingEnabled(),

@@ -98,8 +98,12 @@ export function PaperWorkspaceShell({
   // Composer state (drafts & in-flight/stopping flags strictly scoped per workspace+thread)
   const [composerDrafts, setComposerDrafts] = useState<Record<string, string>>({});
   const [deliveryUnknownDrafts, setDeliveryUnknownDrafts] = useState<
-    Record<string, { text: string; priorMessageCount: number }>
+    Record<
+      string,
+      { text: string; priorMessageCount: number; status: 'unknown' | 'confirmed_undelivered' }
+    >
   >({});
+  const [searchFocusSignal, setSearchFocusSignal] = useState(0);
   const [provider, setProvider] = useState<PaperWorkspaceProvider>('codex');
   const [autonomyMode, setAutonomyMode] = useState<PaperWorkspaceAutonomyMode>(
     desktopWriteReady ? 'stop_at_human_gates' : 'discuss_only',
@@ -126,6 +130,8 @@ export function PaperWorkspaceShell({
   selectedThreadIdRef.current = selectedThreadId;
   const deliveryUnknownDraftsRef = useRef(deliveryUnknownDrafts);
   deliveryUnknownDraftsRef.current = deliveryUnknownDrafts;
+  const composerDraftsRef = useRef(composerDrafts);
+  composerDraftsRef.current = composerDrafts;
   const fetchGenerationRef = useRef(0);
   const lastAppliedSeqRef = useRef(0);
 
@@ -226,8 +232,10 @@ export function PaperWorkspaceShell({
               prev[snapshotDraftKey] ? { ...prev, [snapshotDraftKey]: false } : prev,
             );
           }
-          // R10-P2-2: Reconcile any delivery-unknown draft once the authoritative thread snapshot
-          // becomes reachable again — restore to the composer only if confirmed absent!
+          // R10-P2-2 & R12-P2-6: Reconcile any delivery-unknown draft once the authoritative thread
+          // snapshot becomes reachable again. If confirmed absent AND the composer is empty, auto-restore
+          // it; if the researcher already typed a newer draft, preserve it as confirmed_undelivered
+          // so it is never lost without explicit Discard.
           const pendingUnknown = deliveryUnknownDraftsRef.current[snapshotDraftKey];
           if (pendingUnknown) {
             const committed = snap.messages
@@ -236,18 +244,34 @@ export function PaperWorkspaceShell({
                 (msg) =>
                   msg.role === 'user' && msg.content_markdown.trim() === pendingUnknown.text,
               );
-            setDeliveryUnknownDrafts((prev) => {
-              if (!prev[snapshotDraftKey]) return prev;
-              const next = { ...prev };
-              delete next[snapshotDraftKey];
-              return next;
-            });
-            if (!committed) {
+            if (committed) {
+              setDeliveryUnknownDrafts((prev) => {
+                if (!prev[snapshotDraftKey]) return prev;
+                const next = { ...prev };
+                delete next[snapshotDraftKey];
+                return next;
+              });
+            } else if (!composerDraftsRef.current[snapshotDraftKey]?.trim()) {
               setComposerDrafts((prev) =>
                 prev[snapshotDraftKey]?.trim()
                   ? prev
                   : { ...prev, [snapshotDraftKey]: pendingUnknown.text },
               );
+              setDeliveryUnknownDrafts((prev) => {
+                if (!prev[snapshotDraftKey]) return prev;
+                const next = { ...prev };
+                delete next[snapshotDraftKey];
+                return next;
+              });
+            } else if (pendingUnknown.status !== 'confirmed_undelivered') {
+              setDeliveryUnknownDrafts((prev) => {
+                const cur = prev[snapshotDraftKey];
+                if (!cur) return prev;
+                return {
+                  ...prev,
+                  [snapshotDraftKey]: { ...cur, status: 'confirmed_undelivered' },
+                };
+              });
             }
           }
         } else {
@@ -270,6 +294,32 @@ export function PaperWorkspaceShell({
   useEffect(() => {
     void refreshWorkspaceList();
   }, [refreshWorkspaceList]);
+
+  // R12-P3-1: Wire platform-specific Cmd/Ctrl+N (New Paper, disabled in read-only browser preview)
+  // and Cmd/Ctrl+K (open sidebar & focus paper search) matching approved Panel B.
+  useEffect(() => {
+    const isMac = platform === 'darwin';
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.altKey || event.shiftKey) return;
+      const primaryMod = isMac
+        ? event.metaKey && !event.ctrlKey
+        : event.ctrlKey && !event.metaKey;
+      if (!primaryMod) return;
+      const key = event.key.toLowerCase();
+      if (key === 'k') {
+        event.preventDefault();
+        setSidebarCollapsed(false);
+        setSearchFocusSignal((n) => n + 1);
+      } else if (key === 'n') {
+        event.preventDefault();
+        if (desktopWriteReady) {
+          setNewPaperOpen(true);
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [platform, desktopWriteReady]);
 
   useEffect(() => {
     // Clear paper/thread-scoped state immediately on selection change so Paper A's
@@ -429,8 +479,9 @@ export function PaperWorkspaceShell({
     }
   }, [snapshot?.messages.length, liveUserMessages.length, liveTraceSteps.length, streamingText]);
 
-  const handleSendTurn = async () => {
-    const text = composerText.trim();
+  const handleSendTurn = async (overrideText?: string) => {
+    const isOverride = typeof overrideText === 'string';
+    const text = (isOverride ? overrideText : composerText).trim();
     const targetWsId = selectedWorkspaceId;
     const targetThId = selectedThreadId;
     if (!targetWsId || !targetThId) return;
@@ -451,7 +502,9 @@ export function PaperWorkspaceShell({
     const priorMessageCount = snapshot.messages.length;
     setSendingByThread((prev) => ({ ...prev, [submittedDraftKey]: true }));
     setBannerError(null);
-    setComposerDrafts((prev) => ({ ...prev, [submittedDraftKey]: '' }));
+    if (!isOverride) {
+      setComposerDrafts((prev) => ({ ...prev, [submittedDraftKey]: '' }));
+    }
     setStreamingText('');
     try {
       await paperWorkspaceApi.startTurn(targetWsId, targetThId, {
@@ -467,10 +520,9 @@ export function PaperWorkspaceShell({
       }
       await refreshWorkspaceList();
     } catch (err) {
-      // R9-P2-6 & R10-P2-2: Reconcile against the persisted thread snapshot before restoring the
-      // draft. Never duplicate an already-committed message, AND if the follow-up snapshot lookup
-      // also fails (e.g. backend offline), preserve the text in a delivery-unknown state for
-      // verification once connectivity returns instead of losing the researcher's draft.
+      // R9-P2-6, R10-P2-2 & R12-P2-6: Reconcile against the persisted thread snapshot before
+      // restoring the draft. Never duplicate an already-committed message, preserve delivery-unknown
+      // drafts while offline, AND keep confirmed-undelivered drafts separately if composer is occupied.
       let deliveryState: 'committed' | 'not_committed' | 'unknown' = 'not_committed';
       try {
         const latestSnap = await paperWorkspaceApi.getThreadSnapshot(targetWsId, targetThId);
@@ -484,13 +536,20 @@ export function PaperWorkspaceShell({
         deliveryState = 'unknown';
       }
       if (deliveryState === 'not_committed') {
-        setComposerDrafts((prev) =>
-          prev[submittedDraftKey]?.trim() ? prev : { ...prev, [submittedDraftKey]: text },
-        );
+        if (!composerDraftsRef.current[submittedDraftKey]?.trim()) {
+          setComposerDrafts((prev) =>
+            prev[submittedDraftKey]?.trim() ? prev : { ...prev, [submittedDraftKey]: text },
+          );
+        } else {
+          setDeliveryUnknownDrafts((prev) => ({
+            ...prev,
+            [submittedDraftKey]: { text, priorMessageCount, status: 'confirmed_undelivered' },
+          }));
+        }
       } else if (deliveryState === 'unknown') {
         setDeliveryUnknownDrafts((prev) => ({
           ...prev,
-          [submittedDraftKey]: { text, priorMessageCount },
+          [submittedDraftKey]: { text, priorMessageCount, status: 'unknown' },
         }));
       }
       if (
@@ -591,12 +650,28 @@ export function PaperWorkspaceShell({
 
   const isCurrentSending = Boolean(activeDraftKey && sendingByThread[activeDraftKey]);
   const isCurrentStopping = Boolean(activeDraftKey && stoppingByThread[activeDraftKey]);
+  const snapshotMatchesSelection =
+    snapshot?.workspace.id === selectedWorkspaceId && snapshot?.thread.id === selectedThreadId;
   const isRunning =
     isCurrentSending
     || isCurrentStopping
-    || (snapshot?.workspace.id === selectedWorkspaceId
-      && snapshot?.thread.id === selectedThreadId
-      && snapshot?.active_run?.run_status === 'running');
+    || (snapshotMatchesSelection && snapshot?.active_run?.run_status === 'running');
+  const interruptedRecoverableRun =
+    snapshotMatchesSelection && snapshot?.active_run?.run_status === 'interrupted_recoverable'
+      ? snapshot.active_run
+      : null;
+  const showRecoverableInterruption =
+    !isRunning
+    && snapshotMatchesSelection
+    && (Boolean(interruptedRecoverableRun)
+      || snapshot?.thread.thread_status === 'interrupted_recoverable');
+  const interruptedPartialAlreadyMaterialized =
+    Boolean(interruptedRecoverableRun)
+    && Boolean(
+      snapshot?.messages.some(
+        (m) => m.role === 'assistant' && m.operator_run_id === interruptedRecoverableRun?.id,
+      ),
+    );
 
   return (
     <div className="pw-shell" data-platform={platform}>
@@ -607,6 +682,8 @@ export function PaperWorkspaceShell({
         selectedWorkspaceId={selectedWorkspaceId}
         selectedThreadId={selectedThreadId}
         activeSurface={activeSurface}
+        platform={platform}
+        searchFocusSignal={searchFocusSignal}
         readOnlyBrowserMode={!desktopWriteReady}
         themeMode={themeMode}
         onChangeThemeMode={onChangeThemeMode}
@@ -846,6 +923,48 @@ export function PaperWorkspaceShell({
                   </section>
                 )}
 
+                {showRecoverableInterruption && (
+                  <section className="pw-assistant-turn" aria-label="中断恢复">
+                    <div className="pw-recovery-notice" role="status">
+                      <div className="pw-recovery-title">可安全从保存位置继续</div>
+                      <p className="pw-md-p">
+                        {interruptedRecoverableRun?.error_message
+                          || '上一轮对话在服务中断或手动停止时已保存检查点，未检测到结果未明的高影响命令，可安全继续推进。'}
+                      </p>
+                      {interruptedRecoverableRun && interruptedRecoverableRun.orchestrator_trace.length > 0 && (
+                        <div className="pw-recovery-worklog">
+                          {interruptedRecoverableRun.orchestrator_trace.map((step) => (
+                            <div className="pw-trace-line" key={step.id}>
+                              <span>{step.label}</span>
+                              <span>{step.detail ?? (step.status === 'completed' ? '已保存' : '待继续')}</span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {interruptedRecoverableRun?.partial_assistant_text?.trim()
+                        && !interruptedPartialAlreadyMaterialized && (
+                        <div className="pw-assistant-body">
+                          {renderAssistantMarkdown(interruptedRecoverableRun.partial_assistant_text)}
+                        </div>
+                      )}
+                      <div className="pw-action-row">
+                        <button
+                          type="button"
+                          className="pw-btn primary"
+                          disabled={isRunning}
+                          onClick={() =>
+                            void handleSendTurn(
+                              '请核对已保存的检查点状态，并从中断位置安全继续推进上一轮未完成的研究步骤。',
+                            )
+                          }
+                        >
+                          继续上一轮
+                        </button>
+                      </div>
+                    </div>
+                  </section>
+                )}
+
                 {projection
                   && snapshot
                   && projection.workspace_id === activeWorkspace.id
@@ -868,39 +987,107 @@ export function PaperWorkspaceShell({
 
             <div className="pw-composer-dock">
               <div className="pw-composer-box">
-                {/* R11-P2-8: Keep draft recovery callout inside pointer-enabled .pw-composer-box so Retry/Discard are clickable */}
+                {/* R11-P2-8 & R12-P2-6: Keep draft recovery callout inside pointer-enabled .pw-composer-box */}
                 {activeDeliveryUnknownDraft && (
                   <div className="pw-decision-callout" role="status">
-                    <div>
-                      上一条消息因连接中断暂时无法确认是否已送达，草稿已保留（请先核对服务端状态，确认未送达后会自动恢复到输入框）：
-                      「{activeDeliveryUnknownDraft.text.slice(0, 120)}
-                      {activeDeliveryUnknownDraft.text.length > 120 ? '…' : ''}」
-                    </div>
-                    <div className="pw-action-row">
-                      <button
-                        type="button"
-                        className="pw-btn primary"
-                        onClick={() =>
-                          void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId)
-                        }
-                      >
-                        重新核对并恢复草稿
-                      </button>
-                      <button
-                        type="button"
-                        className="pw-btn"
-                        onClick={() => {
-                          if (!activeDraftKey) return;
-                          setDeliveryUnknownDrafts((prev) => {
-                            const next = { ...prev };
-                            delete next[activeDraftKey];
-                            return next;
-                          });
-                        }}
-                      >
-                        放弃草稿
-                      </button>
-                    </div>
+                    {activeDeliveryUnknownDraft.status === 'confirmed_undelivered' ? (
+                      <>
+                        <div>
+                          已确认上一条消息未送达服务端；因输入框已有新草稿，旧消息已单独保留：
+                          「{activeDeliveryUnknownDraft.text.slice(0, 120)}
+                          {activeDeliveryUnknownDraft.text.length > 120 ? '…' : ''}」
+                        </div>
+                        <div className="pw-action-row">
+                          <button
+                            type="button"
+                            className="pw-btn primary"
+                            onClick={() => {
+                              if (!activeDraftKey) return;
+                              const preserved = activeDeliveryUnknownDraft.text;
+                              setComposerDrafts((prev) => ({
+                                ...prev,
+                                [activeDraftKey]: prev[activeDraftKey]?.trim()
+                                  ? `${prev[activeDraftKey]}\n\n${preserved}`
+                                  : preserved,
+                              }));
+                              setDeliveryUnknownDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[activeDraftKey];
+                                return next;
+                              });
+                            }}
+                          >
+                            追加到输入框
+                          </button>
+                          <button
+                            type="button"
+                            className="pw-btn"
+                            onClick={() => {
+                              if (!activeDraftKey) return;
+                              const preserved = activeDeliveryUnknownDraft.text;
+                              setComposerDrafts((prev) => ({
+                                ...prev,
+                                [activeDraftKey]: preserved,
+                              }));
+                              setDeliveryUnknownDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[activeDraftKey];
+                                return next;
+                              });
+                            }}
+                          >
+                            替换输入框
+                          </button>
+                          <button
+                            type="button"
+                            className="pw-btn"
+                            onClick={() => {
+                              if (!activeDraftKey) return;
+                              setDeliveryUnknownDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[activeDraftKey];
+                                return next;
+                              });
+                            }}
+                          >
+                            放弃旧草稿
+                          </button>
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div>
+                          上一条消息因连接中断暂时无法确认是否已送达，草稿已保留（请先核对服务端状态，确认未送达后会自动恢复到输入框）：
+                          「{activeDeliveryUnknownDraft.text.slice(0, 120)}
+                          {activeDeliveryUnknownDraft.text.length > 120 ? '…' : ''}」
+                        </div>
+                        <div className="pw-action-row">
+                          <button
+                            type="button"
+                            className="pw-btn primary"
+                            onClick={() =>
+                              void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId)
+                            }
+                          >
+                            重新核对并恢复草稿
+                          </button>
+                          <button
+                            type="button"
+                            className="pw-btn"
+                            onClick={() => {
+                              if (!activeDraftKey) return;
+                              setDeliveryUnknownDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[activeDraftKey];
+                                return next;
+                              });
+                            }}
+                          >
+                            放弃草稿
+                          </button>
+                        </div>
+                      </>
+                    )}
                   </div>
                 )}
                 <textarea

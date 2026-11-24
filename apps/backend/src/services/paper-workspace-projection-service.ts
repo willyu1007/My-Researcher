@@ -104,6 +104,20 @@ export class PaperWorkspaceProjectionService {
       blocked.add('HAS_RESEARCH_REJECTION');
     }
 
+    // R12-P1-3: Block deletion while any claimed or ambiguous command ledger exists on the
+    // workspace so cascade delete never destroys the record needed to judge in-flight / ambiguous work.
+    try {
+      const unsettledCommands = await this.deps.workspaceRepo.listCommandLedgersByWorkspace(
+        workspace.id,
+        { claimStatuses: ['claimed', 'ambiguous'] },
+      );
+      if (unsettledCommands.length > 0) {
+        blocked.add('HAS_UNSETTLED_COMMANDS');
+      }
+    } catch {
+      blocked.add('DELETE_ELIGIBILITY_UNVERIFIED');
+    }
+
     // Resolve live implementation project lineage (even if workspace.implementation_project_id was null at adopt time).
     const implIds = new Set<string>();
     if (workspace.implementation_project_id) {

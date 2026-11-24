@@ -57,6 +57,7 @@ import type {
   UpdateWorkspaceRecordInput,
 } from '../paper-workspace-repository.js';
 import {
+  acquireWorkspaceCommandLock,
   acquireWorkspaceDirRegLock,
   runReadOnlySnapshotTransaction,
   withWriterEpochFence,
@@ -549,9 +550,30 @@ export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository 
 
   async deleteWorkspace(workspaceId: string): Promise<void> {
     await this.fence(async (tx) => {
+      await acquireWorkspaceCommandLock(tx, workspaceId);
       const existing = await tx.paperWorkspace.findUnique({ where: { id: workspaceId } });
       if (!existing) {
         throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
+      }
+      // R12-P1-3: Refuse physical deletion atomically under the per-workspace command lock
+      // whenever any claimed or ambiguous command ledger exists on this workspace.
+      const unsettledCount = await tx.paperWorkspaceCommandLedger.count({
+        where: {
+          workspaceId,
+          claimStatus: { in: ['claimed', 'ambiguous'] },
+        },
+      });
+      if (unsettledCount > 0) {
+        throw new AppError(
+          409,
+          'WORKSPACE_DELETE_FORBIDDEN_AUDIT_RETAINED',
+          '该论文存在尚未结算或结果未明的高影响命令记录，禁止物理删除；请先核对和解或使用「归档隐藏」以保留完整溯源。',
+          {
+            blocked_reason_codes: ['HAS_UNSETTLED_COMMANDS'],
+            recommended_action: 'archive_hide',
+            unsettled_command_count: unsettledCount,
+          },
+        );
       }
       await tx.paperWorkspace.delete({ where: { id: workspaceId } });
     });
@@ -773,8 +795,9 @@ export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository 
     input: CreateCommandLedgerInput,
   ): Promise<PaperWorkspaceCommandLedgerRecord> {
     try {
-      const created = await this.fence(async (tx) =>
-        tx.paperWorkspaceCommandLedger.create({
+      const created = await this.fence(async (tx) => {
+        await acquireWorkspaceCommandLock(tx, input.workspace_id);
+        return tx.paperWorkspaceCommandLedger.create({
           data: {
             id: input.id,
             operatorRunId: input.operator_run_id,
@@ -789,8 +812,8 @@ export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository 
             createdAt: new Date(input.now),
             updatedAt: new Date(input.now),
           },
-        }),
-      );
+        });
+      });
       return mapCommandLedger(created);
     } catch (error) {
       if (error instanceof AppError) throw error;
@@ -1049,6 +1072,24 @@ export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository 
   }> {
     try {
       const result = await this.fence(async (tx) => {
+        await acquireWorkspaceCommandLock(tx, input.workspace_id);
+        // R12-P2-2: Recheck workspace-wide ambiguous commands at the locked claim boundary
+        // BEFORE consuming the proposal or creating a command ledger row.
+        const ambiguousCommands = await tx.paperWorkspaceCommandLedger.findMany({
+          where: {
+            workspaceId: input.workspace_id,
+            claimStatus: 'ambiguous',
+          },
+          select: { id: true },
+        });
+        if (ambiguousCommands.length > 0) {
+          throw new AppError(
+            409,
+            'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED',
+            'Workspace has unreconciled ambiguous commands; reconcile them before approving proposals.',
+            { ambiguous_command_ids: ambiguousCommands.map((c) => c.id) },
+          );
+        }
         const consumedCount = await tx.paperWorkspacePendingProposal.updateMany({
           where: {
             id: input.proposal_id,

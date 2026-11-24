@@ -6202,4 +6202,656 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     assert.equal(warnReceipt.admitted_with_warnings, true);
     assert.equal(warnReceipt.gate_status, 'admitted_with_warnings');
   });
+
+  it('Round-12 remediations: asset-level rights enforcement, idempotent fulltext paragraph IDs, unsettled-command delete guard, retired map checkpoint conflict, ambiguous approval guard, single terminal turn outcome, multi-source PDF admission, balanced BibTeX parser, and paged catalog search', async () => {
+    const root = await makeTempDir('t158-r12-');
+    const now = new Date().toISOString();
+
+    // 1. R12-P1-1: OA literature record with RESTRICTED / USER_AUTH PDF attachment enforces effective rights
+    const r12RuntimeDir = path.join(root, 'r12-runtime');
+    const wsRepo = new InMemoryPaperWorkspaceRepository();
+    const prevUserAuthEnv = process.env.LITERATURE_USER_AUTH_CONTENT_PROCESSING_ENABLED;
+    delete process.env.LITERATURE_USER_AUTH_CONTENT_PROCESSING_ENABLED;
+    const app = buildApp({
+      backgroundWorkEnabled: false,
+      runtimeDir: r12RuntimeDir,
+      paperWorkspaceRepository: wsRepo,
+    });
+    const ctrl = getBackendAppControl(app);
+    const hdr = { [DESKTOP_PRIVILEGED_TOKEN_HEADER]: ctrl.privilegedAuth.getToken() };
+    try {
+      const restrictedPdf = path.join(root, 'restricted-attachment.txt');
+      await fs.writeFile(restrictedPdf, 'Restricted fulltext body paragraph one.\n\nParagraph two.', 'utf8');
+      const impRes = await app.inject({
+        method: 'POST',
+        url: '/literature/collections/import',
+        headers: hdr,
+        payload: {
+          items: [{
+            provider: 'manual',
+            external_id: 'r12_oa_1',
+            title: 'OA Record With Restricted Attachment',
+            abstract: 'Public abstract text for metadata.',
+            authors: ['Alice Chen', 'Bob Lin'],
+            year: 2025,
+            doi: '10.1000/r12.restricted',
+            source_url: 'https://example.org/r12-oa-1',
+            rights_class: 'OA',
+            tags: ['r12'],
+          }],
+          skip_auto_advance: true,
+        },
+      });
+      assert.equal(impRes.statusCode, 200, impRes.body);
+      const oaLitId = impRes.json().results[0].literature_id as string;
+      const attachRestricted = await app.inject({
+        method: 'POST',
+        url: `/literature/${oaLitId}/content-assets`,
+        headers: hdr,
+        payload: {
+          local_path: restrictedPdf,
+          mime_type: 'text/plain',
+          rights_class: 'RESTRICTED',
+        },
+      });
+      assert.equal(attachRestricted.statusCode, 200, attachRestricted.body);
+
+      const cpRes = await app.inject({ method: 'GET', url: `/literature/${oaLitId}/content-processing` });
+      assert.equal(cpRes.statusCode, 200, cpRes.body);
+      assert.equal(cpRes.json().has_authoritative_fulltext_asset, true);
+      assert.equal(cpRes.json().deep_stage_rights.allowed, false);
+      assert.equal(cpRes.json().deep_stage_rights.reason_code, 'RIGHTS_RESTRICTED');
+
+      const catRes = await app.inject({ method: 'GET', url: '/literature/catalog?q=Restricted%20Attachment' });
+      assert.equal(catRes.statusCode, 200, catRes.body);
+      assert.equal(catRes.json().total_count, 1);
+      assert.equal(catRes.json().items[0].content_processing_actions.process_content.enabled, false);
+      assert.equal(catRes.json().items[0].content_processing_actions.process_content.reason_code, 'RIGHTS_RESTRICTED');
+
+      const runRes = await app.inject({
+        method: 'POST',
+        url: `/literature/${oaLitId}/content-processing/runs`,
+        headers: hdr,
+        payload: { requested_stages: ['ABSTRACT_READY', 'FULLTEXT_PREPROCESSED'] },
+      });
+      assert.ok([200, 201, 202].includes(runRes.statusCode), runRes.body);
+      let ftStageStatus: string | undefined;
+      let ftReasonCode: unknown;
+      for (let i = 0; i < 40; i += 1) {
+        const snap = await app.inject({ method: 'GET', url: `/literature/${oaLitId}/content-processing` });
+        const st = (snap.json() as { stage_states: Array<{ stage_code: string; status: string; detail: Record<string, unknown> }> })
+          .stage_states.find((s) => s.stage_code === 'FULLTEXT_PREPROCESSED');
+        if (st && !['NOT_STARTED', 'PENDING', 'RUNNING'].includes(st.status)) {
+          ftStageStatus = st.status;
+          ftReasonCode = st.detail?.reason_code;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      assert.equal(ftStageStatus, 'BLOCKED');
+      assert.equal(ftReasonCode, 'RIGHTS_RESTRICTED');
+
+      const userAuthPdf = path.join(root, 'user-auth-attachment.txt');
+      await fs.writeFile(userAuthPdf, 'User-authorized text body.', 'utf8');
+      const attachUserAuth = await app.inject({
+        method: 'POST',
+        url: `/literature/${oaLitId}/content-assets`,
+        headers: hdr,
+        payload: {
+          local_path: userAuthPdf,
+          mime_type: 'text/plain',
+          rights_class: 'USER_AUTH',
+        },
+      });
+      assert.equal(attachUserAuth.statusCode, 200, attachUserAuth.body);
+      const cpUserAuth = await app.inject({ method: 'GET', url: `/literature/${oaLitId}/content-processing` });
+      assert.equal(cpUserAuth.json().deep_stage_rights.allowed, false);
+      assert.equal(cpUserAuth.json().deep_stage_rights.reason_code, 'USER_AUTH_DISABLED');
+
+      // 2. R12-P1-3: Unsettled (claimed / ambiguous) commands block delete eligibility & physical DELETE
+      const wsCreate = await app.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        headers: hdr,
+        payload: { display_title: 'R12 Delete Guard Paper', workspace_dir: path.join(root, 'ws-r12-del') },
+      });
+      assert.equal(wsCreate.statusCode, 201, wsCreate.body);
+      const { workspace: delWs, thread: delTh } = wsCreate.json();
+      const delRun = await wsRepo.createOperatorRun({
+        id: 'pwor_r12_del',
+        workspace_id: delWs.id,
+        thread_id: delTh.id,
+        provider: 'codex',
+        origin_channel: 'desktop_privileged',
+        run_status: 'running',
+        now,
+      });
+      const delCmd = await wsRepo.createCommandLedger({
+        id: 'pwcl_r12_claimed',
+        operator_run_id: delRun.id,
+        workspace_id: delWs.id,
+        thread_id: delTh.id,
+        action_scope: 'topic_selection.advance_single_step',
+        target_source_hash: 'hash_r12_del',
+        idempotency_key: 'idem_r12_del',
+        canonical_request: {},
+        request_hash: 'req_r12_del',
+        claim_status: 'claimed',
+        now,
+      });
+      const delProj = await app.inject({ method: 'GET', url: `/paper-workspaces/${delWs.id}/projection` });
+      assert.equal(delProj.json().delete_eligibility.can_delete, false);
+      assert.equal(delProj.json().delete_eligibility.recommended_action, 'archive_hide');
+      assert.ok(delProj.json().delete_eligibility.blocked_reason_codes.includes('HAS_UNSETTLED_COMMANDS'));
+
+      const delBlocked = await app.inject({
+        method: 'DELETE',
+        url: `/paper-workspaces/${delWs.id}`,
+        headers: hdr,
+        payload: { confirm_delete: true },
+      });
+      assert.equal(delBlocked.statusCode, 409, delBlocked.body);
+      assert.equal(delBlocked.json().error.code, 'WORKSPACE_DELETE_FORBIDDEN_AUDIT_RETAINED');
+      assert.ok((await wsRepo.findWorkspaceById(delWs.id)) !== null);
+
+      await wsRepo.updateCommandLedger(delCmd.id, {
+        expected_current_status: 'claimed',
+        claim_status: 'ambiguous',
+        now,
+      });
+      await assert.rejects(
+        () => wsRepo.deleteWorkspace(delWs.id),
+        (err: unknown) => err instanceof AppError && err.errorCode === 'WORKSPACE_DELETE_FORBIDDEN_AUDIT_RETAINED',
+      );
+    } finally {
+      if (prevUserAuthEnv === undefined) {
+        delete process.env.LITERATURE_USER_AUTH_CONTENT_PROCESSING_ENABLED;
+      } else {
+        process.env.LITERATURE_USER_AUTH_CONTENT_PROCESSING_ENABLED = prevUserAuthEnv;
+      }
+      await app.close();
+    }
+
+    // 3. R12-P1-2 & R12-P2-4: Multi-source PDF-only admission + exact reprocess preserves paragraph IDs
+    const multiLitRepo = new InMemoryLiteratureRepository();
+    const multiTextPath = path.join(root, 'multi-source-paper.txt');
+    const multiText = [
+      'Introduction',
+      '',
+      'Multi-source retrieval-augmented reasoning improves claim verification across long corpora.',
+      '',
+      'Method',
+      '',
+      'We bind each extracted paragraph to a single verified literature source locator.',
+    ].join('\n');
+    await fs.writeFile(multiTextPath, multiText, 'utf8');
+    const multiLit = await multiLitRepo.createLiterature({
+      id: 'lit_r12_multi_src',
+      title: 'Multi-Source PDF-Only Study',
+      abstractText: null,
+      keyContentDigest: null,
+      authors: ['Carol Xu'],
+      year: 2025,
+      doiNormalized: null,
+      arxivId: '2503.11111',
+      normalizedTitle: 'multi-source pdf-only study',
+      titleAuthorsYearHash: 'hash_r12_multi_src',
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await multiLitRepo.upsertLiteratureSource({
+      id: 'src_r12_multi_1',
+      literatureId: multiLit.id,
+      provider: 'arxiv',
+      sourceItemId: '2503.11111',
+      sourceUrl: 'https://arxiv.org/abs/2503.11111',
+      rawPayload: {},
+      fetchedAt: now,
+    });
+    await multiLitRepo.upsertLiteratureSource({
+      id: 'src_r12_multi_2',
+      literatureId: multiLit.id,
+      provider: 'manual',
+      sourceItemId: 'manual_2503',
+      sourceUrl: 'https://example.org/manual/2503',
+      rawPayload: {},
+      fetchedAt: now,
+    });
+    await multiLitRepo.upsertContentAsset({
+      id: 'ast_r12_multi',
+      literatureId: multiLit.id,
+      assetKind: 'raw_fulltext',
+      sourceKind: 'local_path',
+      localPath: multiTextPath,
+      checksum: sha256Text(multiText),
+      mimeType: 'text/plain',
+      byteSize: Buffer.byteLength(multiText, 'utf8'),
+      rightsClass: 'OA',
+      status: 'registered',
+      metadata: {},
+      createdAt: now,
+      updatedAt: now,
+    }, { advanceRegistrationSeq: true });
+
+    const r12ArtifactRuntime = new LiteratureFlowArtifactRuntime(multiLitRepo, {
+      refreshPipelineState: async () => ({
+        id: 'ps_r12_multi',
+        literatureId: multiLit.id,
+        citationComplete: true,
+        abstractReady: true,
+        keyContentReady: false,
+        dedupStatus: 'unique',
+        updatedAt: now,
+      }),
+    });
+    const prepFirst = await r12ArtifactRuntime.ensureFulltextPreprocessed(multiLit);
+    assert.equal(prepFirst.ready, true);
+    if (!prepFirst.ready) throw new Error('expected ready');
+    const parasFirst = await multiLitRepo.listFulltextParagraphsByDocumentId(prepFirst.documentId);
+    assert.ok(parasFirst.length >= 2);
+    const firstParagraphIds = parasFirst.map((p) => p.id);
+
+    const tcMulti = 'tc_r12_multi';
+    const planMulti = 'sp_r12_multi';
+    const snapMulti = 'snap_r12_multi';
+    const intentMulti = 'cri_r12_multi';
+    const multiSnapshotRecord = {
+      literature_resource_pool_snapshot_id: snapMulti,
+      title_card_id: tcMulti,
+      snapshot_version: 'v1',
+      snapshot_hash: sha256Text('r12-multi-snap'),
+      literature_refs: [{ ref_type: 'literature_record', ref_id: multiLit.id, title_card_id: tcMulti, version_id: null }],
+      content_source_refs: [
+        { ref_type: 'literature_source', ref_id: 'src_r12_multi_1', title_card_id: tcMulti, version_id: null },
+        { ref_type: 'literature_source', ref_id: 'src_r12_multi_2', title_card_id: tcMulti, version_id: null },
+      ],
+    };
+    const multiRowIntent = {
+      coverage_row_intent_id: intentMulti,
+      coverage_key: 'context:multi',
+      query: 'multi-source pdf',
+      expected_evidence_role: 'context',
+    };
+    let multiCapturedInput: Record<string, unknown> | null = null;
+    const multiOrch = new PaperWorkspaceWorkflowOrchestratorService({
+      workspaceRepo: {} as never,
+      literatureRepo: multiLitRepo,
+      searchResourceRepo: {
+        listSearchPlansByTitleCardId: async () => [{
+          search_plan_id: planMulti,
+          title_card_id: tcMulti,
+          plan_version: 'v1',
+          literature_snapshot_ref: { ref_type: 'literature_resource_pool_snapshot', ref_id: snapMulti, title_card_id: tcMulti, version_id: 'v1' },
+        }],
+        findLiteratureResourcePoolSnapshotById: async () => multiSnapshotRecord,
+        listCoverageRowIntentsBySearchPlanId: async () => [multiRowIntent],
+      } as never,
+      searchResourceService: {
+        recordSearchRun: async (input: Record<string, unknown>) => {
+          multiCapturedInput = input;
+          return { search_run: { search_run_id: 'sr_r12_multi', ...input } };
+        },
+      } as never,
+    } as unknown as PaperWorkspaceWorkflowOrchestratorDeps);
+
+    await multiOrch.dispatchWorkflowAdvance({
+      workspace_id: 'pw_r12_multi',
+      title_card_id: tcMulti,
+      command_id: 'cmd_r12_multi',
+      workflow_run_id: `v1a_sr:${planMulti}`,
+      expected_target_node_id: 'topic-selection.v1a.record-search-run.v1',
+      expected_source_hash: sha256Text(stableStringify({ mode: 'v1a_record_search_run', title_card_id: tcMulti, search_plan_id: planMulti })),
+      max_steps: 1,
+    });
+    assert.ok(multiCapturedInput);
+    const multiInputRefs = (multiCapturedInput as { evidence_map_input_refs: Array<{ ref_type: string; ref_id: string }> }).evidence_map_input_refs;
+    assert.equal(multiInputRefs.filter((r) => r.ref_type === 'literature_source').length, 1);
+    assert.deepEqual(multiInputRefs.filter((r) => r.ref_type === 'fulltext_paragraph').map((r) => r.ref_id), firstParagraphIds);
+
+    // Re-run preprocessing on unchanged PDF -> paragraph IDs remain identical & saved SearchRun still compiles!
+    const prepSecond = await r12ArtifactRuntime.ensureFulltextPreprocessed(multiLit);
+    assert.equal(prepSecond.ready, true);
+    if (!prepSecond.ready) throw new Error('expected ready');
+    assert.deepEqual(
+      (await multiLitRepo.listFulltextParagraphsByDocumentId(prepSecond.documentId)).map((p) => p.id),
+      firstParagraphIds,
+    );
+    const multiPlanRef = { ref_type: 'search_plan', ref_id: planMulti, title_card_id: tcMulti, version_id: 'v1' };
+    const multiSnapRef = { ref_type: 'literature_resource_pool_snapshot', ref_id: snapMulti, title_card_id: tcMulti, version_id: 'v1' };
+    const multiRunRef = { ref_type: 'search_run', ref_id: 'sr_r12_multi', title_card_id: tcMulti, version_id: 'v1' };
+    const multiPersistedRun = {
+      search_run_id: 'sr_r12_multi',
+      title_card_id: tcMulti,
+      run_status: 'partial',
+      search_plan_ref: multiPlanRef,
+      literature_snapshot_ref: multiSnapRef,
+      evidence_map_input_refs: multiInputRefs,
+      source_health_summary: (multiCapturedInput as { source_health_summary: Record<string, unknown> }).source_health_summary,
+      result_accounting: (multiCapturedInput as { result_accounting: Record<string, unknown> }).result_accounting,
+    };
+    const multiCodexCtx = new TopicSelectionV1aCodexContextService({
+      literature: multiLitRepo,
+      searchResources: {
+        getSearchRunById: async () => multiPersistedRun,
+        getLiteratureResourcePoolSnapshotById: async () => multiSnapshotRecord,
+        getCoverageMatrix: async () => ({ rows: [{ coverage_row_intent: multiRowIntent }] }),
+      } as never,
+      evidenceMaps: {} as never,
+      researchEvidence: {} as never,
+    });
+    const compiledAfterReprocess = await multiCodexCtx.extraction({
+      title_card_id: tcMulti,
+      workflow_run_id: 'wf_r12_extract',
+      node_attempt_id: 'na_r12_1',
+      policy_version: 'v1',
+      output_schema_version: 'v1',
+      search_run_handoff: {
+        schema_version: 'TopicSelectionSearchRunHandoff@v1',
+        search_run_ref: multiRunRef,
+        search_plan_ref: multiPlanRef,
+        literature_resource_pool_snapshot_ref: multiSnapRef,
+        literature_snapshot_hash: multiSnapshotRecord.snapshot_hash,
+        evidence_map_input_refs: multiInputRefs,
+        source_health_summary: multiPersistedRun.source_health_summary,
+        result_accounting: multiPersistedRun.result_accounting,
+        coverage_role_expectations: [{
+          coverage_row_intent_ref: { ref_type: 'coverage_row_intent', ref_id: intentMulti, title_card_id: tcMulti, version_id: null },
+          expected_evidence_role: 'context',
+        }],
+      } as never,
+    } as never);
+    assert.equal(compiledAfterReprocess.sources.length, firstParagraphIds.length);
+    assert.ok(compiledAfterReprocess.sources.every((s) => s.locator.locator_type === 'paragraph'));
+
+    // 4. R12-P2-1 (InMemory): Retired EvidenceMap cannot overwrite current EvidenceMap's checkpoint
+    const cpSvc = new TopicSelectionControlPlaneService(new InMemoryTopicSelectionControlPlaneRepository());
+    const evMapRepo = new InMemoryTopicSelectionEvidenceMapRepository();
+    const ckptRepo = new InMemoryTopicSelectionResearchCheckpointRepository();
+    const ckptSvc = new TopicSelectionResearchCheckpointService(ckptRepo, cpSvc, { evidenceMapRepository: evMapRepo });
+    const makeMap = (id: string, ver: string) => ({
+      evidence_map_id: id,
+      workspace_id: null,
+      title_card_id: 'tc_r12_race',
+      evidence_map_version: ver,
+      status: 'ready' as const,
+      review_status: 'machine_checked' as const,
+      freshness_status: 'current' as const,
+      search_run_ref: { ref_type: 'search_run', ref_id: 'sr_1', title_card_id: 'tc_r12_race', version_id: 'v1' },
+      search_plan_ref: { ref_type: 'search_plan', ref_id: 'sp_1', title_card_id: 'tc_r12_race', version_id: 'v1' },
+      literature_snapshot_ref: { ref_type: 'literature_resource_pool_snapshot', ref_id: 'snap_1', title_card_id: 'tc_r12_race', version_id: 'v1' },
+      unit_count: 0,
+      support_unit_count: 0,
+      challenge_unit_count: 0,
+      baseline_unit_count: 0,
+      context_unit_count: 0,
+      digest_payload: {},
+      stale_reason_codes: [],
+      input_snapshot_id: `in_${id}`,
+      workflow_run_id: `wf_${id}`,
+      gate_result_id: `gr_${id}`,
+      transition_attempt_id: `ta_${id}`,
+      trace_snapshot_id: `tr_${id}`,
+      artifact_refs: [],
+      created_by: 'system' as const,
+      created_at: now,
+    });
+    const mapA = makeMap('em_r12_a', 'v1');
+    const mapB = makeMap('em_r12_b', 'v2');
+    await evMapRepo.createEvidenceMapWithRecords({ evidence_map: mapA, evidence_units: [], typed_links: [], clusters: [], patterns: [], conflict_sets: [] });
+    await evMapRepo.createEvidenceMapWithRecords({ evidence_map: mapB, evidence_units: [], typed_links: [], clusters: [], patterns: [], conflict_sets: [] });
+    const ckptB = await ckptSvc.materializeEvidenceLandscapeCheckpoint({
+      evidence_map: mapB,
+      evidence_units: [],
+      conflict_sets: [],
+      coverage_row_intents: [],
+      coverage_assessments: [],
+    });
+    await assert.rejects(
+      () => ckptSvc.materializeEvidenceLandscapeCheckpoint({
+        evidence_map: mapA,
+        evidence_units: [],
+        conflict_sets: [],
+        coverage_row_intents: [],
+        coverage_assessments: [],
+      }),
+      (err: unknown) => err instanceof AppError && err.statusCode === 409 && err.errorCode === 'VERSION_CONFLICT',
+    );
+    assert.equal((await ckptRepo.findCurrentCheckpoint('tc_r12_race', 'evidence_landscape'))?.research_checkpoint_id, ckptB.research_checkpoint_id);
+
+    // 5. R12-P2-2: approveProposal blocks on workspace-wide ambiguous command without consuming proposal
+    const ambRepo = new InMemoryPaperWorkspaceRepository();
+    const ambWs = await ambRepo.createWorkspace({
+      id: 'pw_r12_amb',
+      display_title: 'Ambiguous Approval Guard',
+      workspace_dir: path.join(root, 'ws-r12-amb'),
+      lineage_kind: 'topic_card',
+      title_card_id: null,
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'confirm_each_step',
+      now,
+    });
+    const ambTh = await ambRepo.createThread({
+      id: 'pwt_r12_amb',
+      workspace_id: ambWs.id,
+      title: 'Thread 1',
+      provider: 'codex',
+      autonomy_mode: 'confirm_each_step',
+      now,
+    });
+    const ambRun = await ambRepo.createOperatorRun({
+      id: 'pwor_r12_amb',
+      workspace_id: ambWs.id,
+      thread_id: ambTh.id,
+      provider: 'codex',
+      origin_channel: 'desktop_privileged',
+      run_status: 'completed',
+      now,
+    });
+    const ambProposal = await ambRepo.createPendingProposal({
+      id: 'pwpp_r12_amb',
+      workspace_id: ambWs.id,
+      thread_id: ambTh.id,
+      operator_run_id: ambRun.id,
+      proposal_kind: 'domain_action_confirm',
+      command_class: 'workflow_continuing',
+      target_action_scope: 'topic_selection.advance_single_step',
+      payload: {
+        command_request: {
+          workflow_run_id: 'wf_r12_amb',
+          expected_target_node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+          expected_source_hash: 'hash_r12_prop',
+          max_steps: 1,
+        },
+      },
+      source_hash: 'hash_r12_prop',
+      now,
+    });
+    await ambRepo.createCommandLedger({
+      id: 'pwcl_r12_other_amb',
+      operator_run_id: ambRun.id,
+      workspace_id: ambWs.id,
+      thread_id: ambTh.id,
+      action_scope: 'topic_selection.other_action',
+      target_source_hash: 'hash_r12_other',
+      idempotency_key: 'idem_r12_other',
+      canonical_request: {},
+      request_hash: 'req_r12_other',
+      claim_status: 'ambiguous',
+      now,
+    });
+    let ambDispatchCalls = 0;
+    const ambBroker = new PaperWorkspaceBrokerService({
+      workspaceRepo: ambRepo,
+      projectionService: new PaperWorkspaceProjectionService({ workspaceRepo: ambRepo }),
+      dispatchWorkflowAdvance: async () => {
+        ambDispatchCalls += 1;
+        return { advanced: true };
+      },
+    });
+    await assert.rejects(
+      () => ambBroker.approveProposal(ambWs.id, ambProposal.id),
+      (err: unknown) => err instanceof AppError && err.errorCode === 'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED',
+    );
+    assert.equal(ambDispatchCalls, 0);
+    assert.equal((await ambRepo.findPendingProposalById(ambProposal.id))?.status, 'pending');
+    await assert.rejects(
+      () => ambRepo.claimProposalAndCreateCommandLedger({
+        proposal_id: ambProposal.id,
+        workspace_id: ambWs.id,
+        command: {
+          id: 'pwcl_r12_blocked_claim',
+          operator_run_id: ambRun.id,
+          workspace_id: ambWs.id,
+          thread_id: ambTh.id,
+          action_scope: 'topic_selection.advance_single_step',
+          target_source_hash: 'hash_r12_prop',
+          idempotency_key: 'idem_r12_prop',
+          canonical_request: {},
+          request_hash: 'req_r12_prop',
+          claim_status: 'claimed',
+          now,
+        },
+        now,
+      }),
+      (err: unknown) => err instanceof AppError && err.errorCode === 'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED',
+    );
+    assert.equal((await ambRepo.findPendingProposalById(ambProposal.id))?.status, 'pending');
+
+    // 6. R12-P2-3: Single terminal outcome per turn when Stop races with startTurn commit
+    const raceRepo = new InMemoryPaperWorkspaceRepository();
+    const raceWs = await raceRepo.createWorkspace({
+      id: 'pw_r12_race',
+      display_title: 'Single Terminal Outcome',
+      workspace_dir: path.join(root, 'ws-r12-race'),
+      lineage_kind: 'topic_card',
+      title_card_id: null,
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'discuss_only',
+      now,
+    });
+    const raceTh = await raceRepo.createThread({
+      id: 'pwt_r12_race',
+      workspace_id: raceWs.id,
+      title: 'Thread 1',
+      provider: 'codex',
+      autonomy_mode: 'discuss_only',
+      now,
+    });
+    let enteredCommit!: () => void;
+    const commitEntered = new Promise<void>((resolve) => { enteredCommit = resolve; });
+    let releaseCommit!: () => void;
+    const commitGate = new Promise<void>((resolve) => { releaseCommit = resolve; });
+    const origAppend = raceRepo.appendThreadEvent.bind(raceRepo);
+    raceRepo.appendThreadEvent = async (input) => {
+      if (input.event_type === 'turn_completed' || input.event_type === 'turn_cancelled') {
+        enteredCommit();
+        await commitGate;
+      }
+      return origAppend(input);
+    };
+    const raceBroker = new PaperWorkspaceBrokerService({
+      workspaceRepo: raceRepo,
+      projectionService: new PaperWorkspaceProjectionService({ workspaceRepo: raceRepo }),
+      adapterRegistry: new OperatorAdapterRegistry([{
+        provider: 'codex',
+        runTurn: async () => ({
+          assistant_markdown: 'Completed reply before Stop arrived.',
+          orchestrator_trace: [],
+          provider_thread_id: 'pt_race',
+          provider_turn_id: 'pturn_race',
+          pending_proposal_id: null,
+          waiting_human: false,
+        }),
+        interruptTurn: async () => {},
+      }]),
+    });
+    const raceTurnPromise = raceBroker.startTurn(
+      raceWs.id,
+      raceTh.id,
+      { content_markdown: 'Check single terminal outcome', provider: 'codex', autonomy_mode: 'discuss_only' },
+      { originChannel: 'desktop_privileged' },
+    );
+    await commitEntered;
+    const raceStopPromise = raceBroker.interruptThread(raceWs.id, raceTh.id, { originChannel: 'desktop_privileged' });
+    releaseCommit();
+    const [raceTurnRes, raceStopRes] = await Promise.all([raceTurnPromise, raceStopPromise]);
+    assert.equal(raceTurnRes.run.run_status, 'completed');
+    assert.equal(raceStopRes.stop_confirmed, true);
+    assert.equal((await raceRepo.findOperatorRunById(raceTurnRes.run.id))?.run_status, 'completed');
+    const raceEvents = await raceRepo.listThreadEventsAfter(raceTh.id, 0);
+    const terminalEvents = raceEvents.filter((e) =>
+      ['turn_completed', 'turn_cancelled', 'turn_interrupted', 'turn_failed'].includes(e.event_type),
+    );
+    assert.equal(terminalEvents.length, 1);
+    assert.equal(terminalEvents[0]?.event_type, 'turn_completed');
+
+    // 7. R12-P2-5: Balanced BibTeX parser preserves nested braces
+    const bibPath = path.join(root, 'nested-braces.bib');
+    await fs.writeFile(
+      bibPath,
+      [
+        '@inproceedings{smith2025nested,',
+        '  title = {{A Nested-Brace Title} for {LLM} {RAG} Systems},',
+        '  author = {{OpenAI} and {DeepMind Research} and Smith, Jane},',
+        '  year = {2025},',
+        '  doi = {10.1000/nested.2025},',
+        '  abstract = {Evaluates {RAG} with {CoT} and \\{escaped\\} braces in "quoted" form.},',
+        '  keywords = {RAG, {Multi-Hop}, Verification},',
+        '}',
+      ].join('\n'),
+      'utf8',
+    );
+    const parsedBib = await raceBroker.parseLocalLiteratureImportFile(bibPath);
+    assert.equal(parsedBib.format, 'bibtex');
+    assert.equal(parsedBib.items.length, 1);
+    assert.equal(parsedBib.items[0]?.title, 'A Nested-Brace Title for LLM RAG Systems');
+    assert.deepEqual(parsedBib.items[0]?.authors, ['OpenAI', 'DeepMind Research', 'Smith, Jane']);
+    assert.equal(parsedBib.items[0]?.year, 2025);
+    assert.equal(parsedBib.items[0]?.doi, '10.1000/nested.2025');
+    assert.equal(parsedBib.items[0]?.external_id, 'smith2025nested');
+    assert.match(parsedBib.items[0]?.abstract ?? '', /Evaluates RAG with CoT and \{escaped\} braces/);
+    assert.deepEqual(parsedBib.items[0]?.tags, ['RAG', 'Multi-Hop', 'Verification']);
+
+    // 8. R12-P2-8: Repository-level listLiteraturesPage deterministic ordering & filtering
+    const pageRepo = new InMemoryLiteratureRepository();
+    const sameTs = '2026-01-10T10:00:00.000Z';
+    for (const [id, title, authors, updatedAt] of [
+      ['lit_p_c', 'Graph Alpha', ['Yuri Sato'], sameTs],
+      ['lit_p_a', 'Graph Beta', ['Zoe Park'], sameTs],
+      ['lit_p_b', 'Graph Gamma', ['Yuri Sato'], sameTs],
+      ['lit_p_old', 'Graph Old', ['Yuri Sato'], '2025-12-01T00:00:00.000Z'],
+      ['lit_p_other', 'Unrelated Paper', ['Nobody'], '2026-02-01T00:00:00.000Z'],
+    ] as const) {
+      await pageRepo.createLiterature({
+        id,
+        title,
+        abstractText: null,
+        keyContentDigest: null,
+        authors: [...authors],
+        year: 2025,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: title.toLowerCase(),
+        titleAuthorsYearHash: `h_${id}`,
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: updatedAt,
+        updatedAt,
+      });
+    }
+    const page1 = await pageRepo.listLiteraturesPage({ q: 'graph', limit: 2, offset: 0 });
+    const page2 = await pageRepo.listLiteraturesPage({ q: 'graph', limit: 2, offset: 2 });
+    assert.equal(page1.totalCount, 4);
+    assert.deepEqual(page1.items.map((i) => i.id), ['lit_p_a', 'lit_p_b']);
+    assert.deepEqual(page2.items.map((i) => i.id), ['lit_p_c', 'lit_p_old']);
+    const byAuthor = await pageRepo.listLiteraturesPage({ q: 'yuri', limit: 10, offset: 0 });
+    assert.equal(byAuthor.totalCount, 3);
+    assert.deepEqual(byAuthor.items.map((i) => i.id), ['lit_p_b', 'lit_p_c', 'lit_p_old']);
+  });
 });

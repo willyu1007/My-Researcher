@@ -7,6 +7,7 @@ import { PrismaTopicSelectionEvidenceMapRepository } from './prisma-topic-select
 import { PrismaTopicSelectionResearchCheckpointRepository } from './prisma-topic-selection-research-checkpoint-repository.js';
 import { TopicSelectionResearchCheckpointCurrentConflictError } from '../topic-selection-research-checkpoint.repository.js';
 import { PrismaLiteratureContentStore } from './literature/prisma-literature-content-store.js';
+import { PrismaLiteratureRepository } from './prisma-literature-repository.js';
 import {
   PostgresWriterLeaseManager,
   setActiveWriterLeaseManager,
@@ -781,6 +782,281 @@ describe(
       await prisma.titleCard.deleteMany({ where: { id: { in: [titleCardId, `tc_batch_ok_${suffix}`] } } }).catch(() => {});
       await leaseA.release();
       await leaseB.release();
+    }
+  });
+
+  it('Round-12 PostgreSQL guards: blocks workspace delete on unsettled commands, blocks ambiguous proposal claim, rejects retired evidence-map checkpoint replacement, and pages literature catalog in SQL', async () => {
+    const suffix = crypto.randomUUID().slice(0, 8);
+    const lease = new PostgresWriterLeaseManager({
+      connectionString: databaseUrl!,
+      prisma,
+      keepaliveIntervalMs: 0,
+    });
+    const wsId = `pw_r12_${suffix}`;
+    const thId = `pwt_r12_${suffix}`;
+    const runId = `pwor_r12_${suffix}`;
+    const tcId = `tc_r12_pg_${suffix}`;
+    const litIds = [
+      `lit_r12_${suffix}_c`,
+      `lit_r12_${suffix}_a`,
+      `lit_r12_${suffix}_b`,
+      `lit_r12_${suffix}_old`,
+    ];
+    try {
+      await lease.acquireOrFailFast();
+      setActiveWriterLeaseManager(lease);
+      const nowIso = new Date().toISOString();
+      const wsRepo = new PrismaPaperWorkspaceRepository(prisma, lease);
+      createdWorkspaceIds.push(wsId);
+
+      // 1. R12-P1-3 & R12-P2-2 on PostgreSQL
+      await wsRepo.createWorkspace({
+        id: wsId,
+        display_title: `R12 PG Guards ${suffix}`,
+        workspace_dir: `/tmp/pw-r12-pg-${suffix}`,
+        lineage_kind: 'topic_card',
+        shelf_status: 'active',
+        default_provider: 'codex',
+        default_autonomy_mode: 'confirm_each_step',
+        now: nowIso,
+      });
+      await wsRepo.createThread({
+        id: thId,
+        workspace_id: wsId,
+        title: 'Thread 1',
+        provider: 'codex',
+        autonomy_mode: 'confirm_each_step',
+        now: nowIso,
+      });
+      await wsRepo.createOperatorRun({
+        id: runId,
+        workspace_id: wsId,
+        thread_id: thId,
+        provider: 'codex',
+        origin_channel: 'desktop_privileged',
+        run_status: 'completed',
+        now: nowIso,
+      });
+      const cmdId = `pwcl_r12_pg_${suffix}`;
+      await wsRepo.createCommandLedger({
+        id: cmdId,
+        operator_run_id: runId,
+        workspace_id: wsId,
+        thread_id: thId,
+        action_scope: 'topic_selection.other',
+        target_source_hash: `hash_other_${suffix}`,
+        idempotency_key: `idem_other_${suffix}`,
+        canonical_request: {},
+        request_hash: `req_other_${suffix}`,
+        claim_status: 'claimed',
+        now: nowIso,
+      });
+      await assert.rejects(
+        () => wsRepo.deleteWorkspace(wsId),
+        (err: unknown) =>
+          typeof err === 'object' && err !== null && 'errorCode' in err
+          && (err as { errorCode: string }).errorCode === 'WORKSPACE_DELETE_FORBIDDEN_AUDIT_RETAINED',
+      );
+
+      await wsRepo.updateCommandLedger(cmdId, {
+        expected_current_status: 'claimed',
+        claim_status: 'ambiguous',
+        now: nowIso,
+      });
+      const propId = `pwpp_r12_pg_${suffix}`;
+      await wsRepo.createPendingProposal({
+        id: propId,
+        workspace_id: wsId,
+        thread_id: thId,
+        operator_run_id: runId,
+        proposal_kind: 'domain_action_confirm',
+        command_class: 'workflow_continuing',
+        target_action_scope: 'topic_selection.advance_single_step',
+        payload: {},
+        source_hash: `hash_prop_${suffix}`,
+        now: nowIso,
+      });
+      await assert.rejects(
+        () => wsRepo.claimProposalAndCreateCommandLedger({
+          proposal_id: propId,
+          workspace_id: wsId,
+          command: {
+            id: `pwcl_r12_pg_claim_${suffix}`,
+            operator_run_id: runId,
+            workspace_id: wsId,
+            thread_id: thId,
+            action_scope: 'topic_selection.advance_single_step',
+            target_source_hash: `hash_prop_${suffix}`,
+            idempotency_key: `idem_prop_${suffix}`,
+            canonical_request: {},
+            request_hash: `req_prop_${suffix}`,
+            claim_status: 'claimed',
+            now: nowIso,
+          },
+          now: nowIso,
+        }),
+        (err: unknown) =>
+          typeof err === 'object' && err !== null && 'errorCode' in err
+          && (err as { errorCode: string }).errorCode === 'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED',
+      );
+      assert.equal((await wsRepo.findPendingProposalById(propId))?.status, 'pending');
+
+      // Reconciling the ambiguous command allows deletion to succeed cleanly
+      await wsRepo.updateCommandLedger(cmdId, {
+        expected_current_status: 'ambiguous',
+        claim_status: 'failed_recoverable',
+        now: nowIso,
+      });
+      await wsRepo.deleteWorkspace(wsId);
+      assert.equal(await wsRepo.findWorkspaceById(wsId), null);
+
+      // 2. R12-P2-1 on PostgreSQL: retired EvidenceMap cannot replace current map's checkpoint
+      const now = new Date();
+      await prisma.titleCard.create({
+        data: {
+          id: tcId,
+          workingTitle: `R12 Checkpoint Race ${suffix}`,
+          brief: 'Brief',
+          status: 'active',
+          basketUpdatedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      const evRepo = new PrismaTopicSelectionEvidenceMapRepository(prisma);
+      const ckptRepo = new PrismaTopicSelectionResearchCheckpointRepository(prisma);
+      const makePgMap = (id: string, ver: string) => ({
+        evidence_map_id: id,
+        workspace_id: null,
+        title_card_id: tcId,
+        evidence_map_version: ver,
+        status: 'ready' as const,
+        review_status: 'machine_checked' as const,
+        freshness_status: 'current' as const,
+        search_run_ref: { ref_type: 'search_run', ref_id: `sr_${suffix}`, title_card_id: tcId, version_id: 'v1' },
+        search_plan_ref: { ref_type: 'search_plan', ref_id: `sp_${suffix}`, title_card_id: tcId, version_id: 'v1' },
+        literature_snapshot_ref: { ref_type: 'literature_resource_pool_snapshot', ref_id: `snap_${suffix}`, title_card_id: tcId, version_id: 'v1' },
+        unit_count: 0,
+        support_unit_count: 0,
+        challenge_unit_count: 0,
+        baseline_unit_count: 0,
+        context_unit_count: 0,
+        digest_payload: {},
+        stale_reason_codes: [],
+        input_snapshot_id: `in_${id}`,
+        workflow_run_id: `wf_${id}`,
+        gate_result_id: `gr_${id}`,
+        transition_attempt_id: `ta_${id}`,
+        trace_snapshot_id: `tr_${id}`,
+        artifact_refs: [],
+        created_by: 'system' as const,
+        created_at: nowIso,
+      });
+      const emA = `em_r12_pg_a_${suffix}`;
+      const emB = `em_r12_pg_b_${suffix}`;
+      await evRepo.createEvidenceMapWithRecords({ evidence_map: makePgMap(emA, 'v1'), evidence_units: [], typed_links: [], clusters: [], patterns: [], conflict_sets: [] });
+      await evRepo.createEvidenceMapWithRecords({ evidence_map: makePgMap(emB, 'v2'), evidence_units: [], typed_links: [], clusters: [], patterns: [], conflict_sets: [] });
+      const hashB = crypto.createHash('sha256').update(emB).digest('hex');
+      const hashA = crypto.createHash('sha256').update(emA).digest('hex');
+      const ckptB = await ckptRepo.replaceCurrentCheckpoint({
+        research_checkpoint_id: `rc_b_${suffix}`,
+        checkpoint_key: `ck_b_${suffix}`,
+        current_checkpoint_key: `${tcId}:evidence_landscape`,
+        workspace_id: null,
+        title_card_id: tcId,
+        checkpoint_kind: 'evidence_landscape',
+        contract_version: 'v1',
+        provenance_class: 'native',
+        policy_version_id: null,
+        target_ref: { ref_type: 'evidence_map', ref_id: emB, title_card_id: tcId, version_id: 'v2' },
+        target_snapshot_hash: hashB,
+        packet_hash: hashB,
+        input_snapshot_id: `in_rc_b_${suffix}`,
+        source_refs: [],
+        allowed_actions: ['advance', 'loopback', 'hold', 'reject'],
+        required_action_refs: [],
+        decision_authority_ref: null,
+        status: 'pending',
+        supersedes_checkpoint_id: null,
+        superseded_by_checkpoint_id: null,
+        created_at: nowIso,
+        updated_at: nowIso,
+        decided_at: null,
+        superseded_at: null,
+      });
+      await assert.rejects(
+        () => ckptRepo.replaceCurrentCheckpoint({
+          research_checkpoint_id: `rc_a_${suffix}`,
+          checkpoint_key: `ck_a_${suffix}`,
+          current_checkpoint_key: `${tcId}:evidence_landscape`,
+          workspace_id: null,
+          title_card_id: tcId,
+          checkpoint_kind: 'evidence_landscape',
+          contract_version: 'v1',
+          provenance_class: 'native',
+          policy_version_id: null,
+          target_ref: { ref_type: 'evidence_map', ref_id: emA, title_card_id: tcId, version_id: 'v1' },
+          target_snapshot_hash: hashA,
+          packet_hash: hashA,
+          input_snapshot_id: `in_rc_a_${suffix}`,
+          source_refs: [],
+          allowed_actions: ['advance', 'loopback', 'hold', 'reject'],
+          required_action_refs: [],
+          decision_authority_ref: null,
+          status: 'pending',
+          supersedes_checkpoint_id: null,
+          superseded_by_checkpoint_id: null,
+          created_at: nowIso,
+          updated_at: nowIso,
+          decided_at: null,
+          superseded_at: null,
+        }),
+        (err: unknown) => err instanceof TopicSelectionResearchCheckpointCurrentConflictError,
+      );
+      assert.equal((await ckptRepo.findCurrentCheckpoint(tcId, 'evidence_landscape'))?.research_checkpoint_id, ckptB.research_checkpoint_id);
+
+      // 3. R12-P2-8 on PostgreSQL: DB-level catalog filtering, wildcard escaping, count, and id tie-breaker
+      const litRepo = new PrismaLiteratureRepository(prisma);
+      const sameTs = '2026-04-01T00:00:00.000Z';
+      for (const [id, title, authors, updatedAt] of [
+        [litIds[0]!, `R12_${suffix} 100% Sparse Attention C`, ['Mei Takahashi'], sameTs],
+        [litIds[1]!, `R12_${suffix} 100% Sparse Attention A`, ['Kenji Sato'], sameTs],
+        [litIds[2]!, `R12_${suffix} 100% Sparse Attention B`, ['Mei Takahashi'], sameTs],
+        [litIds[3]!, `R12_${suffix} 100% Sparse Attention Old`, ['Mei Takahashi'], '2025-11-01T00:00:00.000Z'],
+      ] as const) {
+        await litRepo.createLiterature({
+          id,
+          title,
+          abstractText: null,
+          keyContentDigest: null,
+          authors: [...authors],
+          year: 2025,
+          doiNormalized: null,
+          arxivId: null,
+          normalizedTitle: title.toLowerCase(),
+          titleAuthorsYearHash: `h_${id}`,
+          rightsClass: 'OA',
+          tags: [],
+          activeEmbeddingVersionId: null,
+          createdAt: updatedAt,
+          updatedAt,
+        });
+      }
+      const pgPage1 = await litRepo.listLiteraturesPage({ q: `R12_${suffix} 100%`, limit: 2, offset: 0 });
+      const pgPage2 = await litRepo.listLiteraturesPage({ q: `R12_${suffix} 100%`, limit: 2, offset: 2 });
+      assert.equal(pgPage1.totalCount, 4);
+      assert.deepEqual(pgPage1.items.map((i) => i.id), [litIds[1], litIds[2]]);
+      assert.deepEqual(pgPage2.items.map((i) => i.id), [litIds[0], litIds[3]]);
+      const pgByAuthor = await litRepo.listLiteraturesPage({ q: 'Mei Takahashi', limit: 10, offset: 0 });
+      assert.ok(pgByAuthor.items.some((i) => i.id === litIds[0]));
+      assert.ok(!pgByAuthor.items.some((i) => i.id === litIds[1]));
+    } finally {
+      setActiveWriterLeaseManager(null);
+      await prisma.literatureRecord.deleteMany({ where: { id: { in: litIds } } }).catch(() => {});
+      await prisma.topicSelectionResearchCheckpoint.deleteMany({ where: { titleCardId: tcId } }).catch(() => {});
+      await prisma.topicSelectionEvidenceMap.deleteMany({ where: { titleCardId: tcId } }).catch(() => {});
+      await prisma.titleCard.deleteMany({ where: { id: tcId } }).catch(() => {});
+      await lease.release();
     }
   });
 });

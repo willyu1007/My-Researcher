@@ -84,6 +84,18 @@ type ParsedParagraph = Omit<LiteratureFulltextParagraphRecord, 'id' | 'documentI
 type ParsedAnchor = Omit<LiteratureFulltextAnchorRecord, 'id' | 'documentId' | 'createdAt' | 'updatedAt'>;
 
 /**
+ * Generates a deterministic RFC-4122-shaped UUID from a SHA-256 seed so identical
+ * fulltext sections, paragraphs, and anchors preserve stable IDs across exact reprocesses.
+ */
+function deterministicFulltextUuid(seed: string): string {
+  const digest = crypto.createHash('sha256').update(seed).digest();
+  digest[6] = (digest[6]! & 0x0f) | 0x50;
+  digest[8] = (digest[8]! & 0x3f) | 0x80;
+  const hex = digest.subarray(0, 16).toString('hex');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
  * Selects the authoritative raw_fulltext asset from a literature record's asset list using
  * monotonic registrationSeq ordering (failing closed when multiple legacy assets lack registrationSeq).
  */
@@ -522,32 +534,103 @@ export class LiteratureFlowArtifactRuntime {
       checksum: sourceAsset.checksum,
     };
 
+    // R12-P1-2: Preserve existing section/paragraph/anchor IDs on exact reprocess (and assign
+    // deterministic IDs to newly extracted entries) so frozen SearchRun fulltext_paragraph refs
+    // never dangle when preprocessing is re-executed on an unchanged PDF.
+    const [existingSections, existingParagraphs, existingAnchors] = existingDocument
+      ? await Promise.all([
+          this.repository.listFulltextSectionsByDocumentId(existingDocument.id),
+          this.repository.listFulltextParagraphsByDocumentId(existingDocument.id),
+          this.repository.listFulltextAnchorsByDocumentId(existingDocument.id),
+        ])
+      : [[], [], []];
+
+    const allocateStableIdentity = <T extends { id: string; createdAt: string }>(
+      namespace: string,
+      existingRows: T[],
+      keyOfExisting: (row: T) => string,
+    ) => {
+      const existingByKey = new Map<string, T[]>();
+      for (const row of existingRows) {
+        const key = keyOfExisting(row);
+        const bucket = existingByKey.get(key) ?? [];
+        bucket.push(row);
+        existingByKey.set(key, bucket);
+      }
+      const keyOccurrences = new Map<string, number>();
+      const usedIds = new Set<string>();
+      return (key: string): { id: string; createdAt: string } => {
+        const bucket = existingByKey.get(key);
+        while (bucket && bucket.length > 0) {
+          const match = bucket.shift()!;
+          if (!usedIds.has(match.id)) {
+            usedIds.add(match.id);
+            return { id: match.id, createdAt: match.createdAt };
+          }
+        }
+        let occ = keyOccurrences.get(key) ?? 0;
+        let candidate = deterministicFulltextUuid(`${namespace}:${documentId}:${key}:${occ}`);
+        while (usedIds.has(candidate)) {
+          occ += 1;
+          candidate = deterministicFulltextUuid(`${namespace}:${documentId}:${key}:${occ}`);
+        }
+        keyOccurrences.set(key, occ + 1);
+        usedIds.add(candidate);
+        return { id: candidate, createdAt: now };
+      };
+    };
+
+    const nextSectionIdentity = allocateStableIdentity(
+      'fulltext_section',
+      existingSections,
+      (row) => `${row.sectionId}:${row.checksum}`,
+    );
+    const nextParagraphIdentity = allocateStableIdentity(
+      'fulltext_paragraph',
+      existingParagraphs,
+      (row) => `${row.paragraphId}:${row.checksum}`,
+    );
+    const nextAnchorIdentity = allocateStableIdentity(
+      'fulltext_anchor',
+      existingAnchors,
+      (row) => `${row.anchorId}:${row.checksum ?? ''}`,
+    );
+
     let bundle;
     try {
       bundle = await this.repository.upsertFulltextExtractionBundle(
         {
           document,
-          sections: input.sections.map((section) => ({
-            ...section,
-            id: crypto.randomUUID(),
-            documentId,
-            createdAt: now,
-            updatedAt: now,
-          })),
-          paragraphs: input.paragraphs.map((paragraph) => ({
-            ...paragraph,
-            id: crypto.randomUUID(),
-            documentId,
-            createdAt: now,
-            updatedAt: now,
-          })),
-          anchors: input.anchors.map((anchor) => ({
-            ...anchor,
-            id: crypto.randomUUID(),
-            documentId,
-            createdAt: now,
-            updatedAt: now,
-          })),
+          sections: input.sections.map((section) => {
+            const identity = nextSectionIdentity(`${section.sectionId}:${section.checksum}`);
+            return {
+              ...section,
+              id: identity.id,
+              documentId,
+              createdAt: identity.createdAt,
+              updatedAt: now,
+            };
+          }),
+          paragraphs: input.paragraphs.map((paragraph) => {
+            const identity = nextParagraphIdentity(`${paragraph.paragraphId}:${paragraph.checksum}`);
+            return {
+              ...paragraph,
+              id: identity.id,
+              documentId,
+              createdAt: identity.createdAt,
+              updatedAt: now,
+            };
+          }),
+          anchors: input.anchors.map((anchor) => {
+            const identity = nextAnchorIdentity(`${anchor.anchorId}:${anchor.checksum ?? ''}`);
+            return {
+              ...anchor,
+              id: identity.id,
+              documentId,
+              createdAt: identity.createdAt,
+              updatedAt: now,
+            };
+          }),
         },
         { expectedGeneration },
       );

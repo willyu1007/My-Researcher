@@ -220,6 +220,10 @@ implements TopicSelectionResearchCheckpointRepository {
     }
     try {
       return await this.prisma.$transaction(async (transaction) => {
+        // R12-P2-1: Serialize evidence_landscape checkpoint publication under the same
+        // per-titleCard advisory lock as EvidenceMap retirement and verify the target map
+        // is still ready + current so a slow overlapping rebuild can never overwrite a newer map's gate.
+        await acquireCheckpointObjectionLock(transaction, record.title_card_id);
         const previous = await transaction.topicSelectionResearchCheckpoint.findUnique({
           where: { currentCheckpointKey: currentKey },
         });
@@ -240,6 +244,28 @@ implements TopicSelectionResearchCheckpointRepository {
             where: { checkpointKey: record.checkpoint_key },
           });
           if (replay) return toCheckpoint(replay);
+        }
+        if (record.checkpoint_kind === 'evidence_landscape') {
+          const targetMap = await transaction.topicSelectionEvidenceMap.findUnique({
+            where: { id: record.target_ref.ref_id },
+            select: { id: true, titleCardId: true, status: true, freshnessStatus: true },
+          });
+          if (targetMap) {
+            if (
+              targetMap.titleCardId !== record.title_card_id
+              || targetMap.status !== 'ready'
+              || targetMap.freshnessStatus !== 'current'
+            ) {
+              throw new TopicSelectionResearchCheckpointCurrentConflictError(currentKey);
+            }
+          } else {
+            const existingMapCount = await transaction.topicSelectionEvidenceMap.count({
+              where: { titleCardId: record.title_card_id },
+            });
+            if (existingMapCount > 0) {
+              throw new TopicSelectionResearchCheckpointCurrentConflictError(currentKey);
+            }
+          }
         }
         if (previous) {
           await transaction.topicSelectionResearchCheckpoint.update({

@@ -231,8 +231,11 @@ export class LiteratureFlowService {
     const state = existingState ?? (await this.computeVirtualPipelineState(literature, persistedStages));
     const stageStates = this.materializeVirtualStageStates(literatureId, persistedStages);
 
-    const rightsGate = this.checkDeepStageRights(literature.rightsClass);
     const authoritativeAsset = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(literatureId);
+    const rightsGate = this.checkDeepStageRights(
+      literature.rightsClass,
+      authoritativeAsset.ok ? authoritativeAsset.asset.rightsClass : null,
+    );
 
     return {
       literature_id: literatureId,
@@ -1010,6 +1013,7 @@ export class LiteratureFlowService {
   buildOverviewPipelineActions(input: {
     topicScopeStatus: TopicScopeStatus | null;
     rightsClass: RightsClass;
+    assetRightsClass?: RightsClass | null;
     pipelineState: LiteratureContentProcessingStateDTO;
     stageStatusMap: LiteratureContentProcessingStageStatusMap;
   }): LiteratureContentProcessingActionSet {
@@ -1022,13 +1026,8 @@ export class LiteratureFlowService {
     const resolveRightsGate = ():
       | { ok: true }
       | { ok: false; reasonCode: Extract<LiteratureContentProcessingActionReasonCode, 'RIGHTS_RESTRICTED' | 'USER_AUTH_DISABLED'> } => {
-      if (input.rightsClass === 'RESTRICTED') {
-        return { ok: false, reasonCode: 'RIGHTS_RESTRICTED' };
-      }
-      if (input.rightsClass === 'USER_AUTH' && !this.isUserAuthContentProcessingEnabled()) {
-        return { ok: false, reasonCode: 'USER_AUTH_DISABLED' };
-      }
-      return { ok: true };
+      const gate = this.checkDeepStageRights(input.rightsClass, input.assetRightsClass ?? null);
+      return gate.ok ? { ok: true } : { ok: false, reasonCode: gate.reasonCode };
     };
 
     const toAvailability = (
@@ -1167,32 +1166,37 @@ export class LiteratureFlowService {
       if (
         !this.abstractReadinessService.isReady(profile)
         && context.requestedStages.includes('FULLTEXT_PREPROCESSED')
-        && this.checkDeepStageRights(literature.rightsClass).ok
       ) {
-        const cacheKey = `${context.runId}:${context.literatureId}`;
         const assetBefore = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(context.literatureId);
-        const preprocessed = await this.artifactRuntime.ensureFulltextPreprocessed(literature);
-        const assetAfter = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(context.literatureId);
-        // R6-P2-2: Bind the cached preprocessing result strictly to the authoritative asset's
-        // (id, registrationSeq, checksum) generation so replacing the PDF invalidates the cache.
-        if (
-          preprocessed.ready
-          && assetBefore.ok
-          && assetAfter.ok
-          && assetBefore.asset.id === assetAfter.asset.id
-          && (assetBefore.asset.registrationSeq ?? null) === (assetAfter.asset.registrationSeq ?? null)
-          && (assetBefore.asset.checksum ?? null) === (assetAfter.asset.checksum ?? null)
-          && preprocessed.sourceAssetId === assetAfter.asset.id
-        ) {
-          this.inRunPreprocessedCache.set(cacheKey, {
-            assetId: assetAfter.asset.id,
-            registrationSeq: assetAfter.asset.registrationSeq ?? null,
-            checksum: assetAfter.asset.checksum ?? null,
-            preprocessed,
-          });
-          profile = await this.abstractReadinessService.resolveAndPersist(literature, sources);
-        } else if (!preprocessed.ready && preprocessed.reasonCode === 'N7_PROTECTED_PATH_ACCESS_DENIED') {
-          return this.failedResult(preprocessed.reasonCode, preprocessed.reasonMessage);
+        const fallbackRightsGate = this.checkDeepStageRights(
+          literature.rightsClass,
+          assetBefore.ok ? assetBefore.asset.rightsClass : null,
+        );
+        if (fallbackRightsGate.ok) {
+          const cacheKey = `${context.runId}:${context.literatureId}`;
+          const preprocessed = await this.artifactRuntime.ensureFulltextPreprocessed(literature);
+          const assetAfter = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(context.literatureId);
+          // R6-P2-2: Bind the cached preprocessing result strictly to the authoritative asset's
+          // (id, registrationSeq, checksum) generation so replacing the PDF invalidates the cache.
+          if (
+            preprocessed.ready
+            && assetBefore.ok
+            && assetAfter.ok
+            && assetBefore.asset.id === assetAfter.asset.id
+            && (assetBefore.asset.registrationSeq ?? null) === (assetAfter.asset.registrationSeq ?? null)
+            && (assetBefore.asset.checksum ?? null) === (assetAfter.asset.checksum ?? null)
+            && preprocessed.sourceAssetId === assetAfter.asset.id
+          ) {
+            this.inRunPreprocessedCache.set(cacheKey, {
+              assetId: assetAfter.asset.id,
+              registrationSeq: assetAfter.asset.registrationSeq ?? null,
+              checksum: assetAfter.asset.checksum ?? null,
+              preprocessed,
+            });
+            profile = await this.abstractReadinessService.resolveAndPersist(literature, sources);
+          } else if (!preprocessed.ready && preprocessed.reasonCode === 'N7_PROTECTED_PATH_ACCESS_DENIED') {
+            return this.failedResult(preprocessed.reasonCode, preprocessed.reasonMessage);
+          }
         }
       }
       await this.refreshPipelineState(context.literatureId);
@@ -1233,7 +1237,11 @@ export class LiteratureFlowService {
     }
 
     if (DEEP_PIPELINE_STAGES.includes(context.stageCode)) {
-      const rightsGate = this.checkDeepStageRights(literature.rightsClass);
+      const liveAsset = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(context.literatureId);
+      const rightsGate = this.checkDeepStageRights(
+        literature.rightsClass,
+        liveAsset.ok ? liveAsset.asset.rightsClass : null,
+      );
       if (!rightsGate.ok) {
         return this.blockedResult(context.stageCode, rightsGate.reasonCode, rightsGate.reasonMessage);
       }
@@ -1715,17 +1723,25 @@ export class LiteratureFlowService {
     return raw === '1' || raw === 'true' || raw === 'yes' || raw === 'on';
   }
 
-  private checkDeepStageRights(rightsClass: RightsClass):
+  private checkDeepStageRights(
+    recordRightsClass: RightsClass,
+    assetRightsClass?: RightsClass | null,
+  ):
     | { ok: true }
     | { ok: false; reasonCode: 'RIGHTS_RESTRICTED' | 'USER_AUTH_DISABLED'; reasonMessage: string } {
-    if (rightsClass === 'RESTRICTED') {
+    // R12-P1-1: Enforce effective rights policy across BOTH literature record and selected asset
+    // (most restrictive wins: RESTRICTED > USER_AUTH when disabled > UNKNOWN/OA).
+    if (recordRightsClass === 'RESTRICTED' || assetRightsClass === 'RESTRICTED') {
       return {
         ok: false,
         reasonCode: 'RIGHTS_RESTRICTED',
         reasonMessage: PIPELINE_ACTION_REASON_MESSAGES.RIGHTS_RESTRICTED,
       };
     }
-    if (rightsClass === 'USER_AUTH' && !this.isUserAuthContentProcessingEnabled()) {
+    if (
+      (recordRightsClass === 'USER_AUTH' || assetRightsClass === 'USER_AUTH')
+      && !this.isUserAuthContentProcessingEnabled()
+    ) {
       return {
         ok: false,
         reasonCode: 'USER_AUTH_DISABLED',

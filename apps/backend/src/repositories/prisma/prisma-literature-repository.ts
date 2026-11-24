@@ -38,6 +38,8 @@ import type {
   LiteratureRecord,
   LiteratureRepository,
   ListLiteratureClustersFilter,
+  ListLiteraturesPageQuery,
+  ListLiteraturesPageResult,
   LiteratureSourceRuntimeStateRecord,
   LiteratureSourceRecord,
   PaperLiteratureLinkRecord,
@@ -101,6 +103,10 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
 
   async listLiteratures(): Promise<LiteratureRecord[]> {
     return this.coreStore.listLiteratures();
+  }
+
+  async listLiteraturesPage(query: ListLiteraturesPageQuery): Promise<ListLiteraturesPageResult> {
+    return this.coreStore.listLiteraturesPage(query);
   }
 
   async findLiteratureByDoi(doiNormalized: string): Promise<LiteratureRecord | null> {

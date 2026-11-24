@@ -1031,25 +1031,34 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       const snapshotSourceRefById = new Map(
         snapshot.content_source_refs.map((ref) => [ref.ref_id, ref]),
       );
-      // R7-P2-4: Bind each basket literature record strictly to its OWN source records from
-      // the snapshot (never sharing Paper A's literature_source refs onto Paper B).
+      // R7-P2-4 & R12-P2-4: Bind each basket literature record strictly to its OWN source records
+      // from the snapshot (never sharing Paper A's literature_source refs onto Paper B). When a
+      // paper has verified authoritative PDF paragraphs, emit ONE deterministic canonical verified
+      // literature_source ref for that paper in evidence_map_input_refs so multi-source PDF-only
+      // records satisfy TopicSelectionV1aCodexContextService's unambiguous single-source invariant.
       const MAX_BOUND_PARAGRAPHS_PER_PAPER = 24;
       const perPaperSourceRefs = new Map<string, TopicSelectionFunctionalRef[]>();
       const boundParagraphRefs: TopicSelectionFunctionalRef[] = [];
+      const selectedInputSourceRefs: TopicSelectionFunctionalRef[] = [];
+      const claimedOwnSourceIds = new Set<string>();
       for (const litRef of snapshot.literature_refs) {
         if (this.deps.literatureRepo) {
           const ownSources = await this.deps.literatureRepo
             .listSourcesByLiteratureId(litRef.ref_id)
             .catch(() => []);
+          for (const source of ownSources) {
+            claimedOwnSourceIds.add(source.id);
+          }
           const matchedRefs = ownSources
             .map((source) => snapshotSourceRefById.get(source.id))
             .filter((ref): ref is TopicSelectionFunctionalRef => Boolean(ref));
           const paperParagraphRefs: TopicSelectionFunctionalRef[] = [];
-          // R10-P1-1 & R11-P1-3: Bind eligible, checksum-verified fulltext_paragraph refs ONLY from
-          // a document proven to belong to the authoritative current raw_fulltext asset generation
-          // (never from a superseded PDF or unverified legacy document).
+          // R10-P1-1, R11-P1-3 & R12-P2-4: Bind eligible, checksum-verified fulltext_paragraph refs
+          // ONLY from a document proven to belong to the authoritative current raw_fulltext asset
+          // generation (never from a superseded PDF or unverified legacy document), supporting
+          // records with 1 OR MORE literature_source rows.
           if (
-            matchedRefs.length === 1
+            matchedRefs.length >= 1
             && this.deps.literatureRepo.listContentAssetsByLiteratureId
             && this.deps.literatureRepo.listFulltextDocumentsByLiteratureId
             && this.deps.literatureRepo.listFulltextParagraphsByDocumentId
@@ -1118,11 +1127,22 @@ export class PaperWorkspaceWorkflowOrchestratorService {
             }
           }
           boundParagraphRefs.push(...paperParagraphRefs);
-          perPaperSourceRefs.set(litRef.ref_id, [...matchedRefs, ...paperParagraphRefs]);
+          const effectivePaperSourceRefs =
+            paperParagraphRefs.length > 0 && matchedRefs.length > 1
+              ? [matchedRefs[0]!]
+              : matchedRefs;
+          selectedInputSourceRefs.push(...effectivePaperSourceRefs);
+          perPaperSourceRefs.set(litRef.ref_id, [...effectivePaperSourceRefs, ...paperParagraphRefs]);
         } else {
           perPaperSourceRefs.set(litRef.ref_id, []);
         }
       }
+      const evidenceMapSourceRefs = this.deps.literatureRepo
+        ? [
+            ...selectedInputSourceRefs,
+            ...snapshot.content_source_refs.filter((ref) => !claimedOwnSourceIds.has(ref.ref_id)),
+          ]
+        : snapshot.content_source_refs;
       // Record curated basket honestly as seeded_resource input without fabricating
       // live retrieval hits or claiming unverified coverage intents are satisfied.
       const contextIntent =
@@ -1158,7 +1178,7 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         },
         evidence_map_input_refs: [
           ...snapshot.literature_refs,
-          ...snapshot.content_source_refs,
+          ...evidenceMapSourceRefs,
           ...boundParagraphRefs,
         ],
         coverage_observations: rowIntents.map((intent) => ({

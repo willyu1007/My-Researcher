@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { PaperWorkspaceListItem } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type { ThemeMode } from '../theme';
 
@@ -11,6 +11,8 @@ export interface PaperWorkspaceSidebarProps {
   selectedWorkspaceId: string | null;
   selectedThreadId: string | null;
   activeSurface: SidebarActiveSurface;
+  platform?: NodeJS.Platform;
+  searchFocusSignal?: number;
   readOnlyBrowserMode?: boolean;
   themeMode: ThemeMode;
   onChangeThemeMode: (mode: ThemeMode) => void;
@@ -38,6 +40,8 @@ export function PaperWorkspaceSidebar({
   selectedWorkspaceId,
   selectedThreadId,
   activeSurface,
+  platform = 'darwin',
+  searchFocusSignal = 0,
   readOnlyBrowserMode = false,
   themeMode,
   onChangeThemeMode,
@@ -60,6 +64,20 @@ export function PaperWorkspaceSidebar({
   const [searchQuery, setSearchQuery] = useState('');
   const [openMenuWorkspaceId, setOpenMenuWorkspaceId] = useState<string | null>(null);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const isMac = platform === 'darwin';
+  const newPaperShortcutLabel = isMac ? '⌘ N' : 'Ctrl+N';
+  const searchShortcutLabel = isMac ? '⌘ K' : 'Ctrl+K';
+
+  useEffect(() => {
+    if (searchFocusSignal > 0) {
+      setSearchOpen(true);
+      queueMicrotask(() => {
+        searchInputRef.current?.focus();
+        searchInputRef.current?.select();
+      });
+    }
+  }, [searchFocusSignal]);
 
   const normalizedQuery = searchQuery.trim().toLowerCase();
   const filtered = normalizedQuery
@@ -225,7 +243,9 @@ export function PaperWorkspaceSidebar({
                       <span>归档隐藏</span>
                     </button>
                     <div className="pw-menu-hint">
-                      已有受保护研究/费用或拒绝记录，不可物理删除，归档后仍保留完整溯源。
+                      {item.delete_eligibility.blocked_reason_codes.includes('HAS_UNSETTLED_COMMANDS')
+                        ? '存在尚未结算或结果未明的高影响命令，不可物理删除，可先核对和解或归档隐藏。'
+                        : '已有受保护研究/费用或拒绝记录，不可物理删除，归档后仍保留完整溯源。'}
                     </div>
                   </>
                 )}
@@ -244,6 +264,9 @@ export function PaperWorkspaceSidebar({
                 onClick={() => onSelectWorkspaceThread(ws.id, thread.id)}
               >
                 <span>{thread.title}</span>
+                {thread.thread_status === 'interrupted_recoverable' && (
+                  <span className="pw-status-chip warm">续跑</span>
+                )}
               </button>
             ))}
             <button
@@ -280,24 +303,39 @@ export function PaperWorkspaceSidebar({
           type="button"
           className="pw-nav-action"
           disabled={readOnlyBrowserMode}
-          title={readOnlyBrowserMode ? '仅桌面客户端支持新建论文' : '新建论文'}
+          title={
+            readOnlyBrowserMode
+              ? '仅桌面客户端支持新建论文'
+              : `新建论文（${newPaperShortcutLabel}）`
+          }
           onClick={onOpenNewPaperModal}
         >
           <span className="pw-nav-action-left">
             <span>＋</span>
             <span>新建论文</span>
           </span>
+          <kbd className="pw-shortcut-kbd">{newPaperShortcutLabel}</kbd>
         </button>
 
         <button
           type="button"
           className={`pw-nav-action${searchOpen ? ' active' : ''}`}
-          onClick={() => setSearchOpen((prev) => !prev)}
+          title={`搜索论文或会话（${searchShortcutLabel}）`}
+          onClick={() => {
+            setSearchOpen((prev) => {
+              const next = !prev;
+              if (next) {
+                queueMicrotask(() => searchInputRef.current?.focus());
+              }
+              return next;
+            });
+          }}
         >
           <span className="pw-nav-action-left">
             <span>⌕</span>
             <span>搜索</span>
           </span>
+          <kbd className="pw-shortcut-kbd">{searchShortcutLabel}</kbd>
         </button>
 
         <div className={`pw-nav-action${activeSurface === 'literature' ? ' active' : ''}`}>
@@ -330,6 +368,7 @@ export function PaperWorkspaceSidebar({
       {searchOpen && (
         <div className="pw-search-inline">
           <input
+            ref={searchInputRef}
             type="search"
             className="pw-search-input"
             placeholder="筛选论文或会话..."

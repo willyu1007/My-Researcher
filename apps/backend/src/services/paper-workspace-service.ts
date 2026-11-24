@@ -917,7 +917,9 @@ export class PaperWorkspaceService {
       throw new AppError(
         409,
         'WORKSPACE_DELETE_FORBIDDEN_AUDIT_RETAINED',
-        '该论文包含受保护的实验、授权/费用、写作交付或研究拒绝记录，禁止物理删除；请使用「归档隐藏」以保留完整溯源。',
+        eligibility.blocked_reason_codes.includes('HAS_UNSETTLED_COMMANDS')
+          ? '该论文存在尚未结算或结果未明的高影响命令记录，禁止物理删除；请先核对和解或使用「归档隐藏」以保留完整溯源。'
+          : '该论文包含受保护的实验、授权/费用、写作交付或研究拒绝记录，禁止物理删除；请使用「归档隐藏」以保留完整溯源。',
         {
           blocked_reason_codes: eligibility.blocked_reason_codes,
           recommended_action: 'archive_hide',

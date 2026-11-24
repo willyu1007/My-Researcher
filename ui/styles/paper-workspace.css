@@ -210,6 +210,14 @@
   min-width: 0;
 }
 
+.pw-shortcut-kbd {
+  font-family: var(--ui-typography-font_family-mono);
+  font-size: 11px;
+  color: var(--pw-text-muted);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
 .pw-nav-quick-add {
   display: inline-flex;
   align-items: center;
@@ -1353,4 +1361,29 @@
   font-size: 17px;
   font-weight: 600;
   color: var(--pw-text);
+}
+
+/* R12-P2-7: Calm editorial left-accent recoverable interruption block matching Panel B */
+.pw-recovery-notice {
+  border-left: 2.5px solid var(--pw-warm);
+  background: var(--pw-warm-soft);
+  border-radius: 0 8px 8px 0;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pw-recovery-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--pw-warm);
+}
+
+.pw-recovery-worklog {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--pw-border-subtle);
 }

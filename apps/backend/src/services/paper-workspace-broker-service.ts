@@ -494,6 +494,18 @@ export class PaperWorkspaceBrokerService {
       });
 
       const completedAt = this.now();
+      const assistantMessageId = `pwm_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+
+      await this.deps.workspaceRepo.updateOperatorRun(runId, {
+        provider_thread_id: turnResult.provider_thread_id,
+        provider_turn_id: turnResult.provider_turn_id,
+        pending_proposal_id: turnResult.pending_proposal_id ?? createdProposalId,
+        now: completedAt,
+      });
+
+      // R12-P2-3: Evaluate abort status right before the single atomic terminal commit so
+      // Stop arriving during updateOperatorRun yields one consistent terminal outcome
+      // rather than conflicting completed + interrupted_recoverable writes.
       const wasInterrupted = abortController.signal.aborted;
       const ambiguousOnRun = wasInterrupted
         ? (
@@ -502,7 +514,6 @@ export class PaperWorkspaceBrokerService {
             })
           ).some((c) => c.operator_run_id === runId)
         : false;
-      const assistantMessageId = `pwm_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
       const finalRunStatus = wasInterrupted
         ? ambiguousOnRun
           ? 'interrupted_ambiguous'
@@ -517,13 +528,6 @@ export class PaperWorkspaceBrokerService {
         : turnResult.waiting_human
           ? 'waiting_human'
           : 'idle';
-
-      await this.deps.workspaceRepo.updateOperatorRun(runId, {
-        provider_thread_id: turnResult.provider_thread_id,
-        provider_turn_id: turnResult.provider_turn_id,
-        pending_proposal_id: turnResult.pending_proposal_id ?? createdProposalId,
-        now: completedAt,
-      });
 
       await this.emitAndPersistEvent({
         thread_id: threadId,
@@ -676,29 +680,36 @@ export class PaperWorkspaceBrokerService {
 
     const now = this.now();
     if (stopConfirmed) {
-      const hasAmbiguousOnRun = (
-        await this.deps.workspaceRepo.listCommandLedgersByWorkspace(workspaceId, {
-          claimStatuses: ['ambiguous'],
-        })
-      ).some((c) => c.operator_run_id === run.id);
-      await this.emitAndPersistEvent({
-        thread_id: threadId,
-        operator_run_id: run.id,
-        event_type: 'turn_interrupted',
-        payload: {
-          interrupted_by: context.originChannel,
-          stop_confirmed: true,
-          cancellation_state: 'confirmed_stopped',
-        },
-        materialize: {
-          run_id: run.id,
-          run_status: hasAmbiguousOnRun ? 'interrupted_ambiguous' : 'interrupted_recoverable',
-          ended_at: now,
-          thread_status: hasAmbiguousOnRun ? 'interrupted_ambiguous' : 'idle',
-          clear_active_run: !hasAmbiguousOnRun,
-        },
-        now,
-      });
+      // R12-P2-3: Each turn must have a single terminal outcome. If startTurn's own settlement
+      // already persisted a terminal state (e.g. completed, waiting_human, cancelled, failed, or
+      // interrupted_*), report that settled stop without overwriting the run or emitting a
+      // contradictory turn_interrupted receipt.
+      const settledRun = await this.deps.workspaceRepo.findOperatorRunById(run.id);
+      if (!settledRun || settledRun.run_status === 'running') {
+        const hasAmbiguousOnRun = (
+          await this.deps.workspaceRepo.listCommandLedgersByWorkspace(workspaceId, {
+            claimStatuses: ['ambiguous'],
+          })
+        ).some((c) => c.operator_run_id === run.id);
+        await this.emitAndPersistEvent({
+          thread_id: threadId,
+          operator_run_id: run.id,
+          event_type: 'turn_interrupted',
+          payload: {
+            interrupted_by: context.originChannel,
+            stop_confirmed: true,
+            cancellation_state: 'confirmed_stopped',
+          },
+          materialize: {
+            run_id: run.id,
+            run_status: hasAmbiguousOnRun ? 'interrupted_ambiguous' : 'interrupted_recoverable',
+            ended_at: now,
+            thread_status: hasAmbiguousOnRun ? 'interrupted_ambiguous' : 'idle',
+            clear_active_run: !hasAmbiguousOnRun,
+          },
+          now,
+        });
+      }
     } else {
       // Do NOT clear active_operator_run_id or mark cancelled while the in-flight adapter
       // is still settling; keep the thread slot occupied until the turn's catch/finally settles.
@@ -1058,6 +1069,21 @@ export class PaperWorkspaceBrokerService {
         409,
         'VERSION_CONFLICT',
         'A research-rejected paper is audit-read-only and cannot approve mutating proposals.',
+      );
+    }
+
+    // R12-P2-2: Block proposal approval while any ambiguous command remains unreconciled
+    // (also re-enforced atomically inside claimProposalAndCreateCommandLedger).
+    const ambiguousCommands = await this.deps.workspaceRepo.listCommandLedgersByWorkspace(
+      workspaceId,
+      { claimStatuses: ['ambiguous'] },
+    );
+    if (ambiguousCommands.length > 0) {
+      throw new AppError(
+        409,
+        'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED',
+        'Workspace has unreconciled ambiguous commands; reconcile them before approving proposals.',
+        { ambiguous_command_ids: ambiguousCommands.map((c) => c.id) },
       );
     }
 
@@ -2003,19 +2029,170 @@ export class PaperWorkspaceBrokerService {
       }
     }
 
-    // BibTeX fallback
-    const entries = text.split(/@[A-Za-z]+\s*\{/).slice(1);
-    const items = entries
-      .map((chunk) => {
-        const citeKey = chunk.split(',')[0]?.trim();
-        const readField = (field: string): string | undefined => {
-          const re = new RegExp(`\\b${field}\\s*=\\s*(?:\\{([^{}]+)\\}|"([^"]+)"|(\\d{4}))`, 'i');
-          const m = chunk.match(re);
-          return (m?.[1] ?? m?.[2] ?? m?.[3])?.replace(/\s+/g, ' ').trim();
+    // BibTeX fallback (R12-P2-5: balanced-brace entry & field scanner supporting nested braces)
+    const parseBalancedBibtexEntries = (
+      raw: string,
+    ): Array<{ citeKey: string; fields: Map<string, string> }> => {
+      const results: Array<{ citeKey: string; fields: Map<string, string> }> = [];
+      const len = raw.length;
+      let i = 0;
+
+      const skipWs = () => {
+        while (i < len && /\s/.test(raw[i]!)) i += 1;
+      };
+
+      const unwrapBibtexBraces = (value: string): string => {
+        // Strip protective inner/outer braces (preserving escaped \{ and \}) and normalize whitespace
+        let out = '';
+        for (let idx = 0; idx < value.length; idx += 1) {
+          const ch = value[idx]!;
+          if (ch === '\\' && idx + 1 < value.length && (value[idx + 1] === '{' || value[idx + 1] === '}' || value[idx + 1] === '"')) {
+            out += value[idx + 1]!;
+            idx += 1;
+            continue;
+          }
+          if (ch === '{' || ch === '}') {
+            continue;
+          }
+          out += ch;
+        }
+        return out.replace(/\s+/g, ' ').trim();
+      };
+
+      while (i < len) {
+        const atIdx = raw.indexOf('@', i);
+        if (atIdx === -1) break;
+        i = atIdx + 1;
+        const typeStart = i;
+        while (i < len && /[A-Za-z]/.test(raw[i]!)) i += 1;
+        const entryType = raw.slice(typeStart, i).toLowerCase();
+        skipWs();
+        if (!entryType || i >= len || (raw[i] !== '{' && raw[i] !== '(')) {
+          continue;
+        }
+        const openDelim = raw[i]!;
+        const closeDelim = openDelim === '{' ? '}' : ')';
+        i += 1;
+        const bodyStart = i;
+        let depth = 1;
+        let inQuotes = false;
+        while (i < len && depth > 0) {
+          const ch = raw[i]!;
+          if (ch === '\\' && i + 1 < len) {
+            i += 2;
+            continue;
+          }
+          if (ch === '"' && depth === 1) {
+            inQuotes = !inQuotes;
+            i += 1;
+            continue;
+          }
+          if (!inQuotes) {
+            if (ch === openDelim || ch === '{') depth += 1;
+            else if (ch === closeDelim || ch === '}') depth -= 1;
+          }
+          if (depth > 0) i += 1;
+        }
+        const bodyEnd = i;
+        if (i < len && depth === 0) i += 1;
+        if (entryType === 'comment' || entryType === 'preamble' || entryType === 'string') {
+          continue;
+        }
+
+        const body = raw.slice(bodyStart, bodyEnd);
+        const commaIdx = body.indexOf(',');
+        if (commaIdx === -1) continue;
+        const citeKey = body.slice(0, commaIdx).trim();
+        const fields = new Map<string, string>();
+        let pos = commaIdx + 1;
+        const bodyLen = body.length;
+        const skipBodyWs = () => {
+          while (pos < bodyLen && /[\s,]/.test(body[pos]!)) pos += 1;
         };
+        while (pos < bodyLen) {
+          skipBodyWs();
+          if (pos >= bodyLen) break;
+          const keyStart = pos;
+          while (pos < bodyLen && /[A-Za-z0-9_-]/.test(body[pos]!)) pos += 1;
+          const fieldName = body.slice(keyStart, pos).toLowerCase();
+          while (pos < bodyLen && /\s/.test(body[pos]!)) pos += 1;
+          if (!fieldName || body[pos] !== '=') {
+            // Skip unrecognized token to next comma
+            while (pos < bodyLen && body[pos] !== ',') pos += 1;
+            continue;
+          }
+          pos += 1; // consume '='
+          const parts: string[] = [];
+          while (pos < bodyLen) {
+            while (pos < bodyLen && /\s/.test(body[pos]!)) pos += 1;
+            if (pos >= bodyLen) break;
+            if (body[pos] === '{') {
+              pos += 1;
+              const valStart = pos;
+              let braceDepth = 1;
+              while (pos < bodyLen && braceDepth > 0) {
+                if (body[pos] === '\\' && pos + 1 < bodyLen) {
+                  pos += 2;
+                  continue;
+                }
+                if (body[pos] === '{') braceDepth += 1;
+                else if (body[pos] === '}') braceDepth -= 1;
+                if (braceDepth > 0) pos += 1;
+              }
+              parts.push(body.slice(valStart, pos));
+              if (pos < bodyLen && body[pos] === '}') pos += 1;
+            } else if (body[pos] === '"') {
+              pos += 1;
+              const valStart = pos;
+              let braceDepth = 0;
+              while (pos < bodyLen) {
+                if (body[pos] === '\\' && pos + 1 < bodyLen) {
+                  pos += 2;
+                  continue;
+                }
+                if (body[pos] === '{') braceDepth += 1;
+                else if (body[pos] === '}' && braceDepth > 0) braceDepth -= 1;
+                else if (body[pos] === '"' && braceDepth === 0) break;
+                pos += 1;
+              }
+              parts.push(body.slice(valStart, pos));
+              if (pos < bodyLen && body[pos] === '"') pos += 1;
+            } else {
+              const valStart = pos;
+              while (pos < bodyLen && !/[,#]/.test(body[pos]!)) pos += 1;
+              parts.push(body.slice(valStart, pos).trim());
+            }
+            while (pos < bodyLen && /\s/.test(body[pos]!)) pos += 1;
+            if (body[pos] === '#') {
+              pos += 1;
+              continue;
+            }
+            break;
+          }
+          const cleaned = unwrapBibtexBraces(parts.join(''));
+          if (cleaned) {
+            fields.set(fieldName, cleaned);
+          }
+          if (body[pos] === ',') pos += 1;
+        }
+        results.push({ citeKey, fields });
+      }
+      return results;
+    };
+
+    const entries = parseBalancedBibtexEntries(text);
+    const items = entries
+      .map(({ citeKey, fields }) => {
+        const readField = (field: string): string | undefined => fields.get(field.toLowerCase());
         const title = readField('title') ?? '';
         const authorRaw = readField('author') ?? '';
-        const authors = parseAuthorsValue(authorRaw);
+        // BibTeX separates multiple authors with "and" (commas separate "Last, First" within one author).
+        const authors = authorRaw
+          ? authorRaw
+              .split(/\s+and\s+/i)
+              .map((a) => a.trim())
+              .filter(Boolean)
+          : [];
         const yearStr = readField('year');
         const doi = readField('doi');
         const eprint = readField('eprint');

@@ -7,7 +7,7 @@ import { AppError } from '../../errors/app-error.js';
  * Explicit int4 PostgreSQL advisory lock namespaces and keys.
  * Strict global lock ordering:
  *   OS file locks -> WRITER_COMMIT_FENCE -> PaperWorkspaceWriterLease FOR SHARE
- *   -> WORKSPACE_DIR_REG_LOCK / CHECKPOINT_OBJECTION_LOCK / LITERATURE_ASSET_GEN_LOCK
+ *   -> WORKSPACE_DIR_REG_LOCK / CHECKPOINT_OBJECTION_LOCK / LITERATURE_ASSET_GEN_LOCK / WORKSPACE_COMMAND_LOCK
  *   -> business row locks.
  */
 export const WRITER_SESSION_LOCK_NS = 158001;
@@ -18,6 +18,7 @@ export const WORKSPACE_DIR_REG_LOCK_NS = 158001;
 export const WORKSPACE_DIR_REG_LOCK_ID = 3;
 export const CHECKPOINT_OBJECTION_LOCK_NS = 158001;
 export const LITERATURE_ASSET_GEN_LOCK_NS = 158002;
+export const WORKSPACE_COMMAND_LOCK_NS = 158003;
 
 export interface WriterFenceTransactionContext {
   tx: Prisma.TransactionClient;
@@ -720,4 +721,11 @@ export async function acquireLiteratureAssetGenLock(
   literatureId: string,
 ): Promise<void> {
   await tx.$queryRaw`SELECT pg_advisory_xact_lock(${LITERATURE_ASSET_GEN_LOCK_NS}::int4, hashtext(${literatureId})::int4)::text`;
+}
+
+export async function acquireWorkspaceCommandLock(
+  tx: Prisma.TransactionClient,
+  workspaceId: string,
+): Promise<void> {
+  await tx.$queryRaw`SELECT pg_advisory_xact_lock(${WORKSPACE_COMMAND_LOCK_NS}::int4, hashtext(${workspaceId})::int4)::text`;
 }

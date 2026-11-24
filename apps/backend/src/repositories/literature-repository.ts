@@ -611,6 +611,17 @@ export type PaperLiteratureLinkRecord = {
   updatedAt: string;
 };
 
+export type ListLiteraturesPageQuery = {
+  q?: string;
+  limit: number;
+  offset: number;
+};
+
+export type ListLiteraturesPageResult = {
+  items: LiteratureRecord[];
+  totalCount: number;
+};
+
 export interface LiteratureRepository {
   countLiteratures(): Promise<number>;
   countLiteratureSources(): Promise<number>;
@@ -622,6 +633,7 @@ export interface LiteratureRepository {
   updateLiterature(record: LiteratureRecord): Promise<LiteratureRecord>;
   findLiteratureById(literatureId: string): Promise<LiteratureRecord | null>;
   listLiteratures(): Promise<LiteratureRecord[]>;
+  listLiteraturesPage(query: ListLiteraturesPageQuery): Promise<ListLiteraturesPageResult>;
   findLiteratureByDoi(doiNormalized: string): Promise<LiteratureRecord | null>;
   findLiteratureByArxivId(arxivId: string): Promise<LiteratureRecord | null>;
   findLiteratureByTitleAuthorsYearHash(hash: string): Promise<LiteratureRecord | null>;
