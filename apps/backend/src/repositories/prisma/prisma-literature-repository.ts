@@ -165,8 +165,9 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
 
   async upsertContentAsset(
     record: LiteratureContentAssetRecord,
+    options?: { advanceRegistrationSeq?: boolean },
   ): Promise<{ record: LiteratureContentAssetRecord; created: boolean }> {
-    return this.contentStore.upsertContentAsset(record);
+    return this.contentStore.upsertContentAsset(record, options);
   }
 
   async listContentAssetsByLiteratureId(literatureId: string): Promise<LiteratureContentAssetRecord[]> {

@@ -197,11 +197,17 @@ export function PaperWorkspaceShell({
           setStreamingText(runIsActive ? snap.active_run?.partial_assistant_text ?? '' : '');
           setLiveUserMessages([]);
           setLiveTraceSteps(runIsActive ? (snap.active_run?.orchestrator_trace ?? []) : []);
-          // R6-P2-6: Reconcile local stopping/sending flags with snapshot state so reopening a
-          // thread that settled after an unsettled Stop never leaves the composer permanently disabled.
+          // R6-P2-6 & R7-P2-8: Reconcile local stopping/sending flags with snapshot state using the
+          // exact composite workspaceId:threadId key so reopening a settled thread never leaves
+          // the composer permanently stuck on "stopping".
           if (!runIsActive) {
-            setStoppingByThread((prev) => (prev[snap.thread.id] ? { ...prev, [snap.thread.id]: false } : prev));
-            setSendingByThread((prev) => (prev[snap.thread.id] ? { ...prev, [snap.thread.id]: false } : prev));
+            const snapshotDraftKey = `${snap.workspace.id}:${snap.thread.id}`;
+            setStoppingByThread((prev) =>
+              prev[snapshotDraftKey] ? { ...prev, [snapshotDraftKey]: false } : prev,
+            );
+            setSendingByThread((prev) =>
+              prev[snapshotDraftKey] ? { ...prev, [snapshotDraftKey]: false } : prev,
+            );
           }
         } else {
           setSnapshot(null);

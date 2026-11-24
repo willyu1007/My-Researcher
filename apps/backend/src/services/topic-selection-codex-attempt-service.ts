@@ -25,7 +25,6 @@ export async function executeClaimedCodexAttempt(
   execute: () => Promise<TopicSelectionCodexCliRunOutcome>,
 ): Promise<TopicSelectionCodexCliRunOutcome> {
   const key = `codex-attempt:${canonicalHash({ ...identity, request_hash: null })}`;
-  const terminalKey = `${key}:outcome`;
   const assertRecord = (record: TopicSelectionArtifactRefRecord) => {
     if (record.artifact_kind !== 'diagnostic' || !record.payload
       || record.checksum !== canonicalHash(record.payload)
@@ -35,8 +34,8 @@ export async function executeClaimedCodexAttempt(
       throw new AppError(409, 'VERSION_CONFLICT', 'Codex attempt identity/input differs from the persisted attempt.');
     }
   };
-  const readOutcome = async () => {
-    const record = await controlPlane.getArtifactRefByStableKey(terminalKey);
+  const readOutcomeFor = async (claimKey: string): Promise<TopicSelectionCodexCliRunOutcome | null> => {
+    const record = await controlPlane.getArtifactRefByStableKey(`${claimKey}:outcome`);
     if (!record) return null;
     assertRecord(record);
     const outcome = record.payload?.outcome as TopicSelectionCodexCliRunOutcome | undefined;
@@ -47,8 +46,8 @@ export async function executeClaimedCodexAttempt(
     }
     return outcome;
   };
-  const readDisposition = async () => {
-    const dispositionRecord = await controlPlane.getArtifactRefByStableKey(`${key}:disposition`);
+  const readDispositionFor = async (claimKey: string): Promise<TopicSelectionArtifactRefRecord | null> => {
+    const dispositionRecord = await controlPlane.getArtifactRefByStableKey(`${claimKey}:disposition`);
     if (!dispositionRecord) return null;
     if (
       dispositionRecord.artifact_kind !== 'diagnostic'
@@ -57,7 +56,7 @@ export async function executeClaimedCodexAttempt(
       || dispositionRecord.workflow_run_id !== identity.workflow_run_id
       || (dispositionRecord.title_card_id ?? null) !== identity.title_card_id
       || dispositionRecord.payload.schema_version !== 'TopicSelectionCodexAttemptDisposition@v1'
-      || dispositionRecord.payload.claim_stable_key !== key
+      || dispositionRecord.payload.claim_stable_key !== claimKey
       || dispositionRecord.payload.identity_hash !== canonicalHash(identity)
     ) {
       throw new AppError(409, 'VERSION_CONFLICT', 'Codex attempt disposition record is invalid or mismatched.');
@@ -65,33 +64,11 @@ export async function executeClaimedCodexAttempt(
     return dispositionRecord;
   };
 
-  const executeOnKey = async (
+  const executeOnNewKey = async (
     claimKey: string,
     extraClaimFields: Record<string, unknown> = {},
   ): Promise<TopicSelectionCodexCliRunOutcome> => {
     const outKey = `${claimKey}:outcome`;
-    const readOutcomeFor = async () => {
-      const record = await controlPlane.getArtifactRefByStableKey(outKey);
-      if (!record) return null;
-      assertRecord(record);
-      const outcome = record.payload?.outcome as TopicSelectionCodexCliRunOutcome | undefined;
-      if (record.payload?.schema_version !== 'TopicSelectionCodexAttemptOutcome@v1'
-        || !outcome || !['succeeded', 'failed'].includes(outcome.status)
-        || !Array.isArray(outcome.trace_events)) {
-        throw new AppError(409, 'VERSION_CONFLICT', 'Codex attempt terminal record is invalid.');
-      }
-      return outcome;
-    };
-
-    const existing = await controlPlane.getArtifactRefByStableKey(claimKey);
-    if (existing) {
-      assertRecord(existing);
-      const outcome = await readOutcomeFor();
-      if (outcome) return outcome;
-      throw new AppError(409, 'GATE_CONSTRAINT_FAILED',
-        'Codex attempt is already claimed; no duplicate execution was started.');
-    }
-
     const owner = randomUUID();
     const claim = {
       schema_version: 'TopicSelectionCodexAttemptClaim@v1',
@@ -114,7 +91,7 @@ export async function executeClaimedCodexAttempt(
       const winner = await controlPlane.getArtifactRefByStableKey(claimKey);
       if (!winner) throw error;
       assertRecord(winner);
-      const outcome = await readOutcomeFor();
+      const outcome = await readOutcomeFor(claimKey);
       if (outcome) return outcome;
       throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Codex attempt is already claimed; no duplicate execution was started.');
     }
@@ -128,55 +105,82 @@ export async function executeClaimedCodexAttempt(
     return outcome;
   };
 
-  const prior = await controlPlane.getArtifactRefByStableKey(key);
-  if (prior) {
-    assertRecord(prior);
-    const outcome = await readOutcome();
-    if (outcome) return outcome;
+  // R7-P2-7: Walk the retry lineage iteratively so reconciliation dispositions written against
+  // an interrupted retry claim (`<key>:retry:<hash>:disposition`) are honored cleanly.
+  const MAX_RETRY_DEPTH = 16;
+  let currentKey = key;
+  let extraClaimFields: Record<string, unknown> = {};
 
-    const dispositionRecord = await readDisposition();
-    if (dispositionRecord) {
-      const rawDisposition = dispositionRecord.payload?.disposition;
-      if (
-        typeof rawDisposition !== 'string'
-        || !(NATIVE_CODEX_CLAIM_DISPOSITIONS as readonly string[]).includes(rawDisposition)
-      ) {
-        throw new AppError(
-          409,
-          'VERSION_CONFLICT',
-          `Codex attempt disposition "${String(rawDisposition)}" is not supported by the executor.`,
-        );
-      }
-      const disposition = rawDisposition as NativeCodexClaimDisposition;
-      if (disposition === 'allow_retry') {
-        const retrySuffix = canonicalHash({
-          disposition_artifact_id: dispositionRecord.artifact_ref_id,
-          disposition_checksum: dispositionRecord.checksum,
-        }).slice(0, 24);
-        const retryKey = `${key}:retry:${retrySuffix}`;
-        return executeOnKey(retryKey, {
-          authorized_by_disposition_id: dispositionRecord.artifact_ref_id,
-          supersedes_claim_artifact_id: prior.artifact_ref_id,
-        });
-      }
-      if (disposition === 'mark_completed') {
-        throw new AppError(
-          409,
-          'GATE_CONSTRAINT_FAILED',
-          'Codex attempt was reconciled as externally completed; no duplicate execution was started.',
-        );
-      }
-      if (disposition === 'mark_failed_terminal') {
-        throw new AppError(
-          409,
-          'GATE_CONSTRAINT_FAILED',
-          'Codex attempt was reconciled as terminally failed; explicit new attempt identity is required.',
-        );
-      }
+  for (let depth = 0; depth <= MAX_RETRY_DEPTH; depth += 1) {
+    const existing = await controlPlane.getArtifactRefByStableKey(currentKey);
+    if (!existing) {
+      return executeOnNewKey(currentKey, extraClaimFields);
+    }
+    assertRecord(existing);
+    const outcome = await readOutcomeFor(currentKey);
+    if (outcome) {
+      return outcome;
     }
 
-    throw new AppError(409, 'GATE_CONSTRAINT_FAILED',
-      'Codex attempt is in progress or interrupted; retry requires an explicit new attempt identity.');
+    const dispositionRecord = await readDispositionFor(currentKey);
+    if (!dispositionRecord) {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        depth === 0
+          ? 'Codex attempt is in progress or interrupted; retry requires an explicit new attempt identity.'
+          : 'Codex retry attempt is already claimed; reconciliation disposition is required before another retry.',
+      );
+    }
+    const rawDisposition = dispositionRecord.payload?.disposition;
+    if (
+      typeof rawDisposition !== 'string'
+      || !(NATIVE_CODEX_CLAIM_DISPOSITIONS as readonly string[]).includes(rawDisposition)
+    ) {
+      throw new AppError(
+        409,
+        'VERSION_CONFLICT',
+        `Codex attempt disposition "${String(rawDisposition)}" is not supported by the executor.`,
+      );
+    }
+    const disposition = rawDisposition as NativeCodexClaimDisposition;
+    if (disposition === 'mark_completed') {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        'Codex attempt was reconciled as externally completed; no duplicate execution was started.',
+      );
+    }
+    if (disposition === 'mark_failed_terminal') {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        'Codex attempt was reconciled as terminally failed; explicit new attempt identity is required.',
+      );
+    }
+    if (disposition === 'allow_retry') {
+      if (depth === MAX_RETRY_DEPTH) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'Codex attempt exceeded maximum authorized retry lineage depth.',
+        );
+      }
+      const retrySuffix = canonicalHash({
+        disposition_artifact_id: dispositionRecord.artifact_ref_id,
+        disposition_checksum: dispositionRecord.checksum,
+      }).slice(0, 24);
+      currentKey = `${currentKey}:retry:${retrySuffix}`;
+      extraClaimFields = {
+        authorized_by_disposition_id: dispositionRecord.artifact_ref_id,
+        supersedes_claim_artifact_id: existing.artifact_ref_id,
+      };
+    }
   }
-  return executeOnKey(key);
+
+  throw new AppError(
+    409,
+    'GATE_CONSTRAINT_FAILED',
+    'Codex attempt exceeded maximum authorized retry lineage depth.',
+  );
 }

@@ -7,6 +7,7 @@ import type {
   CreatePaperWorkspaceRequest,
   CreatePaperWorkspaceThreadRequest,
   DeletePaperWorkspaceRequest,
+  PaperWorkspaceCommandLedgerRecord,
   PaperWorkspaceListItem,
   PaperWorkspaceMaterialDiffResponse,
   PaperWorkspaceMaterialEntry,
@@ -88,6 +89,12 @@ export interface PaperWorkspaceServiceDeps {
   checkpointRepo?: TopicSelectionResearchCheckpointRepository;
   controlPlane?: TopicSelectionControlPlaneService;
   pathGuard?: WorkspacePathGuard;
+  verifyOrphanedCommandOutcome?: (
+    cmd: PaperWorkspaceCommandLedgerRecord,
+  ) => Promise<{
+    claim_status: 'completed' | 'failed_recoverable';
+    receipt_ref: Record<string, unknown>;
+  } | null>;
   restrictedDirs?: string[];
   now?: () => string;
 }
@@ -1021,18 +1028,37 @@ export class PaperWorkspaceService {
    */
   async reconcileOrphanedOnStartup(): Promise<{
     ambiguous_commands_marked: number;
+    recovered_commands_settled: number;
     interrupted_runs_marked: number;
   }> {
     const now = this.now();
     const orphanedCommands = await this.deps.workspaceRepo.listClaimedOrphanedCommands();
     const ambiguousRunIds = new Set<string>();
+    let ambiguousMarked = 0;
+    let recoveredSettled = 0;
 
     for (const cmd of orphanedCommands) {
+      // R7-P2-6: Match durable native receipts or authoritative traces to orphaned claims BEFORE
+      // falling back to 'ambiguous' so verified completions/non-dispatches never unnecessarily block turns.
+      const verified = this.deps.verifyOrphanedCommandOutcome
+        ? await this.deps.verifyOrphanedCommandOutcome(cmd).catch(() => null)
+        : null;
+      if (verified) {
+        await this.deps.workspaceRepo.updateCommandLedger(cmd.id, {
+          expected_current_status: 'claimed',
+          claim_status: verified.claim_status,
+          receipt_ref: verified.receipt_ref,
+          now,
+        });
+        recoveredSettled += 1;
+        continue;
+      }
       await this.deps.workspaceRepo.updateCommandLedger(cmd.id, {
         expected_current_status: 'claimed',
         claim_status: 'ambiguous',
         now,
       });
+      ambiguousMarked += 1;
       ambiguousRunIds.add(cmd.operator_run_id);
     }
 
@@ -1061,7 +1087,8 @@ export class PaperWorkspaceService {
     }
 
     return {
-      ambiguous_commands_marked: orphanedCommands.length,
+      ambiguous_commands_marked: ambiguousMarked,
+      recovered_commands_settled: recoveredSettled,
       interrupted_runs_marked: runningRuns.length,
     };
   }

@@ -470,6 +470,29 @@ describe(
       ).record;
       assert.equal(a1Updated.registrationSeq, a1.registrationSeq);
 
+      // R7-P2-3: Explicit reattachment of unchanged a1 after a2 advances registrationSeq above a2,
+      // while a subsequent worker status update keeps that new generation intact.
+      const a1Reattached = (
+        await contentStore.upsertContentAsset(
+          {
+            ...a1,
+            status: 'registered',
+            updatedAt: nowIso,
+          },
+          { advanceRegistrationSeq: true },
+        )
+      ).record;
+      assert.ok(a1Reattached.registrationSeq);
+      assert.ok(BigInt(a1Reattached.registrationSeq) > BigInt(a2.registrationSeq));
+      const a1WorkerAfterReattach = (
+        await contentStore.upsertContentAsset({
+          ...a1Reattached,
+          status: 'ready',
+          updatedAt: '2099-01-02T00:00:00.000Z',
+        })
+      ).record;
+      assert.equal(a1WorkerAfterReattach.registrationSeq, a1Reattached.registrationSeq);
+
       // R2-P1-1: Array-form batch prisma.$transaction([...]) succeeds when writer epoch matches
       const batchOkId = `tc_batch_ok_${suffix}`;
       const [batchCreated, batchCount] = await prisma.$transaction([

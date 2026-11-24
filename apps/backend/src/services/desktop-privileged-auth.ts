@@ -102,7 +102,11 @@ export class DesktopPrivilegedAuthManager {
       null,
       2,
     ) + '\n';
-    await writeUnprotectedFileAtomically(tokenPath, payload, { mode: 0o600 });
+    await writeUnprotectedFileAtomically(tokenPath, payload, {
+      mode: 0o600,
+      runtimeDir,
+      repoRoot: this.options.repoRoot,
+    });
     this.publishedPath = tokenPath;
     return tokenPath;
   }

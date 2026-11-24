@@ -636,6 +636,7 @@ export interface LiteratureRepository {
 
   upsertContentAsset(
     record: LiteratureContentAssetRecord,
+    options?: { advanceRegistrationSeq?: boolean },
   ): Promise<{ record: LiteratureContentAssetRecord; created: boolean }>;
   listContentAssetsByLiteratureId(literatureId: string): Promise<LiteratureContentAssetRecord[]>;
   listContentAssetsByChecksum(checksum: string): Promise<LiteratureContentAssetRecord[]>;

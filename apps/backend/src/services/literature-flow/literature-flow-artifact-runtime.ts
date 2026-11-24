@@ -399,6 +399,15 @@ export class LiteratureFlowArtifactRuntime {
           text: input.parserArtifact.text,
         })
       : null;
+    const diagnosticsWithGeneration: Array<Record<string, unknown>> = [
+      ...input.diagnostics.filter((entry) => entry?.code !== 'SOURCE_ASSET_GENERATION'),
+      {
+        code: 'SOURCE_ASSET_GENERATION',
+        source_asset_id: sourceAsset.id,
+        registration_seq: sourceAsset.registrationSeq ?? null,
+        checksum: sourceAsset.checksum,
+      },
+    ];
     const document: LiteratureFulltextDocumentRecord = {
       id: documentId,
       literatureId: literature.id,
@@ -411,7 +420,7 @@ export class LiteratureFlowArtifactRuntime {
       parserArtifactPath: parserArtifactFile?.path ?? null,
       parserArtifactMimeType: input.parserArtifact?.mimeType ?? null,
       status: 'READY',
-      diagnostics: input.diagnostics,
+      diagnostics: diagnosticsWithGeneration,
       createdAt: existingDocument?.createdAt ?? now,
       updatedAt: now,
     };

@@ -7,18 +7,26 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
+import Module from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  assertPathNotN7ProtectedSync,
   assertPathOutsideStaticRoots,
   ensureDirPrivateSync,
   N7ProtectedAccessError,
   normalizeCanonicalPath,
+  pathsOverlap,
   readUnprotectedFileWithIdentity,
   readUnprotectedFileWithIdentitySync,
   writeUnprotectedFileAtomically,
 } from '../../../packages/shared/src/research-lifecycle/n7-protected-access-guard.mjs';
 import { resolveRuntimeDir } from '../../../packages/shared/src/research-lifecycle/loopback-authority.mjs';
+
+const rawWriteFileSync = fs.writeFileSync.bind(fs);
+const rawReadFileSync = fs.readFileSync.bind(fs);
+const rawReadFile = fs.readFile.bind(fs);
+const rawFspReadFile = fsp.readFile.bind(fsp);
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -132,9 +140,94 @@ async function pruneOldSnapshots(outRoot, activeBuildId, keepCount) {
   }
 }
 
+function createEnoentError(targetPath) {
+  const err = new Error(`ENOENT: no such file or directory, open '${targetPath}'`);
+  err.code = 'ENOENT';
+  err.errno = -2;
+  err.syscall = 'open';
+  err.path = targetPath;
+  return err;
+}
+
+function toFsPathString(pathArg) {
+  if (typeof pathArg === 'string') return pathArg;
+  if (Buffer.isBuffer(pathArg)) return pathArg.toString('utf8');
+  if (pathArg instanceof URL && pathArg.protocol === 'file:') return fileURLToPath(pathArg);
+  return null;
+}
+
+function applyReadFileEncoding(buffer, options) {
+  const encoding = typeof options === 'string' ? options : options?.encoding;
+  if (!encoding || encoding === 'buffer') {
+    return buffer;
+  }
+  return buffer.toString(encoding);
+}
+
+function isWalkupProbeFile(absPath) {
+  const base = path.basename(absPath);
+  return (
+    base === 'package.json'
+    || base === 'tsconfig.json'
+    || base === 'jsconfig.json'
+    || base === 'postcss.config.js'
+    || base === 'postcss.config.cjs'
+    || base === 'postcss.config.mjs'
+    || base === '.postcssrc'
+    || base === '.postcssrc.json'
+  );
+}
+
+function isTransientEsbuildTransferFile(canonicalPath, canonicalBuildTmpDir) {
+  if (path.dirname(canonicalPath) !== canonicalBuildTmpDir) {
+    return false;
+  }
+  return /^esbuild-[0-9a-f]{64}(\.code|\.map)?$/i.test(path.basename(canonicalPath));
+}
+
+function resolvePlatformEsbuildBinaryPath(requireFromScript) {
+  const platformPkgMap = {
+    'darwin-arm64': '@esbuild/darwin-arm64/bin/esbuild',
+    'darwin-x64': '@esbuild/darwin-x64/bin/esbuild',
+    'linux-x64': '@esbuild/linux-x64/bin/esbuild',
+    'linux-arm64': '@esbuild/linux-arm64/bin/esbuild',
+    'win32-x64': '@esbuild/win32-x64/esbuild.exe',
+    'win32-arm64': '@esbuild/win32-arm64/esbuild.exe',
+  };
+  const key = `${process.platform}-${process.arch}`;
+  const candidates = [];
+  if (platformPkgMap[key]) {
+    candidates.push(platformPkgMap[key]);
+  }
+  for (const specifier of candidates) {
+    try {
+      return requireFromScript.resolve(specifier);
+    } catch {
+      // Try next resolution path (e.g. nested inside vite/node_modules/esbuild)
+    }
+  }
+  try {
+    const vitePkg = requireFromScript.resolve('vite/package.json');
+    const viteReq = Module.createRequire(vitePkg);
+    const esbuildPkg = viteReq.resolve('esbuild/package.json');
+    const esbuildReq = Module.createRequire(esbuildPkg);
+    for (const specifier of candidates) {
+      try {
+        return esbuildReq.resolve(specifier);
+      } catch {
+        // Fallback below
+      }
+    }
+  } catch {
+    // Fallback below
+  }
+  return null;
+}
+
 async function main() {
   const options = parseArgs(process.argv);
   const runtimeDir = resolveRuntimeDir({ repoRoot });
+  const guardOptions = { repoRoot, runtimeDir };
   const buildInputIdentities = new Map();
 
   // Fail-closed: runtime dir must never be inside repoRoot or outRoot
@@ -149,7 +242,7 @@ async function main() {
     path.resolve(repoRoot, 'packages/shared/src/research-lifecycle/n7-protected-access-guard.mjs'),
   ]) {
     if (fs.existsSync(bootstrapFile)) {
-      const verified = readUnprotectedFileWithIdentitySync(bootstrapFile);
+      const verified = readUnprotectedFileWithIdentitySync(bootstrapFile, guardOptions);
       recordIdentity(buildInputIdentities, verified);
     }
   }
@@ -160,20 +253,203 @@ async function main() {
     ?? path.join(runtimeDir, 'renderer-build-tmp', options.buildId);
   assertPathOutsideStaticRoots(buildTmpDir, [repoRoot, options.outRoot]);
   ensureDirPrivateSync(buildTmpDir);
+  const canonicalBuildTmpDir = normalizeCanonicalPath(buildTmpDir);
 
   process.env.TMPDIR = buildTmpDir;
   process.env.TEMP = buildTmpDir;
   process.env.TMP = buildTmpDir;
   process.env.ESBUILD_WORKER_THREADS = '0';
 
+  const snapshotDir = path.join(options.outRoot, 'snapshots', options.buildId);
+  await fsp.mkdir(snapshotDir, { recursive: true });
+  const canonicalSnapshotDir = normalizeCanonicalPath(snapshotDir);
+
+  function readVerifiedBuildInputSync(candidatePath) {
+    const canonical = normalizeCanonicalPath(candidatePath);
+    if (isTransientEsbuildTransferFile(canonical, canonicalBuildTmpDir)) {
+      const verified = readUnprotectedFileWithIdentitySync(canonical, guardOptions);
+      if (verified.nlink !== 1n) {
+        throw new N7ProtectedAccessError(
+          'N7_BUILD_UNGUARDED_OPEN_REJECTED',
+          `Rejected hardlinked transient esbuild transfer file "${canonical}".`,
+        );
+      }
+      return verified;
+    }
+    if (pathsOverlap(canonical, canonicalSnapshotDir)) {
+      return readUnprotectedFileWithIdentitySync(canonical, guardOptions);
+    }
+    if (!isAllowedBuildInputPath(canonical)) {
+      assertPathNotN7ProtectedSync(canonical, guardOptions);
+      if (isWalkupProbeFile(canonical)) {
+        throw createEnoentError(candidatePath);
+      }
+      throw new N7ProtectedAccessError(
+        'N7_BUILD_UNGUARDED_OPEN_REJECTED',
+        `Renderer build blocked read outside allowlisted source roots: "${canonical}".`,
+      );
+    }
+    const verified = readUnprotectedFileWithIdentitySync(canonical, guardOptions);
+    recordIdentity(buildInputIdentities, verified);
+    return verified;
+  }
+
+  async function readVerifiedBuildInputAsync(candidatePath) {
+    const canonical = normalizeCanonicalPath(candidatePath);
+    if (isTransientEsbuildTransferFile(canonical, canonicalBuildTmpDir)) {
+      const verified = await readUnprotectedFileWithIdentity(canonical, guardOptions);
+      if (verified.nlink !== 1n) {
+        throw new N7ProtectedAccessError(
+          'N7_BUILD_UNGUARDED_OPEN_REJECTED',
+          `Rejected hardlinked transient esbuild transfer file "${canonical}".`,
+        );
+      }
+      return verified;
+    }
+    if (pathsOverlap(canonical, canonicalSnapshotDir)) {
+      return readUnprotectedFileWithIdentity(canonical, guardOptions);
+    }
+    if (!isAllowedBuildInputPath(canonical)) {
+      assertPathNotN7ProtectedSync(canonical, guardOptions);
+      if (isWalkupProbeFile(canonical)) {
+        throw createEnoentError(candidatePath);
+      }
+      throw new N7ProtectedAccessError(
+        'N7_BUILD_UNGUARDED_OPEN_REJECTED',
+        `Renderer build blocked read outside allowlisted source roots: "${canonical}".`,
+      );
+    }
+    const verified = await readUnprotectedFileWithIdentity(canonical, guardOptions);
+    recordIdentity(buildInputIdentities, verified);
+    return verified;
+  }
+
+  // R7-P1-5: Install toolchain read guards (ESM/CJS loader hooks, verified esbuild binary staging,
+  // verified native .node addon staging, and guarded node:fs reads) BEFORE importing Vite or plugins
+  // so every toolchain module, manifest, binary, and asset is verified under the N7 guard and
+  // recorded into buildInputIdentities.
+  const requireFromScript = Module.createRequire(import.meta.url);
+
+  // 1. Verify and stage the platform esbuild binary inside private buildTmpDir
+  const esbuildBinPath = resolvePlatformEsbuildBinaryPath(requireFromScript);
+  if (esbuildBinPath) {
+    const verifiedEsbuild = readVerifiedBuildInputSync(esbuildBinPath);
+    const stagedEsbuildPath = path.join(
+      buildTmpDir,
+      process.platform === 'win32' ? 'esbuild-bin.exe' : 'esbuild-bin',
+    );
+    rawWriteFileSync(stagedEsbuildPath, verifiedEsbuild.content, { mode: 0o700 });
+    process.env.ESBUILD_BINARY_PATH = stagedEsbuildPath;
+  }
+
+  // 2. Wrap CJS Module._extensions so .js/.json/.node modules consume single-handle verified bytes
+  const moduleExtensions = Module._extensions;
+  if (moduleExtensions) {
+    moduleExtensions['.js'] = function guardedCjsJs(mod, filename) {
+      const verified = readVerifiedBuildInputSync(filename);
+      mod._compile(verified.content.toString('utf8'), filename);
+    };
+    moduleExtensions['.json'] = function guardedCjsJson(mod, filename) {
+      const verified = readVerifiedBuildInputSync(filename);
+      mod.exports = JSON.parse(verified.content.toString('utf8'));
+    };
+    moduleExtensions['.node'] = function guardedCjsNode(mod, filename) {
+      const verified = readVerifiedBuildInputSync(filename);
+      const digest = crypto.createHash('sha256').update(verified.content).digest('hex').slice(0, 16);
+      const stagedAddon = path.join(buildTmpDir, `${digest}.node`);
+      if (!fs.existsSync(stagedAddon)) {
+        rawWriteFileSync(stagedAddon, verified.content, { mode: 0o700 });
+      }
+      process.dlopen(mod, stagedAddon);
+    };
+  }
+
+  // 3. Install ESM/CJS single-handle load hook before dynamically importing vite & plugins
+  if (typeof Module.registerHooks === 'function') {
+    Module.registerHooks({
+      load(url, context, nextLoad) {
+        if (typeof url === 'string' && url.startsWith('file://')) {
+          const filePath = fileURLToPath(url);
+          const verified = readVerifiedBuildInputSync(filePath);
+          const fmt =
+            context.format === 'module'
+            || context.format === 'commonjs'
+            || context.format === 'json'
+              ? context.format
+              : path.extname(filePath).toLowerCase() === '.mjs'
+                ? 'module'
+                : path.extname(filePath).toLowerCase() === '.cjs'
+                  ? 'commonjs'
+                  : path.extname(filePath).toLowerCase() === '.json'
+                    ? 'json'
+                    : null;
+          if (fmt) {
+            return {
+              format: fmt,
+              source: verified.content,
+              shortCircuit: true,
+            };
+          }
+        }
+        return nextLoad(url, context);
+      },
+    });
+  }
+
+  // 4. Route process-level fs.readFileSync / fs.readFile / fsp.readFile through single-handle N7 guard
+  fs.readFileSync = function guardedReadFileSync(pathOrFd, readOpts) {
+    const strPath = toFsPathString(pathOrFd);
+    if (strPath === null) {
+      return rawReadFileSync(pathOrFd, readOpts);
+    }
+    const verified = readVerifiedBuildInputSync(strPath);
+    return applyReadFileEncoding(verified.content, readOpts);
+  };
+
+  fs.readFile = function guardedReadFile(pathOrFd, optsOrCb, maybeCb) {
+    const strPath = toFsPathString(pathOrFd);
+    if (strPath === null) {
+      return typeof maybeCb === 'function'
+        ? rawReadFile(pathOrFd, optsOrCb, maybeCb)
+        : rawReadFile(pathOrFd, optsOrCb);
+    }
+    const cb = typeof optsOrCb === 'function' ? optsOrCb : maybeCb;
+    const readOpts = typeof optsOrCb === 'function' ? undefined : optsOrCb;
+    readVerifiedBuildInputAsync(strPath).then(
+      (verified) => cb(null, applyReadFileEncoding(verified.content, readOpts)),
+      (err) => cb(err),
+    );
+  };
+
+  fsp.readFile = async function guardedFspReadFile(pathOrHandle, readOpts) {
+    const strPath = toFsPathString(pathOrHandle);
+    if (strPath === null) {
+      return rawFspReadFile(pathOrHandle, readOpts);
+    }
+    const verified = await readVerifiedBuildInputAsync(strPath);
+    return applyReadFileEncoding(verified.content, readOpts);
+  };
+
+  if (typeof Module.syncBuiltinESMExports === 'function') {
+    Module.syncBuiltinESMExports();
+  }
+
   // Read & verify tsconfig.renderer.json via N7 guard (never let esbuild auto-discover unguarded files)
   const tsconfigPath = path.join(desktopRoot, 'tsconfig.renderer.json');
-  const tsconfigRead = await readUnprotectedFileWithIdentity(tsconfigPath);
+  const tsconfigRead = await readUnprotectedFileWithIdentity(tsconfigPath, guardOptions);
   recordIdentity(buildInputIdentities, tsconfigRead);
   const verifiedTsconfig = JSON.parse(stripJsonComments(tsconfigRead.content.toString('utf8')));
 
-  const snapshotDir = path.join(options.outRoot, 'snapshots', options.buildId);
-  await fsp.mkdir(snapshotDir, { recursive: true });
+  // Explicitly pre-verify vite and @vitejs/plugin-react manifests and entry points before import
+  for (const pkgName of ['vite', '@vitejs/plugin-react']) {
+    for (const specifier of [`${pkgName}/package.json`, pkgName]) {
+      try {
+        readVerifiedBuildInputSync(requireFromScript.resolve(specifier));
+      } catch {
+        // ESM-only entries will be loaded and verified through Module.registerHooks + guarded fs
+      }
+    }
+  }
 
   const [{ build }, { default: react }] = await Promise.all([
     import('vite'),
@@ -208,11 +484,12 @@ async function main() {
     if (cached) {
       return cached;
     }
-    const verified = await readUnprotectedFileWithIdentity(canonical);
+    const verified = await readUnprotectedFileWithIdentity(canonical, guardOptions);
     recordIdentity(buildInputIdentities, verified);
     const entry = {
       canonicalPath: verified.canonicalPath,
       fileId: verified.fileId,
+      buffer: verified.content,
       text: verified.content.toString('utf8'),
     };
     verifiedSourceCache.set(canonical, entry);
@@ -278,20 +555,33 @@ async function main() {
         return null;
       }
       const ext = path.extname(cleanId).toLowerCase();
+      const query = id.includes('?') ? id.slice(id.indexOf('?') + 1).split('#')[0] : '';
+      const queryParams = new URLSearchParams(query);
+      if (queryParams.has('raw')) {
+        const entry = await readVerifiedSource(cleanId);
+        return `export default ${JSON.stringify(entry.text)};`;
+      }
       if (cleanId === indexHtmlPath || ext === '.html') {
         const htmlEntry = await readVerifiedSource(cleanId);
         return htmlEntry.text;
       }
-      if (ext === '.css') {
+      if (ext === '.css' && !queryParams.has('url')) {
         return loadVerifiedCssWithInlinedImports(cleanId);
       }
       const entry = await readVerifiedSource(cleanId);
-      if (TEXT_SOURCE_EXTS.has(ext)) {
+      if (TEXT_SOURCE_EXTS.has(ext) && !queryParams.has('url')) {
         // Return the exact bytes verified under our single-handle N7 guard so Vite/Rollup
         // never re-opens the file from disk after identity capture.
         return entry.text;
       }
-      return null;
+      // R7-P1-5: Binary/static assets (or ?url imports) MUST consume the exact verified in-memory
+      // Buffer via Rollup's emitFile instead of returning null for Vite to re-open from disk.
+      const refId = this.emitFile({
+        type: 'asset',
+        name: path.basename(cleanId),
+        source: entry.buffer,
+      });
+      return `export default import.meta.ROLLUP_FILE_URL_${refId};`;
     },
     transformIndexHtml: {
       order: 'pre',
@@ -344,7 +634,11 @@ async function main() {
   const metaPath = path.join(options.outRoot, `meta-${options.buildId}.json`);
   const pointerPath = path.join(options.outRoot, 'current.json');
 
-  await writeUnprotectedFileAtomically(metaPath, JSON.stringify(metaPayload, null, 2) + '\n');
+  await writeUnprotectedFileAtomically(
+    metaPath,
+    JSON.stringify(metaPayload, null, 2) + '\n',
+    guardOptions,
+  );
   await writeUnprotectedFileAtomically(
     pointerPath,
     JSON.stringify(
@@ -358,6 +652,7 @@ async function main() {
       null,
       2,
     ) + '\n',
+    guardOptions,
   );
 
   await pruneOldSnapshots(options.outRoot, options.buildId, options.keepCount);

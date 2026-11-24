@@ -141,6 +141,7 @@ export class PrismaLiteratureContentStore {
 
   async upsertContentAsset(
     record: LiteratureContentAssetRecord,
+    options?: { advanceRegistrationSeq?: boolean },
   ): Promise<{ record: LiteratureContentAssetRecord; created: boolean }> {
     return this.prisma.$transaction(async (tx) => {
       const existing = await tx.literatureContentAsset.findUnique({
@@ -153,15 +154,21 @@ export class PrismaLiteratureContentStore {
       });
 
       if (existing) {
-        const isReplacement =
-          record.status === 'registered'
-          && (
-            record.checksum !== existing.checksum
-            || record.byteSize !== existing.byteSize
-            || record.sourceKind !== existing.sourceKind
-            || existing.registrationSeq === null
+        // R7-P2-3: Advance registrationSeq unconditionally on explicit attachment/reattachment
+        // (options.advanceRegistrationSeq) as well as content replacement, while worker status
+        // updates omit options and stay on the existing generation.
+        const shouldAdvanceSeq =
+          options?.advanceRegistrationSeq === true
+          || (
+            record.status === 'registered'
+            && (
+              record.checksum !== existing.checksum
+              || record.byteSize !== existing.byteSize
+              || record.sourceKind !== existing.sourceKind
+              || existing.registrationSeq === null
+            )
           );
-        const nextRegistrationSeq = isReplacement
+        const nextRegistrationSeq = shouldAdvanceSeq
           ? await this.allocateRegistrationSeq(tx)
           : existing.registrationSeq;
         const updated = await tx.literatureContentAsset.update({

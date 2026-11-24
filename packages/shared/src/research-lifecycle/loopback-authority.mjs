@@ -1,6 +1,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const DEFAULT_REPO_ROOT = (() => {
+  const candidate = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
+  return fs.existsSync(path.join(candidate, 'package.json')) ? candidate : undefined;
+})();
 
 /**
  * Normalizes a loopback host into a canonical triple shared by Fastify, Electron,
@@ -142,7 +148,7 @@ export function resolveLocalDataRoot(options = {}) {
   const env = options.env ?? process.env;
   const platform = options.platform ?? process.platform;
   const homeDir = options.homeDir ?? os.homedir();
-  const repoRoot = options.repoRoot;
+  const repoRoot = options.repoRoot === undefined ? DEFAULT_REPO_ROOT : options.repoRoot;
 
   const explicitEnv = typeof env.PAPER_ENGINEER_LOCAL_DATA_ROOT === 'string'
     ? env.PAPER_ENGINEER_LOCAL_DATA_ROOT.trim()

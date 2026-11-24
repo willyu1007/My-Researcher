@@ -92,7 +92,7 @@ export class LiteratureAbstractReadinessService {
   private async findParsedFulltextAbstract(literatureId: string): Promise<AbstractCandidate | null> {
     const rawFulltextAssets = (await this.repository.listContentAssetsByLiteratureId(literatureId))
       .filter((asset) => asset.assetKind === 'raw_fulltext');
-    let authoritativeAssetId: string | null = null;
+    let authoritativeAsset = rawFulltextAssets[0] ?? null;
     if (rawFulltextAssets.length > 0) {
       const sequenced = rawFulltextAssets
         .filter((asset) => asset.registrationSeq != null)
@@ -103,12 +103,34 @@ export class LiteratureAbstractReadinessService {
       if (sequenced.length === 0 && rawFulltextAssets.length > 1) {
         return null;
       }
-      authoritativeAssetId = (sequenced[0] ?? rawFulltextAssets[0]).id;
+      authoritativeAsset = sequenced[0] ?? rawFulltextAssets[0];
     }
 
     const documents = await this.repository.listFulltextDocumentsByLiteratureId(literatureId);
-    const eligibleDocuments = authoritativeAssetId
-      ? documents.filter((doc) => doc.sourceAssetId === authoritativeAssetId)
+    // R7-P2-2: Require the parsed document to match BOTH the authoritative asset ID and its
+    // current generation (registrationSeq + checksum), so replacing a PDF at the same path
+    // never reuses an abstract extracted from the superseded PDF generation.
+    const eligibleDocuments = authoritativeAsset
+      ? documents.filter((doc) => {
+          if (doc.sourceAssetId !== authoritativeAsset.id) {
+            return false;
+          }
+          const genDiag = Array.isArray(doc.diagnostics)
+            ? doc.diagnostics.find((entry) => entry && entry.code === 'SOURCE_ASSET_GENERATION')
+            : undefined;
+          if (genDiag) {
+            const docSeq = typeof genDiag.registration_seq === 'string' ? genDiag.registration_seq : null;
+            const assetSeq = authoritativeAsset.registrationSeq ?? null;
+            const docChecksum = typeof genDiag.checksum === 'string' ? genDiag.checksum : null;
+            return docSeq === assetSeq && docChecksum === authoritativeAsset.checksum;
+          }
+          const docUpdatedMs = Date.parse(doc.updatedAt);
+          const assetUpdatedMs = Date.parse(authoritativeAsset.updatedAt);
+          if (Number.isFinite(docUpdatedMs) && Number.isFinite(assetUpdatedMs)) {
+            return docUpdatedMs >= assetUpdatedMs;
+          }
+          return true;
+        })
       : documents;
     for (const document of eligibleDocuments) {
       const candidate = await this.extractAbstractFromDocument(document);

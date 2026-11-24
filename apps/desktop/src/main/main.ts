@@ -338,9 +338,11 @@ async function resolveActiveSnapshotAsset(reqUrl: string): Promise<{
     }
   }
 
+  const runtimeDir = resolveRuntimeDir({ repoRoot });
   const verified = await readUnprotectedFileWithInputRevalidation(
     targetPath,
     meta.buildInputIdentities ?? [],
+    { repoRoot, runtimeDir },
   );
   const ext = path.extname(targetPath).toLowerCase();
   return {

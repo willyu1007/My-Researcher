@@ -715,7 +715,9 @@ export class PaperWorkspaceBrokerService {
       const requestedEffects =
         target.requested_effects && target.requested_effects.length > 0
           ? target.requested_effects
-          : deriveWorkflowTargetEffects(target.expected_target_node_id);
+          : deriveWorkflowTargetEffects(target.expected_target_node_id, {
+              executionSpec: target.execution_spec ?? null,
+            });
 
       const check = await this.evaluateContinuationWithRefresh({
         workspaceId: workspace.id,
@@ -911,6 +913,7 @@ export class PaperWorkspaceBrokerService {
     diff_snapshot?: PaperWorkspaceFileDiffSnapshotRecord;
     chained_steps?: Array<{ target_node_id: string; summary: string; receipt: Record<string, unknown> }>;
     next_pending_proposal_id?: string | null;
+    continuation_error?: { code: string; message: string };
   }> {
     const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
     if (!workspace) {
@@ -959,15 +962,21 @@ export class PaperWorkspaceBrokerService {
           )
         : [];
       const rawCmd = extractCommandPayload();
+      const rawCmdRecord =
+        rawCmd && typeof rawCmd === 'object' ? (rawCmd as Record<string, unknown>) : null;
       const targetNodeId =
-        rawCmd && typeof rawCmd === 'object' && typeof (rawCmd as Record<string, unknown>).expected_target_node_id === 'string'
-          ? String((rawCmd as Record<string, unknown>).expected_target_node_id)
+        rawCmdRecord && typeof rawCmdRecord.expected_target_node_id === 'string'
+          ? String(rawCmdRecord.expected_target_node_id)
           : '';
+      const rawExecutionSpec =
+        rawCmdRecord && rawCmdRecord.execution_spec && typeof rawCmdRecord.execution_spec === 'object'
+          ? (rawCmdRecord.execution_spec as { execution_mode?: string | null })
+          : null;
       const proposedEffects: TopicSelectionResearchContinuationEffectClass[] =
         storedEffects.length > 0
           ? storedEffects
           : targetNodeId
-            ? deriveWorkflowTargetEffects(targetNodeId)
+            ? deriveWorkflowTargetEffects(targetNodeId, { executionSpec: rawExecutionSpec })
             : ['deterministic_local_write'];
 
       const check = await this.evaluateContinuationWithRefresh({
@@ -1075,6 +1084,7 @@ export class PaperWorkspaceBrokerService {
         consumedProposal = result.proposal;
       };
 
+      let originalCommandSettled = false;
       try {
         const receipt = await this.deps.dispatchWorkflowAdvance({
           workspace_id: workspace.id,
@@ -1105,6 +1115,7 @@ export class PaperWorkspaceBrokerService {
             receipt_ref: receipt,
             now: completedAt,
           });
+          originalCommandSettled = true;
           await this.emitAndPersistEvent({
             thread_id: proposal.thread_id,
             operator_run_id: proposal.operator_run_id,
@@ -1133,10 +1144,12 @@ export class PaperWorkspaceBrokerService {
           receipt_ref: receipt,
           now: completedAt,
         });
+        originalCommandSettled = true;
 
-        // R8 + R5-P1-1: After completing an approved workflow step, chain any immediately-following
-        // authorized routine steps ONLY when the effective mode permits automatic routine continuation
-        // (stop_at_human_gates / auto_safe) — NEVER in confirm_each_step or discuss_only!
+        // R8 + R5-P1-1 + R7-P2-5: After settling the approved workflow step independently, attempt
+        // any immediately-following authorized routine steps inside an isolated try/catch so a
+        // follow-up error (e.g. another thread claimed the next step) never fails the already
+        // completed approval or attempts an invalid CAS from 'claimed' on the completed command.
         const thread = await this.deps.workspaceRepo.findThreadById(proposal.thread_id);
         const proposalMode =
           typeof proposal.payload.autonomy_mode === 'string'
@@ -1148,56 +1161,66 @@ export class PaperWorkspaceBrokerService {
           && thread?.autonomy_mode !== 'discuss_only';
         let chainedSteps: AuthorizedRoutineChainResult['executed_steps'] = [];
         let nextPendingProposalId: string | null = null;
+        let continuationError: { code: string; message: string } | null = null;
         if (allowsPostApprovalChain && this.deps.resolveWorkflowAdvanceTarget) {
-          const chain = await this.runAuthorizedRoutineChain(
-            workspace,
-            proposal.thread_id,
-            proposal.operator_run_id,
-            validated.workflow_run_id,
-          );
-          chainedSteps = chain.executed_steps;
-          if (chain.next_confirmation_target) {
-            const nextValidated = validateBrokerAdvanceRequest({
-              workflow_run_id: chain.next_confirmation_target.workflow_run_id,
-              expected_target_node_id: chain.next_confirmation_target.expected_target_node_id,
-              expected_source_hash: chain.next_confirmation_target.expected_source_hash,
-              max_steps: 1,
-              ...(chain.next_confirmation_target.retry_node_id
-                ? { retry_node_id: chain.next_confirmation_target.retry_node_id }
-                : {}),
-              ...(chain.next_confirmation_target.execution_spec
-                ? { execution_spec: chain.next_confirmation_target.execution_spec }
-                : {}),
-            });
-            const nextEffects =
-              chain.next_confirmation_target.requested_effects
-              ?? deriveWorkflowTargetEffects(nextValidated.expected_target_node_id);
-            const nextProp = await this.deps.workspaceRepo.createPendingProposal({
-              id: `pwpp_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
-              workspace_id: workspaceId,
-              thread_id: proposal.thread_id,
-              operator_run_id: proposal.operator_run_id,
-              proposal_kind: 'domain_action_confirm',
-              command_class: 'workflow_continuing',
-              target_action_scope: 'topic_selection.advance_single_step',
-              payload: {
-                summary:
-                  chain.next_confirmation_target.summary_hint
-                  || '推进下一项需确认研究步骤',
-                requested_effects: nextEffects,
-                command_request: nextValidated,
-              },
-              source_hash: nextValidated.expected_source_hash,
-              now: this.now(),
-            });
-            nextPendingProposalId = nextProp.id;
-            await this.emitAndPersistEvent({
-              thread_id: proposal.thread_id,
-              operator_run_id: proposal.operator_run_id,
-              event_type: 'proposal_created',
-              payload: { proposal: nextProp },
-              now: this.now(),
-            });
+          try {
+            const chain = await this.runAuthorizedRoutineChain(
+              workspace,
+              proposal.thread_id,
+              proposal.operator_run_id,
+              validated.workflow_run_id,
+            );
+            chainedSteps = chain.executed_steps;
+            if (chain.next_confirmation_target) {
+              const nextValidated = validateBrokerAdvanceRequest({
+                workflow_run_id: chain.next_confirmation_target.workflow_run_id,
+                expected_target_node_id: chain.next_confirmation_target.expected_target_node_id,
+                expected_source_hash: chain.next_confirmation_target.expected_source_hash,
+                max_steps: 1,
+                ...(chain.next_confirmation_target.retry_node_id
+                  ? { retry_node_id: chain.next_confirmation_target.retry_node_id }
+                  : {}),
+                ...(chain.next_confirmation_target.execution_spec
+                  ? { execution_spec: chain.next_confirmation_target.execution_spec }
+                  : {}),
+              });
+              const nextEffects =
+                chain.next_confirmation_target.requested_effects
+                ?? deriveWorkflowTargetEffects(nextValidated.expected_target_node_id, {
+                  executionSpec: nextValidated.execution_spec ?? null,
+                });
+              const nextProp = await this.deps.workspaceRepo.createPendingProposal({
+                id: `pwpp_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
+                workspace_id: workspaceId,
+                thread_id: proposal.thread_id,
+                operator_run_id: proposal.operator_run_id,
+                proposal_kind: 'domain_action_confirm',
+                command_class: 'workflow_continuing',
+                target_action_scope: 'topic_selection.advance_single_step',
+                payload: {
+                  summary:
+                    chain.next_confirmation_target.summary_hint
+                    || '推进下一项需确认研究步骤',
+                  requested_effects: nextEffects,
+                  command_request: nextValidated,
+                },
+                source_hash: nextValidated.expected_source_hash,
+                now: this.now(),
+              });
+              nextPendingProposalId = nextProp.id;
+              await this.emitAndPersistEvent({
+                thread_id: proposal.thread_id,
+                operator_run_id: proposal.operator_run_id,
+                event_type: 'proposal_created',
+                payload: { proposal: nextProp },
+                now: this.now(),
+              });
+            }
+          } catch (chainErr) {
+            continuationError = {
+              code: chainErr instanceof AppError ? chainErr.errorCode : 'CONTINUATION_CHAIN_FAILED',
+              message: chainErr instanceof Error ? chainErr.message : String(chainErr),
+            };
           }
         }
 
@@ -1211,6 +1234,7 @@ export class PaperWorkspaceBrokerService {
             receipt_ref: receipt,
             chained_step_count: chainedSteps.length,
             next_pending_proposal_id: nextPendingProposalId,
+            ...(continuationError ? { continuation_error: continuationError } : {}),
           },
           materialize: {
             thread_status: nextPendingProposalId ? 'waiting_human' : 'idle',
@@ -1224,11 +1248,13 @@ export class PaperWorkspaceBrokerService {
           command: completedCommand,
           ...(chainedSteps.length > 0 ? { chained_steps: chainedSteps } : {}),
           ...(nextPendingProposalId ? { next_pending_proposal_id: nextPendingProposalId } : {}),
+          ...(continuationError ? { continuation_error: continuationError } : {}),
         };
       } catch (err) {
-        // R6-P1-1: If frontier validation failed BEFORE claimProposalAndLedgerOnce ran,
-        // the proposal remains cleanly 'pending' and no command ledger row exists.
-        if (!claimed) {
+        // R6-P1-1 & R7-P2-5: If frontier validation failed BEFORE claimProposalAndLedgerOnce ran,
+        // or if the approved command was ALREADY settled ('completed' / 'failed_recoverable'),
+        // never re-CAS from 'claimed'.
+        if (!claimed || originalCommandSettled) {
           throw err;
         }
         const failedAt = this.now();

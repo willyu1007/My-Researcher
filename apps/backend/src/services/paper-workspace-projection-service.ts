@@ -458,20 +458,20 @@ export class PaperWorkspaceProjectionService {
           waitingV1bRunIds.add(optSet.workflow_run_id);
         }
       }
-      // R6-P2-4: Include any run waiting on a pending N7 question_contract checkpoint in ambiguity detection.
-      const pendingQCheckpoint = checkpoints.find(
-        (c) => c.checkpoint_kind === 'question_contract' && c.current_checkpoint_key != null && c.status === 'pending',
-      );
-      if (pendingQCheckpoint?.target_ref?.ref_id) {
-        const contractId = pendingQCheckpoint.target_ref.ref_id;
+      const resolveQuestionCheckpointOwnerRunId = async (
+        checkpoint: (typeof checkpoints)[number],
+      ): Promise<string | null> => {
+        const contractId = checkpoint.target_ref?.ref_id;
+        if (!contractId) return null;
         const contract = await this.deps.v1bQuestionRepo
           ?.findTopicQuestionContractById(contractId)
           .catch(() => null);
         if (contract?.created_by_workflow_run_id) {
-          waitingV1bRunIds.add(contract.created_by_workflow_run_id);
-        } else if (this.deps.controlPlane) {
+          return contract.created_by_workflow_run_id;
+        }
+        if (this.deps.controlPlane) {
           for (const snap of intakeSnapshots) {
-            if (!snap.workflow_run_id || waitingV1bRunIds.has(snap.workflow_run_id)) continue;
+            if (!snap.workflow_run_id) continue;
             const artifacts = await this.deps.controlPlane
               .listArtifactRefsByWorkflowRunId(snap.workflow_run_id)
               .catch(() => []);
@@ -485,9 +485,21 @@ export class PaperWorkspaceProjectionService {
               );
             });
             if (matchedN7) {
-              waitingV1bRunIds.add(snap.workflow_run_id);
+              return snap.workflow_run_id;
             }
           }
+        }
+        return null;
+      };
+
+      // R6-P2-4: Include any run waiting on a pending N7 question_contract checkpoint in ambiguity detection.
+      const pendingQCheckpoint = checkpoints.find(
+        (c) => c.checkpoint_kind === 'question_contract' && c.current_checkpoint_key != null && c.status === 'pending',
+      );
+      if (pendingQCheckpoint) {
+        const pendingOwnerRunId = await resolveQuestionCheckpointOwnerRunId(pendingQCheckpoint);
+        if (pendingOwnerRunId) {
+          waitingV1bRunIds.add(pendingOwnerRunId);
         }
       }
       const adoptedRunId = workspace.adopted_waiting_workflow_run_id?.trim() || null;
@@ -610,7 +622,15 @@ export class PaperWorkspaceProjectionService {
       const qCheckpoint = checkpoints.find(
         (c) => c.checkpoint_kind === 'question_contract' && c.current_checkpoint_key != null,
       );
-      if (qCheckpoint) {
+      // R7-P2-1: Scope the N7 question_contract checkpoint strictly to its verified owning workflow run
+      // whenever an adopted workflow run is active, never mislabeling another run's gate with adoptedRunId.
+      const qCheckpointOwnerRunId = qCheckpoint
+        ? await resolveQuestionCheckpointOwnerRunId(qCheckpoint)
+        : null;
+      const qCheckpointMatchesAdoptedRun =
+        !adoptedRunId
+        || (qCheckpointOwnerRunId != null && qCheckpointOwnerRunId === adoptedRunId);
+      if (qCheckpoint && qCheckpointMatchesAdoptedRun) {
         setLeaf('ts_n7_contract_materialize', 'done');
         if (qCheckpoint.status === 'decided') {
           setLeaf('ts_n7_contract_gate', 'done');
@@ -631,7 +651,7 @@ export class PaperWorkspaceProjectionService {
             gate_kind: 'n7_question_contract',
             label: '问题契约与方向确认',
             checkpoint_id: qCheckpoint.research_checkpoint_id,
-            workflow_run_id: workspace.adopted_waiting_workflow_run_id,
+            workflow_run_id: qCheckpointOwnerRunId,
             option_set_id: null,
             requires_rematerialize: isLegacyOrPairing,
             allowed_actions: [...qCheckpoint.allowed_actions],

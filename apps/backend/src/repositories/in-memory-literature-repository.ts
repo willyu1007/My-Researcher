@@ -277,6 +277,7 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
 
   async upsertContentAsset(
     record: LiteratureContentAssetRecord,
+    options?: { advanceRegistrationSeq?: boolean },
   ): Promise<{ record: LiteratureContentAssetRecord; created: boolean }> {
     const key = this.contentAssetPathKey(record.literatureId, record.localPath);
     const existingId = this.contentAssetByLiteraturePath.get(key);
@@ -285,15 +286,18 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
       if (!existing) {
         throw new Error(`Content asset ${existingId} not found.`);
       }
-      const isReplacement =
-        record.status === 'registered'
-        && (
-          record.checksum !== existing.checksum
-          || record.byteSize !== existing.byteSize
-          || record.sourceKind !== existing.sourceKind
-          || !existing.registrationSeq
+      const shouldAdvanceSeq =
+        options?.advanceRegistrationSeq === true
+        || (
+          record.status === 'registered'
+          && (
+            record.checksum !== existing.checksum
+            || record.byteSize !== existing.byteSize
+            || record.sourceKind !== existing.sourceKind
+            || !existing.registrationSeq
+          )
         );
-      const registrationSeq = isReplacement
+      const registrationSeq = shouldAdvanceSeq
         ? (this.nextContentAssetRegistrationSeq++).toString()
         : (existing.registrationSeq ?? null);
       const next: LiteratureContentAssetRecord = {

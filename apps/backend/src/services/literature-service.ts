@@ -1145,29 +1145,56 @@ export class LiteratureService {
       metadata: request.metadata ?? {},
       detectedAt: now,
     });
-    const asset = await this.literatureRepository.upsertContentAsset({
-      id: crypto.randomUUID(),
-      literatureId,
-      assetKind,
-      sourceKind,
-      localPath,
-      checksum: detected.checksum,
-      mimeType: request.mime_type?.trim() || this.inferMimeType(localPath),
-      byteSize: detected.byteSize,
-      rightsClass: request.rights_class ?? literature.rightsClass,
-      status,
-      metadata,
-      createdAt: now,
-      updatedAt: now,
-    });
+    const asset = await this.literatureRepository.upsertContentAsset(
+      {
+        id: crypto.randomUUID(),
+        literatureId,
+        assetKind,
+        sourceKind,
+        localPath,
+        checksum: detected.checksum,
+        mimeType: request.mime_type?.trim() || this.inferMimeType(localPath),
+        byteSize: detected.byteSize,
+        rightsClass: request.rights_class ?? literature.rightsClass,
+        status,
+        metadata,
+        createdAt: now,
+        updatedAt: now,
+      },
+      { advanceRegistrationSeq: status === 'registered' },
+    );
 
     if (asset.record.assetKind === 'raw_fulltext') {
-      await this.literatureFlowService.markStagesStale({
-        literatureId,
-        stages: ['FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY', 'CHUNKED', 'EMBEDDED', 'INDEXED'],
-        reasonCode: 'RAW_FULLTEXT_ASSET_CHANGED',
-        reasonMessage: 'A raw fulltext asset was registered or updated.',
-      });
+      // R7-P2-2: Invalidate ABSTRACT_READY alongside FULLTEXT_PREPROCESSED when the existing
+      // abstract profile came from parsed_fulltext or is missing/not ready, so a replaced PDF
+      // never preserves a stale parsed_fulltext abstract readiness status.
+      const existingAbstract = await this.literatureRepository.findAbstractProfileByLiteratureId(literatureId);
+      const shouldInvalidateAbstract =
+        !existingAbstract
+        || !(existingAbstract.abstractText ?? '').trim()
+        || existingAbstract.abstractSource === 'parsed_fulltext';
+      if (shouldInvalidateAbstract) {
+        await this.literatureFlowService.markStagesStale({
+          literatureId,
+          stages: [
+            'ABSTRACT_READY',
+            'FULLTEXT_PREPROCESSED',
+            'KEY_CONTENT_READY',
+            'CHUNKED',
+            'EMBEDDED',
+            'INDEXED',
+          ],
+          reasonCode: 'RAW_FULLTEXT_PARSED_ABSTRACT_INVALIDATED',
+          reasonMessage: 'A raw fulltext asset changed while abstract readiness depends on parsed fulltext.',
+        });
+      } else {
+        await this.literatureFlowService.markStagesStale({
+          literatureId,
+          stages: ['FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY', 'CHUNKED', 'EMBEDDED', 'INDEXED'],
+          reasonCode: 'RAW_FULLTEXT_ASSET_CHANGED',
+          reasonMessage: 'A raw fulltext asset was registered or updated.',
+        });
+      }
     }
 
     return { item: this.toContentAssetDTO(asset.record) };

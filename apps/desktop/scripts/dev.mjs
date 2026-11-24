@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   normalizeLoopbackHost,
+  resolveLocalDataRoot,
   resolveRuntimeDir,
 } from '../../../packages/shared/src/research-lifecycle/loopback-authority.mjs';
 
@@ -261,6 +262,7 @@ async function resolveBackendAndDevPort() {
 
 async function main() {
   const { backend, baseUrl, managed, devPort } = await resolveBackendAndDevPort();
+  const resolvedDataRoot = resolveLocalDataRoot({ repoRoot });
   const runtimeDir = resolveRuntimeDir({ repoRoot });
   const snapshotRoot = path.resolve(
     process.env.DESKTOP_SNAPSHOT_ROOT ?? path.join(runtimeDir, 'dev-snapshots'),
@@ -290,6 +292,7 @@ async function main() {
       stdio: 'inherit',
       env: {
         ...process.env,
+        PAPER_ENGINEER_LOCAL_DATA_ROOT: resolvedDataRoot,
         DESKTOP_DEV_PORT: String(devPort),
         DESKTOP_BACKEND_BASE_URL: baseUrl,
         DESKTOP_SNAPSHOT_ROOT: snapshotRoot,
@@ -335,6 +338,7 @@ async function main() {
 
   const electronEnv = {
     ...process.env,
+    PAPER_ENGINEER_LOCAL_DATA_ROOT: resolvedDataRoot,
     DESKTOP_BACKEND_BASE_URL: baseUrl,
     DESKTOP_RENDERER_MODE: 'dev_snapshots',
     DESKTOP_SNAPSHOT_ROOT: snapshotRoot,

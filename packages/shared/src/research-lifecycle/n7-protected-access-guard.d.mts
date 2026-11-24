@@ -1,4 +1,4 @@
-import type { LocalDataRootOptions } from './loopback-authority.js';
+import type { LocalDataRootOptions } from './loopback-authority.mjs';
 
 export class N7ProtectedAccessError extends Error {
   readonly code: string;
@@ -93,6 +93,7 @@ export function readUnprotectedFileWithInputRevalidation(
   filePath: string,
   buildInputIdentities?: readonly BuildInputIdentity[],
   options?: N7GuardOptions,
+  commitResponse?: (verified: UnprotectedFileReadResult) => Promise<void> | void,
 ): Promise<UnprotectedFileReadResult>;
 export function writeUnprotectedFileAtomically(
   targetPath: string,

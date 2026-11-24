@@ -164,8 +164,24 @@ export function loadN7ProtectedIdentitiesSync(options = {}) {
       }
     }
 
-    const registry = readJsonFileSafeSync(registryPath);
-    if (registry && Array.isArray(registry.entries)) {
+    let registry = null;
+    try {
+      registry = readJsonFileSafeSync(registryPath);
+    } catch (err) {
+      throw new N7ProtectedAccessError(
+        'N7_PROTECTED_PATH_ACCESS_DENIED',
+        `Unable to read N7 identity registry "${registryPath}": ${err?.message ?? String(err)}`,
+        { registry_path: registryPath },
+      );
+    }
+    if (registry !== null) {
+      if (typeof registry !== 'object' || !Array.isArray(registry.entries)) {
+        throw new N7ProtectedAccessError(
+          'N7_PROTECTED_PATH_ACCESS_DENIED',
+          `Corrupt N7 identity registry "${registryPath}": expected an object with an entries array.`,
+          { registry_path: registryPath },
+        );
+      }
       for (const entry of registry.entries) {
         if (entry && typeof entry.canonicalPath === 'string') {
           paths.add(normalizeCanonicalPath(entry.canonicalPath));
@@ -208,23 +224,37 @@ export function loadN7ProtectedIdentitiesSync(options = {}) {
     }
   }
 
-  // Also include cross-process N7 reservations from runtimeDir/path-reservations.json
+  // Also include cross-process N7 reservations from runtimeDir/path-reservations.json.
+  // Fail-closed (R7-P1-3): distinguish an absent registry (ENOENT/ENOTDIR) from an unreadable,
+  // syntactically invalid, or schema-corrupt registry and deny guarded access when unreadable.
+  const runtimeDir = options.runtimeDir ?? resolveRuntimeDir(options);
+  const reservationsPath = path.join(runtimeDir, 'path-reservations.json');
+  let reservations = null;
   try {
-    const runtimeDir = options.runtimeDir ?? resolveRuntimeDir(options);
-    const reservationsPath = path.join(runtimeDir, 'path-reservations.json');
-    const reservations = readJsonFileSafeSync(reservationsPath);
-    if (reservations && Array.isArray(reservations.entries)) {
-      for (const entry of reservations.entries) {
-        if (entry && entry.kind === 'n7_protected' && typeof entry.canonicalPath === 'string') {
-          paths.add(normalizeCanonicalPath(entry.canonicalPath));
-          if (typeof entry.fileId === 'string' && entry.fileId.length > 0) {
-            fileIds.add(entry.fileId);
-          }
+    reservations = readJsonFileSafeSync(reservationsPath);
+  } catch (err) {
+    throw new N7ProtectedAccessError(
+      'N7_PROTECTED_PATH_ACCESS_DENIED',
+      `Unable to read shared N7 path reservations "${reservationsPath}": ${err?.message ?? String(err)}`,
+      { reservations_path: reservationsPath },
+    );
+  }
+  if (reservations !== null) {
+    if (typeof reservations !== 'object' || !Array.isArray(reservations.entries)) {
+      throw new N7ProtectedAccessError(
+        'N7_PROTECTED_PATH_ACCESS_DENIED',
+        `Corrupt shared N7 path reservations "${reservationsPath}": expected an object with an entries array.`,
+        { reservations_path: reservationsPath },
+      );
+    }
+    for (const entry of reservations.entries) {
+      if (entry && entry.kind === 'n7_protected' && typeof entry.canonicalPath === 'string') {
+        paths.add(normalizeCanonicalPath(entry.canonicalPath));
+        if (typeof entry.fileId === 'string' && entry.fileId.length > 0) {
+          fileIds.add(entry.fileId);
         }
       }
     }
-  } catch {
-    // Runtime dir may not be initialized yet
   }
 
   return { paths, fileIds };
@@ -580,90 +610,90 @@ export function readUnprotectedFileWithIdentitySync(filePath, options = {}) {
   }
 }
 
-export async function readUnprotectedFileWithIdentity(filePath, options = {}) {
-  const journalPath = resolveN7JournalPath(options);
-  const runRead = async () => {
-    const resolved = path.resolve(String(filePath));
-    const { paths, fileIds } = loadN7ProtectedIdentitiesSync(options);
+async function readUnprotectedFileWithIdentityUnlocked(filePath, options = {}) {
+  const resolved = path.resolve(String(filePath));
+  const { paths, fileIds } = loadN7ProtectedIdentitiesSync(options);
 
-    let canonicalPath;
-    try {
-      canonicalPath = await realpathAsync(resolved);
-    } catch {
-      canonicalPath = resolved;
+  let canonicalPath;
+  try {
+    canonicalPath = await realpathAsync(resolved);
+  } catch {
+    canonicalPath = resolved;
+  }
+
+  for (const protectedPath of paths) {
+    if (pathsOverlap(canonicalPath, protectedPath) || pathsOverlap(resolved, protectedPath)) {
+      throw new N7ProtectedAccessError(
+        'N7_PROTECTED_PATH_ACCESS_DENIED',
+        `Read denied: "${canonicalPath}" matches N7 protected path.`,
+        { target_path: canonicalPath },
+      );
     }
+  }
 
-    for (const protectedPath of paths) {
+  let handle;
+  try {
+    handle = await openAsync(resolved, READ_OPEN_FLAGS);
+  } catch (err) {
+    if (err && err.code === 'ELOOP') {
+      throw new N7ProtectedAccessError(
+        'N7_SYMLINK_REJECTED',
+        `Symlink rejected during single-handle open of "${resolved}".`,
+        { target_path: resolved },
+      );
+    }
+    throw err;
+  }
+
+  try {
+    const st = await handle.stat({ bigint: true });
+    if (!st.isFile()) {
+      throw new N7ProtectedAccessError(
+        'N7_SPECIAL_FILE_REJECTED',
+        `Refused to read non-regular file "${resolved}".`,
+        { target_path: resolved },
+      );
+    }
+    const fileId = formatFileId(st);
+    // Re-load identities after open+fstat so any concurrent N7 target reservation
+    // that landed between initial path check and open() is still blocked fail-closed.
+    const postOpen = loadN7ProtectedIdentitiesSync(options);
+    for (const protectedPath of postOpen.paths) {
       if (pathsOverlap(canonicalPath, protectedPath) || pathsOverlap(resolved, protectedPath)) {
         throw new N7ProtectedAccessError(
           'N7_PROTECTED_PATH_ACCESS_DENIED',
-          `Read denied: "${canonicalPath}" matches N7 protected path.`,
+          `Read denied: "${canonicalPath}" became N7-protected during read.`,
           { target_path: canonicalPath },
         );
       }
     }
-
-    let handle;
-    try {
-      handle = await openAsync(resolved, READ_OPEN_FLAGS);
-    } catch (err) {
-      if (err && err.code === 'ELOOP') {
-        throw new N7ProtectedAccessError(
-          'N7_SYMLINK_REJECTED',
-          `Symlink rejected during single-handle open of "${resolved}".`,
-          { target_path: resolved },
-        );
-      }
-      throw err;
+    if (fileIds.has(fileId) || postOpen.fileIds.has(fileId)) {
+      throw new N7ProtectedAccessError(
+        'N7_PROTECTED_PATH_ACCESS_DENIED',
+        `Read denied: inode "${fileId}" of "${resolved}" aliases an N7 protected file.`,
+        { target_path: canonicalPath, file_id: fileId },
+      );
     }
+    const content = await handle.readFile();
+    return {
+      content,
+      canonicalPath,
+      fileId,
+      size: Number(st.size),
+      nlink: st.nlink,
+    };
+  } finally {
+    await handle.close();
+  }
+}
 
-    try {
-      const st = await handle.stat({ bigint: true });
-      if (!st.isFile()) {
-        throw new N7ProtectedAccessError(
-          'N7_SPECIAL_FILE_REJECTED',
-          `Refused to read non-regular file "${resolved}".`,
-          { target_path: resolved },
-        );
-      }
-      const fileId = formatFileId(st);
-      // Re-load identities after open+fstat so any concurrent N7 target reservation
-      // that landed between initial path check and open() is still blocked fail-closed.
-      const postOpen = loadN7ProtectedIdentitiesSync(options);
-      for (const protectedPath of postOpen.paths) {
-        if (pathsOverlap(canonicalPath, protectedPath) || pathsOverlap(resolved, protectedPath)) {
-          throw new N7ProtectedAccessError(
-            'N7_PROTECTED_PATH_ACCESS_DENIED',
-            `Read denied: "${canonicalPath}" became N7-protected during read.`,
-            { target_path: canonicalPath },
-          );
-        }
-      }
-      if (fileIds.has(fileId) || postOpen.fileIds.has(fileId)) {
-        throw new N7ProtectedAccessError(
-          'N7_PROTECTED_PATH_ACCESS_DENIED',
-          `Read denied: inode "${fileId}" of "${resolved}" aliases an N7 protected file.`,
-          { target_path: canonicalPath, file_id: fileId },
-        );
-      }
-      const content = await handle.readFile();
-      return {
-        content,
-        canonicalPath,
-        fileId,
-        size: Number(st.size),
-        nlink: st.nlink,
-      };
-    } finally {
-      await handle.close();
-    }
-  };
-
+export async function readUnprotectedFileWithIdentity(filePath, options = {}) {
+  const journalPath = resolveN7JournalPath(options);
   if (journalPath) {
     const lockPath = `${resolveN7IdentityRegistryPath(journalPath)}.lock`;
-    return withOsFileLock(lockPath, runRead);
+    return withOsFileLock(lockPath, () => readUnprotectedFileWithIdentityUnlocked(filePath, options));
   }
-  return runRead();
+  return readUnprotectedFileWithIdentityUnlocked(filePath, options);
 }
 
 export async function readUnprotectedFile(filePath, options = {}) {
@@ -673,36 +703,57 @@ export async function readUnprotectedFile(filePath, options = {}) {
 
 /**
  * Revalidates that none of the recorded build input identities have since become N7-protected,
- * then reads the target snapshot asset via single-handle unprotected read.
+ * then reads the target snapshot asset via single-handle unprotected read and optionally commits
+ * the response — all serialized under the shared path-reservations.lock (and journal lock when
+ * configured) so concurrent N7 registrations cannot slip between input revalidation and delivery.
  */
 export async function readUnprotectedFileWithInputRevalidation(
   filePath,
   buildInputIdentities = [],
   options = {},
+  commitResponse = undefined,
 ) {
-  const { paths, fileIds } = loadN7ProtectedIdentitiesSync(options);
-  for (const input of buildInputIdentities) {
-    if (!input) continue;
-    if (typeof input.fileId === 'string' && fileIds.has(input.fileId)) {
-      throw new N7ProtectedAccessError(
-        'N7_PROTECTED_PATH_ACCESS_DENIED',
-        `Snapshot serving denied: build input inode "${input.fileId}" is now N7-protected.`,
-        { input },
-      );
-    }
-    if (typeof input.canonicalPath === 'string') {
-      for (const protectedPath of paths) {
-        if (pathsOverlap(input.canonicalPath, protectedPath)) {
-          throw new N7ProtectedAccessError(
-            'N7_PROTECTED_PATH_ACCESS_DENIED',
-            `Snapshot serving denied: build input "${input.canonicalPath}" overlaps N7 protected path.`,
-            { input, protected_path: protectedPath },
-          );
+  const runtimeDir = options.runtimeDir ?? resolveRuntimeDir(options);
+  const sharedLockPath = path.join(runtimeDir, 'path-reservations.lock');
+  const journalPath = resolveN7JournalPath(options);
+  const journalLockPath = journalPath ? `${resolveN7IdentityRegistryPath(journalPath)}.lock` : null;
+
+  const executeLocked = async () => {
+    const verified = await readUnprotectedFileWithIdentityUnlocked(filePath, options);
+    const { paths, fileIds } = loadN7ProtectedIdentitiesSync(options);
+    for (const input of buildInputIdentities) {
+      if (!input) continue;
+      if (typeof input.fileId === 'string' && fileIds.has(input.fileId)) {
+        throw new N7ProtectedAccessError(
+          'N7_PROTECTED_PATH_ACCESS_DENIED',
+          `Snapshot serving denied: build input inode "${input.fileId}" is now N7-protected.`,
+          { input },
+        );
+      }
+      if (typeof input.canonicalPath === 'string') {
+        for (const protectedPath of paths) {
+          if (pathsOverlap(input.canonicalPath, protectedPath)) {
+            throw new N7ProtectedAccessError(
+              'N7_PROTECTED_PATH_ACCESS_DENIED',
+              `Snapshot serving denied: build input "${input.canonicalPath}" overlaps N7 protected path.`,
+              { input, protected_path: protectedPath },
+            );
+          }
         }
       }
     }
-  }
-  return readUnprotectedFileWithIdentity(filePath, options);
+    if (typeof commitResponse === 'function') {
+      await commitResponse(verified);
+    }
+    return verified;
+  };
+
+  return withOsFileLock(sharedLockPath, async () => {
+    if (journalLockPath && journalLockPath !== sharedLockPath) {
+      return withOsFileLock(journalLockPath, executeLocked);
+    }
+    return executeLocked();
+  });
 }
 
 /**

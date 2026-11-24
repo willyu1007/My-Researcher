@@ -32,9 +32,11 @@ import { InMemoryLiteratureRepository } from '../repositories/in-memory-literatu
 import { InMemoryTopicSelectionControlPlaneRepository } from '../repositories/in-memory-topic-selection-control-plane-repository.js';
 import { LiteratureFlowArtifactRuntime } from '../services/literature-flow/literature-flow-artifact-runtime.js';
 import { LiteratureGrobidFulltextParser } from '../services/literature-flow/literature-grobid-fulltext-parser.js';
+import { LiteratureAbstractReadinessService } from '../services/literature-abstract-readiness-service.js';
 import { PaperWorkspaceProjectionService } from '../services/paper-workspace-projection-service.js';
 import { PaperWorkspaceService } from '../services/paper-workspace-service.js';
 import {
+  deriveWorkflowTargetEffects,
   PaperWorkspaceWorkflowOrchestratorService,
   type PaperWorkspaceWorkflowOrchestratorDeps,
 } from '../services/paper-workspace-workflow-orchestrator.js';
@@ -82,35 +84,40 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     await fs.symlink(normalFile, symlinkToNormal);
 
     // 1. Register N7 protected target into sibling .<basename>.identities.json
+    const testRuntimeDir = path.join(root, 'runtime');
     const reg = await registerN7ProtectedIdentity(secretFile, {
       journalPath,
+      runtimeDir: testRuntimeDir,
       staticRoots: [repoRoot],
     });
     assert.ok(reg && reg.fileId);
 
     // 2. Direct path read blocked
     await assert.rejects(
-      () => readUnprotectedFile(secretFile, { journalPath }),
+      () => readUnprotectedFile(secretFile, { journalPath, runtimeDir: testRuntimeDir }),
       (err: unknown) =>
         err instanceof N7ProtectedAccessError && err.code === 'N7_PROTECTED_PATH_ACCESS_DENIED',
     );
 
     // 3. Hardlink alias read blocked via dev:ino inode verification!
     await assert.rejects(
-      () => readUnprotectedFile(hardlinkAlias, { journalPath }),
+      () => readUnprotectedFile(hardlinkAlias, { journalPath, runtimeDir: testRuntimeDir }),
       (err: unknown) =>
         err instanceof N7ProtectedAccessError && err.code === 'N7_PROTECTED_PATH_ACCESS_DENIED',
     );
 
     // 4. Symlink blocked via O_NOFOLLOW
     await assert.rejects(
-      () => readUnprotectedFile(symlinkToNormal, { journalPath }),
+      () => readUnprotectedFile(symlinkToNormal, { journalPath, runtimeDir: testRuntimeDir }),
       (err: unknown) =>
         err instanceof N7ProtectedAccessError && err.code === 'N7_SYMLINK_REJECTED',
     );
 
     // 5. Normal unprotected file succeeds and returns identity
-    const normalRead = await readUnprotectedFileWithIdentity(normalFile, { journalPath });
+    const normalRead = await readUnprotectedFileWithIdentity(normalFile, {
+      journalPath,
+      runtimeDir: testRuntimeDir,
+    });
     assert.equal(normalRead.content.toString('utf8'), 'hello workspace\n');
 
     // 6. Snapshot input revalidation rejects if an input inode later becomes N7 protected
@@ -119,7 +126,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
         readUnprotectedFileWithInputRevalidation(
           normalFile,
           [{ canonicalPath: hardlinkAlias, fileId: reg.fileId! }],
-          { journalPath },
+          { journalPath, runtimeDir: testRuntimeDir },
         ),
       (err: unknown) =>
         err instanceof N7ProtectedAccessError && err.code === 'N7_PROTECTED_PATH_ACCESS_DENIED',
@@ -1018,9 +1025,13 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       // 7. R2-P1-9: Quick Add local_path content-asset registration rejects N7-protected files with 403
       const prevJournalEnv = process.env.N7_MANAGED_ACCESS_JOURNAL;
       const n7Journal = path.join(root, 'n7-block-journal.jsonl');
+      const n7Runtime = path.join(root, 'n7-runtime');
       const protectedPdf = path.join(root, 'heldout-secret.pdf');
       await fs.writeFile(protectedPdf, '%PDF-1.4 heldout secret', 'utf8');
-      await registerN7ProtectedIdentity(protectedPdf, { journalPath: n7Journal });
+      await registerN7ProtectedIdentity(protectedPdf, {
+        journalPath: n7Journal,
+        runtimeDir: n7Runtime,
+      });
       process.env.N7_MANAGED_ACCESS_JOURNAL = n7Journal;
       try {
         const importLitRes = await app.inject({
@@ -3345,5 +3356,724 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     } finally {
       await sseApp.close();
     }
+  });
+
+  it('enforces Round-7 remediations: paid N7 feedback retry effects, fail-closed corrupt N7 reservations, locked snapshot delivery, N7 gate run scoping, PDF generation abstract binding & reattach authority, per-paper SearchRun sources, post-approval error isolation, verified startup recovery, and multi-hop Codex retry reconciliation', async () => {
+    const root = await makeTempDir('t158-r7-');
+
+    // 1. R7-P1-1: Codex-backed N8->N7 feedback retry derives provider_or_material_cost
+    assert.deepEqual(
+      deriveWorkflowTargetEffects('topic-selection.v1b.materialize-topic-question-contract.v1', {
+        executionSpec: { execution_mode: 'codex_cli' },
+      }),
+      ['provider_or_material_cost'],
+    );
+    const n8RetryWsRepo = new InMemoryPaperWorkspaceRepository();
+    const n8Now = new Date().toISOString();
+    const n8Ws = await n8RetryWsRepo.createWorkspace({
+      id: 'pw_r7_n8_retry',
+      display_title: 'N8->N7 Feedback Retry Paper',
+      workspace_dir: path.join(root, 'paper-n8-retry'),
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r7_n8_retry',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now: n8Now,
+    });
+    const n8Orch = new PaperWorkspaceWorkflowOrchestratorService({
+      workspaceRepo: n8RetryWsRepo,
+      titleCardService: {
+        getEvidenceBasket: async () => ({ items: [] }),
+        getTitleCard: async () => ({ title_card_id: 'tc_r7_n8_retry', working_title: 'N8 Retry', brief: 'Brief' }),
+      } as never,
+      searchResourceRepo: {} as never,
+      searchResourceService: {} as never,
+      evidenceMapRepo: {} as never,
+      evidenceMapService: {} as never,
+      needValidationRepo: { listValidatedNeedsByTitleCardId: async () => [] } as never,
+      needValidationService: {} as never,
+      checkpointRepo: { listCheckpointsByTitleCardId: async () => [] } as never,
+      v1aHarnessService: {} as never,
+      v1bIntakeRepo: {
+        listIntakeSnapshotsByTitleCardId: async () => [
+          { v1b_intake_snapshot_id: 'snap_n8', v1b_input_bundle_id: 'b_n8', workflow_run_id: 'wf_n8_retry' },
+        ],
+        listResearchConstraintProfilesByBundleId: async () => [{ research_constraint_profile_id: 'rcp_1' }],
+      } as never,
+      v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+      v1bTopicPackageRepo: { listPackagesByTitleCardId: async () => [] } as never,
+      v1bRunCoordinator: {
+        getRunState: async () => ({
+          workflow_run_id: 'wf_n8_retry',
+          title_card_id: 'tc_r7_n8_retry',
+          next_node_id: null,
+          run_complete: false,
+          last_completed_node_id: 'topic-selection.v1b.materialize-topic-question-contract.v1',
+          nodes: [
+            {
+              node_id: 'topic-selection.v1b.assess-topic-value.v1',
+              attempt_count: 1,
+              latest: {
+                seq: 7,
+                node_attempt_id: 'att_n8_1',
+                gate_status: 'blocked',
+                route_decision: 'loopback',
+                retry_target_node_id: 'topic-selection.v1b.materialize-topic-question-contract.v1',
+              },
+            },
+          ],
+        }),
+        inspectPendingHalt: () => ({
+          node_id: 'topic-selection.v1b.assess-topic-value.v1',
+          reason: 'harness_loopback',
+          loopback_target_node_id: 'topic-selection.v1b.materialize-topic-question-contract.v1',
+          message: 'N8 routed back to N7 for feedback refinement',
+        }),
+      } as never,
+      v1cPromotionInputRepo: {} as never,
+      v1cPromotionInputService: {} as never,
+      v1cPromotionGateRepo: { listGateChecksByTitleCardId: async () => [] } as never,
+      v1cPromotionGateService: {} as never,
+      v1cBoundedDebateCoordinator: {} as never,
+    });
+    const resolvedN8Retry = await n8Orch.resolveWorkflowAdvanceTarget(n8Ws, 'wf_n8_retry');
+    assert.ok(resolvedN8Retry);
+    assert.equal(resolvedN8Retry.expected_target_node_id, 'topic-selection.v1b.materialize-topic-question-contract.v1');
+    assert.equal(resolvedN8Retry.execution_spec?.execution_mode, 'codex_cli');
+    assert.deepEqual(
+      resolvedN8Retry.requested_effects,
+      ['provider_or_material_cost'],
+      'Codex-backed N8->N7 feedback retry MUST require provider_or_material_cost approval',
+    );
+
+    // 2. R7-P1-3 & R7-P1-4: Corrupt / invalid-schema path-reservations.json fails closed, and
+    // readUnprotectedFileWithInputRevalidation executes commitResponse under the shared lock
+    const corruptRuntimeDir = path.join(root, 'corrupt-runtime');
+    await fs.mkdir(corruptRuntimeDir, { recursive: true });
+    const readableFile = path.join(root, 'ok.txt');
+    await fs.writeFile(readableFile, 'ok-bytes', 'utf8');
+    // Absent reservations file -> allowed
+    const cleanRead = await readUnprotectedFileWithInputRevalidation(
+      readableFile,
+      [],
+      { runtimeDir: corruptRuntimeDir },
+      (verified) => {
+        assert.equal(verified.content.toString('utf8'), 'ok-bytes');
+      },
+    );
+    assert.equal(cleanRead.content.toString('utf8'), 'ok-bytes');
+    // Invalid JSON -> fail closed
+    await fs.writeFile(path.join(corruptRuntimeDir, 'path-reservations.json'), '{not-json', 'utf8');
+    await assert.rejects(
+      () => readUnprotectedFile(readableFile, { runtimeDir: corruptRuntimeDir }),
+      (err: unknown) =>
+        err instanceof N7ProtectedAccessError && err.code === 'N7_PROTECTED_PATH_ACCESS_DENIED',
+    );
+    // Invalid schema (missing entries array) -> fail closed
+    await fs.writeFile(path.join(corruptRuntimeDir, 'path-reservations.json'), '{"version":1}', 'utf8');
+    await assert.rejects(
+      () => readUnprotectedFile(readableFile, { runtimeDir: corruptRuntimeDir }),
+      (err: unknown) =>
+        err instanceof N7ProtectedAccessError && err.code === 'N7_PROTECTED_PATH_ACCESS_DENIED',
+    );
+
+    // 3. R7-P2-1: Pending N7 gate is NOT projected under a different adopted run (e.g. N2 run after N2 submits)
+    const scopeRepo = new InMemoryPaperWorkspaceRepository();
+    const scopeWs = await scopeRepo.createWorkspace({
+      id: 'pw_r7_gate_scope',
+      display_title: 'Scoped N7 Gate Paper',
+      workspace_dir: path.join(root, 'paper-gate-scope'),
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r7_gate_scope',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now: n8Now,
+    });
+    const scopedToN2 = await scopeRepo.updateWorkspace(scopeWs.id, {
+      adopted_waiting_workflow_run_id: 'wf_n2_done',
+      now: n8Now,
+    });
+    const scopedProjService = new PaperWorkspaceProjectionService({
+      workspaceRepo: scopeRepo,
+      v1bIntakeRepo: {
+        listIntakeSnapshotsByTitleCardId: async () => [
+          { v1b_intake_snapshot_id: 'snap_n2', v1b_input_bundle_id: 'b_n2', workflow_run_id: 'wf_n2_done' },
+          { v1b_intake_snapshot_id: 'snap_n7', v1b_input_bundle_id: 'b_n7', workflow_run_id: 'wf_n7_wait' },
+        ],
+        listResearchConstraintProfilesByBundleId: async () => [
+          { research_constraint_profile_id: 'rcp_submitted', profile_version: 'v1' },
+        ],
+        findReadinessAssessmentBySnapshotAndProfile: async () => null,
+      } as never,
+      v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+      v1bQuestionRepo: {
+        listCandidateSetsByTitleCardId: async () => [],
+        findTopicQuestionContractById: async (id: string) =>
+          id === 'tqc_other_run'
+            ? ({ topic_question_contract_id: 'tqc_other_run', created_by_workflow_run_id: 'wf_n7_wait' } as never)
+            : null,
+      } as never,
+      checkpointRepo: {
+        listCheckpointsByTitleCardId: async () => [
+          {
+            research_checkpoint_id: 'rc_other_n7',
+            checkpoint_kind: 'question_contract',
+            current_checkpoint_key: 'tc_r7_gate_scope:question_contract',
+            status: 'pending',
+            policy_version_id: 'topic-selection.question-contract.v2',
+            allowed_actions: ['proceed', 'loopback', 'park', 'reject'],
+            target_ref: {
+              ref_type: 'topic_question_contract',
+              ref_id: 'tqc_other_run',
+              title_card_id: 'tc_r7_gate_scope',
+              version_id: null,
+            },
+          },
+        ],
+      } as never,
+    });
+    const projForN2 = await scopedProjService.projectWorkspace(scopedToN2);
+    assert.equal(
+      projForN2.active_gate.gate_kind,
+      'none',
+      'Adopting wf_n2_done must NOT display wf_n7_wait question_contract gate',
+    );
+    const scopedToN7 = await scopeRepo.updateWorkspace(scopeWs.id, {
+      adopted_waiting_workflow_run_id: 'wf_n7_wait',
+      now: n8Now,
+    });
+    const projForN7 = await scopedProjService.projectWorkspace(scopedToN7);
+    assert.equal(projForN7.active_gate.gate_kind, 'n7_question_contract');
+    assert.equal(projForN7.active_gate.workflow_run_id, 'wf_n7_wait');
+
+    // 4. R7-P2-2 & R7-P2-3: Reattaching unchanged PDF A after PDF B makes A authoritative again,
+    // AND replacing PDF at the same path invalidates stale parsed_fulltext abstract generation
+    const litRepoR7 = new InMemoryLiteratureRepository();
+    const litR7Id = 'lit_r7_gen';
+    await litRepoR7.createLiterature({
+      id: litR7Id,
+      title: 'Generation Bound Abstract Paper',
+      authors: ['Author'],
+      year: 2026,
+      doiNormalized: null,
+      arxivId: null,
+      normalizedTitle: 'generation bound abstract paper',
+      titleAuthorsYearHash: 'hash_r7_gen',
+      abstractText: null,
+      keyContentDigest: null,
+      activeEmbeddingVersionId: null,
+      rightsClass: 'OA',
+      tags: [],
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    const pdfA = path.join(root, 'a.pdf');
+    const pdfB = path.join(root, 'b.pdf');
+    const regA1 = (
+      await litRepoR7.upsertContentAsset(
+        {
+          id: 'ast_r7_a',
+          literatureId: litR7Id,
+          assetKind: 'raw_fulltext',
+          sourceKind: 'local_path',
+          localPath: pdfA,
+          checksum: 'sha_a_v1',
+          mimeType: 'application/pdf',
+          byteSize: 100,
+          rightsClass: 'OA',
+          status: 'registered',
+          metadata: {},
+          createdAt: '2026-01-01T00:00:01.000Z',
+          updatedAt: '2026-01-01T00:00:01.000Z',
+        },
+        { advanceRegistrationSeq: true },
+      )
+    ).record;
+    const regB = (
+      await litRepoR7.upsertContentAsset(
+        {
+          id: 'ast_r7_b',
+          literatureId: litR7Id,
+          assetKind: 'raw_fulltext',
+          sourceKind: 'local_path',
+          localPath: pdfB,
+          checksum: 'sha_b_v1',
+          mimeType: 'application/pdf',
+          byteSize: 200,
+          rightsClass: 'OA',
+          status: 'registered',
+          metadata: {},
+          createdAt: '2026-01-01T00:00:02.000Z',
+          updatedAt: '2026-01-01T00:00:02.000Z',
+        },
+        { advanceRegistrationSeq: true },
+      )
+    ).record;
+    assert.ok(BigInt(regB.registrationSeq!) > BigInt(regA1.registrationSeq!));
+    // Reattach UNCHANGED pdfA explicitly -> advances registrationSeq past pdfB!
+    const regA2 = (
+      await litRepoR7.upsertContentAsset(
+        {
+          ...regA1,
+          updatedAt: '2026-01-01T00:00:03.000Z',
+        },
+        { advanceRegistrationSeq: true },
+      )
+    ).record;
+    assert.ok(
+      BigInt(regA2.registrationSeq!) > BigInt(regB.registrationSeq!),
+      'Explicit reattachment of unchanged PDF A after PDF B must advance A registrationSeq above B',
+    );
+    // Worker status update preserves generation
+    const regAWorker = (
+      await litRepoR7.upsertContentAsset({
+        ...regA2,
+        status: 'ready',
+        updatedAt: '2026-01-01T00:00:04.000Z',
+      })
+    ).record;
+    assert.equal(regAWorker.registrationSeq, regA2.registrationSeq);
+
+    // Persist extracted abstract bound to generation regA2
+    await litRepoR7.upsertFulltextExtractionBundle({
+      document: {
+        id: 'doc_r7_a',
+        literatureId: litR7Id,
+        sourceAssetId: regA2.id,
+        normalizedText: 'Old PDF A Abstract',
+        normalizedTextPath: null,
+        normalizedTextChecksum: 'chk_old',
+        parserName: 'grobid',
+        parserVersion: '0.8',
+        parserArtifactPath: null,
+        parserArtifactMimeType: null,
+        status: 'READY',
+        diagnostics: [
+          {
+            code: 'SOURCE_ASSET_GENERATION',
+            source_asset_id: regA2.id,
+            registration_seq: regA2.registrationSeq,
+            checksum: regA2.checksum,
+          },
+        ],
+        createdAt: '2026-01-01T00:00:04.000Z',
+        updatedAt: '2026-01-01T00:00:04.000Z',
+      },
+      sections: [
+        {
+          id: 'sec_abs',
+          documentId: 'doc_r7_a',
+          sectionId: 'S0',
+          title: 'Abstract',
+          level: 1,
+          orderIndex: 0,
+          startOffset: 0,
+          endOffset: 34,
+          pageStart: 1,
+          pageEnd: 1,
+          checksum: 'sec_chk_0',
+          createdAt: '2026-01-01T00:00:04.000Z',
+          updatedAt: '2026-01-01T00:00:04.000Z',
+        },
+      ],
+      paragraphs: [
+        {
+          id: 'para_abs',
+          documentId: 'doc_r7_a',
+          paragraphId: 'P0',
+          sectionId: 'S0',
+          orderIndex: 0,
+          text: 'Abstract from superseded PDF A v1.',
+          startOffset: 0,
+          endOffset: 34,
+          pageNumber: 1,
+          checksum: 'para_chk_0',
+          confidence: 0.95,
+          createdAt: '2026-01-01T00:00:04.000Z',
+          updatedAt: '2026-01-01T00:00:04.000Z',
+        },
+      ],
+      anchors: [],
+    });
+    const absService = new LiteratureAbstractReadinessService(litRepoR7);
+    const litObj = (await litRepoR7.findLiteratureById(litR7Id))!;
+    const beforeReplace = await absService.resolveAndPersist(litObj, []);
+    assert.equal(beforeReplace.abstractSource, 'parsed_fulltext');
+    assert.equal(beforeReplace.abstractText, 'Abstract from superseded PDF A v1.');
+    // Now replace PDF A in-place (same path, same asset ID, new checksum & seq!)
+    await litRepoR7.upsertContentAsset(
+      {
+        ...regA2,
+        checksum: 'sha_a_v2_replaced',
+        byteSize: 150,
+        status: 'registered',
+        updatedAt: '2026-01-01T00:00:05.000Z',
+      },
+      { advanceRegistrationSeq: true },
+    );
+    const afterReplace = await absService.resolveAndPersist(litObj, []);
+    assert.equal(
+      afterReplace.abstractText,
+      null,
+      'Replacing PDF at the same path must reject stale parsed_fulltext abstract from older generation',
+    );
+
+    // 5. R7-P2-4: v1a_record_search_run binds each basket paper strictly to its own source records
+    let capturedSearchRunInput: Record<string, unknown> | null = null;
+    const searchPlanId = 'sp_r7_src';
+    const expectedSearchRunHash = sha256Text(
+      stableStringify({
+        mode: 'v1a_record_search_run',
+        title_card_id: 'tc_r7_src',
+        search_plan_id: searchPlanId,
+      }),
+    );
+    const srcOrch = new PaperWorkspaceWorkflowOrchestratorService({
+      workspaceRepo: n8RetryWsRepo,
+      titleCardService: {} as never,
+      literatureRepo: {
+        listSourcesByLiteratureId: async (litId: string) =>
+          litId === 'lit_A'
+            ? ([{ id: 'src_A' }] as never)
+            : litId === 'lit_B'
+              ? ([{ id: 'src_B' }] as never)
+              : [],
+      },
+      searchResourceRepo: {
+        listSearchPlansByTitleCardId: async () => [
+          {
+            search_plan_id: searchPlanId,
+            literature_snapshot_ref: { ref_id: 'snap_r7_src' },
+          },
+        ],
+        findLiteratureResourcePoolSnapshotById: async () => ({
+          literature_resource_pool_snapshot_id: 'snap_r7_src',
+          literature_refs: [
+            { ref_type: 'literature_record', ref_id: 'lit_A', version_id: null, title_card_id: 'tc_r7_src' },
+            { ref_type: 'literature_record', ref_id: 'lit_B', version_id: null, title_card_id: 'tc_r7_src' },
+          ],
+          content_source_refs: [
+            { ref_type: 'literature_source', ref_id: 'src_A', version_id: null, title_card_id: 'tc_r7_src' },
+            { ref_type: 'literature_source', ref_id: 'src_B', version_id: null, title_card_id: 'tc_r7_src' },
+          ],
+        }),
+        listCoverageRowIntentsBySearchPlanId: async () => [
+          {
+            coverage_row_intent_id: 'cri_ctx',
+            coverage_key: 'context-1',
+            query: 'context',
+            expected_evidence_role: 'context',
+          },
+        ],
+      } as never,
+      searchResourceService: {
+        recordSearchRun: async (payload: Record<string, unknown>) => {
+          capturedSearchRunInput = payload;
+          return { search_run: { search_run_id: 'srun_r7_src' } };
+        },
+      } as never,
+      evidenceMapRepo: {} as never,
+      evidenceMapService: {} as never,
+      needValidationRepo: {} as never,
+      needValidationService: {} as never,
+      checkpointRepo: {} as never,
+      v1aHarnessService: {} as never,
+      v1bIntakeRepo: {} as never,
+      v1bSliceRepo: {} as never,
+      v1bTopicPackageRepo: {} as never,
+      v1bRunCoordinator: {} as never,
+      v1cPromotionInputRepo: {} as never,
+      v1cPromotionInputService: {} as never,
+      v1cPromotionGateRepo: {} as never,
+      v1cPromotionGateService: {} as never,
+      v1cBoundedDebateCoordinator: {} as never,
+    });
+    await srcOrch.dispatchWorkflowAdvance({
+      workspace_id: 'pw_r7_src',
+      title_card_id: 'tc_r7_src',
+      command_id: 'cmd_r7_src',
+      workflow_run_id: 'v1a:tc_r7_src',
+      expected_target_node_id: 'topic-selection.v1a.record-search-run.v1',
+      expected_source_hash: expectedSearchRunHash,
+      max_steps: 1,
+    });
+    assert.ok(capturedSearchRunInput);
+    const bindings = (
+      capturedSearchRunInput as unknown as {
+        evidence_bindings: Array<{
+          literature_ref: { ref_id: string };
+          source_refs: Array<{ ref_id: string }>;
+        }>;
+      }
+    ).evidence_bindings;
+    assert.deepEqual(
+      bindings.find((b) => b.literature_ref.ref_id === 'lit_A')?.source_refs.map((r) => r.ref_id),
+      ['src_A'],
+    );
+    assert.deepEqual(
+      bindings.find((b) => b.literature_ref.ref_id === 'lit_B')?.source_refs.map((r) => r.ref_id),
+      ['src_B'],
+    );
+
+    // 6. R7-P2-5: Follow-up chaining error after settled approval does NOT fail or re-CAS the completed command
+    const sepRepo = new InMemoryPaperWorkspaceRepository();
+    const sepWs = await sepRepo.createWorkspace({
+      id: 'pw_r7_sep',
+      display_title: 'Separated Approval Settlement',
+      workspace_dir: path.join(root, 'paper-sep'),
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r7_sep',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now: n8Now,
+    });
+    const sepThread = await sepRepo.createThread({
+      id: 'pwth_r7_sep',
+      workspace_id: sepWs.id,
+      title: '主线程',
+      provider: 'codex',
+      autonomy_mode: 'stop_at_human_gates',
+      now: n8Now,
+    });
+    const sepRun = await sepRepo.createOperatorRun({
+      id: 'pwor_r7_sep',
+      workspace_id: sepWs.id,
+      thread_id: sepThread.id,
+      provider: 'codex',
+      origin_channel: 'desktop_privileged',
+      run_status: 'running',
+      now: n8Now,
+    });
+    const sepProp = await sepRepo.createPendingProposal({
+      id: 'pwpp_r7_sep',
+      workspace_id: sepWs.id,
+      thread_id: sepThread.id,
+      operator_run_id: sepRun.id,
+      proposal_kind: 'domain_action_confirm',
+      command_class: 'workflow_continuing',
+      target_action_scope: 'topic_selection.advance_single_step',
+      payload: {
+        summary: 'Approve N4',
+        autonomy_mode: 'stop_at_human_gates',
+        requested_effects: ['provider_or_material_cost'],
+        command_request: {
+          workflow_run_id: 'wf_r7_sep',
+          expected_target_node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+          expected_source_hash: 'h_sep_1',
+          max_steps: 1,
+        },
+      },
+      source_hash: 'h_sep_1',
+      now: n8Now,
+    });
+    const sepBroker = new PaperWorkspaceBrokerService({
+      workspaceRepo: sepRepo,
+      projectionService: new PaperWorkspaceProjectionService({ workspaceRepo: sepRepo }),
+      adapterRegistry: new OperatorAdapterRegistry([]),
+      dispatchWorkflowAdvance: async ({ onFrontierValidated }) => {
+        await onFrontierValidated?.();
+        return { ok: true, advanced: true };
+      },
+      resolveWorkflowAdvanceTarget: async () => {
+        throw new Error('simulated concurrent follow-up failure');
+      },
+    });
+    const sepRes = await sepBroker.approveProposal(sepWs.id, sepProp.id);
+    assert.equal(sepRes.command.claim_status, 'completed');
+    assert.equal(sepRes.proposal.status, 'consumed');
+    assert.match(sepRes.continuation_error?.message ?? '', /simulated concurrent follow-up failure/);
+
+    // 7. R7-P2-6: Startup recovery settles verified orphaned commands before falling back to ambiguous
+    const recRepo = new InMemoryPaperWorkspaceRepository();
+    const recWs = await recRepo.createWorkspace({
+      id: 'pw_r7_rec',
+      display_title: 'Startup Recovery Paper',
+      workspace_dir: path.join(root, 'paper-rec'),
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r7_rec',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now: n8Now,
+    });
+    const recThread = await recRepo.createThread({
+      id: 'pwth_r7_rec_1',
+      workspace_id: recWs.id,
+      title: '主线程 1',
+      provider: 'codex',
+      autonomy_mode: 'stop_at_human_gates',
+      now: n8Now,
+    });
+    const recThread2 = await recRepo.createThread({
+      id: 'pwth_r7_rec_2',
+      workspace_id: recWs.id,
+      title: '主线程 2',
+      provider: 'codex',
+      autonomy_mode: 'stop_at_human_gates',
+      now: n8Now,
+    });
+    const recRun1 = await recRepo.createOperatorRun({
+      id: 'pwor_r7_rec_verified',
+      workspace_id: recWs.id,
+      thread_id: recThread.id,
+      provider: 'codex',
+      origin_channel: 'desktop_privileged',
+      run_status: 'running',
+      now: n8Now,
+    });
+    const recRun2 = await recRepo.createOperatorRun({
+      id: 'pwor_r7_rec_unverified',
+      workspace_id: recWs.id,
+      thread_id: recThread2.id,
+      provider: 'codex',
+      origin_channel: 'desktop_privileged',
+      run_status: 'running',
+      now: n8Now,
+    });
+    await recRepo.createCommandLedger({
+      id: 'pwcl_r7_verified',
+      operator_run_id: recRun1.id,
+      workspace_id: recWs.id,
+      thread_id: recThread.id,
+      action_scope: 'topic_selection.advance_single_step',
+      target_source_hash: 'h1',
+      idempotency_key: 'idem_r7_v1',
+      canonical_request: { workflow_run_id: 'wf_ok', expected_target_node_id: 'N1' },
+      request_hash: 'req_h1',
+      claim_status: 'claimed',
+      now: n8Now,
+    });
+    await recRepo.createCommandLedger({
+      id: 'pwcl_r7_unknown',
+      operator_run_id: recRun2.id,
+      workspace_id: recWs.id,
+      thread_id: recThread2.id,
+      action_scope: 'topic_selection.advance_single_step',
+      target_source_hash: 'h2',
+      idempotency_key: 'idem_r7_v2',
+      canonical_request: { workflow_run_id: 'wf_unknown', expected_target_node_id: 'N4' },
+      request_hash: 'req_h2',
+      claim_status: 'claimed',
+      now: n8Now,
+    });
+    const recService = new PaperWorkspaceService({
+      workspaceRepo: recRepo,
+      projectionService: new PaperWorkspaceProjectionService({ workspaceRepo: recRepo }),
+      verifyOrphanedCommandOutcome: async (cmd) =>
+        cmd.id === 'pwcl_r7_verified'
+          ? { claim_status: 'completed', receipt_ref: { verified_from: 'v1b_trace' } }
+          : null,
+    });
+    const recSummary = await recService.reconcileOrphanedOnStartup();
+    assert.equal(recSummary.recovered_commands_settled, 1);
+    assert.equal(recSummary.ambiguous_commands_marked, 1);
+    assert.equal((await recRepo.findCommandLedgerById('pwcl_r7_verified'))?.claim_status, 'completed');
+    assert.equal((await recRepo.findCommandLedgerById('pwcl_r7_unknown'))?.claim_status, 'ambiguous');
+    assert.equal((await recRepo.findOperatorRunById(recRun1.id))?.run_status, 'interrupted_recoverable');
+    assert.equal((await recRepo.findOperatorRunById(recRun2.id))?.run_status, 'interrupted_ambiguous');
+
+    // 8. R7-P2-7: executeClaimedCodexAttempt honors a second allow_retry disposition on an interrupted retry claim
+    const cpR7 = new TopicSelectionControlPlaneService(new InMemoryTopicSelectionControlPlaneRepository());
+    const r7Identity = {
+      workspace_id: 'pw_r7_retry',
+      title_card_id: 'tc_r7_retry',
+      workflow_run_id: 'wf_r7_retry',
+      node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+      invocation_attempt_id: 'att_r7_1',
+      request_hash: 'hash_r7_retry',
+    };
+    const rootClaimKey = `codex-attempt:${canonicalHash({ ...r7Identity, request_hash: null })}`;
+    const identityHash = canonicalHash(r7Identity);
+    const claimScope = {
+      workspace_id: r7Identity.workspace_id,
+      title_card_id: r7Identity.title_card_id,
+      workflow_run_id: r7Identity.workflow_run_id,
+      artifact_kind: 'diagnostic' as const,
+      storage_kind: 'inline' as const,
+      created_by: 'system' as const,
+    };
+    // Simulate interrupted initial claim
+    const claim0Payload = {
+      schema_version: 'TopicSelectionCodexAttemptClaim@v1',
+      identity_hash: identityHash,
+      owner: 'owner_0',
+    };
+    await cpR7.recordArtifactRef({
+      ...claimScope,
+      stable_key: rootClaimKey,
+      payload: claim0Payload,
+      checksum: canonicalHash(claim0Payload),
+    });
+    // Reconcile initial claim with allow_retry
+    const disp0Payload = {
+      schema_version: 'TopicSelectionCodexAttemptDisposition@v1',
+      claim_stable_key: rootClaimKey,
+      identity_hash: identityHash,
+      disposition: 'allow_retry',
+    };
+    const disp0 = await cpR7.recordArtifactRef({
+      ...claimScope,
+      stable_key: `${rootClaimKey}:disposition`,
+      payload: disp0Payload,
+      checksum: canonicalHash(disp0Payload),
+    });
+    // Simulate retry #1 claim also getting interrupted before outcome
+    const retry1Suffix = canonicalHash({
+      disposition_artifact_id: disp0.artifact_ref_id,
+      disposition_checksum: disp0.checksum,
+    }).slice(0, 24);
+    const retry1Key = `${rootClaimKey}:retry:${retry1Suffix}`;
+    const claim1Payload = {
+      schema_version: 'TopicSelectionCodexAttemptClaim@v1',
+      identity_hash: identityHash,
+      owner: 'owner_1',
+    };
+    await cpR7.recordArtifactRef({
+      ...claimScope,
+      stable_key: retry1Key,
+      payload: claim1Payload,
+      checksum: canonicalHash(claim1Payload),
+    });
+    // Without disposition on retry1Key -> blocked
+    await assert.rejects(
+      () =>
+        executeClaimedCodexAttempt(cpR7, r7Identity, async () => {
+          throw new Error('must not execute without retry1 disposition');
+        }),
+      /already claimed|reconciliation disposition/i,
+    );
+    // Record allow_retry disposition for retry1Key -> retry #2 executes and succeeds!
+    const disp1Payload = {
+      schema_version: 'TopicSelectionCodexAttemptDisposition@v1',
+      claim_stable_key: retry1Key,
+      identity_hash: identityHash,
+      disposition: 'allow_retry',
+    };
+    await cpR7.recordArtifactRef({
+      ...claimScope,
+      stable_key: `${retry1Key}:disposition`,
+      payload: disp1Payload,
+      checksum: canonicalHash(disp1Payload),
+    });
+    let retry2Executed = 0;
+    const retry2Outcome = await executeClaimedCodexAttempt(cpR7, r7Identity, async () => {
+      retry2Executed += 1;
+      return {
+        status: 'succeeded',
+        runner_version: 'codex-test-1.0',
+        codex_home: '/tmp/codex-home',
+        thread_id: 'thread_retry_2',
+        final_message: '{}',
+        usage: null,
+        tool_calls: [],
+        trace_events: [],
+      };
+    });
+    assert.equal(retry2Executed, 1);
+    assert.equal(retry2Outcome.status, 'succeeded');
+    assert.equal(retry2Outcome.thread_id, 'thread_retry_2');
   });
 });

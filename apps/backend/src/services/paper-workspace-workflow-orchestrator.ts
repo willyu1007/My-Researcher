@@ -12,6 +12,7 @@ import {
   type TopicSelectionV1bWorkflowHarnessTracePayload,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-workflow-harness-contracts';
 import { AppError } from '../errors/app-error.js';
+import type { LiteratureRepository } from '../repositories/literature-repository.js';
 import type { PaperWorkspaceRepository } from '../repositories/paper-workspace-repository.js';
 import type { TopicSelectionEvidenceMapRepository } from '../repositories/topic-selection-evidence-map.repository.js';
 import type { TopicSelectionNeedValidationRepository } from '../repositories/topic-selection-need-validation.repository.js';
@@ -83,11 +84,15 @@ const PAID_PROVIDER_WORKFLOW_NODES = new Set([
  */
 export function deriveWorkflowTargetEffects(
   targetNodeId: string,
-  options?: { n7RecoveryKind?: 'substantive' | 'canonical_no_op' | null },
+  options?: {
+    n7RecoveryKind?: 'substantive' | 'canonical_no_op' | null;
+    executionSpec?: { execution_mode?: string | null } | null;
+  },
 ): TopicSelectionResearchContinuationEffectClass[] {
   if (
     PAID_PROVIDER_WORKFLOW_NODES.has(targetNodeId)
     || (targetNodeId === V1B_N7_NODE_ID && options?.n7RecoveryKind === 'substantive')
+    || options?.executionSpec?.execution_mode === 'codex_cli'
   ) {
     return ['provider_or_material_cost'];
   }
@@ -99,6 +104,7 @@ const DEFAULT_CODEX_SPEC = { execution_mode: 'codex_cli' as const, model_option_
 export interface PaperWorkspaceWorkflowOrchestratorDeps {
   workspaceRepo: PaperWorkspaceRepository;
   titleCardService: TitleCardManagementService;
+  literatureRepo?: Pick<LiteratureRepository, 'listSourcesByLiteratureId'>;
   searchResourceRepo: TopicSelectionSearchResourceRepository;
   searchResourceService: TopicSelectionSearchResourceService;
   evidenceMapRepo: TopicSelectionEvidenceMapRepository;
@@ -503,13 +509,16 @@ export class PaperWorkspaceWorkflowOrchestratorService {
           V1B_CODEX_CLI_MODEL_NODES.has(retryTarget.targetNodeId)
           || (retryTarget.targetNodeId === V1B_N7_NODE_ID
             && retryTarget.sourceNodeId === 'topic-selection.v1b.assess-topic-value.v1');
+        const retryExecutionSpec = needsCodexForRetry ? DEFAULT_CODEX_SPEC : null;
         return {
           workflow_run_id: candidateRunId,
           expected_target_node_id: retryTarget.targetNodeId,
           expected_source_hash: computeV1bRunSourceHash(state),
           retry_node_id: retryTarget.targetNodeId,
-          ...(needsCodexForRetry ? { execution_spec: DEFAULT_CODEX_SPEC } : {}),
-          requested_effects: deriveWorkflowTargetEffects(retryTarget.targetNodeId),
+          ...(retryExecutionSpec ? { execution_spec: retryExecutionSpec } : {}),
+          requested_effects: deriveWorkflowTargetEffects(retryTarget.targetNodeId, {
+            executionSpec: retryExecutionSpec,
+          }),
           summary_hint:
             retryTarget.sourceNodeId === V1B_N5_NODE_ID && retryTarget.targetNodeId === V1B_N4_NODE_ID
               ? '按 N5 补充切片要求重新生成候选研究切片（N4）'
@@ -536,12 +545,16 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       const needsCodexSpec =
         V1B_CODEX_CLI_MODEL_NODES.has(state.next_node_id)
         || (state.next_node_id === V1B_N7_NODE_ID && n7RecoveryKind === 'substantive');
+      const nextExecutionSpec = needsCodexSpec ? DEFAULT_CODEX_SPEC : null;
       return {
         workflow_run_id: candidateRunId,
         expected_target_node_id: state.next_node_id,
         expected_source_hash: computeV1bRunSourceHash(state),
-        ...(needsCodexSpec ? { execution_spec: DEFAULT_CODEX_SPEC } : {}),
-        requested_effects: deriveWorkflowTargetEffects(state.next_node_id, { n7RecoveryKind }),
+        ...(nextExecutionSpec ? { execution_spec: nextExecutionSpec } : {}),
+        requested_effects: deriveWorkflowTargetEffects(state.next_node_id, {
+          n7RecoveryKind,
+          executionSpec: nextExecutionSpec,
+        }),
         summary_hint: `推进当前研究工作流下一步（${state.next_node_id}）`,
       };
     }
@@ -943,10 +956,25 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       const rowIntents = await this.deps.searchResourceRepo.listCoverageRowIntentsBySearchPlanId(
         latestPlan.search_plan_id,
       );
-      const sourceRefs =
-        snapshot.content_source_refs.length > 0
-          ? snapshot.content_source_refs.slice(0, 4)
-          : [makeRef('literature_source', `snapshot_source_${snapshot.literature_resource_pool_snapshot_id}`, titleCardId)];
+      const snapshotSourceRefById = new Map(
+        snapshot.content_source_refs.map((ref) => [ref.ref_id, ref]),
+      );
+      // R7-P2-4: Bind each basket literature record strictly to its OWN source records from
+      // the snapshot (never sharing Paper A's literature_source refs onto Paper B).
+      const perPaperSourceRefs = new Map<string, TopicSelectionFunctionalRef[]>();
+      for (const litRef of snapshot.literature_refs) {
+        if (this.deps.literatureRepo) {
+          const ownSources = await this.deps.literatureRepo
+            .listSourcesByLiteratureId(litRef.ref_id)
+            .catch(() => []);
+          const matchedRefs = ownSources
+            .map((source) => snapshotSourceRefById.get(source.id))
+            .filter((ref): ref is TopicSelectionFunctionalRef => Boolean(ref));
+          perPaperSourceRefs.set(litRef.ref_id, matchedRefs);
+        } else {
+          perPaperSourceRefs.set(litRef.ref_id, []);
+        }
+      }
       // Record curated basket honestly as seeded_resource input without fabricating
       // live retrieval hits or claiming unverified coverage intents are satisfied.
       const contextIntent =
@@ -972,7 +1000,7 @@ export class PaperWorkspaceWorkflowOrchestratorService {
           skipped_source_count: 0,
         },
         source_health_summary: {
-          source_count: sourceRefs.length,
+          source_count: snapshot.content_source_refs.length,
           failed_source_count: 0,
           warning_codes: ['CURATED_BASKET_LIVE_SEARCH_NOT_EXECUTED'],
         },
@@ -980,7 +1008,7 @@ export class PaperWorkspaceWorkflowOrchestratorService {
           duplicate_groups: 0,
           canonical_work_refs: snapshot.literature_refs,
         },
-        evidence_map_input_refs: [...snapshot.literature_refs, ...sourceRefs],
+        evidence_map_input_refs: [...snapshot.literature_refs, ...snapshot.content_source_refs],
         coverage_observations: rowIntents.map((intent) => ({
           coverage_row_intent_id: intent.coverage_row_intent_id,
           status: 'not_run' as const,
@@ -993,7 +1021,7 @@ export class PaperWorkspaceWorkflowOrchestratorService {
           ? snapshot.literature_refs.map((litRef) => ({
               coverage_row_intent_id: contextIntent.coverage_row_intent_id,
               literature_ref: litRef,
-              source_refs: sourceRefs,
+              source_refs: perPaperSourceRefs.get(litRef.ref_id) ?? [],
               binding_kind: 'seeded_resource' as const,
               result_rank: null,
             }))
