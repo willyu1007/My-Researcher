@@ -1383,6 +1383,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     topicSelectionControlPlaneService,
     {
       arenaRepository: topicSelectionResearchArenaRepository,
+      evidenceMapRepository: topicSelectionEvidenceMapRepository,
       stageProjectionSources: {
         questionRepository: topicSelectionV1bTopicQuestionRepository,
         topicPackageRepository: topicSelectionV1bTopicPackageRepository,

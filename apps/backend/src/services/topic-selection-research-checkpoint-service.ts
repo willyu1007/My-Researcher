@@ -105,6 +105,7 @@ import { AppError } from '../errors/app-error.js';
 import type { TopicSelectionV1bTopicPackageRepository } from '../repositories/topic-selection-v1b-topic-package.repository.js';
 import type { TopicSelectionV1bTopicQuestionRepository } from '../repositories/topic-selection-v1b-topic-question.repository.js';
 import type { TopicSelectionV1bValueAssessmentRepository } from '../repositories/topic-selection-v1b-value-assessment.repository.js';
+import type { TopicSelectionEvidenceMapRepository } from '../repositories/topic-selection-evidence-map.repository.js';
 import type { TopicSelectionResearchArenaRepository } from '../repositories/topic-selection-research-arena.repository.js';
 import {
   TopicSelectionResearchCheckpointCurrentConflictError,
@@ -133,6 +134,10 @@ type ServiceOptions = {
   /** Trusted server composition only; requests and stored workflow tags cannot select policy. */
   questionContractPolicy?: 'topic-selection-question-contract@v1' | typeof TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2;
   arenaRepository?: Pick<TopicSelectionResearchArenaRepository, 'findCurrentSession'>;
+  evidenceMapRepository?: Pick<
+    TopicSelectionEvidenceMapRepository,
+    'findEvidenceMapById' | 'listEvidenceMapsByTitleCardId'
+  >;
   stageProjectionSources?: {
     questionRepository?: Pick<TopicSelectionV1bTopicQuestionRepository, 'findTopicQuestionContractById'>;
     topicPackageRepository: Pick<TopicSelectionV1bTopicPackageRepository, 'listPackagesByTitleCardId'>
@@ -349,6 +354,7 @@ export class TopicSelectionResearchCheckpointService {
   private readonly idFactory: IdFactory;
   private readonly now: () => string;
   private readonly arenaRepository: ServiceOptions['arenaRepository'];
+  private readonly evidenceMapRepository: ServiceOptions['evidenceMapRepository'];
   private readonly stageProjectionSources: ServiceOptions['stageProjectionSources'];
   private readonly questionContractPolicy: NonNullable<ServiceOptions['questionContractPolicy']>;
 
@@ -360,6 +366,7 @@ export class TopicSelectionResearchCheckpointService {
     this.idFactory = options.idFactory ?? ((prefix) => `${prefix}_${crypto.randomUUID()}`);
     this.now = options.now ?? (() => new Date().toISOString());
     this.arenaRepository = options.arenaRepository;
+    this.evidenceMapRepository = options.evidenceMapRepository;
     this.stageProjectionSources = options.stageProjectionSources;
     this.questionContractPolicy = options.questionContractPolicy ?? CURRENT_N7_QUESTION_CONTRACT_POLICY;
     if (!['topic-selection-question-contract@v1', TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2].includes(this.questionContractPolicy)) {
@@ -1747,6 +1754,35 @@ export class TopicSelectionResearchCheckpointService {
       throw new AppError(422, 'GATE_CONSTRAINT_FAILED', `Decision ${input.decision} is not allowed by this checkpoint.`);
     }
     await this.assertRequiredCoverageAcceptance(checkpoint, input);
+    if (
+      checkpoint.checkpoint_kind === 'evidence_landscape'
+      && input.decision === 'advance'
+      && this.evidenceMapRepository
+    ) {
+      const targetMap = await this.evidenceMapRepository.findEvidenceMapById(checkpoint.target_ref.ref_id);
+      if (targetMap) {
+        if (
+          targetMap.title_card_id !== checkpoint.title_card_id
+          || targetMap.status !== 'ready'
+          || targetMap.freshness_status !== 'current'
+        ) {
+          throw new AppError(
+            409,
+            'VERSION_CONFLICT',
+            'EvidenceMap backing this evidence_landscape checkpoint has been retired or superseded.',
+          );
+        }
+      } else {
+        const existingMaps = await this.evidenceMapRepository.listEvidenceMapsByTitleCardId(checkpoint.title_card_id);
+        if (existingMaps.length > 0) {
+          throw new AppError(
+            409,
+            'VERSION_CONFLICT',
+            'EvidenceMap backing this evidence_landscape checkpoint is no longer current.',
+          );
+        }
+      }
+    }
     if (input.decision === 'advance') {
       const objections = await this.listOpenObjectionsForTitleCard(checkpoint.title_card_id);
       if (this.blockingObjectionsForCheckpoint(objections, checkpoint.checkpoint_kind).length > 0) {

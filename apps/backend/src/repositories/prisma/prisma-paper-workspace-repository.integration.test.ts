@@ -4,6 +4,8 @@ import { after, describe, it } from 'node:test';
 import { Prisma, PrismaClient } from '@prisma/client';
 import { PrismaPaperWorkspaceRepository } from './prisma-paper-workspace-repository.js';
 import { PrismaTopicSelectionEvidenceMapRepository } from './prisma-topic-selection-evidence-map-repository.js';
+import { PrismaTopicSelectionResearchCheckpointRepository } from './prisma-topic-selection-research-checkpoint-repository.js';
+import { TopicSelectionResearchCheckpointCurrentConflictError } from '../topic-selection-research-checkpoint.repository.js';
 import { PrismaLiteratureContentStore } from './literature/prisma-literature-content-store.js';
 import {
   PostgresWriterLeaseManager,
@@ -381,6 +383,36 @@ describe(
         },
       });
 
+      // R10-P2-1: Create a pending evidence_landscape checkpoint pointing to em_1 BEFORE em_2 publishes
+      const ckptRepo = new PrismaTopicSelectionResearchCheckpointRepository(prisma);
+      const staleCkptId = `ckpt_r10_ev_${suffix}`;
+      await ckptRepo.replaceCurrentCheckpoint({
+        research_checkpoint_id: staleCkptId,
+        checkpoint_key: `ck_r10_ev_${suffix}`,
+        current_checkpoint_key: `${titleCardId}:evidence_landscape`,
+        workspace_id: null,
+        title_card_id: titleCardId,
+        checkpoint_kind: 'evidence_landscape',
+        contract_version: 'v1',
+        provenance_class: 'native',
+        policy_version_id: null,
+        target_ref: { ref_type: 'evidence_map', ref_id: `em_1_${suffix}`, title_card_id: titleCardId },
+        target_snapshot_hash: hash64,
+        packet_hash: hash64,
+        input_snapshot_id: `in_ev_ckpt_${suffix}`,
+        source_refs: [],
+        allowed_actions: ['advance', 'loopback', 'hold', 'reject'],
+        required_action_refs: [],
+        decision_authority_ref: null,
+        status: 'pending',
+        supersedes_checkpoint_id: null,
+        superseded_by_checkpoint_id: null,
+        created_at: nowIso,
+        updated_at: nowIso,
+        decided_at: null,
+        superseded_at: null,
+      });
+
       await evRepo.createEvidenceMapWithRecords(baseMap(`em_2_${suffix}`));
       const firstRow = await prisma.topicSelectionEvidenceMap.findUniqueOrThrow({
         where: { id: `em_1_${suffix}` },
@@ -392,6 +424,98 @@ describe(
       assert.equal(firstRow.retiredByEvidenceMapId, `em_2_${suffix}`);
       assert.equal(secondRow.status, 'ready');
       assert.equal(secondRow.freshnessStatus, 'current');
+
+      // R10-P1-2: Repository record exposes retired_by_evidence_map_id for verified frozen lineage checks
+      const firstRecord = await evRepo.findEvidenceMapById(`em_1_${suffix}`);
+      assert.equal(firstRecord?.retired_by_evidence_map_id, `em_2_${suffix}`);
+      assert.deepEqual(firstRecord?.stale_reason_codes, ['REPLACED_BY_NEW_EVIDENCE_MAP']);
+
+      // R10-P2-1: Attempting to approve ('advance') the checkpoint backed by retired em_1 fails closed
+      // under acquireCheckpointObjectionLock even before a replacement checkpoint is materialized!
+      await assert.rejects(
+        () =>
+          ckptRepo.createDecision({
+            checkpoint: {
+              research_checkpoint_id: staleCkptId,
+              checkpoint_key: `ck_r10_ev_${suffix}`,
+              current_checkpoint_key: `${titleCardId}:evidence_landscape`,
+              workspace_id: null,
+              title_card_id: titleCardId,
+              checkpoint_kind: 'evidence_landscape',
+              contract_version: 'v1',
+              provenance_class: 'native',
+              policy_version_id: null,
+              target_ref: { ref_type: 'evidence_map', ref_id: `em_1_${suffix}`, title_card_id: titleCardId },
+              target_snapshot_hash: hash64,
+              packet_hash: hash64,
+              input_snapshot_id: `in_ev_ckpt_${suffix}`,
+              source_refs: [],
+              allowed_actions: ['advance', 'loopback', 'hold', 'reject'],
+              required_action_refs: [],
+              decision_authority_ref: {
+                ref_type: 'research_checkpoint_decision',
+                ref_id: `rcd_r10_${suffix}`,
+                title_card_id: titleCardId,
+              },
+              status: 'decided',
+              supersedes_checkpoint_id: null,
+              superseded_by_checkpoint_id: null,
+              created_at: nowIso,
+              updated_at: nowIso,
+              decided_at: nowIso,
+              superseded_at: null,
+            },
+            decision: {
+              research_checkpoint_decision_id: `rcd_r10_${suffix}`,
+              decision_key: `dk_r10_${suffix}`,
+              research_checkpoint_id: staleCkptId,
+              human_confirmed_decision_id: `hcd_r10_${suffix}`,
+              workspace_id: null,
+              title_card_id: titleCardId,
+              checkpoint_kind: 'evidence_landscape',
+              decision_kind: 'evidence_landscape_confirmation',
+              decision: 'advance',
+              actor: { actor_type: 'human', actor_id: 'researcher_r10' },
+              confirmed_snapshot_hash: hash64,
+              rationale: 'Should fail because em_1 is retired',
+              review_payload: {
+                review_kind: 'evidence_landscape',
+                nearest_work_reviewed: true,
+                disconfirming_evidence_reviewed: true,
+                source_quality_reviewed: true,
+                limitations: [],
+              },
+              required_action_refs: [],
+              loopback_target: null,
+              loopback_refs: [],
+              created_at: nowIso,
+            },
+            human_confirmed_decision: {
+              human_confirmed_decision_id: `hcd_r10_${suffix}`,
+              workspace_id: null,
+              title_card_id: titleCardId,
+              target_ref: {
+                ref_type: 'research_checkpoint',
+                ref_id: staleCkptId,
+                title_card_id: titleCardId,
+              },
+              decision_type: 'confirm',
+              actor: { actor_type: 'human', actor_id: 'researcher_r10' },
+              rationale: 'Should fail because em_1 is retired',
+              artifact_refs: [],
+              policy_version_id: null,
+              resulting_authority_refs: [
+                {
+                  ref_type: 'research_checkpoint_decision',
+                  ref_id: `rcd_r10_${suffix}`,
+                  title_card_id: titleCardId,
+                },
+              ],
+              created_at: nowIso,
+            },
+          }),
+        (err: unknown) => err instanceof TopicSelectionResearchCheckpointCurrentConflictError,
+      );
 
       const openArenaAfter = await prisma.topicSelectionResearchArenaSession.findUniqueOrThrow({
         where: { id: openArenaId },

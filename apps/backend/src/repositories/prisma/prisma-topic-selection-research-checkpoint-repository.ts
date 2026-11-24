@@ -15,6 +15,7 @@ import {
   type TopicSelectionResearchCheckpointDecisionPersistence,
   type TopicSelectionResearchCheckpointRepository,
 } from '../topic-selection-research-checkpoint.repository.js';
+import { acquireCheckpointObjectionLock } from './writer-lease.js';
 
 type CheckpointRow = Awaited<ReturnType<PrismaClient['topicSelectionResearchCheckpoint']['findFirstOrThrow']>>;
 type DecisionRow = Awaited<ReturnType<PrismaClient['topicSelectionResearchCheckpointDecision']['findFirstOrThrow']>>;
@@ -315,6 +316,36 @@ implements TopicSelectionResearchCheckpointRepository {
     const { checkpoint, decision, human_confirmed_decision: humanDecision } = persistence;
     try {
       return await this.prisma.$transaction(async (transaction) => {
+        // R10-P2-1: Serialize evidence_landscape advancement against concurrent replacement
+        // EvidenceMap publication under the same per-titleCard advisory lock so a retired map
+        // can never be approved to advance in the window before checkpoint re-materialization.
+        await acquireCheckpointObjectionLock(transaction, checkpoint.title_card_id);
+        if (checkpoint.checkpoint_kind === 'evidence_landscape' && decision.decision === 'advance') {
+          const targetMap = await transaction.topicSelectionEvidenceMap.findUnique({
+            where: { id: checkpoint.target_ref.ref_id },
+            select: { id: true, titleCardId: true, status: true, freshnessStatus: true },
+          });
+          if (targetMap) {
+            if (
+              targetMap.titleCardId !== checkpoint.title_card_id
+              || targetMap.status !== 'ready'
+              || targetMap.freshnessStatus !== 'current'
+            ) {
+              throw new TopicSelectionResearchCheckpointCurrentConflictError(
+                checkpoint.current_checkpoint_key ?? `${checkpoint.title_card_id}:${checkpoint.checkpoint_kind}`,
+              );
+            }
+          } else {
+            const existingMapCount = await transaction.topicSelectionEvidenceMap.count({
+              where: { titleCardId: checkpoint.title_card_id },
+            });
+            if (existingMapCount > 0) {
+              throw new TopicSelectionResearchCheckpointCurrentConflictError(
+                checkpoint.current_checkpoint_key ?? `${checkpoint.title_card_id}:${checkpoint.checkpoint_kind}`,
+              );
+            }
+          }
+        }
         const claimed = await transaction.topicSelectionResearchCheckpoint.updateMany({
           where: {
             id: checkpoint.research_checkpoint_id,

@@ -384,12 +384,28 @@ export class PaperImplementationEvidenceBoardHandoffService {
       owner.snapshot.title_card_id,
     );
     const workspaceId = owner.snapshot.workspace_id ?? null;
+    const mapsById = new Map(maps.map((map) => [map.evidence_map_id, map]));
+    // R10-P1-2: Promoted papers freeze their pinned EvidenceUnit refs in owner.snapshot.source_refs.
+    // A map remains eligible when it is the active ready/current head OR when it was retired
+    // solely because a newer EvidenceMap replaced the TitleCard head (verified replacement lineage,
+    // no prior staleness or source-invalidation reason codes, intact reviewed EvidenceUnits).
+    const isVerifiedFrozenReplacementRetiredMap = (map: (typeof maps)[number]): boolean => {
+      if (map.status !== 'stale' || map.freshness_status !== 'stale') return false;
+      const successorId = map.retired_by_evidence_map_id ?? null;
+      if (!successorId) return false;
+      const successor = mapsById.get(successorId);
+      if (!successor || successor.title_card_id !== owner.snapshot.title_card_id) return false;
+      return (
+        map.stale_reason_codes.length > 0
+        && map.stale_reason_codes.every((code) => code === 'REPLACED_BY_NEW_EVIDENCE_MAP')
+      );
+    };
     const eligibleMaps = maps.filter((map) =>
       (map.workspace_id ?? null) === workspaceId
       && map.title_card_id === owner.snapshot.title_card_id
-      && map.status === 'ready'
-      && map.freshness_status === 'current'
-      && ['machine_checked', 'human_reviewed'].includes(map.review_status));
+      && ['machine_checked', 'human_reviewed'].includes(map.review_status)
+      && ((map.status === 'ready' && map.freshness_status === 'current')
+        || isVerifiedFrozenReplacementRetiredMap(map)));
     const units = (await Promise.all(maps.map((map) =>
       this.options.evidenceMapRepository.listEvidenceUnitsByEvidenceMapId(map.evidence_map_id))))
       .flat();

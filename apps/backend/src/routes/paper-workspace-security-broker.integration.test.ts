@@ -26,6 +26,7 @@ import {
 import {
   CodexWorkspaceOperatorAdapter,
   OperatorAdapterRegistry,
+  readGuardedOperatorContextFile,
   validateBrokerAdvanceRequest,
   type CodexWorkspaceCliRunner,
 } from '../services/paper-workspace-operator-adapter.js';
@@ -33,8 +34,11 @@ import { PaperWorkspaceBrokerService } from '../services/paper-workspace-broker-
 import { InMemoryPaperWorkspaceRepository } from '../repositories/in-memory-paper-workspace-repository.js';
 import { InMemoryLiteratureRepository } from '../repositories/in-memory-literature-repository.js';
 import { InMemoryTopicSelectionControlPlaneRepository } from '../repositories/in-memory-topic-selection-control-plane-repository.js';
+import { InMemoryTopicSelectionEvidenceMapRepository } from '../repositories/in-memory-topic-selection-evidence-map-repository.js';
 import { InMemoryTopicSelectionResearchCheckpointRepository } from '../repositories/in-memory-topic-selection-research-checkpoint-repository.js';
 import { TopicSelectionResearchCheckpointCurrentConflictError } from '../repositories/topic-selection-research-checkpoint.repository.js';
+import { TopicSelectionResearchCheckpointService } from '../services/topic-selection-research-checkpoint-service.js';
+import { TopicSelectionV1aCodexContextService } from '../services/topic-selection-v1a-codex-context-service.js';
 import { LiteratureFlowArtifactRuntime } from '../services/literature-flow/literature-flow-artifact-runtime.js';
 import { LiteratureGrobidFulltextParser } from '../services/literature-flow/literature-grobid-fulltext-parser.js';
 import { LiteratureAbstractReadinessService } from '../services/literature-abstract-readiness-service.js';
@@ -5086,5 +5090,601 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     const stopResult = await stopPromise;
     assert.equal(stopResult.stop_confirmed, true);
     assert.equal(runTurnCalls, 0, 'Pre-admission Stop must prevent adapter.runTurn from ever executing');
+  });
+
+  it('Round-10 remediations: fulltext paragraph SearchRun binding, product_repo secret isolation, waiting_human pre-admission Stop, retired-map advance block, non-advancing checkpoint projection, and legacy JSON import aliases', async () => {
+    const root = await makeTempDir('t158-r10-');
+    const now = new Date().toISOString();
+
+    // 1. R10-P1-1: Workspace SearchRun binds eligible checksum-verified fulltext_paragraph refs so
+    // TopicSelectionV1aCodexContextService.extraction compiles paragraph-level sources (not abstract-only).
+    const litRepo = new InMemoryLiteratureRepository();
+    const litId = 'lit_r10_pdf';
+    const sourceId = 'src_r10_pdf';
+    const docId = 'doc_r10_pdf';
+    const p1Text = 'Empirical evaluation shows multi-hop retrieval drops 18% under distractor shifts.';
+    const p2Text = 'Adding provenance verification restores 14.2% exact match across HotpotQA splits.';
+    const normalizedDocText = `${p1Text}\n\n${p2Text}`;
+    await litRepo.createLiterature({
+      id: litId,
+      title: 'Fulltext Evidence Paper',
+      abstractText: 'Short abstract.',
+      keyContentDigest: null,
+      authors: ['Alice Lin'],
+      year: 2025,
+      doiNormalized: null,
+      arxivId: '2502.01234',
+      normalizedTitle: 'fulltext evidence paper',
+      titleAuthorsYearHash: 'hash_r10_lit',
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await litRepo.upsertLiteratureSource({
+      id: sourceId,
+      literatureId: litId,
+      provider: 'arxiv',
+      sourceItemId: '2502.01234',
+      sourceUrl: 'https://arxiv.org/abs/2502.01234',
+      rawPayload: {},
+      fetchedAt: now,
+    });
+    const asset = (await litRepo.upsertContentAsset({
+      id: 'asset_r10_pdf',
+      literatureId: litId,
+      assetKind: 'raw_fulltext',
+      sourceKind: 'local_path',
+      localPath: path.join(root, 'paper.pdf'),
+      checksum: sha256Text('pdf-bytes'),
+      mimeType: 'application/pdf',
+      byteSize: 9,
+      rightsClass: 'OA',
+      status: 'ready',
+      metadata: {},
+      createdAt: now,
+      updatedAt: now,
+    })).record;
+    await litRepo.upsertFulltextExtractionBundle({
+      document: {
+        id: docId,
+        literatureId: litId,
+        sourceAssetId: asset.id,
+        normalizedText: normalizedDocText,
+        normalizedTextPath: null,
+        normalizedTextChecksum: sha256Text(normalizedDocText),
+        parserName: 'grobid',
+        parserVersion: '0.8',
+        parserArtifactPath: null,
+        parserArtifactMimeType: null,
+        status: 'READY',
+        diagnostics: [],
+        createdAt: now,
+        updatedAt: now,
+      },
+      sections: [
+        {
+          id: 'sec_r10_1',
+          documentId: docId,
+          sectionId: 's1',
+          title: 'Results',
+          level: 1,
+          orderIndex: 0,
+          startOffset: 0,
+          endOffset: normalizedDocText.length,
+          pageStart: 1,
+          pageEnd: 2,
+          checksum: sha256Text('Results'),
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      paragraphs: [
+        {
+          id: 'para_r10_1',
+          documentId: docId,
+          sectionId: 'sec_r10_1',
+          paragraphId: 'p1',
+          orderIndex: 0,
+          pageNumber: 1,
+          startOffset: 0,
+          endOffset: p1Text.length,
+          text: p1Text,
+          checksum: sha256Text(p1Text),
+          confidence: 0.99,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: 'para_r10_2',
+          documentId: docId,
+          sectionId: 'sec_r10_1',
+          paragraphId: 'p2',
+          orderIndex: 1,
+          pageNumber: 2,
+          startOffset: p1Text.length + 2,
+          endOffset: normalizedDocText.length,
+          text: p2Text,
+          checksum: sha256Text(p2Text),
+          confidence: 0.99,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      anchors: [],
+    });
+
+    const tcId = 'tc_r10_pdf';
+    const planId = 'sp_r10_pdf';
+    const snapId = 'snap_r10_pdf';
+    const intentId = 'cri_r10_ctx';
+    const litRef = { ref_type: 'literature_record', ref_id: litId, title_card_id: tcId, version_id: null };
+    const srcRef = { ref_type: 'literature_source', ref_id: sourceId, title_card_id: tcId, version_id: null };
+    const snapshotRecord = {
+      literature_resource_pool_snapshot_id: snapId,
+      title_card_id: tcId,
+      snapshot_version: 'v1',
+      snapshot_hash: sha256Text('snap-r10'),
+      literature_refs: [litRef],
+      content_source_refs: [srcRef],
+    };
+    const rowIntentRecord = {
+      coverage_row_intent_id: intentId,
+      coverage_key: 'context_core',
+      query: 'multi-hop retrieval provenance',
+      expected_evidence_role: 'context' as const,
+    };
+    let capturedRecordInput: Record<string, unknown> | null = null;
+    const orch = new PaperWorkspaceWorkflowOrchestratorService({
+      literatureRepo: litRepo,
+      searchResourceRepo: {
+        listSearchPlansByTitleCardId: async () => [
+          {
+            search_plan_id: planId,
+            title_card_id: tcId,
+            plan_version: 'v1',
+            literature_snapshot_ref: { ref_type: 'literature_resource_pool_snapshot', ref_id: snapId, title_card_id: tcId, version_id: 'v1' },
+          },
+        ],
+        findLiteratureResourcePoolSnapshotById: async () => snapshotRecord,
+        listCoverageRowIntentsBySearchPlanId: async () => [rowIntentRecord],
+      } as never,
+      searchResourceService: {
+        recordSearchRun: async (input: Record<string, unknown>) => {
+          capturedRecordInput = input;
+          return { search_run: { search_run_id: 'sr_r10_1', ...input } };
+        },
+      } as never,
+    } as unknown as PaperWorkspaceWorkflowOrchestratorDeps);
+
+    const expectedRunHash = sha256Text(
+      stableStringify({ mode: 'v1a_record_search_run', title_card_id: tcId, search_plan_id: planId }),
+    );
+    await orch.dispatchWorkflowAdvance({
+      workspace_id: 'pw_r10_1',
+      title_card_id: tcId,
+      command_id: 'cmd_r10_sr',
+      workflow_run_id: `v1a_sr:${planId}`,
+      expected_target_node_id: 'topic-selection.v1a.record-search-run.v1',
+      expected_source_hash: expectedRunHash,
+      max_steps: 1,
+    });
+    assert.ok(capturedRecordInput, 'recordSearchRun must be invoked');
+    const inputRefs = (capturedRecordInput as { evidence_map_input_refs: Array<{ ref_type: string; ref_id: string }> }).evidence_map_input_refs;
+    const paragraphRefs = inputRefs.filter((r) => r.ref_type === 'fulltext_paragraph');
+    assert.deepEqual(
+      paragraphRefs.map((r) => r.ref_id),
+      ['para_r10_1', 'para_r10_2'],
+      'SearchRun must bind checksum-verified fulltext_paragraph refs for processed PDFs',
+    );
+    const bindings = (capturedRecordInput as { evidence_bindings: Array<{ source_refs: Array<{ ref_type: string; ref_id: string }> }> }).evidence_bindings;
+    assert.equal(bindings.length, 1);
+    assert.deepEqual(
+      bindings[0]!.source_refs.map((r) => `${r.ref_type}:${r.ref_id}`),
+      [`literature_source:${sourceId}`, 'fulltext_paragraph:para_r10_1', 'fulltext_paragraph:para_r10_2'],
+    );
+
+    // Feed that exact SearchRun into TopicSelectionV1aCodexContextService.extraction and verify paragraph sources compile cleanly
+    const searchPlanRef = { ref_type: 'search_plan', ref_id: planId, title_card_id: tcId, version_id: 'v1' };
+    const snapRef = { ref_type: 'literature_resource_pool_snapshot', ref_id: snapId, title_card_id: tcId, version_id: 'v1' };
+    const runRef = { ref_type: 'search_run', ref_id: 'sr_r10_1', title_card_id: tcId, version_id: 'v1' };
+    const persistedSearchRun = {
+      search_run_id: 'sr_r10_1',
+      title_card_id: tcId,
+      run_status: 'partial',
+      search_plan_ref: searchPlanRef,
+      literature_snapshot_ref: snapRef,
+      evidence_map_input_refs: inputRefs,
+      source_health_summary: (capturedRecordInput as { source_health_summary: Record<string, unknown> }).source_health_summary,
+      result_accounting: (capturedRecordInput as { result_accounting: Record<string, unknown> }).result_accounting,
+    };
+    const codexContextSvc = new TopicSelectionV1aCodexContextService({
+      literature: litRepo,
+      searchResources: {
+        getSearchRunById: async () => persistedSearchRun,
+        getLiteratureResourcePoolSnapshotById: async () => snapshotRecord,
+        getCoverageMatrix: async () => ({
+          rows: [{ coverage_row_intent: rowIntentRecord }],
+        }),
+      } as never,
+      evidenceMaps: {} as never,
+      researchEvidence: {} as never,
+    });
+    const compiled = await codexContextSvc.extraction({
+      title_card_id: tcId,
+      workflow_run_id: 'wf_r10_extract',
+      node_attempt_id: 'na_r10_1',
+      policy_version: 'v1',
+      output_schema_version: 'v1',
+      search_run_handoff: {
+        schema_version: 'TopicSelectionSearchRunHandoff@v1',
+        search_run_ref: runRef,
+        search_plan_ref: searchPlanRef,
+        literature_resource_pool_snapshot_ref: snapRef,
+        literature_snapshot_hash: snapshotRecord.snapshot_hash,
+        evidence_map_input_refs: inputRefs,
+        source_health_summary: persistedSearchRun.source_health_summary,
+        result_accounting: persistedSearchRun.result_accounting,
+        coverage_role_expectations: [
+          {
+            coverage_row_intent_ref: { ref_type: 'coverage_row_intent', ref_id: intentId, title_card_id: tcId, version_id: null },
+            expected_evidence_role: 'context',
+          },
+        ],
+      } as never,
+    } as never);
+    assert.equal(compiled.sources.length, 2);
+    assert.ok(compiled.sources.every((s) => s.locator.locator_type === 'paragraph'));
+
+    // 2. R10-P1-3: product_repo context reads reject env/.secrets-store, secret dirs, and unlisted root files
+    const fakeRepo = path.join(root, 'fake-repo');
+    const fakeWs = path.join(root, 'fake-ws');
+    await fs.mkdir(path.join(fakeRepo, 'env', '.secrets-store'), { recursive: true });
+    await fs.mkdir(path.join(fakeRepo, 'secrets'), { recursive: true });
+    await fs.mkdir(fakeWs, { recursive: true });
+    await fs.writeFile(path.join(fakeRepo, 'AGENTS.md'), '# Repo Rules\n', 'utf8');
+    await fs.writeFile(path.join(fakeRepo, 'env', '.secrets-store', 'local.env'), 'OPENAI_API_KEY=sk-secret\n', 'utf8');
+    await fs.writeFile(path.join(fakeRepo, 'secrets', 'api.key'), 'private-key\n', 'utf8');
+    await fs.writeFile(path.join(fakeRepo, 'unlisted-root.txt'), 'not allowlisted\n', 'utf8');
+
+    const okRepoRead = await readGuardedOperatorContextFile('product_repo', 'AGENTS.md', {
+      workspaceDir: fakeWs,
+      productRepoRoot: fakeRepo,
+    });
+    assert.equal(okRepoRead.ok, true);
+    for (const blockedPath of [
+      'env/.secrets-store/local.env',
+      'secrets/api.key',
+      'unlisted-root.txt',
+    ]) {
+      const blocked = await readGuardedOperatorContextFile('product_repo', blockedPath, {
+        workspaceDir: fakeWs,
+        productRepoRoot: fakeRepo,
+      });
+      assert.equal(blocked.ok, false, `Expected product_repo read of "${blockedPath}" to be denied`);
+    }
+
+    // 3. R10-P1-4: Stop correlates with a pending pre-admission turn even when active_operator_run_id holds a prior waiting_human run
+    const waitStopRepo = new InMemoryPaperWorkspaceRepository();
+    const waitWs = await waitStopRepo.createWorkspace({
+      id: 'pw_r10_wait_stop',
+      display_title: 'Waiting Human Pre-Admission Stop',
+      workspace_dir: path.join(root, 'paper-r10-wait-stop'),
+      lineage_kind: 'topic_card',
+      title_card_id: null,
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const waitThread = await waitStopRepo.createThread({
+      id: 'pwt_r10_wait_stop',
+      workspace_id: waitWs.id,
+      title: 'Thread 1',
+      provider: 'codex',
+      autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    // Seed a prior run that transitioned to waiting_human and stayed in thread.active_operator_run_id
+    const priorWaitingRun = await waitStopRepo.createOperatorRun({
+      id: 'pwor_prior_waiting',
+      workspace_id: waitWs.id,
+      thread_id: waitThread.id,
+      provider: 'codex',
+      origin_channel: 'desktop_privileged',
+      run_status: 'running',
+      now,
+    });
+    await waitStopRepo.updateOperatorRun(priorWaitingRun.id, {
+      run_status: 'waiting_human',
+      ended_at: now,
+      now,
+    });
+    assert.equal(
+      (await waitStopRepo.findThreadById(waitThread.id))?.active_operator_run_id,
+      priorWaitingRun.id,
+    );
+
+    let enteredWaitProject!: () => void;
+    const waitProjectEntered = new Promise<void>((resolve) => {
+      enteredWaitProject = resolve;
+    });
+    let releaseWaitProject!: () => void;
+    const waitProjectGate = new Promise<void>((resolve) => {
+      releaseWaitProject = resolve;
+    });
+    let waitRunTurnCalls = 0;
+    const waitRealProj = new PaperWorkspaceProjectionService({ workspaceRepo: waitStopRepo });
+    const waitBroker = new PaperWorkspaceBrokerService({
+      workspaceRepo: waitStopRepo,
+      adapterRegistry: new OperatorAdapterRegistry([
+        {
+          provider: 'codex',
+          runTurn: async () => {
+            waitRunTurnCalls += 1;
+            return {
+              assistant_markdown: 'Must not launch',
+              orchestrator_trace: [],
+              provider_thread_id: null,
+              provider_turn_id: null,
+              pending_proposal_id: null,
+              waiting_human: false,
+            };
+          },
+          interruptTurn: async () => {},
+        },
+      ]),
+      projectionService: {
+        projectWorkspace: async (ws: typeof waitWs) => {
+          enteredWaitProject();
+          await waitProjectGate;
+          return waitRealProj.projectWorkspace(ws);
+        },
+      } as unknown as PaperWorkspaceProjectionService,
+    });
+
+    const turn2Promise = waitBroker.startTurn(
+      waitWs.id,
+      waitThread.id,
+      { content_markdown: 'Second message while Turn 1 awaits approval' },
+      { originChannel: 'desktop_privileged' },
+    );
+    await waitProjectEntered;
+
+    let waitStopDone = false;
+    const waitStopPromise = waitBroker
+      .interruptThread(waitWs.id, waitThread.id, { originChannel: 'desktop_privileged' })
+      .then((res) => {
+        waitStopDone = true;
+        return res;
+      });
+    await new Promise((r) => setTimeout(r, 30));
+    assert.equal(
+      waitStopDone,
+      false,
+      'Stop must correlate with Turn 2 pending submission rather than returning early on waiting_human prior run',
+    );
+    releaseWaitProject();
+    await assert.rejects(
+      () => turn2Promise,
+      (err: unknown) => err instanceof AppError && err.errorCode === 'GATE_CONSTRAINT_FAILED',
+    );
+    const waitStopRes = await waitStopPromise;
+    assert.equal(waitStopRes.stop_confirmed, true);
+    assert.ok(waitStopRes.interrupted_run_id && waitStopRes.interrupted_run_id !== priorWaitingRun.id);
+    assert.equal(waitRunTurnCalls, 0);
+
+    // 4. R10-P2-1: Service rejects 'advance' on an evidence_landscape checkpoint after its EvidenceMap is retired
+    const evMapRepo = new InMemoryTopicSelectionEvidenceMapRepository();
+    const ckptRepo = new InMemoryTopicSelectionResearchCheckpointRepository();
+    const cpSvc = new TopicSelectionControlPlaneService(
+      new InMemoryTopicSelectionControlPlaneRepository(),
+    );
+    const ckptSvc = new TopicSelectionResearchCheckpointService(ckptRepo, cpSvc, {
+      evidenceMapRepository: evMapRepo,
+    });
+    const r10Tc = 'tc_r10_retired_ckpt';
+    const makeEvMap = (id: string, ver: string) => ({
+      evidence_map: {
+        evidence_map_id: id,
+        workspace_id: null,
+        title_card_id: r10Tc,
+        evidence_map_version: ver,
+        status: 'ready' as const,
+        review_status: 'machine_checked' as const,
+        freshness_status: 'current' as const,
+        search_run_ref: { ref_type: 'search_run', ref_id: `sr_${id}`, title_card_id: r10Tc, version_id: 'v1' },
+        search_plan_ref: { ref_type: 'search_plan', ref_id: `sp_${id}`, title_card_id: r10Tc, version_id: 'v1' },
+        literature_snapshot_ref: { ref_type: 'literature_resource_pool_snapshot', ref_id: `ls_${id}`, title_card_id: r10Tc, version_id: 'v1' },
+        unit_count: 1,
+        support_unit_count: 1,
+        challenge_unit_count: 0,
+        baseline_unit_count: 0,
+        context_unit_count: 0,
+        digest_payload: {},
+        stale_reason_codes: [],
+        artifact_refs: [],
+        created_by: 'system' as const,
+        created_at: now,
+      },
+      evidence_units: [
+        {
+          evidence_unit_id: `eu_${id}`,
+          workspace_id: null,
+          title_card_id: r10Tc,
+          evidence_map_id: id,
+          evidence_map_version: ver,
+          search_run_ref: { ref_type: 'search_run', ref_id: `sr_${id}`, title_card_id: r10Tc, version_id: 'v1' },
+          search_plan_ref: { ref_type: 'search_plan', ref_id: `sp_${id}`, title_card_id: r10Tc, version_id: 'v1' },
+          literature_snapshot_ref: { ref_type: 'literature_resource_pool_snapshot', ref_id: `ls_${id}`, title_card_id: r10Tc, version_id: 'v1' },
+          literature_ref: { ref_type: 'literature_record', ref_id: `lit_${id}`, title_card_id: r10Tc, version_id: null },
+          source_refs: [],
+          locator: {
+            locator_type: 'section' as const,
+            locator_ref: { ref_type: 'fulltext_section', ref_id: `sec_${id}`, title_card_id: r10Tc, version_id: null },
+            literature_ref: { ref_type: 'literature_record', ref_id: `lit_${id}`, title_card_id: r10Tc, version_id: null },
+            source_ref: { ref_type: 'literature_source', ref_id: `src_${id}`, title_card_id: r10Tc, version_id: null },
+          },
+          evidence_role: 'support' as const,
+          source_attribution_kind: 'source_claim' as const,
+          review_status: 'machine_checked' as const,
+          freshness_status: 'current' as const,
+          source_statement: 'Direct quote supporting claim.',
+          interpretation_payload: {},
+          abstract_only: false,
+          issue_codes: [],
+          created_by: 'system' as const,
+          created_at: now,
+        },
+      ],
+      typed_links: [],
+      clusters: [],
+      patterns: [],
+      conflict_sets: [],
+    });
+    await evMapRepo.createEvidenceMapWithRecords(makeEvMap('em_r10_1', 'v1'));
+    const snapHash = sha256Text('r10-ev-1');
+    const evCkpt = await ckptSvc.materializeCheckpoint({
+      title_card_id: r10Tc,
+      checkpoint_kind: 'evidence_landscape',
+      target_ref: { ref_type: 'evidence_map', ref_id: 'em_r10_1', title_card_id: r10Tc, version_id: 'v1' },
+      target_snapshot_hash: snapHash,
+      allowed_actions: ['advance', 'loopback', 'hold', 'reject'],
+      packet_payload: { nearest_work: [], disconfirming_evidence: [] },
+    });
+    // Publish replacement map em_r10_2 (retiring em_r10_1) WITHOUT rematerializing the checkpoint
+    await evMapRepo.createEvidenceMapWithRecords(makeEvMap('em_r10_2', 'v2'));
+    await assert.rejects(
+      () =>
+        ckptSvc.recordDecision(evCkpt.research_checkpoint_id, {
+          decision_key: 'dk_r10_retired_advance',
+          decision: 'advance',
+          actor: { actor_type: 'human', actor_id: 'researcher_r10' },
+          confirmed_snapshot_hash: snapHash,
+          rationale: 'Attempt to approve retired map',
+          review_payload: {
+            review_kind: 'evidence_landscape',
+            nearest_work_reviewed: true,
+            disconfirming_evidence_reviewed: true,
+            source_quality_reviewed: true,
+            limitations: [],
+          },
+        }),
+      (err: unknown) => err instanceof AppError && err.statusCode === 409 && err.errorCode === 'VERSION_CONFLICT',
+    );
+
+    // 5. R10-P2-4: Non-advancing checkpoint decisions (loopback, hold, reject) never mark review leaves 'done'
+    const projWsRepo = new InMemoryPaperWorkspaceRepository();
+    const projWs = await projWsRepo.createWorkspace({
+      id: 'pw_r10_proj',
+      display_title: 'Checkpoint Decision Projection Test',
+      workspace_dir: path.join(root, 'paper-r10-proj'),
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r10_proj',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const makeDecidedCheckpoint = (
+      id: string,
+      kind: 'evidence_landscape' | 'question_contract',
+      targetId: string,
+    ) => ({
+      research_checkpoint_id: id,
+      checkpoint_key: `ck_${id}`,
+      current_checkpoint_key: `tc_r10_proj:${kind}`,
+      workspace_id: null,
+      title_card_id: 'tc_r10_proj',
+      checkpoint_kind: kind,
+      contract_version: 'v1' as const,
+      provenance_class: 'native' as const,
+      policy_version_id: null,
+      target_ref: { ref_type: kind === 'evidence_landscape' ? 'evidence_map' : 'topic_question_contract', ref_id: targetId, title_card_id: 'tc_r10_proj' },
+      target_snapshot_hash: snapHash,
+      packet_hash: snapHash,
+      input_snapshot_id: `in_${id}`,
+      source_refs: [],
+      allowed_actions: ['advance', 'loopback', 'hold', 'reject'] as const,
+      required_action_refs: [],
+      decision_authority_ref: { ref_type: 'research_checkpoint_decision', ref_id: `dec_${id}`, title_card_id: 'tc_r10_proj' },
+      status: 'decided' as const,
+      supersedes_checkpoint_id: null,
+      superseded_by_checkpoint_id: null,
+      created_at: now,
+      updated_at: now,
+      decided_at: now,
+      superseded_at: null,
+    });
+
+    const projectWithDecisions = async (
+      evDecisionValue: 'advance' | 'loopback' | 'hold' | 'reject',
+      qDecisionValue: 'advance' | 'loopback' | 'hold' | 'reject',
+    ) => {
+      const svc = new PaperWorkspaceProjectionService({
+        workspaceRepo: projWsRepo,
+        checkpointRepo: {
+          listCheckpointsByTitleCardId: async () => [
+            makeDecidedCheckpoint('rc_ev_r10', 'evidence_landscape', 'em_proj_1'),
+            makeDecidedCheckpoint('rc_q_r10', 'question_contract', 'tqc_proj_1'),
+          ],
+          findDecisionByCheckpointId: async (id: string) => ({
+            research_checkpoint_decision_id: `dec_${id}`,
+            decision: id === 'rc_ev_r10' ? evDecisionValue : qDecisionValue,
+          }),
+        } as never,
+      });
+      return svc.projectWorkspace(projWs);
+    };
+
+    const loopbackProj = await projectWithDecisions('loopback', 'hold');
+    const getLeaf = (proj: typeof loopbackProj, key: string) =>
+      proj.phases.flatMap((p) => p.steps).flatMap((s) => s.leaves).find((l) => l.key === key);
+    assert.equal(getLeaf(loopbackProj, 'ts_evidence_landscape_gate')?.status, 'active');
+    assert.equal(getLeaf(loopbackProj, 'ts_n7_contract_gate')?.status, 'active');
+
+    const rejectProj = await projectWithDecisions('reject', 'reject');
+    assert.equal(getLeaf(rejectProj, 'ts_evidence_landscape_gate')?.status, 'rejected');
+    assert.equal(getLeaf(rejectProj, 'ts_n7_contract_gate')?.status, 'rejected');
+
+    const advanceProj = await projectWithDecisions('advance', 'advance');
+    assert.equal(getLeaf(advanceProj, 'ts_evidence_landscape_gate')?.status, 'done');
+    assert.equal(getLeaf(advanceProj, 'ts_n7_contract_gate')?.status, 'done');
+    assert.equal(advanceProj.completed_leaf_count, loopbackProj.completed_leaf_count + 2);
+
+    // 6. R10-P2-5: Guarded local import parser preserves legacy JSON aliases (arxivId, eprint, abstractText, sourceUrl, externalId, rightsClass)
+    const legacyJsonPath = path.join(root, 'legacy-import.json');
+    await fs.writeFile(
+      legacyJsonPath,
+      JSON.stringify([
+        {
+          title: 'Legacy Alias Paper One',
+          authors: ['Dana Wu'],
+          year: 2024,
+          arxivId: '2405.12345',
+          abstractText: 'Legacy camelCase abstract text.',
+          externalId: 'legacy-ext-1',
+          rightsClass: 'OA',
+        },
+        {
+          title: 'Legacy Eprint Paper Two',
+          author: 'Eve Zhao',
+          eprint: '2406.54321',
+          sourceUrl: 'https://arxiv.org/abs/2406.54321',
+        },
+      ]),
+      'utf8',
+    );
+    const parsedLegacy = await waitBroker.parseLocalLiteratureImportFile(legacyJsonPath);
+    assert.equal(parsedLegacy.format, 'json');
+    assert.equal(parsedLegacy.items.length, 2);
+    assert.equal(parsedLegacy.items[0]?.arxiv_id, '2405.12345');
+    assert.equal(parsedLegacy.items[0]?.abstract, 'Legacy camelCase abstract text.');
+    assert.equal(parsedLegacy.items[0]?.external_id, 'legacy-ext-1');
+    assert.equal(parsedLegacy.items[0]?.rights_class, 'OA');
+    assert.equal(parsedLegacy.items[0]?.source_url, 'https://arxiv.org/abs/2405.12345');
+    assert.equal(parsedLegacy.items[1]?.arxiv_id, '2406.54321');
+    assert.equal(parsedLegacy.items[1]?.source_url, 'https://arxiv.org/abs/2406.54321');
   });
 });

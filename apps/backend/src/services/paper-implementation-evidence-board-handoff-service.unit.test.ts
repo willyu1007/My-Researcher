@@ -738,3 +738,43 @@ test('Evidence Board handoff resumes a persisted curation artifact after an inte
   assert.equal((await harness.motiveRepository.listMotiveEvidenceBoards(PROJECT_ID)).length, 1);
   assert.equal((await harness.traceRepository.listTraceManifests(PROJECT_ID)).length, 4);
 });
+
+test('R10-P1-2: Evidence Board handoff preserves frozen pinned units from a replacement-retired EvidenceMap while blocking genuinely stale maps', async () => {
+  const harness = await makeHarness('passed');
+  const replacement = evidenceMap();
+  replacement.evidence_map.evidence_map_id = 'evidence_map_t141_v2';
+  replacement.evidence_map.evidence_map_version = 'v2';
+  replacement.evidence_units[0]!.evidence_unit_id = 'evidence_unit_t141_v2';
+  replacement.evidence_units[0]!.evidence_map_id = 'evidence_map_t141_v2';
+  replacement.evidence_units[0]!.evidence_map_version = 'v2';
+  await harness.evidenceMapRepository.createEvidenceMapWithRecords(replacement);
+
+  const retiredOriginal = await harness.evidenceMapRepository.findEvidenceMapById('evidence_map_t141');
+  assert.equal(retiredOriginal?.status, 'stale');
+  assert.equal(retiredOriginal?.freshness_status, 'stale');
+  assert.equal(retiredOriginal?.retired_by_evidence_map_id, 'evidence_map_t141_v2');
+  assert.deepEqual(retiredOriginal?.stale_reason_codes, ['REPLACED_BY_NEW_EVIDENCE_MAP']);
+
+  const res = await harness.service.continue({ implementation_project_id: PROJECT_ID });
+  assert.equal(res.status, 'created');
+  assert.equal(res.semantic_stage, 'evidence_board_ready');
+
+  // By contrast, a map stale due to source invalidation (NOT solely replacement) MUST remain blocked
+  const invalidHarness = await makeHarness('passed');
+  await invalidHarness.evidenceMapRepository.updateEvidenceMapFreshness(
+    'evidence_map_t141',
+    'stale',
+    ['SOURCE_ASSET_CHANGED'],
+  );
+  const replacement2 = evidenceMap();
+  replacement2.evidence_map.evidence_map_id = 'evidence_map_t141_v3';
+  replacement2.evidence_map.evidence_map_version = 'v3';
+  replacement2.evidence_units[0]!.evidence_unit_id = 'evidence_unit_t141_v3';
+  replacement2.evidence_units[0]!.evidence_map_id = 'evidence_map_t141_v3';
+  replacement2.evidence_units[0]!.evidence_map_version = 'v3';
+  await invalidHarness.evidenceMapRepository.createEvidenceMapWithRecords(replacement2);
+
+  const blocked = await invalidHarness.service.continue({ implementation_project_id: PROJECT_ID });
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.blocker?.code, 'EVIDENCE_BOARD_SOURCE_EVIDENCE_NOT_REVIEWED_OR_FRESH');
+});

@@ -39,15 +39,20 @@ export class InMemoryTopicSelectionEvidenceMapRepository implements TopicSelecti
         if (
           prior.title_card_id === records.evidence_map.title_card_id
           && !prior.successor_evidence_map_ref
+          && !prior.retired_by_evidence_map_id
           && prior.freshness_status !== 'superseded'
         ) {
+          const nextReasons = new Set<string>(prior.stale_reason_codes);
+          if (prior.freshness_status !== 'current' && nextReasons.size === 0) {
+            nextReasons.add('PRIOR_STALE_BEFORE_REPLACEMENT');
+          }
+          nextReasons.add('REPLACED_BY_NEW_EVIDENCE_MAP');
           this.evidenceMaps.set(id, {
             ...prior,
             status: 'stale',
             freshness_status: 'stale',
-            stale_reason_codes: [
-              ...new Set([...prior.stale_reason_codes, 'REPLACED_BY_NEW_EVIDENCE_MAP']),
-            ],
+            retired_by_evidence_map_id: records.evidence_map.evidence_map_id,
+            stale_reason_codes: [...nextReasons],
           });
           for (const [aId, assessment] of this.strengthAssessments.entries()) {
             if (assessment.evidence_map_id === id && assessment.freshness_status === 'current') {

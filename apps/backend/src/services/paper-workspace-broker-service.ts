@@ -607,9 +607,13 @@ export class PaperWorkspaceBrokerService {
     if (!thread || thread.workspace_id !== workspaceId) {
       throw new AppError(404, 'NOT_FOUND', `Thread "${threadId}" not found in workspace.`);
     }
-    if (!thread.active_operator_run_id) {
-      // R9-P2-5: Check whether a turn submission is currently in pre-admission (before createOperatorRun).
-      // Abort it and wait for it to settle so Stop never confirms while Codex still launches!
+    const run = thread.active_operator_run_id
+      ? await this.deps.workspaceRepo.findOperatorRunById(thread.active_operator_run_id)
+      : null;
+    if (!run || run.run_status !== 'running') {
+      // R9-P2-5 & R10-P1-4: Check pending pre-admission turn submissions whenever there is NO
+      // currently running run — INCLUDING when a prior turn left a non-running `waiting_human`
+      // run in thread.active_operator_run_id! Abort it and wait for settlement before confirming.
       const pending = this.pendingTurnSubmissions.get(threadId);
       if (pending) {
         if (
@@ -631,10 +635,6 @@ export class PaperWorkspaceBrokerService {
         ]);
         return { interrupted_run_id: pending.runId, stop_confirmed: settled };
       }
-      return { interrupted_run_id: null, stop_confirmed: true };
-    }
-    const run = await this.deps.workspaceRepo.findOperatorRunById(thread.active_operator_run_id);
-    if (!run || run.run_status !== 'running') {
       return { interrupted_run_id: null, stop_confirmed: true };
     }
 
@@ -1810,35 +1810,27 @@ export class PaperWorkspaceBrokerService {
       const items = arr
         .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
         .map((entry) => {
-          const doi = typeof entry.doi === 'string' && entry.doi.trim() ? entry.doi.trim() : undefined;
-          const arxiv =
-            typeof entry.arxiv_id === 'string' && entry.arxiv_id.trim()
-              ? entry.arxiv_id.trim()
-              : typeof entry.arxiv === 'string' && entry.arxiv.trim()
-                ? entry.arxiv.trim()
-                : undefined;
-          const external_id =
-            typeof entry.external_id === 'string' && entry.external_id.trim()
-              ? entry.external_id.trim()
-              : undefined;
-          const provider =
-            typeof entry.provider === 'string' && entry.provider.trim()
-              ? entry.provider.trim()
-              : undefined;
-          const rights_class =
-            typeof entry.rights_class === 'string' && entry.rights_class.trim()
-              ? entry.rights_class.trim()
-              : undefined;
+          const pickString = (...values: unknown[]): string | undefined => {
+            for (const v of values) {
+              if (typeof v === 'string' && v.trim().length > 0) return v.trim();
+            }
+            return undefined;
+          };
+          const doi = pickString(entry.doi);
+          // R10-P2-5: Preserve legacy desktop JSON import aliases (arxivId, eprint, abstractText,
+          // sourceUrl, externalId, rightsClass) alongside canonical snake_case fields.
+          const arxiv = pickString(entry.arxiv_id, entry.arxivId, entry.eprint, entry.arxiv);
+          const external_id = pickString(entry.external_id, entry.externalId);
+          const provider = pickString(entry.provider);
+          const rights_class = pickString(entry.rights_class, entry.rightsClass);
           const rawUrl =
-            typeof entry.source_url === 'string' && entry.source_url.trim().length > 0
-              ? entry.source_url.trim()
-              : typeof entry.url === 'string' && entry.url.trim().length > 0
-                ? entry.url.trim()
-                : doi
-                  ? `https://doi.org/${doi}`
-                  : arxiv
-                    ? `https://arxiv.org/abs/${arxiv}`
-                    : '';
+            pickString(entry.source_url, entry.sourceUrl, entry.url)
+            ?? (doi
+              ? `https://doi.org/${doi}`
+              : arxiv
+                ? `https://arxiv.org/abs/${arxiv}`
+                : '');
+          const abstractText = pickString(entry.abstract, entry.abstractText);
           return {
             title: typeof entry.title === 'string' ? entry.title.trim() : '',
             authors: parseAuthorsValue(entry.authors ?? entry.author),
@@ -1851,9 +1843,7 @@ export class PaperWorkspaceBrokerService {
             rights_class,
             source_url: rawUrl,
             url: rawUrl || undefined,
-            abstract: typeof entry.abstract === 'string' && entry.abstract.trim()
-              ? entry.abstract.trim()
-              : undefined,
+            abstract: abstractText,
           };
         })
         .filter((item) => item.title.length > 0);

@@ -16,6 +16,7 @@ import {
 import {
   TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2,
   type TopicSelectionResearchCheckpointPacket,
+  type TopicSelectionResearchCheckpointRecord,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
 import {
   TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION,
@@ -338,12 +339,47 @@ export class PaperWorkspaceProjectionService {
       if (currentMap) {
         setLeaf('ts_evidence_map', currentMap.status === 'ready' ? 'done' : 'active');
       }
+      // R10-P2-4: Distinguish advancing decisions ('advance' with no open required actions) from
+      // non-advancing outcomes ('loopback', 'hold', 'reject') so non-advancing checkpoint decisions
+      // never falsely mark a human review gate complete or increment workspace progress.
+      const resolveDecidedCheckpointLeafStatus = async (
+        checkpoint: TopicSelectionResearchCheckpointRecord,
+      ): Promise<PaperWorkspaceLeafStatus> => {
+        const decision = await this.deps.checkpointRepo
+          ?.findDecisionByCheckpointId?.(checkpoint.research_checkpoint_id)
+          .catch(() => null);
+        if (decision) {
+          if (decision.decision === 'advance' && checkpoint.required_action_refs.length === 0) {
+            return 'done';
+          }
+          if (decision.decision === 'reject') {
+            return 'rejected';
+          }
+          return 'active';
+        }
+        if (
+          checkpoint.checkpoint_kind === 'gap_selection'
+          && Boolean(checkpoint.decision_authority_ref)
+          && checkpoint.required_action_refs.length === 0
+        ) {
+          return 'done';
+        }
+        return 'active';
+      };
+
       const evCheckpoint = checkpoints.find(
         (c) => c.checkpoint_kind === 'evidence_landscape' && c.current_checkpoint_key != null,
       );
-      if (evCheckpoint) {
+      const evCheckpointMatchesCurrentMap =
+        !currentMap
+        || !evCheckpoint
+        || evCheckpoint.target_ref?.ref_id === currentMap.evidence_map_id;
+      if (evCheckpoint && evCheckpointMatchesCurrentMap) {
         if (evCheckpoint.status === 'decided') {
-          setLeaf('ts_evidence_landscape_gate', 'done');
+          setLeaf(
+            'ts_evidence_landscape_gate',
+            await resolveDecidedCheckpointLeafStatus(evCheckpoint),
+          );
         } else if (evCheckpoint.status === 'pending') {
           setLeaf('ts_evidence_landscape_gate', 'waiting_human');
           activeGate = {
@@ -372,7 +408,7 @@ export class PaperWorkspaceProjectionService {
       );
       if (gapCheckpoint) {
         if (gapCheckpoint.status === 'decided') {
-          setLeaf('ts_gap_selection_gate', 'done');
+          setLeaf('ts_gap_selection_gate', await resolveDecidedCheckpointLeafStatus(gapCheckpoint));
         } else if (gapCheckpoint.status === 'pending') {
           setLeaf('ts_gap_selection_gate', 'waiting_human');
           const gapPacket = await this.deps.checkpointService
@@ -737,7 +773,7 @@ export class PaperWorkspaceProjectionService {
       if (qCheckpoint && qCheckpointMatchesAdoptedRun) {
         setLeaf('ts_n7_contract_materialize', 'done');
         if (qCheckpoint.status === 'decided') {
-          setLeaf('ts_n7_contract_gate', 'done');
+          setLeaf('ts_n7_contract_gate', await resolveDecidedCheckpointLeafStatus(qCheckpoint));
         } else if (
           qCheckpoint.status === 'pending'
           && !waitingRunsAmbiguous

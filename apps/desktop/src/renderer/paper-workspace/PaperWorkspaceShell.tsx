@@ -93,9 +93,13 @@ export function PaperWorkspaceShell({
   const [selectedDiff, setSelectedDiff] = useState<PaperWorkspaceMaterialDiffResponse | null>(null);
   const [loadingDiff, setLoadingDiff] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
+  const [listBannerError, setListBannerError] = useState<string | null>(null);
 
   // Composer state (drafts & in-flight/stopping flags strictly scoped per workspace+thread)
   const [composerDrafts, setComposerDrafts] = useState<Record<string, string>>({});
+  const [deliveryUnknownDrafts, setDeliveryUnknownDrafts] = useState<
+    Record<string, { text: string; priorMessageCount: number }>
+  >({});
   const [provider, setProvider] = useState<PaperWorkspaceProvider>('codex');
   const [autonomyMode, setAutonomyMode] = useState<PaperWorkspaceAutonomyMode>(
     desktopWriteReady ? 'stop_at_human_gates' : 'discuss_only',
@@ -120,12 +124,18 @@ export function PaperWorkspaceShell({
   selectedWorkspaceIdRef.current = selectedWorkspaceId;
   const selectedThreadIdRef = useRef<string | null>(selectedThreadId);
   selectedThreadIdRef.current = selectedThreadId;
+  const deliveryUnknownDraftsRef = useRef(deliveryUnknownDrafts);
+  deliveryUnknownDraftsRef.current = deliveryUnknownDrafts;
   const fetchGenerationRef = useRef(0);
   const lastAppliedSeqRef = useRef(0);
 
   const activeDraftKey =
     selectedWorkspaceId && selectedThreadId ? `${selectedWorkspaceId}:${selectedThreadId}` : '';
   const composerText = activeDraftKey ? (composerDrafts[activeDraftKey] ?? '') : '';
+  const activeDeliveryUnknownDraft = activeDraftKey
+    ? (deliveryUnknownDrafts[activeDraftKey] ?? null)
+    : null;
+  const visibleBannerError = bannerError ?? listBannerError;
   const updateComposerText = (next: string) => {
     if (!activeDraftKey) return;
     setComposerDrafts((prev) => ({ ...prev, [activeDraftKey]: next }));
@@ -143,7 +153,9 @@ export function PaperWorkspaceShell({
     try {
       const res = await paperWorkspaceApi.listWorkspaces(false);
       setWorkspaces(res.items);
-      setBannerError(null);
+      // R10-P2-3: Clear only list-loading errors on a successful sidebar refresh so turn/action
+      // errors remain visible until the user starts another action or switches workspace.
+      setListBannerError(null);
       const currentId = selectedWorkspaceIdRef.current;
       const stillPresent = currentId
         ? res.items.some((item) => item.workspace.id === currentId)
@@ -157,7 +169,7 @@ export function PaperWorkspaceShell({
         );
       }
     } catch (err) {
-      setBannerError(err instanceof Error ? err.message : String(err));
+      setListBannerError(err instanceof Error ? err.message : String(err));
     }
   }, []);
 
@@ -205,14 +217,38 @@ export function PaperWorkspaceShell({
           // R6-P2-6 & R7-P2-8: Reconcile local stopping/sending flags with snapshot state using the
           // exact composite workspaceId:threadId key so reopening a settled thread never leaves
           // the composer permanently stuck on "stopping".
+          const snapshotDraftKey = `${snap.workspace.id}:${snap.thread.id}`;
           if (!runIsActive) {
-            const snapshotDraftKey = `${snap.workspace.id}:${snap.thread.id}`;
             setStoppingByThread((prev) =>
               prev[snapshotDraftKey] ? { ...prev, [snapshotDraftKey]: false } : prev,
             );
             setSendingByThread((prev) =>
               prev[snapshotDraftKey] ? { ...prev, [snapshotDraftKey]: false } : prev,
             );
+          }
+          // R10-P2-2: Reconcile any delivery-unknown draft once the authoritative thread snapshot
+          // becomes reachable again — restore to the composer only if confirmed absent!
+          const pendingUnknown = deliveryUnknownDraftsRef.current[snapshotDraftKey];
+          if (pendingUnknown) {
+            const committed = snap.messages
+              .slice(pendingUnknown.priorMessageCount)
+              .some(
+                (msg) =>
+                  msg.role === 'user' && msg.content_markdown.trim() === pendingUnknown.text,
+              );
+            setDeliveryUnknownDrafts((prev) => {
+              if (!prev[snapshotDraftKey]) return prev;
+              const next = { ...prev };
+              delete next[snapshotDraftKey];
+              return next;
+            });
+            if (!committed) {
+              setComposerDrafts((prev) =>
+                prev[snapshotDraftKey]?.trim()
+                  ? prev
+                  : { ...prev, [snapshotDraftKey]: pendingUnknown.text },
+              );
+            }
           }
         } else {
           setSnapshot(null);
@@ -431,24 +467,31 @@ export function PaperWorkspaceShell({
       }
       await refreshWorkspaceList();
     } catch (err) {
-      // R9-P2-6: Reconcile against the persisted thread snapshot before restoring the draft so
-      // an already-committed user message (e.g. Codex failure or Stop after admission) is NEVER
-      // re-inserted as an unsent draft that would duplicate the turn.
-      let alreadyCommitted = false;
+      // R9-P2-6 & R10-P2-2: Reconcile against the persisted thread snapshot before restoring the
+      // draft. Never duplicate an already-committed message, AND if the follow-up snapshot lookup
+      // also fails (e.g. backend offline), preserve the text in a delivery-unknown state for
+      // verification once connectivity returns instead of losing the researcher's draft.
+      let deliveryState: 'committed' | 'not_committed' | 'unknown' = 'not_committed';
       try {
         const latestSnap = await paperWorkspaceApi.getThreadSnapshot(targetWsId, targetThId);
         const newMessages = latestSnap.messages.slice(priorMessageCount);
-        alreadyCommitted = newMessages.some(
+        deliveryState = newMessages.some(
           (msg) => msg.role === 'user' && msg.content_markdown.trim() === text,
-        );
+        )
+          ? 'committed'
+          : 'not_committed';
       } catch {
-        // Unable to confirm pre-admission failure against snapshot -> do not blindly duplicate
-        alreadyCommitted = true;
+        deliveryState = 'unknown';
       }
-      if (!alreadyCommitted) {
+      if (deliveryState === 'not_committed') {
         setComposerDrafts((prev) =>
           prev[submittedDraftKey]?.trim() ? prev : { ...prev, [submittedDraftKey]: text },
         );
+      } else if (deliveryState === 'unknown') {
+        setDeliveryUnknownDrafts((prev) => ({
+          ...prev,
+          [submittedDraftKey]: { text, priorMessageCount },
+        }));
       }
       if (
         selectedWorkspaceIdRef.current === targetWsId
@@ -689,9 +732,9 @@ export function PaperWorkspaceShell({
           </div>
         )}
 
-        {bannerError && (
+        {visibleBannerError && (
           <div className="pw-decision-callout danger" role="alert">
-            {bannerError}
+            {visibleBannerError}
           </div>
         )}
 
@@ -824,6 +867,40 @@ export function PaperWorkspaceShell({
             </div>
 
             <div className="pw-composer-dock">
+              {activeDeliveryUnknownDraft && (
+                <div className="pw-decision-callout" role="status">
+                  <div>
+                    上一条消息因连接中断暂时无法确认是否已送达，草稿已保留（请先核对服务端状态，确认未送达后会自动恢复到输入框）：
+                    「{activeDeliveryUnknownDraft.text.slice(0, 120)}
+                    {activeDeliveryUnknownDraft.text.length > 120 ? '…' : ''}」
+                  </div>
+                  <div className="pw-action-row">
+                    <button
+                      type="button"
+                      className="pw-btn primary"
+                      onClick={() =>
+                        void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId)
+                      }
+                    >
+                      重新核对并恢复草稿
+                    </button>
+                    <button
+                      type="button"
+                      className="pw-btn"
+                      onClick={() => {
+                        if (!activeDraftKey) return;
+                        setDeliveryUnknownDrafts((prev) => {
+                          const next = { ...prev };
+                          delete next[activeDraftKey];
+                          return next;
+                        });
+                      }}
+                    >
+                      放弃草稿
+                    </button>
+                  </div>
+                </div>
+              )}
               <div className="pw-composer-box">
                 <textarea
                   className="pw-composer-input"

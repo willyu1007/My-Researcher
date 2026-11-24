@@ -1,4 +1,5 @@
 import type { PaperWorkspaceRecord } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
+import { readUnprotectedFile } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import type { TopicSelectionResearchContinuationEffectClass } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
 import {
@@ -104,7 +105,13 @@ const DEFAULT_CODEX_SPEC = { execution_mode: 'codex_cli' as const, model_option_
 export interface PaperWorkspaceWorkflowOrchestratorDeps {
   workspaceRepo: PaperWorkspaceRepository;
   titleCardService: TitleCardManagementService;
-  literatureRepo?: Pick<LiteratureRepository, 'listSourcesByLiteratureId'>;
+  literatureRepo?: Pick<LiteratureRepository, 'listSourcesByLiteratureId'>
+    & Partial<
+      Pick<
+        LiteratureRepository,
+        'listFulltextDocumentsByLiteratureId' | 'listFulltextParagraphsByDocumentId'
+      >
+    >;
   searchResourceRepo: TopicSelectionSearchResourceRepository;
   searchResourceService: TopicSelectionSearchResourceService;
   evidenceMapRepo: TopicSelectionEvidenceMapRepository;
@@ -764,12 +771,20 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       };
     }
 
-    // Stop if evidence_landscape checkpoint is still waiting for human review
+    // Stop if evidence_landscape checkpoint is still pending or decided non-advancing (loopback/hold/reject)
     const evCheckpoint = await this.deps.checkpointRepo
       .findCurrentCheckpoint(titleCardId, 'evidence_landscape')
       .catch(() => null);
     if (evCheckpoint && evCheckpoint.status === 'pending') {
       return null;
+    }
+    if (evCheckpoint && evCheckpoint.status === 'decided' && evCheckpoint.research_checkpoint_id) {
+      const evDecision = await this.deps.checkpointRepo
+        .findDecisionByCheckpointId?.(evCheckpoint.research_checkpoint_id)
+        .catch(() => null);
+      if (evDecision && evDecision.decision !== 'advance') {
+        return null;
+      }
     }
 
     // 4g. Generate NeedCandidate batch after evidence_landscape human review advances
@@ -1012,7 +1027,9 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       );
       // R7-P2-4: Bind each basket literature record strictly to its OWN source records from
       // the snapshot (never sharing Paper A's literature_source refs onto Paper B).
+      const MAX_BOUND_PARAGRAPHS_PER_PAPER = 24;
       const perPaperSourceRefs = new Map<string, TopicSelectionFunctionalRef[]>();
+      const boundParagraphRefs: TopicSelectionFunctionalRef[] = [];
       for (const litRef of snapshot.literature_refs) {
         if (this.deps.literatureRepo) {
           const ownSources = await this.deps.literatureRepo
@@ -1021,7 +1038,74 @@ export class PaperWorkspaceWorkflowOrchestratorService {
           const matchedRefs = ownSources
             .map((source) => snapshotSourceRefById.get(source.id))
             .filter((ref): ref is TopicSelectionFunctionalRef => Boolean(ref));
-          perPaperSourceRefs.set(litRef.ref_id, matchedRefs);
+          const paperParagraphRefs: TopicSelectionFunctionalRef[] = [];
+          // R10-P1-1: Bind eligible, checksum-verified fulltext_paragraph refs through the native
+          // search-run contract so TopicSelectionV1aCodexContextService.extraction compiles real
+          // full-text paragraphs (not abstract-only units) for papers with processed PDFs.
+          // Extraction requires sourceRefs.length === 1 and unambiguous paragraph ref_ids.
+          if (
+            matchedRefs.length === 1
+            && this.deps.literatureRepo.listFulltextDocumentsByLiteratureId
+            && this.deps.literatureRepo.listFulltextParagraphsByDocumentId
+          ) {
+            const documents = await this.deps.literatureRepo
+              .listFulltextDocumentsByLiteratureId(litRef.ref_id)
+              .catch(() => []);
+            const docParagraphEntries = await Promise.all(
+              documents.map(async (document) => ({
+                document,
+                paragraphs: await this.deps.literatureRepo!
+                  .listFulltextParagraphsByDocumentId!(document.id)
+                  .catch(() => []),
+              })),
+            );
+            const refIdCounts = new Map<string, number>();
+            for (const { paragraphs } of docParagraphEntries) {
+              for (const p of paragraphs) {
+                refIdCounts.set(p.id, (refIdCounts.get(p.id) ?? 0) + 1);
+                if (p.paragraphId && p.paragraphId !== p.id) {
+                  refIdCounts.set(p.paragraphId, (refIdCounts.get(p.paragraphId) ?? 0) + 1);
+                }
+              }
+            }
+            const sortedDocs = [...docParagraphEntries].sort((a, b) =>
+              b.document.updatedAt.localeCompare(a.document.updatedAt),
+            );
+            for (const { document, paragraphs } of sortedDocs) {
+              if (!['READY', 'PARTIAL_READY'].includes(document.status)) continue;
+              const normalizedText =
+                document.normalizedText
+                ?? (document.normalizedTextPath
+                  ? await readUnprotectedFile(document.normalizedTextPath)
+                      .then((buf) => buf.toString('utf8'))
+                      .catch(() => null)
+                  : null);
+              if (!normalizedText?.trim() || document.normalizedTextChecksum !== sha256Text(normalizedText)) {
+                continue;
+              }
+              const normalizedWs = normalizedText.replace(/\s+/g, ' ');
+              const verifiedRefs: TopicSelectionFunctionalRef[] = [];
+              for (const paragraph of paragraphs) {
+                if (verifiedRefs.length >= MAX_BOUND_PARAGRAPHS_PER_PAPER) break;
+                const trimmed = paragraph.text.trim();
+                if (!trimmed || paragraph.checksum !== sha256Text(paragraph.text)) continue;
+                if (!normalizedWs.includes(paragraph.text.replace(/\s+/g, ' ').trim())) continue;
+                if ((refIdCounts.get(paragraph.id) ?? 0) !== 1) continue;
+                verifiedRefs.push({
+                  ref_type: 'fulltext_paragraph',
+                  ref_id: paragraph.id,
+                  title_card_id: titleCardId,
+                  version_id: null,
+                });
+              }
+              if (verifiedRefs.length > 0) {
+                paperParagraphRefs.push(...verifiedRefs);
+                break;
+              }
+            }
+          }
+          boundParagraphRefs.push(...paperParagraphRefs);
+          perPaperSourceRefs.set(litRef.ref_id, [...matchedRefs, ...paperParagraphRefs]);
         } else {
           perPaperSourceRefs.set(litRef.ref_id, []);
         }
@@ -1059,7 +1143,11 @@ export class PaperWorkspaceWorkflowOrchestratorService {
           duplicate_groups: 0,
           canonical_work_refs: snapshot.literature_refs,
         },
-        evidence_map_input_refs: [...snapshot.literature_refs, ...snapshot.content_source_refs],
+        evidence_map_input_refs: [
+          ...snapshot.literature_refs,
+          ...snapshot.content_source_refs,
+          ...boundParagraphRefs,
+        ],
         coverage_observations: rowIntents.map((intent) => ({
           coverage_row_intent_id: intent.coverage_row_intent_id,
           status: 'not_run' as const,

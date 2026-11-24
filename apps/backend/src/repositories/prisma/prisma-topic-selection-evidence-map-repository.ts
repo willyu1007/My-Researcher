@@ -81,6 +81,7 @@ function toEvidenceMapRecord(row: {
   artifactRefs: Prisma.JsonValue;
   predecessorEvidenceMapRef: Prisma.JsonValue | null;
   successorEvidenceMapRef: Prisma.JsonValue | null;
+  retiredByEvidenceMapId: string | null;
   materialEvidenceDeltaRef: Prisma.JsonValue | null;
   lineageRevision: number;
   createdBy: string;
@@ -112,6 +113,7 @@ function toEvidenceMapRecord(row: {
     artifact_refs: asArray<TopicSelectionFunctionalRef>(row.artifactRefs),
     predecessor_evidence_map_ref: asNullableFunctionalRef(row.predecessorEvidenceMapRef),
     successor_evidence_map_ref: asNullableFunctionalRef(row.successorEvidenceMapRef),
+    retired_by_evidence_map_id: row.retiredByEvidenceMapId,
     material_evidence_delta_ref: asNullableFunctionalRef(row.materialEvidenceDeltaRef),
     lineage_revision: row.lineageRevision,
     created_by: row.createdBy as TopicSelectionEvidenceMapRecord['created_by'],

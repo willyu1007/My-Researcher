@@ -284,24 +284,69 @@ interface CodexOperatorTurnOutput {
 const GUARDED_CONTEXT_MAX_BYTES = 24 * 1024;
 const GUARDED_WORKSPACE_LIST_LIMIT = 40;
 const GUARDED_CONTEXT_MAX_ROUNDS = 3;
-const FORBIDDEN_CONTEXT_SEGMENTS = new Set(['.git', 'node_modules', 'runtime', '.renderer-snapshots']);
+// R10-P1-3: Exclude secret stores, environment directories, runtime state, and credential files
+// across both paper_workspace and product_repo scopes, and restrict product_repo reads to an
+// explicit allowlist of approved source and documentation paths.
+const FORBIDDEN_CONTEXT_SEGMENTS = new Set([
+  '.git',
+  'node_modules',
+  'runtime',
+  '.renderer-snapshots',
+  'env',
+  '.secrets-store',
+  '.secrets',
+  'secrets',
+  '.aws',
+  '.ssh',
+  '.gnupg',
+  '.codex',
+]);
 const FORBIDDEN_CONTEXT_FILE_PATTERNS = [
   /^\.env(?:\..+)?$/i,
   /^desktop-privileged\..+\.token$/i,
   /^\..+\.identities\.json$/i,
   /^path-reservations\.(?:json|lock)$/i,
+  /\.(?:pem|key|p12|pfx|jks|secret|secrets)$/i,
+  /^(?:\.npmrc|\.netrc|\.pypirc|id_rsa(?:\..+)?|id_ed25519(?:\..+)?|credentials(?:\..+)?|secrets(?:\..+)?)$/i,
 ];
+const ALLOWED_PRODUCT_REPO_ROOT_DIRS = new Set([
+  'apps',
+  'packages',
+  'docs',
+  'ui',
+  'prisma',
+  'dev-docs',
+]);
+const ALLOWED_PRODUCT_REPO_ROOT_FILES = new Set([
+  'AGENTS.md',
+  'README.md',
+  'package.json',
+]);
 
 function isForbiddenContextRelPath(relPath: string): boolean {
   const segments = relPath.split('/').filter(Boolean);
   if (segments.length === 0) return true;
   for (const seg of segments) {
-    if (seg === '.' || seg === '..' || FORBIDDEN_CONTEXT_SEGMENTS.has(seg)) {
+    if (
+      seg === '.'
+      || seg === '..'
+      || FORBIDDEN_CONTEXT_SEGMENTS.has(seg)
+      || seg.toLowerCase().includes('secret')
+    ) {
       return true;
     }
   }
   const base = segments[segments.length - 1]!;
   return FORBIDDEN_CONTEXT_FILE_PATTERNS.some((re) => re.test(base));
+}
+
+function isAllowedProductRepoRelPath(relPath: string): boolean {
+  const segments = relPath.split('/').filter(Boolean);
+  if (segments.length === 0) return false;
+  if (segments.length === 1) {
+    return ALLOWED_PRODUCT_REPO_ROOT_FILES.has(segments[0]!);
+  }
+  return ALLOWED_PRODUCT_REPO_ROOT_DIRS.has(segments[0]!);
 }
 
 async function listGuardedWorkspaceFiles(workspaceDir: string): Promise<string[]> {
@@ -344,7 +389,13 @@ export async function readGuardedOperatorContextFile(
   roots: { workspaceDir: string; productRepoRoot: string },
 ): Promise<{ ok: true; scope: 'paper_workspace' | 'product_repo'; rel_path: string; content: string; truncated: boolean } | { ok: false; reason: string }> {
   const normalized = path.posix.normalize(rawRelPath.replace(/\\/g, '/')).replace(/^\/+/, '');
-  if (!normalized || normalized.startsWith('..') || path.isAbsolute(rawRelPath) || isForbiddenContextRelPath(normalized)) {
+  if (
+    !normalized
+    || normalized.startsWith('..')
+    || path.isAbsolute(rawRelPath)
+    || isForbiddenContextRelPath(normalized)
+    || (scope === 'product_repo' && !isAllowedProductRepoRelPath(normalized))
+  ) {
     return { ok: false, reason: `Path "${rawRelPath}" is outside the allowed read-only scope.` };
   }
   const baseRoot = path.resolve(scope === 'paper_workspace' ? roots.workspaceDir : roots.productRepoRoot);
