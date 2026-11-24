@@ -192,6 +192,10 @@
     "topic-selection.evidence-convergence.runtime-role": {
       "version": "v2",
       "system": "prompts/evidence-convergence/system.md"
+    },
+    "paper-workspace-operator-turn": {
+      "version": "v1",
+      "system": "prompts/paper-workspace-operator/system.md"
     }
   }
 }

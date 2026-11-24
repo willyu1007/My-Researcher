@@ -752,6 +752,41 @@ export class InMemoryPaperWorkspaceRepository implements PaperWorkspaceRepositor
     return clone(updated);
   }
 
+  async claimProposalAndCreateCommandLedger(input: {
+    proposal_id: string;
+    workspace_id: string;
+    command: CreateCommandLedgerInput;
+    now: string;
+  }): Promise<{
+    proposal: PaperWorkspacePendingProposalRecord;
+    command: PaperWorkspaceCommandLedgerRecord;
+  }> {
+    const current = this.proposals.get(input.proposal_id);
+    if (!current || current.workspace_id !== input.workspace_id) {
+      throw new AppError(404, 'NOT_FOUND', `Pending proposal "${input.proposal_id}" not found.`);
+    }
+    if (current.status !== 'pending') {
+      throw new AppError(
+        409,
+        'PROPOSAL_NOT_PENDING',
+        `Proposal "${input.proposal_id}" expected status "pending", found "${current.status}".`,
+      );
+    }
+    // Check workspace command mutex & idempotency BEFORE mutating proposal state
+    const command = await this.createCommandLedger(input.command);
+    const updatedProposal: PaperWorkspacePendingProposalRecord = {
+      ...current,
+      status: 'consumed',
+      consumed_at: input.now,
+      updated_at: input.now,
+    };
+    this.proposals.set(input.proposal_id, updatedProposal);
+    return {
+      proposal: clone(updatedProposal),
+      command,
+    };
+  }
+
   async createMessage(input: CreateMessageInput): Promise<PaperWorkspaceMessageRecord> {
     if (!this.threads.has(input.thread_id)) {
       throw new AppError(404, 'NOT_FOUND', `Thread "${input.thread_id}" not found.`);
@@ -834,11 +869,15 @@ export class InMemoryPaperWorkspaceRepository implements PaperWorkspaceRepositor
           now: input.now,
         });
       }
-      if (mat.thread_status !== undefined) {
-        thread.thread_status = mat.thread_status;
-      }
-      if (mat.clear_active_run) {
-        thread.active_operator_run_id = null;
+      const ownerRunId = mat.run_id ?? input.operator_run_id ?? null;
+      const ownsActiveSlot = !ownerRunId || thread.active_operator_run_id === ownerRunId;
+      if (ownsActiveSlot) {
+        if (mat.thread_status !== undefined) {
+          thread.thread_status = mat.thread_status;
+        }
+        if (mat.clear_active_run) {
+          thread.active_operator_run_id = null;
+        }
       }
       thread.materialized_snapshot_seq = nextSeq;
     }

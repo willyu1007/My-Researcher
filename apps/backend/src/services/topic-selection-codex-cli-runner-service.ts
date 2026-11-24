@@ -104,6 +104,8 @@ export interface TopicSelectionCodexCliRunInput {
   mcp_servers?: readonly TopicSelectionCodexCliMcpServer[];
   /** Selects the configured effort; absent means `standard`. */
   reasoning_tier?: TopicSelectionCodexCliReasoningTier;
+  /** Optional caller abort signal that sends `turn/interrupt` to the live App Server turn. */
+  signal?: AbortSignal;
 }
 
 /** The slice of the App Server client the runner drives; injected so unit tests run without Codex. */
@@ -378,7 +380,7 @@ export class TopicSelectionCodexCliRunnerService {
         input: [{ type: 'text', text: input.prompt, text_elements: [] }],
         outputSchema: input.output_schema as v2.TurnStartParams['outputSchema'],
         effort: this.effortFor(input),
-      }, { timeout_ms: this.config.timeout_ms ?? DEFAULT_TIMEOUT_MS });
+      }, { timeout_ms: this.config.timeout_ms ?? DEFAULT_TIMEOUT_MS, signal: input.signal });
       collected = turn;
       // Account state after the attempt, as evidence beside the usage; never a reason to fail.
       const rateLimits = await session.request('account/rateLimits/read', undefined).catch(() => null);
@@ -407,6 +409,9 @@ export class TopicSelectionCodexCliRunnerService {
     } catch (error) {
       if (error instanceof CodexAppServerTurnAbortedError) {
         collected = error.partial;
+        if (error.reason === 'cancelled') {
+          return failure('CODEX_CLI_TURN_FAILED', 'The codex_cli turn was interrupted by caller.');
+        }
         return error.reason === 'timeout'
           ? failure('CODEX_CLI_TIMEOUT', 'The codex_cli invocation timed out.')
           : failure('CODEX_CLI_EXIT_FAILURE', `The codex app-server died during the invocation: ${error.message}`);

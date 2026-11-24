@@ -702,6 +702,13 @@ ipcMain.handle('desktop:select-and-parse-literature-import', async (event) => {
   }
   const filePath = result.filePaths[0];
   const token = await readPairingToken();
+  if (!token) {
+    return {
+      canceled: false,
+      file_path: filePath,
+      error: '桌面配对令牌缺失，请确认本地后端已启动并重新打开窗口。',
+    };
+  }
   try {
     const res = await loopbackHttpRequest({
       method: 'POST',
@@ -791,6 +798,18 @@ ipcMain.handle(
     const needsTurnToken =
       method === 'POST' && workspaceTurnPathPatterns.some((pattern) => pattern.test(cleanPath));
     const token = needsTurnToken ? await readPairingToken() : null;
+    if (needsTurnToken && !token) {
+      return {
+        ok: false,
+        status: 403,
+        payload: {
+          error: {
+            code: 'INVALID_DESKTOP_PAIRING_TOKEN',
+            message: 'Desktop pairing token file is missing; refusing to send unauthenticated desktop turn.',
+          },
+        },
+      };
+    }
 
     try {
       const res = await loopbackHttpRequest({
@@ -836,6 +855,18 @@ ipcMain.handle(
       };
     }
     const token = await readPairingToken();
+    if (!token) {
+      return {
+        ok: false,
+        status: 403,
+        payload: {
+          error: {
+            code: 'INVALID_DESKTOP_PAIRING_TOKEN',
+            message: 'Desktop pairing token file is missing; refusing privileged workspace request.',
+          },
+        },
+      };
+    }
     try {
       const res = await loopbackHttpRequest({
         method: 'POST',

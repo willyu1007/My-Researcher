@@ -191,7 +191,8 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
 
     const scriptedCodexRunner: CodexWorkspaceCliRunner = {
       async run(input) {
-        const writeMatch = input.prompt.match(/起草\s+([A-Za-z0-9_./-]+\.md)/);
+        const latestUserPart = input.prompt.split('Current user message:').pop() ?? input.prompt;
+        const writeMatch = latestUserPart.match(/起草\s+([A-Za-z0-9_./-]+\.md)/);
         const relPath = writeMatch ? writeMatch[1] : null;
         return {
           status: 'succeeded',
@@ -737,6 +738,356 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     assert.equal(prep.ready, true);
     if (prep.ready) {
       assert.equal(prep.sourceAssetId, secondAsset.id);
+    }
+  });
+
+  it('Round-2 Batch R2-A/B hardening: workflow_advance bootstrap & drift, history forwarding, run ownership, N7 asset block, symlink rejection, bad pairing token, Last-Event-ID, and legacy import metadata', async () => {
+    const root = await makeTempDir('t158-r2-ab-');
+    const wsDir = path.join(root, 'paper-r2');
+    const externalDir = path.join(root, 'external-secret');
+    await fs.mkdir(wsDir, { recursive: true });
+    await fs.mkdir(externalDir, { recursive: true });
+    await fs.symlink(externalDir, path.join(wsDir, 'escape-link'));
+
+    const capturedPrompts: string[] = [];
+    const runner: CodexWorkspaceCliRunner = {
+      async run(input) {
+        capturedPrompts.push(input.prompt);
+        const latestUser = input.prompt.split('Current user message:').pop() ?? input.prompt;
+        if (latestUser.includes('推进工作流')) {
+          return {
+            status: 'succeeded',
+            runner_version: 'codex-test-r2',
+            codex_home: '/tmp/test-codex-home',
+            thread_id: 'codex_r2_thread_1',
+            final_message: JSON.stringify({
+              assistant_markdown: '已准备推进当前研究阶段，请确认执行。',
+              proposed_action: {
+                kind: 'workflow_advance',
+                summary: '初始化当前论文的选题种子',
+                rel_path: null,
+                content: null,
+                workflow_run_id: null,
+                retry_node_id: null,
+              },
+            }),
+            usage: null,
+            tool_calls: [],
+            trace_events: [],
+          };
+        }
+        if (latestUser.includes('写逃逸文件')) {
+          return {
+            status: 'succeeded',
+            runner_version: 'codex-test-r2',
+            codex_home: '/tmp/test-codex-home',
+            thread_id: 'codex_r2_thread_1',
+            final_message: JSON.stringify({
+              assistant_markdown: '尝试写入 symlink 路径。',
+              proposed_action: {
+                kind: 'workspace_write',
+                summary: '写入逃逸文件',
+                rel_path: 'escape-link/pwn.md',
+                content: 'should never land outside workspace',
+                workflow_run_id: null,
+                retry_node_id: null,
+              },
+            }),
+            usage: null,
+            tool_calls: [],
+            trace_events: [],
+          };
+        }
+        return {
+          status: 'succeeded',
+          runner_version: 'codex-test-r2',
+          codex_home: '/tmp/test-codex-home',
+          thread_id: 'codex_r2_thread_1',
+          final_message: JSON.stringify({
+            assistant_markdown: '收到，已记录上下文。',
+            proposed_action: {
+              kind: 'none',
+              summary: '',
+              rel_path: null,
+              content: null,
+              workflow_run_id: null,
+              retry_node_id: null,
+            },
+          }),
+          usage: null,
+          tool_calls: [],
+          trace_events: [],
+        };
+      },
+    };
+
+    const dataRoot = path.join(root, 'data-root');
+    const repoRoot = path.join(root, 'repo-root');
+    await fs.mkdir(repoRoot, { recursive: true });
+    const authManager = new DesktopPrivilegedAuthManager({
+      repoRoot,
+      env: { ...process.env, PAPER_ENGINEER_LOCAL_DATA_ROOT: dataRoot },
+    });
+    await authManager.publishForListener('127.0.0.1', 3000);
+
+    const app = buildApp({
+      backgroundWorkEnabled: false,
+      loopbackSecurityGuardEnabled: true,
+      loopbackBoundPort: 3000,
+      devServerPort: 5173,
+      privilegedAuthManager: authManager,
+      paperWorkspaceOperatorAdapter: new CodexWorkspaceOperatorAdapter({
+        codexCliRunner: runner,
+      }),
+    });
+    const desktopHeaders = {
+      host: '127.0.0.1:3000',
+      [DESKTOP_PRIVILEGED_TOKEN_HEADER]: authManager.getToken(),
+    };
+
+    try {
+      const createRes = await app.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        headers: desktopHeaders,
+        payload: {
+          display_title: 'R2 回归验证论文',
+          workspace_dir: wsDir,
+          brief: '验证可信工作流推进与安全边界。',
+        },
+      });
+      assert.equal(createRes.statusCode, 201, createRes.body);
+      const { workspace, thread } = createRes.json();
+
+      // 1. R2-P2-4: Supplied but invalid pairing token returns 403 INVALID_DESKTOP_PAIRING_TOKEN
+      const badTokenRes = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
+        headers: {
+          host: '127.0.0.1:3000',
+          origin: 'http://127.0.0.1:5173',
+          'sec-fetch-site': 'same-origin',
+          [DESKTOP_PRIVILEGED_TOKEN_HEADER]: 'totally-wrong-token',
+        },
+        payload: { content_markdown: 'should reject bad token' },
+      });
+      assert.equal(badTokenRes.statusCode, 403);
+      assert.equal(badTokenRes.json().error.code, 'INVALID_DESKTOP_PAIRING_TOKEN');
+
+      // 2. R2-P1-3 + R2-P1-5: workflow_advance proposal separates summary from command_request and bootstraps TopicSeed on brand-new paper
+      const advanceTurn = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
+        headers: desktopHeaders,
+        payload: { content_markdown: '请推进工作流，记住暗号 alpha-99', autonomy_mode: 'stop_at_human_gates' },
+      });
+      assert.equal(advanceTurn.statusCode, 201, advanceTurn.body);
+      const advanceProposalId = advanceTurn.json().pending_proposal_id as string;
+      assert.ok(advanceProposalId);
+
+      const approveAdvance = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/proposals/${advanceProposalId}/approve`,
+        headers: desktopHeaders,
+        payload: {},
+      });
+      assert.equal(approveAdvance.statusCode, 200, approveAdvance.body);
+      assert.equal(approveAdvance.json().proposal.status, 'consumed');
+      assert.equal(approveAdvance.json().command.claim_status, 'completed');
+      assert.equal(approveAdvance.json().command.receipt_ref.mode, 'bootstrap_v1a_seed');
+      assert.ok(approveAdvance.json().command.receipt_ref.topic_seed_id);
+
+      // 3. R2-P1-6: Follow-up turn forwards prior conversation history to Codex CLI
+      const followUpTurn = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
+        headers: desktopHeaders,
+        payload: { content_markdown: '刚才说的暗号是什么？', autonomy_mode: 'stop_at_human_gates' },
+      });
+      assert.equal(followUpTurn.statusCode, 201, followUpTurn.body);
+      assert.ok(capturedPrompts.length >= 2);
+      assert.ok(capturedPrompts[1]!.includes('alpha-99'), 'Expected prior conversation history in follow-up Codex prompt');
+
+      // 4. R2-P2-1: Symlinked parent directory rejected before writing outside workspace
+      const escapeTurn = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/turns`,
+        headers: desktopHeaders,
+        payload: { content_markdown: '写逃逸文件', autonomy_mode: 'stop_at_human_gates' },
+      });
+      assert.equal(escapeTurn.statusCode, 201, escapeTurn.body);
+      const escapeProposalId = escapeTurn.json().pending_proposal_id as string;
+      assert.ok(escapeProposalId);
+      const approveEscape = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/${workspace.id}/proposals/${escapeProposalId}/approve`,
+        headers: desktopHeaders,
+        payload: {},
+      });
+      assert.equal(approveEscape.statusCode, 403, approveEscape.body);
+      const escapedExists = await fs
+        .access(path.join(externalDir, 'pwn.md'))
+        .then(() => true)
+        .catch(() => false);
+      assert.equal(escapedExists, false);
+
+      // 5. R2-P2-6: SSE endpoint honors Last-Event-ID header and skips already-delivered sequences
+      const allSse = await app.inject({
+        method: 'GET',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/events?after_seq=0&once=1`,
+        headers: { host: '127.0.0.1:3000' },
+      });
+      assert.equal(allSse.statusCode, 200);
+      const ids = [...allSse.body.matchAll(/^id:\s*(\d+)/gm)].map((m) => Number(m[1]));
+      assert.ok(ids.length >= 2);
+      const lastId = ids[ids.length - 1]!;
+      const resumedSse = await app.inject({
+        method: 'GET',
+        url: `/paper-workspaces/${workspace.id}/threads/${thread.id}/events?once=1`,
+        headers: {
+          host: '127.0.0.1:3000',
+          'last-event-id': String(lastId),
+        },
+      });
+      assert.equal(resumedSse.statusCode, 200);
+      const resumedIds = [...resumedSse.body.matchAll(/^id:\s*(\d+)/gm)].map((m) => Number(m[1]));
+      assert.deepEqual(resumedIds, []);
+
+      // 6. R2-P2-10: Legacy bibliography fields preserved in guarded local import parser
+      const jsonFile = path.join(root, 'legacy-bib.json');
+      await fs.writeFile(
+        jsonFile,
+        JSON.stringify([
+          {
+            provider: 'semantic_scholar',
+            external_id: 's2-abc-123',
+            title: 'Legacy Metadata Preservation Study',
+            authors: 'Alice Wang; Bob Chen',
+            year: '2024',
+            doi: '10.1145/1234567',
+            source_url: 'https://example.org/paper/s2-abc-123',
+            rights_class: 'OA',
+            tags: ['rag', 'verification'],
+          },
+        ]),
+        'utf8',
+      );
+      const importRes = await app.inject({
+        method: 'POST',
+        url: '/paper-workspaces/literature-intake/parse-import-file',
+        headers: desktopHeaders,
+        payload: { file_path: jsonFile },
+      });
+      assert.equal(importRes.statusCode, 200, importRes.body);
+      const parsedItem = importRes.json().items[0];
+      assert.equal(parsedItem.provider, 'semantic_scholar');
+      assert.equal(parsedItem.external_id, 's2-abc-123');
+      assert.equal(parsedItem.year, 2024);
+      assert.deepEqual(parsedItem.authors, ['Alice Wang', 'Bob Chen']);
+      assert.equal(parsedItem.source_url, 'https://example.org/paper/s2-abc-123');
+      assert.equal(parsedItem.rights_class, 'OA');
+      assert.deepEqual(parsedItem.tags, ['rag', 'verification']);
+
+      // 7. R2-P1-9: Quick Add local_path content-asset registration rejects N7-protected files with 403
+      const prevJournalEnv = process.env.N7_MANAGED_ACCESS_JOURNAL;
+      const n7Journal = path.join(root, 'n7-block-journal.jsonl');
+      const protectedPdf = path.join(root, 'heldout-secret.pdf');
+      await fs.writeFile(protectedPdf, '%PDF-1.4 heldout secret', 'utf8');
+      await registerN7ProtectedIdentity(protectedPdf, { journalPath: n7Journal });
+      process.env.N7_MANAGED_ACCESS_JOURNAL = n7Journal;
+      try {
+        const importLitRes = await app.inject({
+          method: 'POST',
+          url: '/literature/collections/import',
+          headers: desktopHeaders,
+          payload: {
+            items: [
+              {
+                provider: 'manual',
+                external_id: 'manual-n7-test',
+                title: 'N7 Asset Protection Target',
+                authors: ['Tester'],
+                year: 2025,
+                source_url: 'https://example.org/n7-test',
+                rights_class: 'OA',
+              },
+            ],
+            skip_auto_advance: true,
+          },
+        });
+        assert.equal(importLitRes.statusCode, 200, importLitRes.body);
+        const litId = importLitRes.json().results[0].literature_id as string;
+        const assetRes = await app.inject({
+          method: 'POST',
+          url: `/literature/${litId}/content-assets`,
+          headers: desktopHeaders,
+          payload: {
+            asset_kind: 'raw_fulltext',
+            source_kind: 'local_path',
+            local_path: protectedPdf,
+            rights_class: 'OA',
+          },
+        });
+        assert.equal(assetRes.statusCode, 403, assetRes.body);
+        assert.equal(assetRes.json().error.code, 'N7_PROTECTED_PATH_ACCESS_DENIED');
+      } finally {
+        if (prevJournalEnv === undefined) {
+          delete process.env.N7_MANAGED_ACCESS_JOURNAL;
+        } else {
+          process.env.N7_MANAGED_ACCESS_JOURNAL = prevJournalEnv;
+        }
+      }
+
+      // 8. R2-P1-8: Late turn_cancelled from superseded run does NOT clear replacement active run slot
+      const memRepo = new InMemoryPaperWorkspaceRepository();
+      const now = new Date().toISOString();
+      await memRepo.createWorkspace({
+        id: 'pw_slot_1',
+        display_title: 'Slot Ownership Test',
+        workspace_dir: path.join(root, 'slot-ws'),
+        shelf_status: 'active',
+        lineage_kind: 'topic_card',
+        title_card_id: null,
+        literature_topic_id: null,
+        accepted_bridge_id: null,
+        paper_project_id: null,
+        implementation_project_id: null,
+        adopted_waiting_workflow_run_id: null,
+        default_provider: 'codex',
+        default_autonomy_mode: 'stop_at_human_gates',
+        last_active_thread_id: null,
+        now,
+      });
+      await memRepo.createThread({
+        id: 'thr_slot_1',
+        workspace_id: 'pw_slot_1',
+        title: 'Main',
+        provider: 'codex',
+        autonomy_mode: 'stop_at_human_gates',
+        now,
+      });
+      await memRepo.updateThread('thr_slot_1', {
+        thread_status: 'running',
+        active_operator_run_id: 'run_new',
+        now,
+      });
+      await memRepo.appendThreadEvent({
+        thread_id: 'thr_slot_1',
+        operator_run_id: 'run_old',
+        event_type: 'turn_cancelled',
+        payload: { run_id: 'run_old' },
+        materialize: {
+          run_id: 'run_old',
+          thread_status: 'idle',
+          clear_active_run: true,
+        },
+        now,
+      });
+      const afterLateCancel = await memRepo.findThreadById('thr_slot_1');
+      assert.equal(afterLateCancel?.thread_status, 'running');
+      assert.equal(afterLateCancel?.active_operator_run_id, 'run_new');
+    } finally {
+      await app.close();
     }
   });
 });

@@ -129,6 +129,26 @@ function reasonCode(error: unknown): string {
 export class N7OfflineAccessService {
   constructor(private readonly journal: string, private readonly authority: Authority) {}
 
+  /**
+   * Reserves every configured N7 protocol target path and inode identity in the journal's
+   * sibling identity registry before any access occurs. Fails closed if registration fails.
+   */
+  async registerProtocolTargets(protocol: N7OfflineProtocol): Promise<void> {
+    const targetPaths = new Set<string>();
+    const actionBuckets = protocol.targets ?? {};
+    for (const entries of Object.values(actionBuckets)) {
+      if (!Array.isArray(entries)) continue;
+      for (const entry of entries) {
+        if (entry && typeof entry.path === 'string' && entry.path.trim().length > 0) {
+          targetPaths.add(entry.path.trim());
+        }
+      }
+    }
+    for (const targetPath of targetPaths) {
+      await registerN7ProtectedIdentity(targetPath, { journalPath: this.journal });
+    }
+  }
+
   async offlineMeasurement(protocol: N7OfflineProtocol, mode: ReviewMode) {
     const result = await this.reviewAction(protocol, 'offline_measurement', mode);
     return { released: result.bytes !== null, bytes: result.bytes, receipts: result.receipts,
@@ -195,6 +215,7 @@ export class N7OfflineAccessService {
     const lock = join(dirname(this.journal), `.${basename(this.journal)}.lock`);
     await mkdir(lock, { mode: 0o700 });
     try {
+      await this.registerProtocolTargets(protocol);
       // Provisioning the ledger is explicit. An absent or malformed history cannot mean no access.
       const history = await readManagedHistory(this.journal);
       const confirmed = await this.authority.resolve(protocol.preparation_id, protocol.protocol_id, hash);
@@ -413,9 +434,7 @@ export class N7OfflineAccessService {
     for (const event of events) {
       if (event.target && !seenTargets.has(event.target)) {
         seenTargets.add(event.target);
-        await registerN7ProtectedIdentity(event.target, { journalPath: this.journal }).catch(
-          () => {},
-        );
+        await registerN7ProtectedIdentity(event.target, { journalPath: this.journal });
       }
     }
   }

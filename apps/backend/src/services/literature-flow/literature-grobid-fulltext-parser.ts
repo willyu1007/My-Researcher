@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
 import path from 'node:path';
+import { readUnprotectedFile } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { XMLParser } from 'fast-xml-parser';
 import type {
   LiteratureContentAssetRecord,
@@ -112,7 +112,7 @@ export class LiteratureGrobidFulltextParser {
     }
 
     const body = new FormData();
-    const fileBuffer = await fs.readFile(sourceAsset.localPath);
+    const fileBuffer = await readUnprotectedFile(sourceAsset.localPath);
     const fileData = fileBuffer.buffer.slice(
       fileBuffer.byteOffset,
       fileBuffer.byteOffset + fileBuffer.byteLength,

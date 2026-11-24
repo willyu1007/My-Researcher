@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import EventEmitter from 'node:events';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import type {
   ApproveProposalRequest,
@@ -29,7 +30,9 @@ import type { PaperWorkspaceRepository } from '../repositories/paper-workspace-r
 import type { PaperWorkspaceProjectionService } from './paper-workspace-projection-service.js';
 import {
   OperatorAdapterRegistry,
+  type OperatorConversationTurnMessage,
   type OperatorProposedAction,
+  type ResolvedWorkflowAdvanceTarget,
   validateBrokerAdvanceRequest,
 } from './paper-workspace-operator-adapter.js';
 
@@ -63,6 +66,14 @@ export interface PaperWorkspaceBrokerDeps {
   dispatchWorkflowAdvance?: (
     input: WorkflowAdvanceDispatchInput,
   ) => Promise<Record<string, unknown>>;
+  resolveWorkflowAdvanceTarget?: (
+    workspace: {
+      id: string;
+      title_card_id: string | null;
+      adopted_waiting_workflow_run_id: string | null;
+    },
+    requestedRunId: string | null,
+  ) => Promise<ResolvedWorkflowAdvanceTarget | null>;
   rematerializeN7Checkpoint?: (titleCardId: string) => Promise<Record<string, unknown>>;
   reconcileNativeCodexClaim?: (
     claimArtifactId: string,
@@ -112,6 +123,7 @@ export class PaperWorkspaceBrokerService {
   private readonly adapterRegistry: OperatorAdapterRegistry;
   private readonly eventBus = new EventEmitter();
   private readonly runningTurns = new Map<string, AbortController>();
+  private readonly inFlightTurnSettlements = new Map<string, Promise<void>>();
 
   constructor(private readonly deps: PaperWorkspaceBrokerDeps) {
     this.now = deps.now ?? (() => new Date().toISOString());
@@ -262,20 +274,48 @@ export class PaperWorkspaceBrokerService {
 
     const abortController = new AbortController();
     this.runningTurns.set(runId, abortController);
+    let resolveSettlement: (() => void) | null = null;
+    const settlementPromise = new Promise<void>((resolve) => {
+      resolveSettlement = resolve;
+    });
+    this.inFlightTurnSettlements.set(runId, settlementPromise);
     const traceSteps: PaperWorkspaceOrchestratorTraceStep[] = [];
     let accumulatedText = '';
     let createdProposalId: string | null = null;
 
     try {
-      const projection = await this.deps.projectionService.projectWorkspace(workspace);
+      const [projection, threadMessages] = await Promise.all([
+        this.deps.projectionService.projectWorkspace(workspace),
+        this.deps.workspaceRepo.listMessagesByThread(threadId),
+      ]);
+      // Supply bounded prior conversation history (excluding the just-persisted current user message)
+      const MAX_HISTORY_MESSAGES = 20;
+      const MAX_HISTORY_CHARS = 12_000;
+      const priorMessages = threadMessages.filter((m) => m.id !== userMessageId);
+      const boundedHistory: OperatorConversationTurnMessage[] = [];
+      let totalChars = 0;
+      for (let i = priorMessages.length - 1; i >= 0 && boundedHistory.length < MAX_HISTORY_MESSAGES; i -= 1) {
+        const msg = priorMessages[i]!;
+        const text = msg.content_markdown.slice(0, 2000);
+        if (totalChars + text.length > MAX_HISTORY_CHARS && boundedHistory.length > 0) {
+          break;
+        }
+        totalChars += text.length;
+        boundedHistory.unshift({ role: msg.role, content_markdown: text });
+      }
+
       const turnResult = await adapter.runTurn({
         run_id: runId,
         workspace,
         thread_id: threadId,
         user_message: content,
+        conversation_history: boundedHistory,
         autonomy_mode: effectiveMode,
         projection,
         signal: abortController.signal,
+        resolveWorkflowAdvanceTarget: this.deps.resolveWorkflowAdvanceTarget
+          ? (requestedRunId) => this.deps.resolveWorkflowAdvanceTarget!(workspace, requestedRunId)
+          : undefined,
         emitTrace: async (step) => {
           traceSteps.push(step);
           await this.emitAndPersistEvent({
@@ -313,7 +353,11 @@ export class PaperWorkspaceBrokerService {
             );
           }
           if (proposal.target_action_scope === 'topic_selection.advance_single_step') {
-            validateBrokerAdvanceRequest(proposal.payload);
+            const commandPayload =
+              proposal.payload.command_request !== undefined
+                ? proposal.payload.command_request
+                : proposal.payload;
+            validateBrokerAdvanceRequest(commandPayload);
           }
           const proposalId = `pwpp_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
           const saved = await this.deps.workspaceRepo.createPendingProposal({
@@ -418,28 +462,32 @@ export class PaperWorkspaceBrokerService {
       throw error;
     } finally {
       this.runningTurns.delete(runId);
+      this.inFlightTurnSettlements.delete(runId);
+      if (resolveSettlement) (resolveSettlement as () => void)();
     }
   }
 
   /**
    * Interrupts the active run on a thread.
    * Security invariant: a browser_fallback caller can NEVER interrupt a desktop_privileged run.
+   * Signals the live provider turn via AbortSignal (`turn/interrupt`) and waits briefly to
+   * distinguish confirmed stop from requested cancellation.
    */
   async interruptThread(
     workspaceId: string,
     threadId: string,
     context: { originChannel: PaperWorkspaceOriginChannel },
-  ): Promise<{ interrupted_run_id: string | null }> {
+  ): Promise<{ interrupted_run_id: string | null; stop_confirmed: boolean }> {
     const thread = await this.deps.workspaceRepo.findThreadById(threadId);
     if (!thread || thread.workspace_id !== workspaceId) {
       throw new AppError(404, 'NOT_FOUND', `Thread "${threadId}" not found in workspace.`);
     }
     if (!thread.active_operator_run_id) {
-      return { interrupted_run_id: null };
+      return { interrupted_run_id: null, stop_confirmed: true };
     }
     const run = await this.deps.workspaceRepo.findOperatorRunById(thread.active_operator_run_id);
     if (!run || run.run_status !== 'running') {
-      return { interrupted_run_id: null };
+      return { interrupted_run_id: null, stop_confirmed: true };
     }
 
     if (
@@ -454,18 +502,31 @@ export class PaperWorkspaceBrokerService {
     }
 
     const ctrl = this.runningTurns.get(run.id);
+    const settlement = this.inFlightTurnSettlements.get(run.id);
     if (ctrl && !ctrl.signal.aborted) {
       ctrl.abort(new Error('Interrupted via API'));
     }
     const adapter = this.adapterRegistry.getAdapter(run.provider);
     await adapter.interruptTurn(run.id);
 
+    let stopConfirmed = !settlement;
+    if (settlement) {
+      stopConfirmed = await Promise.race([
+        settlement.then(() => true),
+        new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 1500).unref()),
+      ]);
+    }
+
     const now = this.now();
     await this.emitAndPersistEvent({
       thread_id: threadId,
       operator_run_id: run.id,
       event_type: 'turn_interrupted',
-      payload: { interrupted_by: context.originChannel },
+      payload: {
+        interrupted_by: context.originChannel,
+        stop_confirmed: stopConfirmed,
+        cancellation_state: stopConfirmed ? 'confirmed_stopped' : 'cancel_requested',
+      },
       materialize: {
         run_id: run.id,
         run_status: 'cancelled',
@@ -475,7 +536,7 @@ export class PaperWorkspaceBrokerService {
       },
       now,
     });
-    return { interrupted_run_id: run.id };
+    return { interrupted_run_id: run.id, stop_confirmed: stopConfirmed };
   }
 
   async listProposals(workspaceId: string): Promise<PaperWorkspacePendingProposalRecord[]> {
@@ -565,8 +626,14 @@ export class PaperWorkspaceBrokerService {
     // Standard domain/workflow proposal: validate first, claim ledger BEFORE dispatch,
     // invoke native coordinator, and mark completed ONLY after receiving native result.
     if (proposal.command_class === 'workflow_continuing') {
-      const { summary: _ignoredSummary, ...advanceRaw } = proposal.payload;
-      const validated = validateBrokerAdvanceRequest(advanceRaw);
+      const commandPayload =
+        proposal.payload.command_request !== undefined
+          ? proposal.payload.command_request
+          : (() => {
+              const { summary: _ignoredSummary, ...rest } = proposal.payload;
+              return rest;
+            })();
+      const validated = validateBrokerAdvanceRequest(commandPayload);
       if (!this.deps.dispatchWorkflowAdvance) {
         throw new AppError(
           503,
@@ -579,24 +646,22 @@ export class PaperWorkspaceBrokerService {
       const requestHash = sha256Hex(JSON.stringify(validated));
       const commandId = `pwcl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
 
-      const consumed = await this.deps.workspaceRepo.updatePendingProposal(proposal.id, {
-        expected_current_status: 'pending',
-        status: 'consumed',
-        consumed_at: now,
-        now,
-      });
-
-      await this.deps.workspaceRepo.createCommandLedger({
-        id: commandId,
-        operator_run_id: proposal.operator_run_id,
+      const { proposal: consumed } = await this.deps.workspaceRepo.claimProposalAndCreateCommandLedger({
+        proposal_id: proposal.id,
         workspace_id: workspaceId,
-        thread_id: proposal.thread_id,
-        action_scope: proposal.target_action_scope,
-        target_source_hash: proposal.source_hash,
-        idempotency_key: `proposal:${proposal.id}`,
-        canonical_request: validated as unknown as Record<string, unknown>,
-        request_hash: requestHash,
-        claim_status: 'claimed',
+        command: {
+          id: commandId,
+          operator_run_id: proposal.operator_run_id,
+          workspace_id: workspaceId,
+          thread_id: proposal.thread_id,
+          action_scope: proposal.target_action_scope,
+          target_source_hash: proposal.source_hash,
+          idempotency_key: `proposal:${proposal.id}`,
+          canonical_request: validated as unknown as Record<string, unknown>,
+          request_hash: requestHash,
+          claim_status: 'claimed',
+          now,
+        },
         now,
       });
 
@@ -695,9 +760,44 @@ export class PaperWorkspaceBrokerService {
       typeof proposal.payload.before_sha256 === 'string' ? proposal.payload.before_sha256 : null;
 
     const rootDir = normalizeCanonicalDir(workspaceDir);
-    const absPath = path.resolve(rootDir, relPath);
-    if (path.relative(rootDir, absPath).startsWith('..')) {
+    let rootReal: string;
+    try {
+      rootReal = await fs.realpath(rootDir);
+    } catch {
+      rootReal = rootDir;
+    }
+    const absPath = path.resolve(rootReal, relPath);
+    const relFromRoot = path.relative(rootReal, absPath);
+    if (relFromRoot.startsWith('..') || path.isAbsolute(relFromRoot)) {
       throw new AppError(403, 'FORBIDDEN', 'Write target escapes workspace root.');
+    }
+
+    // Verify no symlinked parent directory escapes workspace root (including when target file does not yet exist)
+    const segments = relFromRoot.split(path.sep).filter(Boolean);
+    let walkPath = rootReal;
+    for (let i = 0; i < segments.length; i += 1) {
+      walkPath = path.join(walkPath, segments[i]!);
+      try {
+        const st = await fs.lstat(walkPath);
+        if (st.isSymbolicLink()) {
+          throw new AppError(
+            403,
+            'FORBIDDEN',
+            `Write destination "${relPath}" traverses a symlink component.`,
+          );
+        }
+        const realStep = await fs.realpath(walkPath);
+        const relStep = path.relative(rootReal, realStep);
+        if (relStep.startsWith('..') || path.isAbsolute(relStep)) {
+          throw new AppError(403, 'FORBIDDEN', 'Resolved write destination escapes workspace root.');
+        }
+      } catch (err) {
+        if (err instanceof AppError) throw err;
+        if (err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'ENOENT') {
+          break;
+        }
+        throw err;
+      }
     }
 
     const lockPath = path.join(resolveRuntimeDir(), `workspace-write.${workspaceId}.lock`);
@@ -736,26 +836,25 @@ export class PaperWorkspaceBrokerService {
 
       const now = this.now();
       const commandId = `pwcl_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-      const command = await this.deps.workspaceRepo.createCommandLedger({
-        id: commandId,
-        operator_run_id: proposal.operator_run_id,
-        workspace_id: workspaceId,
-        thread_id: proposal.thread_id,
-        action_scope: 'workspace.write_file',
-        target_source_hash: proposal.source_hash,
-        idempotency_key: `proposal:${proposal.id}`,
-        canonical_request: { rel_path: relPath, before_sha256: expectedBeforeSha },
-        request_hash: sha256Hex(nextContent),
-        claim_status: 'claimed',
-        now,
-      });
-
-      const consumed = await this.deps.workspaceRepo.updatePendingProposal(proposal.id, {
-        expected_current_status: 'pending',
-        status: 'consumed',
-        consumed_at: now,
-        now,
-      });
+      const { proposal: consumed, command } =
+        await this.deps.workspaceRepo.claimProposalAndCreateCommandLedger({
+          proposal_id: proposal.id,
+          workspace_id: workspaceId,
+          command: {
+            id: commandId,
+            operator_run_id: proposal.operator_run_id,
+            workspace_id: workspaceId,
+            thread_id: proposal.thread_id,
+            action_scope: 'workspace.write_file',
+            target_source_hash: proposal.source_hash,
+            idempotency_key: `proposal:${proposal.id}`,
+            canonical_request: { rel_path: relPath, before_sha256: expectedBeforeSha },
+            request_hash: sha256Hex(nextContent),
+            claim_status: 'claimed',
+            now,
+          },
+          now,
+        });
 
       try {
         await writeUnprotectedFileAtomically(absPath, nextContent);
@@ -943,8 +1042,9 @@ export class PaperWorkspaceBrokerService {
   }
 
   /**
-   * Privileged local literature import-file parser (BibTeX / RIS / JSON) invoked via Electron IPC.
-   * Reads strictly through the shared N7 unprotected single-handle guard.
+   * Privileged local literature import-file parser (BibTeX / RIS / JSON / CSV) invoked via Electron IPC.
+   * Reads strictly through the shared N7 unprotected single-handle guard while preserving
+   * legacy bibliography fields (external_id, provider, tags, rights_class, url, string years/authors).
    */
   async parseLocalLiteratureImportFile(filePath: string): Promise<{
     format: 'bibtex' | 'ris' | 'json' | 'csv';
@@ -954,7 +1054,12 @@ export class PaperWorkspaceBrokerService {
       year: number | null;
       doi?: string;
       arxiv_id?: string;
+      external_id?: string;
+      provider?: string;
+      tags?: string[];
+      rights_class?: string;
       source_url: string;
+      url?: string;
       abstract?: string;
     }>;
   }> {
@@ -971,6 +1076,52 @@ export class PaperWorkspaceBrokerService {
       throw new AppError(400, 'INVALID_PAYLOAD', `Unable to read import file: ${(err as Error).message}`);
     }
 
+    const parseYearValue = (raw: unknown): number | null => {
+      if (typeof raw === 'number' && Number.isInteger(raw) && raw >= 1900 && raw <= 2100) {
+        return raw;
+      }
+      if (typeof raw === 'string') {
+        const trimmed = raw.trim();
+        if (/^\d{4}$/.test(trimmed)) {
+          const parsed = Number(trimmed);
+          if (parsed >= 1900 && parsed <= 2100) return parsed;
+        }
+      }
+      return null;
+    };
+
+    const parseAuthorsValue = (raw: unknown): string[] => {
+      if (Array.isArray(raw)) {
+        return raw
+          .map((a) => (typeof a === 'string' ? a.trim() : ''))
+          .filter(Boolean);
+      }
+      if (typeof raw === 'string' && raw.trim().length > 0) {
+        return raw
+          .split(/\s+and\s+|[;；|]|,(?=\s*[A-Z\u4e00-\u9fff])/i)
+          .map((a) => a.trim())
+          .filter(Boolean);
+      }
+      return [];
+    };
+
+    const parseTagsValue = (raw: unknown): string[] | undefined => {
+      if (Array.isArray(raw)) {
+        const list = raw
+          .map((t) => (typeof t === 'string' ? t.trim() : ''))
+          .filter(Boolean);
+        return list.length > 0 ? list : undefined;
+      }
+      if (typeof raw === 'string' && raw.trim().length > 0) {
+        const list = raw
+          .split(/[,;；|]/)
+          .map((t) => t.trim())
+          .filter(Boolean);
+        return list.length > 0 ? list : undefined;
+      }
+      return undefined;
+    };
+
     const text = rawBytes.toString('utf8').trim();
     if (text.startsWith('[') || text.startsWith('{')) {
       const parsed = JSON.parse(text) as unknown;
@@ -982,26 +1133,50 @@ export class PaperWorkspaceBrokerService {
       const items = arr
         .filter((entry): entry is Record<string, unknown> => Boolean(entry && typeof entry === 'object'))
         .map((entry) => {
-          const doi = typeof entry.doi === 'string' ? entry.doi.trim() : undefined;
-          const arxiv = typeof entry.arxiv_id === 'string' ? entry.arxiv_id.trim() : undefined;
-          const url =
+          const doi = typeof entry.doi === 'string' && entry.doi.trim() ? entry.doi.trim() : undefined;
+          const arxiv =
+            typeof entry.arxiv_id === 'string' && entry.arxiv_id.trim()
+              ? entry.arxiv_id.trim()
+              : typeof entry.arxiv === 'string' && entry.arxiv.trim()
+                ? entry.arxiv.trim()
+                : undefined;
+          const external_id =
+            typeof entry.external_id === 'string' && entry.external_id.trim()
+              ? entry.external_id.trim()
+              : undefined;
+          const provider =
+            typeof entry.provider === 'string' && entry.provider.trim()
+              ? entry.provider.trim()
+              : undefined;
+          const rights_class =
+            typeof entry.rights_class === 'string' && entry.rights_class.trim()
+              ? entry.rights_class.trim()
+              : undefined;
+          const rawUrl =
             typeof entry.source_url === 'string' && entry.source_url.trim().length > 0
               ? entry.source_url.trim()
-              : doi
-                ? `https://doi.org/${doi}`
-                : arxiv
-                  ? `https://arxiv.org/abs/${arxiv}`
-                  : '';
+              : typeof entry.url === 'string' && entry.url.trim().length > 0
+                ? entry.url.trim()
+                : doi
+                  ? `https://doi.org/${doi}`
+                  : arxiv
+                    ? `https://arxiv.org/abs/${arxiv}`
+                    : '';
           return {
             title: typeof entry.title === 'string' ? entry.title.trim() : '',
-            authors: Array.isArray(entry.authors)
-              ? entry.authors.filter((a): a is string => typeof a === 'string' && a.trim().length > 0)
-              : [],
-            year: typeof entry.year === 'number' && Number.isInteger(entry.year) ? entry.year : null,
+            authors: parseAuthorsValue(entry.authors ?? entry.author),
+            year: parseYearValue(entry.year ?? entry.pub_year),
             doi,
             arxiv_id: arxiv,
-            source_url: url,
-            abstract: typeof entry.abstract === 'string' ? entry.abstract.trim() : undefined,
+            external_id,
+            provider,
+            tags: parseTagsValue(entry.tags ?? entry.keywords),
+            rights_class,
+            source_url: rawUrl,
+            url: rawUrl || undefined,
+            abstract: typeof entry.abstract === 'string' && entry.abstract.trim()
+              ? entry.abstract.trim()
+              : undefined,
           };
         })
         .filter((item) => item.title.length > 0);
@@ -1016,6 +1191,8 @@ export class PaperWorkspaceBrokerService {
           const authors = [...block.matchAll(/^(?:AU|A1)\s+-\s+(.+)$/gm)].map((m) => m[1].trim());
           const yearStr = block.match(/^(?:PY|Y1)\s+-\s+(\d{4})/m)?.[1];
           const doi = block.match(/^DO\s+-\s+(.+)$/m)?.[1]?.trim();
+          const external_id = block.match(/^ID\s+-\s+(.+)$/m)?.[1]?.trim();
+          const tags = [...block.matchAll(/^KW\s+-\s+(.+)$/gm)].map((m) => m[1].trim()).filter(Boolean);
           const url =
             block.match(/^UR\s+-\s+(.+)$/m)?.[1]?.trim()
             ?? (doi ? `https://doi.org/${doi}` : '');
@@ -1023,9 +1200,12 @@ export class PaperWorkspaceBrokerService {
           return {
             title,
             authors,
-            year: yearStr ? Number(yearStr) : null,
+            year: parseYearValue(yearStr),
             doi,
+            external_id,
+            tags: tags.length > 0 ? tags : undefined,
             source_url: url,
+            url: url || undefined,
             abstract,
           };
         })
@@ -1066,6 +1246,10 @@ export class PaperWorkspaceBrokerService {
         const yearIdx = idxOf('year', 'pub_year');
         const doiIdx = idxOf('doi');
         const arxivIdx = idxOf('arxiv_id', 'arxiv');
+        const externalIdIdx = idxOf('external_id', 'id');
+        const providerIdx = idxOf('provider');
+        const tagsIdx = idxOf('tags', 'keywords');
+        const rightsIdx = idxOf('rights_class');
         const urlIdx = idxOf('source_url', 'url');
         const abstractIdx = idxOf('abstract');
         const items = lines
@@ -1074,22 +1258,29 @@ export class PaperWorkspaceBrokerService {
             const cols = parseCsvRow(line);
             const title = titleIdx >= 0 ? (cols[titleIdx] ?? '').trim() : '';
             const authorsRaw = authorsIdx >= 0 ? (cols[authorsIdx] ?? '') : '';
-            const authors = authorsRaw
-              ? authorsRaw.split(/[;|]/).map((a) => a.trim()).filter(Boolean)
-              : [];
+            const authors = parseAuthorsValue(authorsRaw);
             const yearRaw = yearIdx >= 0 ? (cols[yearIdx] ?? '').trim() : '';
             const doi = doiIdx >= 0 && cols[doiIdx]?.trim() ? cols[doiIdx].trim() : undefined;
             const arxiv_id = arxivIdx >= 0 && cols[arxivIdx]?.trim() ? cols[arxivIdx].trim() : undefined;
+            const external_id = externalIdIdx >= 0 && cols[externalIdIdx]?.trim() ? cols[externalIdIdx].trim() : undefined;
+            const provider = providerIdx >= 0 && cols[providerIdx]?.trim() ? cols[providerIdx].trim() : undefined;
+            const tags = tagsIdx >= 0 ? parseTagsValue(cols[tagsIdx]) : undefined;
+            const rights_class = rightsIdx >= 0 && cols[rightsIdx]?.trim() ? cols[rightsIdx].trim() : undefined;
             const url =
               (urlIdx >= 0 ? cols[urlIdx]?.trim() : '')
               || (doi ? `https://doi.org/${doi}` : arxiv_id ? `https://arxiv.org/abs/${arxiv_id}` : '');
             return {
               title,
               authors,
-              year: /^\d{4}$/.test(yearRaw) ? Number(yearRaw) : null,
+              year: parseYearValue(yearRaw),
               doi,
               arxiv_id,
+              external_id,
+              provider,
+              tags,
+              rights_class,
               source_url: url,
+              url: url || undefined,
               abstract: abstractIdx >= 0 && cols[abstractIdx]?.trim() ? cols[abstractIdx].trim() : undefined,
             };
           })
@@ -1102,6 +1293,7 @@ export class PaperWorkspaceBrokerService {
     const entries = text.split(/@[A-Za-z]+\s*\{/).slice(1);
     const items = entries
       .map((chunk) => {
+        const citeKey = chunk.split(',')[0]?.trim();
         const readField = (field: string): string | undefined => {
           const re = new RegExp(`\\b${field}\\s*=\\s*(?:\\{([^{}]+)\\}|"([^"]+)"|(\\d{4}))`, 'i');
           const m = chunk.match(re);
@@ -1109,22 +1301,24 @@ export class PaperWorkspaceBrokerService {
         };
         const title = readField('title') ?? '';
         const authorRaw = readField('author') ?? '';
-        const authors = authorRaw
-          ? authorRaw.split(/\s+and\s+/i).map((a) => a.trim()).filter(Boolean)
-          : [];
+        const authors = parseAuthorsValue(authorRaw);
         const yearStr = readField('year');
         const doi = readField('doi');
         const eprint = readField('eprint');
+        const tags = parseTagsValue(readField('keywords') ?? readField('tags'));
         const url =
           readField('url')
           ?? (doi ? `https://doi.org/${doi}` : eprint ? `https://arxiv.org/abs/${eprint}` : '');
         return {
           title,
           authors,
-          year: yearStr && /^\d{4}$/.test(yearStr) ? Number(yearStr) : null,
+          year: parseYearValue(yearStr),
           doi,
           arxiv_id: eprint,
+          external_id: citeKey || undefined,
+          tags,
           source_url: url,
+          url: url || undefined,
           abstract: readField('abstract'),
         };
       })

@@ -41,6 +41,12 @@ export class InMemoryTopicSelectionSearchResourceRepository implements TopicSele
     return this.topicSeeds.get(topicSeedId) ?? null;
   }
 
+  async listTopicSeedsByTitleCardId(titleCardId: string): Promise<TopicSelectionTopicSeedRecord[]> {
+    return [...this.topicSeeds.values()]
+      .filter((record) => record.title_card_id === titleCardId)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at));
+  }
+
   async createLiteratureResourcePoolSnapshot(
     record: TopicSelectionLiteratureResourcePoolSnapshotRecord,
   ): Promise<TopicSelectionLiteratureResourcePoolSnapshotRecord> {

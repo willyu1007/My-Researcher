@@ -1038,6 +1038,105 @@ export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository 
     return mapPendingProposal(updated);
   }
 
+  async claimProposalAndCreateCommandLedger(input: {
+    proposal_id: string;
+    workspace_id: string;
+    command: CreateCommandLedgerInput;
+    now: string;
+  }): Promise<{
+    proposal: PaperWorkspacePendingProposalRecord;
+    command: PaperWorkspaceCommandLedgerRecord;
+  }> {
+    try {
+      const result = await this.fence(async (tx) => {
+        const consumedCount = await tx.paperWorkspacePendingProposal.updateMany({
+          where: {
+            id: input.proposal_id,
+            workspaceId: input.workspace_id,
+            status: 'pending',
+          },
+          data: {
+            status: 'consumed',
+            consumedAt: new Date(input.now),
+            updatedAt: new Date(input.now),
+          },
+        });
+        if (consumedCount.count === 0) {
+          const existing = await tx.paperWorkspacePendingProposal.findUnique({
+            where: { id: input.proposal_id },
+          });
+          if (!existing || existing.workspaceId !== input.workspace_id) {
+            throw new AppError(404, 'NOT_FOUND', `Pending proposal "${input.proposal_id}" not found.`);
+          }
+          throw new AppError(
+            409,
+            'PROPOSAL_NOT_PENDING',
+            `Proposal "${input.proposal_id}" expected status "pending", found "${existing.status}".`,
+          );
+        }
+
+        const cmd = input.command;
+        const createdCommand = await tx.paperWorkspaceCommandLedger.create({
+          data: {
+            id: cmd.id,
+            operatorRunId: cmd.operator_run_id,
+            workspaceId: cmd.workspace_id,
+            threadId: cmd.thread_id,
+            actionScope: cmd.action_scope,
+            targetSourceHash: cmd.target_source_hash,
+            idempotencyKey: cmd.idempotency_key,
+            canonicalRequestJson: toJsonInput(cmd.canonical_request),
+            requestHash: cmd.request_hash,
+            claimStatus: cmd.claim_status ?? 'claimed',
+            createdAt: new Date(cmd.now),
+            updatedAt: new Date(cmd.now),
+          },
+        });
+
+        const updatedProposal = await tx.paperWorkspacePendingProposal.findUniqueOrThrow({
+          where: { id: input.proposal_id },
+        });
+        return { proposal: updatedProposal, command: createdCommand };
+      });
+
+      return {
+        proposal: mapPendingProposal(result.proposal),
+        command: mapCommandLedger(result.command),
+      };
+    } catch (error) {
+      if (error instanceof AppError) throw error;
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        const existingActive = await this.prisma.paperWorkspaceCommandLedger.findFirst({
+          where: {
+            workspaceId: input.command.workspace_id,
+            actionScope: input.command.action_scope,
+            targetSourceHash: input.command.target_source_hash,
+            claimStatus: { in: ['claimed', 'ambiguous'] },
+          },
+        });
+        if (existingActive) {
+          throw new AppError(
+            409,
+            existingActive.claimStatus === 'ambiguous'
+              ? 'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED'
+              : 'CONCURRENT_ADVANCE',
+            `An active or ambiguous command ledger entry already holds (${input.command.action_scope}, ${input.command.target_source_hash}).`,
+            {
+              existing_command_id: existingActive.id,
+              existing_claim_status: existingActive.claimStatus,
+            },
+          );
+        }
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `Command ledger entry with idempotency_key "${input.command.idempotency_key}" already exists.`,
+        );
+      }
+      throw error;
+    }
+  }
+
   async createMessage(input: CreateMessageInput): Promise<PaperWorkspaceMessageRecord> {
     const created = await this.fence(async (tx) =>
       tx.paperWorkspaceMessage.create({
@@ -1128,12 +1227,18 @@ export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository 
             },
           });
         }
+        const ownerRunId = mat.run_id ?? input.operator_run_id ?? null;
+        const ownsActiveSlot = !ownerRunId || updatedThread.activeOperatorRunId === ownerRunId;
         await tx.paperWorkspaceThread.update({
           where: { id: input.thread_id },
           data: {
             materializedSnapshotSeq: nextSeq,
-            threadStatus: mat.thread_status,
-            activeOperatorRunId: mat.clear_active_run ? null : undefined,
+            ...(ownsActiveSlot
+              ? {
+                  threadStatus: mat.thread_status,
+                  activeOperatorRunId: mat.clear_active_run ? null : undefined,
+                }
+              : {}),
             updatedAt: new Date(input.now),
           },
         });

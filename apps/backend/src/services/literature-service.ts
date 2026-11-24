@@ -50,6 +50,10 @@ import type {
   ZoteroPreviewRequest,
   ZoteroPreviewResponse,
 } from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
+import {
+  N7ProtectedAccessError,
+  readUnprotectedFileWithIdentity,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { AppError } from '../errors/app-error.js';
 import type {
   LiteraturePipelineStageStateRecord,
@@ -1942,26 +1946,25 @@ export class LiteratureService {
       ? Math.max(0, Math.trunc(provided.byteSize))
       : undefined;
     try {
-      const stat = await fs.stat(localPath);
-      if (!stat.isFile()) {
-        throw new Error('Path is not a file.');
-      }
-      const buffer = await fs.readFile(localPath);
-      const actualChecksum = crypto.createHash('sha256').update(buffer).digest('hex');
+      const guarded = await readUnprotectedFileWithIdentity(localPath);
+      const actualChecksum = crypto.createHash('sha256').update(guarded.content).digest('hex');
       if (providedChecksum && providedChecksum !== actualChecksum) {
         throw new AppError(400, 'INVALID_PAYLOAD', 'checksum does not match the readable local_path content.');
       }
-      if (providedByteSize !== undefined && providedByteSize !== stat.size) {
+      if (providedByteSize !== undefined && providedByteSize !== guarded.size) {
         throw new AppError(400, 'INVALID_PAYLOAD', 'byte_size does not match the readable local_path content.');
       }
       return {
         checksum: actualChecksum,
-        byteSize: stat.size,
+        byteSize: guarded.size,
         readable: true,
       };
     } catch (error) {
       if (error instanceof AppError) {
         throw error;
+      }
+      if (error instanceof N7ProtectedAccessError) {
+        throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', error.message, error.details);
       }
       if (!providedChecksum || providedByteSize === undefined) {
         throw new AppError(

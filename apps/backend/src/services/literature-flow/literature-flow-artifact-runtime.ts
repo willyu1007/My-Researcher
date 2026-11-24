@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
 import path from 'node:path';
+import {
+  N7ProtectedAccessError,
+  readUnprotectedFile,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { AppError } from '../../errors/app-error.js';
 import type {
   LiteratureContentAssetRecord,
@@ -196,7 +199,24 @@ export class LiteratureFlowArtifactRuntime {
       let parsed: GrobidFulltextParseResult;
       try {
         parsed = await this.grobidParser.parse(sourceAsset);
-      } catch {
+      } catch (error) {
+        if (error instanceof N7ProtectedAccessError) {
+          await this.repository.upsertContentAsset({
+            ...sourceAsset,
+            status: 'failed',
+            updatedAt: new Date().toISOString(),
+          });
+          return {
+            ready: false,
+            reasonCode: 'N7_PROTECTED_PATH_ACCESS_DENIED',
+            reasonMessage: error.message,
+            diagnostics: [{
+              code: 'N7_PROTECTED_PATH_ACCESS_DENIED',
+              severity: 'blocker',
+              local_path: sourceAsset.localPath,
+            }],
+          };
+        }
         await this.repository.upsertContentAsset({
           ...sourceAsset,
           status: 'missing',
@@ -260,8 +280,25 @@ export class LiteratureFlowArtifactRuntime {
 
     let rawText: string;
     try {
-      rawText = await fs.readFile(sourceAsset.localPath, 'utf8');
-    } catch {
+      rawText = (await readUnprotectedFile(sourceAsset.localPath)).toString('utf8');
+    } catch (error) {
+      if (error instanceof N7ProtectedAccessError) {
+        await this.repository.upsertContentAsset({
+          ...sourceAsset,
+          status: 'failed',
+          updatedAt: new Date().toISOString(),
+        });
+        return {
+          ready: false,
+          reasonCode: 'N7_PROTECTED_PATH_ACCESS_DENIED',
+          reasonMessage: error.message,
+          diagnostics: [{
+            code: 'N7_PROTECTED_PATH_ACCESS_DENIED',
+            severity: 'blocker',
+            local_path: sourceAsset.localPath,
+          }],
+        };
+      }
       await this.repository.upsertContentAsset({
         ...sourceAsset,
         status: 'missing',

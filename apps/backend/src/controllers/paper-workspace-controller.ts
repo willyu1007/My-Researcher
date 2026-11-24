@@ -54,8 +54,20 @@ export class PaperWorkspaceController {
   ) {}
 
   private resolveOriginChannel(request: FastifyRequest): PaperWorkspaceOriginChannel {
-    if (this.authManager.verifyHeader(request.headers[DESKTOP_PRIVILEGED_TOKEN_HEADER])) {
-      return 'desktop_privileged';
+    const rawHeader = request.headers[DESKTOP_PRIVILEGED_TOKEN_HEADER];
+    const supplied =
+      typeof rawHeader === 'string'
+        ? rawHeader.trim().length > 0
+        : Array.isArray(rawHeader) && rawHeader.some((v) => v.trim().length > 0);
+    if (supplied) {
+      if (this.authManager.verifyHeader(rawHeader)) {
+        return 'desktop_privileged';
+      }
+      throw new AppError(
+        403,
+        'INVALID_DESKTOP_PAIRING_TOKEN',
+        'Desktop pairing token is invalid or stale after backend restart. Please reload the desktop window.',
+      );
     }
     return 'browser_fallback';
   }
@@ -302,7 +314,13 @@ export class PaperWorkspaceController {
     reply: FastifyReply,
   ) => {
     try {
-      const afterSeq = Math.max(0, Number.parseInt(request.query.after_seq ?? '0', 10) || 0);
+      const queryAfterSeq = Math.max(0, Number.parseInt(request.query.after_seq ?? '0', 10) || 0);
+      const rawLastEventId = request.headers['last-event-id'];
+      const headerEventIdStr = Array.isArray(rawLastEventId) ? rawLastEventId[0] : rawLastEventId;
+      const headerAfterSeq = headerEventIdStr
+        ? Math.max(0, Number.parseInt(headerEventIdStr.trim(), 10) || 0)
+        : 0;
+      const afterSeq = Math.max(queryAfterSeq, headerAfterSeq);
       const once = request.query.once === '1' || request.query.once === 'true';
       const initial = await this.broker.listThreadEventsForStream(
         request.params.id,

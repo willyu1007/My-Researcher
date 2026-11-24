@@ -398,7 +398,26 @@ describe(
       ).record;
       assert.equal(a1Updated.registrationSeq, a1.registrationSeq);
 
-      // P1-8: Lease takeover fences native Prisma mutations from stale writer lease
+      // R2-P1-1: Array-form batch prisma.$transaction([...]) succeeds when writer epoch matches
+      const batchOkId = `tc_batch_ok_${suffix}`;
+      const [batchCreated, batchCount] = await prisma.$transaction([
+        prisma.titleCard.create({
+          data: {
+            id: batchOkId,
+            workingTitle: 'Batch Tx Matching Epoch',
+            brief: 'Verifies runtime 1 / COUNT(*) assertion does not constant-fold',
+            status: 'active',
+            basketUpdatedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+        prisma.titleCard.count({ where: { id: batchOkId } }),
+      ]);
+      assert.equal(batchCreated.id, batchOkId);
+      assert.equal(batchCount, 1);
+
+      // P1-8 + R2-P1-1: Lease takeover fences BOTH standalone AND array-form batch Prisma mutations
       await leaseA.release();
       await leaseB.acquireOrFailFast();
       // Keep active lease pointed at stale leaseA to simulate an unfenced stale process trying a native write
@@ -422,14 +441,42 @@ describe(
           && 'errorCode' in err
           && (err as { errorCode: string }).errorCode === 'WORKSPACE_WRITER_LEASE_LOST',
       );
+      // Force stale epoch check on array-form batch transaction (simulate leaseA thinking it is healthy with stale epoch)
+      (leaseA as unknown as { active: boolean }).active = true;
+      await assert.rejects(
+        () =>
+          prisma.$transaction([
+            prisma.titleCard.create({
+              data: {
+                id: `tc_batch_stale_${suffix}`,
+                workingTitle: 'Should Rollback On Stale Batch Epoch',
+                brief: 'Should trigger 22012 -> WORKSPACE_WRITER_LEASE_LOST',
+                status: 'active',
+                basketUpdatedAt: now,
+                createdAt: now,
+                updatedAt: now,
+              },
+            }),
+          ]),
+        (err: unknown) =>
+          typeof err === 'object'
+          && err !== null
+          && 'errorCode' in err
+          && (err as { errorCode: string }).errorCode === 'WORKSPACE_WRITER_LEASE_LOST',
+      );
+      (leaseA as unknown as { active: boolean }).active = false;
       setActiveWriterLeaseManager(leaseB);
       const leaked = await prisma.titleCard.findUnique({ where: { id: `tc_stale_${suffix}` } });
       assert.equal(leaked, null);
+      const batchLeaked = await prisma.titleCard.findUnique({
+        where: { id: `tc_batch_stale_${suffix}` },
+      });
+      assert.equal(batchLeaked, null);
     } finally {
       setActiveWriterLeaseManager(null);
       await prisma.literatureRecord.deleteMany({ where: { id: litId } }).catch(() => {});
       await prisma.topicSelectionEvidenceMap.deleteMany({ where: { titleCardId } }).catch(() => {});
-      await prisma.titleCard.deleteMany({ where: { id: titleCardId } }).catch(() => {});
+      await prisma.titleCard.deleteMany({ where: { id: { in: [titleCardId, `tc_batch_ok_${suffix}`] } } }).catch(() => {});
       await leaseA.release();
       await leaseB.release();
     }

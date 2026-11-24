@@ -317,6 +317,7 @@ export type TopicSelectionV1bRunNodeState = {
 
 export type TopicSelectionV1bRunStateProjection = {
   workflow_run_id: string;
+  title_card_id: string | null;
   nodes: TopicSelectionV1bRunNodeState[];
   last_completed_node_id: string | null;
   next_node_id: string | null;
@@ -504,6 +505,11 @@ export type AdvanceTopicSelectionV1bRunInput = {
    * consume node_inputs.execution_spec=codex_cli; other node/executor combinations remain reserved.
    */
   run_mode?: TopicSelectionAgentRunMode | null;
+  /**
+   * Optional pre-execution revalidation hook executed under the per-run lock (`withRunLock`)
+   * immediately before invoking any node on step 0.
+   */
+  precheck?: (projection: TopicSelectionV1bRunStateProjection) => Promise<void> | void;
 };
 
 export type TopicSelectionV1bRunAdvanceStep = {
@@ -725,6 +731,9 @@ export class TopicSelectionV1bRunCoordinatorService {
 
     for (;;) {
       const projection = await this.getRunState(input.workflow_run_id);
+      if (steps.length === 0 && input.precheck) {
+        await input.precheck(projection);
+      }
       if (projection.run_complete) {
         return halt('run_complete', projection.last_completed_node_id, 'v1b chain is complete (stop_v1b_complete).', [], projection);
       }
@@ -1335,6 +1344,7 @@ export class TopicSelectionV1bRunCoordinatorService {
 
     return {
       workflow_run_id: workflowRunId,
+      title_card_id: traces[0]?.request.title_card_id ?? null,
       nodes,
       last_completed_node_id: lastCompleted?.node_id ?? null,
       next_node_id: nextNodeId,

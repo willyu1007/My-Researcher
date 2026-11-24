@@ -542,68 +542,89 @@ export function readUnprotectedFileWithIdentitySync(filePath, options = {}) {
 }
 
 export async function readUnprotectedFileWithIdentity(filePath, options = {}) {
-  const resolved = path.resolve(String(filePath));
-  const { paths, fileIds } = loadN7ProtectedIdentitiesSync(options);
+  const journalPath = resolveN7JournalPath(options);
+  const runRead = async () => {
+    const resolved = path.resolve(String(filePath));
+    const { paths, fileIds } = loadN7ProtectedIdentitiesSync(options);
 
-  let canonicalPath;
-  try {
-    canonicalPath = await realpathAsync(resolved);
-  } catch {
-    canonicalPath = resolved;
-  }
+    let canonicalPath;
+    try {
+      canonicalPath = await realpathAsync(resolved);
+    } catch {
+      canonicalPath = resolved;
+    }
 
-  for (const protectedPath of paths) {
-    if (pathsOverlap(canonicalPath, protectedPath) || pathsOverlap(resolved, protectedPath)) {
-      throw new N7ProtectedAccessError(
-        'N7_PROTECTED_PATH_ACCESS_DENIED',
-        `Read denied: "${canonicalPath}" matches N7 protected path.`,
-        { target_path: canonicalPath },
-      );
+    for (const protectedPath of paths) {
+      if (pathsOverlap(canonicalPath, protectedPath) || pathsOverlap(resolved, protectedPath)) {
+        throw new N7ProtectedAccessError(
+          'N7_PROTECTED_PATH_ACCESS_DENIED',
+          `Read denied: "${canonicalPath}" matches N7 protected path.`,
+          { target_path: canonicalPath },
+        );
+      }
     }
-  }
 
-  let handle;
-  try {
-    handle = await openAsync(resolved, READ_OPEN_FLAGS);
-  } catch (err) {
-    if (err && err.code === 'ELOOP') {
-      throw new N7ProtectedAccessError(
-        'N7_SYMLINK_REJECTED',
-        `Symlink rejected during single-handle open of "${resolved}".`,
-        { target_path: resolved },
-      );
+    let handle;
+    try {
+      handle = await openAsync(resolved, READ_OPEN_FLAGS);
+    } catch (err) {
+      if (err && err.code === 'ELOOP') {
+        throw new N7ProtectedAccessError(
+          'N7_SYMLINK_REJECTED',
+          `Symlink rejected during single-handle open of "${resolved}".`,
+          { target_path: resolved },
+        );
+      }
+      throw err;
     }
-    throw err;
-  }
 
-  try {
-    const st = await handle.stat({ bigint: true });
-    if (!st.isFile()) {
-      throw new N7ProtectedAccessError(
-        'N7_SPECIAL_FILE_REJECTED',
-        `Refused to read non-regular file "${resolved}".`,
-        { target_path: resolved },
-      );
+    try {
+      const st = await handle.stat({ bigint: true });
+      if (!st.isFile()) {
+        throw new N7ProtectedAccessError(
+          'N7_SPECIAL_FILE_REJECTED',
+          `Refused to read non-regular file "${resolved}".`,
+          { target_path: resolved },
+        );
+      }
+      const fileId = formatFileId(st);
+      // Re-load identities after open+fstat so any concurrent N7 target reservation
+      // that landed between initial path check and open() is still blocked fail-closed.
+      const postOpen = loadN7ProtectedIdentitiesSync(options);
+      for (const protectedPath of postOpen.paths) {
+        if (pathsOverlap(canonicalPath, protectedPath) || pathsOverlap(resolved, protectedPath)) {
+          throw new N7ProtectedAccessError(
+            'N7_PROTECTED_PATH_ACCESS_DENIED',
+            `Read denied: "${canonicalPath}" became N7-protected during read.`,
+            { target_path: canonicalPath },
+          );
+        }
+      }
+      if (fileIds.has(fileId) || postOpen.fileIds.has(fileId)) {
+        throw new N7ProtectedAccessError(
+          'N7_PROTECTED_PATH_ACCESS_DENIED',
+          `Read denied: inode "${fileId}" of "${resolved}" aliases an N7 protected file.`,
+          { target_path: canonicalPath, file_id: fileId },
+        );
+      }
+      const content = await handle.readFile();
+      return {
+        content,
+        canonicalPath,
+        fileId,
+        size: Number(st.size),
+        nlink: st.nlink,
+      };
+    } finally {
+      await handle.close();
     }
-    const fileId = formatFileId(st);
-    if (fileIds.has(fileId)) {
-      throw new N7ProtectedAccessError(
-        'N7_PROTECTED_PATH_ACCESS_DENIED',
-        `Read denied: inode "${fileId}" of "${resolved}" aliases an N7 protected file.`,
-        { target_path: canonicalPath, file_id: fileId },
-      );
-    }
-    const content = await handle.readFile();
-    return {
-      content,
-      canonicalPath,
-      fileId,
-      size: Number(st.size),
-      nlink: st.nlink,
-    };
-  } finally {
-    await handle.close();
+  };
+
+  if (journalPath) {
+    const lockPath = `${resolveN7IdentityRegistryPath(journalPath)}.lock`;
+    return withOsFileLock(lockPath, runRead);
   }
+  return runRead();
 }
 
 export async function readUnprotectedFile(filePath, options = {}) {

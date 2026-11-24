@@ -31,6 +31,10 @@ test('default LLM configuration resolves providers, feature calls, prompts, and 
     call.prompts.system,
     'Extract a source-grounded semantic dossier section for a CS paper. Return JSON only through the provided schema. Every evidence-bearing item must cite source_refs by copying an exact ref_type and bare ref_id from source_refs_json. Do not output concatenated refs, bibliography text, labels, or quoted source text as ref_id. Do not invent claims not supported by the supplied source text.',
   );
+
+  const operatorPrompt = loader.getPrompt('topic-selection', 'paper-workspace-operator-turn');
+  assert.equal(operatorPrompt.version, 'v1');
+  assert.ok(operatorPrompt.system.includes('My-Researcher paper workspace research assistant'));
 });
 
 test('LLM configuration rejects unknown providers and prompt traversal', async (t) => {

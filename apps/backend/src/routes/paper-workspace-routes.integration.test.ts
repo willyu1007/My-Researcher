@@ -333,6 +333,8 @@ describe('Paper Workspace Slice 3.1 — loopback, mixed-store, D12 status, 52-le
           orchestrator_trace: [],
           provider_thread_id: 'thread_live_1',
           provider_turn_id: 'turn_live_1',
+          pending_proposal_id: null,
+          waiting_human: false,
         };
       },
       async interruptTurn() {},

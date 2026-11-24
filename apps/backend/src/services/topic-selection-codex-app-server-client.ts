@@ -93,7 +93,7 @@ export class CodexAppServerRequestError extends Error {
  *  trace is evidence too. */
 export class CodexAppServerTurnAbortedError extends Error {
   constructor(
-    readonly reason: 'timeout' | 'exited',
+    readonly reason: 'timeout' | 'exited' | 'cancelled',
     message: string,
     readonly partial: Omit<TopicSelectionCodexAppServerTurn, 'turn'>,
   ) {
@@ -360,8 +360,11 @@ export class TopicSelectionCodexAppServerClient {
   }
 
   /** Starts one turn and collects its thread's notifications and answered server requests until
-   *  `turn/completed`. A timeout interrupts the turn and fails; a dead server fails immediately. */
-  async runTurn(params: v2.TurnStartParams, options: { timeout_ms: number }): Promise<TopicSelectionCodexAppServerTurn> {
+   *  `turn/completed`. A timeout or AbortSignal interrupts the turn and fails; a dead server fails immediately. */
+  async runTurn(
+    params: v2.TurnStartParams,
+    options: { timeout_ms: number; signal?: AbortSignal },
+  ): Promise<TopicSelectionCodexAppServerTurn> {
     const notifications: CodexAppServerNotification[] = [];
     const serverRequests: CodexAppServerAnsweredRequest[] = [];
     let complete: (turn: v2.Turn) => void = () => {};
@@ -382,10 +385,17 @@ export class TopicSelectionCodexAppServerClient {
       }),
     ];
     const partial = { notifications, server_requests: serverRequests };
-    const abort = (reason: 'timeout' | 'exited', message: string): CodexAppServerTurnAbortedError =>
+    const abort = (
+      reason: 'timeout' | 'exited' | 'cancelled',
+      message: string,
+    ): CodexAppServerTurnAbortedError =>
       new CodexAppServerTurnAbortedError(reason, message, partial);
     let timer: NodeJS.Timeout | undefined;
+    let onSignalAbort: (() => void) | undefined;
     try {
+      if (options.signal?.aborted) {
+        throw abort('cancelled', 'turn was cancelled before start');
+      }
       let started: v2.TurnStartResponse;
       try {
         started = await this.request('turn/start', params);
@@ -403,11 +413,24 @@ export class TopicSelectionCodexAppServerClient {
           options.timeout_ms,
         );
       });
+      const cancelled = options.signal
+        ? new Promise<never>((_, reject) => {
+            if (options.signal?.aborted) {
+              reject(abort('cancelled', `turn ${started.turn.id} was interrupted by caller`));
+              return;
+            }
+            onSignalAbort = () =>
+              reject(abort('cancelled', `turn ${started.turn.id} was interrupted by caller`));
+            options.signal?.addEventListener('abort', onSignalAbort, { once: true });
+          })
+        : null;
       const died = this.transport.exited.then((exit) => {
         throw abort('exited', `codex app-server exited (${describeExit(exit)}) during turn ${started.turn.id}`);
       });
+      const racers: Array<Promise<v2.Turn>> = [completed, timedOut, died];
+      if (cancelled) racers.push(cancelled);
       try {
-        const turn = await Promise.race([completed, timedOut, died]);
+        const turn = await Promise.race(racers);
         return { turn, notifications, server_requests: serverRequests };
       } catch (error) {
         await this.request('turn/interrupt', { threadId: params.threadId, turnId: started.turn.id }).catch(() => undefined);
@@ -415,6 +438,9 @@ export class TopicSelectionCodexAppServerClient {
       }
     } finally {
       clearTimeout(timer);
+      if (options.signal && onSignalAbort) {
+        options.signal.removeEventListener('abort', onSignalAbort);
+      }
       for (const stop of unsubscribe) { stop(); }
     }
   }

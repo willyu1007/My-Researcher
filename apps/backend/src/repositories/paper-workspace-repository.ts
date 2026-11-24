@@ -298,6 +298,15 @@ export interface PaperWorkspaceRepository {
     proposalId: string,
     input: UpdatePendingProposalInput,
   ): Promise<PaperWorkspacePendingProposalRecord>;
+  claimProposalAndCreateCommandLedger(input: {
+    proposal_id: string;
+    workspace_id: string;
+    command: CreateCommandLedgerInput;
+    now: string;
+  }): Promise<{
+    proposal: PaperWorkspacePendingProposalRecord;
+    command: PaperWorkspaceCommandLedgerRecord;
+  }>;
 
   createMessage(input: CreateMessageInput): Promise<PaperWorkspaceMessageRecord>;
   listMessagesByThread(threadId: string): Promise<PaperWorkspaceMessageRecord[]>;

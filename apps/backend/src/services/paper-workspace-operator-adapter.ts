@@ -9,6 +9,7 @@ import type {
   PaperWorkspaceRecord,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import { AppError } from '../errors/app-error.js';
+import { LlmConfigLoader, type LlmConfigReader } from './llm-config-loader.js';
 import type {
   TopicSelectionCodexCliRunInput,
   TopicSelectionCodexCliRunOutcome,
@@ -159,17 +160,33 @@ export interface OperatorProposedAction {
   payload: Record<string, unknown>;
 }
 
+export interface ResolvedWorkflowAdvanceTarget {
+  workflow_run_id: string;
+  expected_target_node_id: string;
+  expected_source_hash: string;
+  summary_hint?: string;
+}
+
+export interface OperatorConversationTurnMessage {
+  role: 'user' | 'assistant' | 'system';
+  content_markdown: string;
+}
+
 export interface OperatorTurnInput {
   run_id: string;
   workspace: PaperWorkspaceRecord;
   thread_id: string;
   user_message: string;
+  conversation_history?: OperatorConversationTurnMessage[];
   autonomy_mode: PaperWorkspaceAutonomyMode;
   projection: PaperWorkspaceProjection;
   signal: AbortSignal;
   emitTrace: (step: PaperWorkspaceOrchestratorTraceStep) => Promise<void>;
   emitTextDelta: (delta: string) => Promise<void>;
   proposeAction: (proposal: OperatorProposedAction) => Promise<string>;
+  resolveWorkflowAdvanceTarget?: (
+    requestedRunId: string | null,
+  ) => Promise<ResolvedWorkflowAdvanceTarget | null>;
 }
 
 export interface OperatorTurnResult {
@@ -222,45 +239,57 @@ interface CodexOperatorTurnOutput {
 
 export interface CodexWorkspaceOperatorAdapterOptions {
   codexCliRunner?: CodexWorkspaceCliRunner | null;
+  llmConfig?: LlmConfigReader;
 }
 
 /**
  * Real Codex operator adapter backed by `TopicSelectionCodexCliRunnerService` (codex app-server).
+ * - Loads shipped static operator instructions from `.ai/llm/paper-workspace-operator` via LlmConfigLoader.
  * - Never fabricates template responses or synthetic `codex_thread_*` / `codex_turn_*` IDs when
  *   Codex CLI is not configured — fails closed with 503 CODEX_OPERATOR_NOT_CONFIGURED.
+ * - Passes bounded conversation history from the selected workspace thread so follow-up turns
+ *   maintain continuity, and forwards AbortSignal to cancel the live App Server turn.
  * - Respects `discuss_only` (zero proposals/writes), active human gates (stops cleanly without
- *   fabricating human approvals), and validates any proposed `workflow_advance` through
- *   `validateBrokerAdvanceRequest`.
+ *   fabricating human approvals), and binds `workflow_advance` proposals to server-resolved domain state.
  */
 export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
   readonly provider: PaperWorkspaceProvider = 'codex';
   private readonly activeAbortControllers = new Map<string, AbortController>();
   private readonly codexCliRunner: CodexWorkspaceCliRunner | null;
+  private readonly llmConfig: LlmConfigReader;
 
   constructor(options: CodexWorkspaceOperatorAdapterOptions = {}) {
     this.codexCliRunner = options.codexCliRunner ?? null;
+    this.llmConfig = options.llmConfig ?? new LlmConfigLoader();
   }
 
   private buildOperatorPrompt(input: OperatorTurnInput): string {
+    const systemPrompt = this.llmConfig
+      .getPrompt('topic-selection', 'paper-workspace-operator-turn')
+      .system.trim();
     const gate = input.projection.active_gate;
+    const history = input.conversation_history ?? [];
+    const historyLines =
+      history.length > 0
+        ? [
+            '',
+            'Recent conversation history (oldest to newest):',
+            ...history.map((m) => `[${m.role}]: ${m.content_markdown}`),
+          ]
+        : [];
     return [
-      'You are the My-Researcher paper workspace research assistant.',
-      'Respond concisely in clear researcher-facing Chinese without exposing internal state-machine jargon.',
-      'Never fabricate human research approvals or bypass human decision boundaries.',
+      systemPrompt,
       '',
+      'Paper context:',
       `Paper title: ${input.workspace.display_title}`,
       `Workspace dir: ${input.workspace.workspace_dir}`,
       `Autonomy mode: ${input.autonomy_mode}`,
       `Current stage: ${input.projection.current_stage_label} (${input.projection.completed_leaf_count}/${input.projection.total_leaf_count})`,
       `Active human gate: ${gate.gate_kind} (${gate.label}) — ${gate.summary}`,
       `Active workflow_run_id: ${gate.workflow_run_id ?? input.workspace.adopted_waiting_workflow_run_id ?? 'none'}`,
+      ...historyLines,
       '',
-      'Rules for proposed_action:',
-      '- If autonomy_mode is "discuss_only" or an active human gate != "none", proposed_action.kind MUST be "none".',
-      '- Use "workspace_write" only when proposing a relative markdown/text draft file inside the paper workspace.',
-      '- Use "workflow_advance" only when proposing a single bounded v1b coordinator advance step (`max_steps: 1`, `run_mode: "product"`).',
-      '',
-      `User message: ${input.user_message.trim()}`,
+      `Current user message: ${input.user_message.trim()}`,
     ].join('\n');
   }
 
@@ -305,6 +334,7 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
         output_schema: CODEX_OPERATOR_TURN_OUTPUT_SCHEMA,
         invocation_attempt_id: input.run_id,
         reasoning_tier: 'standard',
+        signal: localAbort.signal,
       });
 
       if (localAbort.signal.aborted) {
@@ -381,30 +411,41 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
             recorded_at: now(),
           });
         } else if (action.kind === 'workflow_advance') {
-          const workflowRunId =
+          // Resolve target strictly through the backend's trusted domain state resolver
+          // (supports existing v1b runs, v1b intake bootstrap, and new-workspace v1a seed bootstrap).
+          const requestedRunId =
             action.workflow_run_id?.trim()
             || input.workspace.adopted_waiting_workflow_run_id
             || null;
-          const targetNodeId = action.retry_node_id?.trim() || 'frontier';
-          if (workflowRunId) {
-            const sourceHash = crypto
-              .createHash('sha256')
-              .update(`${input.workspace.id}:${workflowRunId}:${targetNodeId}`)
-              .digest('hex');
+          const resolved = input.resolveWorkflowAdvanceTarget
+            ? await input.resolveWorkflowAdvanceTarget(requestedRunId)
+            : requestedRunId
+              ? {
+                  workflow_run_id: requestedRunId,
+                  expected_target_node_id: action.retry_node_id?.trim() || 'frontier',
+                  expected_source_hash: crypto
+                    .createHash('sha256')
+                    .update(`${input.workspace.id}:${requestedRunId}:${action.retry_node_id?.trim() || 'frontier'}`)
+                    .digest('hex'),
+                }
+              : null;
+          if (resolved) {
             const validated = validateBrokerAdvanceRequest({
-              workflow_run_id: workflowRunId,
-              expected_target_node_id: targetNodeId,
-              expected_source_hash: sourceHash,
+              workflow_run_id: resolved.workflow_run_id,
+              expected_target_node_id: resolved.expected_target_node_id,
+              expected_source_hash: resolved.expected_source_hash,
               max_steps: 1,
             });
+            // Keep display summary OUTSIDE command_request so strict broker whitelist validation
+            // inspects only command_request at both creation and approval.
             pendingProposalId = await input.proposeAction({
               proposal_kind: 'domain_action_confirm',
               command_class: 'workflow_continuing',
               target_action_scope: 'topic_selection.advance_single_step',
-              source_hash: sourceHash,
+              source_hash: validated.expected_source_hash,
               payload: {
-                ...validated,
-                summary: action.summary || '推进当前选题工作流一步',
+                summary: action.summary || resolved.summary_hint || '推进当前选题工作流一步',
+                command_request: validated,
               },
             });
             waitingHuman = true;
@@ -412,7 +453,7 @@ export class CodexWorkspaceOperatorAdapter implements OperatorProviderAdapter {
               id: `trace_${crypto.randomUUID().slice(0, 8)}`,
               label: '已生成受限工作流单步推进提案',
               status: 'completed',
-              detail: `workflow_run_id=${workflowRunId}`,
+              detail: `target=${validated.expected_target_node_id}`,
               recorded_at: now(),
             });
           }

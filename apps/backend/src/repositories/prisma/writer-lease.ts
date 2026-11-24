@@ -519,20 +519,18 @@ export function attachWriterEpochFence(prisma: PrismaClient): PrismaClient {
         throw createLeaseLostError('missing writerEpoch for batch transaction');
       }
       const lockQuery = prisma.$queryRaw`SELECT pg_advisory_xact_lock_shared(${WRITER_COMMIT_FENCE_NS}::int4, ${WRITER_COMMIT_FENCE_ID}::int4)::text`;
+      // Avoid constant `1 / 0` inside CASE (PostgreSQL can constant-fold it at plan time).
+      // Dividing by runtime COUNT(*) produces 1 when the row matches expectedEpoch and
+      // raises runtime 22012 division_by_zero only when the epoch is stale or absent.
       const epochAssertQuery = prisma.$queryRaw`
-        SELECT CASE
-          WHEN EXISTS (
-            SELECT 1 FROM (
-              SELECT "writerEpoch"
-              FROM "PaperWorkspaceWriterLease"
-              WHERE "id" = 'singleton'
-              FOR SHARE
-            ) lease
-            WHERE lease."writerEpoch" = ${expectedEpoch}::bigint
-          )
-          THEN 1
-          ELSE 1 / 0
-        END AS ok
+        SELECT 1 / COUNT(*)::int AS ok
+        FROM (
+          SELECT "writerEpoch"
+          FROM "PaperWorkspaceWriterLease"
+          WHERE "id" = 'singleton'
+          FOR SHARE
+        ) lease
+        WHERE lease."writerEpoch" = ${expectedEpoch}::bigint
       `;
       try {
         const results = (await skipFenceStorage.run(true, () =>
