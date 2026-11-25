@@ -1088,6 +1088,20 @@ export class LiteratureFlowArtifactRuntime {
       return existingMatchingVersion;
     }
 
+    const authoritativeAsset = await this.selectAuthoritativeRawFulltextAsset(input.literatureId);
+    const lineageJson: Record<string, unknown> = {
+      lineage_verified: true,
+      source_asset_id: authoritativeAsset.ok ? authoritativeAsset.asset.id : null,
+      source_registration_seq:
+        authoritativeAsset.ok && authoritativeAsset.asset.registrationSeq != null
+          ? authoritativeAsset.asset.registrationSeq.toString()
+          : null,
+      source_asset_checksum: authoritativeAsset.ok ? authoritativeAsset.asset.checksum : null,
+      chunk_artifact_checksum: input.chunkArtifact.checksum,
+      embedded_artifact_checksum: input.embeddedArtifact.checksum,
+      recorded_at: now,
+    };
+
     const version = await this.repository.createEmbeddingVersion({
       id: crypto.randomUUID(),
       literatureId: input.literatureId,
@@ -1104,6 +1118,8 @@ export class LiteratureFlowArtifactRuntime {
       chunkArtifactChecksum: input.chunkArtifact.checksum,
       embeddingArtifactChecksum: input.embeddedArtifact.checksum,
       indexArtifactChecksum: null,
+      indexPublicationRevisionId: null,
+      lineageJson,
       indexedAt: null,
       activatedAt: null,
       createdAt: now,
@@ -1150,6 +1166,8 @@ export class LiteratureFlowArtifactRuntime {
     return versions
       .filter((version) =>
         ['READY', 'INDEXED'].includes(version.status)
+        // R17-P1-2: Never reuse a pre-migration legacy embedding version lacking immutable lineage.
+        && Boolean(version.lineageJson)
         && version.provider === input.provider
         && version.model === input.model
         && version.profileId === input.profileId
@@ -1173,7 +1191,11 @@ export class LiteratureFlowArtifactRuntime {
 
     const versions = await this.repository.listEmbeddingVersionsByLiteratureIds([input.literatureId]);
     const matchesCurrentArtifacts = (item: LiteratureEmbeddingVersionRecord) =>
-      item.chunkArtifactChecksum === input.chunkArtifact.checksum
+      // R17-P1-2: Require verified immutable publication lineage before activation so pre-migration
+      // legacy embedding versions cannot be reactivated by an INDEXED-only rebuild even after a
+      // metadata edit overwrites stage.detail.reason_code.
+      Boolean(item.lineageJson)
+      && item.chunkArtifactChecksum === input.chunkArtifact.checksum
       && item.embeddingArtifactChecksum === input.embeddedArtifact.checksum;
     const readyVersion = versions
       .filter((item) =>
@@ -1190,13 +1212,21 @@ export class LiteratureFlowArtifactRuntime {
       : undefined;
     const version = readyVersion ?? activeIndexedVersion;
     if (!version) {
-      throw new Error('A READY or active INDEXED embedding version matching the current CHUNKED and EMBEDDED artifacts is required before INDEXED can activate.');
+      throw new Error('A READY or active INDEXED embedding version with verified publication lineage matching the current CHUNKED and EMBEDDED artifacts is required before INDEXED can activate.');
     }
 
     await this.assertNativeRetrievalVectorActivationReady(version);
 
     const tokenEntries = [...this.readTokenToChunkIds(input.indexedArtifact).entries()];
     const now = new Date().toISOString();
+    const indexPublicationRevisionId = crypto.randomUUID();
+    const nextLineageJson: Record<string, unknown> = {
+      ...(version.lineageJson ?? {}),
+      lineage_verified: true,
+      index_artifact_checksum: input.indexedArtifact.checksum,
+      index_publication_revision_id: indexPublicationRevisionId,
+      activated_at: now,
+    };
     // T-130 W-09 (D9): token-index rows are write-only in production — retrieval re-tokenizes
     // live and nothing reads LiteratureEmbeddingTokenIndex. Stop writing (saves ~2.3M rows of
     // maintenance and transaction cost); tokenCount stays derived from the indexed artifact.
@@ -1206,6 +1236,8 @@ export class LiteratureFlowArtifactRuntime {
       status: 'INDEXED',
       tokenCount: tokenEntries.length,
       indexArtifactChecksum: input.indexedArtifact.checksum,
+      indexPublicationRevisionId,
+      lineageJson: nextLineageJson,
       indexedAt: now,
       activatedAt: now,
       updatedAt: now,

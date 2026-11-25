@@ -2160,6 +2160,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       projectRepository: paperImplementationRepository,
       motiveRepository: paperImplementationMotiveRepository,
       evidenceMapRepository: topicSelectionEvidenceMapRepository,
+      literatureRepository,
       runtimeRepository: paperImplementationRuntimeRepository,
       traceKernel: paperImplementationTraceKernelService,
       boardWriter: paperImplementationMotiveEvidenceBoardService,

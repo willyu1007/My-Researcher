@@ -30,6 +30,7 @@ import type {
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 
 import { AppError } from '../errors/app-error.js';
+import { InMemoryLiteratureRepository } from '../repositories/in-memory-literature-repository.js';
 import { InMemoryPaperImplementationHumanConfirmationRepository } from '../repositories/in-memory-paper-implementation-human-confirmation-repository.js';
 import { InMemoryPaperImplementationMotiveRepository } from '../repositories/in-memory-paper-implementation-motive-repository.js';
 import { InMemoryPaperImplementationRepository } from '../repositories/in-memory-paper-implementation-repository.js';
@@ -569,6 +570,7 @@ async function makeHarness(
     failFirstBoardWrite?: boolean;
     motiveFreshness?: 'fresh' | 'stale' | 'recheck_required' | 'invalidated';
     evidenceMapVersion?: string;
+    mapTransform?: (record: TopicSelectionInitialEvidenceMapCreateRecords) => void;
   } = {},
 ) {
   const projectRepository = new InMemoryPaperImplementationRepository();
@@ -601,6 +603,7 @@ async function makeHarness(
       unit.evidence_map_version = options.evidenceMapVersion;
     }
   }
+  options.mapTransform?.(evidenceAuthority);
   await evidenceMapRepository.createEvidenceMapWithRecords(evidenceAuthority);
   const runtimeRepository = new InMemoryPaperImplementationRuntimeRepository();
   const boardAuthority = new PaperImplementationMotiveEvidenceBoardService({
@@ -630,10 +633,12 @@ async function makeHarness(
   };
   const artifactReader = new ArtifactReader();
   const coordinator = new CurationCoordinator(artifactReader, outcome);
+  const literatureRepository = new InMemoryLiteratureRepository();
   const service = new PaperImplementationEvidenceBoardHandoffService({
     projectRepository,
     motiveRepository,
     evidenceMapRepository,
+    literatureRepository,
     runtimeRepository: artifactReader,
     traceKernel,
     boardWriter,
@@ -644,6 +649,7 @@ async function makeHarness(
     motiveRepository,
     traceRepository,
     evidenceMapRepository,
+    literatureRepository,
     traceKernel,
     boardAuthority,
     coordinator,
@@ -739,28 +745,172 @@ test('Evidence Board handoff resumes a persisted curation artifact after an inte
   assert.equal((await harness.traceRepository.listTraceManifests(PROJECT_ID)).length, 4);
 });
 
-test('R10-P1-2: Evidence Board handoff preserves frozen pinned units from a replacement-retired EvidenceMap while blocking genuinely stale maps', async () => {
-  const harness = await makeHarness('passed');
+test('R10-P1-2 & R17-P1-1: Evidence Board handoff reuses a replacement-retired EvidenceMap ONLY when frozen source provenance is verified against live literature state', async () => {
+  const seedLivePinnedSource = async (
+    litRepo: InMemoryLiteratureRepository,
+    pdfChecksum: string,
+    paragraphText: string,
+  ) => {
+    await litRepo.createLiterature({
+      id: 'literature_record_t141',
+      title: 'Bounded Failure Study',
+      abstractText: 'Abstract text',
+      keyContentDigest: null,
+      authors: ['Alice'],
+      year: 2025,
+      doiNormalized: null,
+      arxivId: '2501.00001',
+      normalizedTitle: 'bounded failure study',
+      titleAuthorsYearHash: 'hash_t141',
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    await litRepo.upsertContentAsset({
+      id: 'asset_raw_t141',
+      literatureId: 'literature_record_t141',
+      assetKind: 'raw_fulltext',
+      sourceKind: 'local_path',
+      localPath: '/tmp/bounded-failure.pdf',
+      mimeType: 'application/pdf',
+      checksum: pdfChecksum,
+      byteSize: 1024,
+      rightsClass: 'OA',
+      status: 'ready',
+      registrationSeq: '1',
+      metadata: {},
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    await litRepo.upsertPipelineStageState({
+      id: 'stage_fp_t141',
+      literatureId: 'literature_record_t141',
+      stageCode: 'FULLTEXT_PREPROCESSED',
+      status: 'SUCCEEDED',
+      lastRunId: null,
+      detail: {},
+      updatedAt: NOW,
+    });
+    await litRepo.upsertPipelineArtifact({
+      id: 'art_fp_t141',
+      literatureId: 'literature_record_t141',
+      stageCode: 'FULLTEXT_PREPROCESSED',
+      artifactType: 'PREPROCESSED_TEXT',
+      payloadPath: null,
+      payload: {
+        document_id: 'doc_t141',
+        source_asset_checksum: pdfChecksum,
+        normalized_text_checksum: sha256Text(paragraphText),
+      },
+      checksum: sha256Text(paragraphText),
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    await litRepo.upsertFulltextExtractionBundle({
+      document: {
+        id: 'doc_t141',
+        literatureId: 'literature_record_t141',
+        sourceAssetId: 'asset_raw_t141',
+        normalizedText: paragraphText,
+        normalizedTextPath: null,
+        normalizedTextChecksum: sha256Text(paragraphText),
+        parserName: 'grobid',
+        parserVersion: '0.8.0',
+        parserArtifactPath: null,
+        parserArtifactMimeType: null,
+        status: 'READY',
+        diagnostics: [],
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+      sections: [],
+      paragraphs: [{
+        id: 'para_t141',
+        documentId: 'doc_t141',
+        paragraphId: 'para_t141',
+        sectionId: 'literature_section_t141',
+        orderIndex: 0,
+        text: paragraphText,
+        startOffset: 0,
+        endOffset: paragraphText.length,
+        pageNumber: 4,
+        checksum: sha256Text(paragraphText),
+        confidence: 1,
+        createdAt: NOW,
+        updatedAt: NOW,
+      }],
+      anchors: [],
+    });
+  };
+
+  // 1. Unpinned unit in a replacement-retired EvidenceMap MUST fail closed (R17-P1-1)
+  const unpinnedHarness = await makeHarness('passed');
+  const replacementUnpinned = evidenceMap();
+  replacementUnpinned.evidence_map.evidence_map_id = 'evidence_map_t141_v2';
+  replacementUnpinned.evidence_map.evidence_map_version = 'v2';
+  replacementUnpinned.evidence_units[0]!.evidence_unit_id = 'evidence_unit_t141_v2';
+  replacementUnpinned.evidence_units[0]!.evidence_map_id = 'evidence_map_t141_v2';
+  replacementUnpinned.evidence_units[0]!.evidence_map_version = 'v2';
+  await unpinnedHarness.evidenceMapRepository.createEvidenceMapWithRecords(replacementUnpinned);
+  const unpinnedBlocked = await unpinnedHarness.service.continue({ implementation_project_id: PROJECT_ID });
+  assert.equal(unpinnedBlocked.status, 'blocked');
+  assert.equal(unpinnedBlocked.blocker?.code, 'EVIDENCE_BOARD_SOURCE_EVIDENCE_NOT_REVIEWED_OR_FRESH');
+
+  // 2. Pinned unit whose frozen PDF checksum + paragraph quote matches live literature succeeds
+  const pdfSha = sha256Text('pdf-v1-bytes');
+  const paraText = 'The prior study reports the bounded failure in the admitted setting.';
+  const pinnedHarness = await makeHarness('passed', {
+    mapTransform: (orig) => {
+      orig.evidence_units[0]!.locator.source_ref.version_id = pdfSha;
+      orig.evidence_units[0]!.locator.document_ref = ref('fulltext_document', 'doc_t141', pdfSha);
+      orig.evidence_units[0]!.locator.paragraph_ref = ref('fulltext_paragraph', 'para_t141');
+      orig.evidence_units[0]!.locator.quote_hash = sha256Text(paraText);
+    },
+  });
+  await seedLivePinnedSource(pinnedHarness.literatureRepository, pdfSha, paraText);
+
   const replacement = evidenceMap();
   replacement.evidence_map.evidence_map_id = 'evidence_map_t141_v2';
   replacement.evidence_map.evidence_map_version = 'v2';
   replacement.evidence_units[0]!.evidence_unit_id = 'evidence_unit_t141_v2';
   replacement.evidence_units[0]!.evidence_map_id = 'evidence_map_t141_v2';
   replacement.evidence_units[0]!.evidence_map_version = 'v2';
-  await harness.evidenceMapRepository.createEvidenceMapWithRecords(replacement);
+  await pinnedHarness.evidenceMapRepository.createEvidenceMapWithRecords(replacement);
 
-  const retiredOriginal = await harness.evidenceMapRepository.findEvidenceMapById('evidence_map_t141');
+  const retiredOriginal = await pinnedHarness.evidenceMapRepository.findEvidenceMapById('evidence_map_t141');
   assert.equal(retiredOriginal?.status, 'stale');
   assert.equal(retiredOriginal?.freshness_status, 'stale');
   assert.equal(retiredOriginal?.retired_by_evidence_map_id, 'evidence_map_t141_v2');
   assert.deepEqual(retiredOriginal?.stale_reason_codes, ['REPLACED_BY_NEW_EVIDENCE_MAP']);
 
-  const res = await harness.service.continue({ implementation_project_id: PROJECT_ID });
+  const res = await pinnedHarness.service.continue({ implementation_project_id: PROJECT_ID });
   assert.equal(res.status, 'created');
   assert.equal(res.semantic_stage, 'evidence_board_ready');
 
-  // By contrast, a map stale due to source invalidation (NOT solely replacement) MUST remain blocked
+  // 3. Pinned unit whose underlying PDF was later replaced MUST fail closed (R17-P1-1)
+  const driftedHarness = await makeHarness('passed', {
+    mapTransform: (orig) => {
+      orig.evidence_units[0]!.locator.source_ref.version_id = pdfSha; // still pinned to v1!
+      orig.evidence_units[0]!.locator.quote_hash = sha256Text(paraText);
+    },
+  });
+  await seedLivePinnedSource(driftedHarness.literatureRepository, sha256Text('pdf-v2-changed'), paraText);
+  const replacementDrifted = evidenceMap();
+  replacementDrifted.evidence_map.evidence_map_id = 'evidence_map_t141_v2';
+  replacementDrifted.evidence_map.evidence_map_version = 'v2';
+  replacementDrifted.evidence_units[0]!.evidence_unit_id = 'evidence_unit_t141_v2';
+  replacementDrifted.evidence_units[0]!.evidence_map_id = 'evidence_map_t141_v2';
+  replacementDrifted.evidence_units[0]!.evidence_map_version = 'v2';
+  await driftedHarness.evidenceMapRepository.createEvidenceMapWithRecords(replacementDrifted);
+  const driftedBlocked = await driftedHarness.service.continue({ implementation_project_id: PROJECT_ID });
+  assert.equal(driftedBlocked.status, 'blocked');
+  assert.equal(driftedBlocked.blocker?.code, 'EVIDENCE_BOARD_SOURCE_EVIDENCE_NOT_REVIEWED_OR_FRESH');
+
+  // 4. By contrast, a map stale due to source invalidation (NOT solely replacement) MUST remain blocked
   const invalidHarness = await makeHarness('passed');
+  await seedLivePinnedSource(invalidHarness.literatureRepository, pdfSha, paraText);
   await invalidHarness.evidenceMapRepository.updateEvidenceMapFreshness(
     'evidence_map_t141',
     'stale',

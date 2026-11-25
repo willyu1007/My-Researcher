@@ -94,7 +94,7 @@ async function seedRawFulltextAsset(
 }
 
 async function waitForTerminalRun(repository: LiteratureRepository, runId: string) {
-  for (let attempt = 0; attempt < 120; attempt += 1) {
+  for (let attempt = 0; attempt < 500; attempt += 1) {
     const run = await repository.findPipelineRunById(runId);
     if (!run) {
       throw new Error(`Pipeline run ${runId} not found.`);

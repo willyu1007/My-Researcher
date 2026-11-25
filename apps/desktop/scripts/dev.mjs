@@ -16,6 +16,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   normalizeLoopbackHost,
   resolveLocalDataRoot,
+  resolvePairingTokenFilePath,
   resolveRuntimeDir,
 } from '../../../packages/shared/src/research-lifecycle/loopback-authority.mjs';
 
@@ -85,10 +86,10 @@ function readDotEnvFile(filePath) {
   return values;
 }
 
-function isBackendHealthy(baseUrl) {
+function probeJsonEndpoint(baseUrl, reqPath) {
   return new Promise((resolve) => {
     try {
-      const target = new URL('/health', baseUrl);
+      const target = new URL(reqPath, baseUrl);
       const normalized = normalizeLoopbackHost(target.hostname);
       const port = Number(target.port || '80');
       const req = http.request(
@@ -96,7 +97,7 @@ function isBackendHealthy(baseUrl) {
           hostname: normalized.bindHost,
           port,
           method: 'GET',
-          path: '/health',
+          path: `${target.pathname}${target.search}`,
           headers: { Accept: 'application/json', Host: `${normalized.urlHost}:${port}` },
           timeout: 1500,
         },
@@ -109,23 +110,68 @@ function isBackendHealthy(baseUrl) {
           res.on('end', () => {
             try {
               const parsed = JSON.parse(body);
-              resolve(res.statusCode === 200 && parsed?.ok === true);
+              resolve({ ok: true, status: res.statusCode ?? 0, body: parsed });
             } catch {
-              resolve(false);
+              resolve({ ok: false, status: res.statusCode ?? 0, body: null });
             }
           });
         },
       );
-      req.on('error', () => resolve(false));
+      req.on('error', () => resolve({ ok: false, status: 0, body: null }));
       req.on('timeout', () => {
         req.destroy();
-        resolve(false);
+        resolve({ ok: false, status: 0, body: null });
       });
       req.end();
     } catch {
-      resolve(false);
+      resolve({ ok: false, status: 0, body: null });
     }
   });
+}
+
+function isBackendHealthy(baseUrl) {
+  return probeJsonEndpoint(baseUrl, '/health').then(
+    (res) => res.ok && res.status === 200 && res.body?.ok === true,
+  );
+}
+
+/**
+ * R17-P2-3: Verify a running backend actually serves the Paper Workspace contract AND has a
+ * matching desktop privileged pairing token file before reusing it, preventing silent reuse of an
+ * older backend (e.g. from main on port 3000) that passes /health without workspace routes.
+ */
+async function checkBackendCompatibility(baseUrl) {
+  const wsProbe = await probeJsonEndpoint(baseUrl, '/paper-workspaces');
+  if (!wsProbe.ok || wsProbe.status !== 200 || !Array.isArray(wsProbe.body?.items)) {
+    return {
+      compatible: false,
+      reason: `GET /paper-workspaces returned HTTP ${wsProbe.status || 'unreachable'} instead of the Paper Workspace list contract`,
+    };
+  }
+  try {
+    const parsed = new URL(baseUrl);
+    const normalized = normalizeLoopbackHost(parsed.hostname);
+    const port = Number(parsed.port || (parsed.protocol === 'https:' ? '443' : '80'));
+    const tokenPath = resolvePairingTokenFilePath({
+      host: normalized.bindHost,
+      port,
+      repoRoot,
+    });
+    const raw = fs.readFileSync(tokenPath, 'utf8');
+    const tokenObj = JSON.parse(raw);
+    if (typeof tokenObj?.token !== 'string' || tokenObj.token.trim().length === 0) {
+      return {
+        compatible: false,
+        reason: `desktop pairing token file "${tokenPath}" is missing a valid token`,
+      };
+    }
+  } catch {
+    return {
+      compatible: false,
+      reason: `desktop pairing token file is missing for ${baseUrl}`,
+    };
+  }
+  return { compatible: true, reason: null };
 }
 
 async function waitForBackendReady(baseUrl, backend, timeoutMs = 45_000) {
@@ -210,16 +256,30 @@ async function resolveBackendAndDevPort() {
   const requestedDevPort = parsePort(process.env.DESKTOP_DEV_PORT, DEFAULT_DEV_PORT);
 
   if (configuredBaseUrl) {
+    if (await isBackendHealthy(configuredBaseUrl)) {
+      const compat = await checkBackendCompatibility(configuredBaseUrl);
+      if (!compat.compatible) {
+        throw new Error(
+          `Incompatible backend detected at configured URL ${configuredBaseUrl}: ${compat.reason}. Stop the older backend or restart it from this workspace branch before launching desktop dev.`,
+        );
+      }
+    }
     return { backend: null, baseUrl: configuredBaseUrl, managed: false, devPort: requestedDevPort };
   }
 
   const defaultBaseUrl = 'http://127.0.0.1:3000';
   if (await isBackendHealthy(defaultBaseUrl)) {
+    const compat = await checkBackendCompatibility(defaultBaseUrl);
+    if (!compat.compatible) {
+      throw new Error(
+        `Incompatible backend detected on ${defaultBaseUrl}: ${compat.reason}. Stop the older backend listening on port 3000 (or set DESKTOP_BACKEND_BASE_URL to a compatible backend) and retry.`,
+      );
+    }
     return { backend: null, baseUrl: defaultBaseUrl, managed: false, devPort: requestedDevPort };
   }
 
-  // R6-P2-9: Probe the managed backend port range for an already-healthy backend before spawning
-  // a new process, preventing a second writer on 3311 from colliding with an existing healthy 3310!
+  // R6-P2-9 & R17-P2-3: Probe the managed backend port range for an already-healthy compatible
+  // backend before spawning a new process; report an incompatible My-Researcher backend clearly.
   const backendBasePort = parsePort(process.env.DESKTOP_BACKEND_PORT, DEFAULT_BACKEND_BASE_PORT);
   for (let offset = 0; offset < MAX_PORT_ATTEMPTS; offset += 1) {
     const candidatePort = backendBasePort + offset;
@@ -230,7 +290,14 @@ async function resolveBackendAndDevPort() {
     const candidateBaseUrl = `http://${DEV_HOST}:${candidatePort}`;
     // eslint-disable-next-line no-await-in-loop
     if (await isBackendHealthy(candidateBaseUrl)) {
-      console.log(`[desktop-dev] Reusing healthy backend at ${candidateBaseUrl}.`);
+      // eslint-disable-next-line no-await-in-loop
+      const compat = await checkBackendCompatibility(candidateBaseUrl);
+      if (!compat.compatible) {
+        throw new Error(
+          `Incompatible backend detected on ${candidateBaseUrl}: ${compat.reason}. Stop the older backend on port ${candidatePort} and retry.`,
+        );
+      }
+      console.log(`[desktop-dev] Reusing compatible backend at ${candidateBaseUrl}.`);
       return { backend: null, baseUrl: candidateBaseUrl, managed: false, devPort: requestedDevPort };
     }
   }

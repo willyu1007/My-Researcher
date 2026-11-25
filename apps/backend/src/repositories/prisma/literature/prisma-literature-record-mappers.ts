@@ -653,11 +653,17 @@ export function toEmbeddingVersionRecord(row: {
   chunkArtifactChecksum: string | null;
   embeddingArtifactChecksum: string | null;
   indexArtifactChecksum: string | null;
+  indexPublicationRevisionId?: string | null;
+  lineageJson?: unknown;
   indexedAt: Date | null;
   activatedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }): LiteratureEmbeddingVersionRecord {
+  const lineageJson =
+    row.lineageJson && typeof row.lineageJson === 'object' && !Array.isArray(row.lineageJson)
+      ? (row.lineageJson as Record<string, unknown>)
+      : null;
   return {
     id: row.id,
     literatureId: row.literatureId,
@@ -674,6 +680,8 @@ export function toEmbeddingVersionRecord(row: {
     chunkArtifactChecksum: row.chunkArtifactChecksum,
     embeddingArtifactChecksum: row.embeddingArtifactChecksum,
     indexArtifactChecksum: row.indexArtifactChecksum,
+    indexPublicationRevisionId: row.indexPublicationRevisionId ?? null,
+    lineageJson,
     indexedAt: row.indexedAt?.toISOString() ?? null,
     activatedAt: row.activatedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),

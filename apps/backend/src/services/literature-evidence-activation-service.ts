@@ -257,11 +257,12 @@ export class LiteratureEvidenceActivationService {
     ]);
     const qualityByLiterature = new Map(qualities.map((record) => [record.literatureId, record]));
     const stateByLiterature = new Map(states.map((record) => [record.literatureId, record]));
-    const activeVersionIds = new Set(
+    const activeVersionByLiterature = new Map(
       versions
         .filter((version) => version.status === 'ACTIVE' || Boolean(version.activatedAt))
-        .map((version) => version.literatureId),
+        .map((version) => [version.literatureId, version]),
     );
+    const activeVersionIds = new Set(activeVersionByLiterature.keys());
     const staleIndexedByLiterature = new Map(
       stageStates
         .filter((stage) => stage.stageCode === 'INDEXED' && stage.status === 'STALE')
@@ -282,10 +283,15 @@ export class LiteratureEvidenceActivationService {
         reason = 'INDEX_NOT_ACTIVE';
       }
       const staleStage = staleIndexedByLiterature.get(literatureId) ?? null;
+      const activeVersion = activeVersionByLiterature.get(literatureId) ?? null;
+      const hasUnverifiedLegacyLineage = Boolean(
+        activeVersion
+        && (activeVersion.indexPublicationRevisionId === null || activeVersion.lineageJson === null),
+      );
       readiness.set(literatureId, {
         ready,
         reason,
-        freshness: staleStage ? 'stale' : 'fresh',
+        freshness: staleStage || hasUnverifiedLegacyLineage ? 'stale' : 'fresh',
         freshness_detail: staleStage
           ? {
             reason_code: typeof staleStage.detail.reason_code === 'string' ? staleStage.detail.reason_code : 'INDEX_STALE',
@@ -293,7 +299,12 @@ export class LiteratureEvidenceActivationService {
               ? staleStage.detail.reason_message
               : 'Active index is stale and may not reflect latest content.',
           }
-          : null,
+          : hasUnverifiedLegacyLineage
+            ? {
+              reason_code: 'LEGACY_LINEAGE_UNVERIFIED',
+              reason_message: 'Active embedding version lacks immutable publication lineage and must be rebuilt.',
+            }
+            : null,
       });
     }
     return readiness;

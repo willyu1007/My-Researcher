@@ -1011,19 +1011,9 @@ export class PaperWorkspaceService {
       nextLineageKind = 'promoted_bridge';
     }
 
-    if (workspace.title_card_id && this.deps.titleCardManager) {
-      const cardPatch: UpdateTitleCardRequest = {};
-      if (nextTitle !== undefined) {
-        cardPatch.working_title = nextTitle;
-      }
-      if (input.shelf_status === 'active' || input.shelf_status === 'parked') {
-        cardPatch.status = input.shelf_status;
-      }
-      if (Object.keys(cardPatch).length > 0) {
-        await this.deps.titleCardManager.updateTitleCard(workspace.title_card_id, cardPatch);
-      }
-    }
-
+    // R17-P2-1: Validate EVERY mutable binding field (workflow run ownership, thread ownership)
+    // BEFORE mutating the native TitleCard so an invalid PATCH never leaves TitleCard and
+    // PaperWorkspace out of sync.
     let nextAdoptedWaitingWorkflowRunId: string | null | undefined =
       input.adopted_waiting_workflow_run_id;
     if (typeof input.adopted_waiting_workflow_run_id === 'string') {
@@ -1033,6 +1023,41 @@ export class PaperWorkspaceService {
       );
     }
 
+    if (typeof input.last_active_thread_id === 'string') {
+      const trimmedThreadId = input.last_active_thread_id.trim();
+      if (!trimmedThreadId) {
+        throw new AppError(400, 'INVALID_PAYLOAD', 'last_active_thread_id cannot be empty.');
+      }
+      const thread = await this.deps.workspaceRepo.findThreadById(trimmedThreadId);
+      if (!thread || thread.workspace_id !== workspaceId) {
+        throw new AppError(
+          404,
+          'NOT_FOUND',
+          `Thread "${trimmedThreadId}" was not found in workspace "${workspaceId}".`,
+        );
+      }
+    }
+
+    const cardPatch: UpdateTitleCardRequest = {};
+    const rollbackCardPatch: UpdateTitleCardRequest = {};
+    if (workspace.title_card_id && this.deps.titleCardManager) {
+      if (nextTitle !== undefined) {
+        cardPatch.working_title = nextTitle;
+        rollbackCardPatch.working_title = existingCard?.working_title ?? workspace.display_title;
+      }
+      if (input.shelf_status === 'active' || input.shelf_status === 'parked') {
+        cardPatch.status = input.shelf_status;
+        if (existingCard?.status === 'active' || existingCard?.status === 'parked') {
+          rollbackCardPatch.status = existingCard.status;
+        } else if (workspace.shelf_status === 'active' || workspace.shelf_status === 'parked') {
+          rollbackCardPatch.status = workspace.shelf_status;
+        }
+      }
+      if (Object.keys(cardPatch).length > 0) {
+        await this.deps.titleCardManager.updateTitleCard(workspace.title_card_id, cardPatch);
+      }
+    }
+
     const archivedAt =
       input.archived === undefined
         ? undefined
@@ -1040,18 +1065,33 @@ export class PaperWorkspaceService {
           ? now
           : null;
 
-    const updated = await this.deps.workspaceRepo.updateWorkspace(workspaceId, {
-      display_title: nextTitle,
-      shelf_status: input.shelf_status,
-      lineage_kind: nextLineageKind,
-      accepted_bridge_id: nextAcceptedBridgeId,
-      archived_at: archivedAt,
-      default_provider: input.default_provider,
-      default_autonomy_mode: input.default_autonomy_mode,
-      last_active_thread_id: input.last_active_thread_id,
-      adopted_waiting_workflow_run_id: nextAdoptedWaitingWorkflowRunId,
-      now,
-    });
+    let updated: PaperWorkspaceRecord;
+    try {
+      updated = await this.deps.workspaceRepo.updateWorkspace(workspaceId, {
+        display_title: nextTitle,
+        shelf_status: input.shelf_status,
+        lineage_kind: nextLineageKind,
+        accepted_bridge_id: nextAcceptedBridgeId,
+        archived_at: archivedAt,
+        default_provider: input.default_provider,
+        default_autonomy_mode: input.default_autonomy_mode,
+        last_active_thread_id: input.last_active_thread_id,
+        adopted_waiting_workflow_run_id: nextAdoptedWaitingWorkflowRunId,
+        now,
+      });
+    } catch (updateErr) {
+      if (
+        workspace.title_card_id
+        && this.deps.titleCardManager
+        && Object.keys(cardPatch).length > 0
+        && Object.keys(rollbackCardPatch).length > 0
+      ) {
+        await this.deps.titleCardManager
+          .updateTitleCard(workspace.title_card_id, rollbackCardPatch)
+          .catch(() => {});
+      }
+      throw updateErr;
+    }
     const liveLineage = await this.resolveLivePromotedLineage(updated);
     return {
       ...updated,

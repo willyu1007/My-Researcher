@@ -288,7 +288,12 @@ export function QuickAddLiteratureModal({
     setRightsClass(first.rights_class ?? 'OA');
     setAbstractText(first.abstract ?? '');
     setAutofilledSourceKey((first.source_url ?? '').trim() || first.doi?.trim() || first.arxiv_id?.trim() || '__imported__');
-    setFeedback(`已从本地 ${res.format?.toUpperCase() ?? ''} 文件载入首条题录，核对后即可入库。`);
+    // R17-P2-4: Clear previously attached local PDF when loading a different citation from file.
+    const hadPdf = Boolean(localPdfPath.trim());
+    if (hadPdf) setLocalPdfPath('');
+    setFeedback(
+      `已从本地 ${res.format?.toUpperCase() ?? ''} 文件载入首条题录，核对后即可入库。${hadPdf ? '（已清除先前选择的本地 PDF，请确认后重新挂载）' : ''}`,
+    );
   };
 
   const handlePickPdf = async () => {
@@ -307,20 +312,25 @@ export function QuickAddLiteratureModal({
 
   const handleSourceUrlChange = (nextValue: string) => {
     setSourceUrl(nextValue);
-    // R14-P2-5 & R15-P2-7: Clear derived hidden citation identity AND any metadata autofilled
-    // from an earlier resolved/imported paper whenever the user edits the source field.
+    // R14-P2-5, R15-P2-7 & R17-P2-4: Clear derived hidden citation identity, autofilled metadata,
+    // AND any previously selected local PDF when switching to a different citation source so
+    // Paper A's PDF can never be registered under Paper B's citation without reconfirmation.
     setDoiText('');
     setArxivIdText('');
     setImportedProvider(undefined);
     setImportedExternalId(undefined);
     if (autofilledSourceKey !== null && nextValue.trim() !== autofilledSourceKey) {
+      const hadPdf = Boolean(localPdfPath.trim());
       setTitle('');
       setAuthorsText('');
       setYearText('');
       setAbstractText('');
       setImportedTags([]);
+      if (hadPdf) setLocalPdfPath('');
       setAutofilledSourceKey(null);
-      setFeedback(null);
+      setFeedback(
+        hadPdf ? '来源链接/标识符已变更，已清除原题录与本地 PDF 附件，请确认后重新挂载。' : null,
+      );
     }
   };
 
@@ -344,7 +354,11 @@ export function QuickAddLiteratureModal({
         setImportedExternalId(item.external_id);
         setImportedTags([]);
         setAutofilledSourceKey(item.source_url.trim());
-        setFeedback(`已自动解析 ${item.provider === 'arxiv' ? 'arXiv' : 'Crossref DOI'} 题录，可在下方核对或修改后入库。`);
+        const hadPdf = Boolean(localPdfPath.trim());
+        if (hadPdf) setLocalPdfPath('');
+        setFeedback(
+          `已自动解析 ${item.provider === 'arxiv' ? 'arXiv' : 'Crossref DOI'} 题录，可在下方核对或修改后入库。${hadPdf ? '（已清除先前选择的本地 PDF，请确认后重新挂载）' : ''}`,
+        );
       } else {
         if (res.source_url) setSourceUrl(res.source_url);
         setDoiText(res.doi ?? '');

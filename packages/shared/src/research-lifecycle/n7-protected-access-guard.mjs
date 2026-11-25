@@ -303,7 +303,7 @@ async function publishSharedN7ProtectedIdentity(canonicalTarget, fileId, options
   const dataPath = path.join(runtimeDir, 'path-reservations.json');
   const now = new Date().toISOString();
 
-  await withOsFileLock(lockPath, async () => {
+  await withOsFileLock(lockPath, async (lockLease) => {
     await mkdirAsync(path.dirname(dataPath), { recursive: true });
     const existing = readJsonFileSafeSync(dataPath);
     if (existing !== null && (typeof existing !== 'object' || !Array.isArray(existing.entries))) {
@@ -337,11 +337,18 @@ async function publishSharedN7ProtectedIdentity(canonicalTarget, fileId, options
       entries.push(nextRecord);
     }
     const tmpPath = `${dataPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    lockLease.assertAlive();
     await writeFileAsync(tmpPath, JSON.stringify({ version: 1, entries }, null, 2) + '\n', {
       encoding: 'utf8',
       mode: 0o600,
     });
-    await renameAsync(tmpPath, dataPath);
+    try {
+      lockLease.assertAlive();
+      await renameAsync(tmpPath, dataPath);
+    } catch (err) {
+      await unlinkAsync(tmpPath).catch(() => {});
+      throw err;
+    }
   });
 }
 
@@ -372,7 +379,7 @@ export async function registerN7ProtectedIdentity(targetPath, options = {}) {
 
   const registryPath = resolveN7IdentityRegistryPath(journalPath);
   const lockPath = `${registryPath}.lock`;
-  return withOsFileLock(lockPath, async () => {
+  return withOsFileLock(lockPath, async (lockLease) => {
     await mkdirAsync(path.dirname(registryPath), { recursive: true });
     const existing = readJsonFileSafeSync(registryPath) ?? { version: 1, entries: [] };
     const entries = Array.isArray(existing.entries) ? existing.entries : [];
@@ -394,8 +401,15 @@ export async function registerN7ProtectedIdentity(targetPath, options = {}) {
     }
     const payload = JSON.stringify({ version: 1, entries }, null, 2) + '\n';
     const tmpPath = `${registryPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    lockLease.assertAlive();
     await writeFileAsync(tmpPath, payload, { encoding: 'utf8', mode: 0o600 });
-    await renameAsync(tmpPath, registryPath);
+    try {
+      lockLease.assertAlive();
+      await renameAsync(tmpPath, registryPath);
+    } catch (err) {
+      await unlinkAsync(tmpPath).catch(() => {});
+      throw err;
+    }
     return nextEntry;
   });
 }
@@ -606,15 +620,32 @@ function getKernelLockBroker() {
   });
 
   const pending = new Map();
+  const activeHolders = new Set();
+  const abortController = new AbortController();
   let nextReqId = 1;
   let stdoutBuffer = '';
+  let exitReason = null;
 
   const broker = {
     child,
+    abortController,
+    activeHolders,
     closed: false,
+    getExitReason() {
+      return exitReason;
+    },
+    isLockHeld(lockId) {
+      return (
+        !broker.closed
+        && child.exitCode === null
+        && child.signalCode === null
+        && !child.killed
+        && activeHolders.has(lockId)
+      );
+    },
     updateRefState() {
       if (broker.closed) return;
-      if (pending.size > 0) {
+      if (pending.size > 0 || activeHolders.size > 0) {
         child.stdout.ref();
       } else {
         child.stdout.unref();
@@ -658,6 +689,16 @@ function getKernelLockBroker() {
     dispose() {
       if (broker.closed) return;
       broker.closed = true;
+      exitReason = exitReason ?? 'disposed';
+      activeHolders.clear();
+      if (!abortController.signal.aborted) {
+        abortController.abort(
+          new N7ProtectedAccessError(
+            'N7_PATH_RESERVATION_CONFLICT',
+            'OS kernel lock broker was disposed while lock was held.',
+          ),
+        );
+      }
       if (activeKernelLockBroker === broker) {
         activeKernelLockBroker = null;
       }
@@ -677,16 +718,20 @@ function getKernelLockBroker() {
   const failBroker = (reason) => {
     if (broker.closed) return;
     broker.closed = true;
+    exitReason = reason;
+    activeHolders.clear();
+    const lossError = new N7ProtectedAccessError(
+      'N7_PATH_RESERVATION_CONFLICT',
+      `OS kernel lock broker terminated unexpectedly: ${reason}`,
+    );
+    if (!abortController.signal.aborted) {
+      abortController.abort(lossError);
+    }
     if (activeKernelLockBroker === broker) {
       activeKernelLockBroker = null;
     }
     for (const [, waiter] of pending) {
-      waiter.reject(
-        new N7ProtectedAccessError(
-          'N7_PATH_RESERVATION_CONFLICT',
-          `OS kernel lock broker terminated unexpectedly: ${reason}`,
-        ),
-      );
+      waiter.reject(lossError);
     }
     pending.clear();
   };
@@ -736,6 +781,9 @@ function getKernelLockBroker() {
 
 /**
  * Cross-process crash-released OS kernel file lock (POSIX flock / Windows FileShare.None).
+ * R17-P2-5: Monitors the lock helper's lifetime across the entire critical section — if the
+ * helper exits while `fn` is awaiting I/O, `lockLease.signal` aborts immediately, `assertAlive()`
+ * fails closed before any protected write can commit, and `withOsFileLock` rejects promptly.
  */
 export async function withOsFileLock(lockPath, fn, options = {}) {
   const timeoutMs = options.timeoutMs ?? 5000;
@@ -756,6 +804,8 @@ export async function withOsFileLock(lockPath, fn, options = {}) {
     const reply = await broker.send('A', candidateId, pathHex);
     if (reply.status === 'OK') {
       lockId = candidateId;
+      broker.activeHolders.add(lockId);
+      broker.updateRefState();
       break;
     }
     if (reply.status === 'ERR') {
@@ -773,11 +823,57 @@ export async function withOsFileLock(lockPath, fn, options = {}) {
     await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
   }
 
+  const heldBroker = broker;
+  const heldLockId = lockId;
+  const lockLease = {
+    signal: heldBroker.abortController.signal,
+    helperPid: typeof heldBroker.child.pid === 'number' ? heldBroker.child.pid : null,
+    isAlive() {
+      return heldBroker.isLockHeld(heldLockId);
+    },
+    assertAlive() {
+      if (!heldBroker.isLockHeld(heldLockId)) {
+        throw new N7ProtectedAccessError(
+          'N7_PATH_RESERVATION_CONFLICT',
+          `OS kernel file lock "${canonicalLockPath}" was lost because the lock helper exited (${heldBroker.getExitReason() ?? 'closed'}).`,
+        );
+      }
+    },
+  };
+
+  let onLockLost = null;
+  const lockLostPromise = new Promise((_, reject) => {
+    const rejectLost = () => {
+      reject(
+        new N7ProtectedAccessError(
+          'N7_PATH_RESERVATION_CONFLICT',
+          `OS kernel file lock "${canonicalLockPath}" was lost because the lock helper exited (${heldBroker.getExitReason() ?? 'closed'}).`,
+        ),
+      );
+    };
+    if (heldBroker.abortController.signal.aborted) {
+      rejectLost();
+      return;
+    }
+    onLockLost = rejectLost;
+    heldBroker.abortController.signal.addEventListener('abort', rejectLost, { once: true });
+  });
+
   try {
-    return await fn();
+    const callbackPromise = Promise.resolve().then(() => fn(lockLease));
+    // Prevent unhandled rejection if lockLostPromise wins the race before callback settles.
+    callbackPromise.catch(() => {});
+    const result = await Promise.race([callbackPromise, lockLostPromise]);
+    lockLease.assertAlive();
+    return result;
   } finally {
-    if (broker && !broker.closed && lockId !== null) {
-      await broker.send('R', lockId).catch(() => {});
+    if (onLockLost) {
+      heldBroker.abortController.signal.removeEventListener('abort', onLockLost);
+    }
+    heldBroker.activeHolders.delete(heldLockId);
+    if (!heldBroker.closed) {
+      await heldBroker.send('R', heldLockId).catch(() => {});
+      heldBroker.updateRefState();
     }
   }
 }
@@ -788,7 +884,7 @@ export async function reservePathInProtocol(entry, options = {}) {
   const dataPath = path.join(runtimeDir, 'path-reservations.json');
   const canonicalPath = normalizeCanonicalPath(entry.path);
 
-  return withOsFileLock(lockPath, async () => {
+  return withOsFileLock(lockPath, async (lockLease) => {
     const existing = readJsonFileSafeSync(dataPath);
     if (existing !== null && (typeof existing !== 'object' || !Array.isArray(existing.entries))) {
       throw new N7ProtectedAccessError(
@@ -833,11 +929,18 @@ export async function reservePathInProtocol(entry, options = {}) {
     };
     filtered.push(nextRecord);
     const tmpPath = `${dataPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    lockLease.assertAlive();
     await writeFileAsync(tmpPath, JSON.stringify({ version: 1, entries: filtered }, null, 2) + '\n', {
       encoding: 'utf8',
       mode: 0o600,
     });
-    await renameAsync(tmpPath, dataPath);
+    try {
+      lockLease.assertAlive();
+      await renameAsync(tmpPath, dataPath);
+    } catch (err) {
+      await unlinkAsync(tmpPath).catch(() => {});
+      throw err;
+    }
     return nextRecord;
   });
 }
@@ -856,7 +959,7 @@ export async function reconcileStorePathReservations(storeId, kind, activeOwnerI
   const dataPath = path.join(runtimeDir, 'path-reservations.json');
   const activeSet = new Set(activeOwnerIds ?? []);
 
-  return withOsFileLock(lockPath, async () => {
+  return withOsFileLock(lockPath, async (lockLease) => {
     const existing = readJsonFileSafeSync(dataPath);
     if (existing === null) return 0;
     if (typeof existing !== 'object' || !Array.isArray(existing.entries)) {
@@ -877,11 +980,18 @@ export async function reconcileStorePathReservations(storeId, kind, activeOwnerI
       return 0;
     }
     const tmpPath = `${dataPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    lockLease.assertAlive();
     await writeFileAsync(tmpPath, JSON.stringify({ version: 1, entries: kept }, null, 2) + '\n', {
       encoding: 'utf8',
       mode: 0o600,
     });
-    await renameAsync(tmpPath, dataPath);
+    try {
+      lockLease.assertAlive();
+      await renameAsync(tmpPath, dataPath);
+    } catch (err) {
+      await unlinkAsync(tmpPath).catch(() => {});
+      throw err;
+    }
     return removed;
   });
 }
@@ -891,18 +1001,25 @@ export async function releasePathReservation(ownerId, kind, options = {}) {
   const lockPath = path.join(runtimeDir, 'path-reservations.lock');
   const dataPath = path.join(runtimeDir, 'path-reservations.json');
 
-  return withOsFileLock(lockPath, async () => {
+  return withOsFileLock(lockPath, async (lockLease) => {
     const existing = readJsonFileSafeSync(dataPath);
     if (!existing || !Array.isArray(existing.entries)) return;
     const filtered = existing.entries.filter(
       (e) => !(e && e.ownerId === ownerId && (!kind || e.kind === kind)),
     );
     const tmpPath = `${dataPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    lockLease.assertAlive();
     await writeFileAsync(tmpPath, JSON.stringify({ version: 1, entries: filtered }, null, 2) + '\n', {
       encoding: 'utf8',
       mode: 0o600,
     });
-    await renameAsync(tmpPath, dataPath);
+    try {
+      lockLease.assertAlive();
+      await renameAsync(tmpPath, dataPath);
+    } catch (err) {
+      await unlinkAsync(tmpPath).catch(() => {});
+      throw err;
+    }
   });
 }
 
@@ -1136,7 +1253,8 @@ export async function readUnprotectedFileWithInputRevalidation(
   const journalPath = resolveN7JournalPath(options);
   const journalLockPath = journalPath ? `${resolveN7IdentityRegistryPath(journalPath)}.lock` : null;
 
-  const executeLocked = async () => {
+  const executeLocked = async (assertLocksAlive) => {
+    assertLocksAlive();
     const verified = await readUnprotectedFileWithIdentityUnlocked(filePath, options);
     const { paths, fileIds } = loadN7ProtectedIdentitiesSync(options);
     for (const input of buildInputIdentities) {
@@ -1161,16 +1279,23 @@ export async function readUnprotectedFileWithInputRevalidation(
       }
     }
     if (typeof commitResponse === 'function') {
+      assertLocksAlive();
       await commitResponse(verified);
     }
+    assertLocksAlive();
     return verified;
   };
 
-  return withOsFileLock(sharedLockPath, async () => {
+  return withOsFileLock(sharedLockPath, async (sharedLease) => {
     if (journalLockPath && journalLockPath !== sharedLockPath) {
-      return withOsFileLock(journalLockPath, executeLocked);
+      return withOsFileLock(journalLockPath, (journalLease) =>
+        executeLocked(() => {
+          sharedLease.assertAlive();
+          journalLease.assertAlive();
+        }),
+      );
     }
-    return executeLocked();
+    return executeLocked(() => sharedLease.assertAlive());
   });
 }
 
@@ -1234,8 +1359,10 @@ export async function writeUnprotectedFileAtomically(targetPath, content, option
   const runtimeDir = options.runtimeDir ?? resolveRuntimeDir(options);
   const sharedLockPath = path.join(runtimeDir, 'path-reservations.lock');
   try {
-    return await withOsFileLock(sharedLockPath, async () => {
+    return await withOsFileLock(sharedLockPath, async (lockLease) => {
+      lockLease.assertAlive();
       await verifyDestinationUnprotected();
+      lockLease.assertAlive();
       await renameAsync(tmpPath, resolved);
       return normalizeCanonicalPath(resolved);
     });
@@ -1379,7 +1506,8 @@ export async function publishUnprotectedWorkspaceFileSafely(input) {
   const journalPath = resolveN7JournalPath(options);
   const journalLockPath = journalPath ? `${resolveN7IdentityRegistryPath(journalPath)}.lock` : null;
 
-  const publishLocked = async () => {
+  const publishLocked = async (assertLocksAlive) => {
+    assertLocksAlive();
     await verifyDestinationUnprotected();
 
     // (b) New file creation: atomic non-overwriting link(tmpPath, targetPath) + unlink(tmpPath)
@@ -1387,11 +1515,13 @@ export async function publishUnprotectedWorkspaceFileSafely(input) {
       if (typeof onBeforePublishStep === 'function') {
         await onBeforePublishStep('before_rename');
       }
-      // R15-P1-2: Re-verify live single-writer lease INSIDE the publication locks immediately
-      // before the first filesystem mutation so a writer deposed while waiting for locks cannot mutate disk.
+      // R15-P1-2 & R17-P2-5: Re-verify live single-writer lease AND OS kernel lock liveness
+      // immediately before the first filesystem mutation so a deposed writer or lost lock helper
+      // cannot mutate disk.
       if (typeof verifyWriterLease === 'function') {
         await verifyWriterLease();
       }
+      assertLocksAlive();
       try {
         await linkAsync(tmpPath, resolvedTarget);
       } catch (err) {
@@ -1451,11 +1581,12 @@ export async function publishUnprotectedWorkspaceFileSafely(input) {
       await onBeforePublishStep('before_rename');
     }
 
-    // R15-P1-2: Re-verify live single-writer lease INSIDE the publication locks immediately
-    // before the first filesystem mutation (`rename(targetPath, displacedPath)`).
+    // R15-P1-2 & R17-P2-5: Re-verify live single-writer lease AND OS kernel lock liveness
+    // immediately before the first filesystem mutation (`rename(targetPath, displacedPath)`).
     if (typeof verifyWriterLease === 'function') {
       await verifyWriterLease();
     }
+    assertLocksAlive();
 
     const displacedPath = path.join(backupsDir, `${safeCommandId}.displaced`);
     try {
@@ -1477,6 +1608,7 @@ export async function publishUnprotectedWorkspaceFileSafely(input) {
     if (typeof onBeforePublishStep === 'function') {
       await onBeforePublishStep('after_rename');
     }
+    assertLocksAlive();
 
     try {
       await linkAsync(tmpPath, resolvedTarget);
@@ -1537,11 +1669,16 @@ export async function publishUnprotectedWorkspaceFileSafely(input) {
   };
 
   try {
-    return await withOsFileLock(sharedLockPath, async () => {
+    return await withOsFileLock(sharedLockPath, async (sharedLease) => {
       if (journalLockPath && journalLockPath !== sharedLockPath) {
-        return withOsFileLock(journalLockPath, publishLocked);
+        return withOsFileLock(journalLockPath, (journalLease) =>
+          publishLocked(() => {
+            sharedLease.assertAlive();
+            journalLease.assertAlive();
+          }),
+        );
       }
-      return publishLocked();
+      return publishLocked(() => sharedLease.assertAlive());
     });
   } catch (err) {
     await unlinkAsync(tmpPath).catch(() => {});

@@ -44,6 +44,7 @@ import type {
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 
 import { AppError } from '../errors/app-error.js';
+import type { LiteratureRepository } from '../repositories/literature-repository.js';
 import type { PaperImplementationMotiveRepository } from '../repositories/paper-implementation-motive.repository.js';
 import type { PaperImplementationRepository } from '../repositories/paper-implementation.repository.js';
 import type { PaperImplementationRuntimeRepository } from '../repositories/paper-implementation-runtime.repository.js';
@@ -72,6 +73,7 @@ export interface PaperImplementationEvidenceBoardHandoffServiceOptions {
   projectRepository: PaperImplementationRepository;
   motiveRepository: PaperImplementationMotiveRepository;
   evidenceMapRepository: TopicSelectionEvidenceMapRepository;
+  literatureRepository?: LiteratureRepository;
   runtimeRepository: Pick<PaperImplementationRuntimeRepository, 'findRuntimeArtifactById'>;
   traceKernel: HandoffTraceKernel;
   boardWriter: HandoffBoardWriter;
@@ -385,10 +387,12 @@ export class PaperImplementationEvidenceBoardHandoffService {
     );
     const workspaceId = owner.snapshot.workspace_id ?? null;
     const mapsById = new Map(maps.map((map) => [map.evidence_map_id, map]));
-    // R10-P1-2: Promoted papers freeze their pinned EvidenceUnit refs in owner.snapshot.source_refs.
-    // A map remains eligible when it is the active ready/current head OR when it was retired
-    // solely because a newer EvidenceMap replaced the TitleCard head (verified replacement lineage,
-    // no prior staleness or source-invalidation reason codes, intact reviewed EvidenceUnits).
+    // R10-P1-2 & R17-P1-1: A map is eligible when it is the active ready/current head, OR when it
+    // was retired solely by a same-TitleCard replacement AND every selected EvidenceUnit from that
+    // retired map passes live frozen source provenance verification against LiteratureRepository
+    // (failing closed on unpinned units, missing verifier, unverified legacy asset order, or source drift).
+    const isCurrentReadyMap = (map: (typeof maps)[number]): boolean =>
+      map.status === 'ready' && map.freshness_status === 'current';
     const isVerifiedFrozenReplacementRetiredMap = (map: (typeof maps)[number]): boolean => {
       if (map.status !== 'stale' || map.freshness_status !== 'stale') return false;
       const successorId = map.retired_by_evidence_map_id ?? null;
@@ -404,12 +408,14 @@ export class PaperImplementationEvidenceBoardHandoffService {
       (map.workspace_id ?? null) === workspaceId
       && map.title_card_id === owner.snapshot.title_card_id
       && ['machine_checked', 'human_reviewed'].includes(map.review_status)
-      && ((map.status === 'ready' && map.freshness_status === 'current')
-        || isVerifiedFrozenReplacementRetiredMap(map)));
+      && (isCurrentReadyMap(map) || isVerifiedFrozenReplacementRetiredMap(map)));
     const units = (await Promise.all(maps.map((map) =>
       this.options.evidenceMapRepository.listEvidenceUnitsByEvidenceMapId(map.evidence_map_id))))
       .flat();
     const eligibleMapIds = new Set(eligibleMaps.map((map) => map.evidence_map_id));
+    const currentReadyMapIds = new Set(
+      eligibleMaps.filter((map) => isCurrentReadyMap(map)).map((map) => map.evidence_map_id),
+    );
     const selectedUnits = selectedRefs
       .map((ref) => units.find((unit) =>
         unit.evidence_unit_id === ref.ref_id
@@ -442,6 +448,18 @@ export class PaperImplementationEvidenceBoardHandoffService {
         retryable: false,
       } };
     }
+    const retiredUnits = selectedUnits.filter((unit) => !currentReadyMapIds.has(unit.evidence_map_id));
+    for (const retiredUnit of retiredUnits) {
+      const provenanceVerified = await this.verifyFrozenSourceProvenanceForRetiredUnit(retiredUnit);
+      if (!provenanceVerified) {
+        return { blocker: {
+          code: 'EVIDENCE_BOARD_SOURCE_EVIDENCE_NOT_REVIEWED_OR_FRESH',
+          message: `EvidenceUnit ${retiredUnit.evidence_unit_id} from retired EvidenceMap ${retiredUnit.evidence_map_id} lacks verified frozen source provenance matching current literature state.`,
+          source: 'domain',
+          retryable: false,
+        } };
+      }
+    }
     const refs = selectedUnits.map((unit) => this.ref(
       'evidence_unit',
       unit.evidence_unit_id,
@@ -457,6 +475,180 @@ export class PaperImplementationEvidenceBoardHandoffService {
       citationTraceManifests: [],
       packets: [],
     } };
+  }
+
+  /**
+   * R17-P1-1: Fail-closed frozen source provenance verification for EvidenceUnits drawn from a
+   * replacement-retired EvidenceMap. Never trusts retired map status alone — verifies live
+   * literature revision, uncorrupted registrationSeq order, fresh upstream stage, and exact
+   * pinned revision/quote provenance before allowing reuse.
+   */
+  private async verifyFrozenSourceProvenanceForRetiredUnit(
+    unit: TopicSelectionEvidenceUnitRecord,
+  ): Promise<boolean> {
+    const literatureRepo = this.options.literatureRepository;
+    if (!literatureRepo) {
+      return false;
+    }
+    const literatureId =
+      unit.literature_ref?.ref_id?.trim()
+      || unit.locator?.literature_ref?.ref_id?.trim()
+      || '';
+    if (!literatureId) {
+      return false;
+    }
+    const literature = await literatureRepo.findLiteratureById(literatureId);
+    if (!literature) {
+      return false;
+    }
+
+    const stageStates = await literatureRepo.listPipelineStageStatesByLiteratureId(literatureId);
+    const pinnedRevision =
+      unit.locator.document_ref?.version_id?.trim()
+      || unit.locator.content_ref?.version_id?.trim()
+      || unit.locator.source_ref?.version_id?.trim()
+      || unit.literature_ref?.version_id?.trim()
+      || null;
+    const pinnedQuoteHash = unit.locator.quote_hash?.trim() || null;
+
+    // An unpinned EvidenceUnit cannot prove its underlying PDF/abstract did not change after admission.
+    if (!pinnedRevision && !pinnedQuoteHash) {
+      return false;
+    }
+
+    if (unit.abstract_only) {
+      const abstractStage = stageStates.find((stage) => stage.stageCode === 'ABSTRACT_READY');
+      if (abstractStage?.status !== 'SUCCEEDED') {
+        return false;
+      }
+      const abstractProfile = await literatureRepo.findAbstractProfileByLiteratureId(literatureId);
+      const liveAbstractText = (abstractProfile?.abstractText ?? literature.abstractText ?? '').trim();
+      const liveAbstractChecksum = abstractProfile?.checksum?.trim() || null;
+      if (!abstractProfile || !liveAbstractChecksum || !liveAbstractText) {
+        return false;
+      }
+      if (
+        pinnedRevision
+        && pinnedRevision !== liveAbstractChecksum
+        && pinnedRevision !== abstractProfile.id
+      ) {
+        return false;
+      }
+      if (pinnedQuoteHash) {
+        const statementHash = sha256Text(unit.source_statement.trim());
+        const liveAbstractHash = sha256Text(liveAbstractText);
+        const matchesExactAbstract = pinnedQuoteHash === liveAbstractHash;
+        const matchesContainedQuote =
+          pinnedQuoteHash === statementHash && liveAbstractText.includes(unit.source_statement.trim());
+        if (!matchesExactAbstract && !matchesContainedQuote) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    const fulltextStage = stageStates.find((stage) => stage.stageCode === 'FULLTEXT_PREPROCESSED');
+    if (fulltextStage?.status !== 'SUCCEEDED') {
+      return false;
+    }
+    const rawFulltextAssets = (await literatureRepo.listContentAssetsByLiteratureId(literatureId))
+      .filter((asset) => asset.assetKind === 'raw_fulltext');
+    if (rawFulltextAssets.length === 0) {
+      return false;
+    }
+    // Fail closed if any multi-asset literature has unverified legacy registrationSeq = null.
+    if (rawFulltextAssets.some((asset) => asset.registrationSeq == null || !/^\d+$/.test(asset.registrationSeq))) {
+      return false;
+    }
+    const authoritativeAsset = [...rawFulltextAssets].sort((left, right) => {
+      const lSeq = BigInt(left.registrationSeq!);
+      const rSeq = BigInt(right.registrationSeq!);
+      if (rSeq !== lSeq) return rSeq > lSeq ? 1 : -1;
+      return right.id.localeCompare(left.id);
+    })[0]!;
+    if (!authoritativeAsset.checksum) {
+      return false;
+    }
+
+    const preprocessedArtifact = await literatureRepo.findPipelineArtifact(
+      literatureId,
+      'FULLTEXT_PREPROCESSED',
+      'PREPROCESSED_TEXT',
+    );
+    if (!preprocessedArtifact) {
+      return false;
+    }
+    const payload = preprocessedArtifact.payload ?? {};
+    const artifactSourceChecksum =
+      typeof payload.source_asset_checksum === 'string' && payload.source_asset_checksum.trim().length > 0
+        ? payload.source_asset_checksum.trim()
+        : null;
+    const artifactNormalizedChecksum =
+      typeof payload.normalized_text_checksum === 'string' && payload.normalized_text_checksum.trim().length > 0
+        ? payload.normalized_text_checksum.trim()
+        : preprocessedArtifact.checksum ?? null;
+    const artifactDocumentId =
+      typeof payload.document_id === 'string' && payload.document_id.trim().length > 0
+        ? payload.document_id.trim()
+        : null;
+    if (!artifactSourceChecksum || artifactSourceChecksum !== authoritativeAsset.checksum) {
+      return false;
+    }
+
+    if (unit.locator.document_ref?.ref_id) {
+      if (!artifactDocumentId || unit.locator.document_ref.ref_id !== artifactDocumentId) {
+        return false;
+      }
+    }
+
+    if (pinnedRevision) {
+      const validRevisions = new Set(
+        [
+          authoritativeAsset.checksum,
+          authoritativeAsset.id,
+          preprocessedArtifact.checksum,
+          artifactNormalizedChecksum,
+          artifactSourceChecksum,
+        ].filter((val): val is string => typeof val === 'string' && val.length > 0),
+      );
+      if (!validRevisions.has(pinnedRevision)) {
+        return false;
+      }
+    }
+
+    if (unit.locator.paragraph_ref?.ref_id || pinnedQuoteHash) {
+      if (!artifactDocumentId) {
+        return false;
+      }
+      const paragraphs = await literatureRepo.listFulltextParagraphsByDocumentId(artifactDocumentId);
+      const targetParagraph = unit.locator.paragraph_ref?.ref_id
+        ? paragraphs.find(
+            (p) =>
+              p.id === unit.locator.paragraph_ref!.ref_id
+              || p.paragraphId === unit.locator.paragraph_ref!.ref_id,
+          )
+        : null;
+      if (unit.locator.paragraph_ref?.ref_id && !targetParagraph) {
+        return false;
+      }
+      if (pinnedQuoteHash) {
+        const statementTrimmed = unit.source_statement.trim();
+        const statementHash = sha256Text(statementTrimmed);
+        const candidates = targetParagraph ? [targetParagraph] : paragraphs;
+        const quoteVerified = candidates.some((p) => {
+          const textTrimmed = p.text.trim();
+          return (
+            sha256Text(textTrimmed) === pinnedQuoteHash
+            || (pinnedQuoteHash === statementHash && textTrimmed.includes(statementTrimmed))
+          );
+        });
+        if (!quoteVerified) {
+          return false;
+        }
+      }
+    }
+
+    return true;
   }
 
   private async ensureReviewedCitations(owner: OwnerContext, source: SourceContext): Promise<{

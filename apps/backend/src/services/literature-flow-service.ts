@@ -1690,6 +1690,38 @@ export class LiteratureFlowService {
         return false;
       }
     }
+    // R17-P1-2: Check the embedding's immutable publication lineage independently of mutable
+    // stage.detail.reason_code so metadata edits (e.g. CITATION_METADATA_CHANGED) can never clear
+    // LEGACY_LINEAGE_UNVERIFIED and let an INDEXED-only rebuild reactivate unverified legacy vectors.
+    if (stageCode === 'EMBEDDED') {
+      const [embeddedArtifact, chunkArtifact, versions, literature] = await Promise.all([
+        this.repository.findPipelineArtifact(literatureId, 'EMBEDDED', 'EMBEDDINGS'),
+        this.repository.findPipelineArtifact(literatureId, 'CHUNKED', 'CHUNKS'),
+        this.repository.listEmbeddingVersionsByLiteratureIds([literatureId]),
+        this.repository.findLiteratureById(literatureId),
+      ]);
+      if (!embeddedArtifact || !chunkArtifact) {
+        return false;
+      }
+      const hasVerifiedMatchingVersion = versions.some((version) =>
+        Boolean(version.lineageJson)
+        && version.chunkArtifactChecksum === chunkArtifact.checksum
+        && version.embeddingArtifactChecksum === embeddedArtifact.checksum
+        && (
+          version.status === 'READY'
+          || (version.status === 'INDEXED' && version.id === literature?.activeEmbeddingVersionId)
+        ),
+      );
+      if (!hasVerifiedMatchingVersion) {
+        return false;
+      }
+    }
+    if (stageCode === 'FULLTEXT_PREPROCESSED') {
+      const authoritativeAsset = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(literatureId);
+      if (!authoritativeAsset.ok && authoritativeAsset.reasonCode === 'LEGACY_SOURCE_ORDER_UNVERIFIED') {
+        return false;
+      }
+    }
     // R15-P2-4: Never treat a STALE ABSTRACT_READY stage whose parsed_fulltext abstract was
     // invalidated by a PDF replacement as usable for downstream stages.
     if (stageCode === 'ABSTRACT_READY') {

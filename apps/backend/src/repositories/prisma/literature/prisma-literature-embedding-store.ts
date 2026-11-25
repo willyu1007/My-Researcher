@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from '@prisma/client';
+import { Prisma, type PrismaClient } from '@prisma/client';
 import type {
   LiteratureEmbeddingChunkRecord,
   LiteratureEmbeddingRetrievalVectorChunkRecord,
@@ -58,6 +58,17 @@ export class PrismaLiteratureEmbeddingStore {
         chunkArtifactChecksum: record.chunkArtifactChecksum,
         embeddingArtifactChecksum: record.embeddingArtifactChecksum,
         indexArtifactChecksum: record.indexArtifactChecksum,
+        ...(record.indexPublicationRevisionId !== undefined
+          ? { indexPublicationRevisionId: record.indexPublicationRevisionId }
+          : {}),
+        ...(record.lineageJson !== undefined
+          ? {
+              lineageJson:
+                record.lineageJson === null
+                  ? Prisma.DbNull
+                  : (record.lineageJson as Prisma.InputJsonValue),
+            }
+          : {}),
         indexedAt: record.indexedAt ? new Date(record.indexedAt) : null,
         activatedAt: record.activatedAt ? new Date(record.activatedAt) : null,
         createdAt: new Date(record.createdAt),
@@ -84,6 +95,17 @@ export class PrismaLiteratureEmbeddingStore {
       ...(patch.chunkArtifactChecksum !== undefined ? { chunkArtifactChecksum: patch.chunkArtifactChecksum } : {}),
       ...(patch.embeddingArtifactChecksum !== undefined ? { embeddingArtifactChecksum: patch.embeddingArtifactChecksum } : {}),
       ...(patch.indexArtifactChecksum !== undefined ? { indexArtifactChecksum: patch.indexArtifactChecksum } : {}),
+      ...(patch.indexPublicationRevisionId !== undefined
+        ? { indexPublicationRevisionId: patch.indexPublicationRevisionId }
+        : {}),
+      ...(patch.lineageJson !== undefined
+        ? {
+            lineageJson:
+              patch.lineageJson === null
+                ? Prisma.DbNull
+                : (patch.lineageJson as Prisma.InputJsonValue),
+          }
+        : {}),
       ...(patch.indexedAt !== undefined ? { indexedAt: patch.indexedAt ? new Date(patch.indexedAt) : null } : {}),
       ...(patch.activatedAt !== undefined ? { activatedAt: patch.activatedAt ? new Date(patch.activatedAt) : null } : {}),
       ...(patch.updatedAt !== undefined ? { updatedAt: new Date(patch.updatedAt) } : {}),

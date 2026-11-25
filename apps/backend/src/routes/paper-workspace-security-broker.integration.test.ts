@@ -8788,4 +8788,249 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       'adoptWorkspace must reject adopted_waiting_workflow_run_id belonging to a foreign TitleCard',
     );
   });
+
+  it('enforces Round-17 protections: immutable legacy embedding lineage block after metadata edits, atomic PATCH pre-validation before TitleCard mutation, and lock-helper exit fencing', async () => {
+    const root = await makeTempDir('pw-r17-');
+    const now = new Date().toISOString();
+
+    // ------------------------------------------------------------------
+    // 1. R17-P1-2: Unverified pre-migration legacy embedding version (lineageJson: null)
+    //    stays blocked for INDEXED-only rebuilds even after a citation edit overwrites
+    //    EMBEDDED stage.detail.reason_code with CITATION_METADATA_CHANGED.
+    // ------------------------------------------------------------------
+    const litRepo = new InMemoryLiteratureRepository();
+    const litId = 'lit_r17_legacy_meta';
+    await litRepo.createLiterature({
+      id: litId,
+      title: 'Legacy Paper Edited After Migration',
+      abstractText: 'Original abstract.',
+      keyContentDigest: null,
+      authors: ['Alice'],
+      year: 2024,
+      doiNormalized: null,
+      arxivId: '2407.00001',
+      normalizedTitle: 'legacy paper edited after migration',
+      titleAuthorsYearHash: 'hash_r17_legacy',
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: 'ver_r17_legacy',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await litRepo.upsertPipelineState({
+      id: 'lps_r17',
+      literatureId: litId,
+      citationComplete: true,
+      abstractReady: true,
+      keyContentReady: true,
+      dedupStatus: 'unique',
+      updatedAt: now,
+    });
+    await litRepo.upsertPipelineArtifact({
+      id: 'art_chunk_r17',
+      literatureId: litId,
+      stageCode: 'CHUNKED',
+      artifactType: 'CHUNKS',
+      payloadPath: null,
+      payload: {
+        chunks: [{
+          chunk_id: 'c1',
+          index: 0,
+          text: 'Legacy chunk',
+          start_offset: 0,
+          end_offset: 12,
+          chunk_type: 'abstract',
+          source_refs: [],
+          metadata: {},
+          content_checksum: sha256Text('Legacy chunk'),
+        }],
+      },
+      checksum: 'chunk_chk_r17',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await litRepo.upsertPipelineArtifact({
+      id: 'art_emb_r17',
+      literatureId: litId,
+      stageCode: 'EMBEDDED',
+      artifactType: 'EMBEDDINGS',
+      payloadPath: null,
+      payload: {
+        provider: 'openai',
+        model: 'text-embedding-3-large',
+        vectors: [{ chunk_id: 'c1', vector: [0.1, 0.2, 0.3] }],
+      },
+      checksum: 'emb_chk_r17',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await litRepo.createEmbeddingVersion({
+      id: 'ver_r17_legacy',
+      literatureId: litId,
+      versionNo: 1,
+      status: 'INDEXED',
+      profileId: 'default',
+      provider: 'openai',
+      model: 'text-embedding-3-large',
+      dimension: 3,
+      chunkCount: 1,
+      vectorCount: 1,
+      tokenCount: 2,
+      inputChecksum: 'in_r17',
+      chunkArtifactChecksum: 'chunk_chk_r17',
+      embeddingArtifactChecksum: 'emb_chk_r17',
+      indexArtifactChecksum: 'idx_chk_r17',
+      indexPublicationRevisionId: null,
+      lineageJson: null,
+      indexedAt: now,
+      activatedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+    for (const [stageCode, status, reasonCode] of [
+      ['CITATION_NORMALIZED', 'SUCCEEDED', null],
+      ['ABSTRACT_READY', 'SUCCEEDED', null],
+      ['FULLTEXT_PREPROCESSED', 'SUCCEEDED', null],
+      ['KEY_CONTENT_READY', 'SUCCEEDED', null],
+      ['CHUNKED', 'STALE', 'LEGACY_LINEAGE_UNVERIFIED'],
+      ['EMBEDDED', 'STALE', 'LEGACY_LINEAGE_UNVERIFIED'],
+      ['INDEXED', 'STALE', 'LEGACY_LINEAGE_UNVERIFIED'],
+    ] as const) {
+      await litRepo.upsertPipelineStageState({
+        id: `st_r17_${stageCode}`,
+        literatureId: litId,
+        stageCode,
+        status,
+        lastRunId: null,
+        detail: reasonCode ? { reason_code: reasonCode } : {},
+        updatedAt: now,
+      });
+    }
+    const flowSvc = new LiteratureFlowService(litRepo);
+    // Simulate a citation metadata edit overwriting LEGACY_LINEAGE_UNVERIFIED with CITATION_METADATA_CHANGED!
+    await flowSvc.markStagesStale({
+      literatureId: litId,
+      stages: ['EMBEDDED', 'INDEXED'],
+      reasonCode: 'CITATION_METADATA_CHANGED',
+      reasonMessage: 'Citation metadata updated.',
+    });
+    const indexRun = await flowSvc.triggerContentProcessingRun(litId, ['INDEXED']);
+    assert.ok(indexRun.run_id);
+    await new Promise((r) => setTimeout(r, 80));
+    const afterStages = await litRepo.listPipelineStageStatesByLiteratureId(litId);
+    const afterIndexed = afterStages.find((s) => s.stageCode === 'INDEXED');
+    assert.notEqual(
+      afterIndexed?.status,
+      'SUCCEEDED',
+      'INDEXED-only rebuild must remain blocked for legacy embedding versions (lineageJson: null) even after citation edits overwrite stage.detail.reason_code',
+    );
+
+    // ------------------------------------------------------------------
+    // 2. R17-P2-1: Invalid PATCH (valid display_title + nonexistent workflow_run_id)
+    //    rejects BEFORE mutating TitleCard so TitleCard and workspace stay synchronized.
+    // ------------------------------------------------------------------
+    const patchRepo = new InMemoryPaperWorkspaceRepository();
+    const patchWsDir = path.join(root, 'ws-r17-patch');
+    await fs.mkdir(patchWsDir, { recursive: true });
+    let titleCardTitle = 'Original Title';
+    let titleCardUpdates = 0;
+    const patchWs = await patchRepo.createWorkspace({
+      id: 'pw_r17_patch',
+      display_title: titleCardTitle,
+      workspace_dir: patchWsDir,
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r17_patch',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const patchSvc = new PaperWorkspaceService({
+      workspaceRepo: patchRepo,
+      projectionService: new PaperWorkspaceProjectionService({ workspaceRepo: patchRepo }),
+      titleCardManager: {
+        createTitleCard: async () => { throw new Error('unused'); },
+        getTitleCard: async () => ({
+          title_card_id: 'tc_r17_patch',
+          working_title: titleCardTitle,
+          status: 'active',
+          research_rejection: null,
+        }) as never,
+        updateTitleCard: async (_id, patch) => {
+          titleCardUpdates += 1;
+          if (patch.working_title) titleCardTitle = patch.working_title;
+          return {
+            title_card_id: 'tc_r17_patch',
+            working_title: titleCardTitle,
+            status: 'active',
+            research_rejection: null,
+          } as never;
+        },
+      },
+      v1bIntakeRepo: { listIntakeSnapshotsByTitleCardId: async () => [] } as never,
+      v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+      v1bRunCoordinator: {
+        getRunState: async () => ({ title_card_id: null, nodes: [] }),
+      } as never,
+    });
+
+    await assert.rejects(
+      () =>
+        patchSvc.updateWorkspace(patchWs.id, {
+          display_title: 'Mutated Title That Must Not Persist',
+          adopted_waiting_workflow_run_id: 'wf_does_not_exist',
+        }),
+      (err: unknown) => err instanceof AppError && err.statusCode === 404,
+    );
+    assert.equal(titleCardUpdates, 0, 'TitleCard must NOT be mutated when PATCH validation fails');
+    assert.equal(titleCardTitle, 'Original Title');
+    const persistedWs = await patchRepo.findWorkspaceById(patchWs.id);
+    assert.equal(persistedWs?.display_title, 'Original Title');
+
+    // ------------------------------------------------------------------
+    // 3. R17-P2-5: Exiting the OS kernel lock helper mid-callback immediately
+    //    aborts the lock lease and stops the protected callback before commit.
+    // ------------------------------------------------------------------
+    const helperLossLock = path.join(root, 'helper-loss.lock');
+    let committedProtectedWrite = false;
+    let observedAbort = false;
+    await assert.rejects(
+      () =>
+        withOsFileLock(helperLossLock, async (lockLease) => {
+          assert.ok(lockLease.helperPid && lockLease.helperPid > 0);
+          assert.equal(lockLease.isAlive(), true);
+          // Simulate sudden OS kill of the lock helper process while awaiting slow I/O
+          process.kill(lockLease.helperPid, 'SIGKILL');
+          await new Promise<void>((resolve) => {
+            if (lockLease.signal.aborted) {
+              observedAbort = true;
+              resolve();
+              return;
+            }
+            lockLease.signal.addEventListener(
+              'abort',
+              () => {
+                observedAbort = true;
+                resolve();
+              },
+              { once: true },
+            );
+            setTimeout(resolve, 1000);
+          });
+          lockLease.assertAlive();
+          committedProtectedWrite = true;
+          return 'must-not-succeed';
+        }),
+      (err: unknown) => err instanceof N7ProtectedAccessError && err.code === 'N7_PATH_RESERVATION_CONFLICT',
+    );
+    assert.equal(observedAbort, true, 'lockLease.signal must abort immediately on helper exit');
+    assert.equal(committedProtectedWrite, false, 'Protected write must NOT commit after lock helper exit');
+
+    // Subsequent lock acquisition transparently spawns a fresh healthy kernel-lock helper
+    const recoveredVal = await withOsFileLock(helperLossLock, async (lease) => {
+      assert.equal(lease.isAlive(), true);
+      return 'recovered-cleanly';
+    });
+    assert.equal(recoveredVal, 'recovered-cleanly');
+  });
 });

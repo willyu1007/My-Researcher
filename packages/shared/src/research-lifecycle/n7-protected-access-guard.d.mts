@@ -69,9 +69,16 @@ export function registerN7ProtectedIdentity(
   retiredFileIds?: string[];
   updatedAt: string;
 } | null>;
+export interface OsFileLockLease {
+  readonly signal: AbortSignal;
+  readonly helperPid: number | null;
+  isAlive(): boolean;
+  assertAlive(): void;
+}
+
 export function withOsFileLock<T>(
   lockPath: string,
-  fn: () => Promise<T>,
+  fn: (lockLease: OsFileLockLease) => Promise<T>,
   options?: { timeoutMs?: number; retryDelayMs?: number; staleMs?: number },
 ): Promise<T>;
 export function reservePathInProtocol(

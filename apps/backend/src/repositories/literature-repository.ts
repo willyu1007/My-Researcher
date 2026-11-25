@@ -172,6 +172,8 @@ export type LiteratureEmbeddingVersionRecord = {
   chunkArtifactChecksum: string | null;
   embeddingArtifactChecksum: string | null;
   indexArtifactChecksum: string | null;
+  indexPublicationRevisionId?: string | null;
+  lineageJson?: Record<string, unknown> | null;
   indexedAt: string | null;
   activatedAt: string | null;
   createdAt: string;
