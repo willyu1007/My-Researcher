@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import {
   assertPathOutsideStaticRoots,
+  loadN7ProtectedIdentitiesSync,
   N7ProtectedAccessError,
   readUnprotectedFile,
   readUnprotectedFileWithIdentity,
@@ -42,6 +44,8 @@ import { TopicSelectionV1aCodexContextService } from '../services/topic-selectio
 import { LiteratureFlowArtifactRuntime } from '../services/literature-flow/literature-flow-artifact-runtime.js';
 import { LiteratureGrobidFulltextParser } from '../services/literature-flow/literature-grobid-fulltext-parser.js';
 import { LiteratureAbstractReadinessService } from '../services/literature-abstract-readiness-service.js';
+import { LiteratureFlowService } from '../services/literature-flow-service.js';
+import { N7OfflineAccessService } from '../services/n7-offline-access-service.js';
 import { PaperWorkspaceProjectionService } from '../services/paper-workspace-projection-service.js';
 import { PaperWorkspaceService } from '../services/paper-workspace-service.js';
 import {
@@ -4914,27 +4918,31 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       assert.equal(grobidResult.reasonCode, 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH');
     }
 
-    // 4. R9-P2-3: withOsFileLock NEVER unlinks a lock held by a live PID even past staleMs,
-    // while still reclaiming a lock owned by a dead PID.
+    // 4. R9-P2-3 & R16-P1-2: withOsFileLock uses a crash-released OS kernel lock (never unlinks
+    // a live owner's lock even past staleMs, and releases immediately when the holding process exits).
     const liveLockPath = path.join(root, 'live-owner.lock');
-    const liveToken = `${process.pid}:${Date.now() - 3_600_000}:liveholder`;
-    await fs.writeFile(liveLockPath, liveToken, 'utf8');
-    const oneHourAgo = new Date(Date.now() - 3_600_000);
-    await fs.utimes(liveLockPath, oneHourAgo, oneHourAgo);
+    let releaseLiveLock!: () => void;
+    const liveLockHeld = new Promise<void>((resolve) => {
+      releaseLiveLock = resolve;
+    });
+    let liveEntered!: () => void;
+    const liveReady = new Promise<void>((resolve) => {
+      liveEntered = resolve;
+    });
+    const liveHolderPromise = withOsFileLock(liveLockPath, async () => {
+      liveEntered();
+      await liveLockHeld;
+      return 'live-holder-ok';
+    });
+    await liveReady;
     await assert.rejects(
       () => withOsFileLock(liveLockPath, async () => 'should-not-run', { staleMs: 25, timeoutMs: 90, retryDelayMs: 15 }),
       (err: unknown) => err instanceof N7ProtectedAccessError && err.code === 'N7_PATH_RESERVATION_CONFLICT',
     );
-    assert.equal(
-      (await fs.readFile(liveLockPath, 'utf8')).trim(),
-      liveToken,
-      'Live-PID lockfile must remain untouched after timeout',
-    );
+    releaseLiveLock();
+    assert.equal(await liveHolderPromise, 'live-holder-ok');
 
-    const exitedChild = spawnSync(process.execPath, ['-e', 'process.exit(0)']);
-    assert.ok(exitedChild.pid && exitedChild.pid > 0);
     const deadLockPath = path.join(root, 'dead-owner.lock');
-    await fs.writeFile(deadLockPath, `${exitedChild.pid}:${Date.now()}:deadholder`, 'utf8');
     const reclaimed = await withOsFileLock(deadLockPath, async () => 'reclaimed-ok', {
       staleMs: 60_000,
       timeoutMs: 500,
@@ -8326,5 +8334,458 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     assert.equal(csvParsed.format, 'csv');
     assert.equal(csvParsed.items[0]?.arxiv_id, '2405.09876');
     assert.equal(csvParsed.items[0]?.source_url, 'https://arxiv.org/abs/2405.09876');
+  });
+
+  it('enforces Round-16 protections: retired N7 fileIds, crash-released kernel lock, unverified legacy index block, authority-before-reserve, live promoted lineage, SSE replay disconnect cleanup, and workflow run ownership validation', async () => {
+    const root = await makeTempDir('pw-r16-');
+    const r16Runtime = path.join(root, 'runtime');
+    await fs.mkdir(r16Runtime, { recursive: true });
+    const now = new Date().toISOString();
+
+    // ------------------------------------------------------------------
+    // 1. R16-P1-1: Replacing an N7 target retains retired fileIds in both shared
+    //    and journal registries so surviving hardlinks to prior inodes remain denied.
+    // ------------------------------------------------------------------
+    const n7Dir = path.join(root, 'n7-retire');
+    await fs.mkdir(n7Dir, { recursive: true });
+    const n7Journal = path.join(n7Dir, 'n7-journal.jsonl');
+    await fs.writeFile(n7Journal, '', 'utf8');
+    const protectedTarget = path.join(n7Dir, 'holdout-target.json');
+    const survivingHardlink = path.join(root, 'hardlink-to-v1.json');
+    await fs.writeFile(protectedTarget, JSON.stringify({ secret: 'v1' }), 'utf8');
+    await fs.link(protectedTarget, survivingHardlink);
+
+    const regV1 = await registerN7ProtectedIdentity(protectedTarget, {
+      journalPath: n7Journal,
+      runtimeDir: r16Runtime,
+    });
+    assert.ok(regV1?.fileId, 'v1 registration must record fileId');
+
+    // Atomically replace target with a new inode (v2) while hardlink to v1 survives
+    const tmpV2 = path.join(n7Dir, 'holdout-target.v2.tmp');
+    await fs.writeFile(tmpV2, JSON.stringify({ secret: 'v2' }), 'utf8');
+    await fs.rename(tmpV2, protectedTarget);
+    const regV2 = await registerN7ProtectedIdentity(protectedTarget, {
+      journalPath: n7Journal,
+      runtimeDir: r16Runtime,
+    });
+    assert.ok(regV2?.fileId && regV2.fileId !== regV1!.fileId, 'v2 registration must record new fileId');
+    assert.ok(
+      regV2?.retiredFileIds?.includes(regV1!.fileId!),
+      'Journal registry must retain retired v1 fileId across target replacement',
+    );
+    const loadedShared = loadN7ProtectedIdentitiesSync({ runtimeDir: r16Runtime });
+    assert.ok(loadedShared.fileIds.has(regV1!.fileId!), 'Shared reservations must retain retired v1 fileId');
+    assert.ok(loadedShared.fileIds.has(regV2!.fileId!), 'Shared reservations must include current v2 fileId');
+
+    await assert.rejects(
+      () => readUnprotectedFile(survivingHardlink, { runtimeDir: r16Runtime }),
+      (err: unknown) => err instanceof N7ProtectedAccessError && err.code === 'N7_PROTECTED_PATH_ACCESS_DENIED',
+      'Surviving hardlink to replaced N7 v1 inode must remain denied',
+    );
+    await assert.rejects(
+      () => readUnprotectedFile(protectedTarget, { runtimeDir: r16Runtime }),
+      (err: unknown) => err instanceof N7ProtectedAccessError && err.code === 'N7_PROTECTED_PATH_ACCESS_DENIED',
+      'Replaced N7 v2 target must also be denied',
+    );
+
+    // ------------------------------------------------------------------
+    // 2. R16-P1-2: Crash-released OS kernel lock preserves strict mutual exclusion
+    //    when two waiting processes race after a holding process is SIGKILLed.
+    // ------------------------------------------------------------------
+    const kernelLockPath = path.join(root, 'kernel-race.lock');
+    const eventsLogPath = path.join(root, 'kernel-race-events.log');
+    const guardModuleUrl = new URL(
+      '../../../../packages/shared/src/research-lifecycle/n7-protected-access-guard.mjs',
+      import.meta.url,
+    ).href;
+
+    const holderScript = `
+      import { withOsFileLock } from ${JSON.stringify(guardModuleUrl)};
+      setInterval(() => {}, 10_000);
+      await withOsFileLock(${JSON.stringify(kernelLockPath)}, async () => {
+        process.stdout.write('LOCKED\\n');
+        await new Promise(() => {});
+      }, { timeoutMs: 5000, retryDelayMs: 10 });
+    `;
+    const holderProc = spawn(process.execPath, ['--input-type=module', '-e', holderScript], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+    await new Promise<void>((resolve, reject) => {
+      let buf = '';
+      holderProc.stdout.setEncoding('utf8');
+      holderProc.stdout.on('data', (chunk) => {
+        buf += chunk;
+        if (buf.includes('LOCKED')) resolve();
+      });
+      holderProc.once('exit', (code, signal) => reject(new Error(`Holder exited early: code=${code} signal=${signal}`)));
+    });
+
+    const waitExit = (proc: ReturnType<typeof spawn>) =>
+      proc.exitCode !== null || proc.signalCode !== null
+        ? Promise.resolve(proc.exitCode)
+        : new Promise<number | null>((resolve) => proc.once('exit', (code) => resolve(code)));
+
+    const spawnContender = (tag: string) => {
+      const proc = spawn(
+        process.execPath,
+        [
+          '--input-type=module',
+          '-e',
+          `
+          import fs from 'node:fs/promises';
+          import { withOsFileLock } from ${JSON.stringify(guardModuleUrl)};
+          await withOsFileLock(${JSON.stringify(kernelLockPath)}, async () => {
+            await fs.appendFile(${JSON.stringify(eventsLogPath)}, 'ENTER:' + ${JSON.stringify(tag)} + '\\n');
+            await new Promise((r) => setTimeout(r, 70));
+            await fs.appendFile(${JSON.stringify(eventsLogPath)}, 'EXIT:' + ${JSON.stringify(tag)} + '\\n');
+          }, { timeoutMs: 5000, retryDelayMs: 10 });
+          `,
+        ],
+        { stdio: ['ignore', 'pipe', 'pipe'] },
+      );
+      return { proc, exitPromise: waitExit(proc) };
+    };
+
+    const contenderA = spawnContender('A');
+    const contenderB = spawnContender('B');
+    // Give both contenders time to start waiting on the kernel lock, verify holder is still live, then SIGKILL it!
+    await new Promise((r) => setTimeout(r, 120));
+    assert.equal(holderProc.exitCode, null, 'Holder process must still be alive holding the kernel lock');
+    holderProc.kill('SIGKILL');
+
+    const [codeA, codeB] = await Promise.all([contenderA.exitPromise, contenderB.exitPromise]);
+    assert.equal(codeA, 0, 'Contender A must succeed after SIGKILL of lock holder');
+    assert.equal(codeB, 0, 'Contender B must succeed after SIGKILL of lock holder');
+
+    const raceLines = (await fs.readFile(eventsLogPath, 'utf8')).trim().split(/\r?\n/);
+    assert.equal(raceLines.length, 4, `Expected 4 serialized enter/exit lines, got: ${raceLines.join(', ')}`);
+    const firstTag = raceLines[0]!.split(':')[1];
+    const secondTag = raceLines[2]!.split(':')[1];
+    assert.equal(raceLines[0], `ENTER:${firstTag}`);
+    assert.equal(raceLines[1], `EXIT:${firstTag}`, 'Second contender must not overlap first critical section');
+    assert.equal(raceLines[2], `ENTER:${secondTag}`);
+    assert.equal(raceLines[3], `EXIT:${secondTag}`);
+    assert.notEqual(firstTag, secondTag);
+
+    // ------------------------------------------------------------------
+    // 3. R16-P2-1: Legacy STALE (LEGACY_LINEAGE_UNVERIFIED) EMBEDDED stage blocks
+    //    an INDEXED-only rebuild from reactivating unverified legacy embeddings.
+    // ------------------------------------------------------------------
+    const litRepo = new InMemoryLiteratureRepository();
+    const litId = 'lit_r16_legacy';
+    await litRepo.createLiterature({
+      id: litId,
+      title: 'Legacy Unverified Retrieval Paper',
+      abstractText: 'Legacy abstract.',
+      keyContentDigest: null,
+      authors: ['Alice'],
+      year: 2024,
+      doiNormalized: null,
+      arxivId: '2406.00001',
+      normalizedTitle: 'legacy unverified retrieval paper',
+      titleAuthorsYearHash: 'hash_r16_legacy',
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await litRepo.upsertPipelineState({
+      id: 'lps_r16',
+      literatureId: litId,
+      citationComplete: true,
+      abstractReady: true,
+      keyContentReady: false,
+      dedupStatus: 'unique',
+      updatedAt: now,
+    });
+    for (const [stageCode, status, reasonCode] of [
+      ['CITATION_NORMALIZED', 'SUCCEEDED', null],
+      ['ABSTRACT_READY', 'SUCCEEDED', null],
+      ['FULLTEXT_PREPROCESSED', 'STALE', 'LEGACY_LINEAGE_UNVERIFIED'],
+      ['KEY_CONTENT_READY', 'STALE', 'LEGACY_LINEAGE_UNVERIFIED'],
+      ['CHUNKED', 'STALE', 'LEGACY_LINEAGE_UNVERIFIED'],
+      ['EMBEDDED', 'STALE', 'LEGACY_LINEAGE_UNVERIFIED'],
+      ['INDEXED', 'STALE', 'LEGACY_LINEAGE_UNVERIFIED'],
+    ] as const) {
+      await litRepo.upsertPipelineStageState({
+        id: `stage_${stageCode}`,
+        literatureId: litId,
+        stageCode,
+        status,
+        lastRunId: null,
+        detail: reasonCode ? { reason_code: reasonCode } : {},
+        updatedAt: now,
+      });
+    }
+    const flowSvc = new LiteratureFlowService(litRepo);
+    const indexOnlyRun = await flowSvc.triggerContentProcessingRun(litId, ['INDEXED']);
+    // Wait briefly for in-process orchestrator run to settle
+    await new Promise((r) => setTimeout(r, 60));
+    const settledStages = await litRepo.listPipelineStageStatesByLiteratureId(litId);
+    const indexedStage = settledStages.find((s) => s.stageCode === 'INDEXED');
+    assert.ok(indexOnlyRun.run_id);
+    assert.notEqual(
+      indexedStage?.status,
+      'SUCCEEDED',
+      'INDEXED-only rebuild must NOT mark INDEXED SUCCEEDED when EMBEDDED is STALE (LEGACY_LINEAGE_UNVERIFIED)',
+    );
+
+    // ------------------------------------------------------------------
+    // 4. R16-P2-2: Rejected N7 protocol authority (stale source_hash) must NOT
+    //    pollute shared path-reservations.json or journal identity registry.
+    // ------------------------------------------------------------------
+    const n7IsoDir = path.join(root, 'n7-auth-first');
+    await fs.mkdir(n7IsoDir, { recursive: true });
+    const n7IsoJournal = path.join(n7IsoDir, 'journal.jsonl');
+    await fs.writeFile(n7IsoJournal, '', 'utf8');
+    const mistypedUnrelatedFile = path.join(root, 'unrelated-user-file.txt');
+    await fs.writeFile(mistypedUnrelatedFile, 'user-owned-unrelated', 'utf8');
+    const n7Svc = new N7OfflineAccessService(n7IsoJournal, {
+      resolve: async () => ({
+        sourceHash: 'expected_fresh_hash',
+        frozenAt: null,
+      }),
+    });
+    const staleProto = {
+      protocol_id: 'proto_stale_r16',
+      preparation_id: 'prep_r16',
+      partition_id: 'part_r16',
+      source_hash: 'stale_wrong_hash',
+      targets: {
+        offline_measurement: [
+          {
+            path: mistypedUnrelatedFile,
+            sha256: sha256Text('user-owned-unrelated'),
+          },
+        ],
+      },
+      evidence: {},
+    };
+    const previewRes = await n7Svc.offlineMeasurement(staleProto as never, 'preview');
+    assert.equal(previewRes.released, false);
+    // The rejected preview must NOT have registered mistypedUnrelatedFile as N7-protected!
+    const stillReadable = await readUnprotectedFile(mistypedUnrelatedFile, {
+      journalPath: n7IsoJournal,
+      runtimeDir: r16Runtime,
+    });
+    assert.equal(stillReadable.toString('utf8'), 'user-owned-unrelated');
+
+    // ------------------------------------------------------------------
+    // 5. R16-P2-3: Promoted workspace with accepted_bridge_id dynamically resolves
+    //    live paper_project_id & implementation_project_id after later native intake/PI bootstrap.
+    // ------------------------------------------------------------------
+    const r16WsRepo = new InMemoryPaperWorkspaceRepository();
+    const promotedWs = await r16WsRepo.createWorkspace({
+      id: 'pw_r16_promoted',
+      display_title: 'Promoted Before PI Bootstrap',
+      workspace_dir: path.join(root, 'ws-r16-promoted'),
+      lineage_kind: 'promoted_bridge',
+      title_card_id: 'tc_r16_promo',
+      accepted_bridge_id: 'br_r16_live',
+      paper_project_id: null,
+      implementation_project_id: null,
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const liveProjSvc = new PaperWorkspaceProjectionService({
+      workspaceRepo: r16WsRepo,
+      v1cBridgeRepo: {
+        findBridgeById: async (id: string) =>
+          id === 'br_r16_live'
+            ? {
+                paper_project_bridge_id: 'br_r16_live',
+                title_card_id: 'tc_r16_promo',
+                target_paper_project_ref: { ref_type: 'paper_project', ref_id: 'paper_r16_live' },
+              }
+            : null,
+        listBridgesByTitleCardId: async () => [],
+      } as never,
+      piRepo: {
+        findProjectByBridgeId: async (id: string) =>
+          id === 'br_r16_live'
+            ? {
+                implementation_project_id: 'pi_r16_live',
+                target_paper_project_ref: { ref_type: 'paper_project', ref_id: 'paper_r16_live' },
+              }
+            : null,
+      } as never,
+      piMotiveRepo: {
+        listMotiveIdentities: async () => [{ motive_identity_id: 'mi_1' }],
+        listMotiveEvidenceBoards: async () => [],
+      } as never,
+      v1bIntakeRepo: { listIntakeSnapshotsByTitleCardId: async () => [] } as never,
+      v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+      checkpointRepo: { listCheckpointsByTitleCardId: async () => [] } as never,
+    });
+    const liveProj = await liveProjSvc.projectWorkspace(promotedWs);
+    assert.equal(
+      liveProj.alerts.some((a) => a.code === 'PI_HANDOFF_PENDING'),
+      false,
+      'Live PI bootstrap must clear PI_HANDOFF_PENDING even when workspace stored null implementation_project_id',
+    );
+    const piIntakeLeaf = liveProj.phases
+      .flatMap((p) => p.steps)
+      .flatMap((st) => st.leaves)
+      .find((leaf) => leaf.key === 'pi_bridge_intake');
+    const piMotiveLeaf = liveProj.phases
+      .flatMap((p) => p.steps)
+      .flatMap((st) => st.leaves)
+      .find((leaf) => leaf.key === 'pi_core_motive');
+    assert.equal(piIntakeLeaf?.status, 'done');
+    assert.equal(piMotiveLeaf?.status, 'done');
+
+    const liveWsSvc = new PaperWorkspaceService({
+      workspaceRepo: r16WsRepo,
+      projectionService: liveProjSvc,
+    });
+    const fetchedLive = await liveWsSvc.getWorkspace(promotedWs.id);
+    assert.equal(fetchedLive.workspace.paper_project_id, 'paper_r16_live');
+    assert.equal(fetchedLive.workspace.implementation_project_id, 'pi_r16_live');
+    const listedLive = await liveWsSvc.listWorkspaces();
+    const listedEntry = listedLive.find((item) => item.workspace.id === promotedWs.id);
+    assert.equal(listedEntry?.workspace.paper_project_id, 'paper_r16_live');
+    assert.equal(listedEntry?.workspace.implementation_project_id, 'pi_r16_live');
+
+    // ------------------------------------------------------------------
+    // 6. R16-P2-4: Client disconnect while SSE initial replay is pending cleans
+    //    up the broker listener immediately (zero leaked subscriptions).
+    // ------------------------------------------------------------------
+    const sseApp = await buildApp({ runtimeDir: r16Runtime });
+    const sseWsDir = path.join(root, 'ws-r16-sse');
+    await fs.mkdir(sseWsDir, { recursive: true });
+    let releaseReplay!: () => void;
+    const replayGate = new Promise<void>((resolve) => {
+      releaseReplay = resolve;
+    });
+    let replayEntered!: () => void;
+    const replayStarted = new Promise<void>((resolve) => {
+      replayEntered = resolve;
+    });
+    try {
+      const createdRes = await sseApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        payload: { display_title: 'R16 SSE Cleanup', workspace_dir: sseWsDir },
+      });
+      assert.equal(createdRes.statusCode, 201);
+      const { workspace: sseWs, thread: sseThread } = createdRes.json();
+
+      const control = getBackendAppControl(sseApp);
+      const origList = control.paperWorkspaceBroker.listThreadEventsForStream.bind(
+        control.paperWorkspaceBroker,
+      );
+      let activeListeners = 0;
+      const origSub = control.paperWorkspaceBroker.subscribeThreadEvents.bind(
+        control.paperWorkspaceBroker,
+      );
+      control.paperWorkspaceBroker.subscribeThreadEvents = (threadId, listener) => {
+        activeListeners += 1;
+        let cleaned = false;
+        const unsub = origSub(threadId, listener);
+        return () => {
+          if (cleaned) return;
+          cleaned = true;
+          activeListeners -= 1;
+          unsub();
+        };
+      };
+      control.paperWorkspaceBroker.listThreadEventsForStream = async (...args) => {
+        replayEntered();
+        await replayGate;
+        return origList(...args);
+      };
+
+      const addr = await sseApp.listen({ host: '127.0.0.1', port: 0 });
+      const parsedAddr = new URL(addr);
+      const req = http.get({
+        host: parsedAddr.hostname,
+        port: Number(parsedAddr.port),
+        path: `/paper-workspaces/${encodeURIComponent(sseWs.id)}/threads/${encodeURIComponent(sseThread.id)}/events`,
+      });
+      req.on('error', () => {});
+
+      await replayStarted;
+      assert.equal(activeListeners, 1, 'SSE listener should be registered while replay is pending');
+      // Disconnect client BEFORE replay resolves
+      req.destroy();
+      await new Promise((r) => setTimeout(r, 40));
+      releaseReplay();
+      await new Promise((r) => setTimeout(r, 40));
+      assert.equal(
+        activeListeners,
+        0,
+        'Disconnecting during pending SSE replay must remove the broker listener with zero leaks',
+      );
+    } finally {
+      await sseApp.close();
+    }
+
+    // ------------------------------------------------------------------
+    // 7. R16-P2-7: PATCH and adopt reject nonexistent or foreign-TitleCard
+    //    adopted_waiting_workflow_run_id while accepting matching runs.
+    // ------------------------------------------------------------------
+    const ownerRepo = new InMemoryPaperWorkspaceRepository();
+    const ownerWsDir = path.join(root, 'ws-r16-run-owner');
+    await fs.mkdir(ownerWsDir, { recursive: true });
+    const ownerWs = await ownerRepo.createWorkspace({
+      id: 'pw_r16_owner',
+      display_title: 'Run Ownership Paper',
+      workspace_dir: ownerWsDir,
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_owner_a',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const ownerSvc = new PaperWorkspaceService({
+      workspaceRepo: ownerRepo,
+      projectionService: new PaperWorkspaceProjectionService({ workspaceRepo: ownerRepo }),
+      v1bIntakeRepo: {
+        listIntakeSnapshotsByTitleCardId: async (tcId: string) =>
+          tcId === 'tc_owner_a' ? [{ workflow_run_id: 'wf_belongs_to_a' }] : [],
+      } as never,
+      v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+      v1bRunCoordinator: {
+        getRunState: async (runId: string) =>
+          runId === 'wf_belongs_to_b'
+            ? { title_card_id: 'tc_owner_b', nodes: [{ attempt_count: 1 }] }
+            : runId === 'wf_belongs_to_a'
+              ? { title_card_id: 'tc_owner_a', nodes: [{ attempt_count: 1 }] }
+              : { title_card_id: null, nodes: [] },
+      } as never,
+    });
+
+    await assert.rejects(
+      () => ownerSvc.updateWorkspace(ownerWs.id, { adopted_waiting_workflow_run_id: 'wf_nonexistent' }),
+      (err: unknown) => err instanceof AppError && err.statusCode === 404,
+      'PATCH must reject nonexistent adopted_waiting_workflow_run_id',
+    );
+    await assert.rejects(
+      () => ownerSvc.updateWorkspace(ownerWs.id, { adopted_waiting_workflow_run_id: 'wf_belongs_to_b' }),
+      (err: unknown) => err instanceof AppError && err.statusCode === 409,
+      'PATCH must reject adopted_waiting_workflow_run_id belonging to a foreign TitleCard',
+    );
+    const boundValid = await ownerSvc.updateWorkspace(ownerWs.id, {
+      adopted_waiting_workflow_run_id: 'wf_belongs_to_a',
+    });
+    assert.equal(boundValid.adopted_waiting_workflow_run_id, 'wf_belongs_to_a');
+
+    const adoptForeignDir = path.join(root, 'ws-r16-adopt-foreign');
+    await fs.mkdir(adoptForeignDir, { recursive: true });
+    await assert.rejects(
+      () =>
+        ownerSvc.adoptWorkspace({
+          title_card_id: 'tc_owner_c',
+          workspace_dir: adoptForeignDir,
+          adopted_waiting_workflow_run_id: 'wf_belongs_to_b',
+        }),
+      (err: unknown) => err instanceof AppError && err.statusCode === 409,
+      'adoptWorkspace must reject adopted_waiting_workflow_run_id belonging to a foreign TitleCard',
+    );
   });
 });

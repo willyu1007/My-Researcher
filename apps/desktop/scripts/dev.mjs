@@ -11,6 +11,7 @@ import net from 'node:net';
 import path from 'node:path';
 import process from 'node:process';
 import { spawn } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   normalizeLoopbackHost,
@@ -179,10 +180,10 @@ function runNodeScript(scriptPath, args, cwd, env = process.env) {
 }
 
 function resolveElectronBinary() {
-  const electronPkgDir = path.join(desktopRoot, 'node_modules', 'electron');
-  const pathTxt = path.join(electronPkgDir, 'path.txt');
-  const relBin = fs.readFileSync(pathTxt, 'utf8').trim();
-  return path.join(electronPkgDir, 'dist', relBin);
+  // R16-P3-1: Resolve Electron via its package entrypoint so ELECTRON_OVERRIDE_DIST_PATH is honored
+  // while still spawning the resolved executable directly across macOS and Windows.
+  const desktopRequire = createRequire(path.join(desktopRoot, 'package.json'));
+  return desktopRequire('electron');
 }
 
 function resolveTscJs() {

@@ -485,6 +485,10 @@ export function QuickAddLiteratureModal({
         cleanUrl = item.source_url;
         setTitle(item.title);
         setSourceUrl(item.source_url);
+        // R16-P2-6: Record autofill provenance identically to explicit lookup so editing the
+        // locator after a failed later step (e.g., unreadable PDF) clears these autofilled fields.
+        setImportedTags([]);
+        setAutofilledSourceKey(item.source_url.trim());
         if (!effectiveAuthorsText.trim() && item.authors.length > 0) {
           effectiveAuthorsText = item.authors.join(', ');
           setAuthorsText(effectiveAuthorsText);

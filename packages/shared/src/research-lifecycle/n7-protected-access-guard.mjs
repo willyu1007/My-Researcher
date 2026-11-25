@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import * as rawFs from 'node:fs';
 import * as rawFsPromises from 'node:fs/promises';
@@ -190,6 +191,13 @@ export function loadN7ProtectedIdentitiesSync(options = {}) {
         if (entry && typeof entry.fileId === 'string' && entry.fileId.length > 0) {
           fileIds.add(entry.fileId);
         }
+        if (entry && Array.isArray(entry.retiredFileIds)) {
+          for (const retiredId of entry.retiredFileIds) {
+            if (typeof retiredId === 'string' && retiredId.length > 0) {
+              fileIds.add(retiredId);
+            }
+          }
+        }
       }
     }
 
@@ -254,11 +262,39 @@ export function loadN7ProtectedIdentitiesSync(options = {}) {
         if (typeof entry.fileId === 'string' && entry.fileId.length > 0) {
           fileIds.add(entry.fileId);
         }
+        if (Array.isArray(entry.retiredFileIds)) {
+          for (const retiredId of entry.retiredFileIds) {
+            if (typeof retiredId === 'string' && retiredId.length > 0) {
+              fileIds.add(retiredId);
+            }
+          }
+        }
       }
     }
   }
 
   return { paths, fileIds };
+}
+
+function collectRetiredFileIds(existingEntry, nextFileId) {
+  const retired = new Set();
+  if (existingEntry && Array.isArray(existingEntry.retiredFileIds)) {
+    for (const fid of existingEntry.retiredFileIds) {
+      if (typeof fid === 'string' && fid.length > 0) {
+        retired.add(fid);
+      }
+    }
+  }
+  if (
+    existingEntry
+    && typeof existingEntry.fileId === 'string'
+    && existingEntry.fileId.length > 0
+    && nextFileId
+    && existingEntry.fileId !== nextFileId
+  ) {
+    retired.add(existingEntry.fileId);
+  }
+  return Array.from(retired);
 }
 
 async function publishSharedN7ProtectedIdentity(canonicalTarget, fileId, options = {}) {
@@ -282,11 +318,17 @@ async function publishSharedN7ProtectedIdentity(canonicalTarget, fileId, options
     const idx = entries.findIndex(
       (e) => e && e.kind === 'n7_protected' && e.canonicalPath === canonicalTarget,
     );
+    const prevEntry = idx >= 0 ? entries[idx] : null;
+    const nextFileId = fileId ?? (prevEntry?.fileId ?? null);
+    // R16-P1-1: Retain prior protected fileIds across target replacements so surviving hardlinks
+    // to replaced inodes remain denied by guarded reads until verified removed.
+    const retiredFileIds = collectRetiredFileIds(prevEntry, nextFileId);
     const nextRecord = {
       ownerId,
       kind: 'n7_protected',
       canonicalPath: canonicalTarget,
-      fileId: fileId ?? (idx >= 0 ? entries[idx].fileId ?? null : null),
+      fileId: nextFileId,
+      ...(retiredFileIds.length > 0 ? { retiredFileIds } : {}),
       updatedAt: now,
     };
     if (idx >= 0) {
@@ -336,9 +378,13 @@ export async function registerN7ProtectedIdentity(targetPath, options = {}) {
     const entries = Array.isArray(existing.entries) ? existing.entries : [];
     const now = new Date().toISOString();
     const idx = entries.findIndex((e) => e && e.canonicalPath === canonicalTarget);
+    const prevEntry = idx >= 0 ? entries[idx] : null;
+    const nextFileId = fileId ?? (prevEntry?.fileId ?? null);
+    const retiredFileIds = collectRetiredFileIds(prevEntry, nextFileId);
     const nextEntry = {
       canonicalPath: canonicalTarget,
-      fileId: fileId ?? (idx >= 0 ? entries[idx].fileId ?? null : null),
+      fileId: nextFileId,
+      ...(retiredFileIds.length > 0 ? { retiredFileIds } : {}),
       updatedAt: now,
     };
     if (idx >= 0) {
@@ -354,88 +400,384 @@ export async function registerN7ProtectedIdentity(targetPath, options = {}) {
   });
 }
 
-function isPidAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return Boolean(err && err.code === 'EPERM');
+const POSIX_PERL_FLOCK_HELPER = `
+use strict;
+use warnings;
+use Errno;
+use Fcntl qw(:flock O_CREAT O_RDWR);
+$| = 1;
+my $nofollow = eval { Fcntl::O_NOFOLLOW() } || 0;
+my $open_flags = O_CREAT | O_RDWR | $nofollow;
+my %handles;
+while (my $line = <STDIN>) {
+  chomp $line;
+  my ($op, $id, $hex) = split(/\\t/, $line, 3);
+  if (!defined $op || !defined $id) {
+    print "ERR\\t0\\tBAD_CMD\\n";
+    next;
   }
+  if ($op eq 'A') {
+    my $path = pack('H*', defined $hex ? $hex : '');
+    my $fh;
+    if (!sysopen($fh, $path, $open_flags, 0600)) {
+      my $err = "$!";
+      $err =~ s/[\\r\\n\\t]+/ /g;
+      print "ERR\\t$id\\t$err\\n";
+      next;
+    }
+    if (!flock($fh, LOCK_EX | LOCK_NB)) {
+      my $errno = int($!);
+      my $err = "$!";
+      close($fh);
+      if ($!{EWOULDBLOCK} || $!{EAGAIN} || $errno == 35 || $errno == 11) {
+        print "BUSY\\t$id\\n";
+      } else {
+        $err =~ s/[\\r\\n\\t]+/ /g;
+        print "ERR\\t$id\\t$err\\n";
+      }
+      next;
+    }
+    my @fst = stat($fh);
+    my @pst = stat($path);
+    if (!@fst || !@pst || $fst[0] != $pst[0] || $fst[1] != $pst[1]) {
+      close($fh);
+      print "BUSY\\t$id\\n";
+      next;
+    }
+    $handles{$id} = $fh;
+    print "OK\\t$id\\n";
+  } elsif ($op eq 'R') {
+    my $fh = delete $handles{$id};
+    if (defined $fh) {
+      close($fh);
+    }
+    print "OK\\t$id\\n";
+  } else {
+    print "ERR\\t$id\\tUNKNOWN_OP\\n";
+  }
+}
+`;
+
+const POSIX_PYTHON_FLOCK_HELPER = `
+import errno, fcntl, os, sys
+open_flags = os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0)
+handles = {}
+for raw_line in sys.stdin:
+    parts = raw_line.rstrip('\\r\\n').split('\\t', 2)
+    if len(parts) < 2:
+        sys.stdout.write('ERR\\t0\\tBAD_CMD\\n')
+        sys.stdout.flush()
+        continue
+    op, req_id = parts[0], parts[1]
+    if op == 'A':
+        target = bytes.fromhex(parts[2] if len(parts) > 2 else '')
+        try:
+            fd = os.open(target, open_flags, 0o600)
+        except OSError as exc:
+            msg = str(exc).replace('\\t', ' ').replace('\\n', ' ').replace('\\r', ' ')
+            sys.stdout.write(f'ERR\\t{req_id}\\t{msg}\\n')
+            sys.stdout.flush()
+            continue
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            os.close(fd)
+            if exc.errno in (errno.EWOULDBLOCK, errno.EAGAIN):
+                sys.stdout.write(f'BUSY\\t{req_id}\\n')
+            else:
+                msg = str(exc).replace('\\t', ' ').replace('\\n', ' ').replace('\\r', ' ')
+                sys.stdout.write(f'ERR\\t{req_id}\\t{msg}\\n')
+            sys.stdout.flush()
+            continue
+        try:
+            fst = os.fstat(fd)
+            pst = os.stat(target)
+            if fst.st_dev != pst.st_dev or fst.st_ino != pst.st_ino:
+                os.close(fd)
+                sys.stdout.write(f'BUSY\\t{req_id}\\n')
+                sys.stdout.flush()
+                continue
+        except OSError:
+            os.close(fd)
+            sys.stdout.write(f'BUSY\\t{req_id}\\n')
+            sys.stdout.flush()
+            continue
+        handles[req_id] = fd
+        sys.stdout.write(f'OK\\t{req_id}\\n')
+        sys.stdout.flush()
+    elif op == 'R':
+        fd = handles.pop(req_id, None)
+        if fd is not None:
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        sys.stdout.write(f'OK\\t{req_id}\\n')
+        sys.stdout.flush()
+    else:
+        sys.stdout.write(f'ERR\\t{req_id}\\tUNKNOWN_OP\\n')
+        sys.stdout.flush()
+`;
+
+const WIN32_POWERSHELL_LOCK_HELPER = `
+$ErrorActionPreference = 'Stop'
+$handles = @{}
+while ($null -ne ($line = [Console]::In.ReadLine())) {
+  $parts = $line.Split([char]9, 3)
+  if ($parts.Length -lt 2) {
+    [Console]::Out.WriteLine("ERR\`t0\`tBAD_CMD")
+    [Console]::Out.Flush()
+    continue
+  }
+  $op = $parts[0]
+  $id = $parts[1]
+  if ($op -eq 'A') {
+    $hex = if ($parts.Length -gt 2) { $parts[2] } else { '' }
+    $bytes = New-Object byte[] ($hex.Length / 2)
+    for ($i = 0; $i -lt $bytes.Length; $i++) {
+      $bytes[$i] = [Convert]::ToByte($hex.Substring($i * 2, 2), 16)
+    }
+    $target = [System.Text.Encoding]::UTF8.GetString($bytes)
+    try {
+      $stream = [System.IO.File]::Open(
+        $target,
+        [System.IO.FileMode]::OpenOrCreate,
+        [System.IO.FileAccess]::ReadWrite,
+        [System.IO.FileShare]::None
+      )
+      $handles[$id] = $stream
+      [Console]::Out.WriteLine("OK\`t$id")
+    } catch [System.IO.IOException] {
+      [Console]::Out.WriteLine("BUSY\`t$id")
+    } catch {
+      $msg = ($_.Exception.Message -replace "[\\r\\n\\t]+", " ")
+      [Console]::Out.WriteLine("ERR\`t$id\`t$msg")
+    }
+    [Console]::Out.Flush()
+  } elseif ($op -eq 'R') {
+    if ($handles.ContainsKey($id)) {
+      try { $handles[$id].Dispose() } catch {}
+      $handles.Remove($id)
+    }
+    [Console]::Out.WriteLine("OK\`t$id")
+    [Console]::Out.Flush()
+  } else {
+    [Console]::Out.WriteLine("ERR\`t$id\`tUNKNOWN_OP")
+    [Console]::Out.Flush()
+  }
+}
+`;
+
+let activeKernelLockBroker = null;
+let kernelLockExitHookRegistered = false;
+
+function resolveKernelLockWorkerSpec() {
+  if (process.platform === 'win32') {
+    return {
+      command: 'powershell.exe',
+      args: ['-NoProfile', '-NonInteractive', '-Command', WIN32_POWERSHELL_LOCK_HELPER],
+    };
+  }
+  if (rawFs.existsSync('/usr/bin/perl')) {
+    return { command: '/usr/bin/perl', args: ['-e', POSIX_PERL_FLOCK_HELPER] };
+  }
+  if (rawFs.existsSync('/usr/bin/python3')) {
+    return { command: '/usr/bin/python3', args: ['-u', '-c', POSIX_PYTHON_FLOCK_HELPER] };
+  }
+  return { command: 'perl', args: ['-e', POSIX_PERL_FLOCK_HELPER] };
 }
 
 /**
- * Cross-process OS lockfile acquisition using atomic O_CREAT | O_EXCL with stale-PID recovery.
+ * Persistent crash-released OS kernel file-lock broker (R16-P1-2):
+ * - Holds genuine OS-kernel exclusive file locks (POSIX flock(LOCK_EX|LOCK_NB) per open file
+ *   description; Windows FileShare.None handles) without ever unlinking the lockfile path.
+ * - On parent exit or SIGKILL, the helper's STDIN pipe hits EOF immediately, the helper exits,
+ *   and the OS kernel atomically releases every held lock — eliminating stale-lock unlink races.
+ */
+function getKernelLockBroker() {
+  if (activeKernelLockBroker && !activeKernelLockBroker.closed) {
+    return activeKernelLockBroker;
+  }
+
+  const spec = resolveKernelLockWorkerSpec();
+  const child = spawn(spec.command, spec.args, {
+    stdio: ['pipe', 'pipe', 'ignore'],
+    windowsHide: true,
+  });
+
+  const pending = new Map();
+  let nextReqId = 1;
+  let stdoutBuffer = '';
+
+  const broker = {
+    child,
+    closed: false,
+    updateRefState() {
+      if (broker.closed) return;
+      if (pending.size > 0) {
+        child.stdout.ref();
+      } else {
+        child.stdout.unref();
+        child.stdin.unref();
+        child.unref();
+      }
+    },
+    send(op, reqId, payloadHex = '') {
+      if (broker.closed) {
+        return Promise.reject(
+          new N7ProtectedAccessError(
+            'N7_PATH_RESERVATION_CONFLICT',
+            'OS kernel lock broker is closed.',
+          ),
+        );
+      }
+      return new Promise((resolve, reject) => {
+        pending.set(reqId, { resolve, reject });
+        broker.updateRefState();
+        const line = op === 'A' ? `A\t${reqId}\t${payloadHex}\n` : `R\t${reqId}\n`;
+        child.stdin.write(line, (writeErr) => {
+          if (writeErr) {
+            const entry = pending.get(reqId);
+            if (entry) {
+              pending.delete(reqId);
+              broker.updateRefState();
+              entry.reject(
+                new N7ProtectedAccessError(
+                  'N7_PATH_RESERVATION_CONFLICT',
+                  `Failed to write to OS kernel lock broker: ${writeErr.message}`,
+                ),
+              );
+            }
+          }
+        });
+      });
+    },
+    nextId() {
+      return String(nextReqId++);
+    },
+    dispose() {
+      if (broker.closed) return;
+      broker.closed = true;
+      if (activeKernelLockBroker === broker) {
+        activeKernelLockBroker = null;
+      }
+      try {
+        child.stdin.end();
+      } catch {
+        // Ignore
+      }
+      try {
+        child.kill('SIGKILL');
+      } catch {
+        // Ignore
+      }
+    },
+  };
+
+  const failBroker = (reason) => {
+    if (broker.closed) return;
+    broker.closed = true;
+    if (activeKernelLockBroker === broker) {
+      activeKernelLockBroker = null;
+    }
+    for (const [, waiter] of pending) {
+      waiter.reject(
+        new N7ProtectedAccessError(
+          'N7_PATH_RESERVATION_CONFLICT',
+          `OS kernel lock broker terminated unexpectedly: ${reason}`,
+        ),
+      );
+    }
+    pending.clear();
+  };
+
+  child.stdin.on('error', () => {
+    // Handled by exit/error listeners
+  });
+  child.stdout.setEncoding('utf8');
+  child.stdout.on('data', (chunk) => {
+    stdoutBuffer += chunk;
+    let nlIdx = stdoutBuffer.indexOf('\n');
+    while (nlIdx >= 0) {
+      const line = stdoutBuffer.slice(0, nlIdx).replace(/\r$/, '');
+      stdoutBuffer = stdoutBuffer.slice(nlIdx + 1);
+      if (line.length > 0) {
+        const parts = line.split('\t');
+        const status = parts[0] ?? 'ERR';
+        const reqId = parts[1] ?? '';
+        const detail = parts.slice(2).join('\t');
+        const waiter = pending.get(reqId);
+        if (waiter) {
+          pending.delete(reqId);
+          broker.updateRefState();
+          waiter.resolve({ status, detail });
+        }
+      }
+      nlIdx = stdoutBuffer.indexOf('\n');
+    }
+  });
+  child.once('error', (err) => failBroker(err?.message ?? String(err)));
+  child.once('exit', (code, signal) => failBroker(`code=${code} signal=${signal}`));
+
+  broker.updateRefState();
+  activeKernelLockBroker = broker;
+
+  if (!kernelLockExitHookRegistered) {
+    kernelLockExitHookRegistered = true;
+    process.once('exit', () => {
+      if (activeKernelLockBroker) {
+        activeKernelLockBroker.dispose();
+      }
+    });
+  }
+
+  return broker;
+}
+
+/**
+ * Cross-process crash-released OS kernel file lock (POSIX flock / Windows FileShare.None).
  */
 export async function withOsFileLock(lockPath, fn, options = {}) {
   const timeoutMs = options.timeoutMs ?? 5000;
-  const retryDelayMs = options.retryDelayMs ?? 25;
-  const staleMs = options.staleMs ?? 30000;
+  const retryDelayMs = options.retryDelayMs ?? 15;
   const deadline = Date.now() + timeoutMs;
 
-  await mkdirAsync(path.dirname(lockPath), { recursive: true });
-  let acquired = false;
-  const token = `${process.pid}:${Date.now()}:${crypto.randomBytes(6).toString('hex')}`;
+  const resolvedLockPath = path.resolve(String(lockPath));
+  await mkdirAsync(path.dirname(resolvedLockPath), { recursive: true });
+  const canonicalLockPath = normalizeCanonicalPath(resolvedLockPath);
+  const pathHex = Buffer.from(canonicalLockPath, 'utf8').toString('hex');
 
-  while (!acquired) {
-    try {
-      const fd = openSync(
-        lockPath,
-        fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_WRONLY,
-        0o600,
-      );
-      try {
-        rawFs.writeSync(fd, token);
-      } finally {
-        closeSync(fd);
-      }
-      acquired = true;
-    } catch (err) {
-      if (!err || err.code !== 'EEXIST') {
-        throw err;
-      }
-      // Check stale lock (R9-P2-3): NEVER remove a lock held by a live owner PID even if
-      // the guarded operation runs longer than staleMs. Only reclaim when the owner PID has
-      // exited, or when the lockfile content is corrupt/empty past the grace window.
-      try {
-        const st = statSync(lockPath);
-        const content = readFileSync(lockPath, 'utf8').trim();
-        const ownerPid = Number(content.split(':')[0]);
-        const hasValidPid = Number.isInteger(ownerPid) && ownerPid > 0;
-        const ownerDead = hasValidPid && !isPidAlive(ownerPid);
-        const corruptPastGrace = !hasValidPid && Date.now() - st.mtimeMs > staleMs;
-        if (ownerDead || corruptPastGrace) {
-          try {
-            unlinkSync(lockPath);
-            continue;
-          } catch {
-            // Lost stale-cleanup race
-          }
-        }
-      } catch {
-        // Lock released concurrently
-      }
+  let broker = null;
+  let lockId = null;
 
-      if (Date.now() >= deadline) {
-        throw new N7ProtectedAccessError(
-          'N7_PATH_RESERVATION_CONFLICT',
-          `Timed out acquiring OS file lock "${lockPath}".`,
-        );
-      }
-      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+  while (lockId === null) {
+    broker = getKernelLockBroker();
+    const candidateId = broker.nextId();
+    const reply = await broker.send('A', candidateId, pathHex);
+    if (reply.status === 'OK') {
+      lockId = candidateId;
+      break;
     }
+    if (reply.status === 'ERR') {
+      throw new N7ProtectedAccessError(
+        'N7_PATH_RESERVATION_CONFLICT',
+        `Failed to acquire OS kernel file lock "${canonicalLockPath}": ${reply.detail || 'unknown error'}`,
+      );
+    }
+    if (Date.now() >= deadline) {
+      throw new N7ProtectedAccessError(
+        'N7_PATH_RESERVATION_CONFLICT',
+        `Timed out acquiring OS file lock "${canonicalLockPath}".`,
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
   }
 
   try {
     return await fn();
   } finally {
-    try {
-      const current = readFileSync(lockPath, 'utf8').trim();
-      if (current === token) {
-        unlinkSync(lockPath);
-      }
-    } catch {
-      // Ignore cleanup errors
+    if (broker && !broker.closed && lockId !== null) {
+      await broker.send('R', lockId).catch(() => {});
     }
   }
 }
@@ -471,14 +813,21 @@ export async function reservePathInProtocol(entry, options = {}) {
       }
     }
 
+    const prevEntry = entries.find(
+      (e) => e && e.ownerId === entry.ownerId && e.kind === entry.kind,
+    ) ?? null;
     const filtered = entries.filter(
       (e) => !(e && e.ownerId === entry.ownerId && e.kind === entry.kind),
     );
+    const nextFileId = entry.fileId ?? (entry.kind === 'n7_protected' ? prevEntry?.fileId ?? null : null);
+    const retiredFileIds =
+      entry.kind === 'n7_protected' ? collectRetiredFileIds(prevEntry, nextFileId) : [];
     const nextRecord = {
       ownerId: entry.ownerId,
       kind: entry.kind,
       canonicalPath,
-      fileId: entry.fileId ?? null,
+      fileId: nextFileId,
+      ...(retiredFileIds.length > 0 ? { retiredFileIds } : {}),
       storeId: typeof entry.storeId === 'string' && entry.storeId.length > 0 ? entry.storeId : null,
       updatedAt: new Date().toISOString(),
     };

@@ -83,6 +83,47 @@ export interface PaperWorkspaceProjectionDeps {
 export class PaperWorkspaceProjectionService {
   constructor(private readonly deps: PaperWorkspaceProjectionDeps) {}
 
+  /**
+   * R16-P2-3: Resolve live downstream paper_project_id & implementation_project_id for a
+   * promoted workspace whose bridge was bound before native paper-project intake or PI bootstrap.
+   */
+  async resolveLivePromotedLineage(workspace: PaperWorkspaceRecord): Promise<{
+    paper_project_id: string | null;
+    implementation_project_id: string | null;
+  }> {
+    let paperProjectId = workspace.paper_project_id ?? null;
+    let implementationProjectId = workspace.implementation_project_id ?? null;
+    if (!workspace.accepted_bridge_id || (paperProjectId && implementationProjectId)) {
+      return {
+        paper_project_id: paperProjectId,
+        implementation_project_id: implementationProjectId,
+      };
+    }
+
+    const [bridge, piProject] = await Promise.all([
+      !paperProjectId && this.deps.v1cBridgeRepo
+        ? this.deps.v1cBridgeRepo.findBridgeById(workspace.accepted_bridge_id).catch(() => null)
+        : null,
+      this.deps.piRepo
+        ? this.deps.piRepo.findProjectByBridgeId(workspace.accepted_bridge_id).catch(() => null)
+        : null,
+    ]);
+
+    if (!implementationProjectId && piProject?.implementation_project_id) {
+      implementationProjectId = piProject.implementation_project_id;
+    }
+    if (!paperProjectId) {
+      paperProjectId =
+        bridge?.target_paper_project_ref?.ref_id
+        ?? piProject?.target_paper_project_ref?.ref_id
+        ?? null;
+    }
+    return {
+      paper_project_id: paperProjectId,
+      implementation_project_id: implementationProjectId,
+    };
+  }
+
   async evaluateDeleteEligibility(
     workspace: PaperWorkspaceRecord,
     cachedTitleCard?: TitleCardDTO | null,
@@ -1066,7 +1107,12 @@ export class PaperWorkspaceProjectionService {
       }
     }
 
-    if (workspace.lineage_kind === 'promoted_bridge' && !workspace.implementation_project_id) {
+    // R16-P2-3: Resolve live promoted downstream lineage from accepted_bridge_id so native
+    // paper-project intake or PI bootstrap completed after workspace adoption clears handoff
+    // pending and projects Phase 2 implementation progress immediately.
+    const livePromotedLineage = await this.resolveLivePromotedLineage(workspace);
+
+    if (workspace.lineage_kind === 'promoted_bridge' && !livePromotedLineage.implementation_project_id) {
       alerts.push({
         code: 'PI_HANDOFF_PENDING',
         severity: 'info',
@@ -1097,7 +1143,7 @@ export class PaperWorkspaceProjectionService {
     // ------------------------------------------------------------------
     // Phase 2: Paper Implementation (17 leaves across 6 steps)
     // ------------------------------------------------------------------
-    const implId = workspace.implementation_project_id;
+    const implId = livePromotedLineage.implementation_project_id;
     if (implId) {
       setLeaf('pi_bridge_intake', 'done');
       const [motiveIdentities, motiveBoards, cycles, workOrders, authorizations, dossiers, writingPackets] =

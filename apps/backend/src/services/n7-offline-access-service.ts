@@ -215,7 +215,6 @@ export class N7OfflineAccessService {
     const lock = join(dirname(this.journal), `.${basename(this.journal)}.lock`);
     await mkdir(lock, { mode: 0o700 });
     try {
-      await this.registerProtocolTargets(protocol);
       // Provisioning the ledger is explicit. An absent or malformed history cannot mean no access.
       const history = await readManagedHistory(this.journal);
       const confirmed = await this.authority.resolve(protocol.preparation_id, protocol.protocol_id, hash);
@@ -359,6 +358,10 @@ export class N7OfflineAccessService {
       if (review && (review.mode === 'preview'
         || reviewCategories(review).some((obligation) =>
           !(adopting && obligation === 'D3') && review.status.get(obligation)?.status !== 'accepted'))) return null;
+      // R16-P2-2: Register verified protocol target paths/inodes ONLY after authority resolution,
+      // source_hash, freeze, history/partition, and review gates pass — and strictly BEFORE
+      // appending release events or reading protected target bytes.
+      await this.registerProtocolTargets(protocol);
       const events = paths.map((target, index): Access => ({
         partition: protocol.partition_id, action, target, protocol: hash, at: now,
         content_pin: 'sha256' in targets[index]! ? (targets[index] as FilePin).sha256 : undefined,

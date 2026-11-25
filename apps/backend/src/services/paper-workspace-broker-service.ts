@@ -487,6 +487,14 @@ export class PaperWorkspaceBrokerService {
       const adapter = this.adapterRegistry.getAdapter(provider);
       const now = this.now();
 
+      const liveLineage =
+        typeof this.deps.projectionService.resolveLivePromotedLineage === 'function'
+          ? await this.deps.projectionService.resolveLivePromotedLineage(workspace)
+          : {
+              paper_project_id: workspace.paper_project_id,
+              implementation_project_id: workspace.implementation_project_id,
+            };
+
       const run = await this.deps.workspaceRepo.createOperatorRun({
         id: runId,
         workspace_id: workspaceId,
@@ -495,8 +503,8 @@ export class PaperWorkspaceBrokerService {
         provider,
         title_card_id: workspace.title_card_id,
         accepted_bridge_id: workspace.accepted_bridge_id,
-        paper_project_id: workspace.paper_project_id,
-        implementation_project_id: workspace.implementation_project_id,
+        paper_project_id: liveLineage.paper_project_id,
+        implementation_project_id: liveLineage.implementation_project_id,
         originating_workflow_run_id: workspace.adopted_waiting_workflow_run_id,
         run_status: 'running',
         now,

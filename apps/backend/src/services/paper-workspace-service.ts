@@ -319,14 +319,22 @@ export class PaperWorkspaceService {
     }
 
     if (existing) {
-      const threads = await this.deps.workspaceRepo.listThreadsByWorkspace(existing.id);
-      const projection = await this.deps.projectionService.projectWorkspace(existing);
+      const [threads, projection, liveLineage] = await Promise.all([
+        this.deps.workspaceRepo.listThreadsByWorkspace(existing.id),
+        this.deps.projectionService.projectWorkspace(existing),
+        this.resolveLivePromotedLineage(existing),
+      ]);
       const pendingCandidates =
         existing.title_card_id && !existing.adopted_waiting_workflow_run_id
           ? await this.discoverWaitingV1bRunIds(existing.title_card_id)
           : [];
       return {
-        workspace: existing,
+        workspace: {
+          ...existing,
+          shelf_status: projection.shelf_status,
+          paper_project_id: liveLineage.paper_project_id,
+          implementation_project_id: liveLineage.implementation_project_id,
+        },
         threads,
         adopted_existing: true,
         waiting_run_disambiguation_required: pendingCandidates.length > 1,
@@ -450,6 +458,15 @@ export class PaperWorkspaceService {
           candidateWaitingRunIds.push(...candidates);
         }
       }
+    }
+
+    // R16-P2-7: Validate explicit adopted_waiting_workflow_run_id ownership before persisting
+    // so a nonexistent or foreign TitleCard's workflow run can never be bound onto this workspace.
+    if (input.adopted_waiting_workflow_run_id !== undefined && input.adopted_waiting_workflow_run_id !== null) {
+      adoptedWaitingWorkflowRunId = await this.assertWorkflowRunBelongsToTitleCard(
+        titleCardId,
+        input.adopted_waiting_workflow_run_id,
+      );
     }
 
     const overlapping = await this.deps.workspaceRepo.findOverlappingWorkspace(workspaceDir);
@@ -692,15 +709,147 @@ export class PaperWorkspaceService {
     return null;
   }
 
+  private async resolveLivePromotedLineage(workspace: PaperWorkspaceRecord): Promise<{
+    paper_project_id: string | null;
+    implementation_project_id: string | null;
+  }> {
+    if (typeof this.deps.projectionService.resolveLivePromotedLineage === 'function') {
+      return this.deps.projectionService.resolveLivePromotedLineage(workspace);
+    }
+    let paperProjectId = workspace.paper_project_id ?? null;
+    let implementationProjectId = workspace.implementation_project_id ?? null;
+    if (!workspace.accepted_bridge_id || (paperProjectId && implementationProjectId)) {
+      return {
+        paper_project_id: paperProjectId,
+        implementation_project_id: implementationProjectId,
+      };
+    }
+    const [bridge, piProject] = await Promise.all([
+      !paperProjectId && this.deps.bridgeRepo
+        ? this.deps.bridgeRepo.findBridgeById(workspace.accepted_bridge_id).catch(() => null)
+        : null,
+      this.deps.piRepo
+        ? this.deps.piRepo.findProjectByBridgeId(workspace.accepted_bridge_id).catch(() => null)
+        : null,
+    ]);
+    if (!implementationProjectId && piProject?.implementation_project_id) {
+      implementationProjectId = piProject.implementation_project_id;
+    }
+    if (!paperProjectId) {
+      paperProjectId =
+        bridge?.target_paper_project_ref?.ref_id
+        ?? piProject?.target_paper_project_ref?.ref_id
+        ?? null;
+    }
+    return {
+      paper_project_id: paperProjectId,
+      implementation_project_id: implementationProjectId,
+    };
+  }
+
+  /**
+   * R16-P2-7: Verify that a requested adopted_waiting_workflow_run_id exists and belongs to the
+   * workspace's TitleCard before binding it, preventing cross-TitleCard projection leakage.
+   */
+  private async assertWorkflowRunBelongsToTitleCard(
+    titleCardId: string | null,
+    rawWorkflowRunId: string,
+  ): Promise<string> {
+    const workflowRunId = rawWorkflowRunId.trim();
+    if (!workflowRunId) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'adopted_waiting_workflow_run_id cannot be empty.');
+    }
+    if (!titleCardId) {
+      throw new AppError(
+        409,
+        'VERSION_CONFLICT',
+        `Cannot bind adopted_waiting_workflow_run_id "${workflowRunId}" on a workspace without an associated TitleCard.`,
+      );
+    }
+
+    let matchedOwner = false;
+    let foreignTitleCardId: string | null = null;
+
+    if (this.deps.v1bRunCoordinator) {
+      const runState = await this.deps.v1bRunCoordinator
+        .getRunState(workflowRunId)
+        .catch(() => null);
+      if (runState) {
+        if (runState.title_card_id && runState.title_card_id !== titleCardId) {
+          foreignTitleCardId = runState.title_card_id;
+        } else if (
+          runState.title_card_id === titleCardId
+          && runState.nodes.some((node) => node.attempt_count > 0)
+        ) {
+          matchedOwner = true;
+        }
+      }
+    }
+
+    if (!foreignTitleCardId && !matchedOwner && this.deps.v1bIntakeRepo) {
+      const intakes = await this.deps.v1bIntakeRepo
+        .listIntakeSnapshotsByTitleCardId(titleCardId)
+        .catch(() => []);
+      if (intakes.some((intake) => intake.workflow_run_id === workflowRunId)) {
+        matchedOwner = true;
+      }
+    }
+
+    if (!foreignTitleCardId && !matchedOwner && this.deps.v1bSliceRepo) {
+      const optionSets = await this.deps.v1bSliceRepo
+        .listOptionSetsByTitleCardId(titleCardId)
+        .catch(() => []);
+      if (optionSets.some((optSet) => optSet.workflow_run_id === workflowRunId)) {
+        matchedOwner = true;
+      }
+    }
+
+    if (!foreignTitleCardId && this.deps.controlPlane) {
+      const artifacts = await this.deps.controlPlane
+        .listArtifactRefsByWorkflowRunId(workflowRunId)
+        .catch(() => []);
+      for (const art of artifacts) {
+        const artTitleCardId =
+          typeof art.title_card_id === 'string' && art.title_card_id.trim().length > 0
+            ? art.title_card_id.trim()
+            : null;
+        if (artTitleCardId && artTitleCardId !== titleCardId) {
+          foreignTitleCardId = artTitleCardId;
+          break;
+        }
+        if (artTitleCardId === titleCardId) {
+          matchedOwner = true;
+        }
+      }
+    }
+
+    if (foreignTitleCardId) {
+      throw new AppError(
+        409,
+        'VERSION_CONFLICT',
+        `Workflow run "${workflowRunId}" belongs to TitleCard "${foreignTitleCardId}", not "${titleCardId}".`,
+      );
+    }
+    if (!matchedOwner) {
+      throw new AppError(
+        404,
+        'NOT_FOUND',
+        `Workflow run "${workflowRunId}" was not found for TitleCard "${titleCardId}".`,
+      );
+    }
+    return workflowRunId;
+  }
+
   async listWorkspaces(
     options: { includeArchived?: boolean } = {},
   ): Promise<PaperWorkspaceListItem[]> {
     const workspaces = await this.deps.workspaceRepo.listWorkspaces(options);
     return Promise.all(
       workspaces.map(async (workspace) => {
-        const [threads, projection, ambiguous] = await Promise.all([
+        const [threads, projection, liveLineage, ambiguous] = await Promise.all([
           this.deps.workspaceRepo.listThreadsByWorkspace(workspace.id),
           this.deps.projectionService.projectWorkspace(workspace),
+          this.resolveLivePromotedLineage(workspace),
           this.deps.workspaceRepo.listCommandLedgersByWorkspace(workspace.id, {
             claimStatuses: ['ambiguous'],
           }),
@@ -708,6 +857,8 @@ export class PaperWorkspaceService {
         const effectiveWorkspace: PaperWorkspaceRecord = {
           ...workspace,
           shelf_status: projection.shelf_status,
+          paper_project_id: liveLineage.paper_project_id,
+          implementation_project_id: liveLineage.implementation_project_id,
         };
         return {
           workspace: effectiveWorkspace,
@@ -730,14 +881,17 @@ export class PaperWorkspaceService {
     if (!workspace) {
       throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
     }
-    const [threads, projection] = await Promise.all([
+    const [threads, projection, liveLineage] = await Promise.all([
       this.deps.workspaceRepo.listThreadsByWorkspace(workspace.id),
       this.deps.projectionService.projectWorkspace(workspace),
+      this.resolveLivePromotedLineage(workspace),
     ]);
     return {
       workspace: {
         ...workspace,
         shelf_status: projection.shelf_status,
+        paper_project_id: liveLineage.paper_project_id,
+        implementation_project_id: liveLineage.implementation_project_id,
       },
       threads,
       projection,
@@ -870,6 +1024,15 @@ export class PaperWorkspaceService {
       }
     }
 
+    let nextAdoptedWaitingWorkflowRunId: string | null | undefined =
+      input.adopted_waiting_workflow_run_id;
+    if (typeof input.adopted_waiting_workflow_run_id === 'string') {
+      nextAdoptedWaitingWorkflowRunId = await this.assertWorkflowRunBelongsToTitleCard(
+        workspace.title_card_id,
+        input.adopted_waiting_workflow_run_id,
+      );
+    }
+
     const archivedAt =
       input.archived === undefined
         ? undefined
@@ -877,7 +1040,7 @@ export class PaperWorkspaceService {
           ? now
           : null;
 
-    return this.deps.workspaceRepo.updateWorkspace(workspaceId, {
+    const updated = await this.deps.workspaceRepo.updateWorkspace(workspaceId, {
       display_title: nextTitle,
       shelf_status: input.shelf_status,
       lineage_kind: nextLineageKind,
@@ -886,9 +1049,15 @@ export class PaperWorkspaceService {
       default_provider: input.default_provider,
       default_autonomy_mode: input.default_autonomy_mode,
       last_active_thread_id: input.last_active_thread_id,
-      adopted_waiting_workflow_run_id: input.adopted_waiting_workflow_run_id,
+      adopted_waiting_workflow_run_id: nextAdoptedWaitingWorkflowRunId,
       now,
     });
+    const liveLineage = await this.resolveLivePromotedLineage(updated);
+    return {
+      ...updated,
+      paper_project_id: liveLineage.paper_project_id,
+      implementation_project_id: liveLineage.implementation_project_id,
+    };
   }
 
   /**

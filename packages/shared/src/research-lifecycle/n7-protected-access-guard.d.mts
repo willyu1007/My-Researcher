@@ -42,6 +42,7 @@ export interface PathReservationRecord {
   kind: string;
   canonicalPath: string;
   fileId: string | null;
+  retiredFileIds?: string[];
   storeId?: string | null;
   updatedAt: string;
 }
@@ -62,7 +63,12 @@ export function loadN7ProtectedIdentitiesSync(options?: N7GuardOptions): {
 export function registerN7ProtectedIdentity(
   targetPath: string,
   options?: N7GuardOptions,
-): Promise<{ canonicalPath: string; fileId: string | null; updatedAt: string } | null>;
+): Promise<{
+  canonicalPath: string;
+  fileId: string | null;
+  retiredFileIds?: string[];
+  updatedAt: string;
+} | null>;
 export function withOsFileLock<T>(
   lockPath: string,
   fn: () => Promise<T>,

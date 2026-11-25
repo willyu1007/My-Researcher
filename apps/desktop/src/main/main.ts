@@ -453,15 +453,22 @@ function createWindow(): BrowserWindow {
       navEvent.preventDefault();
     }
   });
+  // R16-P2-5: Capture the numeric WebContents ID while alive — reading window.webContents.id
+  // inside BrowserWindow's `closed` callback throws "Object has been destroyed" in Electron 30.
+  const webContentsId = window.webContents.id;
+
   // R14-P3-1: Tear down thread SSE streams & reconnect timers whenever the top-level document
   // reloads or navigates away (e.g. dev snapshot rebuild), because React unmount handlers do not run.
   window.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
     if (isMainFrame && !isInPlace) {
-      closeSseSubscriptionsForWebContents(window.webContents.id);
+      closeSseSubscriptionsForWebContents(webContentsId);
     }
   });
   window.webContents.on('render-process-gone', () => {
-    closeSseSubscriptionsForWebContents(window.webContents.id);
+    closeSseSubscriptionsForWebContents(webContentsId);
+  });
+  window.webContents.once('destroyed', () => {
+    closeSseSubscriptionsForWebContents(webContentsId);
   });
   window.webContents.on('will-attach-webview', (webviewEvent) => {
     webviewEvent.preventDefault();
@@ -478,7 +485,7 @@ function createWindow(): BrowserWindow {
   });
 
   window.once('closed', () => {
-    closeSseSubscriptionsForWebContents(window.webContents.id);
+    closeSseSubscriptionsForWebContents(webContentsId);
     if (mainWindow === window) {
       mainWindow = null;
     }
@@ -1233,7 +1240,7 @@ function startDevSnapshotReloadWatcher(): void {
         const nextBuildId = readBuildId();
         if (nextBuildId && nextBuildId !== lastLoadedBuildId) {
           lastLoadedBuildId = nextBuildId;
-          if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) {
             closeSseSubscriptionsForWebContents(mainWindow.webContents.id);
             mainWindow.webContents.reloadIgnoringCache();
           }

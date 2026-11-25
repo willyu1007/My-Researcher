@@ -1671,12 +1671,28 @@ export class LiteratureFlowService {
     if (!this.isArtifactPresentStatus(status)) {
       return false;
     }
+    // R16-P2-1: Legacy or invalidated STALE stages whose upstream lineage is unverified must never
+    // satisfy downstream prerequisites (e.g., blocking an INDEXED-only rebuild from reactivating
+    // unverified pre-migration embeddings and clearing retrieval freshness warnings).
+    if (status === 'STALE') {
+      const reasonCode =
+        typeof stage?.detail?.reason_code === 'string'
+          ? stage.detail.reason_code
+          : typeof stage?.detail?.reasonCode === 'string'
+            ? stage.detail.reasonCode
+            : null;
+      if (
+        reasonCode === 'LEGACY_LINEAGE_UNVERIFIED'
+        || reasonCode === 'LEGACY_SOURCE_ORDER_UNVERIFIED'
+        || reasonCode === 'LEGACY_ABSTRACT_FINGERPRINT_UNVERIFIED'
+        || reasonCode === 'RAW_FULLTEXT_PARSED_ABSTRACT_INVALIDATED'
+      ) {
+        return false;
+      }
+    }
     // R15-P2-4: Never treat a STALE ABSTRACT_READY stage whose parsed_fulltext abstract was
     // invalidated by a PDF replacement as usable for downstream stages.
     if (stageCode === 'ABSTRACT_READY') {
-      if (status === 'STALE' && stage?.detail?.reason_code === 'RAW_FULLTEXT_PARSED_ABSTRACT_INVALIDATED') {
-        return false;
-      }
       const abstractProfile = await this.repository.findAbstractProfileByLiteratureId(literatureId);
       if (
         abstractProfile

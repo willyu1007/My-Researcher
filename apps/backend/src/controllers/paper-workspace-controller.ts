@@ -327,18 +327,28 @@ export class PaperWorkspaceController {
       const drainReplayBacklog = async (
         startCursor: number,
         onEvent: (evt: { seq: number; event_type: string; [key: string]: unknown }) => void,
+        shouldStop?: () => boolean,
       ): Promise<{ reset_required: boolean; snapshot_seq: number }> => {
         let cursor = startCursor;
         for (;;) {
+          if (shouldStop?.()) {
+            return { reset_required: false, snapshot_seq: 0 };
+          }
           const page = await this.broker.listThreadEventsForStream(
             request.params.id,
             request.params.threadId,
             cursor,
           );
+          if (shouldStop?.()) {
+            return { reset_required: false, snapshot_seq: page.snapshot_seq };
+          }
           if (page.reset_required) {
             return { reset_required: true, snapshot_seq: page.snapshot_seq };
           }
           for (const evt of page.events) {
+            if (shouldStop?.()) {
+              return { reset_required: false, snapshot_seq: page.snapshot_seq };
+            }
             onEvent(evt as unknown as { seq: number; event_type: string; [key: string]: unknown });
           }
           const lastEvt = page.events[page.events.length - 1];
@@ -368,22 +378,47 @@ export class PaperWorkspaceController {
       // replay query and live subscription can ever be dropped.
       let replaying = true;
       let lastSentSeq = afterSeq;
+      let streamClosed = false;
+      let heartbeat: NodeJS.Timeout | null = null;
       const bufferedEvents: Array<{ seq: number; event_type: string; [key: string]: unknown }> = [];
+      const isDisconnected = () =>
+        streamClosed
+        || reply.raw.destroyed
+        || reply.raw.writableEnded
+        || Boolean(request.raw.socket?.destroyed);
+
       const writeEvent = (evt: { seq: number; event_type: string; [key: string]: unknown }) => {
+        if (isDisconnected()) return;
         if (evt.seq <= lastSentSeq) return;
         lastSentSeq = evt.seq;
-        if (!reply.raw.destroyed) {
-          reply.raw.write(`id: ${evt.seq}\nevent: ${evt.event_type}\ndata: ${JSON.stringify(evt)}\n\n`);
-        }
+        reply.raw.write(`id: ${evt.seq}\nevent: ${evt.event_type}\ndata: ${JSON.stringify(evt)}\n\n`);
       };
 
       const unsubscribe = this.broker.subscribeThreadEvents(request.params.threadId, (evt) => {
+        if (streamClosed) return;
         if (replaying) {
           bufferedEvents.push(evt as unknown as { seq: number; event_type: string; [key: string]: unknown });
           return;
         }
         writeEvent(evt as unknown as { seq: number; event_type: string; [key: string]: unknown });
       });
+
+      const cleanup = () => {
+        if (streamClosed) return;
+        streamClosed = true;
+        bufferedEvents.length = 0;
+        if (heartbeat) {
+          clearInterval(heartbeat);
+          heartbeat = null;
+        }
+        unsubscribe();
+      };
+
+      // R16-P2-4: Install disconnect cleanup immediately after subscribing (BEFORE awaiting replay)
+      // so client disconnects or rapid thread switches during replay never leak listeners or timers.
+      reply.raw.once('close', cleanup);
+      request.raw.once('aborted', cleanup);
+      request.raw.socket?.once('close', cleanup);
 
       // Validate workspace/thread and drain first page BEFORE hijacking reply so 404/400 still return JSON errors.
       let firstPage: Awaited<ReturnType<PaperWorkspaceBrokerService['listThreadEventsForStream']>>;
@@ -394,8 +429,14 @@ export class PaperWorkspaceController {
           afterSeq,
         );
       } catch (replayErr) {
-        unsubscribe();
+        cleanup();
         throw replayErr;
+      }
+
+      if (isDisconnected()) {
+        cleanup();
+        reply.hijack();
+        return;
       }
 
       reply.hijack();
@@ -406,23 +447,42 @@ export class PaperWorkspaceController {
       });
 
       if (firstPage.reset_required) {
-        unsubscribe();
-        reply.raw.write(
-          `event: reset_required\ndata: ${JSON.stringify({ snapshot_seq: firstPage.snapshot_seq })}\n\n`,
-        );
-        reply.raw.end();
+        cleanup();
+        if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+          reply.raw.write(
+            `event: reset_required\ndata: ${JSON.stringify({ snapshot_seq: firstPage.snapshot_seq })}\n\n`,
+          );
+          reply.raw.end();
+        }
         return;
       }
 
       for (const evt of firstPage.events) {
+        if (isDisconnected()) {
+          cleanup();
+          return;
+        }
         writeEvent(evt as unknown as { seq: number; event_type: string; [key: string]: unknown });
       }
       // R6-P2-7: Drain any remaining backlog pages (> 500 retained events) BEFORE switching to live delivery!
-      if (firstPage.events.length >= REPLAY_PAGE_SIZE) {
-        const tail = await drainReplayBacklog(lastSentSeq, writeEvent);
+      if (firstPage.events.length >= REPLAY_PAGE_SIZE && !isDisconnected()) {
+        let tail: { reset_required: boolean; snapshot_seq: number };
+        try {
+          tail = await drainReplayBacklog(lastSentSeq, writeEvent, isDisconnected);
+        } catch {
+          cleanup();
+          if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+            reply.raw.end();
+          }
+          return;
+        }
+        if (isDisconnected()) {
+          cleanup();
+          return;
+        }
         if (tail.reset_required) {
-          unsubscribe();
-          if (!reply.raw.destroyed) {
+          cleanup();
+          if (!reply.raw.destroyed && !reply.raw.writableEnded) {
             reply.raw.write(
               `event: reset_required\ndata: ${JSON.stringify({ snapshot_seq: tail.snapshot_seq })}\n\n`,
             );
@@ -431,24 +491,34 @@ export class PaperWorkspaceController {
           return;
         }
       }
+      if (isDisconnected()) {
+        cleanup();
+        return;
+      }
       bufferedEvents.sort((a, b) => a.seq - b.seq);
       replaying = false;
       for (const evt of bufferedEvents) {
+        if (isDisconnected()) {
+          cleanup();
+          return;
+        }
         writeEvent(evt);
       }
       bufferedEvents.length = 0;
 
-      const heartbeat = setInterval(() => {
-        if (!reply.raw.destroyed) {
-          reply.raw.write(': keepalive\n\n');
+      if (isDisconnected()) {
+        cleanup();
+        return;
+      }
+
+      heartbeat = setInterval(() => {
+        if (isDisconnected()) {
+          cleanup();
+          return;
         }
+        reply.raw.write(': keepalive\n\n');
       }, 15_000);
       heartbeat.unref();
-
-      request.raw.once('close', () => {
-        clearInterval(heartbeat);
-        unsubscribe();
-      });
     } catch (error) {
       return handleError(reply, error);
     }
