@@ -8459,6 +8459,16 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+        '502':
+          description: Codex operator execution failed or produced unparsable output (`CODEX_OPERATOR_TURN_FAILED`, `CODEX_OPERATOR_UNPARSABLE_OUTPUT`)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '503':
+          description: Codex operator is not configured or unavailable (`CODEX_OPERATOR_NOT_CONFIGURED`)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
   /paper-workspaces/{id}/threads/{threadId}/interrupt:
     post:
       tags: [paper-workspaces]

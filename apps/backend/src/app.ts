@@ -2445,6 +2445,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     return `memory:${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
   };
   const workspaceStoreId = resolveWorkspaceStoreId();
+  const isEphemeralWorkspaceStore = workspaceStoreId.startsWith('memory:');
 
   const paperWorkspaceService = new PaperWorkspaceService({
     workspaceRepo: paperWorkspaceRepository,
@@ -2500,6 +2501,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
               kind: 'workspace_dir',
               path: workspaceDir,
               storeId: workspaceStoreId,
+              ...(isEphemeralWorkspaceStore ? { ephemeral: true, ownerPid: process.pid } : {}),
             },
             {
               repoRoot: resolvedRepoRoot,
@@ -3722,6 +3724,17 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     await privilegedAuth.revokePublishedFile();
     await stopBackgroundWork();
     await writerLeaseManager.release();
+    if (isEphemeralWorkspaceStore) {
+      await reconcileStorePathReservations(workspaceStoreId, 'workspace_dir', [], {
+        repoRoot: resolvedRepoRoot,
+        ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
+      }).catch((err) => {
+        app.log.warn(
+          { err },
+          'Failed to release ephemeral in-memory workspace_dir reservations during shutdown.',
+        );
+      });
+    }
   });
 
   if (backgroundWorkEnabled && autoStartBackgroundWork) {

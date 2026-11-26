@@ -108,18 +108,25 @@ function inferProviderAndIdentifiers(
   };
 }
 
+function authorsRequireSemicolonDelimiter(authors: string[]): boolean {
+  return authors.some((a) => /[,，]/.test(a));
+}
+
 function formatAuthorsForInput(authors: string[]): string {
   const cleaned = authors.map((a) => a.trim()).filter(Boolean);
   if (cleaned.length === 0) return '';
-  const hasComma = cleaned.some((a) => /[,，]/.test(a));
-  return cleaned.join(hasComma ? '; ' : ', ');
+  return cleaned.join(authorsRequireSemicolonDelimiter(cleaned) ? '; ' : ', ');
 }
 
-function parseAuthorsInput(raw: string, preserved: string[] | null): string[] {
+function parseAuthorsInput(
+  raw: string,
+  preserved: string[] | null,
+  preferSemicolon = false,
+): string[] {
   if (preserved !== null) {
     return preserved.map((a) => a.trim()).filter(Boolean);
   }
-  const delimiter = /[;；\n]/.test(raw) ? /[;；\n]+/ : /[,，]+/;
+  const delimiter = preferSemicolon || /[;；\n]/.test(raw) ? /[;；\n]+/ : /[,，]+/;
   return raw
     .split(delimiter)
     .map((a) => a.trim())
@@ -138,6 +145,9 @@ export function QuickAddLiteratureModal({
   const [title, setTitle] = useState('');
   const [authorsText, setAuthorsText] = useState('');
   const [preservedAuthors, setPreservedAuthors] = useState<string[] | null>(null);
+  // R33-P3-1: Retain semicolon author separation after editing an imported citation whose author
+  // names contain commas (e.g., single BibTeX author "Doe, Jane"), until cleared or replaced.
+  const [authorsUseSemicolonDelimiter, setAuthorsUseSemicolonDelimiter] = useState(false);
   const [yearText, setYearText] = useState('');
   const [doiText, setDoiText] = useState('');
   const [arxivIdText, setArxivIdText] = useState('');
@@ -346,6 +356,7 @@ export function QuickAddLiteratureModal({
       : [];
     setAuthorsText(formatAuthorsForInput(parsedList));
     setPreservedAuthors(parsedList.length > 0 ? parsedList : null);
+    setAuthorsUseSemicolonDelimiter(authorsRequireSemicolonDelimiter(parsedList));
     setYearText(first.year ? String(first.year) : '');
     setSourceUrl(nextSourceUrl);
     setDoiText(first.doi ?? '');
@@ -370,6 +381,7 @@ export function QuickAddLiteratureModal({
   };
 
   const handleImportLocalBibFile = async () => {
+    if (submitting) return;
     setError(null);
     const parseFn = window.desktopApi?.selectAndParseLiteratureImportFile;
     if (!parseFn) {
@@ -414,7 +426,7 @@ export function QuickAddLiteratureModal({
     e.preventDefault();
     e.stopPropagation();
     if (e.dataTransfer) {
-      e.dataTransfer.dropEffect = desktopWriteReady ? 'copy' : 'none';
+      e.dataTransfer.dropEffect = desktopWriteReady && !submitting ? 'copy' : 'none';
     }
   };
 
@@ -437,7 +449,7 @@ export function QuickAddLiteratureModal({
       setError('当前处于浏览器只读预览模式，拖拽导入本地题录或 PDF 仅在 Electron 桌面客户端中可用。');
       return;
     }
-    if (processingDrop) {
+    if (processingDrop || submitting) {
       return;
     }
 
@@ -552,6 +564,7 @@ export function QuickAddLiteratureModal({
     );
 
   const handlePickPdf = async () => {
+    if (submitting) return;
     const opGen = ++fileIntakeGenRef.current;
     setProcessingDrop(false);
     const picked = await window.desktopApi?.selectLocalPdf?.({ title: '挂载本地全文 PDF' });
@@ -585,6 +598,7 @@ export function QuickAddLiteratureModal({
       setTitle('');
       setAuthorsText('');
       setPreservedAuthors(null);
+      setAuthorsUseSemicolonDelimiter(false);
       setYearText('');
       setAbstractText('');
       setImportedTags([]);
@@ -600,7 +614,7 @@ export function QuickAddLiteratureModal({
   };
 
   const handleResolveIdentifier = async () => {
-    if (!desktopWriteReady || !resolvableIdentifier || resolvingIdentifier) return;
+    if (!desktopWriteReady || !resolvableIdentifier || resolvingIdentifier || submitting) return;
     const lookupGen = ++identifierLookupGenRef.current;
     setError(null);
     setFeedback(null);
@@ -617,6 +631,7 @@ export function QuickAddLiteratureModal({
         setTitle(item.title);
         setAuthorsText(formatAuthorsForInput(resolvedAuthors));
         setPreservedAuthors(resolvedAuthors.length > 0 ? resolvedAuthors : null);
+        setAuthorsUseSemicolonDelimiter(authorsRequireSemicolonDelimiter(resolvedAuthors));
         setYearText(item.year ? String(item.year) : '');
         setDoiText(item.doi ?? '');
         setArxivIdText(item.arxiv_id ?? '');
@@ -749,6 +764,7 @@ export function QuickAddLiteratureModal({
     let cleanUrl = sourceUrl.trim();
     let effectiveAuthorsText = authorsText;
     let effectivePreservedAuthors = preservedAuthors;
+    let effectiveAuthorsUseSemicolon = authorsUseSemicolonDelimiter;
     let effectiveYearText = yearText;
     let effectiveDoiText = doiText;
     let effectiveArxivIdText = arxivIdText;
@@ -764,13 +780,19 @@ export function QuickAddLiteratureModal({
       effectiveImportedExternalId,
     );
 
-    // R13-P2-6: Resolve bare DOI or arXiv inputs before rejecting a blank title, populating
-    // editable citation fields while falling back gracefully to manual entry if unresolvable.
+    // R13-P2-6 & R33-P2-2: Resolve bare DOI or arXiv inputs before rejecting a blank title,
+    // guarding the async lookup with identifierLookupGenRef so any modal close or draft mutation
+    // discards stale results instead of overwriting/importing an outdated paper.
     if (!cleanTitle && (inferred.arxivId || inferred.doi)) {
+      const submitLookupGen = ++identifierLookupGenRef.current;
       setSubmitting(true);
       try {
         const lookupId = inferred.arxivId ?? inferred.doi!;
         const resolved = await paperWorkspaceApi.resolveLiteratureIdentifier(lookupId);
+        if (submitLookupGen !== identifierLookupGenRef.current) {
+          setSubmitting(false);
+          return;
+        }
         if (!resolved.resolved) {
           if (resolved.source_url) setSourceUrl(resolved.source_url);
           if (resolved.doi) setDoiText(resolved.doi);
@@ -792,8 +814,10 @@ export function QuickAddLiteratureModal({
           const resolvedAuthors = item.authors.map((a) => a.trim()).filter(Boolean);
           effectiveAuthorsText = formatAuthorsForInput(resolvedAuthors);
           effectivePreservedAuthors = resolvedAuthors.length > 0 ? resolvedAuthors : null;
+          effectiveAuthorsUseSemicolon = authorsRequireSemicolonDelimiter(resolvedAuthors);
           setAuthorsText(effectiveAuthorsText);
           setPreservedAuthors(effectivePreservedAuthors);
+          setAuthorsUseSemicolonDelimiter(effectiveAuthorsUseSemicolon);
         }
         if (!effectiveYearText.trim() && item.year) {
           effectiveYearText = String(item.year);
@@ -819,9 +843,11 @@ export function QuickAddLiteratureModal({
           effectiveImportedExternalId,
         );
       } catch (err) {
-        setError(
-          `无法自动解析该 DOI / arXiv 题录（${err instanceof Error ? err.message : String(err)}），请手动填写论文标题后重试。`,
-        );
+        if (submitLookupGen === identifierLookupGenRef.current) {
+          setError(
+            `无法自动解析该 DOI / arXiv 题录（${err instanceof Error ? err.message : String(err)}），请手动填写论文标题后重试。`,
+          );
+        }
         setSubmitting(false);
         return;
       }
@@ -839,7 +865,11 @@ export function QuickAddLiteratureModal({
       return;
     }
 
-    const authors = parseAuthorsInput(effectiveAuthorsText, effectivePreservedAuthors);
+    const authors = parseAuthorsInput(
+      effectiveAuthorsText,
+      effectivePreservedAuthors,
+      effectiveAuthorsUseSemicolon,
+    );
     const parsedYear = effectiveYearText.trim() ? Number(effectiveYearText.trim()) : undefined;
     if (parsedYear !== undefined && (!Number.isInteger(parsedYear) || parsedYear < 1900 || parsedYear > 2100)) {
       setError('年份须为 1900–2100 之间的整数。');
@@ -926,6 +956,7 @@ export function QuickAddLiteratureModal({
       setTitle('');
       setAuthorsText('');
       setPreservedAuthors(null);
+      setAuthorsUseSemicolonDelimiter(false);
       setYearText('');
       setDoiText('');
       setArxivIdText('');
@@ -959,7 +990,13 @@ export function QuickAddLiteratureModal({
       >
         <div className="pw-modal-head">
           <h3>快速添加文献</h3>
-          <button type="button" className="pw-icon-btn" onClick={onClose} aria-label="关闭">
+          <button
+            type="button"
+            className="pw-icon-btn"
+            onClick={onClose}
+            disabled={submitting}
+            aria-label="关闭"
+          >
             ✕
           </button>
         </div>
@@ -974,7 +1011,7 @@ export function QuickAddLiteratureModal({
           {feedback && <div className="pw-decision-callout">{feedback}</div>}
 
           <div
-            className={`pw-dropzone${dragActive ? ' active' : ''}${!desktopWriteReady ? ' disabled' : ''}`}
+            className={`pw-dropzone${dragActive ? ' active' : ''}${!desktopWriteReady || submitting ? ' disabled' : ''}`}
             aria-label="拖拽题录或本地 PDF 文件区域"
           >
             <div className="pw-dropzone-title">
@@ -996,6 +1033,7 @@ export function QuickAddLiteratureModal({
               type="button"
               role="tab"
               aria-selected={mode === 'new_record'}
+              disabled={submitting}
               className={`pw-seg-tab${mode === 'new_record' ? ' active' : ''}`}
               onClick={() => {
                 if (mode !== 'new_record') {
@@ -1015,6 +1053,7 @@ export function QuickAddLiteratureModal({
               type="button"
               role="tab"
               aria-selected={mode === 'attach_existing'}
+              disabled={submitting}
               className={`pw-seg-tab${mode === 'attach_existing' ? ' active' : ''}`}
               onClick={() => {
                 if (mode !== 'attach_existing') {
@@ -1036,7 +1075,7 @@ export function QuickAddLiteratureModal({
                 <button
                   type="button"
                   className="pw-btn"
-                  disabled={!desktopWriteReady}
+                  disabled={!desktopWriteReady || submitting}
                   onClick={() => void handleImportLocalBibFile()}
                 >
                   从本地文件导入题录（BibTeX / RIS / JSON / CSV）
@@ -1052,7 +1091,7 @@ export function QuickAddLiteratureModal({
                     id="qa-url"
                     className="pw-input"
                     placeholder="10.1145/...、2405.01234、https://arxiv.org/abs/... 或 HTTP(S) 链接"
-                    disabled={!desktopWriteReady || resolvingIdentifier}
+                    disabled={!desktopWriteReady || resolvingIdentifier || submitting}
                     value={sourceUrl}
                     onChange={(e) => handleSourceUrlChange(e.target.value)}
                   />
@@ -1076,7 +1115,7 @@ export function QuickAddLiteratureModal({
                   id="qa-title"
                   className="pw-input"
                   placeholder="输入论文完整标题"
-                  disabled={!desktopWriteReady}
+                  disabled={!desktopWriteReady || submitting}
                   value={title}
                   onChange={(e) => {
                     invalidatePendingIdentifierLookup();
@@ -1087,17 +1126,23 @@ export function QuickAddLiteratureModal({
 
               <div className="pw-field-row">
                 <div className="pw-field pw-field-grow-2">
-                  <label className="pw-field-label" htmlFor="qa-authors">作者（逗号分隔）</label>
+                  <label className="pw-field-label" htmlFor="qa-authors">
+                    {authorsUseSemicolonDelimiter ? '作者（分号分隔）' : '作者（逗号或分号分隔）'}
+                  </label>
                   <input
                     id="qa-authors"
                     className="pw-input"
-                    placeholder="Alice Smith, Bob Lee"
-                    disabled={!desktopWriteReady}
+                    placeholder={authorsUseSemicolonDelimiter ? 'Doe, Jane; Smith, John' : 'Alice Smith, Bob Lee'}
+                    disabled={!desktopWriteReady || submitting}
                     value={authorsText}
                     onChange={(e) => {
                       invalidatePendingIdentifierLookup();
                       setPreservedAuthors(null);
-                      setAuthorsText(e.target.value);
+                      const nextValue = e.target.value;
+                      if (!nextValue.trim()) {
+                        setAuthorsUseSemicolonDelimiter(false);
+                      }
+                      setAuthorsText(nextValue);
                     }}
                   />
                 </div>
@@ -1107,7 +1152,7 @@ export function QuickAddLiteratureModal({
                     id="qa-year"
                     className="pw-input"
                     placeholder="2025"
-                    disabled={!desktopWriteReady}
+                    disabled={!desktopWriteReady || submitting}
                     value={yearText}
                     onChange={(e) => {
                       invalidatePendingIdentifierLookup();
@@ -1123,7 +1168,7 @@ export function QuickAddLiteratureModal({
                   id="qa-abstract"
                   className="pw-textarea"
                   placeholder="粘贴可信来源摘要（用于摘要就绪校验）..."
-                  disabled={!desktopWriteReady}
+                  disabled={!desktopWriteReady || submitting}
                   value={abstractText}
                   onChange={(e) => {
                     invalidatePendingIdentifierLookup();
@@ -1143,6 +1188,7 @@ export function QuickAddLiteratureModal({
                   type="search"
                   className="pw-input"
                   placeholder="输入关键词按服务端检索..."
+                  disabled={submitting}
                   value={existingSearch}
                   onChange={(e) => setExistingSearch(e.target.value)}
                 />
@@ -1155,6 +1201,7 @@ export function QuickAddLiteratureModal({
                 <select
                   id="qa-existing-select"
                   className="pw-select"
+                  disabled={submitting}
                   value={selectedLiteratureId}
                   onChange={(e) => {
                     const nextId = e.target.value;
@@ -1191,7 +1238,7 @@ export function QuickAddLiteratureModal({
                     <button
                       type="button"
                       className="pw-btn"
-                      disabled={loadingMoreExisting}
+                      disabled={loadingMoreExisting || submitting}
                       onClick={() => void handleLoadMoreExisting()}
                     >
                       {loadingMoreExisting
@@ -1209,7 +1256,7 @@ export function QuickAddLiteratureModal({
             <select
               id="qa-rights"
               className="pw-select"
-              disabled={!desktopWriteReady}
+              disabled={!desktopWriteReady || submitting}
               value={rightsClass}
               onChange={(e) => setRightsClass(e.target.value as RightsClass)}
             >
@@ -1233,7 +1280,7 @@ export function QuickAddLiteratureModal({
                 id="qa-pdf"
                 className="pw-input"
                 placeholder="本地 PDF 绝对路径"
-                disabled={!desktopWriteReady}
+                disabled={!desktopWriteReady || submitting}
                 value={localPdfPath}
                 onChange={(e) => bindLocalPdf(e.target.value)}
               />
@@ -1241,7 +1288,7 @@ export function QuickAddLiteratureModal({
                 <button
                   type="button"
                   className="pw-btn"
-                  disabled={!desktopWriteReady}
+                  disabled={!desktopWriteReady || submitting}
                   onClick={() => void handlePickPdf()}
                 >
                   选择 PDF
@@ -1255,6 +1302,7 @@ export function QuickAddLiteratureModal({
                   <button
                     type="button"
                     className="pw-btn"
+                    disabled={submitting}
                     onClick={() => {
                       setPdfBoundLocator(sourceUrl.trim());
                       setPdfBoundTitle(title.trim());
@@ -1266,6 +1314,7 @@ export function QuickAddLiteratureModal({
                   <button
                     type="button"
                     className="pw-btn"
+                    disabled={submitting}
                     onClick={() => {
                       clearLocalPdf();
                       setError(null);
@@ -1281,7 +1330,7 @@ export function QuickAddLiteratureModal({
           <label className="pw-check-row">
             <input
               type="checkbox"
-              disabled={!desktopWriteReady || !canIncludeInPaper}
+              disabled={!desktopWriteReady || !canIncludeInPaper || submitting}
               checked={canIncludeInPaper && includeInCurrentPaper}
               onChange={(e) => setIncludeInCurrentPaper(e.target.checked)}
             />
@@ -1295,7 +1344,7 @@ export function QuickAddLiteratureModal({
           <label className="pw-check-row">
             <input
               type="checkbox"
-              disabled={!desktopWriteReady}
+              disabled={!desktopWriteReady || submitting}
               checked={runBoundedPreprocess}
               onChange={(e) => setRunBoundedPreprocess(e.target.checked)}
             />

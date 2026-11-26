@@ -996,15 +996,16 @@
 .pw-composer-input {
   width: 100%;
   border: none;
+  border-radius: var(--ui-radius-sm);
   background: transparent;
   color: var(--pw-text);
   font-family: inherit;
   font-size: 13.5px;
   line-height: 1.5;
+  padding: 0;
   resize: none;
   min-height: 36px;
   max-height: 140px;
-  outline: none;
 }
 
 .pw-composer-bar {

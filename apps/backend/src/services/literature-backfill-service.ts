@@ -61,6 +61,22 @@ const TERMINAL_RUN_STATUSES = new Set(['SUCCESS', 'PARTIAL', 'FAILED', 'SKIPPED'
 // T-130 W-09 (L-14): sourced from the shared registry instead of a service-local literal.
 const NON_RETRYABLE_CODES = new Set<string>(LITERATURE_BACKFILL_NON_RETRYABLE_ERROR_CODES);
 
+// R33-P2-1: Error/blocker codes that unconditionally return BEFORE any external provider HTTP
+// request is dispatched, so their pre-reserved provider_call_budget count can be refunded safely.
+const PROVABLY_UNSENT_PROVIDER_BLOCKER_CODES = new Set<string>([
+  'CONTENT_PROCESSING_RUN_SKIPPED_SINGLE_FLIGHT',
+  'PREREQUISITE_NOT_READY',
+  'RIGHTS_RESTRICTED',
+  'USER_AUTH_DISABLED',
+  'CHUNKS_EMPTY',
+  'EMBEDDING_PROVIDER_MISSING',
+  'KEY_CONTENT_CURATION_REQUIRED',
+  'KEY_CONTENT_PROVIDER_MISSING',
+  'KEY_CONTENT_SOURCE_MISSING',
+  'LEGACY_SOURCE_ORDER_UNVERIFIED',
+  'FULLTEXT_SOURCE_MISSING',
+]);
+
 type NormalizedBackfillOptions = LiteratureContentProcessingBackfillDryRunEstimateDTO['options'];
 
 type PlannedBackfillItem = LiteratureContentProcessingBackfillPlanItemDTO & {
@@ -1396,12 +1412,13 @@ export class LiteratureBackfillService {
         return;
       }
       if (
-        failure.errorCode === 'CONTENT_PROCESSING_RUN_SKIPPED_SINGLE_FLIGHT'
-        && dispatchOutcome.reservedProviderCalls > 0
+        dispatchOutcome.reservedProviderCalls > 0
+        && (await this.isProvablyUnsentProviderFailure(terminalRun, failedStage, failure.errorCode))
       ) {
-        // R28-P2-5: Single-flight skip never dispatched any provider call, so refund the
-        // pre-reserved provider_call_budget count atomically before recording SKIPPED.
-        const skippedAt = new Date().toISOString();
+        // R28-P2-5 & R33-P2-1: Single-flight skips and pre-dispatch blockers (e.g., missing
+        // provider configuration or prerequisite/rights blocks) return before sending any
+        // provider HTTP request, so refund the pre-reserved provider_call_budget atomically.
+        const finishedAt = new Date().toISOString();
         await this.withJobBudgetLock(job.id, async () => {
           const refundedConsumed = Math.max(
             0,
@@ -1413,8 +1430,8 @@ export class LiteratureBackfillService {
             nextStageIndex: failedIndex,
             errorCode: failure.errorCode,
             errorMessage: failure.errorMessage,
-            blockerCode: null,
-            retryable: true,
+            blockerCode: failure.itemStatus === 'BLOCKED' ? failure.errorCode : null,
+            retryable: failure.retryable,
             checkpoint: {
               ...currentItem.checkpoint,
               consumed_provider_calls: refundedConsumed,
@@ -1422,8 +1439,8 @@ export class LiteratureBackfillService {
               failed_content_processing_run_id: terminalRun.id,
               ...failure.checkpointPatch,
             },
-            finishedAt: skippedAt,
-            updatedAt: skippedAt,
+            finishedAt,
+            updatedAt: finishedAt,
           });
         });
         return;
@@ -1544,6 +1561,33 @@ export class LiteratureBackfillService {
       retryable: !NON_RETRYABLE_CODES.has(errorCode),
       checkpointPatch,
     };
+  }
+
+  private async isProvablyUnsentProviderFailure(
+    run: LiteraturePipelineRunRecord,
+    stageCode: LiteratureContentProcessingStageCode,
+    errorCode: string,
+  ): Promise<boolean> {
+    if (PROVABLY_UNSENT_PROVIDER_BLOCKER_CODES.has(errorCode)) {
+      return true;
+    }
+    if (errorCode === 'FULLTEXT_SOURCE_SUPERSEDED') {
+      const stageStates = await this.repository.listPipelineStageStatesByLiteratureId(run.literatureId);
+      const stageState = stageStates.find((state) => state.stageCode === stageCode);
+      if (stageState?.lastRunId !== run.id) {
+        return false;
+      }
+      const diagnostics = Array.isArray(stageState.detail.diagnostics)
+        ? stageState.detail.diagnostics.filter((item): item is Record<string, unknown> =>
+          Boolean(item && typeof item === 'object' && !Array.isArray(item)))
+        : [];
+      return diagnostics.some(
+        (diag) =>
+          diag.code === 'FULLTEXT_SOURCE_SUPERSEDED'
+          && diag.dispatched_provider_call === false,
+      );
+    }
+    return false;
   }
 
   private async resolveFailureCheckpointPatch(

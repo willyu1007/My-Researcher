@@ -15,6 +15,7 @@ import {
   assertPathNotN7Protected,
   N7ProtectedAccessError,
   readUnprotectedFile,
+  readUnprotectedFileWithIdentity,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { AppError } from '../errors/app-error.js';
 import { getActiveWriterLeaseManager } from '../repositories/prisma/writer-lease.js';
@@ -413,9 +414,15 @@ export async function readGuardedOperatorContextFile(
     if (parentRel.startsWith('..') || path.isAbsolute(parentRel)) {
       return { ok: false, reason: `Path "${rawRelPath}" traverses symlink outside root boundary.` };
     }
-    const buf = await readUnprotectedFile(absPath);
-    const truncated = buf.byteLength > GUARDED_CONTEXT_MAX_BYTES;
-    const text = buf.subarray(0, GUARDED_CONTEXT_MAX_BYTES).toString('utf8');
+    // R33-P2-3: Bound guarded disk I/O and allocation under the shared lock directly at the
+    // handle level rather than buffering unbounded files before truncating to 24 KiB.
+    const readResult = await readUnprotectedFileWithIdentity(absPath, {
+      maxBytes: GUARDED_CONTEXT_MAX_BYTES,
+    });
+    const truncated =
+      readResult.size > GUARDED_CONTEXT_MAX_BYTES
+      || readResult.content.byteLength > GUARDED_CONTEXT_MAX_BYTES;
+    const text = readResult.content.subarray(0, GUARDED_CONTEXT_MAX_BYTES).toString('utf8');
     return { ok: true, scope, rel_path: normalized, content: text, truncated };
   } catch (err) {
     if (err instanceof N7ProtectedAccessError) {

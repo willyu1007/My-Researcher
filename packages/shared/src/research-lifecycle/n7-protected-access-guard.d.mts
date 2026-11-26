@@ -14,6 +14,7 @@ export interface N7GuardOptions extends LocalDataRootOptions {
   extraProtectedFileIds?: readonly string[];
   allowSymlink?: boolean;
   mode?: number;
+  maxBytes?: number;
 }
 
 export interface UnprotectedFileReadResult {
@@ -35,6 +36,8 @@ export interface PathReservationInput {
   path: string;
   fileId?: string | null;
   storeId?: string | null;
+  ephemeral?: boolean;
+  ownerPid?: number | null;
 }
 
 export interface PathReservationRecord {
@@ -44,6 +47,8 @@ export interface PathReservationRecord {
   fileId: string | null;
   retiredFileIds?: string[];
   storeId?: string | null;
+  ephemeral?: boolean;
+  ownerPid?: number | null;
   updatedAt: string;
 }
 

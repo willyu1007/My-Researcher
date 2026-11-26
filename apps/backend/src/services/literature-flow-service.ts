@@ -1608,6 +1608,7 @@ export class LiteratureFlowService {
             context.stageCode,
             'FULLTEXT_SOURCE_SUPERSEDED',
             'Chunk artifact was generated from a superseded or unverified raw fulltext asset; rerun FULLTEXT_PREPROCESSED and CHUNKED for the active PDF before embedding.',
+            [{ code: 'FULLTEXT_SOURCE_SUPERSEDED', severity: 'blocker', dispatched_provider_call: false }],
           );
         }
         const chunkAssetRightsGate = this.checkDeepStageRights(
@@ -1652,6 +1653,7 @@ export class LiteratureFlowService {
             context.stageCode,
             'FULLTEXT_SOURCE_SUPERSEDED',
             'A newer raw fulltext asset was registered while embedding was in flight; rerun FULLTEXT_PREPROCESSED for the active PDF.',
+            [{ code: 'FULLTEXT_SOURCE_SUPERSEDED', severity: 'blocker', dispatched_provider_call: true }],
           );
         }
         throw err;

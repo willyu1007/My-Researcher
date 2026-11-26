@@ -1365,6 +1365,7 @@ export function PaperWorkspaceShell({
                   );
                 })}
                 <textarea
+                  data-ui="textarea"
                   className="pw-composer-input"
                   placeholder={
                     desktopWriteReady

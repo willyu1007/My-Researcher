@@ -21,6 +21,7 @@ import {
   readUnprotectedFileWithIdentity,
   readUnprotectedFileWithInputRevalidation,
   registerN7ProtectedIdentity,
+  reconcileStorePathReservations,
   reservePathInProtocol,
   releasePathReservation,
   resolveN7JournalPath,
@@ -15145,6 +15146,324 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       const afterRestartItem = (await bfRepo.listContentProcessingBatchItemsByJobId(jobId))[0]!;
       assert.equal(afterRestartItem.status, 'QUEUED');
       assert.equal(afterRestartItem.nextStageIndex, 0, 'Restart after rewind must NOT mistake old succeeded run for rewound stage completion');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('Round-33 review fixes: reclaims stopped/dead memory backend reservations, refunds unsent backfill provider calls, and bounds operator context file reads', async () => {
+    const root = await makeTempDir('t158-r33-');
+    const now = new Date().toISOString();
+    try {
+      // 1. R33-P1-1: Stopped default in-memory backend releases its workspace_dir reservation on
+      // close, AND a dead-PID ephemeral reservation (e.g., SIGKILL crash) is reclaimed without
+      // touching live sibling memory backends or Prisma/persistent reservations.
+      const rtDir = path.join(root, 'runtime-r33');
+      const wsDir = path.join(root, 'ws-r33-mem');
+      const deadCrashDir = path.join(root, 'ws-r33-dead-crash');
+      const prismaDir = path.join(root, 'ws-r33-prisma');
+      await fs.mkdir(rtDir, { recursive: true });
+      await fs.mkdir(wsDir, { recursive: true });
+      await fs.mkdir(deadCrashDir, { recursive: true });
+      await fs.mkdir(prismaDir, { recursive: true });
+
+      // Obtain a guaranteed-exited child PID so process.kill(deadPid, 0) throws ESRCH.
+      const deadPid = await new Promise<number>((resolve, reject) => {
+        const child = spawn(process.execPath, ['-e', 'process.exit(0)'], { stdio: 'ignore' });
+        const pid = child.pid;
+        child.once('error', reject);
+        child.once('exit', () => {
+          if (typeof pid === 'number' && pid > 0) {
+            resolve(pid);
+          } else {
+            reject(new Error('Failed to obtain dead child pid'));
+          }
+        });
+      });
+
+      await reservePathInProtocol(
+        {
+          ownerId: 'pw_crashed_mem',
+          kind: 'workspace_dir',
+          path: deadCrashDir,
+          storeId: 'memory:deadcrashed1234',
+          ephemeral: true,
+          ownerPid: deadPid,
+        },
+        { runtimeDir: rtDir },
+      );
+      await reservePathInProtocol(
+        {
+          ownerId: 'pw_prisma_live',
+          kind: 'workspace_dir',
+          path: prismaDir,
+          storeId: 'prisma:abcdef0123456789abcdef01',
+        },
+        { runtimeDir: rtDir },
+      );
+
+      const memApp1 = buildApp({
+        backgroundWorkEnabled: false,
+        runtimeDir: rtDir,
+      });
+      const hdr1 = {
+        [DESKTOP_PRIVILEGED_TOKEN_HEADER]: getBackendAppControl(memApp1).privilegedAuth.getToken(),
+      };
+      const create1 = await memApp1.inject({
+        method: 'POST',
+        url: '/paper-workspaces',
+        headers: hdr1,
+        payload: { display_title: 'Mem Restart Paper 1', workspace_dir: wsDir },
+      });
+      assert.equal(create1.statusCode, 201, create1.body);
+
+      // While memApp1 is still open (live ownerPid), a concurrent sibling memory backend MUST still get 409.
+      const memAppSibling = buildApp({
+        backgroundWorkEnabled: false,
+        runtimeDir: rtDir,
+      });
+      const hdrSibling = {
+        [DESKTOP_PRIVILEGED_TOKEN_HEADER]: getBackendAppControl(memAppSibling).privilegedAuth.getToken(),
+      };
+      try {
+        const overlapWhileLive = await memAppSibling.inject({
+          method: 'POST',
+          url: '/paper-workspaces',
+          headers: hdrSibling,
+          payload: { display_title: 'Sibling Overlap Paper', workspace_dir: wsDir },
+        });
+        assert.equal(overlapWhileLive.statusCode, 409, overlapWhileLive.body);
+        assert.equal(overlapWhileLive.json().error.code, 'WORKSPACE_DIR_OVERLAP');
+      } finally {
+        await memAppSibling.close();
+      }
+
+      // Gracefully stop memApp1 -> its ephemeral memory reservation is released immediately.
+      await memApp1.close();
+
+      // Restarted default memory backend can recreate wsDir AND reclaim deadCrashDir,
+      // while persistent prismaDir MUST stay protected (409).
+      const memApp2 = buildApp({
+        backgroundWorkEnabled: false,
+        runtimeDir: rtDir,
+      });
+      const hdr2 = {
+        [DESKTOP_PRIVILEGED_TOKEN_HEADER]: getBackendAppControl(memApp2).privilegedAuth.getToken(),
+      };
+      try {
+        const recreateAfterClose = await memApp2.inject({
+          method: 'POST',
+          url: '/paper-workspaces',
+          headers: hdr2,
+          payload: { display_title: 'Mem Restart Paper 2', workspace_dir: wsDir },
+        });
+        assert.equal(recreateAfterClose.statusCode, 201, recreateAfterClose.body);
+
+        const reclaimDeadCrash = await memApp2.inject({
+          method: 'POST',
+          url: '/paper-workspaces',
+          headers: hdr2,
+          payload: { display_title: 'Reclaimed Dead Crash Paper', workspace_dir: deadCrashDir },
+        });
+        assert.equal(reclaimDeadCrash.statusCode, 201, reclaimDeadCrash.body);
+
+        const conflictPrisma = await memApp2.inject({
+          method: 'POST',
+          url: '/paper-workspaces',
+          headers: hdr2,
+          payload: { display_title: 'Must Not Steal Prisma Dir', workspace_dir: prismaDir },
+        });
+        assert.equal(conflictPrisma.statusCode, 409, conflictPrisma.body);
+        assert.equal(conflictPrisma.json().error.code, 'WORKSPACE_DIR_OVERLAP');
+
+        // Also verify reconcileStorePathReservations reclaims a dead-PID ephemeral entry directly.
+        const deadReconcileDir = path.join(root, 'ws-r33-dead-reconcile');
+        await fs.mkdir(deadReconcileDir, { recursive: true });
+        await reservePathInProtocol(
+          {
+            ownerId: 'pw_dead_reconcile',
+            kind: 'workspace_dir',
+            path: deadReconcileDir,
+            storeId: 'memory:deadreconcile99',
+            ephemeral: true,
+            ownerPid: deadPid,
+          },
+          { runtimeDir: rtDir },
+        );
+        const removedDead = await reconcileStorePathReservations(
+          'memory:differentstore00',
+          'workspace_dir',
+          [],
+          { runtimeDir: rtDir },
+        );
+        assert.equal(removedDead, 1, 'reconcileStorePathReservations must reclaim dead-PID ephemeral entry');
+      } finally {
+        await memApp2.close();
+      }
+
+      // 2. R33-P2-1: A one-call embedding backfill job hitting EMBEDDING_PROVIDER_MISSING must
+      // refund its unsent provider_call_budget reservation so configuring the provider and
+      // calling retryFailed() succeeds within provider_call_budget=1.
+      const bfRepo = new InMemoryLiteratureRepository();
+      const litId = 'lit_r33_embed_refund';
+      await bfRepo.createLiterature({
+        id: litId,
+        title: 'Embedding Provider Missing Refund Paper',
+        abstractText: 'Trusted abstract for embedding refund test.',
+        keyContentDigest: 'Trusted key content digest.',
+        authors: ['Ada'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'embedding provider missing refund paper',
+        titleAuthorsYearHash: 'h_r33_embed_refund',
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await bfRepo.upsertPipelineState({
+        id: 'ps_r33_embed_refund',
+        literatureId: litId,
+        citationComplete: true,
+        abstractReady: true,
+        keyContentReady: true,
+        dedupStatus: 'unique',
+        updatedAt: now,
+      });
+      for (const stageCode of [
+        'CITATION_NORMALIZED',
+        'ABSTRACT_READY',
+        'FULLTEXT_PREPROCESSED',
+        'KEY_CONTENT_READY',
+        'CHUNKED',
+      ] as const) {
+        await bfRepo.upsertPipelineStageState({
+          id: `st_r33_${stageCode}`,
+          literatureId: litId,
+          stageCode,
+          status: 'SUCCEEDED',
+          lastRunId: null,
+          detail: {},
+          updatedAt: now,
+        });
+      }
+      await bfRepo.upsertPipelineArtifact({
+        id: 'art_r33_chunks',
+        literatureId: litId,
+        stageCode: 'CHUNKED',
+        artifactType: 'CHUNKS',
+        payload: {
+          chunks: [
+            {
+              chunk_id: 'chk_r33_1',
+              index: 0,
+              text: 'Grounded chunk text for embedding refund test.',
+              token_count: 8,
+              content_checksum: sha256Text('Grounded chunk text for embedding refund test.'),
+            },
+          ],
+        },
+        payloadPath: null,
+        checksum: sha256Text('art_r33_chunks'),
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      let embeddingProviderConfigured = false;
+      let embedGatewayCalls = 0;
+      const dynamicSettings = {
+        resolveOpenAIEmbeddingConfig: async () =>
+          embeddingProviderConfigured
+            ? { profileId: 'prof_r33_emb', model: 'text-embedding-3-small', dimensions: 3 }
+            : null,
+        resolveExtractionConfig: async () => null,
+      };
+      const mockLlmGateway = {
+        createEmbeddings: async (req: { input: string[] }) => {
+          embedGatewayCalls += 1;
+          return {
+            vectors: req.input.map(() => [0.1, 0.2, 0.3]),
+            telemetry: {
+              provider: 'openai',
+              model: 'text-embedding-3-small',
+              latencyMs: 5,
+              inputTokens: 10,
+              outputTokens: 0,
+              totalTokens: 10,
+            },
+          };
+        },
+      };
+      const realFlow = new LiteratureFlowService(
+        bfRepo,
+        dynamicSettings as unknown as ConstructorParameters<typeof LiteratureFlowService>[1],
+        mockLlmGateway as unknown as ConstructorParameters<typeof LiteratureFlowService>[2],
+      );
+      const realBf = new LiteratureBackfillService(bfRepo, realFlow, {
+        pollIntervalMs: 5,
+        resolvePreferredKeyContentMethod: async () => 'codex_curated',
+      });
+
+      const createdJob = await realBf.createJob({
+        target_stage: 'EMBEDDED',
+        workset: { literature_ids: [litId] },
+        options: { max_parallel_literature_runs: 1, provider_call_budget: 1 },
+      });
+      const jobId = createdJob.job.job_id;
+      let jobAfterMissing = (await realBf.getJob(jobId)).job;
+      for (let i = 0; i < 200 && jobAfterMissing.status !== 'FAILED' && jobAfterMissing.status !== 'PARTIAL' && jobAfterMissing.status !== 'SUCCEEDED'; i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+        jobAfterMissing = (await realBf.getJob(jobId)).job;
+      }
+      const itemsAfterMissing = await bfRepo.listContentProcessingBatchItemsByJobId(jobId);
+      assert.equal(itemsAfterMissing[0]?.status, 'BLOCKED');
+      assert.equal(itemsAfterMissing[0]?.errorCode, 'EMBEDDING_PROVIDER_MISSING');
+      assert.equal(embedGatewayCalls, 0, 'No embedding provider call should have been sent');
+      assert.equal(
+        Number(itemsAfterMissing[0]?.checkpoint?.consumed_provider_calls ?? 0),
+        0,
+        'Unsent EMBEDDING_PROVIDER_MISSING blocker must refund consumed_provider_calls back to 0',
+      );
+
+      // Configure the embedding provider and retryFailed() -> succeeds within provider_call_budget=1!
+      embeddingProviderConfigured = true;
+      await realBf.retryFailed(jobId);
+      let jobAfterRetry = (await realBf.getJob(jobId)).job;
+      for (let i = 0; i < 200 && jobAfterRetry.status !== 'SUCCEEDED' && jobAfterRetry.status !== 'FAILED' && jobAfterRetry.status !== 'PARTIAL'; i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+        jobAfterRetry = (await realBf.getJob(jobId)).job;
+      }
+      assert.equal(jobAfterRetry.status, 'SUCCEEDED', `Expected SUCCEEDED after retryFailed, got ${jobAfterRetry.status}`);
+      assert.equal(embedGatewayCalls, 1, 'Retry after configuring provider should send exactly 1 embedding call');
+      const itemsAfterRetry = await bfRepo.listContentProcessingBatchItemsByJobId(jobId);
+      assert.equal(itemsAfterRetry[0]?.checkpoint?.consumed_provider_calls, 1);
+
+      // 3. R33-P2-3: Guarded operator context reads bound disk I/O and allocation via maxBytes
+      // before buffering large workspace files.
+      const largeWsDir = path.join(root, 'ws-r33-large');
+      await fs.mkdir(largeWsDir, { recursive: true });
+      const largeFilePath = path.join(largeWsDir, 'experiment.txt');
+      const totalSize = 128 * 1024;
+      await fs.writeFile(largeFilePath, 'A'.repeat(totalSize), 'utf8');
+
+      const boundedRead = await readUnprotectedFileWithIdentity(largeFilePath, {
+        maxBytes: 24 * 1024,
+        runtimeDir: rtDir,
+      });
+      assert.equal(boundedRead.content.byteLength, 24 * 1024, 'maxBytes must bound allocated/read buffer size');
+      assert.equal(boundedRead.size, totalSize, 'fstat size must still report full file size');
+
+      const guardedContext = await readGuardedOperatorContextFile('paper_workspace', 'experiment.txt', {
+        workspaceDir: largeWsDir,
+        productRepoRoot: root,
+      });
+      assert.equal(guardedContext.ok, true);
+      if (guardedContext.ok) {
+        assert.equal(guardedContext.truncated, true);
+        assert.equal(Buffer.byteLength(guardedContext.content, 'utf8'), 24 * 1024);
+      }
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

@@ -14,6 +14,7 @@ const fsConstants = rawFs.constants;
 const openSync = rawFs.openSync.bind(rawFs);
 const fstatSync = rawFs.fstatSync.bind(rawFs);
 const readFileSync = rawFs.readFileSync.bind(rawFs);
+const readSync = rawFs.readSync.bind(rawFs);
 const closeSync = rawFs.closeSync.bind(rawFs);
 const statSync = rawFs.statSync.bind(rawFs);
 const lstatSync = rawFs.lstatSync.bind(rawFs);
@@ -929,6 +930,42 @@ export async function withOsFileLock(lockPath, fn, options = {}) {
   }
 }
 
+function isPidAlive(pid) {
+  if (typeof pid !== 'number' || !Number.isInteger(pid) || pid <= 0) {
+    return true;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    if (err && err.code === 'ESRCH') {
+      return false;
+    }
+    return true;
+  }
+}
+
+/**
+ * R33-P1-1: Ephemeral in-memory backend workspace_dir reservations carry the owning process PID.
+ * Reclaim only ephemeral workspace_dir entries whose owning process is provably dead (ESRCH);
+ * live in-memory owners, Prisma/persistent stores, and n7_protected/static_root entries are never touched.
+ */
+function isDeadEphemeralReservation(entry) {
+  if (!entry || entry.kind !== 'workspace_dir') {
+    return false;
+  }
+  const isEphemeral =
+    entry.ephemeral === true
+    || (typeof entry.storeId === 'string' && entry.storeId.startsWith('memory:'));
+  if (!isEphemeral) {
+    return false;
+  }
+  if (typeof entry.ownerPid !== 'number' || !Number.isInteger(entry.ownerPid) || entry.ownerPid <= 0) {
+    return false;
+  }
+  return !isPidAlive(entry.ownerPid);
+}
+
 export async function reservePathInProtocol(entry, options = {}) {
   const runtimeDir = options.runtimeDir ?? resolveRuntimeDir(options);
   const lockPath = path.join(runtimeDir, 'path-reservations.lock');
@@ -944,7 +981,8 @@ export async function reservePathInProtocol(entry, options = {}) {
         { reservations_path: dataPath },
       );
     }
-    const entries = existing ? existing.entries : [];
+    const rawEntries = existing ? existing.entries : [];
+    const entries = rawEntries.filter((other) => !isDeadEphemeralReservation(other));
 
     for (const other of entries) {
       if (!other || typeof other.canonicalPath !== 'string') continue;
@@ -969,13 +1007,22 @@ export async function reservePathInProtocol(entry, options = {}) {
     const nextFileId = entry.fileId ?? (entry.kind === 'n7_protected' ? prevEntry?.fileId ?? null : null);
     const retiredFileIds =
       entry.kind === 'n7_protected' ? collectRetiredFileIds(prevEntry, nextFileId) : [];
+    const storeId = typeof entry.storeId === 'string' && entry.storeId.length > 0 ? entry.storeId : null;
+    const ephemeral =
+      entry.kind === 'workspace_dir'
+      && (entry.ephemeral === true || (typeof storeId === 'string' && storeId.startsWith('memory:')));
+    const ownerPid =
+      typeof entry.ownerPid === 'number' && Number.isInteger(entry.ownerPid) && entry.ownerPid > 0
+        ? entry.ownerPid
+        : (ephemeral ? process.pid : null);
     const nextRecord = {
       ownerId: entry.ownerId,
       kind: entry.kind,
       canonicalPath,
       fileId: nextFileId,
       ...(retiredFileIds.length > 0 ? { retiredFileIds } : {}),
-      storeId: typeof entry.storeId === 'string' && entry.storeId.length > 0 ? entry.storeId : null,
+      storeId,
+      ...(ephemeral ? { ephemeral: true, ownerPid } : {}),
       updatedAt: new Date().toISOString(),
     };
     filtered.push(nextRecord);
@@ -997,8 +1044,9 @@ export async function reservePathInProtocol(entry, options = {}) {
 }
 
 /**
- * R11-P2-5: Reconciles orphaned reservations owned strictly by `storeId` (e.g., after a crash
- * between reserveWorkspaceDir and DB commit), without ever removing reservations belonging to
+ * R11-P2-5 & R33-P1-1: Reconciles orphaned reservations owned strictly by `storeId` (e.g., after a
+ * crash between reserveWorkspaceDir and DB commit), plus any dead-PID ephemeral memory-backend
+ * workspace_dir reservations, without ever removing live or persistent reservations belonging to
  * other stores/databases or non-matching reservation kinds (such as n7_protected).
  */
 export async function reconcileStorePathReservations(storeId, kind, activeOwnerIds, options = {}) {
@@ -1023,6 +1071,7 @@ export async function reconcileStorePathReservations(storeId, kind, activeOwnerI
     const before = existing.entries.length;
     const kept = existing.entries.filter((e) => {
       if (!e || e.kind !== kind) return true;
+      if (isDeadEphemeralReservation(e)) return false;
       if (e.storeId !== storeId) return true;
       return activeSet.has(e.ownerId);
     });
@@ -1121,6 +1170,54 @@ export async function assertPathNotN7Protected(targetPath, options = {}) {
   return assertPathNotN7ProtectedSync(targetPath, options);
 }
 
+function readBoundedFdPrefixSync(fd, maxBytes, fileSize) {
+  const cap = Math.max(0, Math.floor(maxBytes));
+  if (cap === 0) {
+    return Buffer.alloc(0);
+  }
+  const targetBytes =
+    typeof fileSize === 'number' && Number.isFinite(fileSize) && fileSize >= 0
+      ? Math.min(cap, Math.floor(fileSize))
+      : cap;
+  if (targetBytes === 0) {
+    return Buffer.alloc(0);
+  }
+  const buffer = Buffer.allocUnsafe(targetBytes);
+  let offset = 0;
+  while (offset < targetBytes) {
+    const bytesRead = readSync(fd, buffer, offset, targetBytes - offset, offset);
+    if (bytesRead <= 0) {
+      break;
+    }
+    offset += bytesRead;
+  }
+  return offset === targetBytes ? buffer : buffer.subarray(0, offset);
+}
+
+async function readBoundedHandlePrefix(handle, maxBytes, fileSize) {
+  const cap = Math.max(0, Math.floor(maxBytes));
+  if (cap === 0) {
+    return Buffer.alloc(0);
+  }
+  const targetBytes =
+    typeof fileSize === 'number' && Number.isFinite(fileSize) && fileSize >= 0
+      ? Math.min(cap, Math.floor(fileSize))
+      : cap;
+  if (targetBytes === 0) {
+    return Buffer.alloc(0);
+  }
+  const buffer = Buffer.allocUnsafe(targetBytes);
+  let offset = 0;
+  while (offset < targetBytes) {
+    const { bytesRead } = await handle.read(buffer, offset, targetBytes - offset, offset);
+    if (bytesRead <= 0) {
+      break;
+    }
+    offset += bytesRead;
+  }
+  return offset === targetBytes ? buffer : buffer.subarray(0, offset);
+}
+
 /**
  * Single-handle non-blocking O_NOFOLLOW read with fstat(bigint) inode verification against N7 identities.
  */
@@ -1176,12 +1273,19 @@ export function readUnprotectedFileWithIdentitySync(filePath, options = {}) {
         { target_path: canonicalPath, file_id: fileId },
       );
     }
-    const content = readFileSync(fd);
+    const fileSize = Number(st.size);
+    const hasMaxBytes =
+      typeof options.maxBytes === 'number'
+      && Number.isFinite(options.maxBytes)
+      && options.maxBytes >= 0;
+    const content = hasMaxBytes
+      ? readBoundedFdPrefixSync(fd, options.maxBytes, fileSize)
+      : readFileSync(fd);
     return {
       content,
       canonicalPath,
       fileId,
-      size: Number(st.size),
+      size: fileSize,
       nlink: st.nlink,
     };
   } finally {
@@ -1253,12 +1357,19 @@ async function readUnprotectedFileWithIdentityUnlocked(filePath, options = {}) {
         { target_path: canonicalPath, file_id: fileId },
       );
     }
-    const content = await handle.readFile();
+    const fileSize = Number(st.size);
+    const hasMaxBytes =
+      typeof options.maxBytes === 'number'
+      && Number.isFinite(options.maxBytes)
+      && options.maxBytes >= 0;
+    const content = hasMaxBytes
+      ? await readBoundedHandlePrefix(handle, options.maxBytes, fileSize)
+      : await handle.readFile();
     return {
       content,
       canonicalPath,
       fileId,
-      size: Number(st.size),
+      size: fileSize,
       nlink: st.nlink,
     };
   } finally {
