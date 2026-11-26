@@ -371,11 +371,61 @@ export class PaperImplementationEvidenceBoardHandoffService {
     };
   }
 
+  /**
+   * R29-P2-1: Extract the frozen selected_evidence_refs from the promotion commitment profile so
+   * audit-only EvidenceUnits carried in reopen/stop conditions inside merged snapshot.source_refs
+   * do not enter the evidence board or fail retirement provenance verification.
+   */
+  private extractSelectedEvidenceUnitRefs(
+    snapshot: ImplementationIntakeSnapshot,
+  ): TopicSelectionFunctionalRef[] {
+    const scope = snapshot.source_handoff?.source_promotion_handoff?.promotion_commitment_profile?.scope;
+    const scopeRecord =
+      scope && typeof scope === 'object' && !Array.isArray(scope)
+        ? (scope as Record<string, unknown>)
+        : null;
+    const excerpt =
+      scopeRecord?.source_snapshot_excerpt
+      && typeof scopeRecord.source_snapshot_excerpt === 'object'
+      && !Array.isArray(scopeRecord.source_snapshot_excerpt)
+        ? (scopeRecord.source_snapshot_excerpt as Record<string, unknown>)
+        : null;
+    const rawItems = [
+      ...(Array.isArray(scopeRecord?.selected_evidence_refs) ? scopeRecord.selected_evidence_refs : []),
+      ...(Array.isArray(excerpt?.selected_evidence_refs) ? excerpt.selected_evidence_refs : []),
+    ];
+    const extracted: TopicSelectionFunctionalRef[] = [];
+    const pushIfEvidenceUnitRef = (candidate: unknown) => {
+      if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return;
+      const rec = candidate as Record<string, unknown>;
+      if (
+        typeof rec.ref_type === 'string'
+        && typeof rec.ref_id === 'string'
+        && rec.ref_id.trim().length > 0
+        && this.normalizedType(rec.ref_type) === 'evidenceunit'
+      ) {
+        extracted.push(rec as unknown as TopicSelectionFunctionalRef);
+      }
+    };
+    for (const item of rawItems) {
+      pushIfEvidenceUnitRef(item);
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        pushIfEvidenceUnitRef((item as Record<string, unknown>).evidence_ref);
+      }
+    }
+    if (extracted.length > 0) {
+      return this.uniqueRefs(extracted);
+    }
+    // Fallback for minimal fixtures/legacy snapshots that populate only merged source_refs.
+    return this.uniqueRefs(
+      snapshot.source_refs.filter((ref) => this.normalizedType(ref.ref_type) === 'evidenceunit'),
+    );
+  }
+
   private async resolveSources(owner: OwnerContext): Promise<
     { source: SourceContext } | { blocker: PaperImplementationEvidenceBoardHandoffBlocker }
   > {
-    const selectedRefs = this.uniqueRefs(owner.snapshot.source_refs.filter((ref) =>
-      this.normalizedType(ref.ref_type) === 'evidenceunit'));
+    const selectedRefs = this.extractSelectedEvidenceUnitRefs(owner.snapshot);
     if (selectedRefs.length === 0) {
       return { blocker: {
         code: 'EVIDENCE_BOARD_SOURCE_EVIDENCE_MISSING',

@@ -576,12 +576,15 @@ async function makeHarness(
     motiveFreshness?: 'fresh' | 'stale' | 'recheck_required' | 'invalidated';
     evidenceMapVersion?: string;
     mapTransform?: (record: TopicSelectionInitialEvidenceMapCreateRecords) => void;
+    snapshotTransform?: (record: ImplementationIntakeSnapshot) => void;
   } = {},
 ) {
   const projectRepository = new InMemoryPaperImplementationRepository();
+  const intakeSnapshot = snapshot();
+  options.snapshotTransform?.(intakeSnapshot);
   await projectRepository.createBootstrap({
     implementation_project: project(),
-    intake_snapshot: snapshot(),
+    intake_snapshot: intakeSnapshot,
   });
   const motiveRepository = new InMemoryPaperImplementationMotiveRepository();
   const traceRepository = new InMemoryPaperImplementationTraceRepository();
@@ -651,6 +654,7 @@ async function makeHarness(
   });
   return {
     service,
+    projectRepository,
     motiveRepository,
     traceRepository,
     evidenceMapRepository,
@@ -1173,6 +1177,46 @@ test('R10-P1-2, R17-P1-1 & R18-P1-3: Evidence Board handoff reuses a replacement
     const blocked = await invalidHarness.service.continue({ implementation_project_id: PROJECT_ID });
     assert.equal(blocked.status, 'blocked');
     assert.equal(blocked.blocker?.code, 'EVIDENCE_BOARD_SOURCE_EVIDENCE_NOT_REVIEWED_OR_FRESH');
+
+    // 5. R29-P2-1: A replacement promotion whose frozen selected_evidence_refs contains ONLY a
+    //    current EvidenceUnit must succeed even when merged snapshot.source_refs also carries a
+    //    retired/unpinned audit-only EvidenceUnit from a reopen condition!
+    const currentSelectedRef = ref('evidence_unit', 'evidence_unit_t141_v2', 'v2');
+    const retiredAuditOnlyRef = ref('evidence_unit', 'evidence_unit_t141', 'v1');
+    const auditOnlyHarness = await makeHarness('passed', {
+      snapshotTransform: (snap) => {
+        snap.source_refs = [
+          ref('topic_package', 'topic_package_t141'),
+          currentSelectedRef,
+          retiredAuditOnlyRef,
+        ];
+        (snap as unknown as { source_handoff: unknown }).source_handoff = {
+          ...(snap.source_handoff ?? {}),
+          source_promotion_handoff: {
+            ...(snap.source_handoff?.source_promotion_handoff ?? {}),
+            promotion_commitment_profile: {
+              ...(snap.source_handoff?.source_promotion_handoff?.promotion_commitment_profile ?? {}),
+              scope: {
+                source_snapshot_excerpt: {
+                  selected_evidence_refs: [currentSelectedRef],
+                },
+              },
+            },
+          },
+        };
+      },
+    });
+    const currentReplacementMap = evidenceMap();
+    currentReplacementMap.evidence_map.evidence_map_id = 'evidence_map_t141_v2';
+    currentReplacementMap.evidence_map.evidence_map_version = 'v2';
+    currentReplacementMap.evidence_units[0]!.evidence_unit_id = 'evidence_unit_t141_v2';
+    currentReplacementMap.evidence_units[0]!.evidence_map_id = 'evidence_map_t141_v2';
+    currentReplacementMap.evidence_units[0]!.evidence_map_version = 'v2';
+    await auditOnlyHarness.evidenceMapRepository.createEvidenceMapWithRecords(currentReplacementMap);
+    const auditRes = await auditOnlyHarness.service.continue({ implementation_project_id: PROJECT_ID });
+    assert.equal(auditRes.status, 'created');
+    assert.equal(auditRes.semantic_stage, 'evidence_board_ready');
+    assert.equal(auditRes.semantic_context.source_evidence_count, 1);
   } finally {
     await fs.rm(tempRoot, { recursive: true, force: true });
   }

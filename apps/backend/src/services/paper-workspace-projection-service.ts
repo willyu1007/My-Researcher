@@ -508,16 +508,21 @@ export class PaperWorkspaceProjectionService {
       }
 
       // Step 2: 研究需求 (5 leaves)
-      if (needCandidates.length > 0) {
-        setLeaf('ts_evidence_convergence', 'done');
-        setLeaf('ts_need_candidates', 'done');
-      }
-      if (adjudications.length > 0) {
-        setLeaf('ts_need_validation', 'done');
-      }
       const gapCheckpoint = checkpoints.find(
         (c) => c.checkpoint_kind === 'gap_selection' && c.current_checkpoint_key != null,
       );
+      // R29-P1-1: Verify the gap_selection checkpoint belongs to the live current EvidenceMap so
+      // a retired map's still-pending gap review never hides a replacement map's evidence review.
+      const gapCheckpointMapRefs = gapCheckpoint
+        ? (gapCheckpoint.source_refs ?? []).filter(
+            (ref) => ref.ref_type.toLowerCase().replace(/[^a-z0-9]/g, '') === 'evidencemap',
+          )
+        : [];
+      const gapCheckpointMatchesCurrentMap =
+        !currentMap
+        || !gapCheckpoint
+        || gapCheckpointMapRefs.length === 0
+        || gapCheckpointMapRefs.some((ref) => ref.ref_id === currentMap.evidence_map_id);
       const currentMapNeedCandidates = currentMap
         ? needCandidates.filter(
             (candidate) =>
@@ -531,6 +536,13 @@ export class PaperWorkspaceProjectionService {
       const currentMapAdjudications = adjudications.filter((adj) =>
         currentMapCandidateIds.has(adj.need_candidate_id),
       );
+      if (currentMapNeedCandidates.length > 0) {
+        setLeaf('ts_evidence_convergence', 'done');
+        setLeaf('ts_need_candidates', 'done');
+      }
+      if (currentMapAdjudications.length > 0) {
+        setLeaf('ts_need_validation', 'done');
+      }
       const adjudicatedCandidateIds = new Set(
         currentMapAdjudications.map((adj) => adj.need_candidate_id),
       );
@@ -594,7 +606,7 @@ export class PaperWorkspaceProjectionService {
           && !hasValidatedGapCandidate
           && hasUnadjudicatedGapCandidates);
 
-      if (gapCheckpoint) {
+      if (gapCheckpoint && gapCheckpointMatchesCurrentMap) {
         if (gapCheckpoint.status === 'decided') {
           setLeaf('ts_gap_selection_gate', await resolveDecidedCheckpointLeafStatus(gapCheckpoint));
         } else if (gapCheckpoint.status === 'pending' && gapLoopbackPendingForCurrentCheckpoint) {
@@ -618,7 +630,7 @@ export class PaperWorkspaceProjectionService {
             severity: 'info',
             message: '候选研究需求已生成，正等待机审裁决完成后开启研究需求人工确认。',
           });
-        } else if (gapCheckpoint.status === 'pending') {
+        } else if (gapCheckpoint.status === 'pending' && activeGate.gate_kind === 'none') {
           setLeaf('ts_gap_selection_gate', 'waiting_human');
           const gapPacket = await this.deps.checkpointService
             ?.getPacket(gapCheckpoint.research_checkpoint_id)

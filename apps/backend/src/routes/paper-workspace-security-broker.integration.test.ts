@@ -13174,4 +13174,444 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('Round-29 regressions: retired gap checkpoint does not hide live evidence review, exact promotion gate startup recovery, completed backfill call accounting, and typed non-PDF asset rejection', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pw-r29-'));
+    try {
+      const now = '2026-11-26T12:40:00.000Z';
+      const tcId = 'tc_r29_checks';
+      const oldMapRef = { ref_type: 'evidence_map' as const, ref_id: 'em_r29_old', title_card_id: tcId };
+      const newMapRef = { ref_type: 'evidence_map' as const, ref_id: 'em_r29_new', title_card_id: tcId };
+
+      // 1. R29-P1-1: Replacement EvidenceMap opens a pending evidence_landscape checkpoint while
+      //    the retired map's gap_selection checkpoint is still pending -> MUST project evidence_landscape.
+      const wsRepo = new InMemoryPaperWorkspaceRepository();
+      const ws = await wsRepo.createWorkspace({
+        id: 'pw_r29_ev',
+        display_title: 'R29 Live Evidence Review',
+        workspace_dir: path.join(root, 'ws-r29-ev'),
+        lineage_kind: 'topic_card',
+        shelf_status: 'active',
+        default_provider: 'codex',
+        default_autonomy_mode: 'stop_at_human_gates',
+        title_card_id: tcId,
+        adopted_waiting_workflow_run_id: null,
+        accepted_bridge_id: null,
+        paper_project_id: null,
+        implementation_project_id: null,
+        literature_topic_id: null,
+        now,
+      });
+      const proj = new PaperWorkspaceProjectionService({
+        workspaceRepo: wsRepo,
+        searchResourceRepo: {
+          listTopicSeedsByTitleCardId: async () => [{ topic_seed_id: 'seed_r29' }],
+          listSearchPlansByTitleCardId: async () => [{ search_plan_id: 'sp_r29' }],
+          findSearchRunBySearchPlanId: async () => ({ search_run_id: 'sr_r29' }),
+        } as never,
+        evidenceMapRepo: {
+          listEvidenceMapsByTitleCardId: async () => [
+            { evidence_map_id: 'em_r29_new', title_card_id: tcId, status: 'ready', freshness_status: 'current' },
+            { evidence_map_id: 'em_r29_old', title_card_id: tcId, status: 'stale', freshness_status: 'stale' },
+          ],
+        } as never,
+        checkpointRepo: {
+          listCheckpointsByTitleCardId: async () => [
+            {
+              research_checkpoint_id: 'cp_r29_ev_new',
+              title_card_id: tcId,
+              checkpoint_kind: 'evidence_landscape',
+              current_checkpoint_key: `${tcId}:evidence_landscape`,
+              status: 'pending',
+              target_ref: newMapRef,
+              source_refs: [newMapRef],
+              required_action_refs: [],
+              allowed_actions: ['advance', 'loopback', 'hold', 'reject'],
+              created_at: now,
+              updated_at: now,
+            },
+            {
+              research_checkpoint_id: 'cp_r29_gap_retired',
+              title_card_id: tcId,
+              checkpoint_kind: 'gap_selection',
+              current_checkpoint_key: `${tcId}:gap_selection`,
+              status: 'pending',
+              source_refs: [oldMapRef],
+              required_action_refs: [],
+              allowed_actions: ['advance', 'loopback', 'hold', 'reject'],
+              created_at: '2026-11-25T10:00:00.000Z',
+              updated_at: '2026-11-25T10:00:00.000Z',
+            },
+          ],
+          listObjectionsByTitleCardId: async () => [],
+        } as never,
+        needValidationRepo: {
+          listNeedCandidatesByTitleCardId: async () => [],
+          listAdjudicationResultsByTitleCardId: async () => [],
+          listValidatedNeedsByTitleCardId: async () => [],
+          listValidationDecisionSupportPacketsByNeedCandidateId: async () => [],
+          listV1aToV1bInputBundlesByValidatedNeedId: async () => [],
+        } as never,
+        v1bIntakeRepo: { listIntakeSnapshotsByTitleCardId: async () => [] } as never,
+        v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+        v1bQuestionRepo: { listCandidateSetsByTitleCardId: async () => [] } as never,
+        v1bValueRepo: {
+          listAssessmentsByTitleCardId: async () => [],
+          listDispositionDecisionsByTitleCardId: async () => [],
+        } as never,
+        v1bPackageRepo: { listPackagesByTitleCardId: async () => [] } as never,
+        v1cGateRepo: { listGateChecksByTitleCardId: async () => [] } as never,
+        v1cDecisionRepo: { listPromotionDecisionsByTitleCardId: async () => [] } as never,
+        v1cBridgeRepo: { listBridgesByTitleCardId: async () => [] } as never,
+      } as never);
+      const projectedEv = await proj.projectWorkspace(ws);
+      assert.equal(
+        projectedEv.active_gate.gate_kind,
+        'evidence_landscape',
+        'Retired gap_selection checkpoint must never hide the replacement EvidenceMap evidence_landscape review',
+      );
+      assert.equal(projectedEv.active_gate.checkpoint_id, 'cp_r29_ev_new');
+
+      // 2. R29-P1-2: Startup recovery must NOT settle a claimed promotion-gate command using a
+      //    different native run's gate created after cmd.created_at (must leave it ambiguous).
+      const recWsRepo = new InMemoryPaperWorkspaceRepository();
+      const recWs = await recWsRepo.createWorkspace({
+        id: 'pw_r29_rec',
+        display_title: 'R29 Gate Recovery',
+        workspace_dir: path.join(root, 'ws-r29-rec'),
+        lineage_kind: 'topic_card',
+        shelf_status: 'active',
+        default_provider: 'codex',
+        default_autonomy_mode: 'stop_at_human_gates',
+        title_card_id: tcId,
+        adopted_waiting_workflow_run_id: null,
+        accepted_bridge_id: null,
+        paper_project_id: null,
+        implementation_project_id: null,
+        literature_topic_id: null,
+        now,
+      });
+      const recThread = await recWsRepo.createThread({
+        id: 'pwth_r29_rec',
+        workspace_id: recWs.id,
+        title: 'Recovery Thread',
+        provider: 'codex',
+        autonomy_mode: 'stop_at_human_gates',
+        now,
+      });
+      const recRun = await recWsRepo.createOperatorRun({
+        id: 'pwor_r29_rec',
+        workspace_id: recWs.id,
+        thread_id: recThread.id,
+        provider: 'codex',
+        origin_channel: 'desktop_privileged',
+        run_status: 'running',
+        now,
+      });
+      const supportAHash = sha256Text(
+        stableStringify({
+          mode: 'v1c_gate_check',
+          title_card_id: tcId,
+          promotion_decision_support_id: 'support_r29_A',
+        }),
+      );
+      await recWsRepo.createCommandLedger({
+        id: 'pwcmd_r29_gate_A',
+        operator_run_id: recRun.id,
+        workspace_id: recWs.id,
+        thread_id: recThread.id,
+        action_scope: 'topic_selection.advance_single_step',
+        target_source_hash: supportAHash,
+        idempotency_key: 'idem_r29_gate_A',
+        canonical_request: {
+          workflow_run_id: 'v1c_promo_snap_A',
+          expected_target_node_id: 'topic-selection.v1c.create-promotion-gate-check.v1',
+          expected_source_hash: supportAHash,
+          max_steps: 1,
+        },
+        request_hash: sha256Text('req_r29_gate_A'),
+        claim_status: 'claimed',
+        now: '2026-11-26T12:40:00.000Z',
+      });
+      const supportBHash = sha256Text(
+        stableStringify({
+          mode: 'v1c_gate_check',
+          title_card_id: tcId,
+          promotion_decision_support_id: 'support_r29_B',
+        }),
+      );
+      await recWsRepo.createCommandLedger({
+        id: 'pwcmd_r29_gate_B_exact',
+        operator_run_id: recRun.id,
+        workspace_id: recWs.id,
+        thread_id: recThread.id,
+        action_scope: 'topic_selection.advance_single_step',
+        target_source_hash: supportBHash,
+        idempotency_key: 'idem_r29_gate_B_exact',
+        canonical_request: {
+          workflow_run_id: 'v1c_promo_snap_B',
+          expected_target_node_id: 'topic-selection.v1c.create-promotion-gate-check.v1',
+          expected_source_hash: supportBHash,
+          max_steps: 1,
+        },
+        request_hash: sha256Text('req_r29_gate_B_exact'),
+        claim_status: 'claimed',
+        now: '2026-11-26T12:40:00.000Z',
+      });
+      const fakeGateRepo = {
+        listGateChecksByTitleCardId: async () => [
+          {
+            promotion_gate_check_id: 'gate_r29_other_B',
+            title_card_id: tcId,
+            promotion_decision_support_id: 'support_r29_B',
+            promotion_input_snapshot_id: 'snap_B',
+            workflow_run_id: 'v1c_promo_snap_B',
+            created_at: '2026-11-26T12:41:00.000Z',
+          },
+        ],
+      };
+      const recApp = buildApp({
+        backgroundWorkEnabled: false,
+        runtimeDir: path.join(root, 'rec-runtime'),
+        paperWorkspaceRepository: recWsRepo,
+        topicSelectionV1cPromotionGateRepository: fakeGateRepo as never,
+      });
+      try {
+        await getBackendAppControl(recApp).paperWorkspaceService.reconcileOrphanedOnStartup();
+        const afterRec = await recWsRepo.findCommandLedgerById('pwcmd_r29_gate_A');
+        assert.equal(
+          afterRec?.claim_status,
+          'ambiguous',
+          'Gate from a different support/run must NOT settle claimed command A as completed',
+        );
+        const afterExact = await recWsRepo.findCommandLedgerById('pwcmd_r29_gate_B_exact');
+        assert.equal(
+          afterExact?.claim_status,
+          'completed',
+          'Gate matching both support hash and workflow_run_id MUST settle claimed command B as completed',
+        );
+      } finally {
+        await recApp.close();
+      }
+
+      // 3. R29-P2-2: Completed backfill item with persisted consumed_provider_calls=1 later
+      //    rechunked to 2 batches still counts as 1 call on retryFailed in a 2-call job.
+      const bfRepo = new InMemoryLiteratureRepository();
+      const litDone = 'lit_r29_done';
+      const litFailed = 'lit_r29_failed';
+      for (const id of [litDone, litFailed]) {
+        await bfRepo.createLiterature({
+          id,
+          title: `Paper ${id}`,
+          abstractText: 'Abstract',
+          keyContentDigest: 'Digest',
+          authors: ['Author'],
+          year: 2026,
+          doiNormalized: null,
+          arxivId: null,
+          normalizedTitle: `paper ${id}`,
+          titleAuthorsYearHash: sha256Text(id),
+          rightsClass: 'OA',
+          tags: [],
+          activeEmbeddingVersionId: null,
+          createdAt: now,
+          updatedAt: now,
+        });
+        for (const stageCode of ['CITATION_NORMALIZED', 'ABSTRACT_READY', 'FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY', 'CHUNKED'] as const) {
+          await bfRepo.upsertPipelineStageState({
+            id: `st_${id}_${stageCode}`,
+            literatureId: id,
+            stageCode,
+            status: 'SUCCEEDED',
+            lastRunId: null,
+            detail: {},
+            updatedAt: now,
+          });
+        }
+      }
+      // litDone was rechunked to 2049 chunks (2 batches) AFTER already succeeding with 1 call;
+      // litFailed has 1 chunk (1 batch) and needs 1 retry call.
+      await bfRepo.upsertPipelineArtifact({
+        id: 'art_r29_done_rechunked',
+        literatureId: litDone,
+        stageCode: 'CHUNKED',
+        artifactType: 'CHUNKS',
+        payload: {
+          chunks: Array.from({ length: 2049 }, (_, idx) => ({ chunk_id: `c_${idx}`, index: idx, text: `c ${idx}` })),
+          chunk_count: 2049,
+        },
+        payloadPath: null,
+        checksum: sha256Text('r29-done-2049'),
+        createdAt: now,
+        updatedAt: now,
+      });
+      await bfRepo.upsertPipelineArtifact({
+        id: 'art_r29_failed_1chunk',
+        literatureId: litFailed,
+        stageCode: 'CHUNKED',
+        artifactType: 'CHUNKS',
+        payload: { chunks: [{ chunk_id: 'f0', index: 0, text: 'f 0' }], chunk_count: 1 },
+        payloadPath: null,
+        checksum: sha256Text('r29-failed-1'),
+        createdAt: now,
+        updatedAt: now,
+      });
+      const bfFlow = {
+        triggerContentProcessingRun: async (litId: string) => ({
+          run_id: `run_r29_${litId}`,
+          literature_id: litId,
+          trigger_source: 'BACKFILL',
+          status: 'SUCCESS',
+          requested_stages: ['EMBEDDED'],
+          error_code: null,
+          error_message: null,
+          created_at: now,
+          started_at: now,
+          finished_at: now,
+          updated_at: now,
+        }),
+        findFirstUnusablePrerequisiteStage: async () => null,
+      } as unknown as LiteratureFlowService;
+      const bfSvc = new LiteratureBackfillService(bfRepo, bfFlow);
+      const bfJobId = 'job_r29_budget2';
+      await bfRepo.createContentProcessingBatchJob(
+        {
+          id: bfJobId,
+          targetStage: 'EMBEDDED',
+          status: 'PARTIAL',
+          workset: { literature_ids: [litDone, litFailed] },
+          options: { max_parallel_literature_runs: 1, provider_call_budget: 2, continue_on_error: true },
+          dryRunEstimate: { estimated_provider_calls: { extraction_calls: 0, embedding_calls: 2 } },
+          totals: { total: 2, queued: 0, running: 0, succeeded: 1, failed: 1, blocked: 0, canceled: 0 },
+          startedAt: now,
+          pausedAt: null,
+          canceledAt: null,
+          finishedAt: now,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        [
+          {
+            id: 'item_r29_done',
+            jobId: bfJobId,
+            literatureId: litDone,
+            status: 'SUCCEEDED',
+            requestedStages: ['EMBEDDED'],
+            nextStageIndex: 1,
+            attemptCount: 1,
+            pipelineRunId: 'run_done_1',
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            retryable: false,
+            checkpoint: { consumed_provider_calls: 1 },
+            startedAt: now,
+            finishedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: 'item_r29_failed',
+            jobId: bfJobId,
+            literatureId: litFailed,
+            status: 'FAILED',
+            requestedStages: ['EMBEDDED'],
+            nextStageIndex: 0,
+            attemptCount: 1,
+            pipelineRunId: 'run_fail_1',
+            errorCode: 'TEMPORARY_ERROR',
+            errorMessage: 'Transient failure before dispatch',
+            blockerCode: null,
+            retryable: true,
+            checkpoint: { consumed_provider_calls: 0 },
+            startedAt: now,
+            finishedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      );
+      const retriedJob = await bfSvc.retryFailed(bfJobId);
+      assert.ok(retriedJob.job, 'retryFailed must succeed using recorded consumed_provider_calls=1 for completed item (1+1 <= 2)');
+
+      // 4. R29-P2-3: Registering a readable non-PDF file as mime_type='application/pdf' must fail
+      //    with 400 INVALID_PDF_CONTENT BEFORE advancing registrationSeq or displacing a valid PDF.
+      const pdfApp = buildApp({
+        backgroundWorkEnabled: false,
+        runtimeDir: path.join(root, 'pdf-runtime'),
+        loopbackSecurityGuardEnabled: false,
+      });
+      try {
+        const impRes = await pdfApp.inject({
+          method: 'POST',
+          url: '/literature/collections/import',
+          payload: {
+            items: [
+              {
+                provider: 'arxiv',
+                external_id: '2602.29001',
+                title: 'PDF Byte Validation Test',
+                authors: ['Ada'],
+                year: 2026,
+                source_url: 'https://arxiv.org/abs/2602.29001',
+                rights_class: 'OA',
+              },
+            ],
+            skip_auto_advance: true,
+          },
+        });
+        assert.equal(impRes.statusCode, 200);
+        const litId = impRes.json().results[0].literature_id as string;
+
+        const realPdf = path.join(root, 'valid.pdf');
+        const fakeNotPdf = path.join(root, 'not-a-pdf.txt');
+        await fs.writeFile(realPdf, Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n', 'utf8'));
+        await fs.writeFile(fakeNotPdf, 'plain text masquerading as pdf', 'utf8');
+
+        const okAttach = await pdfApp.inject({
+          method: 'POST',
+          url: `/literature/${encodeURIComponent(litId)}/content-assets`,
+          payload: {
+            asset_kind: 'raw_fulltext',
+            source_kind: 'local_path',
+            local_path: realPdf,
+            mime_type: 'application/pdf',
+            rights_class: 'OA',
+          },
+        });
+        assert.equal(okAttach.statusCode, 200);
+        const validAssetId = okAttach.json().item.asset_id as string;
+
+        const badAttach = await pdfApp.inject({
+          method: 'POST',
+          url: `/literature/${encodeURIComponent(litId)}/content-assets`,
+          payload: {
+            asset_kind: 'raw_fulltext',
+            source_kind: 'local_path',
+            local_path: fakeNotPdf,
+            mime_type: 'application/pdf',
+            rights_class: 'OA',
+          },
+        });
+        assert.equal(badAttach.statusCode, 400);
+        assert.equal(badAttach.json().error.code, 'INVALID_PAYLOAD');
+        assert.equal(badAttach.json().error.details?.reason_code, 'INVALID_PDF_CONTENT');
+
+        const assetsAfter = await pdfApp.inject({
+          method: 'GET',
+          url: `/literature/${encodeURIComponent(litId)}/content-assets`,
+        });
+        assert.equal(assetsAfter.statusCode, 200);
+        const items = assetsAfter.json().items as Array<{ asset_id: string; local_path: string }>;
+        assert.equal(items.length, 1);
+        assert.equal(items[0]?.asset_id, validAssetId);
+      } finally {
+        await pdfApp.close();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });

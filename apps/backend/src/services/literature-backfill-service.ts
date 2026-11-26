@@ -316,6 +316,10 @@ export class LiteratureBackfillService {
       job.options as LiteratureContentProcessingBackfillOptions,
     ).provider_call_budget;
     if (providerBudget !== null) {
+      const hasRecordedConsumed = (checkpoint: Record<string, unknown> | null | undefined): boolean =>
+        typeof checkpoint?.consumed_provider_calls === 'number'
+        && Number.isFinite(checkpoint.consumed_provider_calls)
+        && checkpoint.consumed_provider_calls >= 0;
       const retryableIds = new Set(retryableItems.map((item) => item.id));
       let projectedTotalCalls = 0;
       for (const item of allItems) {
@@ -323,8 +327,23 @@ export class LiteratureBackfillService {
           continue;
         }
         const consumedOnItem = this.readNumber(item.checkpoint?.consumed_provider_calls);
+        const recordedConsumed = hasRecordedConsumed(item.checkpoint);
         if (item.status === 'SKIPPED' || item.status === 'BLOCKED' || item.status === 'CANCELED') {
           projectedTotalCalls += consumedOnItem;
+          continue;
+        }
+        // R29-P2-2: For already-completed items with persisted call accounting (including explicit
+        // zero), charge the recorded call count rather than re-estimating after later rechunking.
+        if (item.status === 'SUCCEEDED') {
+          if (recordedConsumed) {
+            projectedTotalCalls += consumedOnItem;
+          } else {
+            projectedTotalCalls += await this.estimateProviderCallsForStages(
+              item.literatureId,
+              item.requestedStages,
+              preferredKeyContentMethod,
+            );
+          }
           continue;
         }
         const remainingStages = item.requestedStages.slice(item.nextStageIndex);
@@ -333,26 +352,34 @@ export class LiteratureBackfillService {
           remainingStages,
           preferredKeyContentMethod,
         );
-        const allPlannedCalls = await this.estimateProviderCallsForStages(
-          item.literatureId,
-          item.requestedStages,
-          preferredKeyContentMethod,
-        );
-        projectedTotalCalls += Math.max(consumedOnItem + remainingCalls, allPlannedCalls);
+        if (recordedConsumed) {
+          projectedTotalCalls += consumedOnItem + remainingCalls;
+        } else {
+          const allPlannedCalls = await this.estimateProviderCallsForStages(
+            item.literatureId,
+            item.requestedStages,
+            preferredKeyContentMethod,
+          );
+          projectedTotalCalls += Math.max(consumedOnItem + remainingCalls, allPlannedCalls);
+        }
       }
       for (const entry of retryPlans) {
         const consumedOnItem = this.readNumber(entry.item.checkpoint?.consumed_provider_calls);
-        const completedBeforeRetry = entry.item.attemptCount > 0
-          ? entry.item.requestedStages.slice(0, entry.item.nextStageIndex)
-          : [];
-        const completedCalls = completedBeforeRetry.length > 0
-          ? await this.estimateProviderCallsForStages(
-              entry.item.literatureId,
-              completedBeforeRetry,
-              preferredKeyContentMethod,
-            )
-          : 0;
-        projectedTotalCalls += Math.max(consumedOnItem, completedCalls);
+        if (hasRecordedConsumed(entry.item.checkpoint)) {
+          projectedTotalCalls += consumedOnItem;
+        } else {
+          const completedBeforeRetry = entry.item.attemptCount > 0
+            ? entry.item.requestedStages.slice(0, entry.item.nextStageIndex)
+            : [];
+          const completedCalls = completedBeforeRetry.length > 0
+            ? await this.estimateProviderCallsForStages(
+                entry.item.literatureId,
+                completedBeforeRetry,
+                preferredKeyContentMethod,
+              )
+            : 0;
+          projectedTotalCalls += Math.max(consumedOnItem, completedCalls);
+        }
         if (entry.planned && !('skipped' in entry.planned) && !entry.planned.blocked) {
           projectedTotalCalls += await this.estimateProviderCallsForStages(
             entry.item.literatureId,

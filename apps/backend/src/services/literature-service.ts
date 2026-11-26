@@ -1350,12 +1350,16 @@ export class LiteratureService {
       throw new AppError(400, 'INVALID_PAYLOAD', `Unsupported content asset source_kind ${sourceKind}.`);
     }
 
+    const assetKind = request.asset_kind ?? 'raw_fulltext';
+    const effectiveMimeType = request.mime_type?.trim() || this.inferMimeType(localPath);
+    const requirePdfHeader =
+      assetKind === 'raw_fulltext' && effectiveMimeType.toLowerCase() === 'application/pdf';
     const detected = await this.inspectLocalAsset(localPath, {
       checksum: request.checksum,
       byteSize: request.byte_size,
+      requirePdfHeader,
     });
     const now = new Date().toISOString();
-    const assetKind = request.asset_kind ?? 'raw_fulltext';
     const status = detected.readable ? 'registered' : 'missing';
     const metadata = await this.withStorageCoalescingMetadata({
       literatureId,
@@ -1374,7 +1378,7 @@ export class LiteratureService {
         sourceKind,
         localPath,
         checksum: detected.checksum,
-        mimeType: request.mime_type?.trim() || this.inferMimeType(localPath),
+        mimeType: effectiveMimeType,
         byteSize: detected.byteSize,
         rightsClass: request.rights_class ?? literature.rightsClass,
         status,
@@ -2188,7 +2192,7 @@ export class LiteratureService {
 
   private async inspectLocalAsset(
     localPath: string,
-    provided: { checksum?: string; byteSize?: number },
+    provided: { checksum?: string; byteSize?: number; requirePdfHeader?: boolean },
   ): Promise<{ checksum: string; byteSize: number; readable: boolean }> {
     const providedChecksum = provided.checksum?.trim();
     const providedByteSize = typeof provided.byteSize === 'number' && Number.isFinite(provided.byteSize)
@@ -2196,6 +2200,19 @@ export class LiteratureService {
       : undefined;
     try {
       const guarded = await readUnprotectedFileWithIdentity(localPath);
+      // R29-P2-3: Validate PDF magic header bytes before advancing registrationSeq or displacing
+      // an existing authoritative PDF, covering typed paths as well as file-picker/dropped paths.
+      if (provided.requirePdfHeader) {
+        const headerSlice = guarded.content.subarray(0, Math.min(1024, guarded.content.length));
+        if (!headerSlice.includes('%PDF-')) {
+          throw new AppError(
+            400,
+            'INVALID_PAYLOAD',
+            'local_path does not point to a valid PDF document (missing %PDF- header).',
+            { reason_code: 'INVALID_PDF_CONTENT' },
+          );
+        }
+      }
       const actualChecksum = crypto.createHash('sha256').update(guarded.content).digest('hex');
       if (providedChecksum && providedChecksum !== actualChecksum) {
         throw new AppError(400, 'INVALID_PAYLOAD', 'checksum does not match the readable local_path content.');

@@ -47,6 +47,7 @@ import {
 } from './services/paper-workspace-operator-adapter.js';
 import { PaperWorkspaceWorkflowOrchestratorService } from './services/paper-workspace-workflow-orchestrator.js';
 import { canonicalHash } from './services/topic-selection-v1b-harness-authority-hash.js';
+import { sha256Text, stableStringify } from './services/literature-content-processing-utils.js';
 import { PaperWorkspaceProjectionService } from './services/paper-workspace-projection-service.js';
 import { PaperWorkspaceService } from './services/paper-workspace-service.js';
 import { TopicSelectionDecisionMemoryProjectionService } from './services/topic-selection-decision-memory-projection-service.js';
@@ -481,6 +482,7 @@ export type BuildAppOptions = {
   topicSelectionCodexCli?: ReturnType<typeof createTopicSelectionCodexCliRunnerFromEnv>;
   topicSelectionV1aLlmGateway?: Pick<BackendLlmGateway, 'createStructuredOutput'>;
   topicSelectionV1cPromotionGateLlmGateway?: Pick<BackendLlmGateway, 'createStructuredOutput'>;
+  topicSelectionV1cPromotionGateRepository?: ReturnType<typeof createTopicSelectionV1cPromotionGateRepository>;
   paperImplementationTraceIntegrityDebateLlmGateway?: Pick<BackendLlmGateway, 'createStructuredOutput'>;
   paperImplementationP1RuntimeReviewLlmGateway?: Pick<BackendLlmGateway, 'createStructuredOutput'>;
   paperImplementationResultAnalysisLlmGateway?: Pick<BackendLlmGateway, 'createStructuredOutput'>;
@@ -800,9 +802,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const topicSelectionV1cPromotionInputRepository = createTopicSelectionV1cPromotionInputRepository(
     storeConfig.titleCardStrategy,
   );
-  const topicSelectionV1cPromotionGateRepository = createTopicSelectionV1cPromotionGateRepository(
-    storeConfig.titleCardStrategy,
-  );
+  const topicSelectionV1cPromotionGateRepository = options.topicSelectionV1cPromotionGateRepository
+    ?? createTopicSelectionV1cPromotionGateRepository(
+      storeConfig.titleCardStrategy,
+    );
   const topicSelectionV1cHumanPromotionDecisionRepository = createTopicSelectionV1cHumanPromotionDecisionRepository(
     storeConfig.titleCardStrategy,
   );
@@ -2790,16 +2793,45 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
             targetNodeId === 'topic-selection.v1c.create-promotion-gate-check.v1'
             || targetNodeId === 'topic-selection.v1c.run-promotion-gate-check.v1'
           ) {
+            // R29-P1-2: Match recovered promotion gate checks strictly to the claimed command's
+            // frozen promotion_decision_support hash and workflow_run_id (never settle by timestamp
+            // alone when another native run created a different gate on the same TitleCard).
             const gates = await topicSelectionV1cPromotionGateRepository
               .listGateChecksByTitleCardId(titleCardId)
               .catch(() => []);
-            const hit = gates.find((g) => isAtOrAfterCmd(g.created_at));
+            const hit = gates.find((g) => {
+              if (!isAtOrAfterCmd(g.created_at)) return false;
+              const expectedSupportHash = sha256Text(
+                stableStringify({
+                  mode: 'v1c_gate_check',
+                  title_card_id: titleCardId,
+                  promotion_decision_support_id: g.promotion_decision_support_id,
+                }),
+              );
+              const supportMatches = Boolean(
+                cmd.target_source_hash && expectedSupportHash === cmd.target_source_hash,
+              );
+              if (!supportMatches) return false;
+              if (g.workflow_run_id && workflowRunId && g.workflow_run_id !== workflowRunId) {
+                return false;
+              }
+              if (
+                workflowRunId
+                && !g.workflow_run_id
+                && workflowRunId !== `v1c_promo_${g.promotion_input_snapshot_id}`
+              ) {
+                return false;
+              }
+              return true;
+            });
             if (hit) {
               return {
                 claim_status: 'completed',
                 receipt_ref: {
                   verified_from: 'v1c_promotion_gate_check',
                   promotion_gate_check_id: hit.promotion_gate_check_id,
+                  promotion_decision_support_id: hit.promotion_decision_support_id,
+                  workflow_run_id: hit.workflow_run_id ?? workflowRunId ?? null,
                 },
               };
             }
