@@ -21,6 +21,8 @@ export function normalizeManualDedupDoi(value: string): string | null {
   if (!trimmed) {
     return null;
   }
+  // R44-P2-5 & R45-P2-1: Strip query/fragment ONLY from doi.org / dx.doi.org resolver URLs
+  // before decoding, so bare DOI values preserve literal `?` / `#` characters verbatim.
   if (/^https?:\/\/(?:dx\.)?doi\.org\//i.test(trimmed)) {
     try {
       const parsed = new URL(trimmed);
@@ -33,13 +35,17 @@ export function normalizeManualDedupDoi(value: string): string | null {
       const normalizedFromUrl = pathDoi.replace(/^doi:\s*/i, '').trim().toLowerCase();
       return normalizedFromUrl.length > 0 ? normalizedFromUrl : null;
     } catch {
-      // Fall through to regex strip.
+      const fallback = trimmed
+        .toLowerCase()
+        .replace(/^https?:\/\/(?:dx\.)?doi\.org\//, '')
+        .replace(/[?#].*$/, '')
+        .replace(/^doi:\s*/, '')
+        .trim();
+      return fallback.length > 0 ? fallback : null;
     }
   }
   const normalized = trimmed
     .toLowerCase()
-    .replace(/^https?:\/\/(?:dx\.)?doi\.org\//, '')
-    .replace(/[?#].*$/, '')
     .replace(/^doi:\s*/, '')
     .trim();
   return normalized.length > 0 ? normalized : null;
@@ -49,8 +55,10 @@ export function normalizeManualDedupArxivId(value: string): string | null {
   const normalized = value
     .trim()
     .toLowerCase()
-    .replace(/^https?:\/\/arxiv\.org\/abs\//, '')
-    .replace(/^arxiv:/, '')
+    .replace(/^https?:\/\/arxiv\.org\/(?:abs|pdf)\//, '')
+    .replace(/[?#].*$/, '')
+    .replace(/^arxiv:\s*/, '')
+    .replace(/\.pdf$/, '')
     .trim()
     .replace(/v\d+$/, '');
   return normalized.length > 0 ? normalized : null;

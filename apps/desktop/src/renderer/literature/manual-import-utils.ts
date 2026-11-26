@@ -96,6 +96,8 @@ function normalizeDoi(value?: string): string | undefined {
   if (!trimmed) {
     return undefined;
   }
+  // R44-P2-5 & R45-P2-1: Strip query/fragment ONLY from doi.org / dx.doi.org resolver URLs
+  // before decoding, so bare DOI values preserve literal `?` / `#` characters verbatim.
   if (/^https?:\/\/(?:dx\.)?doi\.org\//i.test(trimmed)) {
     try {
       const parsed = new URL(trimmed);
@@ -108,16 +110,24 @@ function normalizeDoi(value?: string): string | undefined {
       const normalizedFromUrl = pathDoi.replace(/^doi:\s*/i, '').trim().toLowerCase();
       return normalizedFromUrl.length > 0 ? normalizedFromUrl : undefined;
     } catch {
-      // Fall through to regex strip.
+      const fallback = trimmed
+        .toLowerCase()
+        .replace(/^https?:\/\/(?:dx\.)?doi\.org\//, '')
+        .replace(/[?#].*$/, '')
+        .replace(/^doi:\s*/, '')
+        .trim();
+      return fallback.length > 0 ? fallback : undefined;
     }
   }
   const normalized = trimmed
     .toLowerCase()
-    .replace(/^https?:\/\/(?:dx\.)?doi\.org\//, '')
-    .replace(/[?#].*$/, '')
     .replace(/^doi:\s*/, '')
     .trim();
   return normalized.length > 0 ? normalized : undefined;
+}
+
+function buildDoiResolverUrl(doi: string): string {
+  return `https://doi.org/${encodeURI(doi).replace(/\?/g, '%3F').replace(/#/g, '%23')}`;
 }
 
 function normalizeArxivId(value?: string): string | undefined {
@@ -127,8 +137,10 @@ function normalizeArxivId(value?: string): string | undefined {
   const normalized = value
     .trim()
     .toLowerCase()
-    .replace(/^https?:\/\/arxiv\.org\/abs\//, '')
+    .replace(/^https?:\/\/arxiv\.org\/(?:abs|pdf)\//, '')
+    .replace(/[?#].*$/, '')
     .replace(/^arxiv:/, '')
+    .replace(/\.pdf$/, '')
     .trim()
     .replace(/v\d+$/, '');
   return normalized.length > 0 ? normalized : undefined;
@@ -396,7 +408,7 @@ export function validateManualDraftRow(row: ManualDraftRow): ManualRowValidation
   let sourceUrl = row.source_url.trim();
 
   if (!sourceUrl && doi) {
-    sourceUrl = `https://doi.org/${doi}`;
+    sourceUrl = buildDoiResolverUrl(doi);
   }
   if (!sourceUrl && arxivId) {
     sourceUrl = `https://arxiv.org/abs/${arxivId}`;
@@ -404,7 +416,7 @@ export function validateManualDraftRow(row: ManualDraftRow): ManualRowValidation
 
   if (sourceUrl && !isHttpUrl(sourceUrl)) {
     if (doi) {
-      sourceUrl = `https://doi.org/${doi}`;
+      sourceUrl = buildDoiResolverUrl(doi);
     } else if (arxivId) {
       sourceUrl = `https://arxiv.org/abs/${arxivId}`;
     }

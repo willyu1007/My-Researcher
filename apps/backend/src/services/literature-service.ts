@@ -78,6 +78,7 @@ import {
 import { LiteratureRetrievalService } from './literature-retrieval-service.js';
 import {
   buildLiteratureDedupCandidate,
+  buildLiteratureDoiResolverUrl,
   buildLiteratureTitleAuthorsYearHash,
   buildLiteratureWorkIdentity,
   normalizeLiteratureArxivId,
@@ -163,9 +164,15 @@ export class LiteratureService {
       throw new AppError(400, 'INVALID_PAYLOAD', 'identifier cannot be empty.');
     }
 
-    const arxivUrlMatch = raw.match(/arxiv\.org\/(?:abs|pdf)\/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)(?:\.pdf)?/i);
+    // R45-P3-1: Accept both modern numeric (2405.01234v2) and legacy subject-prefixed
+    // (hep-th/9901001, math.GT/0309136v2) arXiv identifiers and /abs/ or /pdf/ URLs.
+    const arxivUrlMatch = raw.match(
+      /arxiv\.org\/(?:abs|pdf)\/((?:[0-9]{4}\.[0-9]{4,5}|[a-z-]+(?:\.[a-z-]+)?\/[0-9]{7})(?:v\d+)?)(?:\.pdf)?(?:[?#].*)?$/i,
+    );
     const bareArxivMatch = !arxivUrlMatch
-      ? raw.match(/^(?:arxiv:\s*)?([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)$/i)
+      ? raw.match(
+          /^(?:arxiv:\s*)?((?:[0-9]{4}\.[0-9]{4,5}|[a-z-]+(?:\.[a-z-]+)?\/[0-9]{7})(?:v\d+)?)$/i,
+        )
       : null;
     // R44-P2-5: Use the same canonical DOI URL normalization as import (stripping query strings
     // and fragments from doi.org / dx.doi.org links before calling Crossref).
@@ -189,7 +196,7 @@ export class LiteratureService {
       const sourceUrl = `https://arxiv.org/abs/${arxivId}`;
       try {
         const response = await this.identifierFetchImpl(
-          `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId)}`,
+          `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId).replace(/%2F/gi, '/')}`,
           {
             headers: { Accept: 'application/atom+xml' },
             signal: AbortSignal.timeout(8_000),
@@ -262,7 +269,7 @@ export class LiteratureService {
     }
 
     if (doi) {
-      const sourceUrl = `https://doi.org/${doi}`;
+      const sourceUrl = buildLiteratureDoiResolverUrl(doi);
       try {
         const response = await this.identifierFetchImpl(
           `https://api.crossref.org/works/${encodeURIComponent(doi)}`,

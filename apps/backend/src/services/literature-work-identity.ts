@@ -114,8 +114,10 @@ export function normalizeLiteratureDoi(value?: string | null): string | null {
     return null;
   }
 
-  // R44-P2-5: Parse doi.org / dx.doi.org URLs via URL.pathname so tracking query strings and
-  // fragments (e.g. ?utm_source=...#sec-2) are stripped consistently for both lookup and import.
+  // R44-P2-5 & R45-P2-1: Parse doi.org / dx.doi.org resolver URLs via URL.pathname so tracking
+  // query strings and fragments (?utm_source=...#sec-2) are stripped before decoding, while bare
+  // DOI values preserve literal `?` / `#` characters verbatim so normalization stays idempotent
+  // and never merges distinct DOIs whose resolver URLs used %3F / %23.
   if (/^https?:\/\/(?:dx\.)?doi\.org\//i.test(trimmed)) {
     try {
       const parsed = new URL(trimmed);
@@ -128,17 +130,43 @@ export function normalizeLiteratureDoi(value?: string | null): string | null {
       const normalizedFromUrl = pathDoi.replace(/^doi:\s*/i, '').trim().toLowerCase();
       return normalizedFromUrl || null;
     } catch {
-      // Fall through to regex strip for malformed URL strings.
+      const fallbackFromMalformedUrl = trimmed
+        .toLowerCase()
+        .replace(/^https?:\/\/(?:dx\.)?doi\.org\//, '')
+        .replace(/[?#].*$/, '')
+        .replace(/^doi:\s*/, '')
+        .trim();
+      return fallbackFromMalformedUrl || null;
     }
   }
 
   const normalized = trimmed
     .toLowerCase()
-    .replace(/^https?:\/\/(?:dx\.)?doi\.org\//, '')
-    .replace(/[?#].*$/, '')
     .replace(/^doi:\s*/, '')
     .trim();
   return normalized || null;
+}
+
+/**
+ * Builds a canonical https://doi.org/... link without double-prefixing existing resolver URLs
+ * and while percent-encoding literal `?` / `#` characters inside bare DOIs.
+ */
+export function buildLiteratureDoiResolverUrl(value?: string | null): string {
+  if (!value) {
+    return '';
+  }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return '';
+  }
+  if (/^https?:\/\//i.test(trimmed) && !/^https?:\/\/(?:dx\.)?doi\.org\//i.test(trimmed)) {
+    return trimmed;
+  }
+  const normalized = normalizeLiteratureDoi(trimmed);
+  if (normalized) {
+    return `https://doi.org/${encodeURI(normalized).replace(/\?/g, '%3F').replace(/#/g, '%23')}`;
+  }
+  return /^https?:\/\//i.test(trimmed) ? trimmed : '';
 }
 
 export function normalizeLiteratureArxivId(value?: string | null): string | null {
@@ -150,6 +178,7 @@ export function normalizeLiteratureArxivId(value?: string | null): string | null
     .trim()
     .toLowerCase()
     .replace(/^https?:\/\/arxiv\.org\/(?:abs|pdf)\//, '')
+    .replace(/[?#].*$/, '')
     .replace(/^arxiv:\s*/, '')
     .replace(/\.pdf$/, '')
     .trim();

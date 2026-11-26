@@ -41,6 +41,8 @@ function inferProviderAndIdentifiers(
   const extractDoiFromInput = (value: string): string => {
     const trimmed = value.trim();
     if (!trimmed) return '';
+    // R44-P2-5 & R45-P2-1: Strip query/fragment ONLY from doi.org / dx.doi.org resolver URLs
+    // before decoding, so bare DOI values preserve literal `?` / `#` characters verbatim.
     if (/^https?:\/\/(?:dx\.)?doi\.org\//i.test(trimmed)) {
       try {
         const parsed = new URL(trimmed);
@@ -52,22 +54,36 @@ function inferProviderAndIdentifiers(
         }
         return pathDoi.replace(/^doi:\s*/i, '').trim();
       } catch {
-        // Fall through to regex strip.
+        return trimmed
+          .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '')
+          .replace(/[?#].*$/, '')
+          .replace(/^doi:\s*/i, '')
+          .trim();
       }
     }
     return trimmed
-      .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '')
-      .replace(/[?#].*$/, '')
       .replace(/^doi:\s*/i, '')
       .trim();
   };
   const trimmedDoi = extractDoiFromInput(explicitDoi);
-  const trimmedArxiv = explicitArxivId.trim().replace(/^arxiv:\s*/i, '');
+  const trimmedArxiv = explicitArxivId
+    .trim()
+    .replace(/^https?:\/\/arxiv\.org\/(?:abs|pdf)\//i, '')
+    .replace(/[?#].*$/, '')
+    .replace(/^arxiv:\s*/i, '')
+    .replace(/\.pdf$/i, '')
+    .trim();
   const trimmedUrl = sourceUrl.trim();
 
-  const arxivUrlMatch = trimmedUrl.match(/arxiv\.org\/(?:abs|pdf)\/([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)/i);
+  // R45-P3-1: Recognize both modern numeric (2405.01234v2) and legacy subject-prefixed
+  // (hep-th/9901001, math.GT/0309136v2) arXiv IDs and /abs/ or /pdf/ URLs.
+  const arxivUrlMatch = trimmedUrl.match(
+    /arxiv\.org\/(?:abs|pdf)\/((?:[0-9]{4}\.[0-9]{4,5}|[a-z-]+(?:\.[a-z-]+)?\/[0-9]{7})(?:v\d+)?)(?:\.pdf)?(?:[?#].*)?$/i,
+  );
   const bareArxivMatch = !arxivUrlMatch
-    ? trimmedUrl.match(/^(?:arxiv:\s*)?([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)$/i)
+    ? trimmedUrl.match(
+        /^(?:arxiv:\s*)?((?:[0-9]{4}\.[0-9]{4,5}|[a-z-]+(?:\.[a-z-]+)?\/[0-9]{7})(?:v\d+)?)$/i,
+      )
     : null;
   const doiFromUrlPath = /^https?:\/\/(?:dx\.)?doi\.org\//i.test(trimmedUrl)
     ? extractDoiFromInput(trimmedUrl)
@@ -105,13 +121,14 @@ function inferProviderAndIdentifiers(
     };
   }
   if (canonicalDoi) {
+    const encodedDoiUrl = `https://doi.org/${encodeURI(canonicalDoi).replace(/\?/g, '%3F').replace(/#/g, '%23')}`;
     return {
       provider: 'crossref',
       externalId: locatorMatchesExternalId ? importedExternalId!.trim() : canonicalDoi,
       normalizedUrl:
         /^https?:\/\//i.test(trimmedUrl) && !/^https?:\/\/(?:dx\.)?doi\.org\//i.test(trimmedUrl)
           ? trimmedUrl
-          : `https://doi.org/${canonicalDoi}`,
+          : encodedDoiUrl,
       doi: canonicalDoi,
     };
   }

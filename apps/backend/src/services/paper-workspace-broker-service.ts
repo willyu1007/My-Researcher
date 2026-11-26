@@ -44,6 +44,10 @@ import {
   validateBrokerAdvanceRequest,
 } from './paper-workspace-operator-adapter.js';
 import { deriveWorkflowTargetEffects } from './paper-workspace-workflow-orchestrator.js';
+import {
+  buildLiteratureDoiResolverUrl,
+  normalizeLiteratureDoi,
+} from './literature-work-identity.js';
 
 export interface ContinuationEnvelopeCheckResult {
   decision: 'allow' | 'refresh_envelope' | 'stop_for_human' | 'require_confirmation';
@@ -2476,9 +2480,32 @@ export class PaperWorkspaceBrokerService {
       return undefined;
     };
 
+    // R45-P2-3: Normalize DOI / arXiv fallback links so full resolver URLs in bibliography `doi`
+    // or `arxiv_id` fields never get double-prefixed (`https://doi.org/https://doi.org/...`).
+    const resolveFallbackArxivUrl = (rawArxiv?: string): string => {
+      if (!rawArxiv) return '';
+      const trimmed = rawArxiv.trim();
+      if (/^https?:\/\//i.test(trimmed)) return trimmed;
+      const bare = trimmed.replace(/^arxiv:\s*/i, '').replace(/\.pdf$/i, '').trim();
+      return bare ? `https://arxiv.org/abs/${bare}` : '';
+    };
+
     const text = rawBytes.toString('utf8').trim();
-    if (text.startsWith('[') || text.startsWith('{')) {
-      const parsed = JSON.parse(text) as unknown;
+    const looksLikeJson =
+      text.startsWith('[') || text.startsWith('{') || /\.json$/i.test(filePath.trim());
+    if (looksLikeJson) {
+      // R45-P3-2: Translate malformed JSON syntax into an actionable 400 INVALID_PAYLOAD error
+      // instead of letting JSON.parse bubble up to the generic 500 handler.
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(text) as unknown;
+      } catch (err) {
+        throw new AppError(
+          400,
+          'INVALID_PAYLOAD',
+          `Invalid JSON bibliography file: ${err instanceof Error ? err.message : 'malformed JSON syntax.'}`,
+        );
+      }
       const arr = Array.isArray(parsed)
         ? parsed
         : (parsed && typeof parsed === 'object' && Array.isArray((parsed as { items?: unknown }).items)
@@ -2493,7 +2520,8 @@ export class PaperWorkspaceBrokerService {
             }
             return undefined;
           };
-          const doi = pickString(entry.doi);
+          const rawDoi = pickString(entry.doi);
+          const doi = normalizeLiteratureDoi(rawDoi) ?? undefined;
           // R10-P2-5: Preserve legacy desktop JSON import aliases (arxivId, eprint, abstractText,
           // sourceUrl, externalId, rightsClass) alongside canonical snake_case fields.
           const arxiv = pickString(entry.arxiv_id, entry.arxivId, entry.eprint, entry.arxiv);
@@ -2502,11 +2530,9 @@ export class PaperWorkspaceBrokerService {
           const rights_class = pickString(entry.rights_class, entry.rightsClass);
           const rawUrl =
             pickString(entry.source_url, entry.sourceUrl, entry.url)
-            ?? (doi
-              ? `https://doi.org/${doi}`
-              : arxiv
-                ? `https://arxiv.org/abs/${arxiv}`
-                : '');
+            ?? (rawDoi
+              ? buildLiteratureDoiResolverUrl(rawDoi)
+              : resolveFallbackArxivUrl(arxiv));
           const abstractText = pickString(entry.abstract, entry.abstractText);
           return {
             title: typeof entry.title === 'string' ? entry.title.trim() : '',
@@ -2534,12 +2560,13 @@ export class PaperWorkspaceBrokerService {
           const title = block.match(/^(?:TI|T1)\s+-\s+(.+)$/m)?.[1]?.trim() ?? '';
           const authors = [...block.matchAll(/^(?:AU|A1)\s+-\s+(.+)$/gm)].map((m) => m[1].trim());
           const yearStr = block.match(/^(?:PY|Y1)\s+-\s+(\d{4})/m)?.[1];
-          const doi = block.match(/^DO\s+-\s+(.+)$/m)?.[1]?.trim();
+          const rawDoi = block.match(/^DO\s+-\s+(.+)$/m)?.[1]?.trim();
+          const doi = normalizeLiteratureDoi(rawDoi) ?? undefined;
           const external_id = block.match(/^ID\s+-\s+(.+)$/m)?.[1]?.trim();
           const tags = [...block.matchAll(/^KW\s+-\s+(.+)$/gm)].map((m) => m[1].trim()).filter(Boolean);
           const url =
             block.match(/^UR\s+-\s+(.+)$/m)?.[1]?.trim()
-            ?? (doi ? `https://doi.org/${doi}` : '');
+            ?? buildLiteratureDoiResolverUrl(rawDoi);
           const abstract = block.match(/^AB\s+-\s+(.+)$/m)?.[1]?.trim();
           return {
             title,
@@ -2604,7 +2631,8 @@ export class PaperWorkspaceBrokerService {
             const authorsRaw = authorsIdx >= 0 ? (cols[authorsIdx] ?? '') : '';
             const authors = parseAuthorsValue(authorsRaw);
             const yearRaw = yearIdx >= 0 ? (cols[yearIdx] ?? '').trim() : '';
-            const doi = doiIdx >= 0 && cols[doiIdx]?.trim() ? cols[doiIdx].trim() : undefined;
+            const rawDoi = doiIdx >= 0 && cols[doiIdx]?.trim() ? cols[doiIdx].trim() : undefined;
+            const doi = normalizeLiteratureDoi(rawDoi) ?? undefined;
             const arxiv_id = arxivIdx >= 0 && cols[arxivIdx]?.trim() ? cols[arxivIdx].trim() : undefined;
             const external_id = externalIdIdx >= 0 && cols[externalIdIdx]?.trim() ? cols[externalIdIdx].trim() : undefined;
             const provider = providerIdx >= 0 && cols[providerIdx]?.trim() ? cols[providerIdx].trim() : undefined;
@@ -2612,7 +2640,8 @@ export class PaperWorkspaceBrokerService {
             const rights_class = rightsIdx >= 0 && cols[rightsIdx]?.trim() ? cols[rightsIdx].trim() : undefined;
             const url =
               (urlIdx >= 0 ? cols[urlIdx]?.trim() : '')
-              || (doi ? `https://doi.org/${doi}` : arxiv_id ? `https://arxiv.org/abs/${arxiv_id}` : '');
+              || buildLiteratureDoiResolverUrl(rawDoi)
+              || resolveFallbackArxivUrl(arxiv_id);
             return {
               title,
               authors,
@@ -2798,7 +2827,8 @@ export class PaperWorkspaceBrokerService {
               .filter(Boolean)
           : [];
         const yearStr = readField('year');
-        const doi = readField('doi');
+        const rawDoi = readField('doi');
+        const doi = normalizeLiteratureDoi(rawDoi) ?? undefined;
         // R42-P2-4: Only treat BibTeX eprint as an arXiv ID when archivePrefix/eprinttype is absent
         // or explicitly "arXiv" AND the value matches valid modern or legacy arXiv identifier syntax.
         const rawEprint = readField('eprint');
@@ -2821,7 +2851,7 @@ export class PaperWorkspaceBrokerService {
         const tags = parseTagsValue(readField('keywords') ?? readField('tags'));
         const url =
           readField('url')
-          ?? (doi ? `https://doi.org/${doi}` : arxivId ? `https://arxiv.org/abs/${arxivId}` : '');
+          ?? (buildLiteratureDoiResolverUrl(rawDoi) || resolveFallbackArxivUrl(arxivId));
         return {
           title,
           authors,

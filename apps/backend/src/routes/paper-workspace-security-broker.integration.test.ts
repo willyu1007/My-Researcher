@@ -20088,10 +20088,260 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
         'utf8',
       ),
     ]);
-    assert.match(appSrc, /paperWorkspaceComposerDrafts/);
-    assert.match(appSrc, /paperWorkspaceDeliveryUnknownDrafts/);
+    assert.match(appSrc, /paperWorkspaceDraftStore/);
     assert.match(sidebarSrc, /onOpenSettings\(\)/);
     assert.match(shellSrc, /activeSurface === 'settings'/);
     assert.match(shellSrc, /<LiteratureContentProcessingSettingsPanel \/>/);
+  });
+
+  it('T-158 Round-45: bare DOI ?/# preservation, non-double-prefixed bibliography DOI links, malformed JSON 400, legacy arXiv lookup, and atomic lifted draft store', async () => {
+    // 1. R45-P2-1: Resolver URL strips ?query/#fragment BEFORE decoding %3F/%23, and bare DOI
+    // normalization stays strictly idempotent so distinct DOIs containing ?/# are never merged.
+    const {
+      normalizeLiteratureDoi,
+      buildLiteratureDoiResolverUrl,
+    } = await import('../services/literature-work-identity.js');
+
+    assert.equal(
+      normalizeLiteratureDoi('https://doi.org/10.1000/abc%3Fpart1?utm_source=x#top'),
+      '10.1000/abc?part1',
+    );
+    assert.equal(normalizeLiteratureDoi('10.1000/abc?part1'), '10.1000/abc?part1');
+    assert.equal(
+      normalizeLiteratureDoi('https://doi.org/10.1000/abc%23v2#sec-2'),
+      '10.1000/abc#v2',
+    );
+    assert.equal(normalizeLiteratureDoi('10.1000/abc#v2'), '10.1000/abc#v2');
+    assert.equal(
+      buildLiteratureDoiResolverUrl('https://doi.org/10.1000/abc%3Fpart1?utm_source=x'),
+      'https://doi.org/10.1000/abc%3Fpart1',
+    );
+    assert.equal(
+      buildLiteratureDoiResolverUrl('10.1000/abc#v2'),
+      'https://doi.org/10.1000/abc%23v2',
+    );
+
+    const litRepo = new InMemoryLiteratureRepository();
+    const lcRepo = new InMemoryResearchLifecycleRepository();
+    const fetchedArxivUrls: string[] = [];
+    const litService = new LiteratureService(litRepo, lcRepo, undefined, {
+      identifierFetchImpl: (async (url: string | URL | Request) => {
+        const target = String(url);
+        fetchedArxivUrls.push(target);
+        return new Response(
+          `<?xml version="1.0" encoding="UTF-8"?>
+          <feed xmlns="http://www.w3.org/2005/Atom">
+            <entry>
+              <title>Legacy High-Energy Physics Preprint</title>
+              <published>1999-01-05T00:00:00Z</published>
+              <author><name>E. Witten</name></author>
+              <summary>Classic legacy arXiv paper.</summary>
+            </entry>
+          </feed>`,
+          { status: 200, headers: { 'Content-Type': 'application/atom+xml' } },
+        );
+      }) as unknown as typeof fetch,
+    });
+
+    const distinctA = await litService.collectionImport({
+      items: [
+        {
+          provider: 'crossref',
+          external_id: 'r45-doi-a',
+          title: 'Distinct Question-Mark DOI Part 1',
+          authors: ['Alice A'],
+          year: 2026,
+          doi: 'https://doi.org/10.1000/abc%3Fpart1?utm=1',
+          source_url: 'https://doi.org/10.1000/abc%3Fpart1',
+        },
+      ],
+    });
+    const distinctB = await litService.collectionImport({
+      items: [
+        {
+          provider: 'crossref',
+          external_id: 'r45-doi-b',
+          title: 'Distinct Question-Mark DOI Part 2',
+          authors: ['Bob B'],
+          year: 2026,
+          doi: 'https://doi.org/10.1000/abc%3Fpart2?utm=2',
+          source_url: 'https://doi.org/10.1000/abc%3Fpart2',
+        },
+      ],
+    });
+    assert.notEqual(
+      distinctA.results[0]?.literature_id,
+      distinctB.results[0]?.literature_id,
+      'Distinct encoded ? DOI suffixes must never merge into the same literature record',
+    );
+    const sameAsA = await litService.collectionImport({
+      items: [
+        {
+          provider: 'manual',
+          external_id: 'r45-doi-a-dup',
+          title: 'Distinct Question-Mark DOI Part 1 Duplicate',
+          authors: ['Alice A'],
+          year: 2026,
+          doi: '10.1000/abc?part1',
+          source_url: 'https://doi.org/10.1000/abc%3Fpart1',
+        },
+      ],
+    });
+    assert.equal(
+      sameAsA.results[0]?.literature_id,
+      distinctA.results[0]?.literature_id,
+      'Bare DOI containing literal ? must still deduplicate with its encoded resolver URL',
+    );
+
+    // 2. R45-P3-1: Legacy arXiv IDs (bare, prefixed, /abs/ and /pdf/ URLs) resolve via arXiv API.
+    for (const inputId of [
+      'hep-th/9901001',
+      'arXiv:hep-th/9901001v2',
+      'https://arxiv.org/abs/hep-th/9901001',
+      'https://arxiv.org/pdf/hep-th/9901001.pdf?download=1',
+    ]) {
+      const resolved = await litService.resolveIdentifierMetadata({ identifier: inputId });
+      assert.equal(resolved.resolved, true, `Expected legacy arXiv input ${inputId} to resolve`);
+      if (resolved.resolved) {
+        assert.equal(resolved.item.provider, 'arxiv');
+        assert.ok(resolved.item.arxiv_id?.startsWith('hep-th/9901001'));
+        assert.equal(resolved.item.title, 'Legacy High-Energy Physics Preprint');
+      }
+    }
+    assert.ok(
+      fetchedArxivUrls.some((u) => u === 'https://export.arxiv.org/api/query?id_list=hep-th/9901001'),
+    );
+
+    // 3. R45-P2-3 & R45-P3-2: Bibliography imports never double-prefix resolver URLs in `doi`,
+    // and malformed JSON bibliography returns 400 INVALID_PAYLOAD instead of 500.
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 't158-r45-bib-'));
+    const repoRoot = path.join(root, 'repo');
+    const dataRoot = path.join(root, 'data-root');
+    await fs.mkdir(repoRoot, { recursive: true });
+    const authManager = new DesktopPrivilegedAuthManager({
+      repoRoot,
+      env: { ...process.env, PAPER_ENGINEER_LOCAL_DATA_ROOT: dataRoot },
+    });
+    await authManager.publishForListener('127.0.0.1', 3000);
+    const app = buildApp({
+      backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
+      loopbackSecurityGuardEnabled: true,
+      loopbackBoundPort: 3000,
+      devServerPort: 5173,
+      privilegedAuthManager: authManager,
+    });
+    const desktopHeaders = {
+      host: '127.0.0.1:3000',
+      [DESKTOP_PRIVILEGED_TOKEN_HEADER]: authManager.getToken(),
+    };
+    try {
+      const jsonFile = path.join(root, 'doi-url.json');
+      await fs.writeFile(
+        jsonFile,
+        JSON.stringify([
+          {
+            title: 'JSON Full DOI URL Paper',
+            authors: ['Ada Lovelace'],
+            year: 2025,
+            doi: 'https://doi.org/10.1145/r45.json?utm=1',
+          },
+        ]),
+        'utf8',
+      );
+      const risFile = path.join(root, 'doi-url.ris');
+      await fs.writeFile(
+        risFile,
+        [
+          'TY  - JOUR',
+          'TI  - RIS Full DOI URL Paper',
+          'AU  - Alan Turing',
+          'PY  - 2025',
+          'DO  - https://dx.doi.org/10.1145/r45.ris#top',
+          'ER  - ',
+        ].join('\n'),
+        'utf8',
+      );
+      const csvFile = path.join(root, 'doi-url.csv');
+      await fs.writeFile(
+        csvFile,
+        [
+          'title,authors,year,doi',
+          'CSV Full DOI URL Paper,Grace Hopper,2025,https://doi.org/10.1000/r45%3Fcsv',
+        ].join('\n'),
+        'utf8',
+      );
+      const bibFile = path.join(root, 'doi-url.bib');
+      await fs.writeFile(
+        bibFile,
+        `@article{r45bib, title={BibTeX Full DOI URL Paper}, author={Donald Knuth}, year={2025}, doi={https://doi.org/10.1145/r45.bib}}`,
+        'utf8',
+      );
+      const malformedJsonFile = path.join(root, 'broken.json');
+      await fs.writeFile(malformedJsonFile, '{"title": "Truncated', 'utf8');
+
+      const expected: Array<[string, string, string]> = [
+        [jsonFile, '10.1145/r45.json', 'https://doi.org/10.1145/r45.json'],
+        [risFile, '10.1145/r45.ris', 'https://doi.org/10.1145/r45.ris'],
+        [csvFile, '10.1000/r45?csv', 'https://doi.org/10.1000/r45%3Fcsv'],
+        [bibFile, '10.1145/r45.bib', 'https://doi.org/10.1145/r45.bib'],
+      ];
+      for (const [filePath, expectedDoi, expectedUrl] of expected) {
+        const res = await app.inject({
+          method: 'POST',
+          url: '/paper-workspaces/literature-intake/parse-import-file',
+          headers: desktopHeaders,
+          payload: { file_path: filePath },
+        });
+        assert.equal(res.statusCode, 200, res.body);
+        const item = res.json().items[0];
+        assert.equal(item.doi, expectedDoi);
+        assert.equal(item.source_url, expectedUrl);
+        assert.doesNotMatch(item.source_url, /^https:\/\/doi\.org\/https?:\/\//i);
+      }
+
+      const badJsonRes = await app.inject({
+        method: 'POST',
+        url: '/paper-workspaces/literature-intake/parse-import-file',
+        headers: desktopHeaders,
+        payload: { file_path: malformedJsonFile },
+      });
+      assert.equal(badJsonRes.statusCode, 400, badJsonRes.body);
+      assert.equal(badJsonRes.json().error?.code, 'INVALID_PAYLOAD');
+    } finally {
+      await app.close();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+
+    // 4. R45-P2-2 & R45-P3-1 desktop invariants
+    const repoRootPath = path.resolve(process.cwd(), '../..');
+    const [shellSrc, quickAddSrc] = await Promise.all([
+      fs.readFile(
+        path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/PaperWorkspaceShell.tsx'),
+        'utf8',
+      ),
+      fs.readFile(
+        path.join(
+          repoRootPath,
+          'apps/desktop/src/renderer/paper-workspace/QuickAddLiteratureModal.tsx',
+        ),
+        'utf8',
+      ),
+    ]);
+    assert.doesNotMatch(
+      shellSrc,
+      /composerDraftsRef/,
+      'PaperWorkspaceShell must not branch on a stale unmounted composerDraftsRef',
+    );
+    assert.match(
+      shellSrc,
+      /setDraftStore\(\(prev\)\s*=>\s*\{\s*const currentDraft = prev\.composerDrafts\[submittedDraftKey\]/,
+      'Rejected turn restore-or-queue must decide atomically against the live lifted draftStore',
+    );
+    assert.match(
+      quickAddSrc,
+      /\[a-z-\]\+\(\?:\\\.\[a-z-\]\+\)\?\\\/\[0-9\]\{7\}/,
+      'QuickAddLiteratureModal must recognize legacy subject-prefixed arXiv IDs',
+    );
   });
 });

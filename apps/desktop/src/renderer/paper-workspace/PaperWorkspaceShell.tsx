@@ -94,17 +94,18 @@ export interface PaperWorkspaceDeliveryUnknownDraft {
   status: 'unknown' | 'confirmed_undelivered';
 }
 
+export interface PaperWorkspaceDraftStore {
+  composerDrafts: Record<string, string>;
+  deliveryUnknownDrafts: Record<string, PaperWorkspaceDeliveryUnknownDraft[]>;
+}
+
 export interface PaperWorkspaceShellProps {
   platform: NodeJS.Platform;
   themeMode: ThemeMode;
   onChangeThemeMode: (mode: ThemeMode) => void;
   onSwitchToLegacyShell: (initialTab?: 'literature' | 'experiment_foundation') => void;
-  composerDrafts?: Record<string, string>;
-  onComposerDraftsChange?: Dispatch<SetStateAction<Record<string, string>>>;
-  deliveryUnknownDrafts?: Record<string, PaperWorkspaceDeliveryUnknownDraft[]>;
-  onDeliveryUnknownDraftsChange?: Dispatch<
-    SetStateAction<Record<string, PaperWorkspaceDeliveryUnknownDraft[]>>
-  >;
+  draftStore?: PaperWorkspaceDraftStore;
+  onDraftStoreChange?: Dispatch<SetStateAction<PaperWorkspaceDraftStore>>;
 }
 
 // R41-P2-5: Strictness ordering used to clamp retried uncertain drafts so retries never escalate
@@ -128,10 +129,8 @@ export function PaperWorkspaceShell({
   themeMode,
   onChangeThemeMode,
   onSwitchToLegacyShell,
-  composerDrafts: externalComposerDrafts,
-  onComposerDraftsChange,
-  deliveryUnknownDrafts: externalDeliveryUnknownDrafts,
-  onDeliveryUnknownDraftsChange,
+  draftStore: externalDraftStore,
+  onDraftStoreChange,
 }: PaperWorkspaceShellProps) {
   const desktopWriteReady = isDesktopClientAvailable();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -152,16 +151,37 @@ export function PaperWorkspaceShell({
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [listBannerError, setListBannerError] = useState<string | null>(null);
 
-  // R44-P2-4: Support lifted composer drafts & uncertain-delivery state from App.tsx so opening
-  // legacy tools (Experiment Foundation / full Literature) never drops unsent drafts or retries.
-  const [localComposerDrafts, setLocalComposerDrafts] = useState<Record<string, string>>({});
-  const [localDeliveryUnknownDrafts, setLocalDeliveryUnknownDrafts] = useState<
-    Record<string, PaperWorkspaceDeliveryUnknownDraft[]>
-  >({});
-  const composerDrafts = externalComposerDrafts ?? localComposerDrafts;
-  const setComposerDrafts = onComposerDraftsChange ?? setLocalComposerDrafts;
-  const deliveryUnknownDrafts = externalDeliveryUnknownDrafts ?? localDeliveryUnknownDrafts;
-  const setDeliveryUnknownDrafts = onDeliveryUnknownDraftsChange ?? setLocalDeliveryUnknownDrafts;
+  // R44-P2-4 & R45-P2-2: Support a single atomic lifted draft store from App.tsx so opening
+  // legacy tools never drops unsent drafts or retries, and late 4xx rejections after remount
+  // decide restore-vs-queue against the current lifted state rather than a stale unmounted ref.
+  const [localDraftStore, setLocalDraftStore] = useState<PaperWorkspaceDraftStore>({
+    composerDrafts: {},
+    deliveryUnknownDrafts: {},
+  });
+  const draftStore = externalDraftStore ?? localDraftStore;
+  const setDraftStore = onDraftStoreChange ?? setLocalDraftStore;
+  const composerDrafts = draftStore.composerDrafts;
+  const deliveryUnknownDrafts = draftStore.deliveryUnknownDrafts;
+  const setComposerDrafts = useCallback<Dispatch<SetStateAction<Record<string, string>>>>(
+    (updater) => {
+      setDraftStore((prev) => {
+        const next = typeof updater === 'function' ? updater(prev.composerDrafts) : updater;
+        return next === prev.composerDrafts ? prev : { ...prev, composerDrafts: next };
+      });
+    },
+    [setDraftStore],
+  );
+  const setDeliveryUnknownDrafts = useCallback<
+    Dispatch<SetStateAction<Record<string, PaperWorkspaceDeliveryUnknownDraft[]>>>
+  >(
+    (updater) => {
+      setDraftStore((prev) => {
+        const next = typeof updater === 'function' ? updater(prev.deliveryUnknownDrafts) : updater;
+        return next === prev.deliveryUnknownDrafts ? prev : { ...prev, deliveryUnknownDrafts: next };
+      });
+    },
+    [setDraftStore],
+  );
   const [searchFocusSignal, setSearchFocusSignal] = useState(0);
   const [provider, setProvider] = useState<PaperWorkspaceProvider>('codex');
   const [autonomyMode, setAutonomyMode] = useState<PaperWorkspaceAutonomyMode>(
@@ -188,10 +208,6 @@ export function PaperWorkspaceShell({
   selectedWorkspaceIdRef.current = selectedWorkspaceId;
   const selectedThreadIdRef = useRef<string | null>(selectedThreadId);
   selectedThreadIdRef.current = selectedThreadId;
-  const deliveryUnknownDraftsRef = useRef(deliveryUnknownDrafts);
-  deliveryUnknownDraftsRef.current = deliveryUnknownDrafts;
-  const composerDraftsRef = useRef(composerDrafts);
-  composerDraftsRef.current = composerDrafts;
   const fetchGenerationRef = useRef(0);
   const materialsRequestGenRef = useRef(0);
   const materialDiffRequestSeqRef = useRef(0);
@@ -453,12 +469,12 @@ export function PaperWorkspaceShell({
           } else if (runIsActive && snap.active_run?.id && !activeRunIdByThreadRef.current[snapshotDraftKey]) {
             setObservedActiveRun(snapshotDraftKey, snap.active_run.id);
           }
-          // R10-P2-2, R12-P2-6, R17-P2-2 & R40-P2-1: Reconcile preserved delivery-unknown drafts
-          // strictly by persisted client_submission_id (never by message text alone), and never
-          // auto-downgrade transport-dropped 'unknown' drafts to confirmed_undelivered while the
-          // original submission could still be admitting on the server.
-          const pendingList = deliveryUnknownDraftsRef.current[snapshotDraftKey];
-          if (pendingList && pendingList.length > 0) {
+          // R10-P2-2, R12-P2-6, R17-P2-2, R40-P2-1 & R45-P2-2: Reconcile preserved delivery-unknown
+          // drafts strictly by persisted client_submission_id against the live lifted store (never
+          // a stale component ref), and never auto-downgrade transport-dropped 'unknown' drafts.
+          setDraftStore((prev) => {
+            const pendingList = prev.deliveryUnknownDrafts[snapshotDraftKey];
+            if (!pendingList || pendingList.length === 0) return prev;
             const remaining = pendingList.filter(
               (entry) =>
                 !snap.messages.some(
@@ -467,22 +483,18 @@ export function PaperWorkspaceShell({
                     && msg.bound_action_ref?.client_submission_id === entry.clientSubmissionId,
                 ),
             );
+            if (remaining.length === pendingList.length) return prev;
+            const nextDelivery = { ...prev.deliveryUnknownDrafts };
             if (remaining.length === 0) {
-              setDeliveryUnknownDrafts((prev) => {
-                if (!prev[snapshotDraftKey]) return prev;
-                const next = { ...prev };
-                delete next[snapshotDraftKey];
-                return next;
-              });
-            } else if (
-              remaining.length !== pendingList.length
-            ) {
-              setDeliveryUnknownDrafts((prev) => ({
-                ...prev,
-                [snapshotDraftKey]: remaining,
-              }));
+              delete nextDelivery[snapshotDraftKey];
+            } else {
+              nextDelivery[snapshotDraftKey] = remaining;
             }
-          }
+            return {
+              ...prev,
+              deliveryUnknownDrafts: nextDelivery,
+            };
+          });
         } else {
           setSnapshot(null);
           lastAppliedSeqRef.current = 0;
@@ -953,30 +965,42 @@ export function PaperWorkspaceShell({
       if (deliveryState === 'committed') {
         removeRecoveryEntryBySubmissionId(submittedDraftKey, clientSubmissionId);
       } else if (deliveryState === 'not_committed') {
-        if (!isRetrySubmission && !composerDraftsRef.current[submittedDraftKey]?.trim()) {
-          setComposerDrafts((prev) =>
-            prev[submittedDraftKey]?.trim() ? prev : { ...prev, [submittedDraftKey]: text },
-          );
-        } else {
-          const entryId = `draft_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-          setDeliveryUnknownDrafts((prev) => ({
-            ...prev,
-            [submittedDraftKey]: [
-              ...(prev[submittedDraftKey] ?? []).filter(
-                (item) => item.clientSubmissionId !== clientSubmissionId,
-              ),
-              {
-                id: entryId,
-                clientSubmissionId,
-                text,
-                priorMessageCount,
-                autonomyMode: originAutonomyMode,
-                provider: explicitProvider,
-                status: 'confirmed_undelivered',
+        // R45-P2-2: Decide restore-vs-queue atomically against the CURRENT lifted draft store so
+        // if this shell unmounted during a shell switch and a remounted composer now holds a new
+        // draft for the same thread, the rejected message is queued as confirmed_undelivered
+        // instead of being silently dropped.
+        const entryId = `draft_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        setDraftStore((prev) => {
+          const currentDraft = prev.composerDrafts[submittedDraftKey] ?? '';
+          if (!isRetrySubmission && !currentDraft.trim()) {
+            return {
+              ...prev,
+              composerDrafts: {
+                ...prev.composerDrafts,
+                [submittedDraftKey]: text,
               },
-            ],
-          }));
-        }
+            };
+          }
+          const existingList = prev.deliveryUnknownDrafts[submittedDraftKey] ?? [];
+          return {
+            ...prev,
+            deliveryUnknownDrafts: {
+              ...prev.deliveryUnknownDrafts,
+              [submittedDraftKey]: [
+                ...existingList.filter((item) => item.clientSubmissionId !== clientSubmissionId),
+                {
+                  id: entryId,
+                  clientSubmissionId,
+                  text,
+                  priorMessageCount,
+                  autonomyMode: originAutonomyMode,
+                  provider: explicitProvider,
+                  status: 'confirmed_undelivered',
+                },
+              ],
+            },
+          };
+        });
       } else {
         const entryId = `draft_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
         setDeliveryUnknownDrafts((prev) => ({

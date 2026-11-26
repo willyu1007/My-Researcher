@@ -91,7 +91,7 @@ import type { ExperimentFoundationPanelKey } from './modules/experiment-foundati
 import { LiteratureWorkspace } from './literature/LiteratureWorkspace';
 import {
   PaperWorkspaceShell,
-  type PaperWorkspaceDeliveryUnknownDraft,
+  type PaperWorkspaceDraftStore,
 } from './paper-workspace/PaperWorkspaceShell';
 import { useOverviewController } from './literature/overview/useOverviewController';
 import { useOverviewActionsController } from './literature/overview/useOverviewActionsController';
@@ -169,14 +169,14 @@ export function App({ initialThemeMode }: AppProps) {
   const [workspaceShellMode, setWorkspaceShellMode] = useState<WorkspaceShellMode>(() =>
     readStoredWorkspaceShellMode(),
   );
-  // R44-P2-4: Keep per-thread Paper Workspace composer drafts and unconfirmed-delivery retry
-  // entries lifted above the shell switch so opening legacy tools never discards unsent work.
-  const [paperWorkspaceComposerDrafts, setPaperWorkspaceComposerDrafts] = useState<
-    Record<string, string>
-  >({});
-  const [paperWorkspaceDeliveryUnknownDrafts, setPaperWorkspaceDeliveryUnknownDrafts] = useState<
-    Record<string, PaperWorkspaceDeliveryUnknownDraft[]>
-  >({});
+  // R44-P2-4 & R45-P2-2: Keep per-thread Paper Workspace composer drafts and unconfirmed-delivery
+  // retry entries in one atomic lifted store above the shell switch so opening legacy tools never
+  // discards unsent work and late 4xx rejections after remount always inspect the live draft state.
+  const [paperWorkspaceDraftStore, setPaperWorkspaceDraftStore] =
+    useState<PaperWorkspaceDraftStore>({
+      composerDrafts: {},
+      deliveryUnknownDrafts: {},
+    });
   const [desktopPlatform, setDesktopPlatform] = useState<NodeJS.Platform>(() =>
     detectMacDesktopFromNavigator() ? 'darwin' : 'win32',
   );
@@ -1277,10 +1277,8 @@ export function App({ initialThemeMode }: AppProps) {
         platform={desktopPlatform}
         themeMode={themeMode}
         onChangeThemeMode={setThemeMode}
-        composerDrafts={paperWorkspaceComposerDrafts}
-        onComposerDraftsChange={setPaperWorkspaceComposerDrafts}
-        deliveryUnknownDrafts={paperWorkspaceDeliveryUnknownDrafts}
-        onDeliveryUnknownDraftsChange={setPaperWorkspaceDeliveryUnknownDrafts}
+        draftStore={paperWorkspaceDraftStore}
+        onDraftStoreChange={setPaperWorkspaceDraftStore}
         onSwitchToLegacyShell={(initialTab) => {
           if (!desktopShellAvailable) return;
           if (initialTab === 'literature') {
