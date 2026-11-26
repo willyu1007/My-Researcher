@@ -25,11 +25,13 @@ type StageExecutionResult = {
 export type EmbeddingDispatchGuard = {
   expectedChunkChecksum: string | null;
   maxEmbeddingBatches: number;
+  enforceSingleAttempt?: boolean;
 };
 
 export type KeyContentDispatchGuard = {
   pinnedMethod: 'llm_gateway' | 'codex_curated' | 'manual_curated';
   maxProviderCalls?: number;
+  enforceSingleAttempt?: boolean;
 };
 
 type StageExecutionContext = {

@@ -53,6 +53,8 @@ export type LlmPromptRef = {
 export type LlmRequestPolicy = {
   timeoutMs?: number;
   maxRetries?: number;
+  /** R31-P1-1: Enforce at most one wire HTTP attempt (0 retries, redirect: 'error', no curl fallback). */
+  strictSingleHttpSend?: boolean;
 };
 
 export type LlmCallTelemetry = {
@@ -447,16 +449,20 @@ export class BackendLlmGateway {
       startedAt,
       externalSignal: request.signal,
       operation: async (signal) => {
-        const response = await this.fetchProvider(`${this.llmConfig.resolveProviderBaseUrl(provider.id)}/embeddings`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Accept: 'application/json',
-            Authorization: `Bearer ${apiKey}`,
+        const response = await this.fetchProvider(
+          `${this.llmConfig.resolveProviderBaseUrl(provider.id)}/embeddings`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Accept: 'application/json',
+              Authorization: `Bearer ${apiKey}`,
+            },
+            signal,
+            body: JSON.stringify(body),
           },
-          signal,
-          body: JSON.stringify(body),
-        });
+          { strictSingleHttpSend: request.policy?.strictSingleHttpSend === true },
+        );
         return this.readJsonResponse(response);
       },
     });
@@ -490,13 +496,15 @@ export class BackendLlmGateway {
       input.policy?.timeoutMs ?? input.executionContext.budget?.timeout_ms ?? this.options.defaultTimeoutMs,
       DEFAULT_TIMEOUT_MS,
     );
-    const maxRetries = Math.max(
-      0,
-      Math.min(
-        MAX_PROVIDER_RETRIES,
-        this.normalizeNonNegativeInteger(input.policy?.maxRetries ?? this.options.defaultMaxRetries, DEFAULT_MAX_RETRIES),
-      ),
-    );
+    const maxRetries = input.policy?.strictSingleHttpSend
+      ? 0
+      : Math.max(
+          0,
+          Math.min(
+            MAX_PROVIDER_RETRIES,
+            this.normalizeNonNegativeInteger(input.policy?.maxRetries ?? this.options.defaultMaxRetries, DEFAULT_MAX_RETRIES),
+          ),
+        );
 
     let lastError: LlmGatewayError | null = null;
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
@@ -564,7 +572,14 @@ export class BackendLlmGateway {
     return payload as Record<string, unknown>;
   }
 
-  private async fetchProvider(input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]): Promise<Response> {
+  private async fetchProvider(
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1],
+    options?: { strictSingleHttpSend?: boolean },
+  ): Promise<Response> {
+    if (options?.strictSingleHttpSend) {
+      return (this.options.fetchImpl ?? globalThis.fetch)(input, { ...init, redirect: 'error' });
+    }
     if (this.options.fetchImpl) {
       return this.options.fetchImpl(input, init);
     }
@@ -809,7 +824,11 @@ export class BackendLlmGateway {
   }
 
   private async fetchStructuredProvider(request: LlmStructuredOutputRequest, endpoint: string, init: RequestInit): Promise<Response> {
-    if (!request.singleRequest) return this.fetchProvider(endpoint, init);
+    if (!request.singleRequest) {
+      return this.fetchProvider(endpoint, init, {
+        strictSingleHttpSend: request.policy?.strictSingleHttpSend === true,
+      });
+    }
     // Persist the effective wire payload (no auth headers) immediately before the only send.
     await request.singleRequest.beforeDispatch({ endpoint, body: JSON.parse(String(init.body)) as Record<string, unknown>,
       model: request.model, prompt: request.prompt, executionContext: request.executionContext });

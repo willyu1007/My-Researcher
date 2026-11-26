@@ -131,7 +131,7 @@ export class LiteratureKeyContentExtractionService {
 
   async extract(
     literature: LiteratureRecord,
-    options?: { maxProviderCalls?: number },
+    options?: { maxProviderCalls?: number; enforceSingleAttempt?: boolean },
   ): Promise<KeyContentExtractionResult> {
     const config = await this.settingsService?.resolveExtractionConfig();
     if (!config) {
@@ -192,10 +192,11 @@ export class LiteratureKeyContentExtractionService {
     const telemetry: LlmCallTelemetry[] = [];
     const extractedPayloads: Array<Partial<LiteratureKeyContentDossierPayload>> = [];
     const diagnostics: Record<string, unknown>[] = [];
+    const enforceSingleAttempt = options?.enforceSingleAttempt === true;
     const extracted = await this.mapWithConcurrency(
       units,
       config.runtime.section_concurrency,
-      async (unit) => this.extractSectionSafely(literature, bundle, unit, config),
+      async (unit) => this.extractSectionSafely(literature, bundle, unit, config, enforceSingleAttempt),
     );
     for (const item of extracted) {
       if (item.ok) {
@@ -232,7 +233,14 @@ export class LiteratureKeyContentExtractionService {
     }
 
     try {
-      const consolidation = await this.consolidatePaperLevel(literature, bundle, categories, config, diagnostics);
+      const consolidation = await this.consolidatePaperLevel(
+        literature,
+        bundle,
+        categories,
+        config,
+        diagnostics,
+        enforceSingleAttempt,
+      );
       categories = consolidation.categories;
       telemetry.push(consolidation.telemetry);
     } catch (error) {
@@ -418,6 +426,7 @@ export class LiteratureKeyContentExtractionService {
     bundle: ExtractionSourceBundle,
     unit: ExtractionUnit,
     config: OpenAIExtractionConfig,
+    enforceSingleAttempt = false,
   ): Promise<{ payload: Partial<LiteratureKeyContentDossierPayload>; telemetry: LlmCallTelemetry }> {
     const call = this.configuredCall('key-content-section', config);
     const response = await this.llmGateway.createStructuredOutput<Partial<LiteratureKeyContentDossierPayload>>({
@@ -455,7 +464,8 @@ export class LiteratureKeyContentExtractionService {
       tools: call.tools,
       policy: {
         timeoutMs: config.runtime.request_timeout_ms,
-        maxRetries: config.runtime.max_retries,
+        maxRetries: enforceSingleAttempt ? 0 : config.runtime.max_retries,
+        ...(enforceSingleAttempt ? { strictSingleHttpSend: true } : {}),
       },
     });
     return { payload: response.parsed, telemetry: response.telemetry };
@@ -466,9 +476,10 @@ export class LiteratureKeyContentExtractionService {
     bundle: ExtractionSourceBundle,
     unit: ExtractionUnit,
     config: OpenAIExtractionConfig,
+    enforceSingleAttempt = false,
   ): Promise<SectionExtractionOutcome> {
     try {
-      const extracted = await this.extractSection(literature, bundle, unit, config);
+      const extracted = await this.extractSection(literature, bundle, unit, config, enforceSingleAttempt);
       return {
         ok: true,
         unit,
@@ -497,6 +508,7 @@ export class LiteratureKeyContentExtractionService {
     categories: CategoryMap,
     config: OpenAIExtractionConfig,
     diagnostics: Record<string, unknown>[],
+    enforceSingleAttempt = false,
   ): Promise<{ categories: CategoryMap; telemetry: LlmCallTelemetry }> {
     const inputItemCount = this.countCategoryItems(categories);
     if (inputItemCount === 0) {
@@ -541,7 +553,8 @@ export class LiteratureKeyContentExtractionService {
       tools: call.tools,
       policy: {
         timeoutMs: config.runtime.request_timeout_ms,
-        maxRetries: config.runtime.max_retries,
+        maxRetries: enforceSingleAttempt ? 0 : config.runtime.max_retries,
+        ...(enforceSingleAttempt ? { strictSingleHttpSend: true } : {}),
       },
     });
     const structured = response.parsed;

@@ -48,6 +48,7 @@ import { InMemoryTopicSelectionEvidenceMapRepository } from '../repositories/in-
 import { InMemoryTopicSelectionV1cPromotionGateRepository } from '../repositories/in-memory-topic-selection-v1c-promotion-gate-repository.js';
 import { TopicSelectionV1cPromotionGateService } from '../services/topic-selection-v1c-promotion-gate-service.js';
 import { defaultLlmConfig } from '../services/llm-config-loader.js';
+import { BackendLlmGateway } from '../services/llm-gateway.js';
 import { InMemoryTopicSelectionResearchCheckpointRepository } from '../repositories/in-memory-topic-selection-research-checkpoint-repository.js';
 import { TopicSelectionResearchCheckpointCurrentConflictError } from '../repositories/topic-selection-research-checkpoint.repository.js';
 import { TopicSelectionResearchCheckpointService } from '../services/topic-selection-research-checkpoint-service.js';
@@ -14443,6 +14444,489 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
         await pdfApp.close();
       }
     } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('Round-31 regressions: budgeted backfill single-attempt enforcement on retries, committed promotion-support recovery, restart cursor advancement past succeeded run, synchronous N7 preflight before scaffold/run writes, and audited excerpt bundle allowlist', async () => {
+    const root = await makeTempDir('t158-r31-');
+    const now = '2026-11-26T13:30:00.000Z';
+    const prevJournalEnv = process.env.N7_MANAGED_ACCESS_JOURNAL;
+    try {
+      // 1. R31-P1-1: Budgeted backfill (budget=1) hitting a retryable 503 provider error must send
+      //    at most 1 wire HTTP attempt for embeddings (never retrying past budget=1).
+      const bfRepo1 = new InMemoryLiteratureRepository();
+      const litEmb = 'lit_r31_emb_retry';
+      const litEmbRec = await bfRepo1.createLiterature({
+        id: litEmb,
+        title: 'Retry Budget Cap Paper',
+        abstractText: 'Abstract for retry cap.',
+        keyContentDigest: 'Digest',
+        authors: ['Ada'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'retry budget cap paper',
+        titleAuthorsYearHash: sha256Text('lit_r31_emb_retry'),
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await new LiteratureAbstractReadinessService(bfRepo1).resolveAndPersist(litEmbRec, []);
+      await bfRepo1.upsertPipelineState({
+        id: 'ps_r31_emb',
+        literatureId: litEmb,
+        citationComplete: true,
+        abstractReady: true,
+        keyContentReady: true,
+        dedupStatus: 'unique',
+        updatedAt: now,
+      });
+      for (const sc of ['CITATION_NORMALIZED', 'ABSTRACT_READY', 'FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY', 'CHUNKED'] as const) {
+        await bfRepo1.upsertPipelineStageState({
+          id: `st_r31_emb_${sc}`,
+          literatureId: litEmb,
+          stageCode: sc,
+          status: 'SUCCEEDED',
+          lastRunId: null,
+          detail: {},
+          updatedAt: now,
+        });
+      }
+      await bfRepo1.upsertPipelineArtifact({
+        id: 'art_r31_chunks',
+        literatureId: litEmb,
+        stageCode: 'CHUNKED',
+        artifactType: 'CHUNKS',
+        payload: { chunks: [{ chunk_id: 'c0', index: 0, text: 'chunk text' }], chunk_count: 1 },
+        payloadPath: null,
+        checksum: sha256Text('r31-chunk-0'),
+        createdAt: now,
+        updatedAt: now,
+      });
+      let embeddingWireAttempts = 0;
+      const retryGateway = new BackendLlmGateway({
+        defaultMaxRetries: 3,
+        settingsService: {
+          resolveOpenAIProviderApiKey: async () => 'sk-test-r31',
+        } as never,
+        fetchImpl: (async () => {
+          embeddingWireAttempts += 1;
+          return new Response(JSON.stringify({ error: { message: 'transient 503' } }), {
+            status: 503,
+            headers: { 'content-type': 'application/json' },
+          });
+        }) as typeof fetch,
+      });
+      const embSettingsStub = {
+        resolvePreferredKeyContentMethod: async () => 'codex_curated' as const,
+        resolveOpenAIEmbeddingConfig: async () => ({
+          profileId: 'default',
+          provider: 'openai' as const,
+          model: 'text-embedding-3-large',
+          dimensions: 3,
+          apiKey: 'sk-test-r31',
+        }),
+        resolveActiveEmbeddingProfile: async () => ({
+          profileId: 'default',
+          provider: 'openai' as const,
+          model: 'text-embedding-3-large',
+          dimensions: 3,
+        }),
+      };
+      const flowEmb = new LiteratureFlowService(bfRepo1, embSettingsStub as never, retryGateway);
+      (
+        flowEmb as unknown as {
+          isStageUsable: () => Promise<boolean>;
+          findFirstUnusablePrerequisiteStage: () => Promise<null>;
+        }
+      ).isStageUsable = async () => true;
+      (
+        flowEmb as unknown as {
+          findFirstUnusablePrerequisiteStage: () => Promise<null>;
+        }
+      ).findFirstUnusablePrerequisiteStage = async () => null;
+      const bfEmb = new LiteratureBackfillService(bfRepo1, flowEmb, { pollIntervalMs: 5 });
+      const jobEmbId = 'job_r31_emb_1call';
+      await bfRepo1.createContentProcessingBatchJob(
+        {
+          id: jobEmbId,
+          targetStage: 'EMBEDDED',
+          status: 'RUNNING',
+          workset: { literature_ids: [litEmb] },
+          options: { max_parallel_literature_runs: 1, provider_call_budget: 1, continue_on_error: true },
+          dryRunEstimate: { estimated_provider_calls: { extraction_calls: 0, embedding_calls: 1 } },
+          totals: { total: 1, queued: 1, running: 0, succeeded: 0, failed: 0, blocked: 0, canceled: 0 },
+          startedAt: now,
+          pausedAt: null,
+          canceledAt: null,
+          finishedAt: null,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        [
+          {
+            id: 'item_r31_emb',
+            jobId: jobEmbId,
+            literatureId: litEmb,
+            status: 'QUEUED',
+            requestedStages: ['EMBEDDED'],
+            nextStageIndex: 0,
+            attemptCount: 0,
+            pipelineRunId: null,
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            retryable: true,
+            checkpoint: {},
+            startedAt: null,
+            finishedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      );
+      await (bfEmb as unknown as { processJob: (id: string) => Promise<void> }).processJob(jobEmbId);
+      assert.equal(
+        embeddingWireAttempts,
+        1,
+        'Budgeted backfill (budget=1) must enforce maxRetries=0 and send at most 1 wire attempt on retryable 503',
+      );
+
+      // 2. R31-P2-1: Startup recovery recovers committed PromotionDecisionSupport bundle by
+      //    deterministic CLI support_run_key + frozen snapshot hash even when committed under
+      //    a generated workflow ID with no trace on the caller's run.
+      const tcId = 'tc_r31_support';
+      const snapId = 'snap_r31_support';
+      const snapHash = 'pish_r31_support';
+      const callerWfRunId = `v1c_promo_${snapId}`;
+      const cliRunKey = `v1c-cli-promotion:${canonicalHash([callerWfRunId, `v1c_support_${snapId}`])}`;
+      const expectedSupportHash = sha256Text(
+        stableStringify({
+          mode: 'v1c_support',
+          title_card_id: tcId,
+          promotion_input_snapshot_id: snapId,
+          promotion_input_snapshot_hash: snapHash,
+        }),
+      );
+      const gateRepo = new InMemoryTopicSelectionV1cPromotionGateRepository();
+      await gateRepo.createSupportBundle({
+        promotion_decision_support: {
+          promotion_decision_support_id: 'support_r31_committed',
+          support_run_key: cliRunKey,
+          workspace_id: 'ws_r31_sup',
+          title_card_id: tcId,
+          promotion_input_snapshot_id: snapId,
+          promotion_input_snapshot_ref: {
+            ref_type: 'promotion_input_snapshot',
+            ref_id: snapId,
+            title_card_id: tcId,
+            version_id: null,
+          },
+          promotion_input_snapshot_hash: snapHash,
+          topic_package_id: 'pkg_r31',
+          package_version: 'v1',
+          source_refs: [],
+          snapshot_hashes: {
+            bundle_hash: 'bh',
+            package_snapshot_hash: 'psh',
+            package_draft_input_snapshot_hash: 'pdish',
+            promotion_input_snapshot_hash: snapHash,
+          },
+          artifact_refs: [],
+          created_by: 'system',
+          created_at: '2026-11-26T13:31:00.000Z',
+        } as never,
+        promotion_dossier: {
+          promotion_dossier_id: 'dossier_r31_committed',
+          support_run_key: cliRunKey,
+          workspace_id: 'ws_r31_sup',
+          title_card_id: tcId,
+          promotion_decision_support_id: 'support_r31_committed',
+          promotion_input_snapshot_id: snapId,
+          promotion_input_snapshot_hash: snapHash,
+          dossier_payload: {},
+          dossier_hash: 'dh_r31',
+          source_refs: [],
+          artifact_refs: [],
+          created_by: 'system',
+          created_at: '2026-11-26T13:31:00.000Z',
+        } as never,
+        control_plane: {
+          input_snapshot: { input_snapshot_id: 'is_r31_gen' },
+          workflow_run: { workflow_run_id: 'workflow_run_generated_unrelated_id' },
+          artifact_refs: [],
+        } as never,
+      });
+      const recWsRepo = new InMemoryPaperWorkspaceRepository();
+      const recWs = await recWsRepo.createWorkspace({
+        id: 'ws_r31_sup',
+        display_title: 'R31 Support Recovery',
+        workspace_dir: path.join(root, 'ws-r31-sup'),
+        lineage_kind: 'topic_card',
+        shelf_status: 'active',
+        default_provider: 'codex',
+        default_autonomy_mode: 'stop_at_human_gates',
+        title_card_id: tcId,
+        adopted_waiting_workflow_run_id: null,
+        accepted_bridge_id: null,
+        paper_project_id: null,
+        implementation_project_id: null,
+        literature_topic_id: null,
+        now,
+      });
+      const recThread = await recWsRepo.createThread({
+        id: 'pwth_r31_sup',
+        workspace_id: recWs.id,
+        title: 'R31 Support Thread',
+        provider: 'codex',
+        autonomy_mode: 'stop_at_human_gates',
+        now,
+      });
+      const recRun = await recWsRepo.createOperatorRun({
+        id: 'pwor_r31_sup',
+        workspace_id: recWs.id,
+        thread_id: recThread.id,
+        provider: 'codex',
+        origin_channel: 'desktop_privileged',
+        run_status: 'running',
+        now,
+      });
+      await recWsRepo.createCommandLedger({
+        id: 'pwcmd_r31_sup_ok',
+        operator_run_id: recRun.id,
+        workspace_id: recWs.id,
+        thread_id: recThread.id,
+        action_scope: 'topic_selection.advance_single_step',
+        target_source_hash: expectedSupportHash,
+        idempotency_key: 'idem_r31_sup_ok',
+        canonical_request: {
+          workflow_run_id: callerWfRunId,
+          expected_target_node_id: 'topic-selection.v1c.create-promotion-decision-support.v1',
+          expected_source_hash: expectedSupportHash,
+          max_steps: 1,
+        },
+        request_hash: sha256Text('req_r31_sup_ok'),
+        claim_status: 'claimed',
+        now: '2026-11-26T13:30:30.000Z',
+      });
+      await recWsRepo.createCommandLedger({
+        id: 'pwcmd_r31_sup_mismatch',
+        operator_run_id: recRun.id,
+        workspace_id: recWs.id,
+        thread_id: recThread.id,
+        action_scope: 'topic_selection.advance_single_step',
+        target_source_hash: sha256Text('stale_snapshot_hash'),
+        idempotency_key: 'idem_r31_sup_mismatch',
+        canonical_request: {
+          workflow_run_id: callerWfRunId,
+          expected_target_node_id: 'topic-selection.v1c.create-promotion-decision-support.v1',
+          expected_source_hash: sha256Text('stale_snapshot_hash'),
+          max_steps: 1,
+        },
+        request_hash: sha256Text('req_r31_sup_mismatch'),
+        claim_status: 'claimed',
+        now: '2026-11-26T13:30:30.000Z',
+      });
+      const recApp = buildApp({
+        backgroundWorkEnabled: false,
+        runtimeDir: path.join(root, 'r31-rec-runtime'),
+        paperWorkspaceRepository: recWsRepo,
+        topicSelectionV1cPromotionGateRepository: gateRepo,
+      });
+      try {
+        await getBackendAppControl(recApp).paperWorkspaceService.reconcileOrphanedOnStartup();
+        assert.equal(
+          (await recWsRepo.findCommandLedgerById('pwcmd_r31_sup_ok'))?.claim_status,
+          'completed',
+          'Committed PromotionDecisionSupport bundle matching deterministic support_run_key + snapshot hash must settle as completed',
+        );
+        assert.equal(
+          (await recWsRepo.findCommandLedgerById('pwcmd_r31_sup_mismatch'))?.claim_status,
+          'ambiguous',
+          'Mismatched snapshot hash must remain ambiguous',
+        );
+      } finally {
+        await recApp.close();
+      }
+
+      // 3. R31-P2-2: Restarting a 1-call backfill job after linked EMBEDDED run already wrote
+      //    SUCCESS (but before nextStageIndex advanced) must advance cursor to SUCCEEDED without
+      //    requeuing or double-charging.
+      const bfRepo2 = new InMemoryLiteratureRepository();
+      const litDoneRun = 'lit_r31_done_run';
+      await bfRepo2.createLiterature({
+        id: litDoneRun,
+        title: 'Succeeded Run Cursor Recovery',
+        abstractText: 'Abs',
+        keyContentDigest: 'Dig',
+        authors: ['Ada'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'succeeded run cursor recovery',
+        titleAuthorsYearHash: sha256Text('lit_r31_done_run'),
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await bfRepo2.createPipelineRun({
+        id: 'run_r31_succeeded',
+        literatureId: litDoneRun,
+        triggerSource: 'BACKFILL',
+        status: 'SUCCESS',
+        requestedStages: ['EMBEDDED'],
+        errorCode: null,
+        errorMessage: null,
+        createdAt: now,
+        startedAt: now,
+        finishedAt: now,
+        updatedAt: now,
+      });
+      let reTriggeredCalls = 0;
+      const bfFlow2 = {
+        triggerContentProcessingRun: async () => {
+          reTriggeredCalls += 1;
+          throw new Error('Should not re-dispatch an already succeeded stage');
+        },
+        findFirstUnusablePrerequisiteStage: async () => null,
+      } as unknown as LiteratureFlowService;
+      const bfSvc2 = new LiteratureBackfillService(bfRepo2, bfFlow2, { pollIntervalMs: 5 });
+      const jobCursorId = 'job_r31_cursor';
+      await bfRepo2.createContentProcessingBatchJob(
+        {
+          id: jobCursorId,
+          targetStage: 'EMBEDDED',
+          status: 'RUNNING',
+          workset: { literature_ids: [litDoneRun] },
+          options: { max_parallel_literature_runs: 1, provider_call_budget: 1, continue_on_error: true },
+          dryRunEstimate: { estimated_provider_calls: { extraction_calls: 0, embedding_calls: 1 } },
+          totals: { total: 1, queued: 0, running: 1, succeeded: 0, failed: 0, blocked: 0, canceled: 0 },
+          startedAt: now,
+          pausedAt: null,
+          canceledAt: null,
+          finishedAt: null,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        [
+          {
+            id: 'item_r31_cursor',
+            jobId: jobCursorId,
+            literatureId: litDoneRun,
+            status: 'RUNNING',
+            requestedStages: ['EMBEDDED'],
+            nextStageIndex: 0,
+            attemptCount: 1,
+            pipelineRunId: 'run_r31_succeeded',
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            retryable: true,
+            checkpoint: {
+              consumed_provider_calls: 1,
+              current_stage: 'EMBEDDED',
+              current_stage_index: 0,
+              content_processing_run_id: 'run_r31_succeeded',
+            },
+            startedAt: now,
+            finishedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      );
+      await (bfSvc2 as unknown as { processJob: (id: string) => Promise<void> }).processJob(jobCursorId);
+      const cursorJobAfter = await bfRepo2.findContentProcessingBatchJobById(jobCursorId);
+      const cursorItemAfter = (await bfRepo2.listContentProcessingBatchItemsByJobId(jobCursorId))[0]!;
+      assert.equal(reTriggeredCalls, 0, 'Already-succeeded stage must NOT be re-dispatched on restart');
+      assert.equal(cursorItemAfter.status, 'SUCCEEDED');
+      assert.equal(cursorItemAfter.nextStageIndex, 1);
+      assert.equal(cursorJobAfter?.status, 'SUCCEEDED', 'Job must settle as SUCCEEDED instead of PAUSED on budget exceeded');
+
+      // 4. R31-P2-4: Requesting FULLTEXT_PREPROCESSED when an already-registered PDF later becomes
+      //    N7-protected must reject synchronously with 403 N7_PROTECTED_PATH_ACCESS_DENIED and
+      //    create ZERO pipeline scaffold or run records.
+      const journalPath = path.join(root, 'r31-n7-journal.json');
+      await fs.writeFile(journalPath, '[]', 'utf8');
+      process.env.N7_MANAGED_ACCESS_JOURNAL = journalPath;
+      const protectedPdf = path.join(root, 'later-protected.pdf');
+      await fs.writeFile(protectedPdf, Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n', 'utf8'));
+      const n7LitRepo = new InMemoryLiteratureRepository();
+      const litN7 = 'lit_r31_n7_preflight';
+      await n7LitRepo.createLiterature({
+        id: litN7,
+        title: 'Later N7 Protected PDF',
+        abstractText: 'Abstract',
+        keyContentDigest: '',
+        authors: ['Ada'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'later n7 protected pdf',
+        titleAuthorsYearHash: sha256Text('lit_r31_n7_preflight'),
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await n7LitRepo.upsertContentAsset({
+        id: 'asset_r31_n7',
+        literatureId: litN7,
+        assetKind: 'raw_fulltext',
+        sourceKind: 'local_path',
+        localPath: protectedPdf,
+        checksum: sha256Text('%PDF-1.7'),
+        mimeType: 'application/pdf',
+        byteSize: 28,
+        rightsClass: 'OA',
+        status: 'registered',
+        registrationSeq: '1',
+        metadata: {},
+        createdAt: now,
+        updatedAt: now,
+      });
+      await registerN7ProtectedIdentity(protectedPdf, { journalPath });
+      const n7FlowSvc = new LiteratureFlowService(n7LitRepo);
+      await assert.rejects(
+        () => n7FlowSvc.triggerContentProcessingRun(litN7, ['FULLTEXT_PREPROCESSED']),
+        (err: unknown) =>
+          err instanceof AppError
+          && err.statusCode === 403
+          && err.errorCode === 'N7_PROTECTED_PATH_ACCESS_DENIED',
+        'Protected PDF must be rejected synchronously before scaffold/run writes',
+      );
+      assert.equal(
+        await n7LitRepo.findPipelineStateByLiteratureId(litN7),
+        null,
+        'N7 preflight rejection must create ZERO LiteraturePipelineState scaffold rows',
+      );
+      assert.equal(
+        (await n7LitRepo.listPipelineRunsByLiteratureId(litN7)).length,
+        0,
+        'N7 preflight rejection must create ZERO LiteraturePipelineRun rows',
+      );
+
+      // 5. R31-P2-5: Audited read-only excerpt bundle endpoint is allowlisted for browser fallback.
+      assert.equal(
+        isAuditedBrowserReadonlyGetPath('/literature/lit_123/content-processing/key-content-curation-bundle'),
+        true,
+      );
+    } finally {
+      if (prevJournalEnv === undefined) {
+        delete process.env.N7_MANAGED_ACCESS_JOURNAL;
+      } else {
+        process.env.N7_MANAGED_ACCESS_JOURNAL = prevJournalEnv;
+      }
       await fs.rm(root, { recursive: true, force: true });
     }
   });

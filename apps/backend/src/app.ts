@@ -2870,23 +2870,54 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
               }
             }
           } else if (targetNodeId === 'topic-selection.v1c.create-promotion-decision-support.v1') {
-            const supportArtifacts = await topicSelectionControlPlaneService
-              .listArtifactRefsByWorkflowRunId(workflowRunId)
-              .catch(() => []);
-            const hit = supportArtifacts.find(
-              (art) =>
-                isAtOrAfterCmd(art.created_at)
-                && (art.stable_key?.startsWith('v1c_n2_bounded_debate:admission:')
-                  || art.artifact_kind === 'trace'),
-            );
-            if (hit) {
-              return {
-                claim_status: 'completed',
-                receipt_ref: {
-                  verified_from: 'v1c_promotion_decision_support',
-                  artifact_ref_id: hit.artifact_ref_id,
-                },
-              };
+            // R31-P2-1: Recover promotion support from its committed PromotionDecisionSupport bundle
+            // using the deterministic CLI or bounded-debate support_run_key and verifying its frozen
+            // snapshot lineage (the support service commits under a generated workflow ID, and the
+            // single-agent CLI submission receipt on the caller's run is a diagnostic, not a trace).
+            const snapshotId = workflowRunId.startsWith('v1c_promo_')
+              ? workflowRunId.slice('v1c_promo_'.length)
+              : null;
+            if (snapshotId) {
+              const nodeAttemptId = `v1c_support_${snapshotId}`;
+              const cliRunKey = `v1c-cli-promotion:${canonicalHash([workflowRunId, nodeAttemptId])}`;
+              const debateRunKey = canonicalHash([
+                'v1c-n2-bounded-debate-v1',
+                snapshotId,
+                workflowRunId,
+                nodeAttemptId,
+              ]);
+              const committedBundle =
+                (await topicSelectionV1cPromotionGateRepository
+                  .findSupportBundleBySupportRunKey(cliRunKey)
+                  .catch(() => null))
+                ?? (await topicSelectionV1cPromotionGateRepository
+                  .findSupportBundleBySupportRunKey(debateRunKey)
+                  .catch(() => null));
+              const support = committedBundle?.promotion_decision_support ?? null;
+              if (
+                support
+                && support.title_card_id === titleCardId
+                && support.promotion_input_snapshot_id === snapshotId
+              ) {
+                const expectedSupportInputHash = sha256Text(
+                  stableStringify({
+                    mode: 'v1c_support',
+                    title_card_id: titleCardId,
+                    promotion_input_snapshot_id: support.promotion_input_snapshot_id,
+                    promotion_input_snapshot_hash: support.promotion_input_snapshot_hash,
+                  }),
+                );
+                if (cmd.target_source_hash && expectedSupportInputHash === cmd.target_source_hash) {
+                  return {
+                    claim_status: 'completed',
+                    receipt_ref: {
+                      verified_from: 'v1c_promotion_decision_support_bundle',
+                      promotion_decision_support_id: support.promotion_decision_support_id,
+                      support_run_key: support.support_run_key,
+                    },
+                  };
+                }
+              }
             }
           } else if (
             targetNodeId === 'topic-selection.v1c.create-promotion-gate-check.v1'

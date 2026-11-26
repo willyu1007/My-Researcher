@@ -260,6 +260,7 @@ export const BROWSER_FALLBACK_READONLY_GET_PATTERNS = Object.freeze([
   /^\/paper-workspaces\/[^/]+\/commands$/,
   /^\/literature\/overview$/,
   /^\/literature\/catalog$/,
+  /^\/literature\/[^/]+\/content-processing\/key-content-curation-bundle$/,
   /^\/title-cards\/[^/]+\/evidence-basket$/,
   /^\/topic-selection\/title-cards\/[^/]+\/state$/,
   /^\/topic-selection\/checkpoints\/[^/]+\/packet$/,

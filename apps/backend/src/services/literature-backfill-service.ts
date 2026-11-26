@@ -894,6 +894,7 @@ export class LiteratureBackfillService {
     }
     if (job.status === 'RUNNING') {
       await this.requeueInterruptedRunningItems(jobId);
+      await this.refreshJobTotals(jobId);
     }
 
     const options = this.readOptions(job.options);
@@ -1195,22 +1196,27 @@ export class LiteratureBackfillService {
           }
           let embeddingStageCalls = 0;
           let embeddingDispatchGuard:
-            | { expectedChunkChecksum: string | null; maxEmbeddingBatches: number }
+            | {
+                expectedChunkChecksum: string | null;
+                maxEmbeddingBatches: number;
+                enforceSingleAttempt?: boolean;
+              }
             | undefined;
+          const normalizedOptions = this.normalizeOptions(
+            latestJob.options as LiteratureContentProcessingBackfillOptions,
+          );
+          const providerBudget = normalizedOptions.provider_call_budget;
           if (dispatchStages.includes('EMBEDDED')) {
             const plan = await this.inspectEmbeddingBatchPlan(currentItem.literatureId);
             embeddingStageCalls = plan.batchCount;
             embeddingDispatchGuard = {
               expectedChunkChecksum: plan.chunkChecksum,
               maxEmbeddingBatches: plan.batchCount,
+              ...(providerBudget !== null ? { enforceSingleAttempt: true } : {}),
             };
           }
           const stageCalls = keyContentStageCalls + embeddingStageCalls;
 
-          const normalizedOptions = this.normalizeOptions(
-            latestJob.options as LiteratureContentProcessingBackfillOptions,
-          );
-          const providerBudget = normalizedOptions.provider_call_budget;
           if (providerBudget !== null && stageCalls > 0) {
             const allJobItems = await this.repository.listContentProcessingBatchItemsByJobId(latestJob.id);
             const totalConsumedCalls = allJobItems.reduce(
@@ -1250,7 +1256,7 @@ export class LiteratureBackfillService {
             ? {
                 pinnedMethod: preferredKeyContentMethod,
                 ...(providerBudget !== null && preferredKeyContentMethod === 'llm_gateway'
-                  ? { maxProviderCalls: keyContentStageCalls }
+                  ? { maxProviderCalls: keyContentStageCalls, enforceSingleAttempt: true }
                   : {}),
               }
             : undefined;
@@ -1664,15 +1670,79 @@ export class LiteratureBackfillService {
   private async requeueInterruptedRunningItems(jobId: string): Promise<void> {
     const runningItems = await this.repository.listContentProcessingBatchItemsByJobIdAndStatuses(jobId, ['RUNNING']);
     for (const item of runningItems) {
+      const now = new Date().toISOString();
+      const linkedRun = item.pipelineRunId
+        ? await this.repository.findPipelineRunById(item.pipelineRunId)
+        : null;
+      if (linkedRun?.status === 'SUCCESS') {
+        // R31-P2-2: Reconcile the linked succeeded PipelineRun against the saved cursor so a
+        // restart right after run completion advances past completed stage(s) instead of
+        // requeuing and double-charging the already-completed paid stage.
+        const savedStageIndex =
+          typeof item.checkpoint?.current_stage_index === 'number'
+          && Number.isInteger(item.checkpoint.current_stage_index)
+            ? item.checkpoint.current_stage_index
+            : item.nextStageIndex;
+        let advanceBy = 0;
+        if (savedStageIndex === item.nextStageIndex) {
+          const requestedOnRun = new Set(linkedRun.requestedStages);
+          while (
+            item.nextStageIndex + advanceBy < item.requestedStages.length
+            && requestedOnRun.has(item.requestedStages[item.nextStageIndex + advanceBy]!)
+          ) {
+            advanceBy += 1;
+          }
+        }
+        const nextIndex = item.nextStageIndex + advanceBy;
+        const completedStage =
+          advanceBy > 0 ? item.requestedStages[nextIndex - 1] ?? null : null;
+        if (advanceBy > 0 && nextIndex >= item.requestedStages.length) {
+          await this.repository.updateContentProcessingBatchItem(item.id, {
+            status: 'SUCCEEDED',
+            nextStageIndex: nextIndex,
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            retryable: false,
+            checkpoint: {
+              ...item.checkpoint,
+              ...(completedStage ? { last_succeeded_stage: completedStage } : {}),
+              last_content_processing_run_id: linkedRun.id,
+              resumed_after_interruption_at: now,
+            },
+            finishedAt: now,
+            updatedAt: now,
+          });
+          continue;
+        }
+        if (advanceBy > 0) {
+          await this.repository.updateContentProcessingBatchItem(item.id, {
+            status: 'QUEUED',
+            nextStageIndex: nextIndex,
+            pipelineRunId: null,
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            checkpoint: {
+              ...item.checkpoint,
+              ...(completedStage ? { last_succeeded_stage: completedStage } : {}),
+              last_content_processing_run_id: linkedRun.id,
+              resumed_after_interruption_at: now,
+            },
+            updatedAt: now,
+          });
+          continue;
+        }
+      }
       await this.closeInterruptedPipelineRun(item);
       await this.repository.updateContentProcessingBatchItem(item.id, {
         status: 'QUEUED',
         pipelineRunId: null,
         checkpoint: {
           ...item.checkpoint,
-          resumed_after_interruption_at: new Date().toISOString(),
+          resumed_after_interruption_at: now,
         },
-        updatedAt: new Date().toISOString(),
+        updatedAt: now,
       });
     }
   }

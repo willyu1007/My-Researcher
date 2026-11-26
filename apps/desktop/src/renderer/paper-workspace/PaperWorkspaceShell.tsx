@@ -547,29 +547,17 @@ export function PaperWorkspaceShell({
     }
 
     if (typeof EventSource !== 'undefined') {
-      const url = `/paper-workspaces/${encodeURIComponent(subscribedWsId)}/threads/${encodeURIComponent(subscribedThreadId)}/events?after_seq=${afterSeq}`;
-      const es = new EventSource(url);
-      // R30-P2-5: Reload thread snapshot & workspace list on EventSource reconnect so backend
-      // restart recovery (which settles running turns without emitting a terminal SSE event)
-      // clears Stop/running UI state in browser preview just like the Electron SSE bridge.
+      // R30-P2-5 & R31-P2-3: Reload thread snapshot & workspace list on EventSource reconnect,
+      // and reopen with bounded backoff when a backend restart returns 502 and Chrome moves the
+      // EventSource to CLOSED (cancelling any pending timer when the user switches threads).
+      let cancelled = false;
+      let es: EventSource | null = null;
+      let reconnectTimer: number | null = null;
+      let reconnectAttempt = 0;
+      let latestSeq = afterSeq;
       let hasOpenedOnce = false;
-      es.addEventListener('open', () => {
-        if (hasOpenedOnce) {
-          delete activeRunIdByThreadRef.current[subscribedThreadKey];
-          setStreamingText('');
-          setLiveUserMessages([]);
-          setLiveTraceSteps([]);
-          setStoppingByThread((prev) => {
-            if (!prev[subscribedThreadKey]) return prev;
-            const next = { ...prev };
-            delete next[subscribedThreadKey];
-            return next;
-          });
-          void refreshActiveWorkspaceDetails(subscribedWsId, subscribedThreadId);
-          void refreshWorkspaceList();
-        }
-        hasOpenedOnce = true;
-      });
+      const MAX_RECONNECT_ATTEMPTS = 12;
+
       const eventTypes = [
         'reset_required',
         'turn_started',
@@ -589,16 +577,100 @@ export function PaperWorkspaceShell({
         'command_reconciled',
         'workspace_file_written',
       ];
-      eventTypes.forEach((type) => {
-        es.addEventListener(type, (msgEvent) => {
-          try {
-            handleEvent(type, JSON.parse((msgEvent as MessageEvent).data));
-          } catch {
-            handleEvent(type, null);
+
+      const triggerReconnectRefresh = () => {
+        delete activeRunIdByThreadRef.current[subscribedThreadKey];
+        setStreamingText('');
+        setLiveUserMessages([]);
+        setLiveTraceSteps([]);
+        setStoppingByThread((prev) => {
+          if (!prev[subscribedThreadKey]) return prev;
+          const next = { ...prev };
+          delete next[subscribedThreadKey];
+          return next;
+        });
+        void refreshActiveWorkspaceDetails(subscribedWsId, subscribedThreadId);
+        void refreshWorkspaceList();
+      };
+
+      const scheduleReopen = () => {
+        if (cancelled || reconnectTimer !== null || reconnectAttempt >= MAX_RECONNECT_ATTEMPTS) {
+          return;
+        }
+        const delayMs = Math.min(500 * 2 ** reconnectAttempt, 8000);
+        reconnectAttempt += 1;
+        reconnectTimer = window.setTimeout(() => {
+          reconnectTimer = null;
+          if (!cancelled) {
+            connect(true);
+          }
+        }, delayMs);
+      };
+
+      const connect = (isReopen: boolean) => {
+        if (cancelled) return;
+        const url = `/paper-workspaces/${encodeURIComponent(subscribedWsId)}/threads/${encodeURIComponent(subscribedThreadId)}/events?after_seq=${latestSeq}`;
+        const currentEs = new EventSource(url);
+        es = currentEs;
+
+        currentEs.addEventListener('open', () => {
+          if (cancelled || es !== currentEs) return;
+          reconnectAttempt = 0;
+          if (hasOpenedOnce || isReopen) {
+            triggerReconnectRefresh();
+          }
+          hasOpenedOnce = true;
+        });
+
+        currentEs.addEventListener('error', () => {
+          if (cancelled || es !== currentEs) return;
+          if (currentEs.readyState === EventSource.CLOSED) {
+            currentEs.close();
+            es = null;
+            scheduleReopen();
           }
         });
-      });
-      return () => es.close();
+
+        eventTypes.forEach((type) => {
+          currentEs.addEventListener(type, (msgEvent) => {
+            if (cancelled || es !== currentEs) return;
+            const rawEvent = msgEvent as MessageEvent;
+            let parsed: unknown = null;
+            try {
+              parsed = JSON.parse(rawEvent.data);
+            } catch {
+              parsed = null;
+            }
+            if (
+              parsed
+              && typeof parsed === 'object'
+              && typeof (parsed as { seq?: unknown }).seq === 'number'
+              && (parsed as { seq: number }).seq > latestSeq
+            ) {
+              latestSeq = (parsed as { seq: number }).seq;
+            } else if (rawEvent.lastEventId) {
+              const idNum = Number(rawEvent.lastEventId);
+              if (Number.isFinite(idNum) && idNum > latestSeq) {
+                latestSeq = idNum;
+              }
+            }
+            handleEvent(type, parsed);
+          });
+        });
+      };
+
+      connect(false);
+      return () => {
+        cancelled = true;
+        if (reconnectTimer !== null) {
+          window.clearTimeout(reconnectTimer);
+          reconnectTimer = null;
+        }
+        if (es) {
+          es.close();
+          es = null;
+        }
+      };
     }
     return undefined;
   }, [

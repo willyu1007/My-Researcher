@@ -191,7 +191,7 @@ export class LiteratureFlowArtifactRuntime {
 
   async ensureKeyContentReady(
     literature: LiteratureRecord,
-    options?: { maxProviderCalls?: number },
+    options?: { maxProviderCalls?: number; enforceSingleAttempt?: boolean },
   ): Promise<{
     keyContentReady: true;
     readinessStatus: 'READY' | 'PARTIAL_READY';
@@ -980,6 +980,7 @@ export class LiteratureFlowArtifactRuntime {
     options?: {
       expectedChunkChecksum?: string | null;
       maxEmbeddingBatches?: number;
+      enforceSingleAttempt?: boolean;
     },
   ): Promise<EmbeddingArtifactResult> {
     const chunks = this.readChunks(chunkArtifact);
@@ -1027,7 +1028,9 @@ export class LiteratureFlowArtifactRuntime {
       }
     }
 
-    const embedded = await this.embedChunks(chunks);
+    const embedded = await this.embedChunks(chunks, {
+      enforceSingleAttempt: options?.enforceSingleAttempt === true,
+    });
     if (!embedded.ready) {
       return embedded;
     }
@@ -2204,7 +2207,10 @@ export class LiteratureFlowArtifactRuntime {
       .filter((row): row is EmbeddingRecord => row !== null);
   }
 
-  private async embedChunks(chunks: ChunkRecord[]): Promise<{
+  private async embedChunks(
+    chunks: ChunkRecord[],
+    options?: { enforceSingleAttempt?: boolean },
+  ): Promise<{
     ready: true;
     provider: 'openai';
     profileId: string;
@@ -2228,7 +2234,7 @@ export class LiteratureFlowArtifactRuntime {
       };
     }
 
-    const openAIVectors = await this.embedChunksViaGateway(chunks, openAIConfig);
+    const openAIVectors = await this.embedChunksViaGateway(chunks, openAIConfig, options);
     return {
       ready: true,
       provider: 'openai',
@@ -2243,6 +2249,7 @@ export class LiteratureFlowArtifactRuntime {
   private async embedChunksViaGateway(
     chunks: ChunkRecord[],
     config: { profileId?: string; model: string; dimensions: number | null },
+    options?: { enforceSingleAttempt?: boolean },
   ): Promise<{ vectors: EmbeddingRecord[]; telemetry: LlmCallTelemetry }> {
     const gateway = this.options.llmGateway ?? new BackendLlmGateway({
       settingsService: this.options.settingsService,
@@ -2272,6 +2279,9 @@ export class LiteratureFlowArtifactRuntime {
         },
         input: batchIndexes.map((index: number) => texts[index]!),
         dimensions: config.dimensions,
+        ...(options?.enforceSingleAttempt
+          ? { policy: { maxRetries: 0, strictSingleHttpSend: true } }
+          : {}),
       });
       for (let position = 0; position < batchIndexes.length; position += 1) {
         rawVectors[batchIndexes[position]!] = response.vectors[position]!;

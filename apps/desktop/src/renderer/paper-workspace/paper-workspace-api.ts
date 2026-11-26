@@ -27,6 +27,7 @@ import type {
   LiteratureCatalogResponse,
   LiteratureCollectionImportRequest,
   LiteratureCollectionImportResponse,
+  LiteratureKeyContentCurationBundleResponse,
   LiteratureOverviewResponse,
   RegisterLiteratureContentAssetRequest,
   ResolveLiteratureIdentifierResponse,
@@ -596,6 +597,15 @@ export const paperWorkspaceApi = {
     return requestGovernance<GetLiteratureContentProcessingResponse>({
       method: 'GET',
       path: `/literature/${encodeURIComponent(literatureId)}/content-processing`,
+    });
+  },
+
+  getLiteratureExcerptBundle(
+    literatureId: string,
+  ): Promise<LiteratureKeyContentCurationBundleResponse> {
+    return requestGovernance<LiteratureKeyContentCurationBundleResponse>({
+      method: 'GET',
+      path: `/literature/${encodeURIComponent(literatureId)}/content-processing/key-content-curation-bundle`,
     });
   },
 

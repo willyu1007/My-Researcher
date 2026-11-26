@@ -1,4 +1,8 @@
 import crypto from 'node:crypto';
+import {
+  assertPathNotN7Protected,
+  N7ProtectedAccessError,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { LITERATURE_KEY_CONTENT_CATEGORY_KEYS } from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
 import type {
   DryRunImportLiteratureKeyContentDossierResponse,
@@ -222,15 +226,32 @@ export class LiteratureFlowService {
       embeddingDispatchGuard?: {
         expectedChunkChecksum: string | null;
         maxEmbeddingBatches: number;
+        enforceSingleAttempt?: boolean;
       };
       keyContentDispatchGuard?: KeyContentDispatchGuard;
       beforeSchedule?: (run: LiteratureContentProcessingRunDTO) => Promise<void>;
     },
   ): Promise<LiteratureContentProcessingRunDTO> {
-    await this.ensurePipelineScaffold(literatureId);
     const requestedSet = new Set(
       requestedStages?.length ? requestedStages : DEFAULT_EXECUTABLE_STAGES,
     );
+    // R31-P2-4: Preflight the authoritative fulltext asset with the shared N7 guard BEFORE
+    // creating any pipeline scaffold or run rows so an N7-protected PDF fails synchronously
+    // with 403 N7_PROTECTED_PATH_ACCESS_DENIED and zero DB mutations (retaining worker checks too).
+    if (requestedSet.has('FULLTEXT_PREPROCESSED')) {
+      const preflightAsset = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(literatureId);
+      if (preflightAsset.ok && preflightAsset.asset.localPath) {
+        try {
+          await assertPathNotN7Protected(preflightAsset.asset.localPath);
+        } catch (error) {
+          if (error instanceof N7ProtectedAccessError) {
+            throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', error.message, error.details);
+          }
+          throw error;
+        }
+      }
+    }
+    await this.ensurePipelineScaffold(literatureId);
     // R28-P2-4: When an interactive re-extraction / content-processing action requests
     // FULLTEXT_PREPROCESSED without ABSTRACT_READY on a record whose abstract readiness is
     // missing or stale (e.g. legacy rows cleared by the fingerprint migration), automatically
@@ -1456,8 +1477,15 @@ export class LiteratureFlowService {
       }
       const digestResult = await this.artifactRuntime.ensureKeyContentReady(
         literature,
-        context.keyContentDispatchGuard?.maxProviderCalls !== undefined
-          ? { maxProviderCalls: context.keyContentDispatchGuard.maxProviderCalls }
+        context.keyContentDispatchGuard
+          ? {
+              ...(context.keyContentDispatchGuard.maxProviderCalls !== undefined
+                ? { maxProviderCalls: context.keyContentDispatchGuard.maxProviderCalls }
+                : {}),
+              ...(context.keyContentDispatchGuard.enforceSingleAttempt
+                ? { enforceSingleAttempt: true }
+                : {}),
+            }
           : undefined,
       );
       if (!digestResult.keyContentReady) {

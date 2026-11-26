@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PaperWorkspaceRecord } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
-import type { LiteratureOverviewItem } from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
+import type {
+  LiteratureKeyContentCurationBundleResponse,
+  LiteratureOverviewItem,
+} from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
 import { isDesktopClientAvailable, paperWorkspaceApi } from './paper-workspace-api';
 
 export interface WorkspaceLiteratureViewProps {
@@ -30,8 +33,16 @@ export function WorkspaceLiteratureView({
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // R31-P2-5: Read-only excerpt & source-location inspection for parsed literature rows.
+  const [excerptTargetId, setExcerptTargetId] = useState<string | null>(null);
+  const [excerptTargetTitle, setExcerptTargetTitle] = useState<string>('');
+  const [excerptBundle, setExcerptBundle] = useState<LiteratureKeyContentCurationBundleResponse | null>(null);
+  const [excerptLoading, setExcerptLoading] = useState(false);
+  const [excerptError, setExcerptError] = useState<string | null>(null);
+  const [selectedSectionId, setSelectedSectionId] = useState<string>('all');
 
   const loadGenerationRef = useRef(0);
+  const excerptGenRef = useRef(0);
   const activeTargetRef = useRef({
     workspaceId: activeWorkspace?.id ?? null,
     titleCardId: activeWorkspace?.title_card_id ?? null,
@@ -75,7 +86,14 @@ export function WorkspaceLiteratureView({
       && activeTargetRef.current.scope === reqScope
       && activeTargetRef.current.debouncedQuery === reqQuery;
 
-    // Clear stale rows/basket/pagination state immediately when switching target to prevent cross-paper leakage
+    // Clear stale rows/basket/pagination/excerpt state immediately when switching target to prevent cross-paper leakage
+    excerptGenRef.current += 1;
+    setExcerptTargetId(null);
+    setExcerptTargetTitle('');
+    setExcerptBundle(null);
+    setExcerptLoading(false);
+    setExcerptError(null);
+    setSelectedSectionId('all');
     setItems([]);
     setGlobalTotalCount(0);
     setBasketIds(new Set());
@@ -197,6 +215,48 @@ export function WorkspaceLiteratureView({
     }
   };
 
+  const closeExcerpts = () => {
+    excerptGenRef.current += 1;
+    setExcerptTargetId(null);
+    setExcerptTargetTitle('');
+    setExcerptBundle(null);
+    setExcerptLoading(false);
+    setExcerptError(null);
+    setSelectedSectionId('all');
+  };
+
+  const inspectExcerpts = async (item: LiteratureOverviewItem) => {
+    if (excerptTargetId === item.literature_id && (excerptBundle || excerptLoading)) {
+      closeExcerpts();
+      return;
+    }
+    const reqGen = ++excerptGenRef.current;
+    setExcerptTargetId(item.literature_id);
+    setExcerptTargetTitle(item.title);
+    setExcerptBundle(null);
+    setExcerptError(null);
+    setSelectedSectionId('all');
+    setExcerptLoading(true);
+    try {
+      const bundle = await paperWorkspaceApi.getLiteratureExcerptBundle(item.literature_id);
+      if (excerptGenRef.current !== reqGen) return;
+      setExcerptBundle(bundle);
+    } catch (err) {
+      if (excerptGenRef.current !== reqGen) return;
+      setExcerptError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (excerptGenRef.current === reqGen) {
+        setExcerptLoading(false);
+      }
+    }
+  };
+
+  const hasParsedFulltext = (item: LiteratureOverviewItem): boolean =>
+    Boolean(
+      item.content_processing_state?.fulltext_preprocessed
+      && item.content_processing_state?.abstract_ready,
+    );
+
   const visibleItems =
     scope === 'paper' && query.trim()
       ? items.filter((item) => {
@@ -293,12 +353,19 @@ export function WorkspaceLiteratureView({
                   <th>题名与作者</th>
                   <th>年份</th>
                   <th>范围与状态</th>
-                  <th>证据篮</th>
+                  <th>操作</th>
                 </tr>
               </thead>
               <tbody>
                 {visibleItems.map((item) => {
                   const inBasket = basketIds.has(item.literature_id);
+                  const parsedReady = hasParsedFulltext(item);
+                  const isInspecting = excerptTargetId === item.literature_id;
+                  const statusLabel = parsedReady
+                    ? '全文已解析'
+                    : item.content_processing_state?.abstract_ready
+                      ? '摘要就绪'
+                      : '待预处理';
                   return (
                     <tr key={item.literature_id}>
                       <td>
@@ -309,30 +376,125 @@ export function WorkspaceLiteratureView({
                       </td>
                       <td className="pw-num">{item.year ?? '—'}</td>
                       <td>
-                        <span className="pw-micro-tag">
-                          {item.content_processing_state?.abstract_ready ? '摘要就绪' : '待预处理'}
-                        </span>
+                        <span className="pw-micro-tag">{statusLabel}</span>
                       </td>
                       <td>
-                        {activeWorkspace?.title_card_id ? (
-                          <button
-                            type="button"
-                            className={`pw-btn${inBasket ? ' primary' : ''}`}
-                            disabled={!desktopWriteReady}
-                            title={desktopWriteReady ? undefined : '仅桌面客户端支持调整证据篮'}
-                            onClick={() => void toggleEvidenceBasket(item.literature_id)}
-                          >
-                            {inBasket ? '已在证据篮' : '加入证据篮'}
-                          </button>
-                        ) : (
-                          <span className="pw-decision-sub">—</span>
-                        )}
+                        <div className="pw-lit-row-actions">
+                          {parsedReady && (
+                            <button
+                              type="button"
+                              className={`pw-btn${isInspecting ? ' primary' : ''}`}
+                              onClick={() => void inspectExcerpts(item)}
+                            >
+                              {isInspecting ? '收起摘录定位' : '查看摘录定位'}
+                            </button>
+                          )}
+                          {activeWorkspace?.title_card_id ? (
+                            <button
+                              type="button"
+                              className={`pw-btn${inBasket ? ' primary' : ''}`}
+                              disabled={!desktopWriteReady}
+                              title={desktopWriteReady ? undefined : '仅桌面客户端支持调整证据篮'}
+                              onClick={() => void toggleEvidenceBasket(item.literature_id)}
+                            >
+                              {inBasket ? '已在证据篮' : '加入证据篮'}
+                            </button>
+                          ) : !parsedReady ? (
+                            <span className="pw-decision-sub">—</span>
+                          ) : null}
+                        </div>
                       </td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
+            {excerptTargetId && (
+              <section className="pw-excerpt-panel" aria-label="原文摘录与定位">
+                <div className="pw-excerpt-panel-head">
+                  <div>
+                    <h3 className="pw-excerpt-panel-title">原文摘录与定位 · {excerptTargetTitle}</h3>
+                    {excerptBundle && (
+                      <div className="pw-excerpt-panel-meta pw-num">
+                        共 {excerptBundle.sections.length} 个章节 · {excerptBundle.paragraphs.length} 段可定位原文
+                      </div>
+                    )}
+                  </div>
+                  <button type="button" className="pw-btn" onClick={closeExcerpts}>
+                    关闭
+                  </button>
+                </div>
+                {excerptLoading && (
+                  <div className="pw-decision-sub">正在读取已解析原文与段落定位...</div>
+                )}
+                {excerptError && (
+                  <div className="pw-decision-callout danger">{excerptError}</div>
+                )}
+                {excerptBundle && (() => {
+                  const sectionMap = new Map(
+                    excerptBundle.sections.map((sec) => [sec.section_id, sec]),
+                  );
+                  const filteredParagraphs = (
+                    selectedSectionId === 'all'
+                      ? excerptBundle.paragraphs
+                      : excerptBundle.paragraphs.filter((p) => p.section_id === selectedSectionId)
+                  ).slice(0, 40);
+                  return (
+                    <>
+                      {excerptBundle.sections.length > 0 && (
+                        <div className="pw-excerpt-sections" role="tablist" aria-label="按章节筛选摘录">
+                          <button
+                            type="button"
+                            className={`pw-btn${selectedSectionId === 'all' ? ' primary' : ''}`}
+                            onClick={() => setSelectedSectionId('all')}
+                          >
+                            全部章节
+                          </button>
+                          {excerptBundle.sections.map((sec) => (
+                            <button
+                              key={sec.section_id}
+                              type="button"
+                              className={`pw-btn${selectedSectionId === sec.section_id ? ' primary' : ''}`}
+                              onClick={() => setSelectedSectionId(sec.section_id)}
+                            >
+                              {sec.title || sec.section_id}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {filteredParagraphs.length === 0 ? (
+                        <div className="pw-decision-sub">当前筛选条件下暂无已解析原文段落。</div>
+                      ) : (
+                        <div className="pw-excerpt-list">
+                          {filteredParagraphs.map((para) => {
+                            const sec = sectionMap.get(para.section_id);
+                            const pageText =
+                              para.page_number !== null && para.page_number !== undefined
+                                ? `p.${para.page_number}`
+                                : sec?.page_start !== null && sec?.page_start !== undefined
+                                  ? sec.page_end && sec.page_end !== sec.page_start
+                                    ? `p.${sec.page_start}–${sec.page_end}`
+                                    : `p.${sec.page_start}`
+                                  : null;
+                            return (
+                              <article key={para.paragraph_id} className="pw-excerpt-item">
+                                <div className="pw-excerpt-locator pw-num">
+                                  <span>
+                                    § {sec?.title || para.section_id} · {para.paragraph_id}
+                                  </span>
+                                  {pageText && <span>{pageText}</span>}
+                                </div>
+                                <blockquote className="pw-excerpt-quote">{para.text}</blockquote>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
+              </section>
+            )}
             {hasMoreGlobal && (
               <div className="pw-action-row">
                 <button
