@@ -15,7 +15,10 @@ import {
   PaperWorkspaceSidebar,
   type SidebarActiveSurface,
 } from './PaperWorkspaceSidebar';
-import { PaperWorkspaceRightPanel } from './PaperWorkspaceRightPanel';
+import {
+  PaperWorkspaceRightPanel,
+  type RightPanelTab,
+} from './PaperWorkspaceRightPanel';
 import { InlineDecisionCards } from './InlineDecisionCards';
 import { QuickAddLiteratureModal } from './QuickAddLiteratureModal';
 import { WorkspaceLiteratureView } from './WorkspaceLiteratureView';
@@ -82,6 +85,7 @@ export function PaperWorkspaceShell({
   const desktopWriteReady = isDesktopClientAvailable();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [rightPanelOpen, setRightPanelOpen] = useState(true);
+  const [rightPanelTab, setRightPanelTab] = useState<RightPanelTab>('progress');
   const [activeSurface, setActiveSurface] = useState<SidebarActiveSurface>('chat');
 
   const [workspaces, setWorkspaces] = useState<PaperWorkspaceListItem[]>([]);
@@ -90,6 +94,8 @@ export function PaperWorkspaceShell({
   const [snapshot, setSnapshot] = useState<PaperWorkspaceThreadSnapshot | null>(null);
   const [projection, setProjection] = useState<PaperWorkspaceProjection | null>(null);
   const [materials, setMaterials] = useState<PaperWorkspaceMaterialEntry[]>([]);
+  const [materialsLoadedForWsId, setMaterialsLoadedForWsId] = useState<string | null>(null);
+  const [loadingMaterials, setLoadingMaterials] = useState(false);
   const [selectedDiff, setSelectedDiff] = useState<PaperWorkspaceMaterialDiffResponse | null>(null);
   const [loadingDiff, setLoadingDiff] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
@@ -138,8 +144,13 @@ export function PaperWorkspaceShell({
   const composerDraftsRef = useRef(composerDrafts);
   composerDraftsRef.current = composerDrafts;
   const fetchGenerationRef = useRef(0);
+  const materialsRequestGenRef = useRef(0);
   const materialDiffRequestSeqRef = useRef(0);
   const selectedDiffPathRef = useRef<string | null>(null);
+  const rightPanelOpenRef = useRef(rightPanelOpen);
+  rightPanelOpenRef.current = rightPanelOpen;
+  const rightPanelTabRef = useRef(rightPanelTab);
+  rightPanelTabRef.current = rightPanelTab;
   const threadPrefSeqRef = useRef(0);
   const pendingAutonomyModeRef = useRef<
     Record<string, { mode: PaperWorkspaceAutonomyMode; seq: number; failed?: boolean }>
@@ -198,6 +209,77 @@ export function PaperWorkspaceShell({
     }
   }, []);
 
+  // R35-P2-6: Fetch workspace materials independently so opening/refreshing a thread or subscribing
+  // to live SSE never blocks on a potentially large directory scan & SHA-256 hash pass.
+  const refreshWorkspaceMaterials = useCallback(async (wsId: string | null) => {
+    if (!wsId || selectedWorkspaceIdRef.current !== wsId) {
+      return;
+    }
+    const reqGen = ++materialsRequestGenRef.current;
+    const isStillCurrent = () =>
+      materialsRequestGenRef.current === reqGen && selectedWorkspaceIdRef.current === wsId;
+
+    setLoadingMaterials(true);
+    try {
+      const mat = await paperWorkspaceApi.listMaterials(wsId);
+      if (!isStillCurrent()) {
+        return;
+      }
+      setMaterials(mat.entries);
+      setMaterialsLoadedForWsId(wsId);
+      // R23-P2-5: Revalidate any open material diff against the refreshed directory listing so
+      // external edits or new workspace writes never leave stale diff contents or disk hashes.
+      const openDiffPath = selectedDiffPathRef.current;
+      if (openDiffPath) {
+        const stillPresent = mat.entries.some((entry) => entry.rel_path === openDiffPath);
+        if (!stillPresent) {
+          materialDiffRequestSeqRef.current += 1;
+          selectedDiffPathRef.current = null;
+          setSelectedDiff(null);
+          setLoadingDiff(false);
+        } else {
+          const diffSeq = ++materialDiffRequestSeqRef.current;
+          setLoadingDiff(true);
+          void paperWorkspaceApi
+            .getMaterialDiff(wsId, openDiffPath)
+            .then((freshDiff) => {
+              if (
+                materialDiffRequestSeqRef.current === diffSeq
+                && selectedWorkspaceIdRef.current === wsId
+              ) {
+                setSelectedDiff(freshDiff);
+              }
+            })
+            .catch(() => {
+              if (
+                materialDiffRequestSeqRef.current === diffSeq
+                && selectedWorkspaceIdRef.current === wsId
+              ) {
+                selectedDiffPathRef.current = null;
+                setSelectedDiff(null);
+              }
+            })
+            .finally(() => {
+              if (
+                materialDiffRequestSeqRef.current === diffSeq
+                && selectedWorkspaceIdRef.current === wsId
+              ) {
+                setLoadingDiff(false);
+              }
+            });
+        }
+      }
+    } catch (err) {
+      if (isStillCurrent()) {
+        setBannerError(err instanceof Error ? err.message : String(err));
+      }
+    } finally {
+      if (isStillCurrent()) {
+        setLoadingMaterials(false);
+      }
+    }
+  }, []);
+
   const refreshActiveWorkspaceDetails = useCallback(
     async (wsId: string | null, thId: string | null) => {
       // R8-P2-5: Ignore stale refreshes for previously-selected workspaces/threads BEFORE
@@ -213,69 +295,31 @@ export function PaperWorkspaceShell({
         && selectedThreadIdRef.current === thId;
 
       if (!wsId) {
+        materialsRequestGenRef.current += 1;
         materialDiffRequestSeqRef.current += 1;
         selectedDiffPathRef.current = null;
         setSnapshot(null);
         setProjection(null);
         setMaterials([]);
+        setMaterialsLoadedForWsId(null);
+        setLoadingMaterials(false);
         setSelectedDiff(null);
         setLoadingDiff(false);
         setStreamingText('');
         return;
       }
+      if (rightPanelOpenRef.current && rightPanelTabRef.current === 'materials') {
+        void refreshWorkspaceMaterials(wsId);
+      }
       try {
-        const [proj, mat, snap] = await Promise.all([
+        const [proj, snap] = await Promise.all([
           paperWorkspaceApi.getProjection(wsId),
-          paperWorkspaceApi.listMaterials(wsId),
           thId ? paperWorkspaceApi.getThreadSnapshot(wsId, thId) : Promise.resolve(null),
         ]);
         if (!isCurrentTarget()) {
           return;
         }
         setProjection(proj);
-        setMaterials(mat.entries);
-        // R23-P2-5: Revalidate any open material diff against the refreshed directory listing so
-        // external edits or new workspace writes never leave stale diff contents or disk hashes.
-        const openDiffPath = selectedDiffPathRef.current;
-        if (openDiffPath) {
-          const stillPresent = mat.entries.some((entry) => entry.rel_path === openDiffPath);
-          if (!stillPresent) {
-            materialDiffRequestSeqRef.current += 1;
-            selectedDiffPathRef.current = null;
-            setSelectedDiff(null);
-            setLoadingDiff(false);
-          } else {
-            const diffSeq = ++materialDiffRequestSeqRef.current;
-            setLoadingDiff(true);
-            void paperWorkspaceApi
-              .getMaterialDiff(wsId, openDiffPath)
-              .then((freshDiff) => {
-                if (
-                  materialDiffRequestSeqRef.current === diffSeq
-                  && selectedWorkspaceIdRef.current === wsId
-                ) {
-                  setSelectedDiff(freshDiff);
-                }
-              })
-              .catch(() => {
-                if (
-                  materialDiffRequestSeqRef.current === diffSeq
-                  && selectedWorkspaceIdRef.current === wsId
-                ) {
-                  selectedDiffPathRef.current = null;
-                  setSelectedDiff(null);
-                }
-              })
-              .finally(() => {
-                if (
-                  materialDiffRequestSeqRef.current === diffSeq
-                  && selectedWorkspaceIdRef.current === wsId
-                ) {
-                  setLoadingDiff(false);
-                }
-              });
-          }
-        }
         if (snap) {
           setSnapshot(snap);
           lastAppliedSeqRef.current = snap.snapshot_seq;
@@ -378,7 +422,7 @@ export function PaperWorkspaceShell({
         setBannerError(err instanceof Error ? err.message : String(err));
       }
     },
-    [],
+    [refreshWorkspaceMaterials],
   );
 
   useEffect(() => {
@@ -414,11 +458,14 @@ export function PaperWorkspaceShell({
   useEffect(() => {
     // Clear paper/thread-scoped state immediately on selection change so Paper A's
     // transcript or decision card can never render under Paper B's title.
+    materialsRequestGenRef.current += 1;
     materialDiffRequestSeqRef.current += 1;
     selectedDiffPathRef.current = null;
     setSnapshot(null);
     setProjection(null);
     setMaterials([]);
+    setMaterialsLoadedForWsId(null);
+    setLoadingMaterials(false);
     setSelectedDiff(null);
     setLoadingDiff(false);
     setStreamingText('');
@@ -427,6 +474,23 @@ export function PaperWorkspaceShell({
     setBannerError(null);
     void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
   }, [selectedWorkspaceId, selectedThreadId, refreshActiveWorkspaceDetails]);
+
+  useEffect(() => {
+    if (
+      rightPanelOpen
+      && rightPanelTab === 'materials'
+      && selectedWorkspaceId
+      && materialsLoadedForWsId !== selectedWorkspaceId
+    ) {
+      void refreshWorkspaceMaterials(selectedWorkspaceId);
+    }
+  }, [
+    rightPanelOpen,
+    rightPanelTab,
+    selectedWorkspaceId,
+    materialsLoadedForWsId,
+    refreshWorkspaceMaterials,
+  ]);
 
   // Live SSE subscription (via Electron main-process bridge or browser EventSource fallback)
   useEffect(() => {
@@ -1542,14 +1606,18 @@ export function PaperWorkspaceShell({
 
             <PaperWorkspaceRightPanel
               open={rightPanelOpen}
+              activeTab={rightPanelTab}
+              onChangeTab={setRightPanelTab}
               projection={projection}
               materials={materials}
+              materialsLoaded={
+                selectedWorkspaceId !== null && materialsLoadedForWsId === selectedWorkspaceId
+              }
+              loadingMaterials={loadingMaterials}
               selectedDiff={selectedDiff}
               loadingDiff={loadingDiff}
               onSelectMaterialPath={(relPath) => void handleSelectMaterial(relPath)}
-              onRefreshMaterials={() =>
-                void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId)
-              }
+              onRefreshMaterials={() => void refreshWorkspaceMaterials(selectedWorkspaceId)}
               onOpenExperimentFoundation={() => onSwitchToLegacyShell('experiment_foundation')}
             />
           </div>

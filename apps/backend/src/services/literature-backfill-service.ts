@@ -1134,6 +1134,9 @@ export class LiteratureBackfillService {
                 current_stage: null,
                 current_stage_index: null,
                 content_processing_run_id: null,
+                reserved_provider_calls: 0,
+                reserved_embedding_calls: 0,
+                reserved_key_content_calls: 0,
                 replanned_from_prerequisite: firstInvalidPrereq,
                 replan_added_provider_calls:
                   this.readNumber(currentItem.checkpoint?.replan_added_provider_calls)
@@ -1304,6 +1307,8 @@ export class LiteratureBackfillService {
             chargeProviderCalls: boolean,
           ): Promise<LiteratureContentProcessingBatchItemRecord> => {
             const callsToCharge = chargeProviderCalls ? stageCalls : 0;
+            const chargedEmbeddingCalls = chargeProviderCalls ? embeddingStageCalls : 0;
+            const chargedKeyContentCalls = chargeProviderCalls ? keyContentStageCalls : 0;
             reservedCalls = callsToCharge;
             const priorConsumed = this.readNumber(currentItem.checkpoint?.consumed_provider_calls);
             return this.repository.updateContentProcessingBatchItem(currentItem.id, {
@@ -1312,6 +1317,9 @@ export class LiteratureBackfillService {
               checkpoint: {
                 ...currentItem.checkpoint,
                 consumed_provider_calls: priorConsumed + callsToCharge,
+                reserved_provider_calls: callsToCharge,
+                reserved_embedding_calls: chargedEmbeddingCalls,
+                reserved_key_content_calls: chargedKeyContentCalls,
                 current_stage: limiterStage,
                 current_stage_index: index,
                 content_processing_run_id: admittedRun.run_id,
@@ -1382,6 +1390,9 @@ export class LiteratureBackfillService {
             checkpoint: {
               ...currentItem.checkpoint,
               ...(settledConsumed !== undefined ? { consumed_provider_calls: settledConsumed } : {}),
+              reserved_provider_calls: 0,
+              reserved_embedding_calls: 0,
+              reserved_key_content_calls: 0,
               last_succeeded_stage: limiterStage,
               last_content_processing_run_id: terminalRun.id,
               ...(dispatchStages.includes('KEY_CONTENT_READY')
@@ -1429,6 +1440,9 @@ export class LiteratureBackfillService {
             checkpoint: {
               ...currentItem.checkpoint,
               consumed_provider_calls: refundedConsumed,
+              reserved_provider_calls: 0,
+              reserved_embedding_calls: 0,
+              reserved_key_content_calls: 0,
               failed_stage: failedStage,
               failed_content_processing_run_id: terminalRun.id,
               ...failure.checkpointPatch,
@@ -1470,6 +1484,9 @@ export class LiteratureBackfillService {
             checkpoint: {
               ...currentItem.checkpoint,
               consumed_provider_calls: refundedConsumed,
+              reserved_provider_calls: 0,
+              reserved_embedding_calls: 0,
+              reserved_key_content_calls: 0,
               failed_stage: failedStage,
               failed_content_processing_run_id: terminalRun.id,
               ...failure.checkpointPatch,
@@ -1489,6 +1506,9 @@ export class LiteratureBackfillService {
         retryable: failure.retryable,
         checkpoint: {
           ...currentItem.checkpoint,
+          reserved_provider_calls: 0,
+          reserved_embedding_calls: 0,
+          reserved_key_content_calls: 0,
           failed_stage: failedStage,
           failed_content_processing_run_id: terminalRun.id,
           ...failure.checkpointPatch,
@@ -1827,41 +1847,71 @@ export class LiteratureBackfillService {
         const nextIndex = item.nextStageIndex + advanceBy;
         const completedStage =
           advanceBy > 0 ? item.requestedStages[nextIndex - 1] ?? null : null;
-        if (advanceBy > 0 && nextIndex >= item.requestedStages.length) {
-          await this.repository.updateContentProcessingBatchItem(item.id, {
-            status: 'SUCCEEDED',
-            nextStageIndex: nextIndex,
-            errorCode: null,
-            errorMessage: null,
-            blockerCode: null,
-            retryable: false,
-            checkpoint: {
-              ...item.checkpoint,
-              ...(completedStage ? { last_succeeded_stage: completedStage } : {}),
-              last_content_processing_run_id: linkedRun.id,
-              resumed_after_interruption_at: now,
-            },
-            finishedAt: now,
-            updatedAt: now,
-          });
-          continue;
-        }
         if (advanceBy > 0) {
-          await this.repository.updateContentProcessingBatchItem(item.id, {
-            status: 'QUEUED',
-            nextStageIndex: nextIndex,
-            pipelineRunId: null,
-            errorCode: null,
-            errorMessage: null,
-            blockerCode: null,
-            checkpoint: {
+          // R35-P2-2: Apply the same durable cached-reuse provider refund during recovery when
+          // the backend stopped after the run recorded SUCCESS but before the batch item settled.
+          const isSameRunCheckpoint =
+            item.checkpoint?.content_processing_run_id === linkedRun.id;
+          const reservedEmbeddingCalls = isSameRunCheckpoint
+            ? this.readNumber(item.checkpoint?.reserved_embedding_calls)
+            : 0;
+          const reservedKeyContentCalls = isSameRunCheckpoint
+            ? this.readNumber(item.checkpoint?.reserved_key_content_calls)
+            : 0;
+          const recoveryRefundCalls =
+            reservedEmbeddingCalls > 0 || reservedKeyContentCalls > 0
+              ? await this.resolveReusedSuccessRefundCalls(linkedRun, {
+                  reservedEmbeddingCalls,
+                  reservedKeyContentCalls,
+                })
+              : 0;
+          const applyRecoveryUpdate = async (): Promise<void> => {
+            const settledConsumed = recoveryRefundCalls > 0
+              ? Math.max(
+                  0,
+                  this.readNumber(item.checkpoint?.consumed_provider_calls) - recoveryRefundCalls,
+                )
+              : undefined;
+            const settledCheckpoint = {
               ...item.checkpoint,
+              ...(settledConsumed !== undefined ? { consumed_provider_calls: settledConsumed } : {}),
+              reserved_provider_calls: 0,
+              reserved_embedding_calls: 0,
+              reserved_key_content_calls: 0,
               ...(completedStage ? { last_succeeded_stage: completedStage } : {}),
               last_content_processing_run_id: linkedRun.id,
               resumed_after_interruption_at: now,
-            },
-            updatedAt: now,
-          });
+            };
+            if (nextIndex >= item.requestedStages.length) {
+              await this.repository.updateContentProcessingBatchItem(item.id, {
+                status: 'SUCCEEDED',
+                nextStageIndex: nextIndex,
+                errorCode: null,
+                errorMessage: null,
+                blockerCode: null,
+                retryable: false,
+                checkpoint: settledCheckpoint,
+                finishedAt: now,
+                updatedAt: now,
+              });
+              return;
+            }
+            await this.repository.updateContentProcessingBatchItem(item.id, {
+              status: 'QUEUED',
+              nextStageIndex: nextIndex,
+              pipelineRunId: null,
+              errorCode: null,
+              errorMessage: null,
+              blockerCode: null,
+              checkpoint: settledCheckpoint,
+              updatedAt: now,
+            });
+          };
+          if (recoveryRefundCalls > 0) {
+            await this.withJobBudgetLock(jobId, applyRecoveryUpdate);
+          } else {
+            await applyRecoveryUpdate();
+          }
           continue;
         }
       }

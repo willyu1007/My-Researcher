@@ -1,16 +1,20 @@
-import { useState } from 'react';
 import type {
   PaperWorkspaceMaterialDiffResponse,
   PaperWorkspaceMaterialEntry,
   PaperWorkspaceProjection,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
+import { isDesktopClientAvailable } from './paper-workspace-api';
 
 export type RightPanelTab = 'progress' | 'experiment' | 'materials';
 
 export interface PaperWorkspaceRightPanelProps {
   open: boolean;
+  activeTab: RightPanelTab;
+  onChangeTab: (tab: RightPanelTab) => void;
   projection: PaperWorkspaceProjection | null;
   materials: PaperWorkspaceMaterialEntry[];
+  materialsLoaded: boolean;
+  loadingMaterials: boolean;
   selectedDiff: PaperWorkspaceMaterialDiffResponse | null;
   loadingDiff: boolean;
   onSelectMaterialPath: (relPath: string) => void;
@@ -20,15 +24,19 @@ export interface PaperWorkspaceRightPanelProps {
 
 export function PaperWorkspaceRightPanel({
   open,
+  activeTab,
+  onChangeTab,
   projection,
   materials,
+  materialsLoaded,
+  loadingMaterials,
   selectedDiff,
   loadingDiff,
   onSelectMaterialPath,
   onRefreshMaterials,
   onOpenExperimentFoundation,
 }: PaperWorkspaceRightPanelProps) {
-  const [activeTab, setActiveTab] = useState<RightPanelTab>('progress');
+  const desktopShellAvailable = isDesktopClientAvailable();
 
   if (!open) {
     return null;
@@ -42,7 +50,7 @@ export function PaperWorkspaceRightPanel({
           role="tab"
           aria-selected={activeTab === 'progress'}
           className={`pw-float-tab${activeTab === 'progress' ? ' active' : ''}`}
-          onClick={() => setActiveTab('progress')}
+          onClick={() => onChangeTab('progress')}
         >
           <span>进度</span>
         </button>
@@ -51,7 +59,7 @@ export function PaperWorkspaceRightPanel({
           role="tab"
           aria-selected={activeTab === 'experiment'}
           className={`pw-float-tab${activeTab === 'experiment' ? ' active' : ''}`}
-          onClick={() => setActiveTab('experiment')}
+          onClick={() => onChangeTab('experiment')}
         >
           <span>实验</span>
         </button>
@@ -61,12 +69,14 @@ export function PaperWorkspaceRightPanel({
           aria-selected={activeTab === 'materials'}
           className={`pw-float-tab${activeTab === 'materials' ? ' active' : ''}`}
           onClick={() => {
-            setActiveTab('materials');
-            onRefreshMaterials();
+            onChangeTab('materials');
+            if (materialsLoaded) {
+              onRefreshMaterials();
+            }
           }}
         >
           <span>材料</span>
-          <span className="pw-num">{materials.length}</span>
+          <span className="pw-num">{materialsLoaded ? materials.length : '—'}</span>
         </button>
       </div>
 
@@ -167,6 +177,8 @@ export function PaperWorkspaceRightPanel({
               <button
                 type="button"
                 className="pw-btn primary"
+                disabled={!desktopShellAvailable}
+                title={desktopShellAvailable ? undefined : '实验基础工作台仅在 Electron 桌面客户端中可用'}
                 onClick={onOpenExperimentFoundation}
               >
                 打开实验基础工作台
@@ -178,12 +190,19 @@ export function PaperWorkspaceRightPanel({
         {activeTab === 'materials' && (
           <div>
             <div className="pw-action-row">
-              <button type="button" className="pw-btn" onClick={onRefreshMaterials}>
-                刷新目录
+              <button
+                type="button"
+                className="pw-btn"
+                disabled={loadingMaterials}
+                onClick={onRefreshMaterials}
+              >
+                {loadingMaterials ? '正在扫描目录...' : '刷新目录'}
               </button>
             </div>
             <div className="pw-decision-section">
-              {materials.length === 0 ? (
+              {loadingMaterials && !materialsLoaded ? (
+                <div className="pw-decision-sub">正在扫描工作区目录材料...</div>
+              ) : materials.length === 0 ? (
                 <div className="pw-decision-sub">
                   工作区目录暂无材料文件。可在对话中让助手起草笔记或大纲（例如「起草 notes/outline.md」）。
                 </div>

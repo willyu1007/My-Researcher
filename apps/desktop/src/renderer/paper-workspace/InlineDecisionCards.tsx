@@ -475,37 +475,6 @@ export function InlineDecisionCards({
         });
     }
 
-    if (activeGate.gate_kind === 'n5_slice_selection') {
-      if (activeGate.option_set_options && activeGate.option_set_options.length > 0) {
-        setSliceOptions(
-          activeGate.option_set_options.map((opt) => ({
-            option_id: opt.option_id,
-            label: opt.label,
-            summary: opt.summary,
-          })),
-        );
-      } else if (activeGate.option_set_id) {
-        setSliceOptions([]);
-        void paperWorkspaceApi
-          .listResearchSliceOptions(activeGate.option_set_id)
-          .then((res) => {
-            if (!active) return;
-            setSliceOptions(
-              (res.items ?? []).map((opt) => ({
-                option_id: String(opt.research_slice_option_id ?? ''),
-                label: String(opt.option_key ?? opt.title ?? opt.research_slice_option_id ?? ''),
-                summary: String(opt.slice_statement ?? ''),
-              })),
-            );
-          })
-          .catch(() => {
-            if (active) setSliceOptions([]);
-          });
-      }
-    } else {
-      setSliceOptions([]);
-    }
-
     if (activeGate.gate_kind === 'promotion') {
       const gateCheckId = activeGate.promotion_gate_check_id ?? activeGate.checkpoint_id;
       if (gateCheckId) {
@@ -536,9 +505,56 @@ export function InlineDecisionCards({
     activeGate.intake_snapshot_id,
     activeGate.option_set_id,
     activeGate.promotion_gate_check_id,
-    activeGate.option_set_options,
     packetReloadNonce,
   ]);
+
+  // R35-P2-4: Synchronize N5 slice option display separately from the draft-reset effect so
+  // projection refreshes with a new option_set_options array reference never wipe the researcher's
+  // selected option, rationale, or stable retry nonce while the N5 gate identity is unchanged.
+  useEffect(() => {
+    let active = true;
+    if (activeGate.gate_kind !== 'n5_slice_selection') {
+      setSliceOptions([]);
+      return () => {
+        active = false;
+      };
+    }
+    if (activeGate.option_set_options && activeGate.option_set_options.length > 0) {
+      setSliceOptions(
+        activeGate.option_set_options.map((opt) => ({
+          option_id: opt.option_id,
+          label: opt.label,
+          summary: opt.summary,
+        })),
+      );
+      return () => {
+        active = false;
+      };
+    }
+    if (activeGate.option_set_id) {
+      setSliceOptions([]);
+      void paperWorkspaceApi
+        .listResearchSliceOptions(activeGate.option_set_id)
+        .then((res) => {
+          if (!active) return;
+          setSliceOptions(
+            (res.items ?? []).map((opt) => ({
+              option_id: String(opt.research_slice_option_id ?? ''),
+              label: String(opt.option_key ?? opt.title ?? opt.research_slice_option_id ?? ''),
+              summary: String(opt.slice_statement ?? ''),
+            })),
+          );
+        })
+        .catch(() => {
+          if (active) setSliceOptions([]);
+        });
+    } else {
+      setSliceOptions([]);
+    }
+    return () => {
+      active = false;
+    };
+  }, [activeGate.gate_kind, activeGate.option_set_id, activeGate.option_set_options]);
 
   // Evidence landscape missing coverage rows extracted from native packet_payload.policy_issues
   const missingCoverageRefs = useMemo(() => {

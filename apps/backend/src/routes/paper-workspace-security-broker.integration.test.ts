@@ -16048,4 +16048,158 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('Round-35 review fixes: enforces operator context access rules on canonical paths and refunds cached provider reservations during backfill recovery', async () => {
+    const root = await makeTempDir('t158-r35-');
+    const now = new Date().toISOString();
+    try {
+      // 1. R35-P2-1: In-root symlink directory aliases and uppercase forbidden segments cannot
+      // bypass context exclusion/allowlist rules in readGuardedOperatorContextFile.
+      const wsDir = path.join(root, 'ws-r35');
+      const repoDir = path.join(root, 'repo-r35');
+      await fs.mkdir(path.join(wsDir, '.git'), { recursive: true });
+      await fs.mkdir(path.join(wsDir, 'notes'), { recursive: true });
+      await fs.mkdir(path.join(wsDir, 'runtime'), { recursive: true });
+      await fs.writeFile(path.join(wsDir, '.git', 'config'), '[core]\nrepositoryformatversion = 0\n', 'utf8');
+      await fs.writeFile(path.join(wsDir, 'runtime', 'token.txt'), 'sensitive-runtime-token\n', 'utf8');
+      await fs.symlink(path.join(wsDir, '.git'), path.join(wsDir, 'notes', 'alias'));
+
+      await fs.mkdir(path.join(repoDir, 'docs'), { recursive: true });
+      await fs.mkdir(path.join(repoDir, 'scripts'), { recursive: true });
+      await fs.writeFile(path.join(repoDir, 'scripts', 'deploy.sh'), '#!/bin/sh\necho secret\n', 'utf8');
+      await fs.symlink(path.join(repoDir, 'scripts'), path.join(repoDir, 'docs', 'alias'));
+
+      const aliasWsRead = await readGuardedOperatorContextFile('paper_workspace', 'notes/alias/config', {
+        workspaceDir: wsDir,
+        productRepoRoot: repoDir,
+      });
+      assert.equal(aliasWsRead.ok, false, 'In-root symlink alias into .git must be rejected');
+
+      const aliasRepoRead = await readGuardedOperatorContextFile('product_repo', 'docs/alias/deploy.sh', {
+        workspaceDir: wsDir,
+        productRepoRoot: repoDir,
+      });
+      assert.equal(aliasRepoRead.ok, false, 'In-root symlink alias outside product_repo allowlist must be rejected');
+
+      const upperRuntimeRead = await readGuardedOperatorContextFile('paper_workspace', 'RUNTIME/token.txt', {
+        workspaceDir: wsDir,
+        productRepoRoot: repoDir,
+      });
+      assert.equal(upperRuntimeRead.ok, false, 'Case-varied forbidden segment RUNTIME/ must be rejected');
+
+      // 2. R35-P2-2: Recovery after crash between cached EMBEDDED run SUCCESS and batch item
+      // settlement must refund reserved_embedding_calls back to 0.
+      const recRepo = new InMemoryLiteratureRepository();
+      const recLitId = 'lit_r35_recovery_refund';
+      await recRepo.createLiterature({
+        id: recLitId,
+        title: 'Recovery Cached Refund Paper',
+        abstractText: 'Trusted abstract.',
+        keyContentDigest: 'Trusted digest.',
+        authors: ['Ada'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'recovery cached refund paper',
+        titleAuthorsYearHash: 'h_r35_rec_refund',
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      const cachedRunId = 'run_r35_cached_ok';
+      await recRepo.createPipelineRun({
+        id: cachedRunId,
+        literatureId: recLitId,
+        triggerSource: 'BACKFILL',
+        status: 'SUCCESS',
+        requestedStages: ['EMBEDDED'],
+        errorCode: null,
+        errorMessage: null,
+        createdAt: now,
+        startedAt: now,
+        finishedAt: now,
+        updatedAt: now,
+      });
+      await recRepo.createPipelineRunStep({
+        id: 'step_r35_cached_embed',
+        runId: cachedRunId,
+        stageCode: 'EMBEDDED',
+        status: 'SUCCEEDED',
+        inputRef: {},
+        outputRef: { reused_existing: true },
+        errorCode: null,
+        errorMessage: null,
+        startedAt: now,
+        finishedAt: now,
+      });
+      const recBf = new LiteratureBackfillService(
+        recRepo,
+        {} as unknown as LiteratureFlowService,
+        { pollIntervalMs: 5 },
+      );
+      const recJobId = 'job_r35_recovery_refund';
+      await recRepo.createContentProcessingBatchJob(
+        {
+          id: recJobId,
+          targetStage: 'EMBEDDED',
+          status: 'RUNNING',
+          workset: { literature_ids: [recLitId] },
+          options: { max_parallel_literature_runs: 1, provider_call_budget: 1 },
+          dryRunEstimate: { estimated_provider_calls: { extraction_calls: 0, embedding_calls: 1 } },
+          totals: { total: 1, queued: 0, running: 1, succeeded: 0, failed: 0, blocked: 0, canceled: 0 },
+          startedAt: now,
+          pausedAt: null,
+          canceledAt: null,
+          finishedAt: null,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        [
+          {
+            id: 'item_r35_recovery_refund',
+            jobId: recJobId,
+            literatureId: recLitId,
+            status: 'RUNNING',
+            requestedStages: ['EMBEDDED'],
+            nextStageIndex: 0,
+            attemptCount: 1,
+            pipelineRunId: cachedRunId,
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            retryable: true,
+            checkpoint: {
+              consumed_provider_calls: 1,
+              reserved_provider_calls: 1,
+              reserved_embedding_calls: 1,
+              reserved_key_content_calls: 0,
+              current_stage: 'EMBEDDED',
+              current_stage_index: 0,
+              content_processing_run_id: cachedRunId,
+            },
+            startedAt: now,
+            finishedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      );
+      await (recBf as unknown as { requeueInterruptedRunningItems: (id: string) => Promise<void> }).requeueInterruptedRunningItems(recJobId);
+      const recItemAfter = (await recRepo.listContentProcessingBatchItemsByJobId(recJobId))[0]!;
+      assert.equal(recItemAfter.status, 'SUCCEEDED');
+      assert.equal(recItemAfter.nextStageIndex, 1);
+      assert.equal(
+        recItemAfter.checkpoint?.consumed_provider_calls,
+        0,
+        'Recovery of a cached EMBEDDED run must refund reserved_embedding_calls back to 0',
+      );
+      assert.equal(recItemAfter.checkpoint?.reserved_embedding_calls, 0);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });

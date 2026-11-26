@@ -1282,7 +1282,10 @@ export function QuickAddLiteratureModal({
                 placeholder="本地 PDF 绝对路径"
                 disabled={!desktopWriteReady || submitting}
                 value={localPdfPath}
-                onChange={(e) => bindLocalPdf(e.target.value)}
+                onChange={(e) => {
+                  invalidatePendingFileIntake();
+                  bindLocalPdf(e.target.value);
+                }}
               />
               {window.desktopApi?.selectLocalPdf && (
                 <button
@@ -1316,6 +1319,7 @@ export function QuickAddLiteratureModal({
                     className="pw-btn"
                     disabled={submitting}
                     onClick={() => {
+                      invalidatePendingFileIntake();
                       clearLocalPdf();
                       setError(null);
                     }}

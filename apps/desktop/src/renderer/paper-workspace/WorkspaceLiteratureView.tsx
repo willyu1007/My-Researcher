@@ -389,7 +389,13 @@ export function WorkspaceLiteratureView({
           >
             ＋ 快速添加文献
           </button>
-          <button type="button" className="pw-btn" onClick={onOpenFullLegacyLiterature}>
+          <button
+            type="button"
+            className="pw-btn"
+            disabled={!desktopWriteReady}
+            title={desktopWriteReady ? undefined : '高级文献管理仅在 Electron 桌面客户端中可用'}
+            onClick={onOpenFullLegacyLiterature}
+          >
             高级文献管理
           </button>
         </div>

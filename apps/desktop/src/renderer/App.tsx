@@ -147,8 +147,12 @@ const initialTitleCardSubTabs: TitleCardSubTabState = {
 const WORKSPACE_SHELL_MODE_STORAGE_KEY = 'morethan.workspaceShellMode';
 type WorkspaceShellMode = 'paper_workspace' | 'legacy_modules';
 
+function isDesktopShellRuntime(): boolean {
+  return typeof window !== 'undefined' && Boolean(window.desktopApi);
+}
+
 function readStoredWorkspaceShellMode(): WorkspaceShellMode {
-  if (typeof window === 'undefined') return 'paper_workspace';
+  if (!isDesktopShellRuntime()) return 'paper_workspace';
   try {
     const raw = window.localStorage.getItem(WORKSPACE_SHELL_MODE_STORAGE_KEY);
     return raw === 'legacy_modules' ? 'legacy_modules' : 'paper_workspace';
@@ -158,6 +162,7 @@ function readStoredWorkspaceShellMode(): WorkspaceShellMode {
 }
 
 export function App({ initialThemeMode }: AppProps) {
+  const desktopShellAvailable = isDesktopShellRuntime();
   const [workspaceShellMode, setWorkspaceShellMode] = useState<WorkspaceShellMode>(() =>
     readStoredWorkspaceShellMode(),
   );
@@ -353,13 +358,13 @@ export function App({ initialThemeMode }: AppProps) {
   }, [themeMode, systemPrefersDark]);
 
   useEffect(() => {
-    if (typeof window === 'undefined') return;
+    if (!desktopShellAvailable) return;
     try {
       window.localStorage.setItem(WORKSPACE_SHELL_MODE_STORAGE_KEY, workspaceShellMode);
     } catch {
       // Ignore storage write failures
     }
-  }, [workspaceShellMode]);
+  }, [desktopShellAvailable, workspaceShellMode]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -1253,13 +1258,16 @@ export function App({ initialThemeMode }: AppProps) {
     onSubmitReleaseReview: governancePanelController.handleSubmitReleaseReview,
   };
 
-  if (workspaceShellMode === 'paper_workspace') {
+  // R35-P2-5: Browser preview stays strictly on the audited paper workspace surface; never switch
+  // into or persist unsupported legacy modules whose endpoints are excluded from the browser proxy.
+  if (!desktopShellAvailable || workspaceShellMode === 'paper_workspace') {
     return (
       <PaperWorkspaceShell
         platform={desktopPlatform}
         themeMode={themeMode}
         onChangeThemeMode={setThemeMode}
         onSwitchToLegacyShell={(initialTab) => {
+          if (!desktopShellAvailable) return;
           if (initialTab === 'literature') {
             setActiveModule('文献管理');
           } else if (initialTab === 'experiment_foundation') {

@@ -325,15 +325,28 @@ const ALLOWED_PRODUCT_REPO_ROOT_FILES = new Set([
   'package.json',
 ]);
 
+const CASE_INSENSITIVE_FS = process.platform === 'darwin' || process.platform === 'win32';
+const FORBIDDEN_CONTEXT_SEGMENTS_LOWER = new Set(
+  Array.from(FORBIDDEN_CONTEXT_SEGMENTS, (seg) => seg.toLowerCase()),
+);
+const ALLOWED_PRODUCT_REPO_ROOT_DIRS_LOWER = new Set(
+  Array.from(ALLOWED_PRODUCT_REPO_ROOT_DIRS, (dir) => dir.toLowerCase()),
+);
+const ALLOWED_PRODUCT_REPO_ROOT_FILES_LOWER = new Set(
+  Array.from(ALLOWED_PRODUCT_REPO_ROOT_FILES, (file) => file.toLowerCase()),
+);
+
 function isForbiddenContextRelPath(relPath: string): boolean {
   const segments = relPath.split('/').filter(Boolean);
   if (segments.length === 0) return true;
   for (const seg of segments) {
+    const lower = seg.toLowerCase();
     if (
       seg === '.'
       || seg === '..'
       || FORBIDDEN_CONTEXT_SEGMENTS.has(seg)
-      || seg.toLowerCase().includes('secret')
+      || FORBIDDEN_CONTEXT_SEGMENTS_LOWER.has(lower)
+      || lower.includes('secret')
     ) {
       return true;
     }
@@ -346,9 +359,15 @@ function isAllowedProductRepoRelPath(relPath: string): boolean {
   const segments = relPath.split('/').filter(Boolean);
   if (segments.length === 0) return false;
   if (segments.length === 1) {
-    return ALLOWED_PRODUCT_REPO_ROOT_FILES.has(segments[0]!);
+    const first = segments[0]!;
+    return CASE_INSENSITIVE_FS
+      ? ALLOWED_PRODUCT_REPO_ROOT_FILES_LOWER.has(first.toLowerCase())
+      : ALLOWED_PRODUCT_REPO_ROOT_FILES.has(first);
   }
-  return ALLOWED_PRODUCT_REPO_ROOT_DIRS.has(segments[0]!);
+  const first = segments[0]!;
+  return CASE_INSENSITIVE_FS
+    ? ALLOWED_PRODUCT_REPO_ROOT_DIRS_LOWER.has(first.toLowerCase())
+    : ALLOWED_PRODUCT_REPO_ROOT_DIRS.has(first);
 }
 
 async function listGuardedWorkspaceFiles(workspaceDir: string): Promise<string[]> {
@@ -407,23 +426,55 @@ export async function readGuardedOperatorContextFile(
     return { ok: false, reason: `Path "${rawRelPath}" escapes root boundary.` };
   }
   try {
-    // Reject symlink parent directories before guarded open
+    // Reject symlink parent directories before guarded open AND re-apply context access rules
+    // against the canonical relative path so in-root directory aliases cannot reach excluded subtrees.
     const realRoot = await fs.realpath(baseRoot).catch(() => baseRoot);
     const realParent = await fs.realpath(path.dirname(absPath));
     const parentRel = path.relative(realRoot, realParent);
     if (parentRel.startsWith('..') || path.isAbsolute(parentRel)) {
       return { ok: false, reason: `Path "${rawRelPath}" traverses symlink outside root boundary.` };
     }
+    const canonicalRelBeforeOpen = path
+      .relative(realRoot, path.join(realParent, path.basename(absPath)))
+      .split(path.sep)
+      .join('/');
+    if (
+      !canonicalRelBeforeOpen
+      || canonicalRelBeforeOpen.startsWith('..')
+      || isForbiddenContextRelPath(canonicalRelBeforeOpen)
+      || (scope === 'product_repo' && !isAllowedProductRepoRelPath(canonicalRelBeforeOpen))
+    ) {
+      return {
+        ok: false,
+        reason: `Canonical path "${canonicalRelBeforeOpen}" is outside the allowed read-only scope.`,
+      };
+    }
     // R33-P2-3: Bound guarded disk I/O and allocation under the shared lock directly at the
     // handle level rather than buffering unbounded files before truncating to 24 KiB.
     const readResult = await readUnprotectedFileWithIdentity(absPath, {
       maxBytes: GUARDED_CONTEXT_MAX_BYTES,
     });
+    const canonicalRelAfterOpen = path
+      .relative(realRoot, readResult.canonicalPath)
+      .split(path.sep)
+      .join('/');
+    if (
+      !canonicalRelAfterOpen
+      || canonicalRelAfterOpen.startsWith('..')
+      || path.isAbsolute(canonicalRelAfterOpen)
+      || isForbiddenContextRelPath(canonicalRelAfterOpen)
+      || (scope === 'product_repo' && !isAllowedProductRepoRelPath(canonicalRelAfterOpen))
+    ) {
+      return {
+        ok: false,
+        reason: `Canonical path "${canonicalRelAfterOpen}" is outside the allowed read-only scope.`,
+      };
+    }
     const truncated =
       readResult.size > GUARDED_CONTEXT_MAX_BYTES
       || readResult.content.byteLength > GUARDED_CONTEXT_MAX_BYTES;
     const text = readResult.content.subarray(0, GUARDED_CONTEXT_MAX_BYTES).toString('utf8');
-    return { ok: true, scope, rel_path: normalized, content: text, truncated };
+    return { ok: true, scope, rel_path: canonicalRelAfterOpen, content: text, truncated };
   } catch (err) {
     if (err instanceof N7ProtectedAccessError) {
       return { ok: false, reason: `Access denied by N7 guard (${err.code}).` };

@@ -442,6 +442,8 @@ export function PaperWorkspaceSidebar({
                 type="button"
                 role="menuitem"
                 className="pw-menu-item"
+                disabled={readOnlyBrowserMode}
+                title={readOnlyBrowserMode ? '实验底座仅在 Electron 桌面客户端中可用' : undefined}
                 onClick={() => {
                   setUserMenuOpen(false);
                   onOpenExperimentFoundation();
@@ -454,6 +456,8 @@ export function PaperWorkspaceSidebar({
                 type="button"
                 role="menuitem"
                 className="pw-menu-item"
+                disabled={readOnlyBrowserMode}
+                title={readOnlyBrowserMode ? '经典模块页仅在 Electron 桌面客户端中可用' : undefined}
                 onClick={() => {
                   setUserMenuOpen(false);
                   onSwitchToLegacyShell();
