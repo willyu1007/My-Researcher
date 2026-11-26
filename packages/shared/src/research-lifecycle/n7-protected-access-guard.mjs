@@ -75,18 +75,26 @@ export function normalizeCanonicalPath(inputPath) {
   }
 }
 
-export function pathsOverlap(pathA, pathB) {
-  const rawA = normalizeCanonicalPath(pathA).replace(/[\\/]+$/, '') || path.parse(pathA).root;
-  const rawB = normalizeCanonicalPath(pathB).replace(/[\\/]+$/, '') || path.parse(pathB).root;
-  const isCaseInsensitiveHost = process.platform === 'darwin' || process.platform === 'win32';
-  const normA = isCaseInsensitiveHost ? rawA.toLowerCase() : rawA;
-  const normB = isCaseInsensitiveHost ? rawB.toLowerCase() : rawB;
+function normalizeForOverlapComparison(canonicalPath) {
+  const trimmed = canonicalPath.replace(/[\\/]+$/, '') || path.parse(canonicalPath).root;
+  return process.platform === 'darwin' || process.platform === 'win32'
+    ? trimmed.toLowerCase()
+    : trimmed;
+}
+
+function pathsOverlapNormalized(normA, normB) {
   if (normA === normB) return true;
   const relA = path.relative(normA, normB);
   if (relA.length > 0 && !relA.startsWith('..') && !path.isAbsolute(relA)) return true;
   const relB = path.relative(normB, normA);
   if (relB.length > 0 && !relB.startsWith('..') && !path.isAbsolute(relB)) return true;
   return false;
+}
+
+export function pathsOverlap(pathA, pathB) {
+  const normA = normalizeForOverlapComparison(normalizeCanonicalPath(pathA));
+  const normB = normalizeForOverlapComparison(normalizeCanonicalPath(pathB));
+  return pathsOverlapNormalized(normA, normB);
 }
 
 export function formatFileId(statObj) {
@@ -274,8 +282,6 @@ export function loadN7ProtectedIdentitiesSync(options = {}) {
     }
     for (const entry of reservations.entries) {
       if (entry && entry.kind === 'n7_protected' && typeof entry.canonicalPath === 'string') {
-        const canonicalEntryPath = normalizeCanonicalPath(entry.canonicalPath);
-        paths.add(canonicalEntryPath);
         if (typeof entry.fileId === 'string' && entry.fileId.length > 0) {
           fileIds.add(entry.fileId);
         }
@@ -286,16 +292,18 @@ export function loadN7ProtectedIdentitiesSync(options = {}) {
             }
           }
         }
-        // R32-P1-1: Also capture the live inode of every shared-registry protected file (including
-        // active N7 journals and sibling identity files from other processes) in case the file was
-        // created or rotated after initial registration.
+        // R32-P1-1: Probe lstatSync first so non-existent historical paths skip multi-level
+        // realpath parent walk-ups, while live files still canonicalize and capture current inode.
+        const storedPath = path.resolve(entry.canonicalPath);
         try {
-          const st = lstatSync(canonicalEntryPath, { bigint: true });
+          const st = lstatSync(storedPath, { bigint: true });
+          const canonicalEntryPath = normalizeCanonicalPath(storedPath);
+          paths.add(canonicalEntryPath);
           if (st.isFile()) {
             fileIds.add(formatFileId(st));
           }
         } catch {
-          // File may not exist on disk yet
+          paths.add(storedPath);
         }
       }
     }
@@ -1453,8 +1461,14 @@ export function readUnprotectedFileWithIdentitySync(filePath, options = {}) {
     canonicalPath = resolved;
   }
 
+  const normCanonical = normalizeForOverlapComparison(canonicalPath);
+  const normResolved = normalizeForOverlapComparison(resolved);
   for (const protectedPath of paths) {
-    if (pathsOverlap(canonicalPath, protectedPath) || pathsOverlap(resolved, protectedPath)) {
+    const normProtected = normalizeForOverlapComparison(protectedPath);
+    if (
+      pathsOverlapNormalized(normCanonical, normProtected)
+      || pathsOverlapNormalized(normResolved, normProtected)
+    ) {
       throw new N7ProtectedAccessError(
         'N7_PROTECTED_PATH_ACCESS_DENIED',
         `Read denied: "${canonicalPath}" matches N7 protected path.`,
@@ -1525,8 +1539,14 @@ async function readUnprotectedFileWithIdentityUnlocked(filePath, options = {}) {
     canonicalPath = resolved;
   }
 
+  const normCanonical = normalizeForOverlapComparison(canonicalPath);
+  const normResolved = normalizeForOverlapComparison(resolved);
   for (const protectedPath of paths) {
-    if (pathsOverlap(canonicalPath, protectedPath) || pathsOverlap(resolved, protectedPath)) {
+    const normProtected = normalizeForOverlapComparison(protectedPath);
+    if (
+      pathsOverlapNormalized(normCanonical, normProtected)
+      || pathsOverlapNormalized(normResolved, normProtected)
+    ) {
       throw new N7ProtectedAccessError(
         'N7_PROTECTED_PATH_ACCESS_DENIED',
         `Read denied: "${canonicalPath}" matches N7 protected path.`,
@@ -1559,24 +1579,37 @@ async function readUnprotectedFileWithIdentityUnlocked(filePath, options = {}) {
       );
     }
     const fileId = formatFileId(st);
-    // Re-load identities after open+fstat so any concurrent N7 target reservation
-    // that landed between initial path check and open() is still blocked fail-closed.
-    const postOpen = loadN7ProtectedIdentitiesSync(options);
-    for (const protectedPath of postOpen.paths) {
-      if (pathsOverlap(canonicalPath, protectedPath) || pathsOverlap(resolved, protectedPath)) {
-        throw new N7ProtectedAccessError(
-          'N7_PROTECTED_PATH_ACCESS_DENIED',
-          `Read denied: "${canonicalPath}" became N7-protected during read.`,
-          { target_path: canonicalPath },
-        );
-      }
-    }
-    if (fileIds.has(fileId) || postOpen.fileIds.has(fileId)) {
+    if (fileIds.has(fileId)) {
       throw new N7ProtectedAccessError(
         'N7_PROTECTED_PATH_ACCESS_DENIED',
         `Read denied: inode "${fileId}" of "${resolved}" aliases an N7 protected file.`,
         { target_path: canonicalPath, file_id: fileId },
       );
+    }
+    // Re-load identities after open+fstat only when called without the shared/journal locks held;
+    // when _locksHeld is true, no concurrent writer can mutate path-reservations.json or the journal.
+    if (!options._locksHeld) {
+      const postOpen = loadN7ProtectedIdentitiesSync(options);
+      for (const protectedPath of postOpen.paths) {
+        const normProtected = normalizeForOverlapComparison(protectedPath);
+        if (
+          pathsOverlapNormalized(normCanonical, normProtected)
+          || pathsOverlapNormalized(normResolved, normProtected)
+        ) {
+          throw new N7ProtectedAccessError(
+            'N7_PROTECTED_PATH_ACCESS_DENIED',
+            `Read denied: "${canonicalPath}" became N7-protected during read.`,
+            { target_path: canonicalPath },
+          );
+        }
+      }
+      if (postOpen.fileIds.has(fileId)) {
+        throw new N7ProtectedAccessError(
+          'N7_PROTECTED_PATH_ACCESS_DENIED',
+          `Read denied: inode "${fileId}" of "${resolved}" aliases an N7 protected file.`,
+          { target_path: canonicalPath, file_id: fileId },
+        );
+      }
     }
     const fileSize = Number(st.size);
     const hasMaxBytes =
@@ -1603,15 +1636,18 @@ export async function readUnprotectedFileWithIdentity(filePath, options = {}) {
   const sharedLockPath = path.join(runtimeDir, 'path-reservations.lock');
   const journalPath = resolveN7JournalPath(options);
   const journalLockPath = journalPath ? `${resolveN7IdentityRegistryPath(journalPath)}.lock` : null;
+  const lockOpts = typeof options.lockTimeoutMs === 'number' ? { timeoutMs: options.lockTimeoutMs } : undefined;
+  const lockedReadOptions = { ...options, _locksHeld: true };
 
   return withOsFileLock(sharedLockPath, async () => {
     if (journalLockPath && journalLockPath !== sharedLockPath) {
       return withOsFileLock(journalLockPath, () =>
-        readUnprotectedFileWithIdentityUnlocked(filePath, options),
+        readUnprotectedFileWithIdentityUnlocked(filePath, lockedReadOptions),
+        lockOpts,
       );
     }
-    return readUnprotectedFileWithIdentityUnlocked(filePath, options);
-  });
+    return readUnprotectedFileWithIdentityUnlocked(filePath, lockedReadOptions);
+  }, lockOpts);
 }
 
 export async function readUnprotectedFile(filePath, options = {}) {

@@ -228,7 +228,7 @@ function resolvePlatformEsbuildBinaryPath(requireFromScript) {
 async function main() {
   const options = parseArgs(process.argv);
   const runtimeDir = resolveRuntimeDir({ repoRoot });
-  const guardOptions = { repoRoot, runtimeDir };
+  const guardOptions = { repoRoot, runtimeDir, lockTimeoutMs: 30_000 };
   const buildInputIdentities = new Map();
 
   // Fail-closed: runtime dir must never be inside repoRoot or outRoot
