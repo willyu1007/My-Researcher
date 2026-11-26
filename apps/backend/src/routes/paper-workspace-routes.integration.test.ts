@@ -777,4 +777,122 @@ describe('Paper Workspace Slice 3.1 — loopback, mixed-store, D12 status, 52-le
       await app.close();
     }
   });
+
+  it('Phase 5: losslessly adopts sibling direct PaperProjects sharing one TitleCard via POST /paper-workspaces/adopt', async () => {
+    const rootDir = await makeTempDir('t158-phase5-adopt-');
+    const app = buildApp({
+      backgroundWorkEnabled: false,
+      runtimeDir: path.join(rootDir, 'runtime'),
+    });
+    try {
+      const control = getBackendAppControl(app);
+      assert.ok(control);
+      const token = control.privilegedAuth.getToken();
+
+      // Seed one TitleCard and two direct PaperProjects sharing it
+      const tcRes = await app.inject({
+        method: 'POST',
+        url: '/title-cards',
+        payload: {
+          working_title: '共享选题卡的多论文直建项目',
+          brief: '验证存量库多直建论文无损纳管',
+        },
+      });
+      assert.equal(tcRes.statusCode, 201, tcRes.body);
+      const titleCardId = (tcRes.json() as { title_card_id: string }).title_card_id;
+
+      const paper1Res = await app.inject({
+        method: 'POST',
+        url: '/paper-projects',
+        payload: {
+          title_card_id: titleCardId,
+          title: '直建论文 A（方法主线）',
+          created_by: 'human',
+          initial_context: { literature_evidence_ids: ['lit_phase5_1'] },
+        },
+      });
+      assert.equal(paper1Res.statusCode, 201, paper1Res.body);
+      const paper1Json = paper1Res.json() as { id?: string; paper_id?: string };
+      const paper1Id = paper1Json.id ?? paper1Json.paper_id ?? '';
+      assert.ok(paper1Id);
+
+      const paper2Res = await app.inject({
+        method: 'POST',
+        url: '/paper-projects',
+        payload: {
+          title_card_id: titleCardId,
+          title: '直建论文 B（对照延伸）',
+          created_by: 'human',
+          initial_context: { literature_evidence_ids: ['lit_phase5_2'] },
+        },
+      });
+      assert.equal(paper2Res.statusCode, 201, paper2Res.body);
+      const paper2Json = paper2Res.json() as { id?: string; paper_id?: string };
+      const paper2Id = paper2Json.id ?? paper2Json.paper_id ?? '';
+      assert.ok(paper2Id);
+
+      // Adopt TitleCard itself + both sibling PaperProjects without collision
+      const adoptTc = await app.inject({
+        method: 'POST',
+        url: '/paper-workspaces/adopt',
+        headers: { 'x-desktop-privileged-token': token },
+        payload: {
+          title_card_id: titleCardId,
+          workspace_dir: path.join(rootDir, 'ws-tc'),
+        },
+      });
+      assert.equal(adoptTc.statusCode, 201, adoptTc.body);
+      const wsTc = adoptTc.json() as { workspace: { id: string; lineage_kind: string }; adopted_existing: boolean };
+      assert.equal(wsTc.adopted_existing, false);
+
+      const adoptP1 = await app.inject({
+        method: 'POST',
+        url: '/paper-workspaces/adopt',
+        headers: { 'x-desktop-privileged-token': token },
+        payload: {
+          title_card_id: titleCardId,
+          paper_project_id: paper1Id,
+          workspace_dir: path.join(rootDir, 'ws-p1'),
+        },
+      });
+      assert.equal(adoptP1.statusCode, 201, adoptP1.body);
+      const wsP1 = adoptP1.json() as { workspace: { id: string; paper_project_id: string }; adopted_existing: boolean };
+      assert.equal(wsP1.adopted_existing, false);
+      assert.equal(wsP1.workspace.paper_project_id, paper1Id);
+
+      const adoptP2 = await app.inject({
+        method: 'POST',
+        url: '/paper-workspaces/adopt',
+        headers: { 'x-desktop-privileged-token': token },
+        payload: {
+          title_card_id: titleCardId,
+          paper_project_id: paper2Id,
+          workspace_dir: path.join(rootDir, 'ws-p2'),
+        },
+      });
+      assert.equal(adoptP2.statusCode, 201, adoptP2.body);
+      const wsP2 = adoptP2.json() as { workspace: { id: string; paper_project_id: string }; adopted_existing: boolean };
+      assert.equal(wsP2.adopted_existing, false);
+      assert.equal(wsP2.workspace.paper_project_id, paper2Id);
+
+      assert.notEqual(wsTc.workspace.id, wsP1.workspace.id);
+      assert.notEqual(wsP1.workspace.id, wsP2.workspace.id);
+
+      // Idempotent re-adoption returns existing workspace without creating duplicates
+      const reAdoptP1 = await app.inject({
+        method: 'POST',
+        url: '/paper-workspaces/adopt',
+        headers: { 'x-desktop-privileged-token': token },
+        payload: {
+          paper_project_id: paper1Id,
+          workspace_dir: path.join(rootDir, 'ws-p1-ignored'),
+        },
+      });
+      assert.equal(reAdoptP1.statusCode, 200, reAdoptP1.body);
+      assert.equal(reAdoptP1.json().adopted_existing, true);
+      assert.equal(reAdoptP1.json().workspace.id, wsP1.workspace.id);
+    } finally {
+      await app.close();
+    }
+  });
 });

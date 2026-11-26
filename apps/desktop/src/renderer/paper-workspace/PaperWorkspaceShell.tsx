@@ -104,7 +104,7 @@ export interface PaperWorkspaceShellProps {
   platform: NodeJS.Platform;
   themeMode: ThemeMode;
   onChangeThemeMode: (mode: ThemeMode) => void;
-  onSwitchToLegacyShell: (initialTab?: 'literature' | 'experiment_foundation') => void;
+  onOpenTool: (tool: 'literature_advanced' | 'experiment_foundation') => void;
   draftStore?: PaperWorkspaceDraftStore;
   onDraftStoreChange?: Dispatch<SetStateAction<PaperWorkspaceDraftStore>>;
 }
@@ -129,7 +129,7 @@ export function PaperWorkspaceShell({
   platform,
   themeMode,
   onChangeThemeMode,
-  onSwitchToLegacyShell,
+  onOpenTool,
   draftStore: externalDraftStore,
   onDraftStoreChange,
 }: PaperWorkspaceShellProps) {
@@ -1271,8 +1271,7 @@ export function PaperWorkspaceShell({
           if (!desktopWriteReady) return;
           setActiveSurface('settings');
         }}
-        onOpenExperimentFoundation={() => onSwitchToLegacyShell('experiment_foundation')}
-        onSwitchToLegacyShell={() => onSwitchToLegacyShell()}
+        onOpenExperimentFoundation={() => onOpenTool('experiment_foundation')}
         onRequestRename={(item) => setRenameTarget(item)}
         onParkWorkspace={async (item) => {
           await paperWorkspaceApi.updateWorkspace(item.workspace.id, { shelf_status: 'parked' });
@@ -1413,7 +1412,7 @@ export function PaperWorkspaceShell({
             activeWorkspace={activeWorkspace}
             refreshSignal={litRefreshSignal}
             onOpenQuickAdd={() => setQuickAddLitOpen(true)}
-            onOpenFullLegacyLiterature={() => onSwitchToLegacyShell('literature')}
+            onOpenAdvancedLiterature={() => onOpenTool('literature_advanced')}
           />
         ) : activeSurface === 'settings' ? (
           <div className="pw-settings-view pw-scroll">
@@ -1594,7 +1593,7 @@ export function PaperWorkspaceShell({
                           await refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
                           await refreshWorkspaceList();
                         }}
-                        onOpenExperimentFoundation={() => onSwitchToLegacyShell('experiment_foundation')}
+                        onOpenExperimentFoundation={() => onOpenTool('experiment_foundation')}
                       />
                     </>
                   )}
@@ -1925,7 +1924,7 @@ export function PaperWorkspaceShell({
               loadingDiff={loadingDiff}
               onSelectMaterialPath={(relPath) => void handleSelectMaterial(relPath)}
               onRefreshMaterials={() => void refreshWorkspaceMaterials(selectedWorkspaceId)}
-              onOpenExperimentFoundation={() => onSwitchToLegacyShell('experiment_foundation')}
+              onOpenExperimentFoundation={() => onOpenTool('experiment_foundation')}
             />
           </div>
         )}

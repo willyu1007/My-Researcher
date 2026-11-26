@@ -10,7 +10,7 @@ export interface WorkspaceLiteratureViewProps {
   activeWorkspace: PaperWorkspaceRecord | null;
   refreshSignal: number;
   onOpenQuickAdd: () => void;
-  onOpenFullLegacyLiterature: () => void;
+  onOpenAdvancedLiterature: () => void;
 }
 
 const GLOBAL_CATALOG_PAGE_SIZE = 50;
@@ -19,7 +19,7 @@ export function WorkspaceLiteratureView({
   activeWorkspace,
   refreshSignal,
   onOpenQuickAdd,
-  onOpenFullLegacyLiterature,
+  onOpenAdvancedLiterature,
 }: WorkspaceLiteratureViewProps) {
   const desktopWriteReady = isDesktopClientAvailable();
   const [scope, setScope] = useState<'paper' | 'global'>(
@@ -408,7 +408,7 @@ export function WorkspaceLiteratureView({
             className="pw-btn"
             disabled={!desktopWriteReady}
             title={desktopWriteReady ? undefined : '高级文献管理仅在 Electron 桌面客户端中可用'}
-            onClick={onOpenFullLegacyLiterature}
+            onClick={onOpenAdvancedLiterature}
           >
             高级文献管理
           </button>

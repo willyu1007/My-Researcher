@@ -24,7 +24,6 @@ export interface PaperWorkspaceSidebarProps {
   onOpenQuickAddLiterature: () => void;
   onOpenSettings: () => void;
   onOpenExperimentFoundation: () => void;
-  onSwitchToLegacyShell: () => void;
   // D12 status actions
   onRequestRename: (item: PaperWorkspaceListItem) => void;
   onParkWorkspace: (item: PaperWorkspaceListItem) => void;
@@ -54,7 +53,6 @@ export function PaperWorkspaceSidebar({
   onOpenQuickAddLiterature,
   onOpenSettings,
   onOpenExperimentFoundation,
-  onSwitchToLegacyShell,
   onRequestRename,
   onParkWorkspace,
   onReactivateWorkspace,
@@ -465,20 +463,6 @@ export function PaperWorkspaceSidebar({
                 }}
               >
                 <span>实验底座</span>
-              </button>
-              <div className="pw-menu-divider" />
-              <button
-                type="button"
-                role="menuitem"
-                className="pw-menu-item"
-                disabled={readOnlyBrowserMode}
-                title={readOnlyBrowserMode ? '经典模块页仅在 Electron 桌面客户端中可用' : undefined}
-                onClick={() => {
-                  setUserMenuOpen(false);
-                  onSwitchToLegacyShell();
-                }}
-              >
-                <span>切换到经典模块页</span>
               </button>
             </div>
           </>

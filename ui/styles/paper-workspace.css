@@ -1280,11 +1280,84 @@
   min-height: 0;
 }
 
-.pw-legacy-return-bar {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 120;
+/* Retained specialized tool surface wrapper (Experiment Foundation / Advanced Literature) */
+.pw-tool-shell {
+  height: 100vh;
+  width: 100vw;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--pw-bg);
+  color: var(--pw-text);
+  font-family: var(--ui-typography-font_family-sans);
+}
+
+.pw-tool-header {
+  min-height: 46px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--pw-border-subtle);
+  background: var(--pw-bg);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+  -webkit-app-region: drag;
+}
+
+.pw-tool-shell.mac .pw-tool-header {
+  padding-left: 84px;
+}
+
+.pw-tool-header button,
+.pw-tool-header input,
+.pw-tool-header select {
+  -webkit-app-region: no-drag;
+}
+
+.pw-tool-header-left {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.pw-tool-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--pw-text);
+  white-space: nowrap;
+}
+
+.pw-tool-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 24px 32px;
+  background: var(--ui-color-bg);
+}
+
+.module-dashboard {
+  min-height: 0;
+  padding-top: var(--ui-space-2);
+}
+
+.dashboard-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--ui-space-2) 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--ui-color-border) 56%, transparent 44%);
+  background: color-mix(in srgb, var(--ui-color-bg) 88%, transparent 12%);
+  -webkit-backdrop-filter: saturate(116%) blur(8px);
+  backdrop-filter: saturate(116%) blur(8px);
+}
+
+.dashboard-subpanel {
+  padding: var(--ui-space-3) 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--ui-color-border) 52%, transparent 48%);
 }
 
 /* Literature view inside Paper Workspace */

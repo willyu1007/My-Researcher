@@ -1,0 +1,7 @@
+/* Maintained feature styles for the retained Advanced Literature Management tool.
+ * Imported exclusively through ui/styles/ui.css.
+ */
+@import './literature-base.css';
+@import './literature-auto-import.css';
+@import './literature-manual-import.css';
+@import './literature-overview.css';

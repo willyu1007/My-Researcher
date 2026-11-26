@@ -3,7 +3,7 @@
 
 @import "./tokens.css";
 @import "./contract.css";
-@import "./desktop-runtime/index.css" layer(feature);
+@import "./literature-tools/index.css" layer(feature);
 @import "./paper-workspace.css" layer(feature);
 
 @layer reset {
