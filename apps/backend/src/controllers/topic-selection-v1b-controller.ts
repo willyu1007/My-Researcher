@@ -262,7 +262,24 @@ export class TopicSelectionV1bController {
     reply: FastifyReply,
   ) => {
     try {
-      const workflowRunId = request.body.workflow_run_id ?? undefined;
+      const explicitWorkflowRunId =
+        typeof request.body.workflow_run_id === 'string' && request.body.workflow_run_id.trim().length > 0
+          ? request.body.workflow_run_id.trim()
+          : undefined;
+      let workflowRunId = explicitWorkflowRunId;
+      if (!workflowRunId) {
+        const optionSet = await this.researchSlice.findOptionSetById(request.params.optionSetId);
+        if (optionSet) {
+          workflowRunId = await this.resolveImplicitHumanWorkflowRunId({
+            title_card_id: optionSet.title_card_id,
+            preferred_workflow_run_id: optionSet.workflow_run_id,
+            human_node_id: 'topic-selection.v1b.select-research-slice.v1',
+            upstream_node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+            route_target_ref_id: request.params.optionSetId,
+            route_target_label: 'research_slice_option_set_id',
+          });
+        }
+      }
       const service = new V1bSliceHumanSelectionService(this.workflowHarness, this.researchSlice);
       const invoke = async () => {
         if (workflowRunId) {
@@ -310,7 +327,24 @@ export class TopicSelectionV1bController {
     reply: FastifyReply,
   ) => {
     try {
-      const workflowRunId = request.body.workflow_run_id ?? undefined;
+      const explicitWorkflowRunId =
+        typeof request.body.workflow_run_id === 'string' && request.body.workflow_run_id.trim().length > 0
+          ? request.body.workflow_run_id.trim()
+          : undefined;
+      let workflowRunId = explicitWorkflowRunId;
+      if (!workflowRunId) {
+        const snapshot = await this.workflowHarness.findIntakeSnapshotById(request.params.intakeSnapshotId);
+        if (snapshot) {
+          workflowRunId = await this.resolveImplicitHumanWorkflowRunId({
+            title_card_id: snapshot.title_card_id,
+            preferred_workflow_run_id: snapshot.workflow_run_id,
+            human_node_id: 'topic-selection.v1b.record-research-constraint-profile.v1',
+            upstream_node_id: 'topic-selection.v1b.create-intake-snapshot.v1',
+            route_target_ref_id: request.params.intakeSnapshotId,
+            route_target_label: 'intake_snapshot_id',
+          });
+        }
+      }
       const service = new V1bConstraintProfileHumanService(this.workflowHarness);
       const invoke = async () => {
         if (workflowRunId) {
@@ -337,6 +371,96 @@ export class TopicSelectionV1bController {
       return handleError(reply, error);
     }
   };
+
+  /**
+   * R38-P1-1: When a legacy UI submits N2 or N5 without an explicit workflow_run_id, resolve the
+   * waiting coordinator workflow run owning the target intake snapshot or slice option set so the
+   * decision acquires the per-run lock and advances that run instead of minting an orphaned run.
+   * Rejects ambiguous waiting matches or already-advanced owner runs with 409 VERSION_CONFLICT.
+   */
+  private async resolveImplicitHumanWorkflowRunId(input: {
+    title_card_id: string;
+    preferred_workflow_run_id: string | null | undefined;
+    human_node_id: string;
+    upstream_node_id: string;
+    route_target_ref_id: string;
+    route_target_label: string;
+  }): Promise<string | undefined> {
+    const candidateRunIds = new Set<string>();
+    if (
+      typeof input.preferred_workflow_run_id === 'string'
+      && input.preferred_workflow_run_id.trim().length > 0
+    ) {
+      candidateRunIds.add(input.preferred_workflow_run_id.trim());
+    }
+    const [intakeSnapshots, optionSets] = await Promise.all([
+      this.workflowHarness.listIntakeSnapshotsByTitleCardId(input.title_card_id).catch(() => []),
+      this.researchSlice.listOptionSetsByTitleCardId(input.title_card_id).catch(() => []),
+    ]);
+    for (const snap of intakeSnapshots) {
+      if (typeof snap.workflow_run_id === 'string' && snap.workflow_run_id.trim().length > 0) {
+        candidateRunIds.add(snap.workflow_run_id.trim());
+      }
+    }
+    for (const set of optionSets) {
+      if (typeof set.workflow_run_id === 'string' && set.workflow_run_id.trim().length > 0) {
+        candidateRunIds.add(set.workflow_run_id.trim());
+      }
+    }
+
+    const waitingMatches: string[] = [];
+    const nonWaitingOwners: Array<{ runId: string; reason: string }> = [];
+    const preferredRunId =
+      typeof input.preferred_workflow_run_id === 'string' && input.preferred_workflow_run_id.trim().length > 0
+        ? input.preferred_workflow_run_id.trim()
+        : null;
+    for (const runId of candidateRunIds) {
+      const state = await this.runCoordinator.getRunState(runId);
+      if (!state.nodes.some((node) => node.latest)) {
+        continue;
+      }
+      const upstreamAuthority = state.nodes.find((node) => node.node_id === input.upstream_node_id)
+        ?.latest_admitted?.authority_ref;
+      const isPreferredRun = preferredRunId !== null && runId === preferredRunId;
+      const ownsCurrentTarget =
+        upstreamAuthority?.ref_id === input.route_target_ref_id
+        || (!upstreamAuthority?.ref_id && isPreferredRun);
+      if (ownsCurrentTarget) {
+        if (state.next_node_id === input.human_node_id) {
+          waitingMatches.push(runId);
+        } else {
+          nonWaitingOwners.push({ runId, reason: `next: ${state.next_node_id ?? 'none'}` });
+        }
+      } else if (isPreferredRun) {
+        nonWaitingOwners.push({
+          runId,
+          reason: `superseded by ${upstreamAuthority?.ref_id ?? 'newer frontier'}`,
+        });
+      }
+    }
+
+    if (waitingMatches.length > 1) {
+      throw new AppError(
+        409,
+        'VERSION_CONFLICT',
+        `Multiple workflow runs (${waitingMatches.join(', ')}) are awaiting ${input.human_node_id} for ${input.route_target_label} ${input.route_target_ref_id}; supply workflow_run_id explicitly.`,
+      );
+    }
+    if (waitingMatches.length === 1) {
+      return waitingMatches[0];
+    }
+    if (nonWaitingOwners.length > 0) {
+      const summary = nonWaitingOwners
+        .map((entry) => `${entry.runId} (${entry.reason})`)
+        .join(', ');
+      throw new AppError(
+        409,
+        'VERSION_CONFLICT',
+        `${input.route_target_label} ${input.route_target_ref_id} belongs to workflow run(s) not awaiting ${input.human_node_id}: ${summary}.`,
+      );
+    }
+    return undefined;
+  }
 
   /**
    * A caller-supplied workflow_run_id binds a human decision into that run's timeline —

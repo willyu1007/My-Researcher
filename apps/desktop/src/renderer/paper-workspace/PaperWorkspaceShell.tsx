@@ -161,6 +161,8 @@ export function PaperWorkspaceShell({
   >({});
   const activeSubmissionByThreadRef = useRef<Record<string, string>>({});
   const activeRunIdByThreadRef = useRef<Record<string, string>>({});
+  const snapshotRef = useRef<PaperWorkspaceThreadSnapshot | null>(null);
+  snapshotRef.current = snapshot;
   const lastAppliedSeqRef = useRef(0);
 
   // R37-P2-2: Keep rendered state synchronized with SSE-observed active runs so turns admitted
@@ -312,7 +314,6 @@ export function PaperWorkspaceShell({
       }
       const requestGen = ++fetchGenerationRef.current;
       const startedPrefSeq = threadPrefSeqRef.current;
-      const seqAtRequestStart = lastAppliedSeqRef.current;
       const isCurrentTarget = () =>
         requestGen === fetchGenerationRef.current
         && selectedWorkspaceIdRef.current === wsId
@@ -345,8 +346,20 @@ export function PaperWorkspaceShell({
         }
         setProjection(proj);
         if (snap) {
-          setSnapshot(snap);
-          lastAppliedSeqRef.current = snap.snapshot_seq;
+          // R38-P2-2: Compare against the live SSE cursor BEFORE updating it. If SSE delivered
+          // newer events (e.g. turn_started / trace_step / assistant_delta) after the server read
+          // this snapshot, preserve live overlays and active-run Stop state instead of clearing them.
+          const prevAppliedSeq = lastAppliedSeqRef.current;
+          const currentSnap = snapshotRef.current;
+          const sameThreadLoaded =
+            currentSnap?.workspace.id === snap.workspace.id
+            && currentSnap?.thread.id === snap.thread.id;
+          const snapshotBehindLiveSse = sameThreadLoaded && prevAppliedSeq > snap.snapshot_seq;
+          lastAppliedSeqRef.current = Math.max(prevAppliedSeq, snap.snapshot_seq);
+          if (!sameThreadLoaded || snap.snapshot_seq > (currentSnap?.snapshot_seq ?? -1)) {
+            setSnapshot(snap);
+            snapshotRef.current = snap;
+          }
           const snapshotDraftKey = `${snap.workspace.id}:${snap.thread.id}`;
           // R23-P1-3 & R24-P1-2: Preserve any explicit local mode/provider choice that is still
           // pending, failed to save, OR was changed/acknowledged AFTER this snapshot fetch began
@@ -364,26 +377,28 @@ export function PaperWorkspaceShell({
             setAutonomyMode(desktopWriteReady ? snap.thread.autonomy_mode : 'discuss_only');
           }
           const runIsActive = snap.active_run?.run_status === 'running';
-          const newerSseArrivedInFlight =
-            lastAppliedSeqRef.current > Math.max(seqAtRequestStart, snap.snapshot_seq);
-          if (runIsActive) {
-            setObservedActiveRun(snapshotDraftKey, snap.active_run?.id ?? '__sse_active__');
-          } else if (!newerSseArrivedInFlight) {
-            setObservedActiveRun(snapshotDraftKey, null);
-          }
-          setStreamingText(runIsActive ? snap.active_run?.partial_assistant_text ?? '' : '');
-          setLiveUserMessages([]);
-          setLiveTraceSteps(runIsActive ? (snap.active_run?.orchestrator_trace ?? []) : []);
-          // R6-P2-6 & R7-P2-8: Reconcile local stopping/sending flags with snapshot state using the
-          // exact composite workspaceId:threadId key so reopening a settled thread never leaves
-          // the composer permanently stuck on "stopping".
-          if (!runIsActive) {
-            setStoppingByThread((prev) =>
-              prev[snapshotDraftKey] ? { ...prev, [snapshotDraftKey]: false } : prev,
-            );
-            setSendingByThread((prev) =>
-              prev[snapshotDraftKey] ? { ...prev, [snapshotDraftKey]: false } : prev,
-            );
+          if (!snapshotBehindLiveSse) {
+            if (runIsActive) {
+              setObservedActiveRun(snapshotDraftKey, snap.active_run?.id ?? '__sse_active__');
+            } else {
+              setObservedActiveRun(snapshotDraftKey, null);
+            }
+            setStreamingText(runIsActive ? snap.active_run?.partial_assistant_text ?? '' : '');
+            setLiveUserMessages([]);
+            setLiveTraceSteps(runIsActive ? (snap.active_run?.orchestrator_trace ?? []) : []);
+            // R6-P2-6 & R7-P2-8: Reconcile local stopping/sending flags with snapshot state using the
+            // exact composite workspaceId:threadId key so reopening a settled thread never leaves
+            // the composer permanently stuck on "stopping".
+            if (!runIsActive) {
+              setStoppingByThread((prev) =>
+                prev[snapshotDraftKey] ? { ...prev, [snapshotDraftKey]: false } : prev,
+              );
+              setSendingByThread((prev) =>
+                prev[snapshotDraftKey] ? { ...prev, [snapshotDraftKey]: false } : prev,
+              );
+            }
+          } else if (runIsActive && snap.active_run?.id && !activeRunIdByThreadRef.current[snapshotDraftKey]) {
+            setObservedActiveRun(snapshotDraftKey, snap.active_run.id);
           }
           // R10-P2-2, R12-P2-6 & R17-P2-2: Reconcile ALL preserved delivery-unknown drafts once the
           // authoritative thread snapshot becomes reachable again without ever overwriting earlier drafts.
@@ -487,6 +502,8 @@ export function PaperWorkspaceShell({
     materialsRequestGenRef.current += 1;
     materialDiffRequestSeqRef.current += 1;
     selectedDiffPathRef.current = null;
+    lastAppliedSeqRef.current = 0;
+    snapshotRef.current = null;
     setSnapshot(null);
     setProjection(null);
     setMaterials([]);

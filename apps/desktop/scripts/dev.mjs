@@ -352,54 +352,24 @@ async function resolveBackendAndDevPort() {
     },
   );
 
-  await waitForBackendReady(baseUrl, backend);
+  try {
+    await waitForBackendReady(baseUrl, backend);
+  } catch (error) {
+    terminateProcess(backend);
+    setTimeout(() => terminateProcess(backend, 'SIGKILL'), 500).unref();
+    throw error;
+  }
   console.log(`[desktop-dev] Managed backend ready at ${baseUrl} (aligned devPort=${devPort}).`);
   return { backend, baseUrl, managed: true, devPort };
 }
 
 async function main() {
-  const { backend, baseUrl, managed, devPort } = await resolveBackendAndDevPort();
-  const resolvedDataRoot = resolveLocalDataRoot({ repoRoot });
-  const configuredN7Journal = resolveConfiguredN7JournalPath({ repoRoot });
-  const snapshotRoot = path.resolve(
-    process.env.DESKTOP_SNAPSHOT_ROOT ?? resolveDevSnapshotRoot({ repoRoot }),
-  );
-
-  // When reusing an external backend, strictly fail if DESKTOP_DEV_PORT is occupied (no silent port drift)
-  if (!managed && (await isPortOpen(devPort))) {
-    throw new Error(
-      `DESKTOP_DEV_PORT=${devPort} is already in use while reusing external backend ${baseUrl}. Free port ${devPort} or restart both with a matching DESKTOP_DEV_PORT.`,
-    );
-  }
-
-  const devServer = spawn(
-    process.execPath,
-    [
-      path.join(__dirname, 'dev-server.mjs'),
-      '--watch',
-      '--port',
-      String(devPort),
-      '--snapshot-root',
-      snapshotRoot,
-      '--backend-url',
-      baseUrl,
-    ],
-    {
-      cwd: desktopRoot,
-      stdio: 'inherit',
-      env: {
-        ...process.env,
-        PAPER_ENGINEER_LOCAL_DATA_ROOT: resolvedDataRoot,
-        ...(configuredN7Journal ? { N7_MANAGED_ACCESS_JOURNAL: configuredN7Journal } : {}),
-        DESKTOP_DEV_PORT: String(devPort),
-        DESKTOP_BACKEND_BASE_URL: baseUrl,
-        DESKTOP_SNAPSHOT_ROOT: snapshotRoot,
-      },
-    },
-  );
-
+  let backend = null;
+  let managed = false;
+  let devServer = null;
   let electron = null;
   let shuttingDown = false;
+
   const shutdownAll = (exitCode = 0) => {
     if (shuttingDown) return;
     shuttingDown = true;
@@ -417,47 +387,96 @@ async function main() {
   process.on('SIGINT', () => shutdownAll(130));
   process.on('SIGTERM', () => shutdownAll(143));
 
-  devServer.once('exit', (code) => {
-    if (!shuttingDown) shutdownAll(code ?? 1);
-  });
-  if (backend) {
-    backend.once('exit', (code) => {
+  // R38-P2-5: Route ALL startup failures (including dev-server port timeout or tsc errors)
+  // through shutdownAll so managed backend & devServer processes never linger or hold writer leases.
+  try {
+    const resolved = await resolveBackendAndDevPort();
+    backend = resolved.backend;
+    managed = resolved.managed;
+    const { baseUrl, devPort } = resolved;
+
+    if (backend) {
+      backend.once('exit', (code) => {
+        if (!shuttingDown) shutdownAll(code ?? 1);
+      });
+    }
+
+    const resolvedDataRoot = resolveLocalDataRoot({ repoRoot });
+    const configuredN7Journal = resolveConfiguredN7JournalPath({ repoRoot });
+    const snapshotRoot = path.resolve(
+      process.env.DESKTOP_SNAPSHOT_ROOT ?? resolveDevSnapshotRoot({ repoRoot }),
+    );
+
+    // When reusing an external backend, strictly fail if DESKTOP_DEV_PORT is occupied (no silent port drift)
+    if (!managed && (await isPortOpen(devPort))) {
+      throw new Error(
+        `DESKTOP_DEV_PORT=${devPort} is already in use while reusing external backend ${baseUrl}. Free port ${devPort} or restart both with a matching DESKTOP_DEV_PORT.`,
+      );
+    }
+
+    devServer = spawn(
+      process.execPath,
+      [
+        path.join(__dirname, 'dev-server.mjs'),
+        '--watch',
+        '--port',
+        String(devPort),
+        '--snapshot-root',
+        snapshotRoot,
+        '--backend-url',
+        baseUrl,
+      ],
+      {
+        cwd: desktopRoot,
+        stdio: 'inherit',
+        env: {
+          ...process.env,
+          PAPER_ENGINEER_LOCAL_DATA_ROOT: resolvedDataRoot,
+          ...(configuredN7Journal ? { N7_MANAGED_ACCESS_JOURNAL: configuredN7Journal } : {}),
+          DESKTOP_DEV_PORT: String(devPort),
+          DESKTOP_BACKEND_BASE_URL: baseUrl,
+          DESKTOP_SNAPSHOT_ROOT: snapshotRoot,
+        },
+      },
+    );
+
+    devServer.once('exit', (code) => {
       if (!shuttingDown) shutdownAll(code ?? 1);
     });
+
+    await waitForPortReady(devPort);
+
+    console.log('[desktop-dev] Compiling main & preload...');
+    const tscJs = resolveTscJs();
+    await runNodeScript(tscJs, ['-p', 'tsconfig.main.json'], desktopRoot);
+    await runNodeScript(tscJs, ['-p', 'tsconfig.preload.json'], desktopRoot);
+    await runNodeScript(path.join(__dirname, 'rename-preload-cjs.mjs'), [], desktopRoot);
+
+    const electronEnv = {
+      ...process.env,
+      PAPER_ENGINEER_LOCAL_DATA_ROOT: resolvedDataRoot,
+      ...(configuredN7Journal ? { N7_MANAGED_ACCESS_JOURNAL: configuredN7Journal } : {}),
+      DESKTOP_BACKEND_BASE_URL: baseUrl,
+      DESKTOP_RENDERER_MODE: 'dev_snapshots',
+      DESKTOP_SNAPSHOT_ROOT: snapshotRoot,
+      DESKTOP_DEV_PORT: String(devPort),
+    };
+    delete electronEnv.ELECTRON_RUN_AS_NODE;
+    delete electronEnv.VITE_DEV_SERVER_URL;
+
+    electron = spawn(resolveElectronBinary(), ['dist/main/main.js'], {
+      cwd: desktopRoot,
+      stdio: 'inherit',
+      env: electronEnv,
+    });
+
+    electron.once('exit', (code) => {
+      if (!shuttingDown) shutdownAll(code ?? 0);
+    });
+  } catch (error) {
+    console.error(`[desktop-dev] ${error instanceof Error ? error.message : String(error)}`);
+    shutdownAll(1);
   }
-
-  await waitForPortReady(devPort);
-
-  console.log('[desktop-dev] Compiling main & preload...');
-  const tscJs = resolveTscJs();
-  await runNodeScript(tscJs, ['-p', 'tsconfig.main.json'], desktopRoot);
-  await runNodeScript(tscJs, ['-p', 'tsconfig.preload.json'], desktopRoot);
-  await runNodeScript(path.join(__dirname, 'rename-preload-cjs.mjs'), [], desktopRoot);
-
-  const electronEnv = {
-    ...process.env,
-    PAPER_ENGINEER_LOCAL_DATA_ROOT: resolvedDataRoot,
-    ...(configuredN7Journal ? { N7_MANAGED_ACCESS_JOURNAL: configuredN7Journal } : {}),
-    DESKTOP_BACKEND_BASE_URL: baseUrl,
-    DESKTOP_RENDERER_MODE: 'dev_snapshots',
-    DESKTOP_SNAPSHOT_ROOT: snapshotRoot,
-    DESKTOP_DEV_PORT: String(devPort),
-  };
-  delete electronEnv.ELECTRON_RUN_AS_NODE;
-  delete electronEnv.VITE_DEV_SERVER_URL;
-
-  electron = spawn(resolveElectronBinary(), ['dist/main/main.js'], {
-    cwd: desktopRoot,
-    stdio: 'inherit',
-    env: electronEnv,
-  });
-
-  electron.once('exit', (code) => {
-    if (!shuttingDown) shutdownAll(code ?? 0);
-  });
 }
 
-main().catch((error) => {
-  console.error(`[desktop-dev] ${error instanceof Error ? error.message : String(error)}`);
-  process.exit(1);
-});
+void main();

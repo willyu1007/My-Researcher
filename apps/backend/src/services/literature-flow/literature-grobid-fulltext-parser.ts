@@ -116,24 +116,6 @@ export class LiteratureGrobidFulltextParser {
 
     const endpointUrl = await this.settingsService.resolveGrobidEndpointUrl();
 
-    // D5 gates activate when the runtime-state store is wired (production construction passes the
-    // repository); bare construction keeps the legacy direct-call behavior for isolated tests.
-    if (this.runtimeStateStore) {
-      // Gate 1: circuit breaker — while the shared source cooldown is open, fail fast without
-      // touching GROBID at all (recovering the endpoint clears via cooldown expiry).
-      const circuitBlock = await this.checkCircuitOpen(endpointUrl);
-      if (circuitBlock) {
-        return circuitBlock;
-      }
-
-      // Gate 2: health probe (cached while healthy) — a down endpoint blocks the stage in ~5s
-      // instead of hanging into the full request timeout, and records a breaker failure.
-      const probeBlock = await this.probeHealthGate(endpointUrl);
-      if (probeBlock) {
-        return probeBlock;
-      }
-    }
-
     const runBeforeSendCheck = async (): Promise<GrobidFulltextParseResult | null> => {
       if (!options?.beforeSend) return null;
       const gate = await options.beforeSend();
@@ -146,8 +128,9 @@ export class LiteratureGrobidFulltextParser {
       };
     };
 
-    // R14-P2-4: Re-verify live generation & effective rights after endpoint/health-probe awaits
-    // and BEFORE reading the PDF bytes from disk.
+    // R14-P2-4 & R38-P2-4: Verify live generation/rights, N7 protection, and local PDF checksum
+    // BEFORE contacting GROBID health/circuit gates so tampered or N7-protected files fail fast
+    // with exact local integrity diagnostics without unnecessary network probes.
     const preReadBlock = await runBeforeSendCheck();
     if (preReadBlock) {
       return preReadBlock;
@@ -176,6 +159,24 @@ export class LiteratureGrobidFulltextParser {
           },
         ],
       };
+    }
+
+    // D5 gates activate when the runtime-state store is wired (production construction passes the
+    // repository); bare construction keeps the legacy direct-call behavior for isolated tests.
+    if (this.runtimeStateStore) {
+      // Gate 1: circuit breaker — while the shared source cooldown is open, fail fast without
+      // touching GROBID at all (recovering the endpoint clears via cooldown expiry).
+      const circuitBlock = await this.checkCircuitOpen(endpointUrl);
+      if (circuitBlock) {
+        return circuitBlock;
+      }
+
+      // Gate 2: health probe (cached while healthy) — a down endpoint blocks the stage in ~5s
+      // instead of hanging into the full request timeout, and records a breaker failure.
+      const probeBlock = await this.probeHealthGate(endpointUrl);
+      if (probeBlock) {
+        return probeBlock;
+      }
     }
     const fileData = fileBuffer.buffer.slice(
       fileBuffer.byteOffset,

@@ -68,6 +68,8 @@ import { PipelineOrchestrator } from '../services/pipeline-orchestrator.js';
 import { InMemoryApplicationSettingsRepository } from '../repositories/in-memory-application-settings-repository.js';
 import { LiteratureAbstractReadinessService } from '../services/literature-abstract-readiness-service.js';
 import { LiteratureFlowService } from '../services/literature-flow-service.js';
+import { LiteratureEvidenceActivationService } from '../services/literature-evidence-activation-service.js';
+import { TopicSelectionV1bController } from '../controllers/topic-selection-v1b-controller.js';
 import { LiteratureBackfillService } from '../services/literature-backfill-service.js';
 import { InMemoryExperimentFoundationExecutionV2Repository } from '../repositories/in-memory-experiment-foundation-execution-v2-repository.js';
 import { InMemoryPaperImplementationExperimentLineageV2Repository } from '../repositories/in-memory-paper-implementation-experiment-lineage-v2-repository.js';
@@ -17117,6 +17119,504 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
         settingsPatchSlice,
         /'403':[\s\S]*N7_PROTECTED_PATH_ACCESS_DENIED/,
         'OpenAPI PATCH /settings/literature-content-processing must declare 403 N7_PROTECTED_PATH_ACCESS_DENIED',
+      );
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('Round-38 review fixes: implicit legacy N2/N5 workflow_run_id resolution & ambiguity rejection, stale INDEXED marking on checksum mismatch, preserved PDF fallback error, late snapshot SSE preservation, N5 blocked option UI, and dev launcher cleanup', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 't158-r38-'));
+    try {
+      const now = new Date().toISOString();
+
+      // 1. R38-P1-1: Legacy N2 & N5 submissions omitting workflow_run_id must resolve and bind to
+      // their waiting workflow run under the coordinator lock, rejecting ambiguous or superseded runs with 409.
+      const makeMockReply = () => {
+        let statusCode = 200;
+        let payload: unknown = null;
+        return {
+          status(code: number) {
+            statusCode = code;
+            return this;
+          },
+          send(body: unknown) {
+            payload = body;
+            return { statusCode, payload };
+          },
+          getStatus: () => statusCode,
+          getPayload: () => payload,
+        };
+      };
+
+      const lockedRuns: string[] = [];
+      const invokedRequests: Array<{ node_id: string; workflow_run_id: string }> = [];
+      let n2RunStates: Record<
+        string,
+        {
+          next_node_id: string | null;
+          nodes: Array<{
+            node_id: string;
+            latest: unknown;
+            latest_admitted?: { authority_ref?: { ref_id: string } | null } | null;
+          }>;
+        }
+      > = {
+        run_r38_n2_wait: {
+          next_node_id: 'topic-selection.v1b.record-research-constraint-profile.v1',
+          nodes: [
+            {
+              node_id: 'topic-selection.v1b.create-intake-snapshot.v1',
+              latest: { attempt: 1 },
+              latest_admitted: { authority_ref: { ref_id: 'snap_r38_1' } },
+            },
+          ],
+        },
+        run_r38_n5_wait: {
+          next_node_id: 'topic-selection.v1b.select-research-slice.v1',
+          nodes: [
+            {
+              node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+              latest: { attempt: 1 },
+              latest_admitted: { authority_ref: { ref_id: 'optset_r38_1' } },
+            },
+          ],
+        },
+      };
+      const fakeIntakeSnapshots = [
+        {
+          v1b_intake_snapshot_id: 'snap_r38_1',
+          title_card_id: 'tc_r38_1',
+          workflow_run_id: 'run_r38_n2_wait',
+          v1b_input_bundle_id: 'bundle_r38_1',
+          v1b_input_bundle_ref: {
+            ref_type: 'v1a_to_v1b_input_bundle',
+            ref_id: 'bundle_r38_1',
+            version_id: null,
+            title_card_id: 'tc_r38_1',
+          },
+          evidence_map_id: 'emap_1',
+          payload_hash: 'a'.repeat(64),
+          intake_payload: {
+            authority_hash: 'a'.repeat(64),
+            n1_handoff_hash: 'b'.repeat(64),
+          },
+          created_at: now,
+        },
+      ];
+      const fakeOptionSets = [
+        {
+          research_slice_option_set_id: 'optset_r38_1',
+          title_card_id: 'tc_r38_1',
+          workflow_run_id: 'run_r38_n5_wait',
+          status: 'ready_for_selection',
+          comparison_payload: {
+            authority_hash: 'c'.repeat(64),
+            n4_handoff_hash: 'd'.repeat(64),
+          },
+        },
+      ];
+      const fakeOptions = [
+        {
+          research_slice_option_id: 'opt_r38_1',
+          title_card_id: 'tc_r38_1',
+          research_slice_option_set_id: 'optset_r38_1',
+          option_ordinal: 1,
+          option_key: 'slice-a',
+          status: 'candidate',
+          slice_statement: 'Slice A',
+          problem_space: 'Space',
+          target_setting: 'Setting',
+          target_community: 'NLP',
+          included_boundaries: [],
+          excluded_boundaries: [],
+          contribution_type_candidate: 'method',
+          source_validated_need_refs: [],
+          support_evidence_refs: [],
+          challenge_evidence_refs: [],
+          baseline_evidence_refs: [],
+          context_evidence_refs: [],
+          resource_assumptions: [],
+          expected_claim: 'Claim',
+          primary_risk: 'Risk',
+          risk_level: 'low',
+          claim_ceiling_alignment: 'aligned',
+          estimated_time_horizon: 'medium',
+          created_at: now,
+          updated_at: now,
+        },
+      ];
+      const stubController = new TopicSelectionV1bController(
+        {
+          findOptionSetById: async (id: string) =>
+            fakeOptionSets.find((s) => s.research_slice_option_set_id === id) ?? null,
+          listOptionSetsByTitleCardId: async () => fakeOptionSets,
+          listOptionsByOptionSetId: async () => fakeOptions,
+        } as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {} as never,
+        {
+          findIntakeSnapshotById: async (id: string) =>
+            fakeIntakeSnapshots.find((s) => s.v1b_intake_snapshot_id === id) ?? null,
+          listIntakeSnapshotsByTitleCardId: async () => fakeIntakeSnapshots,
+          findV1aToV1bInputBundleById: async (id: string) => ({
+            v1b_input_bundle_id: id,
+            title_card_id: 'tc_r38_1',
+          }),
+          computeIntakeSnapshotAuthority: (snap: { v1b_intake_snapshot_id: string; title_card_id: string }) => ({
+            ref: {
+              ref_type: 'v1b_intake_snapshot',
+              ref_id: snap.v1b_intake_snapshot_id,
+              version_id: null,
+              title_card_id: snap.title_card_id,
+            },
+            hash: 'a'.repeat(64),
+          }),
+          invokeNode: async (req: { node_id: string; workflow_run_id: string }) => {
+            invokedRequests.push({ node_id: req.node_id, workflow_run_id: req.workflow_run_id });
+            return {
+              node_id: req.node_id,
+              workflow_run_id: req.workflow_run_id,
+              gate_status: 'admitted',
+              blockers: [],
+              warnings: [],
+            };
+          },
+        } as never,
+        {} as never,
+        {
+          getRunState: async (runId: string) =>
+            n2RunStates[runId] ?? { next_node_id: null, nodes: [] },
+          runHumanSubmissionExclusive: async <T>(
+            runId: string,
+            _nonce: string | null,
+            fn: () => Promise<T>,
+          ): Promise<T> => {
+            lockedRuns.push(runId);
+            return fn();
+          },
+        } as never,
+      );
+
+      // 1a. Legacy N2 omitting workflow_run_id binds to waiting run_r38_n2_wait under lock
+      const n2Reply = makeMockReply();
+      await stubController.recordConstraintProfileHuman(
+        {
+          params: { intakeSnapshotId: 'snap_r38_1' },
+          headers: {},
+          body: {
+            actor: { actor_type: 'human', actor_id: 'researcher' },
+            profile: {
+              target_community: 'ACL',
+              claim_ceiling: 'method_improvement',
+              target_venue_class: 'top_conference',
+              method_constraints: [],
+              resource_constraints: [],
+              human_constraint_notes: null,
+            },
+          },
+        } as never,
+        n2Reply as never,
+      );
+      assert.equal(n2Reply.getStatus(), 201);
+      assert.deepEqual(lockedRuns, ['run_r38_n2_wait']);
+      assert.equal(invokedRequests[0]?.workflow_run_id, 'run_r38_n2_wait');
+
+      // 1b. Legacy N5 omitting workflow_run_id binds to waiting run_r38_n5_wait under lock
+      const n5Reply = makeMockReply();
+      await stubController.selectResearchSliceHuman(
+        {
+          params: { optionSetId: 'optset_r38_1' },
+          headers: {},
+          body: {
+            decision: 'select',
+            selected_option_id: 'opt_r38_1',
+            selection_rationale: 'Best evidence support',
+            actor: { actor_type: 'human', actor_id: 'researcher' },
+          },
+        } as never,
+        n5Reply as never,
+      );
+      assert.equal(n5Reply.getStatus(), 201);
+      assert.deepEqual(lockedRuns, ['run_r38_n2_wait', 'run_r38_n5_wait']);
+      assert.equal(invokedRequests[1]?.workflow_run_id, 'run_r38_n5_wait');
+
+      // 1c. Ambiguous waiting runs on the same option set must reject with 409 VERSION_CONFLICT
+      fakeOptionSets.push({
+        research_slice_option_set_id: 'optset_r38_other',
+        title_card_id: 'tc_r38_1',
+        workflow_run_id: 'run_r38_n5_wait_2',
+        status: 'ready_for_selection',
+        comparison_payload: { authority_hash: 'c'.repeat(64), n4_handoff_hash: 'd'.repeat(64) },
+      });
+      n2RunStates.run_r38_n5_wait_2 = {
+        next_node_id: 'topic-selection.v1b.select-research-slice.v1',
+        nodes: [
+          {
+            node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+            latest: { attempt: 1 },
+            latest_admitted: { authority_ref: { ref_id: 'optset_r38_1' } },
+          },
+        ],
+      };
+      const ambigReply = makeMockReply();
+      await stubController.selectResearchSliceHuman(
+        {
+          params: { optionSetId: 'optset_r38_1' },
+          headers: {},
+          body: {
+            decision: 'select',
+            selected_option_id: 'opt_r38_1',
+            selection_rationale: 'Ambiguous run test',
+            actor: { actor_type: 'human', actor_id: 'researcher' },
+          },
+        } as never,
+        ambigReply as never,
+      );
+      assert.equal(ambigReply.getStatus(), 409, 'Ambiguous waiting runs omitting workflow_run_id must return 409');
+
+      // 1d. Superseded option set (owner run's latest N4 moved to optset_r38_newer) must reject with 409
+      delete n2RunStates.run_r38_n5_wait_2;
+      n2RunStates.run_r38_n5_wait = {
+        next_node_id: 'topic-selection.v1b.select-research-slice.v1',
+        nodes: [
+          {
+            node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+            latest: { attempt: 2 },
+            latest_admitted: { authority_ref: { ref_id: 'optset_r38_newer' } },
+          },
+        ],
+      };
+      const supersededReply = makeMockReply();
+      await stubController.selectResearchSliceHuman(
+        {
+          params: { optionSetId: 'optset_r38_1' },
+          headers: {},
+          body: {
+            decision: 'select',
+            selected_option_id: 'opt_r38_1',
+            selection_rationale: 'Superseded option set test',
+            actor: { actor_type: 'human', actor_id: 'researcher' },
+          },
+        } as never,
+        supersededReply as never,
+      );
+      assert.equal(supersededReply.getStatus(), 409, 'Superseded option set omitting workflow_run_id must return 409');
+
+      // 2. R38-P2-1: Source PDF checksum mismatch on an already-indexed record must keep vectors
+      // usable while marking INDEXED stage STALE so retrieval readiness reports freshness: 'stale'.
+      const staleRepo = new InMemoryLiteratureRepository();
+      const staleLitId = 'lit_r38_stale_idx';
+      const staleLit = await staleRepo.createLiterature({
+        id: staleLitId,
+        title: 'Already Indexed Paper',
+        normalizedTitle: 'already indexed paper',
+        authors: ['Bob'],
+        year: 2025,
+        doiNormalized: null,
+        arxivId: null,
+        titleAuthorsYearHash: 'r38-stale-idx',
+        rightsClass: 'OA',
+        tags: [],
+        abstractText: 'Trusted abstract.',
+        keyContentDigest: 'Key digest',
+        activeEmbeddingVersionId: 'embv_r38_1',
+        createdAt: now,
+        updatedAt: now,
+      });
+      await staleRepo.upsertQualityAssessment({
+        id: 'qa_r38_1',
+        literatureId: staleLit.id,
+        qualityStatus: 'high_confidence',
+        qualityScore: 90,
+        qualityComponents: {},
+        blockerCodes: [],
+        source: 'auto',
+        assessedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await staleRepo.upsertPipelineState({
+        id: 'ps_r38_1',
+        literatureId: staleLit.id,
+        citationComplete: true,
+        abstractReady: true,
+        keyContentReady: true,
+        dedupStatus: 'unique',
+        updatedAt: now,
+      });
+      await staleRepo.createEmbeddingVersion({
+        id: 'embv_r38_1',
+        literatureId: staleLit.id,
+        versionNo: 1,
+        status: 'ACTIVE',
+        profileId: 'default',
+        provider: 'openai',
+        model: 'text-embedding-3-small',
+        dimension: 1536,
+        chunkCount: 2,
+        vectorCount: 2,
+        tokenCount: 100,
+        inputChecksum: 'orig-input',
+        chunkArtifactChecksum: 'orig-chunk',
+        embeddingArtifactChecksum: 'orig-emb',
+        indexArtifactChecksum: 'orig-idx',
+        indexPublicationRevisionId: 'rev_r38_1',
+        lineageJson: { source_asset_id: 'asset_r38_orig', source_asset_checksum: 'orig-sha' },
+        indexedAt: now,
+        activatedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await staleRepo.upsertPipelineStageState({
+        id: 'st_r38_indexed',
+        literatureId: staleLit.id,
+        stageCode: 'INDEXED',
+        status: 'SUCCEEDED',
+        lastRunId: 'run_prev_idx',
+        detail: { version_id: 'embv_r38_1' },
+        updatedAt: now,
+      });
+      const activationSvc = new LiteratureEvidenceActivationService(staleRepo);
+      const beforeReadiness = (await activationSvc.resolveRetrievalReadiness([staleLit.id])).get(staleLit.id)!;
+      assert.equal(beforeReadiness.ready, true);
+      assert.equal(beforeReadiness.reason, 'EVIDENCE_READY');
+      assert.equal(beforeReadiness.freshness, 'fresh');
+
+      const staleOrch = new PipelineOrchestrator(staleRepo, {
+        executeStage: async ({ stageCode }) => {
+          if (stageCode === 'FULLTEXT_PREPROCESSED') {
+            return {
+              status: 'BLOCKED',
+              errorCode: 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH',
+              errorMessage: 'Attached PDF bytes changed on disk since registration.',
+            };
+          }
+          return { status: 'SUCCEEDED' };
+        },
+      });
+      const staleRun = await staleOrch.enqueueRun({
+        literatureId: staleLit.id,
+        triggerSource: 'CONTENT_PROCESSING_ACTION',
+        requestedStages: ['FULLTEXT_PREPROCESSED', 'CHUNKED', 'EMBEDDED', 'INDEXED'],
+      });
+      for (let i = 0; i < 200; i += 1) {
+        const cur = await staleRepo.findPipelineRunById(staleRun.id);
+        if (cur && cur.status !== 'PENDING' && cur.status !== 'RUNNING') break;
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      const afterReadiness = (await activationSvc.resolveRetrievalReadiness([staleLit.id])).get(staleLit.id)!;
+      assert.equal(afterReadiness.ready, true, 'Retained vectors must stay usable');
+      assert.equal(afterReadiness.reason, 'EVIDENCE_READY');
+      assert.equal(afterReadiness.freshness, 'stale', 'Checksum mismatch must mark retained index stale');
+      assert.equal(afterReadiness.freshness_detail?.reason_code, 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH');
+
+      // 3. R38-P2-4: When metadata abstract is absent and attached PDF bytes changed on disk,
+      // ABSTRACT_READY fallback must preserve FULLTEXT_SOURCE_CHECKSUM_MISMATCH (not ABSTRACT_SOURCE_MISSING).
+      const fbRepo = new InMemoryLiteratureRepository();
+      const fbLit = await fbRepo.createLiterature({
+        id: 'lit_r38_fb_pdf',
+        title: 'No Abstract Paper With Modified PDF',
+        normalizedTitle: 'no abstract paper with modified pdf',
+        authors: ['Carol'],
+        year: 2025,
+        doiNormalized: null,
+        arxivId: null,
+        titleAuthorsYearHash: 'r38-fb-pdf',
+        rightsClass: 'OA',
+        tags: [],
+        abstractText: null,
+        keyContentDigest: null,
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      const fbPdfPath = path.join(root, 'modified.pdf');
+      const origPdfBytes = Buffer.from('%PDF-1.4\nOriginal registered content\n', 'utf8');
+      await fs.writeFile(fbPdfPath, origPdfBytes);
+      const origPdfSha = crypto.createHash('sha256').update(origPdfBytes).digest('hex');
+      await fbRepo.upsertContentAsset(
+        {
+          id: 'asset_r38_fb',
+          literatureId: fbLit.id,
+          assetKind: 'raw_fulltext',
+          sourceKind: 'local_path',
+          localPath: fbPdfPath,
+          mimeType: 'application/pdf',
+          byteSize: origPdfBytes.length,
+          checksum: origPdfSha,
+          rightsClass: 'OA',
+          status: 'registered',
+          metadata: {},
+          createdAt: now,
+          updatedAt: now,
+        },
+        { advanceRegistrationSeq: true },
+      );
+      // Modify PDF on disk after registration to trigger checksum mismatch during ABSTRACT_READY fallback
+      await fs.writeFile(fbPdfPath, Buffer.from('%PDF-1.4\nMutated on disk after registration\n', 'utf8'));
+      const fbSettingsSvc = new LiteratureContentProcessingSettingsService(
+        new InMemoryApplicationSettingsRepository(),
+        defaultLlmConfig(),
+        {
+          storageReservationOwnerPrefix: 'r38_fb_test',
+          ephemeralReservation: true,
+          guardOptions: { runtimeDir: path.join(root, 'fb-rt') },
+        },
+      );
+      const fbFlow = new LiteratureFlowService(fbRepo, fbSettingsSvc);
+      const fbRun = await fbFlow.triggerContentProcessingRun(
+        fbLit.id,
+        ['ABSTRACT_READY', 'FULLTEXT_PREPROCESSED', 'CHUNKED'],
+        'CONTENT_PROCESSING_ACTION',
+      );
+      for (let i = 0; i < 200; i += 1) {
+        const cur = await fbRepo.findPipelineRunById(fbRun.run_id);
+        if (cur && cur.status !== 'PENDING' && cur.status !== 'RUNNING') break;
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      const fbSteps = await fbRepo.listPipelineRunStepsByRunId(fbRun.run_id);
+      const absStep = fbSteps.find((s) => s.stageCode === 'ABSTRACT_READY');
+      const ftStep = fbSteps.find((s) => s.stageCode === 'FULLTEXT_PREPROCESSED');
+      assert.equal(
+        absStep?.errorCode,
+        'FULLTEXT_SOURCE_CHECKSUM_MISMATCH',
+        'ABSTRACT_READY PDF fallback must preserve FULLTEXT_SOURCE_CHECKSUM_MISMATCH instead of ABSTRACT_SOURCE_MISSING',
+      );
+      assert.equal(
+        ftStep?.errorCode,
+        'FULLTEXT_SOURCE_CHECKSUM_MISMATCH',
+        'Short-circuited FULLTEXT_PREPROCESSED step must carry FULLTEXT_SOURCE_CHECKSUM_MISMATCH',
+      );
+
+      // 4. R38-P2-2, R38-P2-3 & R38-P2-5 source invariants:
+      const repoRootPath = path.resolve(process.cwd(), '../..');
+      const shellSrc = await fs.readFile(
+        path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/PaperWorkspaceShell.tsx'),
+        'utf8',
+      );
+      const prevSeqIdx = shellSrc.indexOf('const prevAppliedSeq = lastAppliedSeqRef.current;');
+      const maxSeqIdx = shellSrc.indexOf('lastAppliedSeqRef.current = Math.max(prevAppliedSeq, snap.snapshot_seq);');
+      assert.ok(prevSeqIdx > 0 && maxSeqIdx > prevSeqIdx, 'PaperWorkspaceShell must compare live SSE cursor before updating lastAppliedSeqRef');
+      assert.match(shellSrc, /if \(!snapshotBehindLiveSse\)/, 'Late snapshot must preserve live SSE overlays and Stop state');
+
+      const cardsSrc = await fs.readFile(
+        path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/InlineDecisionCards.tsx'),
+        'utf8',
+      );
+      assert.match(cardsSrc, /isSliceOptionIneligible/, 'N5 card must disable blocked/deferred/rejected options');
+      assert.match(cardsSrc, /res\.gate_status === 'blocked'/, 'N5/N2 handlers must inspect gate_status and surface server blockers');
+
+      const devMjsSrc = await fs.readFile(
+        path.join(repoRootPath, 'apps/desktop/scripts/dev.mjs'),
+        'utf8',
+      );
+      assert.match(
+        devMjsSrc,
+        /catch \(error\) \{\s*console\.error\([\s\S]*shutdownAll\(1\)/,
+        'dev.mjs must route startup failures and port timeouts through shutdownAll(1)',
       );
     } finally {
       await fs.rm(root, { recursive: true, force: true });

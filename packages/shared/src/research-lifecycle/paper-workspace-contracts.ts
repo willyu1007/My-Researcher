@@ -288,6 +288,7 @@ export interface PaperWorkspaceSliceOptionSummary {
   option_id: string;
   label: string;
   summary: string;
+  status?: string;
   option_ref: Record<string, unknown>;
   option_hash: string;
 }

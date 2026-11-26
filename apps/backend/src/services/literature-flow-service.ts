@@ -1286,6 +1286,13 @@ export class LiteratureFlowService {
     if (context.stageCode === 'ABSTRACT_READY') {
       const sources = await this.repository.listSourcesByLiteratureId(context.literatureId);
       let profile = await this.abstractReadinessService.resolveAndPersist(literature, sources);
+      // R38-P2-4: Preserve actionable PDF integrity/access errors when the abstract fallback
+      // fails so callers see e.g. FULLTEXT_SOURCE_CHECKSUM_MISMATCH instead of ABSTRACT_SOURCE_MISSING.
+      let fallbackFulltextFailure: {
+        reasonCode: string;
+        reasonMessage: string;
+        diagnostics?: Record<string, unknown>[];
+      } | null = null;
       if (
         !this.abstractReadinessService.isReady(profile)
         && context.requestedStages.includes('FULLTEXT_PREPROCESSED')
@@ -1295,7 +1302,12 @@ export class LiteratureFlowService {
           literature.rightsClass,
           assetBefore.ok ? assetBefore.asset.rightsClass : null,
         );
-        if (assetBefore.ok && fallbackRightsGate.ok) {
+        if (!assetBefore.ok && assetBefore.reasonCode === 'LEGACY_SOURCE_ORDER_UNVERIFIED') {
+          fallbackFulltextFailure = {
+            reasonCode: assetBefore.reasonCode,
+            reasonMessage: assetBefore.reasonMessage,
+          };
+        } else if (assetBefore.ok && fallbackRightsGate.ok) {
           const cacheKey = `${context.runId}:${context.literatureId}`;
           const preprocessed = await this.artifactRuntime.ensureFulltextPreprocessed(literature, {
             expectedAssetGeneration: {
@@ -1325,8 +1337,24 @@ export class LiteratureFlowService {
               preprocessed,
             });
             profile = await this.abstractReadinessService.resolveAndPersist(literature, sources);
-          } else if (!preprocessed.ready && preprocessed.reasonCode === 'N7_PROTECTED_PATH_ACCESS_DENIED') {
-            return this.failedResult(preprocessed.reasonCode, preprocessed.reasonMessage);
+          } else if (!preprocessed.ready) {
+            if (preprocessed.reasonCode === 'N7_PROTECTED_PATH_ACCESS_DENIED') {
+              return this.failedResult(preprocessed.reasonCode, preprocessed.reasonMessage);
+            }
+            if (
+              preprocessed.reasonCode === 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH'
+              || preprocessed.reasonCode === 'FULLTEXT_SOURCE_SUPERSEDED'
+              || preprocessed.reasonCode === 'LEGACY_SOURCE_ORDER_UNVERIFIED'
+              || preprocessed.reasonCode === 'FULLTEXT_SOURCE_MISSING'
+              || preprocessed.reasonCode === 'FULLTEXT_FILE_MISSING'
+              || preprocessed.reasonCode === 'FULLTEXT_ASSET_UNREADABLE'
+            ) {
+              fallbackFulltextFailure = {
+                reasonCode: preprocessed.reasonCode,
+                reasonMessage: preprocessed.reasonMessage,
+                diagnostics: preprocessed.diagnostics,
+              };
+            }
           }
         }
       }
@@ -1343,17 +1371,23 @@ export class LiteratureFlowService {
         reason_codes: profile.reasonCodes,
       };
       if (!this.abstractReadinessService.isReady(profile)) {
-        const reasonMessage = 'A trusted abstract source is required before ABSTRACT_READY can complete.';
+        const reasonCode = fallbackFulltextFailure?.reasonCode ?? 'ABSTRACT_SOURCE_MISSING';
+        const reasonMessage =
+          fallbackFulltextFailure?.reasonMessage
+          ?? 'A trusted abstract source is required before ABSTRACT_READY can complete.';
         return {
           status: 'BLOCKED',
           detail: {
             stage_code: context.stageCode,
-            reason_code: 'ABSTRACT_SOURCE_MISSING',
+            reason_code: reasonCode,
             reason_message: reasonMessage,
+            ...(fallbackFulltextFailure?.diagnostics
+              ? { fallback_diagnostics: fallbackFulltextFailure.diagnostics }
+              : {}),
             ...profileRef,
           },
           outputRef: profileRef,
-          errorCode: 'ABSTRACT_SOURCE_MISSING',
+          errorCode: reasonCode,
           errorMessage: reasonMessage,
         };
       }

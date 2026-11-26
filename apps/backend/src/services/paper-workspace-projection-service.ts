@@ -1016,6 +1016,7 @@ export class PaperWorkspaceProjectionService {
             option_id: opt.research_slice_option_id,
             label: opt.option_key || `方案 ${opt.option_ordinal}`,
             summary: opt.slice_statement,
+            status: opt.status,
             option_ref: {
               ref_type: 'research_slice_option',
               ref_id: opt.research_slice_option_id,

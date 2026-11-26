@@ -35,6 +35,7 @@ const FULLTEXT_INTEGRITY_SHORT_CIRCUIT_CODES = new Set<string>([
 ]);
 
 const FULLTEXT_DEPENDENT_STAGES = new Set<LiteraturePipelineStageCode>([
+  'FULLTEXT_PREPROCESSED',
   'KEY_CONTENT_READY',
   'CHUNKED',
   'EMBEDDED',
@@ -356,7 +357,7 @@ export class PipelineOrchestrator {
       if (
         stageWrite.rejectedStaleGeneration
         || (
-          stageCode === 'FULLTEXT_PREPROCESSED'
+          (stageCode === 'FULLTEXT_PREPROCESSED' || stageCode === 'ABSTRACT_READY')
           && (effectiveStatus === 'BLOCKED' || effectiveStatus === 'FAILED')
           && effectiveErrorCode !== null
           && FULLTEXT_INTEGRITY_SHORT_CIRCUIT_CODES.has(effectiveErrorCode)
@@ -366,6 +367,39 @@ export class PipelineOrchestrator {
           stageCode,
           errorCode: effectiveErrorCode,
         };
+        // R38-P2-1: When reprocessing detects an out-of-band source PDF checksum mismatch on
+        // an already-indexed record, keep retained vectors usable while marking the INDEXED
+        // stage STALE so retrieval readiness reports freshness: 'stale' with the mismatch reason.
+        if (effectiveErrorCode === 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH') {
+          const existingStageStates = await this.repository.listPipelineStageStatesByLiteratureId(
+            running.literatureId,
+          );
+          const existingIndexed = existingStageStates.find(
+            (entry) => entry.stageCode === 'INDEXED',
+          );
+          if (
+            existingIndexed
+            && (existingIndexed.status === 'SUCCEEDED' || existingIndexed.status === 'STALE')
+          ) {
+            await this.repository.upsertPipelineStageState({
+              id: existingIndexed.id,
+              literatureId: running.literatureId,
+              stageCode: 'INDEXED',
+              status: 'STALE',
+              lastRunId: running.id,
+              detail: {
+                ...(existingIndexed.detail ?? {}),
+                reason_code: 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH',
+                reason_message:
+                  effectiveErrorMessage
+                  ?? 'Attached PDF bytes changed on disk since indexing; retained vectors are stale until the file is reattached and reindexed.',
+                stale_marked_by_stage: stageCode,
+                stale_marked_at: stageFinishedAt,
+              },
+              updatedAt: stageFinishedAt,
+            });
+          }
+        }
       }
     }
 

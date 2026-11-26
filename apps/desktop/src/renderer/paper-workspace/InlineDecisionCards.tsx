@@ -325,7 +325,7 @@ export function InlineDecisionCards({
   const [promotionGateCheck, setPromotionGateCheck] =
     useState<TopicSelectionPromotionGateCheckRecord | null>(null);
   const [sliceOptions, setSliceOptions] = useState<
-    Array<{ option_id: string; label: string; summary: string }>
+    Array<{ option_id: string; label: string; summary: string; status: string }>
   >([]);
 
   // Shared unprefilled decision drafts
@@ -525,6 +525,7 @@ export function InlineDecisionCards({
           option_id: opt.option_id,
           label: opt.label,
           summary: opt.summary,
+          status: typeof opt.status === 'string' && opt.status.trim() ? opt.status.trim() : 'candidate',
         })),
       );
       return () => {
@@ -542,6 +543,7 @@ export function InlineDecisionCards({
               option_id: String(opt.research_slice_option_id ?? ''),
               label: String(opt.option_key ?? opt.title ?? opt.research_slice_option_id ?? ''),
               summary: String(opt.slice_statement ?? ''),
+              status: typeof opt.status === 'string' && opt.status.trim() ? opt.status.trim() : 'candidate',
             })),
           );
         })
@@ -1172,16 +1174,44 @@ export function InlineDecisionCards({
       JSON.stringify({ intake_snapshot_id: activeGate.intake_snapshot_id, payload }),
     );
 
+    const extractBlockedMessage = (res: Record<string, unknown> | null | undefined): string | null => {
+      if (!res || res.gate_status !== 'blocked') return null;
+      const blockers = Array.isArray(res.blockers)
+        ? res.blockers
+            .map((item) => {
+              const rec = asRecord(item);
+              const msg = typeof rec?.message === 'string' ? rec.message.trim() : '';
+              const code = typeof rec?.code === 'string' ? rec.code.trim() : '';
+              if (msg && code) return `[${code}] ${msg}`;
+              return msg || code;
+            })
+            .filter(Boolean)
+        : [];
+      if (blockers.length > 0) {
+        return `门禁阻断，未能推进：${blockers.join('；')}`;
+      }
+      const errMsg = typeof res.error_message === 'string' ? res.error_message.trim() : '';
+      const errCode = typeof res.error_code === 'string' ? res.error_code.trim() : '';
+      if (errMsg || errCode) {
+        return `门禁阻断，未能推进：${errCode ? `[${errCode}] ` : ''}${errMsg}`;
+      }
+      return '门禁返回 blocked，未能推进，请检查当前输入或候选状态后重试。';
+    };
+
     setBusy(true);
     setError(null);
     try {
-      await paperWorkspaceApi.submitN2Constraints(
+      const res = await paperWorkspaceApi.submitN2Constraints(
         activeGate.intake_snapshot_id,
         payload,
         attemptNonce,
       );
       n2SubmitNonceRef.current = null;
+      const blockedMsg = extractBlockedMessage(res);
       await onRefreshAll();
+      if (blockedMsg) {
+        setError(blockedMsg);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1189,15 +1219,25 @@ export function InlineDecisionCards({
     }
   };
 
+  const isSliceOptionIneligible = (status: string): boolean =>
+    status === 'blocked' || status === 'deferred' || status === 'rejected';
+
   const handleN5Decision = async (decision: TopicSelectionSliceSelectionDecision) => {
     if (!activeGate.option_set_id) return;
     if (!decisionRationale.trim()) {
       setError('请填写研究切片选择或回退/搁置/拒绝理由。');
       return;
     }
-    if (decision === 'select' && !selectedSliceId) {
-      setError('请先选定一条候选研究切片。');
-      return;
+    if (decision === 'select') {
+      if (!selectedSliceId) {
+        setError('请先选定一条候选研究切片。');
+        return;
+      }
+      const chosenOption = sliceOptions.find((opt) => opt.option_id === selectedSliceId);
+      if (chosenOption && isSliceOptionIneligible(chosenOption.status)) {
+        setError(`候选研究切片「${chosenOption.label}」当前状态为 ${chosenOption.status}，不可直接选定；请选择可用候选或要求补充候选。`);
+        return;
+      }
     }
     const payload = {
       decision,
@@ -1216,13 +1256,39 @@ export function InlineDecisionCards({
     setBusy(true);
     setError(null);
     try {
-      await paperWorkspaceApi.submitN5SliceSelection(
+      const res = await paperWorkspaceApi.submitN5SliceSelection(
         activeGate.option_set_id,
         payload,
         attemptNonce,
       );
       n5SubmitNonceRef.current = null;
+      // R38-P2-3: Harness returns HTTP 201 even when gate_status is 'blocked'; surface the exact
+      // server blocker instead of silently refreshing with no explanation.
+      let blockedMsg: string | null = null;
+      if (res && res.gate_status === 'blocked') {
+        const blockers = Array.isArray(res.blockers)
+          ? res.blockers
+              .map((item) => {
+                const rec = asRecord(item);
+                const msg = typeof rec?.message === 'string' ? rec.message.trim() : '';
+                const code = typeof rec?.code === 'string' ? rec.code.trim() : '';
+                if (msg && code) return `[${code}] ${msg}`;
+                return msg || code;
+              })
+              .filter(Boolean)
+          : [];
+        const errMsg = typeof res.error_message === 'string' ? res.error_message.trim() : '';
+        const errCode = typeof res.error_code === 'string' ? res.error_code.trim() : '';
+        blockedMsg = blockers.length > 0
+          ? `研究切片选择被门禁阻断，未能推进：${blockers.join('；')}`
+          : (errMsg || errCode)
+            ? `研究切片选择被门禁阻断，未能推进：${errCode ? `[${errCode}] ` : ''}${errMsg}`
+            : '研究切片选择被门禁阻断，未能推进，请改选可用候选或要求补充候选。';
+      }
       await onRefreshAll();
+      if (blockedMsg) {
+        setError(blockedMsg);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -2267,20 +2333,44 @@ export function InlineDecisionCards({
             {sliceOptions.length === 0 ? (
               <div className="pw-decision-sub">正在加载候选研究切片...</div>
             ) : (
-              sliceOptions.map((opt) => (
-                <label className="pw-check-row" key={opt.option_id}>
-                  <input
-                    type="radio"
-                    name="n5-slice-choice"
-                    checked={selectedSliceId === opt.option_id}
-                    onChange={() => setSelectedSliceId(opt.option_id)}
-                  />
-                  <span>
-                    <strong>{opt.label}</strong>
-                    {opt.summary ? ` — ${opt.summary}` : ''}
-                  </span>
-                </label>
-              ))
+              sliceOptions.map((opt) => {
+                const ineligible = isSliceOptionIneligible(opt.status);
+                const statusBadgeLabel =
+                  opt.status === 'blocked'
+                    ? '已阻断（不可选）'
+                    : opt.status === 'deferred'
+                      ? '已延后（不可选）'
+                      : opt.status === 'rejected'
+                        ? '已拒绝（不可选）'
+                        : opt.status === 'recommended'
+                          ? '推荐'
+                          : null;
+                return (
+                  <label className="pw-check-row" key={opt.option_id}>
+                    <input
+                      type="radio"
+                      name="n5-slice-choice"
+                      disabled={actionsDisabled || ineligible}
+                      checked={!ineligible && selectedSliceId === opt.option_id}
+                      onChange={() => {
+                        if (!ineligible) setSelectedSliceId(opt.option_id);
+                      }}
+                    />
+                    <span>
+                      <strong>{opt.label}</strong>
+                      {statusBadgeLabel && (
+                        <>
+                          {' '}
+                          <span className={ineligible ? 'pw-status-chip warm' : 'pw-status-chip'}>
+                            {statusBadgeLabel}
+                          </span>
+                        </>
+                      )}
+                      {opt.summary ? ` — ${opt.summary}` : ''}
+                    </span>
+                  </label>
+                );
+              })
             )}
 
             <div className="pw-field">
