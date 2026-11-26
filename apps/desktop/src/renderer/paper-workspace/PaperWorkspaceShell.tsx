@@ -10,7 +10,11 @@ import type {
   PaperWorkspaceThreadSnapshot,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type { ThemeMode } from '../theme';
-import { isDesktopClientAvailable, paperWorkspaceApi } from './paper-workspace-api';
+import {
+  GovernanceApiError,
+  isDesktopClientAvailable,
+  paperWorkspaceApi,
+} from './paper-workspace-api';
 import {
   PaperWorkspaceSidebar,
   type SidebarActiveSurface,
@@ -108,6 +112,7 @@ export function PaperWorkspaceShell({
       string,
       Array<{
         id: string;
+        clientSubmissionId: string;
         text: string;
         priorMessageCount: number;
         status: 'unknown' | 'confirmed_undelivered';
@@ -346,9 +351,10 @@ export function PaperWorkspaceShell({
         }
         setProjection(proj);
         if (snap) {
-          // R38-P2-2: Compare against the live SSE cursor BEFORE updating it. If SSE delivered
-          // newer events (e.g. turn_started / trace_step / assistant_delta) after the server read
-          // this snapshot, preserve live overlays and active-run Stop state instead of clearing them.
+          // R38-P2-2 & R40-P1-1: Compare against the live SSE cursor BEFORE updating it.
+          // Apply recovery snapshots even when snapshot_seq is unchanged (e.g. backend restart
+          // reconciled running -> interrupted_recoverable without appending a new event), while
+          // still preserving live SSE overlays whenever prevAppliedSeq > snap.snapshot_seq.
           const prevAppliedSeq = lastAppliedSeqRef.current;
           const currentSnap = snapshotRef.current;
           const sameThreadLoaded =
@@ -356,7 +362,11 @@ export function PaperWorkspaceShell({
             && currentSnap?.thread.id === snap.thread.id;
           const snapshotBehindLiveSse = sameThreadLoaded && prevAppliedSeq > snap.snapshot_seq;
           lastAppliedSeqRef.current = Math.max(prevAppliedSeq, snap.snapshot_seq);
-          if (!sameThreadLoaded || snap.snapshot_seq > (currentSnap?.snapshot_seq ?? -1)) {
+          if (
+            !sameThreadLoaded
+            || (!snapshotBehindLiveSse && snap.snapshot_seq >= (currentSnap?.snapshot_seq ?? -1))
+            || snap.snapshot_seq > (currentSnap?.snapshot_seq ?? -1)
+          ) {
             setSnapshot(snap);
             snapshotRef.current = snap;
           }
@@ -400,25 +410,20 @@ export function PaperWorkspaceShell({
           } else if (runIsActive && snap.active_run?.id && !activeRunIdByThreadRef.current[snapshotDraftKey]) {
             setObservedActiveRun(snapshotDraftKey, snap.active_run.id);
           }
-          // R10-P2-2, R12-P2-6 & R17-P2-2: Reconcile ALL preserved delivery-unknown drafts once the
-          // authoritative thread snapshot becomes reachable again without ever overwriting earlier drafts.
+          // R10-P2-2, R12-P2-6, R17-P2-2 & R40-P2-1: Reconcile preserved delivery-unknown drafts
+          // strictly by persisted client_submission_id (never by message text alone), and never
+          // auto-downgrade transport-dropped 'unknown' drafts to confirmed_undelivered while the
+          // original submission could still be admitting on the server.
           const pendingList = deliveryUnknownDraftsRef.current[snapshotDraftKey];
           if (pendingList && pendingList.length > 0) {
-            const remaining = pendingList
-              .filter(
-                (entry) =>
-                  !snap.messages
-                    .slice(entry.priorMessageCount)
-                    .some(
-                      (msg) =>
-                        msg.role === 'user' && msg.content_markdown.trim() === entry.text,
-                    ),
-              )
-              .map((entry) =>
-                entry.status === 'confirmed_undelivered'
-                  ? entry
-                  : { ...entry, status: 'confirmed_undelivered' as const },
-              );
+            const remaining = pendingList.filter(
+              (entry) =>
+                !snap.messages.some(
+                  (msg) =>
+                    msg.role === 'user'
+                    && msg.bound_action_ref?.client_submission_id === entry.clientSubmissionId,
+                ),
+            );
             if (remaining.length === 0) {
               setDeliveryUnknownDrafts((prev) => {
                 if (!prev[snapshotDraftKey]) return prev;
@@ -427,22 +432,8 @@ export function PaperWorkspaceShell({
                 return next;
               });
             } else if (
-              remaining.length === 1
-              && !composerDraftsRef.current[snapshotDraftKey]?.trim()
+              remaining.length !== pendingList.length
             ) {
-              const solo = remaining[0]!;
-              setComposerDrafts((prev) =>
-                prev[snapshotDraftKey]?.trim()
-                  ? prev
-                  : { ...prev, [snapshotDraftKey]: solo.text },
-              );
-              setDeliveryUnknownDrafts((prev) => {
-                if (!prev[snapshotDraftKey]) return prev;
-                const next = { ...prev };
-                delete next[snapshotDraftKey];
-                return next;
-              });
-            } else {
               setDeliveryUnknownDrafts((prev) => ({
                 ...prev,
                 [snapshotDraftKey]: remaining,
@@ -792,7 +783,7 @@ export function PaperWorkspaceShell({
     }
   }, [snapshot?.messages.length, liveUserMessages.length, liveTraceSteps.length, streamingText]);
 
-  const handleSendTurn = async (overrideText?: string) => {
+  const handleSendTurn = async (overrideText?: string, explicitSubmissionId?: string) => {
     const isOverride = typeof overrideText === 'string';
     const text = (isOverride ? overrideText : composerText).trim();
     const targetWsId = selectedWorkspaceId;
@@ -820,7 +811,9 @@ export function PaperWorkspaceShell({
     const effectiveMode: PaperWorkspaceAutonomyMode = desktopWriteReady
       ? explicitMode
       : 'discuss_only';
-    const clientSubmissionId = `sub_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const clientSubmissionId =
+      explicitSubmissionId?.trim()
+      || `sub_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
     activeSubmissionByThreadRef.current[submittedDraftKey] = clientSubmissionId;
     const priorMessageCount = snapshot.messages.length;
     setSendingByThread((prev) => ({ ...prev, [submittedDraftKey]: true }));
@@ -844,20 +837,33 @@ export function PaperWorkspaceShell({
       }
       await refreshWorkspaceList();
     } catch (err) {
-      // R9-P2-6, R10-P2-2 & R12-P2-6: Reconcile against the persisted thread snapshot before
-      // restoring the draft. Never duplicate an already-committed message, preserve delivery-unknown
-      // drafts while offline, AND keep confirmed-undelivered drafts separately if composer is occupied.
-      let deliveryState: 'committed' | 'not_committed' | 'unknown' = 'not_committed';
-      try {
-        const latestSnap = await paperWorkspaceApi.getThreadSnapshot(targetWsId, targetThId);
-        const newMessages = latestSnap.messages.slice(priorMessageCount);
-        deliveryState = newMessages.some(
-          (msg) => msg.role === 'user' && msg.content_markdown.trim() === text,
-        )
-          ? 'committed'
-          : 'not_committed';
-      } catch {
-        deliveryState = 'unknown';
+      // R9-P2-6, R10-P2-2, R12-P2-6 & R40-P2-1: Reconcile uncertain sends strictly by
+      // client_submission_id. Only explicit 4xx server rejections prove non-delivery; transport
+      // drops keep delivery 'unknown' with the original clientSubmissionId so retries are idempotent.
+      const errorStatus =
+        err instanceof GovernanceApiError
+          ? err.status
+          : (typeof (err as { status?: unknown })?.status === 'number'
+            ? (err as { status: number }).status
+            : null);
+      let deliveryState: 'committed' | 'not_committed' | 'unknown' =
+        errorStatus !== null && errorStatus >= 400 && errorStatus < 500
+          ? 'not_committed'
+          : 'unknown';
+      if (deliveryState === 'unknown') {
+        try {
+          const latestSnap = await paperWorkspaceApi.getThreadSnapshot(targetWsId, targetThId);
+          const committedById = latestSnap.messages.some(
+            (msg) =>
+              msg.role === 'user'
+              && msg.bound_action_ref?.client_submission_id === clientSubmissionId,
+          );
+          if (committedById) {
+            deliveryState = 'committed';
+          }
+        } catch {
+          deliveryState = 'unknown';
+        }
       }
       if (deliveryState === 'not_committed') {
         if (!composerDraftsRef.current[submittedDraftKey]?.trim()) {
@@ -870,7 +876,13 @@ export function PaperWorkspaceShell({
             ...prev,
             [submittedDraftKey]: [
               ...(prev[submittedDraftKey] ?? []),
-              { id: entryId, text, priorMessageCount, status: 'confirmed_undelivered' },
+              {
+                id: entryId,
+                clientSubmissionId,
+                text,
+                priorMessageCount,
+                status: 'confirmed_undelivered',
+              },
             ],
           }));
         }
@@ -879,8 +891,16 @@ export function PaperWorkspaceShell({
         setDeliveryUnknownDrafts((prev) => ({
           ...prev,
           [submittedDraftKey]: [
-            ...(prev[submittedDraftKey] ?? []),
-            { id: entryId, text, priorMessageCount, status: 'unknown' },
+            ...(prev[submittedDraftKey] ?? []).filter(
+              (item) => item.clientSubmissionId !== clientSubmissionId,
+            ),
+            {
+              id: entryId,
+              clientSubmissionId,
+              text,
+              priorMessageCount,
+              status: 'unknown',
+            },
           ],
         }));
       }
@@ -1446,7 +1466,7 @@ export function PaperWorkspaceShell({
                       ) : (
                         <>
                           <div>
-                            该条消息因连接中断暂时无法确认是否已送达，草稿已保留（请先核对服务端状态，确认未送达后可恢复到输入框）：
+                            该条消息因连接中断暂时无法确认是否已送达，已保留原提交标识以便幂等重试（不会重复发送）：
                             「{preservedEntry.text.slice(0, 120)}
                             {preservedEntry.text.length > 120 ? '…' : ''}」
                           </div>
@@ -1454,11 +1474,25 @@ export function PaperWorkspaceShell({
                             <button
                               type="button"
                               className="pw-btn primary"
+                              disabled={isRunning}
+                              onClick={() => {
+                                removePreservedEntry();
+                                void handleSendTurn(
+                                  preservedEntry.text,
+                                  preservedEntry.clientSubmissionId,
+                                );
+                              }}
+                            >
+                              按原提交幂等重试
+                            </button>
+                            <button
+                              type="button"
+                              className="pw-btn"
                               onClick={() =>
                                 void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId)
                               }
                             >
-                              重新核对并恢复草稿
+                              重新核对状态
                             </button>
                             <button
                               type="button"

@@ -984,8 +984,13 @@ export class LiteratureFlowArtifactRuntime {
   async ensureChunked(
     literatureId: string,
     preprocessed: LiteraturePipelineArtifactRecord,
+    verifiedKeyContentArtifact?: LiteraturePipelineArtifactRecord | null,
   ): Promise<LiteraturePipelineArtifactRecord> {
-    const chunks = await this.buildClassifiedChunks(literatureId, preprocessed);
+    const keyContent =
+      verifiedKeyContentArtifact !== undefined
+        ? verifiedKeyContentArtifact
+        : await this.repository.findPipelineArtifact(literatureId, 'KEY_CONTENT_READY', 'KEY_CONTENT_DOSSIER');
+    const chunks = await this.buildClassifiedChunks(literatureId, preprocessed, keyContent);
     const sourceGen = await this.extractProcessedSourceGeneration(literatureId, preprocessed);
     const preprocessedDocId =
       typeof preprocessed.payload.document_id === 'string' && preprocessed.payload.document_id.trim().length > 0
@@ -1014,6 +1019,13 @@ export class LiteratureFlowArtifactRuntime {
               }
             : {}),
           key_content_artifact_type: 'KEY_CONTENT_DOSSIER',
+          ...(keyContent
+            ? {
+                key_content_artifact_id: keyContent.id,
+                key_content_checksum: keyContent.checksum,
+                key_content_updated_at: keyContent.updatedAt,
+              }
+            : {}),
         },
       },
       checksum: this.sha256(JSON.stringify(chunks)),
@@ -1253,11 +1265,16 @@ export class LiteratureFlowArtifactRuntime {
       processedSourceGen,
     });
 
+    const sourceArtifacts = this.readRecord(input.chunkArtifact.payload.source_artifacts) ?? {};
+    const keyContentArtifactId = this.readString(sourceArtifacts.key_content_artifact_id);
+    const keyContentChecksum = this.readString(sourceArtifacts.key_content_checksum);
     const lineageJson: Record<string, unknown> = {
       lineage_verified: true,
       source_asset_id: processedSourceGen?.assetId ?? null,
       source_registration_seq: processedSourceGen?.registrationSeq ?? null,
       source_asset_checksum: processedSourceGen?.checksum ?? null,
+      ...(keyContentArtifactId ? { key_content_artifact_id: keyContentArtifactId } : {}),
+      ...(keyContentChecksum ? { key_content_checksum: keyContentChecksum } : {}),
       chunk_artifact_checksum: input.chunkArtifact.checksum,
       embedded_artifact_checksum: input.embeddedArtifact.checksum,
       recorded_at: now,
@@ -1981,6 +1998,7 @@ export class LiteratureFlowArtifactRuntime {
   private async buildClassifiedChunks(
     literatureId: string,
     preprocessed: LiteraturePipelineArtifactRecord,
+    preloadedKeyContent?: LiteraturePipelineArtifactRecord | null,
   ): Promise<ChunkRecord[]> {
     const chunks: Omit<ChunkRecord, 'index'>[] = [];
     const abstractProfile = await this.repository.findAbstractProfileByLiteratureId(literatureId);
@@ -2084,7 +2102,10 @@ export class LiteratureFlowArtifactRuntime {
       }));
     }
 
-    const keyContent = await this.repository.findPipelineArtifact(literatureId, 'KEY_CONTENT_READY', 'KEY_CONTENT_DOSSIER');
+    const keyContent =
+      preloadedKeyContent !== undefined
+        ? preloadedKeyContent
+        : await this.repository.findPipelineArtifact(literatureId, 'KEY_CONTENT_READY', 'KEY_CONTENT_DOSSIER');
     if (keyContent) {
       chunks.push(...this.buildDossierChunks(keyContent));
     }

@@ -421,6 +421,69 @@ export class PaperWorkspaceBrokerService {
     const settlementPromise = new Promise<void>((resolve) => {
       resolveSettlement = resolve;
     });
+    const clientSubmissionId =
+      typeof input.client_submission_id === 'string' && input.client_submission_id.trim().length > 0
+        ? input.client_submission_id.trim()
+        : null;
+
+    // R40-P2-1: Make startTurn idempotent by persisted client_submission_id on (workspaceId, threadId)
+    // so retrying an uncertain/transport-dropped turn with the same submission ID replays the
+    // admitted turn instead of creating a duplicate user message or operator run.
+    const findExistingSubmissionTurn = async () => {
+      if (!clientSubmissionId) return null;
+      const existingMessages = await this.deps.workspaceRepo.listMessagesByThread(threadId);
+      const matchedUserMsg = existingMessages.find(
+        (msg) =>
+          msg.role === 'user'
+          && msg.operator_run_id
+          && msg.bound_action_ref
+          && msg.bound_action_ref.client_submission_id === clientSubmissionId,
+      );
+      if (!matchedUserMsg || !matchedUserMsg.operator_run_id) {
+        return null;
+      }
+      const existingRun = await this.deps.workspaceRepo.findOperatorRunById(
+        matchedUserMsg.operator_run_id,
+      );
+      if (!existingRun || existingRun.workspace_id !== workspaceId || existingRun.thread_id !== threadId) {
+        return null;
+      }
+      const existingAssistantMsg = existingMessages.find(
+        (msg) => msg.role === 'assistant' && msg.operator_run_id === existingRun.id,
+      );
+      const existingThread = await this.deps.workspaceRepo.findThreadById(threadId);
+      return {
+        run: existingRun,
+        user_message_id: matchedUserMsg.id,
+        assistant_message_id: existingAssistantMsg?.id ?? null,
+        pending_proposal_id: existingRun.pending_proposal_id ?? null,
+        clamped_autonomy_mode: existingThread?.autonomy_mode ?? 'discuss_only',
+      };
+    };
+
+    const activePending = this.pendingTurnSubmissions.get(submissionKey);
+    if (activePending) {
+      if (clientSubmissionId && activePending.clientSubmissionId === clientSubmissionId) {
+        await activePending.settled;
+        const replayed = await findExistingSubmissionTurn();
+        if (replayed) {
+          return replayed;
+        }
+      } else {
+        throw new AppError(
+          409,
+          'CONCURRENT_TURN_ACTIVE',
+          `Thread "${threadId}" already has an operator turn submission in progress.`,
+        );
+      }
+    }
+
+    if (clientSubmissionId) {
+      const existingTurn = await findExistingSubmissionTurn();
+      if (existingTurn) {
+        return existingTurn;
+      }
+    }
     if (this.pendingTurnSubmissions.has(submissionKey)) {
       throw new AppError(
         409,
@@ -428,10 +491,6 @@ export class PaperWorkspaceBrokerService {
         `Thread "${threadId}" already has an operator turn submission in progress.`,
       );
     }
-    const clientSubmissionId =
-      typeof input.client_submission_id === 'string' && input.client_submission_id.trim().length > 0
-        ? input.client_submission_id.trim()
-        : null;
     // R24-P2-2: If an explicit Stop carrying this exact client_submission_id reached the backend
     // before this Send request arrived, honor it immediately without starting any DB/model work.
     if (clientSubmissionId) {
@@ -568,6 +627,7 @@ export class PaperWorkspaceBrokerService {
           content_markdown: content,
           origin_channel: context.originChannel,
           autonomy_mode: effectiveMode,
+          ...(clientSubmissionId ? { client_submission_id: clientSubmissionId } : {}),
         },
         materialize: {
           message: {
@@ -575,6 +635,9 @@ export class PaperWorkspaceBrokerService {
             operator_run_id: runId,
             role: 'user',
             content_markdown: content,
+            ...(clientSubmissionId
+              ? { bound_action_ref: { client_submission_id: clientSubmissionId } }
+              : {}),
           },
           thread_status: 'running',
         },

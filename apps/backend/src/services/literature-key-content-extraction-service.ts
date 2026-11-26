@@ -1105,11 +1105,23 @@ export class LiteratureKeyContentExtractionService {
   }
 
   private buildInputRefs(bundle: ExtractionSourceBundle, config: OpenAIExtractionConfig): Record<string, unknown> {
+    const genEntry = Array.isArray(bundle.document.diagnostics)
+      ? bundle.document.diagnostics.find(
+          (entry): entry is Record<string, unknown> =>
+            Boolean(entry && typeof entry === 'object' && (entry as Record<string, unknown>).code === 'SOURCE_ASSET_GENERATION'),
+        )
+      : undefined;
     return {
       abstract_profile_id: bundle.abstractProfile?.id ?? null,
       abstract_checksum: bundle.abstractProfile?.checksum ?? null,
       fulltext_document_id: bundle.document.id,
       fulltext_checksum: bundle.document.normalizedTextChecksum,
+      source_asset_id:
+        typeof genEntry?.source_asset_id === 'string' ? genEntry.source_asset_id : bundle.document.sourceAssetId,
+      source_registration_seq:
+        typeof genEntry?.registration_seq === 'string' ? genEntry.registration_seq : null,
+      source_asset_checksum:
+        typeof genEntry?.checksum === 'string' ? genEntry.checksum : null,
       extraction_provider: 'openai',
       extraction_model: config.model,
       extraction_profile_id: config.profileId,

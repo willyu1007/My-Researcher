@@ -17981,4 +17981,446 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       'handleSendTurn must guard against active runs started from another client',
     );
   });
+
+  it('Round-40 review fixes: apply same-seq recovery snapshots, keep retained vectors stale after failed index rebuilds & PDF replacements, verify key-content dossier lineage before chunking, and reconcile/deduplicate turns by client_submission_id', async () => {
+    const now = new Date().toISOString();
+
+    // 1. R40-P1-2: Replacing an indexed PDF and failing an INDEXED-only rebuild (overwriting
+    // INDEXED from STALE to BLOCKED) must STILL report retained active vectors as freshness: 'stale'.
+    const staleRepo = new InMemoryLiteratureRepository();
+    const lit1 = await staleRepo.createLiterature({
+      id: 'lit_r40_stale_rebuild',
+      title: 'Replaced PDF Failed Index Rebuild',
+      normalizedTitle: 'replaced pdf failed index rebuild',
+      authors: ['Alice'],
+      year: 2025,
+      doiNormalized: null,
+      arxivId: null,
+      titleAuthorsYearHash: 'r40-stale-rebuild',
+      rightsClass: 'OA',
+      tags: [],
+      abstractText: 'Trusted metadata abstract.',
+      keyContentDigest: 'Digest A',
+      activeEmbeddingVersionId: 'embv_r40_a',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await staleRepo.upsertQualityAssessment({
+      id: 'qa_r40_1',
+      literatureId: lit1.id,
+      qualityStatus: 'high_confidence',
+      qualityScore: 88,
+      qualityComponents: {},
+      blockerCodes: [],
+      source: 'auto',
+      assessedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await staleRepo.upsertPipelineState({
+      id: 'ps_r40_1',
+      literatureId: lit1.id,
+      citationComplete: true,
+      abstractReady: true,
+      keyContentReady: true,
+      dedupStatus: 'unique',
+      updatedAt: now,
+    });
+    const { record: assetA } = await staleRepo.upsertContentAsset(
+      {
+        id: 'asset_r40_a',
+        literatureId: lit1.id,
+        assetKind: 'raw_fulltext',
+        sourceKind: 'local_path',
+        localPath: '/tmp/r40-a.pdf',
+        mimeType: 'application/pdf',
+        byteSize: 100,
+        checksum: 'sha-pdf-a',
+        rightsClass: 'OA',
+        status: 'ready',
+        metadata: {},
+        createdAt: now,
+        updatedAt: now,
+      },
+      { advanceRegistrationSeq: true },
+    );
+    await staleRepo.createEmbeddingVersion({
+      id: 'embv_r40_a',
+      literatureId: lit1.id,
+      versionNo: 1,
+      status: 'ACTIVE',
+      profileId: 'default',
+      provider: 'openai',
+      model: 'text-embedding-3-small',
+      dimension: 1536,
+      chunkCount: 2,
+      vectorCount: 2,
+      tokenCount: 50,
+      inputChecksum: 'in-a',
+      chunkArtifactChecksum: 'chk-a',
+      embeddingArtifactChecksum: 'emb-a',
+      indexArtifactChecksum: 'idx-a',
+      indexPublicationRevisionId: 'rev_r40_a',
+      lineageJson: {
+        lineage_verified: true,
+        source_asset_id: assetA.id,
+        source_registration_seq: assetA.registrationSeq ?? null,
+        source_asset_checksum: assetA.checksum,
+      },
+      indexedAt: now,
+      activatedAt: now,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await staleRepo.upsertPipelineStageState({
+      id: 'st_r40_idx',
+      literatureId: lit1.id,
+      stageCode: 'INDEXED',
+      status: 'SUCCEEDED',
+      lastRunId: 'run_r40_idx_a',
+      detail: { version_id: 'embv_r40_a' },
+      updatedAt: now,
+    });
+    const actSvc = new LiteratureEvidenceActivationService(staleRepo);
+    const freshCheck = (await actSvc.resolveRetrievalReadiness([lit1.id])).get(lit1.id)!;
+    assert.equal(freshCheck.freshness, 'fresh', 'Matching live PDF A and SUCCEEDED INDEXED must be fresh');
+
+    // Register replacement PDF B AND simulate a failed INDEXED-only rebuild overwriting STALE -> BLOCKED
+    await staleRepo.upsertContentAsset(
+      {
+        id: 'asset_r40_b',
+        literatureId: lit1.id,
+        assetKind: 'raw_fulltext',
+        sourceKind: 'local_path',
+        localPath: '/tmp/r40-b.pdf',
+        mimeType: 'application/pdf',
+        byteSize: 200,
+        checksum: 'sha-pdf-b',
+        rightsClass: 'OA',
+        status: 'registered',
+        metadata: {},
+        createdAt: now,
+        updatedAt: now,
+      },
+      { advanceRegistrationSeq: true },
+    );
+    await staleRepo.upsertPipelineStageState({
+      id: 'st_r40_idx',
+      literatureId: lit1.id,
+      stageCode: 'INDEXED',
+      status: 'BLOCKED',
+      lastRunId: 'run_r40_idx_failed',
+      detail: { reason_code: 'FULLTEXT_SOURCE_SUPERSEDED' },
+      updatedAt: now,
+    });
+    const afterFailedRebuild = (await actSvc.resolveRetrievalReadiness([lit1.id])).get(lit1.id)!;
+    assert.equal(afterFailedRebuild.ready, true, 'Retained active vectors must remain usable');
+    assert.equal(afterFailedRebuild.reason, 'EVIDENCE_READY');
+    assert.equal(
+      afterFailedRebuild.freshness,
+      'stale',
+      'Failed INDEXED rebuild after PDF replacement must keep retained active vectors stale',
+    );
+    assert.equal(afterFailedRebuild.freshness_detail?.reason_code, 'FULLTEXT_SOURCE_SUPERSEDED');
+
+    // 2. R40-P1-3: CHUNKED-only run must reject a STALE/mismatched PDF-A KEY_CONTENT_DOSSIER
+    // after PDF B is preprocessed, and must bind the verified dossier revision once refreshed.
+    const chunkRepo = new InMemoryLiteratureRepository();
+    const lit2 = await chunkRepo.createLiterature({
+      id: 'lit_r40_dossier_lineage',
+      title: 'Dossier Lineage Verification Paper',
+      normalizedTitle: 'dossier lineage verification paper',
+      authors: ['Bob'],
+      year: 2025,
+      doiNormalized: null,
+      arxivId: null,
+      titleAuthorsYearHash: 'r40-dossier-lineage',
+      rightsClass: 'OA',
+      tags: [],
+      abstractText: 'Metadata abstract.',
+      keyContentDigest: 'PDF A statement',
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const { record: pdfB } = await chunkRepo.upsertContentAsset(
+      {
+        id: 'asset_r40_chunk_b',
+        literatureId: lit2.id,
+        assetKind: 'raw_fulltext',
+        sourceKind: 'local_path',
+        localPath: '/tmp/r40-chunk-b.pdf',
+        mimeType: 'application/pdf',
+        byteSize: 256,
+        checksum: 'sha-chunk-pdf-b',
+        rightsClass: 'OA',
+        status: 'ready',
+        metadata: {},
+        createdAt: now,
+        updatedAt: now,
+      },
+      { advanceRegistrationSeq: true },
+    );
+    await chunkRepo.upsertPipelineArtifact({
+      id: 'art_r40_pre_b',
+      literatureId: lit2.id,
+      stageCode: 'FULLTEXT_PREPROCESSED',
+      artifactType: 'PREPROCESSED_TEXT',
+      payload: {
+        document_id: 'doc_r40_b',
+        source_asset_id: pdfB.id,
+        source_registration_seq: pdfB.registrationSeq ?? null,
+        source_asset_checksum: pdfB.checksum,
+        normalized_text_checksum: 'norm-sha-b',
+        sections: [{ section_id: 'sec-b', title: 'Intro B', start_offset: 0, end_offset: 20 }],
+        paragraphs: [{ paragraph_id: 'p-b', section_id: 'sec-b', text: 'Fresh PDF B paragraph text.' }],
+      },
+      payloadPath: null,
+      checksum: 'norm-sha-b',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await chunkRepo.upsertPipelineStageState({
+      id: 'st_r40_pre_b',
+      literatureId: lit2.id,
+      stageCode: 'FULLTEXT_PREPROCESSED',
+      status: 'SUCCEEDED',
+      lastRunId: 'run_r40_pre_b',
+      detail: {},
+      updatedAt: now,
+    });
+    // Old dossier from PDF A, marked STALE with RAW_FULLTEXT_ASSET_CHANGED
+    await chunkRepo.upsertPipelineArtifact({
+      id: 'art_r40_dossier_a',
+      literatureId: lit2.id,
+      stageCode: 'KEY_CONTENT_READY',
+      artifactType: 'KEY_CONTENT_DOSSIER',
+      payload: {
+        input_refs: {
+          fulltext_document_id: 'doc_r40_a',
+          fulltext_checksum: 'norm-sha-a',
+          source_asset_id: 'asset_r40_chunk_a',
+          source_asset_checksum: 'sha-chunk-pdf-a',
+        },
+        categories: {
+          key_findings: [{ id: 'kf_a', statement: 'Stale evidence from PDF A must not enter PDF B chunks.' }],
+        },
+      },
+      payloadPath: null,
+      checksum: 'dossier-sha-a',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await chunkRepo.upsertPipelineStageState({
+      id: 'st_r40_kc_stale',
+      literatureId: lit2.id,
+      stageCode: 'KEY_CONTENT_READY',
+      status: 'STALE',
+      lastRunId: 'run_r40_kc_a',
+      detail: { reason_code: 'RAW_FULLTEXT_ASSET_CHANGED' },
+      updatedAt: now,
+    });
+    const chunkFlow = new LiteratureFlowService(chunkRepo);
+    const blockedChunkRun = await chunkFlow.triggerContentProcessingRun(
+      lit2.id,
+      ['CHUNKED'],
+      'CONTENT_PROCESSING_ACTION',
+    );
+    for (let i = 0; i < 200; i += 1) {
+      const cur = await chunkRepo.findPipelineRunById(blockedChunkRun.run_id);
+      if (cur && cur.status !== 'PENDING' && cur.status !== 'RUNNING') break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const blockedChunkSteps = await chunkRepo.listPipelineRunStepsByRunId(blockedChunkRun.run_id);
+    assert.equal(
+      blockedChunkSteps[0]?.status,
+      'BLOCKED',
+      'CHUNKED-only run must block when KEY_CONTENT_READY is stale from PDF A',
+    );
+    assert.equal(
+      await chunkRepo.findPipelineArtifact(lit2.id, 'CHUNKED', 'CHUNKS'),
+      null,
+      'No CHUNKS artifact may be published from a stale PDF A dossier',
+    );
+
+    // Refresh dossier to match PDF B -> CHUNKED succeeds and pins dossier revision into source_artifacts!
+    await chunkRepo.upsertPipelineArtifact({
+      id: 'art_r40_dossier_b',
+      literatureId: lit2.id,
+      stageCode: 'KEY_CONTENT_READY',
+      artifactType: 'KEY_CONTENT_DOSSIER',
+      payload: {
+        input_refs: {
+          fulltext_document_id: 'doc_r40_b',
+          fulltext_checksum: 'norm-sha-b',
+          source_asset_id: pdfB.id,
+          source_registration_seq: pdfB.registrationSeq ?? null,
+          source_asset_checksum: pdfB.checksum,
+        },
+        categories: {
+          key_findings: [{ id: 'kf_b', statement: 'Verified evidence from PDF B.' }],
+        },
+      },
+      payloadPath: null,
+      checksum: 'dossier-sha-b',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await chunkRepo.upsertPipelineStageState({
+      id: 'st_r40_kc_stale',
+      literatureId: lit2.id,
+      stageCode: 'KEY_CONTENT_READY',
+      status: 'SUCCEEDED',
+      lastRunId: 'run_r40_kc_b',
+      detail: {},
+      updatedAt: now,
+    });
+    const okChunkRun = await chunkFlow.triggerContentProcessingRun(
+      lit2.id,
+      ['CHUNKED'],
+      'CONTENT_PROCESSING_ACTION',
+    );
+    for (let i = 0; i < 200; i += 1) {
+      const cur = await chunkRepo.findPipelineRunById(okChunkRun.run_id);
+      if (cur && cur.status !== 'PENDING' && cur.status !== 'RUNNING') break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const publishedChunks = await chunkRepo.findPipelineArtifact(lit2.id, 'CHUNKED', 'CHUNKS');
+    assert.ok(publishedChunks, 'CHUNKED must succeed once dossier matches PDF B');
+    const refreshedDossier = await chunkRepo.findPipelineArtifact(
+      lit2.id,
+      'KEY_CONTENT_READY',
+      'KEY_CONTENT_DOSSIER',
+    );
+    const chunkSrcArtifacts = publishedChunks.payload.source_artifacts as Record<string, unknown>;
+    assert.equal(chunkSrcArtifacts.key_content_artifact_id, refreshedDossier?.id);
+    assert.equal(chunkSrcArtifacts.key_content_checksum, 'dossier-sha-b');
+
+    // 3. R40-P2-1: startTurn persists client_submission_id on user message and makes retries idempotent
+    const idemWsRepo = new InMemoryPaperWorkspaceRepository();
+    const idemWs = await idemWsRepo.createWorkspace({
+      id: 'ws_r40_idem',
+      display_title: 'Idempotent Turn Test',
+      lineage_kind: 'topic_card',
+      shelf_status: 'active',
+      workspace_dir: '/tmp/r40-idem',
+      title_card_id: null,
+      literature_topic_id: null,
+      accepted_bridge_id: null,
+      paper_project_id: null,
+      adopted_waiting_workflow_run_id: null,
+      default_provider: 'codex',
+      default_autonomy_mode: 'discuss_only',
+      last_active_thread_id: null,
+      archived_at: null,
+      now,
+    });
+    const idemThread = await idemWsRepo.createThread({
+      id: 'th_r40_idem',
+      workspace_id: idemWs.id,
+      title: 'Main',
+      provider: 'codex',
+      autonomy_mode: 'discuss_only',
+      thread_status: 'idle',
+      now,
+    });
+    let adapterCalls = 0;
+    const idemRegistry = new OperatorAdapterRegistry([
+      {
+        provider: 'codex',
+        runTurn: async () => {
+          adapterCalls += 1;
+          return {
+            assistant_markdown: 'Idempotent reply.',
+            provider_thread_id: null,
+            provider_turn_id: null,
+            pending_proposal_id: null,
+            waiting_human: false,
+            orchestrator_trace: [],
+            selected_artifact_refs: [],
+          };
+        },
+        interruptTurn: async () => {},
+      },
+    ]);
+    const idemBroker = new PaperWorkspaceBrokerService({
+      workspaceRepo: idemWsRepo,
+      projectionService: {
+        projectWorkspace: async () => ({
+          workspace_id: idemWs.id,
+          lineage_kind: 'topic_card',
+          shelf_status: 'active',
+          current_phase: 'topic_selection',
+          current_stage_label: '选题',
+          status_badge: '进行中',
+          next_stop_label: '继续',
+          active_gate: {
+            gate_kind: 'none',
+            label: '',
+            checkpoint_id: null,
+            workflow_run_id: null,
+            option_set_id: null,
+            requires_rematerialize: false,
+            allowed_actions: [],
+            summary: '',
+          },
+          steps: [],
+          alerts: [],
+          progress_ratio: 0,
+        }),
+      } as never,
+      adapterRegistry: idemRegistry,
+    });
+    const firstTurn = await idemBroker.startTurn(
+      idemWs.id,
+      idemThread.id,
+      {
+        content_markdown: 'Compare candidate questions.',
+        provider: 'codex',
+        autonomy_mode: 'discuss_only',
+        client_submission_id: 'sub_r40_idem_key',
+      },
+      { originChannel: 'desktop_privileged' },
+    );
+    const retriedTurn = await idemBroker.startTurn(
+      idemWs.id,
+      idemThread.id,
+      {
+        content_markdown: 'Compare candidate questions.',
+        provider: 'codex',
+        autonomy_mode: 'discuss_only',
+        client_submission_id: 'sub_r40_idem_key',
+      },
+      { originChannel: 'desktop_privileged' },
+    );
+    assert.equal(adapterCalls, 1, 'Retrying with same client_submission_id must not re-run adapter');
+    assert.equal(retriedTurn.run.id, firstTurn.run.id);
+    assert.equal(retriedTurn.user_message_id, firstTurn.user_message_id);
+    const idemMessages = await idemWsRepo.listMessagesByThread(idemThread.id);
+    const userMsgs = idemMessages.filter((m) => m.role === 'user');
+    assert.equal(userMsgs.length, 1, 'Must commit exactly one user message across idempotent retries');
+    assert.equal(userMsgs[0]?.bound_action_ref?.client_submission_id, 'sub_r40_idem_key');
+
+    // 4. R40-P1-1 & R40-P2-1 desktop shell invariants
+    const repoRootPath = path.resolve(process.cwd(), '../..');
+    const shellSrc = await fs.readFile(
+      path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/PaperWorkspaceShell.tsx'),
+      'utf8',
+    );
+    assert.match(
+      shellSrc,
+      /!snapshotBehindLiveSse && snap\.snapshot_seq >= \(currentSnap\?\.snapshot_seq \?\? -1\)/,
+      'PaperWorkspaceShell must apply same-sequence recovery snapshots when not behind live SSE',
+    );
+    assert.match(
+      shellSrc,
+      /bound_action_ref\?\.client_submission_id === clientSubmissionId/,
+      'Uncertain send catch must reconcile by persisted client_submission_id',
+    );
+    assert.match(
+      shellSrc,
+      /handleSendTurn\(\s*preservedEntry\.text,\s*preservedEntry\.clientSubmissionId,\s*\)/,
+      'Uncertain draft retry must reuse the original clientSubmissionId for idempotent retry',
+    );
+  });
 });

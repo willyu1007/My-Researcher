@@ -426,7 +426,7 @@ export class LiteratureFlowService {
     const now = new Date().toISOString();
     const importedPayload = this.buildImportedDossierPayload(
       { ...request, dossier: repairedDossier.dossier },
-      bundle.document.normalizedTextChecksum,
+      bundle.document,
       now,
       repairedDossier.diagnostics,
     );
@@ -520,7 +520,7 @@ export class LiteratureFlowService {
     const importedAt = new Date().toISOString();
     const importedPayload = this.buildImportedDossierPayload(
       { ...request, dossier: repairedDossier.dossier },
-      bundle.document.normalizedTextChecksum,
+      bundle.document,
       importedAt,
       repairedDossier.diagnostics,
     );
@@ -1056,10 +1056,21 @@ export class LiteratureFlowService {
 
   private buildImportedDossierPayload(
     request: ImportLiteratureKeyContentDossierRequest,
-    documentChecksum: string,
+    document: {
+      id: string;
+      sourceAssetId: string;
+      normalizedTextChecksum: string;
+      diagnostics?: Record<string, unknown>[];
+    },
     importedAt: string,
     repairDiagnostics: Record<string, unknown>[] = [],
   ): LiteratureKeyContentDossierPayload {
+    const genEntry = Array.isArray(document.diagnostics)
+      ? document.diagnostics.find(
+          (entry): entry is Record<string, unknown> =>
+            Boolean(entry && typeof entry === 'object' && (entry as Record<string, unknown>).code === 'SOURCE_ASSET_GENERATION'),
+        )
+      : undefined;
     const existingDiagnostics = request.dossier.quality_report.extraction_diagnostics.filter((item) => {
       const row = item && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : {};
       const code = this.readString(row.code);
@@ -1092,7 +1103,14 @@ export class LiteratureFlowService {
       ...request.dossier,
       input_refs: {
         ...request.dossier.input_refs,
-        fulltext_checksum: documentChecksum,
+        fulltext_document_id: document.id,
+        fulltext_checksum: document.normalizedTextChecksum,
+        source_asset_id:
+          typeof genEntry?.source_asset_id === 'string' ? genEntry.source_asset_id : document.sourceAssetId,
+        source_registration_seq:
+          typeof genEntry?.registration_seq === 'string' ? genEntry.registration_seq : null,
+        source_asset_checksum:
+          typeof genEntry?.checksum === 'string' ? genEntry.checksum : null,
         curation_source: request.curation_source,
         curator: request.curator ?? null,
         imported_at: importedAt,
@@ -1626,15 +1644,15 @@ export class LiteratureFlowService {
       if (!preprocessed) {
         return this.blockedResult(context.stageCode, 'PREREQUISITE_NOT_READY', 'FULLTEXT_PREPROCESSED artifact is required first.');
       }
+      const preprocessedSourceGen = await this.artifactRuntime.extractProcessedSourceGeneration(
+        context.literatureId,
+        preprocessed,
+      );
       // R21-P2-1: Require PREPROCESSED_TEXT to carry explicit pinned provenance matching the active
       // raw fulltext asset before building chunks (never infer from a mutable document row).
       const rawAssetsBeforeChunk = (await this.repository.listContentAssetsByLiteratureId(context.literatureId))
         .filter((asset) => asset.assetKind === 'raw_fulltext');
       if (rawAssetsBeforeChunk.length > 0) {
-        const preprocessedSourceGen = await this.artifactRuntime.extractProcessedSourceGeneration(
-          context.literatureId,
-          preprocessed,
-        );
         const liveAsset = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(context.literatureId);
         if (
           !preprocessedSourceGen
@@ -1650,7 +1668,43 @@ export class LiteratureFlowService {
           );
         }
       }
-      const chunkArtifact = await this.artifactRuntime.ensureChunked(context.literatureId, preprocessed);
+      // R40-P1-3: Verify KEY_CONTENT_DOSSIER matches the active FULLTEXT_PREPROCESSED publication
+      // (and is not STALE after a PDF replacement) before publishing CHUNKS, and bind the verified
+      // dossier revision into the resulting CHUNKS artifact so PDF A evidence can never be stamped
+      // onto PDF B's chunks.
+      const keyContentStages = await this.repository.listPipelineStageStatesByLiteratureId(context.literatureId);
+      const keyContentStage = keyContentStages.find((stage) => stage.stageCode === 'KEY_CONTENT_READY') ?? null;
+      const keyContentArtifact = await this.repository.findPipelineArtifact(
+        context.literatureId,
+        'KEY_CONTENT_READY',
+        'KEY_CONTENT_DOSSIER',
+      );
+      if (!keyContentArtifact) {
+        return this.blockedResult(
+          context.stageCode,
+          'PREREQUISITE_NOT_READY',
+          'KEY_CONTENT_DOSSIER artifact is required before CHUNKED can run.',
+        );
+      }
+      const dossierCheck = this.verifyKeyContentDossierMatchesPreprocessed(
+        keyContentStage,
+        keyContentArtifact,
+        preprocessed,
+        preprocessedSourceGen,
+        rawAssetsBeforeChunk.length > 0,
+      );
+      if (!dossierCheck.ok) {
+        return this.blockedResult(
+          context.stageCode,
+          dossierCheck.reasonCode,
+          dossierCheck.reasonMessage,
+        );
+      }
+      const chunkArtifact = await this.artifactRuntime.ensureChunked(
+        context.literatureId,
+        preprocessed,
+        keyContentArtifact,
+      );
       const chunkSourceGen = await this.artifactRuntime.extractProcessedSourceGeneration(
         context.literatureId,
         chunkArtifact,
@@ -1664,10 +1718,14 @@ export class LiteratureFlowService {
         detail: {
           stage_code: context.stageCode,
           chunk_count: chunkCount,
+          key_content_artifact_id: keyContentArtifact.id,
+          key_content_checksum: keyContentArtifact.checksum,
         },
         outputRef: {
           artifact_id: chunkArtifact.id,
           chunk_count: chunkCount,
+          key_content_artifact_id: keyContentArtifact.id,
+          key_content_checksum: keyContentArtifact.checksum,
         },
       };
     }
@@ -2076,6 +2134,42 @@ export class LiteratureFlowService {
     }
     // R15-P2-4: Never treat a STALE ABSTRACT_READY stage whose parsed_fulltext abstract was
     // invalidated by a PDF replacement as usable for downstream stages.
+    if (stageCode === 'KEY_CONTENT_READY') {
+      if (status === 'STALE') {
+        return false;
+      }
+      const preprocessed = await this.repository.findPipelineArtifact(
+        literatureId,
+        'FULLTEXT_PREPROCESSED',
+        'PREPROCESSED_TEXT',
+      );
+      const keyContentArtifact = await this.repository.findPipelineArtifact(
+        literatureId,
+        'KEY_CONTENT_READY',
+        'KEY_CONTENT_DOSSIER',
+      );
+      if (preprocessed) {
+        if (!keyContentArtifact) {
+          return false;
+        }
+        const rawAssets = (await this.repository.listContentAssetsByLiteratureId(literatureId))
+          .filter((asset) => asset.assetKind === 'raw_fulltext');
+        const preprocessedSourceGen = await this.artifactRuntime.extractProcessedSourceGeneration(
+          literatureId,
+          preprocessed,
+        );
+        const dossierCheck = this.verifyKeyContentDossierMatchesPreprocessed(
+          stage ?? null,
+          keyContentArtifact,
+          preprocessed,
+          preprocessedSourceGen,
+          rawAssets.length > 0,
+        );
+        if (!dossierCheck.ok) {
+          return false;
+        }
+      }
+    }
     if (stageCode === 'ABSTRACT_READY') {
       const abstractProfile = await this.repository.findAbstractProfileByLiteratureId(literatureId);
       if (
@@ -2086,6 +2180,86 @@ export class LiteratureFlowService {
       }
     }
     return true;
+  }
+
+  private verifyKeyContentDossierMatchesPreprocessed(
+    keyContentStage: LiteraturePipelineStageStateRecord | null,
+    keyContentArtifact: {
+      id: string;
+      checksum: string | null;
+      payload: Record<string, unknown>;
+    },
+    preprocessed: {
+      id: string;
+      checksum: string | null;
+      payload: Record<string, unknown>;
+    },
+    preprocessedSourceGen: {
+      assetId: string;
+      registrationSeq: string | null;
+      checksum: string;
+    } | null,
+    hasRawFulltextAssets: boolean,
+  ): { ok: true } | { ok: false; reasonCode: string; reasonMessage: string } {
+    if (keyContentStage?.status === 'STALE') {
+      return {
+        ok: false,
+        reasonCode: 'KEY_CONTENT_STALE',
+        reasonMessage:
+          'KEY_CONTENT_READY dossier is stale relative to the active fulltext publication; refresh KEY_CONTENT_READY before chunking.',
+      };
+    }
+    const inputRefs = this.readRecord(keyContentArtifact.payload.input_refs) ?? {};
+    const dossierFulltextChecksum =
+      this.readString(inputRefs.fulltext_checksum)
+      ?? this.readString(inputRefs.normalized_text_checksum);
+    const preprocessedChecksum =
+      preprocessed.checksum
+      ?? this.readString(preprocessed.payload.normalized_text_checksum);
+    if (preprocessedChecksum && dossierFulltextChecksum && dossierFulltextChecksum !== preprocessedChecksum) {
+      return {
+        ok: false,
+        reasonCode: 'KEY_CONTENT_STALE',
+        reasonMessage:
+          'KEY_CONTENT_DOSSIER fulltext checksum does not match the active PREPROCESSED_TEXT publication; refresh KEY_CONTENT_READY before chunking.',
+      };
+    }
+    const dossierDocId = this.readString(inputRefs.fulltext_document_id);
+    const preprocessedDocId = this.readString(preprocessed.payload.document_id);
+    if (dossierDocId && preprocessedDocId && dossierDocId !== preprocessedDocId) {
+      return {
+        ok: false,
+        reasonCode: 'KEY_CONTENT_STALE',
+        reasonMessage:
+          'KEY_CONTENT_DOSSIER fulltext_document_id does not match the active FULLTEXT_PREPROCESSED document; refresh KEY_CONTENT_READY before chunking.',
+      };
+    }
+    if (hasRawFulltextAssets && preprocessedSourceGen) {
+      const dossierAssetId = this.readString(inputRefs.source_asset_id);
+      const dossierAssetChecksum = this.readString(inputRefs.source_asset_checksum);
+      const dossierRegSeq = this.readString(inputRefs.source_registration_seq);
+      if (
+        (dossierAssetId && dossierAssetId !== preprocessedSourceGen.assetId)
+        || (dossierAssetChecksum && dossierAssetChecksum !== preprocessedSourceGen.checksum)
+        || (dossierRegSeq && dossierRegSeq !== (preprocessedSourceGen.registrationSeq ?? null))
+      ) {
+        return {
+          ok: false,
+          reasonCode: 'KEY_CONTENT_STALE',
+          reasonMessage:
+            'KEY_CONTENT_DOSSIER was derived from a superseded raw fulltext asset generation; refresh KEY_CONTENT_READY before chunking.',
+        };
+      }
+      if (!dossierFulltextChecksum && !dossierAssetId) {
+        return {
+          ok: false,
+          reasonCode: 'KEY_CONTENT_STALE',
+          reasonMessage:
+            'KEY_CONTENT_DOSSIER lacks fulltext publication lineage for the active raw fulltext asset; refresh KEY_CONTENT_READY before chunking.',
+        };
+      }
+    }
+    return { ok: true };
   }
 
   private async assertLiteratureExists(literatureId: string): Promise<LiteratureRecord> {
