@@ -63,6 +63,7 @@ import type {
   LiteratureRecord,
   LiteratureRepository,
   LiteratureContentAssetRecord,
+  LiteratureSourceRecord,
 } from '../repositories/literature-repository.js';
 import type { ResearchLifecycleRepository } from '../repositories/research-lifecycle-repository.js';
 import { LiteratureFlowService } from './literature-flow-service.js';
@@ -854,9 +855,20 @@ export class LiteratureService {
     });
     const literatureIds = pageRecords.map((row) => row.id);
 
-    const pipelineStateMap = await this.literatureFlowService.refreshPipelineStatesByLiteratureIds(literatureIds);
-    const pipelineStageStates = await this.literatureRepository.listPipelineStageStatesByLiteratureIds(literatureIds);
-    const qualityAssessments = await this.literatureRepository.listQualityAssessmentsByLiteratureIds(literatureIds);
+    // R37-P2-3: Batch page-level pipeline states, quality assessments, sources, and content assets
+    // in bulk instead of issuing serial per-row source/asset queries for every catalog item.
+    const [
+      pipelineStageStates,
+      qualityAssessments,
+      allSources,
+      allContentAssets,
+    ] = await Promise.all([
+      this.literatureRepository.listPipelineStageStatesByLiteratureIds(literatureIds),
+      this.literatureRepository.listQualityAssessmentsByLiteratureIds(literatureIds),
+      this.literatureRepository.listSourcesByLiteratureIds(literatureIds),
+      this.literatureRepository.listContentAssetsByLiteratureIds(literatureIds),
+    ]);
+    const literaturesById = new Map(pageRecords.map((record) => [record.id, record]));
     const qualityByLiterature = new Map(qualityAssessments.map((record) => [record.literatureId, record]));
     const pipelineStageStatesByLiterature = new Map<string, LiteraturePipelineStageStateRecord[]>();
     for (const stageState of pipelineStageStates) {
@@ -864,10 +876,30 @@ export class LiteratureService {
       rows.push(stageState);
       pipelineStageStatesByLiterature.set(stageState.literatureId, rows);
     }
+    const sourcesByLiterature = new Map<string, LiteratureSourceRecord[]>();
+    for (const source of allSources) {
+      const rows = sourcesByLiterature.get(source.literatureId) ?? [];
+      rows.push(source);
+      sourcesByLiterature.set(source.literatureId, rows);
+    }
+    const contentAssetsByLiterature = new Map<string, LiteratureContentAssetRecord[]>();
+    for (const asset of allContentAssets) {
+      const rows = contentAssetsByLiterature.get(asset.literatureId) ?? [];
+      rows.push(asset);
+      contentAssetsByLiterature.set(asset.literatureId, rows);
+    }
+    const pipelineStateMap = await this.literatureFlowService.refreshPipelineStatesByLiteratureIds(
+      literatureIds,
+      {
+        literaturesById,
+        stageStatesByLiterature: pipelineStageStatesByLiterature,
+        sourcesByLiterature,
+      },
+    );
 
     const items: LiteratureCatalogResponse['items'] = [];
     for (const literature of pageRecords) {
-      const sources = await this.literatureRepository.listSourcesByLiteratureId(literature.id);
+      const sources = sourcesByLiterature.get(literature.id) ?? [];
       const latestSource = sources[sources.length - 1] ?? null;
       const providers = [...new Set(sources.map((source) => source.provider))];
       const pipelineStateRecord = pipelineStateMap.get(literature.id);
@@ -885,7 +917,7 @@ export class LiteratureService {
         stageStates,
       );
       const stageStatusMap = this.literatureFlowService.buildStageStatusMap(stageStates);
-      const contentAssets = await this.literatureRepository.listContentAssetsByLiteratureId(literature.id);
+      const contentAssets = contentAssetsByLiterature.get(literature.id) ?? [];
       const authoritativeAsset = selectAuthoritativeRawFulltextAssetFromList(contentAssets);
       const pipelineActions = this.literatureFlowService.buildOverviewPipelineActions({
         topicScopeStatus: null,

@@ -294,6 +294,22 @@ export class PrismaLiteratureContentStore {
     return rows.map((row) => toContentAssetRecord(row));
   }
 
+  async listContentAssetsByLiteratureIds(literatureIds: string[]): Promise<LiteratureContentAssetRecord[]> {
+    const uniqueIds = [...new Set(literatureIds.filter((id) => id.trim().length > 0))];
+    if (uniqueIds.length === 0) {
+      return [];
+    }
+    const rows = await this.prisma.literatureContentAsset.findMany({
+      where: { literatureId: { in: uniqueIds } },
+      orderBy: [
+        { registrationSeq: { sort: 'desc', nulls: 'last' } },
+        { createdAt: 'desc' },
+        { id: 'desc' },
+      ],
+    });
+    return rows.map((row) => toContentAssetRecord(row));
+  }
+
   async listContentAssetsByChecksum(checksum: string): Promise<LiteratureContentAssetRecord[]> {
     const normalizedChecksum = checksum.trim();
     if (!normalizedChecksum) {

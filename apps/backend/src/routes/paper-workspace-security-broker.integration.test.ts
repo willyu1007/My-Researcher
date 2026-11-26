@@ -9,6 +9,7 @@ import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import {
   isAuditedBrowserReadonlyGetPath,
+  resolveConfiguredLiteratureStorageRoot,
   resolveConfiguredN7JournalPath,
   resolveDevSnapshotRoot,
   resolveLocalDataRoot,
@@ -59,7 +60,10 @@ import { TopicSelectionV1aCodexContextService } from '../services/topic-selectio
 import { LiteratureFlowArtifactRuntime } from '../services/literature-flow/literature-flow-artifact-runtime.js';
 import { LiteratureContentProcessingFileStore } from '../services/literature-flow/literature-content-processing-file-store.js';
 import { LiteratureGrobidFulltextParser } from '../services/literature-flow/literature-grobid-fulltext-parser.js';
-import { LiteratureContentProcessingSettingsService } from '../services/literature-content-processing-settings-service.js';
+import {
+  LiteratureContentProcessingSettingsService,
+  resolveDefaultLiteratureContentProcessingRoot,
+} from '../services/literature-content-processing-settings-service.js';
 import { PipelineOrchestrator } from '../services/pipeline-orchestrator.js';
 import { InMemoryApplicationSettingsRepository } from '../repositories/in-memory-application-settings-repository.js';
 import { LiteratureAbstractReadinessService } from '../services/literature-abstract-readiness-service.js';
@@ -16701,6 +16705,418 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
         ambigAfter.checkpoint?.consumed_provider_calls,
         1,
         'Recovery must retain consumed charge for ambiguous mid-flight RUNNING run',
+      );
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('Round-37 review fixes: atomic settings storage-root reservations with rollback, startup effective-root registration & unified fallback, immutable fulltext sidecar/manifest paths, SSE Stop rendering, batched catalog reads, and OpenAPI 403', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 't158-r37-'));
+    try {
+      const runtimeDir = path.join(root, 'runtime');
+      const journalPath = path.join(root, 'n7-journal.jsonl');
+      const initialRawRoot = path.join(root, 'lit-root-initial-raw');
+      const rejectedRawRoot = path.join(root, 'lit-root-rejected-raw');
+      const failedSaveRawRoot = path.join(root, 'lit-root-failed-save-raw');
+      const upgradedCustomRoot = path.join(root, 'lit-root-upgraded-custom');
+      const litBase = path.join(root, 'lit-base');
+      await Promise.all([
+        fs.mkdir(runtimeDir, { recursive: true }),
+        fs.mkdir(initialRawRoot, { recursive: true }),
+        fs.mkdir(rejectedRawRoot, { recursive: true }),
+        fs.mkdir(failedSaveRawRoot, { recursive: true }),
+        fs.mkdir(upgradedCustomRoot, { recursive: true }),
+        fs.mkdir(litBase, { recursive: true }),
+      ]);
+
+      // 1a. R37-P1-1: Invalid PATCH (whitespace API key alongside raw_files change) must return 400,
+      // leave old root configured AND reserved, and NOT reserve the rejected root.
+      const settingsRepo = new InMemoryApplicationSettingsRepository();
+      const guardOptions = { runtimeDir, journalPath };
+      const settingsSvc = new LiteratureContentProcessingSettingsService(
+        settingsRepo,
+        defaultLlmConfig(),
+        { storageReservationOwnerPrefix: 'r37_settings_test', guardOptions },
+      );
+      await settingsSvc.updateSettings({
+        storage_roots: {
+          raw_files: initialRawRoot,
+          normalized_text: path.join(litBase, 'normalized'),
+          artifacts_cache: path.join(litBase, 'artifacts'),
+          indexes: path.join(litBase, 'indexes'),
+          exports: path.join(litBase, 'exports'),
+        },
+      });
+      await assert.rejects(
+        () =>
+          settingsSvc.updateSettings({
+            storage_roots: { raw_files: rejectedRawRoot },
+            providers: [{ provider: 'openai', api_key: '   ' }],
+          }),
+        (err: unknown) => err instanceof AppError && err.statusCode === 400,
+        'Whitespace-only API key must reject the whole PATCH with 400',
+      );
+      const settingsAfterInvalid = await settingsSvc.getSettings();
+      assert.equal(settingsAfterInvalid.storage_roots.raw_files, initialRawRoot);
+      await assert.rejects(
+        () => registerN7ProtectedIdentity(path.join(initialRawRoot, 'cannot-overlap-active.txt'), guardOptions),
+        (err: unknown) => err instanceof N7ProtectedAccessError && err.code === 'N7_PATH_RESERVATION_CONFLICT',
+        'Original active raw_files root must remain reserved after invalid PATCH',
+      );
+      const registeredInRejected = await registerN7ProtectedIdentity(
+        path.join(rejectedRawRoot, 'allowed-in-rejected-root.txt'),
+        guardOptions,
+      );
+      assert.ok(registeredInRejected, 'Rejected root must not have been reserved on validation failure');
+
+      // 1b. R37-P1-1: Persistence failure rolls back provisional reservation while preserving old root.
+      const origUpsert = settingsRepo.upsertSetting.bind(settingsRepo);
+      settingsRepo.upsertSetting = async () => {
+        throw new Error('simulated settings DB outage');
+      };
+      await assert.rejects(
+        () =>
+          settingsSvc.updateSettings({
+            storage_roots: { raw_files: failedSaveRawRoot },
+          }),
+        /simulated settings DB outage/,
+      );
+      settingsRepo.upsertSetting = origUpsert;
+      await assert.rejects(
+        () => registerN7ProtectedIdentity(path.join(initialRawRoot, 'still-protected-after-db-err.txt'), guardOptions),
+        (err: unknown) => err instanceof N7ProtectedAccessError && err.code === 'N7_PATH_RESERVATION_CONFLICT',
+        'Active root must remain protected after DB save failure rollback',
+      );
+      const registeredInFailedSave = await registerN7ProtectedIdentity(
+        path.join(failedSaveRawRoot, 'allowed-after-rollback.txt'),
+        guardOptions,
+      );
+      assert.ok(registeredInFailedSave, 'Provisional reservation for failed DB save must be rolled back');
+
+      // 2. R37-P1-2: Unified default root fallback AND startup registration of saved custom roots
+      // before recovery/listening + ephemeral cleanup on close.
+      assert.equal(
+        resolveConfiguredLiteratureStorageRoot(),
+        resolveDefaultLiteratureContentProcessingRoot(),
+        'N7 guard and backend settings service must share one identical default literature storage root',
+      );
+      const upgradedRuntimeDir = path.join(root, 'upgraded-runtime');
+      const upgradedJournal = path.join(root, 'upgraded-n7-journal.jsonl');
+      await fs.mkdir(upgradedRuntimeDir, { recursive: true });
+      const prePopulatedSettingsRepo = new InMemoryApplicationSettingsRepository();
+      const preNow = new Date().toISOString();
+      await prePopulatedSettingsRepo.upsertSetting({
+        id: 'setting_r37_upgraded_roots',
+        namespace: 'literature_content_processing',
+        key: 'storage_roots',
+        value: {
+          raw_files: upgradedCustomRoot,
+          normalized_text: path.join(upgradedCustomRoot, 'normalized'),
+          artifacts_cache: path.join(upgradedCustomRoot, 'artifacts'),
+          indexes: path.join(upgradedCustomRoot, 'indexes'),
+          exports: path.join(upgradedCustomRoot, 'exports'),
+        },
+        secretValue: null,
+        createdAt: preNow,
+        updatedAt: preNow,
+      });
+      const upgradedApp = buildApp({
+        backgroundWorkEnabled: false,
+        autoStartBackgroundWork: false,
+        loopbackSecurityGuardEnabled: false,
+        runtimeDir: upgradedRuntimeDir,
+        applicationSettingsRepository: prePopulatedSettingsRepo,
+      });
+      await upgradedApp.ready();
+      await assert.rejects(
+        () =>
+          registerN7ProtectedIdentity(path.join(upgradedCustomRoot, 'blocked-by-startup-sync.txt'), {
+            runtimeDir: upgradedRuntimeDir,
+            journalPath: upgradedJournal,
+          }),
+        (err: unknown) => err instanceof N7ProtectedAccessError && err.code === 'N7_PATH_RESERVATION_CONFLICT',
+        'Startup ready hook must publish saved custom storage roots before serving or recovery',
+      );
+      await upgradedApp.close();
+      const postCloseRegister = await registerN7ProtectedIdentity(
+        path.join(upgradedCustomRoot, 'released-after-ephemeral-close.txt'),
+        { runtimeDir: upgradedRuntimeDir, journalPath: upgradedJournal },
+      );
+      assert.ok(postCloseRegister, 'Closing ephemeral in-memory backend must release its literature_storage_root reservations');
+
+      // 3. R37-P2-1: Immutable publication-scoped sidecar/manifest paths prevent a superseded
+      // reparse with identical normalized text from overwriting committed parser sidecars/manifests.
+      const sidecarRepo = new InMemoryLiteratureRepository();
+      const sidecarSettingsRepo = new InMemoryApplicationSettingsRepository();
+      const sidecarRoot = path.join(root, 'sidecar-store');
+      const sidecarSettingsSvc = new LiteratureContentProcessingSettingsService(
+        sidecarSettingsRepo,
+        defaultLlmConfig(),
+        {
+          storageReservationOwnerPrefix: 'r37_sidecar_test',
+          guardOptions: { runtimeDir, journalPath },
+        },
+      );
+      await sidecarSettingsSvc.updateSettings({
+        storage_roots: {
+          raw_files: path.join(sidecarRoot, 'raw'),
+          normalized_text: path.join(sidecarRoot, 'normalized'),
+          artifacts_cache: path.join(sidecarRoot, 'artifacts'),
+          indexes: path.join(sidecarRoot, 'indexes'),
+          exports: path.join(sidecarRoot, 'exports'),
+        },
+      });
+      const sidecarNow = new Date().toISOString();
+      const litSidecar = await sidecarRepo.createLiterature({
+        id: 'lit_r37_sidecar',
+        title: 'Immutable Sidecar Paper',
+        normalizedTitle: 'immutable sidecar paper',
+        authors: ['Alice'],
+        year: 2025,
+        doiNormalized: null,
+        arxivId: null,
+        titleAuthorsYearHash: 'r37-sidecar-hash',
+        rightsClass: 'OA',
+        tags: [],
+        abstractText: 'Abstract',
+        keyContentDigest: null,
+        activeEmbeddingVersionId: null,
+        createdAt: sidecarNow,
+        updatedAt: sidecarNow,
+      });
+      const pdfBytes = Buffer.from('%PDF-1.4\nR37 sidecar test pdf\n', 'utf8');
+      const pdfPath = path.join(sidecarRoot, 'raw', 'paper.pdf');
+      await fs.mkdir(path.dirname(pdfPath), { recursive: true });
+      await fs.writeFile(pdfPath, pdfBytes);
+      const pdfSha = crypto.createHash('sha256').update(pdfBytes).digest('hex');
+      const { record: assetV1 } = await sidecarRepo.upsertContentAsset(
+        {
+          id: 'asset_r37_v1',
+          literatureId: litSidecar.id,
+          assetKind: 'raw_fulltext',
+          sourceKind: 'local_path',
+          localPath: pdfPath,
+          mimeType: 'application/pdf',
+          byteSize: pdfBytes.length,
+          checksum: pdfSha,
+          rightsClass: 'OA',
+          status: 'registered',
+          metadata: {},
+          createdAt: sidecarNow,
+          updatedAt: sidecarNow,
+        },
+        { advanceRegistrationSeq: true },
+      );
+      let grobidCallCount = 0;
+      const sidecarRuntime = new LiteratureFlowArtifactRuntime(sidecarRepo, {
+        refreshPipelineState: async (literatureId) => ({
+          id: `ps_${literatureId}`,
+          literatureId,
+          citationComplete: true,
+          abstractReady: true,
+          keyContentReady: false,
+          dedupStatus: 'unique',
+          updatedAt: sidecarNow,
+        }),
+        settingsService: sidecarSettingsSvc,
+        llmGateway: new BackendLlmGateway({ settingsService: sidecarSettingsSvc, llmConfig: defaultLlmConfig() }),
+      });
+      (sidecarRuntime as unknown as { grobidParser: { parse: () => Promise<unknown> } }).grobidParser = {
+        parse: async () => {
+          grobidCallCount += 1;
+          const teiXml =
+            grobidCallCount === 1
+              ? '<TEI><text><body><p>Version-1 committed parser sidecar</p></body></text></TEI>'
+              : '<TEI><text><body><p>Version-2 STALE reparse sidecar MUST NOT clobber v1</p></body></text></TEI>';
+          return {
+            ready: true,
+            normalizedText: 'Identical normalized body text across both parses.',
+            teiXml,
+            parserName: 'grobid-tei-v1',
+            parserVersion: '0.8.1',
+            sections: [
+              {
+                sectionId: 'sec-1',
+                title: 'Intro',
+                level: 1,
+                startOffset: 0,
+                endOffset: 50,
+                checksum: 'sec-chk-1',
+              },
+            ],
+            paragraphs: [
+              {
+                paragraphId: 'p-1',
+                sectionId: 'sec-1',
+                text: 'Identical normalized body text across both parses.',
+                startOffset: 0,
+                endOffset: 50,
+                pageNumber: 1,
+                checksum: 'p-chk-1',
+              },
+            ],
+            anchors: [],
+            diagnostics: [{ code: grobidCallCount === 1 ? 'PARSE_V1' : 'PARSE_V2' }],
+          };
+        },
+      };
+      const firstPreprocess = await sidecarRuntime.ensureFulltextPreprocessed(litSidecar);
+      assert.equal(firstPreprocess.ready, true);
+      const committedDoc = await sidecarRepo.findFulltextDocumentBySourceAssetId(assetV1.id);
+      const committedArtifact = await sidecarRepo.findPipelineArtifact(
+        litSidecar.id,
+        'FULLTEXT_PREPROCESSED',
+        'PREPROCESSED_TEXT',
+      );
+      assert.ok(committedDoc?.parserArtifactPath);
+      assert.ok(committedArtifact?.payloadPath);
+      const v1SidecarBefore = await fs.readFile(committedDoc.parserArtifactPath, 'utf8');
+      const v1ManifestBefore = await fs.readFile(committedArtifact.payloadPath, 'utf8');
+      assert.match(v1SidecarBefore, /Version-1 committed parser sidecar/);
+
+      // Inject a concurrent replacement PDF during the second parse by superseding before bundle commit
+      const origUpsertBundle = sidecarRepo.upsertFulltextExtractionBundle.bind(sidecarRepo);
+      sidecarRepo.upsertFulltextExtractionBundle = async () => {
+        throw new Error('STALE_CONTENT_ASSET_GENERATION');
+      };
+      const staleReparse = await sidecarRuntime.ensureFulltextPreprocessed(litSidecar);
+      sidecarRepo.upsertFulltextExtractionBundle = origUpsertBundle;
+      assert.equal(staleReparse.ready, false);
+      assert.equal(staleReparse.reasonCode, 'FULLTEXT_SOURCE_SUPERSEDED');
+      const v1SidecarAfter = await fs.readFile(committedDoc.parserArtifactPath, 'utf8');
+      const v1ManifestAfter = await fs.readFile(committedArtifact.payloadPath, 'utf8');
+      assert.equal(
+        v1SidecarAfter,
+        v1SidecarBefore,
+        'Superseded reparse with identical normalized text must NEVER overwrite committed parser sidecar',
+      );
+      assert.equal(
+        v1ManifestAfter,
+        v1ManifestBefore,
+        'Superseded reparse with identical normalized text must NEVER overwrite committed manifest',
+      );
+
+      // 4. R37-P2-3: GET /literature/catalog must batch source & content-asset reads per page
+      // with zero per-row serial DB calls.
+      const catalogRepo = new InMemoryLiteratureRepository();
+      for (let i = 0; i < 5; i += 1) {
+        const lit = await catalogRepo.createLiterature({
+          id: `lit_r37_cat_${i}`,
+          title: `Catalog Batch Paper ${i}`,
+          normalizedTitle: `catalog batch paper ${i}`,
+          authors: [`Author ${i}`],
+          year: 2024 + (i % 2),
+          doiNormalized: `10.1000/r37-cat-${i}`,
+          arxivId: null,
+          titleAuthorsYearHash: `r37-cat-hash-${i}`,
+          rightsClass: 'OA',
+          tags: ['batch'],
+          abstractText: `Abstract ${i}`,
+          keyContentDigest: null,
+          activeEmbeddingVersionId: null,
+          createdAt: sidecarNow,
+          updatedAt: sidecarNow,
+        });
+        await catalogRepo.upsertLiteratureSource({
+          id: `src_r37_cat_${i}`,
+          literatureId: lit.id,
+          provider: 'crossref',
+          sourceItemId: `item-${i}`,
+          sourceUrl: `https://doi.org/10.1000/r37-cat-${i}`,
+          rawPayload: {},
+          fetchedAt: sidecarNow,
+        });
+        await catalogRepo.upsertContentAsset(
+          {
+            id: `asset_r37_cat_${i}`,
+            literatureId: lit.id,
+            assetKind: 'raw_fulltext',
+            sourceKind: 'local_path',
+            localPath: `/tmp/r37-cat-${i}.pdf`,
+            mimeType: 'application/pdf',
+            byteSize: 1024,
+            checksum: `chk-${i}`,
+            rightsClass: 'OA',
+            status: 'registered',
+            metadata: {},
+            createdAt: sidecarNow,
+            updatedAt: sidecarNow,
+          },
+          { advanceRegistrationSeq: true },
+        );
+      }
+      let singleSourceCalls = 0;
+      let singleAssetCalls = 0;
+      let bulkSourceCalls = 0;
+      let bulkAssetCalls = 0;
+      const origSingleSrc = catalogRepo.listSourcesByLiteratureId.bind(catalogRepo);
+      const origSingleAsset = catalogRepo.listContentAssetsByLiteratureId.bind(catalogRepo);
+      const origBulkSrc = catalogRepo.listSourcesByLiteratureIds.bind(catalogRepo);
+      const origBulkAsset = catalogRepo.listContentAssetsByLiteratureIds.bind(catalogRepo);
+      catalogRepo.listSourcesByLiteratureId = async (id) => {
+        singleSourceCalls += 1;
+        return origSingleSrc(id);
+      };
+      catalogRepo.listContentAssetsByLiteratureId = async (id) => {
+        singleAssetCalls += 1;
+        return origSingleAsset(id);
+      };
+      catalogRepo.listSourcesByLiteratureIds = async (ids) => {
+        bulkSourceCalls += 1;
+        return origBulkSrc(ids);
+      };
+      catalogRepo.listContentAssetsByLiteratureIds = async (ids) => {
+        bulkAssetCalls += 1;
+        return origBulkAsset(ids);
+      };
+      const catalogApp = buildApp({
+        backgroundWorkEnabled: false,
+        autoStartBackgroundWork: false,
+        loopbackSecurityGuardEnabled: false,
+        runtimeDir,
+        literatureRepository: catalogRepo,
+      });
+      try {
+        const catRes = await catalogApp.inject({
+          method: 'GET',
+          url: '/literature/catalog?limit=5&offset=0',
+        });
+        assert.equal(catRes.statusCode, 200);
+        const catBody = catRes.json() as {
+          total_count: number;
+          items: Array<{ literature_id: string; providers: string[]; source_url: string | null }>;
+        };
+        assert.equal(catBody.total_count, 5);
+        assert.equal(catBody.items.length, 5);
+        assert.ok(catBody.items.every((item) => item.providers.includes('crossref') && Boolean(item.source_url)));
+        assert.equal(singleSourceCalls, 0, 'Catalog must not issue per-row listSourcesByLiteratureId queries');
+        assert.equal(singleAssetCalls, 0, 'Catalog must not issue per-row listContentAssetsByLiteratureId queries');
+        assert.equal(bulkSourceCalls, 1, 'Catalog must issue exactly one batched source query per page');
+        assert.equal(bulkAssetCalls, 1, 'Catalog must issue exactly one batched content-asset query per page');
+      } finally {
+        await catalogApp.close();
+      }
+
+      // 5. R37-P2-2 & R37-P3-1 contract invariants:
+      const repoRootPath = path.resolve(process.cwd(), '../..');
+      const shellSource = await fs.readFile(
+        path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/PaperWorkspaceShell.tsx'),
+        'utf8',
+      );
+      assert.match(shellSource, /activeSseRunByThread/, 'PaperWorkspaceShell must track SSE run lifecycle in rendered state');
+      assert.match(shellSource, /isCurrentSseRunning/, 'isRunning must include SSE-observed active runs from other clients');
+      const openApiSource = await fs.readFile(
+        path.join(repoRootPath, 'docs/context/api/openapi.yaml'),
+        'utf8',
+      );
+      const settingsPatchIdx = openApiSource.indexOf('operationId: updateLiteratureContentProcessingSettings');
+      assert.ok(settingsPatchIdx > 0);
+      const settingsPatchSlice = openApiSource.slice(settingsPatchIdx, settingsPatchIdx + 1200);
+      assert.match(
+        settingsPatchSlice,
+        /'403':[\s\S]*N7_PROTECTED_PATH_ACCESS_DENIED/,
+        'OpenAPI PATCH /settings/literature-content-processing must declare 403 N7_PROTECTED_PATH_ACCESS_DENIED',
       );
     } finally {
       await fs.rm(root, { recursive: true, force: true });

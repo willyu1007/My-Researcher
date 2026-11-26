@@ -121,6 +121,7 @@ export function PaperWorkspaceShell({
   );
   const [sendingByThread, setSendingByThread] = useState<Record<string, boolean>>({});
   const [stoppingByThread, setStoppingByThread] = useState<Record<string, boolean>>({});
+  const [activeSseRunByThread, setActiveSseRunByThread] = useState<Record<string, string>>({});
   const [liveUserMessages, setLiveUserMessages] = useState<Array<{ id: string; content_markdown: string }>>([]);
   const [liveTraceSteps, setLiveTraceSteps] = useState<PaperWorkspaceOrchestratorTraceStep[]>([]);
   const [streamingText, setStreamingText] = useState('');
@@ -161,6 +162,28 @@ export function PaperWorkspaceShell({
   const activeSubmissionByThreadRef = useRef<Record<string, string>>({});
   const activeRunIdByThreadRef = useRef<Record<string, string>>({});
   const lastAppliedSeqRef = useRef(0);
+
+  // R37-P2-2: Keep rendered state synchronized with SSE-observed active runs so turns admitted
+  // by another client immediately switch this window's composer from Send to Stop.
+  const setObservedActiveRun = useCallback((threadKey: string, runId: string | null) => {
+    if (!threadKey) return;
+    if (runId) {
+      if (runId !== '__sse_active__') {
+        activeRunIdByThreadRef.current[threadKey] = runId;
+      }
+      setActiveSseRunByThread((prev) =>
+        prev[threadKey] === runId ? prev : { ...prev, [threadKey]: runId },
+      );
+    } else {
+      delete activeRunIdByThreadRef.current[threadKey];
+      setActiveSseRunByThread((prev) => {
+        if (!(threadKey in prev)) return prev;
+        const next = { ...prev };
+        delete next[threadKey];
+        return next;
+      });
+    }
+  }, []);
 
   const activeDraftKey =
     selectedWorkspaceId && selectedThreadId ? `${selectedWorkspaceId}:${selectedThreadId}` : '';
@@ -289,6 +312,7 @@ export function PaperWorkspaceShell({
       }
       const requestGen = ++fetchGenerationRef.current;
       const startedPrefSeq = threadPrefSeqRef.current;
+      const seqAtRequestStart = lastAppliedSeqRef.current;
       const isCurrentTarget = () =>
         requestGen === fetchGenerationRef.current
         && selectedWorkspaceIdRef.current === wsId
@@ -340,10 +364,12 @@ export function PaperWorkspaceShell({
             setAutonomyMode(desktopWriteReady ? snap.thread.autonomy_mode : 'discuss_only');
           }
           const runIsActive = snap.active_run?.run_status === 'running';
-          if (runIsActive && snap.active_run?.id) {
-            activeRunIdByThreadRef.current[snapshotDraftKey] = snap.active_run.id;
-          } else {
-            delete activeRunIdByThreadRef.current[snapshotDraftKey];
+          const newerSseArrivedInFlight =
+            lastAppliedSeqRef.current > Math.max(seqAtRequestStart, snap.snapshot_seq);
+          if (runIsActive) {
+            setObservedActiveRun(snapshotDraftKey, snap.active_run?.id ?? '__sse_active__');
+          } else if (!newerSseArrivedInFlight) {
+            setObservedActiveRun(snapshotDraftKey, null);
           }
           setStreamingText(runIsActive ? snap.active_run?.partial_assistant_text ?? '' : '');
           setLiveUserMessages([]);
@@ -422,7 +448,7 @@ export function PaperWorkspaceShell({
         setBannerError(err instanceof Error ? err.message : String(err));
       }
     },
-    [refreshWorkspaceMaterials],
+    [refreshWorkspaceMaterials, setObservedActiveRun],
   );
 
   useEffect(() => {
@@ -536,13 +562,16 @@ export function PaperWorkspaceShell({
           ? (data as { operator_run_id: string }).operator_run_id
           : (typeof payload.run_id === 'string' ? payload.run_id : null);
       if (
-        eventRunId
-        && (eventType === 'turn_started'
-          || eventType === 'user_message_committed'
-          || eventType === 'trace_step'
-          || eventType === 'assistant_delta')
+        eventType === 'turn_started'
+        || eventType === 'user_message_committed'
+        || eventType === 'trace_step'
+        || eventType === 'assistant_delta'
+        || eventType === 'turn_interrupt_requested'
       ) {
-        activeRunIdByThreadRef.current[subscribedThreadKey] = eventRunId;
+        setObservedActiveRun(
+          subscribedThreadKey,
+          eventRunId ?? activeRunIdByThreadRef.current[subscribedThreadKey] ?? '__sse_active__',
+        );
       }
       if (eventType === 'user_message_committed') {
         const msgId = typeof payload.message_id === 'string' ? payload.message_id : `live_${Date.now()}`;
@@ -584,7 +613,7 @@ export function PaperWorkspaceShell({
           || eventType === 'turn_cancelled'
           || eventType === 'turn_interrupted'
         ) {
-          delete activeRunIdByThreadRef.current[subscribedThreadKey];
+          setObservedActiveRun(subscribedThreadKey, null);
         }
         setStreamingText('');
         setLiveUserMessages([]);
@@ -640,7 +669,7 @@ export function PaperWorkspaceShell({
       ];
 
       const triggerReconnectRefresh = () => {
-        delete activeRunIdByThreadRef.current[subscribedThreadKey];
+        setObservedActiveRun(subscribedThreadKey, null);
         setStreamingText('');
         setLiveUserMessages([]);
         setLiveTraceSteps([]);
@@ -742,6 +771,7 @@ export function PaperWorkspaceShell({
     snapshot?.snapshot_seq,
     refreshActiveWorkspaceDetails,
     refreshWorkspaceList,
+    setObservedActiveRun,
   ]);
 
   // Auto-scroll chat stream when new messages or live trace steps arrive
@@ -959,11 +989,13 @@ export function PaperWorkspaceShell({
 
   const isCurrentSending = Boolean(activeDraftKey && sendingByThread[activeDraftKey]);
   const isCurrentStopping = Boolean(activeDraftKey && stoppingByThread[activeDraftKey]);
+  const isCurrentSseRunning = Boolean(activeDraftKey && activeSseRunByThread[activeDraftKey]);
   const snapshotMatchesSelection =
     snapshot?.workspace.id === selectedWorkspaceId && snapshot?.thread.id === selectedThreadId;
   const isRunning =
     isCurrentSending
     || isCurrentStopping
+    || isCurrentSseRunning
     || (snapshotMatchesSelection && snapshot?.active_run?.run_status === 'running');
   const interruptedRecoverableRun =
     snapshotMatchesSelection && snapshot?.active_run?.run_status === 'interrupted_recoverable'

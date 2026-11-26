@@ -667,6 +667,7 @@ export interface LiteratureRepository {
     record: LiteratureSourceRecord,
   ): Promise<{ record: LiteratureSourceRecord; created: boolean }>;
   listSourcesByLiteratureId(literatureId: string): Promise<LiteratureSourceRecord[]>;
+  listSourcesByLiteratureIds(literatureIds: string[]): Promise<LiteratureSourceRecord[]>;
 
   upsertQualityAssessment(
     record: LiteratureQualityAssessmentRecord,
@@ -689,6 +690,7 @@ export interface LiteratureRepository {
     options?: UpsertContentAssetOptions,
   ): Promise<{ record: LiteratureContentAssetRecord; created: boolean; rejectedStaleGeneration?: boolean }>;
   listContentAssetsByLiteratureId(literatureId: string): Promise<LiteratureContentAssetRecord[]>;
+  listContentAssetsByLiteratureIds(literatureIds: string[]): Promise<LiteratureContentAssetRecord[]>;
   listContentAssetsByChecksum(checksum: string): Promise<LiteratureContentAssetRecord[]>;
   findContentAssetById(assetId: string): Promise<LiteratureContentAssetRecord | null>;
 

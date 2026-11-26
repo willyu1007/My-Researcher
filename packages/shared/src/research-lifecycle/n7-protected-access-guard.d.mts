@@ -125,7 +125,7 @@ export function reconcileStorePathReservations(
 export function syncLiteratureStorageRootReservations(
   ownerPrefix: string,
   roots: readonly string[],
-  options?: N7GuardOptions,
+  options?: N7GuardOptions & { ephemeral?: boolean; ownerPid?: number },
 ): Promise<string[]>;
 export function assertPathNotN7ProtectedSync(targetPath: string, options?: N7GuardOptions): string;
 export function assertPathNotN7Protected(

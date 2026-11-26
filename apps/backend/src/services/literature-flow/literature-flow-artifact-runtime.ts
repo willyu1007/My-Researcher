@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
 import path from 'node:path';
 import {
   N7ProtectedAccessError,
@@ -633,17 +634,25 @@ export class LiteratureFlowArtifactRuntime {
     const existingDocument = await this.repository.findFulltextDocumentBySourceAssetId(sourceAsset.id);
     const documentId = existingDocument?.id ?? crypto.randomUUID();
     const normalizedTextChecksum = sha256Text(normalizedText);
+    // R37-P2-1: Give every full-text publication attempt its own immutable, publication-scoped
+    // filenames (keyed by each file's own content digest + unique publicationId) so a stale reparse
+    // that fails generation checks can NEVER overwrite sidecar/manifest files referenced by the
+    // committed document row.
+    const publicationId = crypto.randomUUID().slice(0, 12);
     const normalizedTextFile = await this.fileStore.writeTextArtifact({
       root: 'normalized_text',
       literatureId: literature.id,
-      fileName: `${sourceAsset.id}-${normalizedTextChecksum.slice(0, 12)}.normalized.txt`,
+      fileName: `${sourceAsset.id}-${normalizedTextChecksum.slice(0, 12)}-${publicationId}.normalized.txt`,
       text: normalizedText,
     });
-    const parserArtifactFile = input.parserArtifact
+    const parserArtifactChecksum = input.parserArtifact
+      ? sha256Text(input.parserArtifact.text)
+      : null;
+    const parserArtifactFile = input.parserArtifact && parserArtifactChecksum
       ? await this.fileStore.writeTextArtifact({
           root: 'artifacts_cache',
           literatureId: literature.id,
-          fileName: `${sourceAsset.id}-${normalizedTextChecksum.slice(0, 12)}.${input.parserArtifact.extension}`,
+          fileName: `${sourceAsset.id}-${parserArtifactChecksum.slice(0, 12)}-${publicationId}.${input.parserArtifact.extension}`,
           text: input.parserArtifact.text,
         })
       : null;
@@ -821,12 +830,21 @@ export class LiteratureFlowArtifactRuntime {
       diagnostics: input.diagnostics,
       generated_at: now,
     };
+    const manifestChecksum = sha256Text(JSON.stringify(payload));
     const payloadFile = await this.fileStore.writeJsonArtifact({
       root: 'artifacts_cache',
       literatureId: literature.id,
-      fileName: `${sourceAsset.id}-${normalizedTextChecksum.slice(0, 12)}.preprocessed-manifest.json`,
+      fileName: `${sourceAsset.id}-${manifestChecksum.slice(0, 12)}-${publicationId}.preprocessed-manifest.json`,
       payload,
     });
+    const createdPublicationFiles = [
+      normalizedTextFile.path,
+      ...(parserArtifactFile ? [parserArtifactFile.path] : []),
+      payloadFile.path,
+    ];
+    const cleanupAbortedPublicationFiles = async (): Promise<void> => {
+      await Promise.allSettled(createdPublicationFiles.map((filePath) => fs.unlink(filePath)));
+    };
     const existingArtifact = await this.repository.findPipelineArtifact(
       literature.id,
       'FULLTEXT_PREPROCESSED',
@@ -886,6 +904,7 @@ export class LiteratureFlowArtifactRuntime {
         },
       );
     } catch (error) {
+      await cleanupAbortedPublicationFiles();
       if (error instanceof Error && error.message === 'STALE_CONTENT_ASSET_GENERATION') {
         return {
           ready: false,

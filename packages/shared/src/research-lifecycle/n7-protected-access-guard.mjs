@@ -357,7 +357,9 @@ async function publishSharedN7ProtectedIdentities(records, options = {}) {
         { reservations_path: dataPath },
       );
     }
-    const entries = existing ? existing.entries : [];
+    const entries = (existing ? existing.entries : []).filter(
+      (entry) => !isDeadEphemeralReservation(entry),
+    );
 
     // R36-P1-1: Refuse registering any N7-managed target, journal, or identity registry inside
     // mutable literature storage roots (both active reservations and the configured default root)
@@ -492,13 +494,24 @@ export async function syncLiteratureStorageRootReservations(ownerPrefix, roots, 
     const prefixWithColon = `${normalizedPrefix}:`;
     const kept = entries.filter(
       (e) =>
-        !(
+        !isDeadEphemeralReservation(e)
+        && !(
           e
           && e.kind === 'literature_storage_root'
           && typeof e.ownerId === 'string'
           && e.ownerId.startsWith(prefixWithColon)
         ),
     );
+    const ephemeral =
+      options.ephemeral === true
+      || normalizedPrefix.startsWith('literature_storage:memory:')
+      || normalizedPrefix.startsWith('memory:');
+    const ownerPid =
+      typeof options.ownerPid === 'number'
+      && Number.isInteger(options.ownerPid)
+      && options.ownerPid > 0
+        ? options.ownerPid
+        : (ephemeral ? process.pid : null);
     const now = new Date().toISOString();
     for (let idx = 0; idx < normalizedRoots.length; idx += 1) {
       const canonicalPath = normalizedRoots[idx];
@@ -508,6 +521,7 @@ export async function syncLiteratureStorageRootReservations(ownerPrefix, roots, 
         canonicalPath,
         fileId: null,
         storeId: normalizedPrefix,
+        ...(ephemeral ? { ephemeral: true, ownerPid } : {}),
         updatedAt: now,
       });
     }
@@ -1097,12 +1111,13 @@ function isPidAlive(pid) {
  * live in-memory owners, Prisma/persistent stores, and n7_protected/static_root entries are never touched.
  */
 function isDeadEphemeralReservation(entry) {
-  if (!entry || entry.kind !== 'workspace_dir') {
+  if (!entry || (entry.kind !== 'workspace_dir' && entry.kind !== 'literature_storage_root')) {
     return false;
   }
   const isEphemeral =
     entry.ephemeral === true
-    || (typeof entry.storeId === 'string' && entry.storeId.startsWith('memory:'));
+    || (typeof entry.storeId === 'string'
+      && (entry.storeId.startsWith('memory:') || entry.storeId.startsWith('literature_storage:memory:')));
   if (!isEphemeral) {
     return false;
   }

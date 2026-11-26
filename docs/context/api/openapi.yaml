@@ -3284,6 +3284,12 @@ paths:
                 $ref: '#/components/schemas/LiteratureContentProcessingSettings'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Configured storage root conflicts with an N7-protected path (`N7_PROTECTED_PATH_ACCESS_DENIED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalError'
 

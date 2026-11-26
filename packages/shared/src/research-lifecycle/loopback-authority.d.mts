@@ -26,6 +26,7 @@ export function resolveLocalDataRoot(options?: LocalDataRootOptions): string;
 export function resolveRuntimeDir(options?: LocalDataRootOptions): string;
 export function resolveDevSnapshotRoot(options?: LocalDataRootOptions): string;
 export function resolveConfiguredN7JournalPath(options?: LocalDataRootOptions): string | null;
+export function resolveDefaultPaperEngineerDataRoot(options?: LocalDataRootOptions): string;
 export function resolveConfiguredLiteratureStorageRoot(options?: LocalDataRootOptions): string;
 export function resolvePairingTokenFilePath(options: PairingTokenPathOptions): string;
 

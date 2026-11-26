@@ -285,7 +285,19 @@ export class PrismaLiteratureCoreStore {
   async listSourcesByLiteratureId(literatureId: string): Promise<LiteratureSourceRecord[]> {
     const rows = await this.prisma.literatureSource.findMany({
       where: { literatureId },
-      orderBy: { fetchedAt: 'asc' },
+      orderBy: [{ fetchedAt: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map((row) => toSourceRecord(row));
+  }
+
+  async listSourcesByLiteratureIds(literatureIds: string[]): Promise<LiteratureSourceRecord[]> {
+    const uniqueIds = [...new Set(literatureIds.filter((id) => id.trim().length > 0))];
+    if (uniqueIds.length === 0) {
+      return [];
+    }
+    const rows = await this.prisma.literatureSource.findMany({
+      where: { literatureId: { in: uniqueIds } },
+      orderBy: [{ fetchedAt: 'asc' }, { id: 'asc' }],
     });
     return rows.map((row) => toSourceRecord(row));
   }

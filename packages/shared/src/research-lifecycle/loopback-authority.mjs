@@ -230,10 +230,48 @@ export function resolveConfiguredN7JournalPath(options = {}) {
   return resolveConfiguredFilesystemPath(fromEnvLocal, { homeDir, repoRoot });
 }
 
+const MACOS_DEV_DATA_VOLUME = '/Volumes/DataDisk';
+
+/**
+ * Single authority resolver for PAPER_ENGINEER_LOCAL_DATA_ROOT used by the literature
+ * content-processing backend and the N7 guard so fresh-install isolation checks match
+ * the backend's actual default literature storage root on every platform (R37-P1-2).
+ */
+export function resolveDefaultPaperEngineerDataRoot(options = {}) {
+  const env = options.env ?? process.env;
+  const homeDir = options.homeDir ?? os.homedir();
+  const repoRoot = options.repoRoot === undefined ? DEFAULT_REPO_ROOT : options.repoRoot;
+  const allowEnvLocal = !(env.NODE_ENV === 'test' && env.BACKEND_TEST_PRESERVE_REAL_ENV !== '1');
+
+  const explicitEnv =
+    typeof env.PAPER_ENGINEER_LOCAL_DATA_ROOT === 'string'
+      ? env.PAPER_ENGINEER_LOCAL_DATA_ROOT.trim()
+      : '';
+  if (explicitEnv.length > 0) {
+    return resolveConfiguredFilesystemPath(explicitEnv, { homeDir, repoRoot });
+  }
+  if (allowEnvLocal) {
+    const fromEnvLocal = readEnvLocalNonSecretValue(repoRoot, 'PAPER_ENGINEER_LOCAL_DATA_ROOT');
+    if (fromEnvLocal) {
+      return resolveConfiguredFilesystemPath(fromEnvLocal, { homeDir, repoRoot });
+    }
+  }
+  if (fs.existsSync(MACOS_DEV_DATA_VOLUME)) {
+    return path.join(MACOS_DEV_DATA_VOLUME, 'Data', 'PaperEngineer');
+  }
+  const xdgDataHome =
+    typeof env.XDG_DATA_HOME === 'string' && env.XDG_DATA_HOME.trim().length > 0
+      ? resolveConfiguredFilesystemPath(env.XDG_DATA_HOME, { homeDir, repoRoot })
+      : null;
+  return path.join(xdgDataHome ?? path.join(homeDir, '.local', 'share'), 'paper-engineer');
+}
+
 export function resolveConfiguredLiteratureStorageRoot(options = {}) {
   const env = options.env ?? process.env;
   const homeDir = options.homeDir ?? os.homedir();
   const repoRoot = options.repoRoot === undefined ? DEFAULT_REPO_ROOT : options.repoRoot;
+  const allowEnvLocal = !(env.NODE_ENV === 'test' && env.BACKEND_TEST_PRESERVE_REAL_ENV !== '1');
+
   const explicitEnv =
     typeof env.LITERATURE_CONTENT_PROCESSING_ROOT === 'string'
       ? env.LITERATURE_CONTENT_PROCESSING_ROOT.trim()
@@ -241,7 +279,13 @@ export function resolveConfiguredLiteratureStorageRoot(options = {}) {
   if (explicitEnv.length > 0) {
     return resolveConfiguredFilesystemPath(explicitEnv, { homeDir, repoRoot });
   }
-  return path.join(resolveLocalDataRoot(options), 'literature-content-processing');
+  if (allowEnvLocal) {
+    const fromEnvLocal = readEnvLocalNonSecretValue(repoRoot, 'LITERATURE_CONTENT_PROCESSING_ROOT');
+    if (fromEnvLocal) {
+      return resolveConfiguredFilesystemPath(fromEnvLocal, { homeDir, repoRoot });
+    }
+  }
+  return path.join(resolveDefaultPaperEngineerDataRoot(options), 'literature-content-processing');
 }
 
 export function resolvePairingTokenFilePath(options) {

@@ -242,7 +242,25 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
     return ids
       .map((id) => this.literatureSources.get(id))
       .filter((row): row is LiteratureSourceRecord => row !== undefined)
-      .sort((a, b) => a.fetchedAt.localeCompare(b.fetchedAt));
+      .sort((a, b) => a.fetchedAt.localeCompare(b.fetchedAt) || a.id.localeCompare(b.id));
+  }
+
+  async listSourcesByLiteratureIds(literatureIds: string[]): Promise<LiteratureSourceRecord[]> {
+    const uniqueIds = [...new Set(literatureIds.filter((id) => id.trim().length > 0))];
+    if (uniqueIds.length === 0) {
+      return [];
+    }
+    const results: LiteratureSourceRecord[] = [];
+    for (const literatureId of uniqueIds) {
+      const ids = this.sourceIdsByLiterature.get(literatureId) ?? [];
+      for (const id of ids) {
+        const row = this.literatureSources.get(id);
+        if (row) {
+          results.push(row);
+        }
+      }
+    }
+    return results.sort((a, b) => a.fetchedAt.localeCompare(b.fetchedAt) || a.id.localeCompare(b.id));
   }
 
   async upsertQualityAssessment(
@@ -405,6 +423,36 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
         }
         return right.id.localeCompare(left.id);
       });
+  }
+
+  async listContentAssetsByLiteratureIds(literatureIds: string[]): Promise<LiteratureContentAssetRecord[]> {
+    const uniqueIds = [...new Set(literatureIds.filter((id) => id.trim().length > 0))];
+    if (uniqueIds.length === 0) {
+      return [];
+    }
+    const results: LiteratureContentAssetRecord[] = [];
+    for (const literatureId of uniqueIds) {
+      const ids = this.contentAssetIdsByLiterature.get(literatureId) ?? [];
+      for (const id of ids) {
+        const record = this.contentAssets.get(id);
+        if (record) {
+          results.push(record);
+        }
+      }
+    }
+    return results.sort((left, right) => {
+      const leftSeq = left.registrationSeq != null ? BigInt(left.registrationSeq) : null;
+      const rightSeq = right.registrationSeq != null ? BigInt(right.registrationSeq) : null;
+      if (leftSeq !== null && rightSeq !== null && leftSeq !== rightSeq) {
+        return rightSeq > leftSeq ? 1 : -1;
+      }
+      if (leftSeq !== null && rightSeq === null) return -1;
+      if (leftSeq === null && rightSeq !== null) return 1;
+      if (left.createdAt !== right.createdAt) {
+        return right.createdAt.localeCompare(left.createdAt);
+      }
+      return right.id.localeCompare(left.id);
+    });
   }
 
   async listContentAssetsByChecksum(checksum: string): Promise<LiteratureContentAssetRecord[]> {

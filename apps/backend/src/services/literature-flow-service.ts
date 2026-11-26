@@ -40,6 +40,7 @@ import type {
   LiteratureFulltextSectionRecord,
   LiteratureRecord,
   LiteratureRepository,
+  LiteratureSourceRecord,
 } from '../repositories/literature-repository.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
 import {
@@ -554,7 +555,14 @@ export class LiteratureFlowService {
     };
   }
 
-  async refreshPipelineStatesByLiteratureIds(literatureIds: string[]): Promise<Map<string, LiteraturePipelineStateRecord>> {
+  async refreshPipelineStatesByLiteratureIds(
+    literatureIds: string[],
+    preloaded?: {
+      literaturesById?: Map<string, LiteratureRecord>;
+      stageStatesByLiterature?: Map<string, LiteraturePipelineStageStateRecord[]>;
+      sourcesByLiterature?: Map<string, LiteratureSourceRecord[]>;
+    },
+  ): Promise<Map<string, LiteraturePipelineStateRecord>> {
     const uniqueIds = [...new Set(literatureIds)];
     if (uniqueIds.length === 0) {
       return new Map();
@@ -565,15 +573,55 @@ export class LiteratureFlowService {
 
     const missingLiteratureIds = uniqueIds.filter((literatureId) => !stateByLiteratureId.has(literatureId));
     if (missingLiteratureIds.length > 0) {
-      // T-158 Phase 3: read-only GET /literature/overview must synthesize missing states in memory (zero DB writes).
+      // T-158 Phase 3 & R37-P2-3: read-only GET /literature/overview & /catalog synthesize missing
+      // states in memory (zero DB writes) using batched bulk reads for literatures, stages, and sources.
+      const uncachedLitIds = preloaded?.literaturesById
+        ? missingLiteratureIds.filter((id) => !preloaded.literaturesById!.has(id))
+        : missingLiteratureIds;
+      const [fetchedLits, fetchedStages, fetchedSources] = await Promise.all([
+        uncachedLitIds.length > 0
+          ? this.repository.listLiteraturesByIds(uncachedLitIds)
+          : Promise.resolve([]),
+        preloaded?.stageStatesByLiterature
+          ? Promise.resolve([])
+          : this.repository.listPipelineStageStatesByLiteratureIds(missingLiteratureIds),
+        preloaded?.sourcesByLiterature
+          ? Promise.resolve([])
+          : this.repository.listSourcesByLiteratureIds(missingLiteratureIds),
+      ]);
+
+      const literaturesById = new Map(preloaded?.literaturesById ?? []);
+      for (const lit of fetchedLits) {
+        literaturesById.set(lit.id, lit);
+      }
+      const stagesByLiterature = preloaded?.stageStatesByLiterature ?? (() => {
+        const map = new Map<string, LiteraturePipelineStageStateRecord[]>();
+        for (const stage of fetchedStages) {
+          const rows = map.get(stage.literatureId) ?? [];
+          rows.push(stage);
+          map.set(stage.literatureId, rows);
+        }
+        return map;
+      })();
+      const sourcesByLiterature = preloaded?.sourcesByLiterature ?? (() => {
+        const map = new Map<string, LiteratureSourceRecord[]>();
+        for (const source of fetchedSources) {
+          const rows = map.get(source.literatureId) ?? [];
+          rows.push(source);
+          map.set(source.literatureId, rows);
+        }
+        return map;
+      })();
+
       const virtualStates = await Promise.all(
         missingLiteratureIds.map(async (literatureId) => {
-          const literature = await this.repository.findLiteratureById(literatureId);
+          const literature = literaturesById.get(literatureId);
           if (!literature) {
             return null;
           }
-          const stageStates = await this.repository.listPipelineStageStatesByLiteratureId(literatureId);
-          return this.computeVirtualPipelineState(literature, stageStates);
+          const stageStates = stagesByLiterature.get(literatureId) ?? [];
+          const sources = sourcesByLiterature.get(literatureId) ?? [];
+          return this.computeVirtualPipelineState(literature, stageStates, sources);
         }),
       );
 
@@ -590,9 +638,12 @@ export class LiteratureFlowService {
   private async computeVirtualPipelineState(
     literature: LiteratureRecord,
     stageStates: LiteraturePipelineStageStateRecord[],
+    preloadedSources?: LiteratureSourceRecord[],
   ): Promise<LiteraturePipelineStateRecord> {
     const [sources, citationProfile, abstractProfile, keyContentArtifact] = await Promise.all([
-      this.repository.listSourcesByLiteratureId(literature.id),
+      preloadedSources !== undefined
+        ? Promise.resolve(preloadedSources)
+        : this.repository.listSourcesByLiteratureId(literature.id),
       this.repository.findCitationProfileByLiteratureId(literature.id),
       this.repository.findAbstractProfileByLiteratureId(literature.id),
       this.repository.findPipelineArtifact(literature.id, 'KEY_CONTENT_READY', 'KEY_CONTENT_DOSSIER'),

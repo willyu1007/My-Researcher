@@ -137,6 +137,10 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
     return this.coreStore.listSourcesByLiteratureId(literatureId);
   }
 
+  async listSourcesByLiteratureIds(literatureIds: string[]): Promise<LiteratureSourceRecord[]> {
+    return this.coreStore.listSourcesByLiteratureIds(literatureIds);
+  }
+
   async upsertQualityAssessment(
     record: LiteratureQualityAssessmentRecord,
   ): Promise<{ record: LiteratureQualityAssessmentRecord; created: boolean }> {
@@ -183,6 +187,10 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
 
   async listContentAssetsByLiteratureId(literatureId: string): Promise<LiteratureContentAssetRecord[]> {
     return this.contentStore.listContentAssetsByLiteratureId(literatureId);
+  }
+
+  async listContentAssetsByLiteratureIds(literatureIds: string[]): Promise<LiteratureContentAssetRecord[]> {
+    return this.contentStore.listContentAssetsByLiteratureIds(literatureIds);
   }
 
   async listContentAssetsByChecksum(checksum: string): Promise<LiteratureContentAssetRecord[]> {

@@ -553,6 +553,8 @@ export type BuildAppOptions = {
   repoRoot?: string;
   runtimeDir?: string;
   workspaceStoreId?: string;
+  applicationSettingsRepository?: ApplicationSettingsRepository;
+  literatureRepository?: LiteratureRepository;
   paperWorkspaceRepository?: PaperWorkspaceRepository;
   paperWorkspaceOperatorAdapter?: OperatorProviderAdapter;
   onBeforeWorkspaceWritePublish?: (ctx: {
@@ -738,9 +740,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       : new InMemoryPaperWorkspaceRepository());
 
   const repository = createRepository(storeConfig.researchLifecycleStrategy);
-  const literatureRepository = createLiteratureRepository(storeConfig.literatureStrategy);
+  const literatureRepository =
+    options.literatureRepository ?? createLiteratureRepository(storeConfig.literatureStrategy);
   const autoPullRepository = createAutoPullRepository(storeConfig.autoPullStrategy);
-  const applicationSettingsRepository = createApplicationSettingsRepository(storeConfig.applicationSettingsStrategy);
+  const applicationSettingsRepository =
+    options.applicationSettingsRepository
+    ?? createApplicationSettingsRepository(storeConfig.applicationSettingsStrategy);
   const titleCardManagementRepository = createTitleCardManagementRepository(storeConfig.titleCardStrategy);
   const experimentFoundationRepository = createExperimentFoundationRepository(
     storeConfig.experimentFoundationStrategy,
@@ -1371,11 +1376,33 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const topicSelectionControlPlaneService = new TopicSelectionControlPlaneService(topicSelectionControlPlaneRepository);
   const resolvedRepoRoot =
     options.repoRoot ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+  // R11-P2-5 & R37-P1-2: Derive a stable per-store identity before constructing services that
+  // register shared workspace_dir and literature_storage_root N7 reservations.
+  const resolveWorkspaceStoreId = (): string => {
+    if (options.workspaceStoreId?.trim()) {
+      return options.workspaceStoreId.trim();
+    }
+    if (storeConfig.paperWorkspaceStrategy === 'prisma' && process.env.DATABASE_URL) {
+      try {
+        const parsed = new URL(process.env.DATABASE_URL);
+        const schema = parsed.searchParams.get('schema') ?? 'public';
+        const canonical = `${parsed.protocol}//${parsed.hostname}:${parsed.port || '5432'}${parsed.pathname}?schema=${schema}`;
+        return `prisma:${crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 24)}`;
+      } catch {
+        return `prisma:${crypto.createHash('sha256').update(process.env.DATABASE_URL).digest('hex').slice(0, 24)}`;
+      }
+    }
+    return `memory:${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+  };
+  const workspaceStoreId = resolveWorkspaceStoreId();
+  const isEphemeralWorkspaceStore = workspaceStoreId.startsWith('memory:');
   const llmConfig = defaultLlmConfig();
   const literatureContentProcessingSettingsService = new LiteratureContentProcessingSettingsService(
     applicationSettingsRepository,
     llmConfig,
     {
+      storageReservationOwnerPrefix: `literature_storage:${workspaceStoreId}`,
+      ephemeralReservation: isEphemeralWorkspaceStore,
       guardOptions: {
         repoRoot: resolvedRepoRoot,
         ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
@@ -2430,28 +2457,6 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       authManager: privilegedAuth,
     }),
   );
-
-  // R11-P2-5: Derive a stable per-store identity so startup reservation reconciliation clears
-  // orphaned provisional directory reservations belonging strictly to THIS store/database
-  // without ever touching valid reservations held by backends connected to other databases.
-  const resolveWorkspaceStoreId = (): string => {
-    if (options.workspaceStoreId?.trim()) {
-      return options.workspaceStoreId.trim();
-    }
-    if (storeConfig.paperWorkspaceStrategy === 'prisma' && process.env.DATABASE_URL) {
-      try {
-        const parsed = new URL(process.env.DATABASE_URL);
-        const schema = parsed.searchParams.get('schema') ?? 'public';
-        const canonical = `${parsed.protocol}//${parsed.hostname}:${parsed.port || '5432'}${parsed.pathname}?schema=${schema}`;
-        return `prisma:${crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 24)}`;
-      } catch {
-        return `prisma:${crypto.createHash('sha256').update(process.env.DATABASE_URL).digest('hex').slice(0, 24)}`;
-      }
-    }
-    return `memory:${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
-  };
-  const workspaceStoreId = resolveWorkspaceStoreId();
-  const isEphemeralWorkspaceStore = workspaceStoreId.startsWith('memory:');
 
   const paperWorkspaceService = new PaperWorkspaceService({
     workspaceRepo: paperWorkspaceRepository,
@@ -3700,6 +3705,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       return;
     }
     backgroundWorkStarted = true;
+    // R37-P1-2: Publish the backend's actual effective literature storage roots BEFORE
+    // startup recovery or listening so upgraded custom roots and fresh-install defaults
+    // are enforced in the shared N7 reservation registry from the very first check.
+    await literatureContentProcessingSettingsService.syncEffectiveStorageRootReservations();
     await paperWorkspaceService.reconcileOrphanedOnStartup();
     // T-158 Phase 3: ALWAYS finish orphan pipeline cleanup BEFORE resuming backfill/fulltext jobs.
     await literatureFlowService.recoverOrphanedPipelineRuns();
@@ -3721,6 +3730,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     }
   };
 
+  // R37-P1-2: Also ensure effective literature storage roots are registered before Fastify
+  // binds its HTTP listener or serves injected requests even when background work is disabled.
+  app.addHook('onReady', async () => {
+    await literatureContentProcessingSettingsService.syncEffectiveStorageRootReservations();
+  });
+
   writerLeaseManager.onLeaseLost(() => {
     void stopBackgroundWork();
     void privilegedAuth.revokePublishedFile();
@@ -3740,6 +3755,14 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           'Failed to release ephemeral in-memory workspace_dir reservations during shutdown.',
         );
       });
+      await literatureContentProcessingSettingsService
+        .releaseEphemeralStorageRootReservations()
+        .catch((err) => {
+          app.log.warn(
+            { err },
+            'Failed to release ephemeral in-memory literature_storage_root reservations during shutdown.',
+          );
+        });
     }
   });
 
