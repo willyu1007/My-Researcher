@@ -221,9 +221,24 @@ export class LiteratureFlowService {
     },
   ): Promise<LiteratureContentProcessingRunDTO> {
     await this.ensurePipelineScaffold(literatureId);
-    const stages = requestedStages?.length
-      ? this.sortStageCodes([...new Set(requestedStages)])
-      : [...DEFAULT_EXECUTABLE_STAGES];
+    const requestedSet = new Set(
+      requestedStages?.length ? requestedStages : DEFAULT_EXECUTABLE_STAGES,
+    );
+    // R28-P2-4: When an interactive re-extraction / content-processing action requests
+    // FULLTEXT_PREPROCESSED without ABSTRACT_READY on a record whose abstract readiness is
+    // missing or stale (e.g. legacy rows cleared by the fingerprint migration), automatically
+    // include ABSTRACT_READY so eligible PDFs and trusted metadata recover cleanly in one pass.
+    if (
+      triggerSource !== 'BACKFILL'
+      && requestedSet.has('FULLTEXT_PREPROCESSED')
+      && !requestedSet.has('ABSTRACT_READY')
+    ) {
+      const abstractUsable = await this.isStageUsable(literatureId, 'ABSTRACT_READY');
+      if (!abstractUsable) {
+        requestedSet.add('ABSTRACT_READY');
+      }
+    }
+    const stages = this.sortStageCodes([...requestedSet]);
     const run = await this.pipelineOrchestrator.enqueueRun({
       literatureId,
       triggerSource,
@@ -1120,11 +1135,16 @@ export class LiteratureFlowService {
         prerequisite: input.pipelineState.embedded,
         alreadyReady: allStagesSucceeded(['INDEXED']),
       }),
-      reextract: toAvailability('reextract', ['FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY'], {
-        requiresRightsGate: true,
-        prerequisite: input.pipelineState.abstract_ready,
-        alreadyReady: false,
-      }),
+      reextract: toAvailability(
+        'reextract',
+        input.pipelineState.abstract_ready && input.stageStatusMap.ABSTRACT_READY === 'SUCCEEDED'
+          ? ['FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY']
+          : ['ABSTRACT_READY', 'FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY'],
+        {
+          requiresRightsGate: true,
+          alreadyReady: false,
+        },
+      ),
       retry_failed: toAvailability('retry_failed', failedOrStaleStages, {
         requiresRightsGate: failedOrStaleStages.some((stageCode) => DEEP_PIPELINE_STAGES.includes(stageCode)),
         prerequisite: failedOrStaleStages.length > 0,

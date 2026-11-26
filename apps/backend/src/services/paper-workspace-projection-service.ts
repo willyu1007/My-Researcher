@@ -38,6 +38,7 @@ import type { TopicSelectionV1bTopicQuestionRepository } from '../repositories/t
 import type { TopicSelectionV1bValueAssessmentRepository } from '../repositories/topic-selection-v1b-value-assessment.repository.js';
 import type { TopicSelectionV1cHumanPromotionDecisionRepository } from '../repositories/topic-selection-v1c-human-promotion-decision.repository.js';
 import type { TopicSelectionV1cPaperProjectBridgeRepository } from '../repositories/topic-selection-v1c-paper-project-bridge.repository.js';
+import type { TopicSelectionV1cPromotionInputRepository } from '../repositories/topic-selection-v1c-promotion-input.repository.js';
 import type { TopicSelectionV1cPromotionGateRepository } from '../repositories/topic-selection-v1c-promotion-gate.repository.js';
 import type { PaperImplementationRepository } from '../repositories/paper-implementation.repository.js';
 import type { PaperImplementationMotiveRepository } from '../repositories/paper-implementation-motive.repository.js';
@@ -73,6 +74,7 @@ export interface PaperWorkspaceProjectionDeps {
   v1bValueRepo?: TopicSelectionV1bValueAssessmentRepository;
   v1bPackageRepo?: TopicSelectionV1bTopicPackageRepository;
   v1bRunCoordinator?: Pick<TopicSelectionV1bRunCoordinatorService, 'getRunState' | 'inspectPendingHalt'>;
+  v1cInputRepo?: Pick<TopicSelectionV1cPromotionInputRepository, 'findSnapshotByBundleId'>;
   v1cGateRepo?: TopicSelectionV1cPromotionGateRepository;
   v1cDecisionRepo?: TopicSelectionV1cHumanPromotionDecisionRepository;
   v1cBridgeRepo?: TopicSelectionV1cPaperProjectBridgeRepository;
@@ -700,7 +702,22 @@ export class PaperWorkspaceProjectionService {
       const adoptedRunId = workspace.adopted_waiting_workflow_run_id?.trim() || null;
       let currentMatchingBundleId: string | null = null;
       let currentGapIntakes = intakeSnapshots;
-      const currentGapScoped = !adoptedRunId && currentValidatedNeed !== null;
+      // R27-P1-1 & R28-P1-1: Scope unbound workspaces to the current research gap whenever either
+      // a current ValidatedNeed is confirmed OR v1a has an active/pending/unconfirmed gap or
+      // EvidenceMap decision, so historical v1b runs can never hide a pending gap decision.
+      const hasUnconfirmedCurrentV1a =
+        !adoptedRunId
+        && currentValidatedNeed === null
+        && (activeGate.gate_kind === 'evidence_landscape'
+          || activeGate.gate_kind === 'gap_selection'
+          || openBlockingGapObjections.length > 0
+          || evCheckpoint?.status === 'pending'
+          || gapCheckpoint?.status === 'pending'
+          || evidenceMaps.length > 0);
+      const currentGapScoped = !adoptedRunId && (currentValidatedNeed !== null || hasUnconfirmedCurrentV1a);
+      if (hasUnconfirmedCurrentV1a) {
+        currentGapIntakes = [];
+      }
       if (currentValidatedNeed) {
         setLeaf('ts_gap_selection_gate', 'done');
         const bundles = await this.deps.needValidationRepo
@@ -1185,8 +1202,10 @@ export class PaperWorkspaceProjectionService {
       }
 
       // Step 6: 选题包与立项晋升 (6 leaves)
-      // R14-P1-4 & R27-P1-1: Scope package & promotion gate projection strictly to the adopted
-      // workflow run OR (when unbound with a confirmed gap) to the current gap's intake lineage.
+      // R14-P1-4, R27-P1-1 & R28-P1-2: Scope package & promotion gate projection strictly to the
+      // adopted workflow run OR current gap lineage, AND resolve promotion gates from the active
+      // ready_for_promotion_review package/bundle/snapshot so a superseded package's gate never
+      // blocks or misleads a replacement package that does not yet have its own gate.
       const scopedTopicPackages =
         scopedRunIds !== null
           ? topicPackages.filter(
@@ -1202,17 +1221,78 @@ export class PaperWorkspaceProjectionService {
                   )),
             )
           : topicPackages;
-      const scopedPackageIds = new Set(scopedTopicPackages.map((pkg) => pkg.topic_package_id));
-      const scopedPromotionGates =
+      const activeReadyPackages = scopedTopicPackages.filter(
+        (pkg) =>
+          pkg.package_readiness_status == null
+          || pkg.package_readiness_status === 'ready_for_promotion_review',
+      );
+      const supersededPackageIds = new Set(
+        scopedTopicPackages
+          .filter((pkg) => pkg.package_readiness_status === 'superseded')
+          .map((pkg) => pkg.topic_package_id),
+      );
+
+      let activePromotionPackageId: string | null = null;
+      let activePromotionSnapshotId: string | null = null;
+      let activePackageNeedsSnapshot = false;
+      if (activeReadyPackages.length > 0 && this.deps.v1bPackageRepo?.findV1cInputBundleByPackageId) {
+        for (const pkg of activeReadyPackages) {
+          const bundle = await this.deps.v1bPackageRepo
+            .findV1cInputBundleByPackageId(pkg.topic_package_id)
+            .catch(() => null);
+          if (!bundle) continue;
+          if (bundle.bundle_status != null && bundle.bundle_status !== 'ready_for_promotion_review') {
+            continue;
+          }
+          activePromotionPackageId = pkg.topic_package_id;
+          if (this.deps.v1cInputRepo) {
+            const snap = await this.deps.v1cInputRepo
+              .findSnapshotByBundleId(bundle.v1b_to_v1c_input_bundle_id)
+              .catch(() => null);
+            activePromotionSnapshotId = snap?.promotion_input_snapshot_id ?? null;
+            activePackageNeedsSnapshot = snap == null;
+          }
+          break;
+        }
+      }
+
+      const activeReadyPackageIds = new Set(
+        activePromotionPackageId
+          ? [activePromotionPackageId]
+          : activeReadyPackages.map((pkg) => pkg.topic_package_id),
+      );
+      const gateMatchesActivePackage = (gate: (typeof promotionGates)[number]): boolean => {
+        if (activePromotionSnapshotId) {
+          return gate.promotion_input_snapshot_id === activePromotionSnapshotId;
+        }
+        if (activePackageNeedsSnapshot) {
+          // Active replacement package has a ready bundle with NO PromotionInputSnapshot yet ->
+          // do NOT project an older superseded package's gate as the active promotion gate!
+          return false;
+        }
+        const gatePkgRefs = (gate.source_refs ?? []).filter((ref) => ref.ref_type === 'topic_package');
+        if (gatePkgRefs.length > 0) {
+          if (gatePkgRefs.some((ref) => supersededPackageIds.has(ref.ref_id))) {
+            return false;
+          }
+          if (activeReadyPackageIds.size > 0) {
+            return gatePkgRefs.some((ref) => activeReadyPackageIds.has(ref.ref_id));
+          }
+        }
+        return true;
+      };
+
+      const scopedPromotionGates = (
         scopedRunIds !== null
           ? promotionGates.filter(
               (gate) =>
                 (gate.workflow_run_id != null && scopedRunIds.has(gate.workflow_run_id))
-                || gate.source_refs.some(
-                  (ref) => ref.ref_type === 'topic_package' && scopedPackageIds.has(ref.ref_id),
+                || (gate.source_refs ?? []).some(
+                  (ref) => ref.ref_type === 'topic_package' && activeReadyPackageIds.has(ref.ref_id),
                 ),
             )
-          : promotionGates;
+          : promotionGates
+      ).filter(gateMatchesActivePackage);
 
       if (scopedTopicPackages.length > 0) {
         setLeaf('ts_n10_n11_package', 'done');
@@ -1294,8 +1374,8 @@ export class PaperWorkspaceProjectionService {
         };
       }
 
-      // R15-P2-6: When bound to an adopted v1b run without accepted_bridge_id, never inherit an
-      // older TitleCard-wide promotion bridge to mark topic selection complete!
+      // R15-P2-6 & R28-P2-2: Never inherit an older TitleCard-wide promotion bridge when bound to
+      // an adopted run OR when an unbound workspace is scoped to the current research gap.
       const scopedGateIds = new Set(scopedPromotionGates.map((gate) => gate.promotion_gate_check_id));
       const scopedDecisionIds = new Set(
         promotionDecisions
@@ -1304,7 +1384,7 @@ export class PaperWorkspaceProjectionService {
       );
       const matchedBridge = workspace.accepted_bridge_id
         ? bridges.find((b) => b.paper_project_bridge_id === workspace.accepted_bridge_id)
-        : adoptedRunId
+        : scopedRunIds !== null
           ? bridges.find((b) => scopedDecisionIds.has(b.source_promotion_decision_id))
           : bridges[0];
       if (matchedBridge || workspace.accepted_bridge_id) {

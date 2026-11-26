@@ -15205,7 +15205,8 @@ components:
         actor_type:
           type: string
           enum: [human, hybrid]
-        actor_id: { type: string, nullable: true }
+        actor_id:
+          type: [string, 'null']
 
     TopicSelectionV1bHumanSliceSelectionRequest:
       description: >-
@@ -15227,7 +15228,8 @@ components:
             selection_rationale: { type: string, minLength: 1 }
             actor:
               $ref: '#/components/schemas/TopicSelectionV1bHumanOrHybridActorRef'
-            confidence: { type: number, nullable: true }
+            confidence:
+              type: [number, 'null']
             decision_basis:
               $ref: '#/components/schemas/JsonObject'
             required_actions:
@@ -15237,7 +15239,8 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/JsonObject'
-            workflow_run_id: { type: string, nullable: true }
+            workflow_run_id:
+              type: [string, 'null']
         - type: object
           required: [decision, selection_rationale, actor, loopback_target, loopback_reason_code]
           additionalProperties: true
@@ -15245,11 +15248,13 @@ components:
             decision:
               type: string
               enum: [request_more_options]
-            selected_option_id: { nullable: true, enum: [null] }
+            selected_option_id:
+              type: 'null'
             selection_rationale: { type: string, minLength: 1 }
             actor:
               $ref: '#/components/schemas/TopicSelectionV1bHumanOrHybridActorRef'
-            confidence: { type: number, nullable: true }
+            confidence:
+              type: [number, 'null']
             decision_basis:
               $ref: '#/components/schemas/JsonObject'
             required_actions:
@@ -15267,7 +15272,8 @@ components:
                 - $ref: '#/components/schemas/JsonObject'
                 - type: 'null'
             loopback_reason_code: { type: string, minLength: 1 }
-            workflow_run_id: { type: string, nullable: true }
+            workflow_run_id:
+              type: [string, 'null']
         - type: object
           required: [decision, selection_rationale, actor]
           additionalProperties: true
@@ -15275,11 +15281,13 @@ components:
             decision:
               type: string
               enum: [park, reject]
-            selected_option_id: { nullable: true, enum: [null] }
+            selected_option_id:
+              type: 'null'
             selection_rationale: { type: string, minLength: 1 }
             actor:
               $ref: '#/components/schemas/TopicSelectionV1bHumanOrHybridActorRef'
-            confidence: { type: number, nullable: true }
+            confidence:
+              type: [number, 'null']
             decision_basis:
               $ref: '#/components/schemas/JsonObject'
             required_actions:
@@ -15289,7 +15297,8 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/JsonObject'
-            workflow_run_id: { type: string, nullable: true }
+            workflow_run_id:
+              type: [string, 'null']
 
     TopicSelectionV1bWorkflowHarnessReplayIdentity:
       type: object
@@ -18572,6 +18581,21 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LiteratureContentProcessingStageState'
+        deep_stage_rights:
+          type: object
+          required: [allowed, reason_code, reason_message, user_auth_enabled]
+          properties:
+            allowed:
+              type: boolean
+            reason_code:
+              type: string
+            reason_message:
+              type: string
+            user_auth_enabled:
+              type: boolean
+          additionalProperties: false
+        has_authoritative_fulltext_asset:
+          type: boolean
       additionalProperties: false
 
     LiteratureKeyContentCurationSource:

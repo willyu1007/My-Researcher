@@ -920,6 +920,26 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         currentGapIntakes = [];
         currentGapRunIds = new Set();
       }
+    } else if (!adoptedRunId) {
+      // R28-P1-1: If an unbound workspace has an active/pending/unconfirmed v1a gap or EvidenceMap
+      // decision, treat it as having no eligible historical v1b/v1c runs rather than resuming an
+      // older superseded gap's v1b intake.
+      const [maps, evCheckpoint, gapCheckpoint, openGapObj] = await Promise.all([
+        this.deps.evidenceMapRepo?.listEvidenceMapsByTitleCardId?.(titleCardId).catch(() => []) ?? [],
+        this.deps.checkpointRepo?.findCurrentCheckpoint?.(titleCardId, 'evidence_landscape').catch(() => null) ?? null,
+        this.deps.checkpointRepo?.findCurrentCheckpoint?.(titleCardId, 'gap_selection').catch(() => null) ?? null,
+        this.listOpenBlockingGapObjections(titleCardId),
+      ]);
+      if (
+        maps.length > 0
+        || evCheckpoint?.status === 'pending'
+        || gapCheckpoint?.status === 'pending'
+        || openGapObj.length > 0
+      ) {
+        currentGapScoped = true;
+        currentGapIntakes = [];
+        currentGapRunIds = new Set();
+      }
     }
 
     // 1. v1c promotion handoff once a V1bToV1cInputBundle is published for the active lineage

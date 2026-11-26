@@ -1353,6 +1353,39 @@ export class LiteratureBackfillService {
         });
         return;
       }
+      if (
+        failure.errorCode === 'CONTENT_PROCESSING_RUN_SKIPPED_SINGLE_FLIGHT'
+        && dispatchOutcome.reservedProviderCalls > 0
+      ) {
+        // R28-P2-5: Single-flight skip never dispatched any provider call, so refund the
+        // pre-reserved provider_call_budget count atomically before recording SKIPPED.
+        const skippedAt = new Date().toISOString();
+        await this.withJobBudgetLock(job.id, async () => {
+          const refundedConsumed = Math.max(
+            0,
+            this.readNumber(currentItem.checkpoint?.consumed_provider_calls)
+              - dispatchOutcome.reservedProviderCalls,
+          );
+          await this.repository.updateContentProcessingBatchItem(currentItem.id, {
+            status: failure.itemStatus,
+            nextStageIndex: failedIndex,
+            errorCode: failure.errorCode,
+            errorMessage: failure.errorMessage,
+            blockerCode: null,
+            retryable: true,
+            checkpoint: {
+              ...currentItem.checkpoint,
+              consumed_provider_calls: refundedConsumed,
+              failed_stage: failedStage,
+              failed_content_processing_run_id: terminalRun.id,
+              ...failure.checkpointPatch,
+            },
+            finishedAt: skippedAt,
+            updatedAt: skippedAt,
+          });
+        });
+        return;
+      }
       await this.repository.updateContentProcessingBatchItem(currentItem.id, {
         status: failure.itemStatus,
         nextStageIndex: failedIndex,

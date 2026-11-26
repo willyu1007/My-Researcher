@@ -38,6 +38,8 @@ import {
   type TopicSelectionV1bWorkflowHarnessTracePayload,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-workflow-harness-contracts';
 import type { TopicSelectionResearchCheckpointRepository } from '../repositories/topic-selection-research-checkpoint.repository.js';
+import type { TopicSelectionEvidenceMapRepository } from '../repositories/topic-selection-evidence-map.repository.js';
+import type { TopicSelectionNeedValidationRepository } from '../repositories/topic-selection-need-validation.repository.js';
 import type { TopicSelectionV1bResearchSliceRepository } from '../repositories/topic-selection-v1b-research-slice.repository.js';
 import type { TopicSelectionV1bTopicQuestionRepository } from '../repositories/topic-selection-v1b-topic-question.repository.js';
 import type { TopicSelectionControlPlaneService } from './topic-selection-control-plane-service.js';
@@ -90,6 +92,8 @@ export interface PaperWorkspaceServiceDeps {
   v1bIntakeRepo?: TopicSelectionV1bIntakeRepository;
   v1bSliceRepo?: TopicSelectionV1bResearchSliceRepository;
   v1bQuestionRepo?: TopicSelectionV1bTopicQuestionRepository;
+  evidenceMapRepo?: TopicSelectionEvidenceMapRepository;
+  needValidationRepo?: TopicSelectionNeedValidationRepository;
   checkpointRepo?: TopicSelectionResearchCheckpointRepository;
   controlPlane?: TopicSelectionControlPlaneService;
   v1bRunCoordinator?: Pick<TopicSelectionV1bRunCoordinatorService, 'getRunState' | 'inspectPendingHalt'>;
@@ -570,11 +574,101 @@ export class PaperWorkspaceService {
 
   private async discoverWaitingV1bRunIds(titleCardId: string): Promise<string[]> {
     const runIds = new Set<string>();
-    const [intakes, optionSets, checkpoints] = await Promise.all([
+    const [allIntakes, allOptionSets, checkpoints, evidenceMaps, validatedNeeds, objections] = await Promise.all([
       this.deps.v1bIntakeRepo?.listIntakeSnapshotsByTitleCardId(titleCardId).catch(() => []) ?? [],
       this.deps.v1bSliceRepo?.listOptionSetsByTitleCardId(titleCardId).catch(() => []) ?? [],
       this.deps.checkpointRepo?.listCheckpointsByTitleCardId(titleCardId).catch(() => []) ?? [],
+      this.deps.evidenceMapRepo?.listEvidenceMapsByTitleCardId(titleCardId).catch(() => []) ?? [],
+      this.deps.needValidationRepo?.listValidatedNeedsByTitleCardId(titleCardId).catch(() => []) ?? [],
+      this.deps.checkpointRepo?.listObjectionsByTitleCardId?.(titleCardId).catch(() => []) ?? [],
     ]);
+
+    // R28-P2-1: Apply the current-gap lineage filter before auto-binding or offering waiting v1b
+    // runs for disambiguation so an older superseded gap's run is never bound onto a newer gap.
+    const evidenceCheckpoint = checkpoints.find(
+      (c) => c.checkpoint_kind === 'evidence_landscape' && c.current_checkpoint_key != null,
+    );
+    const gapCheckpoint = checkpoints.find(
+      (c) => c.checkpoint_kind === 'gap_selection' && c.current_checkpoint_key != null,
+    );
+    const blockingGapObjections = objections.filter(
+      (obj) =>
+        obj.checkpoint_kind === 'gap_selection'
+        && (obj.severity === 'blocking' || obj.severity === 'critical'),
+    );
+    let hasOpenBlockingGapObjection = false;
+    for (const obj of blockingGapObjections) {
+      const resolution = await this.deps.checkpointRepo
+        ?.findObjectionResolutionByObjectionId?.(obj.research_objection_id)
+        .catch(() => null);
+      if (!resolution) {
+        hasOpenBlockingGapObjection = true;
+        break;
+      }
+    }
+    const currentMap = evidenceMaps.find((m) => m.status === 'ready' && m.freshness_status === 'current') ?? null;
+    const currentValidatedNeed =
+      !hasOpenBlockingGapObjection
+      && (!currentMap ? evidenceMaps.length === 0 : true)
+      && (!gapCheckpoint
+        || (gapCheckpoint.status === 'decided'
+          && gapCheckpoint.required_action_refs.length === 0
+          && Boolean(gapCheckpoint.decision_authority_ref?.ref_id)))
+        ? (validatedNeeds.find((need) => {
+            if (currentMap && need.evidence_map_ref?.ref_id !== currentMap.evidence_map_id) {
+              return false;
+            }
+            if (gapCheckpoint?.decision_authority_ref?.ref_id) {
+              const authId = gapCheckpoint.decision_authority_ref.ref_id;
+              if (need.human_decision_id !== authId && need.human_decision_ref?.ref_id !== authId) {
+                return false;
+              }
+            }
+            return true;
+          }) ?? null)
+        : null;
+
+    let intakes = allIntakes;
+    let optionSets = allOptionSets;
+    let allowedRunIds: Set<string> | null = null;
+    if (currentValidatedNeed) {
+      const bundles = await this.deps.needValidationRepo
+        ?.listV1aToV1bInputBundlesByValidatedNeedId(currentValidatedNeed.validated_need_id)
+        .catch(() => []) ?? [];
+      const currentMatchingBundle =
+        bundles.find(
+          (bundle) =>
+            bundle.evidence_map_ref?.ref_id === currentValidatedNeed.evidence_map_ref?.ref_id
+            && bundle.human_decision_ref?.ref_id === currentValidatedNeed.human_decision_id,
+        ) ?? null;
+      if (!currentMatchingBundle) {
+        return [];
+      }
+      intakes = allIntakes.filter(
+        (snap) => snap.v1b_input_bundle_id === currentMatchingBundle.v1b_input_bundle_id,
+      );
+      if (intakes.length === 0) {
+        return [];
+      }
+      allowedRunIds = new Set(
+        intakes
+          .map((snap) => snap.workflow_run_id)
+          .filter((id): id is string => typeof id === 'string' && id.trim().length > 0),
+      );
+      optionSets = allOptionSets.filter(
+        (optSet) =>
+          (optSet.workflow_run_id != null && allowedRunIds!.has(optSet.workflow_run_id))
+          || (!optSet.workflow_run_id
+            && optSet.v1b_input_bundle_id === currentMatchingBundle.v1b_input_bundle_id),
+      );
+    } else if (
+      hasOpenBlockingGapObjection
+      || evidenceCheckpoint?.status === 'pending'
+      || gapCheckpoint?.status === 'pending'
+      || evidenceMaps.length > 0
+    ) {
+      return [];
+    }
     for (const intake of intakes) {
       if (!intake.workflow_run_id) continue;
       // R9-P1-2: Resolve N2 completion strictly for THIS run's intake / admitted N2 authority
@@ -647,7 +741,9 @@ export class PaperWorkspaceService {
         ?.findTopicQuestionContractById(contractId)
         .catch(() => null);
       if (contract?.created_by_workflow_run_id) {
-        runIds.add(contract.created_by_workflow_run_id);
+        if (!allowedRunIds || allowedRunIds.has(contract.created_by_workflow_run_id)) {
+          runIds.add(contract.created_by_workflow_run_id);
+        }
       } else if (this.deps.controlPlane) {
         for (const intake of intakes) {
           if (!intake.workflow_run_id || runIds.has(intake.workflow_run_id)) continue;

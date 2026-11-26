@@ -156,6 +156,8 @@ export function QuickAddLiteratureModal({
   const dragDepthRef = useRef(0);
   const fileIntakeGenRef = useRef(0);
   const identifierLookupGenRef = useRef(0);
+  const selectedLiteratureIdRef = useRef('');
+  selectedLiteratureIdRef.current = selectedLiteratureId;
 
   const invalidatePendingIdentifierLookup = () => {
     identifierLookupGenRef.current += 1;
@@ -221,9 +223,15 @@ export function QuickAddLiteratureModal({
         setExistingItems(nextItems);
         setExistingTotalCount(res.total_count ?? nextItems.length);
         setUserAuthProcessingEnabled(Boolean(res.user_auth_content_processing_enabled));
-        setSelectedLiteratureId((prev) =>
-          prev && nextItems.some((item) => item.literature_id === prev) ? prev : '',
-        );
+        // R28-P2-3: If refreshing the catalog search invalidates the previously selected record,
+        // clear any PDF and pending drop bound to that record so selecting a different record on
+        // the new page can never silently inherit the previous record's PDF.
+        const prevSelected = selectedLiteratureIdRef.current;
+        if (prevSelected && !nextItems.some((item) => item.literature_id === prevSelected)) {
+          invalidatePendingFileIntake();
+          clearLocalPdf();
+          setSelectedLiteratureId('');
+        }
       })
       .catch((err) => {
         if (!active || queryGen !== catalogQueryGenRef.current) return;
@@ -1042,7 +1050,10 @@ export function QuickAddLiteratureModal({
                   placeholder="输入论文完整标题"
                   disabled={!desktopWriteReady}
                   value={title}
-                  onChange={(e) => setTitle(e.target.value)}
+                  onChange={(e) => {
+                    invalidatePendingIdentifierLookup();
+                    setTitle(e.target.value);
+                  }}
                 />
               </div>
 
@@ -1055,7 +1066,10 @@ export function QuickAddLiteratureModal({
                     placeholder="Alice Smith, Bob Lee"
                     disabled={!desktopWriteReady}
                     value={authorsText}
-                    onChange={(e) => setAuthorsText(e.target.value)}
+                    onChange={(e) => {
+                      invalidatePendingIdentifierLookup();
+                      setAuthorsText(e.target.value);
+                    }}
                   />
                 </div>
                 <div className="pw-field pw-field-grow-1">
@@ -1066,7 +1080,10 @@ export function QuickAddLiteratureModal({
                     placeholder="2025"
                     disabled={!desktopWriteReady}
                     value={yearText}
-                    onChange={(e) => setYearText(e.target.value)}
+                    onChange={(e) => {
+                      invalidatePendingIdentifierLookup();
+                      setYearText(e.target.value);
+                    }}
                   />
                 </div>
               </div>
@@ -1079,7 +1096,10 @@ export function QuickAddLiteratureModal({
                   placeholder="粘贴可信来源摘要（用于摘要就绪校验）..."
                   disabled={!desktopWriteReady}
                   value={abstractText}
-                  onChange={(e) => setAbstractText(e.target.value)}
+                  onChange={(e) => {
+                    invalidatePendingIdentifierLookup();
+                    setAbstractText(e.target.value);
+                  }}
                 />
               </div>
             </>

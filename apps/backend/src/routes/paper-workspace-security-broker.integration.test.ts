@@ -10751,6 +10751,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
           listNeedCandidatesByTitleCardId: async () => [fakeNeedCand],
           listAdjudicationResultsByTitleCardId: async () => [fakeAdj],
           listValidatedNeedsByTitleCardId: async () => [],
+          listValidationDecisionSupportPacketsByNeedCandidateId: async () => [],
           listV1aToV1bInputBundlesByValidatedNeedId: async () => [],
         } as never,
         v1bIntakeRepo: { listIntakeSnapshotsByTitleCardId: async () => [] } as never,
@@ -11318,6 +11319,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
           listNeedCandidatesByTitleCardId: async () => [priorCandidate],
           listAdjudicationResultsByTitleCardId: async () => adjudicationsState,
           listValidatedNeedsByTitleCardId: async () => [],
+          listValidationDecisionSupportPacketsByNeedCandidateId: async () => [],
           listV1aToV1bInputBundlesByValidatedNeedId: async () => [],
         } as never,
         v1aHarnessService: {
@@ -12608,6 +12610,566 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
         sseUpstream.closeAllConnections?.();
         await new Promise<void>((resolveClose) => sseUpstream.close(() => resolveClose()));
       }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('Round-28 regressions: pending gap precedence, superseded promotion gate skip, current-gap auto-adopt & bridge isolation, abstract recovery on re-extract, and single-flight budget refund', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pw-r28-'));
+    try {
+      const now = '2026-11-26T12:15:00.000Z';
+      const tcId = 'tc_r28_lineage';
+      const curMapRef = { ref_type: 'evidence_map' as const, ref_id: 'em_r28_cur', title_card_id: tcId };
+
+      // 1. R28-P1-1: Unbound workspace with a pending gap_selection checkpoint AND an older v1b
+      //    intake waiting at N2 must project gap_selection (never overwrite it with old N2).
+      const wsRepo1 = new InMemoryPaperWorkspaceRepository();
+      const wsPendingGap = await wsRepo1.createWorkspace({
+        id: 'pw_r28_pending_gap',
+        display_title: 'R28 Pending Gap',
+        workspace_dir: path.join(root, 'ws-r28-pending'),
+        lineage_kind: 'topic_card',
+        shelf_status: 'active',
+        default_provider: 'codex',
+        default_autonomy_mode: 'stop_at_human_gates',
+        title_card_id: tcId,
+        adopted_waiting_workflow_run_id: null,
+        accepted_bridge_id: null,
+        paper_project_id: null,
+        implementation_project_id: null,
+        literature_topic_id: null,
+        now,
+      });
+      const projPendingGap = new PaperWorkspaceProjectionService({
+        workspaceRepo: wsRepo1,
+        searchResourceRepo: {
+          listTopicSeedsByTitleCardId: async () => [{ topic_seed_id: 'seed_r28' }],
+          listSearchPlansByTitleCardId: async () => [{ search_plan_id: 'sp_r28' }],
+          findSearchRunBySearchPlanId: async () => ({ search_run_id: 'sr_r28' }),
+        } as never,
+        evidenceMapRepo: {
+          listEvidenceMapsByTitleCardId: async () => [
+            { evidence_map_id: 'em_r28_cur', title_card_id: tcId, status: 'ready', freshness_status: 'current' },
+          ],
+        } as never,
+        checkpointRepo: {
+          listCheckpointsByTitleCardId: async () => [
+            {
+              research_checkpoint_id: 'cp_r28_gap_pending',
+              title_card_id: tcId,
+              checkpoint_kind: 'gap_selection',
+              current_checkpoint_key: `${tcId}:gap_selection`,
+              status: 'pending',
+              required_action_refs: [],
+              decision_authority_ref: null,
+              input_snapshot_id: 'snap_gap_r28',
+              source_refs: [curMapRef],
+              allowed_actions: ['advance', 'loopback', 'hold', 'reject'],
+              created_at: now,
+              updated_at: now,
+            },
+          ],
+          listObjectionsByTitleCardId: async () => [],
+        } as never,
+        needValidationRepo: {
+          listNeedCandidatesByTitleCardId: async () => [
+            {
+              need_candidate_id: 'nc_r28_1',
+              title_card_id: tcId,
+              evidence_map_ref: curMapRef,
+              candidate_need: 'Need 1',
+              unmet_need_statement: 'Unmet 1',
+              created_at: now,
+            },
+          ],
+          listAdjudicationResultsByTitleCardId: async () => [
+            {
+              adjudication_result_id: 'adj_r28_1',
+              need_candidate_id: 'nc_r28_1',
+              final_decision: 'validate',
+              output_validated_need_id: null,
+              created_at: now,
+            },
+          ],
+          listValidatedNeedsByTitleCardId: async () => [],
+          listValidationDecisionSupportPacketsByNeedCandidateId: async () => [],
+          listV1aToV1bInputBundlesByValidatedNeedId: async () => [],
+        } as never,
+        v1bIntakeRepo: {
+          listIntakeSnapshotsByTitleCardId: async () => [
+            {
+              v1b_intake_snapshot_id: 'snap_old_n2',
+              title_card_id: tcId,
+              v1b_input_bundle_id: 'bundle_r28_old',
+              workflow_run_id: 'wf_r28_old_n2',
+              created_at: '2026-11-25T10:00:00.000Z',
+            },
+          ],
+          listResearchConstraintProfilesByBundleId: async () => [],
+        } as never,
+        v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+        v1bQuestionRepo: { listCandidateSetsByTitleCardId: async () => [] } as never,
+        v1bValueRepo: {
+          listAssessmentsByTitleCardId: async () => [],
+          listDispositionDecisionsByTitleCardId: async () => [],
+        } as never,
+        v1bPackageRepo: { listPackagesByTitleCardId: async () => [] } as never,
+        v1cGateRepo: { listGateChecksByTitleCardId: async () => [] } as never,
+        v1cDecisionRepo: { listPromotionDecisionsByTitleCardId: async () => [] } as never,
+        v1cBridgeRepo: { listBridgesByTitleCardId: async () => [] } as never,
+      } as never);
+      const pendingProj = await projPendingGap.projectWorkspace(wsPendingGap);
+      assert.equal(
+        pendingProj.active_gate.gate_kind,
+        'gap_selection',
+        'Pending gap_selection checkpoint must not be overwritten by an older v1b N2 gate',
+      );
+
+      // 2. R28-P1-2 & R28-P2-2: Replacement ready package without a snapshot yet must NOT project a
+      //    superseded package's promotion gate; AND a newly confirmed gap must NOT inherit an older bridge.
+      const projSuperseded = new PaperWorkspaceProjectionService({
+        workspaceRepo: wsRepo1,
+        searchResourceRepo: {
+          listTopicSeedsByTitleCardId: async () => [{ topic_seed_id: 'seed_r28' }],
+          listSearchPlansByTitleCardId: async () => [{ search_plan_id: 'sp_r28' }],
+          findSearchRunBySearchPlanId: async () => ({ search_run_id: 'sr_r28' }),
+        } as never,
+        evidenceMapRepo: {
+          listEvidenceMapsByTitleCardId: async () => [
+            { evidence_map_id: 'em_r28_cur', title_card_id: tcId, status: 'ready', freshness_status: 'current' },
+          ],
+        } as never,
+        checkpointRepo: {
+          listCheckpointsByTitleCardId: async () => [
+            {
+              research_checkpoint_id: 'cp_r28_gap_dec',
+              title_card_id: tcId,
+              checkpoint_kind: 'gap_selection',
+              current_checkpoint_key: `${tcId}:gap_selection`,
+              status: 'decided',
+              required_action_refs: [],
+              decision_authority_ref: {
+                ref_type: 'human_confirmed_decision',
+                ref_id: 'hd_r28_cur',
+                title_card_id: tcId,
+              },
+              source_refs: [curMapRef],
+              allowed_actions: [],
+              created_at: now,
+              updated_at: now,
+            },
+          ],
+          listObjectionsByTitleCardId: async () => [],
+          findLatestDecisionByCheckpointId: async () => ({ decision_action: 'advance' }),
+        } as never,
+        needValidationRepo: {
+          listNeedCandidatesByTitleCardId: async () => [],
+          listAdjudicationResultsByTitleCardId: async () => [],
+          listValidatedNeedsByTitleCardId: async () => [
+            {
+              validated_need_id: 'vn_r28_cur',
+              title_card_id: tcId,
+              human_decision_id: 'hd_r28_cur',
+              human_decision_ref: { ref_type: 'human_confirmed_decision', ref_id: 'hd_r28_cur', title_card_id: tcId },
+              evidence_map_ref: curMapRef,
+              created_at: now,
+            },
+          ],
+          listV1aToV1bInputBundlesByValidatedNeedId: async () => [
+            {
+              v1b_input_bundle_id: 'bundle_r28_cur',
+              validated_need_id: 'vn_r28_cur',
+              evidence_map_ref: curMapRef,
+              human_decision_ref: { ref_type: 'human_confirmed_decision', ref_id: 'hd_r28_cur', title_card_id: tcId },
+            },
+          ],
+        } as never,
+        v1bIntakeRepo: {
+          listIntakeSnapshotsByTitleCardId: async () => [
+            {
+              v1b_intake_snapshot_id: 'snap_cur_r28',
+              title_card_id: tcId,
+              v1b_input_bundle_id: 'bundle_r28_cur',
+              workflow_run_id: 'wf_r28_cur',
+              created_at: now,
+            },
+          ],
+          listResearchConstraintProfilesByBundleId: async () => [
+            { research_constraint_profile_id: 'rcp_r28', v1b_intake_snapshot_id: 'snap_cur_r28', profile_version: 'v1' },
+          ],
+          findReadinessAssessmentBySnapshotAndProfile: async () => null,
+        } as never,
+        v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+        v1bQuestionRepo: { listCandidateSetsByTitleCardId: async () => [] } as never,
+        v1bValueRepo: {
+          listAssessmentsByTitleCardId: async () => [],
+          listDispositionDecisionsByTitleCardId: async () => [],
+        } as never,
+        v1bPackageRepo: {
+          listPackagesByTitleCardId: async () => [
+            {
+              topic_package_id: 'pkg_r28_old_superseded',
+              workflow_run_id: 'wf_r28_cur',
+              package_readiness_status: 'superseded',
+            },
+            {
+              topic_package_id: 'pkg_r28_replacement_ready',
+              workflow_run_id: 'wf_r28_cur',
+              package_readiness_status: 'ready_for_promotion_review',
+            },
+          ],
+          findV1cInputBundleByPackageId: async (pkgId: string) =>
+            pkgId === 'pkg_r28_replacement_ready'
+              ? {
+                  v1b_to_v1c_input_bundle_id: 'v1c_bundle_r28_rep',
+                  topic_package_id: pkgId,
+                  workflow_run_id: 'wf_r28_cur',
+                  bundle_status: 'ready_for_promotion_review',
+                  bundle_hash: sha256Text('rep'),
+                }
+              : {
+                  v1b_to_v1c_input_bundle_id: 'v1c_bundle_r28_old',
+                  topic_package_id: pkgId,
+                  workflow_run_id: 'wf_r28_cur',
+                  bundle_status: 'superseded',
+                  bundle_hash: sha256Text('old'),
+                },
+        } as never,
+        v1cInputRepo: {
+          // Replacement bundle has NO PromotionInputSnapshot yet!
+          findSnapshotByBundleId: async () => null,
+        } as never,
+        v1cGateRepo: {
+          listGateChecksByTitleCardId: async () => [
+            {
+              promotion_gate_check_id: 'gate_r28_superseded',
+              workflow_run_id: 'wf_r28_cur',
+              promotion_input_snapshot_id: 'promo_snap_r28_superseded',
+              promotion_input_snapshot_hash: sha256Text('superseded'),
+              disposition: 'ready',
+              promote_allowed: true,
+              source_refs: [{ ref_type: 'topic_package', ref_id: 'pkg_r28_old_superseded', title_card_id: tcId }],
+            },
+          ],
+        } as never,
+        v1cDecisionRepo: { listPromotionDecisionsByTitleCardId: async () => [] } as never,
+        v1cBridgeRepo: {
+          listBridgesByTitleCardId: async () => [
+            {
+              paper_project_bridge_id: 'br_r28_historical',
+              source_promotion_decision_id: 'dec_r28_older_gap',
+            },
+          ],
+        } as never,
+      } as never);
+      const supProj = await projSuperseded.projectWorkspace(wsPendingGap);
+      assert.equal(
+        supProj.active_gate.gate_kind,
+        'none',
+        'Superseded package gate must not block a ready replacement package that has no snapshot yet',
+      );
+      const bridgeLeaf = supProj.phases
+        .flatMap((p) => p.steps)
+        .flatMap((s) => s.leaves)
+        .find((l) => l.key === 'ts_v1c_bridge_handoff');
+      assert.equal(
+        bridgeLeaf?.status,
+        'todo',
+        'Historical bridge from an older promotion decision must not mark bridge handoff done on current gap',
+      );
+
+      // 3. R28-P2-1: Auto-adoption of a TitleCard must NOT bind a waiting v1b run from a superseded
+      //    gap when the newly confirmed current gap has not yet reached v1b.
+      const adoptRepo = new InMemoryPaperWorkspaceRepository();
+      const adoptProjStub = {
+        projectWorkspace: async () => pendingProj,
+      } as unknown as PaperWorkspaceProjectionService;
+      const adoptSvc = new PaperWorkspaceService({
+        workspaceRepo: adoptRepo,
+        projectionService: adoptProjStub,
+        titleCardManager: {
+          getTitleCard: async () => ({
+            title_card_id: tcId,
+            working_title: 'R28 Adopt Scope',
+            brief: 'brief',
+            status: 'active',
+            research_rejection: null,
+          }),
+        } as never,
+        evidenceMapRepo: {
+          listEvidenceMapsByTitleCardId: async () => [
+            { evidence_map_id: 'em_r28_cur', title_card_id: tcId, status: 'ready', freshness_status: 'current' },
+          ],
+        } as never,
+        checkpointRepo: {
+          listCheckpointsByTitleCardId: async () => [
+            {
+              research_checkpoint_id: 'cp_r28_gap_dec',
+              title_card_id: tcId,
+              checkpoint_kind: 'gap_selection',
+              current_checkpoint_key: `${tcId}:gap_selection`,
+              status: 'decided',
+              required_action_refs: [],
+              decision_authority_ref: {
+                ref_type: 'human_confirmed_decision',
+                ref_id: 'hd_r28_new',
+                title_card_id: tcId,
+              },
+              source_refs: [curMapRef],
+              created_at: now,
+              updated_at: now,
+            },
+          ],
+          listObjectionsByTitleCardId: async () => [],
+        } as never,
+        needValidationRepo: {
+          listValidatedNeedsByTitleCardId: async () => [
+            {
+              validated_need_id: 'vn_r28_new',
+              title_card_id: tcId,
+              human_decision_id: 'hd_r28_new',
+              human_decision_ref: { ref_type: 'human_confirmed_decision', ref_id: 'hd_r28_new', title_card_id: tcId },
+              evidence_map_ref: curMapRef,
+              created_at: now,
+            },
+          ],
+          listV1aToV1bInputBundlesByValidatedNeedId: async () => [],
+        } as never,
+        v1bIntakeRepo: {
+          listIntakeSnapshotsByTitleCardId: async () => [
+            {
+              v1b_intake_snapshot_id: 'snap_old_superseded',
+              title_card_id: tcId,
+              v1b_input_bundle_id: 'bundle_r28_old',
+              workflow_run_id: 'wf_r28_old_waiting',
+              created_at: '2026-11-25T10:00:00.000Z',
+            },
+          ],
+          listResearchConstraintProfilesByBundleId: async () => [],
+        } as never,
+        v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+      });
+      const adoptWsDir = path.join(root, 'ws-r28-adopt');
+      await fs.mkdir(adoptWsDir, { recursive: true });
+      const adopted = await adoptSvc.adoptWorkspace({
+        title_card_id: tcId,
+        workspace_dir: adoptWsDir,
+      });
+      assert.equal(
+        adopted.workspace.adopted_waiting_workflow_run_id,
+        null,
+        'Adopting TitleCard with a newly confirmed gap must not auto-bind an older superseded waiting v1b run',
+      );
+      assert.equal(adopted.waiting_run_disambiguation_required, false);
+
+      // 4. R28-P2-4: Overview reextract action stays enabled after legacy abstract_ready reset
+      //    and triggering ['FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY'] automatically recovers ABSTRACT_READY.
+      const reextractRepo = new InMemoryLiteratureRepository();
+      const reextractLitId = 'lit_r28_reextract';
+      await reextractRepo.createLiterature({
+        id: reextractLitId,
+        title: 'Legacy Migrated Paper',
+        abstractText: 'Trusted publisher abstract that should recover cleanly.',
+        keyContentDigest: null,
+        authors: ['Alice'],
+        year: 2025,
+        doiNormalized: '10.1145/r28.reextract',
+        arxivId: null,
+        normalizedTitle: 'legacy migrated paper',
+        titleAuthorsYearHash: 'h_r28_reextract',
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await reextractRepo.upsertLiteratureSource({
+        id: 'src_r28_1',
+        literatureId: reextractLitId,
+        provider: 'crossref',
+        sourceItemId: '10.1145/r28.reextract',
+        sourceUrl: 'https://doi.org/10.1145/r28.reextract',
+        rawPayload: { abstract: 'Trusted publisher abstract that should recover cleanly.' },
+        fetchedAt: now,
+      });
+      const reextractFlow = new LiteratureFlowService(reextractRepo);
+      const actionsAfterReset = reextractFlow.buildOverviewPipelineActions({
+        rightsClass: 'OA',
+        topicScopeStatus: 'in_scope',
+        pipelineState: {
+          literature_id: reextractLitId,
+          citation_complete: true,
+          abstract_ready: false,
+          key_content_ready: false,
+          fulltext_preprocessed: false,
+          chunked: false,
+          embedded: false,
+          indexed: false,
+          dedup_status: 'unique',
+          updated_at: now,
+        },
+        stageStatusMap: {
+          CITATION_NORMALIZED: 'SUCCEEDED',
+          ABSTRACT_READY: 'NOT_STARTED',
+          FULLTEXT_PREPROCESSED: 'NOT_STARTED',
+          KEY_CONTENT_READY: 'NOT_STARTED',
+          CHUNKED: 'NOT_STARTED',
+          EMBEDDED: 'NOT_STARTED',
+          INDEXED: 'NOT_STARTED',
+        },
+      });
+      assert.equal(actionsAfterReset.reextract.enabled, true);
+      assert.equal(actionsAfterReset.reextract.requested_stages[0], 'ABSTRACT_READY');
+
+      const triggerRes = await reextractFlow.triggerContentProcessingRun(
+        reextractLitId,
+        ['FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY'],
+        'CONTENT_PROCESSING_ACTION',
+      );
+      assert.ok(
+        triggerRes.requested_stages.includes('ABSTRACT_READY'),
+        'Interactive re-extraction without ABSTRACT_READY must automatically include ABSTRACT_READY when stale/missing',
+      );
+      for (let attempt = 0; attempt < 50; attempt += 1) {
+        const latestRun = await reextractRepo.findPipelineRunById(triggerRes.run_id);
+        if (latestRun && ['SUCCESS', 'PARTIAL', 'FAILED', 'SKIPPED'].includes(latestRun.status)) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      const stagesAfterReextract = await reextractRepo.listPipelineStageStatesByLiteratureId(reextractLitId);
+      assert.equal(
+        stagesAfterReextract.find((s) => s.stageCode === 'ABSTRACT_READY')?.status,
+        'SUCCEEDED',
+        'ABSTRACT_READY must recover to SUCCEEDED during re-extraction',
+      );
+
+      // 5. R28-P2-5: Single-flight skipped backfill run refunds its pre-reserved provider call budget
+      //    so the retry still stays within provider_call_budget.
+      const sfLitRepo = new InMemoryLiteratureRepository();
+      const sfLitId = 'lit_r28_sf_refund';
+      await sfLitRepo.createLiterature({
+        id: sfLitId,
+        title: 'Single-flight Refund Paper',
+        abstractText: 'Abstract',
+        keyContentDigest: 'Digest',
+        authors: ['Bob'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'single-flight refund paper',
+        titleAuthorsYearHash: 'h_r28_sf',
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      for (const stageCode of ['CITATION_NORMALIZED', 'ABSTRACT_READY', 'FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY', 'CHUNKED'] as const) {
+        await sfLitRepo.upsertPipelineStageState({
+          id: `st_r28_${stageCode}`,
+          literatureId: sfLitId,
+          stageCode,
+          status: 'SUCCEEDED',
+          lastRunId: null,
+          detail: {},
+          updatedAt: now,
+        });
+      }
+      await sfLitRepo.upsertPipelineArtifact({
+        id: 'art_r28_sf_chunks',
+        literatureId: sfLitId,
+        stageCode: 'CHUNKED',
+        artifactType: 'CHUNKS',
+        payload: { chunks: [{ chunk_id: 'c1', index: 0, text: 'chunk' }], chunk_count: 1 },
+        payloadPath: null,
+        checksum: sha256Text('r28-sf-chunks'),
+        createdAt: now,
+        updatedAt: now,
+      });
+      let triggerCalls = 0;
+      const fakeFlowForSf = {
+        findFirstUnusablePrerequisiteStage: async () => null,
+        triggerContentProcessingRun: async () => {
+          triggerCalls += 1;
+          return {
+            run_id: `run_sf_${triggerCalls}`,
+            literature_id: sfLitId,
+            trigger_source: 'BACKFILL',
+            status: 'SKIPPED',
+            requested_stages: ['EMBEDDED'],
+            error_code: 'CONTENT_PROCESSING_RUN_SKIPPED_SINGLE_FLIGHT',
+            error_message: 'Skipped because another run holds single-flight admission.',
+            created_at: now,
+            started_at: now,
+            finished_at: now,
+            updated_at: now,
+          };
+        },
+        getContentProcessing: async () => ({}),
+      } as unknown as LiteratureFlowService;
+      const sfBackfill = new LiteratureBackfillService(sfLitRepo, fakeFlowForSf);
+      const sfJobId = 'job_r28_sf';
+      const sfItemId = 'item_r28_sf';
+      await sfLitRepo.createContentProcessingBatchJob(
+        {
+          id: sfJobId,
+          targetStage: 'EMBEDDED',
+          status: 'RUNNING',
+          workset: { literature_ids: [sfLitId] },
+          options: { max_parallel_literature_runs: 1, provider_call_budget: 1, continue_on_error: true },
+          dryRunEstimate: { estimated_provider_calls: { extraction_calls: 0, embedding_calls: 1 } },
+          totals: { total: 1, queued: 1, running: 0, succeeded: 0, failed: 0, blocked: 0, canceled: 0 },
+          startedAt: now,
+          pausedAt: null,
+          canceledAt: null,
+          finishedAt: null,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        [
+          {
+            id: sfItemId,
+            jobId: sfJobId,
+            literatureId: sfLitId,
+            status: 'QUEUED',
+            requestedStages: ['EMBEDDED'],
+            nextStageIndex: 0,
+            attemptCount: 0,
+            pipelineRunId: null,
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            retryable: true,
+            checkpoint: { consumed_provider_calls: 0 },
+            startedAt: null,
+            finishedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      );
+      await (sfBackfill as unknown as {
+        processItem(
+          job: unknown,
+          item: unknown,
+          limiter: (stage: string, fn: () => Promise<unknown>) => Promise<unknown>,
+        ): Promise<void>;
+      }).processItem(
+        await sfLitRepo.findContentProcessingBatchJobById(sfJobId),
+        (await sfLitRepo.listContentProcessingBatchItemsByJobId(sfJobId))[0],
+        async (_stage, fn) => fn(),
+      );
+      const afterSkipItem = (await sfLitRepo.listContentProcessingBatchItemsByJobId(sfJobId))[0]!;
+      assert.equal(afterSkipItem.status, 'SKIPPED');
+      assert.equal(
+        afterSkipItem.checkpoint?.consumed_provider_calls,
+        0,
+        'Single-flight skip must refund pre-reserved provider calls to 0',
+      );
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }
