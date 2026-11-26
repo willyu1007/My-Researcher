@@ -442,35 +442,49 @@ export class PaperWorkspaceWorkflowOrchestratorService {
   private async findLatestV1bToV1cBundle(
     titleCardId: string,
     adoptedRunId?: string | null,
+    scope?: {
+      allowedRunIds?: ReadonlySet<string>;
+      requiredValidatedNeedId?: string;
+    },
   ) {
     const packages = await this.deps.v1bTopicPackageRepo
       .listPackagesByTitleCardId(titleCardId)
       .catch(() => []);
     const scopedRunId = adoptedRunId?.trim() || null;
+    const allowedRunIds = scopedRunId
+      ? new Set<string>([scopedRunId])
+      : scope?.allowedRunIds ?? null;
+    const requiredValidatedNeedId = scopedRunId ? null : (scope?.requiredValidatedNeedId ?? null);
 
-    // R14-P1-4: When the workspace is explicitly bound to an adopted v1b workflow run,
-    // strictly scope promotion bundle resolution to packages/bundles proven to belong to
-    // that adopted run so an older run's bundle never hijacks or blocks the adopted run.
-    let adoptedRunAuthorityRefIds: Set<string> | null = null;
-    const ensureAdoptedAuthorityRefIds = async (): Promise<Set<string>> => {
-      if (adoptedRunAuthorityRefIds) return adoptedRunAuthorityRefIds;
-      adoptedRunAuthorityRefIds = new Set<string>();
-      if (scopedRunId && this.deps.controlPlane) {
-        const artifacts = await this.deps.controlPlane
-          .listArtifactRefsByWorkflowRunId(scopedRunId)
-          .catch(() => []);
-        for (const art of artifacts) {
-          const trace = art.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | null;
-          if (
-            art.artifact_kind === 'trace'
-            && trace?.payload_schema === TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION
-            && trace.result?.authority_ref?.ref_id
-          ) {
-            adoptedRunAuthorityRefIds.add(trace.result.authority_ref.ref_id);
+    if (allowedRunIds && allowedRunIds.size === 0) {
+      return null;
+    }
+
+    // R14-P1-4 & R26-P1-2: Scope promotion bundle resolution to the explicitly adopted v1b run
+    // OR (for unbound workspaces with a current confirmed gap) to runs belonging to the current
+    // research gap so historical runs/bundles never hijack or block a newly confirmed gap.
+    let scopedAuthorityRefIds: Set<string> | null = null;
+    const ensureScopedAuthorityRefIds = async (): Promise<Set<string>> => {
+      if (scopedAuthorityRefIds) return scopedAuthorityRefIds;
+      scopedAuthorityRefIds = new Set<string>();
+      if (allowedRunIds && this.deps.controlPlane) {
+        for (const runId of allowedRunIds) {
+          const artifacts = await this.deps.controlPlane
+            .listArtifactRefsByWorkflowRunId(runId)
+            .catch(() => []);
+          for (const art of artifacts) {
+            const trace = art.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | null;
+            if (
+              art.artifact_kind === 'trace'
+              && trace?.payload_schema === TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION
+              && trace.result?.authority_ref?.ref_id
+            ) {
+              scopedAuthorityRefIds.add(trace.result.authority_ref.ref_id);
+            }
           }
         }
       }
-      return adoptedRunAuthorityRefIds;
+      return scopedAuthorityRefIds;
     };
 
     for (const pkg of packages) {
@@ -478,7 +492,12 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         .findV1cInputBundleByPackageId(pkg.topic_package_id)
         .catch(() => null);
       if (!bundle) continue;
-      if (!scopedRunId) {
+      if (requiredValidatedNeedId && Array.isArray(bundle.validated_need_refs) && bundle.validated_need_refs.length > 0) {
+        if (!bundle.validated_need_refs.some((ref) => ref.ref_id === requiredValidatedNeedId)) {
+          continue;
+        }
+      }
+      if (!allowedRunIds) {
         return bundle;
       }
       const explicitOwnerRunId =
@@ -487,15 +506,25 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         ?? bundle.package_snapshot?.workflow_run_id
         ?? null;
       if (explicitOwnerRunId) {
-        if (explicitOwnerRunId === scopedRunId) {
+        if (allowedRunIds.has(explicitOwnerRunId)) {
           return bundle;
         }
         continue;
       }
-      const ownedAuthorityIds = await ensureAdoptedAuthorityRefIds();
+      const ownedAuthorityIds = await ensureScopedAuthorityRefIds();
       if (
         ownedAuthorityIds.has(pkg.topic_package_id)
         || ownedAuthorityIds.has(bundle.v1b_to_v1c_input_bundle_id)
+      ) {
+        return bundle;
+      }
+      // Unbound current-gap fallback when a minimal bundle omits workflow_run_id and controlPlane traces
+      // are absent, but validated_need_refs explicitly pin the bundle to the current confirmed need.
+      if (
+        !scopedRunId
+        && requiredValidatedNeedId
+        && Array.isArray(bundle.validated_need_refs)
+        && bundle.validated_need_refs.some((ref) => ref.ref_id === requiredValidatedNeedId)
       ) {
         return bundle;
       }
@@ -563,9 +592,10 @@ export class PaperWorkspaceWorkflowOrchestratorService {
    * for this title card, newest first.
    */
   private async listOpenBlockingGapObjections(titleCardId: string) {
-    const objections = await this.deps.checkpointRepo
-      .listObjectionsByTitleCardId?.(titleCardId)
-      .catch(() => []) ?? [];
+    const objections =
+      (await this.deps.checkpointRepo
+        ?.listObjectionsByTitleCardId?.(titleCardId)
+        .catch(() => [])) ?? [];
     const blockingGap = objections.filter(
       (obj) =>
         obj.checkpoint_kind === 'gap_selection'
@@ -574,7 +604,7 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     const open: typeof blockingGap = [];
     for (const obj of blockingGap) {
       const resolution = await this.deps.checkpointRepo
-        .findObjectionResolutionByObjectionId?.(obj.research_objection_id)
+        ?.findObjectionResolutionByObjectionId?.(obj.research_objection_id)
         .catch(() => null);
       if (!resolution) {
         open.push(obj);
@@ -594,9 +624,9 @@ export class PaperWorkspaceWorkflowOrchestratorService {
    */
   private async findCurrentValidatedNeedForTitleCard(titleCardId: string) {
     const [validatedNeeds, evidenceMaps, gapCheckpoint, openBlockingGapObjections] = await Promise.all([
-      this.deps.needValidationRepo.listValidatedNeedsByTitleCardId(titleCardId).catch(() => []),
-      this.deps.evidenceMapRepo.listEvidenceMapsByTitleCardId(titleCardId).catch(() => []),
-      this.deps.checkpointRepo.findCurrentCheckpoint(titleCardId, 'gap_selection').catch(() => null),
+      this.deps.needValidationRepo?.listValidatedNeedsByTitleCardId?.(titleCardId).catch(() => []) ?? [],
+      this.deps.evidenceMapRepo?.listEvidenceMapsByTitleCardId?.(titleCardId).catch(() => []) ?? [],
+      this.deps.checkpointRepo?.findCurrentCheckpoint?.(titleCardId, 'gap_selection').catch(() => null) ?? null,
       this.listOpenBlockingGapObjections(titleCardId),
     ]);
     if (validatedNeeds.length === 0 || openBlockingGapObjections.length > 0) {
@@ -763,9 +793,88 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     const titleCardId = workspace.title_card_id;
     const adoptedRunId = workspace.adopted_waiting_workflow_run_id?.trim() || null;
 
+    // R25-P1-2 & R26-P1-2: For unbound workspaces with a currently confirmed research gap,
+    // resolve implicit downstream v1b/v1c artifacts strictly against the intake(s) belonging to
+    // that current gap's handoff bundle so historical v1b runs or historical v1c bundles can
+    // never hijack, stall, or mask a newly confirmed gap (while preserving explicit adoptedRunId).
+    const intakeSnapshots =
+      (await this.deps.v1bIntakeRepo
+        ?.listIntakeSnapshotsByTitleCardId?.(titleCardId)
+        .catch(() => [])) ?? [];
+    const currentValidatedNeed = !adoptedRunId
+      ? await this.findCurrentValidatedNeedForTitleCard(titleCardId)
+      : null;
+    let currentMatchingBundle: Awaited<
+      ReturnType<PaperWorkspaceWorkflowOrchestratorDeps['needValidationRepo']['listV1aToV1bInputBundlesByValidatedNeedId']>
+    >[number] | null = null;
+    let currentGapScoped = false;
+    let currentGapRunIds: Set<string> | null = null;
+    let currentGapIntakes = intakeSnapshots;
+    if (!adoptedRunId && currentValidatedNeed) {
+      currentGapScoped = true;
+      const bundles = await this.deps.needValidationRepo
+        .listV1aToV1bInputBundlesByValidatedNeedId(currentValidatedNeed.validated_need_id)
+        .catch(() => []);
+      currentMatchingBundle =
+        bundles.find(
+          (bundle) =>
+            bundle.evidence_map_ref?.ref_id === currentValidatedNeed.evidence_map_ref?.ref_id
+            && bundle.human_decision_ref?.ref_id === currentValidatedNeed.human_decision_id,
+        ) ?? null;
+      if (currentMatchingBundle) {
+        currentGapIntakes = intakeSnapshots.filter(
+          (snapshot) => snapshot.v1b_input_bundle_id === currentMatchingBundle!.v1b_input_bundle_id,
+        );
+        const bootstrapRunId = `v1b_run_${currentMatchingBundle.v1b_input_bundle_id}`;
+        if (currentGapIntakes.length === 0) {
+          const existingBootstrapRun = await this.deps.v1bRunCoordinator
+            .getRunState(bootstrapRunId)
+            .catch(() => null);
+          if (!existingBootstrapRun?.title_card_id) {
+            return {
+              workflow_run_id: bootstrapRunId,
+              expected_target_node_id: V1B_N1_NODE_ID,
+              expected_source_hash: sha256Text(
+                stableStringify({
+                  mode: 'bootstrap_v1b',
+                  title_card_id: titleCardId,
+                  v1b_input_bundle_id: currentMatchingBundle.v1b_input_bundle_id,
+                }),
+              ),
+              summary_hint: '基于已确认研究需求启动问题收敛与约束画像流程（N1）',
+            };
+          }
+          currentGapRunIds = new Set([bootstrapRunId]);
+        } else {
+          currentGapRunIds = new Set(
+            currentGapIntakes
+              .map((snapshot) => snapshot.workflow_run_id)
+              .filter((id): id is string => typeof id === 'string' && id.trim().length > 0),
+          );
+        }
+      } else {
+        // Confirmed gap has no V1aToV1bInputBundle yet — skip historical v1b/v1c lineages and fall
+        // through to Step 4 so v1a publishes the fresh handoff bundle for the current gap.
+        currentGapIntakes = [];
+        currentGapRunIds = new Set();
+      }
+    }
+
     // 1. v1c promotion handoff once a V1bToV1cInputBundle is published for the active lineage
-    // (R14-P1-4: strictly scoped to adoptedRunId when the workspace is bound to a specific v1b run)
-    const v1cBundle = await this.findLatestV1bToV1cBundle(titleCardId, adoptedRunId);
+    // (R14-P1-4: strictly scoped to adoptedRunId when bound; R26-P1-2: scoped to current gap when unbound)
+    const v1cBundle =
+      currentGapScoped && (!currentMatchingBundle || currentGapIntakes.length === 0)
+        ? null
+        : await this.findLatestV1bToV1cBundle(
+            titleCardId,
+            adoptedRunId,
+            currentGapScoped && currentValidatedNeed
+              ? {
+                  allowedRunIds: currentGapRunIds ?? new Set(),
+                  requiredValidatedNeedId: currentValidatedNeed.validated_need_id,
+                }
+              : undefined,
+          );
     if (v1cBundle) {
       const existingGates = await this.deps.v1cPromotionGateRepo
         .listGateChecksByTitleCardId(titleCardId)
@@ -836,21 +945,28 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       return null;
     }
 
-    // 2. Existing v1b workflow run (strictly honoring adopted_waiting_workflow_run_id & ambiguity guard)
-    const waitingRuns = await this.listWaitingV1bRunIds(titleCardId);
-    if (!adoptedRunId && waitingRuns.length > 1) {
+    // 2. Existing v1b workflow run (strictly honoring adopted_waiting_workflow_run_id, current-gap scope & ambiguity guard)
+    const allWaitingRuns = await this.listWaitingV1bRunIds(titleCardId);
+    const scopedWaitingRuns =
+      currentGapScoped && currentGapRunIds
+        ? allWaitingRuns.filter((runId) => currentGapRunIds!.has(runId))
+        : allWaitingRuns;
+    if (!adoptedRunId && scopedWaitingRuns.length > 1) {
       // Withhold broker advance while multiple waiting v1b runs remain disambiguation-pending
       return null;
     }
 
-    const intakeSnapshots = await this.deps.v1bIntakeRepo
-      .listIntakeSnapshotsByTitleCardId(titleCardId)
-      .catch(() => []);
     const candidateRunIds = adoptedRunId
       ? [adoptedRunId]
-      : [requestedRunId, intakeSnapshots[0]?.workflow_run_id ?? null].filter(
-          (id): id is string => typeof id === 'string' && id.trim().length > 0,
-        );
+      : currentGapScoped
+        ? [
+            ...(requestedRunId && currentGapRunIds?.has(requestedRunId) ? [requestedRunId] : []),
+            ...(currentGapIntakes[0]?.workflow_run_id ? [currentGapIntakes[0].workflow_run_id] : []),
+            ...(currentGapIntakes.length === 0 && currentGapRunIds ? [...currentGapRunIds] : []),
+          ].filter((id, idx, arr): id is string => typeof id === 'string' && id.trim().length > 0 && arr.indexOf(id) === idx)
+        : [requestedRunId, intakeSnapshots[0]?.workflow_run_id ?? null].filter(
+            (id): id is string => typeof id === 'string' && id.trim().length > 0,
+          );
 
     for (const candidateRunId of candidateRunIds) {
       const state = await this.deps.v1bRunCoordinator
@@ -918,44 +1034,10 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       };
     }
 
-    // 3. Trusted server-built v1b N1 intake bootstrap ONLY when a verified V1aToV1bInputBundle
-    // matches the CURRENT ready/current EvidenceMap and advancing gap_selection confirmation (R23-P1-2),
-    // and no intake snapshot yet exists for that specific current bundle (R25-P1-2).
-    const currentValidatedNeed = await this.findCurrentValidatedNeedForTitleCard(titleCardId);
-    if (!adoptedRunId && currentValidatedNeed) {
-      const bundles = await this.deps.needValidationRepo
-        .listV1aToV1bInputBundlesByValidatedNeedId(currentValidatedNeed.validated_need_id)
-        .catch(() => []);
-      const matchingBundle = bundles.find(
-        (bundle) =>
-          bundle.evidence_map_ref?.ref_id === currentValidatedNeed.evidence_map_ref?.ref_id
-          && bundle.human_decision_ref?.ref_id === currentValidatedNeed.human_decision_id,
-      );
-      const hasIntakeForMatchingBundle = matchingBundle
-        ? intakeSnapshots.some(
-            (snapshot) => snapshot.v1b_input_bundle_id === matchingBundle.v1b_input_bundle_id,
-          )
-        : false;
-      if (matchingBundle && !hasIntakeForMatchingBundle) {
-        const workflowRunId = `v1b_run_${matchingBundle.v1b_input_bundle_id}`;
-        const existingRun = await this.deps.v1bRunCoordinator
-          .getRunState(workflowRunId)
-          .catch(() => null);
-        if (!existingRun?.title_card_id) {
-          return {
-            workflow_run_id: workflowRunId,
-            expected_target_node_id: V1B_N1_NODE_ID,
-            expected_source_hash: sha256Text(
-              stableStringify({
-                mode: 'bootstrap_v1b',
-                title_card_id: titleCardId,
-                v1b_input_bundle_id: matchingBundle.v1b_input_bundle_id,
-              }),
-            ),
-            summary_hint: '基于已确认研究需求启动问题收敛与约束画像流程（N1）',
-          };
-        }
-      }
+    // 3. An explicitly adopted v1b workspace stays pinned to its adopted lineage and never falls
+    // through into TitleCard-wide v1a progression or unrelated gap bootstraps.
+    if (adoptedRunId) {
+      return null;
     }
 
     // 4. v1a step-by-step native progression from brand-new TitleCard up to V1aToV1bInputBundle

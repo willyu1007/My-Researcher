@@ -247,6 +247,9 @@ export const paperWorkspaceApi = {
   ): Promise<{
     proposal: PaperWorkspacePendingProposalRecord;
     command: PaperWorkspaceCommandLedgerRecord;
+    chained_steps?: unknown[];
+    next_pending_proposal_id?: string | null;
+    continuation_error?: { code: string; message: string };
   }> {
     return requestPrivileged(
       `/paper-workspaces/${encodeURIComponent(workspaceId)}/proposals/${encodeURIComponent(proposalId)}/approve`,

@@ -37,8 +37,13 @@ import type {
 import type {
   TopicSelectionHumanPromotionDecisionKind,
   TopicSelectionPromotionCondition,
+  TopicSelectionPromotionLoopbackTarget,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1c-human-promotion-decision-contracts';
-import type { TopicSelectionPromotionGateCheckRecord } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1c-promotion-gate-contracts';
+import type {
+  TopicSelectionPromotionGateCheckRecord,
+  TopicSelectionPromotionGateLoopbackTarget,
+  TopicSelectionPromotionGateRequiredAction,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1c-promotion-gate-contracts';
 import { isDesktopClientAvailable, paperWorkspaceApi } from './paper-workspace-api';
 
 const HUMAN_ACTOR = { actor_type: 'human' as const, actor_id: 'desktop_researcher' };
@@ -78,6 +83,43 @@ const PROMOTION_DECISION_OPTIONS: Array<{
   { value: 'park', label: '暂存搁置', requiresPromoteAllowed: false },
   { value: 'drop', label: '放弃立项', requiresPromoteAllowed: false },
 ];
+
+const PROMOTION_REVISION_CONFIG: Partial<
+  Record<
+    TopicSelectionHumanPromotionDecisionKind,
+    {
+      loopback_target: TopicSelectionPromotionLoopbackTarget & TopicSelectionPromotionGateLoopbackTarget;
+      default_action_code: string;
+      placeholder_reason: string;
+    }
+  >
+> = {
+  refine_package: {
+    loopback_target: 'package',
+    default_action_code: 'HUMAN_REFINE_PACKAGE',
+    placeholder_reason: '说明选题包需要补充或修订的定位、表述或组装内容...',
+  },
+  reassess_value: {
+    loopback_target: 'value',
+    default_action_code: 'HUMAN_REASSESS_VALUE',
+    placeholder_reason: '说明需要重新评估的研究价值维度、对比基线或贡献边界...',
+  },
+  revise_question: {
+    loopback_target: 'question',
+    default_action_code: 'HUMAN_REVISE_QUESTION',
+    placeholder_reason: '说明主问题、预期声明或评测设置需要修订的具体内容...',
+  },
+  revise_slice: {
+    loopback_target: 'slice',
+    default_action_code: 'HUMAN_REVISE_SLICE',
+    placeholder_reason: '说明研究切片范围或约束画像需要调整的方向...',
+  },
+  recheck_evidence_or_search: {
+    loopback_target: 'evidence_or_search',
+    default_action_code: 'HUMAN_RECHECK_EVIDENCE_OR_SEARCH',
+    placeholder_reason: '说明需要补充复核的文献证据或检索计划缺口...',
+  },
+};
 
 type DeferredBindingDraft = {
   pairKey: string;
@@ -269,6 +311,7 @@ export function InlineDecisionCards({
   const actionsDisabled = busy || !desktopWriteReady;
   const [error, setError] = useState<string | null>(null);
   const [approvalOutcomeError, setApprovalOutcomeError] = useState<string | null>(null);
+  const [approvalContinuationNotice, setApprovalContinuationNotice] = useState<string | null>(null);
   const [packetReloadNonce, setPacketReloadNonce] = useState(0);
   const [rejectRationaleByProposal, setRejectRationaleByProposal] = useState<Record<string, string>>({});
   const [reconcileRationale, setReconcileRationale] = useState('');
@@ -341,6 +384,8 @@ export function InlineDecisionCards({
   const [promoConditionActionCode, setPromoConditionActionCode] = useState('');
   const [promoConditionActionReason, setPromoConditionActionReason] = useState('');
   const [promoConditionVerificationNote, setPromoConditionVerificationNote] = useState('');
+  const [promoRevisionActionCode, setPromoRevisionActionCode] = useState('');
+  const [promoRevisionActionReason, setPromoRevisionActionReason] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -382,6 +427,8 @@ export function InlineDecisionCards({
     setPromoConditionActionCode('');
     setPromoConditionActionReason('');
     setPromoConditionVerificationNote('');
+    setPromoRevisionActionCode('');
+    setPromoRevisionActionReason('');
 
     if (
       activeGate.checkpoint_id
@@ -666,6 +713,7 @@ export function InlineDecisionCards({
     setBusy(true);
     setError(null);
     setApprovalOutcomeError(null);
+    setApprovalContinuationNotice(null);
     try {
       const result = await paperWorkspaceApi.approveProposal(workspace.id, proposal.id, {});
       await onRefreshAll();
@@ -674,6 +722,14 @@ export function InlineDecisionCards({
       const haltNotice = formatCommandHaltReason(result.command);
       if (haltNotice) {
         setApprovalOutcomeError(haltNotice);
+      } else if (result.continuation_error) {
+        // R26-P2-3: When the approved command succeeded but its automatic follow-up stopped,
+        // surface continuation_error separately without implying the completed step failed.
+        const errCode = result.continuation_error.code?.trim();
+        const errMsg = result.continuation_error.message?.trim() || '后续自动推进已中止';
+        setApprovalContinuationNotice(
+          `已批准的操作已成功完成，但后续自动续跑已中止（${errCode ? `${errCode}：` : ''}${errMsg}）。请确认当前工作区状态后再按需继续。`,
+        );
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -694,6 +750,7 @@ export function InlineDecisionCards({
     setBusy(true);
     setError(null);
     setApprovalOutcomeError(null);
+    setApprovalContinuationNotice(null);
     try {
       await paperWorkspaceApi.rejectProposal(workspace.id, proposal.id, { rationale });
       await onRefreshAll();
@@ -712,6 +769,7 @@ export function InlineDecisionCards({
     setBusy(true);
     setError(null);
     setApprovalOutcomeError(null);
+    setApprovalContinuationNotice(null);
     try {
       await paperWorkspaceApi.reconcileCommand(workspace.id, cmd.id, {
         disposition: reconcileDisposition,
@@ -1346,7 +1404,17 @@ export function InlineDecisionCards({
       return;
     }
 
+    const sourceRef: TopicSelectionFunctionalRef =
+      promotionGateCheck?.promotion_input_snapshot_ref
+      ?? {
+        ref_type: 'promotion_input_snapshot',
+        ref_id: activeGate.promotion_input_snapshot_id ?? gateCheckId,
+        title_card_id: workspace.title_card_id ?? undefined,
+      };
+
     let conditions: TopicSelectionPromotionCondition[] | undefined;
+    let requiredActions: TopicSelectionPromotionGateRequiredAction[] | undefined;
+    let loopbackTarget: TopicSelectionPromotionLoopbackTarget | undefined;
     if (promoDecision === 'promote_with_conditions') {
       const obligations = promoConditionObligationsText
         .split('\n')
@@ -1361,13 +1429,6 @@ export function InlineDecisionCards({
         setError('附条件立项须填写条件编号、前期核验义务、行动编号与行动说明。');
         return;
       }
-      const sourceRef: TopicSelectionFunctionalRef =
-        promotionGateCheck?.promotion_input_snapshot_ref
-        ?? {
-          ref_type: 'promotion_input_snapshot',
-          ref_id: activeGate.promotion_input_snapshot_id ?? gateCheckId,
-          title_card_id: workspace.title_card_id ?? undefined,
-        };
       conditions = [
         {
           condition_id: generateUniqueKey('promo_cond'),
@@ -1385,6 +1446,27 @@ export function InlineDecisionCards({
           verification_note: promoConditionVerificationNote.trim() || null,
         },
       ];
+    } else {
+      const revisionSpec = PROMOTION_REVISION_CONFIG[promoDecision];
+      if (revisionSpec) {
+        loopbackTarget = revisionSpec.loopback_target;
+        const hasGateDefaultActions = (promotionGateCheck?.required_actions?.length ?? 0) > 0;
+        const customReason = promoRevisionActionReason.trim();
+        if (customReason) {
+          requiredActions = [
+            {
+              action_code: promoRevisionActionCode.trim() || revisionSpec.default_action_code,
+              severity: 'blocking',
+              loopback_target: revisionSpec.loopback_target,
+              refs: [sourceRef],
+              reason: customReason,
+            },
+          ];
+        } else if (!hasGateDefaultActions) {
+          setError('当前门控无默认退回行动项，请填写具体的退回修订要求后再提交。');
+          return;
+        }
+      }
     }
 
     setBusy(true);
@@ -1397,6 +1479,8 @@ export function InlineDecisionCards({
         rationale: decisionRationale.trim(),
         confirmed_snapshot_hash: snapshotHash,
         ...(conditions ? { conditions } : {}),
+        ...(requiredActions ? { required_actions: requiredActions } : {}),
+        ...(loopbackTarget ? { loopback_target: loopbackTarget } : {}),
       });
       const promoRecord = decisionRes.promotion_decision;
       if (promoRecord?.bridge_eligible && promoRecord.promotion_decision_id) {
@@ -1437,6 +1521,20 @@ export function InlineDecisionCards({
               type="button"
               className="pw-btn"
               onClick={() => setApprovalOutcomeError(null)}
+            >
+              知道了
+            </button>
+          </div>
+        </div>
+      )}
+      {approvalContinuationNotice && (
+        <div className="pw-decision-callout warm" role="status">
+          <div>{approvalContinuationNotice}</div>
+          <div className="pw-action-row">
+            <button
+              type="button"
+              className="pw-btn"
+              onClick={() => setApprovalContinuationNotice(null)}
             >
               知道了
             </button>
@@ -2918,6 +3016,38 @@ export function InlineDecisionCards({
                     placeholder="可选补充验收标准..."
                     value={promoConditionVerificationNote}
                     onChange={(e) => setPromoConditionVerificationNote(e.target.value)}
+                  />
+                </div>
+              </div>
+            )}
+
+            {promoDecision && PROMOTION_REVISION_CONFIG[promoDecision] && (
+              <div className="pw-decision-section">
+                <div className="pw-field-label">
+                  退回修订必查行动（{(promotionGateCheck?.required_actions?.length ?? 0) === 0 ? '必填' : '可选覆盖门控默认行动'}）
+                </div>
+                <div className="pw-field">
+                  <label className="pw-field-label" htmlFor="promo-rev-act-code">
+                    行动编号（可选，留空自动使用 {PROMOTION_REVISION_CONFIG[promoDecision]!.default_action_code}）
+                  </label>
+                  <input
+                    id="promo-rev-act-code"
+                    className="pw-input"
+                    placeholder={PROMOTION_REVISION_CONFIG[promoDecision]!.default_action_code}
+                    value={promoRevisionActionCode}
+                    onChange={(e) => setPromoRevisionActionCode(e.target.value)}
+                  />
+                </div>
+                <div className="pw-field">
+                  <label className="pw-field-label" htmlFor="promo-rev-act-reason">
+                    退回修订具体要求（{(promotionGateCheck?.required_actions?.length ?? 0) === 0 ? '必填，不预填' : '可选'}）
+                  </label>
+                  <textarea
+                    id="promo-rev-act-reason"
+                    className="pw-textarea"
+                    placeholder={PROMOTION_REVISION_CONFIG[promoDecision]!.placeholder_reason}
+                    value={promoRevisionActionReason}
+                    onChange={(e) => setPromoRevisionActionReason(e.target.value)}
                   />
                 </div>
               </div>

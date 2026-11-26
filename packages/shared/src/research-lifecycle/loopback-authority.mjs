@@ -186,6 +186,32 @@ export function resolveDevSnapshotRoot(options = {}) {
   return path.join(resolveLocalDataRoot(options), 'dev-snapshots');
 }
 
+/**
+ * Resolves the configured N7 managed access journal path without leaking unrelated .env.local
+ * secrets into desktop renderer/preview processes (R26-P1-3).
+ */
+export function resolveConfiguredN7JournalPath(options = {}) {
+  const env = options.env ?? process.env;
+  const repoRoot = options.repoRoot === undefined ? DEFAULT_REPO_ROOT : options.repoRoot;
+  const explicitEnv =
+    typeof env.N7_MANAGED_ACCESS_JOURNAL === 'string'
+      ? env.N7_MANAGED_ACCESS_JOURNAL.trim()
+      : '';
+  if (explicitEnv.length > 0) {
+    return path.resolve(explicitEnv);
+  }
+  if (env.NODE_ENV === 'test' && env.BACKEND_TEST_PRESERVE_REAL_ENV !== '1') {
+    return null;
+  }
+  const fromEnvLocal = readEnvLocalNonSecretValue(repoRoot, 'N7_MANAGED_ACCESS_JOURNAL');
+  if (!fromEnvLocal) {
+    return null;
+  }
+  return path.isAbsolute(fromEnvLocal) || !repoRoot
+    ? path.resolve(fromEnvLocal)
+    : path.resolve(repoRoot, fromEnvLocal);
+}
+
 export function resolvePairingTokenFilePath(options) {
   const normalized = normalizeLoopbackHost(options.host);
   const port = Number(options.port);
@@ -227,6 +253,7 @@ export const BROWSER_FALLBACK_READONLY_GET_PATTERNS = Object.freeze([
   /^\/paper-projects\/[^/]+\/timeline$/,
   /^\/paper-projects\/[^/]+\/resource-metrics$/,
   /^\/paper-projects\/[^/]+\/artifact-bundle$/,
+  /^\/paper-projects\/[^/]+\/literature$/,
 ]);
 
 export function isAuditedBrowserReadonlyGetPath(pathname) {

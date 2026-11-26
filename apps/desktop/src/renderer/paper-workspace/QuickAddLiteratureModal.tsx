@@ -154,6 +154,12 @@ export function QuickAddLiteratureModal({
   const [dragActive, setDragActive] = useState(false);
   const [processingDrop, setProcessingDrop] = useState(false);
   const dragDepthRef = useRef(0);
+  const fileIntakeGenRef = useRef(0);
+
+  const invalidatePendingFileIntake = () => {
+    fileIntakeGenRef.current += 1;
+    setProcessingDrop(false);
+  };
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -169,6 +175,8 @@ export function QuickAddLiteratureModal({
     if (!open) {
       dragDepthRef.current = 0;
       setDragActive(false);
+      fileIntakeGenRef.current += 1;
+      setProcessingDrop(false);
       return;
     }
     let active = true;
@@ -327,7 +335,10 @@ export function QuickAddLiteratureModal({
       setError('本地文件解析仅在桌面客户端中可用。');
       return;
     }
+    const opGen = ++fileIntakeGenRef.current;
+    setProcessingDrop(false);
     const res = await parseFn();
+    if (opGen !== fileIntakeGenRef.current) return;
     applyParsedLiteratureImportResponse(res);
   };
 
@@ -420,6 +431,7 @@ export function QuickAddLiteratureModal({
       return;
     }
 
+    const opGen = ++fileIntakeGenRef.current;
     setError(null);
     setFeedback(null);
     setProcessingDrop(true);
@@ -439,6 +451,9 @@ export function QuickAddLiteratureModal({
           effectiveMode = 'new_record';
         }
         const parsedRes = await parseDropFn(bibFiles[0]!);
+        if (opGen !== fileIntakeGenRef.current) {
+          return;
+        }
         loadedCitation = applyParsedLiteratureImportResponse(parsedRes, {
           keepPendingPdfNotice: pdfFiles.length === 1,
         });
@@ -454,6 +469,9 @@ export function QuickAddLiteratureModal({
           return;
         }
         const pdfRes = await resolvePdfFn(pdfFiles[0]!);
+        if (opGen !== fileIntakeGenRef.current) {
+          return;
+        }
         if (pdfRes.error || !pdfRes.file_path) {
           setError(pdfRes.error ?? '无法解析拖入的本地 PDF 文件路径。');
           return;
@@ -474,9 +492,13 @@ export function QuickAddLiteratureModal({
         }
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (opGen === fileIntakeGenRef.current) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
     } finally {
-      setProcessingDrop(false);
+      if (opGen === fileIntakeGenRef.current) {
+        setProcessingDrop(false);
+      }
     }
   };
 
@@ -489,7 +511,10 @@ export function QuickAddLiteratureModal({
     );
 
   const handlePickPdf = async () => {
+    const opGen = ++fileIntakeGenRef.current;
+    setProcessingDrop(false);
     const picked = await window.desktopApi?.selectLocalPdf?.({ title: '挂载本地全文 PDF' });
+    if (opGen !== fileIntakeGenRef.current) return;
     if (picked) bindLocalPdf(picked);
   };
 
@@ -575,6 +600,10 @@ export function QuickAddLiteratureModal({
   const handleSubmit = async () => {
     if (!desktopWriteReady) {
       setError('当前处于浏览器只读预览模式，文献入库与 PDF 挂载仅在 Electron 桌面客户端中可用。');
+      return;
+    }
+    if (processingDrop) {
+      setError('正在解析拖入文件，请稍候完成后再提交。');
       return;
     }
     if (pdfNeedsReconfirm) {
@@ -914,8 +943,9 @@ export function QuickAddLiteratureModal({
               className={`pw-seg-tab${mode === 'new_record' ? ' active' : ''}`}
               onClick={() => {
                 if (mode !== 'new_record') {
-                  // R19-P2-5: Clear pending PDF selection when switching Quick Add mode so a PDF
-                  // picked for an existing record cannot bleed into a new record submission.
+                  // R19-P2-5 & R26-P2-2: Invalidate any pending dropped-file validation and clear
+                  // prior PDF selection when switching Quick Add mode.
+                  invalidatePendingFileIntake();
                   clearLocalPdf();
                 }
                 setMode('new_record');
@@ -931,6 +961,7 @@ export function QuickAddLiteratureModal({
               className={`pw-seg-tab${mode === 'attach_existing' ? ' active' : ''}`}
               onClick={() => {
                 if (mode !== 'attach_existing') {
+                  invalidatePendingFileIntake();
                   clearLocalPdf();
                 }
                 setMode('attach_existing');
@@ -1059,6 +1090,7 @@ export function QuickAddLiteratureModal({
                     // R19-P2-5: Clear any previously chosen PDF when switching target literature
                     // record so paper A's file cannot be submitted as paper B's authoritative PDF.
                     if (nextId !== selectedLiteratureId) {
+                      invalidatePendingFileIntake();
                       clearLocalPdf();
                     }
                     setSelectedLiteratureId(nextId);
@@ -1210,16 +1242,18 @@ export function QuickAddLiteratureModal({
           <button
             type="button"
             className="pw-btn primary"
-            disabled={submitting || !desktopWriteReady || pdfNeedsReconfirm}
+            disabled={submitting || processingDrop || !desktopWriteReady || pdfNeedsReconfirm}
             onClick={() => void handleSubmit()}
           >
-            {submitting
-              ? mode === 'attach_existing'
-                ? '正在挂载...'
-                : '正在入库...'
-              : mode === 'attach_existing'
-                ? '挂载 PDF 到所选文献'
-                : '添加到文献库'}
+            {processingDrop
+              ? '正在解析拖入文件...'
+              : submitting
+                ? mode === 'attach_existing'
+                  ? '正在挂载...'
+                  : '正在入库...'
+                : mode === 'attach_existing'
+                  ? '挂载 PDF 到所选文献'
+                  : '添加到文献库'}
           </button>
         </div>
       </div>

@@ -15263,9 +15263,9 @@ components:
               type: string
               enum: [plan_research_slice_run]
             loopback_target_ref:
-              allOf:
+              anyOf:
                 - $ref: '#/components/schemas/JsonObject'
-              nullable: true
+                - type: 'null'
             loopback_reason_code: { type: string, minLength: 1 }
             workflow_run_id: { type: string, nullable: true }
         - type: object

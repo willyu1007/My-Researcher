@@ -3,7 +3,10 @@ import crypto from 'node:crypto';
 import * as rawFs from 'node:fs';
 import * as rawFsPromises from 'node:fs/promises';
 import path from 'node:path';
-import { resolveRuntimeDir } from './loopback-authority.mjs';
+import {
+  resolveConfiguredN7JournalPath,
+  resolveRuntimeDir,
+} from './loopback-authority.mjs';
 
 // Capture pristine fs bindings at load time so build-runner module/fs interception
 // can never hijack or recurse into the N7 guard itself.
@@ -77,8 +80,7 @@ export function formatFileId(statObj) {
 }
 
 export function resolveN7JournalPath(options = {}) {
-  const env = options.env ?? process.env;
-  const raw = options.journalPath ?? env.N7_MANAGED_ACCESS_JOURNAL;
+  const raw = options.journalPath ?? resolveConfiguredN7JournalPath(options);
   if (typeof raw !== 'string' || raw.trim().length === 0) {
     return null;
   }

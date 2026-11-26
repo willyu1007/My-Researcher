@@ -8,6 +8,7 @@ import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import {
   isAuditedBrowserReadonlyGetPath,
+  resolveConfiguredN7JournalPath,
   resolveDevSnapshotRoot,
   resolveRuntimeDir,
 } from '@paper-engineering-assistant/shared/research-lifecycle/loopback-authority';
@@ -21,6 +22,7 @@ import {
   registerN7ProtectedIdentity,
   reservePathInProtocol,
   releasePathReservation,
+  resolveN7JournalPath,
   withOsFileLock,
   writeUnprotectedFileAtomically,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
@@ -8550,12 +8552,16 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     await fs.writeFile(n7IsoJournal, '', 'utf8');
     const mistypedUnrelatedFile = path.join(root, 'unrelated-user-file.txt');
     await fs.writeFile(mistypedUnrelatedFile, 'user-owned-unrelated', 'utf8');
-    const n7Svc = new N7OfflineAccessService(n7IsoJournal, {
-      resolve: async () => ({
-        sourceHash: 'expected_fresh_hash',
-        frozenAt: null,
-      }),
-    });
+    const n7Svc = new N7OfflineAccessService(
+      n7IsoJournal,
+      {
+        resolve: async () => ({
+          sourceHash: 'expected_fresh_hash',
+          frozenAt: null,
+        }),
+      },
+      { runtimeDir: r16Runtime },
+    );
     const staleProto = {
       protocol_id: 'proto_stale_r16',
       preparation_id: 'prep_r16',
@@ -11766,6 +11772,401 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
         assert.equal(blockedPostRes.statusCode, 403);
       } finally {
         await app.close();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('Round-26 regressions: dev-server startup smoke, current-gap unbound workflow scoping, .env.local N7 journal config, paper-literature browser GET, and N7 test isolation', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pw-r26-'));
+    try {
+      // 1. R26-P1-1: dev-server.mjs boots cleanly in --prod mode and binds its loopback HTTP listener.
+      const fakeProdSnapRoot = path.join(root, 'prod-snaps');
+      const fakeDataRoot = path.join(root, 'local-data');
+      await fs.mkdir(path.join(fakeProdSnapRoot, 'snapshots', 'b_smoke'), { recursive: true });
+      await fs.writeFile(
+        path.join(fakeProdSnapRoot, 'snapshots', 'b_smoke', 'index.html'),
+        '<!doctype html><html><body>smoke</body></html>',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(fakeProdSnapRoot, 'meta-b_smoke.json'),
+        JSON.stringify({
+          buildId: 'b_smoke',
+          snapshotDir: path.join(fakeProdSnapRoot, 'snapshots', 'b_smoke'),
+          buildInputIdentities: [],
+        }),
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(fakeProdSnapRoot, 'current.json'),
+        JSON.stringify({ buildId: 'b_smoke', metaFile: 'meta-b_smoke.json' }),
+        'utf8',
+      );
+      const smokePort = 41000 + Math.floor(Math.random() * 10000);
+      const devServerPath = path.resolve(
+        process.cwd(),
+        '..',
+        'desktop',
+        'scripts',
+        'dev-server.mjs',
+      );
+      const devServerProc = spawn(
+        process.execPath,
+        [
+          devServerPath,
+          '--prod',
+          '--port',
+          String(smokePort),
+          '--snapshot-root',
+          fakeProdSnapRoot,
+          '--backend-url',
+          'http://127.0.0.1:39999',
+        ],
+        {
+          env: {
+            ...process.env,
+            PAPER_ENGINEER_LOCAL_DATA_ROOT: fakeDataRoot,
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      );
+      let serverStderr = '';
+      devServerProc.stderr.on('data', (chunk) => {
+        serverStderr += chunk.toString('utf8');
+      });
+      try {
+        await new Promise<void>((resolveReady, rejectReady) => {
+          const timer = setTimeout(() => {
+            rejectReady(new Error(`dev-server did not start in time. stderr=${serverStderr}`));
+          }, 8000);
+          devServerProc.stdout.on('data', (chunk) => {
+            if (chunk.toString('utf8').includes(`127.0.0.1:${smokePort}`)) {
+              clearTimeout(timer);
+              resolveReady();
+            }
+          });
+          devServerProc.once('exit', (code) => {
+            clearTimeout(timer);
+            rejectReady(new Error(`dev-server exited early with code=${code}. stderr=${serverStderr}`));
+          });
+        });
+
+        const htmlRes = await new Promise<{ status: number; body: string }>((resolveReq, rejectReq) => {
+          const req = http.request(
+            {
+              host: '127.0.0.1',
+              port: smokePort,
+              path: '/',
+              method: 'GET',
+              headers: { Host: `127.0.0.1:${smokePort}` },
+            },
+            (res) => {
+              let body = '';
+              res.setEncoding('utf8');
+              res.on('data', (c) => {
+                body += c;
+              });
+              res.on('end', () => resolveReq({ status: res.statusCode ?? 0, body }));
+            },
+          );
+          req.on('error', rejectReq);
+          req.end();
+        });
+        assert.equal(htmlRes.status, 200);
+        assert.match(htmlRes.body, /smoke/);
+      } finally {
+        devServerProc.kill('SIGTERM');
+        await new Promise<void>((resolveExit) => {
+          devServerProc.once('exit', () => resolveExit());
+          setTimeout(resolveExit, 1000).unref();
+        });
+      }
+
+      // 2. R26-P1-2: Unbound workspace with historical v1c bundle OR unfinished old intake + newly
+      //    confirmed current gap resolves strictly against the current gap (never hijacked by old run).
+      const now = '2026-11-26T11:25:00.000Z';
+      const tcId = 'tc_r26_scope';
+      const curMapRef = { ref_type: 'evidence_map' as const, ref_id: 'em_r26_cur', title_card_id: tcId };
+      const makeOrch = (opts: {
+        hasNewBundle: boolean;
+        oldRunComplete: boolean;
+        hasOldV1cBundle: boolean;
+      }) =>
+        new PaperWorkspaceWorkflowOrchestratorService({
+          titleCardService: {
+            getTitleCard: async () => ({ title_card_id: tcId, working_title: 'R26 Paper', brief: 'R26' }),
+          } as never,
+          searchResourceRepo: {
+            listTopicSeedsByTitleCardId: async () => [{ topic_seed_id: 'seed_r26' }],
+            listSearchPlansByTitleCardId: async () => [{ search_plan_id: 'sp_r26' }],
+            listSearchExecutionsByTitleCardId: async () => [{ search_execution_id: 'se_r26' }],
+            listCandidatePoolsByTitleCardId: async () => [{ candidate_pool_id: 'pool_r26' }],
+            listTriageSnapshotsByTitleCardId: async () => [{ triage_snapshot_id: 'tri_r26' }],
+          } as never,
+          evidenceMapRepo: {
+            listEvidenceMapsByTitleCardId: async () => [
+              { evidence_map_id: 'em_r26_cur', title_card_id: tcId, status: 'ready', freshness_status: 'current' },
+            ],
+            listEvidenceStrengthAssessmentsByEvidenceMapId: async () => [],
+          } as never,
+          checkpointRepo: {
+            findCurrentCheckpoint: async (_id: string, kind: string) =>
+              kind === 'gap_selection'
+                ? {
+                    research_checkpoint_id: 'cp_r26_gap',
+                    title_card_id: tcId,
+                    checkpoint_kind: 'gap_selection',
+                    status: 'decided',
+                    required_action_refs: [],
+                    decision_authority_ref: {
+                      ref_type: 'human_confirmed_decision',
+                      ref_id: 'hd_r26_new',
+                      title_card_id: tcId,
+                    },
+                    source_refs: [curMapRef],
+                    created_at: now,
+                    updated_at: now,
+                  }
+                : null,
+            listCheckpointsByTitleCardId: async () => [],
+            listObjectionsByTitleCardId: async () => [],
+          } as never,
+          needValidationRepo: {
+            listNeedCandidatesByTitleCardId: async () => [],
+            listAdjudicationResultsByTitleCardId: async () => [],
+            listValidatedNeedsByTitleCardId: async () => [
+              {
+                validated_need_id: 'vn_r26_new',
+                title_card_id: tcId,
+                human_decision_id: 'hd_r26_new',
+                human_decision_ref: { ref_type: 'human_confirmed_decision', ref_id: 'hd_r26_new', title_card_id: tcId },
+                evidence_map_ref: curMapRef,
+                created_at: now,
+              },
+            ],
+            listV1aToV1bInputBundlesByValidatedNeedId: async () =>
+              opts.hasNewBundle
+                ? [
+                    {
+                      v1b_input_bundle_id: 'bundle_r26_new',
+                      validated_need_id: 'vn_r26_new',
+                      evidence_map_ref: curMapRef,
+                      human_decision_ref: {
+                        ref_type: 'human_confirmed_decision',
+                        ref_id: 'hd_r26_new',
+                        title_card_id: tcId,
+                      },
+                    },
+                  ]
+                : [],
+          } as never,
+          v1bIntakeRepo: {
+            listIntakeSnapshotsByTitleCardId: async () => [
+              {
+                v1b_intake_snapshot_id: 'snap_old',
+                title_card_id: tcId,
+                v1b_input_bundle_id: 'bundle_r26_old',
+                workflow_run_id: 'v1b_run_bundle_r26_old',
+                created_at: '2026-11-25T10:00:00.000Z',
+              },
+            ],
+            listResearchConstraintProfilesByBundleId: async () => [
+              { research_constraint_profile_id: 'rcp_old', v1b_intake_snapshot_id: 'snap_old' },
+            ],
+          } as never,
+          v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+          v1bTopicPackageRepo: {
+            listPackagesByTitleCardId: async () =>
+              opts.hasOldV1cBundle ? [{ topic_package_id: 'pkg_old', workflow_run_id: 'v1b_run_bundle_r26_old' }] : [],
+            findV1cInputBundleByPackageId: async (pkgId: string) =>
+              opts.hasOldV1cBundle && pkgId === 'pkg_old'
+                ? {
+                    v1b_to_v1c_input_bundle_id: 'v1c_bundle_old',
+                    topic_package_id: 'pkg_old',
+                    workflow_run_id: 'v1b_run_bundle_r26_old',
+                    bundle_hash: sha256Text('old-v1c'),
+                    validated_need_refs: [{ ref_type: 'validated_need', ref_id: 'vn_r26_old', title_card_id: tcId }],
+                  }
+                : null,
+          } as never,
+          v1cPromotionInputRepo: {
+            findSnapshotByBundleId: async () => ({
+              promotion_input_snapshot_id: 'promo_snap_old',
+              promotion_input_snapshot_hash: sha256Text('promo_snap_old'),
+              closure_status: 'ready_for_gate',
+            }),
+          } as never,
+          v1cPromotionGateRepo: {
+            listGateChecksByTitleCardId: async () => [
+              { promotion_gate_check_id: 'gate_old', promotion_input_snapshot_id: 'promo_snap_old' },
+            ],
+            listSupportBundlesBySnapshotId: async () => [],
+          } as never,
+          v1cHumanDecisionRepo: { listByTitleCardId: async () => [] } as never,
+          v1bRunCoordinator: {
+            getRunState: async (runId: string) =>
+              runId === 'v1b_run_bundle_r26_old'
+                ? {
+                    title_card_id: tcId,
+                    workflow_run_id: runId,
+                    run_complete: opts.oldRunComplete,
+                    next_node_id: opts.oldRunComplete ? null : 'topic-selection.v1b.assess-topic-value.v1',
+                    nodes: [],
+                  }
+                : null,
+            inspectPendingHalt: () => null,
+          } as never,
+        } as never);
+
+      const unboundWs = {
+        id: 'ws_r26_unbound',
+        title_card_id: tcId,
+        adopted_waiting_workflow_run_id: null,
+        lineage_kind: 'title_card_head' as const,
+        accepted_bridge_id: null,
+      };
+      // Case A: Historical completed run WITH an old v1c bundle must NOT preempt N1 for the new gap.
+      const caseA = await makeOrch({
+        hasNewBundle: true,
+        oldRunComplete: true,
+        hasOldV1cBundle: true,
+      }).resolveWorkflowAdvanceTarget(unboundWs, null);
+      assert.equal(caseA?.expected_target_node_id, 'topic-selection.v1b.create-intake-snapshot.v1');
+      assert.equal(caseA?.workflow_run_id, 'v1b_run_bundle_r26_new');
+
+      // Case B: Unfinished historical intake must NOT supply a stale frontier over the new confirmed gap.
+      const caseB = await makeOrch({
+        hasNewBundle: true,
+        oldRunComplete: false,
+        hasOldV1cBundle: false,
+      }).resolveWorkflowAdvanceTarget(unboundWs, null);
+      assert.equal(caseB?.expected_target_node_id, 'topic-selection.v1b.create-intake-snapshot.v1');
+      assert.equal(caseB?.workflow_run_id, 'v1b_run_bundle_r26_new');
+
+      // Case C: Confirmed new gap without V1aToV1bInputBundle yet must publish the fresh bundle
+      //         rather than returning null on the old v1c gate or resuming the old v1b run.
+      const caseC = await makeOrch({
+        hasNewBundle: false,
+        oldRunComplete: false,
+        hasOldV1cBundle: true,
+      }).resolveWorkflowAdvanceTarget(unboundWs, null);
+      assert.equal(caseC?.expected_target_node_id, 'topic-selection.v1a.publish-v1b-input-bundle.v1');
+
+      // Adopted-run binding remains strictly pinned to the adopted run.
+      const adoptedRes = await makeOrch({
+        hasNewBundle: true,
+        oldRunComplete: false,
+        hasOldV1cBundle: false,
+      }).resolveWorkflowAdvanceTarget(
+        { ...unboundWs, adopted_waiting_workflow_run_id: 'v1b_run_bundle_r26_old' },
+        null,
+      );
+      assert.equal(adoptedRes?.workflow_run_id, 'v1b_run_bundle_r26_old');
+      assert.equal(adoptedRes?.expected_target_node_id, 'topic-selection.v1b.assess-topic-value.v1');
+
+      // 3. R26-P1-3: Non-secret N7_MANAGED_ACCESS_JOURNAL from .env.local resolves consistently
+      //    for desktop guards while staying disabled under NODE_ENV=test unless explicitly opted in.
+      const fakeRepo = path.join(root, 'fake-repo');
+      const cfgJournal = path.join(root, 'configured-n7', 'journal.jsonl');
+      await fs.mkdir(fakeRepo, { recursive: true });
+      await fs.mkdir(path.dirname(cfgJournal), { recursive: true });
+      await fs.writeFile(
+        path.join(fakeRepo, '.env.local'),
+        `OPENAI_API_KEY=sk-secret-must-not-leak\nN7_MANAGED_ACCESS_JOURNAL=${cfgJournal}\n`,
+        'utf8',
+      );
+      assert.equal(
+        resolveConfiguredN7JournalPath({ env: {}, repoRoot: fakeRepo }),
+        path.resolve(cfgJournal),
+      );
+      assert.equal(
+        resolveConfiguredN7JournalPath({ env: { NODE_ENV: 'test' }, repoRoot: fakeRepo }),
+        null,
+      );
+      assert.equal(
+        resolveN7JournalPath({ env: {}, repoRoot: fakeRepo }),
+        await fs.realpath(path.dirname(cfgJournal)).then((dir) => path.join(dir, 'journal.jsonl')),
+      );
+
+      // 4. R26-P2-4: Legacy GET /paper-projects/:id/literature is browser-preview readable without
+      //    opening literature-link mutation routes.
+      assert.equal(isAuditedBrowserReadonlyGetPath('/paper-projects/p_r26/literature'), true);
+      assert.equal(isAuditedBrowserReadonlyGetPath('/paper-projects/p_r26/literature-links/from-topic'), false);
+      assert.equal(isAuditedBrowserReadonlyGetPath('/paper-projects/p_r26/literature-links/l1'), false);
+
+      const app = buildApp({
+        backgroundWorkEnabled: false,
+        runtimeDir: path.join(root, 'app-runtime'),
+        loopbackSecurityGuardEnabled: true,
+        loopbackBoundPort: 3000,
+        devServerPort: 5173,
+      });
+      try {
+        const litGetRes = await app.inject({
+          method: 'GET',
+          url: '/paper-projects/p_r26_missing/literature',
+          headers: {
+            host: '127.0.0.1:3000',
+            origin: 'http://127.0.0.1:5173',
+          },
+        });
+        assert.notEqual(litGetRes.statusCode, 403);
+
+        const litPostRes = await app.inject({
+          method: 'POST',
+          url: '/paper-projects/p_r26_missing/literature-links/from-topic',
+          headers: {
+            host: '127.0.0.1:3000',
+            origin: 'http://127.0.0.1:5173',
+          },
+          payload: {},
+        });
+        assert.equal(litPostRes.statusCode, 403);
+      } finally {
+        await app.close();
+      }
+
+      // 5. R26-P2-5: N7OfflineAccessService with a temporary test journal isolates its shared
+      //    reservation storage from any live PAPER_ENGINEER_LOCAL_DATA_ROOT.
+      const liveDataRoot = path.join(root, 'live-data-root');
+      const liveRuntimeDir = path.join(liveDataRoot, 'runtime');
+      await fs.mkdir(liveRuntimeDir, { recursive: true });
+      const prevDataRoot = process.env.PAPER_ENGINEER_LOCAL_DATA_ROOT;
+      process.env.PAPER_ENGINEER_LOCAL_DATA_ROOT = liveDataRoot;
+      try {
+        const isoDir = path.join(root, 'iso-n7');
+        await fs.mkdir(isoDir, { recursive: true });
+        const isoJournal = path.join(isoDir, 'journal.jsonl');
+        const isoTarget = path.join(isoDir, 'secret-target.txt');
+        await fs.writeFile(isoJournal, '', 'utf8');
+        await fs.writeFile(isoTarget, 'n7-secret', 'utf8');
+        const isoSvc = new N7OfflineAccessService(isoJournal, {
+          resolve: async () => ({ sourceHash: 'unused', frozenAt: null }),
+        });
+        await isoSvc.registerProtocolTargets({
+          protocol_id: 'proto_iso_r26',
+          preparation_id: 'prep_iso_r26',
+          source_hash: 'h',
+          partition_id: 'part_iso_r26',
+          targets: {
+            offline_measurement: [{ path: isoTarget, sha256: sha256Text('n7-secret') }],
+          },
+          evidence: {},
+        } as never);
+        // Must have populated isolated .n7-runtime/path-reservations.json, NOT liveRuntimeDir!
+        const liveResPath = path.join(liveRuntimeDir, 'path-reservations.json');
+        await assert.rejects(() => fs.access(liveResPath));
+        const isoResPath = path.join(isoDir, '.n7-runtime', 'path-reservations.json');
+        const isoResRaw = await fs.readFile(isoResPath, 'utf8');
+        assert.match(isoResRaw, /secret-target\.txt/);
+      } finally {
+        if (prevDataRoot === undefined) {
+          delete process.env.PAPER_ENGINEER_LOCAL_DATA_ROOT;
+        } else {
+          process.env.PAPER_ENGINEER_LOCAL_DATA_ROOT = prevDataRoot;
+        }
       }
     } finally {
       await fs.rm(root, { recursive: true, force: true });

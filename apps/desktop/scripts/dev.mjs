@@ -15,6 +15,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   normalizeLoopbackHost,
+  resolveConfiguredN7JournalPath,
   resolveDevSnapshotRoot,
   resolveLocalDataRoot,
   resolvePairingTokenFilePath,
@@ -326,6 +327,7 @@ async function resolveBackendAndDevPort() {
   const backendPort = await findFreePort(backendBasePort, new Set([devPort]));
   const baseUrl = `http://${DEV_HOST}:${backendPort}`;
   const envFileValues = readDotEnvFile(envFilePath);
+  const resolvedN7Journal = resolveConfiguredN7JournalPath({ repoRoot });
 
   const backend = spawn(
     process.execPath,
@@ -336,6 +338,7 @@ async function resolveBackendAndDevPort() {
       env: {
         ...envFileValues,
         ...process.env,
+        ...(resolvedN7Journal ? { N7_MANAGED_ACCESS_JOURNAL: resolvedN7Journal } : {}),
         HOST: DEV_HOST,
         PORT: String(backendPort),
         DESKTOP_DEV_PORT: String(devPort),
@@ -351,6 +354,7 @@ async function resolveBackendAndDevPort() {
 async function main() {
   const { backend, baseUrl, managed, devPort } = await resolveBackendAndDevPort();
   const resolvedDataRoot = resolveLocalDataRoot({ repoRoot });
+  const configuredN7Journal = resolveConfiguredN7JournalPath({ repoRoot });
   const snapshotRoot = path.resolve(
     process.env.DESKTOP_SNAPSHOT_ROOT ?? resolveDevSnapshotRoot({ repoRoot }),
   );
@@ -380,6 +384,7 @@ async function main() {
       env: {
         ...process.env,
         PAPER_ENGINEER_LOCAL_DATA_ROOT: resolvedDataRoot,
+        ...(configuredN7Journal ? { N7_MANAGED_ACCESS_JOURNAL: configuredN7Journal } : {}),
         DESKTOP_DEV_PORT: String(devPort),
         DESKTOP_BACKEND_BASE_URL: baseUrl,
         DESKTOP_SNAPSHOT_ROOT: snapshotRoot,
@@ -426,6 +431,7 @@ async function main() {
   const electronEnv = {
     ...process.env,
     PAPER_ENGINEER_LOCAL_DATA_ROOT: resolvedDataRoot,
+    ...(configuredN7Journal ? { N7_MANAGED_ACCESS_JOURNAL: configuredN7Journal } : {}),
     DESKTOP_BACKEND_BASE_URL: baseUrl,
     DESKTOP_RENDERER_MODE: 'dev_snapshots',
     DESKTOP_SNAPSHOT_ROOT: snapshotRoot,
