@@ -121,8 +121,8 @@
 - Authorized boundary: complete task
 - [x] Decisions: D1–D12 全部经用户确认（2026-11-22 确认 D5/D6/D7/D9 及 D10/D11 方案 A；2026-11-24 确认 D12 论文侧栏状态管理与分层删除边界并签收定稿 mock `9448f043...`；2026-11-26 用户按方案 A 授权推进至任务闭环并要求完成质量审查修复、实施清理与大胆测试精简）。
 - [x] Design: 架构设计、全量 52 叶精确 owner 绑定、安全边界与最终定稿 mock（`9448f043...`）已通过第 138 轮 `/codex-review`（`gpt-6.2-sol` `xhigh`）`CLEAN PASS` 及 2026-11-24 用户视觉复核批准，Phase 2 已关闭。
-- [x] Route: Phase 3–5 全部代码实现、独立 `gpt-6.2-sol` (`xhigh`) 质量审查与 13 项修复（`410c22e4`）、`/cleanup-project-residue` 清理（`592e91db`）与 `/prune-tests` 精简（`1e58a5fa`）均已落地并经自动化通道验证，待同步治理投影后合入 `main`。
-- [x] Verification: 全部阶段检查项已列入 `verification.md`；Phase 1 `alignment-review`、Phase 2 `mock-and-reuse-review` 及 Phase 3–5 自动化契约/类型/安全/清理/测试通道均已通过，真机交互式 macOS/Windows Electron 目视验收、Docker PostgreSQL 集成容器重跑与后续正式签名 DMG/NSIS 打包依赖清单已诚实列明。
+- [x] Route: Phase 3–5 全部代码实现、独立 `gpt-6.2-sol` (`xhigh`) 质量审查与 13 项修复（`410c22e4`）、`/cleanup-project-residue` 清理（`592e91db`）、`/prune-tests` 精简（`1e58a5fa`）、合入 `main`（`6694bd27`）及 macOS 真机隔离 PostgreSQL + Electron 验收与 6 处修复（`0138601f`）均已闭环完成。
+- [x] Verification: 全部本机可执行阶段检查项均已通过并记录于 `verification.md`（隔离 PostgreSQL 24/24 文件 68/68 用例、macOS 真机 Electron 开发态与生产构建冷启动 22/22 项 + 8 张截图目视复核、修复后全量回归 `typecheck`/`lint --task T-158 --strict`/`shared` 3/3/`backend` 555/555）；Windows 物理主机实机运行与正式签名 DMG/NSIS 打包分发按 D7 归属后续独立发布任务。
 
 ## Risks and recovery
 

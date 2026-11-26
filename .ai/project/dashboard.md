@@ -18,13 +18,13 @@ next step here.
 <!-- AUTO-GENERATED:START dashboard -->
 ## Summary
 
-- Tasks: 158 (planned: 1, in-progress: 2, blocked: 1, done: 6, archived: 148)
+- Tasks: 158 (planned: 1, in-progress: 1, blocked: 1, done: 7, archived: 148)
 
 ## Recently registered or status-changed tasks
 
 | Task | Status | Feature | Dev Docs |
 | --- | --- | --- | --- |
-| T-158 paper-workspace-agent-uiux-redesign | in-progress | F-002 | dev-docs/active/paper-workspace-agent-uiux-redesign |
+| T-158 paper-workspace-agent-uiux-redesign | done | F-002 | dev-docs/active/paper-workspace-agent-uiux-redesign |
 | T-154 experiment-foundation-lightweight-finetune-execution | done | F-001 | dev-docs/active/experiment-foundation-lightweight-finetune-execution |
 | T-156 experiment-preparation-pi-ef-continuity | done | F-001 | dev-docs/active/experiment-preparation-pi-ef-continuity |
 | T-157 topic-selection-stage-admission-refinement | done | F-001 | dev-docs/active/topic-selection-stage-admission-refinement |

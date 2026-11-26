@@ -1309,8 +1309,8 @@
     {
       "id": "T-158",
       "slug": "paper-workspace-agent-uiux-redesign",
-      "status": "in-progress",
-      "updated": "2026-11-17",
+      "status": "done",
+      "updated": "2026-11-27",
       "dev_docs_path": "dev-docs/active/paper-workspace-agent-uiux-redesign",
       "feature_id": "F-002"
     }
