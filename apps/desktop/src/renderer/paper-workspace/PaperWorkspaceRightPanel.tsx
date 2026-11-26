@@ -206,9 +206,18 @@ export function PaperWorkspaceRightPanel({
                   <div>
                     <strong>运行边界：</strong>
                     {experiment.required_flavor ?? '未指定机型'} · 单次超时{' '}
-                    {experiment.required_timeout_seconds ?? 3600}s · 待运行单元{' '}
-                    {experiment.runnable_cell_count}
+                    {experiment.required_timeout_seconds != null
+                      ? `${experiment.required_timeout_seconds}s`
+                      : '未指定超时'}{' '}
+                    · 待运行单元 {experiment.runnable_cell_count}
                   </div>
+                  {experiment.branches.length > 1 && (
+                    <div>
+                      <strong>当前选中分支：</strong>
+                      {experiment.active_branch_key ?? '未指定'}（共 {experiment.branches.length} 条分支：
+                      {experiment.branches.map((b) => b.branch_key).join(' / ')}）
+                    </div>
+                  )}
                   <div>
                     <strong>授权状态：</strong>
                     {experiment.authorization_state.active_count === 0
@@ -232,7 +241,9 @@ export function PaperWorkspaceRightPanel({
                           className={`pw-micro-item ${
                             cell.latest_attempt?.axis_a_is_ambiguous
                               ? 'blocked'
-                              : cell.latest_attempt?.lifecycle_state === 'succeeded'
+                              : cell.latest_attempt?.execution_mode === 'real_provider'
+                                  && cell.latest_attempt?.provenance === 'real_provider'
+                                  && cell.latest_attempt?.lifecycle_state === 'succeeded'
                                 ? 'done'
                                 : 'active'
                           }`}

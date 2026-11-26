@@ -766,18 +766,56 @@ export const paperWorkspaceApi = {
     implementationProjectId: string,
     body: {
       confirmation_record_id?: string;
-      confirmation_scope: 'work_order_admission';
+      confirmation_scope:
+        | 'strong_claim_acceptance'
+        | 'motive_portfolio_decision'
+        | 'motive_evolution_decision'
+        | 'work_order_admission'
+        | 'dossier_export'
+        | 'expensive_run';
       rationale: string;
       confirmed_by_actor_type: 'human';
       confirmed_by_actor_id: string;
       target_refs: TopicSelectionFunctionalRef[];
-      reviewed_sources: Array<{ source_ref: TopicSelectionFunctionalRef; source_hash: string }>;
+      reviewed_sources?: Array<{ source_ref: TopicSelectionFunctionalRef; source_hash: string }>;
     },
   ): Promise<Record<string, unknown>> {
     return requestGovernance({
       method: 'POST',
       path: `/paper-implementation/projects/${encodeURIComponent(implementationProjectId)}/human-confirmations`,
       body,
+    });
+  },
+
+  listPiHumanConfirmations(
+    implementationProjectId: string,
+  ): Promise<{ records?: Array<Record<string, unknown>>; items?: Array<Record<string, unknown>> }> {
+    return requestGovernance({
+      method: 'GET',
+      path: `/paper-implementation/projects/${encodeURIComponent(implementationProjectId)}/human-confirmations`,
+    });
+  },
+
+  listPiDecisionWorkQueue(
+    implementationProjectId: string,
+  ): Promise<{ items?: Array<Record<string, unknown>> }> {
+    return requestGovernance({
+      method: 'GET',
+      path: `/paper-implementation/projects/${encodeURIComponent(implementationProjectId)}/decision-work-queue`,
+    });
+  },
+
+  fetchWritingDeliveryJson(jsonEndpoint: string): Promise<Record<string, unknown>> {
+    return requestGovernance({
+      method: 'GET',
+      path: jsonEndpoint,
+    });
+  },
+
+  fetchWritingDeliveryCsv(csvEndpoint: string): Promise<{ content_type: string; csv: string }> {
+    return requestGovernance({
+      method: 'GET',
+      path: csvEndpoint,
     });
   },
 
@@ -885,7 +923,7 @@ export const paperWorkspaceApi = {
 
   cancelEfRealProviderAttempt(
     attemptId: string,
-    body: { business_idempotency_key: string; reason: string },
+    body: { business_idempotency_key: string; reason_code?: 'operator_cancelled' },
   ): Promise<Record<string, unknown>> {
     return requestGovernance({
       method: 'POST',

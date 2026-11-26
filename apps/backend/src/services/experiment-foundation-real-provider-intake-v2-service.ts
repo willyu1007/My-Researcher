@@ -338,10 +338,12 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       if (!prerequisite) throw intakeError('EXECUTION_SCOPE_DRIFT', 'Exact Run prerequisite missing.');
       assertExactPrerequisite(prerequisite);
       const source = await this.assertSource(prerequisite);
+      if (await this.cycleClosureLookup.isCycleClosed(prerequisite.validation_cycle_id)) throw intakeError('EXECUTION_ATTEMPT_STATE_CONFLICT', 'Cycle closed.');
+      const cells = selectAttemptCells(prerequisite, await this.repository.listRunAttempts(runId));
+      if (!cells.length) throw intakeError('EXECUTION_ATTEMPT_STATE_CONFLICT', 'No unexecuted cells.');
       if (this.n7QueueReview && createN7DeferredCatalogue(readN7QueueNativeSource(source)).items.length) {
         return { available: false, reason_code: 'N7_QUEUE_REVIEW_REQUIRED' };
       }
-      if (await this.cycleClosureLookup.isCycleClosed(prerequisite.validation_cycle_id)) throw intakeError('EXECUTION_ATTEMPT_STATE_CONFLICT', 'Cycle closed.');
       const ref = prerequisite.cells[0]!.task_spec.execution_bundle;
       await this.executionBundleResolver.resolveActiveReadyExact({ execution_bundle_revision_id: ref.execution_bundle_revision_id, content_hash: ref.content_hash });
       const authorizations = (await this.authorizationRepository.listByImplementationProject(prerequisite.implementation_project_id))
@@ -349,8 +351,6 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       if (authorizations.length !== 1) throw intakeError(authorizations.length ? 'EXECUTION_AUTHORIZATION_AMBIGUOUS' : 'EXECUTION_AUTHORIZATION_NOT_FOUND', 'One active authorization required.');
       const { authorization, usage } = authorizations[0]!;
       const projected = { ...usage };
-      const cells = selectAttemptCells(prerequisite, await this.repository.listRunAttempts(runId));
-      if (!cells.length) throw intakeError('EXECUTION_ATTEMPT_STATE_CONFLICT', 'No unexecuted cells.');
       for (const cell of cells) {
         const flavor = cell.task_spec.resource_snapshot.execution_flavor ?? 'cpu-basic';
         if (options.readOnly) return { available: false, reason_code: 'EXECUTION_FLAVOR_PRICE_RECHECK_REQUIRED' };

@@ -730,6 +730,16 @@ function parseJsonBridgeResponse(res: {
   contentType: string;
   rawBody: string;
 }): GovernanceBridgeResponse {
+  if (res.status >= 200 && res.status < 300 && res.contentType.includes('text/csv')) {
+    return {
+      ok: true,
+      status: res.status,
+      payload: {
+        content_type: res.contentType,
+        csv: res.rawBody,
+      },
+    };
+  }
   if (!res.contentType.includes('application/json')) {
     return {
       ok: false,

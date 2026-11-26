@@ -348,23 +348,56 @@ export async function buildExperimentAndWritingProjection(
         .catch(() => null)
     : null;
 
-  const activeBranch = cycleLineage?.branches[0] ?? null;
-  const revisionBundle =
-    activeBranch && deps.piExperimentSpineV2Repo
-      ? await deps.piExperimentSpineV2Repo
-          .findRevisionBundle(activeBranch.branch_id, activeBranch.current_admitted_revision_id)
-          .catch(() => null)
-      : null;
+  const candidateBranches = cycleLineage?.branches ?? [];
+  const inspectedBranches = await Promise.all(
+    candidateBranches.map(async (branch) => {
+      const bundle = deps.piExperimentSpineV2Repo
+        ? await deps.piExperimentSpineV2Repo
+            .findRevisionBundle(branch.branch_id, branch.current_admitted_revision_id)
+            .catch(() => null)
+        : null;
+      const rev = bundle?.revision.work_order_revision;
+      const binding =
+        rev?.work_order_schema_version === 'v2' ? rev.preparation_binding : undefined;
+      const receipt =
+        binding?.preparation_id && deps.experimentPreparationRepo
+          ? await deps.experimentPreparationRepo.find(binding.preparation_id).catch(() => null)
+          : null;
+      const tpl = receipt?.preview.intent.template_id ?? null;
+      const isDiagnostic = tpl === 'hf-jobs-roundtrip-diagnostic@v1';
+      const isScientific = tpl != null && SUPPORTED_PREPARATION_TEMPLATES.has(tpl) && !isDiagnostic;
+      return {
+        branch,
+        bundle,
+        receipt,
+        templateId: tpl,
+        isScientific,
+        isDiagnostic,
+        hasHeadRun: Boolean(branch.head_run),
+        acceptedAt: receipt?.accepted_at ?? '',
+      };
+    }),
+  );
 
-  const workOrderRev = revisionBundle?.revision.work_order_revision;
-  const prepBinding =
-    workOrderRev?.work_order_schema_version === 'v2' ? workOrderRev.preparation_binding : undefined;
-  const latestPrepReceipt =
-    prepBinding?.preparation_id && deps.experimentPreparationRepo
-      ? await deps.experimentPreparationRepo.find(prepBinding.preparation_id).catch(() => null)
-      : null;
+  // P2-5: Select the intended branch deterministically instead of alphabetically first `branches[0]`:
+  // prefer supported scientific templates over diagnostic-only branches, then branches with an active
+  // head run, then higher admitted revision sequence, then most recently accepted preparation.
+  const rankedBranches = [...inspectedBranches].sort((a, b) => {
+    if (a.isScientific !== b.isScientific) return a.isScientific ? -1 : 1;
+    if (a.isDiagnostic !== b.isDiagnostic) return a.isDiagnostic ? 1 : -1;
+    if (a.hasHeadRun !== b.hasHeadRun) return a.hasHeadRun ? -1 : 1;
+    if (a.branch.current_admitted_revision_sequence !== b.branch.current_admitted_revision_sequence) {
+      return b.branch.current_admitted_revision_sequence - a.branch.current_admitted_revision_sequence;
+    }
+    if (a.acceptedAt !== b.acceptedAt) return b.acceptedAt.localeCompare(a.acceptedAt);
+    return a.branch.branch_key.localeCompare(b.branch.branch_key);
+  });
 
-  const templateId = latestPrepReceipt?.preview.intent.template_id ?? null;
+  const selectedEntry = rankedBranches[0] ?? null;
+  const activeBranch = selectedEntry?.branch ?? null;
+  const latestPrepReceipt = selectedEntry?.receipt ?? null;
+
+  const templateId = selectedEntry?.templateId ?? null;
   const templateSupported = templateId != null && SUPPORTED_PREPARATION_TEMPLATES.has(templateId);
   const isDiagnosticTemplate = templateId === 'hf-jobs-roundtrip-diagnostic@v1';
 
@@ -579,6 +612,15 @@ export async function buildExperimentAndWritingProjection(
     active_branch_id: activeBranch?.branch_id ?? null,
     active_branch_key: activeBranch?.branch_key ?? null,
     current_admitted_revision_id: activeBranch?.current_admitted_revision_id ?? null,
+    branches: rankedBranches.map((entry) => ({
+      branch_id: entry.branch.branch_id,
+      branch_key: entry.branch.branch_key,
+      current_admitted_revision_id: entry.branch.current_admitted_revision_id,
+      current_admitted_revision_sequence: entry.branch.current_admitted_revision_sequence,
+      template_id: entry.templateId,
+      head_run_id: entry.branch.head_run_id,
+      is_selected: entry.branch.branch_id === activeBranch?.branch_id,
+    })),
     identity_verification_state: 'not_checked_in_projection',
     template_id: templateId,
     template_supported: templateSupported,
@@ -638,6 +680,13 @@ export async function buildExperimentAndWritingProjection(
           display_value: row.display_value,
           display_unit: row.display_unit,
           observation_count: row.observation_refs.length,
+          observation_refs: row.observation_refs.map((ref) => ({
+            run_cell_id: ref.run_cell_id,
+            result_id: ref.result_id,
+            observation_id: ref.observation_id,
+            observation_key: ref.observation_key,
+            observation_hash: ref.observation_hash,
+          })),
         })),
         limitations: delivery.accepted_preview.limitations ?? [],
         json_endpoint: basePath,

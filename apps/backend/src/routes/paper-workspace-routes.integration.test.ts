@@ -773,6 +773,126 @@ describe('Paper Workspace Slice 3.1 — loopback, mixed-store, D12 status, 52-le
       assert.equal(ambigProj.experiment?.authorization_state.flow_state, 'ambiguous_multiple');
       assert.equal(ambigProj.experiment?.authorization_state.active_count, 2);
       assert.equal(whoamiCalls, 2);
+
+      // P2-5: Branch ranking prefers scientific template branch over alphabetically earlier diagnostic branch
+      const rankedProj = await buildExperimentAndWritingProjection(
+        {
+          piExperimentLineageV2Repo: {
+            listProjectValidationCycles: async () => ({
+              implementation_project_id: 'impl_p4_branch',
+              cycles: [
+                {
+                  validation_cycle_id: 'vc_1',
+                  lifecycle_status: 'active',
+                  target_ref_type: 'validation_cycle',
+                  target_ref_id: 'vc_1',
+                  target_version_id: null,
+                  created_at: nowIso,
+                  closure: {
+                    closed: false,
+                    kind: null,
+                    disposition: null,
+                    closed_at: null,
+                  },
+                  branch_count: 2,
+                  admitted_branch_count: 2,
+                  total_run_count: 1,
+                  active_real_attempt_count: 0,
+                },
+              ],
+            }),
+            findValidationCycleExperimentLineage: async () => ({
+              implementation_project_id: 'impl_p4_branch',
+              validation_cycle_id: 'vc_1',
+              lifecycle_status: 'active',
+              target_ref_type: 'validation_cycle',
+              target_ref_id: 'vc_1',
+              target_version_id: null,
+              created_at: nowIso,
+              closure: {
+                closed: false,
+                kind: null,
+                disposition: null,
+                closed_at: null,
+              },
+              branches: [
+                {
+                  branch_id: 'br_diag',
+                  branch_key: 'a-diag-branch',
+                  parent_branch_key: null,
+                  current_admitted_revision_id: 'rev_diag',
+                  current_admitted_revision_hash: 'h_diag',
+                  current_admitted_revision_sequence: 1,
+                  head_revision_id: 'rev_diag',
+                  head_revision_sequence: 1,
+                  head_run_id: null,
+                  head_run_manifest_hash: null,
+                  head_run: null,
+                },
+                {
+                  branch_id: 'br_sci',
+                  branch_key: 'z-sci-branch',
+                  parent_branch_key: null,
+                  current_admitted_revision_id: 'rev_sci',
+                  current_admitted_revision_hash: 'h_sci',
+                  current_admitted_revision_sequence: 2,
+                  head_revision_id: 'rev_sci',
+                  head_revision_sequence: 2,
+                  head_run_id: null,
+                  head_run_manifest_hash: null,
+                  head_run: null,
+                },
+              ],
+            }),
+          },
+          piExperimentSpineV2Repo: {
+            findRevisionBundle: async (branchId) =>
+              ({
+                revision: {
+                  work_order_revision: {
+                    work_order_schema_version: 'v2',
+                    preparation_binding: {
+                      preparation_id: branchId === 'br_diag' ? 'prep_diag' : 'prep_sci',
+                    },
+                  },
+                },
+              }) as never,
+          },
+          experimentPreparationRepo: {
+            find: async (prepId) =>
+              ({
+                preparation_id: prepId,
+                branch_key: prepId === 'prep_diag' ? 'a-diag-branch' : 'z-sci-branch',
+                confirmation_record_id: `conf_${prepId}`,
+                completed_branch_id: prepId === 'prep_diag' ? 'br_diag' : 'br_sci',
+                completed_revision_id: prepId === 'prep_diag' ? 'rev_diag' : 'rev_sci',
+                last_error_code: null,
+                accepted_at: nowIso,
+                preview: {
+                  preview_hash: 'p'.repeat(64),
+                  source_hash: 's'.repeat(64),
+                  intent: {
+                    template_id:
+                      prepId === 'prep_diag'
+                        ? 'hf-jobs-roundtrip-diagnostic@v1'
+                        : 'hf-ag-news-lora@v1',
+                    execution_intent: 'prepare_only',
+                    resources: {
+                      execution_flavor: prepId === 'prep_diag' ? 'cpu-basic' : 'l4x1',
+                      timeout_seconds: prepId === 'prep_diag' ? 600 : 3600,
+                    },
+                  },
+                },
+              }) as never,
+          },
+        },
+        'impl_p4_branch',
+        [],
+      );
+      assert.equal(rankedProj.experiment?.active_branch_id, 'br_sci');
+      assert.equal(rankedProj.experiment?.template_id, 'hf-ag-news-lora@v1');
+      assert.equal(rankedProj.experiment?.branches.length, 2);
+      assert.equal(rankedProj.experiment?.branches[0]?.is_selected, true);
     } finally {
       await app.close();
     }

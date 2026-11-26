@@ -1662,16 +1662,26 @@ export class PaperWorkspaceProjectionService {
           message: '存在远端状态未核验或歧义中断的实验尝试，请先人工核查远端作业状态。',
         });
       } else if (
-        experimentProjection.latest_run
+        !experimentProjection.has_non_real_provider_attempt
+        && experimentProjection.latest_run
         && experimentProjection.latest_run.cells.length > 0
         && experimentProjection.latest_run.cells.every(
-          (c) => c.latest_attempt?.lifecycle_state === 'succeeded',
+          (c) =>
+            c.latest_attempt?.execution_mode === 'real_provider'
+            && c.latest_attempt?.provenance === 'real_provider'
+            && c.latest_attempt?.lifecycle_state === 'succeeded',
         )
       ) {
         setLeaf('pi_exp_ef_run', 'done');
       } else if (
-        experimentProjection.latest_run
-        && experimentProjection.latest_run.cells.some((c) => c.latest_attempt != null)
+        !experimentProjection.has_non_real_provider_attempt
+        && experimentProjection.latest_run
+        && experimentProjection.latest_run.cells.some(
+          (c) =>
+            c.latest_attempt != null
+            && c.latest_attempt.execution_mode === 'real_provider'
+            && c.latest_attempt.provenance === 'real_provider',
+        )
       ) {
         setLeaf('pi_exp_ef_run', 'active');
       }

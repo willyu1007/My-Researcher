@@ -388,12 +388,23 @@ export interface PaperWorkspaceExperimentCellProjection {
   latest_attempt: PaperWorkspaceExperimentCellAttemptProjection | null;
 }
 
+export interface PaperWorkspaceExperimentBranchSummary {
+  branch_id: string;
+  branch_key: string;
+  current_admitted_revision_id: string;
+  current_admitted_revision_sequence: number;
+  template_id: string | null;
+  head_run_id: string | null;
+  is_selected: boolean;
+}
+
 export interface PaperWorkspaceExperimentProjection {
   implementation_project_id: string | null;
   active_validation_cycle_id: string | null;
   active_branch_id: string | null;
   active_branch_key: string | null;
   current_admitted_revision_id: string | null;
+  branches: PaperWorkspaceExperimentBranchSummary[];
   identity_verification_state: 'not_checked_in_projection';
   template_id: string | null;
   template_supported: boolean;
@@ -432,6 +443,14 @@ export interface PaperWorkspaceExperimentProjection {
   has_ambiguous_ef_attempt: boolean;
 }
 
+export interface PaperWorkspaceWritingDeliveryObservationRef {
+  run_cell_id: string;
+  result_id: string;
+  observation_id: string;
+  observation_key: string;
+  observation_hash: string;
+}
+
 export interface PaperWorkspaceWritingDeliveryRowSummary {
   row_key: string;
   value: number;
@@ -439,6 +458,7 @@ export interface PaperWorkspaceWritingDeliveryRowSummary {
   display_value: string;
   display_unit: string;
   observation_count: number;
+  observation_refs: PaperWorkspaceWritingDeliveryObservationRef[];
 }
 
 export interface PaperWorkspaceWritingDeliverySummary {
