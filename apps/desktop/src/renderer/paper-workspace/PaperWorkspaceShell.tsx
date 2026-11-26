@@ -549,6 +549,27 @@ export function PaperWorkspaceShell({
     if (typeof EventSource !== 'undefined') {
       const url = `/paper-workspaces/${encodeURIComponent(subscribedWsId)}/threads/${encodeURIComponent(subscribedThreadId)}/events?after_seq=${afterSeq}`;
       const es = new EventSource(url);
+      // R30-P2-5: Reload thread snapshot & workspace list on EventSource reconnect so backend
+      // restart recovery (which settles running turns without emitting a terminal SSE event)
+      // clears Stop/running UI state in browser preview just like the Electron SSE bridge.
+      let hasOpenedOnce = false;
+      es.addEventListener('open', () => {
+        if (hasOpenedOnce) {
+          delete activeRunIdByThreadRef.current[subscribedThreadKey];
+          setStreamingText('');
+          setLiveUserMessages([]);
+          setLiveTraceSteps([]);
+          setStoppingByThread((prev) => {
+            if (!prev[subscribedThreadKey]) return prev;
+            const next = { ...prev };
+            delete next[subscribedThreadKey];
+            return next;
+          });
+          void refreshActiveWorkspaceDetails(subscribedWsId, subscribedThreadId);
+          void refreshWorkspaceList();
+        }
+        hasOpenedOnce = true;
+      });
       const eventTypes = [
         'reset_required',
         'turn_started',
@@ -560,8 +581,12 @@ export function PaperWorkspaceShell({
         'turn_failed',
         'turn_cancelled',
         'turn_interrupted',
+        'proposal_created',
         'proposal_approved',
         'proposal_rejected',
+        'proposal_failed',
+        'command_ambiguous',
+        'command_reconciled',
         'workspace_file_written',
       ];
       eventTypes.forEach((type) => {

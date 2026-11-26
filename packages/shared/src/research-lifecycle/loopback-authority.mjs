@@ -141,6 +141,25 @@ function readEnvLocalNonSecretValue(repoRoot, key) {
 }
 
 /**
+ * Resolves a configured filesystem path independently of process.cwd() (R30-P2-3):
+ * expands leading `~` / `~/` / `~\` against homeDir and anchors relative paths
+ * consistently against repoRoot so backend, Electron, and dev-server never diverge.
+ */
+function resolveConfiguredFilesystemPath(rawPath, { homeDir, repoRoot }) {
+  const trimmed = rawPath.trim();
+  if (trimmed === '~') {
+    return path.resolve(homeDir);
+  }
+  if (trimmed.startsWith('~/') || trimmed.startsWith('~\\')) {
+    return path.resolve(path.join(homeDir, trimmed.slice(2)));
+  }
+  if (path.isAbsolute(trimmed)) {
+    return path.resolve(trimmed);
+  }
+  return repoRoot ? path.resolve(repoRoot, trimmed) : path.resolve(trimmed);
+}
+
+/**
  * Single authority resolver for PAPER_ENGINEER_LOCAL_DATA_ROOT shared by Fastify,
  * Electron main.ts, dev-server.mjs, and guarded-renderer-build.mjs.
  */
@@ -154,12 +173,12 @@ export function resolveLocalDataRoot(options = {}) {
     ? env.PAPER_ENGINEER_LOCAL_DATA_ROOT.trim()
     : '';
   if (explicitEnv.length > 0) {
-    return path.resolve(explicitEnv);
+    return resolveConfiguredFilesystemPath(explicitEnv, { homeDir, repoRoot });
   }
 
   const fromEnvLocal = readEnvLocalNonSecretValue(repoRoot, 'PAPER_ENGINEER_LOCAL_DATA_ROOT');
   if (fromEnvLocal) {
-    return path.resolve(fromEnvLocal);
+    return resolveConfiguredFilesystemPath(fromEnvLocal, { homeDir, repoRoot });
   }
 
   if (platform === 'darwin') {
@@ -192,13 +211,14 @@ export function resolveDevSnapshotRoot(options = {}) {
  */
 export function resolveConfiguredN7JournalPath(options = {}) {
   const env = options.env ?? process.env;
+  const homeDir = options.homeDir ?? os.homedir();
   const repoRoot = options.repoRoot === undefined ? DEFAULT_REPO_ROOT : options.repoRoot;
   const explicitEnv =
     typeof env.N7_MANAGED_ACCESS_JOURNAL === 'string'
       ? env.N7_MANAGED_ACCESS_JOURNAL.trim()
       : '';
   if (explicitEnv.length > 0) {
-    return path.resolve(explicitEnv);
+    return resolveConfiguredFilesystemPath(explicitEnv, { homeDir, repoRoot });
   }
   if (env.NODE_ENV === 'test' && env.BACKEND_TEST_PRESERVE_REAL_ENV !== '1') {
     return null;
@@ -207,9 +227,7 @@ export function resolveConfiguredN7JournalPath(options = {}) {
   if (!fromEnvLocal) {
     return null;
   }
-  return path.isAbsolute(fromEnvLocal) || !repoRoot
-    ? path.resolve(fromEnvLocal)
-    : path.resolve(repoRoot, fromEnvLocal);
+  return resolveConfiguredFilesystemPath(fromEnvLocal, { homeDir, repoRoot });
 }
 
 export function resolvePairingTokenFilePath(options) {

@@ -3,6 +3,7 @@ import dns from 'node:dns/promises';
 import fs from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
+import { isPdfContentAsset } from './literature-content-processing-utils.js';
 import type {
   CreateLiteratureContentProcessingRunRequest,
   CreateLiteratureContentProcessingRunResponse,
@@ -1352,8 +1353,11 @@ export class LiteratureService {
 
     const assetKind = request.asset_kind ?? 'raw_fulltext';
     const effectiveMimeType = request.mime_type?.trim() || this.inferMimeType(localPath);
+    // R29-P2-3 & R30-P2-4: Share the exact PDF classification used by preprocessing
+    // (MIME application/pdf OR .pdf extension) so mislabeled .pdf files cannot advance
+    // registrationSeq or displace a valid PDF before preprocessing rejects them.
     const requirePdfHeader =
-      assetKind === 'raw_fulltext' && effectiveMimeType.toLowerCase() === 'application/pdf';
+      assetKind === 'raw_fulltext' && isPdfContentAsset(effectiveMimeType, localPath);
     const detected = await this.inspectLocalAsset(localPath, {
       checksum: request.checksum,
       byteSize: request.byte_size,

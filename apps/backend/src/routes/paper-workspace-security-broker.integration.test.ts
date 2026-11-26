@@ -10,6 +10,7 @@ import {
   isAuditedBrowserReadonlyGetPath,
   resolveConfiguredN7JournalPath,
   resolveDevSnapshotRoot,
+  resolveLocalDataRoot,
   resolveRuntimeDir,
 } from '@paper-engineering-assistant/shared/research-lifecycle/loopback-authority';
 import {
@@ -44,6 +45,9 @@ import { InMemoryPaperWorkspaceRepository } from '../repositories/in-memory-pape
 import { InMemoryLiteratureRepository } from '../repositories/in-memory-literature-repository.js';
 import { InMemoryTopicSelectionControlPlaneRepository } from '../repositories/in-memory-topic-selection-control-plane-repository.js';
 import { InMemoryTopicSelectionEvidenceMapRepository } from '../repositories/in-memory-topic-selection-evidence-map-repository.js';
+import { InMemoryTopicSelectionV1cPromotionGateRepository } from '../repositories/in-memory-topic-selection-v1c-promotion-gate-repository.js';
+import { TopicSelectionV1cPromotionGateService } from '../services/topic-selection-v1c-promotion-gate-service.js';
+import { defaultLlmConfig } from '../services/llm-config-loader.js';
 import { InMemoryTopicSelectionResearchCheckpointRepository } from '../repositories/in-memory-topic-selection-research-checkpoint-repository.js';
 import { TopicSelectionResearchCheckpointCurrentConflictError } from '../repositories/topic-selection-research-checkpoint.repository.js';
 import { TopicSelectionResearchCheckpointService } from '../services/topic-selection-research-checkpoint-service.js';
@@ -13365,7 +13369,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
             title_card_id: tcId,
             promotion_decision_support_id: 'support_r29_B',
             promotion_input_snapshot_id: 'snap_B',
-            workflow_run_id: 'v1c_promo_snap_B',
+            workflow_run_id: 'workflow_run_generated_by_gate_service_B',
             created_at: '2026-11-26T12:41:00.000Z',
           },
         ],
@@ -13605,6 +13609,834 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
         });
         assert.equal(assetsAfter.statusCode, 200);
         const items = assetsAfter.json().items as Array<{ asset_id: string; local_path: string }>;
+        assert.equal(items.length, 1);
+        assert.equal(items[0]?.asset_id, validAssetId);
+      } finally {
+        await pdfApp.close();
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('Round-30 regressions: real-service promotion gate recovery, exact build-evidence-map receipt recovery, atomic backfill reservation before schedule, pinned key-content method, cwd-independent data root, and extension-based PDF validation', async () => {
+    const root = await makeTempDir('t158-r30-');
+    const now = '2026-11-26T13:00:00.000Z';
+    try {
+      // 1. R30-P1-1: Real TopicSelectionV1cPromotionGateService.createPromotionGateCheckFromSupport
+      //    generates its own workflow_run_id; startup recovery must still recover the matching
+      //    v1c_promo_<snapshotId> command via frozen support hash + snapshot lineage while keeping
+      //    a mismatched-snapshot command ambiguous.
+      const tcId = 'tc_r30_recovery';
+      const gateRepo = new InMemoryTopicSelectionV1cPromotionGateRepository();
+      const supportId = 'support_r30_real';
+      const snapId = 'snap_r30_real';
+      const supportHash = sha256Text(
+        stableStringify({
+          mode: 'v1c_gate_check',
+          title_card_id: tcId,
+          promotion_decision_support_id: supportId,
+        }),
+      );
+      const makeRef = (refType: string, refId: string, versionId: string | null = null) => ({
+        ref_type: refType,
+        ref_id: refId,
+        title_card_id: tcId,
+        version_id: versionId,
+      });
+      const fakeSnapshot = {
+        promotion_input_snapshot_id: snapId,
+        workspace_id: 'ws_r30_rec',
+        title_card_id: tcId,
+        v1b_to_v1c_input_bundle_id: 'bundle_r30',
+        topic_package_id: 'pkg_r30',
+        package_version: 'v1',
+        closure_status: 'ready_for_gate',
+        stop_condition_code: null,
+        required_actions: [],
+        blockers: [],
+        warnings: [],
+        check_details: [],
+        bundle_hash: 'bh_r30',
+        package_snapshot_hash: 'psh_r30',
+        package_draft_input_snapshot_hash: 'pdish_r30',
+        promotion_input_snapshot_hash: 'pish_r30',
+        source_bundle_ref: makeRef('v1b_to_v1c_input_bundle', 'bundle_r30'),
+        promotion_input_snapshot_ref: makeRef('promotion_input_snapshot', snapId),
+        topic_package_ref: makeRef('topic_package', 'pkg_r30', 'v1'),
+        package_trace_boundary_check_ref: makeRef('package_trace_boundary_check', 'ptbc_r30'),
+        package_readiness_assessment_ref: makeRef('topic_package_readiness_assessment', 'pra_r30'),
+        topic_value_assessment_ref: makeRef('topic_value_assessment', 'tva_r30'),
+        value_reasoning_memo_ref: makeRef('value_reasoning_memo', 'vrm_r30'),
+        value_disposition_decision_ref: makeRef('value_disposition_decision', 'vdd_r30'),
+        topic_question_ref: makeRef('topic_question', 'tq_r30'),
+        topic_question_contract_ref: makeRef('topic_question_contract', 'tqc_r30'),
+        answerability_plan_ref: makeRef('topic_question_answerability_plan', 'ap_r30'),
+        research_slice_ref: makeRef('research_slice', 'rs_r30', 'v1'),
+        validated_need_refs: [makeRef('validated_need', 'vn_r30')],
+        evidence_refs: [
+          {
+            topic_question_evidence_ref_id: 'tqer_r30',
+            workspace_id: 'ws_r30_rec',
+            title_card_id: tcId,
+            topic_question_id: 'tq_r30',
+            topic_question_contract_id: 'tqc_r30',
+            evidence_ref: makeRef('evidence_unit', 'ev_r30'),
+            evidence_role: 'support',
+            mapped_question_part: 'main_question',
+            rationale: 'supports package',
+            source_locator_snapshot: {},
+            created_at: now,
+          },
+        ],
+        accepted_risk_refs: [],
+        blocker_refs: [],
+        memory_suggestion_refs: [],
+        recheck_request_refs: [],
+        readiness_check_refs: [
+          makeRef('package_trace_boundary_check', 'ptbc_r30'),
+          makeRef('topic_package_readiness_assessment', 'pra_r30'),
+        ],
+        replacement_bundle_ref: null,
+        source_bundle_snapshot: {},
+        package_snapshot: {
+          topic_package_id: 'pkg_r30',
+          title_card_id: tcId,
+          package_version: 'v1',
+          package_readiness_status: 'ready_for_promotion_review',
+          contribution_summary: 'Focused summary.',
+          evaluation_plan: 'Bounded eval.',
+          claim_ceiling: 'Bounded claim.',
+          selected_literature_evidence_ids: ['ev_r30'],
+          selected_evidence_refs: [makeRef('evidence_unit', 'ev_r30')],
+          package_payload: { claim_ceiling_summary: 'Bounded claim.' },
+        },
+        package_draft_input_snapshot: {
+          question_contract: { claim_ceiling: 'Bounded claim.' },
+        },
+        artifact_refs: [],
+        created_by: 'system',
+        created_at: now,
+      };
+      const fakeHandoff = {
+        promotion_input_snapshot_id: fakeSnapshot.promotion_input_snapshot_id,
+        promotion_input_snapshot_ref: fakeSnapshot.promotion_input_snapshot_ref,
+        v1b_to_v1c_input_bundle_id: fakeSnapshot.v1b_to_v1c_input_bundle_id,
+        topic_package_id: fakeSnapshot.topic_package_id,
+        package_version: fakeSnapshot.package_version,
+        closure_status: fakeSnapshot.closure_status,
+        topic_package_ref: fakeSnapshot.topic_package_ref,
+        package_trace_boundary_check_ref: fakeSnapshot.package_trace_boundary_check_ref,
+        package_readiness_assessment_ref: fakeSnapshot.package_readiness_assessment_ref,
+        topic_value_assessment_ref: fakeSnapshot.topic_value_assessment_ref,
+        value_reasoning_memo_ref: fakeSnapshot.value_reasoning_memo_ref,
+        value_disposition_decision_ref: fakeSnapshot.value_disposition_decision_ref,
+        topic_question_ref: fakeSnapshot.topic_question_ref,
+        topic_question_contract_ref: fakeSnapshot.topic_question_contract_ref,
+        answerability_plan_ref: fakeSnapshot.answerability_plan_ref,
+        research_slice_ref: fakeSnapshot.research_slice_ref,
+        validated_need_refs: fakeSnapshot.validated_need_refs,
+        evidence_refs: fakeSnapshot.evidence_refs,
+        accepted_risk_refs: fakeSnapshot.accepted_risk_refs,
+        blocker_refs: fakeSnapshot.blocker_refs,
+        memory_suggestion_refs: fakeSnapshot.memory_suggestion_refs,
+        recheck_request_refs: fakeSnapshot.recheck_request_refs,
+        readiness_check_refs: fakeSnapshot.readiness_check_refs,
+        snapshot_hashes: {
+          bundle_hash: fakeSnapshot.bundle_hash,
+          package_snapshot_hash: fakeSnapshot.package_snapshot_hash,
+          package_draft_input_snapshot_hash: fakeSnapshot.package_draft_input_snapshot_hash,
+          promotion_input_snapshot_hash: fakeSnapshot.promotion_input_snapshot_hash,
+        },
+        snapshot: fakeSnapshot,
+      };
+      await gateRepo.createSupportBundle({
+        promotion_decision_support: {
+          promotion_decision_support_id: supportId,
+          support_run_key: 'srk_r30_real',
+          workspace_id: 'ws_r30_rec',
+          title_card_id: tcId,
+          promotion_input_snapshot_id: snapId,
+          promotion_input_snapshot_ref: makeRef('promotion_input_snapshot', snapId),
+          promotion_input_snapshot_hash: 'pish_r30',
+          topic_package_id: 'pkg_r30',
+          package_version: 'v1',
+          recommended_decision: 'promote_to_paper_project',
+          rationale_summary: 'Ready.',
+          executive_summary: 'Ready.',
+          decision_options: [],
+          key_risks: [],
+          early_check_obligations: [],
+          prohibited_claims: [],
+          claim_ceiling: 'Bounded claim.',
+          warnings: [],
+          blockers: [],
+          required_actions: [],
+          loopback_hints: [],
+          source_refs: [makeRef('topic_package', 'pkg_r30', 'v1')],
+          snapshot_hashes: fakeHandoff.snapshot_hashes,
+          artifact_refs: [],
+          created_by: 'system',
+          created_at: now,
+        } as never,
+        promotion_dossier: {
+          promotion_dossier_id: 'dossier_r30_real',
+          support_run_key: 'srk_r30_real',
+          workspace_id: 'ws_r30_rec',
+          title_card_id: tcId,
+          promotion_decision_support_id: supportId,
+          promotion_input_snapshot_id: snapId,
+          promotion_input_snapshot_ref: makeRef('promotion_input_snapshot', snapId),
+          promotion_input_snapshot_hash: 'pish_r30',
+          dossier_payload: {
+            support_policy: {
+              prompt_template_version: defaultLlmConfig().getPrompt(
+                'topic-selection',
+                'topic-selection-promotion-decision-support',
+              ).version,
+            },
+            condition_candidates: [],
+            claim_ceiling: 'Bounded claim.',
+            prohibited_claims: [],
+            early_check_obligations: [],
+            key_risks: [],
+            source_refs: [makeRef('topic_package', 'pkg_r30', 'v1')],
+          },
+          dossier_hash: 'dh_r30',
+          source_refs: [makeRef('topic_package', 'pkg_r30', 'v1')],
+          snapshot_hashes: fakeHandoff.snapshot_hashes,
+          artifact_refs: [],
+          created_by: 'system',
+          created_at: now,
+        } as never,
+        control_plane: {
+          input_snapshot: { input_snapshot_id: 'is_r30_support' },
+          workflow_run: { workflow_run_id: 'wr_r30_support' },
+          artifact_refs: [],
+        } as never,
+      });
+      const gateService = new TopicSelectionV1cPromotionGateService({
+        repository: gateRepo,
+        promotionInputService: {
+          getPromotionInputHandoff: async () => fakeHandoff as never,
+        } as never,
+        now: () => '2026-11-26T13:02:00.000Z',
+      });
+      const realGateResult = await gateService.createPromotionGateCheckFromSupport({
+        promotion_decision_support_id: supportId,
+      });
+      assert.notEqual(
+        realGateResult.promotion_gate_check.workflow_run_id,
+        `v1c_promo_${snapId}`,
+        'Real gate service assigns its own generated workflow_run_id distinct from v1c_promo_<snapId>',
+      );
+
+      // 2. R30-P1-2: EvidenceMap startup recovery rejects unrelated map and accepts exact receipt.
+      const cpRepo = new InMemoryTopicSelectionControlPlaneRepository();
+      const cpService = new TopicSelectionControlPlaneService(cpRepo);
+      const emapRepo = new InMemoryTopicSelectionEvidenceMapRepository();
+      const unrelatedMapId = 'emap_r30_unrelated';
+      const exactMapId = 'emap_r30_exact';
+      for (const mapId of [unrelatedMapId, exactMapId]) {
+        await emapRepo.createEvidenceMapWithRecords({
+          evidence_map: {
+            evidence_map_id: mapId,
+            workspace_id: 'ws_r30_rec',
+            title_card_id: tcId,
+            search_run_ref: makeRef('search_run', mapId === exactMapId ? 'srun_exact' : 'srun_other'),
+            evidence_map_version: mapId === exactMapId ? 'v2' : 'v1',
+            status: 'ready',
+            freshness_status: 'current',
+            stale_reason_codes: [],
+            unit_count: 0,
+            link_count: 0,
+            coverage_summary: {},
+            source_refs: [],
+            artifact_refs: [],
+            created_by: 'system',
+            created_at: '2026-11-26T13:02:00.000Z',
+          } as never,
+          evidence_units: [],
+          typed_links: [],
+          clusters: [],
+          patterns: [],
+          conflict_sets: [],
+        });
+      }
+
+      const recWsRepo = new InMemoryPaperWorkspaceRepository();
+      const recWs = await recWsRepo.createWorkspace({
+        id: 'ws_r30_rec',
+        display_title: 'R30 Recovery',
+        workspace_dir: path.join(root, 'ws-r30-rec'),
+        lineage_kind: 'topic_card',
+        shelf_status: 'active',
+        default_provider: 'codex',
+        default_autonomy_mode: 'stop_at_human_gates',
+        title_card_id: tcId,
+        adopted_waiting_workflow_run_id: null,
+        accepted_bridge_id: null,
+        paper_project_id: null,
+        implementation_project_id: null,
+        literature_topic_id: null,
+        now,
+      });
+      const recThread = await recWsRepo.createThread({
+        id: 'pwth_r30_rec',
+        workspace_id: recWs.id,
+        title: 'R30 Thread',
+        provider: 'codex',
+        autonomy_mode: 'stop_at_human_gates',
+        now,
+      });
+      const recRun = await recWsRepo.createOperatorRun({
+        id: 'pwor_r30_rec',
+        workspace_id: recWs.id,
+        thread_id: recThread.id,
+        provider: 'codex',
+        origin_channel: 'desktop_privileged',
+        run_status: 'running',
+        now,
+      });
+      await recWsRepo.createCommandLedger({
+        id: 'pwcmd_r30_gate_real',
+        operator_run_id: recRun.id,
+        workspace_id: recWs.id,
+        thread_id: recThread.id,
+        action_scope: 'topic_selection.advance_single_step',
+        target_source_hash: supportHash,
+        idempotency_key: 'idem_r30_gate_real',
+        canonical_request: {
+          workflow_run_id: `v1c_promo_${snapId}`,
+          expected_target_node_id: 'topic-selection.v1c.create-promotion-gate-check.v1',
+          expected_source_hash: supportHash,
+          max_steps: 1,
+        },
+        request_hash: sha256Text('req_r30_gate_real'),
+        claim_status: 'claimed',
+        now: '2026-11-26T13:01:00.000Z',
+      });
+      await recWsRepo.createCommandLedger({
+        id: 'pwcmd_r30_emap_unrelated',
+        operator_run_id: recRun.id,
+        workspace_id: recWs.id,
+        thread_id: recThread.id,
+        action_scope: 'topic_selection.advance_single_step',
+        target_source_hash: sha256Text('srun_unmatched'),
+        idempotency_key: 'idem_r30_emap_unrelated',
+        canonical_request: {
+          workflow_run_id: 'v1a_emap:srun_unmatched',
+          expected_target_node_id: 'topic-selection.v1a.build-evidence-map.v1',
+          expected_source_hash: sha256Text('srun_unmatched'),
+          max_steps: 1,
+        },
+        request_hash: sha256Text('req_r30_emap_unrelated'),
+        claim_status: 'claimed',
+        now: '2026-11-26T13:01:00.000Z',
+      });
+      await recWsRepo.createCommandLedger({
+        id: 'pwcmd_r30_emap_exact',
+        operator_run_id: recRun.id,
+        workspace_id: recWs.id,
+        thread_id: recThread.id,
+        action_scope: 'topic_selection.advance_single_step',
+        target_source_hash: sha256Text('srun_exact'),
+        idempotency_key: 'idem_r30_emap_exact',
+        canonical_request: {
+          workflow_run_id: 'v1a_emap:srun_exact',
+          expected_target_node_id: 'topic-selection.v1a.build-evidence-map.v1',
+          expected_source_hash: sha256Text('srun_exact'),
+          max_steps: 1,
+        },
+        request_hash: sha256Text('req_r30_emap_exact'),
+        claim_status: 'claimed',
+        now: '2026-11-26T13:01:00.000Z',
+      });
+      // Seed exact V1aCodexSubmissionClaim@v1 + V1aCodexSubmissionResult@v1 for pwcmd_r30_emap_exact
+      const exactKey = `v1a-codex-submission:${canonicalHash([
+        recWs.id,
+        tcId,
+        'v1a_emap:srun_exact',
+        'topic-selection.v1a.build-evidence-map.v1',
+        'pw_v1a_emap_pwcmd_r30_emap_exact',
+      ])}`;
+      const claimPayload = {
+        schema_version: 'V1aCodexSubmissionClaim@v1',
+        owner: 'owner_r30_exact',
+        request_hash: 'req_hash_r30_exact',
+      };
+      const resultPayload = {
+        schema_version: 'V1aCodexSubmissionResult@v1',
+        owner: 'owner_r30_exact',
+        request_hash: 'req_hash_r30_exact',
+        result: {
+          node_result: {
+            status: 'succeeded',
+            evidence_map_ref: makeRef('evidence_map', exactMapId, 'v2'),
+          },
+        },
+      };
+      await cpService.recordArtifactRef({
+        workspace_id: recWs.id,
+        title_card_id: tcId,
+        workflow_run_id: 'v1a_emap:srun_exact',
+        artifact_kind: 'diagnostic',
+        storage_kind: 'inline',
+        created_by: 'system',
+        stable_key: exactKey,
+        payload: claimPayload,
+        checksum: canonicalHash(claimPayload),
+      });
+      await cpService.recordArtifactRef({
+        workspace_id: recWs.id,
+        title_card_id: tcId,
+        workflow_run_id: 'v1a_emap:srun_exact',
+        artifact_kind: 'diagnostic',
+        storage_kind: 'inline',
+        created_by: 'system',
+        stable_key: `${exactKey}:result`,
+        payload: resultPayload,
+        checksum: canonicalHash(resultPayload),
+      });
+
+      const recApp = buildApp({
+        backgroundWorkEnabled: false,
+        runtimeDir: path.join(root, 'r30-rec-runtime'),
+        paperWorkspaceRepository: recWsRepo,
+        topicSelectionControlPlaneRepository: cpRepo,
+        topicSelectionEvidenceMapRepository: emapRepo,
+        topicSelectionV1cPromotionGateRepository: gateRepo,
+      });
+      try {
+        await getBackendAppControl(recApp).paperWorkspaceService.reconcileOrphanedOnStartup();
+        assert.equal(
+          (await recWsRepo.findCommandLedgerById('pwcmd_r30_gate_real'))?.claim_status,
+          'completed',
+          'Real service promotion gate with generated workflow_run_id must settle matching v1c_promo_<snapId> command',
+        );
+        await recWsRepo.createCommandLedger({
+          id: 'pwcmd_r30_gate_wrong_snap',
+          operator_run_id: recRun.id,
+          workspace_id: recWs.id,
+          thread_id: recThread.id,
+          action_scope: 'topic_selection.advance_single_step',
+          target_source_hash: supportHash,
+          idempotency_key: 'idem_r30_gate_wrong_snap',
+          canonical_request: {
+            workflow_run_id: 'v1c_promo_snap_other',
+            expected_target_node_id: 'topic-selection.v1c.create-promotion-gate-check.v1',
+            expected_source_hash: supportHash,
+            max_steps: 1,
+          },
+          request_hash: sha256Text('req_r30_gate_wrong_snap'),
+          claim_status: 'claimed',
+          now: '2026-11-26T13:01:00.000Z',
+        });
+        await getBackendAppControl(recApp).paperWorkspaceService.reconcileOrphanedOnStartup();
+        assert.equal(
+          (await recWsRepo.findCommandLedgerById('pwcmd_r30_gate_wrong_snap'))?.claim_status,
+          'ambiguous',
+          'Promotion gate from a different snapshot must NOT settle mismatched v1c_promo command',
+        );
+        assert.equal(
+          (await recWsRepo.findCommandLedgerById('pwcmd_r30_emap_unrelated'))?.claim_status,
+          'ambiguous',
+          'EvidenceMap published by another search run must NOT settle unrelated build-evidence-map command',
+        );
+        assert.equal(
+          (await recWsRepo.findCommandLedgerById('pwcmd_r30_emap_exact'))?.claim_status,
+          'completed',
+          'Exact V1aCodexSubmissionResult@v1 receipt must settle matching build-evidence-map command',
+        );
+      } finally {
+        await recApp.close();
+      }
+
+      // 3. R30-P2-1: Crash before enqueueRun/beforeSchedule must NOT leak consumed_provider_calls
+      //    into a 1-call backfill job across recovery.
+      const bfRepo1 = new InMemoryLiteratureRepository();
+      const litCrash = 'lit_r30_crash';
+      await bfRepo1.createLiterature({
+        id: litCrash,
+        title: 'Crash Before Enqueue',
+        abstractText: 'Abs',
+        keyContentDigest: 'Dig',
+        authors: ['Ada'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'crash before enqueue',
+        titleAuthorsYearHash: sha256Text('lit_r30_crash'),
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      for (const sc of ['CITATION_NORMALIZED', 'ABSTRACT_READY', 'FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY', 'CHUNKED'] as const) {
+        await bfRepo1.upsertPipelineStageState({
+          id: `st_r30_${sc}`,
+          literatureId: litCrash,
+          stageCode: sc,
+          status: 'SUCCEEDED',
+          lastRunId: null,
+          detail: {},
+          updatedAt: now,
+        });
+      }
+      await bfRepo1.upsertPipelineArtifact({
+        id: 'art_r30_chunks',
+        literatureId: litCrash,
+        stageCode: 'CHUNKED',
+        artifactType: 'CHUNKS',
+        payload: { chunks: [{ chunk_id: 'c0', index: 0, text: 'hello world' }], chunk_count: 1 },
+        payloadPath: null,
+        checksum: sha256Text('r30-c0'),
+        createdAt: now,
+        updatedAt: now,
+      });
+      let failFirstTrigger = true;
+      const bfFlow1 = {
+        triggerContentProcessingRun: async (
+          litId: string,
+          _stages: unknown,
+          _source: unknown,
+          opts?: { beforeSchedule?: (run: { run_id: string }) => Promise<void> },
+        ) => {
+          if (failFirstTrigger) {
+            failFirstTrigger = false;
+            throw new Error('SIMULATED_CRASH_BEFORE_ENQUEUE');
+          }
+          const runDto = {
+            run_id: `run_r30_ok_${litId}`,
+            literature_id: litId,
+            trigger_source: 'BACKFILL' as const,
+            status: 'SUCCESS' as const,
+            requested_stages: ['EMBEDDED' as const],
+            error_code: null,
+            error_message: null,
+            created_at: now,
+            started_at: now,
+            finished_at: now,
+            updated_at: now,
+          };
+          await bfRepo1.createPipelineRun({
+            id: runDto.run_id,
+            literatureId: litId,
+            triggerSource: 'BACKFILL',
+            status: 'SUCCESS',
+            requestedStages: ['EMBEDDED'],
+            errorCode: null,
+            errorMessage: null,
+            createdAt: now,
+            startedAt: now,
+            finishedAt: now,
+            updatedAt: now,
+          });
+          await opts?.beforeSchedule?.(runDto);
+          return runDto;
+        },
+        findFirstUnusablePrerequisiteStage: async () => null,
+      } as unknown as LiteratureFlowService;
+      const bfSvc1 = new LiteratureBackfillService(bfRepo1, bfFlow1, { pollIntervalMs: 5 });
+      const jobCrashId = 'job_r30_crash1';
+      await bfRepo1.createContentProcessingBatchJob(
+        {
+          id: jobCrashId,
+          targetStage: 'EMBEDDED',
+          status: 'RUNNING',
+          workset: { literature_ids: [litCrash] },
+          options: { max_parallel_literature_runs: 1, provider_call_budget: 1, continue_on_error: true },
+          dryRunEstimate: { estimated_provider_calls: { extraction_calls: 0, embedding_calls: 1 } },
+          totals: { total: 1, queued: 1, running: 0, succeeded: 0, failed: 0, blocked: 0, canceled: 0 },
+          startedAt: now,
+          pausedAt: null,
+          canceledAt: null,
+          finishedAt: null,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        [
+          {
+            id: 'item_r30_crash',
+            jobId: jobCrashId,
+            literatureId: litCrash,
+            status: 'QUEUED',
+            requestedStages: ['EMBEDDED'],
+            nextStageIndex: 0,
+            attemptCount: 0,
+            pipelineRunId: null,
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            retryable: true,
+            checkpoint: {},
+            startedAt: null,
+            finishedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      );
+      await (bfSvc1 as unknown as { processJob: (id: string) => Promise<void> }).processJob(jobCrashId);
+      const afterCrashItem = (await bfRepo1.listContentProcessingBatchItemsByJobId(jobCrashId))[0]!;
+      assert.equal(
+        Number(afterCrashItem.checkpoint?.consumed_provider_calls ?? 0),
+        0,
+        'Crash before enqueue/beforeSchedule must leave consumed_provider_calls at 0',
+      );
+      // Simulate restart recovery: item requeued and job resumes with full 1-call budget intact
+      await bfRepo1.updateContentProcessingBatchJob(jobCrashId, {
+        status: 'RUNNING',
+        finishedAt: null,
+        errorCode: null,
+        errorMessage: null,
+        updatedAt: now,
+      });
+      await bfRepo1.updateContentProcessingBatchItem(afterCrashItem.id, {
+        status: 'RUNNING',
+        errorCode: null,
+        errorMessage: null,
+        finishedAt: null,
+        updatedAt: now,
+      });
+      await (bfSvc1 as unknown as { processJob: (id: string) => Promise<void> }).processJob(jobCrashId);
+      const afterRestartJob = await bfRepo1.findContentProcessingBatchJobById(jobCrashId);
+      const afterRestartItem = (await bfRepo1.listContentProcessingBatchItemsByJobId(jobCrashId))[0]!;
+      assert.equal(afterRestartJob?.status, 'SUCCEEDED', '1-call job must succeed after restart instead of pausing on leaked reservation');
+      assert.equal(afterRestartItem.status, 'SUCCEEDED');
+      assert.equal(afterRestartItem.checkpoint?.consumed_provider_calls, 1);
+
+      // 4. R30-P2-2: Backfill pins preferredKeyContentMethod into the dispatched run so flipping
+      //    global settings from codex_curated to llm_gateway while waiting cannot invoke paid LLM.
+      const bfRepo2 = new InMemoryLiteratureRepository();
+      const litPin = 'lit_r30_pin';
+      const litPinRecord = await bfRepo2.createLiterature({
+        id: litPin,
+        title: 'Pinned Extraction Method Paper',
+        abstractText: 'Abstract text',
+        keyContentDigest: '',
+        authors: ['Ada'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'pinned extraction method paper',
+        titleAuthorsYearHash: sha256Text('lit_r30_pin'),
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await new LiteratureAbstractReadinessService(bfRepo2).resolveAndPersist(litPinRecord, []);
+      await bfRepo2.upsertPipelineState({
+        id: 'ps_r30_pin',
+        literatureId: litPin,
+        citationComplete: true,
+        abstractReady: true,
+        keyContentReady: false,
+        dedupStatus: 'unique',
+        updatedAt: now,
+      });
+      for (const sc of ['CITATION_NORMALIZED', 'ABSTRACT_READY', 'FULLTEXT_PREPROCESSED'] as const) {
+        await bfRepo2.upsertPipelineStageState({
+          id: `st_pin_${sc}`,
+          literatureId: litPin,
+          stageCode: sc,
+          status: 'SUCCEEDED',
+          lastRunId: null,
+          detail: {},
+          updatedAt: now,
+        });
+      }
+      await bfRepo2.upsertPipelineArtifact({
+        id: 'art_pin_pre',
+        literatureId: litPin,
+        stageCode: 'FULLTEXT_PREPROCESSED',
+        artifactType: 'PREPROCESSED_TEXT',
+        payload: { normalized_text_checksum: 'norm_pin_1', publication_revision_id: 'rev_pin_1' },
+        payloadPath: null,
+        checksum: 'norm_pin_1',
+        createdAt: now,
+        updatedAt: now,
+      });
+      let livePreferredMethod: 'codex_curated' | 'llm_gateway' = 'codex_curated';
+      let llmExtractCalls = 0;
+      const settingsStub = {
+        resolvePreferredKeyContentMethod: async () => livePreferredMethod,
+        resolveExtractionConfig: async () => {
+          llmExtractCalls += 1;
+          return null;
+        },
+      };
+      const flowSvc2 = new LiteratureFlowService(bfRepo2, settingsStub as never);
+      (
+        flowSvc2 as unknown as {
+          isStageUsable: () => Promise<boolean>;
+          findFirstUnusablePrerequisiteStage: () => Promise<null>;
+        }
+      ).isStageUsable = async () => true;
+      (
+        flowSvc2 as unknown as {
+          findFirstUnusablePrerequisiteStage: () => Promise<null>;
+        }
+      ).findFirstUnusablePrerequisiteStage = async () => null;
+      const origTrigger = flowSvc2.triggerContentProcessingRun.bind(flowSvc2);
+      flowSvc2.triggerContentProcessingRun = async (litId, stages, source, opts) => {
+        // Flip global setting to llm_gateway right inside beforeSchedule (after 0-call reservation,
+        // before PipelineOrchestrator runs KEY_CONTENT_READY)
+        return origTrigger(litId, stages, source, {
+          ...opts,
+          beforeSchedule: async (admittedRun) => {
+            await opts?.beforeSchedule?.(admittedRun);
+            livePreferredMethod = 'llm_gateway';
+          },
+        });
+      };
+      const bfSvc2 = new LiteratureBackfillService(bfRepo2, flowSvc2, {
+        pollIntervalMs: 5,
+        resolvePreferredKeyContentMethod: async () => livePreferredMethod,
+      });
+      const jobPinId = 'job_r30_pin';
+      await bfRepo2.createContentProcessingBatchJob(
+        {
+          id: jobPinId,
+          targetStage: 'KEY_CONTENT_READY',
+          status: 'RUNNING',
+          workset: { literature_ids: [litPin] },
+          options: { max_parallel_literature_runs: 1, provider_call_budget: 0, continue_on_error: true },
+          dryRunEstimate: { estimated_provider_calls: { extraction_calls: 0, embedding_calls: 0 } },
+          totals: { total: 1, queued: 1, running: 0, succeeded: 0, failed: 0, blocked: 0, canceled: 0 },
+          startedAt: now,
+          pausedAt: null,
+          canceledAt: null,
+          finishedAt: null,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        [
+          {
+            id: 'item_r30_pin',
+            jobId: jobPinId,
+            literatureId: litPin,
+            status: 'QUEUED',
+            requestedStages: ['KEY_CONTENT_READY'],
+            nextStageIndex: 0,
+            attemptCount: 0,
+            pipelineRunId: null,
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            retryable: true,
+            checkpoint: {},
+            startedAt: null,
+            finishedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      );
+      await (bfSvc2 as unknown as { processJob: (id: string) => Promise<void> }).processJob(jobPinId);
+      const pinItemAfter = (await bfRepo2.listContentProcessingBatchItemsByJobId(jobPinId))[0]!;
+      assert.equal(llmExtractCalls, 0, 'Pinned codex_curated run must NEVER invoke llm_gateway extraction even if global setting flips');
+      assert.equal(pinItemAfter.blockerCode, 'KEY_CONTENT_CURATION_REQUIRED');
+
+      // 5. R30-P2-3: Shared data root & N7 journal path expand ~/... and anchor relative paths
+      //    independently of process.cwd().
+      const fakeHome = path.join(root, 'fake-home');
+      const fakeRepo = path.join(root, 'fake-repo');
+      const expandedEnv = resolveLocalDataRoot({
+        env: { PAPER_ENGINEER_LOCAL_DATA_ROOT: '~/mr-review-data' },
+        homeDir: fakeHome,
+        repoRoot: fakeRepo,
+      });
+      assert.equal(expandedEnv, path.resolve(fakeHome, 'mr-review-data'));
+      const anchoredRel = resolveLocalDataRoot({
+        env: { PAPER_ENGINEER_LOCAL_DATA_ROOT: './local-data' },
+        homeDir: fakeHome,
+        repoRoot: fakeRepo,
+      });
+      assert.equal(anchoredRel, path.resolve(fakeRepo, 'local-data'));
+      const expandedJournal = resolveConfiguredN7JournalPath({
+        env: { N7_MANAGED_ACCESS_JOURNAL: '~/n7-journal.json' },
+        homeDir: fakeHome,
+        repoRoot: fakeRepo,
+      });
+      assert.equal(expandedJournal, path.resolve(fakeHome, 'n7-journal.json'));
+
+      // 6. R30-P2-4: Readable .pdf registered with generic application/octet-stream MIME type
+      //    must still fail PDF magic-byte validation BEFORE advancing registrationSeq.
+      const pdfApp = buildApp({
+        backgroundWorkEnabled: false,
+        runtimeDir: path.join(root, 'r30-pdf-runtime'),
+        loopbackSecurityGuardEnabled: false,
+      });
+      try {
+        const impRes = await pdfApp.inject({
+          method: 'POST',
+          url: '/literature/collections/import',
+          payload: {
+            items: [
+              {
+                provider: 'arxiv',
+                external_id: '2602.30001',
+                title: 'PDF Extension Octet-Stream Test',
+                authors: ['Ada'],
+                year: 2026,
+                source_url: 'https://arxiv.org/abs/2602.30001',
+                rights_class: 'OA',
+              },
+            ],
+            skip_auto_advance: true,
+          },
+        });
+        assert.equal(impRes.statusCode, 200);
+        const litId = impRes.json().results[0].literature_id as string;
+
+        const validPdf = path.join(root, 'r30-valid.pdf');
+        const badExtPdf = path.join(root, 'r30-mislabeled.pdf');
+        await fs.writeFile(validPdf, Buffer.from('%PDF-1.7\n1 0 obj\n<<>>\nendobj\n', 'utf8'));
+        await fs.writeFile(badExtPdf, 'not actually a pdf', 'utf8');
+
+        const okRes = await pdfApp.inject({
+          method: 'POST',
+          url: `/literature/${encodeURIComponent(litId)}/content-assets`,
+          payload: {
+            asset_kind: 'raw_fulltext',
+            source_kind: 'local_path',
+            local_path: validPdf,
+            mime_type: 'application/pdf',
+            rights_class: 'OA',
+          },
+        });
+        assert.equal(okRes.statusCode, 200);
+        const validAssetId = okRes.json().item.asset_id as string;
+
+        const badRes = await pdfApp.inject({
+          method: 'POST',
+          url: `/literature/${encodeURIComponent(litId)}/content-assets`,
+          payload: {
+            asset_kind: 'raw_fulltext',
+            source_kind: 'local_path',
+            local_path: badExtPdf,
+            mime_type: 'application/octet-stream',
+            rights_class: 'OA',
+          },
+        });
+        assert.equal(badRes.statusCode, 400);
+        assert.equal(badRes.json().error.code, 'INVALID_PAYLOAD');
+        assert.equal(badRes.json().error.details?.reason_code, 'INVALID_PDF_CONTENT');
+
+        const listRes = await pdfApp.inject({
+          method: 'GET',
+          url: `/literature/${encodeURIComponent(litId)}/content-assets`,
+        });
+        assert.equal(listRes.statusCode, 200);
+        const items = listRes.json().items as Array<{ asset_id: string }>;
         assert.equal(items.length, 1);
         assert.equal(items[0]?.asset_id, validAssetId);
       } finally {

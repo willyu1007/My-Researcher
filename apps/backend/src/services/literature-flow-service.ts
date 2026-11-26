@@ -48,7 +48,12 @@ import { LiteratureCitationNormalizationService } from './literature-citation-no
 import type { BackendLlmGateway } from './llm-gateway.js';
 import { LiteratureEvidenceActivationService } from './literature-evidence-activation-service.js';
 import { OverviewStatusResolver, type OverviewStatusResolverInput } from './overview-status-resolver.js';
-import { PipelineOrchestrator, type StageExecutionContext, type StageExecutionResult } from './pipeline-orchestrator.js';
+import {
+  PipelineOrchestrator,
+  type KeyContentDispatchGuard,
+  type StageExecutionContext,
+  type StageExecutionResult,
+} from './pipeline-orchestrator.js';
 
 const PIPELINE_STAGE_CODES: LiteratureContentProcessingStageCode[] = [
   'CITATION_NORMALIZED',
@@ -218,6 +223,8 @@ export class LiteratureFlowService {
         expectedChunkChecksum: string | null;
         maxEmbeddingBatches: number;
       };
+      keyContentDispatchGuard?: KeyContentDispatchGuard;
+      beforeSchedule?: (run: LiteratureContentProcessingRunDTO) => Promise<void>;
     },
   ): Promise<LiteratureContentProcessingRunDTO> {
     await this.ensurePipelineScaffold(literatureId);
@@ -245,6 +252,15 @@ export class LiteratureFlowService {
       requestedStages: stages,
       ...(options?.embeddingDispatchGuard
         ? { embeddingDispatchGuard: options.embeddingDispatchGuard }
+        : {}),
+      ...(options?.keyContentDispatchGuard
+        ? { keyContentDispatchGuard: options.keyContentDispatchGuard }
+        : {}),
+      ...(options?.beforeSchedule
+        ? {
+            beforeSchedule: async (admittedRun) =>
+              options.beforeSchedule!(this.toPipelineRunDTO(admittedRun)),
+          }
         : {}),
     });
     return this.toPipelineRunDTO(run);
@@ -1411,7 +1427,11 @@ export class LiteratureFlowService {
       if (!preprocessedChecksum) {
         return this.blockedResult(context.stageCode, 'PREREQUISITE_NOT_READY', 'FULLTEXT_PREPROCESSED checksum is required first.');
       }
-      const preferredMethod = await this.resolvePreferredKeyContentMethod();
+      // R30-P2-2: Honor a backfill-pinned extraction method and provider-call cap so global
+      // settings changes while a stage is queued cannot trigger unbudgeted llm_gateway calls.
+      const preferredMethod =
+        context.keyContentDispatchGuard?.pinnedMethod
+        ?? (await this.resolvePreferredKeyContentMethod());
       if (preferredMethod !== 'llm_gateway') {
         const curatedResult = await this.reuseCuratedKeyContentIfCurrent(
           context.literatureId,
@@ -1434,7 +1454,12 @@ export class LiteratureFlowService {
           }],
         );
       }
-      const digestResult = await this.artifactRuntime.ensureKeyContentReady(literature);
+      const digestResult = await this.artifactRuntime.ensureKeyContentReady(
+        literature,
+        context.keyContentDispatchGuard?.maxProviderCalls !== undefined
+          ? { maxProviderCalls: context.keyContentDispatchGuard.maxProviderCalls }
+          : undefined,
+      );
       if (!digestResult.keyContentReady) {
         return this.blockedResult(
           context.stageCode,

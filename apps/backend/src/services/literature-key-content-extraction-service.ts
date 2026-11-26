@@ -129,7 +129,10 @@ export class LiteratureKeyContentExtractionService {
     return prompt;
   }
 
-  async extract(literature: LiteratureRecord): Promise<KeyContentExtractionResult> {
+  async extract(
+    literature: LiteratureRecord,
+    options?: { maxProviderCalls?: number },
+  ): Promise<KeyContentExtractionResult> {
     const config = await this.settingsService?.resolveExtractionConfig();
     if (!config) {
       return {
@@ -157,6 +160,26 @@ export class LiteratureKeyContentExtractionService {
         reasonCode: 'KEY_CONTENT_SOURCE_MISSING',
         reasonMessage: 'Fulltext sections do not contain extractable paragraph text.',
         diagnostics: [{ code: 'KEY_CONTENT_SOURCE_MISSING', severity: 'blocker' }],
+      };
+    }
+
+    const requiredProviderCalls = units.length + 1;
+    if (
+      options?.maxProviderCalls !== undefined
+      && requiredProviderCalls > options.maxProviderCalls
+    ) {
+      return {
+        ready: false,
+        reasonCode: 'PROVIDER_CALL_BUDGET_EXCEEDED',
+        reasonMessage: `KEY_CONTENT_READY requires ${requiredProviderCalls} provider call(s), exceeding the reserved backfill cap (${options.maxProviderCalls}).`,
+        diagnostics: [
+          {
+            code: 'PROVIDER_CALL_BUDGET_EXCEEDED',
+            severity: 'blocker',
+            required_provider_calls: requiredProviderCalls,
+            max_provider_calls: options.maxProviderCalls,
+          },
+        ],
       };
     }
 

@@ -8385,7 +8385,7 @@ paths:
     post:
       tags: [paper-workspaces]
       summary: Start an operator turn on a conversation thread
-      description: With valid `x-desktop-privileged-token`, runs on `desktop_privileged` channel with requested autonomy mode. Without the token from loopback browser fallback, unconditionally clamps autonomy to `discuss_only` (`originChannel = browser_fallback`). Supplying an invalid/stale token returns `403 INVALID_PRIVILEGED_TOKEN`.
+      description: With valid `x-desktop-privileged-token`, runs on `desktop_privileged` channel with requested autonomy mode. Without the token from loopback browser fallback, unconditionally clamps autonomy to `discuss_only` (`originChannel = browser_fallback`). Supplying an invalid/stale token returns `403 INVALID_DESKTOP_PAIRING_TOKEN`.
       parameters:
         - name: id
           in: path

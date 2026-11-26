@@ -21,7 +21,11 @@ import type {
   LiteratureRepository,
 } from '../../repositories/literature-repository.js';
 import type { LiteratureContentProcessingSettingsService } from '../literature-content-processing-settings-service.js';
-import { sha256Text, splitEmbeddingInputBatches } from '../literature-content-processing-utils.js';
+import {
+  isPdfContentAsset,
+  sha256Text,
+  splitEmbeddingInputBatches,
+} from '../literature-content-processing-utils.js';
 import { LiteratureKeyContentExtractionService } from '../literature-key-content-extraction-service.js';
 import { configuredLiteratureEmbeddingProfile } from '../literature-llm-config.js';
 import { BackendLlmGateway, type LlmCallTelemetry } from '../llm-gateway.js';
@@ -185,7 +189,10 @@ export class LiteratureFlowArtifactRuntime {
     this.grobidParser = new LiteratureGrobidFulltextParser(options.settingsService, repository);
   }
 
-  async ensureKeyContentReady(literature: LiteratureRecord): Promise<{
+  async ensureKeyContentReady(
+    literature: LiteratureRecord,
+    options?: { maxProviderCalls?: number },
+  ): Promise<{
     keyContentReady: true;
     readinessStatus: 'READY' | 'PARTIAL_READY';
     artifactId: string;
@@ -202,7 +209,7 @@ export class LiteratureFlowArtifactRuntime {
     generated: false;
     source: null;
   }> {
-    const extraction = await this.keyContentExtractionService.extract(literature);
+    const extraction = await this.keyContentExtractionService.extract(literature, options);
     if (!extraction.ready) {
       await this.options.refreshPipelineState(literature.id);
       return {
@@ -1621,9 +1628,7 @@ export class LiteratureFlowArtifactRuntime {
   }
 
   private isPdfAsset(mimeType: string, localPath: string): boolean {
-    const lowerMime = mimeType.toLowerCase();
-    const extension = path.extname(localPath).toLowerCase();
-    return lowerMime === 'application/pdf' || extension === '.pdf';
+    return isPdfContentAsset(mimeType, localPath);
   }
 
   private isPlainTextAsset(mimeType: string, localPath: string): boolean {

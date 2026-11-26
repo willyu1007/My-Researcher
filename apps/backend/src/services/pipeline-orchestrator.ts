@@ -27,12 +27,18 @@ export type EmbeddingDispatchGuard = {
   maxEmbeddingBatches: number;
 };
 
+export type KeyContentDispatchGuard = {
+  pinnedMethod: 'llm_gateway' | 'codex_curated' | 'manual_curated';
+  maxProviderCalls?: number;
+};
+
 type StageExecutionContext = {
   literatureId: string;
   runId: string;
   stageCode: LiteraturePipelineStageCode;
   requestedStages: LiteraturePipelineStageCode[];
   embeddingDispatchGuard?: EmbeddingDispatchGuard;
+  keyContentDispatchGuard?: KeyContentDispatchGuard;
 };
 
 type PipelineOrchestratorCallbacks = {
@@ -52,6 +58,7 @@ const ORPHANED_RUN_STALE_MS = 15 * 60_000;
 export class PipelineOrchestrator {
   private readonly runJobs = new Map<string, Promise<void>>();
   private readonly runEmbeddingGuards = new Map<string, EmbeddingDispatchGuard>();
+  private readonly runKeyContentGuards = new Map<string, KeyContentDispatchGuard>();
 
   constructor(
     private readonly repository: LiteratureRepository,
@@ -79,6 +86,8 @@ export class PipelineOrchestrator {
     triggerSource: LiteraturePipelineTriggerSource;
     requestedStages: LiteraturePipelineStageCode[];
     embeddingDispatchGuard?: EmbeddingDispatchGuard;
+    keyContentDispatchGuard?: KeyContentDispatchGuard;
+    beforeSchedule?: (run: LiteraturePipelineRunRecord) => Promise<void>;
   }): Promise<LiteraturePipelineRunRecord> {
     const now = new Date().toISOString();
     const staleBeforeIso = new Date(Date.now() - ORPHANED_RUN_STALE_MS).toISOString();
@@ -118,8 +127,20 @@ export class PipelineOrchestrator {
       });
     }
 
+    if (input.beforeSchedule) {
+      try {
+        await input.beforeSchedule(admission.run);
+      } catch (error) {
+        await this.repository.closePipelineRunAsOrphaned(admission.run.id, new Date().toISOString()).catch(() => {});
+        throw error;
+      }
+    }
+
     if (input.embeddingDispatchGuard) {
       this.runEmbeddingGuards.set(admission.run.id, input.embeddingDispatchGuard);
+    }
+    if (input.keyContentDispatchGuard) {
+      this.runKeyContentGuards.set(admission.run.id, input.keyContentDispatchGuard);
     }
     this.scheduleRun(admission.run.id);
     return admission.run;
@@ -137,6 +158,7 @@ export class PipelineOrchestrator {
       .finally(() => {
         this.runJobs.delete(runId);
         this.runEmbeddingGuards.delete(runId);
+        this.runKeyContentGuards.delete(runId);
       });
 
     this.runJobs.set(runId, task);
@@ -223,6 +245,7 @@ export class PipelineOrchestrator {
           stageCode,
           requestedStages: running.requestedStages,
           embeddingDispatchGuard: this.runEmbeddingGuards.get(running.id),
+          keyContentDispatchGuard: this.runKeyContentGuards.get(running.id),
         });
       } catch (error) {
         result = {

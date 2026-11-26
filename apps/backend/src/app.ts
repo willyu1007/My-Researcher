@@ -482,6 +482,8 @@ export type BuildAppOptions = {
   topicSelectionCodexCli?: ReturnType<typeof createTopicSelectionCodexCliRunnerFromEnv>;
   topicSelectionV1aLlmGateway?: Pick<BackendLlmGateway, 'createStructuredOutput'>;
   topicSelectionV1cPromotionGateLlmGateway?: Pick<BackendLlmGateway, 'createStructuredOutput'>;
+  topicSelectionControlPlaneRepository?: ReturnType<typeof createTopicSelectionControlPlaneRepository>;
+  topicSelectionEvidenceMapRepository?: ReturnType<typeof createTopicSelectionEvidenceMapRepository>;
   topicSelectionV1cPromotionGateRepository?: ReturnType<typeof createTopicSelectionV1cPromotionGateRepository>;
   paperImplementationTraceIntegrityDebateLlmGateway?: Pick<BackendLlmGateway, 'createStructuredOutput'>;
   paperImplementationP1RuntimeReviewLlmGateway?: Pick<BackendLlmGateway, 'createStructuredOutput'>;
@@ -774,7 +776,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       storeConfig.experimentFoundationStrategy,
       experimentFoundationExecutionAuthorizationV2Repository,
     );
-  const topicSelectionControlPlaneRepository = createTopicSelectionControlPlaneRepository(storeConfig.titleCardStrategy);
+  const topicSelectionControlPlaneRepository = options.topicSelectionControlPlaneRepository
+    ?? createTopicSelectionControlPlaneRepository(storeConfig.titleCardStrategy);
   const topicSelectionResearchCheckpointRepository = createTopicSelectionResearchCheckpointRepository(
     storeConfig.titleCardStrategy,
   );
@@ -783,7 +786,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   );
   const topicSelectionResourceSamplingRepository = createTopicSelectionResourceSamplingRepository(storeConfig.titleCardStrategy);
   const topicSelectionSearchResourceRepository = createTopicSelectionSearchResourceRepository(storeConfig.titleCardStrategy);
-  const topicSelectionEvidenceMapRepository = createTopicSelectionEvidenceMapRepository(storeConfig.titleCardStrategy);
+  const topicSelectionEvidenceMapRepository = options.topicSelectionEvidenceMapRepository
+    ?? createTopicSelectionEvidenceMapRepository(storeConfig.titleCardStrategy);
   const topicSelectionNeedValidationRepository = createTopicSelectionNeedValidationRepository(storeConfig.titleCardStrategy);
   const topicSelectionRecheckRiskMemoryRepository = createTopicSelectionRecheckRiskMemoryRepository(storeConfig.titleCardStrategy);
   const topicSelectionOfflineEvaluationReplayRepository = createTopicSelectionOfflineEvaluationReplayRepository(
@@ -2613,15 +2617,110 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
               };
             }
           } else if (targetNodeId === 'topic-selection.v1a.build-evidence-map.v1') {
-            const maps = await topicSelectionEvidenceMapRepository
-              .listEvidenceMapsByTitleCardId(titleCardId)
-              .catch(() => []);
-            const hit = maps.find((m) => isAtOrAfterCmd(m.created_at));
-            if (hit) {
-              return {
-                claim_status: 'completed',
-                receipt_ref: { verified_from: 'v1a_evidence_map', evidence_map_id: hit.evidence_map_id },
-              };
+            // R30-P1-2: Require an exact harness completion receipt bound to this command's
+            // workflow_run_id and node_attempt_id (never settle using an unrelated EvidenceMap
+            // published by another search run on the same TitleCard).
+            const expectedAttemptId = `pw_v1a_emap_${cmd.id}`;
+            const submissionKey = `v1a-codex-submission:${canonicalHash([
+              cmd.workspace_id ?? null,
+              titleCardId,
+              workflowRunId,
+              targetNodeId,
+              expectedAttemptId,
+            ])}`;
+            const [claimArt, receiptArt] = await Promise.all([
+              topicSelectionControlPlaneService
+                .getArtifactRefByStableKey(submissionKey)
+                .catch(() => null),
+              topicSelectionControlPlaneService
+                .getArtifactRefByStableKey(`${submissionKey}:result`)
+                .catch(() => null),
+            ]);
+            let verifiedEvidenceMapId: string | null = null;
+            let verifiedFrom: 'v1a_evidence_map_submission_receipt' | 'v1a_evidence_map_trace' =
+              'v1a_evidence_map_submission_receipt';
+            if (
+              claimArt
+              && receiptArt
+              && claimArt.payload
+              && receiptArt.payload
+              && claimArt.checksum === canonicalHash(claimArt.payload)
+              && receiptArt.checksum === canonicalHash(receiptArt.payload)
+              && claimArt.payload.schema_version === 'V1aCodexSubmissionClaim@v1'
+              && receiptArt.payload.schema_version === 'V1aCodexSubmissionResult@v1'
+              && receiptArt.payload.owner === claimArt.payload.owner
+              && receiptArt.payload.request_hash === claimArt.payload.request_hash
+            ) {
+              const resultObj =
+                receiptArt.payload.result && typeof receiptArt.payload.result === 'object'
+                  ? (receiptArt.payload.result as Record<string, unknown>)
+                  : null;
+              const nodeResult =
+                resultObj?.node_result && typeof resultObj.node_result === 'object'
+                  ? (resultObj.node_result as Record<string, unknown>)
+                  : null;
+              const mapRef =
+                nodeResult?.evidence_map_ref && typeof nodeResult.evidence_map_ref === 'object'
+                  ? (nodeResult.evidence_map_ref as Record<string, unknown>)
+                  : null;
+              if (
+                nodeResult?.status === 'succeeded'
+                && typeof mapRef?.ref_id === 'string'
+                && mapRef.ref_id.trim().length > 0
+              ) {
+                verifiedEvidenceMapId = mapRef.ref_id.trim();
+              }
+            }
+            if (!verifiedEvidenceMapId) {
+              // Secondary exact check: if the harness persisted its own node trace for this exact
+              // attempt before the outer submission wrapper recorded :result, verify trace lineage.
+              const runArtifacts = await topicSelectionControlPlaneService
+                .listArtifactRefsByWorkflowRunId(workflowRunId)
+                .catch(() => []);
+              const traceHit = runArtifacts.find((art) => {
+                if (art.artifact_kind !== 'trace' || !art.payload || typeof art.payload !== 'object') {
+                  return false;
+                }
+                const payload = art.payload as Record<string, unknown>;
+                const nodeResult =
+                  payload.node_result && typeof payload.node_result === 'object'
+                    ? (payload.node_result as Record<string, unknown>)
+                    : null;
+                const mapRef =
+                  nodeResult?.evidence_map_ref && typeof nodeResult.evidence_map_ref === 'object'
+                    ? (nodeResult.evidence_map_ref as Record<string, unknown>)
+                    : null;
+                return (
+                  payload.node_id === targetNodeId
+                  && payload.workflow_run_id === workflowRunId
+                  && payload.node_attempt_id === expectedAttemptId
+                  && payload.node_status === 'succeeded'
+                  && typeof mapRef?.ref_id === 'string'
+                  && mapRef.ref_id.trim().length > 0
+                );
+              });
+              if (traceHit?.payload && typeof traceHit.payload === 'object') {
+                const nodeResult = (traceHit.payload as Record<string, unknown>).node_result as Record<string, unknown>;
+                const mapRef = nodeResult.evidence_map_ref as Record<string, unknown>;
+                verifiedEvidenceMapId = String(mapRef.ref_id).trim();
+                verifiedFrom = 'v1a_evidence_map_trace';
+              }
+            }
+            if (verifiedEvidenceMapId) {
+              const maps = await topicSelectionEvidenceMapRepository
+                .listEvidenceMapsByTitleCardId(titleCardId)
+                .catch(() => []);
+              const hit = maps.find((m) => m.evidence_map_id === verifiedEvidenceMapId);
+              if (hit) {
+                return {
+                  claim_status: 'completed',
+                  receipt_ref: {
+                    verified_from: verifiedFrom,
+                    evidence_map_id: hit.evidence_map_id,
+                    node_attempt_id: expectedAttemptId,
+                  },
+                };
+              }
             }
           } else if (targetNodeId === 'topic-selection.v1a.assess-evidence-strength.v1') {
             const explicitMapId = workflowRunId.startsWith('v1a_strength:')
@@ -2793,9 +2892,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
             targetNodeId === 'topic-selection.v1c.create-promotion-gate-check.v1'
             || targetNodeId === 'topic-selection.v1c.run-promotion-gate-check.v1'
           ) {
-            // R29-P1-2: Match recovered promotion gate checks strictly to the claimed command's
-            // frozen promotion_decision_support hash and workflow_run_id (never settle by timestamp
-            // alone when another native run created a different gate on the same TitleCard).
+            // R29-P1-2 & R30-P1-1: Match recovered promotion gate checks strictly to the claimed
+            // command's frozen promotion_decision_support hash AND snapshot lineage. Note that
+            // createPromotionGateCheckFromSupport generates its own internal gate workflow_run_id
+            // while the workspace command records workflowRunId = `v1c_promo_${snapshotId}`, so
+            // v1c_promo_* commands match on `promotion_input_snapshot_id` rather than comparing
+            // against the gate's internal generated workflow_run_id.
             const gates = await topicSelectionV1cPromotionGateRepository
               .listGateChecksByTitleCardId(titleCardId)
               .catch(() => []);
@@ -2812,15 +2914,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
                 cmd.target_source_hash && expectedSupportHash === cmd.target_source_hash,
               );
               if (!supportMatches) return false;
-              if (g.workflow_run_id && workflowRunId && g.workflow_run_id !== workflowRunId) {
-                return false;
+              if (workflowRunId.startsWith('v1c_promo_')) {
+                return workflowRunId === `v1c_promo_${g.promotion_input_snapshot_id}`;
               }
-              if (
-                workflowRunId
-                && !g.workflow_run_id
-                && workflowRunId !== `v1c_promo_${g.promotion_input_snapshot_id}`
-              ) {
-                return false;
+              if (workflowRunId && g.workflow_run_id) {
+                return g.workflow_run_id === workflowRunId;
               }
               return true;
             });

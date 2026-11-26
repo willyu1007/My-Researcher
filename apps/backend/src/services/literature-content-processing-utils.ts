@@ -1,4 +1,11 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
+
+export function isPdfContentAsset(mimeType: string, localPath: string): boolean {
+  const lowerMime = mimeType.trim().toLowerCase();
+  const extension = path.extname(localPath).toLowerCase();
+  return lowerMime === 'application/pdf' || extension === '.pdf';
+}
 
 export function sha256Text(value: string): string {
   return crypto.createHash('sha256').update(value).digest('hex');

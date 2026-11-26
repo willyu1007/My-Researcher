@@ -1150,11 +1150,11 @@ export class LiteratureBackfillService {
           ? ['ABSTRACT_READY', 'FULLTEXT_PREPROCESSED']
           : [stage];
       const limiterStage = dispatchStages[dispatchStages.length - 1]!;
-      // R21-P2-2, R22-P1-1 & R24-P2-4: Acquire the stage limiter FIRST, then atomically inspect
-      // the live CHUNKS artifact, check remaining provider_call_budget, reserve consumed calls
-      // under withJobBudgetLock, and forward the pinned embeddingDispatchGuard so concurrent
-      // rechunking between admission and EMBEDDED execution can never exceed the reserved cap.
-      const preferredKeyContentMethod = await this.resolvePreferredKeyContentMethod();
+      // R21-P2-2, R22-P1-1, R24-P2-4, R30-P2-1 & R30-P2-2: Acquire the stage limiter FIRST, then
+      // under withJobBudgetLock resolve live extraction method & embedding batch plan, verify
+      // remaining provider_call_budget, and persist the call reservation TOGETHER with the admitted
+      // pipelineRunId & stage cursor inside beforeSchedule (before PipelineOrchestrator schedules
+      // the worker), pinning both embeddingDispatchGuard and keyContentDispatchGuard to the run.
       const dispatchOutcome = await runWithStageLimiter(limiterStage, async (): Promise<
         | { action: 'return' }
         | {
@@ -1164,21 +1164,7 @@ export class LiteratureBackfillService {
             reservedProviderCalls: number;
           }
       > => {
-        let embeddingDispatchGuard:
-          | { expectedChunkChecksum: string | null; maxEmbeddingBatches: number }
-          | undefined;
-        let dispatchProviderCalls = 0;
-        let reservedItem = currentItem;
-
-        const budgetOutcome = await this.withJobBudgetLock(job.id, async (): Promise<
-          | { action: 'return' }
-          | {
-              action: 'continue';
-              updatedItem: LiteratureContentProcessingBatchItemRecord;
-              reservedCalls: number;
-              guard?: { expectedChunkChecksum: string | null; maxEmbeddingBatches: number };
-            }
-        > => {
+        return this.withJobBudgetLock(job.id, async () => {
           const latestJob = await this.requireJob(job.id);
           if (latestJob.status === 'PAUSED') {
             await this.repository.updateContentProcessingBatchItem(currentItem.id, {
@@ -1186,7 +1172,7 @@ export class LiteratureBackfillService {
               nextStageIndex: index,
               updatedAt: new Date().toISOString(),
             });
-            return { action: 'return' };
+            return { action: 'return' as const };
           }
           if (latestJob.status === 'CANCELING' || latestJob.status === 'CANCELED') {
             const canceledAt = new Date().toISOString();
@@ -1199,22 +1185,27 @@ export class LiteratureBackfillService {
               finishedAt: canceledAt,
               updatedAt: canceledAt,
             });
-            return { action: 'return' };
+            return { action: 'return' as const };
           }
 
-          let stageCalls = 0;
+          const preferredKeyContentMethod = await this.resolvePreferredKeyContentMethod();
+          let keyContentStageCalls = 0;
           if (preferredKeyContentMethod === 'llm_gateway' && dispatchStages.includes('KEY_CONTENT_READY')) {
-            stageCalls += await this.estimateKeyContentExtractionCalls(currentItem.literatureId);
+            keyContentStageCalls = await this.estimateKeyContentExtractionCalls(currentItem.literatureId);
           }
-          let guard: { expectedChunkChecksum: string | null; maxEmbeddingBatches: number } | undefined;
+          let embeddingStageCalls = 0;
+          let embeddingDispatchGuard:
+            | { expectedChunkChecksum: string | null; maxEmbeddingBatches: number }
+            | undefined;
           if (dispatchStages.includes('EMBEDDED')) {
             const plan = await this.inspectEmbeddingBatchPlan(currentItem.literatureId);
-            stageCalls += plan.batchCount;
-            guard = {
+            embeddingStageCalls = plan.batchCount;
+            embeddingDispatchGuard = {
               expectedChunkChecksum: plan.chunkChecksum,
               maxEmbeddingBatches: plan.batchCount,
             };
           }
+          const stageCalls = keyContentStageCalls + embeddingStageCalls;
 
           const normalizedOptions = this.normalizeOptions(
             latestJob.options as LiteratureContentProcessingBackfillOptions,
@@ -1251,64 +1242,74 @@ export class LiteratureBackfillService {
                 errorMessage: `Provider call dispatch for ${dispatchStages.join(', ')} exceeds provider_call_budget (${providerBudget}); ${totalConsumedCalls} call(s) already consumed.`,
                 updatedAt: pausedAt,
               });
-              return { action: 'return' };
+              return { action: 'return' as const };
             }
           }
 
-          const updated =
-            stageCalls > 0
-              ? await this.repository.updateContentProcessingBatchItem(currentItem.id, {
-                  checkpoint: {
-                    ...currentItem.checkpoint,
-                    consumed_provider_calls:
-                      this.readNumber(currentItem.checkpoint?.consumed_provider_calls)
-                      + stageCalls,
-                  },
-                  updatedAt: new Date().toISOString(),
-                })
-              : currentItem;
+          const keyContentDispatchGuard = dispatchStages.includes('KEY_CONTENT_READY')
+            ? {
+                pinnedMethod: preferredKeyContentMethod,
+                ...(providerBudget !== null && preferredKeyContentMethod === 'llm_gateway'
+                  ? { maxProviderCalls: keyContentStageCalls }
+                  : {}),
+              }
+            : undefined;
+
+          let persistedItem: LiteratureContentProcessingBatchItemRecord | null = null;
+          let reservedCalls = 0;
+          const persistAdmittedBatchItem = async (
+            admittedRun: LiteratureContentProcessingRunDTO,
+            chargeProviderCalls: boolean,
+          ): Promise<LiteratureContentProcessingBatchItemRecord> => {
+            const callsToCharge = chargeProviderCalls ? stageCalls : 0;
+            reservedCalls = callsToCharge;
+            const priorConsumed = this.readNumber(currentItem.checkpoint?.consumed_provider_calls);
+            return this.repository.updateContentProcessingBatchItem(currentItem.id, {
+              pipelineRunId: admittedRun.run_id,
+              attemptCount: currentItem.attemptCount + 1,
+              checkpoint: {
+                ...currentItem.checkpoint,
+                consumed_provider_calls: priorConsumed + callsToCharge,
+                current_stage: limiterStage,
+                current_stage_index: index,
+                content_processing_run_id: admittedRun.run_id,
+              },
+              updatedAt: new Date().toISOString(),
+            });
+          };
+
+          const run = await this.flowService.triggerContentProcessingRun(
+            currentItem.literatureId,
+            dispatchStages,
+            'BACKFILL',
+            {
+              ...(embeddingDispatchGuard ? { embeddingDispatchGuard } : {}),
+              ...(keyContentDispatchGuard ? { keyContentDispatchGuard } : {}),
+              beforeSchedule: async (admittedRun) => {
+                persistedItem = await persistAdmittedBatchItem(admittedRun, true);
+              },
+            },
+          );
+
+          if (!persistedItem) {
+            // Single-flight SKIPPED (beforeSchedule not called -> 0 calls reserved) or a test stub
+            // that resolved a run without invoking beforeSchedule.
+            persistedItem = await persistAdmittedBatchItem(run, run.status !== 'SKIPPED');
+          }
+
           return {
-            action: 'continue',
-            updatedItem: updated,
-            reservedCalls: stageCalls,
-            guard,
+            action: 'dispatched' as const,
+            updatedItem: persistedItem,
+            run,
+            reservedProviderCalls: reservedCalls,
           };
         });
-        if (budgetOutcome.action === 'return') {
-          return { action: 'return' };
-        }
-        reservedItem = budgetOutcome.updatedItem;
-        dispatchProviderCalls = budgetOutcome.reservedCalls;
-        embeddingDispatchGuard = budgetOutcome.guard;
-        const run = await this.flowService.triggerContentProcessingRun(
-          reservedItem.literatureId,
-          dispatchStages,
-          'BACKFILL',
-          embeddingDispatchGuard ? { embeddingDispatchGuard } : undefined,
-        );
-        return {
-          action: 'dispatched',
-          updatedItem: reservedItem,
-          run,
-          reservedProviderCalls: dispatchProviderCalls,
-        };
       });
       if (dispatchOutcome.action === 'return') {
         return;
       }
       currentItem = dispatchOutcome.updatedItem;
       const run = dispatchOutcome.run;
-      currentItem = await this.repository.updateContentProcessingBatchItem(currentItem.id, {
-        pipelineRunId: run.run_id,
-        attemptCount: currentItem.attemptCount + 1,
-        checkpoint: {
-          ...currentItem.checkpoint,
-          current_stage: limiterStage,
-          current_stage_index: index,
-          content_processing_run_id: run.run_id,
-        },
-        updatedAt: new Date().toISOString(),
-      });
 
       const terminalRun = await this.waitForRunTerminal(run);
       if (terminalRun.status === 'SUCCESS') {
