@@ -3,6 +3,7 @@ import dns from 'node:dns/promises';
 import fs from 'node:fs/promises';
 import net from 'node:net';
 import path from 'node:path';
+import { isPdfContentAsset } from './literature-content-processing-utils.js';
 import type {
   CreateLiteratureContentProcessingRunRequest,
   CreateLiteratureContentProcessingRunResponse,
@@ -21,6 +22,8 @@ import type {
   LiteratureCollectionImportResponse,
   LiteratureRetrieveRequest,
   LiteratureRetrieveResponse,
+  LiteratureCatalogQuery,
+  LiteratureCatalogResponse,
   LiteratureOverviewQuery,
   LiteratureOverviewResponse,
   ListLiteratureContentProcessingRunsQuery,
@@ -32,6 +35,8 @@ import type {
   PaperCitationStatus,
   RegisterLiteratureContentAssetRequest,
   RegisterLiteratureContentAssetResponse,
+  ResolveLiteratureIdentifierRequest,
+  ResolveLiteratureIdentifierResponse,
   RightsClass,
   SyncPaperLiteratureFromTopicRequest,
   SyncPaperLiteratureFromTopicResponse,
@@ -48,15 +53,21 @@ import type {
   ZoteroPreviewRequest,
   ZoteroPreviewResponse,
 } from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
+import {
+  N7ProtectedAccessError,
+  readUnprotectedFileWithIdentity,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { AppError } from '../errors/app-error.js';
 import type {
   LiteraturePipelineStageStateRecord,
   LiteratureRecord,
   LiteratureRepository,
   LiteratureContentAssetRecord,
+  LiteratureSourceRecord,
 } from '../repositories/literature-repository.js';
 import type { ResearchLifecycleRepository } from '../repositories/research-lifecycle-repository.js';
 import { LiteratureFlowService } from './literature-flow-service.js';
+import { selectAuthoritativeRawFulltextAssetFromList } from './literature-flow/literature-flow-artifact-runtime.js';
 import { LiteratureEvidenceActivationService } from './literature-evidence-activation-service.js';
 import type { EvidenceActivationClassification } from './literature-evidence-activation-service.js';
 import type { LiteratureAcquisitionSettingsService } from './literature-acquisition-settings-service.js';
@@ -67,6 +78,7 @@ import {
 import { LiteratureRetrievalService } from './literature-retrieval-service.js';
 import {
   buildLiteratureDedupCandidate,
+  buildLiteratureDoiResolverUrl,
   buildLiteratureTitleAuthorsYearHash,
   buildLiteratureWorkIdentity,
   normalizeLiteratureArxivId,
@@ -100,6 +112,7 @@ type LiteratureServiceDependencies = {
   evidenceActivationService?: LiteratureEvidenceActivationService;
   literatureAcquisitionSettingsService?: Pick<LiteratureAcquisitionSettingsService, 'resolveDownloaderOptions'>;
   llmGateway?: BackendLlmGateway;
+  identifierFetchImpl?: typeof fetch;
 };
 
 const DEFAULT_DOWNLOAD_MAX_BYTES = 100 * 1024 * 1024;
@@ -130,12 +143,272 @@ export class LiteratureService {
         this.evidenceActivationService,
       );
     this.literatureAcquisitionSettingsService = dependencies.literatureAcquisitionSettingsService;
+    this.identifierFetchImpl = dependencies.identifierFetchImpl ?? fetch;
   }
 
   private readonly evidenceActivationService: LiteratureEvidenceActivationService;
   private readonly literatureFlowService: LiteratureFlowService;
   private readonly literatureRetrievalService: LiteratureRetrievalService;
   private readonly literatureAcquisitionSettingsService?: Pick<LiteratureAcquisitionSettingsService, 'resolveDownloaderOptions'>;
+  private readonly identifierFetchImpl: typeof fetch;
+
+  /**
+   * R13-P2-6: Resolves a bare DOI or arXiv identifier (or canonical DOI/arXiv URL) into editable
+   * citation metadata via Crossref / arXiv APIs with strict identifier allowlisting (zero arbitrary URL fetch).
+   */
+  async resolveIdentifierMetadata(
+    input: ResolveLiteratureIdentifierRequest,
+  ): Promise<ResolveLiteratureIdentifierResponse> {
+    const raw = input.identifier.trim();
+    if (!raw) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'identifier cannot be empty.');
+    }
+
+    // R45-P3-1: Accept both modern numeric (2405.01234v2) and legacy subject-prefixed
+    // (hep-th/9901001, math.GT/0309136v2) arXiv identifiers and /abs/ or /pdf/ URLs.
+    const arxivUrlMatch = raw.match(
+      /arxiv\.org\/(?:abs|pdf)\/((?:[0-9]{4}\.[0-9]{4,5}|[a-z-]+(?:\.[a-z-]+)?\/[0-9]{7})(?:v\d+)?)(?:\.pdf)?(?:[?#].*)?$/i,
+    );
+    const bareArxivMatch = !arxivUrlMatch
+      ? raw.match(
+          /^(?:arxiv:\s*)?((?:[0-9]{4}\.[0-9]{4,5}|[a-z-]+(?:\.[a-z-]+)?\/[0-9]{7})(?:v\d+)?)$/i,
+        )
+      : null;
+    // R44-P2-5 & R47-P3-1: Use canonical DOI URL normalization for doi.org / dx.doi.org links
+    // without stripping explicit URL-encoded trailing punctuation (e.g. %3B -> ';'). For bare DOI
+    // text pasted from prose, always try the exact DOI first and only retry a stripped variant if
+    // the exact Crossref lookup returns 404.
+    const isDoiResolverUrl = /^https?:\/\/(?:dx\.)?doi\.org\//i.test(raw);
+    const exactDoiCandidate = isDoiResolverUrl
+      ? this.normalizeDoi(raw)
+      : raw.match(/^(?:doi:\s*)?(10\.\d{4,9}\/\S+)$/i)?.[1]?.trim().toLowerCase() ?? null;
+    const proseStrippedDoiCandidate = !isDoiResolverUrl
+      ? exactDoiCandidate?.replace(/[.,;]+$/, '') ?? null
+      : null;
+
+    const arxivId = (arxivUrlMatch?.[1] ?? bareArxivMatch?.[1] ?? '').trim() || undefined;
+    const doi =
+      exactDoiCandidate && /^10\.\d{4,9}\/\S+$/i.test(exactDoiCandidate)
+        ? exactDoiCandidate
+        : undefined;
+    const fallbackProseDoi =
+      doi
+      && proseStrippedDoiCandidate
+      && proseStrippedDoiCandidate !== doi
+      && /^10\.\d{4,9}\/\S+$/i.test(proseStrippedDoiCandidate)
+        ? proseStrippedDoiCandidate
+        : undefined;
+
+    const decodeXmlEntities = (value: string): string =>
+      value
+        .replace(/&amp;/g, '&')
+        .replace(/&lt;/g, '<')
+        .replace(/&gt;/g, '>')
+        .replace(/&quot;/g, '"')
+        .replace(/&#39;|&apos;/g, "'");
+
+    if (arxivId) {
+      const sourceUrl = `https://arxiv.org/abs/${arxivId}`;
+      try {
+        const response = await this.identifierFetchImpl(
+          `https://export.arxiv.org/api/query?id_list=${encodeURIComponent(arxivId).replace(/%2F/gi, '/')}`,
+          {
+            headers: { Accept: 'application/atom+xml' },
+            signal: AbortSignal.timeout(8_000),
+          },
+        );
+        if (!response.ok) {
+          return {
+            resolved: false,
+            reason_code: 'IDENTIFIER_LOOKUP_FAILED',
+            reason_message: `arXiv 查询返回状态 ${response.status}，请手动补充题录信息。`,
+            provider: 'arxiv',
+            normalized_identifier: arxivId,
+            source_url: sourceUrl,
+            arxiv_id: arxivId,
+          };
+        }
+        const xml = await response.text();
+        const entryMatch = xml.match(/<entry>([\s\S]*?)<\/entry>/i);
+        const entryXml = entryMatch?.[1] ?? '';
+        const titleRaw = entryXml.match(/<title>([\s\S]*?)<\/title>/i)?.[1] ?? '';
+        const title = decodeXmlEntities(titleRaw).replace(/\s+/g, ' ').trim();
+        if (!entryXml || !title || /^error$/i.test(title)) {
+          return {
+            resolved: false,
+            reason_code: 'IDENTIFIER_NOT_FOUND',
+            reason_message: `未在 arXiv 找到编号 ${arxivId} 的题录，请手动填写标题与作者。`,
+            provider: 'arxiv',
+            normalized_identifier: arxivId,
+            source_url: sourceUrl,
+            arxiv_id: arxivId,
+          };
+        }
+        const authors = [...entryXml.matchAll(/<author>[\s\S]*?<name>([\s\S]*?)<\/name>[\s\S]*?<\/author>/gi)]
+          .map((m) => decodeXmlEntities(m[1] ?? '').replace(/\s+/g, ' ').trim())
+          .filter(Boolean);
+        const publishedYearStr = entryXml.match(/<published>(\d{4})-/i)?.[1];
+        const parsedYear = publishedYearStr ? Number(publishedYearStr) : null;
+        const year =
+          parsedYear !== null && Number.isInteger(parsedYear) && parsedYear >= 1900 && parsedYear <= 2100
+            ? parsedYear
+            : null;
+        const summaryRaw = entryXml.match(/<summary>([\s\S]*?)<\/summary>/i)?.[1] ?? '';
+        const abstract = decodeXmlEntities(summaryRaw).replace(/\s+/g, ' ').trim() || undefined;
+        const arxivDoiRaw = entryXml.match(/<arxiv:doi[^>]*>([\s\S]*?)<\/arxiv:doi>/i)?.[1]?.trim();
+        return {
+          resolved: true,
+          item: {
+            provider: 'arxiv',
+            external_id: arxivId,
+            title,
+            authors,
+            year,
+            arxiv_id: arxivId,
+            ...(arxivDoiRaw ? { doi: arxivDoiRaw } : {}),
+            source_url: sourceUrl,
+            ...(abstract ? { abstract } : {}),
+          },
+        };
+      } catch (err) {
+        return {
+          resolved: false,
+          reason_code: 'IDENTIFIER_LOOKUP_FAILED',
+          reason_message: `无法连接 arXiv 解析 ${arxivId}（${err instanceof Error ? err.message : String(err)}），请手动补充题录。`,
+          provider: 'arxiv',
+          normalized_identifier: arxivId,
+          source_url: sourceUrl,
+          arxiv_id: arxivId,
+        };
+      }
+    }
+
+    if (doi) {
+      let resolvedDoi = doi;
+      let sourceUrl = buildLiteratureDoiResolverUrl(resolvedDoi);
+      try {
+        let response = await this.identifierFetchImpl(
+          `https://api.crossref.org/works/${encodeURIComponent(resolvedDoi)}`,
+          {
+            headers: { Accept: 'application/json' },
+            signal: AbortSignal.timeout(8_000),
+          },
+        );
+        if (response.status === 404 && fallbackProseDoi) {
+          const fallbackResponse = await this.identifierFetchImpl(
+            `https://api.crossref.org/works/${encodeURIComponent(fallbackProseDoi)}`,
+            {
+              headers: { Accept: 'application/json' },
+              signal: AbortSignal.timeout(8_000),
+            },
+          );
+          if (fallbackResponse.ok) {
+            response = fallbackResponse;
+            resolvedDoi = fallbackProseDoi;
+            sourceUrl = buildLiteratureDoiResolverUrl(resolvedDoi);
+          }
+        }
+        if (response.status === 404) {
+          return {
+            resolved: false,
+            reason_code: 'IDENTIFIER_NOT_FOUND',
+            reason_message: `未在 Crossref 找到 DOI ${resolvedDoi}，请手动填写标题与作者。`,
+            provider: 'crossref',
+            normalized_identifier: resolvedDoi,
+            source_url: sourceUrl,
+            doi: resolvedDoi,
+          };
+        }
+        if (!response.ok) {
+          return {
+            resolved: false,
+            reason_code: 'IDENTIFIER_LOOKUP_FAILED',
+            reason_message: `Crossref 查询返回状态 ${response.status}，请手动补充题录信息。`,
+            provider: 'crossref',
+            normalized_identifier: resolvedDoi,
+            source_url: sourceUrl,
+            doi: resolvedDoi,
+          };
+        }
+        const payload = (await response.json()) as {
+          message?: {
+            title?: string[];
+            author?: Array<{ given?: string; family?: string; name?: string }>;
+            published?: { 'date-parts'?: number[][] };
+            'published-print'?: { 'date-parts'?: number[][] };
+            'published-online'?: { 'date-parts'?: number[][] };
+            issued?: { 'date-parts'?: number[][] };
+            abstract?: string;
+            URL?: string;
+          };
+        };
+        const msg = payload.message;
+        const title = (msg?.title?.[0] ?? '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+        if (!title) {
+          return {
+            resolved: false,
+            reason_code: 'IDENTIFIER_NOT_FOUND',
+            reason_message: `DOI ${resolvedDoi} 未返回可用标题，请手动补充题录。`,
+            provider: 'crossref',
+            normalized_identifier: resolvedDoi,
+            source_url: sourceUrl,
+            doi: resolvedDoi,
+          };
+        }
+        const authors = (msg?.author ?? [])
+          .map((author) => {
+            if (author.name?.trim()) return author.name.trim();
+            return [author.given?.trim(), author.family?.trim()].filter(Boolean).join(' ').trim();
+          })
+          .filter(Boolean);
+        const rawYear =
+          msg?.published?.['date-parts']?.[0]?.[0]
+          ?? msg?.['published-print']?.['date-parts']?.[0]?.[0]
+          ?? msg?.['published-online']?.['date-parts']?.[0]?.[0]
+          ?? msg?.issued?.['date-parts']?.[0]?.[0]
+          ?? null;
+        const year =
+          typeof rawYear === 'number' && Number.isInteger(rawYear) && rawYear >= 1900 && rawYear <= 2100
+            ? rawYear
+            : null;
+        const abstractClean = msg?.abstract
+          ? decodeXmlEntities(msg.abstract.replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').trim()
+          : undefined;
+        return {
+          resolved: true,
+          item: {
+            provider: 'crossref',
+            external_id: resolvedDoi,
+            title,
+            authors,
+            year,
+            doi: resolvedDoi,
+            source_url: sourceUrl,
+            ...(abstractClean ? { abstract: abstractClean } : {}),
+          },
+        };
+      } catch (err) {
+        return {
+          resolved: false,
+          reason_code: 'IDENTIFIER_LOOKUP_FAILED',
+          reason_message: `无法连接 Crossref 解析 DOI ${resolvedDoi}（${err instanceof Error ? err.message : String(err)}），请手动补充题录。`,
+          provider: 'crossref',
+          normalized_identifier: resolvedDoi,
+          source_url: sourceUrl,
+          doi: resolvedDoi,
+        };
+      }
+    }
+
+    return {
+      resolved: false,
+      reason_code: 'UNSUPPORTED_IDENTIFIER',
+      reason_message: '当前输入不是标准 DOI 或 arXiv 编号；请填写论文标题与 HTTP(S) 来源链接手动入库。',
+      provider: 'manual',
+      normalized_identifier: raw,
+      source_url: /^https?:\/\//i.test(raw) ? raw : '',
+    };
+  }
 
   async collectionImport(request: LiteratureCollectionImportRequest): Promise<LiteratureCollectionImportResponse> {
     if (request.items.length === 0) {
@@ -212,6 +485,46 @@ export class LiteratureService {
           || nextNormalizedTitle !== previous.normalizedTitle
           || nextTitleAuthorsYearHash !== previous.titleAuthorsYearHash;
         const abstractChanged = previous.abstractText !== nextAbstract;
+        const existingSources = await this.literatureRepository.listSourcesByLiteratureId(previous.id);
+        const existingSource =
+          existingSources.find(
+            (src) => src.provider === normalized.provider && src.sourceItemId === normalized.external_id,
+          ) ?? null;
+        const prevSourcePayload = (existingSource?.rawPayload ?? {}) as Record<string, unknown>;
+        const prevSourceAbstract =
+          typeof prevSourcePayload.abstract === 'string' ? prevSourcePayload.abstract.trim() : null;
+        const nextSourceAbstract = normalized.abstract?.trim() || null;
+        const prevSourceAuthors = Array.isArray(prevSourcePayload.authors)
+          ? prevSourcePayload.authors.filter((a): a is string => typeof a === 'string').map((a) => a.trim())
+          : [];
+        const nextSourceAuthors = (normalized.authors ?? []).map((a) => a.trim());
+        const prevSourceYear =
+          typeof prevSourcePayload.year === 'number' ? prevSourcePayload.year : null;
+        const nextSourceYear = normalized.year ?? null;
+        const prevSourceDoi =
+          typeof prevSourcePayload.doi === 'string' ? this.normalizeDoi(prevSourcePayload.doi) : null;
+        const nextSourceDoi = this.normalizeDoi(normalized.doi);
+        const prevSourceArxiv =
+          typeof prevSourcePayload.arxiv_id === 'string'
+            ? this.normalizeArxivId(prevSourcePayload.arxiv_id)
+            : null;
+        const nextSourceArxiv = this.normalizeArxivId(normalized.arxiv_id);
+        const prevSourceTitle =
+          typeof prevSourcePayload.title === 'string' ? prevSourcePayload.title.trim() : '';
+        // R48-P2-3: Only invalidate citation/index stages when citation fields or provenance-bearing
+        // source data actually change (e.g. a new/reassigned source, updated sourceUrl, or changed
+        // source citation fields). An identical URL-only reimport preserves index freshness.
+        const sourceCitationChanged =
+          !existingSource
+          || existingSource.sourceUrl !== normalized.source_url
+          || prevSourceTitle !== normalized.title
+          || !this.stringArraysEqual(prevSourceAuthors, nextSourceAuthors)
+          || prevSourceYear !== nextSourceYear
+          || prevSourceDoi !== nextSourceDoi
+          || prevSourceArxiv !== nextSourceArxiv;
+        const sourceAbstractChanged =
+          Boolean(nextSourceAbstract !== prevSourceAbstract && (existingSource || nextSourceAbstract));
+
         await this.assertDedupUniqueness(previous.id, {
           doiNormalized: nextDoi,
           arxivId: nextArxivId,
@@ -234,8 +547,8 @@ export class LiteratureService {
         };
         literatureRecord = await this.literatureRepository.updateLiterature(literatureRecord);
         await this.markCollectionImportStale(literatureRecord.id, {
-          citationChanged: citationChanged || dedup.matchedBy !== 'none',
-          abstractChanged,
+          citationChanged: citationChanged || sourceCitationChanged,
+          abstractChanged: abstractChanged || sourceAbstractChanged,
         });
       } else {
         isNew = true;
@@ -494,9 +807,12 @@ export class LiteratureService {
         stageStates,
       );
       const stageStatusMap = this.literatureFlowService.buildStageStatusMap(stageStates);
+      const contentAssets = await this.literatureRepository.listContentAssetsByLiteratureId(literature.id);
+      const authoritativeAsset = selectAuthoritativeRawFulltextAssetFromList(contentAssets);
       const pipelineActions = this.literatureFlowService.buildOverviewPipelineActions({
         topicScopeStatus: scopeStatusByLiterature.get(literature.id) ?? null,
         rightsClass: literature.rightsClass,
+        assetRightsClass: authoritativeAsset.ok ? authoritativeAsset.asset.rightsClass : null,
         pipelineState: normalizedPipelineState,
         stageStatusMap,
       });
@@ -601,6 +917,143 @@ export class LiteratureService {
           .slice(0, 10),
       },
       items: sortedItems,
+    };
+  }
+
+  /**
+   * Read-only global literature catalog query (zero DB writes).
+   * Powers the workspace global literature tab and existing-record PDF attachment picker.
+   */
+  async getCatalog(query: LiteratureCatalogQuery = {}): Promise<LiteratureCatalogResponse> {
+    const limit = Math.min(Math.max(query.limit ?? 200, 1), 500);
+    const offset = Math.max(query.offset ?? 0, 0);
+    const { items: pageRecords, totalCount } = await this.literatureRepository.listLiteraturesPage({
+      q: query.q,
+      limit,
+      offset,
+    });
+    const literatureIds = pageRecords.map((row) => row.id);
+
+    // R37-P2-3: Batch page-level pipeline states, quality assessments, sources, and content assets
+    // in bulk instead of issuing serial per-row source/asset queries for every catalog item.
+    const [
+      pipelineStageStates,
+      qualityAssessments,
+      allSources,
+      allContentAssets,
+    ] = await Promise.all([
+      this.literatureRepository.listPipelineStageStatesByLiteratureIds(literatureIds),
+      this.literatureRepository.listQualityAssessmentsByLiteratureIds(literatureIds),
+      this.literatureRepository.listSourcesByLiteratureIds(literatureIds),
+      this.literatureRepository.listContentAssetsByLiteratureIds(literatureIds),
+    ]);
+    const literaturesById = new Map(pageRecords.map((record) => [record.id, record]));
+    const qualityByLiterature = new Map(qualityAssessments.map((record) => [record.literatureId, record]));
+    const pipelineStageStatesByLiterature = new Map<string, LiteraturePipelineStageStateRecord[]>();
+    for (const stageState of pipelineStageStates) {
+      const rows = pipelineStageStatesByLiterature.get(stageState.literatureId) ?? [];
+      rows.push(stageState);
+      pipelineStageStatesByLiterature.set(stageState.literatureId, rows);
+    }
+    const sourcesByLiterature = new Map<string, LiteratureSourceRecord[]>();
+    for (const source of allSources) {
+      const rows = sourcesByLiterature.get(source.literatureId) ?? [];
+      rows.push(source);
+      sourcesByLiterature.set(source.literatureId, rows);
+    }
+    const contentAssetsByLiterature = new Map<string, LiteratureContentAssetRecord[]>();
+    for (const asset of allContentAssets) {
+      const rows = contentAssetsByLiterature.get(asset.literatureId) ?? [];
+      rows.push(asset);
+      contentAssetsByLiterature.set(asset.literatureId, rows);
+    }
+    const pipelineStateMap = await this.literatureFlowService.refreshPipelineStatesByLiteratureIds(
+      literatureIds,
+      {
+        literaturesById,
+        stageStatesByLiterature: pipelineStageStatesByLiterature,
+        sourcesByLiterature,
+      },
+    );
+
+    const items: LiteratureCatalogResponse['items'] = [];
+    for (const literature of pageRecords) {
+      const sources = sourcesByLiterature.get(literature.id) ?? [];
+      const latestSource = sources[sources.length - 1] ?? null;
+      const providers = [...new Set(sources.map((source) => source.provider))];
+      const pipelineStateRecord = pipelineStateMap.get(literature.id);
+      const stageStates = pipelineStageStatesByLiterature.get(literature.id) ?? [];
+      const normalizedPipelineState = this.literatureFlowService.buildPipelineStateDTO(
+        pipelineStateRecord ?? {
+          id: `__virtual_${literature.id}`,
+          literatureId: literature.id,
+          citationComplete: false,
+          abstractReady: false,
+          keyContentReady: false,
+          dedupStatus: 'unknown',
+          updatedAt: new Date(0).toISOString(),
+        },
+        stageStates,
+      );
+      const stageStatusMap = this.literatureFlowService.buildStageStatusMap(stageStates);
+      const contentAssets = contentAssetsByLiterature.get(literature.id) ?? [];
+      const authoritativeAsset = selectAuthoritativeRawFulltextAssetFromList(contentAssets);
+      const pipelineActions = this.literatureFlowService.buildOverviewPipelineActions({
+        topicScopeStatus: null,
+        rightsClass: literature.rightsClass,
+        assetRightsClass: authoritativeAsset.ok ? authoritativeAsset.asset.rightsClass : null,
+        pipelineState: normalizedPipelineState,
+        stageStatusMap,
+      });
+      const qualityAssessment = qualityByLiterature.get(literature.id);
+
+      items.push({
+        literature_id: literature.id,
+        canonical_work_key: this.toCanonicalWorkKey(literature),
+        title: literature.title,
+        authors: literature.authors,
+        year: literature.year,
+        doi: literature.doiNormalized,
+        arxiv_id: literature.arxivId,
+        rights_class: literature.rightsClass,
+        tags: literature.tags,
+        providers,
+        source_url: latestSource?.sourceUrl ?? null,
+        source_updated_at: latestSource?.fetchedAt ?? null,
+        topic_scope_status: undefined,
+        evidence_activation_status: undefined,
+        evidence_activation_reason: null,
+        evidence_activation_score: null,
+        evidence_activated_at: null,
+        quality_assessment: qualityAssessment
+          ? this.evidenceActivationService.toQualityAssessmentDTO(qualityAssessment)
+          : null,
+        citation_status: undefined,
+        overview_status: this.literatureFlowService.resolveOverviewStatus({
+          topicScopeStatus: null,
+          citationComplete: normalizedPipelineState.citation_complete,
+          abstractReady: normalizedPipelineState.abstract_ready,
+          keyContentReady: normalizedPipelineState.key_content_ready,
+        }),
+        content_processing_state: {
+          citation_complete: normalizedPipelineState.citation_complete,
+          abstract_ready: normalizedPipelineState.abstract_ready,
+          key_content_ready: normalizedPipelineState.key_content_ready,
+          fulltext_preprocessed: normalizedPipelineState.fulltext_preprocessed,
+          chunked: normalizedPipelineState.chunked,
+          embedded: normalizedPipelineState.embedded,
+          indexed: normalizedPipelineState.indexed,
+        },
+        content_processing_stage_status: stageStatusMap,
+        content_processing_actions: pipelineActions,
+      });
+    }
+
+    return {
+      total_count: totalCount,
+      items,
+      user_auth_content_processing_enabled:
+        this.literatureFlowService.isUserAuthContentProcessingEnabled(),
     };
   }
 
@@ -1009,12 +1462,19 @@ export class LiteratureService {
       throw new AppError(400, 'INVALID_PAYLOAD', `Unsupported content asset source_kind ${sourceKind}.`);
     }
 
+    const assetKind = request.asset_kind ?? 'raw_fulltext';
+    const effectiveMimeType = request.mime_type?.trim() || this.inferMimeType(localPath);
+    // R29-P2-3 & R30-P2-4: Share the exact PDF classification used by preprocessing
+    // (MIME application/pdf OR .pdf extension) so mislabeled .pdf files cannot advance
+    // registrationSeq or displace a valid PDF before preprocessing rejects them.
+    const requirePdfHeader =
+      assetKind === 'raw_fulltext' && isPdfContentAsset(effectiveMimeType, localPath);
     const detected = await this.inspectLocalAsset(localPath, {
       checksum: request.checksum,
       byteSize: request.byte_size,
+      requirePdfHeader,
     });
     const now = new Date().toISOString();
-    const assetKind = request.asset_kind ?? 'raw_fulltext';
     const status = detected.readable ? 'registered' : 'missing';
     const metadata = await this.withStorageCoalescingMetadata({
       literatureId,
@@ -1025,29 +1485,56 @@ export class LiteratureService {
       metadata: request.metadata ?? {},
       detectedAt: now,
     });
-    const asset = await this.literatureRepository.upsertContentAsset({
-      id: crypto.randomUUID(),
-      literatureId,
-      assetKind,
-      sourceKind,
-      localPath,
-      checksum: detected.checksum,
-      mimeType: request.mime_type?.trim() || this.inferMimeType(localPath),
-      byteSize: detected.byteSize,
-      rightsClass: request.rights_class ?? literature.rightsClass,
-      status,
-      metadata,
-      createdAt: now,
-      updatedAt: now,
-    });
+    const asset = await this.literatureRepository.upsertContentAsset(
+      {
+        id: crypto.randomUUID(),
+        literatureId,
+        assetKind,
+        sourceKind,
+        localPath,
+        checksum: detected.checksum,
+        mimeType: effectiveMimeType,
+        byteSize: detected.byteSize,
+        rightsClass: request.rights_class ?? literature.rightsClass,
+        status,
+        metadata,
+        createdAt: now,
+        updatedAt: now,
+      },
+      { advanceRegistrationSeq: status === 'registered' },
+    );
 
     if (asset.record.assetKind === 'raw_fulltext') {
-      await this.literatureFlowService.markStagesStale({
-        literatureId,
-        stages: ['FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY', 'CHUNKED', 'EMBEDDED', 'INDEXED'],
-        reasonCode: 'RAW_FULLTEXT_ASSET_CHANGED',
-        reasonMessage: 'A raw fulltext asset was registered or updated.',
-      });
+      // R7-P2-2: Invalidate ABSTRACT_READY alongside FULLTEXT_PREPROCESSED when the existing
+      // abstract profile came from parsed_fulltext or is missing/not ready, so a replaced PDF
+      // never preserves a stale parsed_fulltext abstract readiness status.
+      const existingAbstract = await this.literatureRepository.findAbstractProfileByLiteratureId(literatureId);
+      const shouldInvalidateAbstract =
+        !existingAbstract
+        || !(existingAbstract.abstractText ?? '').trim()
+        || existingAbstract.abstractSource === 'parsed_fulltext';
+      if (shouldInvalidateAbstract) {
+        await this.literatureFlowService.markStagesStale({
+          literatureId,
+          stages: [
+            'ABSTRACT_READY',
+            'FULLTEXT_PREPROCESSED',
+            'KEY_CONTENT_READY',
+            'CHUNKED',
+            'EMBEDDED',
+            'INDEXED',
+          ],
+          reasonCode: 'RAW_FULLTEXT_PARSED_ABSTRACT_INVALIDATED',
+          reasonMessage: 'A raw fulltext asset changed while abstract readiness depends on parsed fulltext.',
+        });
+      } else {
+        await this.literatureFlowService.markStagesStale({
+          literatureId,
+          stages: ['FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY', 'CHUNKED', 'EMBEDDED', 'INDEXED'],
+          reasonCode: 'RAW_FULLTEXT_ASSET_CHANGED',
+          reasonMessage: 'A raw fulltext asset was registered or updated.',
+        });
+      }
     }
 
     return { item: this.toContentAssetDTO(asset.record) };
@@ -1376,6 +1863,37 @@ export class LiteratureService {
       );
       if (row) {
         return { matchedBy: 'title_authors_year', literature: row };
+      }
+    }
+
+    // R47-P2-4: Resolve existing `(provider, external_id)` owner via LiteratureRepository before
+    // creating a new record so repeated URL-only Quick Add imports (without authors/year/DOI)
+    // reuse the existing record rather than creating a duplicate and detaching its source URL.
+    const trimmedExternalId = item.external_id.trim();
+    if (trimmedExternalId.length > 0) {
+      const sourceOwner = await this.literatureRepository.findLiteratureBySource(
+        item.provider,
+        trimmedExternalId,
+      );
+      if (sourceOwner) {
+        const doiConflict = Boolean(
+          candidate.doiNormalized
+          && sourceOwner.doiNormalized
+          && candidate.doiNormalized !== sourceOwner.doiNormalized,
+        );
+        const arxivConflict = Boolean(
+          candidate.arxivId
+          && sourceOwner.arxivId
+          && candidate.arxivId !== sourceOwner.arxivId,
+        );
+        const hashConflict = Boolean(
+          candidate.titleAuthorsYearHash
+          && sourceOwner.titleAuthorsYearHash
+          && candidate.titleAuthorsYearHash !== sourceOwner.titleAuthorsYearHash,
+        );
+        if (!doiConflict && !arxivConflict && !hashConflict) {
+          return { matchedBy: 'source_key', literature: sourceOwner };
+        }
       }
     }
 
@@ -1820,33 +2338,45 @@ export class LiteratureService {
 
   private async inspectLocalAsset(
     localPath: string,
-    provided: { checksum?: string; byteSize?: number },
+    provided: { checksum?: string; byteSize?: number; requirePdfHeader?: boolean },
   ): Promise<{ checksum: string; byteSize: number; readable: boolean }> {
     const providedChecksum = provided.checksum?.trim();
     const providedByteSize = typeof provided.byteSize === 'number' && Number.isFinite(provided.byteSize)
       ? Math.max(0, Math.trunc(provided.byteSize))
       : undefined;
     try {
-      const stat = await fs.stat(localPath);
-      if (!stat.isFile()) {
-        throw new Error('Path is not a file.');
+      const guarded = await readUnprotectedFileWithIdentity(localPath);
+      // R29-P2-3: Validate PDF magic header bytes before advancing registrationSeq or displacing
+      // an existing authoritative PDF, covering typed paths as well as file-picker/dropped paths.
+      if (provided.requirePdfHeader) {
+        const headerSlice = guarded.content.subarray(0, Math.min(1024, guarded.content.length));
+        if (!headerSlice.includes('%PDF-')) {
+          throw new AppError(
+            400,
+            'INVALID_PAYLOAD',
+            'local_path does not point to a valid PDF document (missing %PDF- header).',
+            { reason_code: 'INVALID_PDF_CONTENT' },
+          );
+        }
       }
-      const buffer = await fs.readFile(localPath);
-      const actualChecksum = crypto.createHash('sha256').update(buffer).digest('hex');
+      const actualChecksum = crypto.createHash('sha256').update(guarded.content).digest('hex');
       if (providedChecksum && providedChecksum !== actualChecksum) {
         throw new AppError(400, 'INVALID_PAYLOAD', 'checksum does not match the readable local_path content.');
       }
-      if (providedByteSize !== undefined && providedByteSize !== stat.size) {
+      if (providedByteSize !== undefined && providedByteSize !== guarded.size) {
         throw new AppError(400, 'INVALID_PAYLOAD', 'byte_size does not match the readable local_path content.');
       }
       return {
         checksum: actualChecksum,
-        byteSize: stat.size,
+        byteSize: guarded.size,
         readable: true,
       };
     } catch (error) {
       if (error instanceof AppError) {
         throw error;
+      }
+      if (error instanceof N7ProtectedAccessError) {
+        throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', error.message, error.details);
       }
       if (!providedChecksum || providedByteSize === undefined) {
         throw new AppError(

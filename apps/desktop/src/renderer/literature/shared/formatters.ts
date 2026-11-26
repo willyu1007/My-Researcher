@@ -1,21 +1,5 @@
 import type { AutoPullRun } from './types';
 
-export function formatNumber(value: number | null): string {
-  if (value === null) {
-    return '--';
-  }
-
-  return value.toLocaleString('en-US');
-}
-
-export function formatCurrency(value: number | null): string {
-  if (value === null) {
-    return '--';
-  }
-
-  return `$${value.toFixed(4)}`;
-}
-
 export function formatTimestamp(value: string): string {
   if (!value) {
     return '--';
@@ -61,11 +45,4 @@ export function resolveRunSortTimeMs(run: AutoPullRun): number {
   const timestamp = resolveRunSortTimestamp(run);
   const parsedMs = new Date(timestamp).getTime();
   return Number.isNaN(parsedMs) ? 0 : parsedMs;
-}
-
-export function tryGetSnapshotId(summary: string): string | null {
-  // {4,} so a 5+ digit id (SP-10000) is extracted whole, not truncated to a
-  // different existing id (SP-1000).
-  const matched = summary.match(/SP-\d{4,}/);
-  return matched ? matched[0] : null;
 }

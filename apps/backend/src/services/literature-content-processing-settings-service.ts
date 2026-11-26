@@ -1,6 +1,4 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import type {
   LiteratureFulltextParserHealthDTO,
@@ -16,8 +14,21 @@ import type {
   LiteratureRetrieveProfileId,
   UpdateLiteratureContentProcessingSettingsRequest,
 } from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
+import {
+  resolveConfiguredLiteratureStorageRoot,
+  resolveDefaultPaperEngineerDataRoot,
+  type LocalDataRootOptions,
+} from '@paper-engineering-assistant/shared/research-lifecycle/loopback-authority';
+import {
+  N7ProtectedAccessError,
+  syncLiteratureStorageRootReservations,
+  type N7GuardOptions,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { AppError } from '../errors/app-error.js';
-import type { ApplicationSettingsRepository } from '../repositories/application-settings-repository.js';
+import type {
+  ApplicationSettingRecord,
+  ApplicationSettingsRepository,
+} from '../repositories/application-settings-repository.js';
 import {
   defaultLlmConfig,
   type LlmConfigReader,
@@ -41,42 +52,14 @@ const RETRIEVAL_KEY = 'retrieval_candidate_window';
 export const PAPER_ENGINEER_LOCAL_DATA_ROOT_ENV = 'PAPER_ENGINEER_LOCAL_DATA_ROOT';
 export const LITERATURE_CONTENT_PROCESSING_ROOT_ENV = 'LITERATURE_CONTENT_PROCESSING_ROOT';
 export const LITERATURE_KEY_CONTENT_READY_METHOD_ENV = 'LITERATURE_KEY_CONTENT_READY_METHOD';
-const MACOS_DEV_DATA_VOLUME = '/Volumes/DataDisk';
-export const DEFAULT_PAPER_ENGINEER_LOCAL_DATA_ROOT = resolvePortableDefaultDataRoot();
+export const DEFAULT_PAPER_ENGINEER_LOCAL_DATA_ROOT = resolveDefaultPaperEngineerDataRoot();
 
-// The historical default lives on a dev-machine macOS volume; on hosts without that volume
-// (Linux CI/production) it is not creatable, so fall back to the XDG data dir. The
-// PAPER_ENGINEER_LOCAL_DATA_ROOT env var remains the primary configuration mechanism.
-function resolvePortableDefaultDataRoot(): string {
-  if (fs.existsSync(MACOS_DEV_DATA_VOLUME)) {
-    return path.join(MACOS_DEV_DATA_VOLUME, 'Data', 'PaperEngineer');
-  }
-  const xdgDataHome = resolveConfiguredFilesystemPath(process.env.XDG_DATA_HOME);
-  return path.join(xdgDataHome ?? path.join(os.homedir(), '.local', 'share'), 'paper-engineer');
+export function resolveDefaultPaperEngineerLocalDataRoot(options?: LocalDataRootOptions): string {
+  return resolveDefaultPaperEngineerDataRoot(options);
 }
 
-export function resolveDefaultPaperEngineerLocalDataRoot(): string {
-  return resolveConfiguredFilesystemPath(process.env[PAPER_ENGINEER_LOCAL_DATA_ROOT_ENV])
-    ?? DEFAULT_PAPER_ENGINEER_LOCAL_DATA_ROOT;
-}
-
-export function resolveDefaultLiteratureContentProcessingRoot(): string {
-  return resolveConfiguredFilesystemPath(process.env[LITERATURE_CONTENT_PROCESSING_ROOT_ENV])
-    ?? path.join(resolveDefaultPaperEngineerLocalDataRoot(), 'literature-content-processing');
-}
-
-function resolveConfiguredFilesystemPath(value: string | undefined): string | null {
-  const trimmed = value?.trim();
-  if (!trimmed) {
-    return null;
-  }
-  if (trimmed === '~') {
-    return os.homedir();
-  }
-  if (trimmed.startsWith('~/')) {
-    return path.join(os.homedir(), trimmed.slice(2));
-  }
-  return path.resolve(trimmed);
+export function resolveDefaultLiteratureContentProcessingRoot(options?: LocalDataRootOptions): string {
+  return resolveConfiguredLiteratureStorageRoot(options);
 }
 
 function readConfiguredKeyContentReadyMethod(value: string | undefined): LiteratureKeyContentReadyMethod | null {
@@ -131,12 +114,25 @@ export class LiteratureContentProcessingSettingsService {
   private readonly defaultEmbeddingProfiles: LiteratureEmbeddingProfileDTO[];
   private readonly defaultExtractionProfiles: LiteratureExtractionProfileDTO[];
   private readonly defaultExtractionRuntime: LiteratureContentProcessingSettingsDTO['extraction']['runtime'];
+  private readonly storageReservationOwnerPrefix: string;
+  private readonly ephemeralReservation: boolean;
+  private readonly guardOptions: N7GuardOptions | undefined;
+  private settingsMutationQueue: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly repository: ApplicationSettingsRepository,
     llmConfig: LlmConfigReader = defaultLlmConfig(),
+    options?: {
+      storageReservationOwnerPrefix?: string;
+      ephemeralReservation?: boolean;
+      guardOptions?: N7GuardOptions;
+    },
   ) {
     this.llmConfig = llmConfig;
+    this.storageReservationOwnerPrefix =
+      options?.storageReservationOwnerPrefix ?? 'literature_storage_roots';
+    this.ephemeralReservation = options?.ephemeralReservation ?? false;
+    this.guardOptions = options?.guardOptions;
     const extractionDefault = llmConfig.getCall('literature-processing', 'key-content-section-default');
     const extractionHighAccuracy = llmConfig.getCall(
       'literature-processing',
@@ -213,46 +209,185 @@ export class LiteratureContentProcessingSettingsService {
   async updateSettings(
     patch: UpdateLiteratureContentProcessingSettingsRequest,
   ): Promise<LiteratureContentProcessingSettingsDTO> {
-    const now = new Date().toISOString();
+    return this.withSettingsMutationLock(async () => {
+      const now = new Date().toISOString();
+      const pendingUpserts: ApplicationSettingRecord[] = [];
+      const pendingByKey = new Map<string, ApplicationSettingRecord>();
 
-    if (patch.providers) {
-      for (const providerPatch of patch.providers) {
-        if (providerPatch.provider !== OPENAI_PROVIDER && providerPatch.provider !== DASHSCOPE_PROVIDER) {
-          throw new AppError(400, 'INVALID_PAYLOAD', `Unsupported provider ${providerPatch.provider}.`);
-        }
-        if (providerPatch.provider === OPENAI_PROVIDER) {
-          await this.updateOpenAIProvider(providerPatch.api_key, now);
+      const queueUpsert = (record: ApplicationSettingRecord) => {
+        const existingIdx = pendingUpserts.findIndex(
+          (entry) => entry.namespace === record.namespace && entry.key === record.key,
+        );
+        if (existingIdx >= 0) {
+          pendingUpserts[existingIdx] = record;
         } else {
-          await this.updateDashScopeProvider(providerPatch.api_key, now);
+          pendingUpserts.push(record);
+        }
+        pendingByKey.set(`${record.namespace}:${record.key}`, record);
+      };
+
+      // R37-P1-1: Validate and prepare EVERY section of the PATCH before touching either
+      // database rows or live N7 storage-root reservations so invalid fields (e.g. blank API key)
+      // fail with 400 and leave both persisted settings and reservations completely untouched.
+      if (patch.providers) {
+        for (const providerPatch of patch.providers) {
+          if (providerPatch.provider !== OPENAI_PROVIDER && providerPatch.provider !== DASHSCOPE_PROVIDER) {
+            throw new AppError(400, 'INVALID_PAYLOAD', `Unsupported provider ${providerPatch.provider}.`);
+          }
+          const providerRecord = providerPatch.provider === OPENAI_PROVIDER
+            ? await this.prepareOpenAIProvider(
+                providerPatch.api_key,
+                now,
+                pendingByKey.get(`${SETTINGS_NAMESPACE}:${PROVIDER_OPENAI_KEY}`),
+              )
+            : await this.prepareDashScopeProvider(
+                providerPatch.api_key,
+                now,
+                pendingByKey.get(`${SETTINGS_NAMESPACE}:${PROVIDER_DASHSCOPE_KEY}`),
+              );
+          if (providerRecord) {
+            queueUpsert(providerRecord);
+          }
         }
       }
-    }
 
-    if (patch.embedding) {
-      await this.updateEmbeddingSettings(patch.embedding, now);
-    }
+      if (patch.embedding) {
+        queueUpsert(await this.prepareEmbeddingSettings(patch.embedding, now));
+      }
 
-    if (patch.extraction) {
-      await this.updateExtractionSettings(patch.extraction, now);
-    }
+      if (patch.extraction) {
+        queueUpsert(await this.prepareExtractionSettings(patch.extraction, now));
+      }
 
-    if (patch.storage_roots) {
-      await this.updateStorageRoots(patch.storage_roots, now);
-    }
+      let preparedStorageRoots: {
+        record: ApplicationSettingRecord;
+        currentEffectiveRoots: string[];
+        nextEffectiveRoots: string[];
+      } | null = null;
+      if (patch.storage_roots) {
+        preparedStorageRoots = await this.prepareStorageRoots(patch.storage_roots, now);
+        queueUpsert(preparedStorageRoots.record);
+      }
 
-    if (patch.fulltext_parser) {
-      await this.updateFulltextParserSettings(patch.fulltext_parser, now);
-    }
+      if (patch.fulltext_parser) {
+        queueUpsert(await this.prepareFulltextParserSettings(patch.fulltext_parser, now));
+      }
 
-    if (patch.auto_advance) {
-      await this.updateAutoAdvanceSettings(patch.auto_advance, now);
-    }
+      if (patch.auto_advance) {
+        queueUpsert(await this.prepareAutoAdvanceSettings(patch.auto_advance, now));
+      }
 
-    if (patch.retrieval) {
-      await this.updateRetrievalCandidateWindowSettings(patch.retrieval, now);
-    }
+      if (patch.retrieval) {
+        queueUpsert(await this.prepareRetrievalCandidateWindowSettings(patch.retrieval, now));
+      }
 
-    return this.getSettings();
+      // Phase B (R37-P1-1): Keep ALL currently active storage roots reserved while provisionally
+      // reserving candidate new roots (union). Any N7 conflict fails atomically with 403 here
+      // before any setting is written and without altering existing reservations.
+      let provisionalReserved = false;
+      if (preparedStorageRoots) {
+        const unionRoots = [
+          ...new Set([
+            ...preparedStorageRoots.currentEffectiveRoots,
+            ...preparedStorageRoots.nextEffectiveRoots,
+          ]),
+        ];
+        await this.applyStorageRootReservations(unionRoots);
+        provisionalReserved = true;
+      }
+
+      // Phase C: Persist all validated settings upserts. On failure, roll back provisional
+      // reservations to match the actual persisted storage_roots state.
+      try {
+        for (const record of pendingUpserts) {
+          await this.repository.upsertSetting(record);
+        }
+      } catch (persistError) {
+        if (provisionalReserved && preparedStorageRoots) {
+          let rollbackRoots = preparedStorageRoots.currentEffectiveRoots;
+          try {
+            const actualStored = await this.repository.findSetting(SETTINGS_NAMESPACE, STORAGE_ROOTS_KEY);
+            rollbackRoots = this.extractEffectiveRootPaths(
+              this.resolveEffectiveStorageRoots(this.readStorageRoots(actualStored?.value)),
+            );
+          } catch {
+            // Fall back to pre-patch effective roots when the settings store itself errored.
+          }
+          await this.applyStorageRootReservations(rollbackRoots).catch(() => {});
+        }
+        throw persistError;
+      }
+
+      // Phase D: Once persistence succeeds, finalize reservations to the committed effective roots
+      // so retired roots are released cleanly.
+      if (preparedStorageRoots) {
+        await this.applyStorageRootReservations(preparedStorageRoots.nextEffectiveRoots);
+      }
+
+      return this.getSettings();
+    });
+  }
+
+  /**
+   * R37-P1-2: Publish the backend's actual effective literature storage roots (saved custom roots
+   * plus effective defaults) into the shared N7 reservation registry before startup recovery or listen.
+   */
+  async syncEffectiveStorageRootReservations(): Promise<string[]> {
+    return this.withSettingsMutationLock(async () => {
+      const stored = await this.repository.findSetting(SETTINGS_NAMESPACE, STORAGE_ROOTS_KEY);
+      const effective = this.resolveEffectiveStorageRoots(this.readStorageRoots(stored?.value));
+      const rootPaths = this.extractEffectiveRootPaths(effective);
+      return this.applyStorageRootReservations(rootPaths);
+    });
+  }
+
+  async releaseEphemeralStorageRootReservations(): Promise<void> {
+    if (!this.ephemeralReservation) {
+      return;
+    }
+    await this.withSettingsMutationLock(async () => {
+      await syncLiteratureStorageRootReservations(this.storageReservationOwnerPrefix, [], {
+        ...this.guardOptions,
+        ephemeral: true,
+        ownerPid: process.pid,
+      });
+    });
+  }
+
+  getGuardOptions(): N7GuardOptions | undefined {
+    return this.guardOptions;
+  }
+
+  private withSettingsMutationLock<T>(fn: () => Promise<T>): Promise<T> {
+    const run = this.settingsMutationQueue.then(fn, fn);
+    this.settingsMutationQueue = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    return run;
+  }
+
+  private extractEffectiveRootPaths(roots: LiteratureContentProcessingStorageRootsDTO): string[] {
+    return Object.values(roots).filter((v): v is string => typeof v === 'string' && v.length > 0);
+  }
+
+  private async applyStorageRootReservations(roots: string[]): Promise<string[]> {
+    try {
+      return await syncLiteratureStorageRootReservations(this.storageReservationOwnerPrefix, roots, {
+        ...this.guardOptions,
+        ...(this.ephemeralReservation ? { ephemeral: true, ownerPid: process.pid } : {}),
+      });
+    } catch (error) {
+      if (error instanceof N7ProtectedAccessError) {
+        throw new AppError(
+          403,
+          'N7_PROTECTED_PATH_ACCESS_DENIED',
+          error.message,
+          error.details,
+        );
+      }
+      throw error;
+    }
   }
 
   async getEffectiveStorageRoots(): Promise<LiteratureContentProcessingStorageRootsDTO> {
@@ -299,14 +434,14 @@ export class LiteratureContentProcessingSettingsService {
     };
   }
 
-  private async updateAutoAdvanceSettings(
+  private async prepareAutoAdvanceSettings(
     patch: NonNullable<UpdateLiteratureContentProcessingSettingsRequest['auto_advance']>,
     now: string,
-  ): Promise<void> {
+  ): Promise<ApplicationSettingRecord> {
     const existing = await this.repository.findSetting(SETTINGS_NAMESPACE, AUTO_ADVANCE_KEY);
     const current = this.readAutoAdvanceSettings(existing?.value);
     const next = this.readAutoAdvanceSettings({ ...current, ...patch } as Record<string, unknown>);
-    await this.repository.upsertSetting({
+    return {
       id: existing?.id ?? crypto.randomUUID(),
       namespace: SETTINGS_NAMESPACE,
       key: AUTO_ADVANCE_KEY,
@@ -314,7 +449,7 @@ export class LiteratureContentProcessingSettingsService {
       secretValue: existing?.secretValue ?? null,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
-    });
+    };
   }
 
   // T-130 W-10 (D6 tail): pgvector retrieval candidate window — single settings-backed source,
@@ -360,10 +495,10 @@ export class LiteratureContentProcessingSettingsService {
     };
   }
 
-  private async updateRetrievalCandidateWindowSettings(
+  private async prepareRetrievalCandidateWindowSettings(
     patch: NonNullable<UpdateLiteratureContentProcessingSettingsRequest['retrieval']>,
     now: string,
-  ): Promise<void> {
+  ): Promise<ApplicationSettingRecord> {
     const existing = await this.repository.findSetting(SETTINGS_NAMESPACE, RETRIEVAL_KEY);
     const current = this.readRetrievalCandidateWindowSettings(existing?.value);
     const merged = {
@@ -372,7 +507,7 @@ export class LiteratureContentProcessingSettingsService {
       profile_multipliers: { ...current.profile_multipliers, ...(patch.profile_multipliers ?? {}) },
     };
     const next = this.readRetrievalCandidateWindowSettings(merged as unknown as Record<string, unknown>);
-    await this.repository.upsertSetting({
+    return {
       id: existing?.id ?? crypto.randomUUID(),
       namespace: SETTINGS_NAMESPACE,
       key: RETRIEVAL_KEY,
@@ -380,7 +515,7 @@ export class LiteratureContentProcessingSettingsService {
       secretValue: existing?.secretValue ?? null,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
-    });
+    };
   }
 
   // T-130 W-10 (W-02 tail): GROBID request timeout from settings; env stays as ops override
@@ -523,12 +658,16 @@ export class LiteratureContentProcessingSettingsService {
     return settings.extraction.runtime.preferred_key_content_method;
   }
 
-  private async updateOpenAIProvider(apiKeyPatch: string | null | undefined, now: string): Promise<void> {
+  private async prepareOpenAIProvider(
+    apiKeyPatch: string | null | undefined,
+    now: string,
+    staged?: ApplicationSettingRecord,
+  ): Promise<ApplicationSettingRecord | null> {
     if (apiKeyPatch === undefined) {
-      return;
+      return null;
     }
 
-    const existing = await this.repository.findSetting(SETTINGS_NAMESPACE, PROVIDER_OPENAI_KEY);
+    const existing = staged ?? await this.repository.findSetting(SETTINGS_NAMESPACE, PROVIDER_OPENAI_KEY);
     const apiKey = apiKeyPatch === null ? null : apiKeyPatch.trim();
     if (apiKeyPatch !== null && !apiKey) {
       throw new AppError(400, 'INVALID_PAYLOAD', 'OpenAI API key cannot be blank.');
@@ -539,7 +678,7 @@ export class LiteratureContentProcessingSettingsService {
       api_key_last_updated_at: apiKey ? now : null,
     };
 
-    await this.repository.upsertSetting({
+    return {
       id: existing?.id ?? crypto.randomUUID(),
       namespace: SETTINGS_NAMESPACE,
       key: PROVIDER_OPENAI_KEY,
@@ -547,15 +686,19 @@ export class LiteratureContentProcessingSettingsService {
       secretValue: apiKey,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
-    });
+    };
   }
 
-  private async updateDashScopeProvider(apiKeyPatch: string | null | undefined, now: string): Promise<void> {
+  private async prepareDashScopeProvider(
+    apiKeyPatch: string | null | undefined,
+    now: string,
+    staged?: ApplicationSettingRecord,
+  ): Promise<ApplicationSettingRecord | null> {
     if (apiKeyPatch === undefined) {
-      return;
+      return null;
     }
 
-    const existing = await this.repository.findSetting(SETTINGS_NAMESPACE, PROVIDER_DASHSCOPE_KEY);
+    const existing = staged ?? await this.repository.findSetting(SETTINGS_NAMESPACE, PROVIDER_DASHSCOPE_KEY);
     const apiKey = apiKeyPatch === null ? null : apiKeyPatch.trim();
     if (apiKeyPatch !== null && !apiKey) {
       throw new AppError(400, 'INVALID_PAYLOAD', 'DashScope API key cannot be blank.');
@@ -566,7 +709,7 @@ export class LiteratureContentProcessingSettingsService {
       api_key_last_updated_at: apiKey ? now : null,
     };
 
-    await this.repository.upsertSetting({
+    return {
       id: existing?.id ?? crypto.randomUUID(),
       namespace: SETTINGS_NAMESPACE,
       key: PROVIDER_DASHSCOPE_KEY,
@@ -574,13 +717,13 @@ export class LiteratureContentProcessingSettingsService {
       secretValue: apiKey,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
-    });
+    };
   }
 
-  private async updateEmbeddingSettings(
+  private async prepareEmbeddingSettings(
     patch: NonNullable<UpdateLiteratureContentProcessingSettingsRequest['embedding']>,
     now: string,
-  ): Promise<void> {
+  ): Promise<ApplicationSettingRecord> {
     const existing = await this.repository.findSetting(SETTINGS_NAMESPACE, EMBEDDING_KEY);
     const current = this.readEmbeddingSettings(existing?.value);
     const profiles = [...current.profiles];
@@ -600,7 +743,7 @@ export class LiteratureContentProcessingSettingsService {
       throw new AppError(400, 'INVALID_PAYLOAD', `Unknown embedding profile ${activeProfileId}.`);
     }
 
-    await this.repository.upsertSetting({
+    return {
       id: existing?.id ?? crypto.randomUUID(),
       namespace: SETTINGS_NAMESPACE,
       key: EMBEDDING_KEY,
@@ -611,13 +754,13 @@ export class LiteratureContentProcessingSettingsService {
       secretValue: existing?.secretValue ?? null,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
-    });
+    };
   }
 
-  private async updateExtractionSettings(
+  private async prepareExtractionSettings(
     patch: NonNullable<UpdateLiteratureContentProcessingSettingsRequest['extraction']>,
     now: string,
-  ): Promise<void> {
+  ): Promise<ApplicationSettingRecord> {
     const existing = await this.repository.findSetting(SETTINGS_NAMESPACE, EXTRACTION_KEY);
     const current = this.readExtractionSettings(existing?.value);
     const profiles = [...current.profiles];
@@ -638,7 +781,7 @@ export class LiteratureContentProcessingSettingsService {
     }
     const runtime = this.mergeExtractionRuntime(current.runtime, patch.runtime);
 
-    await this.repository.upsertSetting({
+    return {
       id: existing?.id ?? crypto.randomUUID(),
       namespace: SETTINGS_NAMESPACE,
       key: EXTRACTION_KEY,
@@ -650,13 +793,17 @@ export class LiteratureContentProcessingSettingsService {
       secretValue: existing?.secretValue ?? null,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
-    });
+    };
   }
 
-  private async updateStorageRoots(
+  private async prepareStorageRoots(
     patch: NonNullable<UpdateLiteratureContentProcessingSettingsRequest['storage_roots']>,
     now: string,
-  ): Promise<void> {
+  ): Promise<{
+    record: ApplicationSettingRecord;
+    currentEffectiveRoots: string[];
+    nextEffectiveRoots: string[];
+  }> {
     const existing = await this.repository.findSetting(SETTINGS_NAMESPACE, STORAGE_ROOTS_KEY);
     const current = this.readStorageRoots(existing?.value);
     const next: LiteratureContentProcessingStorageRootsDTO = { ...current };
@@ -676,21 +823,32 @@ export class LiteratureContentProcessingSettingsService {
       next[key] = value === null || value === undefined ? null : this.normalizePath(value, key);
     }
 
-    await this.repository.upsertSetting({
-      id: existing?.id ?? crypto.randomUUID(),
-      namespace: SETTINGS_NAMESPACE,
-      key: STORAGE_ROOTS_KEY,
-      value: { ...next },
-      secretValue: existing?.secretValue ?? null,
-      createdAt: existing?.createdAt ?? now,
-      updatedAt: now,
-    });
+    const currentEffectiveRoots = this.extractEffectiveRootPaths(
+      this.resolveEffectiveStorageRoots(current),
+    );
+    const nextEffectiveRoots = this.extractEffectiveRootPaths(
+      this.resolveEffectiveStorageRoots(next),
+    );
+
+    return {
+      record: {
+        id: existing?.id ?? crypto.randomUUID(),
+        namespace: SETTINGS_NAMESPACE,
+        key: STORAGE_ROOTS_KEY,
+        value: { ...next },
+        secretValue: existing?.secretValue ?? null,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      },
+      currentEffectiveRoots,
+      nextEffectiveRoots,
+    };
   }
 
-  private async updateFulltextParserSettings(
+  private async prepareFulltextParserSettings(
     patch: NonNullable<UpdateLiteratureContentProcessingSettingsRequest['fulltext_parser']>,
     now: string,
-  ): Promise<void> {
+  ): Promise<ApplicationSettingRecord> {
     const existing = await this.repository.findSetting(SETTINGS_NAMESPACE, FULLTEXT_PARSER_KEY);
     const current = this.readFulltextParserSettings(existing?.value);
     const next = {
@@ -704,7 +862,7 @@ export class LiteratureContentProcessingSettingsService {
       },
     };
 
-    await this.repository.upsertSetting({
+    return {
       id: existing?.id ?? crypto.randomUUID(),
       namespace: SETTINGS_NAMESPACE,
       key: FULLTEXT_PARSER_KEY,
@@ -712,7 +870,7 @@ export class LiteratureContentProcessingSettingsService {
       secretValue: existing?.secretValue ?? null,
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
-    });
+    };
   }
 
   private readEmbeddingSettings(value: Record<string, unknown> | undefined): LiteratureContentProcessingSettingsDTO['embedding'] {
@@ -1016,7 +1174,7 @@ export class LiteratureContentProcessingSettingsService {
   private resolveEffectiveStorageRoots(
     configured: LiteratureContentProcessingStorageRootsDTO,
   ): LiteratureContentProcessingStorageRootsDTO {
-    const base = resolveDefaultLiteratureContentProcessingRoot();
+    const base = resolveDefaultLiteratureContentProcessingRoot(this.guardOptions);
     return {
       raw_files: configured.raw_files ?? path.join(base, 'raw'),
       normalized_text: configured.normalized_text ?? path.join(base, 'normalized'),

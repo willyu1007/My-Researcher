@@ -484,6 +484,14 @@ export class PrismaTopicSelectionSearchResourceRepository implements TopicSelect
     return row ? toTopicSeedRecord(row) : null;
   }
 
+  async listTopicSeedsByTitleCardId(titleCardId: string): Promise<TopicSelectionTopicSeedRecord[]> {
+    const rows = await this.prisma.topicSelectionTopicSeed.findMany({
+      where: { titleCardId },
+      orderBy: { createdAt: 'desc' },
+    });
+    return rows.map(toTopicSeedRecord);
+  }
+
   async createLiteratureResourcePoolSnapshot(
     record: TopicSelectionLiteratureResourcePoolSnapshotRecord,
   ): Promise<TopicSelectionLiteratureResourcePoolSnapshotRecord> {

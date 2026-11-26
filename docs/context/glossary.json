@@ -289,7 +289,7 @@
     },
     {
       "term": "PaperImplementationWorkbench",
-      "definition": "论文管理下的 paper-implementation 桌面工作台，用于围绕 DecisionWorkQueueItem 操作实施决策、trace repair、work order、claim readiness 和 dossier/export readiness。它消费 backend read-models 并发出 commands，不是 writing editor、experiment console 或 authority state writer。",
+      "definition": "（历史术语，已于 T-158 Phase 5 归并至统一 PaperWorkspace）原论文管理下的 paper-implementation 独立桌面工作台。其核心人工确认、实验准备、执行授权与固定写作交付能力现由 apps/desktop/src/renderer/paper-workspace/ExperimentAndWritingCards.tsx 承接，仍仅消费 backend read-models 并发出 commands，不是 authority state writer。",
       "scope": "paper-implementation",
       "aliases": [
         "implementation workbench",
@@ -297,9 +297,24 @@
         "论文实施工作台"
       ],
       "see_also": [
+        "PaperWorkspace",
         "PaperImplementation",
         "DecisionWorkQueueItem",
         "ImplementationDossier"
+      ]
+    },
+    {
+      "term": "PaperWorkspace",
+      "definition": "以论文为中心的统一桌面研究工作区（apps/desktop/src/renderer/paper-workspace/**），承载跨选题、论文实施与固定写作交付的多会话交互、流内人工门控决策卡、右侧三层 52 叶进度/实验/材料投影及文献库视图；所有科学状态与审批权威仍归属原生后端领域 owner。",
+      "scope": "desktop-ui",
+      "aliases": [
+        "paper workspace",
+        "论文研究工作台"
+      ],
+      "see_also": [
+        "TitleCard",
+        "PaperProject",
+        "PaperImplementation"
       ]
     },
     {

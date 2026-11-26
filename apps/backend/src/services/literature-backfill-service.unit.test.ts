@@ -29,6 +29,13 @@ class FakeFlowRunner {
     } = {},
   ) {}
 
+  async findFirstUnusablePrerequisiteStage(
+    _literatureId: string,
+    _stageCode: LiteratureContentProcessingStageCode,
+  ): Promise<LiteratureContentProcessingStageCode | null> {
+    return null;
+  }
+
   async triggerContentProcessingRun(
     literatureId: string,
     stages: LiteratureContentProcessingStageCode[],

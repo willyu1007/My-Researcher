@@ -15,12 +15,52 @@ type StageExecutionResult = {
   outputRef?: Record<string, unknown>;
   errorCode?: string | null;
   errorMessage?: string | null;
+  expectedContentAssetGeneration?: {
+    assetId: string;
+    registrationSeq: string | null;
+    checksum: string;
+  };
+  stageStateAlreadyCommitted?: boolean;
+};
+
+const FULLTEXT_INTEGRITY_SHORT_CIRCUIT_CODES = new Set<string>([
+  'FULLTEXT_SOURCE_SUPERSEDED',
+  'FULLTEXT_SOURCE_CHECKSUM_MISMATCH',
+  'N7_PROTECTED_PATH_ACCESS_DENIED',
+  'FULLTEXT_SOURCE_MISSING',
+  'FULLTEXT_EMPTY',
+  'LEGACY_SOURCE_ORDER_UNVERIFIED',
+  'RIGHTS_RESTRICTED',
+  'USER_AUTH_DISABLED',
+]);
+
+const FULLTEXT_DEPENDENT_STAGES = new Set<LiteraturePipelineStageCode>([
+  'FULLTEXT_PREPROCESSED',
+  'KEY_CONTENT_READY',
+  'CHUNKED',
+  'EMBEDDED',
+  'INDEXED',
+]);
+
+export type EmbeddingDispatchGuard = {
+  expectedChunkChecksum: string | null;
+  maxEmbeddingBatches: number;
+  enforceSingleAttempt?: boolean;
+};
+
+export type KeyContentDispatchGuard = {
+  pinnedMethod: 'llm_gateway' | 'codex_curated' | 'manual_curated';
+  maxProviderCalls?: number;
+  enforceSingleAttempt?: boolean;
 };
 
 type StageExecutionContext = {
   literatureId: string;
   runId: string;
   stageCode: LiteraturePipelineStageCode;
+  requestedStages: LiteraturePipelineStageCode[];
+  embeddingDispatchGuard?: EmbeddingDispatchGuard;
+  keyContentDispatchGuard?: KeyContentDispatchGuard;
 };
 
 type PipelineOrchestratorCallbacks = {
@@ -39,6 +79,8 @@ const ORPHANED_RUN_STALE_MS = 15 * 60_000;
 
 export class PipelineOrchestrator {
   private readonly runJobs = new Map<string, Promise<void>>();
+  private readonly runEmbeddingGuards = new Map<string, EmbeddingDispatchGuard>();
+  private readonly runKeyContentGuards = new Map<string, KeyContentDispatchGuard>();
 
   constructor(
     private readonly repository: LiteratureRepository,
@@ -65,6 +107,9 @@ export class PipelineOrchestrator {
     literatureId: string;
     triggerSource: LiteraturePipelineTriggerSource;
     requestedStages: LiteraturePipelineStageCode[];
+    embeddingDispatchGuard?: EmbeddingDispatchGuard;
+    keyContentDispatchGuard?: KeyContentDispatchGuard;
+    beforeSchedule?: (run: LiteraturePipelineRunRecord) => Promise<void>;
   }): Promise<LiteraturePipelineRunRecord> {
     const now = new Date().toISOString();
     const staleBeforeIso = new Date(Date.now() - ORPHANED_RUN_STALE_MS).toISOString();
@@ -104,6 +149,21 @@ export class PipelineOrchestrator {
       });
     }
 
+    if (input.beforeSchedule) {
+      try {
+        await input.beforeSchedule(admission.run);
+      } catch (error) {
+        await this.repository.closePipelineRunAsOrphaned(admission.run.id, new Date().toISOString()).catch(() => {});
+        throw error;
+      }
+    }
+
+    if (input.embeddingDispatchGuard) {
+      this.runEmbeddingGuards.set(admission.run.id, input.embeddingDispatchGuard);
+    }
+    if (input.keyContentDispatchGuard) {
+      this.runKeyContentGuards.set(admission.run.id, input.keyContentDispatchGuard);
+    }
     this.scheduleRun(admission.run.id);
     return admission.run;
   }
@@ -119,6 +179,8 @@ export class PipelineOrchestrator {
       })
       .finally(() => {
         this.runJobs.delete(runId);
+        this.runEmbeddingGuards.delete(runId);
+        this.runKeyContentGuards.delete(runId);
       });
 
     this.runJobs.set(runId, task);
@@ -152,8 +214,38 @@ export class PipelineOrchestrator {
 
     const terminalStatuses: LiteraturePipelineStageStatus[] = [];
     let firstFailure: { code: string | null; message: string | null } | null = null;
+    let fulltextIntegrityBlock: {
+      stageCode: LiteraturePipelineStageCode;
+      errorCode: string | null;
+    } | null = null;
 
     for (const stageCode of running.requestedStages) {
+      if (fulltextIntegrityBlock && FULLTEXT_DEPENDENT_STAGES.has(stageCode)) {
+        // R36-P2-1: Short-circuit downstream stages dependent on FULLTEXT_PREPROCESSED after any
+        // source integrity/superseded/N7 blocker, recording SKIPPED steps without modifying shared
+        // stage rows or diluting zero-success FAILED runs into PARTIAL.
+        const skippedAt = new Date().toISOString();
+        await this.repository.createPipelineRunStep({
+          id: crypto.randomUUID(),
+          runId: running.id,
+          stageCode,
+          status: 'SKIPPED',
+          inputRef: {
+            literature_id: running.literatureId,
+            run_id: running.id,
+            stage_code: stageCode,
+            dependency_skipped: true,
+            blocked_by_stage: fulltextIntegrityBlock.stageCode,
+          },
+          outputRef: {},
+          errorCode: fulltextIntegrityBlock.errorCode,
+          errorMessage: `Skipped ${stageCode} because ${fulltextIntegrityBlock.stageCode} failed integrity validation (${fulltextIntegrityBlock.errorCode ?? 'BLOCKED'}).`,
+          startedAt: skippedAt,
+          finishedAt: skippedAt,
+        });
+        continue;
+      }
+
       const stageQueuedAt = new Date().toISOString();
       await this.repository.upsertPipelineStageState({
         id: crypto.randomUUID(),
@@ -203,6 +295,9 @@ export class PipelineOrchestrator {
           literatureId: running.literatureId,
           runId: running.id,
           stageCode,
+          requestedStages: running.requestedStages,
+          embeddingDispatchGuard: this.runEmbeddingGuards.get(running.id),
+          keyContentDispatchGuard: this.runKeyContentGuards.get(running.id),
         });
       } catch (error) {
         result = {
@@ -216,31 +311,95 @@ export class PipelineOrchestrator {
       }
 
       const stageFinishedAt = new Date().toISOString();
+      // R13-P2-1 & R36-P1-2: Commit stage state under the per-literature lock unless already
+      // atomically committed inside upsertFulltextExtractionBundle's single repository transaction.
+      const stageWrite = result.stageStateAlreadyCommitted
+        ? { rejectedStaleGeneration: false }
+        : await this.repository.upsertPipelineStageState(
+            {
+              id: crypto.randomUUID(),
+              literatureId: running.literatureId,
+              stageCode,
+              status: result.status,
+              lastRunId: running.id,
+              detail: result.detail ?? {},
+              updatedAt: stageFinishedAt,
+            },
+            result.expectedContentAssetGeneration
+              ? { expectedContentAssetGeneration: result.expectedContentAssetGeneration }
+              : undefined,
+          );
+
+      const effectiveStatus = stageWrite.rejectedStaleGeneration ? 'BLOCKED' : result.status;
+      const effectiveErrorCode = stageWrite.rejectedStaleGeneration
+        ? 'FULLTEXT_SOURCE_SUPERSEDED'
+        : (result.errorCode ?? null);
+      const effectiveErrorMessage = stageWrite.rejectedStaleGeneration
+        ? 'A newer raw fulltext asset was registered before stage completion; rerun FULLTEXT_PREPROCESSED for the active PDF.'
+        : (result.errorMessage ?? null);
+
       await this.repository.updatePipelineRunStep(stepId, {
-        status: result.status,
+        status: effectiveStatus,
         inputRef: result.inputRef ?? {},
-        outputRef: result.outputRef ?? {},
-        errorCode: result.errorCode ?? null,
-        errorMessage: result.errorMessage ?? null,
+        outputRef: stageWrite.rejectedStaleGeneration ? {} : (result.outputRef ?? {}),
+        errorCode: effectiveErrorCode,
+        errorMessage: effectiveErrorMessage,
         finishedAt: stageFinishedAt,
       });
 
-      await this.repository.upsertPipelineStageState({
-        id: crypto.randomUUID(),
-        literatureId: running.literatureId,
-        stageCode,
-        status: result.status,
-        lastRunId: running.id,
-        detail: result.detail ?? {},
-        updatedAt: stageFinishedAt,
-      });
-
-      terminalStatuses.push(result.status);
-      if (!firstFailure && (result.status === 'FAILED' || result.status === 'BLOCKED')) {
+      terminalStatuses.push(effectiveStatus);
+      if (!firstFailure && (effectiveStatus === 'FAILED' || effectiveStatus === 'BLOCKED')) {
         firstFailure = {
-          code: result.errorCode ?? 'CONTENT_PROCESSING_STAGE_FAILED',
-          message: result.errorMessage ?? `Stage ${stageCode} failed.`,
+          code: effectiveErrorCode ?? 'CONTENT_PROCESSING_STAGE_FAILED',
+          message: effectiveErrorMessage ?? `Stage ${stageCode} failed.`,
         };
+      }
+      if (
+        stageWrite.rejectedStaleGeneration
+        || (
+          (stageCode === 'FULLTEXT_PREPROCESSED' || stageCode === 'ABSTRACT_READY')
+          && (effectiveStatus === 'BLOCKED' || effectiveStatus === 'FAILED')
+          && effectiveErrorCode !== null
+          && FULLTEXT_INTEGRITY_SHORT_CIRCUIT_CODES.has(effectiveErrorCode)
+        )
+      ) {
+        fulltextIntegrityBlock = {
+          stageCode,
+          errorCode: effectiveErrorCode,
+        };
+        // R38-P2-1: When reprocessing detects an out-of-band source PDF checksum mismatch on
+        // an already-indexed record, keep retained vectors usable while marking the INDEXED
+        // stage STALE so retrieval readiness reports freshness: 'stale' with the mismatch reason.
+        if (effectiveErrorCode === 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH') {
+          const existingStageStates = await this.repository.listPipelineStageStatesByLiteratureId(
+            running.literatureId,
+          );
+          const existingIndexed = existingStageStates.find(
+            (entry) => entry.stageCode === 'INDEXED',
+          );
+          if (
+            existingIndexed
+            && (existingIndexed.status === 'SUCCEEDED' || existingIndexed.status === 'STALE')
+          ) {
+            await this.repository.upsertPipelineStageState({
+              id: existingIndexed.id,
+              literatureId: running.literatureId,
+              stageCode: 'INDEXED',
+              status: 'STALE',
+              lastRunId: running.id,
+              detail: {
+                ...(existingIndexed.detail ?? {}),
+                reason_code: 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH',
+                reason_message:
+                  effectiveErrorMessage
+                  ?? 'Attached PDF bytes changed on disk since indexing; retained vectors are stale until the file is reattached and reindexed.',
+                stale_marked_by_stage: stageCode,
+                stale_marked_at: stageFinishedAt,
+              },
+              updatedAt: stageFinishedAt,
+            });
+          }
+        }
       }
     }
 

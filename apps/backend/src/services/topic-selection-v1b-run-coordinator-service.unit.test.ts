@@ -816,6 +816,7 @@ test('W-15 O-2: an audited budget raise lifts the exhausted halt (and the halt n
 
   const exhausted = await coordinator.advanceUntilBlocked({ workflow_run_id: RUN, retry_node_id: N6, node_inputs: { [N6]: { draft_payload: { candidates: [] } } } });
   assert.equal(exhausted.halt.reason, 'loopback_budget_exhausted');
+  assert.equal(exhausted.halt.pending_retry_node_id, N6);
   assert.match(exhausted.halt.message, /loopback-budget-raises/);
 
   await coordinator.recordLoopbackBudgetRaise({

@@ -7,7 +7,7 @@ export type ZoteroLibraryType = (typeof ZOTERO_LIBRARY_TYPES)[number];
 export const RIGHTS_CLASSES = ['OA', 'USER_AUTH', 'RESTRICTED', 'UNKNOWN'] as const;
 export type RightsClass = (typeof RIGHTS_CLASSES)[number];
 
-export const DEDUP_MATCH_TYPES = ['none', 'doi', 'arxiv_id', 'title_authors_year'] as const;
+export const DEDUP_MATCH_TYPES = ['none', 'doi', 'arxiv_id', 'title_authors_year', 'source_key'] as const;
 export type DedupMatchType = (typeof DEDUP_MATCH_TYPES)[number];
 
 export const TOPIC_SCOPE_STATUSES = ['in_scope', 'excluded'] as const;
@@ -373,6 +373,7 @@ export interface LiteratureKeyContentCurationBundleResponse {
     id: string;
     source_asset_id: string;
     normalized_text_checksum: string;
+    publication_revision: string;
     parser_name: string;
     parser_version: string;
     status: string;
@@ -422,6 +423,7 @@ export interface LiteratureKeyContentCurationBundleResponse {
 export interface ImportLiteratureKeyContentDossierRequest {
   curation_source: LiteratureKeyContentCurationSource;
   curator?: string;
+  expected_publication_revision: string;
   dossier: LiteratureKeyContentDossierPayload;
 }
 
@@ -693,6 +695,7 @@ export interface LiteratureCollectionImportItem {
 
 export interface LiteratureCollectionImportRequest {
   items: LiteratureCollectionImportItem[];
+  skip_auto_advance?: boolean;
 }
 
 export interface LiteratureCollectionImportResult {
@@ -839,6 +842,7 @@ export interface ZoteroImportRequest {
   scope_reason?: string;
   tags?: string[];
   rights_class?: RightsClass;
+  skip_auto_advance?: boolean;
 }
 
 export type ZoteroPreviewRequest = ZoteroImportRequest;
@@ -926,6 +930,13 @@ export interface GetLiteratureContentProcessingResponse {
   literature_id: string;
   state: LiteratureContentProcessingStateDTO;
   stage_states: LiteratureContentProcessingStageStateDTO[];
+  deep_stage_rights?: {
+    allowed: boolean;
+    reason_code: 'READY' | 'RIGHTS_RESTRICTED' | 'USER_AUTH_DISABLED';
+    reason_message: string;
+    user_auth_enabled: boolean;
+  };
+  has_authoritative_fulltext_asset?: boolean;
 }
 
 export interface CreateLiteratureContentProcessingRunRequest {
@@ -1349,6 +1360,18 @@ export interface LiteratureOverviewQuery {
   paper_id?: string;
 }
 
+export interface LiteratureCatalogQuery {
+  q?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface LiteratureCatalogResponse {
+  total_count: number;
+  items: LiteratureOverviewItem[];
+  user_auth_content_processing_enabled?: boolean;
+}
+
 export interface LiteratureOverviewResponse {
   topic_id?: string;
   paper_id?: string;
@@ -1645,6 +1668,45 @@ export interface UpdateLiteratureClusterResponse {
   item: LiteratureClusterDTO;
 }
 
+export interface ResolveLiteratureIdentifierRequest {
+  identifier: string;
+}
+
+export type ResolveLiteratureIdentifierResponse =
+  | {
+      resolved: true;
+      item: {
+        provider: 'crossref' | 'arxiv';
+        external_id: string;
+        title: string;
+        authors: string[];
+        year: number | null;
+        doi?: string;
+        arxiv_id?: string;
+        source_url: string;
+        abstract?: string;
+      };
+    }
+  | {
+      resolved: false;
+      reason_code: 'UNSUPPORTED_IDENTIFIER' | 'IDENTIFIER_NOT_FOUND' | 'IDENTIFIER_LOOKUP_FAILED';
+      reason_message: string;
+      provider: 'crossref' | 'arxiv' | 'manual';
+      normalized_identifier: string;
+      source_url: string;
+      doi?: string;
+      arxiv_id?: string;
+    };
+
+export const resolveLiteratureIdentifierRequestSchema = {
+  type: 'object',
+  required: ['identifier'],
+  properties: {
+    identifier: { type: 'string', minLength: 1, maxLength: 512 },
+  },
+  additionalProperties: false,
+} as const;
+
 export const literatureCollectionImportRequestSchema = {
   type: 'object',
   required: ['items'],
@@ -1679,6 +1741,7 @@ export const literatureCollectionImportRequestSchema = {
         additionalProperties: false,
       },
     },
+    skip_auto_advance: { type: 'boolean' },
   },
   additionalProperties: false,
 } as const;
@@ -1701,6 +1764,7 @@ export const zoteroImportRequestSchema = {
       default: [],
     },
     rights_class: { type: 'string', enum: RIGHTS_CLASSES, default: 'UNKNOWN' },
+    skip_auto_advance: { type: 'boolean' },
   },
   additionalProperties: false,
 } as const;
@@ -1713,6 +1777,16 @@ export const literatureOverviewQuerySchema = {
   },
   additionalProperties: false,
   anyOf: [{ required: ['topic_id'] }, { required: ['paper_id'] }],
+} as const;
+
+export const literatureCatalogQuerySchema = {
+  type: 'object',
+  properties: {
+    q: { type: 'string' },
+    limit: { type: 'integer', minimum: 1, maximum: 500 },
+    offset: { type: 'integer', minimum: 0 },
+  },
+  additionalProperties: false,
 } as const;
 
 export const literatureRetrieveRequestSchema = {
@@ -1870,10 +1944,11 @@ export const literatureKeyContentDossierPayloadSchema = {
 
 export const importLiteratureKeyContentDossierRequestSchema = {
   type: 'object',
-  required: ['curation_source', 'dossier'],
+  required: ['curation_source', 'expected_publication_revision', 'dossier'],
   properties: {
     curation_source: { type: 'string', enum: LITERATURE_KEY_CONTENT_CURATION_SOURCES },
     curator: { type: 'string', minLength: 1 },
+    expected_publication_revision: { type: 'string', minLength: 1 },
     dossier: literatureKeyContentDossierPayloadSchema,
   },
   additionalProperties: false,

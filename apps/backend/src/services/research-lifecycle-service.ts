@@ -406,11 +406,8 @@ export class ResearchLifecycleService {
   async getResourceMetrics(paperId: string): Promise<GetPaperResourceMetricsResponse> {
     const paper = await this.assertPaperExists(paperId);
     const existing = await this.repository.findPaperRuntimeMetricByPaperId(paperId);
+    // T-158 Phase 3: read-only GET must NEVER materialize/write on cache miss.
     const metric = existing ?? (await this.buildRuntimeMetric(paper.id, paper.createdAt));
-
-    if (!existing) {
-      await this.repository.upsertPaperRuntimeMetric(paperId, metric);
-    }
 
     return {
       paper_id: paperId,

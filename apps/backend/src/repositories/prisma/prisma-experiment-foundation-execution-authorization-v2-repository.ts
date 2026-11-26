@@ -89,6 +89,14 @@ export class PrismaExperimentFoundationExecutionAuthorizationV2Repository implem
     });
   }
 
+  async listReservationsByAuthorizationId(authorizationId: string) {
+    const rows = await this.prisma.experimentFoundationExecutionReservationV2.findMany({
+      where: { authorizationId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map(mapReservation);
+  }
+
   async findByExecutionAttempt(attemptId: string) {
     const row = await this.prisma.experimentFoundationExecutionReservationV2.findUnique({
       where: { executionAttemptId: attemptId }, include: { authorization: true },

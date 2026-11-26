@@ -129,7 +129,10 @@ export class LiteratureKeyContentExtractionService {
     return prompt;
   }
 
-  async extract(literature: LiteratureRecord): Promise<KeyContentExtractionResult> {
+  async extract(
+    literature: LiteratureRecord,
+    options?: { maxProviderCalls?: number; enforceSingleAttempt?: boolean },
+  ): Promise<KeyContentExtractionResult> {
     const config = await this.settingsService?.resolveExtractionConfig();
     if (!config) {
       return {
@@ -160,6 +163,26 @@ export class LiteratureKeyContentExtractionService {
       };
     }
 
+    const requiredProviderCalls = units.length + 1;
+    if (
+      options?.maxProviderCalls !== undefined
+      && requiredProviderCalls > options.maxProviderCalls
+    ) {
+      return {
+        ready: false,
+        reasonCode: 'PROVIDER_CALL_BUDGET_EXCEEDED',
+        reasonMessage: `KEY_CONTENT_READY requires ${requiredProviderCalls} provider call(s), exceeding the reserved backfill cap (${options.maxProviderCalls}).`,
+        diagnostics: [
+          {
+            code: 'PROVIDER_CALL_BUDGET_EXCEEDED',
+            severity: 'blocker',
+            required_provider_calls: requiredProviderCalls,
+            max_provider_calls: options.maxProviderCalls,
+          },
+        ],
+      };
+    }
+
     const existingArtifact = await this.repository.findPipelineArtifact(
       literature.id,
       'KEY_CONTENT_READY',
@@ -169,10 +192,11 @@ export class LiteratureKeyContentExtractionService {
     const telemetry: LlmCallTelemetry[] = [];
     const extractedPayloads: Array<Partial<LiteratureKeyContentDossierPayload>> = [];
     const diagnostics: Record<string, unknown>[] = [];
+    const enforceSingleAttempt = options?.enforceSingleAttempt === true;
     const extracted = await this.mapWithConcurrency(
       units,
       config.runtime.section_concurrency,
-      async (unit) => this.extractSectionSafely(literature, bundle, unit, config),
+      async (unit) => this.extractSectionSafely(literature, bundle, unit, config, enforceSingleAttempt),
     );
     for (const item of extracted) {
       if (item.ok) {
@@ -209,7 +233,14 @@ export class LiteratureKeyContentExtractionService {
     }
 
     try {
-      const consolidation = await this.consolidatePaperLevel(literature, bundle, categories, config, diagnostics);
+      const consolidation = await this.consolidatePaperLevel(
+        literature,
+        bundle,
+        categories,
+        config,
+        diagnostics,
+        enforceSingleAttempt,
+      );
       categories = consolidation.categories;
       telemetry.push(consolidation.telemetry);
     } catch (error) {
@@ -395,6 +426,7 @@ export class LiteratureKeyContentExtractionService {
     bundle: ExtractionSourceBundle,
     unit: ExtractionUnit,
     config: OpenAIExtractionConfig,
+    enforceSingleAttempt = false,
   ): Promise<{ payload: Partial<LiteratureKeyContentDossierPayload>; telemetry: LlmCallTelemetry }> {
     const call = this.configuredCall('key-content-section', config);
     const response = await this.llmGateway.createStructuredOutput<Partial<LiteratureKeyContentDossierPayload>>({
@@ -432,7 +464,8 @@ export class LiteratureKeyContentExtractionService {
       tools: call.tools,
       policy: {
         timeoutMs: config.runtime.request_timeout_ms,
-        maxRetries: config.runtime.max_retries,
+        maxRetries: enforceSingleAttempt ? 0 : config.runtime.max_retries,
+        ...(enforceSingleAttempt ? { strictSingleHttpSend: true } : {}),
       },
     });
     return { payload: response.parsed, telemetry: response.telemetry };
@@ -443,9 +476,10 @@ export class LiteratureKeyContentExtractionService {
     bundle: ExtractionSourceBundle,
     unit: ExtractionUnit,
     config: OpenAIExtractionConfig,
+    enforceSingleAttempt = false,
   ): Promise<SectionExtractionOutcome> {
     try {
-      const extracted = await this.extractSection(literature, bundle, unit, config);
+      const extracted = await this.extractSection(literature, bundle, unit, config, enforceSingleAttempt);
       return {
         ok: true,
         unit,
@@ -474,6 +508,7 @@ export class LiteratureKeyContentExtractionService {
     categories: CategoryMap,
     config: OpenAIExtractionConfig,
     diagnostics: Record<string, unknown>[],
+    enforceSingleAttempt = false,
   ): Promise<{ categories: CategoryMap; telemetry: LlmCallTelemetry }> {
     const inputItemCount = this.countCategoryItems(categories);
     if (inputItemCount === 0) {
@@ -518,7 +553,8 @@ export class LiteratureKeyContentExtractionService {
       tools: call.tools,
       policy: {
         timeoutMs: config.runtime.request_timeout_ms,
-        maxRetries: config.runtime.max_retries,
+        maxRetries: enforceSingleAttempt ? 0 : config.runtime.max_retries,
+        ...(enforceSingleAttempt ? { strictSingleHttpSend: true } : {}),
       },
     });
     const structured = response.parsed;
@@ -1069,11 +1105,23 @@ export class LiteratureKeyContentExtractionService {
   }
 
   private buildInputRefs(bundle: ExtractionSourceBundle, config: OpenAIExtractionConfig): Record<string, unknown> {
+    const genEntry = Array.isArray(bundle.document.diagnostics)
+      ? bundle.document.diagnostics.find(
+          (entry): entry is Record<string, unknown> =>
+            Boolean(entry && typeof entry === 'object' && (entry as Record<string, unknown>).code === 'SOURCE_ASSET_GENERATION'),
+        )
+      : undefined;
     return {
       abstract_profile_id: bundle.abstractProfile?.id ?? null,
       abstract_checksum: bundle.abstractProfile?.checksum ?? null,
       fulltext_document_id: bundle.document.id,
       fulltext_checksum: bundle.document.normalizedTextChecksum,
+      source_asset_id:
+        typeof genEntry?.source_asset_id === 'string' ? genEntry.source_asset_id : bundle.document.sourceAssetId,
+      source_registration_seq:
+        typeof genEntry?.registration_seq === 'string' ? genEntry.registration_seq : null,
+      source_asset_checksum:
+        typeof genEntry?.checksum === 'string' ? genEntry.checksum : null,
       extraction_provider: 'openai',
       extraction_model: config.model,
       extraction_profile_id: config.profileId,

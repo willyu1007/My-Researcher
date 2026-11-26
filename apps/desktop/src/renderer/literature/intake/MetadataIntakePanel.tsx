@@ -74,7 +74,7 @@ export function MetadataIntakePanel({
     : activeTab === 'key-content'
       ? {
           actionLabel: '处理内容',
-          requestedStages: ['FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY'],
+          requestedStages: ['ABSTRACT_READY', 'FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY'],
         }
       : {
           actionLabel: '处理到可检索',

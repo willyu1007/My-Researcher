@@ -1,9 +1,5 @@
-import {
-  APP_MODE_STORAGE_KEY,
-  autoPullWeekdayOptions,
-} from '../constants';
+import { autoPullWeekdayOptions } from '../constants';
 import type {
-  AppMode,
   AutoImportSubTabKey,
   AutoPullWeekday,
   ContentProcessingSubTabKey,
@@ -29,26 +25,6 @@ export function detectMacDesktopFromNavigator(): boolean {
     ?? navigator.userAgent
     ?? '';
   return platform.toLowerCase().includes('mac');
-}
-
-export function isFlagEnabled(value?: string): boolean {
-  if (!value) {
-    return false;
-  }
-
-  return value === '1' || value.toLowerCase() === 'true';
-}
-
-export function readStoredAppMode(): AppMode {
-  if (typeof window === 'undefined') {
-    return 'standard';
-  }
-  try {
-    const value = window.localStorage.getItem(APP_MODE_STORAGE_KEY);
-    return value === 'dev' ? 'dev' : 'standard';
-  } catch {
-    return 'standard';
-  }
 }
 
 export function asRecord(value: unknown): Record<string, unknown> | null {

@@ -14,20 +14,26 @@ new visual abstraction solely to mirror backend structure.
 ## Consumed visual authority
 
 - The shell is Electron; the renderer is React, Vite, and TypeScript.
+- `apps/desktop/src/renderer/App.tsx` mounts the unified Paper Workspace
+  (`apps/desktop/src/renderer/paper-workspace/**`) as the sole primary desktop shell, with transient
+  full-surface entries to the two retained specialized tools (`ExperimentFoundationToolView` and
+  `AdvancedLiteratureToolView`). Legacy module pages (`TopicWorkbenchModule`, `PaperModule`,
+  `WritingModule`, `modules/paper-implementation/**`, `shell/**`) and the transitional
+  `workspaceShellMode` switch are retired.
 - `apps/desktop/src/renderer/main.tsx` imports the single global entrypoint
   `ui/styles/ui.css`.
-- That entrypoint loads `tokens.css`, `contract.css`, and
-  `desktop-runtime/index.css` in runtime order.
+- That entrypoint loads `tokens.css`, `contract.css`, `literature-tools/index.css`, and
+  `paper-workspace.css` in runtime order.
 - `tokens.css` owns the currently consumed color, typography, spacing, radius, shadow, motion,
   sizing, and z-index values.
 - `contract.css` owns reusable `data-ui` primitives and state/variant selectors.
-- Feature components under `apps/desktop/src/renderer/**` own task composition.
-- `desktop-runtime/**` owns compatibility selectors for existing shell, literature, topic,
-  experiment, paper-implementation, and writing surfaces until those surfaces are explicitly
-  refactored.
+- `paper-workspace.css` owns the calm single-surface de-nested Paper Workspace layout and decision
+  surfaces; `literature-tools/**` owns feature selectors for the retained Advanced Literature
+  Management tool.
 - Theme selection remains `system | light | dark`, resolved to
   `morethan.light | morethan.dark` through `document.documentElement[data-theme]`.
-- The former renderer-local `app-layout.css` and `styles/**` paths remain retired.
+- The former renderer-local `app-layout.css`, `styles/**`, and `ui/styles/desktop-runtime/**` paths
+  remain retired.
 
 The required reuse order is: reuse an existing component and `data-ui` contract; extend the current
 contract or tokens when the same concept needs a real variant; create a new primitive only when the
@@ -40,9 +46,8 @@ local inline SVGs. They are an accepted compatibility deviation, not a pattern t
 reuse an adjacent established icon when it has the right meaning, keep accessibility labeling intact,
 and choose any future canonical icon set as a separately scoped UI-system decision.
 
-`desktop-runtime/**` and the three top-level CSS files are maintained runtime snapshots rather than a
-promise that a future full UI rewrite must preserve their internal design-system model. Within the
-current UI, however, they are the consumed authority and should remain internally consistent.
+`paper-workspace.css`, `literature-tools/**`, and the top-level CSS files are maintained runtime
+authorities consumed through `ui/styles/ui.css` and must remain internally consistent.
 
 ## Change gate
 
@@ -55,10 +60,10 @@ repairs that do not alter composition or visual language do not require a mock.
 ## Verification
 
 - Confirm the renderer still imports only `ui/styles/ui.css`.
-- Confirm `apps/desktop/src/renderer/app-layout.css` and
-  `apps/desktop/src/renderer/styles/**` remain absent.
+- Confirm `apps/desktop/src/renderer/app-layout.css`, `apps/desktop/src/renderer/styles/**`, and
+  `ui/styles/desktop-runtime/**` remain absent.
 - Audit changed TSX for inline styles, raw colors, and unnecessary new primitives.
-- Run `pnpm desktop:typecheck` after UI-boundary or renderer changes.
+- Run `pnpm --filter @paper-engineering-assistant/desktop typecheck` after UI-boundary or renderer changes.
 
 Current positive controls on 2026-08-24: 2,076 `data-ui` uses and 741 `var(--ui-...)` uses; renderer
 TSX contains no `style={{...}}` and no raw hex colors.

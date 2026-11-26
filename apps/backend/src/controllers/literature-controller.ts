@@ -16,6 +16,8 @@ import type {
   LiteratureCollectionImportResponse,
   ListLiteratureClustersQuery,
   ListLiteratureClustersResponse,
+  LiteratureCatalogQuery,
+  LiteratureCatalogResponse,
   LiteratureOverviewQuery,
   LiteratureOverviewResponse,
   LiteratureRetrieveRequest,
@@ -36,6 +38,8 @@ import type {
   UpsertTopicLiteratureScopeRequest,
   RegisterLiteratureContentAssetRequest,
   RegisterLiteratureContentAssetResponse,
+  ResolveLiteratureIdentifierRequest,
+  ResolveLiteratureIdentifierResponse,
   ZoteroImportRequest,
   ZoteroImportResponse,
   ZoteroPreviewRequest,
@@ -83,7 +87,9 @@ export class LiteratureController {
   ): Promise<void> {
     try {
       const result = await this.service.collectionImport(request.body);
-      await this.autoAdvanceAfterImport(result.results);
+      if (request.body.skip_auto_advance !== true) {
+        await this.autoAdvanceAfterImport(result.results);
+      }
       reply.status(200).send(result satisfies LiteratureCollectionImportResponse);
     } catch (error) {
       this.handleError(reply, error);
@@ -112,7 +118,9 @@ export class LiteratureController {
   ): Promise<void> {
     try {
       const result = await this.service.zoteroCollectionImport(request.body);
-      await this.autoAdvanceAfterImport(result.results);
+      if (request.body.skip_auto_advance !== true) {
+        await this.autoAdvanceAfterImport(result.results);
+      }
       reply.status(200).send(result satisfies ZoteroImportResponse);
     } catch (error) {
       this.handleError(reply, error);
@@ -131,6 +139,18 @@ export class LiteratureController {
     }
   }
 
+  async resolveIdentifier(
+    request: FastifyRequest<{ Body: ResolveLiteratureIdentifierRequest }>,
+    reply: FastifyReply,
+  ): Promise<void> {
+    try {
+      const result = await this.service.resolveIdentifierMetadata(request.body);
+      reply.status(200).send(result satisfies ResolveLiteratureIdentifierResponse);
+    } catch (error) {
+      this.handleError(reply, error);
+    }
+  }
+
   async getOverview(
     request: FastifyRequest<{ Querystring: LiteratureOverviewQuery }>,
     reply: FastifyReply,
@@ -138,6 +158,18 @@ export class LiteratureController {
     try {
       const result = await this.service.getOverview(request.query);
       reply.status(200).send(result satisfies LiteratureOverviewResponse);
+    } catch (error) {
+      this.handleError(reply, error);
+    }
+  }
+
+  async getCatalog(
+    request: FastifyRequest<{ Querystring: LiteratureCatalogQuery }>,
+    reply: FastifyReply,
+  ): Promise<void> {
+    try {
+      const result = await this.service.getCatalog(request.query);
+      reply.status(200).send(result satisfies LiteratureCatalogResponse);
     } catch (error) {
       this.handleError(reply, error);
     }

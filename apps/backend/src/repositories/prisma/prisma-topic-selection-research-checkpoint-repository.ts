@@ -11,9 +11,11 @@ import type {
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
 import {
   TopicSelectionResearchCheckpointCurrentConflictError,
+  type ReplaceCurrentCheckpointOptions,
   type TopicSelectionResearchCheckpointDecisionPersistence,
   type TopicSelectionResearchCheckpointRepository,
 } from '../topic-selection-research-checkpoint.repository.js';
+import { acquireCheckpointObjectionLock } from './writer-lease.js';
 
 type CheckpointRow = Awaited<ReturnType<PrismaClient['topicSelectionResearchCheckpoint']['findFirstOrThrow']>>;
 type DecisionRow = Awaited<ReturnType<PrismaClient['topicSelectionResearchCheckpointDecision']['findFirstOrThrow']>>;
@@ -195,39 +197,77 @@ implements TopicSelectionResearchCheckpointRepository {
 
   async replaceCurrentCheckpoint(
     record: TopicSelectionResearchCheckpointRecord,
-    options: { preserve_decided_current?: boolean } = {},
+    options: ReplaceCurrentCheckpointOptions = {},
   ): Promise<TopicSelectionResearchCheckpointRecord> {
     const currentKey = record.current_checkpoint_key;
     if (!currentKey) throw new Error('A new ResearchCheckpoint requires current_checkpoint_key.');
-    if (options.preserve_decided_current) {
-      const current = await this.prisma.topicSelectionResearchCheckpoint.findUnique({
-        where: { currentCheckpointKey: currentKey },
+    const hasExpectedCas = Boolean(
+      options.expected_current_checkpoint_id
+      || options.expected_current_target_snapshot_hash
+      || options.expected_current_status,
+    );
+    if (!hasExpectedCas) {
+      if (options.preserve_decided_current) {
+        const current = await this.prisma.topicSelectionResearchCheckpoint.findUnique({
+          where: { currentCheckpointKey: currentKey },
+        });
+        if (current?.status === 'decided') return toCheckpoint(current);
+      }
+      const byKey = await this.prisma.topicSelectionResearchCheckpoint.findUnique({
+        where: { checkpointKey: record.checkpoint_key },
       });
-      if (current?.status === 'decided') return toCheckpoint(current);
+      if (byKey) return toCheckpoint(byKey);
     }
-    const byKey = await this.prisma.topicSelectionResearchCheckpoint.findUnique({
-      where: { checkpointKey: record.checkpoint_key },
-    });
-    if (byKey) return toCheckpoint(byKey);
     try {
       return await this.prisma.$transaction(async (transaction) => {
-        if (options.preserve_decided_current) {
-          const current = await transaction.topicSelectionResearchCheckpoint.findUnique({
-            where: { currentCheckpointKey: currentKey },
-          });
-          if (current?.status === 'decided') return toCheckpoint(current);
-        }
-        const replay = await transaction.topicSelectionResearchCheckpoint.findUnique({
-          where: { checkpointKey: record.checkpoint_key },
-        });
-        if (replay) return toCheckpoint(replay);
+        // R12-P2-1: Serialize evidence_landscape checkpoint publication under the same
+        // per-titleCard advisory lock as EvidenceMap retirement and verify the target map
+        // is still ready + current so a slow overlapping rebuild can never overwrite a newer map's gate.
+        await acquireCheckpointObjectionLock(transaction, record.title_card_id);
         const previous = await transaction.topicSelectionResearchCheckpoint.findUnique({
           where: { currentCheckpointKey: currentKey },
         });
-        if (previous) {
-          if (options.preserve_decided_current && previous.status === 'decided') {
+        if (hasExpectedCas) {
+          if (
+            !previous
+            || (options.expected_current_checkpoint_id && previous.id !== options.expected_current_checkpoint_id)
+            || (options.expected_current_target_snapshot_hash && previous.targetSnapshotHash !== options.expected_current_target_snapshot_hash)
+            || (options.expected_current_status && previous.status !== options.expected_current_status)
+          ) {
+            throw new TopicSelectionResearchCheckpointCurrentConflictError(currentKey);
+          }
+        } else {
+          if (options.preserve_decided_current && previous?.status === 'decided') {
             return toCheckpoint(previous);
           }
+          const replay = await transaction.topicSelectionResearchCheckpoint.findUnique({
+            where: { checkpointKey: record.checkpoint_key },
+          });
+          if (replay) return toCheckpoint(replay);
+        }
+        if (record.checkpoint_kind === 'evidence_landscape') {
+          const targetMap = await transaction.topicSelectionEvidenceMap.findUnique({
+            where: { id: record.target_ref.ref_id },
+            select: { id: true, titleCardId: true, status: true, freshnessStatus: true },
+          });
+          if (targetMap) {
+            if (
+              targetMap.titleCardId !== record.title_card_id
+              || targetMap.status !== 'ready'
+              || targetMap.freshnessStatus !== 'current'
+            ) {
+              throw new TopicSelectionResearchCheckpointCurrentConflictError(currentKey);
+            }
+          } else {
+            const existingMapCount = await transaction.topicSelectionEvidenceMap.count({
+              where: { titleCardId: record.title_card_id },
+            });
+            if (existingMapCount > 0) {
+              throw new TopicSelectionResearchCheckpointCurrentConflictError(currentKey);
+            }
+          }
+        }
+        if (previous) {
           await transaction.topicSelectionResearchCheckpoint.update({
             where: { id: previous.id },
             data: {
@@ -246,9 +286,17 @@ implements TopicSelectionResearchCheckpointRepository {
           },
         });
         return toCheckpoint(row);
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      }, {
+        // R20-P1-1: Use ReadCommitted with acquireCheckpointObjectionLock so each post-lock
+        // query takes a fresh MVCC snapshot after any concurrent EvidenceMap retirement commits
+        // instead of reading a stale pre-lock Serializable snapshot.
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+      });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) {
+        if (hasExpectedCas) {
+          throw new TopicSelectionResearchCheckpointCurrentConflictError(currentKey);
+        }
         if (options.preserve_decided_current) {
           const current = await this.prisma.topicSelectionResearchCheckpoint.findUnique({
             where: { currentCheckpointKey: currentKey },
@@ -299,6 +347,36 @@ implements TopicSelectionResearchCheckpointRepository {
     const { checkpoint, decision, human_confirmed_decision: humanDecision } = persistence;
     try {
       return await this.prisma.$transaction(async (transaction) => {
+        // R10-P2-1: Serialize evidence_landscape advancement against concurrent replacement
+        // EvidenceMap publication under the same per-titleCard advisory lock so a retired map
+        // can never be approved to advance in the window before checkpoint re-materialization.
+        await acquireCheckpointObjectionLock(transaction, checkpoint.title_card_id);
+        if (checkpoint.checkpoint_kind === 'evidence_landscape' && decision.decision === 'advance') {
+          const targetMap = await transaction.topicSelectionEvidenceMap.findUnique({
+            where: { id: checkpoint.target_ref.ref_id },
+            select: { id: true, titleCardId: true, status: true, freshnessStatus: true },
+          });
+          if (targetMap) {
+            if (
+              targetMap.titleCardId !== checkpoint.title_card_id
+              || targetMap.status !== 'ready'
+              || targetMap.freshnessStatus !== 'current'
+            ) {
+              throw new TopicSelectionResearchCheckpointCurrentConflictError(
+                checkpoint.current_checkpoint_key ?? `${checkpoint.title_card_id}:${checkpoint.checkpoint_kind}`,
+              );
+            }
+          } else {
+            const existingMapCount = await transaction.topicSelectionEvidenceMap.count({
+              where: { titleCardId: checkpoint.title_card_id },
+            });
+            if (existingMapCount > 0) {
+              throw new TopicSelectionResearchCheckpointCurrentConflictError(
+                checkpoint.current_checkpoint_key ?? `${checkpoint.title_card_id}:${checkpoint.checkpoint_kind}`,
+              );
+            }
+          }
+        }
         const claimed = await transaction.topicSelectionResearchCheckpoint.updateMany({
           where: {
             id: checkpoint.research_checkpoint_id,
@@ -344,7 +422,11 @@ implements TopicSelectionResearchCheckpointRepository {
           },
         });
         return toDecision(row);
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      }, {
+        // R20-P1-1: Use ReadCommitted with acquireCheckpointObjectionLock so the post-lock
+        // EvidenceMap check reads a fresh MVCC snapshot seeing any concurrent map retirement.
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+      });
     } catch (error) {
       if (error instanceof TopicSelectionResearchCheckpointCurrentConflictError) throw error;
       if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) {

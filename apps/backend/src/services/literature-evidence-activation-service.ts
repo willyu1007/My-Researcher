@@ -5,11 +5,14 @@ import type {
   LiteratureQualityStatus,
 } from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
 import type {
+  LiteratureContentAssetRecord,
+  LiteraturePipelineStageStateRecord,
   LiteraturePipelineStateRecord,
   LiteratureQualityAssessmentRecord,
   LiteratureRepository,
   TopicLiteratureScopeRecord,
 } from '../repositories/literature-repository.js';
+import { selectAuthoritativeRawFulltextAssetFromList } from './literature-flow/literature-flow-artifact-runtime.js';
 
 export const LITERATURE_IMPORT_THRESHOLD = 55;
 export const LITERATURE_ACTIVATION_THRESHOLD = 75;
@@ -249,24 +252,35 @@ export class LiteratureEvidenceActivationService {
     if (uniqueIds.length === 0) {
       return readiness;
     }
-    const [qualities, states, versions, stageStates] = await Promise.all([
+    const [qualities, states, versions, stageStates, contentAssets] = await Promise.all([
       this.repository.listQualityAssessmentsByLiteratureIds(uniqueIds),
       this.repository.listPipelineStatesByLiteratureIds(uniqueIds),
       this.repository.listActiveEmbeddingVersionsByLiteratureIds(uniqueIds),
       this.repository.listPipelineStageStatesByLiteratureIds(uniqueIds),
+      typeof this.repository.listContentAssetsByLiteratureIds === 'function'
+        ? this.repository.listContentAssetsByLiteratureIds(uniqueIds)
+        : Promise.resolve([]),
     ]);
     const qualityByLiterature = new Map(qualities.map((record) => [record.literatureId, record]));
     const stateByLiterature = new Map(states.map((record) => [record.literatureId, record]));
-    const activeVersionIds = new Set(
+    const activeVersionByLiterature = new Map(
       versions
         .filter((version) => version.status === 'ACTIVE' || Boolean(version.activatedAt))
-        .map((version) => version.literatureId),
+        .map((version) => [version.literatureId, version]),
     );
-    const staleIndexedByLiterature = new Map(
-      stageStates
-        .filter((stage) => stage.stageCode === 'INDEXED' && stage.status === 'STALE')
-        .map((stage) => [stage.literatureId, stage]),
-    );
+    const activeVersionIds = new Set(activeVersionByLiterature.keys());
+    const stagesByLiterature = new Map<string, LiteraturePipelineStageStateRecord[]>();
+    for (const stage of stageStates) {
+      const rows = stagesByLiterature.get(stage.literatureId) ?? [];
+      rows.push(stage);
+      stagesByLiterature.set(stage.literatureId, rows);
+    }
+    const contentAssetsByLiterature = new Map<string, LiteratureContentAssetRecord[]>();
+    for (const asset of contentAssets) {
+      const rows = contentAssetsByLiterature.get(asset.literatureId) ?? [];
+      rows.push(asset);
+      contentAssetsByLiterature.set(asset.literatureId, rows);
+    }
 
     for (const literatureId of uniqueIds) {
       let ready = true;
@@ -281,19 +295,104 @@ export class LiteratureEvidenceActivationService {
         ready = false;
         reason = 'INDEX_NOT_ACTIVE';
       }
-      const staleStage = staleIndexedByLiterature.get(literatureId) ?? null;
+      const litStages = stagesByLiterature.get(literatureId) ?? [];
+      const indexedStage = litStages.find((stage) => stage.stageCode === 'INDEXED') ?? null;
+      const staleUpstreamStage = litStages.find(
+        (stage) => stage.stageCode !== 'INDEXED' && stage.status === 'STALE',
+      ) ?? null;
+      const activeVersion = activeVersionByLiterature.get(literatureId) ?? null;
+
+      // R40-P1-2: Keep retained active vectors marked 'stale' even when a subsequent INDEXED
+      // rebuild attempt fails/blocks (overwriting INDEXED's STALE marker without replacing the
+      // active embedding version) AND directly verify the active version's lineage against the
+      // live authoritative raw_fulltext asset.
+      let freshnessDetail: { reason_code: string; reason_message: string } | null = null;
+      if (indexedStage && indexedStage.status === 'STALE') {
+        freshnessDetail = {
+          reason_code: typeof indexedStage.detail.reason_code === 'string'
+            ? indexedStage.detail.reason_code
+            : 'INDEX_STALE',
+          reason_message: typeof indexedStage.detail.reason_message === 'string'
+            ? indexedStage.detail.reason_message
+            : 'Active index is stale and may not reflect latest content.',
+        };
+      } else if (
+        activeVersion
+        && (activeVersion.indexPublicationRevisionId === null || activeVersion.lineageJson === null)
+      ) {
+        freshnessDetail = {
+          reason_code: 'LEGACY_LINEAGE_UNVERIFIED',
+          reason_message: 'Active embedding version lacks immutable publication lineage and must be rebuilt.',
+        };
+      } else if (activeVersion) {
+        const litAssets = contentAssetsByLiterature.get(literatureId) ?? [];
+        const rawFulltextAssets = litAssets.filter((asset) => asset.assetKind === 'raw_fulltext');
+        if (rawFulltextAssets.length > 0) {
+          const authoritative = selectAuthoritativeRawFulltextAssetFromList(litAssets);
+          if (!authoritative.ok) {
+            freshnessDetail = {
+              reason_code: authoritative.reasonCode,
+              reason_message: authoritative.reasonMessage,
+            };
+          } else if (activeVersion.lineageJson && typeof activeVersion.lineageJson === 'object') {
+            const lineage = activeVersion.lineageJson;
+            const lineageAssetId =
+              typeof lineage.source_asset_id === 'string' && lineage.source_asset_id.length > 0
+                ? lineage.source_asset_id
+                : null;
+            const lineageRegSeq =
+              typeof lineage.source_registration_seq === 'string' && lineage.source_registration_seq.length > 0
+                ? lineage.source_registration_seq
+                : null;
+            const lineageChecksum =
+              typeof lineage.source_asset_checksum === 'string' && lineage.source_asset_checksum.length > 0
+                ? lineage.source_asset_checksum
+                : null;
+            const liveAsset = authoritative.asset;
+            if (
+              lineageAssetId !== liveAsset.id
+              || lineageChecksum !== liveAsset.checksum
+              || (lineageRegSeq ?? null) !== (liveAsset.registrationSeq ?? null)
+            ) {
+              freshnessDetail = {
+                reason_code: 'FULLTEXT_SOURCE_SUPERSEDED',
+                reason_message:
+                  'Active embedding version was built from a previous raw fulltext asset generation and is stale until rebuilt.',
+              };
+            }
+          }
+        }
+        if (
+          !freshnessDetail
+          && indexedStage
+          && (indexedStage.status === 'BLOCKED' || indexedStage.status === 'FAILED')
+        ) {
+          freshnessDetail = {
+            reason_code: typeof indexedStage.detail.reason_code === 'string'
+              ? indexedStage.detail.reason_code
+              : 'INDEX_REBUILD_FAILED',
+            reason_message: typeof indexedStage.detail.reason_message === 'string'
+              ? indexedStage.detail.reason_message
+              : 'Latest index rebuild failed without replacing the retained active index; vectors may be stale.',
+          };
+        }
+        if (!freshnessDetail && staleUpstreamStage) {
+          freshnessDetail = {
+            reason_code: typeof staleUpstreamStage.detail.reason_code === 'string'
+              ? staleUpstreamStage.detail.reason_code
+              : 'UPSTREAM_CONTENT_STALE',
+            reason_message: typeof staleUpstreamStage.detail.reason_message === 'string'
+              ? staleUpstreamStage.detail.reason_message
+              : `Upstream stage ${staleUpstreamStage.stageCode} is stale; retained index must be rebuilt.`,
+          };
+        }
+      }
+
       readiness.set(literatureId, {
         ready,
         reason,
-        freshness: staleStage ? 'stale' : 'fresh',
-        freshness_detail: staleStage
-          ? {
-            reason_code: typeof staleStage.detail.reason_code === 'string' ? staleStage.detail.reason_code : 'INDEX_STALE',
-            reason_message: typeof staleStage.detail.reason_message === 'string'
-              ? staleStage.detail.reason_message
-              : 'Active index is stale and may not reflect latest content.',
-          }
-          : null,
+        freshness: freshnessDetail ? 'stale' : 'fresh',
+        freshness_detail: freshnessDetail,
       });
     }
     return readiness;

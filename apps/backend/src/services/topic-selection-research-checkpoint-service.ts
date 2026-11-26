@@ -105,6 +105,7 @@ import { AppError } from '../errors/app-error.js';
 import type { TopicSelectionV1bTopicPackageRepository } from '../repositories/topic-selection-v1b-topic-package.repository.js';
 import type { TopicSelectionV1bTopicQuestionRepository } from '../repositories/topic-selection-v1b-topic-question.repository.js';
 import type { TopicSelectionV1bValueAssessmentRepository } from '../repositories/topic-selection-v1b-value-assessment.repository.js';
+import type { TopicSelectionEvidenceMapRepository } from '../repositories/topic-selection-evidence-map.repository.js';
 import type { TopicSelectionResearchArenaRepository } from '../repositories/topic-selection-research-arena.repository.js';
 import {
   TopicSelectionResearchCheckpointCurrentConflictError,
@@ -133,6 +134,10 @@ type ServiceOptions = {
   /** Trusted server composition only; requests and stored workflow tags cannot select policy. */
   questionContractPolicy?: 'topic-selection-question-contract@v1' | typeof TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2;
   arenaRepository?: Pick<TopicSelectionResearchArenaRepository, 'findCurrentSession'>;
+  evidenceMapRepository?: Pick<
+    TopicSelectionEvidenceMapRepository,
+    'findEvidenceMapById' | 'listEvidenceMapsByTitleCardId'
+  >;
   stageProjectionSources?: {
     questionRepository?: Pick<TopicSelectionV1bTopicQuestionRepository, 'findTopicQuestionContractById'>;
     topicPackageRepository: Pick<TopicSelectionV1bTopicPackageRepository, 'listPackagesByTitleCardId'>
@@ -177,6 +182,9 @@ export type MaterializeResearchCheckpointInput = {
   required_action_refs?: TopicSelectionFunctionalRef[];
   packet_payload?: Record<string, unknown>;
   preserve_decided_current?: boolean;
+  expected_current_checkpoint_id?: string;
+  expected_current_target_snapshot_hash?: string;
+  expected_current_status?: TopicSelectionResearchCheckpointRecord['status'];
 };
 
 export type AssertResearchTransitionInput = {
@@ -346,6 +354,7 @@ export class TopicSelectionResearchCheckpointService {
   private readonly idFactory: IdFactory;
   private readonly now: () => string;
   private readonly arenaRepository: ServiceOptions['arenaRepository'];
+  private readonly evidenceMapRepository: ServiceOptions['evidenceMapRepository'];
   private readonly stageProjectionSources: ServiceOptions['stageProjectionSources'];
   private readonly questionContractPolicy: NonNullable<ServiceOptions['questionContractPolicy']>;
 
@@ -357,6 +366,7 @@ export class TopicSelectionResearchCheckpointService {
     this.idFactory = options.idFactory ?? ((prefix) => `${prefix}_${crypto.randomUUID()}`);
     this.now = options.now ?? (() => new Date().toISOString());
     this.arenaRepository = options.arenaRepository;
+    this.evidenceMapRepository = options.evidenceMapRepository;
     this.stageProjectionSources = options.stageProjectionSources;
     this.questionContractPolicy = options.questionContractPolicy ?? CURRENT_N7_QUESTION_CONTRACT_POLICY;
     if (!['topic-selection-question-contract@v1', TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2].includes(this.questionContractPolicy)) {
@@ -437,8 +447,15 @@ export class TopicSelectionResearchCheckpointService {
     };
     const packetHash = this.hash(packetIdentity);
     const checkpointKey = this.hash(packetIdentity);
-    const existing = await this.repository.findCheckpointByKey(checkpointKey);
-    if (existing) return existing;
+    const hasExpectedCas = Boolean(
+      input.expected_current_checkpoint_id
+      || input.expected_current_target_snapshot_hash
+      || input.expected_current_status,
+    );
+    if (!hasExpectedCas) {
+      const existing = await this.repository.findCheckpointByKey(checkpointKey);
+      if (existing) return existing;
+    }
 
     // Older linked rounds replay the same evidence inputs without these additive limitations.
     // Match their complete original identity before creating a checkpoint or replacing the current head.
@@ -452,6 +469,36 @@ export class TopicSelectionResearchCheckpointService {
         target_snapshot_hash: this.hash(legacyPayload),
       }));
       if (legacy) return legacy;
+    }
+
+    // R12-P2-1: Refuse to publish a new current evidence_landscape checkpoint for a retired or
+    // non-current EvidenceMap (covering both InMemory and Prisma repositories).
+    if (input.checkpoint_kind === 'evidence_landscape' && this.evidenceMapRepository) {
+      const targetMap = await this.evidenceMapRepository.findEvidenceMapById(input.target_ref.ref_id);
+      if (targetMap) {
+        if (
+          targetMap.title_card_id !== input.title_card_id
+          || targetMap.status !== 'ready'
+          || targetMap.freshness_status !== 'current'
+        ) {
+          throw new AppError(
+            409,
+            'VERSION_CONFLICT',
+            'Cannot publish an evidence_landscape checkpoint for a retired or non-current EvidenceMap.',
+          );
+        }
+      } else {
+        const existingMaps = await this.evidenceMapRepository.listEvidenceMapsByTitleCardId(
+          input.title_card_id,
+        );
+        if (existingMaps.length > 0) {
+          throw new AppError(
+            409,
+            'VERSION_CONFLICT',
+            'Target EvidenceMap does not match a current EvidenceMap for this TitleCard.',
+          );
+        }
+      }
     }
 
     const inputSnapshot = await this.controlPlane.compileInputSnapshot({
@@ -494,6 +541,9 @@ export class TopicSelectionResearchCheckpointService {
     try {
       return await this.repository.replaceCurrentCheckpoint(record, {
         preserve_decided_current: input.preserve_decided_current,
+        expected_current_checkpoint_id: input.expected_current_checkpoint_id,
+        expected_current_target_snapshot_hash: input.expected_current_target_snapshot_hash,
+        expected_current_status: input.expected_current_status,
       });
     } catch (error) {
       if (error instanceof TopicSelectionResearchCheckpointCurrentConflictError) {
@@ -816,6 +866,12 @@ export class TopicSelectionResearchCheckpointService {
 
   async materializeQuestionContractCheckpoint(
     input: MaterializeQuestionContractCheckpointInput,
+    options?: {
+      preserve_decided_current?: boolean;
+      expected_current_checkpoint_id?: string;
+      expected_current_target_snapshot_hash?: string;
+      expected_current_status?: TopicSelectionResearchCheckpointRecord['status'];
+    },
   ): Promise<TopicSelectionResearchCheckpointRecord> {
     if (this.questionContractPolicy === TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2) {
       const prepared = this.buildQuestionContractCheckpointV2(input, 'action_review_required');
@@ -824,7 +880,10 @@ export class TopicSelectionResearchCheckpointService {
         const packet = await this.getPacket(current.research_checkpoint_id);
         await this.questionSourceVersion(current, packet.packet_payload, packet.decision?.review_payload);
       }
-      const result = await this.persistCheckpoint(prepared);
+      const result = await this.persistCheckpoint({
+        ...prepared,
+        ...(options ?? {}),
+      });
       const latest = await this.repository.findCurrentCheckpoint(input.contract.title_card_id, 'question_contract');
       if (!result.current_checkpoint_key || result.status === 'superseded'
         || latest?.research_checkpoint_id !== result.research_checkpoint_id) {
@@ -832,7 +891,10 @@ export class TopicSelectionResearchCheckpointService {
       }
       return result;
     }
-    return this.materializeCheckpoint(this.questionContractCheckpointInput(input));
+    return this.materializeCheckpoint({
+      ...this.questionContractCheckpointInput(input),
+      ...(options ?? {}),
+    });
   }
 
   /** Staged native writer: freezes owner-built v2 for review; never replaces an advancing head. */
@@ -1722,6 +1784,35 @@ export class TopicSelectionResearchCheckpointService {
       throw new AppError(422, 'GATE_CONSTRAINT_FAILED', `Decision ${input.decision} is not allowed by this checkpoint.`);
     }
     await this.assertRequiredCoverageAcceptance(checkpoint, input);
+    if (
+      checkpoint.checkpoint_kind === 'evidence_landscape'
+      && input.decision === 'advance'
+      && this.evidenceMapRepository
+    ) {
+      const targetMap = await this.evidenceMapRepository.findEvidenceMapById(checkpoint.target_ref.ref_id);
+      if (targetMap) {
+        if (
+          targetMap.title_card_id !== checkpoint.title_card_id
+          || targetMap.status !== 'ready'
+          || targetMap.freshness_status !== 'current'
+        ) {
+          throw new AppError(
+            409,
+            'VERSION_CONFLICT',
+            'EvidenceMap backing this evidence_landscape checkpoint has been retired or superseded.',
+          );
+        }
+      } else {
+        const existingMaps = await this.evidenceMapRepository.listEvidenceMapsByTitleCardId(checkpoint.title_card_id);
+        if (existingMaps.length > 0) {
+          throw new AppError(
+            409,
+            'VERSION_CONFLICT',
+            'EvidenceMap backing this evidence_landscape checkpoint is no longer current.',
+          );
+        }
+      }
+    }
     if (input.decision === 'advance') {
       const objections = await this.listOpenObjectionsForTitleCard(checkpoint.title_card_id);
       if (this.blockingObjectionsForCheckpoint(objections, checkpoint.checkpoint_kind).length > 0) {
@@ -2065,9 +2156,15 @@ export class TopicSelectionResearchCheckpointService {
       const requiredRefType = OBJECTION_LOOPBACK_REF_TYPES[
         objection.required_loopback as keyof typeof OBJECTION_LOOPBACK_REF_TYPES
       ];
-      const previousRefs = objection.source_refs.filter((ref) => ref.ref_type === requiredRefType);
+      // R23-P1-1: On a gap_selection checkpoint looping back to gap_selection, candidate
+      // regeneration produces revised need_candidate refs BEFORE any validated_need can be confirmed.
+      const acceptedRefTypes =
+        objection.checkpoint_kind === 'gap_selection' && objection.required_loopback === 'gap_selection'
+          ? new Set<string>([requiredRefType, 'need_candidate'])
+          : new Set<string>([requiredRefType]);
+      const previousRefs = objection.source_refs.filter((ref) => acceptedRefTypes.has(ref.ref_type));
       const currentRefs = [currentCheckpoint.target_ref, ...currentCheckpoint.source_refs]
-        .filter((ref) => ref.ref_type === requiredRefType);
+        .filter((ref) => acceptedRefTypes.has(ref.ref_type));
       const revisedRef = currentRefs.find((ref) => !previousRefs.some((previous) => this.refsEqual(previous, ref)));
       if (!revisedRef || !outputRefs.some((ref) => this.refsEqual(ref, revisedRef))) {
         throw new AppError(

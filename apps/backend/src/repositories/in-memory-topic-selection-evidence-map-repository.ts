@@ -31,6 +31,43 @@ export class InMemoryTopicSelectionEvidenceMapRepository implements TopicSelecti
   ): Promise<TopicSelectionInitialEvidenceMapCreateRecords> {
     assertInitialEvidenceMapCreateRecords(records);
     this.assertEvidenceMapRecordsAbsent(records);
+    if (
+      records.evidence_map.status === 'ready'
+      && records.evidence_map.freshness_status === 'current'
+    ) {
+      for (const [id, prior] of this.evidenceMaps.entries()) {
+        if (
+          prior.title_card_id === records.evidence_map.title_card_id
+          && !prior.successor_evidence_map_ref
+          && !prior.retired_by_evidence_map_id
+          && prior.freshness_status !== 'superseded'
+        ) {
+          const nextReasons = new Set<string>(prior.stale_reason_codes);
+          if (prior.freshness_status !== 'current' && nextReasons.size === 0) {
+            nextReasons.add('PRIOR_STALE_BEFORE_REPLACEMENT');
+          }
+          nextReasons.add('REPLACED_BY_NEW_EVIDENCE_MAP');
+          this.evidenceMaps.set(id, {
+            ...prior,
+            status: 'stale',
+            freshness_status: 'stale',
+            retired_by_evidence_map_id: records.evidence_map.evidence_map_id,
+            stale_reason_codes: [...nextReasons],
+          });
+          for (const [aId, assessment] of this.strengthAssessments.entries()) {
+            if (assessment.evidence_map_id === id && assessment.freshness_status === 'current') {
+              this.strengthAssessments.set(aId, {
+                ...assessment,
+                freshness_status: 'stale',
+                stale_reason_codes: [
+                  ...new Set([...assessment.stale_reason_codes, 'REPLACED_BY_NEW_EVIDENCE_MAP']),
+                ],
+              });
+            }
+          }
+        }
+      }
+    }
     this.storeEvidenceMapRecords(records);
     return records;
   }
@@ -42,7 +79,10 @@ export class InMemoryTopicSelectionEvidenceMapRepository implements TopicSelecti
     const successor = publication.successor_records.evidence_map;
     const revision = predecessor?.lineage_revision ?? 0;
     const valid = predecessor
-      && predecessor.freshness_status !== 'superseded'
+      // R20-P1-2: Require the predecessor to still be ready + current + unretired.
+      && predecessor.status === 'ready'
+      && predecessor.freshness_status === 'current'
+      && !predecessor.retired_by_evidence_map_id
       && !predecessor.successor_evidence_map_ref
       && revision === publication.expected_lineage_revision
       && successor.title_card_id === predecessor.title_card_id
@@ -141,11 +181,27 @@ export class InMemoryTopicSelectionEvidenceMapRepository implements TopicSelecti
     if (!current) {
       throw new Error(`EvidenceMap ${evidenceMapId} not found.`);
     }
+    // R47-P2-1: Preserve retirement/supersession lineage while recording an explicit invalidation
+    // marker whenever an operator marks an already-replaced map stale (even with empty reason codes)
+    // so frozen handoff cannot treat an explicitly invalidated retired map as cleanly replaced.
+    const isReplacedHead = Boolean(
+      current.retired_by_evidence_map_id || current.successor_evidence_map_ref,
+    );
+    const cleanedReasons = staleReasonCodes.map((code) => code.trim()).filter(Boolean);
+    const hasNonReplacementReason = cleanedReasons.some(
+      (code) =>
+        code !== 'REPLACED_BY_NEW_EVIDENCE_MAP'
+        && code !== 'MATERIAL_EVIDENCE_SUCCESSOR_PUBLISHED',
+    );
+    const mergedReasons = new Set<string>([...current.stale_reason_codes, ...cleanedReasons]);
+    if (isReplacedHead && !hasNonReplacementReason) {
+      mergedReasons.add('EXPLICIT_STALE_AFTER_REPLACEMENT');
+    }
     const next: TopicSelectionEvidenceMapRecord = {
       ...current,
       freshness_status: freshnessStatus,
       status: 'stale',
-      stale_reason_codes: [...new Set([...current.stale_reason_codes, ...staleReasonCodes])],
+      stale_reason_codes: [...mergedReasons],
     };
     this.evidenceMaps.set(evidenceMapId, next);
     return next;

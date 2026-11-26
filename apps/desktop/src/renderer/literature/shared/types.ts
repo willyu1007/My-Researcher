@@ -53,45 +53,7 @@ export type LiteratureTabKey = 'auto-import' | 'manual-import' | 'overview' | 'c
 export type AutoImportSubTabKey = 'topic-settings' | 'rule-center' | 'runs-alerts';
 export type ManualImportSubTabKey = 'file-review' | 'zotero-sync';
 export type ContentProcessingSubTabKey = 'operations' | 'clusters' | 'settings';
-
-/**
- * T-087 reviewer workbench primary tab keys. Legacy T-021 keys (evidence /
- * need / research-question / value / package / promotion) were retired in
- * Phase 6 along with the legacy `TitleCardManagementModule`.
- */
-export type TitleCardPrimaryTabKey =
-  | 'overview'
-  | 'v1a'
-  | 'v1b'
-  | 'v1c';
-
-// v1a/b/c stage sub-tabs (D3).
-export type TitleCardV1aSubTabKey =
-  | 'seed'
-  | 'search-plan'
-  | 'evidence-map'
-  | 'need-candidate'
-  | 'validated-need';
-export type TitleCardV1bSubTabKey =
-  | 'slice'
-  | 'question'
-  | 'value'
-  | 'package';
-export type TitleCardV1cSubTabKey =
-  | 'gate-check'
-  | 'decision'
-  | 'commitment'
-  | 'bridge'
-  | 'downstream';
-
-export type TitleCardSubTabState = {
-  overview: null;
-  v1a: TitleCardV1aSubTabKey;
-  v1b: TitleCardV1bSubTabKey;
-  v1c: TitleCardV1cSubTabKey;
-};
 export type ManualUploadFileStatus = 'processing' | 'parsed' | 'empty' | 'failed' | 'accepted' | 'duplicate';
-export type AppMode = 'standard' | 'dev';
 export type AutoPullScope = 'GLOBAL' | 'TOPIC';
 export type AutoPullRuleStatus = 'ACTIVE' | 'PAUSED';
 export type AutoPullSource = 'CROSSREF' | 'ARXIV' | 'ZOTERO';
@@ -603,25 +565,6 @@ export type TopicScopeItem = {
   arxiv_id: string | null;
 };
 
-export type PaperLiteratureItem = {
-  link_id: string;
-  paper_id: string;
-  topic_id: string | null;
-  literature_id: string;
-  citation_status: CitationStatus;
-  note: string | null;
-  created_at: string;
-  updated_at: string;
-  title: string;
-  authors: string[];
-  year: number | null;
-  doi: string | null;
-  arxiv_id: string | null;
-  source_provider: string | null;
-  source_url: string | null;
-  tags: string[];
-};
-
 export type LiteratureOverviewSummary = {
   total_literatures: number;
   topic_scope_total: number;
@@ -683,4 +626,7 @@ export type GovernanceRequest = {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   path: string;
   body?: unknown;
+  headers?: {
+    'X-Coordinator-Attempt-Nonce'?: string;
+  };
 };

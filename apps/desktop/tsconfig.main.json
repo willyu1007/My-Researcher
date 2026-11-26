@@ -6,6 +6,6 @@
     "outDir": "./dist/main",
     "types": ["node", "electron"]
   },
-  "include": ["src/main/**/*.ts"],
-  "exclude": ["dist", "node_modules"]
+  "include": ["src/main/main.ts"],
+  "exclude": ["dist", "node_modules", "src/main/preload.ts"]
 }

@@ -173,6 +173,8 @@ export function toAbstractProfileRecord(row: {
   abstractSource: string | null;
   sourceRef: unknown;
   checksum: string | null;
+  inputFingerprint?: string | null;
+  contentChangedAt?: Date | null;
   language: string | null;
   confidence: number;
   reasonCodes: string[];
@@ -187,6 +189,8 @@ export function toAbstractProfileRecord(row: {
     abstractSource: row.abstractSource,
     sourceRef: asRecord(row.sourceRef),
     checksum: row.checksum,
+    inputFingerprint: row.inputFingerprint ?? null,
+    contentChangedAt: row.contentChangedAt ? row.contentChangedAt.toISOString() : null,
     language: row.language,
     confidence: row.confidence,
     reasonCodes: row.reasonCodes,
@@ -208,6 +212,7 @@ export function toContentAssetRecord(row: {
   rightsClass: string;
   status: string;
   metadata: unknown;
+  registrationSeq?: bigint | null;
   createdAt: Date;
   updatedAt: Date;
 }): LiteratureContentAssetRecord {
@@ -223,6 +228,10 @@ export function toContentAssetRecord(row: {
     rightsClass: row.rightsClass as LiteratureContentAssetRecord['rightsClass'],
     status: row.status as LiteratureContentAssetRecord['status'],
     metadata: asRecord(row.metadata),
+    registrationSeq:
+      row.registrationSeq !== undefined && row.registrationSeq !== null
+        ? row.registrationSeq.toString()
+        : null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -648,11 +657,17 @@ export function toEmbeddingVersionRecord(row: {
   chunkArtifactChecksum: string | null;
   embeddingArtifactChecksum: string | null;
   indexArtifactChecksum: string | null;
+  indexPublicationRevisionId?: string | null;
+  lineageJson?: unknown;
   indexedAt: Date | null;
   activatedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }): LiteratureEmbeddingVersionRecord {
+  const lineageJson =
+    row.lineageJson && typeof row.lineageJson === 'object' && !Array.isArray(row.lineageJson)
+      ? (row.lineageJson as Record<string, unknown>)
+      : null;
   return {
     id: row.id,
     literatureId: row.literatureId,
@@ -669,6 +684,8 @@ export function toEmbeddingVersionRecord(row: {
     chunkArtifactChecksum: row.chunkArtifactChecksum,
     embeddingArtifactChecksum: row.embeddingArtifactChecksum,
     indexArtifactChecksum: row.indexArtifactChecksum,
+    indexPublicationRevisionId: row.indexPublicationRevisionId ?? null,
+    lineageJson,
     indexedAt: row.indexedAt?.toISOString() ?? null,
     activatedAt: row.activatedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),

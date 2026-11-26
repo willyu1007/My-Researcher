@@ -255,3 +255,42 @@ test('HF discovery refuses malformed or foreign pagination before creating, and 
     assert.equal(creates, 0);
   }
 });
+
+test('R11-P1-1: HF submit runs before_create_job after preflight checks and aborts before sending billable POST /jobs on writer lease loss', async () => {
+  const { input } = setup();
+  let creates = 0;
+  const order: string[] = [];
+  const transport = new ExperimentFoundationHfJobsTransportV1({
+    tokenProvider: { getToken: async () => 'hf_PRIVATE' },
+    writerTokenProvider: { getToken: async () => 'hf_WRITER' },
+    fetch: async (url, init) => {
+      if (String(url).endsWith('/whoami-v2')) {
+        order.push('whoami');
+        return Response.json({ name: 'owner' });
+      }
+      if (String(url).endsWith('/api/datasets/owner/results')) {
+        order.push('dataset');
+        return Response.json({ private: true });
+      }
+      if (init?.method === 'POST') {
+        order.push('post_job');
+        creates += 1;
+        return Response.json({ ...input.materialized.create_job_request, id: 'should-not-create', status: { stage: 'RUNNING' } });
+      }
+      order.push('discover');
+      return Response.json([]);
+    },
+  });
+  await assert.rejects(
+    transport.submit({
+      ...input,
+      before_create_job: async () => {
+        order.push('lease_check');
+        throw Object.assign(new Error('Writer lease lost'), { errorCode: 'WORKSPACE_WRITER_LEASE_LOST' });
+      },
+    }),
+    /Writer lease lost/,
+  );
+  assert.equal(creates, 0);
+  assert.deepEqual(order, ['discover', 'whoami', 'dataset', 'lease_check']);
+});

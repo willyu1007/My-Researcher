@@ -512,6 +512,17 @@ implements ExperimentFoundationExecutionV2Repository {
       .map(clone);
   }
 
+  async hasImplementationProjectAttempts(implementationProjectId: string) {
+    return (
+      [...this.state.attempts.values()].some(
+        (attempt) => attempt.implementation_project_id === implementationProjectId,
+      )
+      || this.activeRealAttemptRefs.some(
+        (attempt) => attempt.implementation_project_id === implementationProjectId,
+      )
+    );
+  }
+
   async listCycleActiveRealAttemptRefs(
     input: ExperimentFoundationCycleActiveRealAttemptFenceInputV2,
   ) {
@@ -560,6 +571,19 @@ implements ExperimentFoundationExecutionV2Repository {
     return [...this.state.collections.values()]
       .filter((collection) => collection.execution_attempt_id === attemptId)
       .sort((left, right) => left.id.localeCompare(right.id))
+      .map(clone);
+  }
+
+  async listAttemptProvisionalOutputs(attemptId: string) {
+    const collectionIds = new Set(
+      [...this.state.collections.values()]
+        .filter((collection) => collection.execution_attempt_id === attemptId)
+        .map((collection) => collection.id),
+    );
+    if (collectionIds.size === 0) return [];
+    return [...this.state.outputs.values()]
+      .filter((output) => collectionIds.has(output.collection_attempt_id))
+      .sort((left, right) => left.ordinal - right.ordinal || left.id.localeCompare(right.id))
       .map(clone);
   }
 

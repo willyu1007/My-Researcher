@@ -6,8 +6,11 @@ import type {
   LiteraturePipelineRunStepRecord,
   LiteraturePipelineStageStateRecord,
   LiteraturePipelineStateRecord,
+  UpsertPipelineStageStateOptions,
 } from '../../literature-repository.js';
+import { selectAuthoritativeRawFulltextAssetFromList } from '../../../services/literature-flow/literature-flow-artifact-runtime.js';
 import {
+  toContentAssetRecord,
   toPipelineArtifactRecord,
   toPipelineRunRecord,
   toPipelineRunStepRecord,
@@ -77,7 +80,94 @@ export class PrismaLiteraturePipelineStore {
 
   async upsertPipelineStageState(
     record: LiteraturePipelineStageStateRecord,
-  ): Promise<{ record: LiteraturePipelineStageStateRecord; created: boolean }> {
+    options?: UpsertPipelineStageStateOptions,
+  ): Promise<{
+    record: LiteraturePipelineStageStateRecord;
+    created: boolean;
+    rejectedStaleGeneration?: boolean;
+  }> {
+    const expectedGen = options?.expectedContentAssetGeneration;
+    if (expectedGen && record.status === 'SUCCEEDED') {
+      // R13-P2-1: Hold the exact same per-literature advisory lock as upsertContentAsset and
+      // upsertFulltextExtractionBundle so a replacement PDF registered before stage completion
+      // prevents a stale SUCCEEDED commit.
+      return this.prisma.$transaction(async (tx) => {
+        await tx.$executeRaw`SELECT pg_advisory_xact_lock(2147481101::int4, hashtext(${record.literatureId})::int4)`;
+        const rawAssets = await tx.literatureContentAsset.findMany({
+          where: { literatureId: record.literatureId },
+          orderBy: [
+            { registrationSeq: { sort: 'desc', nulls: 'last' } },
+            { createdAt: 'desc' },
+            { id: 'desc' },
+          ],
+        });
+        const live = selectAuthoritativeRawFulltextAssetFromList(
+          rawAssets.map((row) => toContentAssetRecord(row)),
+        );
+        const matchesLive =
+          live.ok
+          && live.asset.id === expectedGen.assetId
+          && (live.asset.registrationSeq ?? null) === expectedGen.registrationSeq
+          && live.asset.checksum === expectedGen.checksum;
+
+        const effectiveRecord: LiteraturePipelineStageStateRecord = matchesLive
+          ? record
+          : {
+              ...record,
+              status: 'BLOCKED',
+              detail: {
+                stage_code: record.stageCode,
+                reason_code: 'FULLTEXT_SOURCE_SUPERSEDED',
+                reason_message:
+                  'A newer raw fulltext asset was registered before stage completion; rerun FULLTEXT_PREPROCESSED for the active PDF.',
+                superseded_asset_id: expectedGen.assetId,
+                active_asset_id: live.ok ? live.asset.id : null,
+              },
+            };
+
+        const existing = await tx.literaturePipelineStageState.findUnique({
+          where: {
+            literatureId_stageCode: {
+              literatureId: effectiveRecord.literatureId,
+              stageCode: effectiveRecord.stageCode,
+            },
+          },
+        });
+        if (existing) {
+          const updated = await tx.literaturePipelineStageState.update({
+            where: { id: existing.id },
+            data: {
+              status: effectiveRecord.status,
+              lastRunId: effectiveRecord.lastRunId,
+              detail: effectiveRecord.detail as Prisma.InputJsonValue,
+              updatedAt: new Date(effectiveRecord.updatedAt),
+            },
+          });
+          return {
+            record: toPipelineStageStateRecord(updated),
+            created: false,
+            ...(matchesLive ? {} : { rejectedStaleGeneration: true }),
+          };
+        }
+        const created = await tx.literaturePipelineStageState.create({
+          data: {
+            id: effectiveRecord.id,
+            literatureId: effectiveRecord.literatureId,
+            stageCode: effectiveRecord.stageCode,
+            status: effectiveRecord.status,
+            lastRunId: effectiveRecord.lastRunId,
+            detail: effectiveRecord.detail as Prisma.InputJsonValue,
+            updatedAt: new Date(effectiveRecord.updatedAt),
+          },
+        });
+        return {
+          record: toPipelineStageStateRecord(created),
+          created: true,
+          ...(matchesLive ? {} : { rejectedStaleGeneration: true }),
+        };
+      });
+    }
+
     const existing = await this.prisma.literaturePipelineStageState.findUnique({
       where: {
         literatureId_stageCode: {

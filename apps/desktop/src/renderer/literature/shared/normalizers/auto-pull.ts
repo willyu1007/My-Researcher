@@ -1,12 +1,9 @@
-import { citationStatusOptions } from '../constants';
 import type {
   AutoPullRule,
   AutoPullRun,
   AutoPullRunStatus,
   AutoPullSource,
   AutoPullTopicProfile,
-  CitationStatus,
-  PaperLiteratureItem,
   ScopeStatus,
   TopicScopeItem,
 } from '../types';
@@ -32,10 +29,6 @@ function normalizeAutoPullRunStatus(value: unknown): AutoPullRunStatus {
 
 function normalizeScopeStatus(value: unknown): ScopeStatus {
   return value === 'excluded' ? 'excluded' : 'in_scope';
-}
-
-function normalizeCitationStatus(value: unknown): CitationStatus {
-  return citationStatusOptions.find((status) => status === value) ?? 'seeded';
 }
 
 export function normalizeTopicProfilePayload(payload: unknown): AutoPullTopicProfile[] {
@@ -332,63 +325,4 @@ export function normalizeTopicScopePayload(payload: unknown): TopicScopeItem[] {
       };
     })
     .filter((row): row is TopicScopeItem => row !== null);
-}
-
-export function normalizePaperLiteraturePayload(payload: unknown): PaperLiteratureItem[] {
-  const root = asRecord(payload);
-  const itemsRaw = root?.items;
-  if (!Array.isArray(itemsRaw)) {
-    return [];
-  }
-
-  return itemsRaw
-    .map((item): PaperLiteratureItem | null => {
-      const row = asRecord(item);
-      if (!row) {
-        return null;
-      }
-
-      const linkId = toText(row.link_id);
-      const paperId = toText(row.paper_id);
-      const literatureId = toText(row.literature_id);
-      const citationStatus = toText(row.citation_status);
-      const createdAt = toText(row.created_at);
-      const updatedAt = toText(row.updated_at);
-      const title = toText(row.title);
-      if (
-        !linkId
-        || !paperId
-        || !literatureId
-        || !citationStatus
-        || !createdAt
-        || !updatedAt
-        || !title
-      ) {
-        return null;
-      }
-
-      return {
-        link_id: linkId,
-        paper_id: paperId,
-        topic_id: toText(row.topic_id) ?? null,
-        literature_id: literatureId,
-        citation_status: normalizeCitationStatus(citationStatus),
-        note: toText(row.note) ?? null,
-        created_at: createdAt,
-        updated_at: updatedAt,
-        title,
-        authors: Array.isArray(row.authors)
-          ? row.authors.filter((author): author is string => typeof author === 'string')
-          : [],
-        year: typeof row.year === 'number' ? row.year : null,
-        doi: toText(row.doi) ?? null,
-        arxiv_id: toText(row.arxiv_id) ?? null,
-        source_provider: toText(row.source_provider) ?? null,
-        source_url: toText(row.source_url) ?? null,
-        tags: Array.isArray(row.tags)
-          ? row.tags.filter((tag): tag is string => typeof tag === 'string')
-          : [],
-      };
-    })
-    .filter((row): row is PaperLiteratureItem => row !== null);
 }

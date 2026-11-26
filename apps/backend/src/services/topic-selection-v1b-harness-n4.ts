@@ -14,6 +14,7 @@ import type {
   TopicSelectionResearchConstraintProfileRecord,
   TopicSelectionV1bIntakeReadinessAssessmentRecord,
   TopicSelectionV1bIntakeSnapshotRecord,
+  TopicSelectionV1bN4PlanningLoopbackFeedback,
   TopicSelectionV1bResearchSlicePlanningInput,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-intake-contracts';
 import type { TopicSelectionResearchSliceOptionDraft } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-research-slice-contracts';
@@ -213,6 +214,7 @@ export function buildN4PlanningInput(
   snapshot: TopicSelectionV1bIntakeSnapshotRecord,
   profile: TopicSelectionResearchConstraintProfileRecord,
   readiness: TopicSelectionV1bIntakeReadinessAssessmentRecord,
+  n5LoopbackFeedback?: TopicSelectionV1bN4PlanningLoopbackFeedback,
 ): TopicSelectionV1bResearchSlicePlanningInput {
   return {
     v1b_input_bundle_ref: snapshot.v1b_input_bundle_ref,
@@ -239,6 +241,7 @@ export function buildN4PlanningInput(
     memory_suggestion_refs: snapshot.memory_suggestion_refs,
     recheck_request_refs: snapshot.recheck_request_refs,
     handoff_payload: snapshot.handoff_payload,
+    ...(n5LoopbackFeedback ? { n5_loopback_feedback: n5LoopbackFeedback } : {}),
   };
 }
 

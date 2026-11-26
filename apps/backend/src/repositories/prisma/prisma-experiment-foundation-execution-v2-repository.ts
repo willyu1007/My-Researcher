@@ -448,6 +448,16 @@ implements ExperimentFoundationExecutionV2Repository {
     return rows.map(mapAttempt);
   }
 
+  async hasImplementationProjectAttempts(
+    implementationProjectId: string,
+  ): Promise<boolean> {
+    const row = await this.prisma.experimentFoundationExecutionAttemptV2.findFirst({
+      where: { externalPiImplementationProjectId: implementationProjectId },
+      select: { id: true },
+    });
+    return row !== null;
+  }
+
   async listCycleActiveRealAttemptRefs(
     input: ExperimentFoundationCycleActiveRealAttemptFenceInputV2,
   ): Promise<ExperimentFoundationCycleActiveRealAttemptRefV2[]> {
@@ -527,6 +537,19 @@ implements ExperimentFoundationExecutionV2Repository {
       orderBy: [{ id: 'asc' }],
     });
     return rows.map(mapCollection);
+  }
+
+  async listAttemptProvisionalOutputs(attemptId: string) {
+    const collections = await this.prisma.experimentFoundationCollectionAttemptV2.findMany({
+      where: { executionAttemptId: attemptId },
+      select: { id: true },
+    });
+    if (collections.length === 0) return [];
+    const rows = await this.prisma.experimentFoundationProvisionalOutputV2.findMany({
+      where: { collectionAttemptId: { in: collections.map((c) => c.id) } },
+      orderBy: [{ ordinal: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map(mapOutput);
   }
 
   async listRunPayloads(runId: string) {

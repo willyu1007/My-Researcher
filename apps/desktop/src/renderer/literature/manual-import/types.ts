@@ -79,8 +79,8 @@ export type ManualImportControllerOutput = {
     selectedInvalidCount: number;
   };
   hasManualSession: boolean;
-  handleManualUpload: (event: ChangeEvent<HTMLInputElement>) => Promise<void>;
-  handleManualUploadDrop: (event: DragEvent<HTMLLabelElement>) => Promise<void>;
+  handleManualUpload: (event?: ChangeEvent<HTMLInputElement>) => Promise<void>;
+  handleManualUploadDrop: (event: DragEvent<HTMLElement>) => Promise<void>;
   handleInjectManualImportTestData: () => Promise<void>;
   handleClearInjectedManualImportData: () => Promise<void>;
   handleRemoveManualUploadFile: (fileId: string) => void;

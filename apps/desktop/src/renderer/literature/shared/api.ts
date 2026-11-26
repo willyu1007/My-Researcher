@@ -3,6 +3,38 @@ import { asRecord, toText } from './normalizers';
 
 export const defaultApiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:3000').trim();
 
+export class GovernanceApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly details?: Record<string, unknown>;
+
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    details?: Record<string, unknown>,
+  ) {
+    super(message);
+    this.name = 'GovernanceApiError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+function readErrorCode(payload: unknown): string | undefined {
+  const root = asRecord(payload);
+  const error = root ? asRecord(root.error) : null;
+  return error ? toText(error.code) : undefined;
+}
+
+function readErrorDetails(payload: unknown): Record<string, unknown> | undefined {
+  const root = asRecord(payload);
+  const error = root ? asRecord(root.error) : null;
+  const details = error ? asRecord(error.details) : null;
+  return details ?? undefined;
+}
+
 const messagePreviewMaxLength = 240;
 
 function looksLikeHtmlResponse(value: string): boolean {
@@ -76,31 +108,48 @@ export async function requestGovernance<T>(request: GovernanceRequest): Promise<
   if (desktopBridge) {
     const bridgeResponse = await desktopBridge(request);
     if (!bridgeResponse.ok) {
-      throw new Error(readErrorMessage(bridgeResponse.payload, bridgeResponse.status));
+      throw new GovernanceApiError(
+        readErrorMessage(bridgeResponse.payload, bridgeResponse.status),
+        bridgeResponse.status,
+        readErrorCode(bridgeResponse.payload),
+        readErrorDetails(bridgeResponse.payload),
+      );
     }
     return bridgeResponse.payload as T;
   }
 
+  const requestHeaders: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  const attemptNonce = request.headers?.['X-Coordinator-Attempt-Nonce']?.trim();
+  if (attemptNonce) {
+    requestHeaders['X-Coordinator-Attempt-Nonce'] = attemptNonce;
+  }
+
   const init: RequestInit = {
     method: request.method,
-    headers: {
-      Accept: 'application/json',
-    },
+    headers: requestHeaders,
   };
 
   if (request.body !== undefined) {
-    init.headers = {
-      ...init.headers,
-      'Content-Type': 'application/json',
-    };
+    requestHeaders['Content-Type'] = 'application/json';
     init.body = JSON.stringify(request.body);
   }
 
-  const response = await fetch(new URL(request.path, defaultApiBaseUrl), init);
+  const targetUrl =
+    typeof window !== 'undefined' && window.location?.protocol?.startsWith('http')
+      ? new URL(request.path, window.location.origin)
+      : new URL(request.path, defaultApiBaseUrl);
+  const response = await fetch(targetUrl, init);
   const payload = await readJsonPayload(response);
 
   if (!response.ok) {
-    throw new Error(readErrorMessage(payload, response.status));
+    throw new GovernanceApiError(
+      readErrorMessage(payload, response.status),
+      response.status,
+      readErrorCode(payload),
+      readErrorDetails(payload),
+    );
   }
 
   return payload as T;

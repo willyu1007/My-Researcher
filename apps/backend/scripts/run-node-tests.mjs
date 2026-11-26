@@ -14,7 +14,9 @@
 // fleet; leaving it unset preserves Node's default concurrency.
 
 import { fileURLToPath } from 'node:url';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { readFile, readdir } from 'node:fs/promises';
+import os from 'node:os';
 import { join, relative, resolve } from 'node:path';
 import { spawn } from 'node:child_process';
 import { acquireSuiteLock } from './lib/suite-lock.mjs';
@@ -39,6 +41,7 @@ const REPOSITORY_STRATEGY_ENV_KEYS = [
   'AUTO_PULL_REPOSITORY',
   'APPLICATION_SETTINGS_REPOSITORY',
   'EXPERIMENT_FOUNDATION_REPOSITORY',
+  'PAPER_WORKSPACE_REPOSITORY',
 ];
 const EXPERIMENT_V2_PRODUCT_ENV_KEYS = [
   'PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED',
@@ -77,6 +80,20 @@ if (testFiles.length === 0) {
 
 const testConcurrency = resolveTestConcurrency(process.env.BACKEND_TEST_CONCURRENCY);
 const releaseSuiteLock = await acquireSuiteLock();
+// R26-P2-5: Give ordinary test runs an isolated disposable local-data root so tests never
+// touch the developer's live PAPER_ENGINEER_LOCAL_DATA_ROOT or N7 reservation registry.
+const isolatedLocalDataRoot =
+  process.env[PRESERVE_REAL_ENV_FLAG] === '1'
+    ? null
+    : mkdtempSync(join(os.tmpdir(), 'my-researcher-test-data-'));
+const cleanupIsolatedLocalDataRoot = () => {
+  if (!isolatedLocalDataRoot) return;
+  try {
+    rmSync(isolatedLocalDataRoot, { recursive: true, force: true });
+  } catch {
+    // Best-effort cleanup
+  }
+};
 
 // detached: the fleet gets its own process group so a termination signal can
 // reach every worker directly — signalling only the coordinator is not enough
@@ -91,7 +108,7 @@ const args = [
 const child = spawn(process.execPath, args, {
   cwd: rootDir,
   stdio: 'inherit',
-  env: buildTestEnv(),
+  env: buildTestEnv(isolatedLocalDataRoot),
   detached: true,
 });
 
@@ -121,6 +138,7 @@ function signalFleet(signal) {
 }
 
 child.on('exit', (code, signal) => {
+  cleanupIsolatedLocalDataRoot();
   if (signal) {
     releaseSuiteLock();
     process.kill(process.pid, signal);
@@ -208,7 +226,7 @@ function parseEnvValue(value) {
   return value;
 }
 
-function buildTestEnv() {
+function buildTestEnv(isolatedDataRoot) {
   const env = { ...process.env };
 
   if (env[PRESERVE_REAL_ENV_FLAG] === '1') {
@@ -228,6 +246,13 @@ function buildTestEnv() {
     if (key.startsWith(PRODUCT_CODEX_ENV_PREFIX)) {
       delete env[key];
     }
+  }
+
+  delete env.N7_MANAGED_ACCESS_JOURNAL;
+  if (isolatedDataRoot) {
+    env.PAPER_ENGINEER_LOCAL_DATA_ROOT = isolatedDataRoot;
+  } else {
+    delete env.PAPER_ENGINEER_LOCAL_DATA_ROOT;
   }
 
   env.AUTO_PULL_SCHEDULER_ENABLED = 'false';

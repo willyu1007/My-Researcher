@@ -19,8 +19,8 @@ variables:
   HOST:
     type: string
     required: false
-    default: 0.0.0.0
-    description: Service listen host.
+    default: 127.0.0.1
+    description: Loopback-only service listen host (127.0.0.1, localhost, or ::1). Existing operators migrating from HOST=0.0.0.0 must update HOST to 127.0.0.1 or ::1.
   DATABASE_URL:
     type: url
     required: true

@@ -5,10 +5,12 @@ import {
   literatureClusterCandidateGenerationRequestSchema,
   listLiteratureContentProcessingRunsQuerySchema,
   listLiteratureClustersQuerySchema,
+  literatureCatalogQuerySchema,
   literatureOverviewQuerySchema,
   literatureRetrieveRequestSchema,
   literatureCollectionImportRequestSchema,
   registerLiteratureContentAssetRequestSchema,
+  resolveLiteratureIdentifierRequestSchema,
   syncPaperLiteratureFromTopicRequestSchema,
   updateLiteratureClusterRequestSchema,
   updateLiteratureMetadataRequestSchema,
@@ -16,6 +18,7 @@ import {
   updateTopicLiteratureEvidenceActivationRequestSchema,
   upsertTopicLiteratureScopeRequestSchema,
   zoteroImportRequestSchema,
+  type LiteratureCatalogQuery,
   type LiteratureOverviewQuery,
   type LiteratureClusterCandidateGenerationRequest,
   type LiteratureCollectionImportRequest,
@@ -26,6 +29,7 @@ import {
   type DownloadLiteratureContentAssetRequest,
   type ImportLiteratureKeyContentDossierRequest,
   type RegisterLiteratureContentAssetRequest,
+  type ResolveLiteratureIdentifierRequest,
   type SyncPaperLiteratureFromTopicRequest,
   type UpdateLiteratureClusterRequest,
   type UpdateLiteratureMetadataRequest,
@@ -98,6 +102,16 @@ export async function registerLiteratureRoutes(
     async (request, reply) => controller.collectionImport(request, reply),
   );
 
+  app.post<{ Body: ResolveLiteratureIdentifierRequest }>(
+    '/literature/resolve-identifier',
+    {
+      schema: {
+        body: resolveLiteratureIdentifierRequestSchema,
+      },
+    },
+    async (request, reply) => controller.resolveIdentifier(request, reply),
+  );
+
   app.post<{ Body: ZoteroImportRequest }>(
     '/literature/collections/zotero-import',
     {
@@ -126,6 +140,16 @@ export async function registerLiteratureRoutes(
       },
     },
     async (request, reply) => controller.getOverview(request, reply),
+  );
+
+  app.get<{ Querystring: LiteratureCatalogQuery }>(
+    '/literature/catalog',
+    {
+      schema: {
+        querystring: literatureCatalogQuerySchema,
+      },
+    },
+    async (request, reply) => controller.getCatalog(request, reply),
   );
 
   app.post<{ Body: LiteratureRetrieveRequest }>(

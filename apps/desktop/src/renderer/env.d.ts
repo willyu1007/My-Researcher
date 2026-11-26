@@ -4,6 +4,9 @@ type GovernanceBridgeRequest = {
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   path: string;
   body?: unknown;
+  headers?: {
+    'X-Coordinator-Attempt-Nonce'?: string;
+  };
 };
 
 type GovernanceBridgeResponse = {
@@ -33,16 +36,45 @@ type SyncLiteratureLocalSecretsResponse = {
   status: LiteratureLocalSecretsStatus;
 };
 
+type WorkspacePrivilegedRequest = {
+  method: 'POST';
+  path: string;
+  body?: unknown;
+};
+
+type ParsedLiteratureImportItem = {
+  title: string;
+  authors: string[];
+  year: number | null;
+  doi?: string;
+  arxiv_id?: string;
+  source_url: string;
+  abstract?: string;
+};
+
+type SelectAndParseLiteratureImportResponse = {
+  canceled: boolean;
+  file_path?: string;
+  format?: 'bibtex' | 'ris' | 'json' | 'csv';
+  items?: ParsedLiteratureImportItem[];
+  error?: string;
+};
+
+type SetWindowThemeRequest = {
+  mode: 'system' | 'light' | 'dark';
+  resolvedTheme: 'light' | 'dark';
+};
+
+type ThreadStreamEventPayload = {
+  subscriptionId: string;
+  eventType: string;
+  seq?: number;
+  data: unknown;
+};
+
 interface ImportMetaEnv {
   readonly VITE_API_BASE_URL?: string;
   readonly VITE_ENABLE_GOVERNANCE_PANELS?: string;
-  /**
-   * T-087 reviewer workbench feature flag — **retired in Phase 6**. Kept in
-   * the typed env surface so externally-set `.env` values don't break the
-   * `import.meta.env` shape, but the value is no longer read by the app:
-   * the reviewer workbench is now always-on and the legacy
-   * `TitleCardManagementModule` was deleted.
-   */
   readonly VITE_TOPIC_WORKBENCH_V1ABC?: string;
 }
 
@@ -59,6 +91,11 @@ declare global {
         platform: NodeJS.Platform;
       }>;
       selectDirectory: (request?: SelectDirectoryRequest) => Promise<string | null>;
+      selectLocalPdf?: (request?: { title?: string }) => Promise<string | null>;
+      selectAndParseLiteratureImportFile?: () => Promise<SelectAndParseLiteratureImportResponse>;
+      parseDroppedLiteratureImportFile?: (file: File) => Promise<SelectAndParseLiteratureImportResponse>;
+      resolveDroppedLocalPdf?: (file: File) => Promise<{ file_path?: string; error?: string }>;
+      setWindowTheme?: (request: SetWindowThemeRequest) => Promise<{ ok: boolean }>;
       getLiteratureContentProcessingLocalSecrets: () => Promise<LiteratureLocalSecretsStatus>;
       setLiteratureContentProcessingLocalOpenAIKey: (
         request?: SetLiteratureOpenAIKeyRequest,
@@ -67,6 +104,14 @@ declare global {
       requestGovernance: (
         request: GovernanceBridgeRequest,
       ) => Promise<GovernanceBridgeResponse>;
+      requestWorkspacePrivileged?: (
+        request: WorkspacePrivilegedRequest,
+      ) => Promise<GovernanceBridgeResponse>;
+      checkEfProviderIdentity?: () => Promise<GovernanceBridgeResponse>;
+      subscribeThreadEvents?: (
+        input: { workspaceId: string; threadId: string; afterSeq: number },
+        onEvent: (event: ThreadStreamEventPayload) => void,
+      ) => () => void;
     };
   }
 }

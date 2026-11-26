@@ -31,6 +31,7 @@ import {
   type TopicSelectionLoopbackBudgetRaise,
   type TopicSelectionProvisionalRunOverrideSignOff,
   type TopicSelectionV1bWorkflowHarnessNodeId,
+  type TopicSelectionV1bN4LoopbackFeedback,
   type TopicSelectionV1bN6RefinementDeltaDebateContext,
   type TopicSelectionV1bN7HarnessRefinementFrozenInputPayload,
   type TopicSelectionV1bN7HarnessReviewedRefinementFrozenInputPayload,
@@ -291,6 +292,8 @@ export type TopicSelectionV1bRunNodeAttemptSnapshot = {
   /** Gate warnings from the trace result. Carries the N6 debate-escalation signal
    *  (N6_DEBATE_ESCALATION_RECOMMENDED) the coordinator keys the divergent-debate frontier on. */
   warnings: Array<{ code: string; message: string }>;
+  /** For N5 request_more_options loopbacks: persisted loopback_target (e.g. 'plan_research_slice_run'). */
+  n5_loopback_target?: string | null;
 };
 
 export type TopicSelectionV1bRunNodeState = {
@@ -317,9 +320,11 @@ export type TopicSelectionV1bRunNodeState = {
 
 export type TopicSelectionV1bRunStateProjection = {
   workflow_run_id: string;
+  title_card_id: string | null;
   nodes: TopicSelectionV1bRunNodeState[];
   last_completed_node_id: string | null;
   next_node_id: string | null;
+  pending_retry_node_id?: string | null;
   run_complete: boolean;
   recovery_frontier: TopicSelectionV1bRunRecoveryFrontier | null;
 };
@@ -504,6 +509,11 @@ export type AdvanceTopicSelectionV1bRunInput = {
    * consume node_inputs.execution_spec=codex_cli; other node/executor combinations remain reserved.
    */
   run_mode?: TopicSelectionAgentRunMode | null;
+  /**
+   * Optional pre-execution revalidation hook executed under the per-run lock (`withRunLock`)
+   * immediately before invoking any node on step 0.
+   */
+  precheck?: (projection: TopicSelectionV1bRunStateProjection) => Promise<void> | void;
 };
 
 export type TopicSelectionV1bRunAdvanceStep = {
@@ -520,6 +530,7 @@ export type TopicSelectionV1bRunAdvanceReport = {
   halt: {
     reason: TopicSelectionV1bRunCoordinatorHaltReason;
     node_id: string | null;
+    pending_retry_node_id?: string | null;
     message: string;
     blockers: Array<{ code: string; message: string }>;
   };
@@ -532,6 +543,7 @@ type TraceEntry = {
   created_at: string;
   /** Position in the run's artifact list — authoritative event order (created_at ties at ms). */
   seq: number;
+  artifact_title_card_id: string | null;
   request: TopicSelectionV1bWorkflowHarnessRunRequest;
   result: TopicSelectionV1bWorkflowHarnessRunResult;
 };
@@ -618,6 +630,31 @@ export class TopicSelectionV1bRunCoordinatorService {
   async getRunState(workflowRunId: string): Promise<TopicSelectionV1bRunStateProjection> {
     const traces = await this.loadTraces(workflowRunId);
     return this.applyQuestionCheckpointBarrier(this.project(workflowRunId, traces));
+  }
+
+  /**
+   * Read-only classification of a pending N7 question-contract recovery frontier.
+   * Returns 'substantive' when a bounded delta Debate (codex_cli) is required,
+   * 'canonical_no_op' when canonicalization-neutral recovery reuses current authority
+   * without invoking Codex (and forbids execution_spec/debate), or null if no recovery is active.
+   */
+  async classifyPendingN7Recovery(
+    workflowRunId: string,
+  ): Promise<'substantive' | 'canonical_no_op' | null> {
+    const projection = await this.getRunState(workflowRunId);
+    if (projection.recovery_frontier?.kind !== 'n6_refinement_delta_debate') {
+      return null;
+    }
+    try {
+      const recovery = await this.buildRefinementDeltaRecovery(
+        { workflow_run_id: workflowRunId, max_steps: 1 },
+        projection,
+        projection.recovery_frontier,
+      );
+      return recovery.classification.kind;
+    } catch {
+      return null;
+    }
   }
 
   async advanceUntilBlocked(
@@ -707,12 +744,26 @@ export class TopicSelectionV1bRunCoordinatorService {
       message: string,
       blockers: Array<{ code: string; message: string }> = [],
       state?: TopicSelectionV1bRunStateProjection,
-    ): Promise<TopicSelectionV1bRunAdvanceReport> => ({
-      workflow_run_id: input.workflow_run_id,
-      steps,
-      halt: { reason, node_id: nodeId, message, blockers },
-      run_state: state ?? await this.getRunState(input.workflow_run_id),
-    });
+      pendingRetryNodeId?: string | null,
+    ): Promise<TopicSelectionV1bRunAdvanceReport> => {
+      const runState = state ?? await this.getRunState(input.workflow_run_id);
+      const resolvedPendingRetryNodeId =
+        pendingRetryNodeId !== undefined
+          ? pendingRetryNodeId
+          : (runState.pending_retry_node_id ?? null);
+      return {
+        workflow_run_id: input.workflow_run_id,
+        steps,
+        halt: {
+          reason,
+          node_id: nodeId,
+          pending_retry_node_id: resolvedPendingRetryNodeId,
+          message,
+          blockers,
+        },
+        run_state: runState,
+      };
+    };
 
     const inflight = this.inFlight.get(input.workflow_run_id);
     if (inflight) {
@@ -725,6 +776,9 @@ export class TopicSelectionV1bRunCoordinatorService {
 
     for (;;) {
       const projection = await this.getRunState(input.workflow_run_id);
+      if (steps.length === 0 && input.precheck) {
+        await input.precheck(projection);
+      }
       if (projection.run_complete) {
         return halt('run_complete', projection.last_completed_node_id, 'v1b chain is complete (stop_v1b_complete).', [], projection);
       }
@@ -902,22 +956,33 @@ export class TopicSelectionV1bRunCoordinatorService {
       const nodeState = projection.nodes.find((node) => node.node_id === nextNodeId);
       // W-15 O-2: the effective budget honors recorded raises (audited operator records, schema-capped
       // at 5) on top of the call parameter — max() so a parameter above every raise still wins.
+      // R5-P2-3: When retrying N4 from an N5 request_more_options (plan_research_slice_run) loopback,
+      // charge the retry against the source node (N5)'s loopback count and recorded raises.
+      const n5NodeState = projection.nodes.find((node) => node.node_id === N5_NODE_ID);
+      const isN5ToN4LoopbackRetry =
+        nextNodeId === N4_NODE_ID
+        && input.retry_node_id === N4_NODE_ID
+        && n5NodeState?.latest?.route_decision === 'loopback'
+        && n5NodeState.latest.n5_loopback_target === 'plan_research_slice_run';
+      const budgetNodeId = isN5ToN4LoopbackRetry ? N5_NODE_ID : nextNodeId;
+      const budgetNodeState = isN5ToN4LoopbackRetry ? n5NodeState : nodeState;
       const loopbackBudget = Math.max(
         loopbackBudgetBase,
-        await this.raisedLoopbackBudget(input.workflow_run_id, nextNodeId, loadOperatorArtifacts),
+        await this.raisedLoopbackBudget(input.workflow_run_id, budgetNodeId, loadOperatorArtifacts),
       );
-      if ((nodeState?.loopback_count ?? 0) >= loopbackBudget) {
+      if ((budgetNodeState?.loopback_count ?? 0) >= loopbackBudget) {
         // The N6 debate escalation is itself a loopback-to-self, so an already-exhausted N6 halts here
         // before the debate branch — name it so the operator knows the debate did not run.
         const escalationStranded = nextNodeId === N6_NODE_ID && this.pendingN6DebateEscalation(projection);
         return halt(
           'loopback_budget_exhausted',
-          nextNodeId,
-          `loopback budget (${loopbackBudget}) exhausted for ${nextNodeId} (LOOPBACK_BUDGET_EXHAUSTED)`
+          budgetNodeId,
+          `loopback budget (${loopbackBudget}) exhausted for ${budgetNodeId} (LOOPBACK_BUDGET_EXHAUSTED)`
             + (escalationStranded ? '; the pending n6_debate_escalation cannot run — record a loopback-budget raise to drive the divergent debate.' : '.')
             + ` Record an audited raise (TopicSelectionLoopbackBudgetRaise@v1, max 5) via POST /topic-selection/v1b/workflow-runs/${input.workflow_run_id}/loopback-budget-raises, then advance again.`,
           [],
           projection,
+          nextNodeId,
         );
       }
 
@@ -1146,6 +1211,21 @@ export class TopicSelectionV1bRunCoordinatorService {
     }
   }
 
+  /**
+   * Read-only inspection of any active non-advancing halt on a v1b projection
+   * (loopback, blocked, retryable failure, wait, or human review), including
+   * the executable loopback retry target node when applicable.
+   */
+  inspectPendingHalt(projection: TopicSelectionV1bRunStateProjection): {
+    reason: TopicSelectionV1bRunCoordinatorHaltReason;
+    node_id: string;
+    message: string;
+    blockers: Array<{ code: string; message: string }>;
+    loopback_target_node_id?: string | null;
+  } | null {
+    return this.pendingHalt(projection);
+  }
+
   private pendingHalt(projection: TopicSelectionV1bRunStateProjection): {
     reason: TopicSelectionV1bRunCoordinatorHaltReason;
     node_id: string;
@@ -1192,16 +1272,26 @@ export class TopicSelectionV1bRunCoordinatorService {
         ?.route_edges.find((edge) => edge.route_decision === route)?.next_node_id ?? null;
       // The loopback target re-enters in feedback mode only if its recipe declares how to
       // assemble that frozen input from this source's loopback (DP-3.6). Otherwise the only
-      // resume is re-invoking the source itself with a fresh draft.
+      // resume is re-invoking the source itself with a fresh draft — EXCEPT N5 request_more_options
+      // explicitly targeting plan_research_slice_run, which re-invokes N4 to generate more options.
       const feedbackReentry = target != null
         && HANDOFF_BUILDER_TABLE[target]?.feedback_reentry?.loopback_source_node_id === node.node_id;
       const refinementReentry = target != null
         && HANDOFF_BUILDER_TABLE[target]?.refinement_reentry?.loopback_source_node_id === node.node_id;
-      loopbackTargetNodeId = feedbackReentry || refinementReentry ? target : null;
+      const n5MoreOptionsToN4 = node.node_id === N5_NODE_ID
+        && route === 'loopback'
+        && node.latest!.n5_loopback_target === 'plan_research_slice_run';
+      loopbackTargetNodeId = feedbackReentry || refinementReentry
+        ? target
+        : n5MoreOptionsToN4
+          ? N4_NODE_ID
+          : null;
       message = `latest attempt of ${node.node_id} ended with route_decision=${route} (research-management target: ${target ?? 'unknown'}). `
         + (feedbackReentry || refinementReentry
           ? `advance again with retry_node_id=${target} to re-enter ${target} in ${feedbackReentry ? 'feedback' : 'refinement'} mode, or retry_node_id=${node.node_id} to re-invoke the source.`
-          : `retry_node_id=${node.node_id} re-invokes the source with fresh node_inputs; this loopback target has no coordinator feedback recipe — drive upstream re-entry via the harness route.`);
+          : n5MoreOptionsToN4
+            ? `advance again with retry_node_id=${N4_NODE_ID} to generate additional research slice options for N5.`
+            : `retry_node_id=${node.node_id} re-invokes the source with fresh node_inputs; this loopback target has no coordinator feedback recipe — drive upstream re-entry via the harness route.`);
     }
     return {
       reason,
@@ -1238,6 +1328,7 @@ export class TopicSelectionV1bRunCoordinatorService {
         // ms ties keep insertion order in-memory — prisma exact ties are unordered but
         // adjacent, which strict created_at comparison would mishandle either way).
         seq: traces.length,
+        artifact_title_card_id: artifact.title_card_id ?? null,
         request,
         result,
       });
@@ -1267,6 +1358,19 @@ export class TopicSelectionV1bRunCoordinatorService {
       if (trace.result.route_decision === 'loopback') {
         node.loopback_count += 1;
       }
+      let n5LoopbackTarget: string | null = null;
+      if (trace.node_id === N5_NODE_ID && trace.result.route_decision === 'loopback') {
+        const rawN5 = trace.request.frozen_input?.payload as
+          | { accepted_selection_payload?: { decision?: unknown; loopback_target?: unknown } }
+          | undefined;
+        const accepted = rawN5?.accepted_selection_payload;
+        if (accepted?.decision === 'request_more_options') {
+          n5LoopbackTarget =
+            typeof accepted.loopback_target === 'string' && accepted.loopback_target.trim().length > 0
+              ? accepted.loopback_target.trim()
+              : 'plan_research_slice_run';
+        }
+      }
       const snapshot: TopicSelectionV1bRunNodeAttemptSnapshot = {
         node_attempt_id: trace.node_attempt_id,
         gate_status: trace.result.gate_status,
@@ -1287,6 +1391,7 @@ export class TopicSelectionV1bRunCoordinatorService {
           code: String((issue as { code?: unknown }).code ?? 'UNKNOWN'),
           message: String((issue as { message?: unknown }).message ?? ''),
         })),
+        ...(n5LoopbackTarget ? { n5_loopback_target: n5LoopbackTarget } : {}),
       };
       if (!node.latest || snapshot.seq > node.latest.seq) {
         node.latest = snapshot;
@@ -1333,13 +1438,27 @@ export class TopicSelectionV1bRunCoordinatorService {
       nextNodeId = target && target !== 'v1c.entry' ? target : null;
     }
 
-    return {
+    // R5-P2-6: Resolve authoritative title_card_id across admitted trace lineage even when
+    // an older native N1 request omitted request.title_card_id (derived from frozen bundle & stored on authority_ref/artifact).
+    const resolvedTitleCardId =
+      traces.find((t) => typeof t.request.title_card_id === 'string' && t.request.title_card_id.trim().length > 0)?.request.title_card_id
+      ?? traces.find((t) => typeof t.result.authority_ref?.title_card_id === 'string' && t.result.authority_ref.title_card_id.trim().length > 0)?.result.authority_ref?.title_card_id
+      ?? traces.find((t) => typeof t.artifact_title_card_id === 'string' && t.artifact_title_card_id.trim().length > 0)?.artifact_title_card_id
+      ?? null;
+
+    const baseProjection: TopicSelectionV1bRunStateProjection = {
       workflow_run_id: workflowRunId,
+      title_card_id: resolvedTitleCardId,
       nodes,
       last_completed_node_id: lastCompleted?.node_id ?? null,
       next_node_id: nextNodeId,
       run_complete: runComplete,
       recovery_frontier: null,
+    };
+    const pending = this.pendingHalt(baseProjection);
+    return {
+      ...baseProjection,
+      pending_retry_node_id: pending?.loopback_target_node_id ?? null,
     };
   }
 
@@ -2048,6 +2167,89 @@ export class TopicSelectionV1bRunCoordinatorService {
     return loopback.seq > lastAdmittedSeq ? loopback : null;
   }
 
+  /**
+   * R5-P2-4: When re-entering N4 after an unconsumed N5 request_more_options (plan_research_slice_run)
+   * loopback, extract the persisted N5 decision ref/hash, prior option set ref/hash, reason code, and
+   * human rationale from the admitted N5 trace so the N4 runtime receives the researcher's feedback.
+   */
+  private async resolveN5LoopbackFeedbackForN4(
+    workflowRunId: string,
+    projection: TopicSelectionV1bRunStateProjection,
+  ): Promise<TopicSelectionV1bN4LoopbackFeedback | null> {
+    const n5Latest = projection.nodes.find((node) => node.node_id === N5_NODE_ID)?.latest;
+    if (
+      !n5Latest
+      || n5Latest.route_decision !== 'loopback'
+      || n5Latest.n5_loopback_target !== 'plan_research_slice_run'
+    ) {
+      return null;
+    }
+    const lastAdmittedN4Seq =
+      projection.nodes.find((node) => node.node_id === N4_NODE_ID)?.latest_admitted?.seq ?? -1;
+    if (n5Latest.seq <= lastAdmittedN4Seq) {
+      return null;
+    }
+    if (!n5Latest.authority_ref || !n5Latest.authority_hash) {
+      throw new CoordinatorPreconditionHalt(
+        'feedback_artifact_missing',
+        'N5 request_more_options loopback is missing its selection decision ref/hash for N4 re-entry.',
+      );
+    }
+    const artifacts = await this.deps.controlPlane.listArtifactRefsByWorkflowRunId(workflowRunId);
+    for (const artifact of artifacts) {
+      const trace = artifact.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | null;
+      if (
+        artifact.artifact_kind !== 'trace'
+        || trace?.payload_schema !== TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION
+        || trace.node_id !== N5_NODE_ID
+        || trace.node_attempt_id !== n5Latest.node_attempt_id
+      ) {
+        continue;
+      }
+      const rawN5 = trace.request?.frozen_input?.payload as
+        | {
+            research_slice_option_set_ref?: TopicSelectionFunctionalRef;
+            research_slice_option_set_hash?: string;
+            accepted_selection_payload?: {
+              decision?: string;
+              selection_rationale?: string;
+              loopback_reason_code?: string | null;
+              required_actions?: string[];
+            };
+          }
+        | undefined;
+      const accepted = rawN5?.accepted_selection_payload;
+      if (
+        !rawN5?.research_slice_option_set_ref
+        || typeof rawN5.research_slice_option_set_hash !== 'string'
+        || !accepted
+        || accepted.decision !== 'request_more_options'
+        || typeof accepted.selection_rationale !== 'string'
+        || accepted.selection_rationale.trim().length === 0
+        || typeof accepted.loopback_reason_code !== 'string'
+        || accepted.loopback_reason_code.trim().length === 0
+      ) {
+        break;
+      }
+      const requiredActions = Array.isArray(accepted.required_actions)
+        ? accepted.required_actions.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        : [];
+      return {
+        prior_selection_decision_ref: n5Latest.authority_ref,
+        prior_selection_decision_hash: n5Latest.authority_hash,
+        prior_option_set_ref: rawN5.research_slice_option_set_ref,
+        prior_option_set_hash: rawN5.research_slice_option_set_hash,
+        loopback_reason_code: accepted.loopback_reason_code.trim(),
+        human_rationale: accepted.selection_rationale.trim(),
+        ...(requiredActions.length > 0 ? { required_actions: requiredActions } : {}),
+      };
+    }
+    throw new CoordinatorPreconditionHalt(
+      'feedback_artifact_missing',
+      'Persisted N5 request_more_options trace payload could not be resolved for N4 re-entry.',
+    );
+  }
+
   /** The support_only slot a feedback re-entry of targetNodeId requires from the caller (or null). */
   private feedbackReentrySupportSlotId(
     projection: TopicSelectionV1bRunStateProjection,
@@ -2239,6 +2441,13 @@ export class TopicSelectionV1bRunCoordinatorService {
         question_refinement: refinementReentry.refinementPayload,
       });
     }
+    const n5LoopbackFeedback =
+      nextNodeId === N4_NODE_ID
+        ? await this.resolveN5LoopbackFeedbackForN4(input.workflow_run_id, projection)
+        : null;
+    if (n5LoopbackFeedback) {
+      payload.n5_loopback_feedback = n5LoopbackFeedback;
+    }
     for (const extra of recipe.extra_payload_authorities ?? []) {
       const upstream = projection.nodes.find((node) => node.node_id === extra.node_id)?.latest_admitted;
       if (!upstream?.authority_ref || !upstream.authority_hash) {
@@ -2267,6 +2476,12 @@ export class TopicSelectionV1bRunCoordinatorService {
       ...(feedbackReentry ? [feedbackReentry.feedbackRef] : []),
       ...(refinementReentry
         ? [refinementReentry.handoffRef, ...refinementReentry.requiredRefs]
+        : []),
+      ...(n5LoopbackFeedback
+        ? [
+            n5LoopbackFeedback.prior_selection_decision_ref,
+            n5LoopbackFeedback.prior_option_set_ref,
+          ]
         : []),
     ]);
     // The forward recipe's projection (e.g. N8's n7_to_n8 context) OR a request-specific extra
@@ -2329,6 +2544,15 @@ export class TopicSelectionV1bRunCoordinatorService {
     };
     return this.deps.decisionMemory && [N6_NODE_ID, N8_NODE_ID].includes(nextNodeId)
       ? this.deps.decisionMemory.freezeForRequest(request) : request;
+  }
+
+  /**
+   * Public deterministic forecast of the next node_attempt_id that advanceUntilBlocked will
+   * mint for (projection, nodeId) under withRunLock (used by paper-workspace command recovery
+   * to persist exact native attempt identity before invoking the node).
+   */
+  predictNextAttemptId(projection: TopicSelectionV1bRunStateProjection, nodeId: string): string {
+    return this.nextAttemptId(projection, nodeId);
   }
 
   private nextAttemptId(projection: TopicSelectionV1bRunStateProjection, nodeId: string): string {

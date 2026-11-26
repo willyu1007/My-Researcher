@@ -48,13 +48,17 @@ export interface V1bResearchSliceReadPort {
 
 export interface V1bHumanSliceSelectionInput {
   research_slice_option_set_id: string;
-  selected_option_id: string;
+  decision?: TopicSelectionV1bAcceptedSliceSelectionPayload['decision'];
+  selected_option_id?: string | null;
   selection_rationale: string;
   actor: TopicSelectionActorRef;
   confidence?: number | null;
   decision_basis?: Record<string, unknown>;
   required_actions?: string[];
   accepted_risk_refs?: TopicSelectionFunctionalRef[];
+  loopback_target?: TopicSelectionV1bAcceptedSliceSelectionPayload['loopback_target'];
+  loopback_target_ref?: TopicSelectionV1bAcceptedSliceSelectionPayload['loopback_target_ref'];
+  loopback_reason_code?: string | null;
   /** Optional deterministic ids for tests; generated when omitted. */
   workflow_run_id?: string;
   node_attempt_id?: string;
@@ -110,18 +114,7 @@ export class V1bSliceHumanSelectionService {
       'ResearchSliceOptionSet is missing comparison_payload.n4_handoff_hash; the N4 runner must persist it before human N5 selection (T-115 Phase 2).',
     );
 
-    const options = await this.researchSlice.listOptionsByOptionSetId(input.research_slice_option_set_id);
-    const selected = options.find(
-      (option) => option.research_slice_option_id === input.selected_option_id,
-    );
-    if (!selected) {
-      throw new AppError(
-        404,
-        'NOT_FOUND',
-        `ResearchSliceOption ${input.selected_option_id} not found in option set ${input.research_slice_option_set_id}.`,
-      );
-    }
-
+    const decision = input.decision ?? 'select';
     const optionSetRef: TopicSelectionFunctionalRef = {
       ref_type: 'research_slice_option_set',
       ref_id: optionSet.research_slice_option_set_id,
@@ -129,21 +122,65 @@ export class V1bSliceHumanSelectionService {
       title_card_id: optionSet.title_card_id,
     };
 
+    let selected: TopicSelectionResearchSliceOptionRecord | null = null;
+    if (decision === 'select') {
+      if (!input.selected_option_id) {
+        throw new AppError(
+          400,
+          'INVALID_PAYLOAD',
+          'Human slice selection with decision="select" requires selected_option_id.',
+        );
+      }
+      const options = await this.researchSlice.listOptionsByOptionSetId(input.research_slice_option_set_id);
+      selected =
+        options.find((option) => option.research_slice_option_id === input.selected_option_id)
+        ?? null;
+      if (!selected) {
+        throw new AppError(
+          404,
+          'NOT_FOUND',
+          `ResearchSliceOption ${input.selected_option_id} not found in option set ${input.research_slice_option_set_id}.`,
+        );
+      }
+    } else {
+      if (input.selected_option_id) {
+        throw new AppError(
+          400,
+          'INVALID_PAYLOAD',
+          `Human slice selection with decision="${decision}" must not specify selected_option_id.`,
+        );
+      }
+      if (decision === 'request_more_options') {
+        if (input.loopback_target !== 'plan_research_slice_run' || !input.loopback_reason_code?.trim()) {
+          throw new AppError(
+            400,
+            'INVALID_PAYLOAD',
+            'N5 request_more_options requires loopback_target="plan_research_slice_run" and a non-empty loopback_reason_code.',
+          );
+        }
+      }
+    }
+
     const acceptedPayload: TopicSelectionV1bAcceptedSliceSelectionPayload = {
-      decision: 'select',
-      selected_option_ref: researchSliceOptionRef(selected),
-      selected_option_hash: hashResearchSliceOptionAuthority(selected),
+      decision,
+      // Explicitly null (never omitted/undefined) for non-select decisions so canonical hash & N5 gate schema pass.
+      selected_option_ref: selected ? researchSliceOptionRef(selected) : null,
+      selected_option_hash: selected ? hashResearchSliceOptionAuthority(selected) : null,
       selection_rationale: input.selection_rationale.trim(),
-      decision_basis: input.decision_basis ?? { selected_option_key: selected.option_key },
+      decision_basis:
+        input.decision_basis
+        ?? (selected ? { selected_option_key: selected.option_key } : { decision }),
       rejected_option_reasons: [],
       required_actions: input.required_actions ?? [],
       accepted_risk_refs: input.accepted_risk_refs ?? [],
       confidence: input.confidence ?? null,
       requires_human_review: false,
       human_review_reason: null,
-      loopback_target: null,
-      loopback_target_ref: null,
-      loopback_reason_code: null,
+      loopback_target: decision === 'request_more_options' ? (input.loopback_target ?? null) : null,
+      loopback_target_ref:
+        decision === 'request_more_options' ? (input.loopback_target_ref ?? null) : null,
+      loopback_reason_code:
+        decision === 'request_more_options' ? (input.loopback_reason_code?.trim() ?? null) : null,
     };
 
     const payload: TopicSelectionV1bN5HarnessFrozenInputPayload = {

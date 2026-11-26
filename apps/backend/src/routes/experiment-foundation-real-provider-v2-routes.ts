@@ -64,6 +64,37 @@ export async function registerExperimentFoundationRealProviderV2Routes(
 ): Promise<void> {
   fastify.post<{
     Params: RunParams;
+    Body: {
+      business_idempotency_key: string;
+      mapping?: NonNullable<StartRealProviderExecutionV2Request['n7_deferred_review']>['mapping'];
+    };
+  }>(
+    '/experiment-foundation/v2/runs/:run_id/native-queue-review-preview',
+    {
+      schema: {
+        params: runParamsSchema,
+        body: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['business_idempotency_key'],
+          properties: {
+            business_idempotency_key: { type: 'string', minLength: 1 },
+            mapping: { type: 'object', additionalProperties: true },
+          },
+        },
+        response: {
+          200: { type: 'object', additionalProperties: true },
+          ...standardErrorResponses,
+        },
+      },
+      preValidation: rejectCallerAuthority,
+      errorHandler: handleRouteError,
+    },
+    controller.previewNativeQueueReview,
+  );
+
+  fastify.post<{
+    Params: RunParams;
     Body: StartRealProviderExecutionV2Request;
   }>(
     '/experiment-foundation/v2/runs/:run_id/real-provider-executions',

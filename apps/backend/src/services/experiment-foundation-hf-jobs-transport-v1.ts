@@ -25,6 +25,8 @@ export interface HfJobsTransportInputV1 {
   /** Only the first durably fenced submit dispatch may create. */
   create_permitted: boolean;
   external_job_ref: HfJobsExternalJobRefV1 | null;
+  /** R11-P1-1: Optional live writer-lease/epoch fence rechecked after preflight and immediately before billable POST /jobs. */
+  before_create_job?: () => Promise<void> | void;
 }
 export type HfJobsTransportOutcomeV1 = HfJobsNormalizedOutcomeV1 & {
   billable_time?: { started_at: string; finished_at: string };
@@ -84,6 +86,11 @@ export class ExperimentFoundationHfJobsTransportV1 {
     const dataset = await this.http.decodeJson(response);
     if (!isHfObjectV1(dataset) || dataset.private !== true) {
       throw failure('REAL_PROVIDER_OUTPUT_REPO_NOT_PRIVATE', false, 'HF output dataset must already exist and be private.');
+    }
+    // R11-P1-1: Recheck live writer lease & epoch AFTER all preflight HTTP checks and
+    // immediately BEFORE recording sent or sending the billable POST /jobs request.
+    if (input.before_create_job) {
+      await input.before_create_job();
     }
     // Mark before sending: even a lost response cannot cause a second create in this instance.
     // Across restarts the caller's durable create_permitted fence is authoritative.

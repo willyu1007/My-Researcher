@@ -1,3 +1,55 @@
+import { LlmConfigLoader } from './services/llm-config-loader.js';
+import { resolveRuntimeDir } from '@paper-engineering-assistant/shared/research-lifecycle/loopback-authority';
+import {
+  assertPathNotN7Protected,
+  N7ProtectedAccessError,
+  readUnprotectedFile,
+  reconcileStorePathReservations,
+  releasePathReservation,
+  reservePathInProtocol,
+  withOsFileLock,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
+import { NATIVE_CODEX_CLAIM_DISPOSITIONS } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
+import {
+  TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2,
+  type TopicSelectionResearchContinuationEffectClass,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
+import {
+  TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION,
+  type TopicSelectionV1bWorkflowHarnessTracePayload,
+} from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-workflow-harness-contracts';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { PaperWorkspaceController } from './controllers/paper-workspace-controller.js';
+import { InMemoryPaperWorkspaceRepository } from './repositories/in-memory-paper-workspace-repository.js';
+import type { PaperWorkspaceRepository } from './repositories/paper-workspace-repository.js';
+import { PrismaPaperWorkspaceRepository } from './repositories/prisma/prisma-paper-workspace-repository.js';
+import {
+  InMemoryWriterLeaseManager,
+  PostgresWriterLeaseManager,
+  type WriterLeaseManager,
+} from './repositories/prisma/writer-lease.js';
+import { registerPaperWorkspaceRoutes } from './routes/paper-workspace-routes.js';
+import {
+  createLoopbackSecurityGuardHook,
+  DesktopPrivilegedAuthManager,
+} from './services/desktop-privileged-auth.js';
+import {
+  PaperWorkspaceBrokerService,
+  type ContinuationEnvelopeCheckResult,
+} from './services/paper-workspace-broker-service.js';
+import {
+  CodexWorkspaceOperatorAdapter,
+  OperatorAdapterRegistry,
+  type OperatorProviderAdapter,
+} from './services/paper-workspace-operator-adapter.js';
+import { PaperWorkspaceWorkflowOrchestratorService } from './services/paper-workspace-workflow-orchestrator.js';
+import { canonicalHash } from './services/topic-selection-v1b-harness-authority-hash.js';
+import { sha256Text, stableStringify } from './services/literature-content-processing-utils.js';
+import { PaperWorkspaceProjectionService } from './services/paper-workspace-projection-service.js';
+import { PaperWorkspaceService } from './services/paper-workspace-service.js';
 import { TopicSelectionDecisionMemoryProjectionService } from './services/topic-selection-decision-memory-projection-service.js';
 import { PaperImplementationWritingDeliveryService } from './services/paper-implementation-writing-delivery-service.js';
 import { ExperimentPreparationService, verifyHostedPreparationSource } from './services/experiment-preparation-service.js';
@@ -430,6 +482,9 @@ export type BuildAppOptions = {
   topicSelectionCodexCli?: ReturnType<typeof createTopicSelectionCodexCliRunnerFromEnv>;
   topicSelectionV1aLlmGateway?: Pick<BackendLlmGateway, 'createStructuredOutput'>;
   topicSelectionV1cPromotionGateLlmGateway?: Pick<BackendLlmGateway, 'createStructuredOutput'>;
+  topicSelectionControlPlaneRepository?: ReturnType<typeof createTopicSelectionControlPlaneRepository>;
+  topicSelectionEvidenceMapRepository?: ReturnType<typeof createTopicSelectionEvidenceMapRepository>;
+  topicSelectionV1cPromotionGateRepository?: ReturnType<typeof createTopicSelectionV1cPromotionGateRepository>;
   paperImplementationTraceIntegrityDebateLlmGateway?: Pick<BackendLlmGateway, 'createStructuredOutput'>;
   paperImplementationP1RuntimeReviewLlmGateway?: Pick<BackendLlmGateway, 'createStructuredOutput'>;
   paperImplementationResultAnalysisLlmGateway?: Pick<BackendLlmGateway, 'createStructuredOutput'>;
@@ -491,10 +546,57 @@ export type BuildAppOptions = {
   experimentFoundationV2ExecutionAuthorizationEnabled?: () => boolean;
   paperImplementationExperimentContinuityEnabled?: () => boolean;
   backgroundWorkEnabled?: boolean;
+  autoStartBackgroundWork?: boolean;
+  loopbackSecurityGuardEnabled?: boolean;
+  loopbackBoundPort?: number | null;
+  devServerPort?: number;
+  repoRoot?: string;
+  runtimeDir?: string;
+  workspaceStoreId?: string;
+  applicationSettingsRepository?: ApplicationSettingsRepository;
+  literatureRepository?: LiteratureRepository;
+  paperWorkspaceRepository?: PaperWorkspaceRepository;
+  paperWorkspaceOperatorAdapter?: OperatorProviderAdapter;
+  onBeforeWorkspaceWritePublish?: (ctx: {
+    commandId: string;
+    targetPath: string;
+    phase: 'before_lock' | 'before_rename' | 'after_rename' | 'after_link';
+  }) => Promise<void>;
+  literatureIdentifierFetchImpl?: typeof fetch;
+  writerLeaseManager?: WriterLeaseManager;
+  privilegedAuthManager?: DesktopPrivilegedAuthManager;
+  evaluateContinuationEnvelope?: (input: {
+    workspaceId: string;
+    actionScope: string;
+    sourceHash: string;
+    proposedEffects?: TopicSelectionResearchContinuationEffectClass[];
+    attempt: number;
+  }) => Promise<ContinuationEnvelopeCheckResult>;
   paperImplementationBridgeService?: TopicSelectionPaperProjectBridgeHandoffProvider;
   paperImplementationPromotionInputReader?: PaperImplementationTopicScopeReader;
   paperImplementationDownstreamFeedbackService?: PaperImplementationDownstreamFeedbackService;
 };
+
+export type BackendAppControl = {
+  startBackgroundWork: () => Promise<void>;
+  stopBackgroundWork: () => Promise<void>;
+  setBoundPort: (port: number) => void;
+  paperWorkspaceService: PaperWorkspaceService;
+  paperWorkspaceBroker: PaperWorkspaceBrokerService;
+  writerLeaseManager: WriterLeaseManager;
+  privilegedAuth: DesktopPrivilegedAuthManager;
+  storeConfig: ReturnType<typeof resolveTitleCardManagementStoreConfig>;
+};
+
+const backendAppControls = new WeakMap<FastifyInstance, BackendAppControl>();
+
+export function getBackendAppControl(app: FastifyInstance): BackendAppControl {
+  const control = backendAppControls.get(app);
+  if (!control) {
+    throw new Error('BackendAppControl is not registered for this FastifyInstance.');
+  }
+  return control;
+}
 
 export function resolveTitleCardManagementStoreConfig(): {
   researchLifecycleStrategy: RepositoryStrategy;
@@ -504,6 +606,7 @@ export function resolveTitleCardManagementStoreConfig(): {
   applicationSettingsStrategy: RepositoryStrategy;
   experimentFoundationStrategy: RepositoryStrategy;
   paperImplementationStrategy: RepositoryStrategy;
+  paperWorkspaceStrategy: RepositoryStrategy;
 } {
   const titleCardStrategy = resolveRepositoryStrategy(
     process.env.TITLE_CARD_REPOSITORY,
@@ -537,6 +640,11 @@ export function resolveTitleCardManagementStoreConfig(): {
     process.env.TITLE_CARD_REPOSITORY,
     process.env.RESEARCH_LIFECYCLE_REPOSITORY,
   );
+  const paperWorkspaceStrategy = resolveRepositoryStrategy(
+    process.env.PAPER_WORKSPACE_REPOSITORY,
+    process.env.TITLE_CARD_REPOSITORY,
+    process.env.RESEARCH_LIFECYCLE_REPOSITORY,
+  );
 
   return {
     researchLifecycleStrategy,
@@ -546,11 +654,13 @@ export function resolveTitleCardManagementStoreConfig(): {
     applicationSettingsStrategy,
     experimentFoundationStrategy,
     paperImplementationStrategy,
+    paperWorkspaceStrategy,
   };
 }
 
 export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const backgroundWorkEnabled = options.backgroundWorkEnabled ?? true;
+  const autoStartBackgroundWork = options.autoStartBackgroundWork ?? true;
   const experimentContinuityEnabled = options.paperImplementationExperimentContinuityEnabled?.()
     ?? parseExperimentV2BooleanEnvironmentVariable('PAPER_IMPLEMENTATION_EXPERIMENT_CONTINUITY_ENABLED');
   const experimentV2AdmissionEnabled =
@@ -614,10 +724,28 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const storeConfig = resolveTitleCardManagementStoreConfig();
   assertTitleCardManagementStoreCompatibility(storeConfig);
 
+  const writerLeaseManager: WriterLeaseManager =
+    options.writerLeaseManager
+    ?? (storeConfig.paperWorkspaceStrategy === 'prisma' && process.env.DATABASE_URL
+      ? new PostgresWriterLeaseManager({
+          connectionString: process.env.DATABASE_URL,
+          prisma: getPrismaClient(),
+        })
+      : new InMemoryWriterLeaseManager());
+
+  const paperWorkspaceRepository: PaperWorkspaceRepository =
+    options.paperWorkspaceRepository
+    ?? (storeConfig.paperWorkspaceStrategy === 'prisma'
+      ? new PrismaPaperWorkspaceRepository(getPrismaClient(), writerLeaseManager)
+      : new InMemoryPaperWorkspaceRepository());
+
   const repository = createRepository(storeConfig.researchLifecycleStrategy);
-  const literatureRepository = createLiteratureRepository(storeConfig.literatureStrategy);
+  const literatureRepository =
+    options.literatureRepository ?? createLiteratureRepository(storeConfig.literatureStrategy);
   const autoPullRepository = createAutoPullRepository(storeConfig.autoPullStrategy);
-  const applicationSettingsRepository = createApplicationSettingsRepository(storeConfig.applicationSettingsStrategy);
+  const applicationSettingsRepository =
+    options.applicationSettingsRepository
+    ?? createApplicationSettingsRepository(storeConfig.applicationSettingsStrategy);
   const titleCardManagementRepository = createTitleCardManagementRepository(storeConfig.titleCardStrategy);
   const experimentFoundationRepository = createExperimentFoundationRepository(
     storeConfig.experimentFoundationStrategy,
@@ -653,7 +781,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       storeConfig.experimentFoundationStrategy,
       experimentFoundationExecutionAuthorizationV2Repository,
     );
-  const topicSelectionControlPlaneRepository = createTopicSelectionControlPlaneRepository(storeConfig.titleCardStrategy);
+  const topicSelectionControlPlaneRepository = options.topicSelectionControlPlaneRepository
+    ?? createTopicSelectionControlPlaneRepository(storeConfig.titleCardStrategy);
   const topicSelectionResearchCheckpointRepository = createTopicSelectionResearchCheckpointRepository(
     storeConfig.titleCardStrategy,
   );
@@ -662,7 +791,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   );
   const topicSelectionResourceSamplingRepository = createTopicSelectionResourceSamplingRepository(storeConfig.titleCardStrategy);
   const topicSelectionSearchResourceRepository = createTopicSelectionSearchResourceRepository(storeConfig.titleCardStrategy);
-  const topicSelectionEvidenceMapRepository = createTopicSelectionEvidenceMapRepository(storeConfig.titleCardStrategy);
+  const topicSelectionEvidenceMapRepository = options.topicSelectionEvidenceMapRepository
+    ?? createTopicSelectionEvidenceMapRepository(storeConfig.titleCardStrategy);
   const topicSelectionNeedValidationRepository = createTopicSelectionNeedValidationRepository(storeConfig.titleCardStrategy);
   const topicSelectionRecheckRiskMemoryRepository = createTopicSelectionRecheckRiskMemoryRepository(storeConfig.titleCardStrategy);
   const topicSelectionOfflineEvaluationReplayRepository = createTopicSelectionOfflineEvaluationReplayRepository(
@@ -681,9 +811,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const topicSelectionV1cPromotionInputRepository = createTopicSelectionV1cPromotionInputRepository(
     storeConfig.titleCardStrategy,
   );
-  const topicSelectionV1cPromotionGateRepository = createTopicSelectionV1cPromotionGateRepository(
-    storeConfig.titleCardStrategy,
-  );
+  const topicSelectionV1cPromotionGateRepository = options.topicSelectionV1cPromotionGateRepository
+    ?? createTopicSelectionV1cPromotionGateRepository(
+      storeConfig.titleCardStrategy,
+    );
   const topicSelectionV1cHumanPromotionDecisionRepository = createTopicSelectionV1cHumanPromotionDecisionRepository(
     storeConfig.titleCardStrategy,
   );
@@ -1020,6 +1151,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           canSubmitSource: async (attempt) => canStartPreparationSource({ implementation_project_id: attempt.implementation_project_id,
             validation_cycle_id: attempt.validation_cycle_id, branch_id: attempt.external_pi_branch_id,
             work_order_revision_id: attempt.external_pi_work_order_revision_id }),
+          verifyWriterLeaseBeforeCreate: () => writerLeaseManager.verifyHeldOrThrow(),
           // Sealing belongs to collection; later Result/validation intake keeps its own flag.
           scientificSourcePreparationService: new ExperimentFoundationScientificSourcePreparationServiceV1({
             protocolResolver: (runId) => (
@@ -1242,10 +1374,40 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     })
     : null;
   const topicSelectionControlPlaneService = new TopicSelectionControlPlaneService(topicSelectionControlPlaneRepository);
+  const resolvedRepoRoot =
+    options.repoRoot ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+  // R11-P2-5 & R37-P1-2: Derive a stable per-store identity before constructing services that
+  // register shared workspace_dir and literature_storage_root N7 reservations.
+  const resolveWorkspaceStoreId = (): string => {
+    if (options.workspaceStoreId?.trim()) {
+      return options.workspaceStoreId.trim();
+    }
+    if (storeConfig.paperWorkspaceStrategy === 'prisma' && process.env.DATABASE_URL) {
+      try {
+        const parsed = new URL(process.env.DATABASE_URL);
+        const schema = parsed.searchParams.get('schema') ?? 'public';
+        const canonical = `${parsed.protocol}//${parsed.hostname}:${parsed.port || '5432'}${parsed.pathname}?schema=${schema}`;
+        return `prisma:${crypto.createHash('sha256').update(canonical).digest('hex').slice(0, 24)}`;
+      } catch {
+        return `prisma:${crypto.createHash('sha256').update(process.env.DATABASE_URL).digest('hex').slice(0, 24)}`;
+      }
+    }
+    return `memory:${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+  };
+  const workspaceStoreId = resolveWorkspaceStoreId();
+  const isEphemeralWorkspaceStore = workspaceStoreId.startsWith('memory:');
   const llmConfig = defaultLlmConfig();
   const literatureContentProcessingSettingsService = new LiteratureContentProcessingSettingsService(
     applicationSettingsRepository,
     llmConfig,
+    {
+      storageReservationOwnerPrefix: `literature_storage:${workspaceStoreId}`,
+      ephemeralReservation: isEphemeralWorkspaceStore,
+      guardOptions: {
+        repoRoot: resolvedRepoRoot,
+        ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
+      },
+    },
   );
   const llmGateway = new BackendLlmGateway({
     settingsService: literatureContentProcessingSettingsService,
@@ -1275,6 +1437,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     topicSelectionControlPlaneService,
     {
       arenaRepository: topicSelectionResearchArenaRepository,
+      evidenceMapRepository: topicSelectionEvidenceMapRepository,
       stageProjectionSources: {
         questionRepository: topicSelectionV1bTopicQuestionRepository,
         topicPackageRepository: topicSelectionV1bTopicPackageRepository,
@@ -1561,6 +1724,38 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     topicSelectionV1bWorkflowHarnessService,
     topicSelectionControlPlaneService,
     topicSelectionV1bRunCoordinatorService,
+    // R39-P1-2: Shared reconciliation barrier preventing legacy or direct N2/N5 human writes
+    // from advancing a managed run while its workspace has unreconciled ambiguous commands.
+    async ({ workflow_run_id, title_card_id, human_node_id }) => {
+      const workspaces = await paperWorkspaceRepository.listWorkspaces({ includeArchived: true });
+      for (const ws of workspaces) {
+        if (ws.title_card_id !== title_card_id) {
+          continue;
+        }
+        if (
+          workflow_run_id
+          && ws.adopted_waiting_workflow_run_id
+          && ws.adopted_waiting_workflow_run_id !== workflow_run_id
+        ) {
+          continue;
+        }
+        const ambiguous = await paperWorkspaceRepository.listCommandLedgersByWorkspace(ws.id, {
+          claimStatuses: ['ambiguous'],
+        });
+        if (ambiguous.length > 0) {
+          throw new AppError(
+            409,
+            'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED',
+            `Workspace "${ws.id}" has ${ambiguous.length} unreconciled ambiguous command(s); reconcile them before submitting ${human_node_id}.`,
+            {
+              workspace_id: ws.id,
+              workflow_run_id,
+              ambiguous_command_ids: ambiguous.map((entry) => entry.id),
+            },
+          );
+        }
+      }
+    },
   );
   const topicSelectionV1cPromotionInputService = new TopicSelectionV1cPromotionInputService({
     repository: topicSelectionV1cPromotionInputRepository,
@@ -2039,6 +2234,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       projectRepository: paperImplementationRepository,
       motiveRepository: paperImplementationMotiveRepository,
       evidenceMapRepository: topicSelectionEvidenceMapRepository,
+      literatureRepository,
       runtimeRepository: paperImplementationRuntimeRepository,
       traceKernel: paperImplementationTraceKernelService,
       boardWriter: paperImplementationMotiveEvidenceBoardService,
@@ -2122,6 +2318,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       evidenceActivationService: literatureEvidenceActivationService,
       literatureAcquisitionSettingsService,
       llmGateway,
+      identifierFetchImpl: options.literatureIdentifierFetchImpl,
     },
   );
   const localSnapshotLiteratureRetrievalService = new LiteratureRetrievalService(
@@ -2207,11 +2404,6 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const literatureBackfillService = new LiteratureBackfillService(literatureRepository, literatureFlowService, {
     resolvePreferredKeyContentMethod: () => literatureContentProcessingSettingsService.resolvePreferredKeyContentMethod(),
   });
-  if (backgroundWorkEnabled) {
-    void literatureBackfillService.resumeRunnableJobs().catch((error) => {
-      app.log.error({ err: error }, 'Failed to resume literature content-processing backfill jobs.');
-    });
-  }
   // T-130 W-06 (D8): import auto-advance gate (default OFF via settings) — quality-tiered
   // AUTO_ADVANCE backfill jobs for newly imported literature.
   const literatureAutoAdvanceService = new LiteratureAutoAdvanceService(
@@ -2224,23 +2416,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     literatureClusterService,
     literatureAutoAdvanceService,
   );
-  // T-130 W-01: close orphaned pipeline runs from a previous process before new work arrives.
-  if (backgroundWorkEnabled) {
-    void literatureFlowService.recoverOrphanedPipelineRuns().catch((error) => {
-      app.log.error({ err: error }, 'Failed to recover orphaned literature pipeline runs.');
-    });
-  }
   const literatureBackfillController = new LiteratureBackfillController(literatureBackfillService);
   const literatureFulltextAcquisitionService = new LiteratureFulltextAcquisitionService(
     literatureRepository,
     literatureService,
     literatureAcquisitionSettingsService,
   );
-  if (backgroundWorkEnabled) {
-    void literatureFulltextAcquisitionService.resumeRunnableJobs().catch((error) => {
-      app.log.error({ err: error }, 'Failed to resume literature fulltext acquisition jobs.');
-    });
-  }
   const literatureFulltextAcquisitionController = new LiteratureFulltextAcquisitionController(
     literatureFulltextAcquisitionService,
   );
@@ -2258,6 +2439,1308 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const autoPullController = new AutoPullController(autoPullService);
   const topicSettingsController = new TopicSettingsController(autoPullService);
   const autoPullScheduler = createAutoPullScheduler(autoPullService);
+
+  const paperWorkspaceProjectionService = new PaperWorkspaceProjectionService({
+    workspaceRepo: paperWorkspaceRepository,
+    titleCardReader: titleCardManagementService,
+    checkpointService: topicSelectionResearchCheckpointService,
+    searchResourceRepo: topicSelectionSearchResourceRepository,
+    evidenceMapRepo: topicSelectionEvidenceMapRepository,
+    checkpointRepo: topicSelectionResearchCheckpointRepository,
+    needValidationRepo: topicSelectionNeedValidationRepository,
+    v1bIntakeRepo: topicSelectionV1bIntakeRepository,
+    v1bSliceRepo: topicSelectionV1bResearchSliceRepository,
+    v1bQuestionRepo: topicSelectionV1bTopicQuestionRepository,
+    v1bValueRepo: topicSelectionV1bValueAssessmentRepository,
+    v1bPackageRepo: topicSelectionV1bTopicPackageRepository,
+    v1bRunCoordinator: topicSelectionV1bRunCoordinatorService,
+    v1cInputRepo: topicSelectionV1cPromotionInputRepository,
+    v1cGateRepo: topicSelectionV1cPromotionGateRepository,
+    v1cDecisionRepo: topicSelectionV1cHumanPromotionDecisionRepository,
+    v1cBridgeRepo: topicSelectionV1cPaperProjectBridgeRepository,
+    controlPlane: topicSelectionControlPlaneService,
+    piRepo: paperImplementationRepository,
+    piMotiveRepo: paperImplementationMotiveRepository,
+    piValidationRepo: paperImplementationValidationRepository,
+    piWorkorderRepo: paperImplementationWorkOrderRepository,
+    piDossierRepo: paperImplementationResultClaimDossierRepository,
+    piTraceRepo: paperImplementationTraceRepository,
+    piHumanConfirmRepo: paperImplementationHumanConfirmationRepository,
+    piClosureV2Repo: paperImplementationValidationCycleClosureV2Repository,
+    efAuthRepo: experimentFoundationExecutionAuthorizationV2Repository,
+    efExecutionV2Repo: experimentFoundationExecutionV2Repository,
+    efScientificValidationRepo: experimentFoundationScientificValidationV2Repository,
+    efRealProviderIntakeService: experimentFoundationRealProviderIntakeV2Service,
+    piExperimentLineageV2Repo: paperImplementationExperimentLineageV2Repository,
+    piExperimentSpineV2Repo: paperImplementationExperimentSpineV2Repository,
+    experimentPreparationRepo: experimentPreparationRepository ?? undefined,
+  });
+  const privilegedAuth =
+    options.privilegedAuthManager
+    ?? new DesktopPrivilegedAuthManager({ repoRoot: resolvedRepoRoot });
+
+  let boundPort: number | null = options.loopbackBoundPort ?? null;
+  const devServerPort =
+    options.devServerPort ?? (Number(process.env.DESKTOP_DEV_PORT ?? '5173') || 5173);
+  const loopbackSecurityGuardEnabled = options.loopbackSecurityGuardEnabled ?? false;
+
+  app.addHook(
+    'onRequest',
+    createLoopbackSecurityGuardHook({
+      enabled: loopbackSecurityGuardEnabled,
+      getBoundPort: () => boundPort,
+      devServerPort,
+      authManager: privilegedAuth,
+    }),
+  );
+
+  const paperWorkspaceService = new PaperWorkspaceService({
+    workspaceRepo: paperWorkspaceRepository,
+    projectionService: paperWorkspaceProjectionService,
+    titleCardManager: titleCardManagementService,
+    titleCardBasketReader: titleCardManagementService,
+    literatureScopeReader: literatureRepository,
+    topicProfileReader: autoPullRepository,
+    topicProfileCreator: autoPullService,
+    researchLifecycleRepo: repository,
+    bridgeRepo: topicSelectionV1cPaperProjectBridgeRepository,
+    piRepo: paperImplementationRepository,
+    v1bIntakeRepo: topicSelectionV1bIntakeRepository,
+    v1bSliceRepo: topicSelectionV1bResearchSliceRepository,
+    v1bQuestionRepo: topicSelectionV1bTopicQuestionRepository,
+    evidenceMapRepo: topicSelectionEvidenceMapRepository,
+    needValidationRepo: topicSelectionNeedValidationRepository,
+    checkpointRepo: topicSelectionResearchCheckpointRepository,
+    controlPlane: topicSelectionControlPlaneService,
+    v1bRunCoordinator: topicSelectionV1bRunCoordinatorService,
+    pathGuard: {
+      async assertWorkspaceDirAllowed(workspaceDir: string) {
+        try {
+          return await assertPathNotN7Protected(workspaceDir, {
+            repoRoot: resolvedRepoRoot,
+            ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
+          });
+        } catch (err) {
+          if (err instanceof N7ProtectedAccessError) {
+            throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', err.message, err.details);
+          }
+          throw err;
+        }
+      },
+      async readWorkspaceFileSafe(workspaceDir: string, relPath: string) {
+        try {
+          return await readUnprotectedFile(path.resolve(workspaceDir, relPath), {
+            repoRoot: resolvedRepoRoot,
+            ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
+          });
+        } catch (err) {
+          if (err instanceof N7ProtectedAccessError) {
+            throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', err.message, err.details);
+          }
+          throw err;
+        }
+      },
+      async reserveWorkspaceDir(ownerId: string, workspaceDir: string) {
+        try {
+          await reservePathInProtocol(
+            {
+              ownerId,
+              kind: 'workspace_dir',
+              path: workspaceDir,
+              storeId: workspaceStoreId,
+              ...(isEphemeralWorkspaceStore ? { ephemeral: true, ownerPid: process.pid } : {}),
+            },
+            {
+              repoRoot: resolvedRepoRoot,
+              ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
+            },
+          );
+        } catch (err) {
+          if (err instanceof N7ProtectedAccessError && err.code === 'N7_PATH_RESERVATION_CONFLICT') {
+            throw new AppError(409, 'WORKSPACE_DIR_OVERLAP', err.message, err.details);
+          }
+          if (err instanceof N7ProtectedAccessError) {
+            throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', err.message, err.details);
+          }
+          throw err;
+        }
+      },
+      async releaseWorkspaceDir(ownerId: string) {
+        await releasePathReservation(ownerId, 'workspace_dir', {
+          repoRoot: resolvedRepoRoot,
+          ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
+        });
+      },
+      async reconcileWorkspaceDirReservations(activeWorkspaceIds: readonly string[]) {
+        return reconcileStorePathReservations(
+          workspaceStoreId,
+          'workspace_dir',
+          activeWorkspaceIds,
+          {
+            repoRoot: resolvedRepoRoot,
+            ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
+          },
+        );
+      },
+    },
+    // R7-P2-6: Verify durable native receipts/traces for orphaned 'claimed' commands during startup
+    // recovery before falling back to 'ambiguous'.
+    verifyOrphanedCommandOutcome: async (cmd) => {
+      const createdAtMs = Date.parse(cmd.created_at);
+      const isAtOrAfterCmd = (iso: string | null | undefined): boolean => {
+        if (!iso) return false;
+        const ts = Date.parse(iso);
+        return Number.isFinite(ts) && (!Number.isFinite(createdAtMs) || ts >= createdAtMs);
+      };
+
+      if (cmd.action_scope === 'topic_selection.advance_single_step') {
+        const req = cmd.canonical_request;
+        const workflowRunId = typeof req.workflow_run_id === 'string' ? req.workflow_run_id : '';
+        const targetNodeId =
+          typeof req.expected_target_node_id === 'string' ? req.expected_target_node_id : '';
+        if (!workflowRunId || !targetNodeId) {
+          return null;
+        }
+        const workspace = await paperWorkspaceRepository
+          .findWorkspaceById(cmd.workspace_id)
+          .catch(() => null);
+        const titleCardId =
+          workspace?.title_card_id
+          ?? (workflowRunId.startsWith('v1a_seed:')
+            ? workflowRunId.slice('v1a_seed:'.length)
+            : workflowRunId.startsWith('v1a:')
+              ? workflowRunId.slice(4)
+              : workflowRunId.startsWith('v1c:')
+                ? workflowRunId.slice(4)
+                : null);
+
+        // R8-P2-4: Match the dispatcher's exact canonical target node IDs & workflow_run_id prefixes.
+        if (targetNodeId.startsWith('topic-selection.v1a.')) {
+          if (!titleCardId) return null;
+          if (
+            targetNodeId === 'topic-selection.v1a.bootstrap-topic-seed.v1'
+            || targetNodeId === 'topic-selection.v1a.create-topic-seed.v1'
+          ) {
+            const seeds = await topicSelectionSearchResourceRepository
+              .listTopicSeedsByTitleCardId(titleCardId)
+              .catch(() => []);
+            const hit = seeds.find((s) => isAtOrAfterCmd(s.created_at));
+            if (hit) {
+              return {
+                claim_status: 'completed',
+                receipt_ref: { verified_from: 'v1a_topic_seed', topic_seed_id: hit.topic_seed_id },
+              };
+            }
+          } else if (targetNodeId === 'topic-selection.v1a.create-search-plan.v1') {
+            const plans = await topicSelectionSearchResourceRepository
+              .listSearchPlansByTitleCardId(titleCardId)
+              .catch(() => []);
+            const hit = plans.find((p) => isAtOrAfterCmd(p.created_at));
+            if (hit) {
+              return {
+                claim_status: 'completed',
+                receipt_ref: { verified_from: 'v1a_search_plan', search_plan_id: hit.search_plan_id },
+              };
+            }
+          } else if (targetNodeId === 'topic-selection.v1a.record-search-run.v1') {
+            const explicitPlanId = workflowRunId.startsWith('v1a_run:')
+              ? workflowRunId.slice('v1a_run:'.length)
+              : null;
+            const targetPlanId =
+              explicitPlanId
+              ?? (
+                await topicSelectionSearchResourceRepository
+                  .listSearchPlansByTitleCardId(titleCardId)
+                  .catch(() => [])
+              )[0]?.search_plan_id
+              ?? null;
+            const run = targetPlanId
+              ? await topicSelectionSearchResourceRepository
+                  .findSearchRunBySearchPlanId(targetPlanId)
+                  .catch(() => null)
+              : null;
+            if (run && isAtOrAfterCmd(run.created_at)) {
+              return {
+                claim_status: 'completed',
+                receipt_ref: { verified_from: 'v1a_search_run', search_run_id: run.search_run_id },
+              };
+            }
+          } else if (targetNodeId === 'topic-selection.v1a.build-evidence-map.v1') {
+            // R30-P1-2: Require an exact harness completion receipt bound to this command's
+            // workflow_run_id and node_attempt_id (never settle using an unrelated EvidenceMap
+            // published by another search run on the same TitleCard).
+            const expectedAttemptId = `pw_v1a_emap_${cmd.id}`;
+            const submissionKey = `v1a-codex-submission:${canonicalHash([
+              cmd.workspace_id ?? null,
+              titleCardId,
+              workflowRunId,
+              targetNodeId,
+              expectedAttemptId,
+            ])}`;
+            const [claimArt, receiptArt] = await Promise.all([
+              topicSelectionControlPlaneService
+                .getArtifactRefByStableKey(submissionKey)
+                .catch(() => null),
+              topicSelectionControlPlaneService
+                .getArtifactRefByStableKey(`${submissionKey}:result`)
+                .catch(() => null),
+            ]);
+            let verifiedEvidenceMapId: string | null = null;
+            let verifiedFrom: 'v1a_evidence_map_submission_receipt' | 'v1a_evidence_map_trace' =
+              'v1a_evidence_map_submission_receipt';
+            if (
+              claimArt
+              && receiptArt
+              && claimArt.payload
+              && receiptArt.payload
+              && claimArt.checksum === canonicalHash(claimArt.payload)
+              && receiptArt.checksum === canonicalHash(receiptArt.payload)
+              && claimArt.payload.schema_version === 'V1aCodexSubmissionClaim@v1'
+              && receiptArt.payload.schema_version === 'V1aCodexSubmissionResult@v1'
+              && receiptArt.payload.owner === claimArt.payload.owner
+              && receiptArt.payload.request_hash === claimArt.payload.request_hash
+            ) {
+              const resultObj =
+                receiptArt.payload.result && typeof receiptArt.payload.result === 'object'
+                  ? (receiptArt.payload.result as Record<string, unknown>)
+                  : null;
+              const nodeResult =
+                resultObj?.node_result && typeof resultObj.node_result === 'object'
+                  ? (resultObj.node_result as Record<string, unknown>)
+                  : null;
+              const mapRef =
+                nodeResult?.evidence_map_ref && typeof nodeResult.evidence_map_ref === 'object'
+                  ? (nodeResult.evidence_map_ref as Record<string, unknown>)
+                  : null;
+              if (
+                nodeResult?.status === 'succeeded'
+                && typeof mapRef?.ref_id === 'string'
+                && mapRef.ref_id.trim().length > 0
+              ) {
+                verifiedEvidenceMapId = mapRef.ref_id.trim();
+              }
+            }
+            if (!verifiedEvidenceMapId) {
+              // Secondary exact check: if the harness persisted its own node trace for this exact
+              // attempt before the outer submission wrapper recorded :result, verify trace lineage.
+              const runArtifacts = await topicSelectionControlPlaneService
+                .listArtifactRefsByWorkflowRunId(workflowRunId)
+                .catch(() => []);
+              const traceHit = runArtifacts.find((art) => {
+                if (art.artifact_kind !== 'trace' || !art.payload || typeof art.payload !== 'object') {
+                  return false;
+                }
+                const payload = art.payload as Record<string, unknown>;
+                const nodeResult =
+                  payload.node_result && typeof payload.node_result === 'object'
+                    ? (payload.node_result as Record<string, unknown>)
+                    : null;
+                const mapRef =
+                  nodeResult?.evidence_map_ref && typeof nodeResult.evidence_map_ref === 'object'
+                    ? (nodeResult.evidence_map_ref as Record<string, unknown>)
+                    : null;
+                return (
+                  payload.node_id === targetNodeId
+                  && payload.workflow_run_id === workflowRunId
+                  && payload.node_attempt_id === expectedAttemptId
+                  && payload.node_status === 'succeeded'
+                  && typeof mapRef?.ref_id === 'string'
+                  && mapRef.ref_id.trim().length > 0
+                );
+              });
+              if (traceHit?.payload && typeof traceHit.payload === 'object') {
+                const nodeResult = (traceHit.payload as Record<string, unknown>).node_result as Record<string, unknown>;
+                const mapRef = nodeResult.evidence_map_ref as Record<string, unknown>;
+                verifiedEvidenceMapId = String(mapRef.ref_id).trim();
+                verifiedFrom = 'v1a_evidence_map_trace';
+              }
+            }
+            if (verifiedEvidenceMapId) {
+              const maps = await topicSelectionEvidenceMapRepository
+                .listEvidenceMapsByTitleCardId(titleCardId)
+                .catch(() => []);
+              const hit = maps.find((m) => m.evidence_map_id === verifiedEvidenceMapId);
+              if (hit) {
+                return {
+                  claim_status: 'completed',
+                  receipt_ref: {
+                    verified_from: verifiedFrom,
+                    evidence_map_id: hit.evidence_map_id,
+                    node_attempt_id: expectedAttemptId,
+                  },
+                };
+              }
+            }
+          } else if (targetNodeId === 'topic-selection.v1a.assess-evidence-strength.v1') {
+            const explicitMapId = workflowRunId.startsWith('v1a_strength:')
+              ? workflowRunId.slice('v1a_strength:'.length)
+              : null;
+            const mapId =
+              explicitMapId
+              ?? (
+                await topicSelectionEvidenceMapRepository
+                  .listEvidenceMapsByTitleCardId(titleCardId)
+                  .catch(() => [])
+              ).find((m) => m.status === 'ready' && m.freshness_status === 'current')?.evidence_map_id
+              ?? null;
+            const strengths = mapId
+              ? await topicSelectionEvidenceMapRepository
+                  .listEvidenceStrengthAssessmentsByEvidenceMapId(mapId)
+                  .catch(() => [])
+              : [];
+            const hit = strengths.find((s) => isAtOrAfterCmd(s.created_at));
+            if (hit) {
+              return {
+                claim_status: 'completed',
+                receipt_ref: {
+                  verified_from: 'v1a_evidence_strength',
+                  evidence_strength_assessment_id: hit.evidence_strength_assessment_id,
+                },
+              };
+            }
+          } else if (targetNodeId === 'topic-selection.v1a.generate-need-candidate.v1') {
+            const explicitMapId = workflowRunId.startsWith('v1a_need:')
+              ? workflowRunId.slice('v1a_need:'.length)
+              : null;
+            const candidates = await topicSelectionNeedValidationRepository
+              .listNeedCandidatesByTitleCardId(titleCardId)
+              .catch(() => []);
+            const hit = candidates.find(
+              (c) =>
+                isAtOrAfterCmd(c.created_at)
+                && (!explicitMapId || c.evidence_map_ref?.ref_id === explicitMapId),
+            );
+            if (hit) {
+              return {
+                claim_status: 'completed',
+                receipt_ref: {
+                  verified_from: 'v1a_need_candidate',
+                  need_candidate_id: hit.need_candidate_id,
+                },
+              };
+            }
+          } else if (targetNodeId === 'topic-selection.v1a.validate-need-adjudication.v1') {
+            const explicitCandidateId = workflowRunId.startsWith('v1a_adj:')
+              ? workflowRunId.slice('v1a_adj:'.length)
+              : null;
+            const adjs = await topicSelectionNeedValidationRepository
+              .listAdjudicationResultsByTitleCardId(titleCardId)
+              .catch(() => []);
+            const hit = adjs.find(
+              (a) =>
+                isAtOrAfterCmd(a.created_at)
+                && (!explicitCandidateId || a.need_candidate_id === explicitCandidateId),
+            );
+            if (hit) {
+              return {
+                claim_status: 'completed',
+                receipt_ref: {
+                  verified_from: 'v1a_need_adjudication',
+                  adjudication_result_id: hit.adjudication_result_id,
+                },
+              };
+            }
+          } else if (
+            targetNodeId === 'topic-selection.v1a.publish-v1b-input-bundle.v1'
+            || targetNodeId === 'topic-selection.v1a.export-v1b-bundle.v1'
+          ) {
+            const explicitNeedId = workflowRunId.startsWith('v1a_bundle:')
+              ? workflowRunId.slice('v1a_bundle:'.length)
+              : null;
+            const needIds = explicitNeedId
+              ? [explicitNeedId]
+              : (
+                  await topicSelectionNeedValidationRepository
+                    .listValidatedNeedsByTitleCardId(titleCardId)
+                    .catch(() => [])
+                ).map((n) => n.validated_need_id);
+            for (const needId of needIds) {
+              const bundles = await topicSelectionNeedValidationRepository
+                .listV1aToV1bInputBundlesByValidatedNeedId(needId)
+                .catch(() => []);
+              const hit = bundles.find((b) => isAtOrAfterCmd(b.created_at));
+              if (hit) {
+                return {
+                  claim_status: 'completed',
+                  receipt_ref: {
+                    verified_from: 'v1a_to_v1b_bundle',
+                    v1b_input_bundle_id: hit.v1b_input_bundle_id,
+                  },
+                };
+              }
+            }
+          }
+          return null;
+        }
+
+        if (targetNodeId.startsWith('topic-selection.v1c.')) {
+          if (!titleCardId) return null;
+          if (
+            targetNodeId === 'topic-selection.v1c.create-promotion-input-snapshot.v1'
+            || targetNodeId === 'topic-selection.v1c.capture-promotion-input-snapshot.v1'
+          ) {
+            const explicitBundleId = workflowRunId.startsWith('v1c_promo:')
+              ? workflowRunId.slice('v1c_promo:'.length)
+              : null;
+            if (explicitBundleId) {
+              const snap = await topicSelectionV1cPromotionInputRepository
+                .findSnapshotByBundleId(explicitBundleId)
+                .catch(() => null);
+              if (snap && isAtOrAfterCmd(snap.created_at)) {
+                return {
+                  claim_status: 'completed',
+                  receipt_ref: {
+                    verified_from: 'v1c_promotion_input_snapshot',
+                    promotion_input_snapshot_id: snap.promotion_input_snapshot_id,
+                  },
+                };
+              }
+            } else {
+              const packages = await topicSelectionV1bTopicPackageRepository
+                .listPackagesByTitleCardId(titleCardId)
+                .catch(() => []);
+              for (const pkg of packages) {
+                const bundle = await topicSelectionV1bTopicPackageRepository
+                  .findV1cInputBundleByPackageId(pkg.topic_package_id)
+                  .catch(() => null);
+                if (!bundle) continue;
+                const snap = await topicSelectionV1cPromotionInputRepository
+                  .findSnapshotByBundleId(bundle.v1b_to_v1c_input_bundle_id)
+                  .catch(() => null);
+                if (snap && isAtOrAfterCmd(snap.created_at)) {
+                  return {
+                    claim_status: 'completed',
+                    receipt_ref: {
+                      verified_from: 'v1c_promotion_input_snapshot',
+                      promotion_input_snapshot_id: snap.promotion_input_snapshot_id,
+                    },
+                  };
+                }
+              }
+            }
+          } else if (targetNodeId === 'topic-selection.v1c.create-promotion-decision-support.v1') {
+            // R31-P2-1: Recover promotion support from its committed PromotionDecisionSupport bundle
+            // using the deterministic CLI or bounded-debate support_run_key and verifying its frozen
+            // snapshot lineage (the support service commits under a generated workflow ID, and the
+            // single-agent CLI submission receipt on the caller's run is a diagnostic, not a trace).
+            const snapshotId = workflowRunId.startsWith('v1c_promo_')
+              ? workflowRunId.slice('v1c_promo_'.length)
+              : null;
+            if (snapshotId) {
+              const nodeAttemptId = `v1c_support_${snapshotId}`;
+              const cliRunKey = `v1c-cli-promotion:${canonicalHash([workflowRunId, nodeAttemptId])}`;
+              const debateRunKey = canonicalHash([
+                'v1c-n2-bounded-debate-v1',
+                snapshotId,
+                workflowRunId,
+                nodeAttemptId,
+              ]);
+              const committedBundle =
+                (await topicSelectionV1cPromotionGateRepository
+                  .findSupportBundleBySupportRunKey(cliRunKey)
+                  .catch(() => null))
+                ?? (await topicSelectionV1cPromotionGateRepository
+                  .findSupportBundleBySupportRunKey(debateRunKey)
+                  .catch(() => null));
+              const support = committedBundle?.promotion_decision_support ?? null;
+              if (
+                support
+                && support.title_card_id === titleCardId
+                && support.promotion_input_snapshot_id === snapshotId
+              ) {
+                const expectedSupportInputHash = sha256Text(
+                  stableStringify({
+                    mode: 'v1c_support',
+                    title_card_id: titleCardId,
+                    promotion_input_snapshot_id: support.promotion_input_snapshot_id,
+                    promotion_input_snapshot_hash: support.promotion_input_snapshot_hash,
+                  }),
+                );
+                if (cmd.target_source_hash && expectedSupportInputHash === cmd.target_source_hash) {
+                  return {
+                    claim_status: 'completed',
+                    receipt_ref: {
+                      verified_from: 'v1c_promotion_decision_support_bundle',
+                      promotion_decision_support_id: support.promotion_decision_support_id,
+                      support_run_key: support.support_run_key,
+                    },
+                  };
+                }
+              }
+            }
+          } else if (
+            targetNodeId === 'topic-selection.v1c.create-promotion-gate-check.v1'
+            || targetNodeId === 'topic-selection.v1c.run-promotion-gate-check.v1'
+          ) {
+            // R29-P1-2 & R30-P1-1: Match recovered promotion gate checks strictly to the claimed
+            // command's frozen promotion_decision_support hash AND snapshot lineage. Note that
+            // createPromotionGateCheckFromSupport generates its own internal gate workflow_run_id
+            // while the workspace command records workflowRunId = `v1c_promo_${snapshotId}`, so
+            // v1c_promo_* commands match on `promotion_input_snapshot_id` rather than comparing
+            // against the gate's internal generated workflow_run_id.
+            const gates = await topicSelectionV1cPromotionGateRepository
+              .listGateChecksByTitleCardId(titleCardId)
+              .catch(() => []);
+            const hit = gates.find((g) => {
+              if (!isAtOrAfterCmd(g.created_at)) return false;
+              const expectedSupportHash = sha256Text(
+                stableStringify({
+                  mode: 'v1c_gate_check',
+                  title_card_id: titleCardId,
+                  promotion_decision_support_id: g.promotion_decision_support_id,
+                }),
+              );
+              const supportMatches = Boolean(
+                cmd.target_source_hash && expectedSupportHash === cmd.target_source_hash,
+              );
+              if (!supportMatches) return false;
+              if (workflowRunId.startsWith('v1c_promo_')) {
+                return workflowRunId === `v1c_promo_${g.promotion_input_snapshot_id}`;
+              }
+              if (workflowRunId && g.workflow_run_id) {
+                return g.workflow_run_id === workflowRunId;
+              }
+              return true;
+            });
+            if (hit) {
+              return {
+                claim_status: 'completed',
+                receipt_ref: {
+                  verified_from: 'v1c_promotion_gate_check',
+                  promotion_gate_check_id: hit.promotion_gate_check_id,
+                  promotion_decision_support_id: hit.promotion_decision_support_id,
+                  workflow_run_id: hit.workflow_run_id ?? workflowRunId ?? null,
+                },
+              };
+            }
+          }
+          return null;
+        }
+
+        // Native v1b workflow run: inspect durable traces and Codex attempt terminal outcomes
+        const effectiveRunId =
+          targetNodeId === 'topic-selection.v1b.create-intake-snapshot.v1' && workflowRunId === 'v1b:bootstrap'
+            ? `pw_n1_${cmd.id}`
+            : workflowRunId;
+
+        if (targetNodeId === 'topic-selection.v1b.create-intake-snapshot.v1' && titleCardId) {
+          const snaps = await topicSelectionV1bIntakeRepository
+            .listIntakeSnapshotsByTitleCardId(titleCardId)
+            .catch(() => []);
+          const hit = snaps.find(
+            (s) => s.workflow_run_id === effectiveRunId && isAtOrAfterCmd(s.created_at),
+          );
+          if (hit) {
+            return {
+              claim_status: 'completed',
+              receipt_ref: {
+                verified_from: 'v1b_intake_snapshot',
+                v1b_intake_snapshot_id: hit.v1b_intake_snapshot_id,
+                workflow_run_id: hit.workflow_run_id,
+              },
+            };
+          }
+        }
+
+        // R11-P1-2: Recover orphaned v1b commands ONLY from their exact dispatched native
+        // node_attempt_id (never from loose timestamp matches or unauthenticated outcome blobs).
+        // When exact attempt identity is absent or unmatched, return null to preserve 'ambiguous'.
+        const rawDispatchedAttemptId =
+          typeof req.dispatched_node_attempt_id === 'string' && req.dispatched_node_attempt_id.trim().length > 0
+            ? req.dispatched_node_attempt_id.trim()
+            : targetNodeId === 'topic-selection.v1b.create-intake-snapshot.v1'
+              ? `pw_n1_${cmd.id}`
+              : null;
+        if (!rawDispatchedAttemptId) {
+          return null;
+        }
+
+        const artifacts = await topicSelectionControlPlaneService
+          .listArtifactRefsByWorkflowRunId(effectiveRunId)
+          .catch(() => []);
+        const matchingTrace = [...artifacts]
+          .reverse()
+          .find((art) => {
+            if (art.artifact_kind !== 'trace') return false;
+            const trace = art.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | null;
+            return (
+              trace?.payload_schema === TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION
+              && trace.node_id === targetNodeId
+              && trace.node_attempt_id === rawDispatchedAttemptId
+            );
+          });
+        if (matchingTrace) {
+          const trace = matchingTrace.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload;
+          if (
+            trace.result?.gate_status === 'blocked'
+            || trace.result?.route_decision === 'retry'
+            || trace.result?.route_decision === 'loopback'
+          ) {
+            return {
+              claim_status: 'failed_recoverable',
+              receipt_ref: {
+                verified_from: 'v1b_trace_halted',
+                artifact_ref_id: matchingTrace.artifact_ref_id,
+                workflow_run_id: effectiveRunId,
+                node_id: targetNodeId,
+                node_attempt_id: rawDispatchedAttemptId,
+                gate_status: trace.result.gate_status,
+                route_decision: trace.result.route_decision,
+              },
+            };
+          }
+          if (
+            (trace.result?.gate_status === 'admitted'
+              || trace.result?.gate_status === 'admitted_with_warnings')
+            && (trace.result.route_decision === 'invoke_next'
+              || trace.result.route_decision === 'stop_v1b_complete')
+          ) {
+            return {
+              claim_status: 'completed',
+              receipt_ref: {
+                verified_from: 'v1b_trace',
+                artifact_ref_id: matchingTrace.artifact_ref_id,
+                workflow_run_id: effectiveRunId,
+                node_id: targetNodeId,
+                node_attempt_id: rawDispatchedAttemptId,
+                gate_status: trace.result.gate_status,
+                authority_ref: trace.result.authority_ref ?? null,
+              },
+            };
+          }
+          return null;
+        }
+
+        // Authenticate Codex attempt claims & outcomes strictly for (effectiveRunId, targetNodeId, rawDispatchedAttemptId):
+        // EVERY claim belonging to this dispatched attempt must have a checksum-verified, owner/identity-matched
+        // TopicSelectionCodexAttemptOutcome@v1 proving status === 'failed' and dispatch_outcome_certainty === 'confirmed_not_dispatched'.
+        const byStableKey = new Map(
+          artifacts
+            .filter((art) => typeof art.stable_key === 'string' && art.stable_key.length > 0)
+            .map((art) => [art.stable_key!, art]),
+        );
+        const matchingClaims = artifacts.filter((art) => {
+          if (art.artifact_kind !== 'diagnostic' || !art.payload || !art.stable_key) return false;
+          if (art.checksum !== canonicalHash(art.payload)) return false;
+          const payload = art.payload as Record<string, unknown>;
+          if (payload.schema_version !== 'TopicSelectionCodexAttemptClaim@v1') return false;
+          if (payload.node_id !== targetNodeId) return false;
+          const invAttemptId =
+            typeof payload.invocation_attempt_id === 'string' ? payload.invocation_attempt_id : '';
+          return (
+            invAttemptId === rawDispatchedAttemptId
+            || invAttemptId.startsWith(`${rawDispatchedAttemptId}:`)
+          );
+        });
+        if (matchingClaims.length > 0) {
+          const verifiedOutcomes: Array<{ artifact_ref_id: string; error_code: string }> = [];
+          let allConfirmedNotDispatched = true;
+          for (const claimArt of matchingClaims) {
+            const claimPayload = claimArt.payload as Record<string, unknown>;
+            const outcomeArt = byStableKey.get(`${claimArt.stable_key!}:outcome`);
+            if (
+              !outcomeArt
+              || outcomeArt.artifact_kind !== 'diagnostic'
+              || !outcomeArt.payload
+              || outcomeArt.checksum !== canonicalHash(outcomeArt.payload)
+            ) {
+              allConfirmedNotDispatched = false;
+              break;
+            }
+            const outPayload = outcomeArt.payload as Record<string, unknown>;
+            const outcome = outPayload.outcome as Record<string, unknown> | null | undefined;
+            if (
+              outPayload.schema_version !== 'TopicSelectionCodexAttemptOutcome@v1'
+              || outPayload.identity_hash !== claimPayload.identity_hash
+              || outPayload.owner !== claimPayload.owner
+              || outPayload.node_id !== targetNodeId
+              || outPayload.invocation_attempt_id !== claimPayload.invocation_attempt_id
+              || outcome?.status !== 'failed'
+              || outcome?.dispatch_outcome_certainty !== 'confirmed_not_dispatched'
+            ) {
+              allConfirmedNotDispatched = false;
+              break;
+            }
+            verifiedOutcomes.push({
+              artifact_ref_id: outcomeArt.artifact_ref_id,
+              error_code:
+                typeof outcome.error_code === 'string'
+                  ? outcome.error_code
+                  : 'CONFIRMED_NOT_DISPATCHED',
+            });
+          }
+          if (allConfirmedNotDispatched && verifiedOutcomes.length === matchingClaims.length) {
+            return {
+              claim_status: 'failed_recoverable',
+              receipt_ref: {
+                verified_from: 'codex_attempt_outcome',
+                node_id: targetNodeId,
+                node_attempt_id: rawDispatchedAttemptId,
+                artifact_ref_id: verifiedOutcomes[0]!.artifact_ref_id,
+                verified_outcome_artifact_ids: verifiedOutcomes.map((v) => v.artifact_ref_id),
+                error_code: verifiedOutcomes[0]!.error_code,
+                dispatch_outcome_certainty: 'confirmed_not_dispatched',
+              },
+            };
+          }
+        }
+        return null;
+      }
+
+      if (cmd.action_scope === 'workspace.write_file') {
+        const req = cmd.canonical_request;
+        const relPath = typeof req.rel_path === 'string' ? req.rel_path : '';
+        const expectedBeforeSha =
+          typeof req.before_sha256 === 'string' ? req.before_sha256 : null;
+        const expectedSha =
+          typeof req.content === 'string'
+            ? crypto.createHash('sha256').update(req.content, 'utf8').digest('hex')
+            : typeof cmd.request_hash === 'string' && /^[a-f0-9]{64}$/i.test(cmd.request_hash)
+              ? cmd.request_hash.toLowerCase()
+              : null;
+        if (!relPath || !expectedSha) {
+          return null;
+        }
+        const workspace = await paperWorkspaceRepository
+          .findWorkspaceById(cmd.workspace_id)
+          .catch(() => null);
+        if (!workspace) return null;
+        const rootReal = await fs.realpath(workspace.workspace_dir).catch(() => workspace.workspace_dir);
+        const absPath = path.resolve(rootReal, relPath);
+        const relCheck = path.relative(rootReal, absPath);
+        if (relCheck.startsWith('..') || path.isAbsolute(relCheck)) {
+          return null;
+        }
+        const effectiveRuntimeDir = options.runtimeDir ?? resolveRuntimeDir({ repoRoot: resolvedRepoRoot });
+        const writeLockPath = path.join(effectiveRuntimeDir, `workspace-write.${workspace.id}.lock`);
+        const guardOpts = {
+          repoRoot: resolvedRepoRoot,
+          runtimeDir: effectiveRuntimeDir,
+        };
+        return withOsFileLock(writeLockPath, async () => {
+          const safeCmdId = cmd.id.replace(/[^A-Za-z0-9_.-]/g, '_');
+          const normalizedRel = relPath.replace(/\\/g, '/').replace(/^\/+/, '');
+          const conflictsDir = path.join(rootReal, '.my-researcher-conflicts');
+          const conflictPath = path.join(conflictsDir, `${normalizedRel}.external-${safeCmdId}`);
+          const displacedPath = path.join(rootReal, '.my-researcher-backups', `${safeCmdId}.displaced`);
+
+          // R14-P1-1 / 02-architecture.md#L98 step (4): Check conflict backup FIRST so a crashed
+          // writer that already detected an external edit is never misclassified as 'completed'.
+          const conflictExists = await fs.lstat(conflictPath).then((st) => st.isFile()).catch(() => false);
+          if (conflictExists) {
+            return {
+              claim_status: 'failed_recoverable' as const,
+              receipt_ref: {
+                verified_from: 'workspace_file_conflict_backup',
+                error_code: 'WORKSPACE_FILE_MODIFIED_EXTERNALLY',
+                rel_path: relPath,
+                target_path: absPath,
+                conflict_backup_path: conflictPath,
+              },
+            };
+          }
+
+          const displacedExists = await fs.lstat(displacedPath).then((st) => st.isFile()).catch(() => false);
+          const liveBuf = await readUnprotectedFile(absPath, guardOpts).catch(() => null);
+
+          if (displacedExists && !liveBuf) {
+            // Interrupted after displacing targetPath and before link(tmpPath, targetPath):
+            // restore non-overwriting via link(displacedPath, targetPath) + unlink(displacedPath).
+            try {
+              await fs.link(displacedPath, absPath);
+              await fs.unlink(displacedPath).catch(() => {});
+              return {
+                claim_status: 'failed_recoverable' as const,
+                receipt_ref: {
+                  verified_from: 'workspace_file_restored_from_displaced',
+                  rel_path: relPath,
+                  target_path: absPath,
+                },
+              };
+            } catch (err) {
+              if (err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'EEXIST') {
+                await fs.mkdir(path.dirname(conflictPath), { recursive: true });
+                await fs.rename(displacedPath, conflictPath);
+                return {
+                  claim_status: 'failed_recoverable' as const,
+                  receipt_ref: {
+                    verified_from: 'workspace_file_conflict_backup',
+                    error_code: 'WORKSPACE_FILE_MODIFIED_EXTERNALLY',
+                    rel_path: relPath,
+                    target_path: absPath,
+                    conflict_backup_path: conflictPath,
+                  },
+                };
+              }
+              return null;
+            }
+          }
+
+          if (displacedExists && liveBuf && expectedBeforeSha !== null) {
+            // R15-P2-5: Read displaced backup strictly through the N7 unprotected-access guard
+            // and leave the command unresolved ('ambiguous') if N7 validation denies access.
+            let displacedBuf: Buffer;
+            try {
+              displacedBuf = await readUnprotectedFile(displacedPath, guardOpts);
+            } catch {
+              return null;
+            }
+            const displacedSha = crypto.createHash('sha256').update(displacedBuf).digest('hex');
+            if (displacedSha !== expectedBeforeSha) {
+              await fs.mkdir(path.dirname(conflictPath), { recursive: true });
+              await fs.rename(displacedPath, conflictPath);
+              return {
+                claim_status: 'failed_recoverable' as const,
+                receipt_ref: {
+                  verified_from: 'workspace_file_conflict_backup',
+                  error_code: 'WORKSPACE_FILE_MODIFIED_EXTERNALLY',
+                  rel_path: relPath,
+                  target_path: absPath,
+                  conflict_backup_path: conflictPath,
+                },
+              };
+            }
+          }
+
+          if (!liveBuf) return null;
+          const liveSha = crypto.createHash('sha256').update(liveBuf).digest('hex');
+          if (liveSha === expectedSha) {
+            return {
+              claim_status: 'completed' as const,
+              receipt_ref: {
+                verified_from: 'workspace_file_sha256',
+                rel_path: relPath,
+                after_sha256: liveSha,
+                ...(displacedExists ? { displaced_backup_path: displacedPath } : {}),
+              },
+            };
+          }
+          return null;
+        });
+      }
+      return null;
+    },
+  });
+  const paperWorkspaceLlmConfig = new LlmConfigLoader({
+    llmRoot: options.repoRoot ? path.join(options.repoRoot, '.ai', 'llm') : undefined,
+  });
+  const paperWorkspaceWorkflowOrchestrator = new PaperWorkspaceWorkflowOrchestratorService({
+    workspaceRepo: paperWorkspaceRepository,
+    titleCardService: titleCardManagementService,
+    literatureRepo: literatureRepository,
+    searchResourceRepo: topicSelectionSearchResourceRepository,
+    searchResourceService: topicSelectionSearchResourceService,
+    evidenceMapRepo: topicSelectionEvidenceMapRepository,
+    evidenceMapService: topicSelectionEvidenceMapService,
+    needValidationRepo: topicSelectionNeedValidationRepository,
+    needValidationService: topicSelectionNeedValidationService,
+    checkpointRepo: topicSelectionResearchCheckpointRepository,
+    v1aHarnessService: topicSelectionWorkflowHarnessService,
+    v1bIntakeRepo: topicSelectionV1bIntakeRepository,
+    v1bSliceRepo: topicSelectionV1bResearchSliceRepository,
+    v1bQuestionRepo: topicSelectionV1bTopicQuestionRepository,
+    v1bTopicPackageRepo: topicSelectionV1bTopicPackageRepository,
+    v1bRunCoordinator: topicSelectionV1bRunCoordinatorService,
+    controlPlane: topicSelectionControlPlaneService,
+    v1cPromotionInputRepo: topicSelectionV1cPromotionInputRepository,
+    v1cPromotionInputService: topicSelectionV1cPromotionInputService,
+    v1cPromotionGateRepo: topicSelectionV1cPromotionGateRepository,
+    v1cPromotionGateService: topicSelectionV1cPromotionGateService,
+    v1cBoundedDebateCoordinator: topicSelectionV1cN2BoundedDebateCoordinator,
+  });
+
+  const paperWorkspaceAdapterRegistry = new OperatorAdapterRegistry([
+    options.paperWorkspaceOperatorAdapter
+      ?? new CodexWorkspaceOperatorAdapter({
+        codexCliRunner: topicSelectionCodexCli?.runner ?? null,
+        llmConfig: paperWorkspaceLlmConfig,
+        productRepoRoot:
+          options.repoRoot ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..'),
+        verifyWriterLease: () => writerLeaseManager.verifyHeldOrThrow(),
+      }),
+  ]);
+  const paperWorkspaceBroker = new PaperWorkspaceBrokerService({
+    workspaceRepo: paperWorkspaceRepository,
+    projectionService: paperWorkspaceProjectionService,
+    adapterRegistry: paperWorkspaceAdapterRegistry,
+    verifyWriterLease: () => writerLeaseManager.verifyHeldOrThrow(),
+    ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
+    ...(options.onBeforeWorkspaceWritePublish
+      ? { onBeforeWorkspaceWritePublish: options.onBeforeWorkspaceWritePublish }
+      : {}),
+    evaluateContinuation:
+      options.evaluateContinuationEnvelope
+      ?? (async ({ workspaceId, targetNodeId, proposedEffects }) => {
+        const workspace = await paperWorkspaceRepository.findWorkspaceById(workspaceId);
+        if (!workspace?.title_card_id) {
+          return { decision: 'allow', blockers: [] };
+        }
+        try {
+          const [manifest, envelope] = await Promise.all([
+            topicSelectionResearchCheckpointService.getStageManifest(workspace.title_card_id),
+            topicSelectionResearchCheckpointService.getContinuationEnvelope(workspace.title_card_id),
+          ]);
+          const effects =
+            proposedEffects && proposedEffects.length > 0
+              ? proposedEffects
+              : (['deterministic_local_write'] as const);
+          const evaluation = await topicSelectionResearchCheckpointService.evaluateContinuationEnvelope(
+            workspace.title_card_id,
+            {
+              schema_version: 'TopicSelectionResearchContinuationEnvelopeEvaluationInput@v1',
+              envelope_hash: envelope.envelope_hash,
+              manifest_hash: envelope.manifest_hash,
+              proposed_effects: [...effects],
+            },
+          );
+          if (evaluation.decision === 'continue') {
+            return { decision: 'allow', blockers: [] };
+          }
+          if (evaluation.decision === 'refresh_envelope') {
+            return { decision: 'refresh_envelope', blockers: evaluation.reason_codes };
+          }
+          const manifestRejected = manifest.stages[0]?.status === 'rejected';
+          if (manifestRejected) {
+            return {
+              decision: 'stop_for_human',
+              blockers: evaluation.reason_codes,
+              manifest_rejected: true,
+            };
+          }
+          // R24-P1-1: Distinguish exact gap-selection machine-adjudication preparation and
+          // recorded blocking-objection / loopback revision steps while preserving the hard
+          // HUMAN_DECISION_BOUNDARY_REACHED stop for actual gap confirmation or downstream advance.
+          if (
+            targetNodeId
+            && evaluation.reason_codes.includes('HUMAN_DECISION_BOUNDARY_REACHED')
+            && (await paperWorkspaceWorkflowOrchestrator.isContinuationBoundaryPreparationOrLoopbackAllowed(
+              workspace,
+              targetNodeId,
+              envelope.target_human_decision_stage,
+            ))
+          ) {
+            const remainingBlockers = evaluation.reason_codes.filter(
+              (code) => code !== 'HUMAN_DECISION_BOUNDARY_REACHED',
+            );
+            if (remainingBlockers.length === 0) {
+              return { decision: 'allow', blockers: [] };
+            }
+            return {
+              decision: 'stop_for_human',
+              blockers: remainingBlockers,
+            };
+          }
+          return {
+            decision: 'stop_for_human',
+            blockers: evaluation.reason_codes,
+          };
+        } catch (err) {
+          if (err instanceof AppError && err.statusCode === 404) {
+            return { decision: 'allow', blockers: [] };
+          }
+          throw err;
+        }
+      }),
+    resolveWorkflowAdvanceTarget: (workspace, requestedRunId) =>
+      paperWorkspaceWorkflowOrchestrator.resolveWorkflowAdvanceTarget(workspace, requestedRunId),
+    dispatchWorkflowAdvance: (dispatchInput) =>
+      paperWorkspaceWorkflowOrchestrator.dispatchWorkflowAdvance(dispatchInput),
+    reconcileNativeCodexClaim: async (claimArtifactId, input) => {
+      if (!(NATIVE_CODEX_CLAIM_DISPOSITIONS as readonly string[]).includes(input.disposition)) {
+        throw new AppError(
+          400,
+          'INVALID_PAYLOAD',
+          `Unsupported native Codex claim disposition "${String(input.disposition)}".`,
+        );
+      }
+      const claim = await topicSelectionControlPlaneService.getArtifactRef(claimArtifactId);
+      if (!claim) {
+        throw new AppError(
+          404,
+          'NOT_FOUND',
+          `Native Codex attempt claim artifact "${claimArtifactId}" not found.`,
+        );
+      }
+      if (
+        !claim.stable_key
+        || !claim.stable_key.startsWith('codex-attempt:')
+        || claim.payload?.schema_version !== 'TopicSelectionCodexAttemptClaim@v1'
+      ) {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `Artifact "${claimArtifactId}" is not a valid TopicSelectionCodexAttemptClaim@v1 record.`,
+        );
+      }
+      const dispositionKey = `${claim.stable_key}:disposition`;
+      const normalizedRationale = input.rationale.trim();
+      const resolveExistingDisposition = async () => {
+        const existing =
+          await topicSelectionControlPlaneService.getArtifactRefByStableKey(dispositionKey);
+        if (!existing) {
+          return null;
+        }
+        const existingPayload = (existing.payload ?? {}) as Record<string, unknown>;
+        const existingDisposition =
+          typeof existingPayload.disposition === 'string' ? existingPayload.disposition : null;
+        const existingRationale =
+          typeof existingPayload.rationale === 'string'
+            ? existingPayload.rationale.trim()
+            : null;
+        const existingReconciledAt =
+          typeof existingPayload.reconciled_at === 'string'
+            ? existingPayload.reconciled_at
+            : existing.created_at;
+        if (
+          existingPayload.schema_version === 'TopicSelectionCodexAttemptDisposition@v1'
+          && existingDisposition === input.disposition
+          && existingRationale === normalizedRationale
+        ) {
+          return {
+            claim_artifact_id: claim.artifact_ref_id,
+            disposition_artifact_id: existing.artifact_ref_id,
+            disposition_stable_key: existing.stable_key,
+            disposition: existingDisposition,
+            rationale: existingRationale,
+            reconciled_at: existingReconciledAt,
+            replayed: true,
+          };
+        }
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `Native Codex claim "${claimArtifactId}" was already reconciled with disposition "${existingDisposition ?? 'unknown'}"; cannot overwrite with "${input.disposition}".`,
+        );
+      };
+
+      // R47-P2-5: Idempotently replay an already-committed matching disposition receipt and
+      // reject conflicting dispositions with 409 VERSION_CONFLICT instead of failing with 500.
+      const priorReplay = await resolveExistingDisposition();
+      if (priorReplay) {
+        return priorReplay;
+      }
+
+      const nowIso = new Date().toISOString();
+      const dispositionPayload = {
+        schema_version: 'TopicSelectionCodexAttemptDisposition@v1',
+        claim_artifact_id: claim.artifact_ref_id,
+        claim_stable_key: claim.stable_key,
+        identity_hash: claim.payload.identity_hash ?? null,
+        disposition: input.disposition,
+        rationale: normalizedRationale,
+        reconciled_at: nowIso,
+      };
+      try {
+        const persisted = await topicSelectionControlPlaneService.recordArtifactRef({
+          workspace_id: claim.workspace_id,
+          title_card_id: claim.title_card_id,
+          workflow_run_id: claim.workflow_run_id,
+          artifact_kind: 'diagnostic',
+          storage_kind: 'inline',
+          stable_key: dispositionKey,
+          payload: dispositionPayload,
+          checksum: canonicalHash(dispositionPayload),
+          created_by: 'human',
+        });
+        return {
+          claim_artifact_id: claim.artifact_ref_id,
+          disposition_artifact_id: persisted.artifact_ref_id,
+          disposition_stable_key: persisted.stable_key,
+          disposition: input.disposition,
+          rationale: normalizedRationale,
+          reconciled_at: nowIso,
+        };
+      } catch (err) {
+        const concurrentReplay = await resolveExistingDisposition();
+        if (concurrentReplay) {
+          return concurrentReplay;
+        }
+        throw err;
+      }
+    },
+    rematerializeN7Checkpoint: async (workspace, input) => {
+      const titleCardId = workspace.title_card_id!;
+      const current = await topicSelectionResearchCheckpointRepository.findCurrentCheckpoint(
+        titleCardId,
+        'question_contract',
+      );
+      if (!current) {
+        throw new AppError(
+          404,
+          'NOT_FOUND',
+          `No current question_contract checkpoint found for title_card_id "${titleCardId}".`,
+        );
+      }
+      // R8-P1-2: Verify exact checkpoint identity, pending status, target snapshot hash,
+      // legacy/pairing_pending eligibility, and owning workflow run BEFORE rematerializing,
+      // then enforce transactional CAS inside replaceCurrentCheckpoint.
+      if (current.research_checkpoint_id !== input.expected_checkpoint_id) {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `Current question_contract checkpoint "${current.research_checkpoint_id}" does not match expected "${input.expected_checkpoint_id}".`,
+        );
+      }
+      if (current.status !== 'pending') {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `Question_contract checkpoint "${current.research_checkpoint_id}" is "${current.status}", not pending.`,
+        );
+      }
+      if (
+        input.expected_target_snapshot_hash
+        && current.target_snapshot_hash !== input.expected_target_snapshot_hash
+      ) {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `Question_contract checkpoint snapshot hash changed before rematerialization.`,
+        );
+      }
+      const currentPacket = await topicSelectionResearchCheckpointService
+        .getPacket(current.research_checkpoint_id)
+        .catch(() => null);
+      const isLegacyOrPairing =
+        current.policy_version_id !== TOPIC_SELECTION_QUESTION_CONTRACT_POLICY_V2
+        || currentPacket?.packet_payload?.review_release_status === 'pairing_pending'
+        || current.allowed_actions.length === 0;
+      if (!isLegacyOrPairing) {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          'Current question_contract checkpoint is already an actionable v2 checkpoint and does not require rematerialization.',
+        );
+      }
+
+      const contract = await topicSelectionV1bTopicQuestionRepository.findTopicQuestionContractById(
+        current.target_ref.ref_id,
+      );
+      if (!contract) {
+        throw new AppError(
+          404,
+          'NOT_FOUND',
+          `TopicQuestionContract "${current.target_ref.ref_id}" not found.`,
+        );
+      }
+      const requiredWorkflowRunId =
+        input.expected_workflow_run_id ?? workspace.adopted_waiting_workflow_run_id ?? null;
+      if (requiredWorkflowRunId) {
+        let ownerRunId = contract.created_by_workflow_run_id ?? null;
+        if (!ownerRunId) {
+          const artifacts = await topicSelectionControlPlaneService
+            .listArtifactRefsByWorkflowRunId(requiredWorkflowRunId)
+            .catch(() => []);
+          const matchedN7 = artifacts.some((art) => {
+            const trace = art.payload as unknown as TopicSelectionV1bWorkflowHarnessTracePayload | null;
+            return (
+              art.artifact_kind === 'trace'
+              && trace?.payload_schema === TOPIC_SELECTION_V1B_WORKFLOW_HARNESS_TRACE_PAYLOAD_SCHEMA_VERSION
+              && trace.node_id === 'topic-selection.v1b.materialize-topic-question-contract.v1'
+              && trace.result?.authority_ref?.ref_id === contract.topic_question_contract_id
+            );
+          });
+          if (matchedN7) {
+            ownerRunId = requiredWorkflowRunId;
+          }
+        }
+        if (ownerRunId !== requiredWorkflowRunId) {
+          throw new AppError(
+            409,
+            'VERSION_CONFLICT',
+            `Question_contract checkpoint "${current.research_checkpoint_id}" belongs to workflow run "${ownerRunId ?? 'unknown'}", not "${requiredWorkflowRunId}".`,
+          );
+        }
+      }
+
+      const [
+        question,
+        candidate,
+        answerabilityPlan,
+        evidenceRefs,
+        boundaryRefs,
+        assumptionRefs,
+        falsificationConditions,
+      ] = await Promise.all([
+        topicSelectionV1bTopicQuestionRepository.findTopicQuestionById(contract.topic_question_id),
+        topicSelectionV1bTopicQuestionRepository.findCandidateById(contract.source_candidate_id),
+        topicSelectionV1bTopicQuestionRepository.findAnswerabilityPlanById(
+          contract.answerability_plan_id,
+        ),
+        topicSelectionV1bTopicQuestionRepository.listEvidenceRefsByContractId(
+          contract.topic_question_contract_id,
+        ),
+        topicSelectionV1bTopicQuestionRepository.listBoundaryRefsByContractId(
+          contract.topic_question_contract_id,
+        ),
+        topicSelectionV1bTopicQuestionRepository.listAssumptionRefsByContractId(
+          contract.topic_question_contract_id,
+        ),
+        topicSelectionV1bTopicQuestionRepository.listFalsificationConditionsByContractId(
+          contract.topic_question_contract_id,
+        ),
+      ]);
+      if (!question || !candidate || !answerabilityPlan) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'Incomplete frozen question contract lineage; cannot rematerialize N7 checkpoint.',
+        );
+      }
+      const questionFrame = await topicSelectionV1bTopicQuestionRepository.findQuestionFrameById(
+        candidate.question_frame_id,
+      );
+      if (!questionFrame) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'Missing frozen question frame; cannot rematerialize N7 checkpoint.',
+        );
+      }
+      const rematerialized =
+        await topicSelectionResearchCheckpointService.materializeQuestionContractCheckpoint(
+          {
+            contract,
+            question,
+            candidate,
+            question_frame: questionFrame,
+            answerability_plan: answerabilityPlan,
+            evidence_refs: evidenceRefs,
+            boundary_refs: boundaryRefs,
+            assumption_refs: assumptionRefs,
+            falsification_conditions: falsificationConditions,
+          },
+          {
+            preserve_decided_current: true,
+            expected_current_checkpoint_id: current.research_checkpoint_id,
+            expected_current_target_snapshot_hash: current.target_snapshot_hash,
+            expected_current_status: 'pending',
+          },
+        );
+      return rematerialized as unknown as Record<string, unknown>;
+    },
+  });
+  const paperWorkspaceController = new PaperWorkspaceController(
+    paperWorkspaceService,
+    paperWorkspaceBroker,
+    privilegedAuth,
+  );
+
+  app.addHook('onRequest', async (request, reply) => {
+    if (
+      writerLeaseManager.signal.aborted
+      && request.method !== 'GET'
+      && request.method !== 'HEAD'
+      && request.method !== 'OPTIONS'
+    ) {
+      return reply.status(503).send({
+        error: {
+          code: 'WORKSPACE_WRITER_LEASE_LOST',
+          message: 'Workspace single-writer database lease has been lost; mutating requests are blocked.',
+        },
+      });
+    }
+  });
 
   app.setErrorHandler((error, _request, reply) => {
     if (isRecord(error) && 'validation' in error) {
@@ -2284,36 +3767,99 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
 
   app.get('/health', async () => ({ ok: true }));
 
-  if (backgroundWorkEnabled && autoPullScheduler) {
-    autoPullScheduler.start();
-    app.addHook('onClose', async () => {
-      await autoPullScheduler.stop();
-    });
-  }
+  let backgroundWorkStarted = false;
+  let backgroundWorkStopped = false;
 
-  if (backgroundWorkEnabled && experimentV2IntegrationRelayScheduler) {
-    // This is deliberately independent of the admission capability. Once T1
-    // commits, disabling new intake must not strand T2/T3/T4.
-    experimentV2IntegrationRelayScheduler.start();
-    app.addHook('onClose', async () => {
-      await experimentV2IntegrationRelayScheduler.stop();
-    });
-  }
+  const stopBackgroundWork = async (): Promise<void> => {
+    if (backgroundWorkStopped) {
+      return;
+    }
+    backgroundWorkStopped = true;
+    const stopOps: Array<Promise<unknown>> = [];
+    if (autoPullScheduler) {
+      stopOps.push(Promise.resolve(autoPullScheduler.stop()));
+    }
+    if (experimentV2IntegrationRelayScheduler) {
+      stopOps.push(Promise.resolve(experimentV2IntegrationRelayScheduler.stop()));
+    }
+    if (experimentFoundationProviderCommandV2Scheduler) {
+      stopOps.push(Promise.resolve(experimentFoundationProviderCommandV2Scheduler.stop()));
+    }
+    if (experimentFoundationRealProviderCommandV2Scheduler) {
+      stopOps.push(Promise.resolve(experimentFoundationRealProviderCommandV2Scheduler.stop()));
+    }
+    await Promise.allSettled(stopOps);
+  };
 
-  if (backgroundWorkEnabled && experimentFoundationProviderCommandV2Scheduler) {
-    // Pack B drain is deliberately independent from new-intake capability.
-    experimentFoundationProviderCommandV2Scheduler.start();
-    app.addHook('onClose', async () => {
-      await experimentFoundationProviderCommandV2Scheduler.stop();
-    });
-  }
+  const startBackgroundWork = async (): Promise<void> => {
+    if (!backgroundWorkEnabled || backgroundWorkStarted || backgroundWorkStopped) {
+      return;
+    }
+    backgroundWorkStarted = true;
+    // R37-P1-2: Publish the backend's actual effective literature storage roots BEFORE
+    // startup recovery or listening so upgraded custom roots and fresh-install defaults
+    // are enforced in the shared N7 reservation registry from the very first check.
+    await literatureContentProcessingSettingsService.syncEffectiveStorageRootReservations();
+    await paperWorkspaceService.reconcileOrphanedOnStartup();
+    // T-158 Phase 3: ALWAYS finish orphan pipeline cleanup BEFORE resuming backfill/fulltext jobs.
+    await literatureFlowService.recoverOrphanedPipelineRuns();
+    await Promise.all([
+      literatureBackfillService.resumeRunnableJobs(),
+      literatureFulltextAcquisitionService.resumeRunnableJobs(),
+    ]);
+    if (autoPullScheduler) {
+      autoPullScheduler.start();
+    }
+    if (experimentV2IntegrationRelayScheduler) {
+      experimentV2IntegrationRelayScheduler.start();
+    }
+    if (experimentFoundationProviderCommandV2Scheduler) {
+      experimentFoundationProviderCommandV2Scheduler.start();
+    }
+    if (experimentFoundationRealProviderCommandV2Scheduler) {
+      experimentFoundationRealProviderCommandV2Scheduler.start();
+    }
+  };
 
-  if (backgroundWorkEnabled && experimentFoundationRealProviderCommandV2Scheduler) {
-    // Intake and drain are separate: after a submit commits, disabling new
-    // intake must not strand sync/cancel/collect/cleanup commands.
-    experimentFoundationRealProviderCommandV2Scheduler.start();
-    app.addHook('onClose', async () => {
-      await experimentFoundationRealProviderCommandV2Scheduler.stop();
+  // R37-P1-2: Also ensure effective literature storage roots are registered before Fastify
+  // binds its HTTP listener or serves injected requests even when background work is disabled.
+  app.addHook('onReady', async () => {
+    await literatureContentProcessingSettingsService.syncEffectiveStorageRootReservations();
+  });
+
+  writerLeaseManager.onLeaseLost(() => {
+    void stopBackgroundWork();
+    void privilegedAuth.revokePublishedFile();
+  });
+
+  app.addHook('onClose', async () => {
+    await privilegedAuth.revokePublishedFile();
+    await stopBackgroundWork();
+    await writerLeaseManager.release();
+    if (isEphemeralWorkspaceStore) {
+      await reconcileStorePathReservations(workspaceStoreId, 'workspace_dir', [], {
+        repoRoot: resolvedRepoRoot,
+        ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
+      }).catch((err) => {
+        app.log.warn(
+          { err },
+          'Failed to release ephemeral in-memory workspace_dir reservations during shutdown.',
+        );
+      });
+      await literatureContentProcessingSettingsService
+        .releaseEphemeralStorageRootReservations()
+        .catch((err) => {
+          app.log.warn(
+            { err },
+            'Failed to release ephemeral in-memory literature_storage_root reservations during shutdown.',
+          );
+        });
+    }
+  });
+
+  if (backgroundWorkEnabled && autoStartBackgroundWork) {
+    void startBackgroundWork().catch((error) => {
+      app.log.error({ err: error }, 'Failed to start backend background work.');
     });
   }
 
@@ -2357,6 +3903,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     await registerExperimentFoundationExecutionAuthorizationV2Routes(
       instance,
       experimentFoundationExecutionAuthorizationV2Controller,
+      { assertPrivilegedRequest: (request) => privilegedAuth.assertPrivilegedRequest(request) },
     );
     await registerTopicSelectionV1aRoutes(instance, topicSelectionV1aController, topicSelectionResourceSamplingController);
     await registerTopicSelectionV1bRoutes(instance, topicSelectionV1bController);
@@ -2435,6 +3982,20 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     await registerLiteratureRoutes(instance, literatureController);
     await registerTopicSettingsRoutes(instance, topicSettingsController);
     await registerAutoPullRoutes(instance, autoPullController);
+    await registerPaperWorkspaceRoutes(instance, paperWorkspaceController);
+  });
+
+  backendAppControls.set(app, {
+    startBackgroundWork,
+    stopBackgroundWork,
+    setBoundPort: (port: number) => {
+      boundPort = port;
+    },
+    paperWorkspaceService,
+    paperWorkspaceBroker,
+    writerLeaseManager,
+    privilegedAuth,
+    storeConfig,
   });
 
   return app;
@@ -3307,21 +4868,28 @@ function assertTitleCardManagementStoreCompatibility(config: {
   applicationSettingsStrategy: RepositoryStrategy;
   experimentFoundationStrategy: RepositoryStrategy;
   paperImplementationStrategy: RepositoryStrategy;
+  paperWorkspaceStrategy: RepositoryStrategy;
 }) {
-  if (config.titleCardStrategy !== 'prisma') {
+  if (config.titleCardStrategy !== 'prisma' && config.paperWorkspaceStrategy !== 'prisma') {
     return;
   }
 
-  if (
-    config.titleCardStrategy !== config.researchLifecycleStrategy
-    || config.titleCardStrategy !== config.literatureStrategy
-    || config.titleCardStrategy !== config.autoPullStrategy
-    || config.titleCardStrategy !== config.applicationSettingsStrategy
-    || config.titleCardStrategy !== config.experimentFoundationStrategy
-    || config.titleCardStrategy !== config.paperImplementationStrategy
-  ) {
-    throw new Error(
-      'When title-card management uses Prisma, TITLE_CARD_REPOSITORY, RESEARCH_LIFECYCLE_REPOSITORY, AUTO_PULL_REPOSITORY, APPLICATION_SETTINGS_REPOSITORY, EXPERIMENT_FOUNDATION_REPOSITORY, and PAPER_IMPLEMENTATION_REPOSITORY must resolve to the same strategy.',
+  const allPrisma =
+    config.researchLifecycleStrategy === 'prisma'
+    && config.literatureStrategy === 'prisma'
+    && config.autoPullStrategy === 'prisma'
+    && config.titleCardStrategy === 'prisma'
+    && config.applicationSettingsStrategy === 'prisma'
+    && config.experimentFoundationStrategy === 'prisma'
+    && config.paperImplementationStrategy === 'prisma'
+    && config.paperWorkspaceStrategy === 'prisma';
+
+  if (!allPrisma) {
+    throw new AppError(
+      500,
+      'PAPER_WORKSPACE_MIXED_STORE_FORBIDDEN',
+      'When PAPER_WORKSPACE_REPOSITORY or TITLE_CARD_REPOSITORY uses Prisma, PAPER_WORKSPACE_REPOSITORY, TITLE_CARD_REPOSITORY, RESEARCH_LIFECYCLE_REPOSITORY, AUTO_PULL_REPOSITORY, APPLICATION_SETTINGS_REPOSITORY, EXPERIMENT_FOUNDATION_REPOSITORY, and PAPER_IMPLEMENTATION_REPOSITORY must all resolve to prisma (mixed prisma/memory stores are forbidden).',
+      { store_config: config },
     );
   }
 }

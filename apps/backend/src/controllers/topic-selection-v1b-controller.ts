@@ -22,11 +22,13 @@ import type {
   TopicSelectionFunctionalRef,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import type {
+  TopicSelectionV1bAcceptedSliceSelectionPayload,
   TopicSelectionV1bResearchSliceOptionSetDraftPayload,
   TopicSelectionV1bTopicValueAssessmentDraftPayload,
   TopicSelectionV1bWorkflowHarnessRunRequest,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1b-workflow-harness-contracts';
 import type { TopicSelectionCodexAssistedAgentOutput } from '../services/topic-selection-agent-orchestrator-service.js';
+import { canonicalHash } from '../services/topic-selection-v1b-harness-authority-hash.js';
 
 type BodyRequest<T> = FastifyRequest<{ Body: T }>;
 type ParamsRequest<T> = FastifyRequest<{ Params: T }>;
@@ -44,13 +46,17 @@ function readAttemptNonce(request: FastifyRequest): string | null {
 }
 
 export type SliceHumanSelectionBody = {
-  selected_option_id: string;
+  decision?: 'select' | 'request_more_options' | 'park' | 'reject';
+  selected_option_id?: string | null;
   selection_rationale: string;
   actor: TopicSelectionActorRef;
   confidence?: number | null;
   decision_basis?: Record<string, unknown>;
   required_actions?: string[];
   accepted_risk_refs?: TopicSelectionFunctionalRef[];
+  loopback_target?: TopicSelectionV1bAcceptedSliceSelectionPayload['loopback_target'];
+  loopback_target_ref?: TopicSelectionFunctionalRef | null;
+  loopback_reason_code?: string | null;
   /** Join an existing coordinator-driven run; the attempt id is always service-generated
    * (a caller-supplied stale id would replay or drift-block the run's frontier). */
   workflow_run_id?: string | null;
@@ -129,6 +135,12 @@ function handleError(reply: FastifyReply, error: unknown) {
   });
 }
 
+export type TopicSelectionV1bHumanSubmissionGuard = (context: {
+  workflow_run_id: string | null;
+  title_card_id: string;
+  human_node_id: string;
+}) => Promise<void>;
+
 export class TopicSelectionV1bController {
   constructor(
     private readonly researchSlice: TopicSelectionV1bResearchSliceService,
@@ -139,6 +151,7 @@ export class TopicSelectionV1bController {
     private readonly workflowHarness: TopicSelectionV1bWorkflowHarnessService,
     private readonly controlPlane: TopicSelectionControlPlaneService,
     private readonly runCoordinator: TopicSelectionV1bRunCoordinatorService,
+    private readonly humanSubmissionGuard?: TopicSelectionV1bHumanSubmissionGuard,
   ) {}
 
   getWorkflowRunState = async (
@@ -257,9 +270,16 @@ export class TopicSelectionV1bController {
     reply: FastifyReply,
   ) => {
     try {
-      const workflowRunId = request.body.workflow_run_id ?? undefined;
-      if (workflowRunId) {
-        await this.assertHumanRunBinding(workflowRunId, {
+      const explicitWorkflowRunId =
+        typeof request.body.workflow_run_id === 'string' && request.body.workflow_run_id.trim().length > 0
+          ? request.body.workflow_run_id.trim()
+          : undefined;
+      let workflowRunId = explicitWorkflowRunId;
+      const optionSetBeforeLock = await this.researchSlice.findOptionSetById(request.params.optionSetId);
+      if (!workflowRunId && optionSetBeforeLock) {
+        workflowRunId = await this.resolveImplicitHumanWorkflowRunId({
+          title_card_id: optionSetBeforeLock.title_card_id,
+          preferred_workflow_run_id: optionSetBeforeLock.workflow_run_id,
           human_node_id: 'topic-selection.v1b.select-research-slice.v1',
           upstream_node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
           route_target_ref_id: request.params.optionSetId,
@@ -267,17 +287,55 @@ export class TopicSelectionV1bController {
         });
       }
       const service = new V1bSliceHumanSelectionService(this.workflowHarness, this.researchSlice);
-      const invoke = () => service.selectSlice({
-        research_slice_option_set_id: request.params.optionSetId,
-        selected_option_id: request.body.selected_option_id,
-        selection_rationale: request.body.selection_rationale,
-        actor: request.body.actor,
-        confidence: request.body.confidence ?? null,
-        decision_basis: request.body.decision_basis,
-        required_actions: request.body.required_actions,
-        accepted_risk_refs: request.body.accepted_risk_refs,
-        workflow_run_id: workflowRunId,
-      });
+      const invoke = async () => {
+        // R39-P1-1: Re-read the option set inside the per-run lock and reject stale/consumed sets
+        // (e.g., needs_more_options after an accepted N4 loopback) with 409 BEFORE invoking the
+        // harness so a late card can never overwrite the latest trace and hide the pending N4 retry.
+        const currentOptionSet = await this.researchSlice.findOptionSetById(request.params.optionSetId);
+        if (currentOptionSet && currentOptionSet.status !== 'ready_for_selection') {
+          throw new AppError(
+            409,
+            'VERSION_CONFLICT',
+            `ResearchSliceOptionSet ${currentOptionSet.research_slice_option_set_id} is "${currentOptionSet.status}" (expected "ready_for_selection") and can no longer accept N5 human selection.`,
+            {
+              option_set_id: currentOptionSet.research_slice_option_set_id,
+              status: currentOptionSet.status,
+            },
+          );
+        }
+        if (workflowRunId) {
+          await this.assertHumanRunBinding(workflowRunId, {
+            human_node_id: 'topic-selection.v1b.select-research-slice.v1',
+            upstream_node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+            route_target_ref_id: request.params.optionSetId,
+            route_target_label: 'research_slice_option_set_id',
+          });
+        }
+        // R39-P1-2: Block human submission while the run or owning workspace has unresolved
+        // native Codex attempts or unreconciled ambiguous commands.
+        if (currentOptionSet) {
+          await this.assertNoPendingReconciliation({
+            workflow_run_id: workflowRunId ?? null,
+            title_card_id: currentOptionSet.title_card_id,
+            human_node_id: 'topic-selection.v1b.select-research-slice.v1',
+          });
+        }
+        return service.selectSlice({
+          research_slice_option_set_id: request.params.optionSetId,
+          decision: request.body.decision,
+          selected_option_id: request.body.selected_option_id ?? null,
+          selection_rationale: request.body.selection_rationale,
+          actor: request.body.actor,
+          confidence: request.body.confidence ?? null,
+          decision_basis: request.body.decision_basis,
+          required_actions: request.body.required_actions,
+          accepted_risk_refs: request.body.accepted_risk_refs,
+          loopback_target: request.body.loopback_target ?? null,
+          loopback_target_ref: request.body.loopback_target_ref ?? null,
+          loopback_reason_code: request.body.loopback_reason_code ?? null,
+          workflow_run_id: workflowRunId,
+        });
+      };
       // Same-run human writes share the coordinator's per-run mutex so they cannot interleave with
       // an in-progress advance; an optional X-Coordinator-Attempt-Nonce guards double-submits (W-04).
       const result = workflowRunId
@@ -299,9 +357,16 @@ export class TopicSelectionV1bController {
     reply: FastifyReply,
   ) => {
     try {
-      const workflowRunId = request.body.workflow_run_id ?? undefined;
-      if (workflowRunId) {
-        await this.assertHumanRunBinding(workflowRunId, {
+      const explicitWorkflowRunId =
+        typeof request.body.workflow_run_id === 'string' && request.body.workflow_run_id.trim().length > 0
+          ? request.body.workflow_run_id.trim()
+          : undefined;
+      let workflowRunId = explicitWorkflowRunId;
+      const snapshotBeforeLock = await this.workflowHarness.findIntakeSnapshotById(request.params.intakeSnapshotId);
+      if (!workflowRunId && snapshotBeforeLock) {
+        workflowRunId = await this.resolveImplicitHumanWorkflowRunId({
+          title_card_id: snapshotBeforeLock.title_card_id,
+          preferred_workflow_run_id: snapshotBeforeLock.workflow_run_id,
           human_node_id: 'topic-selection.v1b.record-research-constraint-profile.v1',
           upstream_node_id: 'topic-selection.v1b.create-intake-snapshot.v1',
           route_target_ref_id: request.params.intakeSnapshotId,
@@ -309,12 +374,31 @@ export class TopicSelectionV1bController {
         });
       }
       const service = new V1bConstraintProfileHumanService(this.workflowHarness);
-      const invoke = () => service.recordConstraintProfile({
-        intake_snapshot_id: request.params.intakeSnapshotId,
-        profile: request.body.profile,
-        actor: request.body.actor,
-        workflow_run_id: workflowRunId,
-      });
+      const invoke = async () => {
+        if (workflowRunId) {
+          await this.assertHumanRunBinding(workflowRunId, {
+            human_node_id: 'topic-selection.v1b.record-research-constraint-profile.v1',
+            upstream_node_id: 'topic-selection.v1b.create-intake-snapshot.v1',
+            route_target_ref_id: request.params.intakeSnapshotId,
+            route_target_label: 'intake_snapshot_id',
+          });
+        }
+        const currentSnapshot = await this.workflowHarness.findIntakeSnapshotById(request.params.intakeSnapshotId);
+        // R39-P1-2: Block human N2 submission while the run or owning workspace requires reconciliation.
+        if (currentSnapshot) {
+          await this.assertNoPendingReconciliation({
+            workflow_run_id: workflowRunId ?? null,
+            title_card_id: currentSnapshot.title_card_id,
+            human_node_id: 'topic-selection.v1b.record-research-constraint-profile.v1',
+          });
+        }
+        return service.recordConstraintProfile({
+          intake_snapshot_id: request.params.intakeSnapshotId,
+          profile: request.body.profile,
+          actor: request.body.actor,
+          workflow_run_id: workflowRunId,
+        });
+      };
       // Per-run mutex + opt-in X-Coordinator-Attempt-Nonce double-submit guard (W-04).
       const result = workflowRunId
         ? await this.runCoordinator.runHumanSubmissionExclusive(workflowRunId, readAttemptNonce(request), invoke)
@@ -324,6 +408,182 @@ export class TopicSelectionV1bController {
       return handleError(reply, error);
     }
   };
+
+  /**
+   * R38-P1-1: When a legacy UI submits N2 or N5 without an explicit workflow_run_id, resolve the
+   * waiting coordinator workflow run owning the target intake snapshot or slice option set so the
+   * decision acquires the per-run lock and advances that run instead of minting an orphaned run.
+   * Rejects ambiguous waiting matches or already-advanced owner runs with 409 VERSION_CONFLICT.
+   */
+  private async resolveImplicitHumanWorkflowRunId(input: {
+    title_card_id: string;
+    preferred_workflow_run_id: string | null | undefined;
+    human_node_id: string;
+    upstream_node_id: string;
+    route_target_ref_id: string;
+    route_target_label: string;
+  }): Promise<string | undefined> {
+    const candidateRunIds = new Set<string>();
+    if (
+      typeof input.preferred_workflow_run_id === 'string'
+      && input.preferred_workflow_run_id.trim().length > 0
+    ) {
+      candidateRunIds.add(input.preferred_workflow_run_id.trim());
+    }
+    const [intakeSnapshots, optionSets] = await Promise.all([
+      this.workflowHarness.listIntakeSnapshotsByTitleCardId(input.title_card_id).catch(() => []),
+      this.researchSlice.listOptionSetsByTitleCardId(input.title_card_id).catch(() => []),
+    ]);
+    for (const snap of intakeSnapshots) {
+      if (typeof snap.workflow_run_id === 'string' && snap.workflow_run_id.trim().length > 0) {
+        candidateRunIds.add(snap.workflow_run_id.trim());
+      }
+    }
+    for (const set of optionSets) {
+      if (typeof set.workflow_run_id === 'string' && set.workflow_run_id.trim().length > 0) {
+        candidateRunIds.add(set.workflow_run_id.trim());
+      }
+    }
+
+    const waitingMatches: string[] = [];
+    const nonWaitingOwners: Array<{ runId: string; reason: string }> = [];
+    const preferredRunId =
+      typeof input.preferred_workflow_run_id === 'string' && input.preferred_workflow_run_id.trim().length > 0
+        ? input.preferred_workflow_run_id.trim()
+        : null;
+    for (const runId of candidateRunIds) {
+      const state = await this.runCoordinator.getRunState(runId);
+      if (!state.nodes.some((node) => node.latest)) {
+        continue;
+      }
+      const upstreamAuthority = state.nodes.find((node) => node.node_id === input.upstream_node_id)
+        ?.latest_admitted?.authority_ref;
+      const isPreferredRun = preferredRunId !== null && runId === preferredRunId;
+      const ownsCurrentTarget =
+        upstreamAuthority?.ref_id === input.route_target_ref_id
+        || (!upstreamAuthority?.ref_id && isPreferredRun);
+      if (ownsCurrentTarget) {
+        if (state.next_node_id === input.human_node_id) {
+          waitingMatches.push(runId);
+        } else {
+          nonWaitingOwners.push({ runId, reason: `next: ${state.next_node_id ?? 'none'}` });
+        }
+      } else if (isPreferredRun) {
+        nonWaitingOwners.push({
+          runId,
+          reason: `superseded by ${upstreamAuthority?.ref_id ?? 'newer frontier'}`,
+        });
+      }
+    }
+
+    if (waitingMatches.length > 1) {
+      throw new AppError(
+        409,
+        'VERSION_CONFLICT',
+        `Multiple workflow runs (${waitingMatches.join(', ')}) are awaiting ${input.human_node_id} for ${input.route_target_label} ${input.route_target_ref_id}; supply workflow_run_id explicitly.`,
+      );
+    }
+    if (waitingMatches.length === 1) {
+      return waitingMatches[0];
+    }
+    if (nonWaitingOwners.length > 0) {
+      const summary = nonWaitingOwners
+        .map((entry) => `${entry.runId} (${entry.reason})`)
+        .join(', ');
+      throw new AppError(
+        409,
+        'VERSION_CONFLICT',
+        `${input.route_target_label} ${input.route_target_ref_id} belongs to workflow run(s) not awaiting ${input.human_node_id}: ${summary}.`,
+      );
+    }
+    return undefined;
+  }
+
+  /**
+   * R39-P1-2: Shared reconciliation barrier executed inside the per-run lock before N2/N5 human
+   * writes. Blocks advancing any workflow run that still has an unresolved native Codex attempt
+   * claim (`TopicSelectionCodexAttemptClaim@v1` lacking a verified `:outcome` or `:disposition`)
+   * or an unreconciled ambiguous command on the owning paper workspace.
+   */
+  private async assertNoPendingReconciliation(context: {
+    workflow_run_id: string | null;
+    title_card_id: string;
+    human_node_id: string;
+  }): Promise<void> {
+    if (
+      context.workflow_run_id
+      && typeof this.controlPlane?.listArtifactRefsByWorkflowRunId === 'function'
+    ) {
+      const artifacts = await this.controlPlane.listArtifactRefsByWorkflowRunId(
+        context.workflow_run_id,
+      );
+      const byStableKey = new Map(
+        artifacts
+          .filter((art) => typeof art.stable_key === 'string' && art.stable_key.length > 0)
+          .map((art) => [art.stable_key!, art]),
+      );
+      const unresolvedClaimIds: string[] = [];
+      for (const art of artifacts) {
+        if (
+          art.artifact_kind !== 'diagnostic'
+          || !art.payload
+          || typeof art.stable_key !== 'string'
+          || !art.stable_key.startsWith('codex-attempt:')
+          || art.stable_key.endsWith(':outcome')
+          || art.stable_key.endsWith(':disposition')
+        ) {
+          continue;
+        }
+        const payload = art.payload as Record<string, unknown>;
+        if (payload.schema_version !== 'TopicSelectionCodexAttemptClaim@v1') {
+          continue;
+        }
+        const outcomeArt = byStableKey.get(`${art.stable_key}:outcome`);
+        const hasValidOutcome =
+          Boolean(
+            outcomeArt
+            && outcomeArt.artifact_kind === 'diagnostic'
+            && outcomeArt.payload
+            && outcomeArt.checksum === canonicalHash(outcomeArt.payload)
+            && (outcomeArt.payload as Record<string, unknown>).schema_version === 'TopicSelectionCodexAttemptOutcome@v1'
+            && (outcomeArt.payload as Record<string, unknown>).identity_hash === payload.identity_hash,
+          );
+        if (hasValidOutcome) {
+          continue;
+        }
+        const dispositionArt = byStableKey.get(`${art.stable_key}:disposition`);
+        const hasValidDisposition =
+          Boolean(
+            dispositionArt
+            && dispositionArt.artifact_kind === 'diagnostic'
+            && dispositionArt.payload
+            && dispositionArt.checksum === canonicalHash(dispositionArt.payload)
+            && (dispositionArt.payload as Record<string, unknown>).schema_version === 'TopicSelectionCodexAttemptDisposition@v1'
+            && (dispositionArt.payload as Record<string, unknown>).claim_stable_key === art.stable_key
+            && (dispositionArt.payload as Record<string, unknown>).identity_hash === payload.identity_hash,
+          );
+        if (!hasValidDisposition) {
+          unresolvedClaimIds.push(art.artifact_ref_id);
+        }
+      }
+      if (unresolvedClaimIds.length > 0) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          `Workflow run ${context.workflow_run_id} has ${unresolvedClaimIds.length} unresolved native Codex attempt claim(s); reconcile them before submitting ${context.human_node_id}.`,
+          {
+            reason_code: 'NATIVE_CODEX_RECONCILIATION_REQUIRED',
+            workflow_run_id: context.workflow_run_id,
+            unresolved_claim_artifact_ids: unresolvedClaimIds,
+          },
+        );
+      }
+    }
+
+    if (this.humanSubmissionGuard) {
+      await this.humanSubmissionGuard(context);
+    }
+  }
 
   /**
    * A caller-supplied workflow_run_id binds a human decision into that run's timeline —

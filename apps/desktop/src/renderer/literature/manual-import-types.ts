@@ -7,13 +7,17 @@ export type ManualDraftRow = {
   include: boolean;
   provider: ManualDraftProvider;
   external_id: string;
+  external_id_is_derived?: boolean;
   title: string;
   abstract: string;
   authors_text: string;
+  preserved_authors?: string[];
+  authors_use_semicolon?: boolean;
   year_text: string;
   doi: string;
   arxiv_id: string;
   source_url: string;
+  source_url_is_derived?: boolean;
   tags_text: string;
 };
 

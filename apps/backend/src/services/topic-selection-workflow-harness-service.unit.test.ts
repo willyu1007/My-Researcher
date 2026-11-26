@@ -1538,9 +1538,22 @@ test('product CLI extracts repository quotes, discovers a need and replays each 
   const home = await fs.mkdtemp(join(tmpdir(), 'v1a-cli-'));
   t.after(() => fs.rm(home, { recursive: true, force: true }));
   const original = 'The paper reports a source-grounded RAG fine-tuning evaluation workflow.';
+  await ctx.literature.upsertLiteratureSource({
+    id: 'source_001',
+    literatureId: 'lit_001',
+    provider: 'manual',
+    sourceItemId: 'manual-lit-001',
+    sourceUrl: 'file://lit_001.pdf',
+    rawPayload: { abstract: original },
+    fetchedAt: '2026-05-19T00:00:00.000Z',
+  });
   await ctx.literature.upsertAbstractProfile({ id: 'lit_001_abstract', literatureId: 'lit_001', abstractText: original,
     abstractSource: 'collection_metadata', sourceRef: { ref_type: 'literature_source', source_id: 'source_001', source_url: 'file://lit_001.pdf' }, checksum: sha256Text(original), language: 'en',
     confidence: 1, reasonCodes: [], generated: false, createdAt: '2026-05-19T00:00:00.000Z', updatedAt: '2026-05-19T00:00:00.000Z' });
+  const lit001 = (await ctx.literature.findLiteratureById('lit_001'))!;
+  const lit001Sources = await ctx.literature.listSourcesByLiteratureId('lit_001');
+  const { LiteratureAbstractReadinessService } = await import('./literature-abstract-readiness-service.js');
+  await new LiteratureAbstractReadinessService(ctx.literature).resolveAndPersist(lit001, lit001Sources);
   const draft = evidenceMapExtractionDraft({ title_card_id: ctx.titleCard.title_card_id, handoff: ctx.searchRunHandoff,
     literature_ref: ctx.literatureSnapshot.literature_refs[0]!, source_ref: ctx.literatureSnapshot.content_source_refs[0]!,
     coverage_row_intent_ref: ctx.coverageRowIntentRefs[0]!,

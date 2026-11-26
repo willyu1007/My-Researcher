@@ -1,4 +1,3 @@
-import type { ThemeMode } from '../../theme';
 import type { ManualImportPayload } from '../manual-import-types';
 import type {
   ArtifactBundle,
@@ -14,37 +13,15 @@ import type {
   ManualImportSubTabKey,
   QuerySortPreset,
   RuntimeMetric,
-  TitleCardPrimaryTabKey,
   ZoteroLinkResult,
 } from './types';
 
-export const coreNavItems = ['文献管理', '实验基座', '选题管理', '论文管理'];
-export const writingNavItems = ['写作中心', '投稿检查'];
-export const themeModeOptions: Array<{ value: ThemeMode; label: string }> = [
-  { value: 'system', label: '跟随系统' },
-  { value: 'light', label: '浅色' },
-  { value: 'dark', label: '深色' },
-];
-export const APP_MODE_STORAGE_KEY = 'pea.app.mode';
-
-export const initialModule = coreNavItems[0] ?? '';
 export const citationStatusOptions: CitationStatus[] = ['seeded', 'selected', 'used', 'cited', 'dropped'];
 export const literatureTabs: Array<{ key: LiteratureTabKey; label: string }> = [
   { key: 'auto-import', label: '自动导入' },
   { key: 'manual-import', label: '手动导入' },
   { key: 'overview', label: '文献综览' },
   { key: 'content-processing', label: '内容处理' },
-];
-/**
- * T-087 v1a/b/c reviewer workbench stage tabs (D3 two-level structure).
- * Legacy T-021 tabs (evidence/need/research-question/value/package/promotion)
- * were retired in Phase 6 along with the legacy `TitleCardManagementModule`.
- */
-export const titleCardTabs: Array<{ key: TitleCardPrimaryTabKey; label: string }> = [
-  { key: 'overview', label: '总揽' },
-  { key: 'v1a', label: '文献与证据收敛' },
-  { key: 'v1b', label: '研究问题与价值' },
-  { key: 'v1c', label: '晋升审阅' },
 ];
 export const autoImportSubTabs: Array<{ key: AutoImportSubTabKey; label: string }> = [
   { key: 'topic-settings', label: '设置主题' },
@@ -297,32 +274,6 @@ export const literatureSubTabsByTab: Partial<Record<LiteratureTabKey, Array<{ ke
   'auto-import': autoImportSubTabs.map((tab) => ({ key: tab.key, label: tab.label })),
   'manual-import': manualImportSubTabs.map((tab) => ({ key: tab.key, label: tab.label })),
   'content-processing': contentProcessingSubTabs.map((tab) => ({ key: tab.key, label: tab.label })),
-};
-/**
- * T-087 reviewer workbench sub-tabs (D3). Legacy T-021 sub-tab map was
- * retired in Phase 6.
- */
-export const titleCardSubTabsByTab: Partial<Record<TitleCardPrimaryTabKey, Array<{ key: string; label: string }>>> = {
-  v1a: [
-    { key: 'seed', label: 'Seed' },
-    { key: 'search-plan', label: 'SearchPlan' },
-    { key: 'evidence-map', label: 'EvidenceMap' },
-    { key: 'need-candidate', label: 'NeedCandidate' },
-    { key: 'validated-need', label: 'ValidatedNeed' },
-  ],
-  v1b: [
-    { key: 'slice', label: 'Slice' },
-    { key: 'question', label: 'Question' },
-    { key: 'value', label: 'Value' },
-    { key: 'package', label: 'Package' },
-  ],
-  v1c: [
-    { key: 'gate-check', label: 'GateCheck' },
-    { key: 'decision', label: 'Decision' },
-    { key: 'commitment', label: 'Commitment' },
-    { key: 'bridge', label: 'Bridge' },
-    { key: 'downstream', label: 'Downstream' },
-  ],
 };
 export const querySortPresetOptions: Array<{ value: QuerySortPreset; label: string }> = [
   { value: 'importance|desc', label: '重要度评分倒序' },

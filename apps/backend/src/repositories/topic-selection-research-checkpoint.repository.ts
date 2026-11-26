@@ -18,10 +18,17 @@ export class TopicSelectionResearchCheckpointCurrentConflictError extends Error 
   }
 }
 
+export type ReplaceCurrentCheckpointOptions = {
+  preserve_decided_current?: boolean;
+  expected_current_checkpoint_id?: string;
+  expected_current_target_snapshot_hash?: string;
+  expected_current_status?: TopicSelectionResearchCheckpointRecord['status'];
+};
+
 export interface TopicSelectionResearchCheckpointRepository {
   replaceCurrentCheckpoint(
     record: TopicSelectionResearchCheckpointRecord,
-    options?: { preserve_decided_current?: boolean },
+    options?: ReplaceCurrentCheckpointOptions,
   ): Promise<TopicSelectionResearchCheckpointRecord>;
   findCheckpointById(checkpointId: string): Promise<TopicSelectionResearchCheckpointRecord | null>;
   findCheckpointByKey(checkpointKey: string): Promise<TopicSelectionResearchCheckpointRecord | null>;

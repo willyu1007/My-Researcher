@@ -35,6 +35,7 @@ export type TopicSelectionSearchPlanRecheckRequestPatch = Partial<Omit<
 export interface TopicSelectionSearchResourceRepository {
   createTopicSeed(record: TopicSelectionTopicSeedRecord): Promise<TopicSelectionTopicSeedRecord>;
   findTopicSeedById(topicSeedId: string): Promise<TopicSelectionTopicSeedRecord | null>;
+  listTopicSeedsByTitleCardId(titleCardId: string): Promise<TopicSelectionTopicSeedRecord[]>;
 
   createLiteratureResourcePoolSnapshot(
     record: TopicSelectionLiteratureResourcePoolSnapshotRecord,

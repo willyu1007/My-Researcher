@@ -21,6 +21,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import type { TopicSelectionModelProfile } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-agent-profile-contracts';
+import { AppError } from '../errors/app-error.js';
 import type * as v2 from '../generated/codex-app-server/v2/index.js';
 import {
   CodexAppServerTurnAbortedError,
@@ -104,6 +105,10 @@ export interface TopicSelectionCodexCliRunInput {
   mcp_servers?: readonly TopicSelectionCodexCliMcpServer[];
   /** Selects the configured effort; absent means `standard`. */
   reasoning_tier?: TopicSelectionCodexCliReasoningTier;
+  /** Optional caller abort signal that sends `turn/interrupt` to the live App Server turn. */
+  signal?: AbortSignal;
+  /** R14-P1-3: Optional live writer-lease fence re-verified immediately before sending `turn/start`. */
+  before_turn_start?: () => Promise<void>;
 }
 
 /** The slice of the App Server client the runner drives; injected so unit tests run without Codex. */
@@ -323,6 +328,9 @@ export class TopicSelectionCodexCliRunnerService {
    *  ephemeral thread (T-152 D-3), so unsubscribe is the close and the child is recycled instead.
    *  One invocation attempt, one fresh Codex thread: there is deliberately no resume or fork. */
   async run(input: TopicSelectionCodexCliRunInput): Promise<TopicSelectionCodexCliRunOutcome> {
+    if (input.before_turn_start) {
+      await input.before_turn_start();
+    }
     let acquired: { session: TopicSelectionCodexAppServerSession; release: () => Promise<void> };
     try {
       acquired = await this.acquireAppServer();
@@ -378,7 +386,11 @@ export class TopicSelectionCodexCliRunnerService {
         input: [{ type: 'text', text: input.prompt, text_elements: [] }],
         outputSchema: input.output_schema as v2.TurnStartParams['outputSchema'],
         effort: this.effortFor(input),
-      }, { timeout_ms: this.config.timeout_ms ?? DEFAULT_TIMEOUT_MS });
+      }, {
+        timeout_ms: this.config.timeout_ms ?? DEFAULT_TIMEOUT_MS,
+        signal: input.signal,
+        beforeTurnStart: input.before_turn_start,
+      });
       collected = turn;
       // Account state after the attempt, as evidence beside the usage; never a reason to fail.
       const rateLimits = await session.request('account/rateLimits/read', undefined).catch(() => null);
@@ -405,8 +417,14 @@ export class TopicSelectionCodexCliRunnerService {
         trace_events: traceEvents(),
       };
     } catch (error) {
+      if (error instanceof AppError && error.errorCode === 'WORKSPACE_WRITER_LEASE_LOST') {
+        throw error;
+      }
       if (error instanceof CodexAppServerTurnAbortedError) {
         collected = error.partial;
+        if (error.reason === 'cancelled') {
+          return failure('CODEX_CLI_TURN_FAILED', 'The codex_cli turn was interrupted by caller.');
+        }
         return error.reason === 'timeout'
           ? failure('CODEX_CLI_TIMEOUT', 'The codex_cli invocation timed out.')
           : failure('CODEX_CLI_EXIT_FAILURE', `The codex app-server died during the invocation: ${error.message}`);

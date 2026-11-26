@@ -11,6 +11,7 @@ import type { TopicSelectionResearchEvidencePacketService } from './topic-select
 import type { TopicSelectionWorkflowHarnessBuildEvidenceMapInput, TopicSelectionWorkflowHarnessGenerateNeedCandidateInput } from './topic-selection-workflow-harness-service.js';
 import { canonicalHash } from './topic-selection-v1b-harness-authority-hash.js';
 import { sha256Text } from './literature-content-processing-utils.js';
+import { LiteratureAbstractReadinessService } from './literature-abstract-readiness-service.js';
 import { TopicSelectionEvidenceMapMaterializationService } from './topic-selection-evidence-map-materialization-service.js';
 import { TOPIC_SELECTION_EVIDENCE_MAP_EXTRACTION_SINGLE_AGENT_PROFILE_ID } from './topic-selection-model-profile-registry-service.js';
 
@@ -113,6 +114,39 @@ export class TopicSelectionV1aCodexContextService {
       if (!abstract?.abstractText?.trim() || abstract.generated || !sourceRef
         || abstract.checksum !== sha256Text(abstract.abstractText)) {
         throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'CLI extraction requires a stored original abstract and a source bound to this search run.');
+      }
+      // R21-P1-1: Refuse stale / legacy unverified abstracts (e.g. LEGACY_ABSTRACT_FINGERPRINT_UNVERIFIED
+      // or drifted live source) before compiling evidence extraction input for Codex.
+      const [stageStates, pipelineState] = await Promise.all([
+        this.options.literature.listPipelineStageStatesByLiteratureId(literatureRef.ref_id),
+        this.options.literature.findPipelineStateByLiteratureId(literatureRef.ref_id),
+      ]);
+      const abstractStage = stageStates.find((stage) => stage.stageCode === 'ABSTRACT_READY');
+      if (abstractStage && abstractStage.status !== 'SUCCEEDED') {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          `CLI extraction requires a fresh SUCCEEDED ABSTRACT_READY stage (current status: ${abstractStage.status}); rerun ABSTRACT_READY before building an EvidenceMap.`,
+        );
+      }
+      if (pipelineState && !pipelineState.abstractReady) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'CLI extraction requires abstract_ready=true; rerun ABSTRACT_READY before building an EvidenceMap.',
+        );
+      }
+      const abstractReadiness = new LiteratureAbstractReadinessService(this.options.literature);
+      const isFreshAbstract = await abstractReadiness.isProfileFreshForActiveSources(
+        literatureRef.ref_id,
+        abstract,
+      );
+      if (!isFreshAbstract) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'CLI extraction requires a current verified abstract inputFingerprint matching active sources; rerun ABSTRACT_READY before building an EvidenceMap.',
+        );
       }
       const text = abstract.abstractText.trim();
       sources.push({ literature_ref: literatureRef, source_ref: sourceRef,

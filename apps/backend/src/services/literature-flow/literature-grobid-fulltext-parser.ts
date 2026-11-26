@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
-import fs from 'node:fs/promises';
 import path from 'node:path';
+import {
+  assertPathNotN7Protected,
+  loadN7ProtectedIdentitiesSync,
+  N7ProtectedAccessError,
+  pathsOverlap,
+  readUnprotectedFileWithIdentity,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { XMLParser } from 'fast-xml-parser';
 import type {
   LiteratureContentAssetRecord,
@@ -44,6 +50,20 @@ type ParserQualityAssessment = {
   };
 };
 
+export type GrobidBeforeSendCheckResult =
+  | { ok: true }
+  | {
+      ok: false;
+      reasonCode: string;
+      reasonMessage: string;
+      diagnostics?: Record<string, unknown>[];
+    };
+
+export type GrobidFulltextParseOptions = {
+  /** R14-P2-4: Revalidated immediately before reading bytes and before every GROBID POST attempt (initial + retries). */
+  beforeSend?: () => Promise<GrobidBeforeSendCheckResult>;
+};
+
 export type GrobidFulltextParseResult =
   | {
       ready: true;
@@ -81,7 +101,10 @@ export class LiteratureGrobidFulltextParser {
     private readonly runtimeStateStore?: GrobidRuntimeStateStore,
   ) {}
 
-  async parse(sourceAsset: LiteratureContentAssetRecord): Promise<GrobidFulltextParseResult> {
+  async parse(
+    sourceAsset: LiteratureContentAssetRecord,
+    options?: GrobidFulltextParseOptions,
+  ): Promise<GrobidFulltextParseResult> {
     if (!this.settingsService) {
       return {
         ready: false,
@@ -92,6 +115,51 @@ export class LiteratureGrobidFulltextParser {
     }
 
     const endpointUrl = await this.settingsService.resolveGrobidEndpointUrl();
+
+    const runBeforeSendCheck = async (): Promise<GrobidFulltextParseResult | null> => {
+      if (!options?.beforeSend) return null;
+      const gate = await options.beforeSend();
+      if (gate.ok) return null;
+      return {
+        ready: false,
+        reasonCode: gate.reasonCode,
+        reasonMessage: gate.reasonMessage,
+        diagnostics: gate.diagnostics ?? [{ code: gate.reasonCode, severity: 'blocker' }],
+      };
+    };
+
+    // R14-P2-4 & R38-P2-4: Verify live generation/rights, N7 protection, and local PDF checksum
+    // BEFORE contacting GROBID health/circuit gates so tampered or N7-protected files fail fast
+    // with exact local integrity diagnostics without unnecessary network probes.
+    const preReadBlock = await runBeforeSendCheck();
+    if (preReadBlock) {
+      return preReadBlock;
+    }
+
+    const body = new FormData();
+    const guardOptions = this.settingsService?.getGuardOptions?.();
+    const verifiedRead = await readUnprotectedFileWithIdentity(sourceAsset.localPath, guardOptions);
+    const fileBuffer = verifiedRead.content;
+    // R9-P2-2: Verify that the bytes actually read from disk match the registered asset checksum
+    // so an in-place file replacement without re-registration cannot be stamped with the old checksum.
+    const actualChecksum = crypto.createHash('sha256').update(fileBuffer).digest('hex');
+    if (sourceAsset.checksum && actualChecksum !== sourceAsset.checksum) {
+      return {
+        ready: false,
+        reasonCode: 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH',
+        reasonMessage:
+          'Attached PDF bytes changed on disk since registration; please reattach the file to register the updated generation.',
+        diagnostics: [
+          {
+            code: 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH',
+            severity: 'blocker',
+            source_asset_id: sourceAsset.id,
+            expected_checksum: sourceAsset.checksum,
+            actual_checksum: actualChecksum,
+          },
+        ],
+      };
+    }
 
     // D5 gates activate when the runtime-state store is wired (production construction passes the
     // repository); bare construction keeps the legacy direct-call behavior for isolated tests.
@@ -110,9 +178,6 @@ export class LiteratureGrobidFulltextParser {
         return probeBlock;
       }
     }
-
-    const body = new FormData();
-    const fileBuffer = await fs.readFile(sourceAsset.localPath);
     const fileData = fileBuffer.buffer.slice(
       fileBuffer.byteOffset,
       fileBuffer.byteOffset + fileBuffer.byteLength,
@@ -131,6 +196,30 @@ export class LiteratureGrobidFulltextParser {
     let lastFailure: { failureClass: 'timeout' | 'connection' | 'http_503'; message: string } | null = null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      // R14-P2-4 & R36-P2-2: Revalidate live generation, effective rights, AND N7 path/inode
+      // protection IMMEDIATELY BEFORE EVERY GROBID transfer (both attempt 1 and retries after backoff).
+      const preSendBlock = await runBeforeSendCheck();
+      if (preSendBlock) {
+        return preSendBlock;
+      }
+      await assertPathNotN7Protected(sourceAsset.localPath, guardOptions);
+      const liveN7 = loadN7ProtectedIdentitiesSync(guardOptions);
+      if (liveN7.fileIds.has(verifiedRead.fileId)) {
+        throw new N7ProtectedAccessError(
+          'N7_PROTECTED_PATH_ACCESS_DENIED',
+          `GROBID transfer denied: inode "${verifiedRead.fileId}" of "${sourceAsset.localPath}" became N7-protected before transfer.`,
+          { target_path: verifiedRead.canonicalPath, file_id: verifiedRead.fileId },
+        );
+      }
+      for (const protectedPath of liveN7.paths) {
+        if (pathsOverlap(verifiedRead.canonicalPath, protectedPath)) {
+          throw new N7ProtectedAccessError(
+            'N7_PROTECTED_PATH_ACCESS_DENIED',
+            `GROBID transfer denied: "${verifiedRead.canonicalPath}" became N7-protected before transfer.`,
+            { target_path: verifiedRead.canonicalPath },
+          );
+        }
+      }
       try {
         response = await fetch(`${endpointUrl}/api/processFulltextDocument`, {
           method: 'POST',
@@ -382,6 +471,75 @@ export class LiteratureGrobidFulltextParser {
     const anchors = this.extractAnchors(root);
     const divs = this.descendants(body, 'div');
     const sectionNodes = divs.length > 0 ? divs : [body];
+
+    // R6-P1-2: GROBID places paper abstracts under <teiHeader><profileDesc><abstract>.
+    // Materialize it as a leading "Abstract" section (unless <body> already contains an Abstract
+    // section) so bounded preprocessing on newly attached PDFs resolves parsed_fulltext abstracts.
+    const bodyHasAbstractSection = sectionNodes.some((node) => {
+      const heading = this.readSectionTitle(node);
+      return heading ? /\babstract\b/i.test(heading.trim()) : false;
+    });
+    const teiHeader = this.firstDescendant(root, 'teiHeader');
+    const profileDesc = teiHeader ? this.firstDescendant(teiHeader, 'profileDesc') : null;
+    const headerAbstractNode = profileDesc ? this.firstDescendant(profileDesc, 'abstract') : null;
+    if (headerAbstractNode && !bodyHasAbstractSection) {
+      const abstractParagraphNodes = this.directOrNestedParagraphs(headerAbstractNode);
+      const abstractParagraphEntries =
+        abstractParagraphNodes.length > 0
+          ? abstractParagraphNodes
+              .map((node) => ({
+                xmlId: this.xmlId(node),
+                coords: this.attr(node, 'coords'),
+                text: normalizeWhitespace(this.textContent(node)),
+              }))
+              .filter((entry) => entry.text.length > 0)
+          : (() => {
+              const fallbackText = normalizeWhitespace(this.textContent(headerAbstractNode));
+              return fallbackText.length > 0
+                ? [
+                    {
+                      xmlId: this.xmlId(headerAbstractNode),
+                      coords: this.attr(headerAbstractNode, 'coords'),
+                      text: fallbackText,
+                    },
+                  ]
+                : [];
+            })();
+      if (abstractParagraphEntries.length > 0) {
+        const abstractSectionId = this.xmlId(headerAbstractNode) ?? 'sec-abstract';
+        const abstractTitle = 'Abstract';
+        const startOffset = this.currentOffset(normalizedParts);
+        this.appendPart(normalizedParts, `# ${abstractTitle}`);
+        for (const entry of abstractParagraphEntries) {
+          const paragraphStart = this.currentOffset(normalizedParts);
+          this.appendPart(normalizedParts, entry.text);
+          const paragraphEnd = paragraphStart + entry.text.length;
+          paragraphs.push({
+            paragraphId: entry.xmlId ?? `p-${paragraphs.length + 1}`,
+            sectionId: abstractSectionId,
+            orderIndex: paragraphs.length,
+            text: entry.text,
+            startOffset: paragraphStart,
+            endOffset: paragraphEnd,
+            pageNumber: this.pageFromCoords(entry.coords),
+            checksum: sha256Text(entry.text),
+            confidence: 0.95,
+          });
+        }
+        const endOffset = this.currentOffset(normalizedParts);
+        sections.push({
+          sectionId: abstractSectionId,
+          title: abstractTitle,
+          level: 1,
+          orderIndex: sections.length,
+          startOffset,
+          endOffset,
+          pageStart: this.pageFromCoords(this.attr(headerAbstractNode, 'coords')),
+          pageEnd: this.pageFromCoords(this.attr(headerAbstractNode, 'coords')),
+          checksum: sha256Text(`${abstractTitle}:${startOffset}:${endOffset}`),
+        });
+      }
+    }
 
     for (const sectionNode of sectionNodes) {
       const title = this.readSectionTitle(sectionNode) ?? 'Body';

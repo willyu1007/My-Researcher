@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import type {
+  EmbeddingVersionGenerationFenceOptions,
   LiteratureAbstractProfileRecord,
   LiteratureCitationProfileRecord,
   LiteratureClusterEvidenceRecord,
@@ -38,10 +39,13 @@ import type {
   LiteratureRecord,
   LiteratureRepository,
   ListLiteratureClustersFilter,
+  ListLiteraturesPageQuery,
+  ListLiteraturesPageResult,
   LiteratureSourceRuntimeStateRecord,
   LiteratureSourceRecord,
   PaperLiteratureLinkRecord,
   TopicLiteratureScopeRecord,
+  UpsertPipelineStageStateOptions,
 } from '../literature-repository.js';
 import { PrismaLiteratureBatchStore } from './literature/prisma-literature-batch-store.js';
 import { PrismaLiteratureClusterStore } from './literature/prisma-literature-cluster-store.js';
@@ -103,6 +107,10 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
     return this.coreStore.listLiteratures();
   }
 
+  async listLiteraturesPage(query: ListLiteraturesPageQuery): Promise<ListLiteraturesPageResult> {
+    return this.coreStore.listLiteraturesPage(query);
+  }
+
   async findLiteratureByDoi(doiNormalized: string): Promise<LiteratureRecord | null> {
     return this.coreStore.findLiteratureByDoi(doiNormalized);
   }
@@ -113,6 +121,13 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
 
   async findLiteratureByTitleAuthorsYearHash(hash: string): Promise<LiteratureRecord | null> {
     return this.coreStore.findLiteratureByTitleAuthorsYearHash(hash);
+  }
+
+  async findLiteratureBySource(
+    provider: LiteratureSourceRecord['provider'],
+    sourceItemId: string,
+  ): Promise<LiteratureRecord | null> {
+    return this.coreStore.findLiteratureBySource(provider, sourceItemId);
   }
 
   async listLiteraturesByIds(literatureIds: string[]): Promise<LiteratureRecord[]> {
@@ -127,6 +142,10 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
 
   async listSourcesByLiteratureId(literatureId: string): Promise<LiteratureSourceRecord[]> {
     return this.coreStore.listSourcesByLiteratureId(literatureId);
+  }
+
+  async listSourcesByLiteratureIds(literatureIds: string[]): Promise<LiteratureSourceRecord[]> {
+    return this.coreStore.listSourcesByLiteratureIds(literatureIds);
   }
 
   async upsertQualityAssessment(
@@ -165,12 +184,20 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
 
   async upsertContentAsset(
     record: LiteratureContentAssetRecord,
-  ): Promise<{ record: LiteratureContentAssetRecord; created: boolean }> {
-    return this.contentStore.upsertContentAsset(record);
+    options?: {
+      advanceRegistrationSeq?: boolean;
+      expectedGeneration?: { registrationSeq: string | null; checksum: string };
+    },
+  ): Promise<{ record: LiteratureContentAssetRecord; created: boolean; rejectedStaleGeneration?: boolean }> {
+    return this.contentStore.upsertContentAsset(record, options);
   }
 
   async listContentAssetsByLiteratureId(literatureId: string): Promise<LiteratureContentAssetRecord[]> {
     return this.contentStore.listContentAssetsByLiteratureId(literatureId);
+  }
+
+  async listContentAssetsByLiteratureIds(literatureIds: string[]): Promise<LiteratureContentAssetRecord[]> {
+    return this.contentStore.listContentAssetsByLiteratureIds(literatureIds);
   }
 
   async listContentAssetsByChecksum(checksum: string): Promise<LiteratureContentAssetRecord[]> {
@@ -214,8 +241,15 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
 
   async upsertFulltextExtractionBundle(
     bundle: LiteratureFulltextExtractionBundle,
+    options?: { expectedGeneration?: { registrationSeq: string | null; checksum: string } },
   ): Promise<LiteratureFulltextExtractionBundle> {
-    return this.contentStore.upsertFulltextExtractionBundle(bundle);
+    return this.contentStore.upsertFulltextExtractionBundle(bundle, options);
+  }
+
+  async commitCuratedKeyContentDossierIfRevisionMatches(
+    input: Parameters<LiteratureRepository['commitCuratedKeyContentDossierIfRevisionMatches']>[0],
+  ): ReturnType<LiteratureRepository['commitCuratedKeyContentDossierIfRevisionMatches']> {
+    return this.contentStore.commitCuratedKeyContentDossierIfRevisionMatches(input);
   }
 
   async findFulltextDocumentBySourceAssetId(sourceAssetId: string): Promise<LiteratureFulltextDocumentRecord | null> {
@@ -303,8 +337,13 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
 
   async upsertPipelineStageState(
     record: LiteraturePipelineStageStateRecord,
-  ): Promise<{ record: LiteraturePipelineStageStateRecord; created: boolean }> {
-    return this.pipelineStore.upsertPipelineStageState(record);
+    options?: UpsertPipelineStageStateOptions,
+  ): Promise<{
+    record: LiteraturePipelineStageStateRecord;
+    created: boolean;
+    rejectedStaleGeneration?: boolean;
+  }> {
+    return this.pipelineStore.upsertPipelineStageState(record, options);
   }
 
   async listPipelineStageStatesByLiteratureId(literatureId: string): Promise<LiteraturePipelineStageStateRecord[]> {
@@ -333,15 +372,19 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
     return this.pipelineStore.listPipelineArtifactsByLiteratureId(literatureId);
   }
 
-  async createEmbeddingVersion(record: LiteratureEmbeddingVersionRecord): Promise<LiteratureEmbeddingVersionRecord> {
-    return this.embeddingStore.createEmbeddingVersion(record);
+  async createEmbeddingVersion(
+    record: LiteratureEmbeddingVersionRecord,
+    options?: EmbeddingVersionGenerationFenceOptions,
+  ): Promise<LiteratureEmbeddingVersionRecord> {
+    return this.embeddingStore.createEmbeddingVersion(record, options);
   }
 
   async updateEmbeddingVersion(
     embeddingVersionId: string,
     patch: Partial<Omit<LiteratureEmbeddingVersionRecord, 'id' | 'literatureId' | 'versionNo' | 'createdAt'>>,
+    options?: EmbeddingVersionGenerationFenceOptions,
   ): Promise<LiteratureEmbeddingVersionRecord> {
-    return this.embeddingStore.updateEmbeddingVersion(embeddingVersionId, patch);
+    return this.embeddingStore.updateEmbeddingVersion(embeddingVersionId, patch, options);
   }
 
   async findEmbeddingVersionById(embeddingVersionId: string): Promise<LiteratureEmbeddingVersionRecord | null> {

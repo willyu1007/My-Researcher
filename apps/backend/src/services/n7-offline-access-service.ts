@@ -1,10 +1,16 @@
 import type { HumanConfirmationRecord } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-human-confirmation-contracts';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, open, readFile, realpath, rmdir, stat } from 'node:fs/promises';
+import os from 'node:os';
 import { basename, dirname, join, isAbsolute } from 'node:path';
 import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import { Ajv } from 'ajv';
 import { AppError } from '../errors/app-error.js';
+import {
+  normalizeCanonicalPath,
+  pathsOverlap,
+  registerN7ProtectedIdentity,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { stableStringify } from './literature-content-processing-utils.js';
 import { assertN7ConfirmationScoreLedger, readN7ConfirmationScoringPlan } from './n7-score-ledger.js';
 import { n7ManagedReceiptSnapshotSchema, type N7ReceiptSource, type N7ManagedObligationReceipt,
@@ -124,7 +130,61 @@ function reasonCode(error: unknown): string {
 
 /** All protected reads go through this owner. The journal must cover the partition from creation. */
 export class N7OfflineAccessService {
-  constructor(private readonly journal: string, private readonly authority: Authority) {}
+  constructor(
+    private readonly journal: string,
+    private readonly authority: Authority,
+    private readonly options?: { runtimeDir?: string },
+  ) {}
+
+  /**
+   * R26-P2-5: Keep temporary test journals isolated from the developer's configured live
+   * PAPER_ENGINEER_LOCAL_DATA_ROOT reservation lock unless explicitly opted in or matching the
+   * configured N7_MANAGED_ACCESS_JOURNAL.
+   */
+  private resolveRegistrationRuntimeDir(): string | undefined {
+    if (this.options?.runtimeDir) {
+      return this.options.runtimeDir;
+    }
+    if (process.env.BACKEND_TEST_PRESERVE_REAL_ENV === '1') {
+      return undefined;
+    }
+    const canonicalJournal = normalizeCanonicalPath(this.journal);
+    const configuredJournal = process.env.N7_MANAGED_ACCESS_JOURNAL?.trim()
+      ? normalizeCanonicalPath(process.env.N7_MANAGED_ACCESS_JOURNAL.trim())
+      : null;
+    if (configuredJournal && configuredJournal === canonicalJournal) {
+      return undefined;
+    }
+    const canonicalTmp = normalizeCanonicalPath(os.tmpdir());
+    if (process.env.NODE_ENV === 'test' || pathsOverlap(canonicalJournal, canonicalTmp)) {
+      return join(dirname(canonicalJournal), '.n7-runtime');
+    }
+    return undefined;
+  }
+
+  /**
+   * Reserves every configured N7 protocol target path and inode identity in the journal's
+   * sibling identity registry before any access occurs. Fails closed if registration fails.
+   */
+  async registerProtocolTargets(protocol: N7OfflineProtocol): Promise<void> {
+    const targetPaths = new Set<string>();
+    const actionBuckets = protocol.targets ?? {};
+    for (const entries of Object.values(actionBuckets)) {
+      if (!Array.isArray(entries)) continue;
+      for (const entry of entries) {
+        if (entry && typeof entry.path === 'string' && entry.path.trim().length > 0) {
+          targetPaths.add(entry.path.trim());
+        }
+      }
+    }
+    const runtimeDir = this.resolveRegistrationRuntimeDir();
+    for (const targetPath of targetPaths) {
+      await registerN7ProtectedIdentity(targetPath, {
+        journalPath: this.journal,
+        ...(runtimeDir ? { runtimeDir } : {}),
+      });
+    }
+  }
 
   async offlineMeasurement(protocol: N7OfflineProtocol, mode: ReviewMode) {
     const result = await this.reviewAction(protocol, 'offline_measurement', mode);
@@ -335,6 +395,10 @@ export class N7OfflineAccessService {
       if (review && (review.mode === 'preview'
         || reviewCategories(review).some((obligation) =>
           !(adopting && obligation === 'D3') && review.status.get(obligation)?.status !== 'accepted'))) return null;
+      // R16-P2-2: Register verified protocol target paths/inodes ONLY after authority resolution,
+      // source_hash, freeze, history/partition, and review gates pass — and strictly BEFORE
+      // appending release events or reading protected target bytes.
+      await this.registerProtocolTargets(protocol);
       const events = paths.map((target, index): Access => ({
         partition: protocol.partition_id, action, target, protocol: hash, at: now,
         content_pin: 'sha256' in targets[index]! ? (targets[index] as FilePin).sha256 : undefined,
@@ -405,6 +469,17 @@ export class N7OfflineAccessService {
       await file.sync();
     } finally {
       await file.close();
+    }
+    const runtimeDir = this.resolveRegistrationRuntimeDir();
+    const seenTargets = new Set<string>();
+    for (const event of events) {
+      if (event.target && !seenTargets.has(event.target)) {
+        seenTargets.add(event.target);
+        await registerN7ProtectedIdentity(event.target, {
+          journalPath: this.journal,
+          ...(runtimeDir ? { runtimeDir } : {}),
+        });
+      }
     }
   }
 }

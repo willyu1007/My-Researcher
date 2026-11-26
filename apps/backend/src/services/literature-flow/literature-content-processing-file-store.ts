@@ -1,6 +1,10 @@
-import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { LiteratureContentProcessingStorageRootsDTO } from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
+import {
+  N7ProtectedAccessError,
+  writeUnprotectedFileAtomically,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
+import { AppError } from '../../errors/app-error.js';
 import { sha256Text } from '../literature-content-processing-utils.js';
 import {
   resolveDefaultLiteratureContentProcessingRoot,
@@ -24,9 +28,20 @@ export class LiteratureContentProcessingFileStore {
   }): Promise<StoredContentArtifact> {
     const root = await this.resolveRoot(input.root);
     const directory = path.join(root, this.safePathSegment(input.literatureId));
-    await fs.mkdir(directory, { recursive: true });
     const filePath = path.join(directory, this.safePathSegment(input.fileName));
-    await fs.writeFile(filePath, input.text, 'utf8');
+    // R36-P1-1: Write literature content-processing artifacts exclusively through the shared
+    // N7-guarded atomic writer (holding path-reservations.lock and rejecting symlinks/N7 inodes).
+    try {
+      await writeUnprotectedFileAtomically(filePath, input.text, {
+        ...this.settingsService?.getGuardOptions?.(),
+        mode: 0o644,
+      });
+    } catch (error) {
+      if (error instanceof N7ProtectedAccessError) {
+        throw new AppError(403, 'N7_PROTECTED_PATH_ACCESS_DENIED', error.message, error.details);
+      }
+      throw error;
+    }
     return {
       path: filePath,
       checksum: sha256Text(input.text),

@@ -149,6 +149,8 @@ an exact managed-corpus/request identity, an immutable successor route, a linked
 and the same deterministic-gate then strict-Human authority boundary. That adoption is follow-up work,
 not an extension of T-150.
 
+> **T-158 Phase 3 reconciliation (2026-11-26)**: The historical T-150 Phase 3 outcomes above remain intact as historical record. Under T-158 Phase 3 (`dev-docs/active/paper-workspace-agent-uiux-redesign`), silent recovery of no-receipt requests is superseded by the dual-anchor claim/receipt contract (`TopicSelectionEvidenceConvergenceRetrievalClaim@v1` / `TopicSelectionEvidenceConvergenceRequestClaim@v1` -> `TopicSelectionEvidenceConvergenceRetrievalReceipt@v1`): (1) pre-upgrade legacy replays or interrupted `executing` requests with a persisted `SearchRun` but no claim/receipt now return `409 LEGACY_RETRIEVAL_RECEIPT_MISSING` (with `{ recheck_request_id, search_run_id }`) directing operators to the lineage-authorized read-only audit route `GET /paper-workspaces/:paperWorkspaceId/topic-selection/search-runs/audit` and privileged IPC `desktop:read-workspace-search-run-audit`; (2) post-upgrade interrupted executions with a persisted claim but no receipt fail closed with `409 RETRIEVAL_RECEIPT_INCOMPLETE`.
+
 ## Kickoff gate
 
 - Status: ready

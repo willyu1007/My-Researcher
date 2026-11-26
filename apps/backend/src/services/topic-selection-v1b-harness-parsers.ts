@@ -100,6 +100,7 @@ export function parseN4Payload(
     'intake_snapshot_ref',
     'n2_handoff_hash',
     'n3_handoff_hash',
+    'n5_loopback_feedback',
   ];
   if (!hasOnlyKeys(payload, allowedKeys)
     || !isFunctionalRefValue(payload.intake_snapshot_ref)
@@ -115,6 +116,37 @@ export function parseN4Payload(
       code: 'N4_FROZEN_PAYLOAD_INVALID',
       message: 'N4 requires frozen N1/N2/N3 authority refs and replay lineage hashes.',
     };
+  }
+  if (payload.n5_loopback_feedback !== undefined) {
+    const feedback = payload.n5_loopback_feedback;
+    const feedbackAllowedKeys = [
+      'prior_selection_decision_ref',
+      'prior_selection_decision_hash',
+      'prior_option_set_ref',
+      'prior_option_set_hash',
+      'loopback_reason_code',
+      'human_rationale',
+      'required_actions',
+    ];
+    if (
+      !isRecord(feedback)
+      || !hasOnlyKeys(feedback, feedbackAllowedKeys)
+      || !isFunctionalRefValue(feedback.prior_selection_decision_ref)
+      || !isHash(feedback.prior_selection_decision_hash)
+      || !isFunctionalRefValue(feedback.prior_option_set_ref)
+      || !isHash(feedback.prior_option_set_hash)
+      || typeof feedback.loopback_reason_code !== 'string'
+      || feedback.loopback_reason_code.trim().length === 0
+      || typeof feedback.human_rationale !== 'string'
+      || feedback.human_rationale.trim().length === 0
+      || (feedback.required_actions !== undefined && !isStringArray(feedback.required_actions))
+    ) {
+      return {
+        ok: false,
+        code: 'N4_N5_LOOPBACK_FEEDBACK_INVALID',
+        message: 'N4 n5_loopback_feedback must provide valid prior N5 decision/option-set refs, hashes, reason code, and rationale.',
+      };
+    }
   }
   return {
     ok: true,

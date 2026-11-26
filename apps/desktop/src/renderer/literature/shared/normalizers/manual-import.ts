@@ -17,11 +17,36 @@ import {
 } from './common';
 
 export function normalizeManualDedupDoi(value: string): string | null {
-  const normalized = value
-    .trim()
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  // R44-P2-5 & R45-P2-1: Strip query/fragment ONLY from doi.org / dx.doi.org resolver URLs
+  // before decoding, so bare DOI values preserve literal `?` / `#` characters verbatim.
+  if (/^https?:\/\/(?:dx\.)?doi\.org\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      let pathDoi = parsed.pathname.replace(/^\/+/, '').trim();
+      try {
+        pathDoi = decodeURIComponent(pathDoi);
+      } catch {
+        // Keep raw pathname if percent-encoding is malformed.
+      }
+      const normalizedFromUrl = pathDoi.replace(/^doi:\s*/i, '').trim().toLowerCase();
+      return normalizedFromUrl.length > 0 ? normalizedFromUrl : null;
+    } catch {
+      const fallback = trimmed
+        .toLowerCase()
+        .replace(/^https?:\/\/(?:dx\.)?doi\.org\//, '')
+        .replace(/[?#].*$/, '')
+        .replace(/^doi:\s*/, '')
+        .trim();
+      return fallback.length > 0 ? fallback : null;
+    }
+  }
+  const normalized = trimmed
     .toLowerCase()
-    .replace(/^https?:\/\/doi\.org\//, '')
-    .replace(/^doi:/, '')
+    .replace(/^doi:\s*/, '')
     .trim();
   return normalized.length > 0 ? normalized : null;
 }
@@ -30,8 +55,10 @@ export function normalizeManualDedupArxivId(value: string): string | null {
   const normalized = value
     .trim()
     .toLowerCase()
-    .replace(/^https?:\/\/arxiv\.org\/abs\//, '')
-    .replace(/^arxiv:/, '')
+    .replace(/^https?:\/\/arxiv\.org\/(?:abs|pdf)\//, '')
+    .replace(/[?#].*$/, '')
+    .replace(/^arxiv:\s*/, '')
+    .replace(/\.pdf$/, '')
     .trim()
     .replace(/v\d+$/, '');
   return normalized.length > 0 ? normalized : null;
@@ -46,9 +73,12 @@ export function normalizeManualDedupToken(value: string): string {
     .trim();
 }
 
-export function parseManualDedupAuthors(value: string): string[] {
+export function parseManualDedupAuthors(value: string, preferSemicolon = false): string[] {
+  const delimiter = preferSemicolon || /[;；\n]/.test(value)
+    ? /\s+and\s+|[;；\n]+/i
+    : /\s+and\s+|,|;/i;
   return value
-    .split(/\s+and\s+|,|;/i)
+    .split(delimiter)
     .map((author) => normalizeManualDedupToken(author))
     .filter((author) => author.length > 0)
     .sort();
@@ -71,7 +101,13 @@ export function buildManualDraftRowDedupKey(row: ManualDraftRow): string | null 
   }
 
   const normalizedTitle = normalizeManualDedupToken(row.title);
-  const normalizedAuthors = parseManualDedupAuthors(row.authors_text);
+  const normalizedAuthors =
+    row.preserved_authors && row.preserved_authors.length > 0
+      ? row.preserved_authors
+          .map((author) => normalizeManualDedupToken(author))
+          .filter((author) => author.length > 0)
+          .sort()
+      : parseManualDedupAuthors(row.authors_text, Boolean(row.authors_use_semicolon));
   if (!normalizedTitle || normalizedAuthors.length === 0) {
     return null;
   }

@@ -1,4 +1,5 @@
 import type {
+  EmbeddingVersionGenerationFenceOptions,
   LiteratureAbstractProfileRecord,
   LiteratureCitationProfileRecord,
   LiteratureClusterEvidenceRecord,
@@ -36,13 +37,22 @@ import type {
   LiteraturePipelineStateRecord,
   LiteratureQualityAssessmentRecord,
   LiteratureRecord,
+  ListLiteraturesPageQuery,
+  ListLiteraturesPageResult,
   LiteratureSourceRuntimeStateRecord,
   LiteratureSourceRecord,
   LiteratureFulltextAnchorRecord,
   ListLiteratureClustersFilter,
   PaperLiteratureLinkRecord,
   TopicLiteratureScopeRecord,
+  UpsertFulltextExtractionBundleOptions,
+  UpsertPipelineStageStateOptions,
 } from './literature-repository.js';
+import {
+  computeFulltextPublicationRevision,
+  fulltextDocumentMatchesAuthoritativeAsset,
+  selectAuthoritativeRawFulltextAssetFromList,
+} from '../services/literature-flow/literature-flow-artifact-runtime.js';
 
 export class InMemoryLiteratureRepository implements LiteratureRepository {
   private readonly literatures = new Map<string, LiteratureRecord>();
@@ -139,7 +149,35 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
   }
 
   async listLiteratures(): Promise<LiteratureRecord[]> {
-    return [...this.literatures.values()].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    return [...this.literatures.values()].sort((left, right) => {
+      const updatedCmp = right.updatedAt.localeCompare(left.updatedAt);
+      if (updatedCmp !== 0) return updatedCmp;
+      return left.id.localeCompare(right.id);
+    });
+  }
+
+  async listLiteraturesPage(query: ListLiteraturesPageQuery): Promise<ListLiteraturesPageResult> {
+    const trimmedQuery = query.q?.trim().toLowerCase() ?? '';
+    const all = [...this.literatures.values()];
+    const matched = trimmedQuery
+      ? all.filter((lit) => (
+          lit.title.toLowerCase().includes(trimmedQuery)
+          || lit.authors.some((author) => author.toLowerCase().includes(trimmedQuery))
+          || (lit.doiNormalized?.toLowerCase().includes(trimmedQuery) ?? false)
+          || (lit.arxivId?.toLowerCase().includes(trimmedQuery) ?? false)
+        ))
+      : all;
+    matched.sort((left, right) => {
+      const updatedCmp = right.updatedAt.localeCompare(left.updatedAt);
+      if (updatedCmp !== 0) return updatedCmp;
+      return left.id.localeCompare(right.id);
+    });
+    const limit = Math.max(query.limit, 1);
+    const offset = Math.max(query.offset, 0);
+    return {
+      items: matched.slice(offset, offset + limit),
+      totalCount: matched.length,
+    };
   }
 
   async findLiteratureByDoi(doiNormalized: string): Promise<LiteratureRecord | null> {
@@ -155,6 +193,18 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
   async findLiteratureByTitleAuthorsYearHash(hash: string): Promise<LiteratureRecord | null> {
     const id = this.titleAuthorsYearIndex.get(hash);
     return id ? (this.literatures.get(id) ?? null) : null;
+  }
+
+  async findLiteratureBySource(
+    provider: LiteratureSourceRecord['provider'],
+    sourceItemId: string,
+  ): Promise<LiteratureRecord | null> {
+    const existingSourceId = this.sourceByProviderItem.get(`${provider}::${sourceItemId}`);
+    if (!existingSourceId) {
+      return null;
+    }
+    const source = this.literatureSources.get(existingSourceId);
+    return source ? (this.literatures.get(source.literatureId) ?? null) : null;
   }
 
   async listLiteraturesByIds(literatureIds: string[]): Promise<LiteratureRecord[]> {
@@ -208,7 +258,25 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
     return ids
       .map((id) => this.literatureSources.get(id))
       .filter((row): row is LiteratureSourceRecord => row !== undefined)
-      .sort((a, b) => a.fetchedAt.localeCompare(b.fetchedAt));
+      .sort((a, b) => a.fetchedAt.localeCompare(b.fetchedAt) || a.id.localeCompare(b.id));
+  }
+
+  async listSourcesByLiteratureIds(literatureIds: string[]): Promise<LiteratureSourceRecord[]> {
+    const uniqueIds = [...new Set(literatureIds.filter((id) => id.trim().length > 0))];
+    if (uniqueIds.length === 0) {
+      return [];
+    }
+    const results: LiteratureSourceRecord[] = [];
+    for (const literatureId of uniqueIds) {
+      const ids = this.sourceIdsByLiterature.get(literatureId) ?? [];
+      for (const id of ids) {
+        const row = this.literatureSources.get(id);
+        if (row) {
+          results.push(row);
+        }
+      }
+    }
+    return results.sort((a, b) => a.fetchedAt.localeCompare(b.fetchedAt) || a.id.localeCompare(b.id));
   }
 
   async upsertQualityAssessment(
@@ -273,30 +341,84 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
     return this.abstractProfilesByLiterature.get(literatureId) ?? null;
   }
 
+  private nextContentAssetRegistrationSeq = 1n;
+
   async upsertContentAsset(
     record: LiteratureContentAssetRecord,
-  ): Promise<{ record: LiteratureContentAssetRecord; created: boolean }> {
+    options?: {
+      advanceRegistrationSeq?: boolean;
+      expectedGeneration?: { registrationSeq: string | null; checksum: string };
+    },
+  ): Promise<{ record: LiteratureContentAssetRecord; created: boolean; rejectedStaleGeneration?: boolean }> {
     const key = this.contentAssetPathKey(record.literatureId, record.localPath);
     const existingId = this.contentAssetByLiteraturePath.get(key);
+    if (options?.expectedGeneration) {
+      const existing = existingId ? this.contentAssets.get(existingId) : undefined;
+      const assets = await this.listContentAssetsByLiteratureId(record.literatureId);
+      const live = selectAuthoritativeRawFulltextAssetFromList(assets);
+      if (
+        !existing
+        || !live.ok
+        || live.asset.id !== existing.id
+        || (existing.registrationSeq ?? null) !== options.expectedGeneration.registrationSeq
+        || existing.checksum !== options.expectedGeneration.checksum
+      ) {
+        return {
+          record: existing ?? record,
+          created: false,
+          rejectedStaleGeneration: true,
+        };
+      }
+      const next: LiteratureContentAssetRecord = {
+        ...existing,
+        status: record.status,
+        updatedAt: record.updatedAt,
+      };
+      this.contentAssets.set(existing.id, next);
+      return { record: next, created: false };
+    }
     if (existingId) {
       const existing = this.contentAssets.get(existingId);
       if (!existing) {
         throw new Error(`Content asset ${existingId} not found.`);
       }
+      const shouldAdvanceSeq =
+        options?.advanceRegistrationSeq === true
+        || (
+          record.status === 'registered'
+          && (
+            record.checksum !== existing.checksum
+            || record.byteSize !== existing.byteSize
+            || record.sourceKind !== existing.sourceKind
+            || !existing.registrationSeq
+          )
+        );
+      const registrationSeq = shouldAdvanceSeq
+        ? (this.nextContentAssetRegistrationSeq++).toString()
+        : (existing.registrationSeq ?? null);
       const next: LiteratureContentAssetRecord = {
         ...record,
         id: existing.id,
+        registrationSeq,
         createdAt: existing.createdAt,
       };
       this.contentAssets.set(existing.id, next);
       return { record: next, created: false };
     }
 
-    this.contentAssets.set(record.id, record);
-    this.contentAssetByLiteraturePath.set(key, record.id);
-    const ids = this.contentAssetIdsByLiterature.get(record.literatureId) ?? [];
-    this.contentAssetIdsByLiterature.set(record.literatureId, [...ids, record.id]);
-    return { record, created: true };
+    const registrationSeq =
+      record.registrationSeq !== undefined
+        ? record.registrationSeq
+        : (this.nextContentAssetRegistrationSeq++).toString();
+    const createdRecord: LiteratureContentAssetRecord = {
+      ...record,
+      registrationSeq,
+    };
+    this.contentAssets.set(createdRecord.id, createdRecord);
+    this.contentAssetByLiteraturePath.set(key, createdRecord.id);
+    const ids = this.contentAssetIdsByLiterature.get(createdRecord.literatureId) ?? [];
+    this.contentAssetIdsByLiterature.set(createdRecord.literatureId, [...ids, createdRecord.id]);
+    return { record: createdRecord, created: true };
   }
 
   async listContentAssetsByLiteratureId(literatureId: string): Promise<LiteratureContentAssetRecord[]> {
@@ -304,7 +426,49 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
     return ids
       .map((id) => this.contentAssets.get(id))
       .filter((record): record is LiteratureContentAssetRecord => record !== undefined)
-      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+      .sort((left, right) => {
+        const leftSeq = left.registrationSeq != null ? BigInt(left.registrationSeq) : null;
+        const rightSeq = right.registrationSeq != null ? BigInt(right.registrationSeq) : null;
+        if (leftSeq !== null && rightSeq !== null && leftSeq !== rightSeq) {
+          return rightSeq > leftSeq ? 1 : -1;
+        }
+        if (leftSeq !== null && rightSeq === null) return -1;
+        if (leftSeq === null && rightSeq !== null) return 1;
+        if (left.createdAt !== right.createdAt) {
+          return right.createdAt.localeCompare(left.createdAt);
+        }
+        return right.id.localeCompare(left.id);
+      });
+  }
+
+  async listContentAssetsByLiteratureIds(literatureIds: string[]): Promise<LiteratureContentAssetRecord[]> {
+    const uniqueIds = [...new Set(literatureIds.filter((id) => id.trim().length > 0))];
+    if (uniqueIds.length === 0) {
+      return [];
+    }
+    const results: LiteratureContentAssetRecord[] = [];
+    for (const literatureId of uniqueIds) {
+      const ids = this.contentAssetIdsByLiterature.get(literatureId) ?? [];
+      for (const id of ids) {
+        const record = this.contentAssets.get(id);
+        if (record) {
+          results.push(record);
+        }
+      }
+    }
+    return results.sort((left, right) => {
+      const leftSeq = left.registrationSeq != null ? BigInt(left.registrationSeq) : null;
+      const rightSeq = right.registrationSeq != null ? BigInt(right.registrationSeq) : null;
+      if (leftSeq !== null && rightSeq !== null && leftSeq !== rightSeq) {
+        return rightSeq > leftSeq ? 1 : -1;
+      }
+      if (leftSeq !== null && rightSeq === null) return -1;
+      if (leftSeq === null && rightSeq !== null) return 1;
+      if (left.createdAt !== right.createdAt) {
+        return right.createdAt.localeCompare(left.createdAt);
+      }
+      return right.id.localeCompare(left.id);
+    });
   }
 
   async listContentAssetsByChecksum(checksum: string): Promise<LiteratureContentAssetRecord[]> {
@@ -476,7 +640,20 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
 
   async upsertFulltextExtractionBundle(
     bundle: LiteratureFulltextExtractionBundle,
+    options?: UpsertFulltextExtractionBundleOptions,
   ): Promise<LiteratureFulltextExtractionBundle> {
+    if (options?.expectedGeneration) {
+      const assets = await this.listContentAssetsByLiteratureId(bundle.document.literatureId);
+      const live = selectAuthoritativeRawFulltextAssetFromList(assets);
+      if (
+        !live.ok
+        || live.asset.id !== bundle.document.sourceAssetId
+        || (live.asset.registrationSeq ?? null) !== options.expectedGeneration.registrationSeq
+        || live.asset.checksum !== options.expectedGeneration.checksum
+      ) {
+        throw new Error('STALE_CONTENT_ASSET_GENERATION');
+      }
+    }
     const existingId = this.fulltextDocumentBySourceAsset.get(bundle.document.sourceAssetId);
     const document = existingId
       ? {
@@ -499,7 +676,190 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
     this.fulltextSectionsByDocument.set(document.id, sections);
     this.fulltextParagraphsByDocument.set(document.id, paragraphs);
     this.fulltextAnchorsByDocument.set(document.id, anchors);
+
+    if (options?.markSourceAssetReadyAt) {
+      const existingAsset = this.contentAssets.get(bundle.document.sourceAssetId);
+      if (existingAsset) {
+        this.contentAssets.set(existingAsset.id, {
+          ...existingAsset,
+          status: 'ready',
+          updatedAt: options.markSourceAssetReadyAt,
+        });
+      }
+    }
+    if (options?.preprocessedArtifact) {
+      await this.upsertPipelineArtifact(options.preprocessedArtifact);
+    }
+    if (options?.stageState) {
+      await this.upsertPipelineStageState(options.stageState);
+    }
     return { document, sections, paragraphs, anchors };
+  }
+
+  async commitCuratedKeyContentDossierIfRevisionMatches(input: {
+    literatureId: string;
+    expectedPublicationRevision: string;
+    artifactId: string;
+    payload: Record<string, unknown>;
+    checksum: string;
+    stageStateId: string;
+    stageDetail: Record<string, unknown>;
+    downstreamStale: {
+      stages: LiteraturePipelineStageStateRecord['stageCode'][];
+      reasonCode: string;
+      reasonMessage: string;
+    };
+    displayDigestToFill?: string | null;
+    now: string;
+  }): Promise<
+    | {
+        committed: true;
+        artifact: LiteraturePipelineArtifactRecord;
+        changedChecksum: boolean;
+      }
+    | {
+        committed: false;
+        reason?: 'REVISION_MISMATCH' | 'KEY_CONTENT_RUN_IN_PROGRESS';
+        activePublicationRevision: string | null;
+        activeRunId?: string | null;
+      }
+  > {
+    // Synchronous read-verify-commit with zero awaits between verification and writes.
+    const stageKeys = this.pipelineStageIdsByLiterature.get(input.literatureId) ?? [];
+    const stages = stageKeys
+      .map((k) => this.pipelineStageStates.get(k))
+      .filter((s): s is LiteraturePipelineStageStateRecord => s !== undefined);
+    const abstractStatus = stages.find((s) => s.stageCode === 'ABSTRACT_READY')?.status ?? 'NOT_STARTED';
+    const fulltextStatus = stages.find((s) => s.stageCode === 'FULLTEXT_PREPROCESSED')?.status ?? 'NOT_STARTED';
+    const existingKeyContentStage = stages.find((s) => s.stageCode === 'KEY_CONTENT_READY');
+    // R48-P2-1: Refuse to overwrite KEY_CONTENT_DOSSIER while an extraction run owns KEY_CONTENT_READY.
+    if (
+      existingKeyContentStage
+      && (existingKeyContentStage.status === 'PENDING' || existingKeyContentStage.status === 'RUNNING')
+    ) {
+      return {
+        committed: false,
+        reason: 'KEY_CONTENT_RUN_IN_PROGRESS',
+        activePublicationRevision: null,
+        activeRunId: existingKeyContentStage.lastRunId ?? null,
+      };
+    }
+
+    const assetIds = this.contentAssetIdsByLiterature.get(input.literatureId) ?? [];
+    const assets = assetIds
+      .map((id) => this.contentAssets.get(id))
+      .filter((a): a is LiteratureContentAssetRecord => a !== undefined);
+    const selected = selectAuthoritativeRawFulltextAssetFromList(assets);
+    if (!selected.ok || abstractStatus !== 'SUCCEEDED' || fulltextStatus !== 'SUCCEEDED') {
+      return { committed: false, activePublicationRevision: null };
+    }
+
+    const docIds = this.fulltextDocumentIdsByLiterature.get(input.literatureId) ?? [];
+    const matchedDoc = docIds
+      .map((id) => this.fulltextDocuments.get(id))
+      .filter((d): d is LiteratureFulltextDocumentRecord => d !== undefined)
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+      .find(
+        (doc) =>
+          doc.status === 'READY'
+          && fulltextDocumentMatchesAuthoritativeAsset(doc, selected.asset),
+      );
+    if (!matchedDoc) {
+      return { committed: false, activePublicationRevision: null };
+    }
+    const activePublicationRevision = computeFulltextPublicationRevision({
+      document: matchedDoc,
+      sections: this.fulltextSectionsByDocument.get(matchedDoc.id) ?? [],
+      paragraphs: this.fulltextParagraphsByDocument.get(matchedDoc.id) ?? [],
+      anchors: this.fulltextAnchorsByDocument.get(matchedDoc.id) ?? [],
+    });
+    if (activePublicationRevision !== input.expectedPublicationRevision) {
+      return { committed: false, activePublicationRevision };
+    }
+
+    const artKey = this.pipelineArtifactKey(input.literatureId, 'KEY_CONTENT_READY', 'KEY_CONTENT_DOSSIER');
+    const existingArt = this.pipelineArtifacts.get(artKey);
+    const savedArt: LiteraturePipelineArtifactRecord = existingArt
+      ? {
+          ...existingArt,
+          payload: input.payload,
+          payloadPath: null,
+          checksum: input.checksum,
+          updatedAt: input.now,
+        }
+      : {
+          id: input.artifactId,
+          literatureId: input.literatureId,
+          stageCode: 'KEY_CONTENT_READY',
+          artifactType: 'KEY_CONTENT_DOSSIER',
+          payload: input.payload,
+          payloadPath: null,
+          checksum: input.checksum,
+          createdAt: input.now,
+          updatedAt: input.now,
+        };
+    this.pipelineArtifacts.set(artKey, savedArt);
+    if (!existingArt) {
+      const existingArtKeys = this.pipelineArtifactIdsByLiterature.get(input.literatureId) ?? [];
+      this.pipelineArtifactIdsByLiterature.set(input.literatureId, [...existingArtKeys, artKey]);
+    }
+
+    const kcStageKey = this.pipelineStageKey(input.literatureId, 'KEY_CONTENT_READY');
+    const existingKcStage = this.pipelineStageStates.get(kcStageKey);
+    const nextKcStage: LiteraturePipelineStageStateRecord = {
+      id: existingKcStage?.id ?? input.stageStateId,
+      literatureId: input.literatureId,
+      stageCode: 'KEY_CONTENT_READY',
+      status: 'SUCCEEDED',
+      lastRunId: null,
+      detail: {
+        ...input.stageDetail,
+        artifact_id: savedArt.id,
+      },
+      updatedAt: input.now,
+    };
+    this.pipelineStageStates.set(kcStageKey, nextKcStage);
+    if (!existingKcStage) {
+      this.pipelineStageIdsByLiterature.set(input.literatureId, [...stageKeys, kcStageKey]);
+    }
+
+    const changedChecksum = existingArt?.checksum !== input.checksum;
+    if (changedChecksum) {
+      for (const downstreamCode of input.downstreamStale.stages) {
+        const dsKey = this.pipelineStageKey(input.literatureId, downstreamCode);
+        const dsStage = this.pipelineStageStates.get(dsKey);
+        if (dsStage && (dsStage.status === 'SUCCEEDED' || dsStage.status === 'STALE')) {
+          this.pipelineStageStates.set(dsKey, {
+            ...dsStage,
+            status: 'STALE',
+            detail: {
+              ...dsStage.detail,
+              reason_code: input.downstreamStale.reasonCode,
+              reason_message: input.downstreamStale.reasonMessage,
+            },
+            updatedAt: input.now,
+          });
+        }
+      }
+    }
+
+    const trimmedDigest = (input.displayDigestToFill ?? '').trim();
+    if (trimmedDigest) {
+      const lit = this.literatures.get(input.literatureId);
+      if (lit && !(lit.keyContentDigest ?? '').trim()) {
+        this.literatures.set(input.literatureId, {
+          ...lit,
+          keyContentDigest: trimmedDigest,
+          updatedAt: input.now,
+        });
+      }
+    }
+
+    return {
+      committed: true,
+      artifact: savedArt,
+      changedChecksum,
+    };
   }
 
   async findFulltextDocumentBySourceAssetId(sourceAssetId: string): Promise<LiteratureFulltextDocumentRecord | null> {
@@ -695,25 +1055,66 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
 
   async upsertPipelineStageState(
     record: LiteraturePipelineStageStateRecord,
-  ): Promise<{ record: LiteraturePipelineStageStateRecord; created: boolean }> {
-    const key = this.pipelineStageKey(record.literatureId, record.stageCode);
+    options?: UpsertPipelineStageStateOptions,
+  ): Promise<{
+    record: LiteraturePipelineStageStateRecord;
+    created: boolean;
+    rejectedStaleGeneration?: boolean;
+  }> {
+    let effectiveRecord = record;
+    let rejectedStaleGeneration = false;
+    const expectedGen = options?.expectedContentAssetGeneration;
+    if (expectedGen && record.status === 'SUCCEEDED') {
+      const assets = await this.listContentAssetsByLiteratureId(record.literatureId);
+      const live = selectAuthoritativeRawFulltextAssetFromList(assets);
+      const matchesLive =
+        live.ok
+        && live.asset.id === expectedGen.assetId
+        && (live.asset.registrationSeq ?? null) === expectedGen.registrationSeq
+        && live.asset.checksum === expectedGen.checksum;
+      if (!matchesLive) {
+        rejectedStaleGeneration = true;
+        effectiveRecord = {
+          ...record,
+          status: 'BLOCKED',
+          detail: {
+            stage_code: record.stageCode,
+            reason_code: 'FULLTEXT_SOURCE_SUPERSEDED',
+            reason_message:
+              'A newer raw fulltext asset was registered before stage completion; rerun FULLTEXT_PREPROCESSED for the active PDF.',
+            superseded_asset_id: expectedGen.assetId,
+            active_asset_id: live.ok ? live.asset.id : null,
+          },
+        };
+      }
+    }
+
+    const key = this.pipelineStageKey(effectiveRecord.literatureId, effectiveRecord.stageCode);
     const existing = this.pipelineStageStates.get(key);
     if (existing) {
       const next: LiteraturePipelineStageStateRecord = {
         ...existing,
-        status: record.status,
-        lastRunId: record.lastRunId,
-        detail: record.detail,
-        updatedAt: record.updatedAt,
+        status: effectiveRecord.status,
+        lastRunId: effectiveRecord.lastRunId,
+        detail: effectiveRecord.detail,
+        updatedAt: effectiveRecord.updatedAt,
       };
       this.pipelineStageStates.set(key, next);
-      return { record: next, created: false };
+      return {
+        record: next,
+        created: false,
+        ...(rejectedStaleGeneration ? { rejectedStaleGeneration: true } : {}),
+      };
     }
 
-    this.pipelineStageStates.set(key, record);
-    const ids = this.pipelineStageIdsByLiterature.get(record.literatureId) ?? [];
-    this.pipelineStageIdsByLiterature.set(record.literatureId, [...ids, key]);
-    return { record, created: true };
+    this.pipelineStageStates.set(key, effectiveRecord);
+    const ids = this.pipelineStageIdsByLiterature.get(effectiveRecord.literatureId) ?? [];
+    this.pipelineStageIdsByLiterature.set(effectiveRecord.literatureId, [...ids, key]);
+    return {
+      record: effectiveRecord,
+      created: true,
+      ...(rejectedStaleGeneration ? { rejectedStaleGeneration: true } : {}),
+    };
   }
 
   async listPipelineStageStatesByLiteratureId(literatureId: string): Promise<LiteraturePipelineStageStateRecord[]> {
@@ -774,27 +1175,67 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
       .sort((left, right) => left.updatedAt.localeCompare(right.updatedAt));
   }
 
-  async createEmbeddingVersion(record: LiteratureEmbeddingVersionRecord): Promise<LiteratureEmbeddingVersionRecord> {
-    this.embeddingVersions.set(record.id, record);
+  async createEmbeddingVersion(
+    record: LiteratureEmbeddingVersionRecord,
+    options?: EmbeddingVersionGenerationFenceOptions,
+  ): Promise<LiteratureEmbeddingVersionRecord> {
+    const expectedGen = options?.expectedContentAssetGeneration;
+    if (expectedGen) {
+      const assets = await this.listContentAssetsByLiteratureId(record.literatureId);
+      const live = selectAuthoritativeRawFulltextAssetFromList(assets);
+      if (
+        !live.ok
+        || live.asset.id !== expectedGen.assetId
+        || (live.asset.registrationSeq ?? null) !== expectedGen.registrationSeq
+        || live.asset.checksum !== expectedGen.checksum
+      ) {
+        throw new Error('STALE_CONTENT_ASSET_GENERATION');
+      }
+    }
+    this.embeddingVersions.set(record.id, { ...record });
     const ids = this.embeddingVersionIdsByLiterature.get(record.literatureId) ?? [];
-    this.embeddingVersionIdsByLiterature.set(record.literatureId, [...ids, record.id]);
-    return record;
+    this.embeddingVersionIdsByLiterature.set(record.literatureId, [...ids.filter((id) => id !== record.id), record.id]);
+    return { ...record };
   }
 
   async updateEmbeddingVersion(
     embeddingVersionId: string,
     patch: Partial<Omit<LiteratureEmbeddingVersionRecord, 'id' | 'literatureId' | 'versionNo' | 'createdAt'>>,
+    options?: EmbeddingVersionGenerationFenceOptions,
   ): Promise<LiteratureEmbeddingVersionRecord> {
     const existing = this.embeddingVersions.get(embeddingVersionId);
     if (!existing) {
       throw new Error(`Embedding version ${embeddingVersionId} not found.`);
     }
-    const next = {
+    const expectedGen = options?.expectedContentAssetGeneration;
+    if (expectedGen) {
+      const assets = await this.listContentAssetsByLiteratureId(existing.literatureId);
+      const live = selectAuthoritativeRawFulltextAssetFromList(assets);
+      if (
+        !live.ok
+        || live.asset.id !== expectedGen.assetId
+        || (live.asset.registrationSeq ?? null) !== expectedGen.registrationSeq
+        || live.asset.checksum !== expectedGen.checksum
+      ) {
+        throw new Error('STALE_CONTENT_ASSET_GENERATION');
+      }
+    }
+    const next: LiteratureEmbeddingVersionRecord = {
       ...existing,
       ...patch,
     };
     this.embeddingVersions.set(embeddingVersionId, next);
-    return next;
+    if (options?.activateOnLiterature) {
+      const lit = this.literatures.get(existing.literatureId);
+      if (lit) {
+        this.literatures.set(existing.literatureId, {
+          ...lit,
+          activeEmbeddingVersionId: next.id,
+          updatedAt: patch.updatedAt ?? next.updatedAt,
+        });
+      }
+    }
+    return { ...next };
   }
 
   async findEmbeddingVersionById(embeddingVersionId: string): Promise<LiteratureEmbeddingVersionRecord | null> {

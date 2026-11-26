@@ -172,6 +172,8 @@ export type LiteratureEmbeddingVersionRecord = {
   chunkArtifactChecksum: string | null;
   embeddingArtifactChecksum: string | null;
   indexArtifactChecksum: string | null;
+  indexPublicationRevisionId?: string | null;
+  lineageJson?: Record<string, unknown> | null;
   indexedAt: string | null;
   activatedAt: string | null;
   createdAt: string;
@@ -422,6 +424,8 @@ export type LiteratureAbstractProfileRecord = {
   abstractSource: string | null;
   sourceRef: Record<string, unknown>;
   checksum: string | null;
+  inputFingerprint?: string | null;
+  contentChangedAt?: string | null;
   language: string | null;
   confidence: number;
   reasonCodes: string[];
@@ -442,6 +446,7 @@ export type LiteratureContentAssetRecord = {
   rightsClass: RightsClass;
   status: LiteratureContentAssetStatus;
   metadata: Record<string, unknown>;
+  registrationSeq?: string | null;
   createdAt: string;
   updatedAt: string;
 };
@@ -564,6 +569,31 @@ export type LiteratureFulltextAnchorRecord = {
   updatedAt: string;
 };
 
+export type LiteratureContentAssetExpectedGeneration = {
+  registrationSeq: string | null;
+  checksum: string;
+};
+
+export type UpsertContentAssetOptions = {
+  advanceRegistrationSeq?: boolean;
+  expectedGeneration?: LiteratureContentAssetExpectedGeneration;
+};
+
+export type UpsertPipelineStageStateOptions = {
+  expectedContentAssetGeneration?: {
+    assetId: string;
+    registrationSeq: string | null;
+    checksum: string;
+  };
+};
+
+export type UpsertFulltextExtractionBundleOptions = {
+  expectedGeneration?: LiteratureContentAssetExpectedGeneration;
+  markSourceAssetReadyAt?: string;
+  preprocessedArtifact?: LiteraturePipelineArtifactRecord;
+  stageState?: LiteraturePipelineStageStateRecord;
+};
+
 export type LiteratureFulltextExtractionBundle = {
   document: LiteratureFulltextDocumentRecord;
   sections: LiteratureFulltextSectionRecord[];
@@ -596,6 +626,26 @@ export type PaperLiteratureLinkRecord = {
   updatedAt: string;
 };
 
+export type ListLiteraturesPageQuery = {
+  q?: string;
+  limit: number;
+  offset: number;
+};
+
+export type ListLiteraturesPageResult = {
+  items: LiteratureRecord[];
+  totalCount: number;
+};
+
+export type EmbeddingVersionGenerationFenceOptions = {
+  expectedContentAssetGeneration?: {
+    assetId: string;
+    registrationSeq: string | null;
+    checksum: string;
+  };
+  activateOnLiterature?: boolean;
+};
+
 export interface LiteratureRepository {
   countLiteratures(): Promise<number>;
   countLiteratureSources(): Promise<number>;
@@ -607,15 +657,21 @@ export interface LiteratureRepository {
   updateLiterature(record: LiteratureRecord): Promise<LiteratureRecord>;
   findLiteratureById(literatureId: string): Promise<LiteratureRecord | null>;
   listLiteratures(): Promise<LiteratureRecord[]>;
+  listLiteraturesPage(query: ListLiteraturesPageQuery): Promise<ListLiteraturesPageResult>;
   findLiteratureByDoi(doiNormalized: string): Promise<LiteratureRecord | null>;
   findLiteratureByArxivId(arxivId: string): Promise<LiteratureRecord | null>;
   findLiteratureByTitleAuthorsYearHash(hash: string): Promise<LiteratureRecord | null>;
+  findLiteratureBySource(
+    provider: LiteratureProvider,
+    sourceItemId: string,
+  ): Promise<LiteratureRecord | null>;
   listLiteraturesByIds(literatureIds: string[]): Promise<LiteratureRecord[]>;
 
   upsertLiteratureSource(
     record: LiteratureSourceRecord,
   ): Promise<{ record: LiteratureSourceRecord; created: boolean }>;
   listSourcesByLiteratureId(literatureId: string): Promise<LiteratureSourceRecord[]>;
+  listSourcesByLiteratureIds(literatureIds: string[]): Promise<LiteratureSourceRecord[]>;
 
   upsertQualityAssessment(
     record: LiteratureQualityAssessmentRecord,
@@ -635,8 +691,10 @@ export interface LiteratureRepository {
 
   upsertContentAsset(
     record: LiteratureContentAssetRecord,
-  ): Promise<{ record: LiteratureContentAssetRecord; created: boolean }>;
+    options?: UpsertContentAssetOptions,
+  ): Promise<{ record: LiteratureContentAssetRecord; created: boolean; rejectedStaleGeneration?: boolean }>;
   listContentAssetsByLiteratureId(literatureId: string): Promise<LiteratureContentAssetRecord[]>;
+  listContentAssetsByLiteratureIds(literatureIds: string[]): Promise<LiteratureContentAssetRecord[]>;
   listContentAssetsByChecksum(checksum: string): Promise<LiteratureContentAssetRecord[]>;
   findContentAssetById(assetId: string): Promise<LiteratureContentAssetRecord | null>;
 
@@ -657,7 +715,38 @@ export interface LiteratureRepository {
     patch: Partial<Omit<LiteratureClusterMemberRecord, 'id' | 'clusterId' | 'literatureId' | 'createdAt'>>,
   ): Promise<LiteratureClusterMemberRecord>;
 
-  upsertFulltextExtractionBundle(bundle: LiteratureFulltextExtractionBundle): Promise<LiteratureFulltextExtractionBundle>;
+  upsertFulltextExtractionBundle(
+    bundle: LiteratureFulltextExtractionBundle,
+    options?: UpsertFulltextExtractionBundleOptions,
+  ): Promise<LiteratureFulltextExtractionBundle>;
+  commitCuratedKeyContentDossierIfRevisionMatches(input: {
+    literatureId: string;
+    expectedPublicationRevision: string;
+    artifactId: string;
+    payload: Record<string, unknown>;
+    checksum: string;
+    stageStateId: string;
+    stageDetail: Record<string, unknown>;
+    downstreamStale: {
+      stages: LiteraturePipelineStageStateRecord['stageCode'][];
+      reasonCode: string;
+      reasonMessage: string;
+    };
+    displayDigestToFill?: string | null;
+    now: string;
+  }): Promise<
+    | {
+        committed: true;
+        artifact: LiteraturePipelineArtifactRecord;
+        changedChecksum: boolean;
+      }
+    | {
+        committed: false;
+        reason?: 'REVISION_MISMATCH' | 'KEY_CONTENT_RUN_IN_PROGRESS';
+        activePublicationRevision: string | null;
+        activeRunId?: string | null;
+      }
+  >;
   findFulltextDocumentBySourceAssetId(sourceAssetId: string): Promise<LiteratureFulltextDocumentRecord | null>;
   listFulltextDocumentsByLiteratureId(literatureId: string): Promise<LiteratureFulltextDocumentRecord[]>;
   listFulltextSectionsByDocumentId(documentId: string): Promise<LiteratureFulltextSectionRecord[]>;
@@ -699,7 +788,12 @@ export interface LiteratureRepository {
 
   upsertPipelineStageState(
     record: LiteraturePipelineStageStateRecord,
-  ): Promise<{ record: LiteraturePipelineStageStateRecord; created: boolean }>;
+    options?: UpsertPipelineStageStateOptions,
+  ): Promise<{
+    record: LiteraturePipelineStageStateRecord;
+    created: boolean;
+    rejectedStaleGeneration?: boolean;
+  }>;
   listPipelineStageStatesByLiteratureId(literatureId: string): Promise<LiteraturePipelineStageStateRecord[]>;
   listPipelineStageStatesByLiteratureIds(literatureIds: string[]): Promise<LiteraturePipelineStageStateRecord[]>;
 
@@ -713,10 +807,14 @@ export interface LiteratureRepository {
   ): Promise<LiteraturePipelineArtifactRecord | null>;
   listPipelineArtifactsByLiteratureId(literatureId: string): Promise<LiteraturePipelineArtifactRecord[]>;
 
-  createEmbeddingVersion(record: LiteratureEmbeddingVersionRecord): Promise<LiteratureEmbeddingVersionRecord>;
+  createEmbeddingVersion(
+    record: LiteratureEmbeddingVersionRecord,
+    options?: EmbeddingVersionGenerationFenceOptions,
+  ): Promise<LiteratureEmbeddingVersionRecord>;
   updateEmbeddingVersion(
     embeddingVersionId: string,
     patch: Partial<Omit<LiteratureEmbeddingVersionRecord, 'id' | 'literatureId' | 'versionNo' | 'createdAt'>>,
+    options?: EmbeddingVersionGenerationFenceOptions,
   ): Promise<LiteratureEmbeddingVersionRecord>;
   findEmbeddingVersionById(embeddingVersionId: string): Promise<LiteratureEmbeddingVersionRecord | null>;
   findLatestEmbeddingVersionByLiteratureId(literatureId: string): Promise<LiteratureEmbeddingVersionRecord | null>;

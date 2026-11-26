@@ -65,6 +65,8 @@ interface ExperimentFoundationRealProviderCommandV2WorkerOptions {
   controlDrainEnabled: () => boolean;
   canCollectResult?: (attempt: ExperimentFoundationExecutionAttemptV2Record) => Promise<boolean>;
   canSubmitSource?: (attempt: ExperimentFoundationExecutionAttemptV2Record) => Promise<boolean | N7ReceiptSource>;
+  /** R11-P1-1: Live single-writer lease & epoch check re-run immediately before billable HF job creation. */
+  verifyWriterLeaseBeforeCreate?: () => Promise<void>;
   payloadService?: ExperimentFoundationHfJobsPayloadV1Service;
   scientificSourcePreparationService: Pick<
     ExperimentFoundationScientificSourcePreparationServiceV1,
@@ -101,6 +103,8 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
   private readonly controlDrainEnabled: () => boolean;
   private readonly canSubmitSource: ExperimentFoundationRealProviderCommandV2WorkerOptions['canSubmitSource'];
   private readonly canCollectResult: ExperimentFoundationRealProviderCommandV2WorkerOptions['canCollectResult'];
+  private readonly verifyWriterLeaseBeforeCreate:
+    ExperimentFoundationRealProviderCommandV2WorkerOptions['verifyWriterLeaseBeforeCreate'];
   private readonly payloadService: ExperimentFoundationHfJobsPayloadV1Service;
   private readonly scientificSourcePreparationService:
     Pick<ExperimentFoundationScientificSourcePreparationServiceV1, 'prepare'>;
@@ -125,6 +129,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
     this.controlDrainEnabled = options.controlDrainEnabled;
     this.canSubmitSource = options.canSubmitSource;
     this.canCollectResult = options.canCollectResult;
+    this.verifyWriterLeaseBeforeCreate = options.verifyWriterLeaseBeforeCreate;
     this.payloadService = options.payloadService
       ?? new ExperimentFoundationHfJobsPayloadV1Service();
     this.scientificSourcePreparationService = options.scientificSourcePreparationService;
@@ -273,6 +278,9 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       provider_idempotency_key: attempt.provider_idempotency_key,
       create_permitted: command.operation === 'submit' && command.attempt_count === 1,
       external_job_ref: externalRef(attempt),
+      ...(command.operation === 'submit' && this.verifyWriterLeaseBeforeCreate
+        ? { before_create_job: this.verifyWriterLeaseBeforeCreate }
+        : {}),
     };
 
     let outcome: HfJobsTransportOutcomeV1;
@@ -285,6 +293,15 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
         outcome = await this.transport[command.operation](transportInput);
       }
     } catch (error) {
+      if (
+        typeof error === 'object'
+        && error !== null
+        && 'errorCode' in error
+        && (error as { errorCode?: unknown }).errorCode === 'WORKSPACE_WRITER_LEASE_LOST'
+      ) {
+        // R11-P1-1: Single-writer lease lost before POST /jobs; do not mutate DB under a stale epoch.
+        return 'released';
+      }
       if (error instanceof HfJobsWriterUnavailableV1) {
         try {
           await this.release(command, error.reasonCode, transportInput.create_permitted);

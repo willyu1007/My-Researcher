@@ -222,6 +222,7 @@ export interface TopicSelectionEvidenceMapRecord {
   artifact_refs: TopicSelectionFunctionalRef[];
   predecessor_evidence_map_ref?: TopicSelectionFunctionalRef | null;
   successor_evidence_map_ref?: TopicSelectionFunctionalRef | null;
+  retired_by_evidence_map_id?: string | null;
   material_evidence_delta_ref?: TopicSelectionFunctionalRef | null;
   lineage_revision?: number;
   created_by: TopicSelectionActorType;

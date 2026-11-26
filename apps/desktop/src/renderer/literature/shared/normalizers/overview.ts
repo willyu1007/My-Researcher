@@ -74,7 +74,7 @@ function normalizePipelineActions(root: Record<string, unknown> | null): Pipelin
     reextract: normalizePipelineActionItem(
       root?.reextract,
       'reextract',
-      ['FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY'],
+      ['ABSTRACT_READY', 'FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY'],
     ),
     retry_failed: normalizePipelineActionItem(root?.retry_failed, 'retry_failed', []),
     view_reason: normalizePipelineActionItem(root?.view_reason, 'view_reason', []),

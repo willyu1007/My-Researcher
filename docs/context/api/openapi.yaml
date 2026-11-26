@@ -33,6 +33,8 @@ tags:
     description: Topic selection v1c human promotion, bridge, downstream feedback, and frozen replay endpoints.
   - name: paper-implementation-handoff
     description: Minimal LLM-facing semantic continuation from a promoted topic bridge into PaperProject and PaperImplementation.
+  - name: paper-workspaces
+    description: Paper-organized agent conversation workspaces, threads, SSE event streams, guarded proposals, command ledger reconciliation, and desktop literature intake.
   - name: paper-implementation-experiment-v2
     description: PI experiment v2 admission, closure, lineage, and agent-action surfaces; committed sagas are relayed through domain-local database inbox/outbox consumers.
   - name: paper-implementation-runtime
@@ -1108,6 +1110,41 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /experiment-foundation/v2/provider-identity:
+    get:
+      operationId: checkExperimentFoundationProviderIdentityV2
+      summary: Verify live HF Jobs account namespace via privileged desktop channel (read-only).
+      description: Privileged desktop-only read-only endpoint requiring a valid x-desktop-privileged-token header.
+        Invokes the server HF identityResolver (whoami) without writing DB state or exposing token material.
+        Requests without a valid desktop pairing token return 403 before calling HF.
+      tags:
+      - experiment-foundation-execution-authorization-v2
+      responses:
+        '200':
+          description: Verified live HF Jobs account namespace or explicit unavailable indicator.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [provider, verified, provider_namespace]
+                  properties:
+                    provider: {type: string, const: hf_jobs}
+                    verified: {type: boolean, const: true}
+                    provider_namespace: {type: string, minLength: 1}
+                - type: object
+                  additionalProperties: false
+                  required: [provider, verified, reason_code]
+                  properties:
+                    provider: {type: string, const: hf_jobs}
+                    verified: {type: boolean, const: false}
+                    reason_code: {type: string, const: EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE}
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /experiment-foundation/v2/execution-authorizations:
     post:
       operationId: issueExperimentFoundationExecutionAuthorizationV2
@@ -1331,6 +1368,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ExperimentFoundationWorkflowSimulationV2StartResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /experiment-foundation/v2/runs/{run_id}/native-queue-review-preview:
+    post:
+      operationId: previewExperimentFoundationNativeQueueReviewV2
+      summary: Read-only two-stage preview of N7 native queue obligations and review hash.
+      description: |
+        Zero-write read-only helper on the real-provider intake owner. When mapping is omitted, returns the
+        frozen N7 deferred catalogue, target_ref, and known D1/D3 evidence refs. When mapping is provided,
+        validates due obligations and managed receipts and returns the exact reviewed_sources digest for
+        the researcher's fresh work_order_admission confirmation record.
+      tags: [experiment-foundation-execution-v2]
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [business_idempotency_key]
+              properties:
+                business_idempotency_key: { type: string, minLength: 1 }
+                mapping: { type: object, additionalProperties: true }
+      responses:
+        '200':
+          description: Catalogue discovery or verified confirmation digest preview.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':
@@ -2030,6 +2110,58 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /literature/catalog:
+    get:
+      operationId: getLiteratureCatalog
+      summary: Search and paginate the global literature catalog.
+      tags: [literature]
+      description: Returns paginated managed literature records ordered by recency with deterministic `id` tie-breaking, supporting optional substring search across title, authors, DOI, and arXiv ID.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Optional case-insensitive substring filter matched against title, authors, DOI, and arXiv ID.
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+          description: Maximum number of records returned in this page.
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+          description: Number of matching records to skip for pagination.
+      responses:
+        '200':
+          description: Paginated global literature catalog.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [total_count, items]
+                properties:
+                  total_count:
+                    type: integer
+                    minimum: 0
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LiteratureOverviewItem'
+                  user_auth_content_processing_enabled:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /literature/overview:
     get:
       operationId: getLiteratureOverview
@@ -2433,6 +2565,12 @@ paths:
                 $ref: '#/components/schemas/RegisterLiteratureContentAssetResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Access to an N7-protected path or inode was denied (`N7_PROTECTED_PATH_ACCESS_DENIED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -2811,6 +2949,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -2875,6 +3015,12 @@ paths:
                 $ref: '#/components/schemas/CreateLiteratureContentProcessingRunResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Full-text preprocessing was denied because the authoritative raw asset is N7-protected (`N7_PROTECTED_PATH_ACCESS_DENIED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -3218,6 +3364,12 @@ paths:
                 $ref: '#/components/schemas/LiteratureContentProcessingSettings'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Configured storage root conflicts with an N7-protected path (`N7_PROTECTED_PATH_ACCESS_DENIED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -7752,6 +7904,911 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/AssetAuthoringV2ErrorResponse'}
+  /literature/resolve-identifier:
+    post:
+      tags:
+        - literature
+        - paper-workspaces
+      summary: Resolve a bare DOI or arXiv identifier into editable citation metadata (no arbitrary URL fetch)
+      description: Requires desktop native loopback channel (blocked for unauthenticated browser requests).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [identifier]
+              properties:
+                identifier:
+                  type: string
+                  minLength: 1
+      responses:
+        '200':
+          description: "Resolution outcome (resolved=true with citation item or resolved=false with reason)"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Rejected by loopback origin/privilege boundary
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /paper-workspaces:
+    get:
+      tags: [paper-workspaces]
+      summary: List paper workspaces with live shelf/bridge lineage, threads, and delete eligibility
+      parameters:
+        - name: include_archived
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: ['true', 'false', '1', '0']
+      responses:
+        '200':
+          description: Paper workspace list items
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: true
+        '403':
+          description: Rejected by loopback DNS-rebinding Host/Origin guard
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+    post:
+      tags: [paper-workspaces]
+      summary: Create a new paper workspace, TitleCard, initial thread, and workspace directory reservation
+      description: Requires desktop native loopback channel; blocked for browser-origin writes.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [display_title, workspace_dir]
+              properties:
+                display_title: {type: string, minLength: 1}
+                workspace_dir: {type: string, minLength: 1}
+                research_question: {type: string}
+                brief: {type: string}
+                literature_topic_id: {type: [string, 'null']}
+                default_provider: {type: string, enum: [codex, claude, cursor]}
+                default_autonomy_mode:
+                  type: string
+                  enum: [stop_at_human_gates, confirm_each_step, discuss_only, auto_safe]
+                initial_thread_title: {type: string}
+      responses:
+        '201':
+          description: Created workspace, initial thread, and projection
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Forbidden (browser write or N7-protected path)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /paper-workspaces/adopt:
+    post:
+      tags: [paper-workspaces]
+      summary: Adopt an existing TitleCard, promoted PaperProjectBridge, or legacy PaperProject into a workspace
+      description: Requires desktop native loopback channel. Validates `adopted_waiting_workflow_run_id` ownership against the TitleCard before binding.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [workspace_dir]
+              properties:
+                workspace_dir: {type: string, minLength: 1}
+                display_title: {type: string}
+                title_card_id: {type: [string, 'null']}
+                accepted_bridge_id: {type: [string, 'null']}
+                paper_project_id: {type: [string, 'null']}
+                literature_topic_id: {type: [string, 'null']}
+                adopted_waiting_workflow_run_id: {type: [string, 'null']}
+                default_provider: {type: string, enum: [codex, claude, cursor]}
+                default_autonomy_mode:
+                  type: string
+                  enum: [stop_at_human_gates, confirm_each_step, discuss_only, auto_safe]
+      responses:
+        '200':
+          description: Idempotent replay returning existing adopted workspace
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '201':
+          description: Newly adopted workspace and initial thread
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Forbidden (browser write or N7-protected path)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /paper-workspaces/native-codex-claims/{claimArtifactId}/reconcile:
+    post:
+      tags: [paper-workspaces]
+      summary: Reconcile an unresolved native Codex attempt claim with a human disposition
+      description: Privileged desktop-only route requiring a valid `x-desktop-privileged-token` header.
+      parameters:
+        - name: claimArtifactId
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: x-desktop-privileged-token
+          in: header
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [disposition, rationale]
+              properties:
+                disposition:
+                  type: string
+                  enum: [allow_retry, mark_completed, mark_failed_terminal]
+                rationale: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Persisted claim disposition record
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Missing or invalid `x-desktop-privileged-token`
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /paper-workspaces/literature-intake/parse-import-file:
+    post:
+      tags: [paper-workspaces]
+      summary: Parse a user-selected local bibliography file (`.bib`, `.bibtex`, `.ris`, `.json`, `.csv`, `.txt`)
+      description: Privileged desktop-only route requiring `x-desktop-privileged-token`. Rejects N7-protected files, sensitive paths, symlinks, and unsupported extensions.
+      parameters:
+        - name: x-desktop-privileged-token
+          in: header
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [file_path]
+              properties:
+                file_path: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Parsed bibliography format and normalized items
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Missing/invalid `x-desktop-privileged-token` or N7/sensitive path denied
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /paper-workspaces/{id}:
+    get:
+      tags: [paper-workspaces]
+      summary: Get a paper workspace, its threads, and its live research progression projection
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Workspace record (with live promoted lineage), threads, and projection
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '404':
+          $ref: '#/components/responses/NotFound'
+    patch:
+      tags: [paper-workspaces]
+      summary: Update workspace title, shelf status, archive visibility, defaults, or validated lineage bindings
+      description: Validates all bindings (`accepted_bridge_id`, `adopted_waiting_workflow_run_id`, `last_active_thread_id`) before mutating TitleCard or workspace state.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                display_title: {type: string, minLength: 1}
+                shelf_status: {type: string, enum: [active, parked]}
+                archived: {type: boolean}
+                default_provider: {type: string, enum: [codex, claude, cursor]}
+                default_autonomy_mode:
+                  type: string
+                  enum: [stop_at_human_gates, confirm_each_step, discuss_only, auto_safe]
+                last_active_thread_id: {type: [string, 'null']}
+                adopted_waiting_workflow_run_id: {type: [string, 'null']}
+                accepted_bridge_id: {type: [string, 'null']}
+      responses:
+        '200':
+          description: Updated workspace record
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Forbidden for browser writes
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    delete:
+      tags: [paper-workspaces]
+      summary: Layered guarded deletion of a paper workspace
+      description: "Requires confirm_delete=true. Refuses physical deletion with 409 WORKSPACE_DELETE_FORBIDDEN_AUDIT_RETAINED when protected experiment, authorization, writing, rejection, or unsettled command records exist."
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [confirm_delete]
+              properties:
+                confirm_delete: {type: boolean, const: true}
+      responses:
+        '200':
+          description: Deleted workspace identifier
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted_workspace_id]
+                properties:
+                  deleted_workspace_id: {type: string}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Forbidden for browser writes
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /paper-workspaces/{id}/branch-new-direction:
+    post:
+      tags: [paper-workspaces]
+      summary: Branch a new paper workspace and TitleCard from an existing or rejected paper
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [display_title, workspace_dir]
+              properties:
+                display_title: {type: string, minLength: 1}
+                workspace_dir: {type: string, minLength: 1}
+                brief: {type: string}
+                research_question: {type: string}
+      responses:
+        '201':
+          description: Branched workspace and initial thread
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Forbidden (browser write or N7-protected path)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /paper-workspaces/{id}/projection:
+    get:
+      tags: [paper-workspaces]
+      summary: Read-only 37-leaf progression, active human gate, alerts, and delete eligibility projection
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Paper workspace projection
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /paper-workspaces/{id}/materials:
+    get:
+      tags: [paper-workspaces]
+      summary: List non-sensitive files inside the paper workspace directory
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Workspace material entries
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /paper-workspaces/{id}/materials/diff:
+    get:
+      tags: [paper-workspaces]
+      summary: Read guarded file content and latest diff snapshot for a workspace relative path
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: path
+          in: query
+          required: true
+          schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Material file content and diff payload
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Denied by N7 protection or sensitive path guard
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /paper-workspaces/{id}/threads:
+    get:
+      tags: [paper-workspaces]
+      summary: List conversation threads belonging to a paper workspace
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Workspace thread list
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '404':
+          $ref: '#/components/responses/NotFound'
+    post:
+      tags: [paper-workspaces]
+      summary: Create a conversation thread within a paper workspace
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                title: {type: string, minLength: 1}
+                provider: {type: string, enum: [codex, claude, cursor]}
+                autonomy_mode:
+                  type: string
+                  enum: [stop_at_human_gates, confirm_each_step, discuss_only, auto_safe]
+      responses:
+        '201':
+          description: Created thread record
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '403':
+          description: Forbidden for browser writes
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /paper-workspaces/{id}/threads/{threadId}:
+    patch:
+      tags: [paper-workspaces]
+      summary: Update thread title, provider, autonomy mode, or archive flag
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: threadId
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                title: {type: string, minLength: 1}
+                provider: {type: string, enum: [codex, claude, cursor]}
+                autonomy_mode:
+                  type: string
+                  enum: [stop_at_human_gates, confirm_each_step, discuss_only, auto_safe]
+                archived: {type: boolean}
+      responses:
+        '200':
+          description: Updated thread record
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '403':
+          description: Forbidden for browser writes
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: Conflict — cannot archive a thread while an operator turn is actively running (`CONCURRENT_TURN_ACTIVE`); wait for the active turn to settle before retrying.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /paper-workspaces/{id}/threads/{threadId}/snapshot:
+    get:
+      tags: [paper-workspaces]
+      summary: Read authoritative thread snapshot (messages, active run, pending proposals, ambiguous commands, snapshot_seq)
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: threadId
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Thread snapshot payload
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /paper-workspaces/{id}/threads/{threadId}/events:
+    get:
+      tags: [paper-workspaces]
+      summary: Stream ordered thread events via SSE with replay from after_seq or Last-Event-ID
+      description: "Replays persisted events after after_seq (or Last-Event-ID), emits event: reset_required when requested cursor predates retention, and streams live updates with keepalive comments until disconnect."
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: threadId
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: after_seq
+          in: query
+          required: false
+          schema: {type: integer, minimum: 0}
+        - name: once
+          in: query
+          required: false
+          schema: {type: string, enum: ['1', 'true', '0', 'false']}
+        - name: Last-Event-ID
+          in: header
+          required: false
+          schema: {type: string}
+      responses:
+        '200':
+          description: Server-Sent Events stream (`text/event-stream`)
+          content:
+            text/event-stream:
+              schema: {type: string}
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /paper-workspaces/{id}/threads/{threadId}/turns:
+    post:
+      tags: [paper-workspaces]
+      summary: Start an operator turn on a conversation thread
+      description: With valid `x-desktop-privileged-token`, runs on `desktop_privileged` channel with requested autonomy mode. Without the token from loopback browser fallback, unconditionally clamps autonomy to `discuss_only` (`originChannel = browser_fallback`). Supplying an invalid/stale token returns `403 INVALID_DESKTOP_PAIRING_TOKEN`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: threadId
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: x-desktop-privileged-token
+          in: header
+          required: false
+          schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [content_markdown]
+              properties:
+                content_markdown: {type: string, minLength: 1}
+                provider: {type: string, enum: [codex, claude, cursor]}
+                autonomy_mode:
+                  type: string
+                  enum: [stop_at_human_gates, confirm_each_step, discuss_only, auto_safe]
+                client_submission_id: {type: string, minLength: 1}
+      responses:
+        '201':
+          description: Completed operator turn result
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+                required: [run, user_message_id, assistant_message_id, pending_proposal_id, clamped_autonomy_mode]
+                properties:
+                  run:
+                    type: object
+                    additionalProperties: true
+                  user_message_id:
+                    type: string
+                  assistant_message_id:
+                    type: [string, 'null']
+                  pending_proposal_id:
+                    type: [string, 'null']
+                  clamped_autonomy_mode:
+                    type: string
+                    enum: [stop_at_human_gates, confirm_each_step, discuss_only, auto_safe]
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Invalid desktop privileged token or disallowed origin
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '502':
+          description: Codex operator execution failed or produced unparsable output (`CODEX_OPERATOR_TURN_FAILED`, `CODEX_OPERATOR_UNPARSABLE_OUTPUT`)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '503':
+          description: Codex operator is not configured or unavailable (`CODEX_OPERATOR_NOT_CONFIGURED`)
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+  /paper-workspaces/{id}/threads/{threadId}/interrupt:
+    post:
+      tags: [paper-workspaces]
+      summary: Interrupt an active operator turn on a thread
+      description: With valid `x-desktop-privileged-token`, may interrupt any active run. Without token (browser fallback), only interrupts `browser_fallback` turns and returns `403 FORBIDDEN` for `desktop_privileged` runs.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: threadId
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: x-desktop-privileged-token
+          in: header
+          required: false
+          schema: {type: string}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                expected_run_id: {type: [string, 'null']}
+                expected_submission_id: {type: [string, 'null']}
+      responses:
+        '200':
+          description: Interrupt status (`stop_confirmed`)
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '403':
+          description: Invalid privileged token or browser attempt to interrupt desktop turn
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /paper-workspaces/{id}/proposals:
+    get:
+      tags: [paper-workspaces]
+      summary: List pending and historical operator action proposals for a workspace
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Workspace proposal list
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /paper-workspaces/{id}/proposals/{proposalId}/approve:
+    post:
+      tags: [paper-workspaces]
+      summary: Approve and execute a pending proposal (single-use consumption with writer-lease and frontier locks)
+      description: Privileged desktop-only route requiring `x-desktop-privileged-token`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: proposalId
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: x-desktop-privileged-token
+          in: header
+          required: true
+          schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Proposal execution result and command ledger record
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '403':
+          description: Missing/invalid `x-desktop-privileged-token` or N7 protection violation
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /paper-workspaces/{id}/proposals/{proposalId}/reject:
+    post:
+      tags: [paper-workspaces]
+      summary: Reject a pending operator proposal with rationale
+      description: Privileged desktop-only route requiring `x-desktop-privileged-token`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: proposalId
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: x-desktop-privileged-token
+          in: header
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [rationale]
+              properties:
+                rationale: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Rejected proposal record
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Missing or invalid `x-desktop-privileged-token`
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /paper-workspaces/{id}/commands:
+    get:
+      tags: [paper-workspaces]
+      summary: List command ledger entries for a paper workspace
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+      responses:
+        '200':
+          description: Workspace command ledger entries
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /paper-workspaces/{id}/commands/{commandId}/reconcile:
+    post:
+      tags: [paper-workspaces]
+      summary: Reconcile an ambiguous or interrupted command ledger entry
+      description: Privileged desktop-only route requiring `x-desktop-privileged-token`.
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: commandId
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: x-desktop-privileged-token
+          in: header
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [disposition, rationale]
+              properties:
+                disposition:
+                  type: string
+                  enum: [mark_completed, mark_failed_recoverable, supersede]
+                rationale: {type: string, minLength: 1}
+                receipt_ref: {type: [object, 'null']}
+      responses:
+        '200':
+          description: Reconciled command ledger record
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Missing or invalid `x-desktop-privileged-token`
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+  /paper-workspaces/{id}/topic-selection/n7/rematerialize-checkpoint:
+    post:
+      tags: [paper-workspaces]
+      summary: Explicitly rematerialize a missing N7 question_contract checkpoint for a frozen contract
+      description: Privileged desktop-only route requiring `x-desktop-privileged-token` and explicit `expected_checkpoint_id` (with optional snapshot hash and workflow run guards).
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: x-desktop-privileged-token
+          in: header
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_checkpoint_id]
+              properties:
+                expected_checkpoint_id:
+                  type: string
+                  minLength: 1
+                expected_target_snapshot_hash:
+                  type: [string, 'null']
+                expected_workflow_run_id:
+                  type: [string, 'null']
+      responses:
+        '200':
+          description: Rematerialized checkpoint record
+          content:
+            application/json:
+              schema: {type: object, additionalProperties: true}
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Missing or invalid `x-desktop-privileged-token`
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
 components:
   parameters:
     TitleCardId:
@@ -7903,6 +8960,12 @@ components:
   responses:
     BadRequest:
       description: Invalid request payload or parameters.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+    Forbidden:
+      description: Caller is not authorized for this privileged endpoint.
       content:
         application/json:
           schema:
@@ -13374,6 +14437,11 @@ components:
           description: >-
             Projected next node, subject to checkpoint and pending-halt checks. advance.halt explains
             executability; retry_node_id is needed for an explicit pending retry.
+        pending_retry_node_id:
+          anyOf:
+            - {type: string}
+            - {type: 'null'}
+          description: Server-resolved retry target node ID for an active loopback frontier (e.g., N4 for N5 plan_research_slice_run loopback), or null when no coordinator-managed retry target applies.
         run_complete:
           type: boolean
           description: N11 workflow completion only; does not grant downstream Human promotion acceptance.
@@ -13503,6 +14571,11 @@ components:
               anyOf:
                 - {type: string}
                 - {type: 'null'}
+            pending_retry_node_id:
+              anyOf:
+                - {type: string}
+                - {type: 'null'}
+              description: Server-resolved retry target node ID to resume after resolving this halt (e.g., N4 after raising an exhausted N5 loopback budget).
             message: {type: string}
             blockers:
               type: array
@@ -14261,28 +15334,100 @@ components:
         actor_type:
           type: string
           enum: [human, hybrid]
-        actor_id: { type: string, nullable: true }
+        actor_id:
+          type: [string, 'null']
 
     TopicSelectionV1bHumanSliceSelectionRequest:
-      type: object
-      required: [selected_option_id, selection_rationale, actor]
-      additionalProperties: true
-      properties:
-        selected_option_id: { type: string, minLength: 1 }
-        selection_rationale: { type: string, minLength: 1 }
-        actor:
-          $ref: '#/components/schemas/TopicSelectionV1bHumanOrHybridActorRef'
-        confidence: { type: number, nullable: true }
-        decision_basis:
-          $ref: '#/components/schemas/JsonObject'
-        required_actions:
-          type: array
-          items: { type: string, minLength: 1 }
-        accepted_risk_refs:
-          type: array
-          items:
-            $ref: '#/components/schemas/JsonObject'
-        workflow_run_id: { type: string, nullable: true }
+      description: >-
+        Decision-specific human research-slice selection contract matching
+        TopicSelectionV1bSliceHumanSelectionService: 'select' (or omitted decision for
+        backward compatibility) requires selected_option_id; 'request_more_options' forbids
+        selected_option_id and requires loopback_target='plan_research_slice_run' plus a
+        non-empty loopback_reason_code; 'park' and 'reject' forbid selected_option_id.
+      oneOf:
+        - type: object
+          required: [selected_option_id, selection_rationale, actor]
+          additionalProperties: true
+          properties:
+            decision:
+              type: string
+              enum: [select]
+              description: Optional; defaults to 'select' when omitted for backward compatibility.
+            selected_option_id: { type: string, minLength: 1 }
+            selection_rationale: { type: string, minLength: 1 }
+            actor:
+              $ref: '#/components/schemas/TopicSelectionV1bHumanOrHybridActorRef'
+            confidence:
+              type: [number, 'null']
+            decision_basis:
+              $ref: '#/components/schemas/JsonObject'
+            required_actions:
+              type: array
+              items: { type: string, minLength: 1 }
+            accepted_risk_refs:
+              type: array
+              items:
+                $ref: '#/components/schemas/JsonObject'
+            workflow_run_id:
+              type: [string, 'null']
+        - type: object
+          required: [decision, selection_rationale, actor, loopback_target, loopback_reason_code]
+          additionalProperties: true
+          properties:
+            decision:
+              type: string
+              enum: [request_more_options]
+            selected_option_id:
+              type: 'null'
+            selection_rationale: { type: string, minLength: 1 }
+            actor:
+              $ref: '#/components/schemas/TopicSelectionV1bHumanOrHybridActorRef'
+            confidence:
+              type: [number, 'null']
+            decision_basis:
+              $ref: '#/components/schemas/JsonObject'
+            required_actions:
+              type: array
+              items: { type: string, minLength: 1 }
+            accepted_risk_refs:
+              type: array
+              items:
+                $ref: '#/components/schemas/JsonObject'
+            loopback_target:
+              type: string
+              enum: [plan_research_slice_run]
+            loopback_target_ref:
+              anyOf:
+                - $ref: '#/components/schemas/JsonObject'
+                - type: 'null'
+            loopback_reason_code: { type: string, minLength: 1 }
+            workflow_run_id:
+              type: [string, 'null']
+        - type: object
+          required: [decision, selection_rationale, actor]
+          additionalProperties: true
+          properties:
+            decision:
+              type: string
+              enum: [park, reject]
+            selected_option_id:
+              type: 'null'
+            selection_rationale: { type: string, minLength: 1 }
+            actor:
+              $ref: '#/components/schemas/TopicSelectionV1bHumanOrHybridActorRef'
+            confidence:
+              type: [number, 'null']
+            decision_basis:
+              $ref: '#/components/schemas/JsonObject'
+            required_actions:
+              type: array
+              items: { type: string, minLength: 1 }
+            accepted_risk_refs:
+              type: array
+              items:
+                $ref: '#/components/schemas/JsonObject'
+            workflow_run_id:
+              type: [string, 'null']
 
     TopicSelectionV1bWorkflowHarnessReplayIdentity:
       type: object
@@ -15918,7 +17063,7 @@ components:
 
     DedupMatchType:
       type: string
-      enum: [none, doi, arxiv_id, title_authors_year]
+      enum: [none, doi, arxiv_id, title_authors_year, source_key]
 
     TopicScopeStatus:
       type: string
@@ -16508,6 +17653,8 @@ components:
           minItems: 1
           items:
             $ref: '#/components/schemas/LiteratureCollectionImportItem'
+        skip_auto_advance:
+          type: boolean
       additionalProperties: false
 
     LiteratureCollectionImportResult:
@@ -16572,6 +17719,8 @@ components:
             minLength: 1
         rights_class:
           $ref: '#/components/schemas/RightsClass'
+        skip_auto_advance:
+          type: boolean
       additionalProperties: false
 
     ZoteroImportResponse:
@@ -17561,6 +18710,21 @@ components:
           type: array
           items:
             $ref: '#/components/schemas/LiteratureContentProcessingStageState'
+        deep_stage_rights:
+          type: object
+          required: [allowed, reason_code, reason_message, user_auth_enabled]
+          properties:
+            allowed:
+              type: boolean
+            reason_code:
+              type: string
+            reason_message:
+              type: string
+            user_auth_enabled:
+              type: boolean
+          additionalProperties: false
+        has_authoritative_fulltext_asset:
+          type: boolean
       additionalProperties: false
 
     LiteratureKeyContentCurationSource:
@@ -17778,7 +18942,7 @@ components:
           type: [object, 'null']
         document:
           type: object
-          required: [id, source_asset_id, normalized_text_checksum, parser_name, parser_version, status, diagnostics]
+          required: [id, source_asset_id, normalized_text_checksum, publication_revision, parser_name, parser_version, status, diagnostics]
           properties:
             id:
               type: string
@@ -17786,6 +18950,9 @@ components:
               type: string
             normalized_text_checksum:
               type: string
+            publication_revision:
+              type: string
+              description: Immutable publication revision hash covering the fulltext document, PDF asset generation, sections, paragraphs, and anchors. Must be echoed back in expected_publication_revision on dossier dry-run and import.
             parser_name:
               type: string
             parser_version:
@@ -17834,13 +19001,17 @@ components:
 
     ImportLiteratureKeyContentDossierRequest:
       type: object
-      required: [curation_source, dossier]
+      required: [curation_source, expected_publication_revision, dossier]
       properties:
         curation_source:
           $ref: '#/components/schemas/LiteratureKeyContentCurationSource'
         curator:
           type: string
           minLength: 1
+        expected_publication_revision:
+          type: string
+          minLength: 1
+          description: Required immutable fulltext publication revision copied from GET /literature/{literatureId}/content-processing/key-content-curation-bundle (document.publication_revision). Requests whose expected_publication_revision or submitted dossier input_refs provenance does not match the active FULLTEXT_PREPROCESSED publication are rejected with 409 Conflict (FULLTEXT_PUBLICATION_REVISION_MISMATCH).
         dossier:
           $ref: '#/components/schemas/LiteratureKeyContentDossierPayload'
       additionalProperties: false

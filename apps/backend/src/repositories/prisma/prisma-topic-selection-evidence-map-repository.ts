@@ -23,6 +23,10 @@ import type {
   TopicSelectionInitialEvidenceMapCreateRecords,
 } from '../topic-selection-evidence-map.repository.js';
 import { assertInitialEvidenceMapCreateRecords } from '../topic-selection-evidence-map.repository.js';
+import {
+  acquireCheckpointObjectionLock,
+  withWriterEpochFence,
+} from './writer-lease.js';
 
 function toJsonValue(value: unknown): Prisma.InputJsonValue {
   return value as Prisma.InputJsonValue;
@@ -77,6 +81,7 @@ function toEvidenceMapRecord(row: {
   artifactRefs: Prisma.JsonValue;
   predecessorEvidenceMapRef: Prisma.JsonValue | null;
   successorEvidenceMapRef: Prisma.JsonValue | null;
+  retiredByEvidenceMapId: string | null;
   materialEvidenceDeltaRef: Prisma.JsonValue | null;
   lineageRevision: number;
   createdBy: string;
@@ -108,6 +113,7 @@ function toEvidenceMapRecord(row: {
     artifact_refs: asArray<TopicSelectionFunctionalRef>(row.artifactRefs),
     predecessor_evidence_map_ref: asNullableFunctionalRef(row.predecessorEvidenceMapRef),
     successor_evidence_map_ref: asNullableFunctionalRef(row.successorEvidenceMapRef),
+    retired_by_evidence_map_id: row.retiredByEvidenceMapId,
     material_evidence_delta_ref: asNullableFunctionalRef(row.materialEvidenceDeltaRef),
     lineage_revision: row.lineageRevision,
     created_by: row.createdBy as TopicSelectionEvidenceMapRecord['created_by'],
@@ -354,11 +360,116 @@ function toStrengthAssessmentRecord(row: {
 export class PrismaTopicSelectionEvidenceMapRepository implements TopicSelectionEvidenceMapRepository {
   constructor(private readonly prisma: PrismaClient) {}
 
+  private async retireActiveEvidenceMapsForTitleCard(
+    tx: Prisma.TransactionClient,
+    titleCardId: string,
+    newEvidenceMapId: string,
+    excludeMapId?: string,
+  ): Promise<void> {
+    const activePriorMaps = await tx.topicSelectionEvidenceMap.findMany({
+      where: {
+        titleCardId,
+        retiredByEvidenceMapId: null,
+        successorEvidenceMapId: null,
+        ...(excludeMapId ? { id: { not: excludeMapId } } : {}),
+        OR: [
+          { status: 'ready', freshnessStatus: 'current' },
+          { freshnessStatus: { not: 'superseded' } },
+        ],
+      },
+      select: {
+        id: true,
+        freshnessStatus: true,
+        staleReasonCodes: true,
+      },
+    });
+
+    for (const prior of activePriorMaps) {
+      const nextReasons = new Set<string>(prior.staleReasonCodes);
+      if (prior.freshnessStatus !== 'current' && nextReasons.size === 0) {
+        nextReasons.add('PRIOR_STALE_BEFORE_REPLACEMENT');
+      }
+      nextReasons.add('REPLACED_BY_NEW_EVIDENCE_MAP');
+
+      await tx.topicSelectionEvidenceMap.update({
+        where: { id: prior.id },
+        data: {
+          status: 'stale',
+          freshnessStatus: 'stale',
+          retiredByEvidenceMapId: newEvidenceMapId,
+          staleReasonCodes: [...nextReasons],
+        },
+      });
+
+      const currentAssessments = await tx.topicSelectionEvidenceStrengthAssessment.findMany({
+        where: {
+          evidenceMapId: prior.id,
+          freshnessStatus: 'current',
+        },
+        select: { id: true, staleReasonCodes: true },
+      });
+      for (const assessment of currentAssessments) {
+        await tx.topicSelectionEvidenceStrengthAssessment.update({
+          where: { id: assessment.id },
+          data: {
+            freshnessStatus: 'stale',
+            staleReasonCodes: [
+              ...new Set([...assessment.staleReasonCodes, 'REPLACED_BY_NEW_EVIDENCE_MAP']),
+            ],
+          },
+        });
+      }
+
+      const retiredAt = new Date();
+      // Live Arena sessions ('open' | 'executing') must transition to 'superseded' with
+      // supersededAt so tsras_current_chk stays satisfied while clearing currentArenaKey.
+      await tx.topicSelectionResearchArenaSession.updateMany({
+        where: {
+          targetRefId: prior.id,
+          currentArenaKey: { not: null },
+          status: { in: ['open', 'executing'] },
+        },
+        data: {
+          status: 'superseded',
+          supersededAt: retiredAt,
+          currentArenaKey: null,
+          retiredByEvidenceMapId: newEvidenceMapId,
+          updatedAt: retiredAt,
+        },
+      });
+      // Terminal Arena sessions ('blocked' | 'synthesized') preserve their status & receipts
+      // while clearing currentArenaKey and recording retiredByEvidenceMapId.
+      await tx.topicSelectionResearchArenaSession.updateMany({
+        where: {
+          targetRefId: prior.id,
+          currentArenaKey: { not: null },
+          status: { in: ['blocked', 'synthesized'] },
+        },
+        data: {
+          currentArenaKey: null,
+          retiredByEvidenceMapId: newEvidenceMapId,
+          updatedAt: retiredAt,
+        },
+      });
+    }
+  }
+
   async createEvidenceMapWithRecords(
     records: TopicSelectionInitialEvidenceMapCreateRecords,
   ): Promise<TopicSelectionInitialEvidenceMapCreateRecords> {
     assertInitialEvidenceMapCreateRecords(records);
-    return this.prisma.$transaction(async (tx) => {
+    return withWriterEpochFence(this.prisma, async (tx) => {
+      await acquireCheckpointObjectionLock(tx, records.evidence_map.title_card_id);
+      if (
+        records.evidence_map.status === 'ready'
+        && records.evidence_map.freshness_status === 'current'
+      ) {
+        await this.retireActiveEvidenceMapsForTitleCard(
+          tx,
+          records.evidence_map.title_card_id,
+          records.evidence_map.evidence_map_id,
+        );
+      }
       const evidenceMap = await tx.topicSelectionEvidenceMap.create({
         data: this.toEvidenceMapCreateInput(records.evidence_map),
       });
@@ -413,11 +524,22 @@ export class PrismaTopicSelectionEvidenceMapRepository implements TopicSelection
       || successorRecord.material_evidence_delta_ref?.ref_id !== publication.material_evidence_delta_ref.ref_id) {
       throw new Error('EvidenceMap successor compare-and-swap failed.');
     }
-    return this.prisma.$transaction(async (tx) => {
+    return withWriterEpochFence(this.prisma, async (tx) => {
+      await acquireCheckpointObjectionLock(tx, successorRecord.title_card_id);
       const predecessor = await tx.topicSelectionEvidenceMap.findUnique({
         where: { id: publication.expected_predecessor_id },
       });
-      if (!predecessor || predecessor.titleCardId !== successorRecord.title_card_id) {
+      // R20-P1-2: Require the predecessor to still be ready + current + unretired under the
+      // per-titleCard advisory lock so a concurrent map replacement can never be overwritten
+      // by a convergence successor derived from the retired map.
+      if (
+        !predecessor
+        || predecessor.titleCardId !== successorRecord.title_card_id
+        || predecessor.status !== 'ready'
+        || predecessor.freshnessStatus !== 'current'
+        || predecessor.retiredByEvidenceMapId !== null
+        || predecessor.successorEvidenceMapId !== null
+      ) {
         throw new Error('EvidenceMap successor compare-and-swap failed.');
       }
       const successorRef: TopicSelectionFunctionalRef = {
@@ -430,8 +552,10 @@ export class PrismaTopicSelectionEvidenceMapRepository implements TopicSelection
         where: {
           id: publication.expected_predecessor_id,
           lineageRevision: publication.expected_lineage_revision,
+          status: 'ready',
+          freshnessStatus: 'current',
+          retiredByEvidenceMapId: null,
           successorEvidenceMapId: null,
-          freshnessStatus: { not: 'superseded' },
         },
         data: {
           status: 'stale',
@@ -448,6 +572,17 @@ export class PrismaTopicSelectionEvidenceMapRepository implements TopicSelection
       });
       if (claimed.count !== 1) {
         throw new Error('EvidenceMap successor compare-and-swap failed.');
+      }
+      if (
+        successorRecord.status === 'ready'
+        && successorRecord.freshness_status === 'current'
+      ) {
+        await this.retireActiveEvidenceMapsForTitleCard(
+          tx,
+          successorRecord.title_card_id,
+          successorRecord.evidence_map_id,
+          publication.expected_predecessor_id,
+        );
       }
 
       const normalizedSuccessor: TopicSelectionEvidenceMapRecord = {
@@ -525,7 +660,23 @@ export class PrismaTopicSelectionEvidenceMapRepository implements TopicSelection
     if (!current) {
       throw new Error(`EvidenceMap ${evidenceMapId} not found.`);
     }
-    const nextReasonCodes = [...new Set([...current.staleReasonCodes, ...staleReasonCodes])];
+    // R47-P2-1: Preserve retirement/supersession lineage while recording an explicit invalidation
+    // marker whenever an operator marks an already-replaced map stale (even with empty reason codes)
+    // so frozen handoff cannot treat an explicitly invalidated retired map as cleanly replaced.
+    const isReplacedHead = Boolean(
+      current.retiredByEvidenceMapId || current.successorEvidenceMapId,
+    );
+    const cleanedReasons = staleReasonCodes.map((code) => code.trim()).filter(Boolean);
+    const hasNonReplacementReason = cleanedReasons.some(
+      (code) =>
+        code !== 'REPLACED_BY_NEW_EVIDENCE_MAP'
+        && code !== 'MATERIAL_EVIDENCE_SUCCESSOR_PUBLISHED',
+    );
+    const mergedReasons = new Set<string>([...current.staleReasonCodes, ...cleanedReasons]);
+    if (isReplacedHead && !hasNonReplacementReason) {
+      mergedReasons.add('EXPLICIT_STALE_AFTER_REPLACEMENT');
+    }
+    const nextReasonCodes = [...mergedReasons];
     const row = await this.prisma.topicSelectionEvidenceMap.update({
       where: { id: evidenceMapId },
       data: {
