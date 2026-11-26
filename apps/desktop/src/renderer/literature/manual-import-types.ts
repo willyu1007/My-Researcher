@@ -7,6 +7,7 @@ export type ManualDraftRow = {
   include: boolean;
   provider: ManualDraftProvider;
   external_id: string;
+  external_id_is_derived?: boolean;
   title: string;
   abstract: string;
   authors_text: string;

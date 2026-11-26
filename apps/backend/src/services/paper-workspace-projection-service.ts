@@ -1608,12 +1608,13 @@ export class PaperWorkspaceProjectionService {
 
     // Materialize the 3-phase x 16-step x 52-leaf tree
     let totalCompleted = 0;
-    // Derive effective shelf status from the live TitleCard whenever one is bound
-    // so parking/reactivating via TitleCard API immediately updates badges & sidebar grouping (D12).
+    // R44-P2-3: Only the primary topic_card workspace shares mutable active/parked shelf status
+    // with its TitleCard. Downstream sibling papers (promoted_bridge / legacy_direct_paper_project)
+    // keep independent workspace.shelf_status while still inheriting shared research_rejection.
     const effectiveShelfStatus: PaperWorkspaceProjection['shelf_status'] =
       workspace.shelf_status === 'rejected' || titleCard?.research_rejection != null
         ? 'rejected'
-        : titleCard
+        : workspace.lineage_kind === 'topic_card' && titleCard
           ? titleCard.status === 'parked'
             ? 'parked'
             : 'active'

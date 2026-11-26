@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { PaperWorkspaceListItem } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type { ThemeMode } from '../theme';
 
-export type SidebarActiveSurface = 'chat' | 'literature' | 'experiment_foundation';
+export type SidebarActiveSurface = 'chat' | 'literature' | 'settings' | 'experiment_foundation';
 
 export interface PaperWorkspaceSidebarProps {
   collapsed: boolean;
@@ -22,6 +22,7 @@ export interface PaperWorkspaceSidebarProps {
   onOpenAdoptPaperModal: () => void;
   onOpenLiteratureView: () => void;
   onOpenQuickAddLiterature: () => void;
+  onOpenSettings: () => void;
   onOpenExperimentFoundation: () => void;
   onSwitchToLegacyShell: () => void;
   // D12 status actions
@@ -51,6 +52,7 @@ export function PaperWorkspaceSidebar({
   onOpenAdoptPaperModal,
   onOpenLiteratureView,
   onOpenQuickAddLiterature,
+  onOpenSettings,
   onOpenExperimentFoundation,
   onSwitchToLegacyShell,
   onRequestRename,
@@ -426,6 +428,19 @@ export function PaperWorkspaceSidebar({
                 ))}
               </div>
               <div className="pw-menu-divider" />
+              <button
+                type="button"
+                role="menuitem"
+                className="pw-menu-item"
+                disabled={readOnlyBrowserMode}
+                title={readOnlyBrowserMode ? '设置仅在 Electron 桌面客户端中可用' : undefined}
+                onClick={() => {
+                  setUserMenuOpen(false);
+                  onOpenSettings();
+                }}
+              >
+                <span>设置</span>
+              </button>
               <button
                 type="button"
                 role="menuitem"

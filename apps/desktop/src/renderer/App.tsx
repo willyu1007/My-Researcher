@@ -89,7 +89,10 @@ import {
 } from './modules/experiment-foundation/constants';
 import type { ExperimentFoundationPanelKey } from './modules/experiment-foundation/types';
 import { LiteratureWorkspace } from './literature/LiteratureWorkspace';
-import { PaperWorkspaceShell } from './paper-workspace/PaperWorkspaceShell';
+import {
+  PaperWorkspaceShell,
+  type PaperWorkspaceDeliveryUnknownDraft,
+} from './paper-workspace/PaperWorkspaceShell';
 import { useOverviewController } from './literature/overview/useOverviewController';
 import { useOverviewActionsController } from './literature/overview/useOverviewActionsController';
 import { useMetadataIntakeController } from './literature/intake/useMetadataIntakeController';
@@ -166,6 +169,14 @@ export function App({ initialThemeMode }: AppProps) {
   const [workspaceShellMode, setWorkspaceShellMode] = useState<WorkspaceShellMode>(() =>
     readStoredWorkspaceShellMode(),
   );
+  // R44-P2-4: Keep per-thread Paper Workspace composer drafts and unconfirmed-delivery retry
+  // entries lifted above the shell switch so opening legacy tools never discards unsent work.
+  const [paperWorkspaceComposerDrafts, setPaperWorkspaceComposerDrafts] = useState<
+    Record<string, string>
+  >({});
+  const [paperWorkspaceDeliveryUnknownDrafts, setPaperWorkspaceDeliveryUnknownDrafts] = useState<
+    Record<string, PaperWorkspaceDeliveryUnknownDraft[]>
+  >({});
   const [desktopPlatform, setDesktopPlatform] = useState<NodeJS.Platform>(() =>
     detectMacDesktopFromNavigator() ? 'darwin' : 'win32',
   );
@@ -1266,6 +1277,10 @@ export function App({ initialThemeMode }: AppProps) {
         platform={desktopPlatform}
         themeMode={themeMode}
         onChangeThemeMode={setThemeMode}
+        composerDrafts={paperWorkspaceComposerDrafts}
+        onComposerDraftsChange={setPaperWorkspaceComposerDrafts}
+        deliveryUnknownDrafts={paperWorkspaceDeliveryUnknownDrafts}
+        onDeliveryUnknownDraftsChange={setPaperWorkspaceDeliveryUnknownDrafts}
         onSwitchToLegacyShell={(initialTab) => {
           if (!desktopShellAvailable) return;
           if (initialTab === 'literature') {

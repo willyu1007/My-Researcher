@@ -109,10 +109,33 @@ export function normalizeLiteratureDoi(value?: string | null): string | null {
     return null;
   }
 
-  const normalized = value
-    .trim()
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  // R44-P2-5: Parse doi.org / dx.doi.org URLs via URL.pathname so tracking query strings and
+  // fragments (e.g. ?utm_source=...#sec-2) are stripped consistently for both lookup and import.
+  if (/^https?:\/\/(?:dx\.)?doi\.org\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      let pathDoi = parsed.pathname.replace(/^\/+/, '').trim();
+      try {
+        pathDoi = decodeURIComponent(pathDoi);
+      } catch {
+        // Keep raw pathname if percent-encoding is malformed.
+      }
+      const normalizedFromUrl = pathDoi.replace(/^doi:\s*/i, '').trim().toLowerCase();
+      return normalizedFromUrl || null;
+    } catch {
+      // Fall through to regex strip for malformed URL strings.
+    }
+  }
+
+  const normalized = trimmed
     .toLowerCase()
     .replace(/^https?:\/\/(?:dx\.)?doi\.org\//, '')
+    .replace(/[?#].*$/, '')
     .replace(/^doi:\s*/, '')
     .trim();
   return normalized || null;

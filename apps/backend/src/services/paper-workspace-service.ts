@@ -1190,7 +1190,10 @@ export class PaperWorkspaceService {
 
     const cardPatch: UpdateTitleCardRequest = {};
     const rollbackCardPatch: UpdateTitleCardRequest = {};
-    if (workspace.title_card_id) {
+    // R44-P2-3: Only sync working_title & active/parked status back to the native TitleCard for
+    // the primary topic_card workspace so sibling promoted_bridge papers sharing a TitleCard never
+    // overwrite each other's shelf status or title.
+    if (workspace.title_card_id && workspace.lineage_kind === 'topic_card') {
       if (nextTitle !== undefined) {
         cardPatch.working_title = nextTitle;
         rollbackCardPatch.working_title = existingCard?.working_title ?? workspace.display_title;

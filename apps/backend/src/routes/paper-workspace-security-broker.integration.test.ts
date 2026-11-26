@@ -68,6 +68,8 @@ import { PipelineOrchestrator } from '../services/pipeline-orchestrator.js';
 import { InMemoryApplicationSettingsRepository } from '../repositories/in-memory-application-settings-repository.js';
 import { LiteratureAbstractReadinessService } from '../services/literature-abstract-readiness-service.js';
 import { LiteratureFlowService } from '../services/literature-flow-service.js';
+import { LiteratureService } from '../services/literature-service.js';
+import { InMemoryResearchLifecycleRepository } from '../repositories/in-memory-research-lifecycle-repository.js';
 import { LiteratureEvidenceActivationService } from '../services/literature-evidence-activation-service.js';
 import { TopicSelectionV1bController } from '../controllers/topic-selection-v1b-controller.js';
 import { LiteratureBackfillService } from '../services/literature-backfill-service.js';
@@ -18851,7 +18853,7 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     assert.match(uploadCtrlSrc, /convertParsedImportItemsToDraftRows\(items,\s*resolvedFormat\)/);
     assert.match(
       manualUtilsSrc,
-      /preferCanonicalIdentifierOverExternalId\s*\?\s*\(doi \?\? arxivId/,
+      /const preferCanonical = Boolean\(options\?\.preferCanonicalIdentifierOverExternalId\);[\s\S]*?preferCanonical\s*\?\s*\(doi \?\? arxivId/,
       'BibTeX parsed items must prefer DOI/arXiv ahead of file-local citation keys',
     );
     assert.match(
@@ -19854,5 +19856,242 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       resetMatches.length >= 4,
       'QuickAddLiteratureModal must reset rightsClass to OA after both submit paths and mode switches',
     );
+  });
+
+  it('Round-44 fixes: preserve retryable parser failure in grouped backfill, keep sibling paper shelf status independent, strip DOI URL query/fragment, verify lifted drafts & Settings menu', async () => {
+    const now = '2026-11-26T20:25:00.000Z';
+
+    // 1. R44-P2-2: Grouped backfill run with causal FULLTEXT_PARSER_UNAVAILABLE on ABSTRACT_READY
+    // followed by PREREQUISITE_NOT_READY on FULLTEXT_PREPROCESSED must stay retryable with causal code
+    const bfRepo = new InMemoryLiteratureRepository();
+    const bfLit = await bfRepo.createLiterature({
+      id: 'lit_r44_bf_causal',
+      title: 'R44 Grouped Backfill Causal Failure',
+      abstractText: null,
+      keyContentDigest: null,
+      authors: ['Donald Knuth'],
+      year: 2026,
+      doiNormalized: null,
+      arxivId: null,
+      normalizedTitle: 'r44 grouped backfill causal failure',
+      titleAuthorsYearHash: null,
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const runRec = await bfRepo.createPipelineRun({
+      id: 'run_r44_grouped',
+      literatureId: bfLit.id,
+      triggerSource: 'BACKFILL',
+      status: 'PARTIAL',
+      requestedStages: ['ABSTRACT_READY', 'FULLTEXT_PREPROCESSED'],
+      errorCode: 'PREREQUISITE_NOT_READY',
+      errorMessage: 'ABSTRACT_READY stage is required first.',
+      createdAt: now,
+      startedAt: now,
+      finishedAt: now,
+      updatedAt: now,
+    });
+    await bfRepo.createPipelineRunStep({
+      id: 'step_r44_abs',
+      runId: runRec.id,
+      stageCode: 'ABSTRACT_READY',
+      status: 'BLOCKED',
+      inputRef: {},
+      outputRef: {},
+      errorCode: 'FULLTEXT_PARSER_UNAVAILABLE',
+      errorMessage: 'GROBID unavailable during abstract fallback.',
+      startedAt: now,
+      finishedAt: now,
+    });
+    await bfRepo.createPipelineRunStep({
+      id: 'step_r44_ft',
+      runId: runRec.id,
+      stageCode: 'FULLTEXT_PREPROCESSED',
+      status: 'BLOCKED',
+      inputRef: {},
+      outputRef: {},
+      errorCode: 'PREREQUISITE_NOT_READY',
+      errorMessage: 'ABSTRACT_READY stage is required first.',
+      startedAt: now,
+      finishedAt: now,
+    });
+    const bfFlow = new LiteratureFlowService(bfRepo);
+    const bfService = new LiteratureBackfillService(bfRepo, bfFlow);
+    const failureRes = await (bfService as unknown as {
+      resolveRunFailure: (run: typeof runRec) => Promise<{
+        itemStatus: string;
+        errorCode: string;
+        retryable: boolean;
+      }>;
+    }).resolveRunFailure(runRec);
+    assert.equal(failureRes.errorCode, 'FULLTEXT_PARSER_UNAVAILABLE');
+    assert.equal(
+      failureRes.retryable,
+      true,
+      'Transient parser failure masked by downstream PREREQUISITE_NOT_READY must remain retryable',
+    );
+
+    // 2. R44-P2-3: Sibling promoted_bridge papers sharing a TitleCard must keep independent shelf_status
+    const sibWsRepo = new InMemoryPaperWorkspaceRepository();
+    let sharedCardStatus: 'active' | 'parked' = 'active';
+    let sharedCardRejected = false;
+    let cardPatchCalls = 0;
+    const titleCardReader = {
+      getTitleCard: async () => ({
+        title_card_id: 'tc_r44_shared',
+        working_title: 'Shared Topic Direction',
+        status: sharedCardStatus,
+        research_rejection: sharedCardRejected ? { decision_id: 'rej_1' } : null,
+      }),
+    };
+    const sibProjection = new PaperWorkspaceProjectionService({
+      workspaceRepo: sibWsRepo,
+      titleCardReader: titleCardReader as never,
+    });
+    const sibService = new PaperWorkspaceService({
+      workspaceRepo: sibWsRepo,
+      projectionService: sibProjection,
+      titleCardManager: {
+        createTitleCard: async () => ({ title_card_id: 'tc_r44_shared' }),
+        getTitleCard: titleCardReader.getTitleCard,
+        updateTitleCard: async (_id: string, patch: { status?: 'active' | 'parked' }) => {
+          cardPatchCalls += 1;
+          if (patch.status) sharedCardStatus = patch.status;
+          return { title_card_id: 'tc_r44_shared', status: sharedCardStatus };
+        },
+        deleteTitleCard: async () => {},
+      } as never,
+    });
+    const sib1 = await sibWsRepo.createWorkspace({
+      id: 'pws_r44_sib1',
+      display_title: 'Sibling Paper 1',
+      workspace_dir: '/tmp/r44-sib-1',
+      lineage_kind: 'promoted_bridge',
+      title_card_id: 'tc_r44_shared',
+      accepted_bridge_id: 'br_r44_1',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const sib2 = await sibWsRepo.createWorkspace({
+      id: 'pws_r44_sib2',
+      display_title: 'Sibling Paper 2',
+      workspace_dir: '/tmp/r44-sib-2',
+      lineage_kind: 'promoted_bridge',
+      title_card_id: 'tc_r44_shared',
+      accepted_bridge_id: 'br_r44_2',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    await sibService.updateWorkspace(sib1.id, { shelf_status: 'parked' });
+    assert.equal(cardPatchCalls, 0, 'Parking a promoted_bridge sibling must not mutate shared TitleCard');
+    assert.equal(sharedCardStatus, 'active');
+    const proj1 = await sibProjection.projectWorkspace((await sibWsRepo.findWorkspaceById(sib1.id))!);
+    const proj2 = await sibProjection.projectWorkspace((await sibWsRepo.findWorkspaceById(sib2.id))!);
+    assert.equal(proj1.shelf_status, 'parked');
+    assert.equal(proj2.shelf_status, 'active', 'Sibling paper shelf_status must stay independent');
+    // Even if the shared TitleCard itself is parked, promoted_bridge sibling keeps its own shelf_status
+    sharedCardStatus = 'parked';
+    const proj2WhenCardParked = await sibProjection.projectWorkspace(
+      (await sibWsRepo.findWorkspaceById(sib2.id))!,
+    );
+    assert.equal(proj2WhenCardParked.shelf_status, 'active');
+    // Shared research_rejection guard MUST still project 'rejected' onto all workspaces referencing it
+    sharedCardRejected = true;
+    const proj2WhenRejected = await sibProjection.projectWorkspace(
+      (await sibWsRepo.findWorkspaceById(sib2.id))!,
+    );
+    assert.equal(proj2WhenRejected.shelf_status, 'rejected');
+
+    // 3. R44-P2-5: DOI URLs with tracking query strings & fragments strip cleanly for lookup & import
+    const doiRepo = new InMemoryLiteratureRepository();
+    const fetchedUrls: string[] = [];
+    const doiService = new LiteratureService(
+      doiRepo,
+      new InMemoryResearchLifecycleRepository(),
+      undefined,
+      {
+        identifierFetchImpl: (async (url: string | URL) => {
+          fetchedUrls.push(String(url));
+          return new Response(
+            JSON.stringify({
+              message: {
+                DOI: '10.1000/r44.clean',
+                title: ['Clean DOI Study'],
+                author: [{ given: 'Ada', family: 'Lovelace' }],
+                issued: { 'date-parts': [[2026]] },
+              },
+            }),
+            { status: 200, headers: { 'content-type': 'application/json' } },
+          );
+        }) as unknown as typeof fetch,
+      },
+    );
+    const lookupRes = await doiService.resolveIdentifierMetadata({
+      identifier: 'https://doi.org/10.1000/r44.clean?utm_source=newsletter#section-3',
+    });
+    assert.equal(lookupRes.resolved, true);
+    if (lookupRes.resolved) {
+      assert.equal(lookupRes.item.doi, '10.1000/r44.clean');
+      assert.equal(lookupRes.item.source_url, 'https://doi.org/10.1000/r44.clean');
+    }
+    assert.equal(
+      fetchedUrls[0],
+      'https://api.crossref.org/works/10.1000%2Fr44.clean',
+      'Crossref request must use clean DOI path without query/fragment',
+    );
+    // Import with the suffixed DOI URL must deduplicate with the clean DOI!
+    const imp1 = await doiService.collectionImport({
+      items: [
+        {
+          provider: 'crossref',
+          external_id: '10.1000/r44.clean',
+          title: 'Clean DOI Study',
+          authors: ['Ada Lovelace'],
+          year: 2026,
+          doi: 'https://doi.org/10.1000/r44.clean?utm_source=newsletter#section-3',
+          source_url: 'https://doi.org/10.1000/r44.clean',
+        },
+      ],
+    });
+    const imp2 = await doiService.collectionImport({
+      items: [
+        {
+          provider: 'manual',
+          external_id: '10.1000/r44.clean',
+          title: 'Clean DOI Study',
+          authors: ['Ada Lovelace'],
+          year: 2026,
+          doi: '10.1000/r44.clean',
+          source_url: 'https://doi.org/10.1000/r44.clean',
+        },
+      ],
+    });
+    assert.equal(imp1.results[0]?.literature_id, imp2.results[0]?.literature_id);
+
+    // 4. R44-P2-4 & R44-P2-6 desktop invariants
+    const repoRootPath = path.resolve(process.cwd(), '../..');
+    const [appSrc, sidebarSrc, shellSrc] = await Promise.all([
+      fs.readFile(path.join(repoRootPath, 'apps/desktop/src/renderer/App.tsx'), 'utf8'),
+      fs.readFile(
+        path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/PaperWorkspaceSidebar.tsx'),
+        'utf8',
+      ),
+      fs.readFile(
+        path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/PaperWorkspaceShell.tsx'),
+        'utf8',
+      ),
+    ]);
+    assert.match(appSrc, /paperWorkspaceComposerDrafts/);
+    assert.match(appSrc, /paperWorkspaceDeliveryUnknownDrafts/);
+    assert.match(sidebarSrc, /onOpenSettings\(\)/);
+    assert.match(shellSrc, /activeSurface === 'settings'/);
+    assert.match(shellSrc, /<LiteratureContentProcessingSettingsPanel \/>/);
   });
 });

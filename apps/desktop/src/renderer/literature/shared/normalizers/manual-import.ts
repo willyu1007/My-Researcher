@@ -17,11 +17,30 @@ import {
 } from './common';
 
 export function normalizeManualDedupDoi(value: string): string | null {
-  const normalized = value
-    .trim()
+  const trimmed = value.trim();
+  if (!trimmed) {
+    return null;
+  }
+  if (/^https?:\/\/(?:dx\.)?doi\.org\//i.test(trimmed)) {
+    try {
+      const parsed = new URL(trimmed);
+      let pathDoi = parsed.pathname.replace(/^\/+/, '').trim();
+      try {
+        pathDoi = decodeURIComponent(pathDoi);
+      } catch {
+        // Keep raw pathname if percent-encoding is malformed.
+      }
+      const normalizedFromUrl = pathDoi.replace(/^doi:\s*/i, '').trim().toLowerCase();
+      return normalizedFromUrl.length > 0 ? normalizedFromUrl : null;
+    } catch {
+      // Fall through to regex strip.
+    }
+  }
+  const normalized = trimmed
     .toLowerCase()
-    .replace(/^https?:\/\/doi\.org\//, '')
-    .replace(/^doi:/, '')
+    .replace(/^https?:\/\/(?:dx\.)?doi\.org\//, '')
+    .replace(/[?#].*$/, '')
+    .replace(/^doi:\s*/, '')
     .trim();
   return normalized.length > 0 ? normalized : null;
 }

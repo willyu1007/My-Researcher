@@ -1568,8 +1568,16 @@ export class LiteratureBackfillService {
 
   private async resolveRunFailure(run: LiteraturePipelineRunRecord): Promise<RunFailureResolution> {
     const steps = await this.repository.listPipelineRunStepsByRunId(run.id);
-    const failedStep = [...steps].reverse().find((step) =>
-      step.status === 'FAILED' || step.status === 'BLOCKED' || step.status === 'SKIPPED');
+    const nonSuccessSteps = steps.filter(
+      (step) => step.status === 'FAILED' || step.status === 'BLOCKED' || step.status === 'SKIPPED',
+    );
+    // R44-P2-2: In grouped backfill runs (e.g. ['ABSTRACT_READY', 'FULLTEXT_PREPROCESSED']), when
+    // an earlier step fails with a causal error (such as retryable FULLTEXT_PARSER_UNAVAILABLE)
+    // and a downstream step only reports PREREQUISITE_NOT_READY, preserve the causal failure.
+    const causalFailedStep = [...nonSuccessSteps]
+      .reverse()
+      .find((step) => step.errorCode && step.errorCode !== 'PREREQUISITE_NOT_READY');
+    const failedStep = causalFailedStep ?? [...nonSuccessSteps].reverse()[0];
     const errorCode = failedStep?.errorCode ?? run.errorCode ?? 'CONTENT_PROCESSING_RUN_FAILED';
     const errorMessage = failedStep?.errorMessage ?? run.errorMessage ?? 'Content-processing run failed.';
     const checkpointPatch = await this.resolveFailureCheckpointPatch(run, failedStep?.stageCode ?? null, errorCode);

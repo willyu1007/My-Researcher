@@ -38,7 +38,30 @@ function inferProviderAndIdentifiers(
   doi?: string;
   arxivId?: string;
 } {
-  const trimmedDoi = explicitDoi.trim().replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '').replace(/^doi:\s*/i, '');
+  const extractDoiFromInput = (value: string): string => {
+    const trimmed = value.trim();
+    if (!trimmed) return '';
+    if (/^https?:\/\/(?:dx\.)?doi\.org\//i.test(trimmed)) {
+      try {
+        const parsed = new URL(trimmed);
+        let pathDoi = parsed.pathname.replace(/^\/+/, '').trim();
+        try {
+          pathDoi = decodeURIComponent(pathDoi);
+        } catch {
+          // Keep raw pathname if percent-encoding is malformed.
+        }
+        return pathDoi.replace(/^doi:\s*/i, '').trim();
+      } catch {
+        // Fall through to regex strip.
+      }
+    }
+    return trimmed
+      .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '')
+      .replace(/[?#].*$/, '')
+      .replace(/^doi:\s*/i, '')
+      .trim();
+  };
+  const trimmedDoi = extractDoiFromInput(explicitDoi);
   const trimmedArxiv = explicitArxivId.trim().replace(/^arxiv:\s*/i, '');
   const trimmedUrl = sourceUrl.trim();
 
@@ -46,13 +69,17 @@ function inferProviderAndIdentifiers(
   const bareArxivMatch = !arxivUrlMatch
     ? trimmedUrl.match(/^(?:arxiv:\s*)?([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)$/i)
     : null;
-  const doiUrlMatch = trimmedUrl.match(/^https?:\/\/(?:dx\.)?doi\.org\/(.+)$/i);
-  const bareDoiMatch = !doiUrlMatch
+  const doiFromUrlPath = /^https?:\/\/(?:dx\.)?doi\.org\//i.test(trimmedUrl)
+    ? extractDoiFromInput(trimmedUrl)
+    : '';
+  const bareDoiMatch = !doiFromUrlPath
     ? trimmedUrl.match(/^(?:doi:\s*)?(10\.\d{4,9}\/\S+)$/i)
     : null;
 
   const urlArxiv = arxivUrlMatch?.[1]?.replace(/\.pdf$/i, '') || bareArxivMatch?.[1] || undefined;
-  const urlDoi = doiUrlMatch?.[1] || bareDoiMatch?.[1] || undefined;
+  const urlDoi = (doiFromUrlPath && /^10\.\d{4,9}\/\S+$/i.test(doiFromUrlPath)
+    ? doiFromUrlPath
+    : bareDoiMatch?.[1]) || undefined;
 
   // R14-P2-5: Prefer identifiers parsed directly from the current source locator so a stale
   // hidden DOI/arXiv/externalId from an earlier paper can never hijack a newly edited locator.
@@ -81,9 +108,10 @@ function inferProviderAndIdentifiers(
     return {
       provider: 'crossref',
       externalId: locatorMatchesExternalId ? importedExternalId!.trim() : canonicalDoi,
-      normalizedUrl: /^https?:\/\//i.test(trimmedUrl)
-        ? trimmedUrl
-        : `https://doi.org/${canonicalDoi}`,
+      normalizedUrl:
+        /^https?:\/\//i.test(trimmedUrl) && !/^https?:\/\/(?:dx\.)?doi\.org\//i.test(trimmedUrl)
+          ? trimmedUrl
+          : `https://doi.org/${canonicalDoi}`,
       doi: canonicalDoi,
     };
   }

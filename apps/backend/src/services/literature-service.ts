@@ -167,13 +167,15 @@ export class LiteratureService {
     const bareArxivMatch = !arxivUrlMatch
       ? raw.match(/^(?:arxiv:\s*)?([0-9]{4}\.[0-9]{4,5}(?:v\d+)?)$/i)
       : null;
-    const doiUrlMatch = raw.match(/^https?:\/\/(?:dx\.)?doi\.org\/(10\.\d{4,9}\/\S+)$/i);
-    const bareDoiMatch = !doiUrlMatch
-      ? raw.match(/^(?:doi:\s*)?(10\.\d{4,9}\/\S+)$/i)
-      : null;
+    // R44-P2-5: Use the same canonical DOI URL normalization as import (stripping query strings
+    // and fragments from doi.org / dx.doi.org links before calling Crossref).
+    const normalizedDoiCandidate = /^https?:\/\/(?:dx\.)?doi\.org\//i.test(raw)
+      ? this.normalizeDoi(raw)
+      : raw.match(/^(?:doi:\s*)?(10\.\d{4,9}\/\S+)$/i)?.[1]?.trim().toLowerCase() ?? null;
+    const validatedDoi = normalizedDoiCandidate?.replace(/[.,;]+$/, '');
 
     const arxivId = (arxivUrlMatch?.[1] ?? bareArxivMatch?.[1] ?? '').trim() || undefined;
-    const doi = (doiUrlMatch?.[1] ?? bareDoiMatch?.[1] ?? '').trim().replace(/[.,;]+$/, '') || undefined;
+    const doi = validatedDoi && /^10\.\d{4,9}\/\S+$/i.test(validatedDoi) ? validatedDoi : undefined;
 
     const decodeXmlEntities = (value: string): string =>
       value

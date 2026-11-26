@@ -1,4 +1,14 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Dispatch,
+  type ReactNode,
+  type SetStateAction,
+} from 'react';
 import type {
   PaperWorkspaceAutonomyMode,
   PaperWorkspaceListItem,
@@ -26,6 +36,7 @@ import {
 import { InlineDecisionCards } from './InlineDecisionCards';
 import { QuickAddLiteratureModal } from './QuickAddLiteratureModal';
 import { WorkspaceLiteratureView } from './WorkspaceLiteratureView';
+import { LiteratureContentProcessingSettingsPanel } from '../literature/settings/LiteratureContentProcessingSettingsPanel';
 import {
   AdoptPaperModal,
   ConfirmDeletePaperModal,
@@ -73,11 +84,27 @@ function renderAssistantMarkdown(markdown: string): ReactNode {
   });
 }
 
+export interface PaperWorkspaceDeliveryUnknownDraft {
+  id: string;
+  clientSubmissionId: string;
+  text: string;
+  priorMessageCount: number;
+  autonomyMode: PaperWorkspaceAutonomyMode;
+  provider: PaperWorkspaceProvider;
+  status: 'unknown' | 'confirmed_undelivered';
+}
+
 export interface PaperWorkspaceShellProps {
   platform: NodeJS.Platform;
   themeMode: ThemeMode;
   onChangeThemeMode: (mode: ThemeMode) => void;
   onSwitchToLegacyShell: (initialTab?: 'literature' | 'experiment_foundation') => void;
+  composerDrafts?: Record<string, string>;
+  onComposerDraftsChange?: Dispatch<SetStateAction<Record<string, string>>>;
+  deliveryUnknownDrafts?: Record<string, PaperWorkspaceDeliveryUnknownDraft[]>;
+  onDeliveryUnknownDraftsChange?: Dispatch<
+    SetStateAction<Record<string, PaperWorkspaceDeliveryUnknownDraft[]>>
+  >;
 }
 
 // R41-P2-5: Strictness ordering used to clamp retried uncertain drafts so retries never escalate
@@ -101,6 +128,10 @@ export function PaperWorkspaceShell({
   themeMode,
   onChangeThemeMode,
   onSwitchToLegacyShell,
+  composerDrafts: externalComposerDrafts,
+  onComposerDraftsChange,
+  deliveryUnknownDrafts: externalDeliveryUnknownDrafts,
+  onDeliveryUnknownDraftsChange,
 }: PaperWorkspaceShellProps) {
   const desktopWriteReady = isDesktopClientAvailable();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -121,22 +152,16 @@ export function PaperWorkspaceShell({
   const [bannerError, setBannerError] = useState<string | null>(null);
   const [listBannerError, setListBannerError] = useState<string | null>(null);
 
-  // Composer state (drafts & in-flight/stopping flags strictly scoped per workspace+thread)
-  const [composerDrafts, setComposerDrafts] = useState<Record<string, string>>({});
-  const [deliveryUnknownDrafts, setDeliveryUnknownDrafts] = useState<
-    Record<
-      string,
-      Array<{
-        id: string;
-        clientSubmissionId: string;
-        text: string;
-        priorMessageCount: number;
-        autonomyMode: PaperWorkspaceAutonomyMode;
-        provider: PaperWorkspaceProvider;
-        status: 'unknown' | 'confirmed_undelivered';
-      }>
-    >
+  // R44-P2-4: Support lifted composer drafts & uncertain-delivery state from App.tsx so opening
+  // legacy tools (Experiment Foundation / full Literature) never drops unsent drafts or retries.
+  const [localComposerDrafts, setLocalComposerDrafts] = useState<Record<string, string>>({});
+  const [localDeliveryUnknownDrafts, setLocalDeliveryUnknownDrafts] = useState<
+    Record<string, PaperWorkspaceDeliveryUnknownDraft[]>
   >({});
+  const composerDrafts = externalComposerDrafts ?? localComposerDrafts;
+  const setComposerDrafts = onComposerDraftsChange ?? setLocalComposerDrafts;
+  const deliveryUnknownDrafts = externalDeliveryUnknownDrafts ?? localDeliveryUnknownDrafts;
+  const setDeliveryUnknownDrafts = onDeliveryUnknownDraftsChange ?? setLocalDeliveryUnknownDrafts;
   const [searchFocusSignal, setSearchFocusSignal] = useState(0);
   const [provider, setProvider] = useState<PaperWorkspaceProvider>('codex');
   const [autonomyMode, setAutonomyMode] = useState<PaperWorkspaceAutonomyMode>(
@@ -1177,6 +1202,10 @@ export function PaperWorkspaceShell({
         onOpenAdoptPaperModal={() => setAdoptPaperOpen(true)}
         onOpenLiteratureView={() => setActiveSurface('literature')}
         onOpenQuickAddLiterature={() => setQuickAddLitOpen(true)}
+        onOpenSettings={() => {
+          if (!desktopWriteReady) return;
+          setActiveSurface('settings');
+        }}
         onOpenExperimentFoundation={() => onSwitchToLegacyShell('experiment_foundation')}
         onSwitchToLegacyShell={() => onSwitchToLegacyShell()}
         onRequestRename={(item) => setRenameTarget(item)}
@@ -1223,7 +1252,9 @@ export function PaperWorkspaceShell({
             <span className="pw-topbar-title">
               {activeSurface === 'literature'
                 ? '文献库'
-                : activeWorkspace?.display_title ?? '论文研究工作台'}
+                : activeSurface === 'settings'
+                  ? '设置'
+                  : activeWorkspace?.display_title ?? '论文研究工作台'}
             </span>
             {activeSurface === 'chat' && snapshot?.thread && (
               <span className="pw-topbar-thread">/ {snapshot.thread.title}</span>
@@ -1231,6 +1262,15 @@ export function PaperWorkspaceShell({
           </div>
 
           <div className="pw-topbar-right">
+            {activeSurface === 'settings' && activeWorkspace && (
+              <button
+                type="button"
+                className="pw-btn"
+                onClick={() => setActiveSurface('chat')}
+              >
+                返回论文对话
+              </button>
+            )}
             {activeSurface === 'chat' && projection && (
               <button
                 type="button"
@@ -1292,6 +1332,10 @@ export function PaperWorkspaceShell({
             onOpenQuickAdd={() => setQuickAddLitOpen(true)}
             onOpenFullLegacyLiterature={() => onSwitchToLegacyShell('literature')}
           />
+        ) : activeSurface === 'settings' ? (
+          <div className="pw-settings-view pw-scroll">
+            <LiteratureContentProcessingSettingsPanel />
+          </div>
         ) : !activeWorkspace ? (
           <div className="pw-empty-state">
             <h2>以论文为中心推进你的研究</h2>
