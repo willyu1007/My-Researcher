@@ -21,9 +21,10 @@ Repository scripts use `.mjs` ESM.
 ## Desktop UI
 
 - Runtime styles enter through `ui/styles/ui.css`. Do not recreate
-  `apps/desktop/src/renderer/styles/**` or `apps/desktop/src/renderer/app-layout.css`.
-- Remaining selectors under `ui/styles/desktop-runtime/**` are compatibility assets, not a second
-  design-system authority.
+  `apps/desktop/src/renderer/styles/**`, `apps/desktop/src/renderer/app-layout.css`, or the retired
+  `ui/styles/desktop-runtime/**` directory.
+- Paper Workspace styles live in `ui/styles/paper-workspace.css`; retained literature-tool styles
+  live in `ui/styles/literature-tools/**`. Neither is a second design-system authority.
 - Read `docs/context/ui/current-state-alignment.md` before changing composition or visual style.
   Reuse an existing component and `data-ui` contract before extending tokens or primitives.
 - A non-trivial new or restructured page, modal, navigation surface, dense panel, or multi-section
