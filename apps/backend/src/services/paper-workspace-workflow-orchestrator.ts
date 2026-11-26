@@ -2785,6 +2785,9 @@ export class PaperWorkspaceWorkflowOrchestratorService {
           },
         );
       }
+      const budgetNode = report.halt?.node_id
+        ? report.run_state?.nodes?.find((n) => n.node_id === report.halt?.node_id)
+        : null;
       throw new AppError(
         409,
         'GATE_CONSTRAINT_FAILED',
@@ -2793,6 +2796,13 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         {
           halt_reason: haltReason,
           halt_node_id: report.halt?.node_id ?? null,
+          pending_retry_node_id:
+            report.halt?.pending_retry_node_id
+            ?? report.run_state?.pending_retry_node_id
+            ?? dispatchInput.retry_node_id
+            ?? null,
+          workflow_run_id: dispatchInput.workflow_run_id,
+          loopback_count: budgetNode?.loopback_count ?? null,
           blockers: report.halt?.blockers ?? [],
         },
       );

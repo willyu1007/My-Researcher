@@ -1429,8 +1429,9 @@ export class PaperWorkspaceBrokerService {
             'Routine workflow step was cancelled before dispatch.',
           );
         }
-        // R48-P1-1: Final live thread autonomy check right at the atomic claim boundary before
-        // persisting the command ledger or invoking the workflow node.
+        // R48-P1-1 & R49-P1-1: Final live thread autonomy check both before and atomically inside
+        // createCommandLedger (under PaperWorkspaceThread FOR SHARE lock) so a concurrent PATCH to
+        // discuss_only / confirm_each_step can never race past automatic workflow dispatch.
         const claimTimeMode = await readLiveAutonomyMode();
         if (claimTimeMode === 'discuss_only' || claimTimeMode === 'confirm_each_step') {
           restrictedModeAtClaim = claimTimeMode;
@@ -1440,24 +1441,38 @@ export class PaperWorkspaceBrokerService {
             `Automatic workflow step halted because thread autonomy mode changed to "${claimTimeMode}".`,
           );
         }
-        await this.deps.workspaceRepo.createCommandLedger({
-          id: commandId,
-          operator_run_id: operatorRunId,
-          workspace_id: workspace.id,
-          thread_id: threadId,
-          action_scope: 'topic_selection.advance_single_step',
-          target_source_hash: validated.expected_source_hash,
-          idempotency_key: `auto:${operatorRunId}:${stepIdx}:${validated.expected_source_hash}`,
-          canonical_request: {
-            ...(validated as unknown as Record<string, unknown>),
-            ...(meta?.dispatched_node_attempt_id
-              ? { dispatched_node_attempt_id: meta.dispatched_node_attempt_id }
-              : {}),
-          },
-          request_hash: requestHash,
-          claim_status: 'claimed',
-          now,
-        });
+        try {
+          await this.deps.workspaceRepo.createCommandLedger({
+            id: commandId,
+            operator_run_id: operatorRunId,
+            workspace_id: workspace.id,
+            thread_id: threadId,
+            action_scope: 'topic_selection.advance_single_step',
+            target_source_hash: validated.expected_source_hash,
+            idempotency_key: `auto:${operatorRunId}:${stepIdx}:${validated.expected_source_hash}`,
+            canonical_request: {
+              ...(validated as unknown as Record<string, unknown>),
+              ...(meta?.dispatched_node_attempt_id
+                ? { dispatched_node_attempt_id: meta.dispatched_node_attempt_id }
+                : {}),
+            },
+            request_hash: requestHash,
+            claim_status: 'claimed',
+            required_thread_autonomy_modes: ['stop_at_human_gates', 'auto_safe'],
+            now,
+          });
+        } catch (claimErr) {
+          if (
+            claimErr instanceof AppError
+            && claimErr.details?.reason_code === 'THREAD_AUTONOMY_MODE_RESTRICTED'
+          ) {
+            const currentMode = claimErr.details.current_autonomy_mode;
+            if (currentMode === 'discuss_only' || currentMode === 'confirm_each_step') {
+              restrictedModeAtClaim = currentMode;
+            }
+          }
+          throw claimErr;
+        }
         routineClaimed = true;
         // R6-P2-1: Recheck cancellation AFTER createCommandLedger commits so a Stop arriving
         // during claim persistence neither dispatches the step nor leaves an ambiguous/orphaned claim!

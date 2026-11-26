@@ -637,6 +637,90 @@ export const paperWorkspaceApi = {
     );
   },
 
+  recordLoopbackBudgetRaise(
+    workflowRunId: string,
+    body: {
+      schema_version: 'TopicSelectionLoopbackBudgetRaise@v1';
+      raise_id: string;
+      workflow_run_id: string;
+      node_id: string;
+      raised_to: number;
+      rationale: string;
+      raised_by: { actor_type: 'human'; actor_id: string };
+      raised_at: string;
+    },
+  ): Promise<{ artifact_ref_id: string }> {
+    return requestGovernance({
+      method: 'POST',
+      path: `/topic-selection/v1b/workflow-runs/${encodeURIComponent(workflowRunId)}/loopback-budget-raises`,
+      body,
+    });
+  },
+
+  advanceV1bRunRetry(
+    workflowRunId: string,
+    retryNodeId: string,
+    nodeInputs?: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    return requestGovernance({
+      method: 'POST',
+      path: `/topic-selection/v1b/workflow-runs/${encodeURIComponent(workflowRunId)}/advance`,
+      body: {
+        retry_node_id: retryNodeId,
+        max_steps: 1,
+        run_mode: 'product',
+        ...(nodeInputs ? { node_inputs: nodeInputs } : {}),
+      },
+    });
+  },
+
+  previewZoteroCollection(body: {
+    library_type: 'users' | 'groups';
+    library_id: string;
+    api_key?: string;
+    query?: string;
+    limit?: number;
+  }): Promise<{
+    fetched_count?: number;
+    items?: Array<{
+      title?: string;
+      authors?: string[];
+      year?: number | null;
+      doi?: string;
+      arxiv_id?: string;
+      source_url?: string;
+      abstract?: string;
+    }>;
+  }> {
+    return requestGovernance({
+      method: 'POST',
+      path: '/literature/collections/zotero-preview',
+      body,
+    });
+  },
+
+  importZoteroCollection(body: {
+    library_type: 'users' | 'groups';
+    library_id: string;
+    api_key?: string;
+    query?: string;
+    limit?: number;
+    topic_id?: string;
+    scope_status?: 'in_scope' | 'excluded';
+    scope_reason?: string;
+    rights_class?: RightsClass;
+    skip_auto_advance: true;
+  }): Promise<{
+    imported_count?: number;
+    results?: Array<{ literature_id: string; matched_by?: string | null }>;
+  }> {
+    return requestGovernance({
+      method: 'POST',
+      path: '/literature/collections/zotero-import',
+      body,
+    });
+  },
+
   triggerBoundedContentProcessing(
     literatureId: string,
     requestedStages: Array<'ABSTRACT_READY' | 'FULLTEXT_PREPROCESSED'>,

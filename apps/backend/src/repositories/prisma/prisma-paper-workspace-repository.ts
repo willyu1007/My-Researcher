@@ -870,6 +870,33 @@ export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository 
     try {
       const created = await this.fence(async (tx) => {
         await acquireWorkspaceCommandLock(tx, input.workspace_id);
+        // R49-P1-1: Verify live thread autonomy atomically under a FOR SHARE row lock on the
+        // PaperWorkspaceThread row (serializing with updateThread's FOR UPDATE) inside the same
+        // transaction that inserts the command claim so a concurrent switch to discuss_only or
+        // confirm_each_step cannot race past automatic workflow dispatch.
+        if (input.required_thread_autonomy_modes && input.required_thread_autonomy_modes.length > 0) {
+          const lockedThreads = await tx.$queryRaw<Array<{ autonomyMode: string }>>`
+            SELECT "autonomyMode"
+            FROM "PaperWorkspaceThread"
+            WHERE "id" = ${input.thread_id}
+            FOR SHARE
+          `;
+          const liveMode = lockedThreads[0]?.autonomyMode as PaperWorkspaceAutonomyMode | undefined;
+          if (!liveMode) {
+            throw new AppError(404, 'NOT_FOUND', `PaperWorkspaceThread "${input.thread_id}" not found.`);
+          }
+          if (!input.required_thread_autonomy_modes.includes(liveMode)) {
+            throw new AppError(
+              409,
+              'GATE_CONSTRAINT_FAILED',
+              `Automatic workflow step halted because thread autonomy mode changed to "${liveMode}".`,
+              {
+                reason_code: 'THREAD_AUTONOMY_MODE_RESTRICTED',
+                current_autonomy_mode: liveMode,
+              },
+            );
+          }
+        }
         return tx.paperWorkspaceCommandLedger.create({
           data: {
             id: input.id,

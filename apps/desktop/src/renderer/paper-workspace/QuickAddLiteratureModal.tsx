@@ -21,7 +21,7 @@ export interface QuickAddLiteratureModalProps {
   onCompleted: () => Promise<void>;
 }
 
-type QuickAddMode = 'new_record' | 'attach_existing';
+type QuickAddMode = 'new_record' | 'attach_existing' | 'zotero';
 
 const CATALOG_PAGE_SIZE = 50;
 
@@ -203,7 +203,28 @@ export function QuickAddLiteratureModal({
   // from Paper A to Paper B invalidates Paper A's autofilled title/authors/year/abstract/tags.
   const [autofilledSourceKey, setAutofilledSourceKey] = useState<string | null>(null);
   const [abstractText, setAbstractText] = useState('');
-  const [rightsClass, setRightsClass] = useState<RightsClass>('OA');
+  // R49-P2-2: Keep citation-draft rights independent from existing-record attachment rights so
+  // switching tabs never silently resets a RESTRICTED/USER_AUTH citation draft back to OA.
+  const [newRightsClass, setNewRightsClass] = useState<RightsClass>('OA');
+  const [attachRightsClass, setAttachRightsClass] = useState<RightsClass>('OA');
+  const activeRightsClass = mode === 'attach_existing' ? attachRightsClass : newRightsClass;
+  const setActiveRightsClass = (next: RightsClass) => {
+    if (mode === 'attach_existing') {
+      setAttachRightsClass(next);
+    } else {
+      setNewRightsClass(next);
+    }
+  };
+  // R49-P2-4: Zotero preview & skip_auto_advance import state inside Quick Add.
+  const [zoteroLibraryType, setZoteroLibraryType] = useState<'users' | 'groups'>('users');
+  const [zoteroLibraryId, setZoteroLibraryId] = useState('');
+  const [zoteroApiKey, setZoteroApiKey] = useState('');
+  const [zoteroQuery, setZoteroQuery] = useState('');
+  const [zoteroPreviewing, setZoteroPreviewing] = useState(false);
+  const [zoteroPreviewItems, setZoteroPreviewItems] = useState<
+    Array<{ title?: string; authors?: string[]; year?: number | null; source_url?: string }>
+  >([]);
+  const [zoteroPreviewCount, setZoteroPreviewCount] = useState<number | null>(null);
   const [localPdfPath, setLocalPdfPath] = useState('');
   // R20-P2-4: Bind pending PDF selection to the locator & title it was picked for (independently
   // of autofill) so replacing a manually entered citation requires explicit PDF reconfirmation.
@@ -423,7 +444,7 @@ export function QuickAddLiteratureModal({
     setImportedTags(Array.isArray(first.tags) ? first.tags : []);
     // R6-P2-8: Reset optional fields unconditionally so loading a second citation file without
     // an abstract or rights_class never retains metadata from the previously loaded file.
-    setRightsClass(first.rights_class ?? 'OA');
+    setNewRightsClass(first.rights_class ?? 'OA');
     setAbstractText(first.abstract ?? '');
     setAutofilledSourceKey(nextSourceUrl.trim() || first.doi?.trim() || first.arxiv_id?.trim() || '__imported__');
     // R17-P2-4: Clear previously attached local PDF when loading a different citation from file.
@@ -776,7 +797,7 @@ export function QuickAddLiteratureModal({
         await paperWorkspaceApi.registerLocalPdfAsset(
           selectedLiteratureId,
           localPdfPath.trim(),
-          rightsClass,
+          attachRightsClass,
         );
 
         if (canIncludeInPaper && includeInCurrentPaper && activeWorkspace?.literature_topic_id) {
@@ -794,7 +815,7 @@ export function QuickAddLiteratureModal({
           const cp = await paperWorkspaceApi.getLiteratureContentProcessing(selectedLiteratureId);
           const deepAllowed = cp.deep_stage_rights
             ? cp.deep_stage_rights.allowed
-            : rightsClass !== 'RESTRICTED' && (rightsClass !== 'USER_AUTH' || userAuthProcessingEnabled);
+            : attachRightsClass !== 'RESTRICTED' && (attachRightsClass !== 'USER_AUTH' || userAuthProcessingEnabled);
           const hasPdf = cp.has_authoritative_fulltext_asset ?? Boolean(localPdfPath.trim());
           const stages: Array<'ABSTRACT_READY' | 'FULLTEXT_PREPROCESSED'> = [];
           if (cp.state.abstract_ready || (hasPdf && deepAllowed)) {
@@ -834,7 +855,7 @@ export function QuickAddLiteratureModal({
         await onCompleted();
         setSelectedLiteratureId('');
         setExistingSearch('');
-        setRightsClass('OA');
+        setAttachRightsClass('OA');
         clearLocalPdf();
         setRunBoundedPreprocess(false);
         if (skippedNotice) {
@@ -842,6 +863,40 @@ export function QuickAddLiteratureModal({
         } else {
           onClose();
         }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (mode === 'zotero') {
+      const libId = zoteroLibraryId.trim();
+      if (!libId) {
+        setError('请填写 Zotero Library ID。');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const imported = await paperWorkspaceApi.importZoteroCollection({
+          library_type: zoteroLibraryType,
+          library_id: libId,
+          ...(zoteroApiKey.trim() ? { api_key: zoteroApiKey.trim() } : {}),
+          ...(zoteroQuery.trim() ? { query: zoteroQuery.trim() } : {}),
+          ...(canIncludeInPaper && includeInCurrentPaper && activeWorkspace?.literature_topic_id
+            ? {
+                topic_id: activeWorkspace.literature_topic_id,
+                scope_status: 'in_scope' as const,
+                scope_reason: 'Added via paper workspace Zotero quick add',
+              }
+            : {}),
+          rights_class: newRightsClass,
+          skip_auto_advance: true,
+        });
+        await onCompleted();
+        const count = imported.imported_count ?? imported.results?.length ?? 0;
+        setFeedback(`已从 Zotero 导入 ${count} 条文献（未触发自动全链路回填）。`);
       } catch (err) {
         setError(err instanceof Error ? err.message : String(err));
       } finally {
@@ -982,7 +1037,7 @@ export function QuickAddLiteratureModal({
             ...(inferred.doi ? { doi: inferred.doi } : {}),
             ...(inferred.arxivId ? { arxiv_id: inferred.arxivId } : {}),
             source_url: inferred.normalizedUrl,
-            rights_class: rightsClass,
+            rights_class: newRightsClass,
             ...(importedTags.length > 0 ? { tags: importedTags } : {}),
           },
         ],
@@ -1004,7 +1059,7 @@ export function QuickAddLiteratureModal({
       }
 
       if (localPdfPath.trim()) {
-        await paperWorkspaceApi.registerLocalPdfAsset(litId, localPdfPath.trim(), rightsClass);
+        await paperWorkspaceApi.registerLocalPdfAsset(litId, localPdfPath.trim(), newRightsClass);
       }
 
       // R11-P2-6: Choose bounded preprocessing stages strictly from backend effective rights
@@ -1014,7 +1069,7 @@ export function QuickAddLiteratureModal({
         const cp = await paperWorkspaceApi.getLiteratureContentProcessing(litId);
         const deepAllowed = cp.deep_stage_rights
           ? cp.deep_stage_rights.allowed
-          : rightsClass !== 'RESTRICTED' && (rightsClass !== 'USER_AUTH' || userAuthProcessingEnabled);
+          : newRightsClass !== 'RESTRICTED' && (newRightsClass !== 'USER_AUTH' || userAuthProcessingEnabled);
         const hasPdf = cp.has_authoritative_fulltext_asset ?? Boolean(localPdfPath.trim());
         const hasAbstractOrEligiblePdf = Boolean(
           effectiveAbstractText.trim() || cp.state.abstract_ready || (hasPdf && deepAllowed),
@@ -1065,7 +1120,7 @@ export function QuickAddLiteratureModal({
       setImportedExternalId(undefined);
       setImportedTags([]);
       setAutofilledSourceKey(null);
-      setRightsClass('OA');
+      setNewRightsClass('OA');
       setAbstractText('');
       clearLocalPdf();
       setRunBoundedPreprocess(false);
@@ -1078,6 +1133,37 @@ export function QuickAddLiteratureModal({
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handlePreviewZotero = async () => {
+    const libId = zoteroLibraryId.trim();
+    if (!libId) {
+      setError('请先填写 Zotero Library ID。');
+      return;
+    }
+    setError(null);
+    setFeedback(null);
+    setZoteroPreviewing(true);
+    try {
+      const res = await paperWorkspaceApi.previewZoteroCollection({
+        library_type: zoteroLibraryType,
+        library_id: libId,
+        ...(zoteroApiKey.trim() ? { api_key: zoteroApiKey.trim() } : {}),
+        ...(zoteroQuery.trim() ? { query: zoteroQuery.trim() } : {}),
+      });
+      const items = Array.isArray(res.items) ? res.items : [];
+      setZoteroPreviewItems(items);
+      setZoteroPreviewCount(typeof res.fetched_count === 'number' ? res.fetched_count : items.length);
+      setFeedback(
+        items.length > 0
+          ? `Zotero 预览完成：共拉取 ${typeof res.fetched_count === 'number' ? res.fetched_count : items.length} 条题录，确认后点击下方导入（仅入库，不自动触发全链路回填）。`
+          : 'Zotero 连接成功，但当前筛选条件下未返回题录。',
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setZoteroPreviewing(false);
     }
   };
 
@@ -1139,11 +1225,11 @@ export function QuickAddLiteratureModal({
               className={`pw-seg-tab${mode === 'new_record' ? ' active' : ''}`}
               onClick={() => {
                 if (mode !== 'new_record') {
-                  // R19-P2-5, R26-P2-2, R27-P2-2 & R43-P2-3: Invalidate pending file/identifier
-                  // async ops and reset PDF & rights selection when switching Quick Add mode.
+                  // R19-P2-5, R26-P2-2, R27-P2-2 & R49-P2-2: Invalidate pending async ops and
+                  // clear local PDF binding when switching tabs, while preserving the citation
+                  // draft's own rights selection independently of the attachment tab.
                   invalidatePendingFileIntake();
                   invalidatePendingIdentifierLookup();
-                  setRightsClass('OA');
                   clearLocalPdf();
                 }
                 setMode('new_record');
@@ -1162,7 +1248,6 @@ export function QuickAddLiteratureModal({
                 if (mode !== 'attach_existing') {
                   invalidatePendingFileIntake();
                   invalidatePendingIdentifierLookup();
-                  setRightsClass('OA');
                   clearLocalPdf();
                 }
                 setMode('attach_existing');
@@ -1170,6 +1255,24 @@ export function QuickAddLiteratureModal({
               }}
             >
               挂载到已有文献记录
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'zotero'}
+              disabled={submitting}
+              className={`pw-seg-tab${mode === 'zotero' ? ' active' : ''}`}
+              onClick={() => {
+                if (mode !== 'zotero') {
+                  invalidatePendingFileIntake();
+                  invalidatePendingIdentifierLookup();
+                  clearLocalPdf();
+                }
+                setMode('zotero');
+                setError(null);
+              }}
+            >
+              从 Zotero 导入
             </button>
           </div>
 
@@ -1285,7 +1388,7 @@ export function QuickAddLiteratureModal({
                 />
               </div>
             </>
-          ) : (
+          ) : mode === 'attach_existing' ? (
             <>
               <div className="pw-field">
                 <label className="pw-field-label" htmlFor="qa-existing-search">
@@ -1323,7 +1426,7 @@ export function QuickAddLiteratureModal({
                     setSelectedLiteratureId(nextId);
                     const matched = existingItems.find((item) => item.literature_id === nextId);
                     if (matched) {
-                      setRightsClass(matched.rights_class);
+                      setAttachRightsClass(matched.rights_class);
                     }
                   }}
                 >
@@ -1357,6 +1460,83 @@ export function QuickAddLiteratureModal({
                 )}
               </div>
             </>
+          ) : null}
+
+          {mode === 'zotero' && (
+            <div className="pw-decision-section">
+              <div className="pw-field-row">
+                <div className="pw-field pw-field-grow-1">
+                  <label className="pw-field-label" htmlFor="qa-zotero-type">Zotero 库类型</label>
+                  <select
+                    id="qa-zotero-type"
+                    className="pw-select"
+                    disabled={!desktopWriteReady || submitting || zoteroPreviewing}
+                    value={zoteroLibraryType}
+                    onChange={(e) => setZoteroLibraryType(e.target.value as 'users' | 'groups')}
+                  >
+                    <option value="users">个人库（users）</option>
+                    <option value="groups">群组库（groups）</option>
+                  </select>
+                </div>
+                <div className="pw-field pw-field-grow-2">
+                  <label className="pw-field-label" htmlFor="qa-zotero-id">Zotero Library ID（必填）</label>
+                  <input
+                    id="qa-zotero-id"
+                    className="pw-input"
+                    placeholder="例如：1234567"
+                    disabled={!desktopWriteReady || submitting || zoteroPreviewing}
+                    value={zoteroLibraryId}
+                    onChange={(e) => setZoteroLibraryId(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="pw-field-row">
+                <div className="pw-field pw-field-grow-1">
+                  <label className="pw-field-label" htmlFor="qa-zotero-key">API Key（私有库必填，公开库可留空）</label>
+                  <input
+                    id="qa-zotero-key"
+                    type="password"
+                    className="pw-input"
+                    placeholder="可选"
+                    disabled={!desktopWriteReady || submitting || zoteroPreviewing}
+                    value={zoteroApiKey}
+                    onChange={(e) => setZoteroApiKey(e.target.value)}
+                  />
+                </div>
+                <div className="pw-field pw-field-grow-1">
+                  <label className="pw-field-label" htmlFor="qa-zotero-query">筛选关键词（可选）</label>
+                  <input
+                    id="qa-zotero-query"
+                    className="pw-input"
+                    placeholder="按标题或主题过滤"
+                    disabled={!desktopWriteReady || submitting || zoteroPreviewing}
+                    value={zoteroQuery}
+                    onChange={(e) => setZoteroQuery(e.target.value)}
+                  />
+                </div>
+              </div>
+              <div className="pw-action-row">
+                <button
+                  type="button"
+                  className="pw-btn"
+                  disabled={!desktopWriteReady || submitting || zoteroPreviewing}
+                  onClick={() => void handlePreviewZotero()}
+                >
+                  {zoteroPreviewing ? '正在拉取 Zotero 预览…' : '预览 Zotero 条目'}
+                </button>
+              </div>
+              {zoteroPreviewCount !== null && (
+                <div className="pw-decision-callout">
+                  <div>共预览到 {zoteroPreviewCount} 条 Zotero 题录（最多展示前 5 条）：</div>
+                  {zoteroPreviewItems.slice(0, 5).map((item, idx) => (
+                    <div key={`${item.source_url ?? item.title ?? 'item'}-${idx}`} className="pw-decision-sub">
+                      · {item.title || '（无标题）'}
+                      {item.year ? ` (${item.year})` : ''}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
 
           <div className="pw-field">
@@ -1365,8 +1545,8 @@ export function QuickAddLiteratureModal({
               id="qa-rights"
               className="pw-select"
               disabled={!desktopWriteReady || submitting}
-              value={rightsClass}
-              onChange={(e) => setRightsClass(e.target.value as RightsClass)}
+              value={activeRightsClass}
+              onChange={(e) => setActiveRightsClass(e.target.value as RightsClass)}
             >
               <option value="OA">开放获取（允许全文预处理）</option>
               <option value="USER_AUTH">
@@ -1379,6 +1559,7 @@ export function QuickAddLiteratureModal({
             </select>
           </div>
 
+          {mode !== 'zotero' && (
           <div className="pw-field">
             <label className="pw-field-label" htmlFor="qa-pdf">
               {mode === 'attach_existing' ? '挂载本地 PDF 全文（必填）' : '挂载本地 PDF 全文（可选）'}
@@ -1438,6 +1619,7 @@ export function QuickAddLiteratureModal({
               </div>
             )}
           </div>
+          )}
 
           <label className="pw-check-row">
             <input
@@ -1453,6 +1635,7 @@ export function QuickAddLiteratureModal({
             </span>
           </label>
 
+          {mode !== 'zotero' && (
           <label className="pw-check-row">
             <input
               type="checkbox"
@@ -1466,6 +1649,7 @@ export function QuickAddLiteratureModal({
                 : '入库后仅执行有界摘要与全文预处理（默认不勾选；版权受限或缺少摘要/PDF 时自动跳过）'}
             </span>
           </label>
+          )}
         </div>
 
         <div className="pw-modal-foot">
@@ -1475,7 +1659,7 @@ export function QuickAddLiteratureModal({
           <button
             type="button"
             className="pw-btn primary"
-            disabled={submitting || processingDrop || !desktopWriteReady || pdfNeedsReconfirm}
+            disabled={submitting || processingDrop || zoteroPreviewing || !desktopWriteReady || (mode !== 'zotero' && pdfNeedsReconfirm)}
             onClick={() => void handleSubmit()}
           >
             {processingDrop
@@ -1483,10 +1667,14 @@ export function QuickAddLiteratureModal({
               : submitting
                 ? mode === 'attach_existing'
                   ? '正在挂载...'
-                  : '正在入库...'
+                  : mode === 'zotero'
+                    ? '正在从 Zotero 导入...'
+                    : '正在入库...'
                 : mode === 'attach_existing'
                   ? '挂载 PDF 到所选文献'
-                  : '添加到文献库'}
+                  : mode === 'zotero'
+                    ? '从 Zotero 导入到文献库'
+                    : '添加到文献库'}
           </button>
         </div>
       </div>

@@ -324,6 +324,7 @@ export type TopicSelectionV1bRunStateProjection = {
   nodes: TopicSelectionV1bRunNodeState[];
   last_completed_node_id: string | null;
   next_node_id: string | null;
+  pending_retry_node_id?: string | null;
   run_complete: boolean;
   recovery_frontier: TopicSelectionV1bRunRecoveryFrontier | null;
 };
@@ -529,6 +530,7 @@ export type TopicSelectionV1bRunAdvanceReport = {
   halt: {
     reason: TopicSelectionV1bRunCoordinatorHaltReason;
     node_id: string | null;
+    pending_retry_node_id?: string | null;
     message: string;
     blockers: Array<{ code: string; message: string }>;
   };
@@ -742,12 +744,26 @@ export class TopicSelectionV1bRunCoordinatorService {
       message: string,
       blockers: Array<{ code: string; message: string }> = [],
       state?: TopicSelectionV1bRunStateProjection,
-    ): Promise<TopicSelectionV1bRunAdvanceReport> => ({
-      workflow_run_id: input.workflow_run_id,
-      steps,
-      halt: { reason, node_id: nodeId, message, blockers },
-      run_state: state ?? await this.getRunState(input.workflow_run_id),
-    });
+      pendingRetryNodeId?: string | null,
+    ): Promise<TopicSelectionV1bRunAdvanceReport> => {
+      const runState = state ?? await this.getRunState(input.workflow_run_id);
+      const resolvedPendingRetryNodeId =
+        pendingRetryNodeId !== undefined
+          ? pendingRetryNodeId
+          : (runState.pending_retry_node_id ?? null);
+      return {
+        workflow_run_id: input.workflow_run_id,
+        steps,
+        halt: {
+          reason,
+          node_id: nodeId,
+          pending_retry_node_id: resolvedPendingRetryNodeId,
+          message,
+          blockers,
+        },
+        run_state: runState,
+      };
+    };
 
     const inflight = this.inFlight.get(input.workflow_run_id);
     if (inflight) {
@@ -966,6 +982,7 @@ export class TopicSelectionV1bRunCoordinatorService {
             + ` Record an audited raise (TopicSelectionLoopbackBudgetRaise@v1, max 5) via POST /topic-selection/v1b/workflow-runs/${input.workflow_run_id}/loopback-budget-raises, then advance again.`,
           [],
           projection,
+          nextNodeId,
         );
       }
 
@@ -1429,7 +1446,7 @@ export class TopicSelectionV1bRunCoordinatorService {
       ?? traces.find((t) => typeof t.artifact_title_card_id === 'string' && t.artifact_title_card_id.trim().length > 0)?.artifact_title_card_id
       ?? null;
 
-    return {
+    const baseProjection: TopicSelectionV1bRunStateProjection = {
       workflow_run_id: workflowRunId,
       title_card_id: resolvedTitleCardId,
       nodes,
@@ -1437,6 +1454,11 @@ export class TopicSelectionV1bRunCoordinatorService {
       next_node_id: nextNodeId,
       run_complete: runComplete,
       recovery_frontier: null,
+    };
+    const pending = this.pendingHalt(baseProjection);
+    return {
+      ...baseProjection,
+      pending_retry_node_id: pending?.loopback_target_node_id ?? null,
     };
   }
 

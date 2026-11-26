@@ -134,6 +134,7 @@ export interface CreateCommandLedgerInput {
   canonical_request: Record<string, unknown>;
   request_hash: string;
   claim_status?: PaperWorkspaceCommandClaimStatus;
+  required_thread_autonomy_modes?: readonly PaperWorkspaceAutonomyMode[];
   now: string;
 }
 

@@ -14353,6 +14353,11 @@ components:
           description: >-
             Projected next node, subject to checkpoint and pending-halt checks. advance.halt explains
             executability; retry_node_id is needed for an explicit pending retry.
+        pending_retry_node_id:
+          anyOf:
+            - {type: string}
+            - {type: 'null'}
+          description: Server-resolved retry target node ID for an active loopback frontier (e.g., N4 for N5 plan_research_slice_run loopback), or null when no coordinator-managed retry target applies.
         run_complete:
           type: boolean
           description: N11 workflow completion only; does not grant downstream Human promotion acceptance.
@@ -14482,6 +14487,11 @@ components:
               anyOf:
                 - {type: string}
                 - {type: 'null'}
+            pending_retry_node_id:
+              anyOf:
+                - {type: string}
+                - {type: 'null'}
+              description: Server-resolved retry target node ID to resume after resolving this halt (e.g., N4 after raising an exhausted N5 loopback budget).
             message: {type: string}
             blockers:
               type: array

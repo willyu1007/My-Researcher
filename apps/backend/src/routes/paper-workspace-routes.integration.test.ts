@@ -548,4 +548,56 @@ describe('Paper Workspace Slice 3.1 — loopback, mixed-store, D12 status, 52-le
       await app.close();
     }
   });
+
+  it('enforces required_thread_autonomy_modes atomically inside createCommandLedger (R49-P1-1)', async () => {
+    const { InMemoryPaperWorkspaceRepository } = await import(
+      '../repositories/in-memory-paper-workspace-repository.js'
+    );
+    const repo = new InMemoryPaperWorkspaceRepository();
+    const now = new Date().toISOString();
+    const ws = await repo.createWorkspace({
+      id: 'pws_r49_atomic',
+      display_title: 'Atomic Autonomy Guard',
+      workspace_dir: '/tmp/r49-atomic-autonomy',
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r49_atomic',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const th = await repo.createThread({
+      id: 'pwth_r49_atomic',
+      workspace_id: ws.id,
+      title: 'Main',
+      provider: 'codex',
+      autonomy_mode: 'discuss_only',
+      now,
+    });
+    await assert.rejects(
+      () =>
+        repo.createCommandLedger({
+          id: 'pwcl_r49_blocked',
+          operator_run_id: 'pwor_r49_1',
+          workspace_id: ws.id,
+          thread_id: th.id,
+          action_scope: 'topic_selection.advance_single_step',
+          target_source_hash: 'hash_r49',
+          idempotency_key: 'auto:r49:1',
+          canonical_request: {},
+          request_hash: 'req_r49',
+          required_thread_autonomy_modes: ['stop_at_human_gates', 'auto_safe'],
+          now,
+        }),
+      (err: unknown) =>
+        Boolean(
+          err
+          && typeof err === 'object'
+          && 'statusCode' in err
+          && (err as { statusCode: number; details?: { reason_code?: string } }).statusCode === 409
+          && (err as { details?: { reason_code?: string } }).details?.reason_code
+            === 'THREAD_AUTONOMY_MODE_RESTRICTED',
+        ),
+    );
+  });
 });

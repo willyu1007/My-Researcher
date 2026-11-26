@@ -602,6 +602,23 @@ export class InMemoryPaperWorkspaceRepository implements PaperWorkspaceRepositor
   async createCommandLedger(
     input: CreateCommandLedgerInput,
   ): Promise<PaperWorkspaceCommandLedgerRecord> {
+    if (input.required_thread_autonomy_modes && input.required_thread_autonomy_modes.length > 0) {
+      const thread = this.threads.get(input.thread_id);
+      if (!thread) {
+        throw new AppError(404, 'NOT_FOUND', `PaperWorkspaceThread "${input.thread_id}" not found.`);
+      }
+      if (!input.required_thread_autonomy_modes.includes(thread.autonomy_mode)) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          `Automatic workflow step halted because thread autonomy mode changed to "${thread.autonomy_mode}".`,
+          {
+            reason_code: 'THREAD_AUTONOMY_MODE_RESTRICTED',
+            current_autonomy_mode: thread.autonomy_mode,
+          },
+        );
+      }
+    }
     const claimStatus = input.claim_status ?? 'claimed';
     for (const existing of this.ledgers.values()) {
       if (

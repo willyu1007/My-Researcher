@@ -385,37 +385,103 @@ export class PaperWorkspaceController {
 
       // Subscribe and buffer BEFORE reading persisted replay so no event committed between
       // replay query and live subscription can ever be dropped.
+      type StreamEventItem = { seq: number; event_type: string; [key: string]: unknown };
       let replaying = true;
       let lastSentSeq = afterSeq;
       let streamClosed = false;
       let heartbeat: NodeJS.Timeout | null = null;
-      const bufferedEvents: Array<{ seq: number; event_type: string; [key: string]: unknown }> = [];
+      const bufferedEvents: StreamEventItem[] = [];
+      const pendingLiveEvents = new Map<number, StreamEventItem>();
+      let gapDrainInFlight = false;
+      let gapDrainRequested = false;
       const isDisconnected = () =>
         streamClosed
         || reply.raw.destroyed
         || reply.raw.writableEnded
         || Boolean(request.raw.socket?.destroyed);
 
-      const writeEvent = (evt: { seq: number; event_type: string; [key: string]: unknown }) => {
+      const writeEvent = (evt: StreamEventItem) => {
         if (isDisconnected()) return;
         if (evt.seq <= lastSentSeq) return;
         lastSentSeq = evt.seq;
         reply.raw.write(`id: ${evt.seq}\nevent: ${evt.event_type}\ndata: ${JSON.stringify(evt)}\n\n`);
       };
 
+      const flushContiguousPending = () => {
+        while (!isDisconnected()) {
+          const nextEvt = pendingLiveEvents.get(lastSentSeq + 1);
+          if (!nextEvt) break;
+          pendingLiveEvents.delete(lastSentSeq + 1);
+          writeEvent(nextEvt);
+        }
+        for (const seq of pendingLiveEvents.keys()) {
+          if (seq <= lastSentSeq) {
+            pendingLiveEvents.delete(seq);
+          }
+        }
+      };
+
+      // R49-P2-3: Deliver live thread events strictly in sequence order. When concurrent DB
+      // transactions resolve out of order (e.g. N+1 fires before N), buffer N+1 and backfill
+      // missing persisted events via drainReplayBacklog before advancing the cursor.
+      const drainLiveGap = async () => {
+        if (gapDrainInFlight || isDisconnected()) {
+          gapDrainRequested = true;
+          return;
+        }
+        gapDrainInFlight = true;
+        try {
+          do {
+            gapDrainRequested = false;
+            flushContiguousPending();
+            if (isDisconnected() || pendingLiveEvents.size === 0) break;
+            const drained = await drainReplayBacklog(lastSentSeq, writeEvent, isDisconnected);
+            if (isDisconnected()) break;
+            if (drained.reset_required) {
+              cleanup();
+              if (!reply.raw.destroyed && !reply.raw.writableEnded) {
+                reply.raw.write(
+                  `event: reset_required\ndata: ${JSON.stringify({ snapshot_seq: drained.snapshot_seq })}\n\n`,
+                );
+                reply.raw.end();
+              }
+              return;
+            }
+            flushContiguousPending();
+          } while (!isDisconnected() && (gapDrainRequested || pendingLiveEvents.size > 0));
+        } catch {
+          // Next live event or client reconnect will recover from persisted sequence cursor.
+        } finally {
+          gapDrainInFlight = false;
+        }
+      };
+
+      const deliverLiveEvent = (evt: StreamEventItem) => {
+        if (isDisconnected()) return;
+        if (evt.seq <= lastSentSeq) return;
+        pendingLiveEvents.set(evt.seq, evt);
+        if (!gapDrainInFlight) {
+          flushContiguousPending();
+        }
+        if (pendingLiveEvents.size > 0) {
+          void drainLiveGap();
+        }
+      };
+
       const unsubscribe = this.broker.subscribeThreadEvents(request.params.threadId, (evt) => {
         if (streamClosed) return;
         if (replaying) {
-          bufferedEvents.push(evt as unknown as { seq: number; event_type: string; [key: string]: unknown });
+          bufferedEvents.push(evt as unknown as StreamEventItem);
           return;
         }
-        writeEvent(evt as unknown as { seq: number; event_type: string; [key: string]: unknown });
+        deliverLiveEvent(evt as unknown as StreamEventItem);
       });
 
       const cleanup = () => {
         if (streamClosed) return;
         streamClosed = true;
         bufferedEvents.length = 0;
+        pendingLiveEvents.clear();
         if (heartbeat) {
           clearInterval(heartbeat);
           heartbeat = null;
@@ -511,7 +577,7 @@ export class PaperWorkspaceController {
           cleanup();
           return;
         }
-        writeEvent(evt);
+        deliverLiveEvent(evt);
       }
       bufferedEvents.length = 0;
 

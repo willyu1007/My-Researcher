@@ -336,6 +336,56 @@ export function InlineDecisionCards({
   const [nativeClaimRationaleById, setNativeClaimRationaleById] = useState<Record<string, string>>(
     {},
   );
+  // R49-P2-1: Surface exhausted v1b loopback budgets (e.g. N5 request_more_options 2/2 -> N4) so
+  // the researcher can record an audited raise (up to 5) and resume the server-resolved retry target.
+  const [exhaustedLoopbackBudget, setExhaustedLoopbackBudget] = useState<{
+    workflowRunId: string;
+    haltNodeId: string;
+    pendingRetryNodeId: string | null;
+    loopbackCount: number;
+  } | null>(null);
+  const [loopbackRaiseTarget, setLoopbackRaiseTarget] = useState<number>(3);
+  const [loopbackRaiseRationale, setLoopbackRaiseRationale] = useState('');
+
+  const captureLoopbackBudgetExhausted = (err: unknown): boolean => {
+    const details =
+      err instanceof GovernanceApiError
+        ? err.details
+        : (err && typeof err === 'object' && 'details' in err
+          ? (err as { details?: Record<string, unknown> }).details
+          : undefined);
+    if (!details || details.halt_reason !== 'loopback_budget_exhausted') {
+      return false;
+    }
+    const wfId =
+      typeof details.workflow_run_id === 'string' && details.workflow_run_id.trim().length > 0
+        ? details.workflow_run_id.trim()
+        : null;
+    const nodeId =
+      typeof details.halt_node_id === 'string' && details.halt_node_id.trim().length > 0
+        ? details.halt_node_id.trim()
+        : null;
+    if (!wfId || !nodeId) {
+      return false;
+    }
+    const pendingRetry =
+      typeof details.pending_retry_node_id === 'string' && details.pending_retry_node_id.trim().length > 0
+        ? details.pending_retry_node_id.trim()
+        : null;
+    const count =
+      typeof details.loopback_count === 'number' && Number.isFinite(details.loopback_count)
+        ? details.loopback_count
+        : 2;
+    setExhaustedLoopbackBudget({
+      workflowRunId: wfId,
+      haltNodeId: nodeId,
+      pendingRetryNodeId: pendingRetry,
+      loopbackCount: count,
+    });
+    setLoopbackRaiseTarget(Math.min(5, Math.max(count + 1, 3)));
+    setLoopbackRaiseRationale('');
+    return true;
+  };
 
   const captureNativeCodexReconciliation = (err: unknown): boolean => {
     const details =
@@ -369,6 +419,8 @@ export function InlineDecisionCards({
     setUnresolvedNativeCodexClaims(null);
     setNativeClaimDispositionById({});
     setNativeClaimRationaleById({});
+    setExhaustedLoopbackBudget(null);
+    setLoopbackRaiseRationale('');
   }, [workspace.id]);
 
   // Checkpoint packet & native gate state (STRICTLY unprefilled defaults per D10)
@@ -826,10 +878,60 @@ export function InlineDecisionCards({
       }
     } catch (err) {
       captureNativeCodexReconciliation(err);
+      captureLoopbackBudgetExhausted(err);
       setError(err instanceof Error ? err.message : String(err));
       // R8-P2-6: Refresh after approval error (e.g. 504 timeout -> ambiguous command) so the
       // researcher immediately sees the reconciliation card instead of the stale consumed proposal.
       await onRefreshAll().catch(() => {});
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRaiseLoopbackBudgetAndResume = async () => {
+    if (!exhaustedLoopbackBudget) return;
+    if (exhaustedLoopbackBudget.loopbackCount >= 5) {
+      setError('当前节点回退次数已达 5/5 审计上限，无法继续提额。请回退上游阶段或发起新运行。');
+      return;
+    }
+    const rationale = loopbackRaiseRationale.trim();
+    if (!rationale) {
+      setError('请填写回退预算提额的研究依据（不可留空）。');
+      return;
+    }
+    const targetBudget = Math.min(5, Math.max(exhaustedLoopbackBudget.loopbackCount + 1, loopbackRaiseTarget));
+    setBusy(true);
+    setError(null);
+    try {
+      await paperWorkspaceApi.recordLoopbackBudgetRaise(exhaustedLoopbackBudget.workflowRunId, {
+        schema_version: 'TopicSelectionLoopbackBudgetRaise@v1',
+        raise_id: generateUniqueKey('loopback_raise'),
+        workflow_run_id: exhaustedLoopbackBudget.workflowRunId,
+        node_id: exhaustedLoopbackBudget.haltNodeId,
+        raised_to: targetBudget,
+        rationale,
+        raised_by: HUMAN_ACTOR,
+        raised_at: new Date().toISOString(),
+      });
+      if (exhaustedLoopbackBudget.pendingRetryNodeId) {
+        const retryNodeId = exhaustedLoopbackBudget.pendingRetryNodeId;
+        const needsCodex =
+          retryNodeId === 'topic-selection.v1b.generate-research-slice-options.v1'
+          || retryNodeId === 'topic-selection.v1b.assess-topic-value.v1';
+        await paperWorkspaceApi.advanceV1bRunRetry(
+          exhaustedLoopbackBudget.workflowRunId,
+          retryNodeId,
+          needsCodex
+            ? { [retryNodeId]: { execution_spec: { execution_mode: 'codex_cli', model_option_id: null } } }
+            : undefined,
+        );
+      }
+      setExhaustedLoopbackBudget(null);
+      setLoopbackRaiseRationale('');
+      await onRefreshAll();
+    } catch (err) {
+      captureNativeCodexReconciliation(err);
+      setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
     }
@@ -1851,6 +1953,88 @@ export function InlineDecisionCards({
           </div>
         </section>
       ))}
+
+      {/* 1a. R49-P2-1: Loopback budget exhausted recovery card */}
+      {exhaustedLoopbackBudget && (
+        <section className="pw-decision-surface" aria-label="回退预算提额与恢复">
+          <div className="pw-decision-head">
+            <div>
+              <h4 className="pw-decision-title">节点回退预算已耗尽，需人工确认是否提额继续</h4>
+              <p className="pw-decision-sub">
+                当前节点已累计回退 {exhaustedLoopbackBudget.loopbackCount} 次（单次审计上限为 5 次）。
+                {exhaustedLoopbackBudget.pendingRetryNodeId
+                  ? '确认提额后将自动按服务端解析的重入目标继续推进。'
+                  : '确认提额后可重新发起推进，或选择回到上游调整方向。'}
+              </p>
+            </div>
+            <span className="pw-status-chip warm">预算已满</span>
+          </div>
+
+          <div className="pw-decision-section">
+            {exhaustedLoopbackBudget.loopbackCount >= 5 ? (
+              <div className="pw-decision-callout danger">
+                该节点已达到 5/5 最高回退上限，无法继续提额重开；请回退至更上游阶段或开启新的探索方向。
+              </div>
+            ) : (
+              <>
+                <div className="pw-field">
+                  <label className="pw-field-label" htmlFor="loopback-raise-target">
+                    目标回退上限（需高于当前 {exhaustedLoopbackBudget.loopbackCount} 次，最高 5 次）
+                  </label>
+                  <select
+                    id="loopback-raise-target"
+                    className="pw-select"
+                    disabled={actionsDisabled}
+                    value={String(loopbackRaiseTarget)}
+                    onChange={(e) => setLoopbackRaiseTarget(Number(e.target.value))}
+                  >
+                    {[3, 4, 5]
+                      .filter((n) => n > exhaustedLoopbackBudget.loopbackCount)
+                      .map((n) => (
+                        <option key={n} value={String(n)}>
+                          提升至 {n} 次
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div className="pw-field">
+                  <label className="pw-field-label" htmlFor="loopback-raise-rationale">
+                    提额依据（必填，不预填）
+                  </label>
+                  <textarea
+                    id="loopback-raise-rationale"
+                    className="pw-textarea"
+                    placeholder="说明为什么需要追加一次回退重算..."
+                    disabled={actionsDisabled}
+                    value={loopbackRaiseRationale}
+                    onChange={(e) => setLoopbackRaiseRationale(e.target.value)}
+                  />
+                </div>
+
+                <div className="pw-action-row">
+                  <button
+                    type="button"
+                    className="pw-btn primary"
+                    disabled={actionsDisabled || !loopbackRaiseRationale.trim()}
+                    onClick={() => void handleRaiseLoopbackBudgetAndResume()}
+                  >
+                    {exhaustedLoopbackBudget.pendingRetryNodeId ? '确认提额并继续重算' : '确认记录提额'}
+                  </button>
+                  <button
+                    type="button"
+                    className="pw-btn"
+                    disabled={busy}
+                    onClick={() => setExhaustedLoopbackBudget(null)}
+                  >
+                    暂不提额
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </section>
+      )}
 
       {/* 1b. R46-P2-1: Native Codex attempt claim reconciliation surface */}
       {unresolvedNativeCodexClaims && unresolvedNativeCodexClaims.claimArtifactIds.length > 0 && (
