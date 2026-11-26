@@ -276,6 +276,57 @@ export function WorkspaceLiteratureView({
     return '待预处理';
   };
 
+  // R34-P2-5: Surface topic scope, evidence activation, and paper citation status independently
+  // from processing readiness and evidence-basket membership so union rows remain unambiguous.
+  const getTopicScopeLabel = (status: LiteratureOverviewItem['topic_scope_status']): string | null => {
+    if (status === 'in_scope') return '主题范围内';
+    if (status === 'excluded') return '主题已排除';
+    if (scope === 'paper' && activeWorkspace?.literature_topic_id) {
+      return '未入主题范围';
+    }
+    return null;
+  };
+
+  const getEvidenceActivationLabel = (
+    status: LiteratureOverviewItem['evidence_activation_status'],
+  ): string | null => {
+    switch (status) {
+      case 'active':
+        return '证据已激活';
+      case 'eligible':
+        return '证据可激活';
+      case 'candidate':
+        return '证据候选';
+      case 'needs_review':
+        return '证据待复核';
+      case 'blocked':
+        return '证据受阻';
+      case 'excluded':
+        return '证据已排除';
+      default:
+        return scope === 'paper' && activeWorkspace?.literature_topic_id ? '未激活证据' : null;
+    }
+  };
+
+  const getCitationStatusLabel = (
+    status: LiteratureOverviewItem['citation_status'],
+  ): string | null => {
+    switch (status) {
+      case 'seeded':
+        return '引用种子';
+      case 'selected':
+        return '引用已选';
+      case 'used':
+        return '已使用';
+      case 'cited':
+        return '已引用';
+      case 'dropped':
+        return '已放弃引用';
+      default:
+        return scope === 'paper' && activeWorkspace?.paper_project_id ? '未关联引用' : null;
+    }
+  };
+
   const visibleItems =
     scope === 'paper' && query.trim()
       ? items.filter((item) => {
@@ -381,6 +432,9 @@ export function WorkspaceLiteratureView({
                   const parsedReady = hasFreshParsedFulltext(item);
                   const isInspecting = excerptTargetId === item.literature_id;
                   const statusLabel = getLiteratureStatusLabel(item);
+                  const topicScopeLabel = getTopicScopeLabel(item.topic_scope_status);
+                  const activationLabel = getEvidenceActivationLabel(item.evidence_activation_status);
+                  const citationLabel = getCitationStatusLabel(item.citation_status);
                   return (
                     <tr key={item.literature_id}>
                       <td>
@@ -391,7 +445,18 @@ export function WorkspaceLiteratureView({
                       </td>
                       <td className="pw-num">{item.year ?? '—'}</td>
                       <td>
-                        <span className="pw-micro-tag">{statusLabel}</span>
+                        <div className="pw-lit-status-badges">
+                          <span className="pw-micro-tag">{statusLabel}</span>
+                          {topicScopeLabel && (
+                            <span className="pw-micro-tag">{topicScopeLabel}</span>
+                          )}
+                          {activationLabel && (
+                            <span className="pw-micro-tag">{activationLabel}</span>
+                          )}
+                          {citationLabel && (
+                            <span className="pw-micro-tag">{citationLabel}</span>
+                          )}
+                        </div>
                       </td>
                       <td>
                         <div className="pw-lit-row-actions">

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   N7_DEFERRED_ACTION_POLICIES,
   type N7DeferredAction,
@@ -361,6 +361,26 @@ export function InlineDecisionCards({
   const [selectedSliceId, setSelectedSliceId] = useState('');
   const [n5LoopbackTarget, setN5LoopbackTarget] =
     useState<TopicSelectionSliceLoopbackTarget>('plan_research_slice_run');
+  // R34-P2-6: Retain a stable X-Coordinator-Attempt-Nonce per unchanged N2/N5 submission payload
+  // so retrying after a lost response deduplicates cleanly at the coordinator instead of recording
+  // a second human attempt.
+  const n2SubmitNonceRef = useRef<{ fingerprint: string; nonce: string } | null>(null);
+  const n5SubmitNonceRef = useRef<{ fingerprint: string; nonce: string } | null>(null);
+
+  const resolveStableAttemptNonce = (
+    ref: { current: { fingerprint: string; nonce: string } | null },
+    fingerprint: string,
+  ): string => {
+    if (ref.current && ref.current.fingerprint === fingerprint) {
+      return ref.current.nonce;
+    }
+    const nonce =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? `pw_n_${crypto.randomUUID()}`
+        : `pw_n_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+    ref.current = { fingerprint, nonce };
+    return nonce;
+  };
 
   // N7 question contract v2 drafts (unprefilled)
   const [n7Checks, setN7Checks] = useState<Partial<Record<N7CheckKey, boolean>>>({});
@@ -413,6 +433,8 @@ export function InlineDecisionCards({
     setN2ResourceConstraintsText('');
     setN2MethodConstraintsText('');
     setN2HumanNotes('');
+    n2SubmitNonceRef.current = null;
+    n5SubmitNonceRef.current = null;
     setN7Checks({});
     setDepDrafts({});
     setN9RefineMainQuestion('');
@@ -511,6 +533,7 @@ export function InlineDecisionCards({
   }, [
     activeGate.gate_kind,
     activeGate.checkpoint_id,
+    activeGate.intake_snapshot_id,
     activeGate.option_set_id,
     activeGate.promotion_gate_check_id,
     activeGate.option_set_options,
@@ -1116,21 +1139,32 @@ export function InlineDecisionCards({
       .map((s) => s.trim())
       .filter(Boolean);
 
+    const payload = {
+      actor: HUMAN_ACTOR,
+      workflow_run_id: activeGate.workflow_run_id ?? null,
+      profile: {
+        target_community: n2TargetCommunity.trim(),
+        claim_ceiling: n2ClaimCeiling.trim(),
+        target_venue_class: n2VenueClass.trim() || null,
+        method_constraints: methodConstraints,
+        resource_constraints: resourceConstraints,
+        human_constraint_notes: n2HumanNotes.trim() || null,
+      },
+    };
+    const attemptNonce = resolveStableAttemptNonce(
+      n2SubmitNonceRef,
+      JSON.stringify({ intake_snapshot_id: activeGate.intake_snapshot_id, payload }),
+    );
+
     setBusy(true);
     setError(null);
     try {
-      await paperWorkspaceApi.submitN2Constraints(activeGate.intake_snapshot_id, {
-        actor: HUMAN_ACTOR,
-        workflow_run_id: activeGate.workflow_run_id ?? null,
-        profile: {
-          target_community: n2TargetCommunity.trim(),
-          claim_ceiling: n2ClaimCeiling.trim(),
-          target_venue_class: n2VenueClass.trim() || null,
-          method_constraints: methodConstraints,
-          resource_constraints: resourceConstraints,
-          human_constraint_notes: n2HumanNotes.trim() || null,
-        },
-      });
+      await paperWorkspaceApi.submitN2Constraints(
+        activeGate.intake_snapshot_id,
+        payload,
+        attemptNonce,
+      );
+      n2SubmitNonceRef.current = null;
       await onRefreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -1149,19 +1183,29 @@ export function InlineDecisionCards({
       setError('请先选定一条候选研究切片。');
       return;
     }
+    const payload = {
+      decision,
+      selected_option_id: decision === 'select' ? selectedSliceId : null,
+      selection_rationale: decisionRationale.trim(),
+      actor: HUMAN_ACTOR,
+      workflow_run_id: activeGate.workflow_run_id ?? null,
+      loopback_target: decision === 'request_more_options' ? n5LoopbackTarget : null,
+      loopback_reason_code:
+        decision === 'request_more_options' ? 'HUMAN_REQUESTED_MORE_SLICE_OPTIONS' : null,
+    };
+    const attemptNonce = resolveStableAttemptNonce(
+      n5SubmitNonceRef,
+      JSON.stringify({ option_set_id: activeGate.option_set_id, payload }),
+    );
     setBusy(true);
     setError(null);
     try {
-      await paperWorkspaceApi.submitN5SliceSelection(activeGate.option_set_id, {
-        decision,
-        selected_option_id: decision === 'select' ? selectedSliceId : null,
-        selection_rationale: decisionRationale.trim(),
-        actor: HUMAN_ACTOR,
-        workflow_run_id: activeGate.workflow_run_id ?? null,
-        loopback_target: decision === 'request_more_options' ? n5LoopbackTarget : null,
-        loopback_reason_code:
-          decision === 'request_more_options' ? 'HUMAN_REQUESTED_MORE_SLICE_OPTIONS' : null,
-      });
+      await paperWorkspaceApi.submitN5SliceSelection(
+        activeGate.option_set_id,
+        payload,
+        attemptNonce,
+      );
+      n5SubmitNonceRef.current = null;
       await onRefreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

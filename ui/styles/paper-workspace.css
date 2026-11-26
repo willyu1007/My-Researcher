@@ -1515,6 +1515,13 @@
   flex-wrap: wrap;
 }
 
+.pw-lit-status-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
 .pw-excerpt-panel {
   border-top: 1px solid var(--pw-border);
   margin-top: 14px;

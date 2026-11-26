@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
@@ -25,6 +26,7 @@ import {
   reservePathInProtocol,
   releasePathReservation,
   resolveN7JournalPath,
+  verifyWindowsPrivateSddl,
   withOsFileLock,
   writeUnprotectedFileAtomically,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
@@ -11494,7 +11496,10 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
         () => stopWsSvc.updateThread(createdStop.workspace.id, createdStop.thread.id, { archived: true }),
         (err: unknown) => err instanceof AppError && err.statusCode === 409 && err.errorCode === 'CONCURRENT_TURN_ACTIVE',
       );
-      // Even if a thread row is already archived in storage, a late terminal event must NEVER unarchive it.
+      // Even if a thread row is already archived in storage (e.g. after a turn ends/interrupts),
+      // a late terminal event must NEVER unarchive it.
+      await stopWsRepo.updateOperatorRun(runningRun.id, { run_status: 'cancelled', now });
+      await stopWsRepo.updateThread(createdStop.thread.id, { thread_status: 'idle', now });
       await stopWsRepo.updateThread(createdStop.thread.id, { thread_status: 'archived', now });
       await stopWsRepo.appendThreadEvent({
         thread_id: createdStop.thread.id,
@@ -15464,6 +15469,581 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
         assert.equal(guardedContext.truncated, true);
         assert.equal(Buffer.byteLength(guardedContext.content, 'utf8'), 24 * 1024);
       }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('Round-34 review fixes: serializes backfill retries under budget lock, verifies Windows ACLs before token publication, makes thread archiving atomic with turn admission, refunds cached embedding reuses, and watches parent dirs of build inputs', async () => {
+    const root = await makeTempDir('t158-r34-');
+    const now = new Date().toISOString();
+    try {
+      // 1. R34-P1-1: Overlapping retryFailed() calls serialize under withJobBudgetLock so only
+      // one succeeds, the other gets 409, and provider_call_budget=1 is never exceeded.
+      const retryRepo = new InMemoryLiteratureRepository();
+      const retryLitId = 'lit_r34_concurrent_retry';
+      await retryRepo.createLiterature({
+        id: retryLitId,
+        title: 'Concurrent Retry Serialization Paper',
+        abstractText: 'Trusted abstract.',
+        keyContentDigest: 'Trusted key content.',
+        authors: ['Ada'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'concurrent retry serialization paper',
+        titleAuthorsYearHash: 'h_r34_retry',
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await retryRepo.upsertPipelineState({
+        id: 'ps_r34_retry',
+        literatureId: retryLitId,
+        citationComplete: true,
+        abstractReady: true,
+        keyContentReady: true,
+        dedupStatus: 'unique',
+        updatedAt: now,
+      });
+      for (const stageCode of [
+        'CITATION_NORMALIZED',
+        'ABSTRACT_READY',
+        'FULLTEXT_PREPROCESSED',
+        'KEY_CONTENT_READY',
+        'CHUNKED',
+      ] as const) {
+        await retryRepo.upsertPipelineStageState({
+          id: `st_r34_retry_${stageCode}`,
+          literatureId: retryLitId,
+          stageCode,
+          status: 'SUCCEEDED',
+          lastRunId: null,
+          detail: {},
+          updatedAt: now,
+        });
+      }
+      await retryRepo.upsertPipelineArtifact({
+        id: 'art_r34_retry_chunks',
+        literatureId: retryLitId,
+        stageCode: 'CHUNKED',
+        artifactType: 'CHUNKS',
+        payload: {
+          chunks: [
+            {
+              chunk_id: 'chk_r34_1',
+              index: 0,
+              text: 'Chunk for concurrent retry serialization test.',
+              token_count: 8,
+              content_checksum: sha256Text('Chunk for concurrent retry serialization test.'),
+            },
+          ],
+        },
+        payloadPath: null,
+        checksum: sha256Text('art_r34_retry_chunks'),
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      let retryEmbedCalls = 0;
+      const retryFlow = {
+        findFirstUnusablePrerequisiteStage: async () => null,
+        triggerContentProcessingRun: async (
+          _litId: string,
+          stages: string[],
+          _source: string,
+          opts?: { beforeSchedule?: (run: { run_id: string; status: string }) => Promise<void> },
+        ) => {
+          retryEmbedCalls += 1;
+          const runDto = {
+            run_id: `run_r34_retry_${retryEmbedCalls}`,
+            literature_id: retryLitId,
+            trigger_source: 'BACKFILL',
+            status: 'SUCCESS',
+            requested_stages: stages,
+            error_code: null,
+            error_message: null,
+            created_at: now,
+            started_at: now,
+            finished_at: now,
+            updated_at: now,
+          };
+          if (opts?.beforeSchedule) {
+            await opts.beforeSchedule(runDto);
+          }
+          await new Promise((r) => setTimeout(r, 25));
+          return runDto;
+        },
+      } as unknown as LiteratureFlowService;
+
+      const retryBf = new LiteratureBackfillService(retryRepo, retryFlow, {
+        pollIntervalMs: 5,
+        resolvePreferredKeyContentMethod: async () => 'codex_curated',
+      });
+      const retryJobId = 'job_r34_retry';
+      await retryRepo.createContentProcessingBatchJob(
+        {
+          id: retryJobId,
+          targetStage: 'EMBEDDED',
+          status: 'FAILED',
+          workset: { literature_ids: [retryLitId] },
+          options: { max_parallel_literature_runs: 1, provider_call_budget: 1 },
+          dryRunEstimate: { estimated_provider_calls: { extraction_calls: 0, embedding_calls: 1 } },
+          totals: { total: 1, queued: 0, running: 0, succeeded: 0, failed: 1, blocked: 0, canceled: 0 },
+          startedAt: now,
+          pausedAt: null,
+          canceledAt: null,
+          finishedAt: now,
+          errorCode: 'BACKFILL_JOB_COMPLETED_WITH_ERRORS',
+          errorMessage: 'Failed before retry.',
+          createdAt: now,
+          updatedAt: now,
+        },
+        [
+          {
+            id: 'item_r34_retry',
+            jobId: retryJobId,
+            literatureId: retryLitId,
+            status: 'FAILED',
+            requestedStages: ['EMBEDDED'],
+            nextStageIndex: 0,
+            attemptCount: 1,
+            pipelineRunId: null,
+            errorCode: 'EMBEDDING_PROVIDER_MISSING',
+            errorMessage: 'Missing provider.',
+            blockerCode: null,
+            retryable: true,
+            checkpoint: { consumed_provider_calls: 0 },
+            startedAt: now,
+            finishedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      );
+
+      const [resA, resB] = await Promise.allSettled([
+        retryBf.retryFailed(retryJobId),
+        retryBf.retryFailed(retryJobId),
+      ]);
+      const fulfilled = [resA, resB].filter((r) => r.status === 'fulfilled');
+      const rejected = [resA, resB].filter((r) => r.status === 'rejected');
+      assert.equal(fulfilled.length, 1, 'Exactly one overlapping retryFailed() must succeed');
+      assert.equal(rejected.length, 1, 'Second overlapping retryFailed() must be rejected');
+      const rejectedErr = (rejected[0] as PromiseRejectedResult).reason as { statusCode?: number };
+      assert.equal(rejectedErr.statusCode, 409, 'Concurrent retryFailed() must fail with 409');
+
+      let settledRetryJob = (await retryBf.getJob(retryJobId)).job;
+      for (let i = 0; i < 200 && settledRetryJob.status !== 'SUCCEEDED' && settledRetryJob.status !== 'FAILED'; i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+        settledRetryJob = (await retryBf.getJob(retryJobId)).job;
+      }
+      assert.equal(settledRetryJob.status, 'SUCCEEDED');
+      assert.equal(retryEmbedCalls, 1, 'Overlapping retryFailed() must dispatch at most 1 provider call');
+      const retryItemsAfter = await retryRepo.listContentProcessingBatchItemsByJobId(retryJobId);
+      assert.equal(retryItemsAfter[0]?.checkpoint?.consumed_provider_calls, 1);
+
+      // 2. R34-P2-1: Windows SDDL ACL verifier + fail-closed DesktopPrivilegedAuthManager token
+      // publication BEFORE writing any token bytes.
+      const userSid = 'S-1-5-21-100-200-300-1001';
+      assert.equal(
+        verifyWindowsPrivateSddl(`D:PAI(A;OICI;FA;;;${userSid})`, userSid).ok,
+        true,
+        'Protected current-user-only SDDL must pass',
+      );
+      assert.equal(
+        verifyWindowsPrivateSddl(`D:AI(A;OICI;FA;;;${userSid})`, userSid).ok,
+        false,
+        'Unprotected inherited DACL (missing P) must fail',
+      );
+      const permissiveVerdict = verifyWindowsPrivateSddl(
+        `D:P(A;OICI;FA;;;${userSid})(A;OICI;RX;;;BU)(A;;FR;;;WD)`,
+        userSid,
+      );
+      assert.equal(permissiveVerdict.ok, false, 'Permissive BU/WD ACEs must fail verification');
+      assert.ok(permissiveVerdict.extraneousPrincipals.includes('S-1-5-32-545'));
+      assert.ok(permissiveVerdict.extraneousPrincipals.includes('S-1-1-0'));
+
+      const winBadRoot = path.join(root, 'win-bad-data-root');
+      const badAuthMgr = new DesktopPrivilegedAuthManager({
+        env: { PAPER_ENGINEER_LOCAL_DATA_ROOT: winBadRoot },
+        privateAclOptions: {
+          platform: 'win32',
+          execFileSync: (cmd, args) => {
+            if (cmd === 'whoami') {
+              return `"DESKTOP\\\\user","${userSid}"\r\n`;
+            }
+            if (cmd === 'icacls' && args[1] === '/save' && args[2]) {
+              // Simulate a permissive ACL that refuses to shed BUILTIN\\Users even after /remove
+              const content = Buffer.concat([
+                Buffer.from([0xff, 0xfe]),
+                Buffer.from(`${args[0]}\r\nD:P(A;OICI;FA;;;${userSid})(A;OICI;RX;;;BU)\r\n`, 'utf16le'),
+              ]);
+              fsSync.writeFileSync(args[2], content);
+              return '';
+            }
+            return '';
+          },
+        },
+      });
+      await assert.rejects(
+        () => badAuthMgr.publishForListener('127.0.0.1', 39991),
+        (err: unknown) => err instanceof N7ProtectedAccessError && err.code === 'WINDOWS_ACL_VERIFICATION_FAILED',
+        'Permissive Windows ACL must fail closed before writing pairing token',
+      );
+      const badRuntimeEntries = await fs.readdir(path.join(winBadRoot, 'runtime')).catch(() => []);
+      assert.equal(
+        badRuntimeEntries.filter((f) => f.endsWith('.token')).length,
+        0,
+        'Zero pairing token files may exist when Windows ACL verification fails',
+      );
+
+      const winGoodRoot = path.join(root, 'win-good-data-root');
+      let aclCheckedFileBeforeBytes = false;
+      const goodAuthMgr = new DesktopPrivilegedAuthManager({
+        env: { PAPER_ENGINEER_LOCAL_DATA_ROOT: winGoodRoot },
+        privateAclOptions: {
+          platform: 'win32',
+          execFileSync: (cmd, args) => {
+            if (cmd === 'whoami') {
+              return `"DESKTOP\\\\user","${userSid}"\r\n`;
+            }
+            if (cmd === 'icacls' && args[1] === '/save' && args[2]) {
+              const target = args[0]!;
+              if (target.endsWith('.tmp')) {
+                const sizeBeforeWrite = fsSync.statSync(target).size;
+                assert.equal(sizeBeforeWrite, 0, 'Staging token file MUST have 0 bytes when Windows ACL is verified');
+                aclCheckedFileBeforeBytes = true;
+              }
+              fsSync.writeFileSync(
+                args[2],
+                `${target}\r\nD:P(A;OICI;FA;;;${userSid})\r\n`,
+                'utf8',
+              );
+              return '';
+            }
+            return '';
+          },
+        },
+      });
+      const publishedGoodPath = await goodAuthMgr.publishForListener('127.0.0.1', 39992);
+      assert.equal(aclCheckedFileBeforeBytes, true, 'Windows ACL verification must run on staging file before bytes are written');
+      assert.ok((await fs.readFile(publishedGoodPath, 'utf8')).includes(goodAuthMgr.getToken()));
+      await goodAuthMgr.revokePublishedFile();
+
+      // 3. R34-P2-2: Thread archiving is atomic with turn admission at the repository boundary.
+      const wsRepo = new InMemoryPaperWorkspaceRepository();
+      await wsRepo.createWorkspace({
+        id: 'pw_r34_arch',
+        display_title: 'Atomic Archive Paper',
+        workspace_dir: path.join(root, 'ws-r34-arch'),
+        lineage_kind: 'topic_card',
+        shelf_status: 'active',
+        default_provider: 'codex',
+        default_autonomy_mode: 'stop_at_human_gates',
+        now,
+      });
+      await wsRepo.createThread({
+        id: 'pwth_r34_1',
+        workspace_id: 'pw_r34_arch',
+        title: 'Thread 1',
+        provider: 'codex',
+        autonomy_mode: 'stop_at_human_gates',
+        now,
+      });
+      await wsRepo.createOperatorRun({
+        id: 'pwor_r34_1',
+        workspace_id: 'pw_r34_arch',
+        thread_id: 'pwth_r34_1',
+        origin_channel: 'desktop_privileged',
+        provider: 'codex',
+        run_status: 'running',
+        now,
+      });
+      await assert.rejects(
+        () => wsRepo.updateThread('pwth_r34_1', { thread_status: 'archived', now }),
+        (err: unknown) => err instanceof AppError && err.statusCode === 409 && err.errorCode === 'CONCURRENT_TURN_ACTIVE',
+        'Repository updateThread must reject archiving a thread with a running operator turn',
+      );
+      assert.equal((await wsRepo.listThreadsByWorkspace('pw_r34_arch')).length, 1);
+
+      // Reverse order: archiving an idle thread blocks subsequent turn admission.
+      await wsRepo.createThread({
+        id: 'pwth_r34_2',
+        workspace_id: 'pw_r34_arch',
+        title: 'Thread 2',
+        provider: 'codex',
+        autonomy_mode: 'stop_at_human_gates',
+        now,
+      });
+      await wsRepo.updateThread('pwth_r34_2', { thread_status: 'archived', now });
+      await assert.rejects(
+        () =>
+          wsRepo.createOperatorRun({
+            id: 'pwor_r34_2',
+            workspace_id: 'pw_r34_arch',
+            thread_id: 'pwth_r34_2',
+            origin_channel: 'desktop_privileged',
+            provider: 'codex',
+            run_status: 'running',
+            now,
+          }),
+        (err: unknown) => err instanceof AppError && err.statusCode === 409 && err.errorCode === 'GATE_CONSTRAINT_FAILED',
+        'Archived thread must reject subsequent turn admission',
+      );
+
+      // 4. R34-P2-3: Refund provider_call_budget reservation when EMBEDDED reuses cached vectors
+      // (reused_existing: true) so subsequent items/retries remain within budget.
+      const cacheRepo = new InMemoryLiteratureRepository();
+      const seedEmbedLit = async (id: string, text: string) => {
+        await cacheRepo.createLiterature({
+          id,
+          title: `Cached Embed Paper ${id}`,
+          abstractText: 'Trusted abstract.',
+          keyContentDigest: 'Trusted key content.',
+          authors: ['Ada'],
+          year: 2026,
+          doiNormalized: null,
+          arxivId: null,
+          normalizedTitle: `cached embed paper ${id}`,
+          titleAuthorsYearHash: `h_${id}`,
+          rightsClass: 'OA',
+          tags: [],
+          activeEmbeddingVersionId: null,
+          createdAt: now,
+          updatedAt: now,
+        });
+        await cacheRepo.upsertPipelineState({
+          id: `ps_${id}`,
+          literatureId: id,
+          citationComplete: true,
+          abstractReady: true,
+          keyContentReady: true,
+          dedupStatus: 'unique',
+          updatedAt: now,
+        });
+        for (const stageCode of [
+          'CITATION_NORMALIZED',
+          'ABSTRACT_READY',
+          'FULLTEXT_PREPROCESSED',
+          'KEY_CONTENT_READY',
+          'CHUNKED',
+        ] as const) {
+          await cacheRepo.upsertPipelineStageState({
+            id: `st_${id}_${stageCode}`,
+            literatureId: id,
+            stageCode,
+            status: 'SUCCEEDED',
+            lastRunId: null,
+            detail: {},
+            updatedAt: now,
+          });
+        }
+        await cacheRepo.upsertPipelineArtifact({
+          id: `art_${id}_chunks`,
+          literatureId: id,
+          stageCode: 'CHUNKED',
+          artifactType: 'CHUNKS',
+          payload: {
+            chunks: [
+              {
+                chunk_id: `chk_${id}_1`,
+                index: 0,
+                text,
+                token_count: 8,
+                content_checksum: sha256Text(text),
+              },
+            ],
+          },
+          payloadPath: null,
+          checksum: sha256Text(`art_${id}_chunks`),
+          createdAt: now,
+          updatedAt: now,
+        });
+      };
+
+      const litCached = 'lit_r34_cached_embed';
+      const litFresh = 'lit_r34_fresh_embed';
+      await seedEmbedLit(litCached, 'Cached embedding chunk text.');
+      await seedEmbedLit(litFresh, 'Fresh embedding chunk text.');
+
+      let cacheGatewayCalls = 0;
+      const cacheSettings = {
+        resolveActiveEmbeddingProfile: async () => ({
+          profileId: 'prof_r34_emb',
+          provider: 'openai' as const,
+          model: 'text-embedding-3-small',
+          dimensions: 3,
+        }),
+        resolveOpenAIEmbeddingConfig: async () => ({
+          profileId: 'prof_r34_emb',
+          model: 'text-embedding-3-small',
+          dimensions: 3,
+        }),
+        resolveExtractionConfig: async () => null,
+      };
+      const cacheLlmGateway = {
+        createEmbeddings: async (req: { input: string[] }) => {
+          cacheGatewayCalls += 1;
+          return {
+            vectors: req.input.map(() => [0.2, 0.4, 0.6]),
+            telemetry: {
+              provider: 'openai',
+              model: 'text-embedding-3-small',
+              latencyMs: 5,
+              inputTokens: 10,
+              outputTokens: 0,
+              totalTokens: 10,
+            },
+          };
+        },
+      };
+      const cacheFlow = new LiteratureFlowService(
+        cacheRepo,
+        cacheSettings as unknown as ConstructorParameters<typeof LiteratureFlowService>[1],
+        cacheLlmGateway as unknown as ConstructorParameters<typeof LiteratureFlowService>[2],
+      );
+      // Pre-populate cached EMBEDDINGS artifact for litCached, then mark stage STALE so backfill reruns it.
+      const preRun = await cacheFlow.triggerContentProcessingRun(
+        litCached,
+        ['EMBEDDED'],
+        'CONTENT_PROCESSING_ACTION',
+      );
+      for (let i = 0; i < 200; i += 1) {
+        const rec = await cacheRepo.findPipelineRunById(preRun.run_id);
+        if (rec && rec.status === 'SUCCESS') break;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      assert.equal(cacheGatewayCalls, 1);
+      cacheGatewayCalls = 0;
+      await cacheRepo.upsertPipelineStageState({
+        id: `st_${litCached}_EMBEDDED`,
+        literatureId: litCached,
+        stageCode: 'EMBEDDED',
+        status: 'STALE',
+        lastRunId: preRun.run_id,
+        detail: {},
+        updatedAt: now,
+      });
+
+      const cacheBf = new LiteratureBackfillService(cacheRepo, cacheFlow, {
+        pollIntervalMs: 5,
+        resolvePreferredKeyContentMethod: async () => 'codex_curated',
+      });
+      const cacheJobId = 'job_r34_cache_refund';
+      await cacheRepo.createContentProcessingBatchJob(
+        {
+          id: cacheJobId,
+          targetStage: 'EMBEDDED',
+          status: 'QUEUED',
+          workset: { literature_ids: [litCached, litFresh] },
+          options: { max_parallel_literature_runs: 1, provider_call_budget: 1 },
+          dryRunEstimate: { estimated_provider_calls: { extraction_calls: 0, embedding_calls: 1 } },
+          totals: { total: 2, queued: 2, running: 0, succeeded: 0, failed: 0, blocked: 0, canceled: 0 },
+          startedAt: null,
+          pausedAt: null,
+          canceledAt: null,
+          finishedAt: null,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        [
+          {
+            id: 'item_r34_cached',
+            jobId: cacheJobId,
+            literatureId: litCached,
+            status: 'QUEUED',
+            requestedStages: ['EMBEDDED'],
+            nextStageIndex: 0,
+            attemptCount: 0,
+            pipelineRunId: null,
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            retryable: true,
+            checkpoint: {},
+            startedAt: null,
+            finishedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: 'item_r34_fresh',
+            jobId: cacheJobId,
+            literatureId: litFresh,
+            status: 'QUEUED',
+            requestedStages: ['EMBEDDED'],
+            nextStageIndex: 0,
+            attemptCount: 0,
+            pipelineRunId: null,
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            retryable: true,
+            checkpoint: {},
+            startedAt: null,
+            finishedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      );
+      await (cacheBf as unknown as { processJob: (id: string) => Promise<void> }).processJob(cacheJobId);
+      const cacheJobFinal = (await cacheBf.getJob(cacheJobId)).job;
+      assert.equal(cacheJobFinal.status, 'SUCCEEDED', 'Cached reuse refund must allow litFresh to succeed under budget=1');
+      assert.equal(cacheGatewayCalls, 1, 'Only litFresh should dispatch a real embedding gateway call');
+      const cacheItems = await cacheRepo.listContentProcessingBatchItemsByJobId(cacheJobId);
+      const cachedItem = cacheItems.find((it) => it.id === 'item_r34_cached')!;
+      const freshItem = cacheItems.find((it) => it.id === 'item_r34_fresh')!;
+      assert.equal(cachedItem.checkpoint?.consumed_provider_calls, 0, 'Cached embedding reuse must settle to 0 consumed calls');
+      assert.equal(freshItem.checkpoint?.consumed_provider_calls, 1, 'Fresh embedding dispatch must settle to 1 consumed call');
+
+      // 5. R34-P2-4: Dev-server parent-directory watcher covers desktop/repo build inputs and
+      // extra non-node_modules buildInputIdentities while filtering unrelated sibling files.
+      const devServerPath = new URL('../../../desktop/scripts/dev-server.mjs', import.meta.url).href;
+      const devServerMod = (await import(devServerPath)) as {
+        collectBuildInputParentWatches: (input: {
+          desktopRoot: string;
+          repoRoot: string;
+          recursiveDirs?: string[];
+          buildInputIdentities?: Array<{ canonicalPath: string; fileId?: string }>;
+        }) => Map<string, Set<string>>;
+        shouldTriggerParentDirRebuild: (allowed: Set<string> | undefined, filename: string | null) => boolean;
+      };
+      const desktopDir = path.join(root, 'apps', 'desktop');
+      const parentWatches = devServerMod.collectBuildInputParentWatches({
+        desktopRoot: desktopDir,
+        repoRoot: root,
+        recursiveDirs: [
+          path.join(desktopDir, 'src', 'renderer'),
+          path.join(root, 'ui', 'styles'),
+          path.join(root, 'packages', 'shared', 'src'),
+        ],
+        buildInputIdentities: [
+          { canonicalPath: path.join(root, 'configs', 'tsconfig.base.json'), fileId: '1:1' },
+          { canonicalPath: path.join(root, 'node_modules', 'react', 'package.json'), fileId: '1:2' },
+          { canonicalPath: path.join(desktopDir, 'src', 'renderer', 'App.tsx'), fileId: '1:3' },
+        ],
+      });
+      const desktopAllowed = parentWatches.get(path.resolve(desktopDir));
+      assert.ok(desktopAllowed?.has('index.html'), 'Must watch apps/desktop/index.html via parent dir');
+      assert.ok(desktopAllowed?.has('tsconfig.renderer.json'), 'Must watch tsconfig.renderer.json via parent dir');
+      assert.equal(devServerMod.shouldTriggerParentDirRebuild(desktopAllowed, 'index.html'), true);
+      assert.equal(devServerMod.shouldTriggerParentDirRebuild(desktopAllowed, 'tsconfig.renderer.json'), true);
+      assert.equal(devServerMod.shouldTriggerParentDirRebuild(desktopAllowed, 'unrelated-notes.txt'), false);
+      assert.ok(
+        parentWatches.get(path.resolve(path.join(root, 'configs')))?.has('tsconfig.base.json'),
+        'Extra non-node_modules buildInputIdentities parent dir must be watched',
+      );
+      assert.equal(
+        parentWatches.has(path.resolve(path.join(root, 'node_modules', 'react'))),
+        false,
+        'node_modules entries must not be added as parent watchers',
+      );
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

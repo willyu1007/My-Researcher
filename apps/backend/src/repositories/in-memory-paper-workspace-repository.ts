@@ -411,6 +411,40 @@ export class InMemoryPaperWorkspaceRepository implements PaperWorkspaceRepositor
     if (!current) {
       throw new AppError(404, 'NOT_FOUND', `PaperWorkspaceThread "${threadId}" not found.`);
     }
+    // R34-P2-2: Atomically guard thread archiving against active/running operator turns under
+    // the exact same synchronous store boundary used by createOperatorRun.
+    if (input.thread_status === 'archived') {
+      if (current.thread_status === 'running') {
+        throw new AppError(
+          409,
+          'CONCURRENT_TURN_ACTIVE',
+          `Cannot archive thread "${threadId}" while an operator turn is still running.`,
+          { active_run_id: current.active_operator_run_id },
+        );
+      }
+      if (current.active_operator_run_id) {
+        const activeRun = this.runs.get(current.active_operator_run_id);
+        if (activeRun && activeRun.run_status === 'running') {
+          throw new AppError(
+            409,
+            'CONCURRENT_TURN_ACTIVE',
+            `Cannot archive thread "${threadId}" while operator run "${activeRun.id}" is still running.`,
+            { active_run_id: activeRun.id },
+          );
+        }
+      }
+      const runningRun = Array.from(this.runs.values()).find(
+        (run) => run.thread_id === threadId && run.run_status === 'running',
+      );
+      if (runningRun) {
+        throw new AppError(
+          409,
+          'CONCURRENT_TURN_ACTIVE',
+          `Cannot archive thread "${threadId}" while operator run "${runningRun.id}" is still running.`,
+          { active_run_id: runningRun.id },
+        );
+      }
+    }
     const updated: PaperWorkspaceThreadRecord = {
       ...current,
       title: input.title ?? current.title,

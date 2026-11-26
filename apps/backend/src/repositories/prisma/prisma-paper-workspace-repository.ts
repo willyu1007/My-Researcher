@@ -659,9 +659,45 @@ export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository 
     input: UpdateThreadRecordInput,
   ): Promise<PaperWorkspaceThreadRecord> {
     const updated = await this.fence(async (tx) => {
-      const existing = await tx.paperWorkspaceThread.findUnique({ where: { id: threadId } });
+      // R34-P2-2: Lock the thread row FOR UPDATE (matching createOperatorRun) so archiving
+      // cannot race past concurrent turn admission and hide a running turn.
+      const lockedThreads = await tx.$queryRaw<
+        Array<{
+          id: string;
+          threadStatus: string;
+          activeOperatorRunId: string | null;
+        }>
+      >`
+        SELECT "id", "threadStatus", "activeOperatorRunId"
+        FROM "PaperWorkspaceThread"
+        WHERE "id" = ${threadId}
+        FOR UPDATE
+      `;
+      const existing = lockedThreads[0];
       if (!existing) {
         throw new AppError(404, 'NOT_FOUND', `PaperWorkspaceThread "${threadId}" not found.`);
+      }
+      if (input.thread_status === 'archived') {
+        if (existing.threadStatus === 'running') {
+          throw new AppError(
+            409,
+            'CONCURRENT_TURN_ACTIVE',
+            `Cannot archive thread "${threadId}" while an operator turn is still running.`,
+            { active_run_id: existing.activeOperatorRunId },
+          );
+        }
+        const runningRun = await tx.paperWorkspaceOperatorRun.findFirst({
+          where: { threadId, runStatus: 'running' },
+          select: { id: true },
+        });
+        if (runningRun) {
+          throw new AppError(
+            409,
+            'CONCURRENT_TURN_ACTIVE',
+            `Cannot archive thread "${threadId}" while operator run "${runningRun.id}" is still running.`,
+            { active_run_id: runningRun.id },
+          );
+        }
       }
       return tx.paperWorkspaceThread.update({
         where: { id: threadId },

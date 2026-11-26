@@ -81,18 +81,21 @@ export async function requestGovernance<T>(request: GovernanceRequest): Promise<
     return bridgeResponse.payload as T;
   }
 
+  const requestHeaders: Record<string, string> = {
+    Accept: 'application/json',
+  };
+  const attemptNonce = request.headers?.['X-Coordinator-Attempt-Nonce']?.trim();
+  if (attemptNonce) {
+    requestHeaders['X-Coordinator-Attempt-Nonce'] = attemptNonce;
+  }
+
   const init: RequestInit = {
     method: request.method,
-    headers: {
-      Accept: 'application/json',
-    },
+    headers: requestHeaders,
   };
 
   if (request.body !== undefined) {
-    init.headers = {
-      ...init.headers,
-      'Content-Type': 'application/json',
-    };
+    requestHeaders['Content-Type'] = 'application/json';
     init.body = JSON.stringify(request.body);
   }
 

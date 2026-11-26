@@ -12,6 +12,7 @@ import {
 import {
   assertPathOutsideStaticRoots,
   ensureDirPrivateSync,
+  type PrivateAclOptions,
   writeUnprotectedFileAtomically,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { AppError } from '../errors/app-error.js';
@@ -22,6 +23,7 @@ export interface PairingTokenManagerOptions {
   repoRoot?: string;
   staticRoots?: readonly string[];
   env?: NodeJS.ProcessEnv;
+  privateAclOptions?: PrivateAclOptions;
 }
 
 /**
@@ -82,7 +84,9 @@ export class DesktopPrivilegedAuthManager {
     if (staticRoots.length > 0) {
       assertPathOutsideStaticRoots(runtimeDir, staticRoots);
     }
-    ensureDirPrivateSync(runtimeDir);
+    // R34-P2-1: Enforce and verify current-user-only permissions/Windows ACLs on runtimeDir AND
+    // on the staging token file BEFORE writing any pairing token bytes (fail-closed on mismatch).
+    ensureDirPrivateSync(runtimeDir, this.options.privateAclOptions);
 
     const tokenPath = resolvePairingTokenFilePath({
       host,
@@ -104,6 +108,8 @@ export class DesktopPrivilegedAuthManager {
     ) + '\n';
     await writeUnprotectedFileAtomically(tokenPath, payload, {
       mode: 0o600,
+      enforcePrivateAcl: true,
+      ...(this.options.privateAclOptions ? { privateAclOptions: this.options.privateAclOptions } : {}),
       runtimeDir,
       repoRoot: this.options.repoRoot,
     });

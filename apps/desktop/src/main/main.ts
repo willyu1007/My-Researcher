@@ -144,7 +144,32 @@ type GovernanceBridgeRequest = {
   method: string;
   path: string;
   body?: unknown;
+  headers?: {
+    'X-Coordinator-Attempt-Nonce'?: string;
+  };
 };
+
+// R34-P2-6: Allowlist strictly the single N2/N5 human-submission deduplication header on the
+// generic governance IPC bridge; all other caller-supplied headers are unconditionally dropped.
+function extractAllowlistedCoordinatorAttemptNonce(rawHeaders: unknown): string | null {
+  if (!rawHeaders || typeof rawHeaders !== 'object' || Array.isArray(rawHeaders)) {
+    return null;
+  }
+  for (const [key, value] of Object.entries(rawHeaders as Record<string, unknown>)) {
+    if (key.toLowerCase() !== 'x-coordinator-attempt-nonce') {
+      continue;
+    }
+    if (typeof value !== 'string') {
+      return null;
+    }
+    const trimmed = value.trim();
+    if (/^[\x21-\x7e]{1,128}$/.test(trimmed)) {
+      return trimmed;
+    }
+    return null;
+  }
+  return null;
+}
 
 type GovernanceBridgeResponse = {
   ok: boolean;
@@ -252,6 +277,7 @@ function loopbackHttpRequest(options: {
   reqPath: string;
   body?: unknown;
   privilegedToken?: string | null;
+  coordinatorAttemptNonce?: string | null;
 }): Promise<{ status: number; contentType: string; rawBody: string }> {
   const endpoint = resolveNormalizedBackendEndpoint();
   const headers: Record<string, string> = {
@@ -266,6 +292,9 @@ function loopbackHttpRequest(options: {
   }
   if (options.privilegedToken) {
     headers['x-desktop-privileged-token'] = options.privilegedToken;
+  }
+  if (options.coordinatorAttemptNonce) {
+    headers['X-Coordinator-Attempt-Nonce'] = options.coordinatorAttemptNonce;
   }
 
   return new Promise((resolve, reject) => {
@@ -1063,12 +1092,16 @@ ipcMain.handle(
       };
     }
 
+    const coordinatorAttemptNonce =
+      method === 'POST' ? extractAllowlistedCoordinatorAttemptNonce(request.headers) : null;
+
     try {
       const res = await loopbackHttpRequest({
         method,
         reqPath: targetPath,
         body: request.body,
         privilegedToken: token,
+        coordinatorAttemptNonce,
       });
       return parseJsonBridgeResponse(res);
     } catch (error) {

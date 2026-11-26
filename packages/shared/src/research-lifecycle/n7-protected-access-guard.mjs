@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
 import * as rawFs from 'node:fs';
 import * as rawFsPromises from 'node:fs/promises';
@@ -1509,6 +1509,9 @@ export async function writeUnprotectedFileAtomically(targetPath, content, option
     options.mode ?? 0o644,
   );
   try {
+    if (options.enforcePrivateAcl) {
+      ensureFilePrivateSync(tmpPath, options.privateAclOptions);
+    }
     await handle.writeFile(content);
     await handle.sync();
   } catch (err) {
@@ -1848,10 +1851,322 @@ export async function publishUnprotectedWorkspaceFileSafely(input) {
   }
 }
 
-export function ensureDirPrivateSync(dirPath) {
-  mkdirSync(dirPath, { recursive: true, mode: 0o700 });
-  if (process.platform !== 'win32') {
-    rawFs.chmodSync(dirPath, 0o700);
+const WINDOWS_SDDL_WELL_KNOWN_SIDS = {
+  WD: 'S-1-1-0',
+  CO: 'S-1-3-0',
+  CG: 'S-1-3-1',
+  OW: 'S-1-3-4',
+  NU: 'S-1-5-2',
+  IU: 'S-1-5-4',
+  SU: 'S-1-5-6',
+  AN: 'S-1-5-7',
+  AU: 'S-1-5-11',
+  RC: 'S-1-5-12',
+  SY: 'S-1-5-18',
+  LS: 'S-1-5-19',
+  NS: 'S-1-5-20',
+  BA: 'S-1-5-32-544',
+  BU: 'S-1-5-32-545',
+  DU: 'S-1-5-32-545',
+  BG: 'S-1-5-32-546',
+  PU: 'S-1-5-32-547',
+  SO: 'S-1-5-32-549',
+  PO: 'S-1-5-32-550',
+  BO: 'S-1-5-32-551',
+  RO: 'S-1-5-32-552',
+  RD: 'S-1-5-32-555',
+  AC: 'S-1-15-2-1',
+};
+
+function decodeWindowsSddlFile(buf) {
+  if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) {
+    return buf.subarray(2).toString('utf16le');
   }
-  return normalizeCanonicalPath(dirPath);
+  if (buf.length >= 2 && buf[1] === 0x00 && buf[0] !== 0x00) {
+    return buf.toString('utf16le');
+  }
+  return buf.toString('utf8');
+}
+
+function parseWhoamiUserSid(output) {
+  const match = String(output ?? '').match(/\b(S-1-[0-9-]+)\b/i);
+  return match ? match[1].toUpperCase() : null;
+}
+
+/**
+ * R34-P2-1: Verifies a canonical Windows SDDL string represents a protected (inheritance-disabled)
+ * DACL that grants access exclusively to `currentUserSid` with zero extraneous Allow ACEs.
+ */
+export function verifyWindowsPrivateSddl(sddlText, currentUserSid) {
+  const normalizedUserSid =
+    typeof currentUserSid === 'string' && /^S-1-[0-9-]+$/i.test(currentUserSid.trim())
+      ? currentUserSid.trim().toUpperCase()
+      : null;
+  if (!normalizedUserSid) {
+    return {
+      ok: false,
+      reason: 'Missing or invalid current Windows user SID.',
+      isProtected: false,
+      hasCurrentUserAllow: false,
+      extraneousPrincipals: [],
+    };
+  }
+  const text = String(sddlText ?? '').trim();
+  const daclIdx = text.indexOf('D:');
+  if (daclIdx < 0) {
+    return {
+      ok: false,
+      reason: 'Missing DACL section in Windows SDDL output.',
+      isProtected: false,
+      hasCurrentUserAllow: false,
+      extraneousPrincipals: [],
+    };
+  }
+  const afterDacl = text.slice(daclIdx + 2);
+  const saclIdx = afterDacl.search(/S:/);
+  const daclSection = (saclIdx >= 0 ? afterDacl.slice(0, saclIdx) : afterDacl).trim();
+  const daclMatch = daclSection.match(/^([A-Z]*)((?:\([^)]*\))*)$/);
+  if (!daclMatch) {
+    return {
+      ok: false,
+      reason: `Malformed Windows DACL SDDL section "D:${daclSection}".`,
+      isProtected: false,
+      hasCurrentUserAllow: false,
+      extraneousPrincipals: [],
+    };
+  }
+  const daclFlags = daclMatch[1] ?? '';
+  const isProtected = daclFlags.includes('P');
+  const daclAcesText = daclMatch[2] ?? '';
+  const aceMatches = daclAcesText.match(/\([^)]*\)/g) ?? [];
+
+  let hasCurrentUserAllow = false;
+  const extraneousPrincipals = [];
+
+  for (const rawAce of aceMatches) {
+    const inner = rawAce.slice(1, -1);
+    const parts = inner.split(';');
+    if (parts.length < 6) {
+      return {
+        ok: false,
+        reason: `Malformed Windows SDDL ACE "${rawAce}".`,
+        isProtected,
+        hasCurrentUserAllow,
+        extraneousPrincipals,
+      };
+    }
+    const aceType = parts[0].trim().toUpperCase();
+    const aceRights = parts[2].trim().toUpperCase();
+    const accountRaw = parts[5].trim().toUpperCase();
+    const resolvedSid = WINDOWS_SDDL_WELL_KNOWN_SIDS[accountRaw] ?? accountRaw;
+
+    if (aceType === 'A' || aceType === 'OA' || aceType === 'XA') {
+      if (resolvedSid === normalizedUserSid) {
+        if (aceRights.length > 0) {
+          hasCurrentUserAllow = true;
+        }
+      } else if (!extraneousPrincipals.includes(resolvedSid)) {
+        extraneousPrincipals.push(resolvedSid);
+      }
+    }
+  }
+
+  if (!isProtected) {
+    return {
+      ok: false,
+      reason: 'Windows DACL is not protected against parent directory ACL inheritance (missing D:P).',
+      isProtected,
+      hasCurrentUserAllow,
+      extraneousPrincipals,
+    };
+  }
+  if (!hasCurrentUserAllow) {
+    return {
+      ok: false,
+      reason: `Windows DACL does not contain an Allow ACE for current user "${normalizedUserSid}".`,
+      isProtected,
+      hasCurrentUserAllow,
+      extraneousPrincipals,
+    };
+  }
+  if (extraneousPrincipals.length > 0) {
+    return {
+      ok: false,
+      reason: `Windows DACL grants access to extraneous principals: ${extraneousPrincipals.join(', ')}.`,
+      isProtected,
+      hasCurrentUserAllow,
+      extraneousPrincipals,
+    };
+  }
+  return {
+    ok: true,
+    reason: null,
+    isProtected,
+    hasCurrentUserAllow,
+    extraneousPrincipals,
+  };
+}
+
+function readWindowsSddlForPathSync(targetPath, execFn) {
+  const sddlTmpPath = path.join(
+    path.dirname(targetPath),
+    `.acl-verify-${process.pid}-${crypto.randomBytes(6).toString('hex')}.sddl`,
+  );
+  try {
+    execFn('icacls', [targetPath, '/save', sddlTmpPath], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    const rawBuf = readFileSync(sddlTmpPath);
+    const decoded = decodeWindowsSddlFile(rawBuf);
+    const lines = decoded
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0);
+    const sddlLine = lines.find((line) => line.includes('D:')) ?? '';
+    return sddlLine;
+  } finally {
+    try {
+      unlinkSync(sddlTmpPath);
+    } catch {
+      // Ignore cleanup failure
+    }
+  }
+}
+
+function enforceAndVerifyWindowsPrivateAclSync(targetPath, options = {}) {
+  const isDirectory = options.isDirectory === true;
+  const execFn = typeof options.execFileSync === 'function' ? options.execFileSync : execFileSync;
+
+  let currentUserSid =
+    typeof options.currentUserSid === 'string' && /^S-1-[0-9-]+$/i.test(options.currentUserSid.trim())
+      ? options.currentUserSid.trim().toUpperCase()
+      : null;
+
+  if (!currentUserSid) {
+    try {
+      const whoamiOut = execFn('whoami', ['/user', '/fo', 'csv', '/nh'], {
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+      currentUserSid = parseWhoamiUserSid(whoamiOut);
+    } catch (err) {
+      throw new N7ProtectedAccessError(
+        'WINDOWS_ACL_VERIFICATION_FAILED',
+        `Failed to resolve current Windows user SID before securing "${targetPath}": ${err instanceof Error ? err.message : String(err)}`,
+        { target_path: targetPath },
+      );
+    }
+  }
+
+  if (!currentUserSid) {
+    throw new N7ProtectedAccessError(
+      'WINDOWS_ACL_VERIFICATION_FAILED',
+      `Could not parse current Windows user SID before securing "${targetPath}".`,
+      { target_path: targetPath },
+    );
+  }
+
+  const grantSpec = isDirectory ? `*${currentUserSid}:(OI)(CI)F` : `*${currentUserSid}:F`;
+  try {
+    execFn('icacls', [targetPath, '/inheritance:r', '/grant:r', grantSpec], {
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+  } catch (err) {
+    throw new N7ProtectedAccessError(
+      'WINDOWS_ACL_VERIFICATION_FAILED',
+      `Failed to set private Windows ACL on "${targetPath}": ${err instanceof Error ? err.message : String(err)}`,
+      { target_path: targetPath, user_sid: currentUserSid },
+    );
+  }
+
+  let sddl = '';
+  try {
+    sddl = readWindowsSddlForPathSync(targetPath, execFn);
+  } catch (err) {
+    throw new N7ProtectedAccessError(
+      'WINDOWS_ACL_VERIFICATION_FAILED',
+      `Failed to read back Windows SDDL for "${targetPath}": ${err instanceof Error ? err.message : String(err)}`,
+      { target_path: targetPath, user_sid: currentUserSid },
+    );
+  }
+
+  let verdict = verifyWindowsPrivateSddl(sddl, currentUserSid);
+  if (!verdict.ok && verdict.extraneousPrincipals.length > 0) {
+    for (const extraSid of verdict.extraneousPrincipals) {
+      if (!/^S-1-[0-9-]+$/i.test(extraSid)) {
+        continue;
+      }
+      try {
+        execFn('icacls', [targetPath, '/remove', `*${extraSid}`], {
+          encoding: 'utf8',
+          windowsHide: true,
+        });
+      } catch {
+        // Re-verification below will fail closed if extraneous ACE remains.
+      }
+    }
+    try {
+      sddl = readWindowsSddlForPathSync(targetPath, execFn);
+    } catch (err) {
+      throw new N7ProtectedAccessError(
+        'WINDOWS_ACL_VERIFICATION_FAILED',
+        `Failed to re-verify Windows SDDL for "${targetPath}": ${err instanceof Error ? err.message : String(err)}`,
+        { target_path: targetPath, user_sid: currentUserSid },
+      );
+    }
+    verdict = verifyWindowsPrivateSddl(sddl, currentUserSid);
+  }
+
+  if (!verdict.ok) {
+    throw new N7ProtectedAccessError(
+      'WINDOWS_ACL_VERIFICATION_FAILED',
+      `Refused private path "${targetPath}": ${verdict.reason}`,
+      {
+        target_path: targetPath,
+        user_sid: currentUserSid,
+        extraneous_principals: verdict.extraneousPrincipals,
+      },
+    );
+  }
+}
+
+export function ensureFilePrivateSync(filePath, options = {}) {
+  const canonicalPath = normalizeCanonicalPath(filePath);
+  const platform = options.platform ?? process.platform;
+  if (platform === 'win32') {
+    enforceAndVerifyWindowsPrivateAclSync(canonicalPath, { ...options, isDirectory: false });
+    return canonicalPath;
+  }
+  rawFs.chmodSync(canonicalPath, 0o600);
+  const st = statSync(canonicalPath);
+  if ((st.mode & 0o077) !== 0) {
+    throw new N7ProtectedAccessError(
+      'PRIVATE_ACL_VERIFICATION_FAILED',
+      `Refused private file "${canonicalPath}": permissions ${(st.mode & 0o777).toString(8)} remain group/other accessible.`,
+      { target_path: canonicalPath, mode: st.mode & 0o777 },
+    );
+  }
+  return canonicalPath;
+}
+
+export function ensureDirPrivateSync(dirPath, options = {}) {
+  mkdirSync(dirPath, { recursive: true, mode: 0o700 });
+  const canonicalPath = normalizeCanonicalPath(dirPath);
+  const platform = options.platform ?? process.platform;
+  if (platform === 'win32') {
+    enforceAndVerifyWindowsPrivateAclSync(canonicalPath, { ...options, isDirectory: true });
+    return canonicalPath;
+  }
+  rawFs.chmodSync(canonicalPath, 0o700);
+  const st = statSync(canonicalPath);
+  if ((st.mode & 0o077) !== 0) {
+    throw new N7ProtectedAccessError(
+      'PRIVATE_ACL_VERIFICATION_FAILED',
+      `Refused private directory "${canonicalPath}": permissions ${(st.mode & 0o777).toString(8)} remain group/other accessible.`,
+      { target_path: canonicalPath, mode: st.mode & 0o777 },
+    );
+  }
+  return canonicalPath;
 }

@@ -6,6 +6,24 @@ export class N7ProtectedAccessError extends Error {
   constructor(code: string, message: string, details?: Record<string, unknown>);
 }
 
+export interface PrivateAclOptions {
+  platform?: NodeJS.Platform;
+  currentUserSid?: string;
+  execFileSync?: (
+    command: string,
+    args: readonly string[],
+    options?: { encoding?: BufferEncoding; windowsHide?: boolean },
+  ) => string;
+}
+
+export interface WindowsPrivateSddlVerdict {
+  ok: boolean;
+  reason: string | null;
+  isProtected: boolean;
+  hasCurrentUserAllow: boolean;
+  extraneousPrincipals: string[];
+}
+
 export interface N7GuardOptions extends LocalDataRootOptions {
   journalPath?: string;
   runtimeDir?: string;
@@ -15,6 +33,8 @@ export interface N7GuardOptions extends LocalDataRootOptions {
   allowSymlink?: boolean;
   mode?: number;
   maxBytes?: number;
+  enforcePrivateAcl?: boolean;
+  privateAclOptions?: PrivateAclOptions;
 }
 
 export interface UnprotectedFileReadResult {
@@ -156,4 +176,9 @@ export function writeUnprotectedFileAtomically(
 export function publishUnprotectedWorkspaceFileSafely(
   input: PublishWorkspaceFileSafelyInput,
 ): Promise<PublishWorkspaceFileSafelyResult>;
-export function ensureDirPrivateSync(dirPath: string): string;
+export function verifyWindowsPrivateSddl(
+  sddlText: string,
+  currentUserSid: string,
+): WindowsPrivateSddlVerdict;
+export function ensureFilePrivateSync(filePath: string, options?: PrivateAclOptions): string;
+export function ensureDirPrivateSync(dirPath: string, options?: PrivateAclOptions): string;

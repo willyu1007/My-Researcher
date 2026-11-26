@@ -230,6 +230,65 @@ function proxyApiRequest(req, res, backendUrl, activeProxyCleanups) {
   req.pipe(proxyReq);
 }
 
+function isPathInsideDir(targetPath, parentDir) {
+  const rel = path.relative(path.resolve(parentDir), path.resolve(targetPath));
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+}
+
+/**
+ * R34-P2-4: Collect non-recursive parent-directory watch targets (immune to macOS atomic-save
+ * inode drift) covering root/desktop config manifests plus any extra non-node_modules inputs
+ * recorded in buildInputIdentities outside the recursive source trees.
+ */
+export function collectBuildInputParentWatches({
+  desktopRoot: targetDesktopRoot,
+  repoRoot: targetRepoRoot,
+  recursiveDirs = [],
+  buildInputIdentities = [],
+}) {
+  const map = new Map();
+  const addEntry = (dir, fileName) => {
+    const resolvedDir = path.resolve(dir);
+    let set = map.get(resolvedDir);
+    if (!set) {
+      set = new Set();
+      map.set(resolvedDir, set);
+    }
+    set.add(fileName);
+  };
+
+  addEntry(targetDesktopRoot, 'index.html');
+  addEntry(targetDesktopRoot, 'tsconfig.renderer.json');
+  addEntry(targetDesktopRoot, 'package.json');
+
+  addEntry(targetRepoRoot, 'tsconfig.json');
+  addEntry(targetRepoRoot, 'package.json');
+  addEntry(targetRepoRoot, 'pnpm-lock.yaml');
+
+  for (const identity of buildInputIdentities ?? []) {
+    const canonicalPath =
+      typeof identity === 'string'
+        ? identity
+        : typeof identity?.canonicalPath === 'string'
+          ? identity.canonicalPath
+          : null;
+    if (!canonicalPath) continue;
+    const normalized = path.resolve(canonicalPath);
+    if (normalized.split(path.sep).includes('node_modules')) continue;
+    if (recursiveDirs.some((dir) => isPathInsideDir(normalized, dir))) continue;
+    addEntry(path.dirname(normalized), path.basename(normalized));
+  }
+
+  return map;
+}
+
+export function shouldTriggerParentDirRebuild(allowedFilenames, eventFilename) {
+  if (!eventFilename) {
+    return true;
+  }
+  return allowedFilenames.has(path.basename(String(eventFilename)));
+}
+
 async function main() {
   const opts = parseCliArgs(process.argv);
   const runtimeDir = resolveRuntimeDir({ repoRoot });
@@ -370,11 +429,71 @@ async function main() {
   );
 
   // Watch parent directories (never single files, preventing macOS atomic-save inode drift)
-  const watchers = [];
+  const recursiveWatchers = [];
+  const parentWatchers = new Map();
   if (opts.watch) {
     let rebuildTimer = null;
     let rebuilding = false;
     let pendingRebuild = false;
+
+    const scheduleRebuild = () => {
+      if (rebuildTimer) clearTimeout(rebuildTimer);
+      rebuildTimer = setTimeout(() => {
+        void triggerRebuild();
+      }, 180);
+    };
+
+    const recursiveWatchDirs = [
+      path.join(desktopRoot, 'src', 'renderer'),
+      path.join(repoRoot, 'ui', 'styles'),
+      path.join(repoRoot, 'packages', 'shared', 'src'),
+    ];
+
+    const syncParentWatchers = async () => {
+      let identities = [];
+      try {
+        const activeMeta = await readActiveSnapshotMeta(opts.snapshotRoot);
+        if (Array.isArray(activeMeta?.buildInputIdentities)) {
+          identities = activeMeta.buildInputIdentities;
+        }
+      } catch {
+        // Initial snapshot meta may not exist yet; static desktopRoot/repoRoot targets still apply.
+      }
+      const nextTargets = collectBuildInputParentWatches({
+        desktopRoot,
+        repoRoot,
+        recursiveDirs: recursiveWatchDirs,
+        buildInputIdentities: identities,
+      });
+
+      for (const [watchedDir, entry] of Array.from(parentWatchers.entries())) {
+        if (!nextTargets.has(watchedDir)) {
+          entry.watcher.close();
+          parentWatchers.delete(watchedDir);
+        }
+      }
+      for (const [dir, allowedFilenames] of nextTargets.entries()) {
+        if (!fs.existsSync(dir)) continue;
+        const existing = parentWatchers.get(dir);
+        if (existing) {
+          existing.allowedFilenames = allowedFilenames;
+          continue;
+        }
+        const entry = {
+          allowedFilenames,
+          watcher: null,
+        };
+        entry.watcher = fs.watch(dir, { recursive: false }, (_eventType, filename) => {
+          if (shouldTriggerParentDirRebuild(entry.allowedFilenames, filename)) {
+            scheduleRebuild();
+          }
+        });
+        entry.watcher.on('error', () => {
+          parentWatchers.delete(dir);
+        });
+        parentWatchers.set(dir, entry);
+      }
+    };
 
     const triggerRebuild = async () => {
       if (rebuilding) {
@@ -387,6 +506,7 @@ async function main() {
           targetOutRoot: opts.snapshotRoot,
           keepCount: 3,
         });
+        await syncParentWatchers();
         for (const client of reloadClients) {
           client.write(`event: reload\ndata: ${JSON.stringify({ buildId })}\n\n`);
         }
@@ -403,25 +523,20 @@ async function main() {
       }
     };
 
-    const watchDirs = [
-      path.join(desktopRoot, 'src', 'renderer'),
-      path.join(repoRoot, 'ui', 'styles'),
-      path.join(repoRoot, 'packages', 'shared', 'src'),
-    ];
-    for (const dir of watchDirs) {
+    for (const dir of recursiveWatchDirs) {
       if (!fs.existsSync(dir)) continue;
       const watcher = fs.watch(dir, { recursive: true }, () => {
-        if (rebuildTimer) clearTimeout(rebuildTimer);
-        rebuildTimer = setTimeout(() => {
-          void triggerRebuild();
-        }, 180);
+        scheduleRebuild();
       });
-      watchers.push(watcher);
+      recursiveWatchers.push(watcher);
     }
+    await syncParentWatchers();
   }
 
   const shutdown = () => {
-    for (const watcher of watchers) watcher.close();
+    for (const watcher of recursiveWatchers) watcher.close();
+    for (const entry of parentWatchers.values()) entry.watcher.close();
+    parentWatchers.clear();
     for (const client of reloadClients) {
       try {
         client.end();
@@ -443,9 +558,15 @@ async function main() {
   process.once('SIGTERM', shutdown);
 }
 
-main().catch((error) => {
-  console.error(
-    `[desktop-dev-server] Fatal: ${error instanceof Error ? error.message : String(error)}`,
-  );
-  process.exit(1);
-});
+const isMain =
+  typeof process.argv[1] === 'string'
+  && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain) {
+  main().catch((error) => {
+    console.error(
+      `[desktop-dev-server] Fatal: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    process.exit(1);
+  });
+}

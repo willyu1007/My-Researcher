@@ -280,200 +280,210 @@ export class LiteratureBackfillService {
   }
 
   async retryFailed(jobId: string): Promise<{ job: LiteratureContentProcessingBatchJobDTO }> {
-    const job = await this.requireJob(jobId);
-    if (job.status === 'RUNNING' || job.status === 'QUEUED' || job.status === 'CANCELING') {
-      throw new AppError(409, 'INVALID_PAYLOAD', 'Cannot retry a job while it is running, queued, or canceling.');
-    }
-    const allItems = await this.repository.listContentProcessingBatchItemsByJobId(jobId);
-    const retryableItems = allItems
-      .filter((item) =>
-        item.retryable
-        && (item.status === 'FAILED'
-          || item.status === 'PARTIAL'
-          || item.status === 'SKIPPED'
-          || item.status === 'BLOCKED'));
-    if (retryableItems.length === 0) {
-      throw new AppError(400, 'INVALID_PAYLOAD', 'No retryable failed backfill items are available.');
-    }
-
-    const targetStage = job.targetStage;
-    const originalFilters = this.normalizeStageFilters(this.readWorkset(job.workset).stage_filters);
-    const retryStageFilters = {
-      ...originalFilters,
-      failed: true,
-    };
-    const preferredKeyContentMethod = await this.resolvePreferredKeyContentMethod();
-    const retryPlans: Array<{
-      item: LiteratureContentProcessingBatchItemRecord;
-      literatureMissing: boolean;
-      planned: PlannedBackfillItem | BackfillPlanSkip | null;
-    }> = [];
-    for (const item of retryableItems) {
-      const literature = await this.repository.findLiteratureById(item.literatureId);
-      if (!literature) {
-        retryPlans.push({ item, literatureMissing: true, planned: null });
-        continue;
+    // R34-P1-1: Serialize retry revalidation, budget accounting, and item requeue under the
+    // per-job budget lock so overlapping retryFailed() requests cannot clobber consumed call
+    // checkpoints or double-dispatch past provider_call_budget.
+    await this.withJobBudgetLock(jobId, async () => {
+      const job = await this.requireJob(jobId);
+      if (
+        job.status === 'RUNNING'
+        || job.status === 'QUEUED'
+        || job.status === 'CANCELING'
+        || this.activeJobs.has(jobId)
+      ) {
+        throw new AppError(409, 'INVALID_PAYLOAD', 'Cannot retry a job while it is running, queued, or canceling.');
       }
-      const stageStates = await this.repository.listPipelineStageStatesByLiteratureId(item.literatureId);
-      const planned = await this.planLiteratureItem(
-        literature,
-        stageStates,
-        targetStage,
-        retryStageFilters,
-        preferredKeyContentMethod,
-      );
-      retryPlans.push({ item, literatureMissing: false, planned });
-    }
+      const allItems = await this.repository.listContentProcessingBatchItemsByJobId(jobId);
+      const retryableItems = allItems
+        .filter((item) =>
+          item.retryable
+          && (item.status === 'FAILED'
+            || item.status === 'PARTIAL'
+            || item.status === 'SKIPPED'
+            || item.status === 'BLOCKED'));
+      if (retryableItems.length === 0) {
+        throw new AppError(400, 'INVALID_PAYLOAD', 'No retryable failed backfill items are available.');
+      }
 
-    // R20-P2-1 & R21-P2-2: Revalidate the retry plan against provider_call_budget BEFORE mutating
-    // any item, counting BOTH cumulative already-dispatched provider calls (including calls that
-    // reached the provider and then failed) AND the newly planned retry stages.
-    const providerBudget = this.normalizeOptions(
-      job.options as LiteratureContentProcessingBackfillOptions,
-    ).provider_call_budget;
-    if (providerBudget !== null) {
-      const hasRecordedConsumed = (checkpoint: Record<string, unknown> | null | undefined): boolean =>
-        typeof checkpoint?.consumed_provider_calls === 'number'
-        && Number.isFinite(checkpoint.consumed_provider_calls)
-        && checkpoint.consumed_provider_calls >= 0;
-      const retryableIds = new Set(retryableItems.map((item) => item.id));
-      let projectedTotalCalls = 0;
-      for (const item of allItems) {
-        if (retryableIds.has(item.id)) {
+      const targetStage = job.targetStage;
+      const originalFilters = this.normalizeStageFilters(this.readWorkset(job.workset).stage_filters);
+      const retryStageFilters = {
+        ...originalFilters,
+        failed: true,
+      };
+      const preferredKeyContentMethod = await this.resolvePreferredKeyContentMethod();
+      const retryPlans: Array<{
+        item: LiteratureContentProcessingBatchItemRecord;
+        literatureMissing: boolean;
+        planned: PlannedBackfillItem | BackfillPlanSkip | null;
+      }> = [];
+      for (const item of retryableItems) {
+        const literature = await this.repository.findLiteratureById(item.literatureId);
+        if (!literature) {
+          retryPlans.push({ item, literatureMissing: true, planned: null });
           continue;
         }
-        const consumedOnItem = this.readNumber(item.checkpoint?.consumed_provider_calls);
-        const recordedConsumed = hasRecordedConsumed(item.checkpoint);
-        if (item.status === 'SKIPPED' || item.status === 'BLOCKED' || item.status === 'CANCELED') {
-          projectedTotalCalls += consumedOnItem;
-          continue;
-        }
-        // R29-P2-2: For already-completed items with persisted call accounting (including explicit
-        // zero), charge the recorded call count rather than re-estimating after later rechunking.
-        if (item.status === 'SUCCEEDED') {
-          if (recordedConsumed) {
+        const stageStates = await this.repository.listPipelineStageStatesByLiteratureId(item.literatureId);
+        const planned = await this.planLiteratureItem(
+          literature,
+          stageStates,
+          targetStage,
+          retryStageFilters,
+          preferredKeyContentMethod,
+        );
+        retryPlans.push({ item, literatureMissing: false, planned });
+      }
+
+      // R20-P2-1 & R21-P2-2: Revalidate the retry plan against provider_call_budget BEFORE mutating
+      // any item, counting BOTH cumulative already-dispatched provider calls (including calls that
+      // reached the provider and then failed) AND the newly planned retry stages.
+      const providerBudget = this.normalizeOptions(
+        job.options as LiteratureContentProcessingBackfillOptions,
+      ).provider_call_budget;
+      if (providerBudget !== null) {
+        const hasRecordedConsumed = (checkpoint: Record<string, unknown> | null | undefined): boolean =>
+          typeof checkpoint?.consumed_provider_calls === 'number'
+          && Number.isFinite(checkpoint.consumed_provider_calls)
+          && checkpoint.consumed_provider_calls >= 0;
+        const retryableIds = new Set(retryableItems.map((item) => item.id));
+        let projectedTotalCalls = 0;
+        for (const item of allItems) {
+          if (retryableIds.has(item.id)) {
+            continue;
+          }
+          const consumedOnItem = this.readNumber(item.checkpoint?.consumed_provider_calls);
+          const recordedConsumed = hasRecordedConsumed(item.checkpoint);
+          if (item.status === 'SKIPPED' || item.status === 'BLOCKED' || item.status === 'CANCELED') {
             projectedTotalCalls += consumedOnItem;
+            continue;
+          }
+          // R29-P2-2: For already-completed items with persisted call accounting (including explicit
+          // zero), charge the recorded call count rather than re-estimating after later rechunking.
+          if (item.status === 'SUCCEEDED') {
+            if (recordedConsumed) {
+              projectedTotalCalls += consumedOnItem;
+            } else {
+              projectedTotalCalls += await this.estimateProviderCallsForStages(
+                item.literatureId,
+                item.requestedStages,
+                preferredKeyContentMethod,
+              );
+            }
+            continue;
+          }
+          const remainingStages = item.requestedStages.slice(item.nextStageIndex);
+          const remainingCalls = await this.estimateProviderCallsForStages(
+            item.literatureId,
+            remainingStages,
+            preferredKeyContentMethod,
+          );
+          if (recordedConsumed) {
+            projectedTotalCalls += consumedOnItem + remainingCalls;
           } else {
-            projectedTotalCalls += await this.estimateProviderCallsForStages(
+            const allPlannedCalls = await this.estimateProviderCallsForStages(
               item.literatureId,
               item.requestedStages,
               preferredKeyContentMethod,
             );
+            projectedTotalCalls += Math.max(consumedOnItem + remainingCalls, allPlannedCalls);
           }
+        }
+        for (const entry of retryPlans) {
+          const consumedOnItem = this.readNumber(entry.item.checkpoint?.consumed_provider_calls);
+          if (hasRecordedConsumed(entry.item.checkpoint)) {
+            projectedTotalCalls += consumedOnItem;
+          } else {
+            const completedBeforeRetry = entry.item.attemptCount > 0
+              ? entry.item.requestedStages.slice(0, entry.item.nextStageIndex)
+              : [];
+            const completedCalls = completedBeforeRetry.length > 0
+              ? await this.estimateProviderCallsForStages(
+                  entry.item.literatureId,
+                  completedBeforeRetry,
+                  preferredKeyContentMethod,
+                )
+              : 0;
+            projectedTotalCalls += Math.max(consumedOnItem, completedCalls);
+          }
+          if (entry.planned && !('skipped' in entry.planned) && !entry.planned.blocked) {
+            projectedTotalCalls += await this.estimateProviderCallsForStages(
+              entry.item.literatureId,
+              entry.planned.requested_stages,
+              preferredKeyContentMethod,
+            );
+          }
+        }
+        if (projectedTotalCalls > providerBudget) {
+          throw new AppError(
+            400,
+            'INVALID_PAYLOAD',
+            `Backfill retry provider call estimate ${projectedTotalCalls} exceeds budget ${providerBudget}.`,
+          );
+        }
+      }
+
+      const now = new Date().toISOString();
+      for (const entry of retryPlans) {
+        const { item, literatureMissing, planned } = entry;
+        const preservedConsumedCalls = this.readNumber(item.checkpoint?.consumed_provider_calls);
+        if (literatureMissing || !planned) {
+          await this.repository.updateContentProcessingBatchItem(item.id, {
+            status: 'FAILED',
+            errorCode: 'LITERATURE_NOT_FOUND',
+            errorMessage: `Literature ${item.literatureId} not found.`,
+            retryable: false,
+            updatedAt: now,
+          });
           continue;
         }
-        const remainingStages = item.requestedStages.slice(item.nextStageIndex);
-        const remainingCalls = await this.estimateProviderCallsForStages(
-          item.literatureId,
-          remainingStages,
-          preferredKeyContentMethod,
-        );
-        if (recordedConsumed) {
-          projectedTotalCalls += consumedOnItem + remainingCalls;
-        } else {
-          const allPlannedCalls = await this.estimateProviderCallsForStages(
-            item.literatureId,
-            item.requestedStages,
-            preferredKeyContentMethod,
-          );
-          projectedTotalCalls += Math.max(consumedOnItem + remainingCalls, allPlannedCalls);
+        if ('skipped' in planned) {
+          await this.repository.updateContentProcessingBatchItem(item.id, {
+            status: 'SKIPPED',
+            requestedStages: [],
+            nextStageIndex: 0,
+            pipelineRunId: null,
+            errorCode: planned.skip_reason,
+            errorMessage: planned.skip_reason === 'ALL_STAGES_CURRENT'
+              ? 'All stages up to the target are current; nothing to backfill.'
+              : 'Actionable stages exist but the active stage filters exclude them.',
+            retryable: false,
+            checkpoint: {
+              ...(preservedConsumedCalls > 0 ? { consumed_provider_calls: preservedConsumedCalls } : {}),
+            },
+            finishedAt: now,
+            updatedAt: now,
+          });
+          continue;
         }
-      }
-      for (const entry of retryPlans) {
-        const consumedOnItem = this.readNumber(entry.item.checkpoint?.consumed_provider_calls);
-        if (hasRecordedConsumed(entry.item.checkpoint)) {
-          projectedTotalCalls += consumedOnItem;
-        } else {
-          const completedBeforeRetry = entry.item.attemptCount > 0
-            ? entry.item.requestedStages.slice(0, entry.item.nextStageIndex)
-            : [];
-          const completedCalls = completedBeforeRetry.length > 0
-            ? await this.estimateProviderCallsForStages(
-                entry.item.literatureId,
-                completedBeforeRetry,
-                preferredKeyContentMethod,
-              )
-            : 0;
-          projectedTotalCalls += Math.max(consumedOnItem, completedCalls);
-        }
-        if (entry.planned && !('skipped' in entry.planned) && !entry.planned.blocked) {
-          projectedTotalCalls += await this.estimateProviderCallsForStages(
-            entry.item.literatureId,
-            entry.planned.requested_stages,
-            preferredKeyContentMethod,
-          );
-        }
-      }
-      if (projectedTotalCalls > providerBudget) {
-        throw new AppError(
-          400,
-          'INVALID_PAYLOAD',
-          `Backfill retry provider call estimate ${projectedTotalCalls} exceeds budget ${providerBudget}.`,
-        );
-      }
-    }
-
-    const now = new Date().toISOString();
-    for (const entry of retryPlans) {
-      const { item, literatureMissing, planned } = entry;
-      const preservedConsumedCalls = this.readNumber(item.checkpoint?.consumed_provider_calls);
-      if (literatureMissing || !planned) {
         await this.repository.updateContentProcessingBatchItem(item.id, {
-          status: 'FAILED',
-          errorCode: 'LITERATURE_NOT_FOUND',
-          errorMessage: `Literature ${item.literatureId} not found.`,
-          retryable: false,
-          updatedAt: now,
-        });
-        continue;
-      }
-      if ('skipped' in planned) {
-        await this.repository.updateContentProcessingBatchItem(item.id, {
-          status: 'SKIPPED',
-          requestedStages: [],
+          status: planned.blocked ? 'BLOCKED' : 'QUEUED',
+          requestedStages: planned.requested_stages,
           nextStageIndex: 0,
           pipelineRunId: null,
-          errorCode: planned.skip_reason,
-          errorMessage: planned.skip_reason === 'ALL_STAGES_CURRENT'
-            ? 'All stages up to the target are current; nothing to backfill.'
-            : 'Actionable stages exist but the active stage filters exclude them.',
-          retryable: false,
+          attemptCount: item.attemptCount,
+          errorCode: planned.blocked ? planned.blocker_code : null,
+          errorMessage: planned.blocked ? 'Backfill item is blocked by current rights or run state.' : null,
+          blockerCode: planned.blocker_code,
+          retryable: planned.retryable,
           checkpoint: {
+            key_content_curation_status: planned.key_content_curation_status ?? 'NOT_APPLICABLE',
             ...(preservedConsumedCalls > 0 ? { consumed_provider_calls: preservedConsumedCalls } : {}),
           },
-          finishedAt: now,
+          startedAt: null,
+          finishedAt: planned.blocked ? now : null,
           updatedAt: now,
         });
-        continue;
       }
-      await this.repository.updateContentProcessingBatchItem(item.id, {
-        status: planned.blocked ? 'BLOCKED' : 'QUEUED',
-        requestedStages: planned.requested_stages,
-        nextStageIndex: 0,
-        pipelineRunId: null,
-        attemptCount: item.attemptCount,
-        errorCode: planned.blocked ? planned.blocker_code : null,
-        errorMessage: planned.blocked ? 'Backfill item is blocked by current rights or run state.' : null,
-        blockerCode: planned.blocker_code,
-        retryable: planned.retryable,
-        checkpoint: {
-          key_content_curation_status: planned.key_content_curation_status ?? 'NOT_APPLICABLE',
-          ...(preservedConsumedCalls > 0 ? { consumed_provider_calls: preservedConsumedCalls } : {}),
-        },
-        startedAt: null,
-        finishedAt: planned.blocked ? now : null,
+
+      await this.refreshJobTotals(jobId);
+      await this.repository.updateContentProcessingBatchJob(jobId, {
+        status: 'QUEUED',
+        pausedAt: null,
+        errorCode: null,
+        errorMessage: null,
+        finishedAt: null,
         updatedAt: now,
       });
-    }
-
-    await this.refreshJobTotals(jobId);
-    await this.repository.updateContentProcessingBatchJob(jobId, {
-      status: 'QUEUED',
-      pausedAt: null,
-      errorCode: null,
-      errorMessage: null,
-      finishedAt: null,
-      updatedAt: now,
     });
     this.scheduleJob(jobId);
     return this.getJob(jobId);
@@ -1187,6 +1197,8 @@ export class LiteratureBackfillService {
             updatedItem: LiteratureContentProcessingBatchItemRecord;
             run: LiteratureContentProcessingRunDTO;
             reservedProviderCalls: number;
+            reservedEmbeddingCalls: number;
+            reservedKeyContentCalls: number;
           }
       > => {
         return this.withJobBudgetLock(job.id, async () => {
@@ -1332,6 +1344,8 @@ export class LiteratureBackfillService {
             updatedItem: persistedItem,
             run,
             reservedProviderCalls: reservedCalls,
+            reservedEmbeddingCalls: reservedCalls > 0 ? embeddingStageCalls : 0,
+            reservedKeyContentCalls: reservedCalls > 0 ? keyContentStageCalls : 0,
           };
         });
       });
@@ -1344,21 +1358,42 @@ export class LiteratureBackfillService {
       const terminalRun = await this.waitForRunTerminal(run);
       if (terminalRun.status === 'SUCCESS') {
         const nextIndex = index + dispatchStages.length;
-        currentItem = await this.repository.updateContentProcessingBatchItem(currentItem.id, {
-          nextStageIndex: nextIndex,
-          errorCode: null,
-          errorMessage: null,
-          blockerCode: null,
-          checkpoint: {
-            ...currentItem.checkpoint,
-            last_succeeded_stage: limiterStage,
-            last_content_processing_run_id: terminalRun.id,
-            ...(dispatchStages.includes('KEY_CONTENT_READY')
-              ? { key_content_curation_status: 'NOT_APPLICABLE' }
-              : {}),
-          },
-          updatedAt: new Date().toISOString(),
-        });
+        // R34-P2-3: Settle pre-reserved provider calls against the durable step result so
+        // cached EMBEDDED (reused_existing: true) or cached KEY_CONTENT_READY (generated: false)
+        // completions refund calls that were never dispatched to an external provider.
+        const reusableRefundCalls = dispatchOutcome.reservedProviderCalls > 0
+          ? await this.resolveReusedSuccessRefundCalls(terminalRun, {
+              reservedEmbeddingCalls: dispatchOutcome.reservedEmbeddingCalls,
+              reservedKeyContentCalls: dispatchOutcome.reservedKeyContentCalls,
+            })
+          : 0;
+        const persistSuccess = async (): Promise<LiteratureContentProcessingBatchItemRecord> => {
+          const settledConsumed = reusableRefundCalls > 0
+            ? Math.max(
+                0,
+                this.readNumber(currentItem.checkpoint?.consumed_provider_calls) - reusableRefundCalls,
+              )
+            : undefined;
+          return this.repository.updateContentProcessingBatchItem(currentItem.id, {
+            nextStageIndex: nextIndex,
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            checkpoint: {
+              ...currentItem.checkpoint,
+              ...(settledConsumed !== undefined ? { consumed_provider_calls: settledConsumed } : {}),
+              last_succeeded_stage: limiterStage,
+              last_content_processing_run_id: terminalRun.id,
+              ...(dispatchStages.includes('KEY_CONTENT_READY')
+                ? { key_content_curation_status: 'NOT_APPLICABLE' }
+                : {}),
+            },
+            updatedAt: new Date().toISOString(),
+          });
+        };
+        currentItem = reusableRefundCalls > 0
+          ? await this.withJobBudgetLock(job.id, persistSuccess)
+          : await persistSuccess();
         index = nextIndex - 1;
         continue;
       }
@@ -1588,6 +1623,50 @@ export class LiteratureBackfillService {
       );
     }
     return false;
+  }
+
+  private async resolveReusedSuccessRefundCalls(
+    run: LiteraturePipelineRunRecord,
+    reserved: { reservedEmbeddingCalls: number; reservedKeyContentCalls: number },
+  ): Promise<number> {
+    if (reserved.reservedEmbeddingCalls <= 0 && reserved.reservedKeyContentCalls <= 0) {
+      return 0;
+    }
+    const steps = await this.repository.listPipelineRunStepsByRunId(run.id);
+    const stageStates = await this.repository.listPipelineStageStatesByLiteratureId(run.literatureId);
+    let refund = 0;
+
+    if (reserved.reservedEmbeddingCalls > 0) {
+      const embedStep = [...steps]
+        .reverse()
+        .find((step) => step.stageCode === 'EMBEDDED' && step.status === 'SUCCEEDED');
+      const embedStage = stageStates.find(
+        (state) => state.stageCode === 'EMBEDDED' && state.lastRunId === run.id,
+      );
+      if (
+        embedStep?.outputRef?.reused_existing === true
+        || embedStage?.detail?.reused_existing === true
+      ) {
+        refund += reserved.reservedEmbeddingCalls;
+      }
+    }
+
+    if (reserved.reservedKeyContentCalls > 0) {
+      const keyStep = [...steps]
+        .reverse()
+        .find((step) => step.stageCode === 'KEY_CONTENT_READY' && step.status === 'SUCCEEDED');
+      const keyStage = stageStates.find(
+        (state) => state.stageCode === 'KEY_CONTENT_READY' && state.lastRunId === run.id,
+      );
+      if (
+        keyStep?.outputRef?.generated === false
+        || keyStage?.detail?.generated === false
+      ) {
+        refund += reserved.reservedKeyContentCalls;
+      }
+    }
+
+    return refund;
   }
 
   private async resolveFailureCheckpointPatch(

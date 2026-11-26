@@ -404,11 +404,13 @@ export const paperWorkspaceApi = {
         human_constraint_notes?: string | null;
       };
     },
+    attemptNonce?: string,
   ): Promise<Record<string, unknown>> {
     return requestGovernance({
       method: 'POST',
       path: `/topic-selection/v1b/intake-snapshots/${encodeURIComponent(intakeSnapshotId)}/constraint-profile/human`,
       body,
+      ...(attemptNonce ? { headers: { 'X-Coordinator-Attempt-Nonce': attemptNonce } } : {}),
     });
   },
 
@@ -423,11 +425,13 @@ export const paperWorkspaceApi = {
       loopback_target?: TopicSelectionSliceLoopbackTarget | null;
       loopback_reason_code?: string | null;
     },
+    attemptNonce?: string,
   ): Promise<Record<string, unknown>> {
     return requestGovernance({
       method: 'POST',
       path: `/topic-selection/v1b/research-slice-option-sets/${encodeURIComponent(optionSetId)}/human-selection`,
       body,
+      ...(attemptNonce ? { headers: { 'X-Coordinator-Attempt-Nonce': attemptNonce } } : {}),
     });
   },
 
