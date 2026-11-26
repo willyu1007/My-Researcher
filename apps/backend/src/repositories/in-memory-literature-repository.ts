@@ -195,6 +195,18 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
     return id ? (this.literatures.get(id) ?? null) : null;
   }
 
+  async findLiteratureBySource(
+    provider: LiteratureSourceRecord['provider'],
+    sourceItemId: string,
+  ): Promise<LiteratureRecord | null> {
+    const existingSourceId = this.sourceByProviderItem.get(`${provider}::${sourceItemId}`);
+    if (!existingSourceId) {
+      return null;
+    }
+    const source = this.literatureSources.get(existingSourceId);
+    return source ? (this.literatures.get(source.literatureId) ?? null) : null;
+  }
+
   async listLiteraturesByIds(literatureIds: string[]): Promise<LiteratureRecord[]> {
     return literatureIds
       .map((id) => this.literatures.get(id))

@@ -439,21 +439,34 @@ export class PaperImplementationEvidenceBoardHandoffService {
     );
     const workspaceId = owner.snapshot.workspace_id ?? null;
     const mapsById = new Map(maps.map((map) => [map.evidence_map_id, map]));
-    // R10-P1-2 & R17-P1-1: A map is eligible when it is the active ready/current head, OR when it
-    // was retired solely by a same-TitleCard replacement AND every selected EvidenceUnit from that
-    // retired map passes live frozen source provenance verification against LiteratureRepository
-    // (failing closed on unpinned units, missing verifier, unverified legacy asset order, or source drift).
+    // R10-P1-2, R17-P1-1, R47-P2-1 & R47-P2-2: A map is eligible when it is the active
+    // ready/current head, OR when it was cleanly replaced by a same-TitleCard rebuild
+    // (`status: 'stale', freshness_status: 'stale', retired_by_evidence_map_id`) OR native
+    // convergence round (`status: 'stale', freshness_status: 'superseded', successor_evidence_map_ref`)
+    // with ONLY clean head-replacement reason codes (rejecting explicit `/stale` invalidations
+    // such as `EXPLICIT_STALE_AFTER_REPLACEMENT` or prior stale markers), AND every selected
+    // EvidenceUnit from that retired/superseded map passes live frozen source provenance verification.
+    const ALLOWED_CLEAN_HEAD_REPLACEMENT_CODES = new Set([
+      'REPLACED_BY_NEW_EVIDENCE_MAP',
+      'MATERIAL_EVIDENCE_SUCCESSOR_PUBLISHED',
+    ]);
     const isCurrentReadyMap = (map: (typeof maps)[number]): boolean =>
       map.status === 'ready' && map.freshness_status === 'current';
     const isVerifiedFrozenReplacementRetiredMap = (map: (typeof maps)[number]): boolean => {
-      if (map.status !== 'stale' || map.freshness_status !== 'stale') return false;
-      const successorId = map.retired_by_evidence_map_id ?? null;
-      if (!successorId) return false;
+      if (map.status !== 'stale') return false;
+      const isRebuildRetired =
+        map.freshness_status === 'stale' && Boolean(map.retired_by_evidence_map_id);
+      const isConvergenceSuperseded =
+        map.freshness_status === 'superseded' && Boolean(map.successor_evidence_map_ref?.ref_id);
+      if (!isRebuildRetired && !isConvergenceSuperseded) return false;
+      const successorId = isRebuildRetired
+        ? map.retired_by_evidence_map_id!
+        : map.successor_evidence_map_ref!.ref_id;
       const successor = mapsById.get(successorId);
       if (!successor || successor.title_card_id !== owner.snapshot.title_card_id) return false;
       return (
         map.stale_reason_codes.length > 0
-        && map.stale_reason_codes.every((code) => code === 'REPLACED_BY_NEW_EVIDENCE_MAP')
+        && map.stale_reason_codes.every((code) => ALLOWED_CLEAN_HEAD_REPLACEMENT_CODES.has(code))
       );
     };
     const eligibleMaps = maps.filter((map) =>
@@ -502,7 +515,41 @@ export class PaperImplementationEvidenceBoardHandoffService {
     }
     const retiredUnits = selectedUnits.filter((unit) => !currentReadyMapIds.has(unit.evidence_map_id));
     for (const retiredUnit of retiredUnits) {
-      const provenanceVerified = await this.verifyFrozenSourceProvenanceForRetiredUnit(retiredUnit);
+      const originMap = mapsById.get(retiredUnit.evidence_map_id);
+      if (!originMap) {
+        return { blocker: {
+          code: 'EVIDENCE_BOARD_SOURCE_EVIDENCE_NOT_REVIEWED_OR_FRESH',
+          message: `EvidenceUnit ${retiredUnit.evidence_unit_id} from retired EvidenceMap ${retiredUnit.evidence_map_id} could not resolve its owning EvidenceMap.`,
+          source: 'domain',
+          retryable: false,
+        } };
+      }
+      // Compute earliest admission cutoff across any convergence predecessor chain for inherited units.
+      let originCutoffAt = originMap.created_at;
+      const visitedMapIds = new Set<string>([originMap.evidence_map_id]);
+      let cursorMap: (typeof maps)[number] | undefined = originMap;
+      while (cursorMap?.predecessor_evidence_map_ref?.ref_id) {
+        const prevId = cursorMap.predecessor_evidence_map_ref.ref_id;
+        if (visitedMapIds.has(prevId)) break;
+        visitedMapIds.add(prevId);
+        const prevMap = mapsById.get(prevId);
+        if (!prevMap) break;
+        const inheritedFromPrev = units.some(
+          (candidate) =>
+            candidate.evidence_map_id === prevMap.evidence_map_id
+            && candidate.literature_ref?.ref_id === retiredUnit.literature_ref?.ref_id
+            && candidate.source_statement === retiredUnit.source_statement,
+        );
+        if (!inheritedFromPrev) break;
+        if (Date.parse(prevMap.created_at) < Date.parse(originCutoffAt)) {
+          originCutoffAt = prevMap.created_at;
+        }
+        cursorMap = prevMap;
+      }
+      const provenanceVerified = await this.verifyFrozenSourceProvenanceForRetiredUnit(
+        retiredUnit,
+        originCutoffAt,
+      );
       if (!provenanceVerified) {
         return { blocker: {
           code: 'EVIDENCE_BOARD_SOURCE_EVIDENCE_NOT_REVIEWED_OR_FRESH',
@@ -537,6 +584,7 @@ export class PaperImplementationEvidenceBoardHandoffService {
    */
   private async verifyFrozenSourceProvenanceForRetiredUnit(
     unit: TopicSelectionEvidenceUnitRecord,
+    originCutoffAt: string,
   ): Promise<boolean> {
     const literatureRepo = this.options.literatureRepository;
     if (!literatureRepo) {
@@ -563,42 +611,80 @@ export class PaperImplementationEvidenceBoardHandoffService {
       || null;
     const pinnedQuoteHash = unit.locator.quote_hash?.trim() || null;
 
-    // An unpinned EvidenceUnit cannot prove its underlying PDF/abstract did not change after admission.
-    if (!pinnedRevision && !pinnedQuoteHash) {
-      return false;
-    }
-
     if (unit.abstract_only) {
       const abstractStage = stageStates.find((stage) => stage.stageCode === 'ABSTRACT_READY');
-      if (abstractStage?.status !== 'SUCCEEDED') {
-        return false;
+      const abstractStageReasonCode =
+        abstractStage?.detail && typeof abstractStage.detail.reason_code === 'string'
+          ? abstractStage.detail.reason_code
+          : null;
+      const isLegacyUnverifiedMigrationStage =
+        abstractStage?.status === 'STALE'
+        && abstractStageReasonCode === 'LEGACY_ABSTRACT_FINGERPRINT_UNVERIFIED';
+
+      if (!isLegacyUnverifiedMigrationStage) {
+        // Non-legacy abstract units require explicit revision/quote pinning AND SUCCEEDED freshness.
+        if (!pinnedRevision && !pinnedQuoteHash) {
+          return false;
+        }
+        if (abstractStage?.status !== 'SUCCEEDED') {
+          return false;
+        }
+        const pipelineState = await literatureRepo.findPipelineStateByLiteratureId(literatureId);
+        if (pipelineState && pipelineState.abstractReady === false) {
+          return false;
+        }
       }
-      const pipelineState = await literatureRepo.findPipelineStateByLiteratureId(literatureId);
-      if (pipelineState && pipelineState.abstractReady === false) {
-        return false;
-      }
+
       const abstractProfile = await literatureRepo.findAbstractProfileByLiteratureId(literatureId);
       const liveAbstractText = (abstractProfile?.abstractText ?? '').trim();
       const liveAbstractChecksum = abstractProfile?.checksum?.trim() || null;
       if (!abstractProfile || !liveAbstractChecksum || !liveAbstractText) {
         return false;
       }
-      // R22-P1-2: Verify live abstract inputFingerprint & active source freshness before admitting
-      // retired abstract evidence so a reimported source with a revised abstract cannot pass via
-      // a stale abstract profile + unchanged SUCCEEDED stage.
+
       const abstractReadiness = new LiteratureAbstractReadinessService(literatureRepo);
-      const isProfileFresh = await abstractReadiness.isProfileFreshForActiveSources(
-        literatureId,
-        abstractProfile,
-      );
-      if (!isProfileFresh) {
-        return false;
+      if (isLegacyUnverifiedMigrationStage) {
+        // R47-P2-3: Narrowly verify unchanged pre-migration legacy abstracts whose ABSTRACT_READY
+        // stage was marked STALE (LEGACY_ABSTRACT_FINGERPRINT_UNVERIFIED) by the upgrade migration
+        // without relaxing readiness for new evidence or modified/source-swapped abstracts.
+        const legacyUnchanged = await abstractReadiness.verifyUnchangedLegacyProfileForFrozenHandoff(
+          literatureId,
+          abstractProfile,
+          originCutoffAt,
+          unit.locator.source_ref ?? null,
+        );
+        if (!legacyUnchanged) {
+          return false;
+        }
+        if (!liveAbstractText.includes(unit.source_statement.trim())) {
+          return false;
+        }
+      } else {
+        // R22-P1-2: Verify live abstract inputFingerprint & active source freshness before admitting
+        // retired abstract evidence so a reimported source with a revised abstract cannot pass via
+        // a stale abstract profile + unchanged SUCCEEDED stage.
+        const isProfileFresh = await abstractReadiness.isProfileFreshForActiveSources(
+          literatureId,
+          abstractProfile,
+        );
+        if (!isProfileFresh) {
+          return false;
+        }
       }
+
       if (
         pinnedRevision
         && pinnedRevision !== liveAbstractChecksum
         && pinnedRevision !== abstractProfile.id
+        && (!abstractProfile.inputFingerprint || pinnedRevision !== abstractProfile.inputFingerprint)
       ) {
+        return false;
+      }
+      const interpSourceHash =
+        typeof (unit.interpretation_payload as Record<string, unknown> | undefined)?.source_hash === 'string'
+          ? String((unit.interpretation_payload as Record<string, unknown>).source_hash).trim()
+          : '';
+      if (interpSourceHash && interpSourceHash !== liveAbstractChecksum) {
         return false;
       }
       if (pinnedQuoteHash) {
@@ -612,6 +698,11 @@ export class PaperImplementationEvidenceBoardHandoffService {
         }
       }
       return true;
+    }
+
+    // An unpinned non-legacy EvidenceUnit cannot prove its underlying PDF did not change after admission.
+    if (!pinnedRevision && !pinnedQuoteHash) {
+      return false;
     }
 
     const fulltextStage = stageStates.find((stage) => stage.stageCode === 'FULLTEXT_PREPROCESSED');

@@ -123,6 +123,13 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
     return this.coreStore.findLiteratureByTitleAuthorsYearHash(hash);
   }
 
+  async findLiteratureBySource(
+    provider: LiteratureSourceRecord['provider'],
+    sourceItemId: string,
+  ): Promise<LiteratureRecord | null> {
+    return this.coreStore.findLiteratureBySource(provider, sourceItemId);
+  }
+
   async listLiteraturesByIds(literatureIds: string[]): Promise<LiteratureRecord[]> {
     return this.coreStore.listLiteraturesByIds(literatureIds);
   }

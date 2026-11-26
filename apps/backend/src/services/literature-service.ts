@@ -174,15 +174,30 @@ export class LiteratureService {
           /^(?:arxiv:\s*)?((?:[0-9]{4}\.[0-9]{4,5}|[a-z-]+(?:\.[a-z-]+)?\/[0-9]{7})(?:v\d+)?)$/i,
         )
       : null;
-    // R44-P2-5: Use the same canonical DOI URL normalization as import (stripping query strings
-    // and fragments from doi.org / dx.doi.org links before calling Crossref).
-    const normalizedDoiCandidate = /^https?:\/\/(?:dx\.)?doi\.org\//i.test(raw)
+    // R44-P2-5 & R47-P3-1: Use canonical DOI URL normalization for doi.org / dx.doi.org links
+    // without stripping explicit URL-encoded trailing punctuation (e.g. %3B -> ';'). For bare DOI
+    // text pasted from prose, always try the exact DOI first and only retry a stripped variant if
+    // the exact Crossref lookup returns 404.
+    const isDoiResolverUrl = /^https?:\/\/(?:dx\.)?doi\.org\//i.test(raw);
+    const exactDoiCandidate = isDoiResolverUrl
       ? this.normalizeDoi(raw)
       : raw.match(/^(?:doi:\s*)?(10\.\d{4,9}\/\S+)$/i)?.[1]?.trim().toLowerCase() ?? null;
-    const validatedDoi = normalizedDoiCandidate?.replace(/[.,;]+$/, '');
+    const proseStrippedDoiCandidate = !isDoiResolverUrl
+      ? exactDoiCandidate?.replace(/[.,;]+$/, '') ?? null
+      : null;
 
     const arxivId = (arxivUrlMatch?.[1] ?? bareArxivMatch?.[1] ?? '').trim() || undefined;
-    const doi = validatedDoi && /^10\.\d{4,9}\/\S+$/i.test(validatedDoi) ? validatedDoi : undefined;
+    const doi =
+      exactDoiCandidate && /^10\.\d{4,9}\/\S+$/i.test(exactDoiCandidate)
+        ? exactDoiCandidate
+        : undefined;
+    const fallbackProseDoi =
+      doi
+      && proseStrippedDoiCandidate
+      && proseStrippedDoiCandidate !== doi
+      && /^10\.\d{4,9}\/\S+$/i.test(proseStrippedDoiCandidate)
+        ? proseStrippedDoiCandidate
+        : undefined;
 
     const decodeXmlEntities = (value: string): string =>
       value
@@ -269,24 +284,39 @@ export class LiteratureService {
     }
 
     if (doi) {
-      const sourceUrl = buildLiteratureDoiResolverUrl(doi);
+      let resolvedDoi = doi;
+      let sourceUrl = buildLiteratureDoiResolverUrl(resolvedDoi);
       try {
-        const response = await this.identifierFetchImpl(
-          `https://api.crossref.org/works/${encodeURIComponent(doi)}`,
+        let response = await this.identifierFetchImpl(
+          `https://api.crossref.org/works/${encodeURIComponent(resolvedDoi)}`,
           {
             headers: { Accept: 'application/json' },
             signal: AbortSignal.timeout(8_000),
           },
         );
+        if (response.status === 404 && fallbackProseDoi) {
+          const fallbackResponse = await this.identifierFetchImpl(
+            `https://api.crossref.org/works/${encodeURIComponent(fallbackProseDoi)}`,
+            {
+              headers: { Accept: 'application/json' },
+              signal: AbortSignal.timeout(8_000),
+            },
+          );
+          if (fallbackResponse.ok) {
+            response = fallbackResponse;
+            resolvedDoi = fallbackProseDoi;
+            sourceUrl = buildLiteratureDoiResolverUrl(resolvedDoi);
+          }
+        }
         if (response.status === 404) {
           return {
             resolved: false,
             reason_code: 'IDENTIFIER_NOT_FOUND',
-            reason_message: `未在 Crossref 找到 DOI ${doi}，请手动填写标题与作者。`,
+            reason_message: `未在 Crossref 找到 DOI ${resolvedDoi}，请手动填写标题与作者。`,
             provider: 'crossref',
-            normalized_identifier: doi,
+            normalized_identifier: resolvedDoi,
             source_url: sourceUrl,
-            doi,
+            doi: resolvedDoi,
           };
         }
         if (!response.ok) {
@@ -295,9 +325,9 @@ export class LiteratureService {
             reason_code: 'IDENTIFIER_LOOKUP_FAILED',
             reason_message: `Crossref 查询返回状态 ${response.status}，请手动补充题录信息。`,
             provider: 'crossref',
-            normalized_identifier: doi,
+            normalized_identifier: resolvedDoi,
             source_url: sourceUrl,
-            doi,
+            doi: resolvedDoi,
           };
         }
         const payload = (await response.json()) as {
@@ -318,11 +348,11 @@ export class LiteratureService {
           return {
             resolved: false,
             reason_code: 'IDENTIFIER_NOT_FOUND',
-            reason_message: `DOI ${doi} 未返回可用标题，请手动补充题录。`,
+            reason_message: `DOI ${resolvedDoi} 未返回可用标题，请手动补充题录。`,
             provider: 'crossref',
-            normalized_identifier: doi,
+            normalized_identifier: resolvedDoi,
             source_url: sourceUrl,
-            doi,
+            doi: resolvedDoi,
           };
         }
         const authors = (msg?.author ?? [])
@@ -348,11 +378,11 @@ export class LiteratureService {
           resolved: true,
           item: {
             provider: 'crossref',
-            external_id: doi,
+            external_id: resolvedDoi,
             title,
             authors,
             year,
-            doi,
+            doi: resolvedDoi,
             source_url: sourceUrl,
             ...(abstractClean ? { abstract: abstractClean } : {}),
           },
@@ -361,11 +391,11 @@ export class LiteratureService {
         return {
           resolved: false,
           reason_code: 'IDENTIFIER_LOOKUP_FAILED',
-          reason_message: `无法连接 Crossref 解析 DOI ${doi}（${err instanceof Error ? err.message : String(err)}），请手动补充题录。`,
+          reason_message: `无法连接 Crossref 解析 DOI ${resolvedDoi}（${err instanceof Error ? err.message : String(err)}），请手动补充题录。`,
           provider: 'crossref',
-          normalized_identifier: doi,
+          normalized_identifier: resolvedDoi,
           source_url: sourceUrl,
-          doi,
+          doi: resolvedDoi,
         };
       }
     }
@@ -1793,6 +1823,37 @@ export class LiteratureService {
       );
       if (row) {
         return { matchedBy: 'title_authors_year', literature: row };
+      }
+    }
+
+    // R47-P2-4: Resolve existing `(provider, external_id)` owner via LiteratureRepository before
+    // creating a new record so repeated URL-only Quick Add imports (without authors/year/DOI)
+    // reuse the existing record rather than creating a duplicate and detaching its source URL.
+    const trimmedExternalId = item.external_id.trim();
+    if (trimmedExternalId.length > 0) {
+      const sourceOwner = await this.literatureRepository.findLiteratureBySource(
+        item.provider,
+        trimmedExternalId,
+      );
+      if (sourceOwner) {
+        const doiConflict = Boolean(
+          candidate.doiNormalized
+          && sourceOwner.doiNormalized
+          && candidate.doiNormalized !== sourceOwner.doiNormalized,
+        );
+        const arxivConflict = Boolean(
+          candidate.arxivId
+          && sourceOwner.arxivId
+          && candidate.arxivId !== sourceOwner.arxivId,
+        );
+        const hashConflict = Boolean(
+          candidate.titleAuthorsYearHash
+          && sourceOwner.titleAuthorsYearHash
+          && candidate.titleAuthorsYearHash !== sourceOwner.titleAuthorsYearHash,
+        );
+        if (!doiConflict && !arxivConflict && !hashConflict) {
+          return { matchedBy: 'source_key', literature: sourceOwner };
+        }
       }
     }
 

@@ -216,7 +216,16 @@ export function PaperWorkspaceShell({
   rightPanelOpenRef.current = rightPanelOpen;
   const rightPanelTabRef = useRef(rightPanelTab);
   rightPanelTabRef.current = rightPanelTab;
-  const threadPrefSeqRef = useRef(0);
+  // R47-P1-1: Track preference revision counters per-thread (`wsId:threadId`) so saving a
+  // preference on thread A never invalidates a concurrent snapshot load on thread B.
+  const threadPrefSeqByThreadRef = useRef<Record<string, number>>({});
+  const getThreadPrefSeq = (threadKey: string): number =>
+    threadPrefSeqByThreadRef.current[threadKey] ?? 0;
+  const bumpThreadPrefSeq = (threadKey: string): number => {
+    const next = (threadPrefSeqByThreadRef.current[threadKey] ?? 0) + 1;
+    threadPrefSeqByThreadRef.current[threadKey] = next;
+    return next;
+  };
   const pendingAutonomyModeRef = useRef<
     Record<string, { mode: PaperWorkspaceAutonomyMode; seq: number; failed?: boolean }>
   >({});
@@ -385,7 +394,8 @@ export function PaperWorkspaceShell({
         return;
       }
       const requestGen = ++fetchGenerationRef.current;
-      const startedPrefSeq = threadPrefSeqRef.current;
+      const targetDraftKey = wsId && thId ? `${wsId}:${thId}` : null;
+      const startedPrefSeq = targetDraftKey ? getThreadPrefSeq(targetDraftKey) : 0;
       const isCurrentTarget = () =>
         requestGen === fetchGenerationRef.current
         && selectedWorkspaceIdRef.current === wsId
@@ -438,14 +448,15 @@ export function PaperWorkspaceShell({
             snapshotRef.current = snap;
           }
           const snapshotDraftKey = `${snap.workspace.id}:${snap.thread.id}`;
-          // R23-P1-3, R24-P1-2 & R46-P1-1: Preserve any explicit local mode/provider choice that
-          // is pending, failed to save, changed/acknowledged AFTER this snapshot fetch began, OR
-          // acknowledged at a newer updated_at than this snapshot.
+          // R23-P1-3, R24-P1-2, R46-P1-1 & R47-P1-1: Preserve any explicit local mode/provider
+          // choice for THIS exact thread that is pending, failed, changed/acknowledged AFTER this
+          // thread's snapshot fetch began, OR acknowledged at a newer updated_at than this snapshot.
+          const currentThreadPrefSeq = getThreadPrefSeq(snapshotDraftKey);
           const pendingProv = pendingProviderRef.current[snapshotDraftKey];
           const ackProv = acknowledgedProviderRef.current[snapshotDraftKey];
           if (pendingProv) {
             setProvider(pendingProv.provider);
-          } else if (startedPrefSeq === threadPrefSeqRef.current) {
+          } else if (startedPrefSeq === currentThreadPrefSeq) {
             if (ackProv && snap.thread.updated_at < ackProv.updatedAt) {
               setProvider(ackProv.provider);
             } else {
@@ -459,7 +470,7 @@ export function PaperWorkspaceShell({
           const ackMode = acknowledgedAutonomyModeRef.current[snapshotDraftKey];
           if (pendingMode) {
             setAutonomyMode(desktopWriteReady ? pendingMode.mode : 'discuss_only');
-          } else if (startedPrefSeq === threadPrefSeqRef.current) {
+          } else if (startedPrefSeq === currentThreadPrefSeq) {
             if (ackMode && snap.thread.updated_at < ackMode.updatedAt) {
               setAutonomyMode(desktopWriteReady ? ackMode.mode : 'discuss_only');
             } else {
@@ -901,10 +912,12 @@ export function PaperWorkspaceShell({
     ) {
       return;
     }
+    // R47-P1-1: Fall back to the loaded thread's own persisted snapshot preference (never stale
+    // cross-thread React state from a previously viewed thread).
     const currentExplicitMode =
       pendingAutonomyModeRef.current[submittedDraftKey]?.mode
       ?? acknowledgedAutonomyModeRef.current[submittedDraftKey]?.mode
-      ?? autonomyMode;
+      ?? snapshot.thread.autonomy_mode;
     const currentAllowedMode: PaperWorkspaceAutonomyMode = desktopWriteReady
       ? currentExplicitMode
       : 'discuss_only';
@@ -919,7 +932,7 @@ export function PaperWorkspaceShell({
       retryOptions?.provider
       ?? pendingProviderRef.current[submittedDraftKey]?.provider
       ?? acknowledgedProviderRef.current[submittedDraftKey]?.provider
-      ?? provider;
+      ?? snapshot.thread.provider;
     const clientSubmissionId =
       retryOptions?.clientSubmissionId?.trim()
       || `sub_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
@@ -1710,7 +1723,7 @@ export function PaperWorkspaceShell({
                         setAutonomyMode(nextMode);
                         if (targetWsId && targetThId && desktopWriteReady) {
                           const targetKey = `${targetWsId}:${targetThId}`;
-                          const prefSeq = ++threadPrefSeqRef.current;
+                          const prefSeq = bumpThreadPrefSeq(targetKey);
                           delete acknowledgedAutonomyModeRef.current[targetKey];
                           pendingAutonomyModeRef.current[targetKey] = {
                             mode: nextMode,
@@ -1723,10 +1736,10 @@ export function PaperWorkspaceShell({
                             })
                             .then((updated) => {
                               if (pendingAutonomyModeRef.current[targetKey]?.seq === prefSeq) {
-                                // R46-P1-1: Bump threadPrefSeqRef on acknowledgment so any refresh
-                                // that started while this PATCH was in flight cannot overwrite the
-                                // newly saved mode after pendingAutonomyModeRef is cleared.
-                                threadPrefSeqRef.current += 1;
+                                // R46-P1-1 & R47-P1-1: Bump ONLY this thread's preference revision
+                                // on acknowledgment so in-flight refreshes for THIS thread cannot
+                                // overwrite the saved mode while other threads stay unaffected.
+                                bumpThreadPrefSeq(targetKey);
                                 acknowledgedAutonomyModeRef.current[targetKey] = {
                                   mode: updated.thread.autonomy_mode,
                                   updatedAt: updated.thread.updated_at,
@@ -1778,7 +1791,7 @@ export function PaperWorkspaceShell({
                         setProvider(nextProvider);
                         if (targetWsId && targetThId && desktopWriteReady) {
                           const targetKey = `${targetWsId}:${targetThId}`;
-                          const prefSeq = ++threadPrefSeqRef.current;
+                          const prefSeq = bumpThreadPrefSeq(targetKey);
                           delete acknowledgedProviderRef.current[targetKey];
                           pendingProviderRef.current[targetKey] = {
                             provider: nextProvider,
@@ -1791,7 +1804,7 @@ export function PaperWorkspaceShell({
                             })
                             .then((updated) => {
                               if (pendingProviderRef.current[targetKey]?.seq === prefSeq) {
-                                threadPrefSeqRef.current += 1;
+                                bumpThreadPrefSeq(targetKey);
                                 acknowledgedProviderRef.current[targetKey] = {
                                   provider: updated.thread.provider,
                                   updatedAt: updated.thread.updated_at,

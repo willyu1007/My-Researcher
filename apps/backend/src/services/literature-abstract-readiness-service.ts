@@ -234,6 +234,165 @@ export class LiteratureAbstractReadinessService {
     return Boolean(matchingDoc);
   }
 
+  /**
+   * R47-P2-3: Narrowly scoped provenance verification for pre-migration legacy abstracts marked
+   * `STALE` with `LEGACY_ABSTRACT_FINGERPRINT_UNVERIFIED` during frozen Evidence Board handoff.
+   * Never weakens readiness for new evidence; verifies live source winner identity + checksum,
+   * persisted change timestamps against `originCutoffAt`, and frozen unit source binding.
+   */
+  async verifyUnchangedLegacyProfileForFrozenHandoff(
+    literatureId: string,
+    profile: LiteratureAbstractProfileRecord,
+    originCutoffAt: string,
+    unitSourceRef?: { ref_type?: string; ref_id?: string } | null,
+  ): Promise<boolean> {
+    if (!this.isReady(profile)) {
+      return false;
+    }
+    if (profile.inputFingerprint != null && profile.inputFingerprint.trim().length > 0) {
+      return false;
+    }
+    const allowedSources = new Set([
+      'collection_metadata',
+      'trusted_external_metadata',
+      'parsed_fulltext',
+      'user_entered',
+    ]);
+    if (!profile.abstractSource || !allowedSources.has(profile.abstractSource)) {
+      return false;
+    }
+    const cutoffMs = Date.parse(originCutoffAt);
+    if (!Number.isFinite(cutoffMs)) {
+      return false;
+    }
+    if (profile.contentChangedAt != null) {
+      const changedMs = Date.parse(profile.contentChangedAt);
+      if (!Number.isFinite(changedMs) || changedMs > cutoffMs) {
+        return false;
+      }
+    }
+
+    const [literature, sources] = await Promise.all([
+      this.repository.findLiteratureById(literatureId),
+      this.repository.listSourcesByLiteratureId(literatureId),
+    ]);
+    if (!literature) {
+      return false;
+    }
+
+    const liveWinner = await this.chooseCandidate(literature, sources);
+    if (!liveWinner) {
+      return false;
+    }
+    const liveChecksum = sha256Text(liveWinner.text);
+    if (
+      liveWinner.source !== profile.abstractSource
+      || !profile.checksum
+      || liveChecksum !== profile.checksum
+    ) {
+      return false;
+    }
+    if (
+      stableStringify(this.canonicalSourceRefForFingerprint(liveWinner.sourceRef))
+      !== stableStringify(this.canonicalSourceRefForFingerprint(profile.sourceRef))
+    ) {
+      return false;
+    }
+
+    const profileRef = profile.sourceRef ?? {};
+    if (
+      profile.abstractSource === 'collection_metadata'
+      || profile.abstractSource === 'trusted_external_metadata'
+    ) {
+      const boundSourceId =
+        typeof profileRef.source_id === 'string' ? profileRef.source_id : null;
+      const boundSource = boundSourceId
+        ? sources.find((src) => src.id === boundSourceId) ?? null
+        : null;
+      if (!boundSource) {
+        return false;
+      }
+      const fetchedMs = Date.parse(boundSource.fetchedAt);
+      if (!Number.isFinite(fetchedMs) || fetchedMs > cutoffMs) {
+        return false;
+      }
+      if (
+        unitSourceRef?.ref_type === 'literature_source'
+        && unitSourceRef.ref_id
+        && unitSourceRef.ref_id !== boundSource.id
+        && unitSourceRef.ref_id !== boundSource.sourceUrl
+      ) {
+        return false;
+      }
+      return true;
+    }
+
+    if (profile.abstractSource === 'user_entered') {
+      const litUpdatedMs = Date.parse(literature.updatedAt);
+      if (!Number.isFinite(litUpdatedMs) || litUpdatedMs > cutoffMs) {
+        return false;
+      }
+      if (
+        unitSourceRef?.ref_type === 'literature_record'
+        && unitSourceRef.ref_id
+        && unitSourceRef.ref_id !== literature.id
+      ) {
+        return false;
+      }
+      return true;
+    }
+
+    // parsed_fulltext
+    const rawFulltextAssets = (await this.repository.listContentAssetsByLiteratureId(literatureId))
+      .filter((asset) => asset.assetKind === 'raw_fulltext');
+    if (rawFulltextAssets.length === 0) {
+      return false;
+    }
+    const sequenced = rawFulltextAssets
+      .filter((asset) => asset.registrationSeq != null)
+      .sort((left, right) => {
+        const diff = BigInt(right.registrationSeq!) - BigInt(left.registrationSeq!);
+        return diff > 0n ? 1 : diff < 0n ? -1 : 0;
+      });
+    if (sequenced.length === 0 && rawFulltextAssets.length > 1) {
+      return false;
+    }
+    const authoritativeAsset = sequenced[0] ?? rawFulltextAssets[0]!;
+    const assetUpdatedMs = Date.parse(authoritativeAsset.updatedAt);
+    if (!Number.isFinite(assetUpdatedMs) || assetUpdatedMs > cutoffMs) {
+      return false;
+    }
+    const refAssetId =
+      typeof profileRef.source_asset_id === 'string' ? profileRef.source_asset_id : null;
+    if (refAssetId && refAssetId !== authoritativeAsset.id) {
+      return false;
+    }
+    const refDocId = typeof profileRef.document_id === 'string' ? profileRef.document_id : null;
+    const documents = await this.repository.listFulltextDocumentsByLiteratureId(literatureId);
+    const matchingDoc = documents.find(
+      (doc) =>
+        doc.sourceAssetId === authoritativeAsset.id
+        && (!refDocId || doc.id === refDocId)
+        && (doc.status === 'READY' || doc.status === 'PARTIAL_READY'),
+    );
+    if (!matchingDoc) {
+      return false;
+    }
+    const docUpdatedMs = Date.parse(matchingDoc.updatedAt);
+    if (!Number.isFinite(docUpdatedMs) || docUpdatedMs > cutoffMs) {
+      return false;
+    }
+    if (
+      unitSourceRef?.ref_type === 'fulltext_section'
+      && unitSourceRef.ref_id
+      && typeof profileRef.section_id === 'string'
+      && unitSourceRef.ref_id !== profileRef.section_id
+    ) {
+      return false;
+    }
+    return true;
+  }
+
   private async chooseCandidate(
     literature: LiteratureRecord,
     sources: LiteratureSourceRecord[],

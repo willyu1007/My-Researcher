@@ -1217,6 +1217,194 @@ test('R10-P1-2, R17-P1-1 & R18-P1-3: Evidence Board handoff reuses a replacement
     assert.equal(auditRes.status, 'created');
     assert.equal(auditRes.semantic_stage, 'evidence_board_ready');
     assert.equal(auditRes.semantic_context.source_evidence_count, 1);
+
+    // 6. R47-P2-1: Explicit `/stale` with empty `stale_reason_codes` on an already-replaced map
+    //    records EXPLICIT_STALE_AFTER_REPLACEMENT while preserving retirement lineage and MUST block handoff.
+    const explicitStaleHarness = await makeHarness('passed');
+    const explicitSeeded = await seedRealPreprocessedSource(
+      explicitStaleHarness.literatureRepository,
+      'bounded-v1-explicit-stale.txt',
+      `# Introduction\n\n${paraText}\n`,
+    );
+    const explicitOrigUnits =
+      await explicitStaleHarness.evidenceMapRepository.listEvidenceUnitsByEvidenceMapId('evidence_map_t141');
+    explicitOrigUnits[0]!.locator = {
+      ...explicitOrigUnits[0]!.locator,
+      locator_type: 'paragraph',
+      section_ref: null,
+      document_ref: ref('fulltext_document', explicitSeeded.documentId, explicitSeeded.fileChecksum),
+      paragraph_ref: ref('fulltext_paragraph', explicitSeeded.paragraphId),
+      quote_hash: sha256Text(paraText),
+    };
+    const replExplicit = evidenceMap();
+    replExplicit.evidence_map.evidence_map_id = 'evidence_map_t141_v2';
+    replExplicit.evidence_map.evidence_map_version = 'v2';
+    replExplicit.evidence_units[0]!.evidence_unit_id = 'evidence_unit_t141_v2';
+    replExplicit.evidence_units[0]!.evidence_map_id = 'evidence_map_t141_v2';
+    replExplicit.evidence_units[0]!.evidence_map_version = 'v2';
+    await explicitStaleHarness.evidenceMapRepository.createEvidenceMapWithRecords(replExplicit);
+    const invalidatedRetired =
+      await explicitStaleHarness.evidenceMapRepository.updateEvidenceMapFreshness(
+        'evidence_map_t141',
+        'stale',
+        [],
+      );
+    assert.equal(invalidatedRetired.retired_by_evidence_map_id, 'evidence_map_t141_v2');
+    assert.ok(invalidatedRetired.stale_reason_codes.includes('REPLACED_BY_NEW_EVIDENCE_MAP'));
+    assert.ok(invalidatedRetired.stale_reason_codes.includes('EXPLICIT_STALE_AFTER_REPLACEMENT'));
+    const explicitStaleBlocked = await explicitStaleHarness.service.continue({
+      implementation_project_id: PROJECT_ID,
+    });
+    assert.equal(explicitStaleBlocked.status, 'blocked');
+    assert.equal(
+      explicitStaleBlocked.blocker?.code,
+      'EVIDENCE_BOARD_SOURCE_EVIDENCE_NOT_REVIEWED_OR_FRESH',
+    );
+
+    // 7. R47-P2-2: Native convergence supersession (`freshness_status: 'superseded'`,
+    //    `successor_evidence_map_ref`, `MATERIAL_EVIDENCE_SUCCESSOR_PUBLISHED`) preserves frozen
+    //    verified evidence on an already-promoted paper, while explicit `/stale` still blocks it.
+    const convHarness = await makeHarness('passed');
+    const convSeeded = await seedRealPreprocessedSource(
+      convHarness.literatureRepository,
+      'bounded-v1-conv.txt',
+      `# Introduction\n\n${paraText}\n`,
+    );
+    const convOrigUnits =
+      await convHarness.evidenceMapRepository.listEvidenceUnitsByEvidenceMapId('evidence_map_t141');
+    convOrigUnits[0]!.locator = {
+      ...convOrigUnits[0]!.locator,
+      locator_type: 'paragraph',
+      section_ref: null,
+      document_ref: ref('fulltext_document', convSeeded.documentId, convSeeded.fileChecksum),
+      paragraph_ref: ref('fulltext_paragraph', convSeeded.paragraphId),
+      quote_hash: sha256Text(paraText),
+    };
+    const convDeltaRef = ref('evidence_delta', 'delta_r47_1', 'v1');
+    const convBase = evidenceMap();
+    const convSuccessor = {
+      ...convBase,
+      evidence_map: {
+        ...convBase.evidence_map,
+        evidence_map_id: 'evidence_map_t141_conv2',
+        evidence_map_version: 'v2',
+        predecessor_evidence_map_ref: ref('evidence_map', 'evidence_map_t141', 'v1'),
+        material_evidence_delta_ref: convDeltaRef,
+      },
+      evidence_units: convBase.evidence_units.map((u) => ({
+        ...u,
+        evidence_unit_id: 'evidence_unit_t141_conv2',
+        evidence_map_id: 'evidence_map_t141_conv2',
+        evidence_map_version: 'v2',
+      })),
+    };
+    await convHarness.evidenceMapRepository.publishEvidenceMapSuccessorWithRecords({
+      expected_predecessor_id: 'evidence_map_t141',
+      expected_lineage_revision: 0,
+      material_evidence_delta_ref: convDeltaRef,
+      successor_records: convSuccessor,
+    });
+    const convPred = await convHarness.evidenceMapRepository.findEvidenceMapById('evidence_map_t141');
+    assert.equal(convPred?.freshness_status, 'superseded');
+    assert.equal(convPred?.successor_evidence_map_ref?.ref_id, 'evidence_map_t141_conv2');
+    const convRes = await convHarness.service.continue({ implementation_project_id: PROJECT_ID });
+    assert.equal(convRes.status, 'created');
+    assert.equal(convRes.semantic_stage, 'evidence_board_ready');
+
+    // 8. R47-P2-3: Unchanged pre-migration legacy abstract marked STALE
+    //    (`LEGACY_ABSTRACT_FINGERPRINT_UNVERIFIED`, `inputFingerprint: null`, `abstractReady: false`)
+    //    passes frozen handoff when live source/text & timestamps are unchanged, and fails closed
+    //    when the source was re-fetched after map admission.
+    const runLegacyAbstractCase = async (refetchAfterCutoff: boolean) => {
+      const h = await makeHarness('passed');
+      const lit = await h.literatureRepository.createLiterature({
+        id: 'literature_record_t141',
+        title: 'Legacy Abstract Study',
+        abstractText: null,
+        keyContentDigest: null,
+        authors: ['Alice'],
+        year: 2025,
+        doiNormalized: null,
+        arxivId: '2501.00001',
+        normalizedTitle: 'legacy abstract study',
+        titleAuthorsYearHash: 'hash_legacy_t141',
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      await h.literatureRepository.upsertLiteratureSource({
+        id: 'literature_source_t141',
+        literatureId: lit.id,
+        provider: 'arxiv',
+        sourceItemId: '2601.14199',
+        sourceUrl: 'https://arxiv.org/abs/2601.14199',
+        rawPayload: { abstract: abstractOrig },
+        fetchedAt: refetchAfterCutoff ? '2026-10-05T00:00:00.000Z' : NOW,
+      });
+      const readiness = new LiteratureAbstractReadinessService(h.literatureRepository);
+      const profile = await readiness.resolveAndPersist(
+        lit,
+        await h.literatureRepository.listSourcesByLiteratureId(lit.id),
+      );
+      // Simulate upgrade migration state: inputFingerprint = null, contentChangedAt = null,
+      // ABSTRACT_READY = STALE (LEGACY_ABSTRACT_FINGERPRINT_UNVERIFIED), abstractReady = false.
+      await h.literatureRepository.upsertAbstractProfile({
+        ...profile,
+        inputFingerprint: null,
+        contentChangedAt: null,
+      });
+      await h.literatureRepository.upsertPipelineStageState({
+        id: 'stage_abs_legacy_t141',
+        literatureId: lit.id,
+        stageCode: 'ABSTRACT_READY',
+        status: 'STALE',
+        lastRunId: null,
+        detail: { reason_code: 'LEGACY_ABSTRACT_FINGERPRINT_UNVERIFIED' },
+        updatedAt: NOW,
+      });
+      await h.literatureRepository.upsertPipelineState({
+        id: 'ps_abs_legacy_t141',
+        literatureId: lit.id,
+        citationComplete: true,
+        abstractReady: false,
+        keyContentReady: false,
+        dedupStatus: 'unique',
+        updatedAt: NOW,
+      });
+      const absUnits = await h.evidenceMapRepository.listEvidenceUnitsByEvidenceMapId('evidence_map_t141');
+      absUnits[0]!.abstract_only = true;
+      absUnits[0]!.source_statement = abstractOrig;
+      absUnits[0]!.locator = {
+        ...absUnits[0]!.locator,
+        locator_type: 'abstract',
+        section_ref: null,
+        paragraph_ref: null,
+        anchor_ref: null,
+        document_ref: null,
+        content_ref: ref('literature_abstract', profile.id),
+        source_ref: ref('literature_source', 'literature_source_t141'),
+        quote_hash: null,
+      };
+      const repl = evidenceMap();
+      repl.evidence_map.evidence_map_id = 'evidence_map_t141_v2';
+      repl.evidence_map.evidence_map_version = 'v2';
+      repl.evidence_units[0]!.evidence_unit_id = 'evidence_unit_t141_v2';
+      repl.evidence_units[0]!.evidence_map_id = 'evidence_map_t141_v2';
+      repl.evidence_units[0]!.evidence_map_version = 'v2';
+      await h.evidenceMapRepository.createEvidenceMapWithRecords(repl);
+      return h.service.continue({ implementation_project_id: PROJECT_ID });
+    };
+    const unchangedLegacyRes = await runLegacyAbstractCase(false);
+    assert.equal(unchangedLegacyRes.status, 'created');
+    assert.equal(unchangedLegacyRes.semantic_stage, 'evidence_board_ready');
+    const refetchedLegacyRes = await runLegacyAbstractCase(true);
+    assert.equal(refetchedLegacyRes.status, 'blocked');
+    assert.equal(
+      refetchedLegacyRes.blocker?.code,
+      'EVIDENCE_BOARD_SOURCE_EVIDENCE_NOT_REVIEWED_OR_FRESH',
+    );
   } finally {
     await fs.rm(tempRoot, { recursive: true, force: true });
   }

@@ -232,6 +232,25 @@ export class PrismaLiteratureCoreStore {
     return row ? toLiteratureRecord(row) : null;
   }
 
+  async findLiteratureBySource(
+    provider: LiteratureSourceRecord['provider'],
+    sourceItemId: string,
+  ): Promise<LiteratureRecord | null> {
+    const source = await this.prisma.literatureSource.findUnique({
+      where: {
+        provider_sourceItemId: {
+          provider,
+          sourceItemId,
+        },
+      },
+      select: { literatureId: true },
+    });
+    if (!source) {
+      return null;
+    }
+    return this.findLiteratureById(source.literatureId);
+  }
+
   async listLiteraturesByIds(literatureIds: string[]): Promise<LiteratureRecord[]> {
     if (literatureIds.length === 0) {
       return [];

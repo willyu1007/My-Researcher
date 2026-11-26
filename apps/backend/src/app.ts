@@ -3468,36 +3468,91 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           `Artifact "${claimArtifactId}" is not a valid TopicSelectionCodexAttemptClaim@v1 record.`,
         );
       }
-      const nowIso = new Date().toISOString();
       const dispositionKey = `${claim.stable_key}:disposition`;
+      const normalizedRationale = input.rationale.trim();
+      const resolveExistingDisposition = async () => {
+        const existing =
+          await topicSelectionControlPlaneService.getArtifactRefByStableKey(dispositionKey);
+        if (!existing) {
+          return null;
+        }
+        const existingPayload = (existing.payload ?? {}) as Record<string, unknown>;
+        const existingDisposition =
+          typeof existingPayload.disposition === 'string' ? existingPayload.disposition : null;
+        const existingRationale =
+          typeof existingPayload.rationale === 'string'
+            ? existingPayload.rationale.trim()
+            : null;
+        const existingReconciledAt =
+          typeof existingPayload.reconciled_at === 'string'
+            ? existingPayload.reconciled_at
+            : existing.created_at;
+        if (
+          existingPayload.schema_version === 'TopicSelectionCodexAttemptDisposition@v1'
+          && existingDisposition === input.disposition
+          && existingRationale === normalizedRationale
+        ) {
+          return {
+            claim_artifact_id: claim.artifact_ref_id,
+            disposition_artifact_id: existing.artifact_ref_id,
+            disposition_stable_key: existing.stable_key,
+            disposition: existingDisposition,
+            rationale: existingRationale,
+            reconciled_at: existingReconciledAt,
+            replayed: true,
+          };
+        }
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `Native Codex claim "${claimArtifactId}" was already reconciled with disposition "${existingDisposition ?? 'unknown'}"; cannot overwrite with "${input.disposition}".`,
+        );
+      };
+
+      // R47-P2-5: Idempotently replay an already-committed matching disposition receipt and
+      // reject conflicting dispositions with 409 VERSION_CONFLICT instead of failing with 500.
+      const priorReplay = await resolveExistingDisposition();
+      if (priorReplay) {
+        return priorReplay;
+      }
+
+      const nowIso = new Date().toISOString();
       const dispositionPayload = {
         schema_version: 'TopicSelectionCodexAttemptDisposition@v1',
         claim_artifact_id: claim.artifact_ref_id,
         claim_stable_key: claim.stable_key,
         identity_hash: claim.payload.identity_hash ?? null,
         disposition: input.disposition,
-        rationale: input.rationale.trim(),
+        rationale: normalizedRationale,
         reconciled_at: nowIso,
       };
-      const persisted = await topicSelectionControlPlaneService.recordArtifactRef({
-        workspace_id: claim.workspace_id,
-        title_card_id: claim.title_card_id,
-        workflow_run_id: claim.workflow_run_id,
-        artifact_kind: 'diagnostic',
-        storage_kind: 'inline',
-        stable_key: dispositionKey,
-        payload: dispositionPayload,
-        checksum: canonicalHash(dispositionPayload),
-        created_by: 'human',
-      });
-      return {
-        claim_artifact_id: claim.artifact_ref_id,
-        disposition_artifact_id: persisted.artifact_ref_id,
-        disposition_stable_key: persisted.stable_key,
-        disposition: input.disposition,
-        rationale: input.rationale.trim(),
-        reconciled_at: nowIso,
-      };
+      try {
+        const persisted = await topicSelectionControlPlaneService.recordArtifactRef({
+          workspace_id: claim.workspace_id,
+          title_card_id: claim.title_card_id,
+          workflow_run_id: claim.workflow_run_id,
+          artifact_kind: 'diagnostic',
+          storage_kind: 'inline',
+          stable_key: dispositionKey,
+          payload: dispositionPayload,
+          checksum: canonicalHash(dispositionPayload),
+          created_by: 'human',
+        });
+        return {
+          claim_artifact_id: claim.artifact_ref_id,
+          disposition_artifact_id: persisted.artifact_ref_id,
+          disposition_stable_key: persisted.stable_key,
+          disposition: input.disposition,
+          rationale: normalizedRationale,
+          reconciled_at: nowIso,
+        };
+      } catch (err) {
+        const concurrentReplay = await resolveExistingDisposition();
+        if (concurrentReplay) {
+          return concurrentReplay;
+        }
+        throw err;
+      }
     },
     rematerializeN7Checkpoint: async (workspace, input) => {
       const titleCardId = workspace.title_card_id!;

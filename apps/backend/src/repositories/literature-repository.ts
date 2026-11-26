@@ -661,6 +661,10 @@ export interface LiteratureRepository {
   findLiteratureByDoi(doiNormalized: string): Promise<LiteratureRecord | null>;
   findLiteratureByArxivId(arxivId: string): Promise<LiteratureRecord | null>;
   findLiteratureByTitleAuthorsYearHash(hash: string): Promise<LiteratureRecord | null>;
+  findLiteratureBySource(
+    provider: LiteratureProvider,
+    sourceItemId: string,
+  ): Promise<LiteratureRecord | null>;
   listLiteraturesByIds(literatureIds: string[]): Promise<LiteratureRecord[]>;
 
   upsertLiteratureSource(

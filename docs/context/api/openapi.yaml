@@ -16964,7 +16964,7 @@ components:
 
     DedupMatchType:
       type: string
-      enum: [none, doi, arxiv_id, title_authors_year]
+      enum: [none, doi, arxiv_id, title_authors_year, source_key]
 
     TopicScopeStatus:
       type: string

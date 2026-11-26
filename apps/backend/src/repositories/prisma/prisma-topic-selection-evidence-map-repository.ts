@@ -660,7 +660,23 @@ export class PrismaTopicSelectionEvidenceMapRepository implements TopicSelection
     if (!current) {
       throw new Error(`EvidenceMap ${evidenceMapId} not found.`);
     }
-    const nextReasonCodes = [...new Set([...current.staleReasonCodes, ...staleReasonCodes])];
+    // R47-P2-1: Preserve retirement/supersession lineage while recording an explicit invalidation
+    // marker whenever an operator marks an already-replaced map stale (even with empty reason codes)
+    // so frozen handoff cannot treat an explicitly invalidated retired map as cleanly replaced.
+    const isReplacedHead = Boolean(
+      current.retiredByEvidenceMapId || current.successorEvidenceMapId,
+    );
+    const cleanedReasons = staleReasonCodes.map((code) => code.trim()).filter(Boolean);
+    const hasNonReplacementReason = cleanedReasons.some(
+      (code) =>
+        code !== 'REPLACED_BY_NEW_EVIDENCE_MAP'
+        && code !== 'MATERIAL_EVIDENCE_SUCCESSOR_PUBLISHED',
+    );
+    const mergedReasons = new Set<string>([...current.staleReasonCodes, ...cleanedReasons]);
+    if (isReplacedHead && !hasNonReplacementReason) {
+      mergedReasons.add('EXPLICIT_STALE_AFTER_REPLACEMENT');
+    }
+    const nextReasonCodes = [...mergedReasons];
     const row = await this.prisma.topicSelectionEvidenceMap.update({
       where: { id: evidenceMapId },
       data: {

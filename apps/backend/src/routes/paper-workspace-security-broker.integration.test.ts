@@ -20558,8 +20558,8 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     );
     assert.match(
       shellSrc,
-      /threadPrefSeqRef\.current\s*\+=\s*1/,
-      'PaperWorkspaceShell must advance threadPrefSeqRef upon PATCH acknowledgment to invalidate older refreshes',
+      /bumpThreadPrefSeq\(targetKey\)/,
+      'PaperWorkspaceShell must advance per-thread preference revision upon PATCH acknowledgment to invalidate older refreshes for that thread',
     );
     assert.match(sharedApiSrc, /readonly details\?: Record<string, unknown>/);
     assert.match(
@@ -20572,6 +20572,208 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       quickAddSrc,
       /runRespStatus === 'SKIPPED' \|\| runRespStatus === 'FAILED'/,
       'QuickAddLiteratureModal must report when bounded preprocessing returns SKIPPED or FAILED',
+    );
+  });
+
+  it('T-158 Round-47: per-thread preference scoping, URL-only Quick Add dedup via repository source owner, idempotent native Codex claim reconciliation replay/409, and DOI suffix punctuation lookup', async () => {
+    // 1. R47-P2-4: Repeated URL-only Quick Add (no authors, no year, no DOI/arXiv) reuses the
+    //    existing literature record via LiteratureRepository.findLiteratureBySource instead of
+    //    creating a duplicate and detaching the original record's source row.
+    const litRepo = new InMemoryLiteratureRepository();
+    const lcRepo = new InMemoryResearchLifecycleRepository();
+    const fetchedCrossrefUrls: string[] = [];
+    const litService = new LiteratureService(litRepo, lcRepo, undefined, {
+      identifierFetchImpl: (async (url: string | URL | Request) => {
+        const target = String(url);
+        fetchedCrossrefUrls.push(target);
+        if (target === 'https://api.crossref.org/works/10.1000%2Fabc%3B') {
+          return new Response(
+            JSON.stringify({
+              message: {
+                title: ['Exact Semicolon DOI Paper'],
+                author: [{ given: 'Ada', family: 'Lovelace' }],
+                issued: { 'date-parts': [[2025]] },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        if (target === 'https://api.crossref.org/works/10.1000%2Fprose.') {
+          return new Response('Not found', { status: 404 });
+        }
+        if (target === 'https://api.crossref.org/works/10.1000%2Fprose') {
+          return new Response(
+            JSON.stringify({
+              message: {
+                title: ['Prose Punctuation Fallback Paper'],
+                author: [{ given: 'Alan', family: 'Turing' }],
+                issued: { 'date-parts': [[2025]] },
+              },
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          );
+        }
+        return new Response('Not found', { status: 404 });
+      }) as unknown as typeof fetch,
+    });
+
+    const urlOnlyItem = {
+      provider: 'manual' as const,
+      external_id: 'https://workshop.example.org/2026/paper-42',
+      title: 'URL-Only Workshop Preprint',
+      authors: [],
+      source_url: 'https://workshop.example.org/2026/paper-42',
+    };
+    const firstImport = await litService.collectionImport({ items: [urlOnlyItem] });
+    assert.equal(firstImport.results[0]?.is_new, true);
+    assert.equal(firstImport.results[0]?.matched_by, 'none');
+    const litId1 = firstImport.results[0]!.literature_id;
+
+    const secondImport = await litService.collectionImport({ items: [urlOnlyItem] });
+    assert.equal(secondImport.results[0]?.literature_id, litId1);
+    assert.equal(secondImport.results[0]?.is_new, false);
+    assert.equal(secondImport.results[0]?.matched_by, 'source_key');
+    const sources = await litRepo.listSourcesByLiteratureId(litId1);
+    assert.equal(sources.length, 1, 'Original literature record must retain its URL source');
+
+    // 2. R47-P3-1: Explicit DOI resolver URL preserves encoded trailing punctuation (%3B -> ;)
+    //    while bare prose DOI tries exact first and falls back to punctuation-stripped on 404.
+    const exactSemicolonRes = await litService.resolveIdentifierMetadata({
+      identifier: 'https://doi.org/10.1000/abc%3B',
+    });
+    assert.equal(exactSemicolonRes.resolved, true);
+    if (exactSemicolonRes.resolved) {
+      assert.equal(exactSemicolonRes.item.doi, '10.1000/abc;');
+      assert.equal(exactSemicolonRes.item.title, 'Exact Semicolon DOI Paper');
+    }
+    const proseRes = await litService.resolveIdentifierMetadata({
+      identifier: '10.1000/prose.',
+    });
+    assert.equal(proseRes.resolved, true);
+    if (proseRes.resolved) {
+      assert.equal(proseRes.item.doi, '10.1000/prose');
+      assert.equal(proseRes.item.title, 'Prose Punctuation Fallback Paper');
+    }
+    assert.deepEqual(fetchedCrossrefUrls, [
+      'https://api.crossref.org/works/10.1000%2Fabc%3B',
+      'https://api.crossref.org/works/10.1000%2Fprose.',
+      'https://api.crossref.org/works/10.1000%2Fprose',
+    ]);
+
+    // 3. R47-P2-5: Reconciling a native Codex claim replays an identical committed decision (200)
+    //    and rejects a conflicting disposition with 409 VERSION_CONFLICT instead of 500.
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 't158-r47-claim-'));
+    const repoRoot = path.join(root, 'repo');
+    const dataRoot = path.join(root, 'data-root');
+    await fs.mkdir(repoRoot, { recursive: true });
+    const authManager = new DesktopPrivilegedAuthManager({
+      repoRoot,
+      env: { ...process.env, PAPER_ENGINEER_LOCAL_DATA_ROOT: dataRoot },
+    });
+    await authManager.publishForListener('127.0.0.1', 3000);
+    const { InMemoryTopicSelectionControlPlaneRepository } = await import(
+      '../repositories/in-memory-topic-selection-control-plane-repository.js'
+    );
+    const cpRepo = new InMemoryTopicSelectionControlPlaneRepository();
+    const claimPayload = {
+      schema_version: 'TopicSelectionCodexAttemptClaim@v1',
+      identity_hash: 'hash_r47_claim',
+    };
+    const claimArt = await cpRepo.createArtifactRef({
+      artifact_ref_id: 'art_r47_claim_1',
+      workspace_id: 'ws_r47',
+      title_card_id: 'tc_r47',
+      workflow_run_id: 'wfr_r47',
+      artifact_kind: 'diagnostic',
+      storage_kind: 'inline',
+      stable_key: 'codex-attempt:wfr_r47:n1:1',
+      payload: claimPayload,
+      checksum: crypto.createHash('sha256').update(JSON.stringify(claimPayload)).digest('hex'),
+      created_by: 'system',
+      created_at: new Date().toISOString(),
+    });
+    const app = buildApp({
+      backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
+      loopbackSecurityGuardEnabled: true,
+      loopbackBoundPort: 3000,
+      devServerPort: 5173,
+      privilegedAuthManager: authManager,
+      topicSelectionControlPlaneRepository: cpRepo,
+    });
+    const desktopHeaders = {
+      host: '127.0.0.1:3000',
+      [DESKTOP_PRIVILEGED_TOKEN_HEADER]: authManager.getToken(),
+    };
+    try {
+      const firstRec = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/native-codex-claims/${claimArt.artifact_ref_id}/reconcile`,
+        headers: desktopHeaders,
+        payload: {
+          disposition: 'allow_retry',
+          rationale: 'Verified interrupted attempt had no external side effect.',
+        },
+      });
+      assert.equal(firstRec.statusCode, 200, firstRec.body);
+      const firstBody = firstRec.json() as {
+        disposition_artifact_id: string;
+        reconciled_at: string;
+      };
+
+      // Lost-response retry with identical disposition & rationale MUST replay 200 (never 500!)
+      const replayRec = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/native-codex-claims/${claimArt.artifact_ref_id}/reconcile`,
+        headers: desktopHeaders,
+        payload: {
+          disposition: 'allow_retry',
+          rationale: 'Verified interrupted attempt had no external side effect.',
+        },
+      });
+      assert.equal(replayRec.statusCode, 200, replayRec.body);
+      const replayBody = replayRec.json() as {
+        disposition_artifact_id: string;
+        reconciled_at: string;
+        replayed?: boolean;
+      };
+      assert.equal(replayBody.disposition_artifact_id, firstBody.disposition_artifact_id);
+      assert.equal(replayBody.reconciled_at, firstBody.reconciled_at);
+      assert.equal(replayBody.replayed, true);
+
+      // Conflicting disposition MUST fail with 409 VERSION_CONFLICT
+      const conflictRec = await app.inject({
+        method: 'POST',
+        url: `/paper-workspaces/native-codex-claims/${claimArt.artifact_ref_id}/reconcile`,
+        headers: desktopHeaders,
+        payload: {
+          disposition: 'mark_failed_terminal',
+          rationale: 'Different conflicting decision.',
+        },
+      });
+      assert.equal(conflictRec.statusCode, 409, conflictRec.body);
+      assert.equal(conflictRec.json().error?.code, 'VERSION_CONFLICT');
+    } finally {
+      await app.close();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+
+    // 4. R47-P1-1: PaperWorkspaceShell scopes preference revisions per thread and uses the
+    //    selected thread's snapshot preference (never stale cross-thread React state) as fallback.
+    const repoRootPath = path.resolve(process.cwd(), '../..');
+    const shellSrc = await fs.readFile(
+      path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/PaperWorkspaceShell.tsx'),
+      'utf8',
+    );
+    assert.match(shellSrc, /threadPrefSeqByThreadRef/);
+    assert.match(shellSrc, /getThreadPrefSeq\(snapshotDraftKey\)/);
+    assert.match(
+      shellSrc,
+      /acknowledgedAutonomyModeRef\.current\[submittedDraftKey\]\?\.mode\s*\?\?\s*snapshot\.thread\.autonomy_mode/,
+    );
+    assert.match(
+      shellSrc,
+      /acknowledgedProviderRef\.current\[submittedDraftKey\]\?\.provider\s*\?\?\s*snapshot\.thread\.provider/,
     );
   });
 });

@@ -7,7 +7,7 @@ export type ZoteroLibraryType = (typeof ZOTERO_LIBRARY_TYPES)[number];
 export const RIGHTS_CLASSES = ['OA', 'USER_AUTH', 'RESTRICTED', 'UNKNOWN'] as const;
 export type RightsClass = (typeof RIGHTS_CLASSES)[number];
 
-export const DEDUP_MATCH_TYPES = ['none', 'doi', 'arxiv_id', 'title_authors_year'] as const;
+export const DEDUP_MATCH_TYPES = ['none', 'doi', 'arxiv_id', 'title_authors_year', 'source_key'] as const;
 export type DedupMatchType = (typeof DEDUP_MATCH_TYPES)[number];
 
 export const TOPIC_SCOPE_STATUSES = ['in_scope', 'excluded'] as const;
