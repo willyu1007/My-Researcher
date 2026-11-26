@@ -59,6 +59,7 @@
 - The provenance audit confirms distinct RetrievalRequest, SearchRun, EvidenceDelta, round-link, transcript, and checkpoint identities. Each SearchRun query record carries the exact coordinator request/strategy keys, query-local ranked hits, provider telemetry, and a recoverable raw retrieval-log artifact.
 - Shared tests passed 453/453. Backend tests passed 2,885 with 0 failures and 81 explicit external database/provider skips. Root TypeScript checks passed for shared, backend, DB-context, and desktop; `git diff --check` passed. No database/provider result is inferred from a skipped test, and build was not run because project instructions reserve it for explicit requests.
 - The completion design reuses the existing SearchRun, Arena session/transcript/role executions, content-addressed round link, and checkpoint. It adds no completion receipt, aggregate pilot authority, temporary dual route, or second Debate scenario.
+- **T-158 Phase 3 reconciliation (2026-11-26)**: The T-150 verification evidence above remains valid for the historical T-150 baseline. Current runtime behavior for no-receipt retrieval replay and automatic `SearchRun` recovery is superseded by T-158 Phase 3's claim/receipt contract (`409 LEGACY_RETRIEVAL_RECEIPT_MISSING` -> read-only audit + `desktop:read-workspace-search-run-audit`, and `409 RETRIEVAL_RECEIPT_INCOMPLETE` fail-closed).
 
 ## Phase 2 quality and residue checkpoint — 2026-09-03
 

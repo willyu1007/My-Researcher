@@ -67,6 +67,8 @@ changed. Both in-memory and Prisma replacement paths refuse to supersede a curre
 session, so a second session cannot revoke the execution fence. There is no separate completion receipt,
 aggregate pilot record, or mutable resume authority.
 
+> **T-158 Phase 3 reconciliation (2026-11-26)**: The paragraphs above document the original T-150 Phase 3 design. T-158 Phase 3 supersedes no-receipt retrieval replay and silent recovery of interrupted `executing` requests with persisted `SearchRun`s by introducing `TopicSelectionEvidenceConvergenceRetrievalClaim@v1` / `TopicSelectionEvidenceConvergenceRequestClaim@v1` -> `TopicSelectionEvidenceConvergenceRetrievalReceipt@v1`: legacy no-claim/no-receipt replays return `409 LEGACY_RETRIEVAL_RECEIPT_MISSING` (routed to the read-only audit endpoint `GET /paper-workspaces/:paperWorkspaceId/topic-selection/search-runs/audit` + `desktop:read-workspace-search-run-audit`), and post-upgrade claimed-without-receipt interruptions fail closed with `409 RETRIEVAL_RECEIPT_INCOMPLETE`.
+
 ## Migration and operation
 
 Arena status remains a Prisma String with SQL CHECK constraints enforcing its lifecycle. Migration
