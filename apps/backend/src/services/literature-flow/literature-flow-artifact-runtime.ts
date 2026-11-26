@@ -889,7 +889,7 @@ export class LiteratureFlowArtifactRuntime {
    * guessing from the currently active raw_fulltext asset at publication time.
    */
   async extractProcessedSourceGeneration(
-    literatureId: string,
+    _literatureId: string,
     artifact: LiteraturePipelineArtifactRecord,
   ): Promise<{ assetId: string; registrationSeq: string | null; checksum: string } | null> {
     const payload = this.readRecord(artifact.payload) ?? {};
@@ -922,32 +922,9 @@ export class LiteratureFlowArtifactRuntime {
       };
     }
 
-    const documentId =
-      readString(sourceArtifacts, 'fulltext_document_id')
-      ?? readString(payload, 'document_id');
-    if (documentId || fromPayloadAssetId) {
-      const docs = await this.repository.listFulltextDocumentsByLiteratureId(literatureId);
-      const doc = documentId
-        ? docs.find((d) => d.id === documentId)
-        : docs.find((d) => d.sourceAssetId === fromPayloadAssetId);
-      if (doc) {
-        const genDiag = (doc.diagnostics ?? []).find(
-          (entry) => entry && typeof entry === 'object' && entry.code === 'SOURCE_ASSET_GENERATION',
-        ) as Record<string, unknown> | undefined;
-        const diagAssetId =
-          (genDiag && readString(genDiag, 'source_asset_id')) || doc.sourceAssetId || null;
-        const diagChecksum = genDiag ? readString(genDiag, 'checksum') : null;
-        const diagSeq = genDiag ? readString(genDiag, 'registration_seq') : null;
-        if (diagAssetId && diagChecksum) {
-          return {
-            assetId: diagAssetId,
-            registrationSeq: diagSeq,
-            checksum: diagChecksum,
-          };
-        }
-      }
-    }
-
+    // R21-P2-1: Never infer artifact provenance from a mutable LiteratureFulltextDocument row
+    // (which may have been overwritten in place by a replacement PDF before a new PREPROCESSED_TEXT
+    // artifact was published). Require generation provenance pinned on the artifact payload itself.
     return null;
   }
 

@@ -86,7 +86,7 @@ function readDotEnvFile(filePath) {
   return values;
 }
 
-function probeJsonEndpoint(baseUrl, reqPath) {
+function probeJsonEndpoint(baseUrl, reqPath, extraHeaders = {}) {
   return new Promise((resolve) => {
     try {
       const target = new URL(reqPath, baseUrl);
@@ -98,7 +98,11 @@ function probeJsonEndpoint(baseUrl, reqPath) {
           port,
           method: 'GET',
           path: `${target.pathname}${target.search}`,
-          headers: { Accept: 'application/json', Host: `${normalized.urlHost}:${port}` },
+          headers: {
+            Accept: 'application/json',
+            Host: `${normalized.urlHost}:${port}`,
+            ...extraHeaders,
+          },
           timeout: 1500,
         },
         (res) => {
@@ -136,17 +140,31 @@ function isBackendHealthy(baseUrl) {
 }
 
 /**
- * R17-P2-3: Verify a running backend actually serves the Paper Workspace contract AND has a
- * matching desktop privileged pairing token file before reusing it, preventing silent reuse of an
- * older backend (e.g. from main on port 3000) that passes /health without workspace routes.
+ * R17-P2-3 & R21-P2-3: Verify a running backend actually serves the Paper Workspace contract,
+ * has a matching desktop privileged pairing token file, AND accepts the selected preview origin
+ * (DESKTOP_DEV_PORT) under Fastify's single-port loopback guard before reusing it.
  */
-async function checkBackendCompatibility(baseUrl) {
+async function checkBackendCompatibility(baseUrl, devPort) {
   const wsProbe = await probeJsonEndpoint(baseUrl, '/paper-workspaces');
   if (!wsProbe.ok || wsProbe.status !== 200 || !Array.isArray(wsProbe.body?.items)) {
     return {
       compatible: false,
       reason: `GET /paper-workspaces returned HTTP ${wsProbe.status || 'unreachable'} instead of the Paper Workspace list contract`,
     };
+  }
+  if (typeof devPort === 'number' && devPort > 0) {
+    const previewOrigin = `http://${DEV_HOST}:${devPort}`;
+    const originProbe = await probeJsonEndpoint(baseUrl, '/paper-workspaces', {
+      Host: `${DEV_HOST}:${devPort}`,
+      Origin: previewOrigin,
+      'Sec-Fetch-Site': 'same-origin',
+    });
+    if (!originProbe.ok || originProbe.status !== 200 || !Array.isArray(originProbe.body?.items)) {
+      return {
+        compatible: false,
+        reason: `backend rejected preview origin ${previewOrigin} (HTTP ${originProbe.status || 'unreachable'}); restart the backend with DESKTOP_DEV_PORT=${devPort} or pass matching DESKTOP_DEV_PORT`,
+      };
+    }
   }
   try {
     const parsed = new URL(baseUrl);
@@ -257,7 +275,7 @@ async function resolveBackendAndDevPort() {
 
   if (configuredBaseUrl) {
     if (await isBackendHealthy(configuredBaseUrl)) {
-      const compat = await checkBackendCompatibility(configuredBaseUrl);
+      const compat = await checkBackendCompatibility(configuredBaseUrl, requestedDevPort);
       if (!compat.compatible) {
         throw new Error(
           `Incompatible backend detected at configured URL ${configuredBaseUrl}: ${compat.reason}. Stop the older backend or restart it from this workspace branch before launching desktop dev.`,
@@ -269,7 +287,7 @@ async function resolveBackendAndDevPort() {
 
   const defaultBaseUrl = 'http://127.0.0.1:3000';
   if (await isBackendHealthy(defaultBaseUrl)) {
-    const compat = await checkBackendCompatibility(defaultBaseUrl);
+    const compat = await checkBackendCompatibility(defaultBaseUrl, requestedDevPort);
     if (!compat.compatible) {
       throw new Error(
         `Incompatible backend detected on ${defaultBaseUrl}: ${compat.reason}. Stop the older backend listening on port 3000 (or set DESKTOP_BACKEND_BASE_URL to a compatible backend) and retry.`,
@@ -291,7 +309,7 @@ async function resolveBackendAndDevPort() {
     // eslint-disable-next-line no-await-in-loop
     if (await isBackendHealthy(candidateBaseUrl)) {
       // eslint-disable-next-line no-await-in-loop
-      const compat = await checkBackendCompatibility(candidateBaseUrl);
+      const compat = await checkBackendCompatibility(candidateBaseUrl, requestedDevPort);
       if (!compat.compatible) {
         throw new Error(
           `Incompatible backend detected on ${candidateBaseUrl}: ${compat.reason}. Stop the older backend on port ${candidatePort} and retry.`,

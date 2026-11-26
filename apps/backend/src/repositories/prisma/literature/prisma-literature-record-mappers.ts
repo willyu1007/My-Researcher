@@ -173,6 +173,8 @@ export function toAbstractProfileRecord(row: {
   abstractSource: string | null;
   sourceRef: unknown;
   checksum: string | null;
+  inputFingerprint?: string | null;
+  contentChangedAt?: Date | null;
   language: string | null;
   confidence: number;
   reasonCodes: string[];
@@ -187,6 +189,8 @@ export function toAbstractProfileRecord(row: {
     abstractSource: row.abstractSource,
     sourceRef: asRecord(row.sourceRef),
     checksum: row.checksum,
+    inputFingerprint: row.inputFingerprint ?? null,
+    contentChangedAt: row.contentChangedAt ? row.contentChangedAt.toISOString() : null,
     language: row.language,
     confidence: row.confidence,
     reasonCodes: row.reasonCodes,

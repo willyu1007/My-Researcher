@@ -19,13 +19,81 @@ type AbstractCandidate = {
 export class LiteratureAbstractReadinessService {
   constructor(private readonly repository: LiteratureRepository) {}
 
+  private canonicalSourceRefForFingerprint(sourceRef: Record<string, unknown> | null | undefined): Record<string, unknown> {
+    if (!sourceRef || typeof sourceRef !== 'object' || Array.isArray(sourceRef)) {
+      return {};
+    }
+    const keys = [
+      'ref_type',
+      'source_id',
+      'provider',
+      'source_item_id',
+      'source_url',
+      'field',
+      'literature_id',
+      'document_id',
+      'source_asset_id',
+      'source_asset_registration_seq',
+      'source_asset_checksum',
+      'section_id',
+      'normalized_text_checksum',
+    ] as const;
+    const out: Record<string, unknown> = {};
+    for (const key of keys) {
+      if (sourceRef[key] !== undefined && sourceRef[key] !== null) {
+        out[key] = sourceRef[key];
+      }
+    }
+    return out;
+  }
+
+  /**
+   * R21-P1-1: Compute the deterministic live input fingerprint for the winning abstract candidate
+   * so downstream evidence compilation and freshness checks reject unverified legacy profiles
+   * (inputFingerprint = null) and profiles whose live source has drifted.
+   */
+  async computeLiveInputFingerprint(
+    literature: LiteratureRecord,
+    sources: LiteratureSourceRecord[],
+    resolvedCandidate?: AbstractCandidate | null,
+  ): Promise<string | null> {
+    const candidate = resolvedCandidate !== undefined
+      ? resolvedCandidate
+      : await this.chooseCandidate(literature, sources);
+    if (!candidate) {
+      return null;
+    }
+    return sha256Text(stableStringify({
+      v: 1,
+      literature_id: literature.id,
+      abstract_source: candidate.source,
+      abstract_text: candidate.text,
+      source_ref: this.canonicalSourceRefForFingerprint(candidate.sourceRef),
+    }));
+  }
+
   async resolveAndPersist(
     literature: LiteratureRecord,
     sources: LiteratureSourceRecord[],
   ): Promise<LiteratureAbstractProfileRecord> {
     const existing = await this.repository.findAbstractProfileByLiteratureId(literature.id);
     const candidate = await this.chooseCandidate(literature, sources);
+    const inputFingerprint = await this.computeLiveInputFingerprint(literature, sources, candidate);
     const now = new Date().toISOString();
+    const nextChecksum = candidate ? sha256Text(candidate.text) : null;
+    const nextSource = candidate ? candidate.source : null;
+    const nextSourceRef = candidate ? candidate.sourceRef : {};
+    const semanticContentChanged =
+      !existing
+      || (existing.abstractSource ?? null) !== nextSource
+      || (existing.checksum ?? null) !== nextChecksum
+      || stableStringify(this.canonicalSourceRefForFingerprint(existing.sourceRef))
+        !== stableStringify(this.canonicalSourceRefForFingerprint(nextSourceRef));
+    // Preserve existing contentChangedAt (including null for fingerprint-only backfill of an
+    // unchanged legacy profile) and only advance contentChangedAt when semantic content changes.
+    const nextContentChangedAt = semanticContentChanged
+      ? now
+      : (existing?.contentChangedAt ?? null);
 
     const record: LiteratureAbstractProfileRecord = candidate
       ? {
@@ -34,7 +102,9 @@ export class LiteratureAbstractReadinessService {
           abstractText: candidate.text,
           abstractSource: candidate.source,
           sourceRef: candidate.sourceRef,
-          checksum: sha256Text(candidate.text),
+          checksum: nextChecksum,
+          inputFingerprint,
+          contentChangedAt: nextContentChangedAt,
           language: this.detectLanguage(candidate.text),
           confidence: candidate.confidence,
           reasonCodes: [],
@@ -49,6 +119,8 @@ export class LiteratureAbstractReadinessService {
           abstractSource: null,
           sourceRef: {},
           checksum: null,
+          inputFingerprint: null,
+          contentChangedAt: nextContentChangedAt,
           language: null,
           confidence: 0,
           reasonCodes: ['MISSING_TRUSTED_ABSTRACT'],
@@ -65,15 +137,29 @@ export class LiteratureAbstractReadinessService {
   }
 
   /**
-   * R15-P2-4: Verify that a persisted abstract profile is not only structurally ready,
-   * but when derived from `parsed_fulltext` still matches the active authoritative raw_fulltext
-   * PDF asset generation (never reusing an abstract extracted from a superseded PDF).
+   * R15-P2-4 & R21-P1-1: Verify that a persisted abstract profile is structurally ready, carries
+   * a verified non-null inputFingerprint matching the live active source, and (when derived from
+   * `parsed_fulltext`) still matches the active authoritative raw_fulltext PDF asset generation.
    */
   async isProfileFreshForActiveSources(
     literatureId: string,
     profile: LiteratureAbstractProfileRecord,
   ): Promise<boolean> {
     if (!this.isReady(profile)) {
+      return false;
+    }
+    if (!profile.inputFingerprint || profile.inputFingerprint.trim().length === 0) {
+      return false;
+    }
+    const [literature, sources] = await Promise.all([
+      this.repository.findLiteratureById(literatureId),
+      this.repository.listSourcesByLiteratureId(literatureId),
+    ]);
+    if (!literature) {
+      return false;
+    }
+    const liveFingerprint = await this.computeLiveInputFingerprint(literature, sources);
+    if (!liveFingerprint || liveFingerprint !== profile.inputFingerprint) {
       return false;
     }
     if (profile.abstractSource !== 'parsed_fulltext') {

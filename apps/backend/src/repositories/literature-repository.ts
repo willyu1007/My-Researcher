@@ -424,6 +424,8 @@ export type LiteratureAbstractProfileRecord = {
   abstractSource: string | null;
   sourceRef: Record<string, unknown>;
   checksum: string | null;
+  inputFingerprint?: string | null;
+  contentChangedAt?: string | null;
   language: string | null;
   confidence: number;
   reasonCodes: string[];

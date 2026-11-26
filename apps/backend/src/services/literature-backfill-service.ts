@@ -308,8 +308,9 @@ export class LiteratureBackfillService {
       retryPlans.push({ item, literatureMissing: false, planned });
     }
 
-    // R20-P2-1: Revalidate the retry plan against provider_call_budget BEFORE mutating any item
-    // or resetting nextStageIndex, so a budget-blocked item cannot bypass the cap via retryFailed.
+    // R20-P2-1 & R21-P2-2: Revalidate the retry plan against provider_call_budget BEFORE mutating
+    // any item, counting BOTH cumulative already-dispatched provider calls (including calls that
+    // reached the provider and then failed) AND the newly planned retry stages.
     const providerBudget = this.normalizeOptions(
       job.options as LiteratureContentProcessingBackfillOptions,
     ).provider_call_budget;
@@ -320,26 +321,37 @@ export class LiteratureBackfillService {
         if (retryableIds.has(item.id)) {
           continue;
         }
+        const consumedOnItem = this.readNumber(item.checkpoint?.consumed_provider_calls);
         if (item.status === 'SKIPPED' || item.status === 'BLOCKED' || item.status === 'CANCELED') {
+          projectedTotalCalls += consumedOnItem;
           continue;
         }
-        projectedTotalCalls += await this.estimateProviderCallsForStages(
+        const remainingStages = item.requestedStages.slice(item.nextStageIndex);
+        const remainingCalls = await this.estimateProviderCallsForStages(
+          item.literatureId,
+          remainingStages,
+          preferredKeyContentMethod,
+        );
+        const allPlannedCalls = await this.estimateProviderCallsForStages(
           item.literatureId,
           item.requestedStages,
           preferredKeyContentMethod,
         );
+        projectedTotalCalls += Math.max(consumedOnItem + remainingCalls, allPlannedCalls);
       }
       for (const entry of retryPlans) {
+        const consumedOnItem = this.readNumber(entry.item.checkpoint?.consumed_provider_calls);
         const completedBeforeRetry = entry.item.attemptCount > 0
           ? entry.item.requestedStages.slice(0, entry.item.nextStageIndex)
           : [];
-        if (completedBeforeRetry.length > 0) {
-          projectedTotalCalls += await this.estimateProviderCallsForStages(
-            entry.item.literatureId,
-            completedBeforeRetry,
-            preferredKeyContentMethod,
-          );
-        }
+        const completedCalls = completedBeforeRetry.length > 0
+          ? await this.estimateProviderCallsForStages(
+              entry.item.literatureId,
+              completedBeforeRetry,
+              preferredKeyContentMethod,
+            )
+          : 0;
+        projectedTotalCalls += Math.max(consumedOnItem, completedCalls);
         if (entry.planned && !('skipped' in entry.planned) && !entry.planned.blocked) {
           projectedTotalCalls += await this.estimateProviderCallsForStages(
             entry.item.literatureId,
@@ -360,6 +372,7 @@ export class LiteratureBackfillService {
     const now = new Date().toISOString();
     for (const entry of retryPlans) {
       const { item, literatureMissing, planned } = entry;
+      const preservedConsumedCalls = this.readNumber(item.checkpoint?.consumed_provider_calls);
       if (literatureMissing || !planned) {
         await this.repository.updateContentProcessingBatchItem(item.id, {
           status: 'FAILED',
@@ -381,6 +394,9 @@ export class LiteratureBackfillService {
             ? 'All stages up to the target are current; nothing to backfill.'
             : 'Actionable stages exist but the active stage filters exclude them.',
           retryable: false,
+          checkpoint: {
+            ...(preservedConsumedCalls > 0 ? { consumed_provider_calls: preservedConsumedCalls } : {}),
+          },
           finishedAt: now,
           updatedAt: now,
         });
@@ -398,6 +414,7 @@ export class LiteratureBackfillService {
         retryable: planned.retryable,
         checkpoint: {
           key_content_curation_status: planned.key_content_curation_status ?? 'NOT_APPLICABLE',
+          ...(preservedConsumedCalls > 0 ? { consumed_provider_calls: preservedConsumedCalls } : {}),
         },
         startedAt: null,
         finishedAt: planned.blocked ? now : null,
@@ -952,7 +969,14 @@ export class LiteratureBackfillService {
                 (sum, row) => sum + this.readNumber(row.checkpoint?.replan_added_provider_calls),
                 0,
               );
-              const projectedTotalCalls = baselineEstimatedCalls + previouslyAddedCalls + addedProviderCalls;
+              const totalConsumedCalls = allJobItems.reduce(
+                (sum, row) => sum + this.readNumber(row.checkpoint?.consumed_provider_calls),
+                0,
+              );
+              const projectedTotalCalls = Math.max(
+                baselineEstimatedCalls + previouslyAddedCalls + addedProviderCalls,
+                totalConsumedCalls + addedProviderCalls,
+              );
               if (projectedTotalCalls > providerBudget) {
                 const pausedAt = new Date().toISOString();
                 await this.repository.updateContentProcessingBatchItem(currentItem.id, {
@@ -1057,6 +1081,25 @@ export class LiteratureBackfillService {
           ? ['ABSTRACT_READY', 'FULLTEXT_PREPROCESSED']
           : [stage];
       const limiterStage = dispatchStages[dispatchStages.length - 1]!;
+      // R21-P2-2: Record cumulative dispatched provider calls BEFORE invoking the provider stage
+      // so a provider call that fails after dispatch still counts against provider_call_budget on retry.
+      const preferredKeyContentMethod = await this.resolvePreferredKeyContentMethod();
+      const dispatchProviderCalls = await this.estimateProviderCallsForStages(
+        currentItem.literatureId,
+        dispatchStages,
+        preferredKeyContentMethod,
+      );
+      if (dispatchProviderCalls > 0) {
+        currentItem = await this.repository.updateContentProcessingBatchItem(currentItem.id, {
+          checkpoint: {
+            ...currentItem.checkpoint,
+            consumed_provider_calls:
+              this.readNumber(currentItem.checkpoint?.consumed_provider_calls)
+              + dispatchProviderCalls,
+          },
+          updatedAt: new Date().toISOString(),
+        });
+      }
       const run = await runWithStageLimiter(
         limiterStage,
         () => this.flowService.triggerContentProcessingRun(currentItem.literatureId, dispatchStages, 'BACKFILL'),

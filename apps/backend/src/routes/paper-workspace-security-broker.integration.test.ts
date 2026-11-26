@@ -10110,4 +10110,344 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('enforces Round-21 protections: abstract inputFingerprint & fresh extraction gate, artifact-pinned fulltext provenance (no mutable doc fallback), and failed provider dispatch budget accounting on retryFailed', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pw-r21-'));
+    try {
+      const now = new Date().toISOString();
+
+      // 1. R21-P1-1: LiteratureAbstractReadinessService persists inputFingerprint & contentChangedAt,
+      //    and TopicSelectionV1aCodexContextService.extraction() rejects legacy / stale / drifted abstracts.
+      const absRepo = new InMemoryLiteratureRepository();
+      const absLitId = 'lit_r21_abs';
+      const absText = 'Fresh verified abstract text for R21 evidence extraction gate.';
+      await absRepo.createLiterature({
+        id: absLitId,
+        title: 'R21 Abstract Gate Paper',
+        abstractText: absText,
+        keyContentDigest: null,
+        authors: ['Alan'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'r21 abstract gate paper',
+        titleAuthorsYearHash: 'h_r21_abs',
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await absRepo.upsertLiteratureSource({
+        id: 'src_r21_1',
+        literatureId: absLitId,
+        provider: 'manual',
+        sourceItemId: 'item_r21_1',
+        sourceUrl: 'https://example.test/r21',
+        rawPayload: { abstract: absText },
+        fetchedAt: now,
+      });
+      // Seed a legacy pre-migration profile (inputFingerprint: null) + STALE stage
+      await absRepo.upsertAbstractProfile({
+        id: 'ap_r21_1',
+        literatureId: absLitId,
+        abstractText: absText,
+        abstractSource: 'collection_metadata',
+        sourceRef: {
+          ref_type: 'literature_source',
+          source_id: 'src_r21_1',
+          source_url: 'https://example.test/r21',
+        },
+        checksum: sha256Text(absText),
+        inputFingerprint: null,
+        contentChangedAt: null,
+        language: 'en',
+        confidence: 0.95,
+        reasonCodes: [],
+        generated: false,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await absRepo.upsertPipelineStageState({
+        id: 'st_r21_abs',
+        literatureId: absLitId,
+        stageCode: 'ABSTRACT_READY',
+        status: 'STALE',
+        lastRunId: null,
+        detail: { reason_code: 'LEGACY_ABSTRACT_FINGERPRINT_UNVERIFIED' },
+        updatedAt: now,
+      });
+      const readinessSvc = new LiteratureAbstractReadinessService(absRepo);
+      const legacyProfile = (await absRepo.findAbstractProfileByLiteratureId(absLitId))!;
+      assert.equal(
+        await readinessSvc.isProfileFreshForActiveSources(absLitId, legacyProfile),
+        false,
+        'Legacy profile lacking inputFingerprint must fail freshness check',
+      );
+
+      // Verify TopicSelectionV1aCodexContextService.extraction() rejects this legacy/stale abstract
+      const tcId = 'tc_r21_ctx';
+      const litRef = { ref_type: 'literature_record', ref_id: absLitId, title_card_id: tcId, version_id: null };
+      const srcRef = { ref_type: 'literature_source', ref_id: 'src_r21_1', title_card_id: tcId, version_id: null };
+      const planRef = { ref_type: 'search_plan', ref_id: 'sp_r21', title_card_id: tcId, version_id: null };
+      const snapRef = { ref_type: 'literature_resource_pool_snapshot', ref_id: 'snap_r21', title_card_id: tcId, version_id: null };
+      const runRef = { ref_type: 'search_run', ref_id: 'sr_r21', title_card_id: tcId, version_id: null };
+      const handoff = {
+        search_run_ref: runRef,
+        search_plan_ref: planRef,
+        literature_resource_pool_snapshot_ref: snapRef,
+        literature_snapshot_hash: 'snap_hash_r21',
+        evidence_map_input_refs: [litRef, srcRef],
+        coverage_role_expectations: [],
+        source_health_summary: { total: 1 },
+        result_accounting: { admitted: 1 },
+      };
+      const ctxSvc = new TopicSelectionV1aCodexContextService({
+        literature: absRepo,
+        searchResources: {
+          getSearchRunById: async () => ({
+            search_run_id: 'sr_r21',
+            title_card_id: tcId,
+            run_status: 'succeeded',
+            search_plan_ref: planRef,
+            literature_snapshot_ref: snapRef,
+            evidence_map_input_refs: [litRef, srcRef],
+            source_health_summary: { total: 1 },
+            result_accounting: { admitted: 1 },
+          }),
+          getLiteratureResourcePoolSnapshotById: async () => ({
+            literature_resource_pool_snapshot_id: 'snap_r21',
+            title_card_id: tcId,
+            snapshot_hash: 'snap_hash_r21',
+          }),
+          getCoverageMatrix: async () => ({ rows: [] }),
+        } as never,
+        evidenceMaps: {} as never,
+        researchEvidence: {} as never,
+      });
+      await assert.rejects(
+        () =>
+          ctxSvc.extraction({
+            title_card_id: tcId,
+            workflow_run_id: 'wf_r21',
+            node_attempt_id: 'na_r21',
+            policy_version: 'v1',
+            output_schema_version: 'v1',
+            search_run_handoff: handoff as never,
+          } as never),
+        /ABSTRACT_READY|inputFingerprint/,
+        'CLI extraction must reject legacy STALE/unfingerprinted abstract before calling Codex',
+      );
+
+      // Refresh via resolveAndPersist -> persists inputFingerprint and preserves contentChangedAt
+      const litRecord = (await absRepo.findLiteratureById(absLitId))!;
+      const litSources = await absRepo.listSourcesByLiteratureId(absLitId);
+      const refreshed1 = await readinessSvc.resolveAndPersist(litRecord, litSources);
+      assert.ok(refreshed1.inputFingerprint && refreshed1.inputFingerprint.length === 64);
+      const changedAtAfterBackfill = refreshed1.contentChangedAt ?? null;
+      const refreshed2 = await readinessSvc.resolveAndPersist(litRecord, litSources);
+      assert.equal(refreshed2.inputFingerprint, refreshed1.inputFingerprint);
+      assert.equal(refreshed2.contentChangedAt ?? null, changedAtAfterBackfill, 'Unchanged rerun must preserve contentChangedAt');
+
+      await absRepo.upsertPipelineStageState({
+        id: 'st_r21_abs',
+        literatureId: absLitId,
+        stageCode: 'ABSTRACT_READY',
+        status: 'SUCCEEDED',
+        lastRunId: null,
+        detail: {},
+        updatedAt: now,
+      });
+      const compiled = await ctxSvc.extraction({
+        title_card_id: tcId,
+        workflow_run_id: 'wf_r21',
+        node_attempt_id: 'na_r21_2',
+        policy_version: 'v1',
+        output_schema_version: 'v1',
+        search_run_handoff: handoff as never,
+      } as never);
+      assert.equal(compiled.sources.length, 1);
+
+      // 2. R21-P2-1: extractProcessedSourceGeneration NEVER falls back to mutable document row
+      const docLitRepo = new InMemoryLiteratureRepository();
+      const docLitId = 'lit_r21_doc';
+      await docLitRepo.createLiterature({
+        id: docLitId,
+        title: 'Mutable Doc Guard Paper',
+        abstractText: 'Trusted abstract.',
+        keyContentDigest: 'Trusted digest.',
+        authors: ['Ada'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'mutable doc guard paper',
+        titleAuthorsYearHash: 'h_r21_doc',
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await docLitRepo.upsertContentAsset({
+        id: 'asset_same_path',
+        literatureId: docLitId,
+        assetKind: 'raw_fulltext',
+        sourceKind: 'local_path',
+        localPath: path.join(root, 'same.pdf'),
+        mimeType: 'application/pdf',
+        checksum: sha256Text('pdf-v2-bytes'),
+        byteSize: 12,
+        rightsClass: 'OA',
+        status: 'registered',
+        registrationSeq: '2',
+        metadata: {},
+        createdAt: now,
+        updatedAt: now,
+      });
+      // Document row was already updated to v2, while PREPROCESSED_TEXT artifact is an older v1
+      // artifact lacking pinned source_asset_checksum
+      await docLitRepo.upsertFulltextExtractionBundle({
+        document: {
+          id: 'doc_r21_mutable',
+          literatureId: docLitId,
+          sourceAssetId: 'asset_same_path',
+          normalizedText: 'v2 text',
+          normalizedTextPath: null,
+          normalizedTextChecksum: sha256Text('v2 text'),
+          parserName: 'text',
+          parserVersion: '1',
+          parserArtifactPath: null,
+          parserArtifactMimeType: null,
+          status: 'READY',
+          diagnostics: [{
+            code: 'SOURCE_ASSET_GENERATION',
+            source_asset_id: 'asset_same_path',
+            registration_seq: '2',
+            checksum: sha256Text('pdf-v2-bytes'),
+          }],
+          createdAt: now,
+          updatedAt: now,
+        },
+        sections: [],
+        paragraphs: [],
+        anchors: [],
+      });
+      const { record: unpinnedPreprocessed } = await docLitRepo.upsertPipelineArtifact({
+        id: 'art_fp_r21_old',
+        literatureId: docLitId,
+        stageCode: 'FULLTEXT_PREPROCESSED',
+        artifactType: 'PREPROCESSED_TEXT',
+        payloadPath: null,
+        payload: {
+          document_id: 'doc_r21_mutable',
+          source_asset_id: 'asset_same_path',
+          normalized_text_checksum: sha256Text('old v1 text'),
+          sections: [],
+          paragraphs: [],
+        },
+        checksum: sha256Text('old v1 text'),
+        createdAt: now,
+        updatedAt: now,
+      });
+      const docRuntime = new LiteratureFlowArtifactRuntime(docLitRepo, {
+        refreshPipelineState: async () => ({
+          id: 'ps_doc_r21',
+          literatureId: docLitId,
+          citationComplete: true,
+          abstractReady: true,
+          keyContentReady: true,
+          dedupStatus: 'unique',
+          updatedAt: now,
+        }),
+      });
+      const inferredGen = await docRuntime.extractProcessedSourceGeneration(docLitId, unpinnedPreprocessed);
+      assert.equal(
+        inferredGen,
+        null,
+        'extractProcessedSourceGeneration must NEVER infer replacement PDF generation from mutable document row',
+      );
+
+      // 3. R21-P2-2: Failed provider dispatch counts against provider_call_budget on retryFailed
+      const failBfRepo = new InMemoryLiteratureRepository();
+      const failLitId = 'lit_r21_fail_budget';
+      await failBfRepo.createLiterature({
+        id: failLitId,
+        title: 'Failed Dispatch Budget Paper',
+        abstractText: 'Trusted abstract.',
+        keyContentDigest: 'Trusted digest.',
+        authors: ['Grace'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'failed dispatch budget paper',
+        titleAuthorsYearHash: 'h_r21_fail_budget',
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      for (const stageCode of ['CITATION_NORMALIZED', 'ABSTRACT_READY', 'FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY', 'CHUNKED'] as const) {
+        await failBfRepo.upsertPipelineStageState({
+          id: `st_fb_${stageCode}`,
+          literatureId: failLitId,
+          stageCode,
+          status: 'SUCCEEDED',
+          lastRunId: null,
+          detail: {},
+          updatedAt: now,
+        });
+      }
+      let embedDispatchCount = 0;
+      const failingFlow = {
+        findFirstUnusablePrerequisiteStage: async () => null,
+        triggerContentProcessingRun: async (_litId: string, stages: string[]) => {
+          if (stages.includes('EMBEDDED')) {
+            embedDispatchCount += 1;
+          }
+          return {
+            run_id: `run_fail_${embedDispatchCount}`,
+            literature_id: failLitId,
+            trigger_source: 'BACKFILL',
+            status: 'FAILED',
+            requested_stages: stages,
+            error_code: 'OPENAI_RATE_LIMIT',
+            error_message: 'Provider failed after dispatch.',
+            created_at: now,
+            started_at: now,
+            finished_at: now,
+            updated_at: now,
+          };
+        },
+      } as unknown as LiteratureFlowService;
+      const failBfSvc = new LiteratureBackfillService(failBfRepo, failingFlow, {
+        pollIntervalMs: 1,
+        resolvePreferredKeyContentMethod: async () => 'codex_curated',
+      });
+      const createdFailJob = await failBfSvc.createJob({
+        target_stage: 'INDEXED',
+        workset: { literature_ids: [failLitId] },
+        options: { provider_call_budget: 1 },
+      });
+      let failedJob = (await failBfSvc.getJob(createdFailJob.job.job_id)).job;
+      for (let i = 0; i < 200 && failedJob.status !== 'FAILED' && failedJob.status !== 'PARTIAL'; i += 1) {
+        await new Promise((r) => setTimeout(r, 5));
+        failedJob = (await failBfSvc.getJob(createdFailJob.job.job_id)).job;
+      }
+      assert.equal(embedDispatchCount, 1);
+      await assert.rejects(
+        () => failBfSvc.retryFailed(createdFailJob.job.job_id),
+        (err: unknown) =>
+          typeof err === 'object'
+          && err !== null
+          && 'statusCode' in err
+          && (err as { statusCode: number }).statusCode === 400
+          && /exceeds budget/i.test(err instanceof Error ? err.message : String(err)),
+        'retryFailed must count the failed provider dispatch against provider_call_budget',
+      );
+      assert.equal(embedDispatchCount, 1, 'Rejected retryFailed must not dispatch a second embedding call');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });

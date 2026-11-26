@@ -1327,6 +1327,13 @@ export class LiteratureFlowService {
           'A newer raw fulltext asset was registered during preprocessing; rerun FULLTEXT_PREPROCESSED for the active PDF.',
         );
       }
+      // R21-P1-1: Deterministically refresh LiteratureAbstractProfile & inputFingerprint against
+      // the newly parsed fulltext (preserving Priority 1 collection_metadata untouched while
+      // promoting parsed_fulltext over user_entered) so downstream KEY_CONTENT_READY / extraction
+      // checks see an up-to-date live inputFingerprint.
+      const latestSources = await this.repository.listSourcesByLiteratureId(context.literatureId);
+      await this.abstractReadinessService.resolveAndPersist(literature, latestSources);
+      await this.refreshPipelineState(context.literatureId);
       return {
         status: 'SUCCEEDED',
         expectedContentAssetGeneration: {
@@ -1442,6 +1449,30 @@ export class LiteratureFlowService {
       );
       if (!preprocessed) {
         return this.blockedResult(context.stageCode, 'PREREQUISITE_NOT_READY', 'FULLTEXT_PREPROCESSED artifact is required first.');
+      }
+      // R21-P2-1: Require PREPROCESSED_TEXT to carry explicit pinned provenance matching the active
+      // raw fulltext asset before building chunks (never infer from a mutable document row).
+      const rawAssetsBeforeChunk = (await this.repository.listContentAssetsByLiteratureId(context.literatureId))
+        .filter((asset) => asset.assetKind === 'raw_fulltext');
+      if (rawAssetsBeforeChunk.length > 0) {
+        const preprocessedSourceGen = await this.artifactRuntime.extractProcessedSourceGeneration(
+          context.literatureId,
+          preprocessed,
+        );
+        const liveAsset = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(context.literatureId);
+        if (
+          !preprocessedSourceGen
+          || !liveAsset.ok
+          || liveAsset.asset.id !== preprocessedSourceGen.assetId
+          || (liveAsset.asset.registrationSeq ?? null) !== preprocessedSourceGen.registrationSeq
+          || liveAsset.asset.checksum !== preprocessedSourceGen.checksum
+        ) {
+          return this.blockedResult(
+            context.stageCode,
+            'FULLTEXT_SOURCE_SUPERSEDED',
+            'PREPROCESSED_TEXT artifact is missing verified provenance for the active raw fulltext asset; rerun FULLTEXT_PREPROCESSED first.',
+          );
+        }
       }
       const chunkArtifact = await this.artifactRuntime.ensureChunked(context.literatureId, preprocessed);
       const chunkSourceGen = await this.artifactRuntime.extractProcessedSourceGeneration(
