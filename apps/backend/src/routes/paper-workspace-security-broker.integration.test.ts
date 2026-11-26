@@ -18870,4 +18870,535 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       'Collapsed macOS topbar must reserve traffic-lights inset so sidebar toggle stays accessible',
     );
   });
+
+  it('Round-42 fixes: enforce immutable publication_revision on curation dry-run/import, recheck abort after lineage lookup, guard non-arXiv BibTeX eprints, replay original effective autonomy_mode', async () => {
+    const now = '2026-11-26T19:30:00.000Z';
+
+    // 1. R42-P1-1: Export immutable publication_revision and reject stale dry-run & import with 409
+    const pubRepo = new InMemoryLiteratureRepository();
+    const pubFlow = new LiteratureFlowService(pubRepo);
+    const litPub = await pubRepo.createLiterature({
+      id: 'lit_r42_pubrev',
+      title: 'R42 Publication Revision Guard Study',
+      abstractText: 'Trusted abstract for publication revision verification.',
+      keyContentDigest: null,
+      authors: ['Ada Lovelace'],
+      year: 2026,
+      doiNormalized: null,
+      arxivId: null,
+      normalizedTitle: 'r42 publication revision guard study',
+      titleAuthorsYearHash: null,
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const { record: pubAsset } = await pubRepo.upsertContentAsset(
+      {
+        id: 'asset_r42_pub',
+        literatureId: litPub.id,
+        assetKind: 'raw_fulltext',
+        sourceKind: 'local_path',
+        localPath: '/tmp/r42-pub.pdf',
+        mimeType: 'application/pdf',
+        byteSize: 1024,
+        checksum: 'sha-r42-pdf',
+        rightsClass: 'OA',
+        status: 'ready',
+        metadata: {},
+        createdAt: now,
+        updatedAt: now,
+      },
+      { advanceRegistrationSeq: true },
+    );
+    const absRun = await pubFlow.triggerContentProcessingRun(
+      litPub.id,
+      ['ABSTRACT_READY'],
+      'CONTENT_PROCESSING_ACTION',
+    );
+    for (let i = 0; i < 200; i += 1) {
+      const cur = await pubRepo.findPipelineRunById(absRun.run_id);
+      if (cur && cur.status !== 'PENDING' && cur.status !== 'RUNNING') break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const seedBundle = async (updatedAt: string, anchorBbox: Record<string, unknown>) => {
+      await pubRepo.upsertFulltextExtractionBundle({
+        document: {
+          id: 'doc_r42_same_id',
+          literatureId: litPub.id,
+          sourceAssetId: pubAsset.id,
+          normalizedText: 'Normalized text stays identical across reparse.',
+          normalizedTextPath: null,
+          normalizedTextChecksum: 'norm-sha-r42-same',
+          parserName: 'grobid',
+          parserVersion: '0.8.0',
+          parserArtifactPath: null,
+          parserArtifactMimeType: null,
+          status: 'READY',
+          diagnostics: [
+            {
+              code: 'SOURCE_ASSET_GENERATION',
+              source_asset_id: pubAsset.id,
+              registration_seq: pubAsset.registrationSeq,
+              checksum: pubAsset.checksum,
+            },
+          ],
+          createdAt: now,
+          updatedAt,
+        },
+        sections: [
+          {
+            id: 'sec_row_1',
+            documentId: 'doc_r42_same_id',
+            sectionId: 'sec-1',
+            title: 'Method',
+            level: 1,
+            orderIndex: 0,
+            startOffset: 0,
+            endOffset: 40,
+            pageStart: 1,
+            pageEnd: 1,
+            checksum: 'sec-sha-1',
+            createdAt: now,
+            updatedAt,
+          },
+        ],
+        paragraphs: [
+          {
+            id: 'par_row_1',
+            documentId: 'doc_r42_same_id',
+            sectionId: 'sec-1',
+            paragraphId: 'p-1',
+            orderIndex: 0,
+            text: 'Normalized text stays identical across reparse.',
+            startOffset: 0,
+            endOffset: 47,
+            pageNumber: 1,
+            checksum: 'par-sha-1',
+            confidence: 0.99,
+            createdAt: now,
+            updatedAt,
+          },
+        ],
+        anchors: [
+          {
+            id: 'anc_row_1',
+            documentId: 'doc_r42_same_id',
+            anchorId: 'fig-1',
+            anchorType: 'figure',
+            label: 'Figure 1',
+            text: 'Overview diagram',
+            pageNumber: 2,
+            bbox: anchorBbox,
+            targetRefs: [{ ref_type: 'paragraph', ref_id: 'p-1' }],
+            metadata: {},
+            checksum: 'anc-sha-1',
+            createdAt: now,
+            updatedAt,
+          },
+        ],
+      });
+      await pubRepo.upsertPipelineArtifact({
+        id: 'art_r42_pre',
+        literatureId: litPub.id,
+        stageCode: 'FULLTEXT_PREPROCESSED',
+        artifactType: 'PREPROCESSED_TEXT',
+        payload: {
+          document_id: 'doc_r42_same_id',
+          source_asset_id: pubAsset.id,
+          source_registration_seq: pubAsset.registrationSeq,
+          source_asset_checksum: pubAsset.checksum,
+          normalized_text_checksum: 'norm-sha-r42-same',
+          text: 'Normalized text stays identical across reparse.',
+          text_length: 47,
+        },
+        payloadPath: null,
+        checksum: 'norm-sha-r42-same',
+        createdAt: now,
+        updatedAt,
+      });
+      await pubRepo.upsertPipelineStageState({
+        id: 'st_r42_ft',
+        literatureId: litPub.id,
+        stageCode: 'FULLTEXT_PREPROCESSED',
+        status: 'SUCCEEDED',
+        lastRunId: 'run_r42_ft',
+        detail: {},
+        updatedAt,
+      });
+    };
+
+    await seedBundle(now, { x: 10, y: 20, w: 100, h: 50 });
+    const bundle1 = await pubFlow.getKeyContentCurationBundle(litPub.id);
+    assert.match(bundle1.document.publication_revision, /^ftpub_[a-f0-9]{64}$/);
+
+    // Reprocess in-place: same document ID, same normalized text, same ref IDs, different anchor bbox!
+    await seedBundle('2026-11-26T19:31:00.000Z', { x: 12, y: 95, w: 140, h: 80 });
+    const bundle2 = await pubFlow.getKeyContentCurationBundle(litPub.id);
+    assert.notEqual(
+      bundle2.document.publication_revision,
+      bundle1.document.publication_revision,
+      'Anchor coordinate change during reparse must produce a new publication_revision',
+    );
+
+    const makeItem = (id: string, type: string, statement: string) => ({
+      id,
+      type,
+      statement,
+      details: statement,
+      source_refs: [{ ref_type: 'paragraph' as const, ref_id: 'p-1' }],
+      confidence: 0.9,
+      evidence_strength: 'high' as const,
+      notes: null,
+      provenance: 'model_generated' as const,
+    });
+    const validDossier = {
+      schema_version: 'key_content.v1' as const,
+      extraction_profile: 'paper_semantic_dossier.v1' as const,
+      readiness_status: 'READY' as const,
+      input_refs: { fulltext_checksum: 'norm-sha-r42-same' },
+      categories: {
+        research_problem: [makeItem('rp1', 'problem', 'Problem statement.')],
+        contributions: [makeItem('c1', 'contribution', 'Contribution statement.')],
+        method: [],
+        datasets_and_benchmarks: [],
+        experiments: [],
+        key_findings: [makeItem('kf1', 'finding', 'Finding statement.')],
+        limitations: [],
+        reproducibility: [],
+        related_work_positioning: [],
+        evidence_candidates: [],
+        figure_insights: [],
+        table_insights: [],
+        claim_evidence_map: [],
+        automation_signals: [],
+      },
+      quality_report: {
+        completeness_score: 0.7,
+        confidence: 0.9,
+        blockers: [],
+        warnings: [],
+        conflicts: [],
+        extraction_diagnostics: [],
+      },
+      display_digest: 'Curated digest.',
+      generated_at: now,
+    };
+
+    // Stale publication_revision must be rejected on BOTH dry-run and import!
+    await assert.rejects(
+      () =>
+        pubFlow.dryRunImportKeyContentDossier(litPub.id, {
+          curation_source: 'codex_curated',
+          expected_publication_revision: bundle1.document.publication_revision,
+          dossier: validDossier,
+        }),
+      (err: unknown) =>
+        err instanceof AppError
+        && err.statusCode === 409
+        && err.errorCode === 'VERSION_CONFLICT'
+        && err.details?.reason_code === 'FULLTEXT_PUBLICATION_REVISION_MISMATCH',
+    );
+    await assert.rejects(
+      () =>
+        pubFlow.importKeyContentDossier(litPub.id, {
+          curation_source: 'codex_curated',
+          expected_publication_revision: bundle1.document.publication_revision,
+          dossier: validDossier,
+        }),
+      (err: unknown) =>
+        err instanceof AppError
+        && err.statusCode === 409
+        && err.errorCode === 'VERSION_CONFLICT'
+        && err.details?.reason_code === 'FULLTEXT_PUBLICATION_REVISION_MISMATCH',
+    );
+    assert.equal(
+      await pubRepo.findPipelineArtifact(litPub.id, 'KEY_CONTENT_READY', 'KEY_CONTENT_DOSSIER'),
+      null,
+      'Rejected stale import must not persist any KEY_CONTENT_DOSSIER artifact',
+    );
+
+    // Matching publication_revision with conflicting submitted input_refs provenance must also reject!
+    await assert.rejects(
+      () =>
+        pubFlow.importKeyContentDossier(litPub.id, {
+          curation_source: 'codex_curated',
+          expected_publication_revision: bundle2.document.publication_revision,
+          dossier: {
+            ...validDossier,
+            input_refs: {
+              fulltext_checksum: 'norm-sha-r42-same',
+              source_asset_id: 'asset_stale_other',
+            },
+          },
+        }),
+      (err: unknown) =>
+        err instanceof AppError
+        && err.statusCode === 409
+        && err.details?.reason_code === 'FULLTEXT_PUBLICATION_REVISION_MISMATCH',
+    );
+
+    // Matching publication_revision succeeds on both dry-run and import and records revision
+    const dryOk = await pubFlow.dryRunImportKeyContentDossier(litPub.id, {
+      curation_source: 'codex_curated',
+      expected_publication_revision: bundle2.document.publication_revision,
+      dossier: validDossier,
+    });
+    assert.equal(dryOk.valid, true);
+    const importOk = await pubFlow.importKeyContentDossier(litPub.id, {
+      curation_source: 'codex_curated',
+      expected_publication_revision: bundle2.document.publication_revision,
+      dossier: validDossier,
+    });
+    assert.equal(importOk.readiness_status, 'READY');
+    const savedDossier = await pubRepo.findPipelineArtifact(
+      litPub.id,
+      'KEY_CONTENT_READY',
+      'KEY_CONTENT_DOSSIER',
+    );
+    assert.equal(
+      (savedDossier?.payload.input_refs as Record<string, unknown> | undefined)
+        ?.fulltext_publication_revision,
+      bundle2.document.publication_revision,
+    );
+
+    // 2. R42-P2-3: Stop arriving during resolveLivePromotedLineage must not create a run or user message
+    const stopWsRepo = new InMemoryPaperWorkspaceRepository();
+    const stopWs = await stopWsRepo.createWorkspace({
+      id: 'pws_r42_stop',
+      display_title: 'R42 Stop Before Lineage Commit',
+      workspace_dir: '/tmp/r42-stop',
+      lineage_kind: 'topic_card',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const stopThread = await stopWsRepo.createThread({
+      id: 'pwt_r42_stop',
+      workspace_id: stopWs.id,
+      title: '主会话',
+      provider: 'codex',
+      autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    let lineageEntered!: () => void;
+    const lineageEnteredPromise = new Promise<void>((resolve) => {
+      lineageEntered = resolve;
+    });
+    let releaseLineage!: () => void;
+    const lineageGate = new Promise<void>((resolve) => {
+      releaseLineage = resolve;
+    });
+    let stopAdapterCalls = 0;
+    const stopBroker = new PaperWorkspaceBrokerService({
+      workspaceRepo: stopWsRepo,
+      projectionService: {
+        projectWorkspace: async () => ({
+          workspace_id: stopWs.id,
+          lineage_kind: 'topic_card',
+          shelf_status: 'active',
+          current_phase: 'topic_selection',
+          current_stage_label: '选题',
+          status_badge: '进行中',
+          next_stop_label: '继续',
+          active_gate: {
+            gate_kind: 'none',
+            label: '',
+            checkpoint_id: null,
+            workflow_run_id: null,
+            option_set_id: null,
+            requires_rematerialize: false,
+            allowed_actions: [],
+            summary: '',
+          },
+          steps: [],
+          alerts: [],
+          progress_ratio: 0,
+        }),
+        resolveLivePromotedLineage: async () => {
+          lineageEntered();
+          await lineageGate;
+          return { paper_project_id: null, implementation_project_id: null };
+        },
+      } as never,
+      adapterRegistry: new OperatorAdapterRegistry([
+        {
+          provider: 'codex',
+          interruptTurn: async () => {},
+          runTurn: async () => {
+            stopAdapterCalls += 1;
+            return {
+              assistant_markdown: 'Should never run.',
+              provider_thread_id: 'pt_r42',
+              provider_turn_id: 'pturn_r42',
+              waiting_human: false,
+              pending_proposal_id: null,
+            };
+          },
+        },
+      ]),
+    });
+
+    const turnPromise = stopBroker.startTurn(
+      stopWs.id,
+      stopThread.id,
+      {
+        content_markdown: 'Cancel me during lineage lookup.',
+        provider: 'codex',
+        autonomy_mode: 'discuss_only',
+        client_submission_id: 'sub_r42_cancel_lineage',
+      },
+      { originChannel: 'desktop_privileged' },
+    );
+    await lineageEnteredPromise;
+    const interruptPromise = stopBroker.interruptThread(stopWs.id, stopThread.id, {
+      originChannel: 'desktop_privileged',
+      expectedSubmissionId: 'sub_r42_cancel_lineage',
+    });
+    // Wait a tick for interruptThread to abort the pending submission, then release lineage lookup
+    await new Promise((r) => setTimeout(r, 15));
+    releaseLineage();
+    await assert.rejects(
+      () => turnPromise,
+      (err: unknown) => err instanceof AppError && err.statusCode === 409,
+    );
+    const interruptRes = await interruptPromise;
+    assert.equal(interruptRes.stop_confirmed, true);
+    assert.equal(stopAdapterCalls, 0);
+    assert.equal(
+      (await stopWsRepo.listMessagesByThread(stopThread.id)).length,
+      0,
+      'Confirmed pre-admission Stop during lineage lookup must leave zero persisted user messages',
+    );
+
+    // 3. R42-P3-1: Replay original effective clamped_autonomy_mode on settled turn retry
+    let replayAdapterCalls = 0;
+    const replayBroker = new PaperWorkspaceBrokerService({
+      workspaceRepo: stopWsRepo,
+      projectionService: {
+        projectWorkspace: async () => ({
+          workspace_id: stopWs.id,
+          lineage_kind: 'topic_card',
+          shelf_status: 'active',
+          current_phase: 'topic_selection',
+          current_stage_label: '选题',
+          status_badge: '进行中',
+          next_stop_label: '继续',
+          active_gate: {
+            gate_kind: 'none',
+            label: '',
+            checkpoint_id: null,
+            workflow_run_id: null,
+            option_set_id: null,
+            requires_rematerialize: false,
+            allowed_actions: [],
+            summary: '',
+          },
+          steps: [],
+          alerts: [],
+          progress_ratio: 0,
+        }),
+      } as never,
+      adapterRegistry: new OperatorAdapterRegistry([
+        {
+          provider: 'codex',
+          interruptTurn: async () => {},
+          runTurn: async () => {
+            replayAdapterCalls += 1;
+            return {
+              assistant_markdown: 'Browser discuss-only reply.',
+              provider_thread_id: 'pt_r42_replay',
+              provider_turn_id: 'pturn_r42_replay',
+              waiting_human: false,
+              pending_proposal_id: null,
+            };
+          },
+        },
+      ]),
+    });
+    // Thread autonomy_mode is stop_at_human_gates, but browser_fallback clamps this turn to discuss_only
+    const browserFirst = await replayBroker.startTurn(
+      stopWs.id,
+      stopThread.id,
+      {
+        content_markdown: 'Browser fallback read-only question.',
+        provider: 'codex',
+        autonomy_mode: 'stop_at_human_gates',
+        client_submission_id: 'sub_r42_browser_clamp',
+      },
+      { originChannel: 'browser_fallback' },
+    );
+    assert.equal(browserFirst.clamped_autonomy_mode, 'discuss_only');
+    const browserReplay = await replayBroker.startTurn(
+      stopWs.id,
+      stopThread.id,
+      {
+        content_markdown: 'Browser fallback read-only question.',
+        provider: 'codex',
+        autonomy_mode: 'stop_at_human_gates',
+        client_submission_id: 'sub_r42_browser_clamp',
+      },
+      { originChannel: 'browser_fallback' },
+    );
+    assert.equal(replayAdapterCalls, 1);
+    assert.equal(browserReplay.run.id, browserFirst.run.id);
+    assert.equal(
+      browserReplay.clamped_autonomy_mode,
+      'discuss_only',
+      'Replaying a settled browser_fallback submission must preserve its original clamped discuss_only mode',
+    );
+
+    // 4. R42-P2-4: BibTeX parser must not treat non-arXiv eprints (e.g., PubMed) as arXiv IDs
+    const bibTmpDir = await fs.mkdtemp(path.join(os.tmpdir(), 'r42-bib-eprint-'));
+    try {
+      const bibFile = path.join(bibTmpDir, 'mixed-eprints.bib');
+      await fs.writeFile(
+        bibFile,
+        [
+          '@article{pubmed2025,',
+          '  title = {Clinical Study Indexed in PubMed},',
+          '  author = {Doe, Jane and Smith, John},',
+          '  year = {2025},',
+          '  archivePrefix = {PubMed},',
+          '  eprint = {12345678},',
+          '}',
+          '@article{barenumeric2025,',
+          '  title = {Bare Numeric Non-ArXiv Eprint},',
+          '  author = {Lee, Kai},',
+          '  year = {2025},',
+          '  eprint = {98765432},',
+          '}',
+          '@article{arxivmodern2025,',
+          '  title = {Modern ArXiv Preprint},',
+          '  author = {Chen, Mei},',
+          '  year = {2025},',
+          '  archivePrefix = {arXiv},',
+          '  eprint = {2501.12345v2},',
+          '}',
+          '@article{arxivlegacy2006,',
+          '  title = {Legacy ArXiv Preprint},',
+          '  author = {Turing, Alan},',
+          '  year = {2006},',
+          '  eprint = {cs/0601001},',
+          '}',
+        ].join('\n'),
+        'utf8',
+      );
+      const parsedBib = await replayBroker.parseLocalLiteratureImportFile(bibFile);
+      assert.equal(parsedBib.format, 'bibtex');
+      assert.equal(parsedBib.items.length, 4);
+      assert.equal(parsedBib.items[0]?.arxiv_id, undefined);
+      assert.equal(parsedBib.items[0]?.source_url, '');
+      assert.equal(parsedBib.items[1]?.arxiv_id, undefined);
+      assert.equal(parsedBib.items[1]?.source_url, '');
+      assert.equal(parsedBib.items[2]?.arxiv_id, '2501.12345v2');
+      assert.equal(parsedBib.items[2]?.source_url, 'https://arxiv.org/abs/2501.12345v2');
+      assert.equal(parsedBib.items[3]?.arxiv_id, 'cs/0601001');
+      assert.equal(parsedBib.items[3]?.source_url, 'https://arxiv.org/abs/cs/0601001');
+    } finally {
+      await fs.rm(bibTmpDir, { recursive: true, force: true });
+    }
+  });
 });

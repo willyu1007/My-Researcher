@@ -373,6 +373,7 @@ export interface LiteratureKeyContentCurationBundleResponse {
     id: string;
     source_asset_id: string;
     normalized_text_checksum: string;
+    publication_revision: string;
     parser_name: string;
     parser_version: string;
     status: string;
@@ -422,6 +423,7 @@ export interface LiteratureKeyContentCurationBundleResponse {
 export interface ImportLiteratureKeyContentDossierRequest {
   curation_source: LiteratureKeyContentCurationSource;
   curator?: string;
+  expected_publication_revision: string;
   dossier: LiteratureKeyContentDossierPayload;
 }
 
@@ -1942,10 +1944,11 @@ export const literatureKeyContentDossierPayloadSchema = {
 
 export const importLiteratureKeyContentDossierRequestSchema = {
   type: 'object',
-  required: ['curation_source', 'dossier'],
+  required: ['curation_source', 'expected_publication_revision', 'dossier'],
   properties: {
     curation_source: { type: 'string', enum: LITERATURE_KEY_CONTENT_CURATION_SOURCES },
     curator: { type: 'string', minLength: 1 },
+    expected_publication_revision: { type: 'string', minLength: 1 },
     dossier: literatureKeyContentDossierPayloadSchema,
   },
   additionalProperties: false,

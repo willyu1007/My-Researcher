@@ -169,6 +169,7 @@ export function useManualImportReviewController(input: ManualImportControllerInp
           return {
             ...row,
             [field]: value,
+            ...(field === 'authors_text' ? { preserved_authors: undefined } : {}),
           };
         }),
       };

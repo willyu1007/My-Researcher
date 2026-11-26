@@ -10,6 +10,8 @@ export type ManualDraftRow = {
   title: string;
   abstract: string;
   authors_text: string;
+  preserved_authors?: string[];
+  authors_use_semicolon?: boolean;
   year_text: string;
   doi: string;
   arxiv_id: string;

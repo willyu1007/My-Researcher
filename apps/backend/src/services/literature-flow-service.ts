@@ -351,6 +351,7 @@ export class LiteratureFlowService {
         id: bundle.document.id,
         source_asset_id: bundle.document.sourceAssetId,
         normalized_text_checksum: bundle.document.normalizedTextChecksum,
+        publication_revision: this.computeFulltextPublicationRevision(bundle),
         parser_name: bundle.document.parserName,
         parser_version: bundle.document.parserVersion,
         status: bundle.document.status,
@@ -413,6 +414,7 @@ export class LiteratureFlowService {
     if (!bundle) {
       throw new AppError(409, 'INVALID_PAYLOAD', 'FULLTEXT_PREPROCESSED artifact is required before importing a key-content dossier.');
     }
+    const publicationRevision = this.assertCuratedDossierPublicationMatches(bundle, request);
     const abstractProfile = await this.repository.findAbstractProfileByLiteratureId(literatureId);
     const validationContext = this.buildCurationValidationContext(bundle, abstractProfile?.id ?? null);
     const repairedDossier = this.repairCuratedDossierSourceRefs(request.dossier, validationContext);
@@ -427,10 +429,35 @@ export class LiteratureFlowService {
     const importedPayload = this.buildImportedDossierPayload(
       { ...request, dossier: repairedDossier.dossier },
       bundle.document,
+      publicationRevision,
       now,
       repairedDossier.diagnostics,
     );
     const checksum = sha256Text(stableStringify(importedPayload));
+    const readinessStatus = importedPayload.readiness_status;
+    if (readinessStatus === 'FAILED') {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'Imported key-content dossier must not have FAILED readiness_status.');
+    }
+    // R42-P1-1: Re-verify the active fulltext publication revision right before persisting so a
+    // concurrent PDF reattachment or reprocessing during validation cannot commit stale curation.
+    const latestBundleBeforeCommit = await this.loadLatestReadyFulltextBundle(literatureId);
+    if (
+      !latestBundleBeforeCommit
+      || this.computeFulltextPublicationRevision(latestBundleBeforeCommit) !== publicationRevision
+    ) {
+      throw new AppError(
+        409,
+        'VERSION_CONFLICT',
+        'Active FULLTEXT_PREPROCESSED publication changed before dossier commit; re-export the curation bundle and retry.',
+        {
+          reason_code: 'FULLTEXT_PUBLICATION_REVISION_MISMATCH',
+          expected_publication_revision: request.expected_publication_revision,
+          active_publication_revision: latestBundleBeforeCommit
+            ? this.computeFulltextPublicationRevision(latestBundleBeforeCommit)
+            : null,
+        },
+      );
+    }
     const existingArtifact = await this.repository.findPipelineArtifact(literatureId, 'KEY_CONTENT_READY', 'KEY_CONTENT_DOSSIER');
     const artifact = await this.repository.upsertPipelineArtifact({
       id: existingArtifact?.id ?? crypto.randomUUID(),
@@ -443,10 +470,6 @@ export class LiteratureFlowService {
       createdAt: existingArtifact?.createdAt ?? now,
       updatedAt: now,
     });
-    const readinessStatus = importedPayload.readiness_status;
-    if (readinessStatus === 'FAILED') {
-      throw new AppError(400, 'INVALID_PAYLOAD', 'Imported key-content dossier must not have FAILED readiness_status.');
-    }
 
     const existingStages = await this.repository.listPipelineStageStatesByLiteratureId(literatureId);
     const existingKeyStage = existingStages.find((stage) => stage.stageCode === 'KEY_CONTENT_READY');
@@ -513,6 +536,7 @@ export class LiteratureFlowService {
     if (!bundle) {
       throw new AppError(409, 'INVALID_PAYLOAD', 'FULLTEXT_PREPROCESSED artifact is required before importing a key-content dossier.');
     }
+    const publicationRevision = this.assertCuratedDossierPublicationMatches(bundle, request);
     const abstractProfile = await this.repository.findAbstractProfileByLiteratureId(literatureId);
     const validationContext = this.buildCurationValidationContext(bundle, abstractProfile?.id ?? null);
     const repairedDossier = this.repairCuratedDossierSourceRefs(request.dossier, validationContext);
@@ -521,6 +545,7 @@ export class LiteratureFlowService {
     const importedPayload = this.buildImportedDossierPayload(
       { ...request, dossier: repairedDossier.dossier },
       bundle.document,
+      publicationRevision,
       importedAt,
       repairedDossier.diagnostics,
     );
@@ -1054,6 +1079,137 @@ export class LiteratureFlowService {
     return ref.ref_type === 'manual' && ref.ref_id.trim().length > 0;
   }
 
+  private computeFulltextPublicationRevision(bundle: KeyContentCurationFulltextBundle): string {
+    const genEntry = Array.isArray(bundle.document.diagnostics)
+      ? bundle.document.diagnostics.find(
+          (entry): entry is Record<string, unknown> =>
+            Boolean(
+              entry
+              && typeof entry === 'object'
+              && (entry as Record<string, unknown>).code === 'SOURCE_ASSET_GENERATION',
+            ),
+        )
+      : undefined;
+    const canonical = {
+      document_id: bundle.document.id,
+      source_asset_id:
+        typeof genEntry?.source_asset_id === 'string'
+          ? genEntry.source_asset_id
+          : bundle.document.sourceAssetId,
+      source_registration_seq:
+        typeof genEntry?.registration_seq === 'string' ? genEntry.registration_seq : null,
+      source_asset_checksum: typeof genEntry?.checksum === 'string' ? genEntry.checksum : null,
+      normalized_text_checksum: bundle.document.normalizedTextChecksum,
+      parser_name: bundle.document.parserName,
+      parser_version: bundle.document.parserVersion,
+      updated_at: bundle.document.updatedAt,
+      sections: [...bundle.sections]
+        .sort((left, right) =>
+          left.orderIndex - right.orderIndex || left.sectionId.localeCompare(right.sectionId),
+        )
+        .map((section) => ({
+          section_id: section.sectionId,
+          title: section.title,
+          level: section.level,
+          order_index: section.orderIndex,
+          start_offset: section.startOffset,
+          end_offset: section.endOffset,
+          page_start: section.pageStart,
+          page_end: section.pageEnd,
+          checksum: section.checksum,
+        })),
+      paragraphs: [...bundle.paragraphs]
+        .sort((left, right) =>
+          left.orderIndex - right.orderIndex || left.paragraphId.localeCompare(right.paragraphId),
+        )
+        .map((paragraph) => ({
+          paragraph_id: paragraph.paragraphId,
+          section_id: paragraph.sectionId,
+          order_index: paragraph.orderIndex,
+          start_offset: paragraph.startOffset,
+          end_offset: paragraph.endOffset,
+          page_number: paragraph.pageNumber,
+          checksum: paragraph.checksum,
+        })),
+      anchors: [...bundle.anchors]
+        .sort((left, right) => left.anchorId.localeCompare(right.anchorId))
+        .map((anchor) => ({
+          anchor_id: anchor.anchorId,
+          anchor_type: anchor.anchorType,
+          label: anchor.label,
+          text: anchor.text,
+          page_number: anchor.pageNumber,
+          bbox: anchor.bbox,
+          target_refs: anchor.targetRefs,
+          checksum: anchor.checksum,
+        })),
+    };
+    return `ftpub_${sha256Text(stableStringify(canonical))}`;
+  }
+
+  private assertCuratedDossierPublicationMatches(
+    bundle: KeyContentCurationFulltextBundle,
+    request: ImportLiteratureKeyContentDossierRequest,
+  ): string {
+    const activeRevision = this.computeFulltextPublicationRevision(bundle);
+    const expectedRevision = this.readString(request.expected_publication_revision);
+    if (!expectedRevision || expectedRevision !== activeRevision) {
+      throw new AppError(
+        409,
+        'VERSION_CONFLICT',
+        'Curated key-content dossier expected_publication_revision does not match the active FULLTEXT_PREPROCESSED publication; re-export the curation bundle before importing.',
+        {
+          reason_code: 'FULLTEXT_PUBLICATION_REVISION_MISMATCH',
+          expected_publication_revision: expectedRevision,
+          active_publication_revision: activeRevision,
+        },
+      );
+    }
+    const genEntry = Array.isArray(bundle.document.diagnostics)
+      ? bundle.document.diagnostics.find(
+          (entry): entry is Record<string, unknown> =>
+            Boolean(
+              entry
+              && typeof entry === 'object'
+              && (entry as Record<string, unknown>).code === 'SOURCE_ASSET_GENERATION',
+            ),
+        )
+      : undefined;
+    const activeSourceAssetId =
+      typeof genEntry?.source_asset_id === 'string'
+        ? genEntry.source_asset_id
+        : bundle.document.sourceAssetId;
+    const activeRegSeq =
+      typeof genEntry?.registration_seq === 'string' ? genEntry.registration_seq : null;
+    const activeAssetChecksum =
+      typeof genEntry?.checksum === 'string' ? genEntry.checksum : null;
+    const inputRefs = this.readRecord(request.dossier.input_refs) ?? {};
+    const submittedPubRev = this.readString(inputRefs.fulltext_publication_revision);
+    const submittedDocId = this.readString(inputRefs.fulltext_document_id);
+    const submittedAssetId = this.readString(inputRefs.source_asset_id);
+    const submittedRegSeq = this.readString(inputRefs.source_registration_seq);
+    const submittedAssetChecksum = this.readString(inputRefs.source_asset_checksum);
+    if (
+      (submittedPubRev && submittedPubRev !== activeRevision)
+      || (submittedDocId && submittedDocId !== bundle.document.id)
+      || (submittedAssetId && submittedAssetId !== activeSourceAssetId)
+      || (submittedRegSeq && submittedRegSeq !== activeRegSeq)
+      || (submittedAssetChecksum && submittedAssetChecksum !== activeAssetChecksum)
+    ) {
+      throw new AppError(
+        409,
+        'VERSION_CONFLICT',
+        'Submitted dossier input_refs provenance conflicts with the active FULLTEXT_PREPROCESSED publication; re-export the curation bundle before importing.',
+        {
+          reason_code: 'FULLTEXT_PUBLICATION_REVISION_MISMATCH',
+          expected_publication_revision: expectedRevision,
+          active_publication_revision: activeRevision,
+        },
+      );
+    }
+    return activeRevision;
+  }
+
   private buildImportedDossierPayload(
     request: ImportLiteratureKeyContentDossierRequest,
     document: {
@@ -1062,6 +1218,7 @@ export class LiteratureFlowService {
       normalizedTextChecksum: string;
       diagnostics?: Record<string, unknown>[];
     },
+    publicationRevision: string,
     importedAt: string,
     repairDiagnostics: Record<string, unknown>[] = [],
   ): LiteratureKeyContentDossierPayload {
@@ -1105,6 +1262,7 @@ export class LiteratureFlowService {
         ...request.dossier.input_refs,
         fulltext_document_id: document.id,
         fulltext_checksum: document.normalizedTextChecksum,
+        fulltext_publication_revision: publicationRevision,
         source_asset_id:
           typeof genEntry?.source_asset_id === 'string' ? genEntry.source_asset_id : document.sourceAssetId,
         source_registration_seq:
@@ -1710,6 +1868,21 @@ export class LiteratureFlowService {
           dossierCheck.reasonMessage,
         );
       }
+      const dossierInputRefs = this.readRecord(keyContentArtifact.payload.input_refs) ?? {};
+      const dossierPubRev = this.readString(dossierInputRefs.fulltext_publication_revision);
+      if (dossierPubRev) {
+        const liveBundleForChunk = await this.loadLatestReadyFulltextBundle(context.literatureId);
+        if (
+          !liveBundleForChunk
+          || this.computeFulltextPublicationRevision(liveBundleForChunk) !== dossierPubRev
+        ) {
+          return this.blockedResult(
+            context.stageCode,
+            'KEY_CONTENT_STALE',
+            'KEY_CONTENT_DOSSIER publication revision does not match the active FULLTEXT_PREPROCESSED publication; refresh KEY_CONTENT_READY before chunking.',
+          );
+        }
+      }
       const chunkArtifact = await this.artifactRuntime.ensureChunked(
         context.literatureId,
         preprocessed,
@@ -2185,6 +2358,17 @@ export class LiteratureFlowService {
         if (!dossierCheck.ok) {
           return false;
         }
+        const dossierInputRefs = this.readRecord(keyContentArtifact.payload.input_refs) ?? {};
+        const dossierPubRev = this.readString(dossierInputRefs.fulltext_publication_revision);
+        if (dossierPubRev) {
+          const liveBundleForStage = await this.loadLatestReadyFulltextBundle(literatureId);
+          if (
+            !liveBundleForStage
+            || this.computeFulltextPublicationRevision(liveBundleForStage) !== dossierPubRev
+          ) {
+            return false;
+          }
+        }
       }
     }
     if (stageCode === 'ABSTRACT_READY') {
@@ -2454,6 +2638,16 @@ export class LiteratureFlowService {
     );
     if (!lineageCheck.ok) {
       return null;
+    }
+    const dossierPublicationRevision = this.readString(inputRefs.fulltext_publication_revision);
+    if (dossierPublicationRevision) {
+      const liveBundle = await this.loadLatestReadyFulltextBundle(literatureId);
+      if (
+        !liveBundle
+        || this.computeFulltextPublicationRevision(liveBundle) !== dossierPublicationRevision
+      ) {
+        return null;
+      }
     }
 
     const readinessStatus = payload.readiness_status === 'PARTIAL_READY' ? 'PARTIAL_READY' : 'READY';

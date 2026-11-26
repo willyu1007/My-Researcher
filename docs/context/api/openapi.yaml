@@ -2871,6 +2871,8 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
         '500':
           $ref: '#/components/responses/InternalError'
 
@@ -18841,7 +18843,7 @@ components:
           type: [object, 'null']
         document:
           type: object
-          required: [id, source_asset_id, normalized_text_checksum, parser_name, parser_version, status, diagnostics]
+          required: [id, source_asset_id, normalized_text_checksum, publication_revision, parser_name, parser_version, status, diagnostics]
           properties:
             id:
               type: string
@@ -18849,6 +18851,9 @@ components:
               type: string
             normalized_text_checksum:
               type: string
+            publication_revision:
+              type: string
+              description: Immutable publication revision hash covering the fulltext document, PDF asset generation, sections, paragraphs, and anchors. Must be echoed back in expected_publication_revision on dossier dry-run and import.
             parser_name:
               type: string
             parser_version:
@@ -18897,13 +18902,17 @@ components:
 
     ImportLiteratureKeyContentDossierRequest:
       type: object
-      required: [curation_source, dossier]
+      required: [curation_source, expected_publication_revision, dossier]
       properties:
         curation_source:
           $ref: '#/components/schemas/LiteratureKeyContentCurationSource'
         curator:
           type: string
           minLength: 1
+        expected_publication_revision:
+          type: string
+          minLength: 1
+          description: Required immutable fulltext publication revision copied from GET /literature/{literatureId}/content-processing/key-content-curation-bundle (document.publication_revision). Requests whose expected_publication_revision or submitted dossier input_refs provenance does not match the active FULLTEXT_PREPROCESSED publication are rejected with 409 Conflict (FULLTEXT_PUBLICATION_REVISION_MISMATCH).
         dossier:
           $ref: '#/components/schemas/LiteratureKeyContentDossierPayload'
       additionalProperties: false

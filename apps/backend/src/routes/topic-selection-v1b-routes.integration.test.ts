@@ -1954,11 +1954,11 @@ test('CLI product HTTP composes one supported Need through intake and feedback w
       await new Promise(resolve => setTimeout(resolve, 20));
     }
     const response = await send('GET', `/literature/${literatureId}/content-processing/key-content-curation-bundle`);
-    const curation = response.json<{ paragraphs: Array<{ paragraph_id: string; text: string }>; document: { normalized_text_checksum: string } }>();
+    const curation = response.json<{ paragraphs: Array<{ paragraph_id: string; text: string }>; document: { normalized_text_checksum: string; publication_revision: string } }>();
     const paragraph = curation.paragraphs[0]!; assert.ok(paragraph);
     const item = (id: string, type: string, statement: string) => ({ id, type, statement, details: statement,
       source_refs: [{ ref_type: 'paragraph', ref_id: paragraph.paragraph_id }], confidence: 0.9, evidence_strength: 'high', notes: null, provenance: 'model_generated' });
-    await send('POST', `/literature/${literatureId}/content-processing/key-content-dossier`, { curation_source: 'manual_curated', curator: 'controlled fixture', dossier: {
+    await send('POST', `/literature/${literatureId}/content-processing/key-content-dossier`, { curation_source: 'manual_curated', curator: 'controlled fixture', expected_publication_revision: curation.document.publication_revision, dossier: {
       schema_version: 'key_content.v1', extraction_profile: 'paper_semantic_dossier.v1', readiness_status: 'READY',
       input_refs: { fulltext_checksum: curation.document.normalized_text_checksum },
       categories: { research_problem: [item('problem', 'problem', 'Evidence workflows miss reviewer-facing traceability.')],

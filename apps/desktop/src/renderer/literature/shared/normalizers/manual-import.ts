@@ -46,9 +46,12 @@ export function normalizeManualDedupToken(value: string): string {
     .trim();
 }
 
-export function parseManualDedupAuthors(value: string): string[] {
+export function parseManualDedupAuthors(value: string, preferSemicolon = false): string[] {
+  const delimiter = preferSemicolon || /[;；\n]/.test(value)
+    ? /\s+and\s+|[;；\n]+/i
+    : /\s+and\s+|,|;/i;
   return value
-    .split(/\s+and\s+|,|;/i)
+    .split(delimiter)
     .map((author) => normalizeManualDedupToken(author))
     .filter((author) => author.length > 0)
     .sort();
@@ -71,7 +74,13 @@ export function buildManualDraftRowDedupKey(row: ManualDraftRow): string | null 
   }
 
   const normalizedTitle = normalizeManualDedupToken(row.title);
-  const normalizedAuthors = parseManualDedupAuthors(row.authors_text);
+  const normalizedAuthors =
+    row.preserved_authors && row.preserved_authors.length > 0
+      ? row.preserved_authors
+          .map((author) => normalizeManualDedupToken(author))
+          .filter((author) => author.length > 0)
+          .sort()
+      : parseManualDedupAuthors(row.authors_text, Boolean(row.authors_use_semicolon));
   if (!normalizedTitle || normalizedAuthors.length === 0) {
     return null;
   }

@@ -349,6 +349,7 @@ test('literature flow rejects curated key-content dossier with unresolved source
   await assert.rejects(
     service.importKeyContentDossier('LIT-FLOW-CURATED-BAD-REF', {
       curation_source: 'codex_curated',
+      expected_publication_revision: bundle.document.publication_revision,
       dossier,
     }),
     (error) => error instanceof AppError

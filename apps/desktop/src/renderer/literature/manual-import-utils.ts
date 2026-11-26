@@ -50,11 +50,35 @@ function parseDelimitedLine(line: string, delimiter: string): string[] {
   return result;
 }
 
-function parseAuthorsText(value: string): string[] {
+function parseAuthorsText(value: string, preferSemicolon = false): string[] {
+  const delimiter = preferSemicolon || /[;；\n]/.test(value)
+    ? /\s+and\s+|[;；\n]+/i
+    : /\s+and\s+|,|;/i;
   return value
-    .split(/\s+and\s+|,|;/i)
+    .split(delimiter)
     .map((author) => author.trim())
     .filter((author) => author.length > 0);
+}
+
+function isValidArxivIdentifier(value: string): boolean {
+  return /^\d{4}\.\d{4,5}(?:v\d+)?$/i.test(value)
+    || /^[a-z-]+(?:\.[a-z-]+)?\/\d{7}(?:v\d+)?$/i.test(value);
+}
+
+function normalizeSourceUrlFallbackId(value?: string): string | undefined {
+  if (!value || !isHttpUrl(value)) {
+    return undefined;
+  }
+  try {
+    const parsed = new URL(value.trim());
+    parsed.hash = '';
+    const host = parsed.hostname.toLowerCase();
+    const port = parsed.port ? `:${parsed.port}` : '';
+    const pathname = parsed.pathname.replace(/\/+$/, '') || '/';
+    return `url:${parsed.protocol.toLowerCase()}//${host}${port}${pathname}${parsed.search}`;
+  } catch {
+    return `url:${value.trim().toLowerCase()}`;
+  }
 }
 
 function parseTagTokens(value: string): string[] {
@@ -129,8 +153,18 @@ function normalizeImportItem(
   })();
 
   const doi = normalizeDoi(toText(raw.doi));
-  const arxivId = normalizeArxivId(toText(raw.arxiv_id) ?? toText(raw.arxivId) ?? toText(raw.eprint));
+  const archivePrefix = (toText(raw.archiveprefix) ?? toText(raw.eprinttype) ?? '').toLowerCase();
+  const explicitArxivCandidate = toText(raw.arxiv_id) ?? toText(raw.arxivId);
+  const rawEprintCandidate =
+    !explicitArxivCandidate && (archivePrefix === '' || archivePrefix === 'arxiv')
+      ? toText(raw.eprint)
+      : undefined;
+  const normalizedEprint = rawEprintCandidate ? normalizeArxivId(rawEprintCandidate) : undefined;
+  const arxivId =
+    normalizeArxivId(explicitArxivCandidate)
+    ?? (normalizedEprint && isValidArxivIdentifier(normalizedEprint) ? normalizedEprint : undefined);
   const sourceUrl = toText(raw.source_url) ?? toText(raw.url) ?? undefined;
+  const sourceUrlFallbackId = normalizeSourceUrlFallbackId(sourceUrl);
   const abstractText = toText(raw.abstract) ?? toText(raw.abstractText);
   const tags = (() => {
     if (Array.isArray(raw.tags)) {
@@ -140,9 +174,12 @@ function normalizeImportItem(
   })();
 
   const rawExternalId = toText(raw.external_id);
+  // R41-P2-2 & R42-P2-2: Prefer canonical DOI / arXiv ID / normalized URL locator ahead of
+  // file-local citation keys or file row positions so unrelated imports never collide on
+  // (provider, sourceItemId) and steal an earlier paper's source row.
   const resolvedExternalId = options?.preferCanonicalIdentifierOverExternalId
-    ? (doi ?? arxivId ?? (rawExternalId ? `manual-bib-${rawExternalId}` : fallbackExternalId))
-    : (rawExternalId ?? doi ?? arxivId ?? fallbackExternalId);
+    ? (doi ?? arxivId ?? sourceUrlFallbackId ?? (rawExternalId ? `manual-bib-${rawExternalId}` : fallbackExternalId))
+    : (rawExternalId ?? doi ?? arxivId ?? sourceUrlFallbackId ?? fallbackExternalId);
 
   return {
     provider: 'manual',
@@ -216,7 +253,9 @@ function parseManualBibText(text: string): ManualImportPayload[] {
           authors: fields.author,
           year: fields.year,
           doi: fields.doi,
-          arxiv_id: fields.eprint,
+          eprint: fields.eprint,
+          archiveprefix: fields.archiveprefix,
+          eprinttype: fields.eprinttype,
           url: fields.url,
           abstract: fields.abstract,
           keywords: fields.keywords,
@@ -228,6 +267,12 @@ function parseManualBibText(text: string): ManualImportPayload[] {
 }
 
 function toDraftRow(item: ManualImportPayload, index: number): ManualDraftRow {
+  const cleanedAuthors = (item.authors ?? [])
+    .map((author) => author.trim())
+    .filter((author) => author.length > 0);
+  // R42-P2-5: Preserve parsed author arrays (e.g., RIS "Doe, Jane") verbatim until edited and
+  // join comma-containing names with "; " so validation & dedup never split a single author.
+  const hasCommaAuthor = cleanedAuthors.some((author) => /[,，]/.test(author));
   return {
     id: `manual-row-${Date.now()}-${index + 1}-${Math.random().toString(36).slice(2, 8)}`,
     include: true,
@@ -235,7 +280,9 @@ function toDraftRow(item: ManualImportPayload, index: number): ManualDraftRow {
     external_id: item.external_id,
     title: item.title,
     abstract: item.abstract ?? '',
-    authors_text: (item.authors ?? []).join(', '),
+    authors_text: cleanedAuthors.join(hasCommaAuthor ? '; ' : ', '),
+    preserved_authors: cleanedAuthors.length > 0 ? cleanedAuthors : undefined,
+    authors_use_semicolon: hasCommaAuthor,
     year_text: typeof item.year === 'number' ? String(item.year) : '',
     doi: item.doi ?? '',
     arxiv_id: item.arxiv_id ?? '',
@@ -253,13 +300,14 @@ export function convertParsedImportItemsToDraftRows(
   format?: 'bibtex' | 'ris' | 'json' | 'csv',
 ): ManualDraftRow[] {
   const isBibtex = format === 'bibtex';
+  const formatPrefix = format ?? 'import';
   const normalized = items
     .map((item) => asRecord(item))
     .filter((item): item is Record<string, unknown> => item !== null)
     .map((item, index) =>
       normalizeImportItem(
         item,
-        isBibtex ? `manual-bib-${index + 1}` : `manual-json-${index + 1}`,
+        `manual-${formatPrefix}-${index + 1}`,
         { preferCanonicalIdentifierOverExternalId: isBibtex },
       ),
     )
@@ -285,7 +333,10 @@ export function parseManualUploadToDraftRows(fileName: string, text: string): Ma
 export function validateManualDraftRow(row: ManualDraftRow): ManualRowValidation {
   const errors: string[] = [];
   const title = row.title.trim();
-  const authors = parseAuthorsText(row.authors_text);
+  const authors =
+    row.preserved_authors && row.preserved_authors.length > 0
+      ? row.preserved_authors.map((author) => author.trim()).filter((author) => author.length > 0)
+      : parseAuthorsText(row.authors_text, Boolean(row.authors_use_semicolon));
 
   const yearText = row.year_text.trim();
   const parsedYear = Number.parseInt(yearText, 10);
@@ -337,7 +388,12 @@ export function validateManualDraftRow(row: ManualDraftRow): ManualRowValidation
   const normalized = isValid
     ? {
       provider: row.provider,
-      external_id: row.external_id.trim() || doi || arxivId || row.id,
+      external_id:
+        row.external_id.trim()
+        || doi
+        || arxivId
+        || normalizeSourceUrlFallbackId(sourceUrl)
+        || row.id,
       title,
       ...(row.abstract.trim() ? { abstract: row.abstract.trim() } : {}),
       authors,

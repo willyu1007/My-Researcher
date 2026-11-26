@@ -464,12 +464,39 @@ export class PaperWorkspaceBrokerService {
         (msg) => msg.role === 'assistant' && msg.operator_run_id === existingRun.id,
       );
       const existingThread = await this.deps.workspaceRepo.findThreadById(threadId);
+      const isValidAutonomyMode = (value: unknown): value is PaperWorkspaceAutonomyMode =>
+        value === 'stop_at_human_gates'
+        || value === 'confirm_each_step'
+        || value === 'discuss_only'
+        || value === 'auto_safe';
+      let replayedAutonomyMode: PaperWorkspaceAutonomyMode | null = isValidAutonomyMode(
+        matchedUserMsg.bound_action_ref?.autonomy_mode,
+      )
+        ? matchedUserMsg.bound_action_ref.autonomy_mode
+        : null;
+      if (!replayedAutonomyMode && typeof this.deps.workspaceRepo.listThreadEventsAfter === 'function') {
+        const events = await this.deps.workspaceRepo.listThreadEventsAfter(threadId, 0);
+        const committedEvent = events.find(
+          (ev) =>
+            ev.event_type === 'user_message_committed'
+            && ev.operator_run_id === existingRun.id,
+        );
+        if (isValidAutonomyMode(committedEvent?.payload?.autonomy_mode)) {
+          replayedAutonomyMode = committedEvent.payload.autonomy_mode;
+        }
+      }
+      if (!replayedAutonomyMode) {
+        replayedAutonomyMode =
+          existingRun.origin_channel === 'browser_fallback'
+            ? 'discuss_only'
+            : (existingThread?.autonomy_mode ?? 'discuss_only');
+      }
       return {
         run: existingRun,
         user_message_id: matchedUserMsg.id,
         assistant_message_id: existingAssistantMsg?.id ?? null,
         pending_proposal_id: existingRun.pending_proposal_id ?? null,
-        clamped_autonomy_mode: existingThread?.autonomy_mode ?? 'discuss_only',
+        clamped_autonomy_mode: replayedAutonomyMode,
       };
     };
 
@@ -643,6 +670,13 @@ export class PaperWorkspaceBrokerService {
               implementation_project_id: workspace.implementation_project_id,
             };
 
+      // R42-P2-3: Recheck abort immediately after the async lineage lookup and before creating the
+      // operator run or committing user_message_committed so Stop landing during lineage resolution
+      // leaves zero persisted run/message.
+      if (abortController.signal.aborted) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Operator turn was interrupted before admission.');
+      }
+
       const run = await this.deps.workspaceRepo.createOperatorRun({
         id: runId,
         workspace_id: workspaceId,
@@ -658,6 +692,10 @@ export class PaperWorkspaceBrokerService {
         now,
       });
       runCreated = true;
+
+      if (abortController.signal.aborted) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Operator turn was interrupted before message commit.');
+      }
 
       await this.emitAndPersistEvent({
         thread_id: threadId,
@@ -676,9 +714,10 @@ export class PaperWorkspaceBrokerService {
             operator_run_id: runId,
             role: 'user',
             content_markdown: content,
-            ...(clientSubmissionId
-              ? { bound_action_ref: { client_submission_id: clientSubmissionId } }
-              : {}),
+            bound_action_ref: {
+              ...(clientSubmissionId ? { client_submission_id: clientSubmissionId } : {}),
+              autonomy_mode: effectiveMode,
+            },
           },
           thread_status: 'running',
         },
@@ -2746,17 +2785,35 @@ export class PaperWorkspaceBrokerService {
           : [];
         const yearStr = readField('year');
         const doi = readField('doi');
-        const eprint = readField('eprint');
+        // R42-P2-4: Only treat BibTeX eprint as an arXiv ID when archivePrefix/eprinttype is absent
+        // or explicitly "arXiv" AND the value matches valid modern or legacy arXiv identifier syntax.
+        const rawEprint = readField('eprint');
+        const archivePrefix = (readField('archiveprefix') ?? readField('eprinttype') ?? '')
+          .trim()
+          .toLowerCase();
+        const normalizedEprintCandidate = rawEprint
+          ?.trim()
+          .replace(/^https?:\/\/arxiv\.org\/(?:abs|pdf)\//i, '')
+          .replace(/^arxiv:\s*/i, '')
+          .replace(/\.pdf$/i, '')
+          .trim();
+        const isValidArxivId = Boolean(
+          normalizedEprintCandidate
+          && (archivePrefix === '' || archivePrefix === 'arxiv')
+          && (/^\d{4}\.\d{4,5}(?:v\d+)?$/i.test(normalizedEprintCandidate)
+            || /^[a-z-]+(?:\.[a-z-]+)?\/\d{7}(?:v\d+)?$/i.test(normalizedEprintCandidate)),
+        );
+        const arxivId = isValidArxivId ? normalizedEprintCandidate : undefined;
         const tags = parseTagsValue(readField('keywords') ?? readField('tags'));
         const url =
           readField('url')
-          ?? (doi ? `https://doi.org/${doi}` : eprint ? `https://arxiv.org/abs/${eprint}` : '');
+          ?? (doi ? `https://doi.org/${doi}` : arxivId ? `https://arxiv.org/abs/${arxivId}` : '');
         return {
           title,
           authors,
           year: parseYearValue(yearStr),
           doi,
-          arxiv_id: eprint,
+          arxiv_id: arxivId,
           external_id: citeKey || undefined,
           tags,
           source_url: url,
