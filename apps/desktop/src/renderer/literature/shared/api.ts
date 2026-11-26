@@ -3,6 +3,24 @@ import { asRecord, toText } from './normalizers';
 
 export const defaultApiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:3000').trim();
 
+export class GovernanceApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'GovernanceApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function readErrorCode(payload: unknown): string | undefined {
+  const root = asRecord(payload);
+  const error = root ? asRecord(root.error) : null;
+  return error ? toText(error.code) : undefined;
+}
+
 const messagePreviewMaxLength = 240;
 
 function looksLikeHtmlResponse(value: string): boolean {
@@ -76,7 +94,11 @@ export async function requestGovernance<T>(request: GovernanceRequest): Promise<
   if (desktopBridge) {
     const bridgeResponse = await desktopBridge(request);
     if (!bridgeResponse.ok) {
-      throw new Error(readErrorMessage(bridgeResponse.payload, bridgeResponse.status));
+      throw new GovernanceApiError(
+        readErrorMessage(bridgeResponse.payload, bridgeResponse.status),
+        bridgeResponse.status,
+        readErrorCode(bridgeResponse.payload),
+      );
     }
     return bridgeResponse.payload as T;
   }
@@ -107,7 +129,11 @@ export async function requestGovernance<T>(request: GovernanceRequest): Promise<
   const payload = await readJsonPayload(response);
 
   if (!response.ok) {
-    throw new Error(readErrorMessage(payload, response.status));
+    throw new GovernanceApiError(
+      readErrorMessage(payload, response.status),
+      response.status,
+      readErrorCode(payload),
+    );
   }
 
   return payload as T;

@@ -133,7 +133,7 @@ export function NewPaperModal({ open, onClose, onSubmit }: NewPaperModalProps) {
 export interface AdoptPaperModalProps {
   open: boolean;
   onClose: () => void;
-  onAdopted: () => Promise<void>;
+  onAdopted: (adoptedWorkspaceId?: string) => Promise<void>;
 }
 
 export function AdoptPaperModal({ open, onClose, onAdopted }: AdoptPaperModalProps) {
@@ -196,10 +196,10 @@ export function AdoptPaperModal({ open, onClose, onAdopted }: AdoptPaperModalPro
           candidates: res.candidate_waiting_workflow_run_ids,
           selectedRunId: res.candidate_waiting_workflow_run_ids[0] ?? '',
         });
-        await onAdopted();
+        await onAdopted(res.workspace.id);
         return;
       }
-      await onAdopted();
+      await onAdopted(res.workspace.id);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -219,7 +219,7 @@ export function AdoptPaperModal({ open, onClose, onAdopted }: AdoptPaperModalPro
       await paperWorkspaceApi.updateWorkspace(disambiguation.workspaceId, {
         adopted_waiting_workflow_run_id: disambiguation.selectedRunId,
       });
-      await onAdopted();
+      await onAdopted(disambiguation.workspaceId);
       setDisambiguation(null);
       onClose();
     } catch (err) {

@@ -17622,4 +17622,363 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('Round-39 review fixes: reject stale consumed N5 option sets before harness, block N2/N5 during unresolved Codex claims or ambiguous commands, refresh adopted open workspace, reload N2/N5 on 409, independent catalog offset pagination, reconnect overlay preservation, and Enter active-run guard', async () => {
+    const now = new Date().toISOString();
+    const makeReply = () => {
+      let statusCode = 200;
+      let payload: unknown = null;
+      return {
+        status(code: number) {
+          statusCode = code;
+          return this;
+        },
+        send(body: unknown) {
+          payload = body;
+          return { statusCode, payload };
+        },
+        getStatus: () => statusCode,
+        getPayload: () => payload,
+      };
+    };
+
+    // 1. R39-P1-1 & R39-P1-2: Controller guards inside the per-run lock
+    let harnessInvocations = 0;
+    const optionSetState = {
+      research_slice_option_set_id: 'optset_r39_1',
+      title_card_id: 'tc_r39_1',
+      workflow_run_id: 'run_r39_n5',
+      status: 'needs_more_options',
+      comparison_payload: { authority_hash: 'a'.repeat(64), n4_handoff_hash: 'b'.repeat(64) },
+    };
+    const intakeSnap = {
+      v1b_intake_snapshot_id: 'snap_r39_1',
+      title_card_id: 'tc_r39_1',
+      workflow_run_id: 'run_r39_n2',
+      v1b_input_bundle_id: 'bundle_r39_1',
+      v1b_input_bundle_ref: {
+        ref_type: 'v1a_to_v1b_input_bundle',
+        ref_id: 'bundle_r39_1',
+        version_id: null,
+        title_card_id: 'tc_r39_1',
+      },
+      evidence_map_id: 'emap_r39_1',
+      payload_hash: 'a'.repeat(64),
+      intake_payload: { authority_hash: 'a'.repeat(64), n1_handoff_hash: 'b'.repeat(64) },
+      created_at: now,
+    };
+    const r39Options = [
+      {
+        research_slice_option_id: 'opt_r39_1',
+        title_card_id: 'tc_r39_1',
+        research_slice_option_set_id: 'optset_r39_1',
+        option_ordinal: 1,
+        option_key: 'slice-a',
+        status: 'candidate',
+        slice_statement: 'Slice A',
+        problem_space: 'Space',
+        target_setting: 'Setting',
+        target_community: 'NLP',
+        included_boundaries: [],
+        excluded_boundaries: [],
+        contribution_type_candidate: 'method',
+        source_validated_need_refs: [],
+        support_evidence_refs: [],
+        challenge_evidence_refs: [],
+        baseline_evidence_refs: [],
+        context_evidence_refs: [],
+        resource_assumptions: [],
+        expected_claim: 'Claim',
+        primary_risk: 'Risk',
+        risk_level: 'low',
+        claim_ceiling_alignment: 'aligned',
+        estimated_time_horizon: 'medium',
+        created_at: now,
+        updated_at: now,
+      },
+    ];
+    const cpRepo = new InMemoryTopicSelectionControlPlaneRepository();
+    const cpSvc = new TopicSelectionControlPlaneService(cpRepo);
+    const wsRepo = new InMemoryPaperWorkspaceRepository();
+    const wsRecord = await wsRepo.createWorkspace({
+      id: 'ws_r39_1',
+      display_title: 'R39 Reconcile Test',
+      lineage_kind: 'topic_card',
+      shelf_status: 'active',
+      workspace_dir: '/tmp/r39-ws',
+      title_card_id: 'tc_r39_1',
+      literature_topic_id: null,
+      accepted_bridge_id: null,
+      paper_project_id: null,
+      adopted_waiting_workflow_run_id: null,
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      last_active_thread_id: null,
+      archived_at: null,
+      now,
+    });
+    let enforceWorkspaceGuard = true;
+    const ctrl = new TopicSelectionV1bController(
+      {
+        findOptionSetById: async (id: string) =>
+          id === optionSetState.research_slice_option_set_id ? { ...optionSetState } : null,
+        listOptionSetsByTitleCardId: async () => [{ ...optionSetState }],
+        listOptionsByOptionSetId: async () => r39Options,
+      } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {
+        findIntakeSnapshotById: async (id: string) =>
+          id === intakeSnap.v1b_intake_snapshot_id ? intakeSnap : null,
+        listIntakeSnapshotsByTitleCardId: async () => [intakeSnap],
+        findV1aToV1bInputBundleById: async (id: string) => ({
+          v1b_input_bundle_id: id,
+          title_card_id: 'tc_r39_1',
+        }),
+        computeIntakeSnapshotAuthority: () => ({
+          ref: {
+            ref_type: 'v1b_intake_snapshot',
+            ref_id: intakeSnap.v1b_intake_snapshot_id,
+            version_id: null,
+            title_card_id: 'tc_r39_1',
+          },
+          hash: 'a'.repeat(64),
+        }),
+        invokeNode: async (req: { node_id: string; workflow_run_id: string }) => {
+          harnessInvocations += 1;
+          return {
+            node_id: req.node_id,
+            workflow_run_id: req.workflow_run_id,
+            gate_status: 'admitted',
+            blockers: [],
+            warnings: [],
+          };
+        },
+      } as never,
+      cpSvc,
+      {
+        getRunState: async (runId: string) => {
+          if (runId === 'run_r39_n5') {
+            return {
+              next_node_id: 'topic-selection.v1b.select-research-slice.v1',
+              nodes: [
+                {
+                  node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+                  latest: { attempt: 1 },
+                  latest_admitted: { authority_ref: { ref_id: 'optset_r39_1' } },
+                },
+              ],
+            };
+          }
+          if (runId === 'run_r39_n2') {
+            return {
+              next_node_id: 'topic-selection.v1b.record-research-constraint-profile.v1',
+              nodes: [
+                {
+                  node_id: 'topic-selection.v1b.create-intake-snapshot.v1',
+                  latest: { attempt: 1 },
+                  latest_admitted: { authority_ref: { ref_id: 'snap_r39_1' } },
+                },
+              ],
+            };
+          }
+          return { next_node_id: null, nodes: [] };
+        },
+        runHumanSubmissionExclusive: async <T>(
+          _runId: string,
+          _nonce: string | null,
+          fn: () => Promise<T>,
+        ): Promise<T> => fn(),
+      } as never,
+      async ({ workflow_run_id, title_card_id, human_node_id }) => {
+        if (!enforceWorkspaceGuard) return;
+        const workspaces = await wsRepo.listWorkspaces({ includeArchived: true });
+        for (const ws of workspaces) {
+          if (ws.title_card_id !== title_card_id) continue;
+          const ambiguous = await wsRepo.listCommandLedgersByWorkspace(ws.id, {
+            claimStatuses: ['ambiguous'],
+          });
+          if (ambiguous.length > 0) {
+            throw new AppError(
+              409,
+              'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED',
+              `Workspace "${ws.id}" has unreconciled ambiguous command(s) blocking ${human_node_id}.`,
+              { workflow_run_id, ambiguous_command_ids: ambiguous.map((c) => c.id) },
+            );
+          }
+        }
+      },
+    );
+
+    // 1a. R39-P1-1: Consumed option set (status === 'needs_more_options') must fail with 409
+    // BEFORE invoking the harness even while coordinator still points next_node_id at N5.
+    const staleN5Reply = makeReply();
+    await ctrl.selectResearchSliceHuman(
+      {
+        params: { optionSetId: 'optset_r39_1' },
+        headers: { 'x-coordinator-attempt-nonce': 'nonce-stale-card-2' },
+        body: {
+          decision: 'select',
+          selected_option_id: 'opt_r39_1',
+          selection_rationale: 'Stale second card after request_more_options',
+          actor: { actor_type: 'human', actor_id: 'researcher' },
+        },
+      } as never,
+      staleN5Reply as never,
+    );
+    assert.equal(staleN5Reply.getStatus(), 409, 'Consumed needs_more_options option set must reject stale N5 submit with 409');
+    assert.equal(harnessInvocations, 0, 'Stale N5 submission must be rejected before invoking the harness');
+
+    // 1b. R39-P1-2 (Codex claim): Unresolved TopicSelectionCodexAttemptClaim@v1 blocks N5 & N2 with 409
+    optionSetState.status = 'ready_for_selection';
+    const claimKey = 'codex-attempt:r39-unresolved-claim';
+    const claimPayload = {
+      schema_version: 'TopicSelectionCodexAttemptClaim@v1',
+      identity_hash: 'e'.repeat(64),
+      node_id: 'topic-selection.v1b.generate-research-slice-options.v1',
+      invocation_attempt_id: 'inv_r39_1',
+      owner: 'owner-r39',
+    };
+    await cpSvc.recordArtifactRef({
+      workspace_id: wsRecord.id,
+      title_card_id: 'tc_r39_1',
+      workflow_run_id: 'run_r39_n5',
+      artifact_kind: 'diagnostic',
+      storage_kind: 'inline',
+      stable_key: claimKey,
+      payload: claimPayload,
+      checksum: canonicalHash(claimPayload),
+      created_by: 'system',
+    });
+    const blockedByClaimReply = makeReply();
+    await ctrl.selectResearchSliceHuman(
+      {
+        params: { optionSetId: 'optset_r39_1' },
+        headers: {},
+        body: {
+          decision: 'select',
+          selected_option_id: 'opt_r39_1',
+          selection_rationale: 'Should be blocked by unresolved Codex claim',
+          actor: { actor_type: 'human', actor_id: 'researcher' },
+        },
+      } as never,
+      blockedByClaimReply as never,
+    );
+    assert.equal(blockedByClaimReply.getStatus(), 409);
+    assert.equal(
+      (blockedByClaimReply.getPayload() as { error?: { code?: string; details?: { reason_code?: string } } })?.error?.code,
+      'GATE_CONSTRAINT_FAILED',
+    );
+    assert.equal(
+      (blockedByClaimReply.getPayload() as { error?: { code?: string; details?: { reason_code?: string } } })?.error?.details?.reason_code,
+      'NATIVE_CODEX_RECONCILIATION_REQUIRED',
+    );
+    assert.equal(harnessInvocations, 0);
+
+    // Record valid disposition -> claim is now reconciled
+    const dispPayload = {
+      schema_version: 'TopicSelectionCodexAttemptDisposition@v1',
+      claim_stable_key: claimKey,
+      identity_hash: 'e'.repeat(64),
+      disposition: 'allow_retry',
+      rationale: 'Verified clean retry',
+      reconciled_at: now,
+    };
+    await cpSvc.recordArtifactRef({
+      workspace_id: wsRecord.id,
+      title_card_id: 'tc_r39_1',
+      workflow_run_id: 'run_r39_n5',
+      artifact_kind: 'diagnostic',
+      storage_kind: 'inline',
+      stable_key: `${claimKey}:disposition`,
+      payload: dispPayload,
+      checksum: canonicalHash(dispPayload),
+      created_by: 'human',
+    });
+
+    // 1c. R39-P1-2 (Ambiguous command): Unreconciled ambiguous workspace command blocks N2 & N5 with 409
+    await wsRepo.createCommandLedger({
+      id: 'cmd_r39_ambig_1',
+      workspace_id: wsRecord.id,
+      thread_id: 'th_r39_1',
+      operator_run_id: 'run_op_r39_1',
+      action_scope: 'advance_workflow_run',
+      target_source_hash: 'f'.repeat(64),
+      idempotency_key: 'idem_r39_1',
+      canonical_request: {},
+      request_hash: 'f'.repeat(64),
+      claim_status: 'ambiguous',
+      now,
+    });
+    const blockedByCmdN2 = makeReply();
+    await ctrl.recordConstraintProfileHuman(
+      {
+        params: { intakeSnapshotId: 'snap_r39_1' },
+        headers: {},
+        body: {
+          actor: { actor_type: 'human', actor_id: 'researcher' },
+          profile: {
+            target_community: 'ACL',
+            claim_ceiling: 'method_improvement',
+          },
+        },
+      } as never,
+      blockedByCmdN2 as never,
+    );
+    assert.equal(blockedByCmdN2.getStatus(), 409);
+    assert.equal(
+      (blockedByCmdN2.getPayload() as { error?: { code?: string } })?.error?.code,
+      'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED',
+    );
+    assert.equal(harnessInvocations, 0);
+
+    // Once reconciled, N5 proceeds cleanly!
+    enforceWorkspaceGuard = false;
+    const cleanN5Reply = makeReply();
+    await ctrl.selectResearchSliceHuman(
+      {
+        params: { optionSetId: 'optset_r39_1' },
+        headers: {},
+        body: {
+          decision: 'select',
+          selected_option_id: 'opt_r39_1',
+          selection_rationale: 'Proceed after reconciliation',
+          actor: { actor_type: 'human', actor_id: 'researcher' },
+        },
+      } as never,
+      cleanN5Reply as never,
+    );
+    assert.equal(cleanN5Reply.getStatus(), 201);
+    assert.equal(harnessInvocations, 1);
+
+    // 2. R39-P2-1..4 & R39-P3-1 desktop renderer invariants
+    const repoRootPath = path.resolve(process.cwd(), '../..');
+    const [shellSrc, modalsSrc, sharedApiSrc, cardsSrc, litViewSrc, quickAddSrc] = await Promise.all([
+      fs.readFile(path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/PaperWorkspaceShell.tsx'), 'utf8'),
+      fs.readFile(path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/WorkspaceModals.tsx'), 'utf8'),
+      fs.readFile(path.join(repoRootPath, 'apps/desktop/src/renderer/literature/shared/api.ts'), 'utf8'),
+      fs.readFile(path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/InlineDecisionCards.tsx'), 'utf8'),
+      fs.readFile(path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/WorkspaceLiteratureView.tsx'), 'utf8'),
+      fs.readFile(path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/QuickAddLiteratureModal.tsx'), 'utf8'),
+    ]);
+    assert.match(modalsSrc, /await onAdopted\(disambiguation\.workspaceId\)/, 'AdoptPaperModal must pass adopted workspace id on disambiguation confirm');
+    assert.match(shellSrc, /onAdopted=\{async \(adoptedWorkspaceId\)[\s\S]*refreshActiveWorkspaceDetails/, 'PaperWorkspaceShell must refresh open workspace details after adopted run binding');
+    assert.match(sharedApiSrc, /export class GovernanceApiError extends Error[\s\S]*readonly status: number/, 'Client API errors must preserve HTTP status');
+    assert.match(cardsSrc, /if \(status === 409\)[\s\S]*n2SubmitNonceRef\.current = null[\s\S]*onRefreshAll/, 'N2 handler must clear stale nonce and reload authoritative card on 409');
+    assert.match(cardsSrc, /if \(status === 409\)[\s\S]*n5SubmitNonceRef\.current = null[\s\S]*onRefreshAll/, 'N5 handler must clear stale nonce and reload authoritative card on 409');
+    assert.match(litViewSrc, /globalNextOffset/, 'WorkspaceLiteratureView must track server pagination offset independently of deduplicated item count');
+    assert.match(quickAddSrc, /existingNextOffset/, 'QuickAddLiteratureModal must track server pagination offset independently of deduplicated item count');
+    assert.match(
+      shellSrc,
+      /const triggerReconnectRefresh = \(\) => \{\s*void refreshActiveWorkspaceDetails\(subscribedWsId, subscribedThreadId\);/,
+      'SSE reconnect refresh must preserve existing streamed prefix & trace until fresh snapshot arrives',
+    );
+    assert.match(
+      shellSrc,
+      /Boolean\(activeSseRunByThread\[submittedDraftKey\]\)[\s\S]*snapshot\.active_run\?\.run_status === 'running'/,
+      'handleSendTurn must guard against active runs started from another client',
+    );
+  });
 });

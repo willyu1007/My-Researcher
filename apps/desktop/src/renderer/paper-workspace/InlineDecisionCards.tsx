@@ -44,7 +44,11 @@ import type {
   TopicSelectionPromotionGateLoopbackTarget,
   TopicSelectionPromotionGateRequiredAction,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-v1c-promotion-gate-contracts';
-import { isDesktopClientAvailable, paperWorkspaceApi } from './paper-workspace-api';
+import {
+  GovernanceApiError,
+  isDesktopClientAvailable,
+  paperWorkspaceApi,
+} from './paper-workspace-api';
 
 const HUMAN_ACTOR = { actor_type: 'human' as const, actor_id: 'desktop_researcher' };
 
@@ -1213,7 +1217,20 @@ export function InlineDecisionCards({
         setError(blockedMsg);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const status =
+        err instanceof GovernanceApiError
+          ? err.status
+          : (typeof (err as { status?: unknown })?.status === 'number'
+            ? (err as { status: number }).status
+            : null);
+      // R39-P2-2: On 409 conflict (e.g. lost response retry, stale frontier, or pending
+      // reconciliation), clear the retained nonce and refresh authoritative state immediately.
+      if (status === 409) {
+        n2SubmitNonceRef.current = null;
+        await onRefreshAll().catch(() => {});
+      }
+      setError(errMsg);
     } finally {
       setBusy(false);
     }
@@ -1290,7 +1307,20 @@ export function InlineDecisionCards({
         setError(blockedMsg);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      const errMsg = err instanceof Error ? err.message : String(err);
+      const status =
+        err instanceof GovernanceApiError
+          ? err.status
+          : (typeof (err as { status?: unknown })?.status === 'number'
+            ? (err as { status: number }).status
+            : null);
+      // R39-P2-2: On 409 conflict (e.g. lost response retry, consumed option set, or pending
+      // reconciliation), clear the retained nonce and refresh authoritative state immediately.
+      if (status === 409) {
+        n5SubmitNonceRef.current = null;
+        await onRefreshAll().catch(() => {});
+      }
+      setError(errMsg);
     } finally {
       setBusy(false);
     }

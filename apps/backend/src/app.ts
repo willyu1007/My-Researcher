@@ -1724,6 +1724,38 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     topicSelectionV1bWorkflowHarnessService,
     topicSelectionControlPlaneService,
     topicSelectionV1bRunCoordinatorService,
+    // R39-P1-2: Shared reconciliation barrier preventing legacy or direct N2/N5 human writes
+    // from advancing a managed run while its workspace has unreconciled ambiguous commands.
+    async ({ workflow_run_id, title_card_id, human_node_id }) => {
+      const workspaces = await paperWorkspaceRepository.listWorkspaces({ includeArchived: true });
+      for (const ws of workspaces) {
+        if (ws.title_card_id !== title_card_id) {
+          continue;
+        }
+        if (
+          workflow_run_id
+          && ws.adopted_waiting_workflow_run_id
+          && ws.adopted_waiting_workflow_run_id !== workflow_run_id
+        ) {
+          continue;
+        }
+        const ambiguous = await paperWorkspaceRepository.listCommandLedgersByWorkspace(ws.id, {
+          claimStatuses: ['ambiguous'],
+        });
+        if (ambiguous.length > 0) {
+          throw new AppError(
+            409,
+            'WORKSPACE_AMBIGUOUS_COMMAND_BLOCKED',
+            `Workspace "${ws.id}" has ${ambiguous.length} unreconciled ambiguous command(s); reconcile them before submitting ${human_node_id}.`,
+            {
+              workspace_id: ws.id,
+              workflow_run_id,
+              ambiguous_command_ids: ambiguous.map((entry) => entry.id),
+            },
+          );
+        }
+      }
+    },
   );
   const topicSelectionV1cPromotionInputService = new TopicSelectionV1cPromotionInputService({
     repository: topicSelectionV1cPromotionInputRepository,

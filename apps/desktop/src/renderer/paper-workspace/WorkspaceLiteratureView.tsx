@@ -27,6 +27,10 @@ export function WorkspaceLiteratureView({
   );
   const [items, setItems] = useState<LiteratureOverviewItem[]>([]);
   const [globalTotalCount, setGlobalTotalCount] = useState(0);
+  // R39-P2-3: Track consumed server offset independently of deduplicated row counts so imports
+  // shifting page boundaries never cause "Load more" to request the same offset indefinitely.
+  const [globalNextOffset, setGlobalNextOffset] = useState(0);
+  const [globalExhausted, setGlobalExhausted] = useState(false);
   const [basketIds, setBasketIds] = useState<Set<string>>(new Set());
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -96,6 +100,8 @@ export function WorkspaceLiteratureView({
     setSelectedSectionId('all');
     setItems([]);
     setGlobalTotalCount(0);
+    setGlobalNextOffset(0);
+    setGlobalExhausted(false);
     setBasketIds(new Set());
     setLoadingMore(false);
     setLoading(true);
@@ -130,6 +136,8 @@ export function WorkspaceLiteratureView({
       }
       setItems(nextItems);
       setGlobalTotalCount(nextTotal);
+      setGlobalNextOffset(nextItems.length);
+      setGlobalExhausted(nextItems.length === 0 || nextItems.length >= nextTotal);
       setBasketIds(new Set((nextBasket?.items ?? []).map((entry) => entry.literature_id)));
     } catch (err) {
       if (!isStillCurrent()) {
@@ -148,10 +156,11 @@ export function WorkspaceLiteratureView({
   }, [load, refreshSignal]);
 
   const handleLoadMoreGlobal = async () => {
-    if (scope !== 'global' || loadingMore || items.length >= globalTotalCount) return;
+    if (scope !== 'global' || loadingMore || globalExhausted || globalNextOffset >= globalTotalCount) return;
     const requestGen = loadGenerationRef.current;
     const reqWorkspaceId = activeWorkspace?.id ?? null;
     const reqQuery = debouncedQuery;
+    const reqOffset = globalNextOffset;
     const isStillCurrent = () =>
       loadGenerationRef.current === requestGen
       && activeTargetRef.current.workspaceId === reqWorkspaceId
@@ -164,22 +173,27 @@ export function WorkspaceLiteratureView({
       const catalog = await paperWorkspaceApi.getLiteratureCatalog({
         q: reqQuery || undefined,
         limit: GLOBAL_CATALOG_PAGE_SIZE,
-        offset: items.length,
+        offset: reqOffset,
       });
       if (!isStillCurrent()) {
         return;
       }
+      const pageItems = catalog.items ?? [];
+      const nextOffset = reqOffset + pageItems.length;
+      const updatedTotal = catalog.total_count ?? globalTotalCount;
       setItems((prev) => {
         const seen = new Set(prev.map((item) => item.literature_id));
         const next = [...prev];
-        for (const item of catalog.items ?? []) {
+        for (const item of pageItems) {
           if (!seen.has(item.literature_id)) {
             next.push(item);
           }
         }
         return next;
       });
-      setGlobalTotalCount(catalog.total_count ?? globalTotalCount);
+      setGlobalTotalCount(updatedTotal);
+      setGlobalNextOffset(nextOffset);
+      setGlobalExhausted(pageItems.length === 0 || nextOffset >= updatedTotal);
     } catch (err) {
       if (!isStillCurrent()) {
         return;
@@ -340,7 +354,7 @@ export function WorkspaceLiteratureView({
         })
       : items;
 
-  const hasMoreGlobal = scope === 'global' && items.length < globalTotalCount;
+  const hasMoreGlobal = scope === 'global' && !globalExhausted && globalNextOffset < globalTotalCount;
 
   return (
     <div className="pw-lit-view">

@@ -685,17 +685,10 @@ export function PaperWorkspaceShell({
         'workspace_file_written',
       ];
 
+      // R39-P2-4: Preserve existing streamed text, trace steps, and active-run state across
+      // SSE reconnect until the fresh snapshot arrives so no already-received prefix is wiped
+      // when a new delta arrives while the snapshot request is in flight.
       const triggerReconnectRefresh = () => {
-        setObservedActiveRun(subscribedThreadKey, null);
-        setStreamingText('');
-        setLiveUserMessages([]);
-        setLiveTraceSteps([]);
-        setStoppingByThread((prev) => {
-          if (!prev[subscribedThreadKey]) return prev;
-          const next = { ...prev };
-          delete next[subscribedThreadKey];
-          return next;
-        });
         void refreshActiveWorkspaceDetails(subscribedWsId, subscribedThreadId);
         void refreshWorkspaceList();
       };
@@ -806,13 +799,19 @@ export function PaperWorkspaceShell({
     const targetThId = selectedThreadId;
     if (!targetWsId || !targetThId) return;
     const submittedDraftKey = `${targetWsId}:${targetThId}`;
+    // R39-P3-1: Share the exact active-run guard (including cross-client SSE-observed runs)
+    // across both keyboard Enter submission and the Send/Stop button so Enter never wipes the
+    // composer or live streaming text while another client owns the active turn.
     if (
       !text
       || sendingByThread[submittedDraftKey]
       || stoppingByThread[submittedDraftKey]
+      || Boolean(activeSseRunByThread[submittedDraftKey])
+      || Boolean(activeRunIdByThreadRef.current[submittedDraftKey])
       || !snapshot
       || snapshot.workspace.id !== targetWsId
       || snapshot.thread.id !== targetThId
+      || snapshot.active_run?.run_status === 'running'
     ) {
       return;
     }
@@ -1686,8 +1685,15 @@ export function PaperWorkspaceShell({
       <AdoptPaperModal
         open={adoptPaperOpen}
         onClose={() => setAdoptPaperOpen(false)}
-        onAdopted={async () => {
+        onAdopted={async (adoptedWorkspaceId) => {
           await refreshWorkspaceList();
+          // R39-P2-1: Refresh the currently open workspace's projection & snapshot when adopting
+          // or binding a waiting workflow run on the already-selected workspace.
+          const currentWsId = selectedWorkspaceIdRef.current;
+          const currentThId = selectedThreadIdRef.current;
+          if (currentWsId && (!adoptedWorkspaceId || currentWsId === adoptedWorkspaceId)) {
+            await refreshActiveWorkspaceDetails(currentWsId, currentThId);
+          }
         }}
       />
 

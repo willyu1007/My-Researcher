@@ -175,6 +175,9 @@ export function QuickAddLiteratureModal({
   // Existing-record PDF attachment state (D11) with server-side search & pagination
   const [existingItems, setExistingItems] = useState<LiteratureOverviewItem[]>([]);
   const [existingTotalCount, setExistingTotalCount] = useState(0);
+  // R39-P2-3: Track consumed server offset independently of deduplicated row count.
+  const [existingNextOffset, setExistingNextOffset] = useState(0);
+  const [existingExhausted, setExistingExhausted] = useState(false);
   const [loadingExisting, setLoadingExisting] = useState(false);
   const [loadingMoreExisting, setLoadingMoreExisting] = useState(false);
   const [existingSearch, setExistingSearch] = useState('');
@@ -249,8 +252,11 @@ export function QuickAddLiteratureModal({
       .then((res) => {
         if (!active || queryGen !== catalogQueryGenRef.current) return;
         const nextItems = res.items ?? [];
+        const nextTotal = res.total_count ?? nextItems.length;
         setExistingItems(nextItems);
-        setExistingTotalCount(res.total_count ?? nextItems.length);
+        setExistingTotalCount(nextTotal);
+        setExistingNextOffset(nextItems.length);
+        setExistingExhausted(nextItems.length === 0 || nextItems.length >= nextTotal);
         setUserAuthProcessingEnabled(Boolean(res.user_auth_content_processing_enabled));
         // R28-P2-3: If refreshing the catalog search invalidates the previously selected record,
         // clear any PDF and pending drop bound to that record so selecting a different record on
@@ -277,32 +283,38 @@ export function QuickAddLiteratureModal({
   if (!open) return null;
 
   const canIncludeInPaper = Boolean(activeWorkspace?.literature_topic_id);
-  const hasMoreExisting = existingItems.length < existingTotalCount;
+  const hasMoreExisting = !existingExhausted && existingNextOffset < existingTotalCount;
 
   const handleLoadMoreExisting = async () => {
     if (loadingMoreExisting || !hasMoreExisting) return;
     // R9-P3-1: Capture active query generation so late Load More responses from a superseded
     // search query are discarded rather than appended onto the new search results.
     const queryGen = catalogQueryGenRef.current;
+    const reqOffset = existingNextOffset;
     setLoadingMoreExisting(true);
     try {
       const res = await paperWorkspaceApi.getLiteratureCatalog({
         q: debouncedExistingSearch || undefined,
         limit: CATALOG_PAGE_SIZE,
-        offset: existingItems.length,
+        offset: reqOffset,
       });
       if (queryGen !== catalogQueryGenRef.current) return;
+      const pageItems = res.items ?? [];
+      const nextOffset = reqOffset + pageItems.length;
+      const updatedTotal = res.total_count ?? existingTotalCount;
       setExistingItems((prev) => {
         const seen = new Set(prev.map((item) => item.literature_id));
         const next = [...prev];
-        for (const item of res.items ?? []) {
+        for (const item of pageItems) {
           if (!seen.has(item.literature_id)) {
             next.push(item);
           }
         }
         return next;
       });
-      setExistingTotalCount(res.total_count ?? existingTotalCount);
+      setExistingTotalCount(updatedTotal);
+      setExistingNextOffset(nextOffset);
+      setExistingExhausted(pageItems.length === 0 || nextOffset >= updatedTotal);
     } catch (err) {
       if (queryGen !== catalogQueryGenRef.current) return;
       setError(err instanceof Error ? err.message : String(err));

@@ -66,7 +66,9 @@ import type {
   TitleCardEvidenceBasketDTO,
   TitleCardListResponse,
 } from '@paper-engineering-assistant/shared/research-lifecycle/title-card-management-contracts';
-import { requestGovernance } from '../literature/shared/api';
+import { GovernanceApiError, requestGovernance } from '../literature/shared/api';
+
+export { GovernanceApiError };
 
 export function isDesktopClientAvailable(): boolean {
   return typeof window !== 'undefined' && Boolean(window.desktopApi);
@@ -77,11 +79,16 @@ async function requestPrivileged<T>(path: string, body?: unknown): Promise<T> {
   if (privBridge) {
     const res = await privBridge({ method: 'POST', path, body: body ?? {} });
     if (!res.ok) {
-      const msg =
+      const errObj =
         res.payload && typeof res.payload === 'object' && 'error' in res.payload
-          ? String((res.payload as { error?: { message?: string } }).error?.message ?? `HTTP ${res.status}`)
-          : `Request failed with HTTP ${res.status}`;
-      throw new Error(msg);
+          ? (res.payload as { error?: { code?: string; message?: string } }).error
+          : undefined;
+      const msg = errObj?.message ? String(errObj.message) : `Request failed with HTTP ${res.status}`;
+      throw new GovernanceApiError(
+        msg,
+        res.status,
+        typeof errObj?.code === 'string' ? errObj.code : undefined,
+      );
     }
     return res.payload as T;
   }
