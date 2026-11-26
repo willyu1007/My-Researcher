@@ -20,7 +20,26 @@ type StageExecutionResult = {
     registrationSeq: string | null;
     checksum: string;
   };
+  stageStateAlreadyCommitted?: boolean;
 };
+
+const FULLTEXT_INTEGRITY_SHORT_CIRCUIT_CODES = new Set<string>([
+  'FULLTEXT_SOURCE_SUPERSEDED',
+  'FULLTEXT_SOURCE_CHECKSUM_MISMATCH',
+  'N7_PROTECTED_PATH_ACCESS_DENIED',
+  'FULLTEXT_SOURCE_MISSING',
+  'FULLTEXT_EMPTY',
+  'LEGACY_SOURCE_ORDER_UNVERIFIED',
+  'RIGHTS_RESTRICTED',
+  'USER_AUTH_DISABLED',
+]);
+
+const FULLTEXT_DEPENDENT_STAGES = new Set<LiteraturePipelineStageCode>([
+  'KEY_CONTENT_READY',
+  'CHUNKED',
+  'EMBEDDED',
+  'INDEXED',
+]);
 
 export type EmbeddingDispatchGuard = {
   expectedChunkChecksum: string | null;
@@ -194,8 +213,38 @@ export class PipelineOrchestrator {
 
     const terminalStatuses: LiteraturePipelineStageStatus[] = [];
     let firstFailure: { code: string | null; message: string | null } | null = null;
+    let fulltextIntegrityBlock: {
+      stageCode: LiteraturePipelineStageCode;
+      errorCode: string | null;
+    } | null = null;
 
     for (const stageCode of running.requestedStages) {
+      if (fulltextIntegrityBlock && FULLTEXT_DEPENDENT_STAGES.has(stageCode)) {
+        // R36-P2-1: Short-circuit downstream stages dependent on FULLTEXT_PREPROCESSED after any
+        // source integrity/superseded/N7 blocker, recording SKIPPED steps without modifying shared
+        // stage rows or diluting zero-success FAILED runs into PARTIAL.
+        const skippedAt = new Date().toISOString();
+        await this.repository.createPipelineRunStep({
+          id: crypto.randomUUID(),
+          runId: running.id,
+          stageCode,
+          status: 'SKIPPED',
+          inputRef: {
+            literature_id: running.literatureId,
+            run_id: running.id,
+            stage_code: stageCode,
+            dependency_skipped: true,
+            blocked_by_stage: fulltextIntegrityBlock.stageCode,
+          },
+          outputRef: {},
+          errorCode: fulltextIntegrityBlock.errorCode,
+          errorMessage: `Skipped ${stageCode} because ${fulltextIntegrityBlock.stageCode} failed integrity validation (${fulltextIntegrityBlock.errorCode ?? 'BLOCKED'}).`,
+          startedAt: skippedAt,
+          finishedAt: skippedAt,
+        });
+        continue;
+      }
+
       const stageQueuedAt = new Date().toISOString();
       await this.repository.upsertPipelineStageState({
         id: crypto.randomUUID(),
@@ -261,23 +310,24 @@ export class PipelineOrchestrator {
       }
 
       const stageFinishedAt = new Date().toISOString();
-      // R13-P2-1: Commit FULLTEXT_PREPROCESSED stage state under the same per-literature lock as
-      // PDF registration so a late replacement PDF prevents a stale SUCCEEDED commit and stops
-      // dependent stages in this run from consuming the superseded PDF.
-      const stageWrite = await this.repository.upsertPipelineStageState(
-        {
-          id: crypto.randomUUID(),
-          literatureId: running.literatureId,
-          stageCode,
-          status: result.status,
-          lastRunId: running.id,
-          detail: result.detail ?? {},
-          updatedAt: stageFinishedAt,
-        },
-        result.expectedContentAssetGeneration
-          ? { expectedContentAssetGeneration: result.expectedContentAssetGeneration }
-          : undefined,
-      );
+      // R13-P2-1 & R36-P1-2: Commit stage state under the per-literature lock unless already
+      // atomically committed inside upsertFulltextExtractionBundle's single repository transaction.
+      const stageWrite = result.stageStateAlreadyCommitted
+        ? { rejectedStaleGeneration: false }
+        : await this.repository.upsertPipelineStageState(
+            {
+              id: crypto.randomUUID(),
+              literatureId: running.literatureId,
+              stageCode,
+              status: result.status,
+              lastRunId: running.id,
+              detail: result.detail ?? {},
+              updatedAt: stageFinishedAt,
+            },
+            result.expectedContentAssetGeneration
+              ? { expectedContentAssetGeneration: result.expectedContentAssetGeneration }
+              : undefined,
+          );
 
       const effectiveStatus = stageWrite.rejectedStaleGeneration ? 'BLOCKED' : result.status;
       const effectiveErrorCode = stageWrite.rejectedStaleGeneration
@@ -303,9 +353,19 @@ export class PipelineOrchestrator {
           message: effectiveErrorMessage ?? `Stage ${stageCode} failed.`,
         };
       }
-      if (stageWrite.rejectedStaleGeneration) {
-        // Stop dependent stages immediately rather than consuming the superseded fulltext.
-        break;
+      if (
+        stageWrite.rejectedStaleGeneration
+        || (
+          stageCode === 'FULLTEXT_PREPROCESSED'
+          && (effectiveStatus === 'BLOCKED' || effectiveStatus === 'FAILED')
+          && effectiveErrorCode !== null
+          && FULLTEXT_INTEGRITY_SHORT_CIRCUIT_CODES.has(effectiveErrorCode)
+        )
+      ) {
+        fulltextIntegrityBlock = {
+          stageCode,
+          errorCode: effectiveErrorCode,
+        };
       }
     }
 

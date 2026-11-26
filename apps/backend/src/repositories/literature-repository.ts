@@ -589,6 +589,9 @@ export type UpsertPipelineStageStateOptions = {
 
 export type UpsertFulltextExtractionBundleOptions = {
   expectedGeneration?: LiteratureContentAssetExpectedGeneration;
+  markSourceAssetReadyAt?: string;
+  preprocessedArtifact?: LiteraturePipelineArtifactRecord;
+  stageState?: LiteraturePipelineStageStateRecord;
 };
 
 export type LiteratureFulltextExtractionBundle = {

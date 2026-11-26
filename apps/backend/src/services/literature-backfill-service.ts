@@ -1915,12 +1915,60 @@ export class LiteratureBackfillService {
           continue;
         }
       }
+      // R36-P2-3: If the linked run already reached a non-SUCCESS terminal state with a provably
+      // unsent pre-dispatch blocker (e.g., EMBEDDING_PROVIDER_MISSING or PROVIDER_CALL_BUDGET_EXCEEDED)
+      // before the backend stopped, refund its reserved calls atomically before clearing pipelineRunId.
+      // Ambiguous outcomes (interrupted mid-flight runs or provider dispatch errors) keep their charge.
+      let settledRecoveryConsumed: number | undefined;
+      if (
+        linkedRun
+        && linkedRun.status !== 'SUCCESS'
+        && TERMINAL_RUN_STATUSES.has(linkedRun.status)
+        && item.checkpoint?.content_processing_run_id === linkedRun.id
+      ) {
+        const reservedForRun = this.readNumber(item.checkpoint?.reserved_provider_calls);
+        if (reservedForRun > 0) {
+          const failure = await this.resolveRunFailure(linkedRun);
+          const failedStage =
+            item.requestedStages[item.nextStageIndex]
+            ?? linkedRun.requestedStages[linkedRun.requestedStages.length - 1]
+            ?? 'EMBEDDED';
+          const provablyUnsent =
+            failure.errorCode === 'PROVIDER_CALL_BUDGET_EXCEEDED'
+            || (await this.isProvablyUnsentProviderFailure(linkedRun, failedStage, failure.errorCode));
+          if (provablyUnsent) {
+            await this.withJobBudgetLock(jobId, async () => {
+              settledRecoveryConsumed = Math.max(
+                0,
+                this.readNumber(item.checkpoint?.consumed_provider_calls) - reservedForRun,
+              );
+              await this.repository.updateContentProcessingBatchItem(item.id, {
+                status: 'QUEUED',
+                pipelineRunId: null,
+                checkpoint: {
+                  ...item.checkpoint,
+                  consumed_provider_calls: settledRecoveryConsumed,
+                  reserved_provider_calls: 0,
+                  reserved_embedding_calls: 0,
+                  reserved_key_content_calls: 0,
+                  resumed_after_interruption_at: now,
+                },
+                updatedAt: now,
+              });
+            });
+            continue;
+          }
+        }
+      }
       await this.closeInterruptedPipelineRun(item);
       await this.repository.updateContentProcessingBatchItem(item.id, {
         status: 'QUEUED',
         pipelineRunId: null,
         checkpoint: {
           ...item.checkpoint,
+          reserved_provider_calls: 0,
+          reserved_embedding_calls: 0,
+          reserved_key_content_calls: 0,
           resumed_after_interruption_at: now,
         },
         updatedAt: now,

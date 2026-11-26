@@ -1369,6 +1369,7 @@ export class LiteratureFlowService {
               : undefined,
             rightsCheck: (recordRights, assetRights) =>
               this.checkDeepStageRights(recordRights, assetRights),
+            stageRunId: context.runId,
           });
       if (!preprocessed.ready) {
         return this.blockedResult(
@@ -1378,20 +1379,22 @@ export class LiteratureFlowService {
           preprocessed.diagnostics,
         );
       }
-      const liveAfter = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(context.literatureId);
-      if (
-        !liveAfter.ok
-        || preprocessed.sourceAssetId !== liveAfter.asset.id
-        || (liveBefore.ok
-          && (liveBefore.asset.id !== liveAfter.asset.id
-            || (liveBefore.asset.registrationSeq ?? null) !== (liveAfter.asset.registrationSeq ?? null)
-            || (liveBefore.asset.checksum ?? null) !== (liveAfter.asset.checksum ?? null)))
-      ) {
-        return this.blockedResult(
-          context.stageCode,
-          'FULLTEXT_SOURCE_SUPERSEDED',
-          'A newer raw fulltext asset was registered during preprocessing; rerun FULLTEXT_PREPROCESSED for the active PDF.',
-        );
+      if (!preprocessed.stageStateCommitted) {
+        const liveAfter = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(context.literatureId);
+        if (
+          !liveAfter.ok
+          || preprocessed.sourceAssetId !== liveAfter.asset.id
+          || (liveBefore.ok
+            && (liveBefore.asset.id !== liveAfter.asset.id
+              || (liveBefore.asset.registrationSeq ?? null) !== (liveAfter.asset.registrationSeq ?? null)
+              || (liveBefore.asset.checksum ?? null) !== (liveAfter.asset.checksum ?? null)))
+        ) {
+          return this.blockedResult(
+            context.stageCode,
+            'FULLTEXT_SOURCE_SUPERSEDED',
+            'A newer raw fulltext asset was registered during preprocessing; rerun FULLTEXT_PREPROCESSED for the active PDF.',
+          );
+        }
       }
       // R21-P1-1: Deterministically refresh LiteratureAbstractProfile & inputFingerprint against
       // the newly parsed fulltext (preserving Priority 1 collection_metadata untouched while
@@ -1402,11 +1405,17 @@ export class LiteratureFlowService {
       await this.refreshPipelineState(context.literatureId);
       return {
         status: 'SUCCEEDED',
-        expectedContentAssetGeneration: {
-          assetId: liveAfter.asset.id,
-          registrationSeq: liveAfter.asset.registrationSeq ?? null,
-          checksum: liveAfter.asset.checksum,
-        },
+        ...(preprocessed.stageStateCommitted
+          ? { stageStateAlreadyCommitted: true }
+          : liveBefore.ok
+            ? {
+                expectedContentAssetGeneration: {
+                  assetId: liveBefore.asset.id,
+                  registrationSeq: liveBefore.asset.registrationSeq ?? null,
+                  checksum: liveBefore.asset.checksum,
+                },
+              }
+            : {}),
         detail: {
           stage_code: context.stageCode,
           artifact_type: preprocessed.artifactType,

@@ -583,6 +583,7 @@ export function QuickAddLiteratureModal({
 
   const handleSourceUrlChange = (nextValue: string) => {
     invalidatePendingIdentifierLookup();
+    invalidatePendingFileIntake();
     setSourceUrl(nextValue);
     // R14-P2-5, R15-P2-7, R17-P2-4 & R20-P2-4: Clear derived hidden citation identity, autofilled
     // metadata, AND any previously selected local PDF bound to a different locator (even for
@@ -1075,7 +1076,7 @@ export function QuickAddLiteratureModal({
                 <button
                   type="button"
                   className="pw-btn"
-                  disabled={!desktopWriteReady || submitting}
+                  disabled={!desktopWriteReady || submitting || processingDrop}
                   onClick={() => void handleImportLocalBibFile()}
                 >
                   从本地文件导入题录（BibTeX / RIS / JSON / CSV）
@@ -1091,14 +1092,14 @@ export function QuickAddLiteratureModal({
                     id="qa-url"
                     className="pw-input"
                     placeholder="10.1145/...、2405.01234、https://arxiv.org/abs/... 或 HTTP(S) 链接"
-                    disabled={!desktopWriteReady || resolvingIdentifier || submitting}
+                    disabled={!desktopWriteReady || resolvingIdentifier || submitting || processingDrop}
                     value={sourceUrl}
                     onChange={(e) => handleSourceUrlChange(e.target.value)}
                   />
                   <button
                     type="button"
                     className="pw-btn"
-                    disabled={!desktopWriteReady || !resolvableIdentifier || resolvingIdentifier || submitting}
+                    disabled={!desktopWriteReady || !resolvableIdentifier || resolvingIdentifier || submitting || processingDrop}
                     title="根据 DOI 或 arXiv 编号自动获取题录元数据"
                     onClick={() => void handleResolveIdentifier()}
                   >
@@ -1115,10 +1116,11 @@ export function QuickAddLiteratureModal({
                   id="qa-title"
                   className="pw-input"
                   placeholder="输入论文完整标题"
-                  disabled={!desktopWriteReady || submitting}
+                  disabled={!desktopWriteReady || submitting || processingDrop}
                   value={title}
                   onChange={(e) => {
                     invalidatePendingIdentifierLookup();
+                    invalidatePendingFileIntake();
                     setTitle(e.target.value);
                   }}
                 />
@@ -1133,10 +1135,11 @@ export function QuickAddLiteratureModal({
                     id="qa-authors"
                     className="pw-input"
                     placeholder={authorsUseSemicolonDelimiter ? 'Doe, Jane; Smith, John' : 'Alice Smith, Bob Lee'}
-                    disabled={!desktopWriteReady || submitting}
+                    disabled={!desktopWriteReady || submitting || processingDrop}
                     value={authorsText}
                     onChange={(e) => {
                       invalidatePendingIdentifierLookup();
+                      invalidatePendingFileIntake();
                       setPreservedAuthors(null);
                       const nextValue = e.target.value;
                       if (!nextValue.trim()) {
@@ -1152,10 +1155,11 @@ export function QuickAddLiteratureModal({
                     id="qa-year"
                     className="pw-input"
                     placeholder="2025"
-                    disabled={!desktopWriteReady || submitting}
+                    disabled={!desktopWriteReady || submitting || processingDrop}
                     value={yearText}
                     onChange={(e) => {
                       invalidatePendingIdentifierLookup();
+                      invalidatePendingFileIntake();
                       setYearText(e.target.value);
                     }}
                   />
@@ -1168,10 +1172,11 @@ export function QuickAddLiteratureModal({
                   id="qa-abstract"
                   className="pw-textarea"
                   placeholder="粘贴可信来源摘要（用于摘要就绪校验）..."
-                  disabled={!desktopWriteReady || submitting}
+                  disabled={!desktopWriteReady || submitting || processingDrop}
                   value={abstractText}
                   onChange={(e) => {
                     invalidatePendingIdentifierLookup();
+                    invalidatePendingFileIntake();
                     setAbstractText(e.target.value);
                   }}
                 />

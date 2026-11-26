@@ -45,6 +45,7 @@ import type {
   ListLiteratureClustersFilter,
   PaperLiteratureLinkRecord,
   TopicLiteratureScopeRecord,
+  UpsertFulltextExtractionBundleOptions,
   UpsertPipelineStageStateOptions,
 } from './literature-repository.js';
 import { selectAuthoritativeRawFulltextAssetFromList } from '../services/literature-flow/literature-flow-artifact-runtime.js';
@@ -319,8 +320,12 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
     const existingId = this.contentAssetByLiteraturePath.get(key);
     if (options?.expectedGeneration) {
       const existing = existingId ? this.contentAssets.get(existingId) : undefined;
+      const assets = await this.listContentAssetsByLiteratureId(record.literatureId);
+      const live = selectAuthoritativeRawFulltextAssetFromList(assets);
       if (
         !existing
+        || !live.ok
+        || live.asset.id !== existing.id
         || (existing.registrationSeq ?? null) !== options.expectedGeneration.registrationSeq
         || existing.checksum !== options.expectedGeneration.checksum
       ) {
@@ -571,14 +576,16 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
 
   async upsertFulltextExtractionBundle(
     bundle: LiteratureFulltextExtractionBundle,
-    options?: { expectedGeneration?: { registrationSeq: string | null; checksum: string } },
+    options?: UpsertFulltextExtractionBundleOptions,
   ): Promise<LiteratureFulltextExtractionBundle> {
     if (options?.expectedGeneration) {
-      const asset = this.contentAssets.get(bundle.document.sourceAssetId);
+      const assets = await this.listContentAssetsByLiteratureId(bundle.document.literatureId);
+      const live = selectAuthoritativeRawFulltextAssetFromList(assets);
       if (
-        !asset
-        || (asset.registrationSeq ?? null) !== options.expectedGeneration.registrationSeq
-        || asset.checksum !== options.expectedGeneration.checksum
+        !live.ok
+        || live.asset.id !== bundle.document.sourceAssetId
+        || (live.asset.registrationSeq ?? null) !== options.expectedGeneration.registrationSeq
+        || live.asset.checksum !== options.expectedGeneration.checksum
       ) {
         throw new Error('STALE_CONTENT_ASSET_GENERATION');
       }
@@ -605,6 +612,23 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
     this.fulltextSectionsByDocument.set(document.id, sections);
     this.fulltextParagraphsByDocument.set(document.id, paragraphs);
     this.fulltextAnchorsByDocument.set(document.id, anchors);
+
+    if (options?.markSourceAssetReadyAt) {
+      const existingAsset = this.contentAssets.get(bundle.document.sourceAssetId);
+      if (existingAsset) {
+        this.contentAssets.set(existingAsset.id, {
+          ...existingAsset,
+          status: 'ready',
+          updatedAt: options.markSourceAssetReadyAt,
+        });
+      }
+    }
+    if (options?.preprocessedArtifact) {
+      await this.upsertPipelineArtifact(options.preprocessedArtifact);
+    }
+    if (options?.stageState) {
+      await this.upsertPipelineStageState(options.stageState);
+    }
     return { document, sections, paragraphs, anchors };
   }
 

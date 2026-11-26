@@ -57,7 +57,11 @@ import { TopicSelectionResearchCheckpointCurrentConflictError } from '../reposit
 import { TopicSelectionResearchCheckpointService } from '../services/topic-selection-research-checkpoint-service.js';
 import { TopicSelectionV1aCodexContextService } from '../services/topic-selection-v1a-codex-context-service.js';
 import { LiteratureFlowArtifactRuntime } from '../services/literature-flow/literature-flow-artifact-runtime.js';
+import { LiteratureContentProcessingFileStore } from '../services/literature-flow/literature-content-processing-file-store.js';
 import { LiteratureGrobidFulltextParser } from '../services/literature-flow/literature-grobid-fulltext-parser.js';
+import { LiteratureContentProcessingSettingsService } from '../services/literature-content-processing-settings-service.js';
+import { PipelineOrchestrator } from '../services/pipeline-orchestrator.js';
+import { InMemoryApplicationSettingsRepository } from '../repositories/in-memory-application-settings-repository.js';
 import { LiteratureAbstractReadinessService } from '../services/literature-abstract-readiness-service.js';
 import { LiteratureFlowService } from '../services/literature-flow-service.js';
 import { LiteratureBackfillService } from '../services/literature-backfill-service.js';
@@ -16198,6 +16202,506 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
         'Recovery of a cached EMBEDDED run must refund reserved_embedding_calls back to 0',
       );
       assert.equal(recItemAfter.checkpoint?.reserved_embedding_calls, 0);
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('Round-36 review fixes: isolates N7 files from mutable literature storage bidirectionally, verifies authoritative PDF on extraction publication, skips downstream stages on fulltext integrity failure, rechecks N7 before GROBID retries, and refunds proven unsent backfill calls during recovery', async () => {
+    const root = await makeTempDir('t158-r36-');
+    const now = new Date().toISOString();
+    try {
+      // 1. R36-P1-1: Bidirectional N7 <-> mutable literature storage isolation & atomic settings
+      // rejection + guarded file store writes.
+      const rtDir = path.join(root, 'runtime-r36');
+      const n7Dir = path.join(root, 'n7-secret-dir');
+      const n7Journal = path.join(root, 'n7-audit', 'journal.jsonl');
+      const n7Target = path.join(n7Dir, 'protected-data.txt');
+      const litRoot = path.join(root, 'lit-storage');
+      await fs.mkdir(rtDir, { recursive: true });
+      await fs.mkdir(n7Dir, { recursive: true });
+      await fs.mkdir(litRoot, { recursive: true });
+      await fs.writeFile(n7Target, 'classified-n7-bytes', 'utf8');
+
+      const guardOpts = {
+        runtimeDir: rtDir,
+        journalPath: n7Journal,
+        env: {
+          PAPER_ENGINEER_LOCAL_DATA_ROOT: path.join(root, 'data-root'),
+        },
+      };
+      await registerN7ProtectedIdentity(n7Target, guardOpts);
+
+      const appSettingsRepo = new InMemoryApplicationSettingsRepository();
+      const settingsSvc = new LiteratureContentProcessingSettingsService(
+        appSettingsRepo,
+        defaultLlmConfig(),
+        {
+          storageReservationOwnerPrefix: 'lit_storage_r36',
+          guardOptions: guardOpts,
+        },
+      );
+      // Attempting to point artifacts_cache at an N7-protected directory must reject atomically
+      // BEFORE applying providers or any other part of the settings patch.
+      await assert.rejects(
+        () =>
+          settingsSvc.updateSettings({
+            providers: [{ provider: 'openai', api_key: 'sk-must-not-be-saved' }],
+            storage_roots: { artifacts_cache: n7Dir },
+          }),
+        (err: unknown) =>
+          err instanceof AppError
+          && err.statusCode === 403
+          && err.errorCode === 'N7_PROTECTED_PATH_ACCESS_DENIED',
+        'Conflicting storage_roots must fail closed with 403',
+      );
+      const settingsAfterReject = await settingsSvc.getSettings();
+      assert.equal(
+        settingsAfterReject.providers.find((p) => p.provider === 'openai')?.api_key_set,
+        false,
+        'Rejected storage_roots patch must not partially persist provider credentials',
+      );
+
+      // Valid non-overlapping storage_roots succeeds and reserves the root; then registering an N7
+      // file inside that literature storage root MUST be rejected in the reverse direction.
+      await settingsSvc.updateSettings({
+        storage_roots: {
+          raw_files: path.join(litRoot, 'raw'),
+          normalized_text: path.join(litRoot, 'normalized'),
+          artifacts_cache: path.join(litRoot, 'artifacts'),
+          indexes: path.join(litRoot, 'indexes'),
+          exports: path.join(litRoot, 'exports'),
+        },
+      });
+      await assert.rejects(
+        () =>
+          registerN7ProtectedIdentity(
+            path.join(litRoot, 'normalized', 'lit_1', 'cannot-protect-inside-lit-root.txt'),
+            guardOpts,
+          ),
+        (err: unknown) =>
+          err instanceof N7ProtectedAccessError && err.code === 'N7_PATH_RESERVATION_CONFLICT',
+        'registerN7ProtectedIdentity must refuse paths inside reserved literature storage roots',
+      );
+
+      // LiteratureContentProcessingFileStore must also refuse writing onto a symlink pointing to an N7 target.
+      const fileStore = new LiteratureContentProcessingFileStore(settingsSvc);
+      const symlinkDir = path.join(litRoot, 'normalized', 'lit_sym');
+      await fs.mkdir(symlinkDir, { recursive: true });
+      await fs.symlink(n7Target, path.join(symlinkDir, 'out.txt'));
+      await assert.rejects(
+        () =>
+          fileStore.writeTextArtifact({
+            root: 'normalized_text',
+            literatureId: 'lit_sym',
+            fileName: 'out.txt',
+            text: 'overwrite attempt',
+          }),
+        (err: unknown) =>
+          err instanceof AppError
+          && err.statusCode === 403
+          && err.errorCode === 'N7_PROTECTED_PATH_ACCESS_DENIED',
+        'LiteratureContentProcessingFileStore must reject writing onto symlinked N7 targets',
+      );
+      assert.equal(await fs.readFile(n7Target, 'utf8'), 'classified-n7-bytes');
+
+      // 2. R36-P1-2: When PDF B is attached at a DIFFERENT path while PDF A is being parsed,
+      // upsertFulltextExtractionBundle and upsertContentAsset must compare against the authoritative
+      // asset and reject PDF A's stale commit with zero Document/artifact/stage writes.
+      const litRepo = new InMemoryLiteratureRepository();
+      const litId = 'lit_r36_auth_pdf';
+      await litRepo.createLiterature({
+        id: litId,
+        title: 'Authoritative PDF Extraction Paper',
+        abstractText: 'Trusted abstract.',
+        keyContentDigest: null,
+        authors: ['Ada'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'authoritative pdf extraction paper',
+        titleAuthorsYearHash: 'h_r36_auth_pdf',
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      const pdfAPath = path.join(root, 'paper-a.pdf');
+      const pdfBPath = path.join(root, 'paper-b.pdf');
+      await fs.writeFile(pdfAPath, '%PDF-1.4\npaper-a-body\n', 'utf8');
+      await fs.writeFile(pdfBPath, '%PDF-1.4\npaper-b-body\n', 'utf8');
+      const shaA = sha256Text('%PDF-1.4\npaper-a-body\n');
+      const shaB = sha256Text('%PDF-1.4\npaper-b-body\n');
+      const assetARes = await litRepo.upsertContentAsset(
+        {
+          id: 'asset_r36_a',
+          literatureId: litId,
+          assetKind: 'raw_fulltext',
+          sourceKind: 'local_path',
+          localPath: pdfAPath,
+          checksum: shaA,
+          mimeType: 'application/pdf',
+          byteSize: 22,
+          rightsClass: 'OA',
+          status: 'registered',
+          metadata: {},
+          createdAt: now,
+          updatedAt: now,
+        },
+        { advanceRegistrationSeq: true },
+      );
+      await litRepo.upsertContentAsset(
+        {
+          id: 'asset_r36_b',
+          literatureId: litId,
+          assetKind: 'raw_fulltext',
+          sourceKind: 'local_path',
+          localPath: pdfBPath,
+          checksum: shaB,
+          mimeType: 'application/pdf',
+          byteSize: 22,
+          rightsClass: 'OA',
+          status: 'registered',
+          metadata: {},
+          createdAt: now,
+          updatedAt: now,
+        },
+        { advanceRegistrationSeq: true },
+      );
+
+      // PDF A's own row still has its original registrationSeq and checksum, yet PDF B is now authoritative!
+      await assert.rejects(
+        () =>
+          litRepo.upsertFulltextExtractionBundle(
+            {
+              document: {
+                id: 'doc_r36_a',
+                literatureId: litId,
+                sourceAssetId: assetARes.record.id,
+                normalizedText: null,
+                normalizedTextPath: path.join(root, 'a.txt'),
+                normalizedTextChecksum: sha256Text('stale text'),
+                parserName: 'grobid-tei-v1',
+                parserVersion: '1',
+                parserArtifactPath: null,
+                parserArtifactMimeType: null,
+                status: 'READY',
+                diagnostics: [],
+                createdAt: now,
+                updatedAt: now,
+              },
+              sections: [],
+              paragraphs: [],
+              anchors: [],
+            },
+            {
+              expectedGeneration: {
+                registrationSeq: assetARes.record.registrationSeq ?? null,
+                checksum: shaA,
+              },
+              markSourceAssetReadyAt: now,
+              preprocessedArtifact: {
+                id: 'art_r36_stale',
+                literatureId: litId,
+                stageCode: 'FULLTEXT_PREPROCESSED',
+                artifactType: 'PREPROCESSED_TEXT',
+                payload: {},
+                payloadPath: null,
+                checksum: sha256Text('stale text'),
+                createdAt: now,
+                updatedAt: now,
+              },
+              stageState: {
+                id: 'st_r36_stale',
+                literatureId: litId,
+                stageCode: 'FULLTEXT_PREPROCESSED',
+                status: 'SUCCEEDED',
+                lastRunId: 'run_r36_stale',
+                detail: {},
+                updatedAt: now,
+              },
+            },
+          ),
+        (err: unknown) => err instanceof Error && err.message === 'STALE_CONTENT_ASSET_GENERATION',
+        'Stale PDF A extraction must be rejected once PDF B is attached at a different path',
+      );
+      assert.equal(await litRepo.findFulltextDocumentBySourceAssetId(assetARes.record.id), null);
+      assert.equal((await litRepo.findContentAssetById(assetARes.record.id))?.status, 'registered');
+      assert.equal(await litRepo.findPipelineArtifact(litId, 'FULLTEXT_PREPROCESSED', 'PREPROCESSED_TEXT'), null);
+      assert.equal((await litRepo.listPipelineStageStatesByLiteratureId(litId)).length, 0);
+
+      const staleStatusWrite = await litRepo.upsertContentAsset(
+        { ...assetARes.record, status: 'ready', updatedAt: now },
+        {
+          expectedGeneration: {
+            registrationSeq: assetARes.record.registrationSeq ?? null,
+            checksum: shaA,
+          },
+        },
+      );
+      assert.equal(staleStatusWrite.rejectedStaleGeneration, true);
+
+      // 3. R36-P2-1: PipelineOrchestrator short-circuits dependent stages on FULLTEXT_PREPROCESSED
+      // integrity blockers (e.g., FULLTEXT_SOURCE_CHECKSUM_MISMATCH) without modifying shared
+      // downstream stage rows or misclassifying zero-success runs as PARTIAL.
+      const orchRepo = new InMemoryLiteratureRepository();
+      const orchLitId = 'lit_r36_short_circuit';
+      await orchRepo.upsertPipelineStageState({
+        id: 'st_r36_existing_embed',
+        literatureId: orchLitId,
+        stageCode: 'EMBEDDED',
+        status: 'SUCCEEDED',
+        lastRunId: 'run_prev_good',
+        detail: { preserved: true },
+        updatedAt: now,
+      });
+      const executedStages: string[] = [];
+      const orch = new PipelineOrchestrator(orchRepo, {
+        executeStage: async ({ stageCode }) => {
+          executedStages.push(stageCode);
+          if (stageCode === 'FULLTEXT_PREPROCESSED') {
+            return {
+              status: 'BLOCKED',
+              errorCode: 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH',
+              errorMessage: 'Attached PDF bytes changed on disk since registration.',
+            };
+          }
+          return { status: 'SUCCEEDED' };
+        },
+      });
+      const scRun = await orch.enqueueRun({
+        literatureId: orchLitId,
+        triggerSource: 'CONTENT_PROCESSING_ACTION',
+        requestedStages: ['FULLTEXT_PREPROCESSED', 'EMBEDDED'],
+      });
+      let scFinal = await orchRepo.findPipelineRunById(scRun.id);
+      for (let i = 0; i < 200 && (!scFinal || scFinal.status === 'PENDING' || scFinal.status === 'RUNNING'); i += 1) {
+        await new Promise((r) => setTimeout(r, 5));
+        scFinal = await orchRepo.findPipelineRunById(scRun.id);
+      }
+      assert.deepEqual(executedStages, ['FULLTEXT_PREPROCESSED'], 'EMBEDDED must be short-circuited after checksum mismatch');
+      assert.equal(scFinal?.status, 'FAILED', 'Zero-success short-circuited run must resolve to FAILED, not PARTIAL');
+      assert.equal(scFinal?.errorCode, 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH');
+      const scSteps = await orchRepo.listPipelineRunStepsByRunId(scRun.id);
+      const skippedEmbedStep = scSteps.find((s) => s.stageCode === 'EMBEDDED');
+      assert.equal(skippedEmbedStep?.status, 'SKIPPED');
+      assert.equal(skippedEmbedStep?.inputRef?.dependency_skipped, true);
+      const preservedEmbedStage = (await orchRepo.listPipelineStageStatesByLiteratureId(orchLitId)).find(
+        (s) => s.stageCode === 'EMBEDDED',
+      );
+      assert.equal(preservedEmbedStage?.status, 'SUCCEEDED', 'Dependency-skipped step must not overwrite shared EMBEDDED stage row');
+      assert.equal(preservedEmbedStage?.lastRunId, 'run_prev_good');
+
+      // 4. R36-P2-2: Recheck N7 protection immediately before EVERY GROBID transfer (including retries).
+      const grobidPdfPath = path.join(root, 'grobid-retry-target.pdf');
+      const grobidPdfBytes = Buffer.from('%PDF-1.4\ngrobid-retry-content\n', 'utf8');
+      await fs.writeFile(grobidPdfPath, grobidPdfBytes);
+      const grobidPdfSha = crypto.createHash('sha256').update(grobidPdfBytes).digest('hex');
+      const grobidSettings = new LiteratureContentProcessingSettingsService(
+        new InMemoryApplicationSettingsRepository(),
+        defaultLlmConfig(),
+        { guardOptions: guardOpts },
+      );
+      const grobidParser = new LiteratureGrobidFulltextParser(grobidSettings);
+      const origFetch = globalThis.fetch;
+      let grobidFetchCalls = 0;
+      globalThis.fetch = (async () => {
+        grobidFetchCalls += 1;
+        // Register the PDF as N7-protected while GROBID returns 503 so retry attempt 2 MUST be blocked!
+        await registerN7ProtectedIdentity(grobidPdfPath, guardOpts);
+        return new Response('busy', { status: 503 });
+      }) as typeof globalThis.fetch;
+      try {
+        await assert.rejects(
+          () =>
+            grobidParser.parse({
+              id: 'asset_r36_grobid',
+              literatureId: litId,
+              assetKind: 'raw_fulltext',
+              sourceKind: 'local_path',
+              localPath: grobidPdfPath,
+              checksum: grobidPdfSha,
+              mimeType: 'application/pdf',
+              byteSize: grobidPdfBytes.byteLength,
+              rightsClass: 'OA',
+              status: 'registered',
+              metadata: {},
+              registrationSeq: '1',
+              createdAt: now,
+              updatedAt: now,
+            }),
+          (err: unknown) =>
+            err instanceof N7ProtectedAccessError && err.code === 'N7_PROTECTED_PATH_ACCESS_DENIED',
+          'GROBID retry must abort before transferring bytes once file becomes N7-protected',
+        );
+        assert.equal(grobidFetchCalls, 1, 'Retry transfer must never be sent after N7 registration');
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+
+      // 5. R36-P2-3: Backfill recovery refunds provably unsent pre-dispatch blockers
+      // (EMBEDDING_PROVIDER_MISSING) while retaining charges for ambiguous RUNNING runs.
+      const recRepo = new InMemoryLiteratureRepository();
+      const litUnsent = 'lit_r36_unsent_rec';
+      const litAmbiguous = 'lit_r36_ambig_rec';
+      for (const id of [litUnsent, litAmbiguous]) {
+        await recRepo.createLiterature({
+          id,
+          title: `Recovery Refund Paper ${id}`,
+          abstractText: 'Trusted abstract.',
+          keyContentDigest: 'Trusted digest.',
+          authors: ['Ada'],
+          year: 2026,
+          doiNormalized: null,
+          arxivId: null,
+          normalizedTitle: `recovery refund paper ${id}`,
+          titleAuthorsYearHash: `h_${id}`,
+          rightsClass: 'OA',
+          tags: [],
+          activeEmbeddingVersionId: null,
+          createdAt: now,
+          updatedAt: now,
+        });
+      }
+      await recRepo.createPipelineRun({
+        id: 'run_r36_unsent_blocked',
+        literatureId: litUnsent,
+        triggerSource: 'BACKFILL',
+        status: 'FAILED',
+        requestedStages: ['EMBEDDED'],
+        errorCode: 'EMBEDDING_PROVIDER_MISSING',
+        errorMessage: 'OpenAI embedding settings are required.',
+        createdAt: now,
+        startedAt: now,
+        finishedAt: now,
+        updatedAt: now,
+      });
+      await recRepo.createPipelineRunStep({
+        id: 'step_r36_unsent_blocked',
+        runId: 'run_r36_unsent_blocked',
+        stageCode: 'EMBEDDED',
+        status: 'BLOCKED',
+        inputRef: {},
+        outputRef: {},
+        errorCode: 'EMBEDDING_PROVIDER_MISSING',
+        errorMessage: 'OpenAI embedding settings are required.',
+        startedAt: now,
+        finishedAt: now,
+      });
+      await recRepo.createPipelineRun({
+        id: 'run_r36_ambig_running',
+        literatureId: litAmbiguous,
+        triggerSource: 'BACKFILL',
+        status: 'RUNNING',
+        requestedStages: ['EMBEDDED'],
+        errorCode: null,
+        errorMessage: null,
+        createdAt: now,
+        startedAt: now,
+        finishedAt: null,
+        updatedAt: now,
+      });
+
+      const recBf = new LiteratureBackfillService(
+        recRepo,
+        {} as unknown as LiteratureFlowService,
+        { pollIntervalMs: 5 },
+      );
+      const recJobId = 'job_r36_unsent_recovery';
+      await recRepo.createContentProcessingBatchJob(
+        {
+          id: recJobId,
+          targetStage: 'EMBEDDED',
+          status: 'RUNNING',
+          workset: { literature_ids: [litUnsent, litAmbiguous] },
+          options: { max_parallel_literature_runs: 1, provider_call_budget: 2 },
+          dryRunEstimate: { estimated_provider_calls: { extraction_calls: 0, embedding_calls: 2 } },
+          totals: { total: 2, queued: 0, running: 2, succeeded: 0, failed: 0, blocked: 0, canceled: 0 },
+          startedAt: now,
+          pausedAt: null,
+          canceledAt: null,
+          finishedAt: null,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        [
+          {
+            id: 'item_r36_unsent',
+            jobId: recJobId,
+            literatureId: litUnsent,
+            status: 'RUNNING',
+            requestedStages: ['EMBEDDED'],
+            nextStageIndex: 0,
+            attemptCount: 1,
+            pipelineRunId: 'run_r36_unsent_blocked',
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            retryable: true,
+            checkpoint: {
+              consumed_provider_calls: 1,
+              reserved_provider_calls: 1,
+              reserved_embedding_calls: 1,
+              reserved_key_content_calls: 0,
+              current_stage: 'EMBEDDED',
+              current_stage_index: 0,
+              content_processing_run_id: 'run_r36_unsent_blocked',
+            },
+            startedAt: now,
+            finishedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: 'item_r36_ambig',
+            jobId: recJobId,
+            literatureId: litAmbiguous,
+            status: 'RUNNING',
+            requestedStages: ['EMBEDDED'],
+            nextStageIndex: 0,
+            attemptCount: 1,
+            pipelineRunId: 'run_r36_ambig_running',
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            retryable: true,
+            checkpoint: {
+              consumed_provider_calls: 1,
+              reserved_provider_calls: 1,
+              reserved_embedding_calls: 1,
+              reserved_key_content_calls: 0,
+              current_stage: 'EMBEDDED',
+              current_stage_index: 0,
+              content_processing_run_id: 'run_r36_ambig_running',
+            },
+            startedAt: now,
+            finishedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      );
+      await (recBf as unknown as { requeueInterruptedRunningItems: (id: string) => Promise<void> }).requeueInterruptedRunningItems(recJobId);
+      const recItemsAfter = await recRepo.listContentProcessingBatchItemsByJobId(recJobId);
+      const unsentAfter = recItemsAfter.find((it) => it.id === 'item_r36_unsent')!;
+      const ambigAfter = recItemsAfter.find((it) => it.id === 'item_r36_ambig')!;
+      assert.equal(unsentAfter.status, 'QUEUED');
+      assert.equal(unsentAfter.pipelineRunId, null);
+      assert.equal(
+        unsentAfter.checkpoint?.consumed_provider_calls,
+        0,
+        'Recovery must refund provably unsent EMBEDDING_PROVIDER_MISSING charge back to 0',
+      );
+      assert.equal(ambigAfter.status, 'QUEUED');
+      assert.equal(ambigAfter.pipelineRunId, null);
+      assert.equal(
+        ambigAfter.checkpoint?.consumed_provider_calls,
+        1,
+        'Recovery must retain consumed charge for ambiguous mid-flight RUNNING run',
+      );
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

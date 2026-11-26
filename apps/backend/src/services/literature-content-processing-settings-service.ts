@@ -16,6 +16,11 @@ import type {
   LiteratureRetrieveProfileId,
   UpdateLiteratureContentProcessingSettingsRequest,
 } from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
+import {
+  N7ProtectedAccessError,
+  syncLiteratureStorageRootReservations,
+  type N7GuardOptions,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { AppError } from '../errors/app-error.js';
 import type { ApplicationSettingsRepository } from '../repositories/application-settings-repository.js';
 import {
@@ -131,12 +136,18 @@ export class LiteratureContentProcessingSettingsService {
   private readonly defaultEmbeddingProfiles: LiteratureEmbeddingProfileDTO[];
   private readonly defaultExtractionProfiles: LiteratureExtractionProfileDTO[];
   private readonly defaultExtractionRuntime: LiteratureContentProcessingSettingsDTO['extraction']['runtime'];
+  private readonly storageReservationOwnerPrefix: string;
+  private readonly guardOptions: N7GuardOptions | undefined;
 
   constructor(
     private readonly repository: ApplicationSettingsRepository,
     llmConfig: LlmConfigReader = defaultLlmConfig(),
+    options?: { storageReservationOwnerPrefix?: string; guardOptions?: N7GuardOptions },
   ) {
     this.llmConfig = llmConfig;
+    this.storageReservationOwnerPrefix =
+      options?.storageReservationOwnerPrefix ?? 'literature_storage_roots';
+    this.guardOptions = options?.guardOptions;
     const extractionDefault = llmConfig.getCall('literature-processing', 'key-content-section-default');
     const extractionHighAccuracy = llmConfig.getCall(
       'literature-processing',
@@ -215,6 +226,16 @@ export class LiteratureContentProcessingSettingsService {
   ): Promise<LiteratureContentProcessingSettingsDTO> {
     const now = new Date().toISOString();
 
+    // R36-P1-1: Validate and reserve storage_roots against N7-protected paths BEFORE applying
+    // any part of the settings patch so conflicting paths fail atomically with zero partial writes.
+    let preparedStorageRoots: {
+      existing: Awaited<ReturnType<ApplicationSettingsRepository['findSetting']>>;
+      next: LiteratureContentProcessingStorageRootsDTO;
+    } | null = null;
+    if (patch.storage_roots) {
+      preparedStorageRoots = await this.prepareAndReserveStorageRoots(patch.storage_roots);
+    }
+
     if (patch.providers) {
       for (const providerPatch of patch.providers) {
         if (providerPatch.provider !== OPENAI_PROVIDER && providerPatch.provider !== DASHSCOPE_PROVIDER) {
@@ -236,8 +257,16 @@ export class LiteratureContentProcessingSettingsService {
       await this.updateExtractionSettings(patch.extraction, now);
     }
 
-    if (patch.storage_roots) {
-      await this.updateStorageRoots(patch.storage_roots, now);
+    if (preparedStorageRoots) {
+      await this.repository.upsertSetting({
+        id: preparedStorageRoots.existing?.id ?? crypto.randomUUID(),
+        namespace: SETTINGS_NAMESPACE,
+        key: STORAGE_ROOTS_KEY,
+        value: { ...preparedStorageRoots.next },
+        secretValue: preparedStorageRoots.existing?.secretValue ?? null,
+        createdAt: preparedStorageRoots.existing?.createdAt ?? now,
+        updatedAt: now,
+      });
     }
 
     if (patch.fulltext_parser) {
@@ -253,6 +282,10 @@ export class LiteratureContentProcessingSettingsService {
     }
 
     return this.getSettings();
+  }
+
+  getGuardOptions(): N7GuardOptions | undefined {
+    return this.guardOptions;
   }
 
   async getEffectiveStorageRoots(): Promise<LiteratureContentProcessingStorageRootsDTO> {
@@ -653,10 +686,12 @@ export class LiteratureContentProcessingSettingsService {
     });
   }
 
-  private async updateStorageRoots(
+  private async prepareAndReserveStorageRoots(
     patch: NonNullable<UpdateLiteratureContentProcessingSettingsRequest['storage_roots']>,
-    now: string,
-  ): Promise<void> {
+  ): Promise<{
+    existing: Awaited<ReturnType<ApplicationSettingsRepository['findSetting']>>;
+    next: LiteratureContentProcessingStorageRootsDTO;
+  }> {
     const existing = await this.repository.findSetting(SETTINGS_NAMESPACE, STORAGE_ROOTS_KEY);
     const current = this.readStorageRoots(existing?.value);
     const next: LiteratureContentProcessingStorageRootsDTO = { ...current };
@@ -676,15 +711,26 @@ export class LiteratureContentProcessingSettingsService {
       next[key] = value === null || value === undefined ? null : this.normalizePath(value, key);
     }
 
-    await this.repository.upsertSetting({
-      id: existing?.id ?? crypto.randomUUID(),
-      namespace: SETTINGS_NAMESPACE,
-      key: STORAGE_ROOTS_KEY,
-      value: { ...next },
-      secretValue: existing?.secretValue ?? null,
-      createdAt: existing?.createdAt ?? now,
-      updatedAt: now,
-    });
+    const effectiveRoots = this.resolveEffectiveStorageRoots(next);
+    try {
+      await syncLiteratureStorageRootReservations(
+        this.storageReservationOwnerPrefix,
+        Object.values(effectiveRoots).filter((v): v is string => typeof v === 'string' && v.length > 0),
+        this.guardOptions,
+      );
+    } catch (error) {
+      if (error instanceof N7ProtectedAccessError) {
+        throw new AppError(
+          403,
+          'N7_PROTECTED_PATH_ACCESS_DENIED',
+          error.message,
+          error.details,
+        );
+      }
+      throw error;
+    }
+
+    return { existing, next };
   }
 
   private async updateFulltextParserSettings(

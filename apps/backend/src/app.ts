@@ -1369,10 +1369,18 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     })
     : null;
   const topicSelectionControlPlaneService = new TopicSelectionControlPlaneService(topicSelectionControlPlaneRepository);
+  const resolvedRepoRoot =
+    options.repoRoot ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
   const llmConfig = defaultLlmConfig();
   const literatureContentProcessingSettingsService = new LiteratureContentProcessingSettingsService(
     applicationSettingsRepository,
     llmConfig,
+    {
+      guardOptions: {
+        repoRoot: resolvedRepoRoot,
+        ...(options.runtimeDir ? { runtimeDir: options.runtimeDir } : {}),
+      },
+    },
   );
   const llmGateway = new BackendLlmGateway({
     settingsService: literatureContentProcessingSettingsService,
@@ -2404,8 +2412,6 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     efExecutionV2Repo: experimentFoundationExecutionV2Repository,
     piExperimentLineageV2Repo: paperImplementationExperimentLineageV2Repository,
   });
-  const resolvedRepoRoot =
-    options.repoRoot ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
   const privilegedAuth =
     options.privilegedAuthManager
     ?? new DesktopPrivilegedAuthManager({ repoRoot: resolvedRepoRoot });

@@ -4,6 +4,7 @@ import * as rawFs from 'node:fs';
 import * as rawFsPromises from 'node:fs/promises';
 import path from 'node:path';
 import {
+  resolveConfiguredLiteratureStorageRoot,
   resolveConfiguredN7JournalPath,
   resolveRuntimeDir,
 } from './loopback-authority.mjs';
@@ -53,21 +54,33 @@ export function normalizeCanonicalPath(inputPath) {
   try {
     return realpathSync(resolved);
   } catch {
-    const parent = path.dirname(resolved);
-    if (parent !== resolved) {
-      try {
-        return path.join(realpathSync(parent), path.basename(resolved));
-      } catch {
+    const trailingSegments = [];
+    let cursor = resolved;
+    while (true) {
+      const parent = path.dirname(cursor);
+      if (parent === cursor) {
         return resolved;
       }
+      trailingSegments.push(path.basename(cursor));
+      cursor = parent;
+      try {
+        const realAncestor = realpathSync(cursor);
+        return path.join(realAncestor, ...trailingSegments.reverse());
+      } catch {
+        // Walk up until the nearest existing ancestor resolves so symlinked
+        // roots (e.g. macOS /var -> /private/var) canonicalize consistently
+        // for multi-level non-existent paths.
+      }
     }
-    return resolved;
   }
 }
 
 export function pathsOverlap(pathA, pathB) {
-  const normA = normalizeCanonicalPath(pathA).replace(/[\\/]+$/, '') || path.parse(pathA).root;
-  const normB = normalizeCanonicalPath(pathB).replace(/[\\/]+$/, '') || path.parse(pathB).root;
+  const rawA = normalizeCanonicalPath(pathA).replace(/[\\/]+$/, '') || path.parse(pathA).root;
+  const rawB = normalizeCanonicalPath(pathB).replace(/[\\/]+$/, '') || path.parse(pathB).root;
+  const isCaseInsensitiveHost = process.platform === 'darwin' || process.platform === 'win32';
+  const normA = isCaseInsensitiveHost ? rawA.toLowerCase() : rawA;
+  const normB = isCaseInsensitiveHost ? rawB.toLowerCase() : rawB;
   if (normA === normB) return true;
   const relA = path.relative(normA, normB);
   if (relA.length > 0 && !relA.startsWith('..') && !path.isAbsolute(relA)) return true;
@@ -324,6 +337,10 @@ async function statFileIdSafe(targetPath) {
   return null;
 }
 
+function resolveDefaultLiteratureStorageRoot(options = {}) {
+  return normalizeCanonicalPath(resolveConfiguredLiteratureStorageRoot(options));
+}
+
 async function publishSharedN7ProtectedIdentities(records, options = {}) {
   const runtimeDir = options.runtimeDir ?? resolveRuntimeDir(options);
   const lockPath = path.join(runtimeDir, 'path-reservations.lock');
@@ -341,6 +358,42 @@ async function publishSharedN7ProtectedIdentities(records, options = {}) {
       );
     }
     const entries = existing ? existing.entries : [];
+
+    // R36-P1-1: Refuse registering any N7-managed target, journal, or identity registry inside
+    // mutable literature storage roots (both active reservations and the configured default root)
+    // or reserved static roots under the same shared reservation lock.
+    const protectedExclusionRoots = new Set();
+    for (const entry of entries) {
+      if (
+        entry
+        && typeof entry.canonicalPath === 'string'
+        && (entry.kind === 'literature_storage_root' || entry.kind === 'static_root')
+      ) {
+        protectedExclusionRoots.add(entry.canonicalPath);
+      }
+    }
+    for (const extraRoot of options.storageRoots ?? []) {
+      if (typeof extraRoot === 'string' && extraRoot.trim().length > 0) {
+        protectedExclusionRoots.add(normalizeCanonicalPath(extraRoot));
+      }
+    }
+    const defaultLitRoot = resolveDefaultLiteratureStorageRoot(options);
+    if (defaultLitRoot) {
+      protectedExclusionRoots.add(defaultLitRoot);
+    }
+    for (const item of records) {
+      const canonicalTarget = normalizeCanonicalPath(item.canonicalPath);
+      for (const rootPath of protectedExclusionRoots) {
+        if (pathsOverlap(canonicalTarget, rootPath)) {
+          throw new N7ProtectedAccessError(
+            'N7_PATH_RESERVATION_CONFLICT',
+            `N7-managed path "${canonicalTarget}" overlaps mutable literature storage or static root "${rootPath}".`,
+            { target_path: canonicalTarget, conflicting_root: rootPath },
+          );
+        }
+      }
+    }
+
     for (const item of records) {
       const canonicalTarget = normalizeCanonicalPath(item.canonicalPath);
       const ownerId = `n7_identity:${canonicalTarget}`;
@@ -379,6 +432,99 @@ async function publishSharedN7ProtectedIdentities(records, options = {}) {
       await unlinkAsync(tmpPath).catch(() => {});
       throw err;
     }
+  });
+}
+
+/**
+ * R36-P1-1: Atomically validates and records mutable literature storage roots in the shared
+ * path-reservations registry under path-reservations.lock, rejecting any overlap with existing
+ * N7-managed targets, journals, or identity registries before mutating reservations or settings.
+ */
+export async function syncLiteratureStorageRootReservations(ownerPrefix, roots, options = {}) {
+  const normalizedPrefix =
+    typeof ownerPrefix === 'string' && ownerPrefix.trim().length > 0
+      ? ownerPrefix.trim()
+      : 'literature_storage';
+  const runtimeDir = options.runtimeDir ?? resolveRuntimeDir(options);
+  const lockPath = path.join(runtimeDir, 'path-reservations.lock');
+  const dataPath = path.join(runtimeDir, 'path-reservations.json');
+  const normalizedRoots = [];
+  const seen = new Set();
+  for (const rawRoot of roots ?? []) {
+    if (typeof rawRoot !== 'string' || rawRoot.trim().length === 0) continue;
+    const canonical = normalizeCanonicalPath(rawRoot);
+    if (!seen.has(canonical)) {
+      seen.add(canonical);
+      normalizedRoots.push(canonical);
+    }
+  }
+
+  return withOsFileLock(lockPath, async (lockLease) => {
+    await mkdirAsync(path.dirname(dataPath), { recursive: true });
+    const existing = readJsonFileSafeSync(dataPath);
+    if (existing !== null && (typeof existing !== 'object' || !Array.isArray(existing.entries))) {
+      throw new N7ProtectedAccessError(
+        'N7_PROTECTED_PATH_ACCESS_DENIED',
+        `Corrupt shared N7 path reservations "${dataPath}": expected an object with an entries array.`,
+        { reservations_path: dataPath },
+      );
+    }
+    const entries = existing ? existing.entries : [];
+    const { paths: n7Paths } = loadN7ProtectedIdentitiesSync(options);
+    for (const entry of entries) {
+      if (entry && entry.kind === 'n7_protected' && typeof entry.canonicalPath === 'string') {
+        n7Paths.add(entry.canonicalPath);
+      }
+    }
+
+    for (const candidateRoot of normalizedRoots) {
+      for (const protectedPath of n7Paths) {
+        if (pathsOverlap(candidateRoot, protectedPath)) {
+          throw new N7ProtectedAccessError(
+            'N7_PATH_RESERVATION_CONFLICT',
+            `Literature storage root "${candidateRoot}" overlaps N7-protected path "${protectedPath}".`,
+            { requested_path: candidateRoot, protected_path: protectedPath },
+          );
+        }
+      }
+    }
+
+    const prefixWithColon = `${normalizedPrefix}:`;
+    const kept = entries.filter(
+      (e) =>
+        !(
+          e
+          && e.kind === 'literature_storage_root'
+          && typeof e.ownerId === 'string'
+          && e.ownerId.startsWith(prefixWithColon)
+        ),
+    );
+    const now = new Date().toISOString();
+    for (let idx = 0; idx < normalizedRoots.length; idx += 1) {
+      const canonicalPath = normalizedRoots[idx];
+      kept.push({
+        ownerId: `${prefixWithColon}${idx}`,
+        kind: 'literature_storage_root',
+        canonicalPath,
+        fileId: null,
+        storeId: normalizedPrefix,
+        updatedAt: now,
+      });
+    }
+    const tmpPath = `${dataPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    lockLease.assertAlive();
+    await writeFileAsync(tmpPath, JSON.stringify({ version: 1, entries: kept }, null, 2) + '\n', {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    try {
+      lockLease.assertAlive();
+      await renameAsync(tmpPath, dataPath);
+    } catch (err) {
+      await unlinkAsync(tmpPath).catch(() => {});
+      throw err;
+    }
+    return normalizedRoots;
   });
 }
 

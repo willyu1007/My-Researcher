@@ -76,6 +76,7 @@ type FulltextPreprocessingResult =
       paragraphCount: number;
       anchorCount: number;
       diagnostics: Record<string, unknown>[];
+      stageStateCommitted?: boolean;
     }
   | {
       ready: false;
@@ -280,6 +281,8 @@ export class LiteratureFlowArtifactRuntime {
       ) =>
         | { ok: true }
         | { ok: false; reasonCode: 'RIGHTS_RESTRICTED' | 'USER_AUTH_DISABLED'; reasonMessage: string };
+      /** R36-P1-2: When set, atomically commits FULLTEXT_PREPROCESSED SUCCEEDED stage state in the same repository transaction as bundle + ready asset + PREPROCESSED_TEXT artifact. */
+      stageRunId?: string;
     },
   ): Promise<FulltextPreprocessingResult> {
     const selected = await this.selectAuthoritativeRawFulltextAsset(literature.id);
@@ -482,6 +485,7 @@ export class LiteratureFlowArtifactRuntime {
           mimeType: 'application/xml',
           extension: 'tei.xml',
         },
+        stageRunId: options?.stageRunId,
       });
     }
 
@@ -607,6 +611,7 @@ export class LiteratureFlowArtifactRuntime {
       anchors: parsed.anchors,
       diagnostics: parsed.diagnostics,
       parserArtifact: null,
+      stageRunId: options?.stageRunId,
     });
   }
 
@@ -621,6 +626,7 @@ export class LiteratureFlowArtifactRuntime {
     anchors: ParsedAnchor[];
     diagnostics: Record<string, unknown>[];
     parserArtifact: { text: string; mimeType: string; extension: string } | null;
+    stageRunId?: string;
   }): Promise<FulltextPreprocessingResult> {
     const { literature, sourceAsset, normalizedText, parserName, parserVersion } = input;
     const now = new Date().toISOString();
@@ -734,80 +740,36 @@ export class LiteratureFlowArtifactRuntime {
       (row) => `${row.anchorId}:${row.checksum ?? ''}`,
     );
 
-    let bundle;
-    try {
-      bundle = await this.repository.upsertFulltextExtractionBundle(
-        {
-          document,
-          sections: input.sections.map((section) => {
-            const identity = nextSectionIdentity(`${section.sectionId}:${section.checksum}`);
-            return {
-              ...section,
-              id: identity.id,
-              documentId,
-              createdAt: identity.createdAt,
-              updatedAt: now,
-            };
-          }),
-          paragraphs: input.paragraphs.map((paragraph) => {
-            const identity = nextParagraphIdentity(`${paragraph.paragraphId}:${paragraph.checksum}`);
-            return {
-              ...paragraph,
-              id: identity.id,
-              documentId,
-              createdAt: identity.createdAt,
-              updatedAt: now,
-            };
-          }),
-          anchors: input.anchors.map((anchor) => {
-            const identity = nextAnchorIdentity(`${anchor.anchorId}:${anchor.checksum ?? ''}`);
-            return {
-              ...anchor,
-              id: identity.id,
-              documentId,
-              createdAt: identity.createdAt,
-              updatedAt: now,
-            };
-          }),
-        },
-        { expectedGeneration },
-      );
-    } catch (error) {
-      if (error instanceof Error && error.message === 'STALE_CONTENT_ASSET_GENERATION') {
-        return {
-          ready: false,
-          reasonCode: 'FULLTEXT_SOURCE_SUPERSEDED',
-          reasonMessage: 'A newer raw fulltext asset was registered while preprocessing was in flight.',
-          diagnostics: [{
-            code: 'FULLTEXT_SOURCE_SUPERSEDED',
-            severity: 'warning',
-            source_asset_id: sourceAsset.id,
-          }],
-        };
-      }
-      throw error;
-    }
-
-    const assetWrite = await this.repository.upsertContentAsset(
-      {
-        ...sourceAsset,
-        status: 'ready',
-        updatedAt: now,
-      },
-      { expectedGeneration },
-    );
-    if (assetWrite.rejectedStaleGeneration) {
+    const preparedSections = input.sections.map((section) => {
+      const identity = nextSectionIdentity(`${section.sectionId}:${section.checksum}`);
       return {
-        ready: false,
-        reasonCode: 'FULLTEXT_SOURCE_SUPERSEDED',
-        reasonMessage: 'A newer raw fulltext asset was registered while preprocessing was in flight.',
-        diagnostics: [{
-          code: 'FULLTEXT_SOURCE_SUPERSEDED',
-          severity: 'warning',
-          source_asset_id: sourceAsset.id,
-        }],
+        ...section,
+        id: identity.id,
+        documentId,
+        createdAt: identity.createdAt,
+        updatedAt: now,
       };
-    }
+    });
+    const preparedParagraphs = input.paragraphs.map((paragraph) => {
+      const identity = nextParagraphIdentity(`${paragraph.paragraphId}:${paragraph.checksum}`);
+      return {
+        ...paragraph,
+        id: identity.id,
+        documentId,
+        createdAt: identity.createdAt,
+        updatedAt: now,
+      };
+    });
+    const preparedAnchors = input.anchors.map((anchor) => {
+      const identity = nextAnchorIdentity(`${anchor.anchorId}:${anchor.checksum ?? ''}`);
+      return {
+        ...anchor,
+        id: identity.id,
+        documentId,
+        createdAt: identity.createdAt,
+        updatedAt: now,
+      };
+    });
 
     const payload = {
       normalized_text_ref: {
@@ -823,14 +785,14 @@ export class LiteratureFlowArtifactRuntime {
             byte_size: parserArtifactFile.byteSize,
           }
         : null,
-      document_id: bundle.document.id,
+      document_id: documentId,
       source_asset_id: sourceAsset.id,
       source_asset_checksum: sourceAsset.checksum,
       source_registration_seq: sourceAsset.registrationSeq ?? null,
       normalized_text_checksum: normalizedTextChecksum,
       parser_name: parserName,
       parser_version: parserVersion,
-      sections: bundle.sections.map((section) => ({
+      sections: preparedSections.map((section) => ({
         section_id: section.sectionId,
         title: section.title,
         level: section.level,
@@ -838,7 +800,7 @@ export class LiteratureFlowArtifactRuntime {
         end_offset: section.endOffset,
         checksum: section.checksum,
       })),
-      paragraphs: bundle.paragraphs.map((paragraph) => ({
+      paragraphs: preparedParagraphs.map((paragraph) => ({
         paragraph_id: paragraph.paragraphId,
         section_id: paragraph.sectionId,
         text: paragraph.text,
@@ -847,7 +809,7 @@ export class LiteratureFlowArtifactRuntime {
         page_number: paragraph.pageNumber,
         checksum: paragraph.checksum,
       })),
-      anchors: bundle.anchors.map((anchor) => ({
+      anchors: preparedAnchors.map((anchor) => ({
         anchor_id: anchor.anchorId,
         anchor_type: anchor.anchorType,
         label: anchor.label,
@@ -865,20 +827,84 @@ export class LiteratureFlowArtifactRuntime {
       fileName: `${sourceAsset.id}-${normalizedTextChecksum.slice(0, 12)}.preprocessed-manifest.json`,
       payload,
     });
-
-    const artifact = await this.upsertPipelineArtifact({
+    const existingArtifact = await this.repository.findPipelineArtifact(
+      literature.id,
+      'FULLTEXT_PREPROCESSED',
+      'PREPROCESSED_TEXT',
+    );
+    const preprocessedArtifact: LiteraturePipelineArtifactRecord = {
+      id: existingArtifact?.id ?? crypto.randomUUID(),
       literatureId: literature.id,
       stageCode: 'FULLTEXT_PREPROCESSED',
       artifactType: 'PREPROCESSED_TEXT',
       payload,
       payloadPath: payloadFile.path,
       checksum: normalizedTextChecksum,
-    });
+      createdAt: existingArtifact?.createdAt ?? now,
+      updatedAt: now,
+    };
+    const stageState = input.stageRunId
+      ? {
+          id: crypto.randomUUID(),
+          literatureId: literature.id,
+          stageCode: 'FULLTEXT_PREPROCESSED' as const,
+          status: 'SUCCEEDED' as const,
+          lastRunId: input.stageRunId,
+          detail: {
+            stage_code: 'FULLTEXT_PREPROCESSED',
+            artifact_type: preprocessedArtifact.artifactType,
+            text_length: normalizedText.length,
+            document_id: documentId,
+            source_asset_id: sourceAsset.id,
+            normalized_text_checksum: normalizedTextChecksum,
+            section_count: preparedSections.length,
+            paragraph_count: preparedParagraphs.length,
+            anchor_count: preparedAnchors.length,
+            diagnostics: input.diagnostics,
+          },
+          updatedAt: now,
+        }
+      : undefined;
+
+    // R36-P1-2: Verify authoritative PDF generation under the per-literature registration lock
+    // and publish bundle + ready asset + PREPROCESSED_TEXT artifact + owned stage state in ONE
+    // atomic repository transaction so a replacement PDF at any path prevents half-published state.
+    let bundle;
+    try {
+      bundle = await this.repository.upsertFulltextExtractionBundle(
+        {
+          document,
+          sections: preparedSections,
+          paragraphs: preparedParagraphs,
+          anchors: preparedAnchors,
+        },
+        {
+          expectedGeneration,
+          markSourceAssetReadyAt: now,
+          preprocessedArtifact,
+          ...(stageState ? { stageState } : {}),
+        },
+      );
+    } catch (error) {
+      if (error instanceof Error && error.message === 'STALE_CONTENT_ASSET_GENERATION') {
+        return {
+          ready: false,
+          reasonCode: 'FULLTEXT_SOURCE_SUPERSEDED',
+          reasonMessage: 'A newer raw fulltext asset was registered while preprocessing was in flight.',
+          diagnostics: [{
+            code: 'FULLTEXT_SOURCE_SUPERSEDED',
+            severity: 'warning',
+            source_asset_id: sourceAsset.id,
+          }],
+        };
+      }
+      throw error;
+    }
 
     return {
       ready: true,
-      id: artifact.id,
-      artifactType: artifact.artifactType,
+      id: preprocessedArtifact.id,
+      artifactType: preprocessedArtifact.artifactType,
       textLength: normalizedText.length,
       documentId: bundle.document.id,
       sourceAssetId: sourceAsset.id,
@@ -887,6 +913,7 @@ export class LiteratureFlowArtifactRuntime {
       paragraphCount: bundle.paragraphs.length,
       anchorCount: bundle.anchors.length,
       diagnostics: input.diagnostics,
+      stageStateCommitted: Boolean(stageState),
     };
   }
 

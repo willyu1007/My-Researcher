@@ -1,4 +1,5 @@
 import type { Prisma, PrismaClient } from '@prisma/client';
+import { selectAuthoritativeRawFulltextAssetFromList } from '../../../services/literature-flow/literature-flow-artifact-runtime.js';
 import type {
   LiteratureAbstractProfileRecord,
   LiteratureCitationProfileRecord,
@@ -8,6 +9,7 @@ import type {
   LiteratureFulltextExtractionBundle,
   LiteratureFulltextParagraphRecord,
   LiteratureFulltextSectionRecord,
+  UpsertFulltextExtractionBundleOptions,
 } from '../../literature-repository.js';
 import {
   toAbstractProfileRecord,
@@ -163,13 +165,26 @@ export class PrismaLiteratureContentStore {
         },
       });
 
-      // R8-P2-1: Worker status updates pass expectedGeneration; if a newer PDF registration
-      // replaced this asset while the worker was in flight, refuse the stale write without
-      // clobbering checksum, byteSize, metadata, or status.
+      // R8-P2-1 & R36-P1-2: Worker status updates pass expectedGeneration; if a newer PDF
+      // registration replaced this asset (at the same OR a different path) while the worker was
+      // in flight, refuse the stale write without clobbering checksum, byteSize, metadata, or status.
       if (options?.expectedGeneration) {
+        const allAssets = await tx.literatureContentAsset.findMany({
+          where: { literatureId: record.literatureId },
+          orderBy: [
+            { registrationSeq: { sort: 'desc', nulls: 'last' } },
+            { createdAt: 'desc' },
+            { id: 'desc' },
+          ],
+        });
+        const live = selectAuthoritativeRawFulltextAssetFromList(
+          allAssets.map((row) => toContentAssetRecord(row)),
+        );
         const currentSeq = existing?.registrationSeq != null ? existing.registrationSeq.toString() : null;
         if (
           !existing
+          || !live.ok
+          || live.asset.id !== existing.id
           || currentSeq !== options.expectedGeneration.registrationSeq
           || existing.checksum !== options.expectedGeneration.checksum
         ) {
@@ -302,7 +317,7 @@ export class PrismaLiteratureContentStore {
 
   async upsertFulltextExtractionBundle(
     bundle: LiteratureFulltextExtractionBundle,
-    options?: { expectedGeneration?: { registrationSeq: string | null; checksum: string } },
+    options?: UpsertFulltextExtractionBundleOptions,
   ): Promise<LiteratureFulltextExtractionBundle> {
     const existing = await this.prisma.literatureFulltextDocument.findUnique({
       where: { sourceAssetId: bundle.document.sourceAssetId },
@@ -310,18 +325,27 @@ export class PrismaLiteratureContentStore {
     const documentId = existing?.id ?? bundle.document.id;
 
     await this.prisma.$transaction(async (tx) => {
-      // R9-P2-1: Hold the same per-literature advisory lock as upsertContentAsset so extraction
-      // bundle persistence and generation validation are strictly atomic against reattachment.
+      // R9-P2-1 & R36-P1-2: Hold the same per-literature advisory lock as upsertContentAsset,
+      // verify against the authoritative raw_fulltext asset (not merely the sourceAssetId row),
+      // and atomically commit bundle + ready asset + PREPROCESSED_TEXT artifact + stage state.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(2147481101::int4, hashtext(${bundle.document.literatureId})::int4)`;
       if (options?.expectedGeneration) {
-        const asset = await tx.literatureContentAsset.findUnique({
-          where: { id: bundle.document.sourceAssetId },
+        const allAssets = await tx.literatureContentAsset.findMany({
+          where: { literatureId: bundle.document.literatureId },
+          orderBy: [
+            { registrationSeq: { sort: 'desc', nulls: 'last' } },
+            { createdAt: 'desc' },
+            { id: 'desc' },
+          ],
         });
-        const currentSeq = asset?.registrationSeq != null ? asset.registrationSeq.toString() : null;
+        const live = selectAuthoritativeRawFulltextAssetFromList(
+          allAssets.map((row) => toContentAssetRecord(row)),
+        );
         if (
-          !asset
-          || currentSeq !== options.expectedGeneration.registrationSeq
-          || asset.checksum !== options.expectedGeneration.checksum
+          !live.ok
+          || live.asset.id !== bundle.document.sourceAssetId
+          || (live.asset.registrationSeq ?? null) !== options.expectedGeneration.registrationSeq
+          || live.asset.checksum !== options.expectedGeneration.checksum
         ) {
           throw new Error('STALE_CONTENT_ASSET_GENERATION');
         }
@@ -420,6 +444,89 @@ export class PrismaLiteratureContentStore {
             updatedAt: new Date(anchor.updatedAt),
           })),
         });
+      }
+
+      if (options?.markSourceAssetReadyAt) {
+        await tx.literatureContentAsset.update({
+          where: { id: bundle.document.sourceAssetId },
+          data: {
+            status: 'ready',
+            updatedAt: new Date(options.markSourceAssetReadyAt),
+          },
+        });
+      }
+
+      if (options?.preprocessedArtifact) {
+        const art = options.preprocessedArtifact;
+        const existingArt = await tx.literaturePipelineArtifact.findUnique({
+          where: {
+            literatureId_stageCode_artifactType: {
+              literatureId: art.literatureId,
+              stageCode: art.stageCode,
+              artifactType: art.artifactType,
+            },
+          },
+        });
+        if (existingArt) {
+          await tx.literaturePipelineArtifact.update({
+            where: { id: existingArt.id },
+            data: {
+              payload: art.payload as Prisma.InputJsonValue,
+              payloadPath: art.payloadPath,
+              checksum: art.checksum,
+              updatedAt: new Date(art.updatedAt),
+            },
+          });
+        } else {
+          await tx.literaturePipelineArtifact.create({
+            data: {
+              id: art.id,
+              literatureId: art.literatureId,
+              stageCode: art.stageCode,
+              artifactType: art.artifactType,
+              payload: art.payload as Prisma.InputJsonValue,
+              payloadPath: art.payloadPath,
+              checksum: art.checksum,
+              createdAt: new Date(art.createdAt),
+              updatedAt: new Date(art.updatedAt),
+            },
+          });
+        }
+      }
+
+      if (options?.stageState) {
+        const stage = options.stageState;
+        const existingStage = await tx.literaturePipelineStageState.findUnique({
+          where: {
+            literatureId_stageCode: {
+              literatureId: stage.literatureId,
+              stageCode: stage.stageCode,
+            },
+          },
+        });
+        if (existingStage) {
+          await tx.literaturePipelineStageState.update({
+            where: { id: existingStage.id },
+            data: {
+              status: stage.status,
+              lastRunId: stage.lastRunId,
+              detail: stage.detail as Prisma.InputJsonValue,
+              updatedAt: new Date(stage.updatedAt),
+            },
+          });
+        } else {
+          await tx.literaturePipelineStageState.create({
+            data: {
+              id: stage.id,
+              literatureId: stage.literatureId,
+              stageCode: stage.stageCode,
+              status: stage.status,
+              lastRunId: stage.lastRunId,
+              detail: stage.detail as Prisma.InputJsonValue,
+              updatedAt: new Date(stage.updatedAt),
+            },
+          });
+        }
       }
     });
 

@@ -68,12 +68,7 @@ export function PaperWorkspaceRightPanel({
           role="tab"
           aria-selected={activeTab === 'materials'}
           className={`pw-float-tab${activeTab === 'materials' ? ' active' : ''}`}
-          onClick={() => {
-            onChangeTab('materials');
-            if (materialsLoaded) {
-              onRefreshMaterials();
-            }
-          }}
+          onClick={() => onChangeTab('materials')}
         >
           <span>材料</span>
           <span className="pw-num">{materialsLoaded ? materials.length : '—'}</span>

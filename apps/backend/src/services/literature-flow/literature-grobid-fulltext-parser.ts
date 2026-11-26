@@ -1,6 +1,12 @@
 import crypto from 'node:crypto';
 import path from 'node:path';
-import { readUnprotectedFile } from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
+import {
+  assertPathNotN7Protected,
+  loadN7ProtectedIdentitiesSync,
+  N7ProtectedAccessError,
+  pathsOverlap,
+  readUnprotectedFileWithIdentity,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-protected-access-guard';
 import { XMLParser } from 'fast-xml-parser';
 import type {
   LiteratureContentAssetRecord,
@@ -148,7 +154,9 @@ export class LiteratureGrobidFulltextParser {
     }
 
     const body = new FormData();
-    const fileBuffer = await readUnprotectedFile(sourceAsset.localPath);
+    const guardOptions = this.settingsService?.getGuardOptions?.();
+    const verifiedRead = await readUnprotectedFileWithIdentity(sourceAsset.localPath, guardOptions);
+    const fileBuffer = verifiedRead.content;
     // R9-P2-2: Verify that the bytes actually read from disk match the registered asset checksum
     // so an in-place file replacement without re-registration cannot be stamped with the old checksum.
     const actualChecksum = crypto.createHash('sha256').update(fileBuffer).digest('hex');
@@ -187,11 +195,29 @@ export class LiteratureGrobidFulltextParser {
     let lastFailure: { failureClass: 'timeout' | 'connection' | 'http_503'; message: string } | null = null;
 
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-      // R14-P2-4: Revalidate live generation & effective rights IMMEDIATELY BEFORE EVERY
-      // GROBID transfer (both the initial attempt and every retry after backoff).
+      // R14-P2-4 & R36-P2-2: Revalidate live generation, effective rights, AND N7 path/inode
+      // protection IMMEDIATELY BEFORE EVERY GROBID transfer (both attempt 1 and retries after backoff).
       const preSendBlock = await runBeforeSendCheck();
       if (preSendBlock) {
         return preSendBlock;
+      }
+      await assertPathNotN7Protected(sourceAsset.localPath, guardOptions);
+      const liveN7 = loadN7ProtectedIdentitiesSync(guardOptions);
+      if (liveN7.fileIds.has(verifiedRead.fileId)) {
+        throw new N7ProtectedAccessError(
+          'N7_PROTECTED_PATH_ACCESS_DENIED',
+          `GROBID transfer denied: inode "${verifiedRead.fileId}" of "${sourceAsset.localPath}" became N7-protected before transfer.`,
+          { target_path: verifiedRead.canonicalPath, file_id: verifiedRead.fileId },
+        );
+      }
+      for (const protectedPath of liveN7.paths) {
+        if (pathsOverlap(verifiedRead.canonicalPath, protectedPath)) {
+          throw new N7ProtectedAccessError(
+            'N7_PROTECTED_PATH_ACCESS_DENIED',
+            `GROBID transfer denied: "${verifiedRead.canonicalPath}" became N7-protected before transfer.`,
+            { target_path: verifiedRead.canonicalPath },
+          );
+        }
       }
       try {
         response = await fetch(`${endpointUrl}/api/processFulltextDocument`, {

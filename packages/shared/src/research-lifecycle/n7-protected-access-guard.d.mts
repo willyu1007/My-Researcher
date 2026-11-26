@@ -28,6 +28,7 @@ export interface N7GuardOptions extends LocalDataRootOptions {
   journalPath?: string;
   runtimeDir?: string;
   staticRoots?: readonly string[];
+  storageRoots?: readonly string[];
   extraProtectedPaths?: readonly string[];
   extraProtectedFileIds?: readonly string[];
   allowSymlink?: boolean;
@@ -52,7 +53,7 @@ export interface BuildInputIdentity {
 
 export interface PathReservationInput {
   ownerId: string;
-  kind: 'workspace_dir' | 'n7_protected' | 'static_root';
+  kind: 'workspace_dir' | 'n7_protected' | 'static_root' | 'literature_storage_root';
   path: string;
   fileId?: string | null;
   storeId?: string | null;
@@ -117,10 +118,15 @@ export function releasePathReservation(
 ): Promise<void>;
 export function reconcileStorePathReservations(
   storeId: string,
-  kind: 'workspace_dir' | 'n7_protected' | 'static_root',
+  kind: 'workspace_dir' | 'n7_protected' | 'static_root' | 'literature_storage_root',
   activeOwnerIds: readonly string[],
   options?: N7GuardOptions,
 ): Promise<number>;
+export function syncLiteratureStorageRootReservations(
+  ownerPrefix: string,
+  roots: readonly string[],
+  options?: N7GuardOptions,
+): Promise<string[]>;
 export function assertPathNotN7ProtectedSync(targetPath: string, options?: N7GuardOptions): string;
 export function assertPathNotN7Protected(
   targetPath: string,

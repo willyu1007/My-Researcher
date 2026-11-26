@@ -475,20 +475,17 @@ export function PaperWorkspaceShell({
     void refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
   }, [selectedWorkspaceId, selectedThreadId, refreshActiveWorkspaceDetails]);
 
+  // R36-P2-4: Revalidate materials & any open diff whenever the Materials tab becomes visible
+  // (including reopening the right panel or switching back from Progress/Experiment), while
+  // keeping directory scanning completely decoupled from chat snapshot & SSE loading.
   useEffect(() => {
-    if (
-      rightPanelOpen
-      && rightPanelTab === 'materials'
-      && selectedWorkspaceId
-      && materialsLoadedForWsId !== selectedWorkspaceId
-    ) {
+    if (rightPanelOpen && rightPanelTab === 'materials' && selectedWorkspaceId) {
       void refreshWorkspaceMaterials(selectedWorkspaceId);
     }
   }, [
     rightPanelOpen,
     rightPanelTab,
     selectedWorkspaceId,
-    materialsLoadedForWsId,
     refreshWorkspaceMaterials,
   ]);
 

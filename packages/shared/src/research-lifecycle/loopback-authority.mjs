@@ -230,6 +230,20 @@ export function resolveConfiguredN7JournalPath(options = {}) {
   return resolveConfiguredFilesystemPath(fromEnvLocal, { homeDir, repoRoot });
 }
 
+export function resolveConfiguredLiteratureStorageRoot(options = {}) {
+  const env = options.env ?? process.env;
+  const homeDir = options.homeDir ?? os.homedir();
+  const repoRoot = options.repoRoot === undefined ? DEFAULT_REPO_ROOT : options.repoRoot;
+  const explicitEnv =
+    typeof env.LITERATURE_CONTENT_PROCESSING_ROOT === 'string'
+      ? env.LITERATURE_CONTENT_PROCESSING_ROOT.trim()
+      : '';
+  if (explicitEnv.length > 0) {
+    return resolveConfiguredFilesystemPath(explicitEnv, { homeDir, repoRoot });
+  }
+  return path.join(resolveLocalDataRoot(options), 'literature-content-processing');
+}
+
 export function resolvePairingTokenFilePath(options) {
   const normalized = normalizeLoopbackHost(options.host);
   const port = Number(options.port);
