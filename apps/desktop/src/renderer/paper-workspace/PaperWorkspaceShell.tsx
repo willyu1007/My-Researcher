@@ -1454,7 +1454,9 @@ export function PaperWorkspaceShell({
                   && !streamingText && (
                   <div className="pw-assistant-turn">
                     <div className="pw-assistant-body">
-                      已进入论文「<strong>{activeWorkspace.display_title}</strong>」的研究会话。你可以直接描述当前研究想法、让我比较候选问题，或起草工作区材料文件。
+                      <p className="pw-md-p">
+                        已进入论文「<strong>{activeWorkspace.display_title}</strong>」的研究会话。你可以直接描述当前研究想法、让我比较候选问题，或起草工作区材料文件。
+                      </p>
                     </div>
                   </div>
                 )}

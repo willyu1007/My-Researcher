@@ -796,6 +796,60 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
 
 let activeKernelLockBroker = null;
 let kernelLockExitHookRegistered = false;
+const inProcessLockQueues = new Map();
+
+function acquireInProcessLockSlot(canonicalLockPath, deadline) {
+  let state = inProcessLockQueues.get(canonicalLockPath);
+  if (!state) {
+    state = { held: false, waiters: [] };
+    inProcessLockQueues.set(canonicalLockPath, state);
+  }
+  if (!state.held) {
+    state.held = true;
+    return Promise.resolve();
+  }
+  const remainingMs = deadline - Date.now();
+  if (remainingMs <= 0) {
+    return Promise.reject(
+      new N7ProtectedAccessError(
+        'N7_PATH_RESERVATION_CONFLICT',
+        `Timed out acquiring OS file lock "${canonicalLockPath}".`,
+      ),
+    );
+  }
+  return new Promise((resolve, reject) => {
+    const waiter = { resolve, reject, timer: null, settled: false };
+    waiter.timer = setTimeout(() => {
+      if (waiter.settled) return;
+      waiter.settled = true;
+      const idx = state.waiters.indexOf(waiter);
+      if (idx >= 0) state.waiters.splice(idx, 1);
+      reject(
+        new N7ProtectedAccessError(
+          'N7_PATH_RESERVATION_CONFLICT',
+          `Timed out acquiring OS file lock "${canonicalLockPath}".`,
+        ),
+      );
+    }, remainingMs);
+    state.waiters.push(waiter);
+  });
+}
+
+function releaseInProcessLockSlot(canonicalLockPath) {
+  const state = inProcessLockQueues.get(canonicalLockPath);
+  if (!state) return;
+  while (state.waiters.length > 0) {
+    const next = state.waiters.shift();
+    if (next && !next.settled) {
+      next.settled = true;
+      if (next.timer) clearTimeout(next.timer);
+      next.resolve();
+      return;
+    }
+  }
+  state.held = false;
+  inProcessLockQueues.delete(canonicalLockPath);
+}
 
 function resolveKernelLockWorkerSpec() {
   if (process.platform === 'win32') {
@@ -1007,86 +1061,92 @@ export async function withOsFileLock(lockPath, fn, options = {}) {
   const canonicalLockPath = normalizeCanonicalPath(resolvedLockPath);
   const pathHex = Buffer.from(canonicalLockPath, 'utf8').toString('hex');
 
+  await acquireInProcessLockSlot(canonicalLockPath, deadline);
+
   let broker = null;
   let lockId = null;
 
-  while (lockId === null) {
-    broker = getKernelLockBroker();
-    const candidateId = broker.nextId();
-    const reply = await broker.send('A', candidateId, pathHex);
-    if (reply.status === 'OK') {
-      lockId = candidateId;
-      broker.activeHolders.add(lockId);
-      broker.updateRefState();
-      break;
-    }
-    if (reply.status === 'ERR') {
-      throw new N7ProtectedAccessError(
-        'N7_PATH_RESERVATION_CONFLICT',
-        `Failed to acquire OS kernel file lock "${canonicalLockPath}": ${reply.detail || 'unknown error'}`,
-      );
-    }
-    if (Date.now() >= deadline) {
-      throw new N7ProtectedAccessError(
-        'N7_PATH_RESERVATION_CONFLICT',
-        `Timed out acquiring OS file lock "${canonicalLockPath}".`,
-      );
-    }
-    await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
-  }
-
-  const heldBroker = broker;
-  const heldLockId = lockId;
-  const lockLease = {
-    signal: heldBroker.abortController.signal,
-    helperPid: typeof heldBroker.child.pid === 'number' ? heldBroker.child.pid : null,
-    isAlive() {
-      return heldBroker.isLockHeld(heldLockId);
-    },
-    assertAlive() {
-      if (!heldBroker.isLockHeld(heldLockId)) {
+  try {
+    while (lockId === null) {
+      broker = getKernelLockBroker();
+      const candidateId = broker.nextId();
+      const reply = await broker.send('A', candidateId, pathHex);
+      if (reply.status === 'OK') {
+        lockId = candidateId;
+        broker.activeHolders.add(lockId);
+        broker.updateRefState();
+        break;
+      }
+      if (reply.status === 'ERR') {
         throw new N7ProtectedAccessError(
           'N7_PATH_RESERVATION_CONFLICT',
-          `OS kernel file lock "${canonicalLockPath}" was lost because the lock helper exited (${heldBroker.getExitReason() ?? 'closed'}).`,
+          `Failed to acquire OS kernel file lock "${canonicalLockPath}": ${reply.detail || 'unknown error'}`,
         );
       }
-    },
-  };
-
-  let onLockLost = null;
-  const lockLostPromise = new Promise((_, reject) => {
-    const rejectLost = () => {
-      reject(
-        new N7ProtectedAccessError(
+      if (Date.now() >= deadline) {
+        throw new N7ProtectedAccessError(
           'N7_PATH_RESERVATION_CONFLICT',
-          `OS kernel file lock "${canonicalLockPath}" was lost because the lock helper exited (${heldBroker.getExitReason() ?? 'closed'}).`,
-        ),
-      );
-    };
-    if (heldBroker.abortController.signal.aborted) {
-      rejectLost();
-      return;
+          `Timed out acquiring OS file lock "${canonicalLockPath}".`,
+        );
+      }
+      await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
     }
-    onLockLost = rejectLost;
-    heldBroker.abortController.signal.addEventListener('abort', rejectLost, { once: true });
-  });
 
-  try {
-    const callbackPromise = Promise.resolve().then(() => fn(lockLease));
-    // Prevent unhandled rejection if lockLostPromise wins the race before callback settles.
-    callbackPromise.catch(() => {});
-    const result = await Promise.race([callbackPromise, lockLostPromise]);
-    lockLease.assertAlive();
-    return result;
+    const heldBroker = broker;
+    const heldLockId = lockId;
+    const lockLease = {
+      signal: heldBroker.abortController.signal,
+      helperPid: typeof heldBroker.child.pid === 'number' ? heldBroker.child.pid : null,
+      isAlive() {
+        return heldBroker.isLockHeld(heldLockId);
+      },
+      assertAlive() {
+        if (!heldBroker.isLockHeld(heldLockId)) {
+          throw new N7ProtectedAccessError(
+            'N7_PATH_RESERVATION_CONFLICT',
+            `OS kernel file lock "${canonicalLockPath}" was lost because the lock helper exited (${heldBroker.getExitReason() ?? 'closed'}).`,
+          );
+        }
+      },
+    };
+
+    let onLockLost = null;
+    const lockLostPromise = new Promise((_, reject) => {
+      const rejectLost = () => {
+        reject(
+          new N7ProtectedAccessError(
+            'N7_PATH_RESERVATION_CONFLICT',
+            `OS kernel file lock "${canonicalLockPath}" was lost because the lock helper exited (${heldBroker.getExitReason() ?? 'closed'}).`,
+          ),
+        );
+      };
+      if (heldBroker.abortController.signal.aborted) {
+        rejectLost();
+        return;
+      }
+      onLockLost = rejectLost;
+      heldBroker.abortController.signal.addEventListener('abort', rejectLost, { once: true });
+    });
+
+    try {
+      const callbackPromise = Promise.resolve().then(() => fn(lockLease));
+      // Prevent unhandled rejection if lockLostPromise wins the race before callback settles.
+      callbackPromise.catch(() => {});
+      const result = await Promise.race([callbackPromise, lockLostPromise]);
+      lockLease.assertAlive();
+      return result;
+    } finally {
+      if (onLockLost) {
+        heldBroker.abortController.signal.removeEventListener('abort', onLockLost);
+      }
+      heldBroker.activeHolders.delete(heldLockId);
+      if (!heldBroker.closed) {
+        await heldBroker.send('R', heldLockId).catch(() => {});
+        heldBroker.updateRefState();
+      }
+    }
   } finally {
-    if (onLockLost) {
-      heldBroker.abortController.signal.removeEventListener('abort', onLockLost);
-    }
-    heldBroker.activeHolders.delete(heldLockId);
-    if (!heldBroker.closed) {
-      await heldBroker.send('R', heldLockId).catch(() => {});
-      heldBroker.updateRefState();
-    }
+    releaseInProcessLockSlot(canonicalLockPath);
   }
 }
 

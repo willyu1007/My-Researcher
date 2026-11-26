@@ -41,6 +41,14 @@ async function main(): Promise<void> {
     setActiveWriterLeaseManager(control.writerLeaseManager);
 
     control.writerLeaseManager.onLeaseLost((error) => {
+      const detail = error instanceof Error ? error.message : String(error);
+      const code =
+        typeof error === 'object' && error !== null && 'errorCode' in error
+          ? String((error as { errorCode?: unknown }).errorCode ?? '')
+          : '';
+      console.error(
+        `[backend] Single-writer database lease lost${code ? ` (${code})` : ''}: ${detail}`,
+      );
       app.log.error({ err: error }, 'Single-writer database lease lost; revoking pairing file and stopping backend.');
       void app.close().finally(() => {
         process.exit(1);
@@ -60,6 +68,12 @@ async function main(): Promise<void> {
     control.setBoundPort(actualPort);
     await control.privilegedAuth.publishForListener(normalizedHost.bindHost, actualPort);
   } catch (error) {
+    const detail = error instanceof Error ? error.stack ?? error.message : String(error);
+    const code =
+      typeof error === 'object' && error !== null && 'errorCode' in error
+        ? String((error as { errorCode?: unknown }).errorCode ?? '')
+        : '';
+    console.error(`[backend] Startup failed${code ? ` (${code})` : ''}: ${detail}`);
     app.log.error(error);
     await app.close().catch(() => {});
     process.exit(1);

@@ -3,9 +3,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+// Capture pristine fs bindings at load time so guarded build runners that wrap
+// process-level fs.readFileSync can never cause recursive interception on .env.local reads.
+const rawExistsSync = fs.existsSync.bind(fs);
+const rawReadFileSync = fs.readFileSync.bind(fs);
+
 const DEFAULT_REPO_ROOT = (() => {
   const candidate = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../..');
-  return fs.existsSync(path.join(candidate, 'package.json')) ? candidate : undefined;
+  return rawExistsSync(path.join(candidate, 'package.json')) ? candidate : undefined;
 })();
 
 /**
@@ -109,7 +114,7 @@ function readEnvLocalNonSecretValue(repoRoot, key) {
   }
   const envLocalPath = path.join(repoRoot, '.env.local');
   try {
-    const raw = fs.readFileSync(envLocalPath, 'utf8');
+    const raw = rawReadFileSync(envLocalPath, 'utf8');
     for (const rawLine of raw.split(/\r?\n/)) {
       const line = rawLine.trim();
       if (!line || line.startsWith('#')) {
@@ -256,7 +261,7 @@ export function resolveDefaultPaperEngineerDataRoot(options = {}) {
       return resolveConfiguredFilesystemPath(fromEnvLocal, { homeDir, repoRoot });
     }
   }
-  if (fs.existsSync(MACOS_DEV_DATA_VOLUME)) {
+  if (rawExistsSync(MACOS_DEV_DATA_VOLUME)) {
     return path.join(MACOS_DEV_DATA_VOLUME, 'Data', 'PaperEngineer');
   }
   const xdgDataHome =

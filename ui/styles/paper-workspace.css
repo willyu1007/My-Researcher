@@ -1267,6 +1267,11 @@
   gap: 8px;
 }
 
+.pw-field-row > .pw-btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .pw-field-grow-1 {
   flex: 1;
 }

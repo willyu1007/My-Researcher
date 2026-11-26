@@ -517,6 +517,8 @@ async function main() {
     '.svg',
   ]);
 
+  const inFlightVerifiedReads = new Map();
+
   async function readVerifiedSource(absPath) {
     const canonical = normalizeCanonicalPath(absPath);
     if (!isAllowedBuildInputPath(canonical)) {
@@ -529,16 +531,26 @@ async function main() {
     if (cached) {
       return cached;
     }
-    const verified = await readUnprotectedFileWithIdentity(canonical, guardOptions);
-    recordIdentity(buildInputIdentities, verified);
-    const entry = {
-      canonicalPath: verified.canonicalPath,
-      fileId: verified.fileId,
-      buffer: verified.content,
-      text: verified.content.toString('utf8'),
-    };
-    verifiedSourceCache.set(canonical, entry);
-    return entry;
+    const existingInFlight = inFlightVerifiedReads.get(canonical);
+    if (existingInFlight) {
+      return existingInFlight;
+    }
+    const pending = (async () => {
+      const verified = await readUnprotectedFileWithIdentity(canonical, guardOptions);
+      recordIdentity(buildInputIdentities, verified);
+      const entry = {
+        canonicalPath: verified.canonicalPath,
+        fileId: verified.fileId,
+        buffer: verified.content,
+        text: verified.content.toString('utf8'),
+      };
+      verifiedSourceCache.set(canonical, entry);
+      return entry;
+    })().finally(() => {
+      inFlightVerifiedReads.delete(canonical);
+    });
+    inFlightVerifiedReads.set(canonical, pending);
+    return pending;
   }
 
   /**
