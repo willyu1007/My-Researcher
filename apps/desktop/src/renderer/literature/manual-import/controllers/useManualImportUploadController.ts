@@ -152,10 +152,21 @@ export function useManualImportUploadController(input: ManualImportControllerInp
           continue;
         }
 
-        // R41-P2-2: Convert backend N7-guarded parsed items directly while preserving format
-        // semantics (for BibTeX, prefer canonical DOI / arXiv ID ahead of file-local citation keys).
+        // R41-P2-2 & R43-P2-2: Convert backend N7-guarded parsed items directly while preserving
+        // format semantics (for BibTeX/RIS/CSV, prefer canonical DOI / arXiv ID / URL ahead of
+        // export-local IDs so unrelated exports never collide on (manual, sourceItemId)).
+        const lowerFileName = fileName.toLowerCase();
         const resolvedFormat =
-          result.format ?? (format === 'bibtex' ? 'bibtex' : format === 'csv' ? 'csv' : format === 'json' ? 'json' : undefined);
+          result.format
+          ?? (lowerFileName.endsWith('.ris')
+            ? 'ris'
+            : format === 'bibtex'
+              ? 'bibtex'
+              : format === 'csv'
+                ? 'csv'
+                : format === 'json'
+                  ? 'json'
+                  : undefined);
         const rows = convertParsedImportItemsToDraftRows(items, resolvedFormat);
         newBadges.push({
           id: badgeId,

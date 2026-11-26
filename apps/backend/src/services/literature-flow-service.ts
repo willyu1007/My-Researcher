@@ -44,6 +44,7 @@ import type {
 } from '../repositories/literature-repository.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
 import {
+  computeFulltextPublicationRevision,
   fulltextDocumentMatchesAuthoritativeAsset,
   LiteratureFlowArtifactRuntime,
 } from './literature-flow/literature-flow-artifact-runtime.js';
@@ -409,7 +410,7 @@ export class LiteratureFlowService {
   ): Promise<ImportLiteratureKeyContentDossierResponse> {
     await this.ensurePipelineScaffold(literatureId);
     await this.assertKeyContentCurationPrerequisites(literatureId);
-    const literature = await this.assertLiteratureExists(literatureId);
+    await this.assertLiteratureExists(literatureId);
     const bundle = await this.loadLatestReadyFulltextBundle(literatureId);
     if (!bundle) {
       throw new AppError(409, 'INVALID_PAYLOAD', 'FULLTEXT_PREPROCESSED artifact is required before importing a key-content dossier.');
@@ -438,13 +439,36 @@ export class LiteratureFlowService {
     if (readinessStatus === 'FAILED') {
       throw new AppError(400, 'INVALID_PAYLOAD', 'Imported key-content dossier must not have FAILED readiness_status.');
     }
-    // R42-P1-1: Re-verify the active fulltext publication revision right before persisting so a
-    // concurrent PDF reattachment or reprocessing during validation cannot commit stale curation.
-    const latestBundleBeforeCommit = await this.loadLatestReadyFulltextBundle(literatureId);
-    if (
-      !latestBundleBeforeCommit
-      || this.computeFulltextPublicationRevision(latestBundleBeforeCommit) !== publicationRevision
-    ) {
+    // R42-P1-1 & R43-P2-1: Atomically verify the active fulltext publication revision and publish
+    // the dossier, KEY_CONTENT_READY SUCCEEDED state, and downstream STALE invalidation inside the
+    // repository's per-literature generation lock transaction so concurrent PDF reattachment or
+    // reprocessing can never let a stale dossier overwrite a newer publication.
+    const diagnostics = importedPayload.quality_report.extraction_diagnostics;
+    const commitResult = await this.repository.commitCuratedKeyContentDossierIfRevisionMatches({
+      literatureId,
+      expectedPublicationRevision: publicationRevision,
+      artifactId: crypto.randomUUID(),
+      payload: importedPayload as unknown as Record<string, unknown>,
+      checksum,
+      stageStateId: crypto.randomUUID(),
+      stageDetail: {
+        stage_code: 'KEY_CONTENT_READY',
+        key_content_ready: true,
+        readiness_status: readinessStatus,
+        checksum,
+        generated: true,
+        source: request.curation_source,
+        diagnostics,
+      },
+      downstreamStale: {
+        stages: ['CHUNKED', 'EMBEDDED', 'INDEXED'],
+        reasonCode: 'KEY_CONTENT_DOSSIER_IMPORTED',
+        reasonMessage: 'A curated key-content dossier was imported.',
+      },
+      displayDigestToFill: importedPayload.display_digest,
+      now,
+    });
+    if (!commitResult.committed) {
       throw new AppError(
         409,
         'VERSION_CONFLICT',
@@ -452,70 +476,16 @@ export class LiteratureFlowService {
         {
           reason_code: 'FULLTEXT_PUBLICATION_REVISION_MISMATCH',
           expected_publication_revision: request.expected_publication_revision,
-          active_publication_revision: latestBundleBeforeCommit
-            ? this.computeFulltextPublicationRevision(latestBundleBeforeCommit)
-            : null,
+          active_publication_revision: commitResult.activePublicationRevision,
         },
       );
-    }
-    const existingArtifact = await this.repository.findPipelineArtifact(literatureId, 'KEY_CONTENT_READY', 'KEY_CONTENT_DOSSIER');
-    const artifact = await this.repository.upsertPipelineArtifact({
-      id: existingArtifact?.id ?? crypto.randomUUID(),
-      literatureId,
-      stageCode: 'KEY_CONTENT_READY',
-      artifactType: 'KEY_CONTENT_DOSSIER',
-      payload: importedPayload as unknown as Record<string, unknown>,
-      payloadPath: null,
-      checksum,
-      createdAt: existingArtifact?.createdAt ?? now,
-      updatedAt: now,
-    });
-
-    const existingStages = await this.repository.listPipelineStageStatesByLiteratureId(literatureId);
-    const existingKeyStage = existingStages.find((stage) => stage.stageCode === 'KEY_CONTENT_READY');
-    const diagnostics = importedPayload.quality_report.extraction_diagnostics;
-    await this.repository.upsertPipelineStageState({
-      id: existingKeyStage?.id ?? crypto.randomUUID(),
-      literatureId,
-      stageCode: 'KEY_CONTENT_READY',
-      status: 'SUCCEEDED',
-      lastRunId: null,
-      detail: {
-        stage_code: 'KEY_CONTENT_READY',
-        key_content_ready: true,
-        readiness_status: readinessStatus,
-        artifact_id: artifact.record.id,
-        checksum,
-        generated: true,
-        source: request.curation_source,
-        diagnostics,
-      },
-      updatedAt: now,
-    });
-
-    if (existingArtifact?.checksum !== checksum) {
-      await this.markStagesStale({
-        literatureId,
-        stages: ['CHUNKED', 'EMBEDDED', 'INDEXED'],
-        reasonCode: 'KEY_CONTENT_DOSSIER_IMPORTED',
-        reasonMessage: 'A curated key-content dossier was imported.',
-      });
-    }
-
-    const existingDigest = (literature.keyContentDigest ?? '').trim();
-    if (!existingDigest && importedPayload.display_digest.trim()) {
-      await this.repository.updateLiterature({
-        ...literature,
-        keyContentDigest: importedPayload.display_digest.trim(),
-        updatedAt: now,
-      });
     }
 
     const state = await this.refreshPipelineState(literatureId);
     const stageStates = await this.repository.listPipelineStageStatesByLiteratureId(literatureId);
     return {
       literature_id: literatureId,
-      artifact_id: artifact.record.id,
+      artifact_id: commitResult.artifact.id,
       readiness_status: readinessStatus,
       checksum,
       display_digest: importedPayload.display_digest,
@@ -1080,71 +1050,7 @@ export class LiteratureFlowService {
   }
 
   private computeFulltextPublicationRevision(bundle: KeyContentCurationFulltextBundle): string {
-    const genEntry = Array.isArray(bundle.document.diagnostics)
-      ? bundle.document.diagnostics.find(
-          (entry): entry is Record<string, unknown> =>
-            Boolean(
-              entry
-              && typeof entry === 'object'
-              && (entry as Record<string, unknown>).code === 'SOURCE_ASSET_GENERATION',
-            ),
-        )
-      : undefined;
-    const canonical = {
-      document_id: bundle.document.id,
-      source_asset_id:
-        typeof genEntry?.source_asset_id === 'string'
-          ? genEntry.source_asset_id
-          : bundle.document.sourceAssetId,
-      source_registration_seq:
-        typeof genEntry?.registration_seq === 'string' ? genEntry.registration_seq : null,
-      source_asset_checksum: typeof genEntry?.checksum === 'string' ? genEntry.checksum : null,
-      normalized_text_checksum: bundle.document.normalizedTextChecksum,
-      parser_name: bundle.document.parserName,
-      parser_version: bundle.document.parserVersion,
-      updated_at: bundle.document.updatedAt,
-      sections: [...bundle.sections]
-        .sort((left, right) =>
-          left.orderIndex - right.orderIndex || left.sectionId.localeCompare(right.sectionId),
-        )
-        .map((section) => ({
-          section_id: section.sectionId,
-          title: section.title,
-          level: section.level,
-          order_index: section.orderIndex,
-          start_offset: section.startOffset,
-          end_offset: section.endOffset,
-          page_start: section.pageStart,
-          page_end: section.pageEnd,
-          checksum: section.checksum,
-        })),
-      paragraphs: [...bundle.paragraphs]
-        .sort((left, right) =>
-          left.orderIndex - right.orderIndex || left.paragraphId.localeCompare(right.paragraphId),
-        )
-        .map((paragraph) => ({
-          paragraph_id: paragraph.paragraphId,
-          section_id: paragraph.sectionId,
-          order_index: paragraph.orderIndex,
-          start_offset: paragraph.startOffset,
-          end_offset: paragraph.endOffset,
-          page_number: paragraph.pageNumber,
-          checksum: paragraph.checksum,
-        })),
-      anchors: [...bundle.anchors]
-        .sort((left, right) => left.anchorId.localeCompare(right.anchorId))
-        .map((anchor) => ({
-          anchor_id: anchor.anchorId,
-          anchor_type: anchor.anchorType,
-          label: anchor.label,
-          text: anchor.text,
-          page_number: anchor.pageNumber,
-          bbox: anchor.bbox,
-          target_refs: anchor.targetRefs,
-          checksum: anchor.checksum,
-        })),
-    };
-    return `ftpub_${sha256Text(stableStringify(canonical))}`;
+    return computeFulltextPublicationRevision(bundle);
   }
 
   private assertCuratedDossierPublicationMatches(
@@ -1517,20 +1423,14 @@ export class LiteratureFlowService {
             if (preprocessed.reasonCode === 'N7_PROTECTED_PATH_ACCESS_DENIED') {
               return this.failedResult(preprocessed.reasonCode, preprocessed.reasonMessage);
             }
-            if (
-              preprocessed.reasonCode === 'FULLTEXT_SOURCE_CHECKSUM_MISMATCH'
-              || preprocessed.reasonCode === 'FULLTEXT_SOURCE_SUPERSEDED'
-              || preprocessed.reasonCode === 'LEGACY_SOURCE_ORDER_UNVERIFIED'
-              || preprocessed.reasonCode === 'FULLTEXT_SOURCE_MISSING'
-              || preprocessed.reasonCode === 'FULLTEXT_FILE_MISSING'
-              || preprocessed.reasonCode === 'FULLTEXT_ASSET_UNREADABLE'
-            ) {
-              fallbackFulltextFailure = {
-                reasonCode: preprocessed.reasonCode,
-                reasonMessage: preprocessed.reasonMessage,
-                diagnostics: preprocessed.diagnostics,
-              };
-            }
+            // R38-P2-4 & R43-P3-1: Preserve the actual fulltext/parser failure (including
+            // FULLTEXT_PARSER_UNAVAILABLE, FULLTEXT_PARSE_FAILED, integrity errors, etc.)
+            // instead of flattening parser outages into ABSTRACT_SOURCE_MISSING.
+            fallbackFulltextFailure = {
+              reasonCode: preprocessed.reasonCode,
+              reasonMessage: preprocessed.reasonMessage,
+              diagnostics: preprocessed.diagnostics,
+            };
           }
         }
       }

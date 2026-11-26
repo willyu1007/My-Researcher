@@ -956,6 +956,23 @@ export class InMemoryPaperWorkspaceRepository implements PaperWorkspaceRepositor
     return clone(eventRecord);
   }
 
+  async appendThreadEventIfRunRunning(
+    input: AppendThreadEventInput,
+  ): Promise<PaperWorkspaceThreadEventRecord | null> {
+    if (!input.operator_run_id) {
+      return null;
+    }
+    const thread = this.threads.get(input.thread_id);
+    if (!thread || thread.active_operator_run_id !== input.operator_run_id) {
+      return null;
+    }
+    const run = this.runs.get(input.operator_run_id);
+    if (!run || run.thread_id !== input.thread_id || run.run_status !== 'running') {
+      return null;
+    }
+    return this.appendThreadEvent(input);
+  }
+
   async listThreadEventsAfter(
     threadId: string,
     afterSeq: number,

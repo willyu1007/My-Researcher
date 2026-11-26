@@ -48,7 +48,11 @@ import type {
   UpsertFulltextExtractionBundleOptions,
   UpsertPipelineStageStateOptions,
 } from './literature-repository.js';
-import { selectAuthoritativeRawFulltextAssetFromList } from '../services/literature-flow/literature-flow-artifact-runtime.js';
+import {
+  computeFulltextPublicationRevision,
+  fulltextDocumentMatchesAuthoritativeAsset,
+  selectAuthoritativeRawFulltextAssetFromList,
+} from '../services/literature-flow/literature-flow-artifact-runtime.js';
 
 export class InMemoryLiteratureRepository implements LiteratureRepository {
   private readonly literatures = new Map<string, LiteratureRecord>();
@@ -678,6 +682,157 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
       await this.upsertPipelineStageState(options.stageState);
     }
     return { document, sections, paragraphs, anchors };
+  }
+
+  async commitCuratedKeyContentDossierIfRevisionMatches(input: {
+    literatureId: string;
+    expectedPublicationRevision: string;
+    artifactId: string;
+    payload: Record<string, unknown>;
+    checksum: string;
+    stageStateId: string;
+    stageDetail: Record<string, unknown>;
+    downstreamStale: {
+      stages: LiteraturePipelineStageStateRecord['stageCode'][];
+      reasonCode: string;
+      reasonMessage: string;
+    };
+    displayDigestToFill?: string | null;
+    now: string;
+  }): Promise<
+    | {
+        committed: true;
+        artifact: LiteraturePipelineArtifactRecord;
+        changedChecksum: boolean;
+      }
+    | {
+        committed: false;
+        activePublicationRevision: string | null;
+      }
+  > {
+    // Synchronous read-verify-commit with zero awaits between verification and writes.
+    const stageKeys = this.pipelineStageIdsByLiterature.get(input.literatureId) ?? [];
+    const stages = stageKeys
+      .map((k) => this.pipelineStageStates.get(k))
+      .filter((s): s is LiteraturePipelineStageStateRecord => s !== undefined);
+    const abstractStatus = stages.find((s) => s.stageCode === 'ABSTRACT_READY')?.status ?? 'NOT_STARTED';
+    const fulltextStatus = stages.find((s) => s.stageCode === 'FULLTEXT_PREPROCESSED')?.status ?? 'NOT_STARTED';
+
+    const assetIds = this.contentAssetIdsByLiterature.get(input.literatureId) ?? [];
+    const assets = assetIds
+      .map((id) => this.contentAssets.get(id))
+      .filter((a): a is LiteratureContentAssetRecord => a !== undefined);
+    const selected = selectAuthoritativeRawFulltextAssetFromList(assets);
+    if (!selected.ok || abstractStatus !== 'SUCCEEDED' || fulltextStatus !== 'SUCCEEDED') {
+      return { committed: false, activePublicationRevision: null };
+    }
+
+    const docIds = this.fulltextDocumentIdsByLiterature.get(input.literatureId) ?? [];
+    const matchedDoc = docIds
+      .map((id) => this.fulltextDocuments.get(id))
+      .filter((d): d is LiteratureFulltextDocumentRecord => d !== undefined)
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt))
+      .find(
+        (doc) =>
+          doc.status === 'READY'
+          && fulltextDocumentMatchesAuthoritativeAsset(doc, selected.asset),
+      );
+    if (!matchedDoc) {
+      return { committed: false, activePublicationRevision: null };
+    }
+    const activePublicationRevision = computeFulltextPublicationRevision({
+      document: matchedDoc,
+      sections: this.fulltextSectionsByDocument.get(matchedDoc.id) ?? [],
+      paragraphs: this.fulltextParagraphsByDocument.get(matchedDoc.id) ?? [],
+      anchors: this.fulltextAnchorsByDocument.get(matchedDoc.id) ?? [],
+    });
+    if (activePublicationRevision !== input.expectedPublicationRevision) {
+      return { committed: false, activePublicationRevision };
+    }
+
+    const artKey = this.pipelineArtifactKey(input.literatureId, 'KEY_CONTENT_READY', 'KEY_CONTENT_DOSSIER');
+    const existingArt = this.pipelineArtifacts.get(artKey);
+    const savedArt: LiteraturePipelineArtifactRecord = existingArt
+      ? {
+          ...existingArt,
+          payload: input.payload,
+          payloadPath: null,
+          checksum: input.checksum,
+          updatedAt: input.now,
+        }
+      : {
+          id: input.artifactId,
+          literatureId: input.literatureId,
+          stageCode: 'KEY_CONTENT_READY',
+          artifactType: 'KEY_CONTENT_DOSSIER',
+          payload: input.payload,
+          payloadPath: null,
+          checksum: input.checksum,
+          createdAt: input.now,
+          updatedAt: input.now,
+        };
+    this.pipelineArtifacts.set(artKey, savedArt);
+    if (!existingArt) {
+      const existingArtKeys = this.pipelineArtifactIdsByLiterature.get(input.literatureId) ?? [];
+      this.pipelineArtifactIdsByLiterature.set(input.literatureId, [...existingArtKeys, artKey]);
+    }
+
+    const kcStageKey = this.pipelineStageKey(input.literatureId, 'KEY_CONTENT_READY');
+    const existingKcStage = this.pipelineStageStates.get(kcStageKey);
+    const nextKcStage: LiteraturePipelineStageStateRecord = {
+      id: existingKcStage?.id ?? input.stageStateId,
+      literatureId: input.literatureId,
+      stageCode: 'KEY_CONTENT_READY',
+      status: 'SUCCEEDED',
+      lastRunId: null,
+      detail: {
+        ...input.stageDetail,
+        artifact_id: savedArt.id,
+      },
+      updatedAt: input.now,
+    };
+    this.pipelineStageStates.set(kcStageKey, nextKcStage);
+    if (!existingKcStage) {
+      this.pipelineStageIdsByLiterature.set(input.literatureId, [...stageKeys, kcStageKey]);
+    }
+
+    const changedChecksum = existingArt?.checksum !== input.checksum;
+    if (changedChecksum) {
+      for (const downstreamCode of input.downstreamStale.stages) {
+        const dsKey = this.pipelineStageKey(input.literatureId, downstreamCode);
+        const dsStage = this.pipelineStageStates.get(dsKey);
+        if (dsStage && (dsStage.status === 'SUCCEEDED' || dsStage.status === 'STALE')) {
+          this.pipelineStageStates.set(dsKey, {
+            ...dsStage,
+            status: 'STALE',
+            detail: {
+              ...dsStage.detail,
+              reason_code: input.downstreamStale.reasonCode,
+              reason_message: input.downstreamStale.reasonMessage,
+            },
+            updatedAt: input.now,
+          });
+        }
+      }
+    }
+
+    const trimmedDigest = (input.displayDigestToFill ?? '').trim();
+    if (trimmedDigest) {
+      const lit = this.literatures.get(input.literatureId);
+      if (lit && !(lit.keyContentDigest ?? '').trim()) {
+        this.literatures.set(input.literatureId, {
+          ...lit,
+          keyContentDigest: trimmedDigest,
+          updatedAt: input.now,
+        });
+      }
+    }
+
+    return {
+      committed: true,
+      artifact: savedArt,
+      changedChecksum,
+    };
   }
 
   async findFulltextDocumentBySourceAssetId(sourceAssetId: string): Promise<LiteratureFulltextDocumentRecord | null> {

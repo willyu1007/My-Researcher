@@ -587,12 +587,18 @@ export function PaperWorkspaceShell({
         data && typeof data === 'object' && typeof (data as { operator_run_id?: unknown }).operator_run_id === 'string'
           ? (data as { operator_run_id: string }).operator_run_id
           : (typeof payload.run_id === 'string' ? payload.run_id : null);
+      const settledInSnapshot =
+        Boolean(eventRunId)
+        && snapshotRef.current?.workspace.id === subscribedWsId
+        && snapshotRef.current?.thread.id === subscribedThreadId
+        && snapshotRef.current?.active_run?.id === eventRunId
+        && snapshotRef.current.active_run.run_status !== 'running';
       if (
         eventType === 'turn_started'
         || eventType === 'user_message_committed'
         || eventType === 'trace_step'
         || eventType === 'assistant_delta'
-        || eventType === 'turn_interrupt_requested'
+        || (eventType === 'turn_interrupt_requested' && !settledInSnapshot)
       ) {
         setObservedActiveRun(
           subscribedThreadKey,
@@ -615,7 +621,9 @@ export function PaperWorkspaceShell({
           );
         }
       } else if (eventType === 'turn_interrupt_requested') {
-        setStoppingByThread((prev) => ({ ...prev, [subscribedThreadKey]: true }));
+        if (!settledInSnapshot) {
+          setStoppingByThread((prev) => ({ ...prev, [subscribedThreadKey]: true }));
+        }
       } else if (eventType === 'assistant_delta') {
         if (typeof payload.delta === 'string') {
           setStreamingText((prev) => prev + payload.delta);

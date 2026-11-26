@@ -1,5 +1,10 @@
+import crypto from 'node:crypto';
 import type { Prisma, PrismaClient } from '@prisma/client';
-import { selectAuthoritativeRawFulltextAssetFromList } from '../../../services/literature-flow/literature-flow-artifact-runtime.js';
+import {
+  computeFulltextPublicationRevision,
+  fulltextDocumentMatchesAuthoritativeAsset,
+  selectAuthoritativeRawFulltextAssetFromList,
+} from '../../../services/literature-flow/literature-flow-artifact-runtime.js';
 import type {
   LiteratureAbstractProfileRecord,
   LiteratureCitationProfileRecord,
@@ -9,6 +14,7 @@ import type {
   LiteratureFulltextExtractionBundle,
   LiteratureFulltextParagraphRecord,
   LiteratureFulltextSectionRecord,
+  LiteraturePipelineArtifactRecord,
   UpsertFulltextExtractionBundleOptions,
 } from '../../literature-repository.js';
 import {
@@ -19,6 +25,7 @@ import {
   toFulltextDocumentRecord,
   toFulltextParagraphRecord,
   toFulltextSectionRecord,
+  toPipelineArtifactRecord,
 } from './prisma-literature-record-mappers.js';
 
 export class PrismaLiteratureContentStore {
@@ -561,6 +568,206 @@ export class PrismaLiteratureContentStore {
       paragraphs: paragraphs.map((row) => toFulltextParagraphRecord(row)),
       anchors: anchors.map((row) => toFulltextAnchorRecord(row)),
     };
+  }
+
+  /**
+   * R43-P2-1: Atomically verify the active fulltext publication_revision and publish the curated
+   * KEY_CONTENT_DOSSIER + KEY_CONTENT_READY SUCCEEDED stage + downstream STALE invalidation under
+   * the same per-literature advisory lock as upsertContentAsset and upsertFulltextExtractionBundle.
+   */
+  async commitCuratedKeyContentDossierIfRevisionMatches(input: {
+    literatureId: string;
+    expectedPublicationRevision: string;
+    artifactId: string;
+    payload: Record<string, unknown>;
+    checksum: string;
+    stageStateId: string;
+    stageDetail: Record<string, unknown>;
+    downstreamStale: {
+      stages: string[];
+      reasonCode: string;
+      reasonMessage: string;
+    };
+    displayDigestToFill?: string | null;
+    now: string;
+  }): Promise<
+    | {
+        committed: true;
+        artifact: LiteraturePipelineArtifactRecord;
+        changedChecksum: boolean;
+      }
+    | {
+        committed: false;
+        activePublicationRevision: string | null;
+      }
+  > {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(2147481101::int4, hashtext(${input.literatureId})::int4)`;
+      const stageRows = await tx.literaturePipelineStageState.findMany({
+        where: { literatureId: input.literatureId },
+      });
+      const abstractStatus = stageRows.find((s) => s.stageCode === 'ABSTRACT_READY')?.status ?? 'NOT_STARTED';
+      const fulltextStatus = stageRows.find((s) => s.stageCode === 'FULLTEXT_PREPROCESSED')?.status ?? 'NOT_STARTED';
+      const allAssets = await tx.literatureContentAsset.findMany({
+        where: { literatureId: input.literatureId },
+        orderBy: [
+          { registrationSeq: { sort: 'desc', nulls: 'last' } },
+          { createdAt: 'desc' },
+          { id: 'desc' },
+        ],
+      });
+      const selected = selectAuthoritativeRawFulltextAssetFromList(
+        allAssets.map((row) => toContentAssetRecord(row)),
+      );
+      if (!selected.ok || abstractStatus !== 'SUCCEEDED' || fulltextStatus !== 'SUCCEEDED') {
+        return { committed: false, activePublicationRevision: null };
+      }
+      const docRows = await tx.literatureFulltextDocument.findMany({
+        where: { literatureId: input.literatureId },
+        orderBy: { updatedAt: 'desc' },
+      });
+      const matchedDoc = docRows
+        .map((row) => toFulltextDocumentRecord(row))
+        .find(
+          (doc) =>
+            doc.status === 'READY'
+            && fulltextDocumentMatchesAuthoritativeAsset(doc, selected.asset),
+        );
+      if (!matchedDoc) {
+        return { committed: false, activePublicationRevision: null };
+      }
+      const [sectionRows, paragraphRows, anchorRows] = await Promise.all([
+        tx.literatureFulltextSection.findMany({
+          where: { documentId: matchedDoc.id },
+          orderBy: { orderIndex: 'asc' },
+        }),
+        tx.literatureFulltextParagraph.findMany({
+          where: { documentId: matchedDoc.id },
+          orderBy: { orderIndex: 'asc' },
+        }),
+        tx.literatureFulltextAnchor.findMany({
+          where: { documentId: matchedDoc.id },
+          orderBy: { anchorId: 'asc' },
+        }),
+      ]);
+      const activePublicationRevision = computeFulltextPublicationRevision({
+        document: matchedDoc,
+        sections: sectionRows.map((row) => toFulltextSectionRecord(row)),
+        paragraphs: paragraphRows.map((row) => toFulltextParagraphRecord(row)),
+        anchors: anchorRows.map((row) => toFulltextAnchorRecord(row)),
+      });
+      if (activePublicationRevision !== input.expectedPublicationRevision) {
+        return { committed: false, activePublicationRevision };
+      }
+
+      const nowDate = new Date(input.now);
+      const existingArt = await tx.literaturePipelineArtifact.findUnique({
+        where: {
+          literatureId_stageCode_artifactType: {
+            literatureId: input.literatureId,
+            stageCode: 'KEY_CONTENT_READY',
+            artifactType: 'KEY_CONTENT_DOSSIER',
+          },
+        },
+      });
+      const savedArt = existingArt
+        ? await tx.literaturePipelineArtifact.update({
+            where: { id: existingArt.id },
+            data: {
+              payload: input.payload as Prisma.InputJsonValue,
+              payloadPath: null,
+              checksum: input.checksum,
+              updatedAt: nowDate,
+            },
+          })
+        : await tx.literaturePipelineArtifact.create({
+            data: {
+              id: input.artifactId,
+              literatureId: input.literatureId,
+              stageCode: 'KEY_CONTENT_READY',
+              artifactType: 'KEY_CONTENT_DOSSIER',
+              payload: input.payload as Prisma.InputJsonValue,
+              payloadPath: null,
+              checksum: input.checksum,
+              createdAt: nowDate,
+              updatedAt: nowDate,
+            },
+          });
+
+      const resolvedDetail: Record<string, unknown> = {
+        ...input.stageDetail,
+        artifact_id: savedArt.id,
+      };
+      const existingStage = stageRows.find((s) => s.stageCode === 'KEY_CONTENT_READY');
+      if (existingStage) {
+        await tx.literaturePipelineStageState.update({
+          where: { id: existingStage.id },
+          data: {
+            status: 'SUCCEEDED',
+            lastRunId: null,
+            detail: resolvedDetail as Prisma.InputJsonValue,
+            updatedAt: nowDate,
+          },
+        });
+      } else {
+        await tx.literaturePipelineStageState.create({
+          data: {
+            id: input.stageStateId || crypto.randomUUID(),
+            literatureId: input.literatureId,
+            stageCode: 'KEY_CONTENT_READY',
+            status: 'SUCCEEDED',
+            lastRunId: null,
+            detail: resolvedDetail as Prisma.InputJsonValue,
+            updatedAt: nowDate,
+          },
+        });
+      }
+
+      const changedChecksum = existingArt?.checksum !== input.checksum;
+      if (changedChecksum) {
+        for (const downstreamCode of input.downstreamStale.stages) {
+          const downstreamStage = stageRows.find((s) => s.stageCode === downstreamCode);
+          if (downstreamStage && (downstreamStage.status === 'SUCCEEDED' || downstreamStage.status === 'STALE')) {
+            const prevDetail =
+              downstreamStage.detail && typeof downstreamStage.detail === 'object' && !Array.isArray(downstreamStage.detail)
+                ? (downstreamStage.detail as Record<string, unknown>)
+                : {};
+            await tx.literaturePipelineStageState.update({
+              where: { id: downstreamStage.id },
+              data: {
+                status: 'STALE',
+                detail: {
+                  ...prevDetail,
+                  reason_code: input.downstreamStale.reasonCode,
+                  reason_message: input.downstreamStale.reasonMessage,
+                } as Prisma.InputJsonValue,
+                updatedAt: nowDate,
+              },
+            });
+          }
+        }
+      }
+
+      const trimmedDigest = (input.displayDigestToFill ?? '').trim();
+      if (trimmedDigest) {
+        const litRow = await tx.literatureRecord.findUnique({ where: { id: input.literatureId } });
+        if (litRow && !(litRow.keyContentDigest ?? '').trim()) {
+          await tx.literatureRecord.update({
+            where: { id: input.literatureId },
+            data: {
+              keyContentDigest: trimmedDigest,
+              updatedAt: nowDate,
+            },
+          });
+        }
+      }
+
+      return {
+        committed: true,
+        artifact: toPipelineArtifactRecord(savedArt),
+        changedChecksum,
+      };
+    });
   }
 
   async findFulltextDocumentBySourceAssetId(sourceAssetId: string): Promise<LiteratureFulltextDocumentRecord | null> {

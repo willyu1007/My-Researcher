@@ -239,6 +239,12 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
     return this.contentStore.upsertFulltextExtractionBundle(bundle, options);
   }
 
+  async commitCuratedKeyContentDossierIfRevisionMatches(
+    input: Parameters<LiteratureRepository['commitCuratedKeyContentDossierIfRevisionMatches']>[0],
+  ): ReturnType<LiteratureRepository['commitCuratedKeyContentDossierIfRevisionMatches']> {
+    return this.contentStore.commitCuratedKeyContentDossierIfRevisionMatches(input);
+  }
+
   async findFulltextDocumentBySourceAssetId(sourceAssetId: string): Promise<LiteratureFulltextDocumentRecord | null> {
     return this.contentStore.findFulltextDocumentBySourceAssetId(sourceAssetId);
   }

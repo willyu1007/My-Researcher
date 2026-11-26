@@ -19401,4 +19401,458 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       await fs.rm(bibTmpDir, { recursive: true, force: true });
     }
   });
+
+  it('Round-43 fixes: prevent late Stop events after settlement, verify fulltext revision inside atomic dossier commit, preserve PDF parser failures in ABSTRACT_READY, guard RIS/CSV local IDs and reset Quick Add rights', async () => {
+    const now = '2026-11-26T20:00:00.000Z';
+
+    // 1. R43-P1-1: Late Stop event must NOT append turn_interrupt_requested after the run settles
+    const stopWsRepo = new InMemoryPaperWorkspaceRepository();
+    const stopWs = await stopWsRepo.createWorkspace({
+      id: 'pws_r43_late_stop',
+      display_title: 'R43 Late Stop Race',
+      workspace_dir: '/tmp/r43-late-stop',
+      lineage_kind: 'topic_card',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'discuss_only',
+      now,
+    });
+    const stopThread = await stopWsRepo.createThread({
+      id: 'pwt_r43_late_stop',
+      workspace_id: stopWs.id,
+      title: '主会话',
+      provider: 'codex',
+      autonomy_mode: 'discuss_only',
+      now,
+    });
+    let releaseSlowAdapter!: () => void;
+    let adapterEntered!: () => void;
+    const adapterEnteredPromise = new Promise<void>((resolve) => {
+      adapterEntered = resolve;
+    });
+    const slowAdapterGate = new Promise<void>((resolve) => {
+      releaseSlowAdapter = resolve;
+    });
+    const lateStopBroker = new PaperWorkspaceBrokerService({
+      workspaceRepo: stopWsRepo,
+      projectionService: {
+        projectWorkspace: async () => ({
+          workspace_id: stopWs.id,
+          lineage_kind: 'topic_card',
+          shelf_status: 'active',
+          current_phase: 'topic_selection',
+          current_stage_label: '选题',
+          status_badge: '进行中',
+          next_stop_label: '继续',
+          active_gate: {
+            gate_kind: 'none',
+            label: '',
+            checkpoint_id: null,
+            workflow_run_id: null,
+            option_set_id: null,
+            requires_rematerialize: false,
+            allowed_actions: [],
+            summary: '',
+          },
+          steps: [],
+          alerts: [],
+          progress_ratio: 0,
+        }),
+      } as never,
+      adapterRegistry: new OperatorAdapterRegistry([
+        {
+          provider: 'codex',
+          interruptTurn: async () => {},
+          runTurn: async () => {
+            adapterEntered();
+            await slowAdapterGate;
+            throw new Error('Aborted right after Stop timeout');
+          },
+        },
+      ]),
+    });
+
+    // Hook appendThreadEventIfRunRunning so right before interruptThread appends
+    // turn_interrupt_requested (after 1500ms timeout), startTurn finishes settling turn_cancelled!
+    const origConditionalAppend = stopWsRepo.appendThreadEventIfRunRunning.bind(stopWsRepo);
+    let injectedSettlement = false;
+    let turnSettlementPromise!: Promise<unknown>;
+    stopWsRepo.appendThreadEventIfRunRunning = async (input) => {
+      if (input.event_type === 'turn_interrupt_requested' && !injectedSettlement) {
+        injectedSettlement = true;
+        releaseSlowAdapter();
+        await turnSettlementPromise.catch(() => {});
+      }
+      return origConditionalAppend(input);
+    };
+
+    const emittedEvents: string[] = [];
+    lateStopBroker.subscribeThreadEvents(stopThread.id, (ev) => {
+      emittedEvents.push(ev.event_type);
+    });
+
+    turnSettlementPromise = lateStopBroker.startTurn(
+      stopWs.id,
+      stopThread.id,
+      {
+        content_markdown: 'Slow aborting turn.',
+        provider: 'codex',
+        autonomy_mode: 'discuss_only',
+        client_submission_id: 'sub_r43_late_stop',
+      },
+      { originChannel: 'desktop_privileged' },
+    );
+    await adapterEnteredPromise;
+    const stopRes = await lateStopBroker.interruptThread(stopWs.id, stopThread.id, {
+      originChannel: 'desktop_privileged',
+    });
+    assert.equal(
+      stopRes.stop_confirmed,
+      true,
+      'When run settles right before conditional append, interruptThread must report stop_confirmed=true',
+    );
+    assert.ok(
+      !emittedEvents.includes('turn_interrupt_requested'),
+      'Late turn_interrupt_requested must never be emitted after turn_cancelled settled',
+    );
+    const allEvents = await stopWsRepo.listThreadEventsAfter(stopThread.id, 0);
+    assert.equal(
+      allEvents.filter((ev) => ev.event_type === 'turn_interrupt_requested').length,
+      0,
+      'Late turn_interrupt_requested must never be persisted after turn settlement',
+    );
+    const snapAfterStop = await stopWsRepo.getThreadSnapshotConsistent(stopWs.id, stopThread.id);
+    assert.ok(snapAfterStop);
+    assert.equal(
+      snapAfterStop.thread.last_event_seq,
+      snapAfterStop.thread.materialized_snapshot_seq,
+      'Thread cursor must stay aligned with materialized snapshot seq so reopening cannot replay a late Stop',
+    );
+
+    // 2. R43-P2-1: Concurrent PDF reprocessing between validation and commit must fail atomically
+    // inside commitCuratedKeyContentDossierIfRevisionMatches without overwriting replacement dossier
+    const raceLitRepo = new InMemoryLiteratureRepository();
+    const raceFlow = new LiteratureFlowService(raceLitRepo);
+    const litRace = await raceLitRepo.createLiterature({
+      id: 'lit_r43_tx_race',
+      title: 'R43 Atomic Dossier Commit Study',
+      abstractText: 'Abstract for atomic dossier commit test.',
+      keyContentDigest: null,
+      authors: ['Grace Hopper'],
+      year: 2026,
+      doiNormalized: null,
+      arxivId: null,
+      normalizedTitle: 'r43 atomic dossier commit study',
+      titleAuthorsYearHash: null,
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const { record: assetV1 } = await raceLitRepo.upsertContentAsset(
+      {
+        id: 'asset_r43_v1',
+        literatureId: litRace.id,
+        assetKind: 'raw_fulltext',
+        sourceKind: 'local_path',
+        localPath: '/tmp/r43-v1.pdf',
+        mimeType: 'application/pdf',
+        byteSize: 512,
+        checksum: 'sha-r43-v1',
+        rightsClass: 'OA',
+        status: 'ready',
+        metadata: {},
+        createdAt: now,
+        updatedAt: now,
+      },
+      { advanceRegistrationSeq: true },
+    );
+    const absRaceRun = await raceFlow.triggerContentProcessingRun(
+      litRace.id,
+      ['ABSTRACT_READY'],
+      'CONTENT_PROCESSING_ACTION',
+    );
+    for (let i = 0; i < 200; i += 1) {
+      const cur = await raceLitRepo.findPipelineRunById(absRaceRun.run_id);
+      if (cur && cur.status !== 'PENDING' && cur.status !== 'RUNNING') break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const seedPub = async (asset: typeof assetV1, updatedAt: string, bboxY: number) => {
+      await raceLitRepo.upsertFulltextExtractionBundle({
+        document: {
+          id: `doc_${asset.id}`,
+          literatureId: litRace.id,
+          sourceAssetId: asset.id,
+          normalizedText: 'Same text body.',
+          normalizedTextPath: null,
+          normalizedTextChecksum: 'norm-sha-r43',
+          parserName: 'grobid',
+          parserVersion: '0.8.0',
+          parserArtifactPath: null,
+          parserArtifactMimeType: null,
+          status: 'READY',
+          diagnostics: [
+            {
+              code: 'SOURCE_ASSET_GENERATION',
+              source_asset_id: asset.id,
+              registration_seq: asset.registrationSeq,
+              checksum: asset.checksum,
+            },
+          ],
+          createdAt: now,
+          updatedAt,
+        },
+        sections: [
+          {
+            id: `sec_${asset.id}`,
+            documentId: `doc_${asset.id}`,
+            sectionId: 'sec-1',
+            title: 'Intro',
+            level: 1,
+            orderIndex: 0,
+            startOffset: 0,
+            endOffset: 15,
+            pageStart: 1,
+            pageEnd: 1,
+            checksum: 'sec-sha',
+            createdAt: now,
+            updatedAt,
+          },
+        ],
+        paragraphs: [
+          {
+            id: `par_${asset.id}`,
+            documentId: `doc_${asset.id}`,
+            sectionId: 'sec-1',
+            paragraphId: 'p-1',
+            orderIndex: 0,
+            text: 'Same text body.',
+            startOffset: 0,
+            endOffset: 15,
+            pageNumber: 1,
+            checksum: 'par-sha',
+            confidence: 0.99,
+            createdAt: now,
+            updatedAt,
+          },
+        ],
+        anchors: [
+          {
+            id: `anc_${asset.id}`,
+            documentId: `doc_${asset.id}`,
+            anchorId: 'fig-1',
+            anchorType: 'figure',
+            label: 'Figure 1',
+            text: 'Figure 1',
+            pageNumber: 1,
+            bbox: { x: 0, y: bboxY, w: 50, h: 50 },
+            targetRefs: [],
+            metadata: {},
+            checksum: 'anc-sha',
+            createdAt: now,
+            updatedAt,
+          },
+        ],
+      });
+      await raceLitRepo.upsertPipelineStageState({
+        id: 'st_r43_ft',
+        literatureId: litRace.id,
+        stageCode: 'FULLTEXT_PREPROCESSED',
+        status: 'SUCCEEDED',
+        lastRunId: 'run_r43_ft',
+        detail: {},
+        updatedAt,
+      });
+    };
+    await seedPub(assetV1, now, 10);
+    const bundleV1 = await raceFlow.getKeyContentCurationBundle(litRace.id);
+
+    // Inject a concurrent replacement + newer dossier import right before commit!
+    const origCommit = raceLitRepo.commitCuratedKeyContentDossierIfRevisionMatches.bind(raceLitRepo);
+    let injectedReplacement = false;
+    raceLitRepo.commitCuratedKeyContentDossierIfRevisionMatches = async (input) => {
+      if (!injectedReplacement) {
+        injectedReplacement = true;
+        const { record: assetV2 } = await raceLitRepo.upsertContentAsset(
+          {
+            id: 'asset_r43_v2',
+            literatureId: litRace.id,
+            assetKind: 'raw_fulltext',
+            sourceKind: 'local_path',
+            localPath: '/tmp/r43-v2.pdf',
+            mimeType: 'application/pdf',
+            byteSize: 512,
+            checksum: 'sha-r43-v2',
+            rightsClass: 'OA',
+            status: 'ready',
+            metadata: {},
+            createdAt: '2026-11-26T20:01:00.000Z',
+            updatedAt: '2026-11-26T20:01:00.000Z',
+          },
+          { advanceRegistrationSeq: true },
+        );
+        await seedPub(assetV2, '2026-11-26T20:01:00.000Z', 99);
+        // Simulate a newer dossier already imported for assetV2
+        await raceLitRepo.upsertPipelineArtifact({
+          id: 'art_r43_newer_dossier',
+          literatureId: litRace.id,
+          stageCode: 'KEY_CONTENT_READY',
+          artifactType: 'KEY_CONTENT_DOSSIER',
+          payload: { marker: 'newer-v2-dossier' },
+          payloadPath: null,
+          checksum: 'newer-v2-checksum',
+          createdAt: '2026-11-26T20:01:05.000Z',
+          updatedAt: '2026-11-26T20:01:05.000Z',
+        });
+      }
+      return origCommit(input);
+    };
+
+    const mkItem = (id: string, type: string, statement: string) => ({
+      id,
+      type,
+      statement,
+      details: statement,
+      source_refs: [{ ref_type: 'paragraph' as const, ref_id: 'p-1' }],
+      confidence: 0.9,
+      evidence_strength: 'high' as const,
+      notes: null,
+      provenance: 'model_generated' as const,
+    });
+    await assert.rejects(
+      () =>
+        raceFlow.importKeyContentDossier(litRace.id, {
+          curation_source: 'codex_curated',
+          expected_publication_revision: bundleV1.document.publication_revision,
+          dossier: {
+            schema_version: 'key_content.v1',
+            extraction_profile: 'paper_semantic_dossier.v1',
+            readiness_status: 'READY',
+            input_refs: { fulltext_checksum: 'norm-sha-r43' },
+            categories: {
+              research_problem: [mkItem('rp1', 'problem', 'Stale v1 problem.')],
+              contributions: [mkItem('c1', 'contribution', 'Stale v1 contribution.')],
+              method: [],
+              datasets_and_benchmarks: [],
+              experiments: [],
+              key_findings: [mkItem('kf1', 'finding', 'Stale v1 finding.')],
+              limitations: [],
+              reproducibility: [],
+              related_work_positioning: [],
+              evidence_candidates: [],
+              figure_insights: [],
+              table_insights: [],
+              claim_evidence_map: [],
+              automation_signals: [],
+            },
+            quality_report: {
+              completeness_score: 0.7,
+              confidence: 0.9,
+              blockers: [],
+              warnings: [],
+              conflicts: [],
+              extraction_diagnostics: [],
+            },
+            display_digest: 'Stale v1 digest.',
+            generated_at: now,
+          },
+        }),
+      (err: unknown) =>
+        err instanceof AppError
+        && err.statusCode === 409
+        && err.details?.reason_code === 'FULLTEXT_PUBLICATION_REVISION_MISMATCH',
+    );
+    const preservedDossier = await raceLitRepo.findPipelineArtifact(
+      litRace.id,
+      'KEY_CONTENT_READY',
+      'KEY_CONTENT_DOSSIER',
+    );
+    assert.equal(
+      preservedDossier?.checksum,
+      'newer-v2-checksum',
+      'Stale dossier import rejected inside commit transaction must not overwrite newer v2 dossier',
+    );
+
+    // 3. R43-P3-1: Unavailable GROBID parser during ABSTRACT_READY PDF fallback must preserve
+    // FULLTEXT_PARSER_UNAVAILABLE and diagnostics instead of reporting ABSTRACT_SOURCE_MISSING
+    const parserFailRepo = new InMemoryLiteratureRepository();
+    const litNoAbs = await parserFailRepo.createLiterature({
+      id: 'lit_r43_grobid_down',
+      title: 'R43 Parser Outage Abstract Fallback',
+      abstractText: null,
+      keyContentDigest: null,
+      authors: ['Alan Kay'],
+      year: 2026,
+      doiNormalized: null,
+      arxivId: null,
+      normalizedTitle: 'r43 parser outage abstract fallback',
+      titleAuthorsYearHash: null,
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await parserFailRepo.upsertContentAsset(
+      {
+        id: 'asset_r43_grobid_pdf',
+        literatureId: litNoAbs.id,
+        assetKind: 'raw_fulltext',
+        sourceKind: 'local_path',
+        localPath: '/tmp/r43-grobid.pdf',
+        mimeType: 'application/pdf',
+        byteSize: 512,
+        checksum: 'sha-r43-grobid',
+        rightsClass: 'OA',
+        status: 'registered',
+        metadata: {},
+        createdAt: now,
+        updatedAt: now,
+      },
+      { advanceRegistrationSeq: true },
+    );
+    const parserFailFlow = new LiteratureFlowService(parserFailRepo);
+    const runtimeRef = (parserFailFlow as unknown as {
+      artifactRuntime: {
+        ensureFulltextPreprocessed: (...args: unknown[]) => Promise<unknown>;
+      };
+    }).artifactRuntime;
+    runtimeRef.ensureFulltextPreprocessed = async () => ({
+      ready: false,
+      reasonCode: 'FULLTEXT_PARSER_UNAVAILABLE',
+      reasonMessage: 'GROBID service is unavailable (circuit open).',
+      diagnostics: [{ code: 'GROBID_UNAVAILABLE', severity: 'blocker' }],
+    });
+    const combinedRun = await parserFailFlow.triggerContentProcessingRun(
+      litNoAbs.id,
+      ['ABSTRACT_READY', 'FULLTEXT_PREPROCESSED'],
+      'CONTENT_PROCESSING_ACTION',
+    );
+    for (let i = 0; i < 200; i += 1) {
+      const cur = await parserFailRepo.findPipelineRunById(combinedRun.run_id);
+      if (cur && cur.status !== 'PENDING' && cur.status !== 'RUNNING') break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const combinedSteps = await parserFailRepo.listPipelineRunStepsByRunId(combinedRun.run_id);
+    const absStep = combinedSteps.find((s) => s.stageCode === 'ABSTRACT_READY');
+    assert.equal(absStep?.status, 'BLOCKED');
+    assert.equal(
+      absStep?.errorCode,
+      'FULLTEXT_PARSER_UNAVAILABLE',
+      'ABSTRACT_READY PDF fallback must preserve FULLTEXT_PARSER_UNAVAILABLE instead of ABSTRACT_SOURCE_MISSING',
+    );
+
+    // 4. R43-P2-3: QuickAddLiteratureModal must reset rightsClass on submit completion & mode switch
+    const repoRootPath = path.resolve(process.cwd(), '../..');
+    const quickAddSrc = await fs.readFile(
+      path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/QuickAddLiteratureModal.tsx'),
+      'utf8',
+    );
+    const resetMatches = quickAddSrc.match(/setRightsClass\('OA'\)/g) ?? [];
+    assert.ok(
+      resetMatches.length >= 4,
+      'QuickAddLiteratureModal must reset rightsClass to OA after both submit paths and mode switches',
+    );
+  });
 });

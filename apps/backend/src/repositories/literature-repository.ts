@@ -715,6 +715,32 @@ export interface LiteratureRepository {
     bundle: LiteratureFulltextExtractionBundle,
     options?: UpsertFulltextExtractionBundleOptions,
   ): Promise<LiteratureFulltextExtractionBundle>;
+  commitCuratedKeyContentDossierIfRevisionMatches(input: {
+    literatureId: string;
+    expectedPublicationRevision: string;
+    artifactId: string;
+    payload: Record<string, unknown>;
+    checksum: string;
+    stageStateId: string;
+    stageDetail: Record<string, unknown>;
+    downstreamStale: {
+      stages: LiteraturePipelineStageStateRecord['stageCode'][];
+      reasonCode: string;
+      reasonMessage: string;
+    };
+    displayDigestToFill?: string | null;
+    now: string;
+  }): Promise<
+    | {
+        committed: true;
+        artifact: LiteraturePipelineArtifactRecord;
+        changedChecksum: boolean;
+      }
+    | {
+        committed: false;
+        activePublicationRevision: string | null;
+      }
+  >;
   findFulltextDocumentBySourceAssetId(sourceAssetId: string): Promise<LiteratureFulltextDocumentRecord | null>;
   listFulltextDocumentsByLiteratureId(literatureId: string): Promise<LiteratureFulltextDocumentRecord[]>;
   listFulltextSectionsByDocumentId(documentId: string): Promise<LiteratureFulltextSectionRecord[]>;

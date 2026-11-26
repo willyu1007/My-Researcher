@@ -44,9 +44,10 @@ function extractConstStringArray(source, constName, file) {
 }
 
 function extractInvalidationChains(source, file) {
-  // markStagesStale call sites: stages: ['A', 'B', ...] ... reasonCode: 'X'
+  // markStagesStale({ ... }) and transactional downstreamStale: { ... } sites:
+  // stages: ['A', 'B', ...] ... reasonCode: 'X'
   const chains = [];
-  const callPattern = /markStagesStale\(\{[\s\S]*?stages:\s*\[([^\]]*)\][\s\S]*?reasonCode:\s*'([A-Z_]+)'/g;
+  const callPattern = /(?:markStagesStale\(|downstreamStale:\s*)\{[\s\S]*?stages:\s*\[([^\]]*)\][\s\S]*?reasonCode:\s*'([A-Z_]+)'/g;
   for (const match of source.matchAll(callPattern)) {
     const stages = [...match[1].matchAll(/'([A-Z_]+)'/g)].map((entry) => entry[1]);
     chains.push({ reasonCode: match[2], stages, file });

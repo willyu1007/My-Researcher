@@ -1368,6 +1368,116 @@ export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository 
     return mapThreadEvent(created);
   }
 
+  async appendThreadEventIfRunRunning(
+    input: AppendThreadEventInput,
+  ): Promise<PaperWorkspaceThreadEventRecord | null> {
+    const targetRunId = input.operator_run_id;
+    if (!targetRunId) {
+      return null;
+    }
+    const created = await this.fence(async (tx) => {
+      // R43-P1-1: Lock the thread row and verify the target run is still active & running inside
+      // the same transaction as the event append so a late Stop event can never receive a higher
+      // sequence than turn_completed / turn_cancelled / turn_failed.
+      const threadRows = await tx.$queryRaw<
+        Array<{ id: string; active_operator_run_id: string | null }>
+      >`SELECT "id", "activeOperatorRunId" AS active_operator_run_id FROM "PaperWorkspaceThread" WHERE "id" = ${input.thread_id} FOR UPDATE`;
+      const threadRow = threadRows[0];
+      if (!threadRow || threadRow.active_operator_run_id !== targetRunId) {
+        return null;
+      }
+      const runRow = await tx.paperWorkspaceOperatorRun.findUnique({
+        where: { id: targetRunId },
+      });
+      if (!runRow || runRow.threadId !== input.thread_id || runRow.runStatus !== 'running') {
+        return null;
+      }
+
+      const updatedThread = await tx.paperWorkspaceThread.update({
+        where: { id: input.thread_id },
+        data: {
+          lastEventSeq: { increment: 1 },
+          updatedAt: new Date(input.now),
+        },
+      });
+      const nextSeq = updatedThread.lastEventSeq;
+
+      const eventRow = await tx.paperWorkspaceThreadEvent.create({
+        data: {
+          threadId: input.thread_id,
+          seq: nextSeq,
+          operatorRunId: input.operator_run_id ?? null,
+          eventType: input.event_type,
+          payloadJson: toJsonInput(input.payload),
+          createdAt: new Date(input.now),
+        },
+      });
+
+      if (input.materialize) {
+        const mat = input.materialize;
+        if (mat.run_id) {
+          await tx.paperWorkspaceOperatorRun.update({
+            where: { id: mat.run_id },
+            data: {
+              partialAssistantText: mat.partial_assistant_text,
+              orchestratorTraceJson:
+                mat.orchestrator_trace !== undefined
+                  ? toJsonInput(mat.orchestrator_trace)
+                  : undefined,
+              runStatus: mat.run_status,
+              errorCode: mat.error_code,
+              errorMessage: mat.error_message,
+              endedAt:
+                mat.ended_at === undefined
+                  ? undefined
+                  : mat.ended_at === null
+                    ? null
+                    : new Date(mat.ended_at),
+              updatedAt: new Date(input.now),
+            },
+          });
+        }
+        if (mat.message) {
+          await tx.paperWorkspaceMessage.create({
+            data: {
+              id: mat.message.id,
+              threadId: input.thread_id,
+              operatorRunId: mat.message.operator_run_id ?? null,
+              role: mat.message.role,
+              contentMarkdown: mat.message.content_markdown,
+              orchestratorTraceJson: toNullableJsonInput(mat.message.orchestrator_trace),
+              boundActionRefJson: toNullableJsonInput(mat.message.bound_action_ref),
+              materialRefsJson: toNullableJsonInput(mat.message.material_refs),
+              createdAt: new Date(input.now),
+            },
+          });
+        }
+        const ownerRunId = mat.run_id ?? input.operator_run_id ?? null;
+        const ownsActiveSlot = !ownerRunId || updatedThread.activeOperatorRunId === ownerRunId;
+        await tx.paperWorkspaceThread.update({
+          where: { id: input.thread_id },
+          data: {
+            materializedSnapshotSeq: nextSeq,
+            ...(ownsActiveSlot
+              ? {
+                  threadStatus:
+                    updatedThread.threadStatus === 'archived'
+                      ? 'archived'
+                      : mat.thread_status,
+                  activeOperatorRunId: mat.clear_active_run ? null : undefined,
+                }
+              : {}),
+            updatedAt: new Date(input.now),
+          },
+        });
+      }
+
+      return eventRow;
+    });
+
+    return created ? mapThreadEvent(created) : null;
+  }
+
   async listThreadEventsAfter(
     threadId: string,
     afterSeq: number,

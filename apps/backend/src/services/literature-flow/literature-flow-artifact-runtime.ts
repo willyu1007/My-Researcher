@@ -26,6 +26,7 @@ import {
   isPdfContentAsset,
   sha256Text,
   splitEmbeddingInputBatches,
+  stableStringify,
 } from '../literature-content-processing-utils.js';
 import { LiteratureKeyContentExtractionService } from '../literature-key-content-extraction-service.js';
 import { configuredLiteratureEmbeddingProfile } from '../literature-llm-config.js';
@@ -166,6 +167,85 @@ export function fulltextDocumentMatchesAuthoritativeAsset(
     && docRegSeq === (asset.registrationSeq ?? null)
     && docChecksum === asset.checksum
   );
+}
+
+/**
+ * R42-P1-1 & R43-P2-1: Deterministic immutable fulltext publication revision covering the document,
+ * authoritative PDF asset generation, parser version, sections, paragraphs, and anchor coordinates.
+ * Shared across LiteratureFlowService and LiteratureRepository implementations so revision checks
+ * execute identically at bundle export, dry-run, and inside the locked dossier commit transaction.
+ */
+export function computeFulltextPublicationRevision(bundle: {
+  document: LiteratureFulltextDocumentRecord;
+  sections: LiteratureFulltextSectionRecord[];
+  paragraphs: LiteratureFulltextParagraphRecord[];
+  anchors: LiteratureFulltextAnchorRecord[];
+}): string {
+  const genEntry = Array.isArray(bundle.document.diagnostics)
+    ? bundle.document.diagnostics.find(
+        (entry): entry is Record<string, unknown> =>
+          Boolean(
+            entry
+            && typeof entry === 'object'
+            && (entry as Record<string, unknown>).code === 'SOURCE_ASSET_GENERATION',
+          ),
+      )
+    : undefined;
+  const canonical = {
+    document_id: bundle.document.id,
+    source_asset_id:
+      typeof genEntry?.source_asset_id === 'string'
+        ? genEntry.source_asset_id
+        : bundle.document.sourceAssetId,
+    source_registration_seq:
+      typeof genEntry?.registration_seq === 'string' ? genEntry.registration_seq : null,
+    source_asset_checksum: typeof genEntry?.checksum === 'string' ? genEntry.checksum : null,
+    normalized_text_checksum: bundle.document.normalizedTextChecksum,
+    parser_name: bundle.document.parserName,
+    parser_version: bundle.document.parserVersion,
+    updated_at: bundle.document.updatedAt,
+    sections: [...bundle.sections]
+      .sort((left, right) =>
+        left.orderIndex - right.orderIndex || left.sectionId.localeCompare(right.sectionId),
+      )
+      .map((section) => ({
+        section_id: section.sectionId,
+        title: section.title,
+        level: section.level,
+        order_index: section.orderIndex,
+        start_offset: section.startOffset,
+        end_offset: section.endOffset,
+        page_start: section.pageStart,
+        page_end: section.pageEnd,
+        checksum: section.checksum,
+      })),
+    paragraphs: [...bundle.paragraphs]
+      .sort((left, right) =>
+        left.orderIndex - right.orderIndex || left.paragraphId.localeCompare(right.paragraphId),
+      )
+      .map((paragraph) => ({
+        paragraph_id: paragraph.paragraphId,
+        section_id: paragraph.sectionId,
+        order_index: paragraph.orderIndex,
+        start_offset: paragraph.startOffset,
+        end_offset: paragraph.endOffset,
+        page_number: paragraph.pageNumber,
+        checksum: paragraph.checksum,
+      })),
+    anchors: [...bundle.anchors]
+      .sort((left, right) => left.anchorId.localeCompare(right.anchorId))
+      .map((anchor) => ({
+        anchor_id: anchor.anchorId,
+        anchor_type: anchor.anchorType,
+        label: anchor.label,
+        text: anchor.text,
+        page_number: anchor.pageNumber,
+        bbox: anchor.bbox,
+        target_refs: anchor.targetRefs,
+        checksum: anchor.checksum,
+      })),
+  };
+  return `ftpub_${sha256Text(stableStringify(canonical))}`;
 }
 
 export class LiteratureFlowArtifactRuntime {

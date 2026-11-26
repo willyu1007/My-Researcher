@@ -122,7 +122,10 @@ function isHttpUrl(value: string): boolean {
 function normalizeImportItem(
   raw: Record<string, unknown>,
   fallbackExternalId: string,
-  options?: { preferCanonicalIdentifierOverExternalId?: boolean },
+  options?: {
+    preferCanonicalIdentifierOverExternalId?: boolean;
+    localExternalIdPrefix?: string;
+  },
 ): ManualImportPayload | null {
   const title = toText(raw.title);
   if (!title) {
@@ -174,11 +177,12 @@ function normalizeImportItem(
   })();
 
   const rawExternalId = toText(raw.external_id);
-  // R41-P2-2 & R42-P2-2: Prefer canonical DOI / arXiv ID / normalized URL locator ahead of
-  // file-local citation keys or file row positions so unrelated imports never collide on
-  // (provider, sourceItemId) and steal an earlier paper's source row.
+  const localPrefix = options?.localExternalIdPrefix ?? 'manual-bib';
+  // R41-P2-2, R42-P2-2 & R43-P2-2: Prefer canonical DOI / arXiv ID / normalized URL locator ahead
+  // of export-local BibTeX cite keys, RIS IDs, CSV IDs, or file row positions so unrelated exports
+  // sharing local IDs (e.g., "1") never collide on (provider, sourceItemId) and move source rows.
   const resolvedExternalId = options?.preferCanonicalIdentifierOverExternalId
-    ? (doi ?? arxivId ?? sourceUrlFallbackId ?? (rawExternalId ? `manual-bib-${rawExternalId}` : fallbackExternalId))
+    ? (doi ?? arxivId ?? sourceUrlFallbackId ?? (rawExternalId ? `${localPrefix}-${rawExternalId}` : fallbackExternalId))
     : (rawExternalId ?? doi ?? arxivId ?? sourceUrlFallbackId ?? fallbackExternalId);
 
   return {
@@ -227,7 +231,10 @@ function parseManualCsv(text: string): ManualImportPayload[] {
       headers.forEach((header, headerIndex) => {
         row[header] = values[headerIndex];
       });
-      return normalizeImportItem(row, `manual-csv-${index + 1}`);
+      return normalizeImportItem(row, `manual-csv-${index + 1}`, {
+        preferCanonicalIdentifierOverExternalId: true,
+        localExternalIdPrefix: 'manual-csv',
+      });
     })
     .filter((item): item is ManualImportPayload => item !== null);
 }
@@ -299,16 +306,20 @@ export function convertParsedImportItemsToDraftRows(
   items: unknown[],
   format?: 'bibtex' | 'ris' | 'json' | 'csv',
 ): ManualDraftRow[] {
-  const isBibtex = format === 'bibtex';
   const formatPrefix = format ?? 'import';
+  const hasExportLocalIds = format === 'bibtex' || format === 'ris' || format === 'csv';
+  const localPrefix = format === 'bibtex' ? 'manual-bib' : `manual-${formatPrefix}`;
   const normalized = items
     .map((item) => asRecord(item))
     .filter((item): item is Record<string, unknown> => item !== null)
     .map((item, index) =>
       normalizeImportItem(
         item,
-        `manual-${formatPrefix}-${index + 1}`,
-        { preferCanonicalIdentifierOverExternalId: isBibtex },
+        `${localPrefix}-${index + 1}`,
+        {
+          preferCanonicalIdentifierOverExternalId: hasExportLocalIds,
+          localExternalIdPrefix: localPrefix,
+        },
       ),
     )
     .filter((item): item is ManualImportPayload => item !== null);
@@ -385,14 +396,16 @@ export function validateManualDraftRow(row: ManualDraftRow): ManualRowValidation
   }
 
   const isValid = errors.length === 0;
+  const trimmedRowExternalId = row.external_id.trim();
+  const isLocalFallbackExternalId = /^manual-(?:bib|ris|csv|json|import|row)-/i.test(trimmedRowExternalId);
+  const canonicalFallbackId = doi ?? arxivId ?? normalizeSourceUrlFallbackId(sourceUrl);
   const normalized = isValid
     ? {
       provider: row.provider,
       external_id:
-        row.external_id.trim()
-        || doi
-        || arxivId
-        || normalizeSourceUrlFallbackId(sourceUrl)
+        (!isLocalFallbackExternalId && trimmedRowExternalId)
+        || canonicalFallbackId
+        || trimmedRowExternalId
         || row.id,
       title,
       ...(row.abstract.trim() ? { abstract: row.abstract.trim() } : {}),

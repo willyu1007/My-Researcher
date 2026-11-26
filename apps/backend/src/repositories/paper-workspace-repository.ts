@@ -318,6 +318,9 @@ export interface PaperWorkspaceRepository {
   listMessagesByThread(threadId: string): Promise<PaperWorkspaceMessageRecord[]>;
 
   appendThreadEvent(input: AppendThreadEventInput): Promise<PaperWorkspaceThreadEventRecord>;
+  appendThreadEventIfRunRunning(
+    input: AppendThreadEventInput,
+  ): Promise<PaperWorkspaceThreadEventRecord | null>;
   listThreadEventsAfter(
     threadId: string,
     afterSeq: number,

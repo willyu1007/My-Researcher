@@ -371,6 +371,16 @@ export class PaperWorkspaceBrokerService {
     return event;
   }
 
+  private async emitAndPersistEventIfRunRunning(
+    input: Parameters<PaperWorkspaceRepository['appendThreadEvent']>[0],
+  ): Promise<PaperWorkspaceThreadEventRecord | null> {
+    const event = await this.deps.workspaceRepo.appendThreadEventIfRunRunning(input);
+    if (event) {
+      this.eventBus.emit(`thread:${input.thread_id}`, event);
+    }
+    return event;
+  }
+
   async listThreadEventsForStream(
     workspaceId: string,
     threadId: string,
@@ -1172,10 +1182,9 @@ export class PaperWorkspaceBrokerService {
 
     const now = this.now();
     if (stopConfirmed) {
-      // R12-P2-3: Each turn must have a single terminal outcome. If startTurn's own settlement
-      // already persisted a terminal state (e.g. completed, waiting_human, cancelled, failed, or
-      // interrupted_*), report that settled stop without overwriting the run or emitting a
-      // contradictory turn_interrupted receipt.
+      // R12-P2-3 & R43-P1-1: Each turn must have a single terminal outcome. Append turn_interrupted
+      // atomically only while the run is still active & running so settlement races never overwrite
+      // an already-settled run or emit contradictory receipts.
       const settledRun = await this.deps.workspaceRepo.findOperatorRunById(run.id);
       if (!settledRun || settledRun.run_status === 'running') {
         const hasAmbiguousOnRun = (
@@ -1183,7 +1192,7 @@ export class PaperWorkspaceBrokerService {
             claimStatuses: ['ambiguous'],
           })
         ).some((c) => c.operator_run_id === run.id);
-        await this.emitAndPersistEvent({
+        await this.emitAndPersistEventIfRunRunning({
           thread_id: threadId,
           operator_run_id: run.id,
           event_type: 'turn_interrupted',
@@ -1203,9 +1212,11 @@ export class PaperWorkspaceBrokerService {
         });
       }
     } else {
-      // Do NOT clear active_operator_run_id or mark cancelled while the in-flight adapter
-      // is still settling; keep the thread slot occupied until the turn's catch/finally settles.
-      await this.emitAndPersistEvent({
+      // R43-P1-1: Do NOT clear active_operator_run_id while the adapter is still settling, AND
+      // append turn_interrupt_requested ONLY if the run is still active & running inside the same
+      // atomic transaction so a late Stop event can never receive a higher seq than turn_cancelled
+      // / turn_completed and lock the composer in Stop.
+      const appended = await this.emitAndPersistEventIfRunRunning({
         thread_id: threadId,
         operator_run_id: run.id,
         event_type: 'turn_interrupt_requested',
@@ -1216,6 +1227,9 @@ export class PaperWorkspaceBrokerService {
         },
         now,
       });
+      if (!appended) {
+        stopConfirmed = true;
+      }
     }
     return { interrupted_run_id: run.id, stop_confirmed: stopConfirmed };
   }

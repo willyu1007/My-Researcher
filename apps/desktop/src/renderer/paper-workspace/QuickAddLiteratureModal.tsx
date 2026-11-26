@@ -758,6 +758,7 @@ export function QuickAddLiteratureModal({
         await onCompleted();
         setSelectedLiteratureId('');
         setExistingSearch('');
+        setRightsClass('OA');
         clearLocalPdf();
         setRunBoundedPreprocess(false);
         if (skippedNotice) {
@@ -977,6 +978,7 @@ export function QuickAddLiteratureModal({
       setImportedExternalId(undefined);
       setImportedTags([]);
       setAutofilledSourceKey(null);
+      setRightsClass('OA');
       setAbstractText('');
       clearLocalPdf();
       setRunBoundedPreprocess(false);
@@ -1050,10 +1052,11 @@ export function QuickAddLiteratureModal({
               className={`pw-seg-tab${mode === 'new_record' ? ' active' : ''}`}
               onClick={() => {
                 if (mode !== 'new_record') {
-                  // R19-P2-5, R26-P2-2 & R27-P2-2: Invalidate pending file/identifier async ops
-                  // and clear prior PDF selection when switching Quick Add mode.
+                  // R19-P2-5, R26-P2-2, R27-P2-2 & R43-P2-3: Invalidate pending file/identifier
+                  // async ops and reset PDF & rights selection when switching Quick Add mode.
                   invalidatePendingFileIntake();
                   invalidatePendingIdentifierLookup();
+                  setRightsClass('OA');
                   clearLocalPdf();
                 }
                 setMode('new_record');
@@ -1072,6 +1075,7 @@ export function QuickAddLiteratureModal({
                 if (mode !== 'attach_existing') {
                   invalidatePendingFileIntake();
                   invalidatePendingIdentifierLookup();
+                  setRightsClass('OA');
                   clearLocalPdf();
                 }
                 setMode('attach_existing');
