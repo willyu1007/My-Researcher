@@ -261,8 +261,14 @@ function resolveTsxImport() {
   return 'tsx';
 }
 
+function hasChildExited(child) {
+  return !child || child.exitCode !== null || child.signalCode !== null;
+}
+
 function terminateProcess(child, signal = 'SIGTERM') {
-  if (!child || child.killed) return;
+  // R27-P2-4: Check actual exit state rather than child.killed (which becomes true as soon as
+  // SIGTERM is sent) so SIGKILL escalation still reaches hung child processes.
+  if (hasChildExited(child)) return;
   try {
     child.kill(signal);
   } catch {

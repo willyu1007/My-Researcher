@@ -114,7 +114,7 @@ function isApiPath(pathname) {
   );
 }
 
-function proxyApiRequest(req, res, backendUrl) {
+function proxyApiRequest(req, res, backendUrl, activeProxyCleanups) {
   const target = new URL(req.url || '/', backendUrl);
   const normalized = normalizeLoopbackHost(target.hostname);
   const port = Number(target.port || '80');
@@ -198,13 +198,33 @@ function proxyApiRequest(req, res, backendUrl) {
       proxyReq.destroy();
     }
   };
-  req.on('aborted', cleanupUpstream);
+  let closed = false;
+  const closeProxy = () => {
+    if (closed) return;
+    closed = true;
+    activeProxyCleanups?.delete(closeProxy);
+    cleanupUpstream();
+    if (!res.destroyed && !res.writableEnded) {
+      res.destroy();
+    }
+  };
+  activeProxyCleanups?.add(closeProxy);
+  const detachCleanup = () => {
+    activeProxyCleanups?.delete(closeProxy);
+  };
+  req.on('aborted', () => {
+    detachCleanup();
+    cleanupUpstream();
+  });
+  res.on('finish', detachCleanup);
   res.on('close', () => {
+    detachCleanup();
     if (!res.writableEnded) {
       cleanupUpstream();
     }
   });
   proxyReq.on('error', (error) => {
+    detachCleanup();
     abortDownstream(error);
   });
   req.pipe(proxyReq);
@@ -215,6 +235,7 @@ async function main() {
   const runtimeDir = resolveRuntimeDir({ repoRoot });
   const guardOptions = { repoRoot, runtimeDir };
   const reloadClients = new Set();
+  const activeProxyCleanups = new Set();
 
   if (opts.watch) {
     await runGuardedRendererBuild({ targetOutRoot: opts.snapshotRoot, keepCount: 3 });
@@ -250,7 +271,7 @@ async function main() {
       }
 
       if (isApiPath(pathname)) {
-        proxyApiRequest(req, res, opts.backendBaseUrl);
+        proxyApiRequest(req, res, opts.backendBaseUrl, activeProxyCleanups);
         return;
       }
 
@@ -401,8 +422,22 @@ async function main() {
 
   const shutdown = () => {
     for (const watcher of watchers) watcher.close();
-    for (const client of reloadClients) client.end();
+    for (const client of reloadClients) {
+      try {
+        client.end();
+      } catch {
+        // Ignore already-closed SSE client
+      }
+    }
+    // R27-P2-4: Destroy all open proxied streams (e.g. thread SSE streams) so server.close()
+    // releases the loopback port immediately when Electron quits.
+    for (const closeProxy of Array.from(activeProxyCleanups)) {
+      closeProxy();
+    }
     server.close(() => process.exit(0));
+    server.closeIdleConnections?.();
+    server.closeAllConnections?.();
+    setTimeout(() => process.exit(0), 1000).unref();
   };
   process.once('SIGINT', shutdown);
   process.once('SIGTERM', shutdown);

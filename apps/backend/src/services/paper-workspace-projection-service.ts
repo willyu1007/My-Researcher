@@ -697,23 +697,64 @@ export class PaperWorkspaceProjectionService {
               return true;
             }) ?? null)
           : null;
+      const adoptedRunId = workspace.adopted_waiting_workflow_run_id?.trim() || null;
+      let currentMatchingBundleId: string | null = null;
+      let currentGapIntakes = intakeSnapshots;
+      const currentGapScoped = !adoptedRunId && currentValidatedNeed !== null;
       if (currentValidatedNeed) {
         setLeaf('ts_gap_selection_gate', 'done');
         const bundles = await this.deps.needValidationRepo
           ?.listV1aToV1bInputBundlesByValidatedNeedId(currentValidatedNeed.validated_need_id)
           .catch(() => []) ?? [];
-        const hasCurrentBundle = bundles.some(
-          (bundle) =>
-            bundle.evidence_map_ref?.ref_id === currentValidatedNeed.evidence_map_ref?.ref_id
-            && bundle.human_decision_ref?.ref_id === currentValidatedNeed.human_decision_id,
-        );
-        if (hasCurrentBundle || intakeSnapshots.length > 0) {
+        const currentMatchingBundle =
+          bundles.find(
+            (bundle) =>
+              bundle.evidence_map_ref?.ref_id === currentValidatedNeed.evidence_map_ref?.ref_id
+              && bundle.human_decision_ref?.ref_id === currentValidatedNeed.human_decision_id,
+          ) ?? null;
+        currentMatchingBundleId = currentMatchingBundle?.v1b_input_bundle_id ?? null;
+        currentGapIntakes = currentMatchingBundleId
+          ? intakeSnapshots.filter((snap) => snap.v1b_input_bundle_id === currentMatchingBundleId)
+          : [];
+        // R27-P1-1: Count v1a->v1b handoff complete ONLY when the current confirmed gap has its
+        // own handoff bundle or intake snapshot — never from an unrelated historical intake.
+        if (currentMatchingBundle || currentGapIntakes.length > 0) {
           setLeaf('ts_v1a_to_v1b_handoff', 'done');
         }
       }
 
       // Step 3: 约束与研究切片 (5 leaves) — strictly scoped to adopted_waiting_workflow_run_id
-      // when present, and withheld while multiple waiting v1b runs remain ambiguous.
+      // when bound, OR to the currently confirmed research gap's intake lineage when unbound (R27-P1-1),
+      // and withheld while multiple waiting v1b runs remain ambiguous.
+      const scopedIntakeSnapshots = adoptedRunId
+        ? intakeSnapshots.filter((s) => s.workflow_run_id === adoptedRunId)
+        : currentGapScoped
+          ? currentGapIntakes
+          : intakeSnapshots;
+      const scopedRunIds: Set<string> | null = adoptedRunId
+        ? new Set([adoptedRunId])
+        : currentGapScoped
+          ? new Set(
+              currentGapIntakes
+                .map((s) => s.workflow_run_id)
+                .filter((id): id is string => typeof id === 'string' && id.trim().length > 0),
+            )
+          : null;
+      const matchesScopedRun = (runId: string | null | undefined): boolean =>
+        scopedRunIds === null || (typeof runId === 'string' && scopedRunIds.has(runId));
+
+      const scopedOptionSets =
+        scopedRunIds !== null
+          ? sliceOptionSets.filter(
+              (o) =>
+                (o.workflow_run_id != null && scopedRunIds.has(o.workflow_run_id))
+                || (!adoptedRunId
+                  && currentMatchingBundleId != null
+                  && !o.workflow_run_id
+                  && o.v1b_input_bundle_id === currentMatchingBundleId),
+            )
+          : sliceOptionSets;
+
       const waitingV1bRunIds = new Set<string>();
       const resolveAdmittedN2ProfileIdForRun = async (
         snap: (typeof intakeSnapshots)[number],
@@ -768,7 +809,7 @@ export class PaperWorkspaceProjectionService {
         string,
         { hasProfile: boolean; profileId: string | null; profileVersion: string | null }
       >();
-      for (const snap of intakeSnapshots) {
+      for (const snap of scopedIntakeSnapshots) {
         const snapProfiles = await this.deps.v1bIntakeRepo
           ?.listResearchConstraintProfilesByBundleId(snap.v1b_input_bundle_id)
           .catch(() => []) ?? [];
@@ -799,7 +840,7 @@ export class PaperWorkspaceProjectionService {
           waitingV1bRunIds.add(snap.workflow_run_id);
         }
       }
-      for (const optSet of sliceOptionSets) {
+      for (const optSet of scopedOptionSets) {
         if (optSet.status === 'ready_for_selection' && optSet.workflow_run_id) {
           waitingV1bRunIds.add(optSet.workflow_run_id);
         }
@@ -816,7 +857,7 @@ export class PaperWorkspaceProjectionService {
           return contract.created_by_workflow_run_id;
         }
         if (this.deps.controlPlane) {
-          for (const snap of intakeSnapshots) {
+          for (const snap of scopedIntakeSnapshots) {
             if (!snap.workflow_run_id) continue;
             const artifacts = await this.deps.controlPlane
               .listArtifactRefsByWorkflowRunId(snap.workflow_run_id)
@@ -838,20 +879,20 @@ export class PaperWorkspaceProjectionService {
         return null;
       };
 
-      // R6-P2-4: Include any run waiting on a pending N7 question_contract checkpoint in ambiguity detection.
+      // R6-P2-4: Include any scoped run waiting on a pending N7 question_contract checkpoint in ambiguity detection.
       const pendingQCheckpoint = checkpoints.find(
         (c) => c.checkpoint_kind === 'question_contract' && c.current_checkpoint_key != null && c.status === 'pending',
       );
       if (pendingQCheckpoint) {
         const pendingOwnerRunId = await resolveQuestionCheckpointOwnerRunId(pendingQCheckpoint);
-        if (pendingOwnerRunId) {
+        if (pendingOwnerRunId && matchesScopedRun(pendingOwnerRunId)) {
           waitingV1bRunIds.add(pendingOwnerRunId);
         }
       }
-      // R8-P1-3: Detect any v1b run halted at N9 refine_question loopback to N7 (requires researcher refinement_payload).
+      // R8-P1-3: Detect any scoped v1b run halted at N9 refine_question loopback to N7 (requires researcher refinement_payload).
       const pendingN9RefinementByRunId = new Map<string, string>();
       if (this.deps.v1bRunCoordinator) {
-        for (const snap of intakeSnapshots) {
+        for (const snap of scopedIntakeSnapshots) {
           if (!snap.workflow_run_id) continue;
           const runState = await this.deps.v1bRunCoordinator
             .getRunState(snap.workflow_run_id)
@@ -872,15 +913,7 @@ export class PaperWorkspaceProjectionService {
           }
         }
       }
-      const adoptedRunId = workspace.adopted_waiting_workflow_run_id?.trim() || null;
       const waitingRunsAmbiguous = !adoptedRunId && waitingV1bRunIds.size > 1;
-
-      const scopedIntakeSnapshots = adoptedRunId
-        ? intakeSnapshots.filter((s) => s.workflow_run_id === adoptedRunId)
-        : intakeSnapshots;
-      const scopedOptionSets = adoptedRunId
-        ? sliceOptionSets.filter((o) => o.workflow_run_id === adoptedRunId)
-        : sliceOptionSets;
 
       const selectedIntake = scopedIntakeSnapshots[0] ?? null;
       if (selectedIntake) {
@@ -921,15 +954,22 @@ export class PaperWorkspaceProjectionService {
         }
       }
 
+      const scopedQuestionCandidateSets =
+        scopedRunIds !== null
+          ? questionCandidateSets.filter(
+              (set) => set.workflow_run_id != null && scopedRunIds.has(set.workflow_run_id),
+            )
+          : questionCandidateSets;
+
       const selectedOptionSet = scopedOptionSets[0] ?? null;
       if (selectedOptionSet) {
         setLeaf('ts_n4_slice_options', 'done');
-        // R6-P2-5: Mark slice selection 'done' ONLY when a ResearchSlice was actually selected
-        // (or downstream N6 candidates already exist for the non-scoped run), never on non-selection
-        // outcomes like needs_more_options, parked, or rejected!
+        // R6-P2-5 & R27-P1-1: Mark slice selection 'done' ONLY when a ResearchSlice was actually
+        // selected (or downstream N6 candidates already exist for the active scoped lineage), never
+        // on non-selection outcomes like needs_more_options, parked, or rejected!
         const hasSelectedSlice =
           (selectedOptionSet.status === 'selected' && selectedOptionSet.selected_option_id != null)
-          || (!adoptedRunId && questionCandidateSets.length > 0);
+          || (!adoptedRunId && scopedQuestionCandidateSets.length > 0);
         if (hasSelectedSlice) {
           setLeaf('ts_n5_slice_selection', 'done');
         } else if (selectedOptionSet.status === 'needs_more_options') {
@@ -991,21 +1031,21 @@ export class PaperWorkspaceProjectionService {
       }
 
       // Step 4: 研究问题与探索契约 (3 leaves)
-      if (questionCandidateSets.length > 0) {
+      if (scopedQuestionCandidateSets.length > 0) {
         setLeaf('ts_n6_question_debate', 'done');
       }
       const qCheckpoint = checkpoints.find(
         (c) => c.checkpoint_kind === 'question_contract' && c.current_checkpoint_key != null,
       );
-      // R7-P2-1: Scope the N7 question_contract checkpoint strictly to its verified owning workflow run
-      // whenever an adopted workflow run is active, never mislabeling another run's gate with adoptedRunId.
+      // R7-P2-1 & R27-P1-1: Scope the N7 question_contract checkpoint strictly to its verified
+      // owning workflow run whenever an adopted run or current-gap lineage scope is active.
       const qCheckpointOwnerRunId = qCheckpoint
         ? await resolveQuestionCheckpointOwnerRunId(qCheckpoint)
         : null;
-      const qCheckpointMatchesAdoptedRun =
-        !adoptedRunId
-        || (qCheckpointOwnerRunId != null && qCheckpointOwnerRunId === adoptedRunId);
-      if (qCheckpoint && qCheckpointMatchesAdoptedRun) {
+      const qCheckpointMatchesScope =
+        scopedRunIds === null
+        || (qCheckpointOwnerRunId != null && scopedRunIds.has(qCheckpointOwnerRunId));
+      if (qCheckpoint && qCheckpointMatchesScope) {
         setLeaf('ts_n7_contract_materialize', 'done');
         if (qCheckpoint.status === 'decided') {
           setLeaf('ts_n7_contract_gate', await resolveDecidedCheckpointLeafStatus(qCheckpoint));
@@ -1044,16 +1084,18 @@ export class PaperWorkspaceProjectionService {
       // run's pending N7 checkpoint gate with 'done'.
       const selectedWorkflowRunId =
         adoptedRunId
-        ?? (qCheckpoint && qCheckpoint.status === 'pending' && qCheckpointOwnerRunId
+        ?? (qCheckpoint && qCheckpointMatchesScope && qCheckpoint.status === 'pending' && qCheckpointOwnerRunId
           ? qCheckpointOwnerRunId
           : !waitingRunsAmbiguous && waitingV1bRunIds.size === 1
             ? [...waitingV1bRunIds][0]!
-            : null);
+            : currentGapScoped && scopedIntakeSnapshots[0]?.workflow_run_id
+              ? scopedIntakeSnapshots[0].workflow_run_id
+              : null);
       const selectedContractId =
-        qCheckpoint && qCheckpointMatchesAdoptedRun ? (qCheckpoint.target_ref?.ref_id ?? null) : null;
+        qCheckpoint && qCheckpointMatchesScope ? (qCheckpoint.target_ref?.ref_id ?? null) : null;
       const n7GateIsPending =
         activeGate.gate_kind === 'n7_question_contract'
-        || Boolean(qCheckpoint && qCheckpointMatchesAdoptedRun && qCheckpoint.status === 'pending');
+        || Boolean(qCheckpoint && qCheckpointMatchesScope && qCheckpoint.status === 'pending');
 
       let runAdmittedN8 = false;
       let runAdmittedN9 = false;
@@ -1080,11 +1122,15 @@ export class PaperWorkspaceProjectionService {
                 ? assessment.topic_question_contract_id === selectedContractId
                 : false,
           )
-        : selectedContractId && n7GateIsPending
+        : scopedRunIds !== null
           ? valueAssessments.filter(
-              (assessment) => assessment.topic_question_contract_id === selectedContractId,
+              (assessment) => assessment.workflow_run_id != null && scopedRunIds.has(assessment.workflow_run_id),
             )
-          : valueAssessments;
+          : selectedContractId && n7GateIsPending
+            ? valueAssessments.filter(
+                (assessment) => assessment.topic_question_contract_id === selectedContractId,
+              )
+            : valueAssessments;
       const scopedValueDispositions = selectedWorkflowRunId
         ? valueDispositions.filter((disposition) =>
             disposition.workflow_run_id
@@ -1093,11 +1139,15 @@ export class PaperWorkspaceProjectionService {
                 ? disposition.topic_question_contract_id === selectedContractId
                 : false,
           )
-        : selectedContractId && n7GateIsPending
+        : scopedRunIds !== null
           ? valueDispositions.filter(
-              (disposition) => disposition.topic_question_contract_id === selectedContractId,
+              (disposition) => disposition.workflow_run_id != null && scopedRunIds.has(disposition.workflow_run_id),
             )
-          : valueDispositions;
+          : selectedContractId && n7GateIsPending
+            ? valueDispositions.filter(
+                (disposition) => disposition.topic_question_contract_id === selectedContractId,
+              )
+            : valueDispositions;
 
       if (runAdmittedN8 || scopedValueAssessments.length > 0) {
         setLeaf('ts_n8_value_assessment', 'done');
@@ -1135,21 +1185,34 @@ export class PaperWorkspaceProjectionService {
       }
 
       // Step 6: 选题包与立项晋升 (6 leaves)
-      // R14-P1-4: When bound to an adopted v1b workflow run, scope package & promotion gate
-      // projection strictly to that adopted run so an older run's package/gate never overrides it.
-      const scopedTopicPackages = adoptedRunId
-        ? topicPackages.filter((pkg) => pkg.workflow_run_id === adoptedRunId)
-        : topicPackages;
+      // R14-P1-4 & R27-P1-1: Scope package & promotion gate projection strictly to the adopted
+      // workflow run OR (when unbound with a confirmed gap) to the current gap's intake lineage.
+      const scopedTopicPackages =
+        scopedRunIds !== null
+          ? topicPackages.filter(
+              (pkg) =>
+                (pkg.workflow_run_id != null && scopedRunIds.has(pkg.workflow_run_id))
+                || (!adoptedRunId
+                  && currentValidatedNeed != null
+                  && scopedIntakeSnapshots.length > 0
+                  && !pkg.workflow_run_id
+                  && Array.isArray(pkg.validated_need_refs)
+                  && pkg.validated_need_refs.some(
+                    (ref) => ref.ref_id === currentValidatedNeed.validated_need_id,
+                  )),
+            )
+          : topicPackages;
       const scopedPackageIds = new Set(scopedTopicPackages.map((pkg) => pkg.topic_package_id));
-      const scopedPromotionGates = adoptedRunId
-        ? promotionGates.filter(
-            (gate) =>
-              gate.workflow_run_id === adoptedRunId
-              || gate.source_refs.some(
-                (ref) => ref.ref_type === 'topic_package' && scopedPackageIds.has(ref.ref_id),
-              ),
-          )
-        : promotionGates;
+      const scopedPromotionGates =
+        scopedRunIds !== null
+          ? promotionGates.filter(
+              (gate) =>
+                (gate.workflow_run_id != null && scopedRunIds.has(gate.workflow_run_id))
+                || gate.source_refs.some(
+                  (ref) => ref.ref_type === 'topic_package' && scopedPackageIds.has(ref.ref_id),
+                ),
+            )
+          : promotionGates;
 
       if (scopedTopicPackages.length > 0) {
         setLeaf('ts_n10_n11_package', 'done');

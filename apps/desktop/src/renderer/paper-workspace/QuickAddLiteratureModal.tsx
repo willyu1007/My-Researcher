@@ -155,6 +155,12 @@ export function QuickAddLiteratureModal({
   const [processingDrop, setProcessingDrop] = useState(false);
   const dragDepthRef = useRef(0);
   const fileIntakeGenRef = useRef(0);
+  const identifierLookupGenRef = useRef(0);
+
+  const invalidatePendingIdentifierLookup = () => {
+    identifierLookupGenRef.current += 1;
+    setResolvingIdentifier(false);
+  };
 
   const invalidatePendingFileIntake = () => {
     fileIntakeGenRef.current += 1;
@@ -177,6 +183,8 @@ export function QuickAddLiteratureModal({
       setDragActive(false);
       fileIntakeGenRef.current += 1;
       setProcessingDrop(false);
+      identifierLookupGenRef.current += 1;
+      setResolvingIdentifier(false);
       return;
     }
     let active = true;
@@ -303,6 +311,8 @@ export function QuickAddLiteratureModal({
     }
     const nextTitle = first.title ?? '';
     const nextSourceUrl = first.source_url ?? '';
+    // R27-P2-2: Discard any in-flight DOI/arXiv lookup once a newer local citation is loaded.
+    invalidatePendingIdentifierLookup();
     setTitle(nextTitle);
     setAuthorsText(Array.isArray(first.authors) ? first.authors.join(', ') : '');
     setYearText(first.year ? String(first.year) : '');
@@ -528,6 +538,7 @@ export function QuickAddLiteratureModal({
   const resolvableIdentifier = currentInferred.arxivId ?? currentInferred.doi ?? null;
 
   const handleSourceUrlChange = (nextValue: string) => {
+    invalidatePendingIdentifierLookup();
     setSourceUrl(nextValue);
     // R14-P2-5, R15-P2-7, R17-P2-4 & R20-P2-4: Clear derived hidden citation identity, autofilled
     // metadata, AND any previously selected local PDF bound to a different locator (even for
@@ -558,11 +569,16 @@ export function QuickAddLiteratureModal({
 
   const handleResolveIdentifier = async () => {
     if (!desktopWriteReady || !resolvableIdentifier || resolvingIdentifier) return;
+    const lookupGen = ++identifierLookupGenRef.current;
     setError(null);
     setFeedback(null);
     setResolvingIdentifier(true);
     try {
       const res = await paperWorkspaceApi.resolveLiteratureIdentifier(resolvableIdentifier);
+      // R27-P2-2: Discard late identifier lookup results if a newer citation was loaded or draft changed.
+      if (lookupGen !== identifierLookupGenRef.current) {
+        return;
+      }
       if (res.resolved) {
         const item = res.item;
         setTitle(item.title);
@@ -591,9 +607,13 @@ export function QuickAddLiteratureModal({
         setError(res.reason_message);
       }
     } catch (err) {
-      setError(`题录自动识别失败（${err instanceof Error ? err.message : String(err)}），请手动补充标题后入库。`);
+      if (lookupGen === identifierLookupGenRef.current) {
+        setError(`题录自动识别失败（${err instanceof Error ? err.message : String(err)}），请手动补充标题后入库。`);
+      }
     } finally {
-      setResolvingIdentifier(false);
+      if (lookupGen === identifierLookupGenRef.current) {
+        setResolvingIdentifier(false);
+      }
     }
   };
 
@@ -943,9 +963,10 @@ export function QuickAddLiteratureModal({
               className={`pw-seg-tab${mode === 'new_record' ? ' active' : ''}`}
               onClick={() => {
                 if (mode !== 'new_record') {
-                  // R19-P2-5 & R26-P2-2: Invalidate any pending dropped-file validation and clear
-                  // prior PDF selection when switching Quick Add mode.
+                  // R19-P2-5, R26-P2-2 & R27-P2-2: Invalidate pending file/identifier async ops
+                  // and clear prior PDF selection when switching Quick Add mode.
                   invalidatePendingFileIntake();
+                  invalidatePendingIdentifierLookup();
                   clearLocalPdf();
                 }
                 setMode('new_record');
@@ -962,6 +983,7 @@ export function QuickAddLiteratureModal({
               onClick={() => {
                 if (mode !== 'attach_existing') {
                   invalidatePendingFileIntake();
+                  invalidatePendingIdentifierLookup();
                   clearLocalPdf();
                 }
                 setMode('attach_existing');
@@ -1087,9 +1109,10 @@ export function QuickAddLiteratureModal({
                   value={selectedLiteratureId}
                   onChange={(e) => {
                     const nextId = e.target.value;
-                    // R19-P2-5: Clear any previously chosen PDF when switching target literature
-                    // record so paper A's file cannot be submitted as paper B's authoritative PDF.
-                    if (nextId !== selectedLiteratureId) {
+                    // R19-P2-5 & R27-P2-3: Preserve an unbound PDF dropped/picked before choosing
+                    // the first target record, while still clearing any PDF already bound to a
+                    // different existing record.
+                    if (selectedLiteratureId && nextId !== selectedLiteratureId) {
                       invalidatePendingFileIntake();
                       clearLocalPdf();
                     }

@@ -488,10 +488,21 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     };
 
     for (const pkg of packages) {
+      // R27-P1-2: Skip superseded or non-ready packages/bundles even when replacement and
+      // superseded rows share the same updatedAt timestamp in PostgreSQL.
+      if (
+        pkg.package_readiness_status != null
+        && pkg.package_readiness_status !== 'ready_for_promotion_review'
+      ) {
+        continue;
+      }
       const bundle = await this.deps.v1bTopicPackageRepo
         .findV1cInputBundleByPackageId(pkg.topic_package_id)
         .catch(() => null);
       if (!bundle) continue;
+      if (bundle.bundle_status != null && bundle.bundle_status !== 'ready_for_promotion_review') {
+        continue;
+      }
       if (requiredValidatedNeedId && Array.isArray(bundle.validated_need_refs) && bundle.validated_need_refs.length > 0) {
         if (!bundle.validated_need_refs.some((ref) => ref.ref_id === requiredValidatedNeedId)) {
           continue;
@@ -530,6 +541,57 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       }
     }
     return null;
+  }
+
+  /**
+   * R27-P2-1: Resolve the active promotion bundle using the EXACT same lineage scope as
+   * resolveWorkflowAdvanceTargetRaw (explicit adoptedRunId when bound, or the current confirmed
+   * research gap's intake lineage when unbound) so approved v1c proposals never select an older
+   * gap's bundle during execution and falsely fail with PROPOSAL_STALE.
+   */
+  private async resolveActiveV1cBundleForWorkspace(
+    titleCardId: string,
+    adoptedRunId: string | null,
+  ) {
+    if (adoptedRunId) {
+      return this.findLatestV1bToV1cBundle(titleCardId, adoptedRunId);
+    }
+    const currentValidatedNeed = await this.findCurrentValidatedNeedForTitleCard(titleCardId);
+    if (!currentValidatedNeed) {
+      return this.findLatestV1bToV1cBundle(titleCardId, null);
+    }
+    const [bundles, intakeSnapshots] = await Promise.all([
+      this.deps.needValidationRepo
+        ?.listV1aToV1bInputBundlesByValidatedNeedId?.(currentValidatedNeed.validated_need_id)
+        .catch(() => []) ?? [],
+      this.deps.v1bIntakeRepo
+        ?.listIntakeSnapshotsByTitleCardId?.(titleCardId)
+        .catch(() => []) ?? [],
+    ]);
+    const currentMatchingBundle =
+      bundles.find(
+        (bundle) =>
+          bundle.evidence_map_ref?.ref_id === currentValidatedNeed.evidence_map_ref?.ref_id
+          && bundle.human_decision_ref?.ref_id === currentValidatedNeed.human_decision_id,
+      ) ?? null;
+    if (!currentMatchingBundle) {
+      return null;
+    }
+    const currentGapIntakes = intakeSnapshots.filter(
+      (snapshot) => snapshot.v1b_input_bundle_id === currentMatchingBundle.v1b_input_bundle_id,
+    );
+    if (currentGapIntakes.length === 0) {
+      return null;
+    }
+    const currentGapRunIds = new Set(
+      currentGapIntakes
+        .map((snapshot) => snapshot.workflow_run_id)
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0),
+    );
+    return this.findLatestV1bToV1cBundle(titleCardId, null, {
+      allowedRunIds: currentGapRunIds,
+      requiredValidatedNeedId: currentValidatedNeed.validated_need_id,
+    });
   }
 
   private deterministicV1cSupportIds(snapshotId: string) {
@@ -2245,7 +2307,7 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       const adoptedRunId = workspace?.adopted_waiting_workflow_run_id?.trim() || null;
 
       if (target === 'topic-selection.v1c.create-promotion-input-snapshot.v1') {
-        const v1cBundle = await this.findLatestV1bToV1cBundle(titleCardId, adoptedRunId);
+        const v1cBundle = await this.resolveActiveV1cBundleForWorkspace(titleCardId, adoptedRunId);
         if (!v1cBundle) {
           throw new AppError(409, 'PROPOSAL_STALE', 'No V1bToV1cInputBundle exists for promotion handoff.');
         }
@@ -2275,7 +2337,7 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       }
 
       if (target === 'topic-selection.v1c.create-promotion-decision-support.v1') {
-        const v1cBundle = await this.findLatestV1bToV1cBundle(titleCardId, adoptedRunId);
+        const v1cBundle = await this.resolveActiveV1cBundleForWorkspace(titleCardId, adoptedRunId);
         const snapshot = v1cBundle
           ? await this.deps.v1cPromotionInputRepo.findSnapshotByBundleId(v1cBundle.v1b_to_v1c_input_bundle_id)
           : null;
@@ -2322,7 +2384,7 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       }
 
       if (target === 'topic-selection.v1c.create-promotion-gate-check.v1') {
-        const v1cBundle = await this.findLatestV1bToV1cBundle(titleCardId, adoptedRunId);
+        const v1cBundle = await this.resolveActiveV1cBundleForWorkspace(titleCardId, adoptedRunId);
         const snapshot = v1cBundle
           ? await this.deps.v1cPromotionInputRepo.findSnapshotByBundleId(v1cBundle.v1b_to_v1c_input_bundle_id)
           : null;

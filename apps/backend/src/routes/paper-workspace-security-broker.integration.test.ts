@@ -12172,4 +12172,444 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('Round-27 regressions: current-gap projection scoping, superseded v1c bundle skip, scoped v1c execution, and dev-server SSE shutdown', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pw-r27-'));
+    try {
+      const now = '2026-11-26T11:50:00.000Z';
+      const tcId = 'tc_r27_gap_scope';
+      const curMapRef = { ref_type: 'evidence_map' as const, ref_id: 'em_r27_cur', title_card_id: tcId };
+
+      // 1. R27-P1-1: Unbound workspace with an older v1b intake awaiting N2 constraints AND a newly
+      //    confirmed current gap (without its handoff bundle yet) must NOT project the old run's N2
+      //    gate or mark the new gap's ts_v1a_to_v1b_handoff complete.
+      const projWsRepo = new InMemoryPaperWorkspaceRepository();
+      const projWs = await projWsRepo.createWorkspace({
+        id: 'pw_r27_proj',
+        display_title: 'R27 Projection Scope',
+        workspace_dir: path.join(root, 'ws-r27-proj'),
+        lineage_kind: 'topic_card',
+        shelf_status: 'active',
+        default_provider: 'codex',
+        default_autonomy_mode: 'stop_at_human_gates',
+        title_card_id: tcId,
+        adopted_waiting_workflow_run_id: null,
+        accepted_bridge_id: null,
+        paper_project_id: null,
+        implementation_project_id: null,
+        literature_topic_id: null,
+        now,
+      });
+      const projSvc = new PaperWorkspaceProjectionService({
+        workspaceRepo: projWsRepo,
+        searchResourceRepo: {
+          listTopicSeedsByTitleCardId: async () => [{ topic_seed_id: 'seed_r27' }],
+          listSearchPlansByTitleCardId: async () => [{ search_plan_id: 'sp_r27' }],
+          findSearchRunBySearchPlanId: async () => ({ search_run_id: 'sr_r27' }),
+        } as never,
+        evidenceMapRepo: {
+          listEvidenceMapsByTitleCardId: async () => [
+            { evidence_map_id: 'em_r27_cur', title_card_id: tcId, status: 'ready', freshness_status: 'current' },
+          ],
+        } as never,
+        checkpointRepo: {
+          listCheckpointsByTitleCardId: async () => [
+            {
+              research_checkpoint_id: 'cp_r27_gap',
+              title_card_id: tcId,
+              checkpoint_kind: 'gap_selection',
+              current_checkpoint_key: `${tcId}:gap_selection`,
+              status: 'decided',
+              required_action_refs: [],
+              decision_authority_ref: {
+                ref_type: 'human_confirmed_decision',
+                ref_id: 'hd_r27_new',
+                title_card_id: tcId,
+              },
+              source_refs: [curMapRef],
+              allowed_actions: [],
+              created_at: now,
+              updated_at: now,
+            },
+          ],
+          listObjectionsByTitleCardId: async () => [],
+          findLatestDecisionByCheckpointId: async () => ({ decision_action: 'advance' }),
+        } as never,
+        needValidationRepo: {
+          listNeedCandidatesByTitleCardId: async () => [],
+          listAdjudicationResultsByTitleCardId: async () => [],
+          listValidatedNeedsByTitleCardId: async () => [
+            {
+              validated_need_id: 'vn_r27_new',
+              title_card_id: tcId,
+              human_decision_id: 'hd_r27_new',
+              human_decision_ref: { ref_type: 'human_confirmed_decision', ref_id: 'hd_r27_new', title_card_id: tcId },
+              evidence_map_ref: curMapRef,
+              created_at: now,
+            },
+          ],
+          listV1aToV1bInputBundlesByValidatedNeedId: async () => [],
+        } as never,
+        v1bIntakeRepo: {
+          listIntakeSnapshotsByTitleCardId: async () => [
+            {
+              v1b_intake_snapshot_id: 'snap_old_waiting_n2',
+              title_card_id: tcId,
+              v1b_input_bundle_id: 'bundle_r27_old',
+              workflow_run_id: 'wf_r27_old_waiting_n2',
+              created_at: '2026-11-25T10:00:00.000Z',
+            },
+          ],
+          listResearchConstraintProfilesByBundleId: async () => [],
+        } as never,
+        v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+        v1bQuestionRepo: { listCandidateSetsByTitleCardId: async () => [] } as never,
+        v1bValueRepo: {
+          listAssessmentsByTitleCardId: async () => [],
+          listDispositionDecisionsByTitleCardId: async () => [],
+        } as never,
+        v1bPackageRepo: { listPackagesByTitleCardId: async () => [] } as never,
+        v1cGateRepo: { listGateChecksByTitleCardId: async () => [] } as never,
+        v1cDecisionRepo: { listPromotionDecisionsByTitleCardId: async () => [] } as never,
+        v1cBridgeRepo: { listBridgesByTitleCardId: async () => [] } as never,
+      } as never);
+
+      const projection = await projSvc.projectWorkspace(projWs);
+      assert.equal(
+        projection.active_gate.gate_kind,
+        'none',
+        'Old unfinished v1b intake must not project an N2 gate onto a newly confirmed research gap',
+      );
+      const findLeaf = (leafId: string) =>
+        projection.phases
+          .flatMap((g) => g.steps)
+          .flatMap((s) => s.leaves)
+          .find((l) => l.key === leafId);
+      assert.equal(findLeaf('ts_gap_selection_gate')?.status, 'done');
+      assert.equal(
+        findLeaf('ts_v1a_to_v1b_handoff')?.status,
+        'todo',
+        'New confirmed gap without its own handoff bundle must not mark handoff done from an older intake',
+      );
+      assert.equal(findLeaf('ts_n1_intake')?.status, 'todo');
+      assert.equal(findLeaf('ts_n2_constraints')?.status, 'todo');
+
+      // 2. R27-P1-2 & R27-P2-1: Skip superseded v1c bundle listed first with same timestamp AND
+      //    preserve current-gap scope during v1c proposal execution when an older gap's package appears first.
+      const v1cWsRepo = new InMemoryPaperWorkspaceRepository();
+      const v1cWs = await v1cWsRepo.createWorkspace({
+        id: 'pw_r27_v1c',
+        display_title: 'R27 Scoped V1c Execution',
+        workspace_dir: path.join(root, 'ws-r27-v1c'),
+        lineage_kind: 'topic_card',
+        shelf_status: 'active',
+        default_provider: 'codex',
+        default_autonomy_mode: 'stop_at_human_gates',
+        title_card_id: tcId,
+        adopted_waiting_workflow_run_id: null,
+        accepted_bridge_id: null,
+        paper_project_id: null,
+        implementation_project_id: null,
+        literature_topic_id: null,
+        now,
+      });
+      const createdSnapshotBundles: string[] = [];
+      const v1cOrch = new PaperWorkspaceWorkflowOrchestratorService({
+        workspaceRepo: v1cWsRepo,
+        titleCardService: {
+          getTitleCard: async () => ({ title_card_id: tcId, working_title: 'R27', brief: 'R27' }),
+        } as never,
+        searchResourceRepo: {
+          listTopicSeedsByTitleCardId: async () => [{ topic_seed_id: 'seed_r27' }],
+          listSearchPlansByTitleCardId: async () => [{ search_plan_id: 'sp_r27' }],
+          listSearchExecutionsByTitleCardId: async () => [],
+          listCandidatePoolsByTitleCardId: async () => [],
+          listTriageSnapshotsByTitleCardId: async () => [],
+        } as never,
+        evidenceMapRepo: {
+          listEvidenceMapsByTitleCardId: async () => [
+            { evidence_map_id: 'em_r27_cur', title_card_id: tcId, status: 'ready', freshness_status: 'current' },
+          ],
+          listEvidenceStrengthAssessmentsByEvidenceMapId: async () => [],
+        } as never,
+        checkpointRepo: {
+          findCurrentCheckpoint: async (_id: string, kind: string) =>
+            kind === 'gap_selection'
+              ? {
+                  research_checkpoint_id: 'cp_r27_gap_v1c',
+                  title_card_id: tcId,
+                  checkpoint_kind: 'gap_selection',
+                  status: 'decided',
+                  required_action_refs: [],
+                  decision_authority_ref: {
+                    ref_type: 'human_confirmed_decision',
+                    ref_id: 'hd_r27_cur',
+                    title_card_id: tcId,
+                  },
+                  source_refs: [curMapRef],
+                  created_at: now,
+                  updated_at: now,
+                }
+              : null,
+          listCheckpointsByTitleCardId: async () => [],
+          listObjectionsByTitleCardId: async () => [],
+        } as never,
+        needValidationRepo: {
+          listNeedCandidatesByTitleCardId: async () => [],
+          listAdjudicationResultsByTitleCardId: async () => [],
+          listValidatedNeedsByTitleCardId: async () => [
+            {
+              validated_need_id: 'vn_r27_cur',
+              title_card_id: tcId,
+              human_decision_id: 'hd_r27_cur',
+              human_decision_ref: { ref_type: 'human_confirmed_decision', ref_id: 'hd_r27_cur', title_card_id: tcId },
+              evidence_map_ref: curMapRef,
+              created_at: now,
+            },
+          ],
+          listV1aToV1bInputBundlesByValidatedNeedId: async () => [
+            {
+              v1b_input_bundle_id: 'bundle_r27_cur',
+              validated_need_id: 'vn_r27_cur',
+              evidence_map_ref: curMapRef,
+              human_decision_ref: { ref_type: 'human_confirmed_decision', ref_id: 'hd_r27_cur', title_card_id: tcId },
+            },
+          ],
+        } as never,
+        v1bIntakeRepo: {
+          listIntakeSnapshotsByTitleCardId: async () => [
+            {
+              v1b_intake_snapshot_id: 'snap_cur',
+              title_card_id: tcId,
+              v1b_input_bundle_id: 'bundle_r27_cur',
+              workflow_run_id: 'wf_r27_cur',
+              created_at: now,
+            },
+          ],
+          listResearchConstraintProfilesByBundleId: async () => [
+            { research_constraint_profile_id: 'rcp_cur', v1b_intake_snapshot_id: 'snap_cur' },
+          ],
+        } as never,
+        v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+        v1bTopicPackageRepo: {
+          listPackagesByTitleCardId: async () => [
+            // Older gap's package listed first (different gap/run)
+            {
+              topic_package_id: 'pkg_other_gap',
+              workflow_run_id: 'wf_r27_other_gap',
+              package_readiness_status: 'ready_for_promotion_review',
+            },
+            // Superseded package for current run listed BEFORE replacement (tie-breaking updatedAt)
+            {
+              topic_package_id: 'pkg_cur_superseded',
+              workflow_run_id: 'wf_r27_cur',
+              package_readiness_status: 'superseded',
+            },
+            // Active replacement package for current run with ready_for_promotion_review bundle
+            {
+              topic_package_id: 'pkg_cur_ready',
+              workflow_run_id: 'wf_r27_cur',
+              package_readiness_status: 'ready_for_promotion_review',
+            },
+          ],
+          findV1cInputBundleByPackageId: async (pkgId: string) => {
+            if (pkgId === 'pkg_other_gap') {
+              return {
+                v1b_to_v1c_input_bundle_id: 'v1c_bundle_other_gap',
+                topic_package_id: pkgId,
+                workflow_run_id: 'wf_r27_other_gap',
+                bundle_status: 'ready_for_promotion_review',
+                bundle_hash: sha256Text('other-gap-bundle'),
+                validated_need_refs: [{ ref_type: 'validated_need', ref_id: 'vn_r27_other', title_card_id: tcId }],
+              };
+            }
+            if (pkgId === 'pkg_cur_superseded') {
+              return {
+                v1b_to_v1c_input_bundle_id: 'v1c_bundle_cur_superseded',
+                topic_package_id: pkgId,
+                workflow_run_id: 'wf_r27_cur',
+                bundle_status: 'superseded',
+                bundle_hash: sha256Text('superseded-bundle'),
+                validated_need_refs: [{ ref_type: 'validated_need', ref_id: 'vn_r27_cur', title_card_id: tcId }],
+              };
+            }
+            if (pkgId === 'pkg_cur_ready') {
+              return {
+                v1b_to_v1c_input_bundle_id: 'v1c_bundle_cur_ready',
+                topic_package_id: pkgId,
+                workflow_run_id: 'wf_r27_cur',
+                bundle_status: 'ready_for_promotion_review',
+                bundle_hash: sha256Text('cur-ready-bundle'),
+                validated_need_refs: [{ ref_type: 'validated_need', ref_id: 'vn_r27_cur', title_card_id: tcId }],
+              };
+            }
+            return null;
+          },
+        } as never,
+        v1cPromotionInputRepo: {
+          findSnapshotByBundleId: async (bundleId: string) =>
+            bundleId === 'v1c_bundle_cur_superseded'
+              ? {
+                  promotion_input_snapshot_id: 'promo_snap_superseded',
+                  promotion_input_snapshot_hash: sha256Text('promo_snap_superseded'),
+                  closure_status: 'superseded',
+                }
+              : null,
+        } as never,
+        v1cPromotionInputService: {
+          createPromotionInputSnapshot: async (input: { v1b_to_v1c_input_bundle_id: string }) => {
+            createdSnapshotBundles.push(input.v1b_to_v1c_input_bundle_id);
+            return {
+              promotion_input_snapshot_id: 'promo_snap_cur_ready',
+              closure_status: 'ready_for_gate',
+            };
+          },
+        } as never,
+        v1cPromotionGateRepo: {
+          listGateChecksByTitleCardId: async () => [],
+          listSupportBundlesBySnapshotId: async () => [],
+        } as never,
+        v1cHumanDecisionRepo: { listByTitleCardId: async () => [] } as never,
+        v1bRunCoordinator: {
+          getRunState: async () => null,
+          inspectPendingHalt: () => null,
+        } as never,
+      } as never);
+
+      const resolvedTarget = await v1cOrch.resolveWorkflowAdvanceTarget(v1cWs, null);
+      assert.equal(
+        resolvedTarget?.expected_target_node_id,
+        'topic-selection.v1c.create-promotion-input-snapshot.v1',
+      );
+      assert.equal(resolvedTarget?.workflow_run_id, 'v1c_promo:v1c_bundle_cur_ready');
+
+      const execRes = await v1cOrch.dispatchWorkflowAdvance({
+        command_id: 'cmd_r27_v1c',
+        workspace_id: v1cWs.id,
+        title_card_id: tcId,
+        workflow_run_id: resolvedTarget!.workflow_run_id,
+        expected_target_node_id: resolvedTarget!.expected_target_node_id,
+        expected_source_hash: resolvedTarget!.expected_source_hash,
+        max_steps: 1,
+      });
+      assert.equal(execRes.promotion_input_snapshot_id, 'promo_snap_cur_ready');
+      assert.deepEqual(createdSnapshotBundles, ['v1c_bundle_cur_ready']);
+
+      // 3. R27-P2-4: dev-server.mjs exits promptly on SIGTERM even while a browser preview SSE
+      //    proxy stream is open, releasing the loopback port cleanly.
+      const sseUpstream = http.createServer((_req, res) => {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream',
+          'Cache-Control': 'no-cache',
+          Connection: 'keep-alive',
+        });
+        res.write(': keepalive\n\n');
+      });
+      await new Promise<void>((resolveListen) => sseUpstream.listen(0, '127.0.0.1', () => resolveListen()));
+      const upstreamAddr = sseUpstream.address();
+      const upstreamPort = typeof upstreamAddr === 'object' && upstreamAddr ? upstreamAddr.port : 0;
+
+      const fakeSnapRoot = path.join(root, 'prod-snaps-sse');
+      await fs.mkdir(path.join(fakeSnapRoot, 'snapshots', 'b_sse'), { recursive: true });
+      await fs.writeFile(
+        path.join(fakeSnapRoot, 'snapshots', 'b_sse', 'index.html'),
+        '<!doctype html><html><body>sse</body></html>',
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(fakeSnapRoot, 'meta-b_sse.json'),
+        JSON.stringify({
+          buildId: 'b_sse',
+          snapshotDir: path.join(fakeSnapRoot, 'snapshots', 'b_sse'),
+          buildInputIdentities: [],
+        }),
+        'utf8',
+      );
+      await fs.writeFile(
+        path.join(fakeSnapRoot, 'current.json'),
+        JSON.stringify({ buildId: 'b_sse', metaFile: 'meta-b_sse.json' }),
+        'utf8',
+      );
+
+      const devPort = 42000 + Math.floor(Math.random() * 10000);
+      const devServerPath = path.resolve(process.cwd(), '..', 'desktop', 'scripts', 'dev-server.mjs');
+      const devServerProc = spawn(
+        process.execPath,
+        [
+          devServerPath,
+          '--prod',
+          '--port',
+          String(devPort),
+          '--snapshot-root',
+          fakeSnapRoot,
+          '--backend-url',
+          `http://127.0.0.1:${upstreamPort}`,
+        ],
+        {
+          env: {
+            ...process.env,
+            PAPER_ENGINEER_LOCAL_DATA_ROOT: path.join(root, 'sse-local-data'),
+          },
+          stdio: ['ignore', 'pipe', 'pipe'],
+        },
+      );
+      const sseClientRef: { current: http.ClientRequest | null } = { current: null };
+      try {
+        await new Promise<void>((resolveReady, rejectReady) => {
+          const timer = setTimeout(() => rejectReady(new Error('dev-server did not start')), 8000);
+          devServerProc.stdout.on('data', (chunk) => {
+            if (chunk.toString('utf8').includes(`127.0.0.1:${devPort}`)) {
+              clearTimeout(timer);
+              resolveReady();
+            }
+          });
+          devServerProc.once('exit', (code) => {
+            clearTimeout(timer);
+            rejectReady(new Error(`dev-server exited early code=${code}`));
+          });
+        });
+
+        await new Promise<void>((resolveStreamOpen, rejectStreamOpen) => {
+          const req = http.request(
+            {
+              host: '127.0.0.1',
+              port: devPort,
+              path: '/paper-workspaces/ws1/threads/th1/events',
+              method: 'GET',
+              headers: { Host: `127.0.0.1:${devPort}` },
+            },
+            (res) => {
+              res.once('data', () => resolveStreamOpen());
+              res.on('error', () => {});
+            },
+          );
+          sseClientRef.current = req;
+          req.on('error', () => {});
+          req.end();
+          setTimeout(() => rejectStreamOpen(new Error('SSE stream did not open')), 4000).unref();
+        });
+
+        const exitStart = Date.now();
+        devServerProc.kill('SIGTERM');
+        const exitCode = await new Promise<number | null>((resolveExit, rejectExit) => {
+          const timer = setTimeout(() => rejectExit(new Error('dev-server hung on SIGTERM with open SSE proxy')), 3000);
+          devServerProc.once('exit', (code) => {
+            clearTimeout(timer);
+            resolveExit(code);
+          });
+        });
+        assert.equal(exitCode, 0);
+        assert.ok(Date.now() - exitStart < 2500, 'dev-server should close proxied SSE streams promptly');
+      } finally {
+        sseClientRef.current?.destroy();
+        if (devServerProc.exitCode === null && devServerProc.signalCode === null) {
+          devServerProc.kill('SIGKILL');
+        }
+        sseUpstream.closeAllConnections?.();
+        await new Promise<void>((resolveClose) => sseUpstream.close(() => resolveClose()));
+      }
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });
