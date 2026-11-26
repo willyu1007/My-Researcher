@@ -641,6 +641,110 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     );
   }
 
+  /**
+   * R24-P1-1: Determine whether an exact workflow target node is a permitted preparation or
+   * blocking-objection / loopback revision step while a human checkpoint is still open, without
+   * bypassing the human approval gate for downstream advancement.
+   */
+  async isContinuationBoundaryPreparationOrLoopbackAllowed(
+    workspace: Pick<PaperWorkspaceRecord, 'id' | 'title_card_id'>,
+    targetNodeId: string,
+    targetHumanDecisionStage: string | null,
+  ): Promise<boolean> {
+    const titleCardId = workspace.title_card_id;
+    if (!titleCardId || !targetNodeId) {
+      return false;
+    }
+
+    const evidenceLoopbackNodes = new Set([
+      'topic-selection.v1a.create-search-plan.v1',
+      'topic-selection.v1a.record-search-run.v1',
+      'topic-selection.v1a.build-evidence-map.v1',
+    ]);
+
+    if (targetHumanDecisionStage === 'evidence_landscape') {
+      if (!evidenceLoopbackNodes.has(targetNodeId)) {
+        return false;
+      }
+      const evCheckpoint = await this.deps.checkpointRepo
+        .findCurrentCheckpoint(titleCardId, 'evidence_landscape')
+        .catch(() => null);
+      if (!evCheckpoint || evCheckpoint.status !== 'decided') {
+        return false;
+      }
+      const evDecision = await this.deps.checkpointRepo
+        .findDecisionByCheckpointId?.(evCheckpoint.research_checkpoint_id)
+        .catch(() => null);
+      return evDecision?.decision === 'loopback';
+    }
+
+    if (targetHumanDecisionStage === 'research_gap') {
+      const gapCheckpoint = await this.deps.checkpointRepo
+        .findCurrentCheckpoint(titleCardId, 'gap_selection')
+        .catch(() => null);
+      if (!gapCheckpoint || gapCheckpoint.status !== 'pending') {
+        return false;
+      }
+      const openBlockingGapObjections = await this.listOpenBlockingGapObjections(titleCardId);
+      const latestBlocking = openBlockingGapObjections[0] ?? null;
+
+      // Case A: Blocking objection recorded on the current gap_selection snapshot -> allow ONLY
+      // the exact native loopback steps for the recorded required_loopback target.
+      if (latestBlocking && latestBlocking.target_snapshot_hash === gapCheckpoint.target_snapshot_hash) {
+        const requiredLoopback = latestBlocking.required_loopback ?? 'evidence_landscape';
+        if (requiredLoopback === 'evidence_landscape') {
+          return evidenceLoopbackNodes.has(targetNodeId);
+        }
+        if (requiredLoopback === 'gap_selection') {
+          return targetNodeId === 'topic-selection.v1a.generate-need-candidate.v1';
+        }
+        return false;
+      }
+
+      // Case B: Machine adjudication preparation for unadjudicated candidates on the current
+      // EvidenceMap (initial or post-objection revision) before human gap confirmation.
+      if (targetNodeId === 'topic-selection.v1a.validate-need-adjudication.v1') {
+        const [maps, allCandidates, allAdjudications] = await Promise.all([
+          this.deps.evidenceMapRepo.listEvidenceMapsByTitleCardId(titleCardId).catch(() => []),
+          this.deps.needValidationRepo.listNeedCandidatesByTitleCardId(titleCardId).catch(() => []),
+          this.deps.needValidationRepo.listAdjudicationResultsByTitleCardId(titleCardId).catch(() => []),
+        ]);
+        const currentMap = maps.find((m) => m.status === 'ready' && m.freshness_status === 'current');
+        if (!currentMap) {
+          return false;
+        }
+        const needCandidates = allCandidates.filter(
+          (c) => c.evidence_map_ref?.ref_id === currentMap.evidence_map_id,
+        );
+        const currentCandidateIds = new Set(needCandidates.map((c) => c.need_candidate_id));
+        const adjudications = allAdjudications.filter((adj) =>
+          currentCandidateIds.has(adj.need_candidate_id),
+        );
+        const adjudicatedIds = new Set(adjudications.map((adj) => adj.need_candidate_id));
+        const hasValidated = adjudications.some((adj) => adj.final_decision === 'validate');
+        const hasUnadjudicated = needCandidates.some((c) => !adjudicatedIds.has(c.need_candidate_id));
+        if (!hasValidated && hasUnadjudicated) {
+          return true;
+        }
+        if (latestBlocking && latestBlocking.target_snapshot_hash !== gapCheckpoint.target_snapshot_hash) {
+          const objMs = Date.parse(latestBlocking.created_at ?? '');
+          const postCandidates = Number.isFinite(objMs)
+            ? needCandidates.filter((c) => Date.parse(c.created_at ?? '') > objMs)
+            : [];
+          const postIds = new Set(postCandidates.map((c) => c.need_candidate_id));
+          const hasPostValidated = adjudications.some(
+            (adj) => postIds.has(adj.need_candidate_id) && adj.final_decision === 'validate',
+          );
+          const hasPostUnadjudicated = postCandidates.some((c) => !adjudicatedIds.has(c.need_candidate_id));
+          return !hasPostValidated && hasPostUnadjudicated;
+        }
+      }
+      return false;
+    }
+
+    return false;
+  }
+
   private async resolveWorkflowAdvanceTargetRaw(
     workspace: Pick<PaperWorkspaceRecord, 'id' | 'title_card_id' | 'adopted_waiting_workflow_run_id'> & {
       lineage_kind?: PaperWorkspaceRecord['lineage_kind'];
@@ -1135,6 +1239,9 @@ export class PaperWorkspaceWorkflowOrchestratorService {
               title_card_id: titleCardId,
               evidence_map_id: currentEvidenceMap.evidence_map_id,
               evidence_strength_id: strengths[0]!.evidence_strength_assessment_id,
+              loopback_objection_id: latestBlockingGapObjection.research_objection_id,
+              loopback_checkpoint_id: gapCheckpoint.research_checkpoint_id,
+              loopback_checkpoint_snapshot_hash: gapCheckpoint.target_snapshot_hash,
             }),
           ),
           execution_spec: DEFAULT_CODEX_SPEC,
@@ -1726,21 +1833,66 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         throw new AppError(409, 'PROPOSAL_STALE', 'Required v1a evidence lineage is incomplete.');
       }
       const latestStrength = strengths[0]!;
+      // R24-P2-1: When regenerating candidates for a gap_selection blocking objection loopback,
+      // load and bind the recorded objection, current checkpoint snapshot, and prior candidates
+      // into both the approval source hash and Codex discovery/challenge payload.
+      const loopbackPrefix = `v1a_need_loopback:${currentMap.evidence_map_id}:`;
+      const isLoopbackRegeneration = dispatchInput.workflow_run_id.startsWith(loopbackPrefix);
+      let matchedLoopbackObjection:
+        | Awaited<ReturnType<PaperWorkspaceWorkflowOrchestratorService['listOpenBlockingGapObjections']>>[number]
+        | null = null;
+      let matchedGapCheckpoint:
+        | Awaited<ReturnType<TopicSelectionResearchCheckpointRepository['findCurrentCheckpoint']>>
+        | null = null;
+      if (isLoopbackRegeneration) {
+        const loopbackObjectionId = dispatchInput.workflow_run_id.slice(loopbackPrefix.length);
+        const [openBlockingGapObjections, gapCheckpoint] = await Promise.all([
+          this.listOpenBlockingGapObjections(titleCardId),
+          this.deps.checkpointRepo.findCurrentCheckpoint(titleCardId, 'gap_selection').catch(() => null),
+        ]);
+        matchedLoopbackObjection =
+          openBlockingGapObjections.find((o) => o.research_objection_id === loopbackObjectionId) ?? null;
+        matchedGapCheckpoint = gapCheckpoint;
+        if (
+          !matchedLoopbackObjection
+          || !matchedGapCheckpoint
+          || matchedGapCheckpoint.status !== 'pending'
+          || matchedLoopbackObjection.target_snapshot_hash !== matchedGapCheckpoint.target_snapshot_hash
+        ) {
+          throw new AppError(
+            409,
+            'PROPOSAL_STALE',
+            'Blocking gap objection or checkpoint snapshot changed before candidate regeneration.',
+          );
+        }
+      }
+
       const currentHash = sha256Text(
         stableStringify({
           mode: 'v1a_generate_need_candidate',
           title_card_id: titleCardId,
           evidence_map_id: currentMap.evidence_map_id,
           evidence_strength_id: latestStrength.evidence_strength_assessment_id,
+          ...(isLoopbackRegeneration && matchedLoopbackObjection && matchedGapCheckpoint
+            ? {
+                loopback_objection_id: matchedLoopbackObjection.research_objection_id,
+                loopback_checkpoint_id: matchedGapCheckpoint.research_checkpoint_id,
+                loopback_checkpoint_snapshot_hash: matchedGapCheckpoint.target_snapshot_hash,
+              }
+            : {}),
         }),
       );
       if (currentHash !== dispatchInput.expected_source_hash) {
         throw new AppError(409, 'PROPOSAL_STALE', 'Evidence lineage changed before approval.');
       }
-      const [evidenceUnits, conflictSets] = await Promise.all([
+      const [evidenceUnits, conflictSets, allExistingCandidates] = await Promise.all([
         this.deps.evidenceMapRepo.listEvidenceUnitsByEvidenceMapId(currentMap.evidence_map_id),
         this.deps.evidenceMapRepo.listConflictSetsByEvidenceMapId(currentMap.evidence_map_id),
+        this.deps.needValidationRepo.listNeedCandidatesByTitleCardId(titleCardId).catch(() => []),
       ]);
+      const priorMapCandidates = allExistingCandidates.filter(
+        (candidate) => candidate.evidence_map_ref?.ref_id === currentMap.evidence_map_id,
+      );
       const strengthRef = makeRef(
         'evidence_strength_assessment',
         latestStrength.evidence_strength_assessment_id,
@@ -1757,6 +1909,19 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         })),
         { evidence_ref: strengthRef, role: 'strength_assessment' },
       ];
+      const explorationPrompts = matchedLoopbackObjection
+        ? [
+            'Generate traceable research need candidates grounded in the current evidence map.',
+            `Address the recorded human blocking objection (${matchedLoopbackObjection.research_objection_id}): ${matchedLoopbackObjection.summary}. Rationale: ${matchedLoopbackObjection.rationale}.`,
+            'Propose substantively distinct framings from the prior candidates listed in sibling_candidate_digest rather than repeating previously rejected framings.',
+          ]
+        : ['Generate traceable research need candidates grounded in the current evidence map.'];
+      const challengePrompts = matchedLoopbackObjection
+        ? [
+            'Preserve counter-evidence, limitations, and unresolved conflicts into validation.',
+            `Explicitly test every candidate against the blocking objection: "${matchedLoopbackObjection.summary}" (${matchedLoopbackObjection.rationale}).`,
+          ]
+        : ['Preserve counter-evidence, limitations, and unresolved conflicts into validation.'];
       const res = await this.deps.v1aHarnessService.runGenerateNeedCandidateScenario({
         scenario_id: 'paper-workspace.v1a.generate-need-candidate.v1',
         scenario_case_id: dispatchInput.command_id,
@@ -1793,10 +1958,36 @@ export class PaperWorkspaceWorkflowOrchestratorService {
             search_plan_id: latestPlan.search_plan_id,
             search_run_id: searchRun.search_run_id,
           },
-          sibling_candidate_digest: { candidate_count: 0 },
-          decision_memory_digest: { required_challenges: [] },
-          exploration_prompts: ['Generate traceable research need candidates grounded in the current evidence map.'],
-          challenge_prompts: ['Preserve counter-evidence, limitations, and unresolved conflicts into validation.'],
+          sibling_candidate_digest: {
+            candidate_count: priorMapCandidates.length,
+            ...(priorMapCandidates.length > 0
+              ? {
+                  prior_candidates: priorMapCandidates.map((candidate) => ({
+                    need_candidate_id: candidate.need_candidate_id,
+                    candidate_need: candidate.candidate_need,
+                    unmet_need_statement: candidate.unmet_need_statement,
+                    mechanism_type: candidate.mechanism_type,
+                    prior_art_status: candidate.prior_art_status,
+                  })),
+                }
+              : {}),
+          },
+          decision_memory_digest: {
+            required_challenges: matchedLoopbackObjection && matchedGapCheckpoint
+              ? [
+                  {
+                    objection_id: matchedLoopbackObjection.research_objection_id,
+                    checkpoint_id: matchedGapCheckpoint.research_checkpoint_id,
+                    checkpoint_snapshot_hash: matchedGapCheckpoint.target_snapshot_hash,
+                    summary: matchedLoopbackObjection.summary,
+                    rationale: matchedLoopbackObjection.rationale,
+                    required_loopback: matchedLoopbackObjection.required_loopback ?? 'gap_selection',
+                  },
+                ]
+              : [],
+          },
+          exploration_prompts: explorationPrompts,
+          challenge_prompts: challengePrompts,
           allowed_outputs: ['ranked_candidate_draft_batch'],
           forbidden_outputs: ['authority_write_outside_harness'],
         },

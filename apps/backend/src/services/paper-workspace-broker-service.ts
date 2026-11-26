@@ -78,6 +78,7 @@ export interface PaperWorkspaceBrokerDeps {
     workspaceId: string;
     actionScope: string;
     sourceHash: string;
+    targetNodeId?: string | null;
     proposedEffects?: TopicSelectionResearchContinuationEffectClass[];
     attempt: number;
   }) => Promise<ContinuationEnvelopeCheckResult>;
@@ -317,6 +318,10 @@ export class PaperWorkspaceBrokerService {
   private readonly eventBus = new EventEmitter();
   private readonly runningTurns = new Map<string, AbortController>();
   private readonly runSubmissionIds = new Map<string, string>();
+  private readonly preCancelledSubmissionIds = new Map<
+    string,
+    { originChannel: PaperWorkspaceOriginChannel; expiresAt: number }
+  >();
   private readonly inFlightTurnSettlements = new Map<string, Promise<void>>();
   private readonly pendingTurnSubmissions = new Map<
     string,
@@ -427,6 +432,31 @@ export class PaperWorkspaceBrokerService {
       typeof input.client_submission_id === 'string' && input.client_submission_id.trim().length > 0
         ? input.client_submission_id.trim()
         : null;
+    // R24-P2-2: If an explicit Stop carrying this exact client_submission_id reached the backend
+    // before this Send request arrived, honor it immediately without starting any DB/model work.
+    if (clientSubmissionId) {
+      const nowMs = Date.now();
+      for (const [key, entry] of this.preCancelledSubmissionIds.entries()) {
+        if (entry.expiresAt <= nowMs) {
+          this.preCancelledSubmissionIds.delete(key);
+        }
+      }
+      const tombstoneKey = `${workspaceId}:${threadId}:${clientSubmissionId}`;
+      const tombstone = this.preCancelledSubmissionIds.get(tombstoneKey);
+      if (
+        tombstone
+        && tombstone.expiresAt > nowMs
+        && (tombstone.originChannel === 'desktop_privileged'
+          || context.originChannel === 'browser_fallback')
+      ) {
+        this.preCancelledSubmissionIds.delete(tombstoneKey);
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'Operator turn was interrupted before admission.',
+        );
+      }
+    }
     const pendingEntry = {
       runId,
       clientSubmissionId,
@@ -935,11 +965,35 @@ export class PaperWorkspaceBrokerService {
         ]);
         return { interrupted_run_id: pending.runId, stop_confirmed: settled };
       }
+      if (expectedSubmissionId) {
+        const nowMs = Date.now();
+        for (const [key, entry] of this.preCancelledSubmissionIds.entries()) {
+          if (entry.expiresAt <= nowMs) {
+            this.preCancelledSubmissionIds.delete(key);
+          }
+        }
+        this.preCancelledSubmissionIds.set(`${workspaceId}:${threadId}:${expectedSubmissionId}`, {
+          originChannel: context.originChannel,
+          expiresAt: nowMs + 30_000,
+        });
+      }
       return { interrupted_run_id: null, stop_confirmed: true };
     }
 
     const activeSubmissionId = this.runSubmissionIds.get(run.id) ?? null;
     if (!matchesTarget(run.id, activeSubmissionId)) {
+      if (expectedSubmissionId) {
+        const nowMs = Date.now();
+        for (const [key, entry] of this.preCancelledSubmissionIds.entries()) {
+          if (entry.expiresAt <= nowMs) {
+            this.preCancelledSubmissionIds.delete(key);
+          }
+        }
+        this.preCancelledSubmissionIds.set(`${workspaceId}:${threadId}:${expectedSubmissionId}`, {
+          originChannel: context.originChannel,
+          expiresAt: nowMs + 30_000,
+        });
+      }
       return { interrupted_run_id: null, stop_confirmed: true };
     }
 
@@ -1040,6 +1094,7 @@ export class PaperWorkspaceBrokerService {
     workspaceId: string;
     actionScope: string;
     sourceHash: string;
+    targetNodeId?: string | null;
     proposedEffects: TopicSelectionResearchContinuationEffectClass[];
   }): Promise<ContinuationEnvelopeCheckResult | null> {
     if (!this.deps.evaluateContinuation) {
@@ -1051,6 +1106,7 @@ export class PaperWorkspaceBrokerService {
         workspaceId: input.workspaceId,
         actionScope: input.actionScope,
         sourceHash: input.sourceHash,
+        targetNodeId: input.targetNodeId ?? null,
         proposedEffects: input.proposedEffects,
         attempt,
       });
@@ -1113,6 +1169,7 @@ export class PaperWorkspaceBrokerService {
         workspaceId: workspace.id,
         actionScope: 'topic_selection.advance_single_step',
         sourceHash: target.expected_source_hash,
+        targetNodeId: target.expected_target_node_id,
         proposedEffects: requestedEffects,
       });
 
@@ -1421,6 +1478,7 @@ export class PaperWorkspaceBrokerService {
         workspaceId,
         actionScope: proposal.target_action_scope,
         sourceHash: proposal.source_hash,
+        targetNodeId: targetNodeId || null,
         proposedEffects,
       });
       if (check) {

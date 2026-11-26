@@ -213,6 +213,12 @@ export class LiteratureFlowService {
     literatureId: string,
     requestedStages?: LiteratureContentProcessingStageCode[],
     triggerSource: LiteratureContentProcessingTriggerSource = 'CONTENT_PROCESSING_ACTION',
+    options?: {
+      embeddingDispatchGuard?: {
+        expectedChunkChecksum: string | null;
+        maxEmbeddingBatches: number;
+      };
+    },
   ): Promise<LiteratureContentProcessingRunDTO> {
     await this.ensurePipelineScaffold(literatureId);
     const stages = requestedStages?.length
@@ -222,6 +228,9 @@ export class LiteratureFlowService {
       literatureId,
       triggerSource,
       requestedStages: stages,
+      ...(options?.embeddingDispatchGuard
+        ? { embeddingDispatchGuard: options.embeddingDispatchGuard }
+        : {}),
     });
     return this.toPipelineRunDTO(run);
   }
@@ -1540,7 +1549,11 @@ export class LiteratureFlowService {
           );
         }
       }
-      const embedded = await this.artifactRuntime.ensureEmbedded(context.literatureId, chunkArtifact);
+      const embedded = await this.artifactRuntime.ensureEmbedded(
+        context.literatureId,
+        chunkArtifact,
+        context.embeddingDispatchGuard,
+      );
       if (!embedded.ready) {
         return this.blockedResult(
           context.stageCode,

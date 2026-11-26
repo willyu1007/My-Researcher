@@ -22,11 +22,17 @@ type StageExecutionResult = {
   };
 };
 
+export type EmbeddingDispatchGuard = {
+  expectedChunkChecksum: string | null;
+  maxEmbeddingBatches: number;
+};
+
 type StageExecutionContext = {
   literatureId: string;
   runId: string;
   stageCode: LiteraturePipelineStageCode;
   requestedStages: LiteraturePipelineStageCode[];
+  embeddingDispatchGuard?: EmbeddingDispatchGuard;
 };
 
 type PipelineOrchestratorCallbacks = {
@@ -45,6 +51,7 @@ const ORPHANED_RUN_STALE_MS = 15 * 60_000;
 
 export class PipelineOrchestrator {
   private readonly runJobs = new Map<string, Promise<void>>();
+  private readonly runEmbeddingGuards = new Map<string, EmbeddingDispatchGuard>();
 
   constructor(
     private readonly repository: LiteratureRepository,
@@ -71,6 +78,7 @@ export class PipelineOrchestrator {
     literatureId: string;
     triggerSource: LiteraturePipelineTriggerSource;
     requestedStages: LiteraturePipelineStageCode[];
+    embeddingDispatchGuard?: EmbeddingDispatchGuard;
   }): Promise<LiteraturePipelineRunRecord> {
     const now = new Date().toISOString();
     const staleBeforeIso = new Date(Date.now() - ORPHANED_RUN_STALE_MS).toISOString();
@@ -110,6 +118,9 @@ export class PipelineOrchestrator {
       });
     }
 
+    if (input.embeddingDispatchGuard) {
+      this.runEmbeddingGuards.set(admission.run.id, input.embeddingDispatchGuard);
+    }
     this.scheduleRun(admission.run.id);
     return admission.run;
   }
@@ -125,6 +136,7 @@ export class PipelineOrchestrator {
       })
       .finally(() => {
         this.runJobs.delete(runId);
+        this.runEmbeddingGuards.delete(runId);
       });
 
     this.runJobs.set(runId, task);
@@ -210,6 +222,7 @@ export class PipelineOrchestrator {
           runId: running.id,
           stageCode,
           requestedStages: running.requestedStages,
+          embeddingDispatchGuard: this.runEmbeddingGuards.get(running.id),
         });
       } catch (error) {
         result = {

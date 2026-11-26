@@ -206,6 +206,7 @@ export function PaperWorkspaceShell({
         return;
       }
       const requestGen = ++fetchGenerationRef.current;
+      const startedPrefSeq = threadPrefSeqRef.current;
       const isCurrentTarget = () =>
         requestGen === fetchGenerationRef.current
         && selectedWorkspaceIdRef.current === wsId
@@ -279,16 +280,21 @@ export function PaperWorkspaceShell({
           setSnapshot(snap);
           lastAppliedSeqRef.current = snap.snapshot_seq;
           const snapshotDraftKey = `${snap.workspace.id}:${snap.thread.id}`;
-          // R23-P1-3: Preserve any explicit unacknowledged or failed-to-save local mode/provider
-          // selection so an in-flight snapshot refresh never silently restores a permissive mode.
+          // R23-P1-3 & R24-P1-2: Preserve any explicit local mode/provider choice that is still
+          // pending, failed to save, OR was changed/acknowledged AFTER this snapshot fetch began
+          // so a stale in-flight refresh can never restore a more permissive mode.
           const pendingProv = pendingProviderRef.current[snapshotDraftKey];
-          setProvider(pendingProv ? pendingProv.provider : snap.thread.provider);
+          if (pendingProv) {
+            setProvider(pendingProv.provider);
+          } else if (startedPrefSeq === threadPrefSeqRef.current) {
+            setProvider(snap.thread.provider);
+          }
           const pendingMode = pendingAutonomyModeRef.current[snapshotDraftKey];
-          setAutonomyMode(
-            desktopWriteReady
-              ? (pendingMode ? pendingMode.mode : snap.thread.autonomy_mode)
-              : 'discuss_only',
-          );
+          if (pendingMode) {
+            setAutonomyMode(desktopWriteReady ? pendingMode.mode : 'discuss_only');
+          } else if (startedPrefSeq === threadPrefSeqRef.current) {
+            setAutonomyMode(desktopWriteReady ? snap.thread.autonomy_mode : 'discuss_only');
+          }
           const runIsActive = snap.active_run?.run_status === 'running';
           if (runIsActive && snap.active_run?.id) {
             activeRunIdByThreadRef.current[snapshotDraftKey] = snap.active_run.id;

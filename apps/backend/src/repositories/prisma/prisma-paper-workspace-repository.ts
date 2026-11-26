@@ -698,6 +698,13 @@ export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository 
       if (!thread || thread.workspaceId !== input.workspace_id) {
         throw new AppError(404, 'NOT_FOUND', `Thread "${input.thread_id}" not found in workspace.`);
       }
+      if (thread.threadStatus === 'archived') {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          `Thread "${input.thread_id}" is archived and cannot accept new runs.`,
+        );
+      }
       if (input.run_status === 'running') {
         if (thread.threadStatus === 'running') {
           throw new AppError(
@@ -1306,7 +1313,11 @@ export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository 
             materializedSnapshotSeq: nextSeq,
             ...(ownsActiveSlot
               ? {
-                  threadStatus: mat.thread_status,
+                  // R24-P2-3: Never overwrite an archived thread status with a terminal run status.
+                  threadStatus:
+                    updatedThread.threadStatus === 'archived'
+                      ? 'archived'
+                      : mat.thread_status,
                   activeOperatorRunId: mat.clear_active_run ? null : undefined,
                 }
               : {}),

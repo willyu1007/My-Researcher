@@ -436,6 +436,13 @@ export class InMemoryPaperWorkspaceRepository implements PaperWorkspaceRepositor
     if (!thread || thread.workspace_id !== input.workspace_id) {
       throw new AppError(404, 'NOT_FOUND', `Thread "${input.thread_id}" not found in workspace.`);
     }
+    if (thread.thread_status === 'archived') {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        `Thread "${input.thread_id}" is archived and cannot accept new runs.`,
+      );
+    }
     if (input.run_status === 'running') {
       if (thread.thread_status === 'running') {
         throw new AppError(
@@ -901,7 +908,8 @@ export class InMemoryPaperWorkspaceRepository implements PaperWorkspaceRepositor
       const ownerRunId = mat.run_id ?? input.operator_run_id ?? null;
       const ownsActiveSlot = !ownerRunId || thread.active_operator_run_id === ownerRunId;
       if (ownsActiveSlot) {
-        if (mat.thread_status !== undefined) {
+        // R24-P2-3: Never overwrite an archived thread status with a terminal run status.
+        if (mat.thread_status !== undefined && thread.thread_status !== 'archived') {
           thread.thread_status = mat.thread_status;
         }
         if (mat.clear_active_run) {

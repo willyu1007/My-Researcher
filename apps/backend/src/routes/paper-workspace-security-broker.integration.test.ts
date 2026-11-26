@@ -11212,4 +11212,361 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('Round-24 review fixes: allows gap preparation/loopback in continuation evaluator, carries blocking objection into candidate regeneration, honors Stop-before-Send, preserves archived thread on terminal events, and pins embedding batch guard against concurrent rechunking', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'paper-ws-r24-'));
+    const now = new Date().toISOString();
+    try {
+      // 1. R24-P1-1 & R24-P2-1: Continuation boundary helper allows adjudication prep & blocking
+      //    objection loopbacks while still blocking downstream advancement; candidate regeneration
+      //    carries recorded objection + prior candidates and binds source hash to objection/checkpoint.
+      const ckptRepo = new InMemoryTopicSelectionResearchCheckpointRepository();
+      const cpSvc = new TopicSelectionControlPlaneService(new InMemoryTopicSelectionControlPlaneRepository());
+      const ckptSvc = new TopicSelectionResearchCheckpointService(ckptRepo, cpSvc);
+      const tcId = 'tc_r24_gap';
+      const emRef = { ref_type: 'evidence_map', ref_id: 'em_r24_1', title_card_id: tcId, version_id: 'v1' };
+      const nc1Ref = { ref_type: 'need_candidate', ref_id: 'nc_r24_1', title_card_id: tcId, version_id: 'v1' };
+      const gapHash = sha256Text('r24-gap-snap-1');
+      const gapCkpt = await ckptSvc.materializeCheckpoint({
+        title_card_id: tcId,
+        checkpoint_kind: 'gap_selection',
+        target_ref: { ref_type: 'need_candidate_arena', ref_id: 'arena_r24_1', title_card_id: tcId, version_id: 'v1' },
+        target_snapshot_hash: gapHash,
+        source_refs: [emRef, nc1Ref],
+        allowed_actions: ['advance', 'loopback', 'hold', 'reject'],
+        packet_payload: { candidate_entries: [] },
+      });
+
+      const wsRepo = new InMemoryPaperWorkspaceRepository();
+      const ws = await wsRepo.createWorkspace({
+        id: 'pw_r24_gap',
+        display_title: 'R24 Gap Flow Workspace',
+        workspace_dir: path.join(root, 'ws-gap'),
+        lineage_kind: 'topic_card',
+        title_card_id: tcId,
+        shelf_status: 'active',
+        default_provider: 'codex',
+        default_autonomy_mode: 'stop_at_human_gates',
+        now,
+      });
+      const fakeMap = {
+        evidence_map_id: 'em_r24_1',
+        title_card_id: tcId,
+        evidence_map_version: 'v1',
+        status: 'ready',
+        freshness_status: 'current',
+        unit_count: 2,
+        support_unit_count: 1,
+        challenge_unit_count: 1,
+        baseline_unit_count: 0,
+        context_unit_count: 0,
+        search_plan_ref: { ref_type: 'search_plan', ref_id: 'sp_r24_1', title_card_id: tcId, version_id: 'v1' },
+      };
+      const priorCandidate = {
+        need_candidate_id: 'nc_r24_1',
+        title_card_id: tcId,
+        candidate_need: 'Old Rejected Framing',
+        unmet_need_statement: 'Original unmet need statement.',
+        mechanism_type: 'retrieval',
+        prior_art_status: 'partially_addressed',
+        evidence_map_ref: emRef,
+        created_at: now,
+      };
+      let capturedGenerateRequest: Record<string, unknown> | null = null;
+      let adjudicationsState: Array<{ adjudication_result_id: string; need_candidate_id: string; final_decision: string }> = [];
+      const orch = new PaperWorkspaceWorkflowOrchestratorService({
+        workspaceRepo: wsRepo,
+        titleCardService: {
+          getTitleCard: async () => ({ title_card_id: tcId, working_title: 'R24', brief: 'Brief' }),
+          getEvidenceBasket: async () => ({ items: [] }),
+        } as never,
+        searchResourceRepo: {
+          listTopicSeedsByTitleCardId: async () => [{
+            topic_seed_id: 'seed_r24_1',
+            seed_version: 'v1',
+            working_title: 'R24',
+            intent_summary: 'Intent',
+            created_at: now,
+          }],
+          listSearchPlansByTitleCardId: async () => [{
+            search_plan_id: 'sp_r24_1',
+            plan_version: 'v1',
+            literature_snapshot_ref: { ref_type: 'literature_snapshot', ref_id: 'ls_1', title_card_id: tcId },
+            created_at: now,
+          }],
+          findSearchRunBySearchPlanId: async () => ({ search_run_id: 'sr_r24_1', evidence_bindings: [] }),
+        } as never,
+        evidenceMapRepo: {
+          listEvidenceMapsByTitleCardId: async () => [fakeMap],
+          listEvidenceStrengthAssessmentsByEvidenceMapId: async () => [{ evidence_strength_assessment_id: 'es_r24_1' }],
+          listEvidenceUnitsByEvidenceMapId: async () => [],
+          listConflictSetsByEvidenceMapId: async () => [],
+        } as never,
+        checkpointRepo: ckptRepo,
+        needValidationRepo: {
+          listNeedCandidatesByTitleCardId: async () => [priorCandidate],
+          listAdjudicationResultsByTitleCardId: async () => adjudicationsState,
+          listValidatedNeedsByTitleCardId: async () => [],
+          listV1aToV1bInputBundlesByValidatedNeedId: async () => [],
+        } as never,
+        v1aHarnessService: {
+          runGenerateNeedCandidateScenario: async (req: Record<string, unknown>) => {
+            capturedGenerateRequest = req;
+            return {
+              scenario_status: 'passed',
+              adapter_result: {
+                persist_need_candidate_batch_result: { persisted_candidates: [{ need_candidate_id: 'nc_r24_2' }] },
+              },
+            };
+          },
+        } as never,
+        v1bIntakeRepo: { listIntakeSnapshotsByTitleCardId: async () => [] } as never,
+        v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+        v1bTopicPackageRepo: { listPackagesByTitleCardId: async () => [] } as never,
+        v1cPromotionInputRepo: { findSnapshotByBundleId: async () => null } as never,
+        v1cPromotionGateRepo: {
+          listGateChecksByTitleCardId: async () => [],
+          listSupportBundlesBySnapshotId: async () => [],
+        } as never,
+        v1cHumanDecisionRepo: { listByTitleCardId: async () => [] } as never,
+        v1bRunCoordinator: { getRunState: async () => null, inspectPendingHalt: () => null } as never,
+      } as never);
+
+      // Before adjudication: machine adjudication prep is allowed, downstream bundle publish is BLOCKED
+      assert.equal(
+        await orch.isContinuationBoundaryPreparationOrLoopbackAllowed(
+          ws,
+          'topic-selection.v1a.validate-need-adjudication.v1',
+          'research_gap',
+        ),
+        true,
+      );
+      assert.equal(
+        await orch.isContinuationBoundaryPreparationOrLoopbackAllowed(
+          ws,
+          'topic-selection.v1a.publish-v1b-input-bundle.v1',
+          'research_gap',
+        ),
+        false,
+      );
+
+      // After adjudication validates the candidate: human gap approval is required, so prep is false
+      adjudicationsState = [{ adjudication_result_id: 'adj_1', need_candidate_id: 'nc_r24_1', final_decision: 'validate' }];
+      assert.equal(
+        await orch.isContinuationBoundaryPreparationOrLoopbackAllowed(
+          ws,
+          'topic-selection.v1a.validate-need-adjudication.v1',
+          'research_gap',
+        ),
+        false,
+      );
+
+      // Record blocking objection for gap_selection loopback -> generate-need-candidate is allowed & carries objection
+      const objection = await ckptSvc.recordObjection(gapCkpt.research_checkpoint_id, {
+        objection_key: 'r24_gap_obj',
+        severity: 'blocking',
+        summary: 'Missing causal baseline comparison.',
+        rationale: 'Prior framing ignores causal baseline literature.',
+        required_loopback: 'gap_selection',
+        actor: { actor_type: 'human', actor_id: 'researcher_r24' },
+        confirmed_snapshot_hash: gapHash,
+      });
+      assert.equal(
+        await orch.isContinuationBoundaryPreparationOrLoopbackAllowed(
+          ws,
+          'topic-selection.v1a.generate-need-candidate.v1',
+          'research_gap',
+        ),
+        true,
+      );
+      assert.equal(
+        await orch.isContinuationBoundaryPreparationOrLoopbackAllowed(
+          ws,
+          'topic-selection.v1a.create-search-plan.v1',
+          'research_gap',
+        ),
+        false,
+        'gap_selection loopback must not allow unrelated evidence_landscape search plan step',
+      );
+      const regenTarget = await orch.resolveWorkflowAdvanceTarget(ws, null);
+      assert.ok(regenTarget);
+      assert.equal(regenTarget.expected_target_node_id, 'topic-selection.v1a.generate-need-candidate.v1');
+      await orch.dispatchWorkflowAdvance({
+        workspace_id: ws.id,
+        title_card_id: tcId,
+        command_id: 'cmd_r24_regen',
+        workflow_run_id: regenTarget.workflow_run_id,
+        expected_target_node_id: regenTarget.expected_target_node_id,
+        expected_source_hash: regenTarget.expected_source_hash,
+        max_steps: 1,
+      });
+      assert.ok(capturedGenerateRequest, 'generate-need-candidate harness should have been invoked');
+      const expPayload = (capturedGenerateRequest as { exploration_payload: Record<string, unknown> }).exploration_payload;
+      const siblingDigest = expPayload.sibling_candidate_digest as { candidate_count: number; prior_candidates: unknown[] };
+      const memoryDigest = expPayload.decision_memory_digest as { required_challenges: Array<{ objection_id: string; summary: string }> };
+      assert.equal(siblingDigest.candidate_count, 1);
+      assert.equal(siblingDigest.prior_candidates.length, 1);
+      assert.equal(memoryDigest.required_challenges[0]?.objection_id, objection.research_objection_id);
+      assert.equal(memoryDigest.required_challenges[0]?.summary, 'Missing causal baseline comparison.');
+
+      // 2. R24-P2-2: Stop arriving BEFORE Send with matching submission ID cancels Send before adapter work.
+      const wsDirStop = path.join(root, 'ws-stop-before-send');
+      await fs.mkdir(wsDirStop, { recursive: true });
+      const stopWsRepo = new InMemoryPaperWorkspaceRepository();
+      const stopProjSvc = new PaperWorkspaceProjectionService({ workspaceRepo: stopWsRepo });
+      const stopWsSvc = new PaperWorkspaceService({ workspaceRepo: stopWsRepo, projectionService: stopProjSvc });
+      const createdStop = await stopWsSvc.createWorkspace({
+        display_title: 'Stop Before Send Test',
+        workspace_dir: wsDirStop,
+      });
+      let adapterCalled = false;
+      const neverRunAdapter: NonNullable<ConstructorParameters<typeof OperatorAdapterRegistry>[0]>[number] = {
+        provider: 'codex',
+        async runTurn() {
+          adapterCalled = true;
+          return {
+            assistant_markdown: 'Should never run',
+            provider_thread_id: null,
+            provider_turn_id: null,
+            pending_proposal_id: null,
+            waiting_human: false,
+          };
+        },
+        async interruptTurn() {},
+      };
+      const stopBroker = new PaperWorkspaceBrokerService({
+        workspaceRepo: stopWsRepo,
+        projectionService: stopProjSvc,
+        adapterRegistry: new OperatorAdapterRegistry([neverRunAdapter]),
+      });
+      const earlyStop = await stopBroker.interruptThread(createdStop.workspace.id, createdStop.thread.id, {
+        originChannel: 'desktop_privileged',
+        expectedSubmissionId: 'sub_arrives_late',
+      });
+      assert.equal(earlyStop.stop_confirmed, true);
+      await assert.rejects(
+        () =>
+          stopBroker.startTurn(
+            createdStop.workspace.id,
+            createdStop.thread.id,
+            {
+              content_markdown: 'Late arriving Send',
+              autonomy_mode: 'discuss_only',
+              client_submission_id: 'sub_arrives_late',
+            },
+            { originChannel: 'desktop_privileged' },
+          ),
+        (err: unknown) => err instanceof AppError && err.statusCode === 409,
+        'Send matching an early Stop submission tombstone must abort before admission',
+      );
+      assert.equal(adapterCalled, false);
+
+      // 3. R24-P2-3: Archiving while running is rejected AND terminal event materialization preserves 'archived'.
+      const runningRun = await stopWsRepo.createOperatorRun({
+        id: 'pwor_r24_active',
+        workspace_id: createdStop.workspace.id,
+        thread_id: createdStop.thread.id,
+        provider: 'codex',
+        origin_channel: 'desktop_privileged',
+        run_status: 'running',
+        now,
+      });
+      await assert.rejects(
+        () => stopWsSvc.updateThread(createdStop.workspace.id, createdStop.thread.id, { archived: true }),
+        (err: unknown) => err instanceof AppError && err.statusCode === 409 && err.errorCode === 'CONCURRENT_TURN_ACTIVE',
+      );
+      // Even if a thread row is already archived in storage, a late terminal event must NEVER unarchive it.
+      await stopWsRepo.updateThread(createdStop.thread.id, { thread_status: 'archived', now });
+      await stopWsRepo.appendThreadEvent({
+        thread_id: createdStop.thread.id,
+        operator_run_id: runningRun.id,
+        event_type: 'turn_completed',
+        payload: {},
+        materialize: {
+          run_id: runningRun.id,
+          run_status: 'completed',
+          thread_status: 'idle',
+          clear_active_run: true,
+        },
+        now,
+      });
+      const afterMatThread = await stopWsRepo.findThreadById(createdStop.thread.id);
+      assert.equal(afterMatThread?.thread_status, 'archived');
+      assert.equal(afterMatThread?.active_operator_run_id, null);
+
+      // 4. R24-P2-4: Concurrent rechunking from 1 batch to 2 batches is blocked by ensureEmbedded
+      //    under the pinned embeddingDispatchGuard before any embedding provider call is sent.
+      const guardLitRepo = new InMemoryLiteratureRepository();
+      const guardLitId = 'lit_r24_rechunk_guard';
+      await guardLitRepo.createLiterature({
+        id: guardLitId,
+        title: 'Rechunk Guard Paper',
+        abstractText: 'Abstract',
+        keyContentDigest: 'Digest',
+        authors: ['Author'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'rechunk guard paper',
+        titleAuthorsYearHash: 'h_r24_rechunk',
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      let gatewayEmbeddingCalls = 0;
+      const runtime = new LiteratureFlowArtifactRuntime(guardLitRepo, {
+        refreshPipelineState: async () => ({
+          id: 'ps_r24',
+          literatureId: guardLitId,
+          citationComplete: true,
+          abstractReady: true,
+          keyContentReady: true,
+          dedupStatus: 'unique',
+          updatedAt: now,
+        }),
+        settingsService: {
+          resolveOpenAIEmbeddingConfig: async () => ({
+            profileId: 'prof_1',
+            model: 'text-embedding-3-small',
+            dimensions: 4,
+          }),
+        } as never,
+        llmGateway: {
+          createEmbeddings: async () => {
+            gatewayEmbeddingCalls += 1;
+            return { vectors: [], telemetry: {} };
+          },
+        } as never,
+      });
+      const rechunked2049 = Array.from({ length: 2049 }, (_, idx) => ({
+        chunk_id: `chunk_${idx}`,
+        index: idx,
+        text: `short rechunked chunk ${idx}`,
+      }));
+      const rechunkArtifact = await guardLitRepo.upsertPipelineArtifact({
+        id: 'art_r24_chunks_rechunked',
+        literatureId: guardLitId,
+        stageCode: 'CHUNKED',
+        artifactType: 'CHUNKS',
+        payload: { chunks: rechunked2049, chunk_count: rechunked2049.length },
+        payloadPath: null,
+        checksum: sha256Text('rechunked-2049'),
+        createdAt: now,
+        updatedAt: now,
+      });
+      const guardResult = await runtime.ensureEmbedded(guardLitId, rechunkArtifact.record, {
+        expectedChunkChecksum: sha256Text('original-1-batch'),
+        maxEmbeddingBatches: 1,
+      });
+      assert.equal(guardResult.ready, false);
+      if (!guardResult.ready) {
+        assert.equal(guardResult.reasonCode, 'PROVIDER_CALL_BUDGET_EXCEEDED');
+      }
+      assert.equal(gatewayEmbeddingCalls, 0, 'Embedding provider must not be called when rechunked batches exceed reserved cap');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });

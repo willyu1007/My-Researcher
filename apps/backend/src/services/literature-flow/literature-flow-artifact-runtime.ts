@@ -970,6 +970,10 @@ export class LiteratureFlowArtifactRuntime {
   async ensureEmbedded(
     literatureId: string,
     chunkArtifact: LiteraturePipelineArtifactRecord,
+    options?: {
+      expectedChunkChecksum?: string | null;
+      maxEmbeddingBatches?: number;
+    },
   ): Promise<EmbeddingArtifactResult> {
     const chunks = this.readChunks(chunkArtifact);
     if (chunks.length === 0) {
@@ -990,6 +994,30 @@ export class LiteratureFlowArtifactRuntime {
         artifact: reusableArtifact,
         reusedExisting: true,
       };
+    }
+
+    // R24-P2-4: Enforce the reserved embedding batch cap against the exact chunks about to be
+    // sent to the provider so concurrent rechunking between budget reservation and stage execution
+    // can never dispatch more provider calls than reserved.
+    if (options?.maxEmbeddingBatches !== undefined) {
+      const actualBatches = Math.max(1, splitEmbeddingInputBatches(chunks.map((chunk) => chunk.text)).length);
+      if (actualBatches > options.maxEmbeddingBatches) {
+        return {
+          ready: false,
+          reasonCode: 'PROVIDER_CALL_BUDGET_EXCEEDED',
+          reasonMessage: `Current CHUNKS artifact requires ${actualBatches} embedding batch call(s), exceeding the reserved dispatch cap (${options.maxEmbeddingBatches}).`,
+          diagnostics: [
+            {
+              code: 'PROVIDER_CALL_BUDGET_EXCEEDED',
+              severity: 'blocker',
+              reserved_batches: options.maxEmbeddingBatches,
+              actual_batches: actualBatches,
+              expected_chunk_checksum: options.expectedChunkChecksum ?? null,
+              actual_chunk_checksum: chunkArtifact.checksum ?? null,
+            },
+          ],
+        };
+      }
     }
 
     const embedded = await this.embedChunks(chunks);

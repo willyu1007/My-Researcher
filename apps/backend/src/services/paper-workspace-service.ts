@@ -1296,6 +1296,19 @@ export class PaperWorkspaceService {
       if (nextTitle !== undefined && nextTitle.length === 0) {
         throw new AppError(400, 'INVALID_PAYLOAD', 'Thread title cannot be empty.');
       }
+      // R24-P2-3: Refuse archiving a thread while an operator turn is actively running.
+      if (input.archived && thread.active_operator_run_id) {
+        const activeRun = await this.deps.workspaceRepo.findOperatorRunById(
+          thread.active_operator_run_id,
+        );
+        if (activeRun && activeRun.run_status === 'running') {
+          throw new AppError(
+            409,
+            'CONCURRENT_TURN_ACTIVE',
+            `Cannot archive thread "${threadId}" while operator run "${activeRun.id}" is still running.`,
+          );
+        }
+      }
       const now = this.now();
       const updated = await this.deps.workspaceRepo.updateThread(threadId, {
         title: nextTitle,

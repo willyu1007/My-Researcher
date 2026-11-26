@@ -3157,15 +3157,16 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       : {}),
     evaluateContinuation:
       options.evaluateContinuationEnvelope
-      ?? (async ({ workspaceId, proposedEffects }) => {
+      ?? (async ({ workspaceId, targetNodeId, proposedEffects }) => {
         const workspace = await paperWorkspaceRepository.findWorkspaceById(workspaceId);
         if (!workspace?.title_card_id) {
           return { decision: 'allow', blockers: [] };
         }
         try {
-          const envelope = await topicSelectionResearchCheckpointService.getContinuationEnvelope(
-            workspace.title_card_id,
-          );
+          const [manifest, envelope] = await Promise.all([
+            topicSelectionResearchCheckpointService.getStageManifest(workspace.title_card_id),
+            topicSelectionResearchCheckpointService.getContinuationEnvelope(workspace.title_card_id),
+          ]);
           const effects =
             proposedEffects && proposedEffects.length > 0
               ? proposedEffects
@@ -3184,6 +3185,37 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           }
           if (evaluation.decision === 'refresh_envelope') {
             return { decision: 'refresh_envelope', blockers: evaluation.reason_codes };
+          }
+          const manifestRejected = manifest.stages[0]?.status === 'rejected';
+          if (manifestRejected) {
+            return {
+              decision: 'stop_for_human',
+              blockers: evaluation.reason_codes,
+              manifest_rejected: true,
+            };
+          }
+          // R24-P1-1: Distinguish exact gap-selection machine-adjudication preparation and
+          // recorded blocking-objection / loopback revision steps while preserving the hard
+          // HUMAN_DECISION_BOUNDARY_REACHED stop for actual gap confirmation or downstream advance.
+          if (
+            targetNodeId
+            && evaluation.reason_codes.includes('HUMAN_DECISION_BOUNDARY_REACHED')
+            && (await paperWorkspaceWorkflowOrchestrator.isContinuationBoundaryPreparationOrLoopbackAllowed(
+              workspace,
+              targetNodeId,
+              envelope.target_human_decision_stage,
+            ))
+          ) {
+            const remainingBlockers = evaluation.reason_codes.filter(
+              (code) => code !== 'HUMAN_DECISION_BOUNDARY_REACHED',
+            );
+            if (remainingBlockers.length === 0) {
+              return { decision: 'allow', blockers: [] };
+            }
+            return {
+              decision: 'stop_for_human',
+              blockers: remainingBlockers,
+            };
           }
           return {
             decision: 'stop_for_human',
