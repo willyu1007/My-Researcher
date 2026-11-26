@@ -598,7 +598,9 @@ export class PrismaLiteratureContentStore {
       }
     | {
         committed: false;
+        reason?: 'REVISION_MISMATCH' | 'KEY_CONTENT_RUN_IN_PROGRESS';
         activePublicationRevision: string | null;
+        activeRunId?: string | null;
       }
   > {
     return this.prisma.$transaction(async (tx) => {
@@ -660,6 +662,22 @@ export class PrismaLiteratureContentStore {
         return { committed: false, activePublicationRevision };
       }
 
+      const existingStage = stageRows.find((s) => s.stageCode === 'KEY_CONTENT_READY');
+      // R48-P2-1: Reject curated imports while another run actively owns KEY_CONTENT_READY
+      // (PENDING or RUNNING) before writing the artifact so an in-flight LLM extraction cannot
+      // silently overwrite the researcher's curated dossier upon completion.
+      if (
+        existingStage
+        && (existingStage.status === 'PENDING' || existingStage.status === 'RUNNING')
+      ) {
+        return {
+          committed: false,
+          reason: 'KEY_CONTENT_RUN_IN_PROGRESS',
+          activePublicationRevision,
+          activeRunId: existingStage.lastRunId ?? null,
+        };
+      }
+
       const nowDate = new Date(input.now);
       const existingArt = await tx.literaturePipelineArtifact.findUnique({
         where: {
@@ -698,7 +716,6 @@ export class PrismaLiteratureContentStore {
         ...input.stageDetail,
         artifact_id: savedArt.id,
       };
-      const existingStage = stageRows.find((s) => s.stageCode === 'KEY_CONTENT_READY');
       if (existingStage) {
         await tx.literaturePipelineStageState.update({
           where: { id: existingStage.id },

@@ -20776,4 +20776,661 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       /acknowledgedProviderRef\.current\[submittedDraftKey\]\?\.provider\s*\?\?\s*snapshot\.thread\.provider/,
     );
   });
+
+  it('T-158 Round-48: live autonomy recheck per routine step, v1b lineage revalidation in locked precheck, curated import lock vs active KEY_CONTENT_READY run, legacy parsed_fulltext abstract handoff, identical URL reimport index freshness, multiline quoted CSV, intact DOI URL lookup, and OpenAPI 409', async () => {
+    const now = new Date().toISOString();
+    const repoRootPath = path.resolve(process.cwd(), '../..');
+
+    // 1. R48-P1-1: Switching thread autonomy mode mid-chain (e.g. step 1 -> confirm_each_step or
+    //    discuss_only) immediately halts automatic dispatch at the next claim boundary.
+    for (const midChainMode of ['confirm_each_step', 'discuss_only'] as const) {
+      const wsRepo = new InMemoryPaperWorkspaceRepository();
+      const ws = await wsRepo.createWorkspace({
+        id: `pws_r48_auto_${midChainMode}`,
+        display_title: `Auto Recheck ${midChainMode}`,
+        workspace_dir: `/tmp/r48-auto-${midChainMode}`,
+        lineage_kind: 'topic_card',
+        title_card_id: `tc_r48_${midChainMode}`,
+        shelf_status: 'active',
+        default_provider: 'codex',
+        default_autonomy_mode: 'stop_at_human_gates',
+        now,
+      });
+      const th = await wsRepo.createThread({
+        id: `pwth_r48_auto_${midChainMode}`,
+        workspace_id: ws.id,
+        title: 'Main',
+        provider: 'codex',
+        autonomy_mode: 'stop_at_human_gates',
+        now,
+      });
+      let stepCounter = 0;
+      const dispatchedNodes: string[] = [];
+      const broker = new PaperWorkspaceBrokerService({
+        workspaceRepo: wsRepo,
+        projectionService: new PaperWorkspaceProjectionService({ workspaceRepo: wsRepo }),
+        adapterRegistry: new OperatorAdapterRegistry([
+          {
+            provider: 'codex',
+            runTurn: async (turnInput) => {
+              const chain = await turnInput.executeAuthorizedRoutineChain?.(null);
+              if (chain?.next_confirmation_target) {
+                await turnInput.proposeAction({
+                  proposal_kind: 'domain_action_confirm',
+                  command_class: 'workflow_continuing',
+                  target_action_scope: 'topic_selection.advance_single_step',
+                  source_hash: chain.next_confirmation_target.expected_source_hash,
+                  payload: {
+                    summary: 'Confirm step 2',
+                    command_request: {
+                      workflow_run_id: chain.next_confirmation_target.workflow_run_id,
+                      expected_target_node_id: chain.next_confirmation_target.expected_target_node_id,
+                      expected_source_hash: chain.next_confirmation_target.expected_source_hash,
+                      max_steps: 1,
+                    },
+                  },
+                });
+              }
+              return {
+                assistant_markdown: `Stopped: ${chain?.stopped_reason}`,
+                provider_thread_id: null,
+                provider_turn_id: null,
+                pending_proposal_id: null,
+                waiting_human: false,
+              };
+            },
+            interruptTurn: async () => {},
+          },
+        ]),
+        resolveWorkflowAdvanceTarget: async () => ({
+          workflow_run_id: 'wfr_r48_chain',
+          expected_target_node_id: stepCounter === 0 ? 'topic-selection.v1b.ingest-intake.v1' : 'topic-selection.v1b.collect-evidence.v1',
+          expected_source_hash: stepCounter === 0 ? 'hash_step_1' : 'hash_step_2',
+          requested_effects: ['deterministic_local_write'],
+          summary_hint: `Step ${stepCounter + 1}`,
+        }),
+        dispatchWorkflowAdvance: async (d) => {
+          await d.onFrontierValidated?.();
+          dispatchedNodes.push(d.expected_target_node_id);
+          stepCounter += 1;
+          // Researcher narrows thread autonomy mode while step 1 is executing!
+          await wsRepo.updateThread(th.id, { autonomy_mode: midChainMode, now });
+          return { advanced: true, step_node_id: d.expected_target_node_id };
+        },
+      });
+
+      const turnRes = await broker.startTurn(
+        ws.id,
+        th.id,
+        { content_markdown: 'Advance automatically', provider: 'codex' },
+        { originChannel: 'desktop_privileged' },
+      );
+      assert.deepEqual(
+        dispatchedNodes,
+        ['topic-selection.v1b.ingest-intake.v1'],
+        `Step 2 must NOT dispatch automatically after switching to ${midChainMode}`,
+      );
+      if (midChainMode === 'confirm_each_step') {
+        assert.ok(
+          turnRes.pending_proposal_id,
+          'confirm_each_step must turn the next step into a pending confirmation proposal',
+        );
+      } else {
+        assert.equal(
+          turnRes.pending_proposal_id,
+          null,
+          'discuss_only must stop cleanly without creating a proposal',
+        );
+      }
+    }
+
+    // 2. R48-P1-2: Unbound workspace rejects approval of an old v1b run proposal once a newer
+    //    replacement gap becomes the live target (even though old run's frontier & hash stay valid).
+    const orchWsRepo = new InMemoryPaperWorkspaceRepository();
+    const orchWs = await orchWsRepo.createWorkspace({
+      id: 'pws_r48_orch',
+      display_title: 'Replacement Gap Workspace',
+      workspace_dir: '/tmp/r48-orch',
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_r48_orch',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    const oldRunState = {
+      workflow_run_id: 'wfr_old_gap_1',
+      title_card_id: 'tc_r48_orch',
+      next_node_id: 'topic-selection.v1b.plan-research-slice.v1',
+      nodes: [
+        {
+          node_id: 'topic-selection.v1b.ingest-intake.v1',
+          attempt_count: 1,
+          latest: {
+            node_attempt_id: 'att_old_1',
+            gate_status: 'admitted',
+            route_decision: 'invoke_next',
+            warnings: [],
+          },
+        },
+      ],
+      recovery_frontier: null,
+    };
+    let consumedInPrecheck = false;
+    let switchedToNewGap = false;
+    const { PaperWorkspaceWorkflowOrchestratorService } = await import(
+      '../services/paper-workspace-workflow-orchestrator.js'
+    );
+    const orchestrator = new PaperWorkspaceWorkflowOrchestratorService({
+      workspaceRepo: orchWsRepo,
+      titleCardService: {} as never,
+      searchResourceRepo: { listTopicSeedsByTitleCardId: async () => [] } as never,
+      evidenceMapRepo: { listEvidenceMapsByTitleCardId: async () => [] } as never,
+      needValidationRepo: {
+        listValidatedNeedsByTitleCardId: async () => [
+          switchedToNewGap
+            ? {
+                validated_need_id: 'vn_new_gap_2',
+                title_card_id: 'tc_r48_orch',
+                confirmation_status: 'confirmed',
+                evidence_map_ref: { ref_type: 'evidence_map', ref_id: 'em_new_2' },
+                human_decision_id: 'hd_new_2',
+                created_at: now,
+              }
+            : {
+                validated_need_id: 'vn_old_gap_1',
+                title_card_id: 'tc_r48_orch',
+                confirmation_status: 'confirmed',
+                evidence_map_ref: { ref_type: 'evidence_map', ref_id: 'em_old_1' },
+                human_decision_id: 'hd_old_1',
+                created_at: now,
+              },
+        ],
+        listV1aToV1bInputBundlesByValidatedNeedId: async (validatedNeedId: string) =>
+          validatedNeedId === 'vn_new_gap_2'
+            ? [
+                {
+                  v1b_input_bundle_id: 'bundle_new_gap_2',
+                  evidence_map_ref: { ref_type: 'evidence_map', ref_id: 'em_new_2' },
+                  human_decision_ref: { ref_type: 'human_decision', ref_id: 'hd_new_2' },
+                },
+              ]
+            : [
+                {
+                  v1b_input_bundle_id: 'bundle_old_gap_1',
+                  evidence_map_ref: { ref_type: 'evidence_map', ref_id: 'em_old_1' },
+                  human_decision_ref: { ref_type: 'human_decision', ref_id: 'hd_old_1' },
+                },
+              ],
+      } as never,
+      v1bIntakeRepo: {
+        listIntakeSnapshotsByTitleCardId: async () => [
+          {
+            v1b_input_bundle_id: 'bundle_old_gap_1',
+            workflow_run_id: 'wfr_old_gap_1',
+          },
+        ],
+      } as never,
+      v1bRunCoordinator: {
+        getRunState: async (runId: string) => (runId === 'wfr_old_gap_1' ? oldRunState : null),
+        advanceUntilBlocked: async (args: {
+          precheck?: (state: unknown) => Promise<void>;
+        }) => {
+          await args.precheck?.(oldRunState);
+          return { steps: [{ node_id: 'n', gate_status: 'admitted', route_decision: 'invoke_next', node_attempt_id: 'a' }] };
+        },
+      } as never,
+      v1cPromotionInputRepo: { findSnapshotByBundleId: async () => null } as never,
+      v1cPromotionGateRepo: { listGateChecksByTitleCardId: async () => [] } as never,
+      v1bToV1cBundleRepo: { listBundlesByTitleCardId: async () => [] } as never,
+      checkpointRepo: { findCurrentCheckpoint: async () => null } as never,
+    } as never);
+    // Resolve old run's real target hash while old gap is still active, then switch to replacement gap!
+    const oldRunTarget = await orchestrator.resolveWorkflowAdvanceTarget(orchWs, 'wfr_old_gap_1');
+    assert.ok(oldRunTarget, 'Old gap run should initially resolve as live advance target');
+    const oldRunHash = oldRunTarget.expected_source_hash;
+    switchedToNewGap = true;
+    await assert.rejects(
+      () =>
+        orchestrator.dispatchWorkflowAdvance({
+          workspace_id: orchWs.id,
+          title_card_id: orchWs.title_card_id,
+          command_id: 'pwcl_r48_stale',
+          workflow_run_id: 'wfr_old_gap_1',
+          expected_target_node_id: 'topic-selection.v1b.plan-research-slice.v1',
+          expected_source_hash: oldRunHash,
+          max_steps: 1,
+          onFrontierValidated: async () => {
+            consumedInPrecheck = true;
+          },
+        }),
+      (err: unknown) =>
+        err instanceof AppError && err.statusCode === 409 && err.errorCode === 'PROPOSAL_STALE',
+      'Stale v1b approval for a superseded research gap must be rejected before consuming approval',
+    );
+    assert.equal(consumedInPrecheck, false, 'Proposal must NOT be consumed when lineage drifted');
+
+    // 3. R48-P2-1: Curated dossier import rejects with 409 KEY_CONTENT_RUN_IN_PROGRESS when
+    //    another run owns KEY_CONTENT_READY (RUNNING / PENDING) without mutating stage or artifact.
+    const curRepo = new InMemoryLiteratureRepository();
+    const curFlow = new LiteratureFlowService(curRepo);
+    const curLit = await curRepo.createLiterature({
+      id: 'lit_r48_curated_lock',
+      title: 'Concurrent Extraction Study',
+      abstractText: 'A concrete abstract about curated dossier concurrency.',
+      keyContentDigest: null,
+      authors: ['Ada Lovelace'],
+      year: 2026,
+      doiNormalized: '10.1000/r48.curated',
+      arxivId: null,
+      normalizedTitle: 'concurrent extraction study',
+      titleAuthorsYearHash: 'hash_r48_cur',
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const curAsset = (
+      await curRepo.upsertContentAsset(
+        {
+          id: 'asset_r48_cur_1',
+          literatureId: curLit.id,
+          assetKind: 'raw_fulltext',
+          sourceKind: 'local_path',
+          localPath: '/tmp/r48-cur.pdf',
+          mimeType: 'application/pdf',
+          byteSize: 2048,
+          checksum: 'chk_r48_cur_1',
+          status: 'ready',
+          rightsClass: 'OA',
+          metadata: {},
+          createdAt: now,
+          updatedAt: now,
+        },
+        { advanceRegistrationSeq: true },
+      )
+    ).record;
+    const curDocBundle = await curRepo.upsertFulltextExtractionBundle({
+      document: {
+        id: 'doc_r48_cur_1',
+        literatureId: curLit.id,
+        sourceAssetId: curAsset.id,
+        parserName: 'local_pdf',
+        parserVersion: '1.0',
+        status: 'READY',
+        normalizedText: 'Curated study text.',
+        normalizedTextPath: '/tmp/r48-cur.txt',
+        normalizedTextChecksum: 'txt_chk_r48',
+        parserArtifactPath: null,
+        parserArtifactMimeType: null,
+        diagnostics: [
+          {
+            code: 'SOURCE_ASSET_GENERATION',
+            source_asset_id: curAsset.id,
+            registration_seq: curAsset.registrationSeq ?? null,
+            checksum: curAsset.checksum,
+          },
+        ],
+        createdAt: now,
+        updatedAt: now,
+      },
+      sections: [
+        {
+          id: 'sec_r48_1',
+          documentId: 'doc_r48_cur_1',
+          sectionId: 'sec-1',
+          title: 'Abstract',
+          level: 1,
+          orderIndex: 0,
+          startOffset: 0,
+          endOffset: 19,
+          pageStart: 1,
+          pageEnd: 1,
+          checksum: 'sec_chk_r48',
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      paragraphs: [
+        {
+          id: 'par_r48_1',
+          documentId: 'doc_r48_cur_1',
+          sectionId: 'sec-1',
+          paragraphId: 'p-1',
+          orderIndex: 0,
+          pageNumber: 1,
+          startOffset: 0,
+          endOffset: 19,
+          text: 'Curated study text.',
+          checksum: 'par_chk_r48',
+          confidence: 1,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+      anchors: [],
+    });
+    assert.ok(curDocBundle.document.id);
+    await curRepo.upsertPipelineStageState({
+      id: 'st_r48_abs',
+      literatureId: curLit.id,
+      stageCode: 'ABSTRACT_READY',
+      status: 'SUCCEEDED',
+      lastRunId: null,
+      detail: {},
+      updatedAt: now,
+    });
+    await curRepo.upsertPipelineStageState({
+      id: 'st_r48_ft',
+      literatureId: curLit.id,
+      stageCode: 'FULLTEXT_PREPROCESSED',
+      status: 'SUCCEEDED',
+      lastRunId: null,
+      detail: {},
+      updatedAt: now,
+    });
+    const curBundle = await curFlow.getKeyContentCurationBundle(curLit.id);
+    // Mark KEY_CONTENT_READY as actively owned by an in-flight extraction run!
+    await curRepo.upsertPipelineStageState({
+      id: 'st_r48_kc',
+      literatureId: curLit.id,
+      stageCode: 'KEY_CONTENT_READY',
+      status: 'RUNNING',
+      lastRunId: 'run_active_llm_48',
+      detail: {},
+      updatedAt: now,
+    });
+    const activeCommit = await curRepo.commitCuratedKeyContentDossierIfRevisionMatches({
+      literatureId: curLit.id,
+      expectedPublicationRevision: curBundle.document.publication_revision,
+      artifactId: 'art_r48_curated',
+      payload: { schema_version: 'key_content_dossier.v1' },
+      checksum: 'chk_curated_48',
+      stageStateId: 'st_r48_kc_new',
+      stageDetail: { key_content_ready: true },
+      downstreamStale: {
+        stages: ['CHUNKED', 'EMBEDDED', 'INDEXED'],
+        reasonCode: 'KEY_CONTENT_DOSSIER_IMPORTED',
+        reasonMessage: 'Imported.',
+      },
+      now,
+    });
+    assert.equal(activeCommit.committed, false);
+    if (!activeCommit.committed) {
+      assert.equal(activeCommit.reason, 'KEY_CONTENT_RUN_IN_PROGRESS');
+      assert.equal(activeCommit.activeRunId, 'run_active_llm_48');
+    }
+    const kcStageAfter = (await curRepo.listPipelineStageStatesByLiteratureId(curLit.id)).find(
+      (s) => s.stageCode === 'KEY_CONTENT_READY',
+    );
+    assert.equal(kcStageAfter?.status, 'RUNNING');
+    assert.equal(kcStageAfter?.lastRunId, 'run_active_llm_48');
+    assert.equal(
+      await curRepo.findPipelineArtifact(curLit.id, 'KEY_CONTENT_READY', 'KEY_CONTENT_DOSSIER'),
+      null,
+    );
+
+    // 4. R48-P2-2: Pre-migration `parsed_fulltext` abstract profile (without
+    //    source_asset_registration_seq / source_asset_checksum) passes legacy frozen handoff check.
+    const { LiteratureAbstractReadinessService } = await import(
+      '../services/literature-abstract-readiness-service.js'
+    );
+    const legacyPdfRepo = new InMemoryLiteratureRepository();
+    const earlierIso = '2026-09-01T00:00:00.000Z';
+    const cutoffIso = '2026-09-02T00:00:00.000Z';
+    const legacyPdfLit = await legacyPdfRepo.createLiterature({
+      id: 'lit_r48_legacy_pdf_abs',
+      title: 'Legacy PDF Abstract Paper',
+      abstractText: null,
+      keyContentDigest: null,
+      authors: ['Grace Hopper'],
+      year: 2024,
+      doiNormalized: null,
+      arxivId: null,
+      normalizedTitle: 'legacy pdf abstract paper',
+      titleAuthorsYearHash: 'hash_r48_lpa',
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: earlierIso,
+      updatedAt: earlierIso,
+    });
+    const legacyAsset = (
+      await legacyPdfRepo.upsertContentAsset(
+        {
+          id: 'asset_r48_lpa',
+          literatureId: legacyPdfLit.id,
+          assetKind: 'raw_fulltext',
+          sourceKind: 'local_path',
+          localPath: '/tmp/r48-lpa.pdf',
+          mimeType: 'application/pdf',
+          byteSize: 1024,
+          checksum: 'chk_lpa_1',
+          status: 'ready',
+          rightsClass: 'OA',
+          metadata: {},
+          createdAt: earlierIso,
+          updatedAt: earlierIso,
+        },
+        { advanceRegistrationSeq: true },
+      )
+    ).record;
+    const legacyAbsText = 'Parsed PDF abstract text that remained untouched after migration.';
+    const legacyDoc = (
+      await legacyPdfRepo.upsertFulltextExtractionBundle({
+        document: {
+          id: 'doc_r48_lpa',
+          literatureId: legacyPdfLit.id,
+          sourceAssetId: legacyAsset.id,
+          parserName: 'grobid',
+          parserVersion: '0.8',
+          status: 'READY',
+          normalizedText: legacyAbsText,
+          normalizedTextPath: '/tmp/r48-lpa.txt',
+          normalizedTextChecksum: 'norm_chk_lpa',
+          parserArtifactPath: null,
+          parserArtifactMimeType: null,
+          diagnostics: [],
+          createdAt: earlierIso,
+          updatedAt: earlierIso,
+        },
+        sections: [
+          {
+            id: 'sec_r48_lpa',
+            documentId: 'doc_r48_lpa',
+            sectionId: 'sec-abstract',
+            title: 'Abstract',
+            level: 1,
+            orderIndex: 0,
+            startOffset: 0,
+            endOffset: legacyAbsText.length,
+            pageStart: 1,
+            pageEnd: 1,
+            checksum: 'sec_chk_lpa',
+            createdAt: earlierIso,
+            updatedAt: earlierIso,
+          },
+        ],
+        paragraphs: [
+          {
+            id: 'par_r48_lpa',
+            documentId: 'doc_r48_lpa',
+            paragraphId: 'p-abstract-1',
+            sectionId: 'sec-abstract',
+            orderIndex: 0,
+            text: legacyAbsText,
+            startOffset: 0,
+            endOffset: legacyAbsText.length,
+            pageNumber: 1,
+            checksum: 'par_chk_lpa',
+            confidence: 1,
+            createdAt: earlierIso,
+            updatedAt: earlierIso,
+          },
+        ],
+        anchors: [],
+      })
+    ).document;
+    const legacyReadiness = new LiteratureAbstractReadinessService(legacyPdfRepo);
+    const legacyProfile = {
+      id: 'abs_prof_r48_lpa',
+      literatureId: legacyPdfLit.id,
+      abstractText: legacyAbsText,
+      abstractSource: 'parsed_fulltext' as const,
+      // Pre-migration profile lacked source_asset_registration_seq & source_asset_checksum!
+      sourceRef: {
+        ref_type: 'fulltext_section',
+        document_id: legacyDoc.id,
+        source_asset_id: legacyAsset.id,
+        section_id: 'sec-abstract',
+        normalized_text_checksum: 'norm_chk_lpa',
+      },
+      checksum: crypto.createHash('sha256').update(legacyAbsText).digest('hex'),
+      inputFingerprint: null,
+      contentChangedAt: null,
+      language: 'en',
+      confidence: 0.9,
+      reasonCodes: [],
+      generated: false,
+      createdAt: earlierIso,
+      updatedAt: earlierIso,
+    };
+    const verifiedLegacyPdf = await legacyReadiness.verifyUnchangedLegacyProfileForFrozenHandoff(
+      legacyPdfLit.id,
+      legacyProfile,
+      cutoffIso,
+      { ref_type: 'fulltext_section', ref_id: 'sec-abstract' },
+    );
+    assert.equal(
+      verifiedLegacyPdf,
+      true,
+      'Unchanged pre-migration parsed_fulltext abstract without asset seq/checksum must pass legacy handoff check',
+    );
+
+    // 5. R48-P2-3: Identical URL-only Quick Add reimport preserves SUCCEEDED index/chunk/dossier freshness.
+    const urlRepo = new InMemoryLiteratureRepository();
+    const urlService = new LiteratureService(urlRepo, new InMemoryResearchLifecycleRepository());
+    const urlCitation = {
+      provider: 'manual' as const,
+      external_id: 'https://proceedings.example.org/2026/indexed-paper',
+      title: 'Already Indexed URL-Only Paper',
+      authors: [],
+      source_url: 'https://proceedings.example.org/2026/indexed-paper',
+    };
+    const firstUrlImp = await urlService.collectionImport({ items: [urlCitation] });
+    const indexedLitId = firstUrlImp.results[0]!.literature_id;
+    for (const stageCode of [
+      'CITATION_NORMALIZED',
+      'KEY_CONTENT_READY',
+      'CHUNKED',
+      'EMBEDDED',
+      'INDEXED',
+    ] as const) {
+      await urlRepo.upsertPipelineStageState({
+        id: `st_r48_${stageCode}`,
+        literatureId: indexedLitId,
+        stageCode,
+        status: 'SUCCEEDED',
+        lastRunId: null,
+        detail: {},
+        updatedAt: now,
+      });
+    }
+    const identicalReimport = await urlService.collectionImport({ items: [urlCitation] });
+    assert.equal(identicalReimport.results[0]?.literature_id, indexedLitId);
+    assert.equal(identicalReimport.results[0]?.matched_by, 'source_key');
+    const stagesAfterReimport = await urlRepo.listPipelineStageStatesByLiteratureId(indexedLitId);
+    for (const stageCode of [
+      'CITATION_NORMALIZED',
+      'KEY_CONTENT_READY',
+      'CHUNKED',
+      'EMBEDDED',
+      'INDEXED',
+    ] as const) {
+      assert.equal(
+        stagesAfterReimport.find((s) => s.stageCode === stageCode)?.status,
+        'SUCCEEDED',
+        `Identical URL-only reimport must NOT mark ${stageCode} stale`,
+      );
+    }
+
+    // 6. R48-P2-5: Quoted multiline CSV abstract followed by another citation yields exactly 2 intact entries.
+    const csvRoot = await fs.mkdtemp(path.join(os.tmpdir(), 't158-r48-csv-'));
+    const csvRepoRoot = path.join(csvRoot, 'repo');
+    const csvDataRoot = path.join(csvRoot, 'data-root');
+    await fs.mkdir(csvRepoRoot, { recursive: true });
+    const csvAuth = new DesktopPrivilegedAuthManager({
+      repoRoot: csvRepoRoot,
+      env: { ...process.env, PAPER_ENGINEER_LOCAL_DATA_ROOT: csvDataRoot },
+    });
+    await csvAuth.publishForListener('127.0.0.1', 3000);
+    const csvApp = buildApp({
+      backgroundWorkEnabled: false,
+      runtimeDir: path.join(csvRoot, 'runtime'),
+      loopbackSecurityGuardEnabled: true,
+      loopbackBoundPort: 3000,
+      devServerPort: 5173,
+      privilegedAuthManager: csvAuth,
+    });
+    const csvText = [
+      'title,authors,year,doi,abstract',
+      '"First Multiline Paper","Ada Lovelace",2025,10.1145/r48.1,"First line of abstract.',
+      'Second line of abstract with ""quoted"" phrase."',
+      '"Second Clean Paper","Alan Turing",2026,10.1145/r48.2,"Single line abstract."',
+    ].join('\n');
+    try {
+      const csvFile = path.join(csvRoot, 'multiline.csv');
+      await fs.writeFile(csvFile, csvText, 'utf8');
+      const res = await csvApp.inject({
+        method: 'POST',
+        url: '/paper-workspaces/literature-intake/parse-import-file',
+        headers: {
+          host: '127.0.0.1:3000',
+          [DESKTOP_PRIVILEGED_TOKEN_HEADER]: csvAuth.getToken(),
+        },
+        payload: { file_path: csvFile },
+      });
+      assert.equal(res.statusCode, 200, res.body);
+      const body = res.json() as { format: string; items: Array<{ title: string; abstract?: string; doi?: string }> };
+      assert.equal(body.format, 'csv');
+      assert.equal(body.items.length, 2, 'Multiline quoted CSV must produce exactly 2 citations');
+      assert.equal(body.items[0]?.title, 'First Multiline Paper');
+      assert.match(body.items[0]?.abstract ?? '', /First line of abstract\.\nSecond line of abstract with "quoted" phrase\./);
+      assert.equal(body.items[1]?.title, 'Second Clean Paper');
+      assert.equal(body.items[1]?.doi, '10.1145/r48.2');
+    } finally {
+      await csvApp.close();
+      await fs.rm(csvRoot, { recursive: true, force: true });
+    }
+    const manualUtilsMod = await import(
+      path.join(repoRootPath, 'apps/desktop/src/renderer/literature/manual-import-utils.ts')
+    );
+    const fallbackCsvRows = manualUtilsMod.parseManualUploadToDraftRows('multiline.csv', csvText);
+    assert.equal(fallbackCsvRows.length, 2);
+    assert.equal(fallbackCsvRows[0]?.title, 'First Multiline Paper');
+    assert.equal(fallbackCsvRows[1]?.title, 'Second Clean Paper');
+
+    // 7. R48-P2-4 & R48-P3-1 invariants
+    const [quickAddSrc, openapiSrc] = await Promise.all([
+      fs.readFile(
+        path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/QuickAddLiteratureModal.tsx'),
+        'utf8',
+      ),
+      fs.readFile(path.join(repoRootPath, 'docs/context/api/openapi.yaml'), 'utf8'),
+    ]);
+    assert.match(
+      quickAddSrc,
+      /const buildLookupIdentifier =[\s\S]*?\/\^https\?:\\\/\\\/\(\?:dx\\\.\)\?doi\\\.org\\\/\/i\.test\(trimmedInput\)/,
+      'QuickAddLiteratureModal must pass explicit doi.org URLs intact to identifier lookup',
+    );
+    const threadPatchIdx = openapiSrc.indexOf('/paper-workspaces/{id}/threads/{threadId}:');
+    assert.ok(threadPatchIdx >= 0);
+    const threadPatchBlock = openapiSrc.slice(threadPatchIdx, threadPatchIdx + 1600);
+    assert.match(
+      threadPatchBlock,
+      /'409':[\s\S]*?CONCURRENT_TURN_ACTIVE/,
+      'OpenAPI PATCH /paper-workspaces/{id}/threads/{threadId} must declare 409 CONCURRENT_TURN_ACTIVE',
+    );
+  });
 });

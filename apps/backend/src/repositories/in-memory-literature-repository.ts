@@ -719,7 +719,9 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
       }
     | {
         committed: false;
+        reason?: 'REVISION_MISMATCH' | 'KEY_CONTENT_RUN_IN_PROGRESS';
         activePublicationRevision: string | null;
+        activeRunId?: string | null;
       }
   > {
     // Synchronous read-verify-commit with zero awaits between verification and writes.
@@ -729,6 +731,19 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
       .filter((s): s is LiteraturePipelineStageStateRecord => s !== undefined);
     const abstractStatus = stages.find((s) => s.stageCode === 'ABSTRACT_READY')?.status ?? 'NOT_STARTED';
     const fulltextStatus = stages.find((s) => s.stageCode === 'FULLTEXT_PREPROCESSED')?.status ?? 'NOT_STARTED';
+    const existingKeyContentStage = stages.find((s) => s.stageCode === 'KEY_CONTENT_READY');
+    // R48-P2-1: Refuse to overwrite KEY_CONTENT_DOSSIER while an extraction run owns KEY_CONTENT_READY.
+    if (
+      existingKeyContentStage
+      && (existingKeyContentStage.status === 'PENDING' || existingKeyContentStage.status === 'RUNNING')
+    ) {
+      return {
+        committed: false,
+        reason: 'KEY_CONTENT_RUN_IN_PROGRESS',
+        activePublicationRevision: null,
+        activeRunId: existingKeyContentStage.lastRunId ?? null,
+      };
+    }
 
     const assetIds = this.contentAssetIdsByLiterature.get(input.literatureId) ?? [];
     const assets = assetIds

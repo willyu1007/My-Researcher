@@ -834,13 +834,18 @@ export class PaperWorkspaceBrokerService {
           });
         },
         proposeAction: async (proposal: OperatorProposedAction) => {
-          if (effectiveMode === 'discuss_only') {
+          const liveThread = await this.deps.workspaceRepo.findThreadById(threadId);
+          if (effectiveMode === 'discuss_only' || liveThread?.autonomy_mode === 'discuss_only') {
             throw new AppError(
               403,
               'FORBIDDEN',
               'Proposals cannot be created in discuss_only mode.',
             );
           }
+          const effectiveProposalMode: PaperWorkspaceAutonomyMode =
+            liveThread?.autonomy_mode === 'confirm_each_step'
+              ? 'confirm_each_step'
+              : effectiveMode;
           if (proposal.target_action_scope === 'topic_selection.advance_single_step') {
             const commandPayload =
               proposal.payload.command_request !== undefined
@@ -859,7 +864,7 @@ export class PaperWorkspaceBrokerService {
             target_action_scope: proposal.target_action_scope,
             payload: {
               ...proposal.payload,
-              autonomy_mode: effectiveMode,
+              autonomy_mode: effectiveProposalMode,
             },
             preview_hash: proposal.preview_hash ?? null,
             source_hash: proposal.source_hash,
@@ -1300,9 +1305,21 @@ export class PaperWorkspaceBrokerService {
       return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'unwired' };
     }
 
+    const readLiveAutonomyMode = async (): Promise<PaperWorkspaceAutonomyMode | null> => {
+      const liveThread = await this.deps.workspaceRepo.findThreadById(threadId);
+      return liveThread?.autonomy_mode ?? null;
+    };
+
     for (let stepIdx = 0; stepIdx < MAX_ROUTINE_CHAIN_STEPS; stepIdx += 1) {
       if (signal?.aborted) {
         return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'interrupted' };
+      }
+
+      // R48-P1-1: Recheck live persisted thread autonomy mode before EVERY automatic workflow step
+      // so switching to discuss_only or confirm_each_step mid-chain takes effect immediately.
+      const preStepMode = await readLiveAutonomyMode();
+      if (preStepMode === 'discuss_only') {
+        return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'autonomy_restricted' };
       }
 
       const projection = await this.deps.projectionService.projectWorkspace(workspace);
@@ -1328,6 +1345,21 @@ export class PaperWorkspaceBrokerService {
           : deriveWorkflowTargetEffects(target.expected_target_node_id, {
               executionSpec: target.execution_spec ?? null,
             });
+
+      const postTargetMode = await readLiveAutonomyMode();
+      if (postTargetMode === 'discuss_only') {
+        return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'autonomy_restricted' };
+      }
+      if (postTargetMode === 'confirm_each_step') {
+        return {
+          executed_steps: executedSteps,
+          next_confirmation_target: {
+            ...target,
+            requested_effects: requestedEffects,
+          },
+          stopped_reason: 'confirmation_required',
+        };
+      }
 
       const check = await this.evaluateContinuationWithRefresh({
         workspaceId: workspace.id,
@@ -1387,6 +1419,7 @@ export class PaperWorkspaceBrokerService {
       const requestHash = sha256Hex(JSON.stringify(validated));
       let routineClaimed = false;
       let routineCancelledAfterClaim = false;
+      let restrictedModeAtClaim: 'discuss_only' | 'confirm_each_step' | null = null;
       const claimRoutineCommandOnce = async (meta?: { dispatched_node_attempt_id?: string | null }) => {
         if (routineClaimed) return;
         if (signal?.aborted) {
@@ -1394,6 +1427,17 @@ export class PaperWorkspaceBrokerService {
             409,
             'GATE_CONSTRAINT_FAILED',
             'Routine workflow step was cancelled before dispatch.',
+          );
+        }
+        // R48-P1-1: Final live thread autonomy check right at the atomic claim boundary before
+        // persisting the command ledger or invoking the workflow node.
+        const claimTimeMode = await readLiveAutonomyMode();
+        if (claimTimeMode === 'discuss_only' || claimTimeMode === 'confirm_each_step') {
+          restrictedModeAtClaim = claimTimeMode;
+          throw new AppError(
+            409,
+            'GATE_CONSTRAINT_FAILED',
+            `Automatic workflow step halted because thread autonomy mode changed to "${claimTimeMode}".`,
           );
         }
         await this.deps.workspaceRepo.createCommandLedger({
@@ -1499,6 +1543,23 @@ export class PaperWorkspaceBrokerService {
           });
         }
       } catch (err) {
+        if (restrictedModeAtClaim === 'confirm_each_step') {
+          return {
+            executed_steps: executedSteps,
+            next_confirmation_target: {
+              ...target,
+              requested_effects: requestedEffects,
+            },
+            stopped_reason: 'confirmation_required',
+          };
+        }
+        if (restrictedModeAtClaim === 'discuss_only') {
+          return {
+            executed_steps: executedSteps,
+            next_confirmation_target: null,
+            stopped_reason: 'autonomy_restricted',
+          };
+        }
         if (!routineClaimed || routineCancelledAfterClaim) {
           return {
             executed_steps: executedSteps,
@@ -1837,49 +1898,55 @@ export class PaperWorkspaceBrokerService {
             );
             chainedSteps = chain.executed_steps;
             if (chain.next_confirmation_target) {
-              const nextValidated = validateBrokerAdvanceRequest({
-                workflow_run_id: chain.next_confirmation_target.workflow_run_id,
-                expected_target_node_id: chain.next_confirmation_target.expected_target_node_id,
-                expected_source_hash: chain.next_confirmation_target.expected_source_hash,
-                max_steps: 1,
-                ...(chain.next_confirmation_target.retry_node_id
-                  ? { retry_node_id: chain.next_confirmation_target.retry_node_id }
-                  : {}),
-                ...(chain.next_confirmation_target.execution_spec
-                  ? { execution_spec: chain.next_confirmation_target.execution_spec }
-                  : {}),
-              });
-              const nextEffects =
-                chain.next_confirmation_target.requested_effects
-                ?? deriveWorkflowTargetEffects(nextValidated.expected_target_node_id, {
-                  executionSpec: nextValidated.execution_spec ?? null,
+              const postChainThread = await this.deps.workspaceRepo.findThreadById(proposal.thread_id);
+              if (postChainThread?.autonomy_mode !== 'discuss_only') {
+                const nextValidated = validateBrokerAdvanceRequest({
+                  workflow_run_id: chain.next_confirmation_target.workflow_run_id,
+                  expected_target_node_id: chain.next_confirmation_target.expected_target_node_id,
+                  expected_source_hash: chain.next_confirmation_target.expected_source_hash,
+                  max_steps: 1,
+                  ...(chain.next_confirmation_target.retry_node_id
+                    ? { retry_node_id: chain.next_confirmation_target.retry_node_id }
+                    : {}),
+                  ...(chain.next_confirmation_target.execution_spec
+                    ? { execution_spec: chain.next_confirmation_target.execution_spec }
+                    : {}),
                 });
-              const nextProp = await this.deps.workspaceRepo.createPendingProposal({
-                id: `pwpp_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
-                workspace_id: workspaceId,
-                thread_id: proposal.thread_id,
-                operator_run_id: proposal.operator_run_id,
-                proposal_kind: 'domain_action_confirm',
-                command_class: 'workflow_continuing',
-                target_action_scope: 'topic_selection.advance_single_step',
-                payload: {
-                  summary:
-                    chain.next_confirmation_target.summary_hint
-                    || '推进下一项需确认研究步骤',
-                  requested_effects: nextEffects,
-                  command_request: nextValidated,
-                },
-                source_hash: nextValidated.expected_source_hash,
-                now: this.now(),
-              });
-              nextPendingProposalId = nextProp.id;
-              await this.emitAndPersistEvent({
-                thread_id: proposal.thread_id,
-                operator_run_id: proposal.operator_run_id,
-                event_type: 'proposal_created',
-                payload: { proposal: nextProp },
-                now: this.now(),
-              });
+                const nextEffects =
+                  chain.next_confirmation_target.requested_effects
+                  ?? deriveWorkflowTargetEffects(nextValidated.expected_target_node_id, {
+                    executionSpec: nextValidated.execution_spec ?? null,
+                  });
+                const nextProp = await this.deps.workspaceRepo.createPendingProposal({
+                  id: `pwpp_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`,
+                  workspace_id: workspaceId,
+                  thread_id: proposal.thread_id,
+                  operator_run_id: proposal.operator_run_id,
+                  proposal_kind: 'domain_action_confirm',
+                  command_class: 'workflow_continuing',
+                  target_action_scope: 'topic_selection.advance_single_step',
+                  payload: {
+                    summary:
+                      chain.next_confirmation_target.summary_hint
+                      || '推进下一项需确认研究步骤',
+                    requested_effects: nextEffects,
+                    command_request: nextValidated,
+                    ...(postChainThread?.autonomy_mode
+                      ? { autonomy_mode: postChainThread.autonomy_mode }
+                      : {}),
+                  },
+                  source_hash: nextValidated.expected_source_hash,
+                  now: this.now(),
+                });
+                nextPendingProposalId = nextProp.id;
+                await this.emitAndPersistEvent({
+                  thread_id: proposal.thread_id,
+                  operator_run_id: proposal.operator_run_id,
+                  event_type: 'proposal_created',
+                  payload: { proposal: nextProp },
+                  now: this.now(),
+                });
+              }
             }
           } catch (chainErr) {
             continuationError = {
@@ -2587,32 +2654,48 @@ export class PaperWorkspaceBrokerService {
     }
 
     if (/\.csv$/i.test(filePath.trim()) && !text.startsWith('@')) {
-      const lines = text.split(/\r?\n/).filter((line) => line.trim().length > 0);
-      if (lines.length >= 2) {
-        const parseCsvRow = (line: string): string[] => {
-          const cols: string[] = [];
-          let cur = '';
-          let inQuotes = false;
-          for (let i = 0; i < line.length; i += 1) {
-            const ch = line[i];
-            if (ch === '"') {
-              if (inQuotes && line[i + 1] === '"') {
-                cur += '"';
-                i += 1;
-              } else {
-                inQuotes = !inQuotes;
-              }
-            } else if (ch === ',' && !inQuotes) {
-              cols.push(cur.trim());
-              cur = '';
+      // R48-P2-5: Parse CSV records with RFC 4180 quote state across embedded newlines so a
+      // quoted multiline abstract stays on one citation row instead of truncating or splitting.
+      const parseCsvRecords = (rawCsv: string): string[][] => {
+        const rows: string[][] = [];
+        let row: string[] = [];
+        let field = '';
+        let inQuotes = false;
+        for (let i = 0; i < rawCsv.length; i += 1) {
+          const ch = rawCsv[i]!;
+          if (ch === '"') {
+            if (inQuotes && rawCsv[i + 1] === '"') {
+              field += '"';
+              i += 1;
             } else {
-              cur += ch;
+              inQuotes = !inQuotes;
             }
+          } else if (ch === ',' && !inQuotes) {
+            row.push(field.trim());
+            field = '';
+          } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+            if (ch === '\r' && rawCsv[i + 1] === '\n') {
+              i += 1;
+            }
+            row.push(field.trim());
+            if (row.some((cell) => cell.length > 0)) {
+              rows.push(row);
+            }
+            row = [];
+            field = '';
+          } else {
+            field += ch;
           }
-          cols.push(cur.trim());
-          return cols;
-        };
-        const headers = parseCsvRow(lines[0]).map((h) => h.toLowerCase());
+        }
+        row.push(field.trim());
+        if (row.some((cell) => cell.length > 0)) {
+          rows.push(row);
+        }
+        return rows;
+      };
+      const records = parseCsvRecords(text);
+      if (records.length >= 2) {
+        const headers = records[0]!.map((h) => h.toLowerCase());
         const idxOf = (...names: string[]) => headers.findIndex((h) => names.includes(h));
         const titleIdx = idxOf('title', 'paper_title');
         const authorsIdx = idxOf('authors', 'author');
@@ -2625,10 +2708,9 @@ export class PaperWorkspaceBrokerService {
         const rightsIdx = idxOf('rights_class');
         const urlIdx = idxOf('source_url', 'url');
         const abstractIdx = idxOf('abstract');
-        const items = lines
+        const items = records
           .slice(1)
-          .map((line) => {
-            const cols = parseCsvRow(line);
+          .map((cols) => {
             const title = titleIdx >= 0 ? (cols[titleIdx] ?? '').trim() : '';
             const authorsRaw = authorsIdx >= 0 ? (cols[authorsIdx] ?? '') : '';
             const authors = parseAuthorsValue(authorsRaw);

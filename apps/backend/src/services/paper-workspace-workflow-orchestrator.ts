@@ -280,9 +280,9 @@ export class PaperWorkspaceWorkflowOrchestratorService {
   private async listWaitingV1bRunIds(titleCardId: string): Promise<string[]> {
     const waiting = new Set<string>();
     const [intakeSnapshots, sliceOptionSets, checkpoints] = await Promise.all([
-      this.deps.v1bIntakeRepo.listIntakeSnapshotsByTitleCardId(titleCardId).catch(() => []),
-      this.deps.v1bSliceRepo.listOptionSetsByTitleCardId(titleCardId).catch(() => []),
-      this.deps.checkpointRepo?.listCheckpointsByTitleCardId(titleCardId).catch(() => []) ?? [],
+      this.deps.v1bIntakeRepo?.listIntakeSnapshotsByTitleCardId?.(titleCardId).catch(() => []) ?? [],
+      this.deps.v1bSliceRepo?.listOptionSetsByTitleCardId?.(titleCardId).catch(() => []) ?? [],
+      this.deps.checkpointRepo?.listCheckpointsByTitleCardId?.(titleCardId).catch(() => []) ?? [],
     ]);
     for (const snap of intakeSnapshots) {
       if (!snap.workflow_run_id) continue;
@@ -447,9 +447,10 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       requiredValidatedNeedId?: string;
     },
   ) {
-    const packages = await this.deps.v1bTopicPackageRepo
-      .listPackagesByTitleCardId(titleCardId)
-      .catch(() => []);
+    const packages =
+      (await this.deps.v1bTopicPackageRepo
+        ?.listPackagesByTitleCardId?.(titleCardId)
+        .catch(() => [])) ?? [];
     const scopedRunId = adoptedRunId?.trim() || null;
     const allowedRunIds = scopedRunId
       ? new Set<string>([scopedRunId])
@@ -1500,7 +1501,10 @@ export class PaperWorkspaceWorkflowOrchestratorService {
             throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${dispatchInput.workspace_id}" not found.`);
           }
           const liveTarget = await this.resolveWorkflowAdvanceTarget(
-            liveWorkspace,
+            {
+              ...liveWorkspace,
+              title_card_id: liveWorkspace.title_card_id ?? titleCardId,
+            },
             dispatchInput.workflow_run_id,
           );
           if (
@@ -2530,6 +2534,33 @@ export class PaperWorkspaceWorkflowOrchestratorService {
               `Workflow run ${dispatchInput.workflow_run_id} was already initialized before approval.`,
             );
           }
+          // R48-P1-2: Re-resolve the live workspace target inside the locked precheck before
+          // consuming approval so confirming a replacement gap invalidates stale bootstrap proposals.
+          const liveWorkspace = await this.deps.workspaceRepo.findWorkspaceById(
+            dispatchInput.workspace_id,
+          );
+          if (!liveWorkspace) {
+            throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${dispatchInput.workspace_id}" not found.`);
+          }
+          const liveTarget = await this.resolveWorkflowAdvanceTarget(
+            {
+              ...liveWorkspace,
+              title_card_id: liveWorkspace.title_card_id ?? titleCardId,
+            },
+            dispatchInput.workflow_run_id,
+          );
+          if (
+            !liveTarget
+            || liveTarget.workflow_run_id !== dispatchInput.workflow_run_id
+            || liveTarget.expected_target_node_id !== target
+            || liveTarget.expected_source_hash !== dispatchInput.expected_source_hash
+          ) {
+            throw new AppError(
+              409,
+              'PROPOSAL_STALE',
+              `Workflow advance lineage changed before approval (live target: ${liveTarget ? `${liveTarget.workflow_run_id}:${liveTarget.expected_target_node_id}` : 'none'}).`,
+            );
+          }
           await dispatchInput.onFrontierValidated?.({
             dispatched_node_attempt_id: bootstrapRequest.node_attempt_id,
           });
@@ -2690,6 +2721,39 @@ export class PaperWorkspaceWorkflowOrchestratorService {
             409,
             'PROPOSAL_STALE',
             'Workflow run state changed between proposal preview and approval.',
+          );
+        }
+        // R48-P1-2: Re-resolve the live workspace target (applying current-gap scoping, adopted
+        // run binding, and promotion freeze) inside the locked precheck before consuming the
+        // proposal so an approval for a superseded v1b run can never advance a replaced direction.
+        const liveWorkspace = await this.deps.workspaceRepo.findWorkspaceById(
+          dispatchInput.workspace_id,
+        );
+        if (!liveWorkspace) {
+          throw new AppError(
+            404,
+            'NOT_FOUND',
+            `PaperWorkspace "${dispatchInput.workspace_id}" not found.`,
+          );
+        }
+        const liveTarget = await this.resolveWorkflowAdvanceTarget(
+          {
+            ...liveWorkspace,
+            title_card_id: liveWorkspace.title_card_id ?? titleCardId,
+          },
+          dispatchInput.workflow_run_id,
+        );
+        if (
+          !liveTarget
+          || liveTarget.workflow_run_id !== dispatchInput.workflow_run_id
+          || liveTarget.expected_target_node_id !== target
+          || (liveTarget.retry_node_id ?? null) !== (dispatchInput.retry_node_id ?? null)
+          || liveTarget.expected_source_hash !== dispatchInput.expected_source_hash
+        ) {
+          throw new AppError(
+            409,
+            'PROPOSAL_STALE',
+            `Workflow advance lineage changed before approval (live target: ${liveTarget ? `${liveTarget.workflow_run_id}:${liveTarget.expected_target_node_id}` : 'none'}).`,
           );
         }
         // R6-P1-1 & R11-P1-2: Consume approval and claim command ledger inside the native

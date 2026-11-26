@@ -469,6 +469,17 @@ export class LiteratureFlowService {
       now,
     });
     if (!commitResult.committed) {
+      if (commitResult.reason === 'KEY_CONTENT_RUN_IN_PROGRESS') {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          'Cannot import curated key-content dossier while another KEY_CONTENT_READY run is PENDING or RUNNING; wait for it to settle and retry.',
+          {
+            reason_code: 'KEY_CONTENT_RUN_IN_PROGRESS',
+            active_run_id: commitResult.activeRunId ?? null,
+          },
+        );
+      }
       throw new AppError(
         409,
         'VERSION_CONFLICT',

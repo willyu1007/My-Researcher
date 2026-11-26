@@ -742,7 +742,9 @@ export interface LiteratureRepository {
       }
     | {
         committed: false;
+        reason?: 'REVISION_MISMATCH' | 'KEY_CONTENT_RUN_IN_PROGRESS';
         activePublicationRevision: string | null;
+        activeRunId?: string | null;
       }
   >;
   findFulltextDocumentBySourceAssetId(sourceAssetId: string): Promise<LiteratureFulltextDocumentRecord | null>;

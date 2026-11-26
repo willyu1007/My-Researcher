@@ -19,37 +19,6 @@ function toText(value: unknown): string | undefined {
   return normalized.length > 0 ? normalized : undefined;
 }
 
-function parseDelimitedLine(line: string, delimiter: string): string[] {
-  const result: string[] = [];
-  let current = '';
-  let inQuotes = false;
-
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index];
-    if (char === '"') {
-      const next = line[index + 1];
-      if (inQuotes && next === '"') {
-        current += '"';
-        index += 1;
-      } else {
-        inQuotes = !inQuotes;
-      }
-      continue;
-    }
-
-    if (char === delimiter && !inQuotes) {
-      result.push(current.trim());
-      current = '';
-      continue;
-    }
-
-    current += char;
-  }
-
-  result.push(current.trim());
-  return result;
-}
-
 function parseAuthorsText(value: string, preferSemicolon = false): string[] {
   const delimiter = preferSemicolon || /[;；\n]/.test(value)
     ? /\s+and\s+|[;；\n]+/i
@@ -273,20 +242,54 @@ function parseManualJsonEntries(text: string): NormalizedManualImportEntry[] {
     .filter((item): item is NormalizedManualImportEntry => item !== null);
 }
 
+function parseCsvRecords(text: string): string[][] {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let field = '';
+  let inQuotes = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i]!;
+    if (ch === '"') {
+      if (inQuotes && text[i + 1] === '"') {
+        field += '"';
+        i += 1;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (ch === ',' && !inQuotes) {
+      row.push(field.trim());
+      field = '';
+    } else if ((ch === '\n' || ch === '\r') && !inQuotes) {
+      if (ch === '\r' && text[i + 1] === '\n') {
+        i += 1;
+      }
+      row.push(field.trim());
+      if (row.some((cell) => cell.length > 0)) {
+        rows.push(row);
+      }
+      row = [];
+      field = '';
+    } else {
+      field += ch;
+    }
+  }
+  row.push(field.trim());
+  if (row.some((cell) => cell.length > 0)) {
+    rows.push(row);
+  }
+  return rows;
+}
+
 function parseManualCsvEntries(text: string): NormalizedManualImportEntry[] {
-  const lines = text
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter((line) => line.length > 0);
-  if (lines.length < 2) {
+  const records = parseCsvRecords(text);
+  if (records.length < 2) {
     return [];
   }
 
-  const headers = parseDelimitedLine(lines[0], ',').map((header) => header.trim().toLowerCase());
-  return lines
+  const headers = records[0]!.map((header) => header.trim().toLowerCase());
+  return records
     .slice(1)
-    .map((line, index) => {
-      const values = parseDelimitedLine(line, ',');
+    .map((values, index) => {
       const row: Record<string, unknown> = {};
       headers.forEach((header, headerIndex) => {
         row[header] = values[headerIndex];

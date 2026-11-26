@@ -636,7 +636,25 @@ export function QuickAddLiteratureModal({
     importedProvider,
     importedExternalId,
   );
-  const resolvableIdentifier = currentInferred.arxivId ?? currentInferred.doi ?? null;
+  // R48-P2-4: Pass explicit doi.org / dx.doi.org resolver URLs intact to identifier resolution
+  // so backend prose-punctuation fallback only applies to bare DOI strings pasted from prose.
+  const buildLookupIdentifier = (
+    rawInput: string,
+    inferredIds: { arxivId?: string; doi?: string },
+  ): string | null => {
+    if (inferredIds.arxivId) {
+      return inferredIds.arxivId;
+    }
+    if (inferredIds.doi) {
+      const trimmedInput = rawInput.trim();
+      if (/^https?:\/\/(?:dx\.)?doi\.org\//i.test(trimmedInput)) {
+        return trimmedInput;
+      }
+      return inferredIds.doi;
+    }
+    return null;
+  };
+  const resolvableIdentifier = buildLookupIdentifier(sourceUrl, currentInferred);
 
   const handleSourceUrlChange = (nextValue: string) => {
     invalidatePendingIdentifierLookup();
@@ -859,7 +877,7 @@ export function QuickAddLiteratureModal({
       const submitLookupGen = ++identifierLookupGenRef.current;
       setSubmitting(true);
       try {
-        const lookupId = inferred.arxivId ?? inferred.doi!;
+        const lookupId = buildLookupIdentifier(cleanUrl, inferred)!;
         const resolved = await paperWorkspaceApi.resolveLiteratureIdentifier(lookupId);
         if (submitLookupGen !== identifierLookupGenRef.current) {
           setSubmitting(false);

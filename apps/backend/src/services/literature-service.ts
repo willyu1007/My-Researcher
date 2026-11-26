@@ -485,6 +485,46 @@ export class LiteratureService {
           || nextNormalizedTitle !== previous.normalizedTitle
           || nextTitleAuthorsYearHash !== previous.titleAuthorsYearHash;
         const abstractChanged = previous.abstractText !== nextAbstract;
+        const existingSources = await this.literatureRepository.listSourcesByLiteratureId(previous.id);
+        const existingSource =
+          existingSources.find(
+            (src) => src.provider === normalized.provider && src.sourceItemId === normalized.external_id,
+          ) ?? null;
+        const prevSourcePayload = (existingSource?.rawPayload ?? {}) as Record<string, unknown>;
+        const prevSourceAbstract =
+          typeof prevSourcePayload.abstract === 'string' ? prevSourcePayload.abstract.trim() : null;
+        const nextSourceAbstract = normalized.abstract?.trim() || null;
+        const prevSourceAuthors = Array.isArray(prevSourcePayload.authors)
+          ? prevSourcePayload.authors.filter((a): a is string => typeof a === 'string').map((a) => a.trim())
+          : [];
+        const nextSourceAuthors = (normalized.authors ?? []).map((a) => a.trim());
+        const prevSourceYear =
+          typeof prevSourcePayload.year === 'number' ? prevSourcePayload.year : null;
+        const nextSourceYear = normalized.year ?? null;
+        const prevSourceDoi =
+          typeof prevSourcePayload.doi === 'string' ? this.normalizeDoi(prevSourcePayload.doi) : null;
+        const nextSourceDoi = this.normalizeDoi(normalized.doi);
+        const prevSourceArxiv =
+          typeof prevSourcePayload.arxiv_id === 'string'
+            ? this.normalizeArxivId(prevSourcePayload.arxiv_id)
+            : null;
+        const nextSourceArxiv = this.normalizeArxivId(normalized.arxiv_id);
+        const prevSourceTitle =
+          typeof prevSourcePayload.title === 'string' ? prevSourcePayload.title.trim() : '';
+        // R48-P2-3: Only invalidate citation/index stages when citation fields or provenance-bearing
+        // source data actually change (e.g. a new/reassigned source, updated sourceUrl, or changed
+        // source citation fields). An identical URL-only reimport preserves index freshness.
+        const sourceCitationChanged =
+          !existingSource
+          || existingSource.sourceUrl !== normalized.source_url
+          || prevSourceTitle !== normalized.title
+          || !this.stringArraysEqual(prevSourceAuthors, nextSourceAuthors)
+          || prevSourceYear !== nextSourceYear
+          || prevSourceDoi !== nextSourceDoi
+          || prevSourceArxiv !== nextSourceArxiv;
+        const sourceAbstractChanged =
+          Boolean(nextSourceAbstract !== prevSourceAbstract && (existingSource || nextSourceAbstract));
+
         await this.assertDedupUniqueness(previous.id, {
           doiNormalized: nextDoi,
           arxivId: nextArxivId,
@@ -507,8 +547,8 @@ export class LiteratureService {
         };
         literatureRecord = await this.literatureRepository.updateLiterature(literatureRecord);
         await this.markCollectionImportStale(literatureRecord.id, {
-          citationChanged: citationChanged || dedup.matchedBy !== 'none',
-          abstractChanged,
+          citationChanged: citationChanged || sourceCitationChanged,
+          abstractChanged: abstractChanged || sourceAbstractChanged,
         });
       } else {
         isNew = true;

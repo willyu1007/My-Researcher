@@ -8346,6 +8346,11 @@ paths:
               schema: {$ref: '#/components/schemas/ErrorResponse'}
         '404':
           $ref: '#/components/responses/NotFound'
+        '409':
+          description: Conflict — cannot archive a thread while an operator turn is actively running (`CONCURRENT_TURN_ACTIVE`); wait for the active turn to settle before retrying.
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/ErrorResponse'}
   /paper-workspaces/{id}/threads/{threadId}/snapshot:
     get:
       tags: [paper-workspaces]

@@ -292,14 +292,41 @@ export class LiteratureAbstractReadinessService {
     ) {
       return false;
     }
-    if (
-      stableStringify(this.canonicalSourceRefForFingerprint(liveWinner.sourceRef))
-      !== stableStringify(this.canonicalSourceRefForFingerprint(profile.sourceRef))
-    ) {
+    const profileRef = profile.sourceRef ?? {};
+    const canonicalLiveRef = this.canonicalSourceRefForFingerprint(liveWinner.sourceRef);
+    const canonicalProfileRef = this.canonicalSourceRefForFingerprint(profileRef);
+    if (profile.abstractSource === 'parsed_fulltext') {
+      // R48-P2-2: Pre-migration `parsed_fulltext` abstract profiles did not record
+      // `source_asset_registration_seq` or `source_asset_checksum` (added after migration backfill).
+      // Compare the fields legacy profiles actually recorded here, while still requiring exact
+      // matches for those two fields if present and validating live asset/doc/cutoffs below.
+      const legacyParsedKeys = [
+        'ref_type',
+        'document_id',
+        'source_asset_id',
+        'section_id',
+        'normalized_text_checksum',
+      ] as const;
+      for (const key of legacyParsedKeys) {
+        if (canonicalLiveRef[key] !== canonicalProfileRef[key]) {
+          return false;
+        }
+      }
+      if (
+        canonicalProfileRef.source_asset_registration_seq !== undefined
+        && canonicalLiveRef.source_asset_registration_seq !== canonicalProfileRef.source_asset_registration_seq
+      ) {
+        return false;
+      }
+      if (
+        canonicalProfileRef.source_asset_checksum !== undefined
+        && canonicalLiveRef.source_asset_checksum !== canonicalProfileRef.source_asset_checksum
+      ) {
+        return false;
+      }
+    } else if (stableStringify(canonicalLiveRef) !== stableStringify(canonicalProfileRef)) {
       return false;
     }
-
-    const profileRef = profile.sourceRef ?? {};
     if (
       profile.abstractSource === 'collection_metadata'
       || profile.abstractSource === 'trusted_external_metadata'
