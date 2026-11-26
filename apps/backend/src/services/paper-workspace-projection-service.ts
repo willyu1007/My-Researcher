@@ -51,6 +51,11 @@ import type { PaperImplementationTraceRepository } from '../repositories/paper-i
 import type { PaperImplementationValidationCycleClosureV2Repository } from '../repositories/paper-implementation-validation-cycle-closure-v2.repository.js';
 import type { ExperimentFoundationExecutionAuthorizationV2Repository } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
 import type { ExperimentFoundationExecutionV2Repository } from '../repositories/experiment-foundation-execution-v2.repository.js';
+import type { ExperimentFoundationScientificValidationV2Repository } from '../repositories/experiment-foundation-scientific-validation-v2.repository.js';
+import type { ExperimentPreparationRepository } from '../repositories/experiment-preparation.repository.js';
+import type { PaperImplementationExperimentSpineV2Repository } from '../repositories/experiment-spine-v2.repository.js';
+import type { ExperimentFoundationRealProviderIntakeV2Service } from './experiment-foundation-real-provider-intake-v2-service.js';
+import { buildExperimentAndWritingProjection } from './paper-workspace-experiment-projection.js';
 
 export interface TitleCardReader {
   getTitleCard(titleCardId: string): Promise<TitleCardDTO>;
@@ -91,8 +96,36 @@ export interface PaperWorkspaceProjectionDeps {
   piHumanConfirmRepo?: Pick<PaperImplementationHumanConfirmationRepository, 'listHumanConfirmationRecords'>;
   piClosureV2Repo?: Pick<PaperImplementationValidationCycleClosureV2Repository, 'isCycleClosed'>;
   efAuthRepo?: ExperimentFoundationExecutionAuthorizationV2Repository;
-  efExecutionV2Repo?: Pick<ExperimentFoundationExecutionV2Repository, 'hasImplementationProjectAttempts'>;
-  piExperimentLineageV2Repo?: Pick<PaperImplementationExperimentLineageV2Repository, 'listProjectValidationCycles'>;
+  efExecutionV2Repo?: Pick<
+    ExperimentFoundationExecutionV2Repository,
+    'hasImplementationProjectAttempts'
+  > & Partial<
+    Pick<
+      ExperimentFoundationExecutionV2Repository,
+      | 'resolveRealProviderRunPrerequisite'
+      | 'listRunAttempts'
+      | 'listAttemptCommands'
+      | 'listAttemptCollections'
+      | 'readRunProjectionFacts'
+      | 'listAttemptProvisionalOutputs'
+    >
+  >;
+  efScientificValidationRepo?: Pick<
+    ExperimentFoundationScientificValidationV2Repository,
+    'loadSourceBoundRunResults'
+  >;
+  efRealProviderIntakeService?: Pick<ExperimentFoundationRealProviderIntakeV2Service, 'inspectStart'>;
+  piExperimentLineageV2Repo?: Pick<
+    PaperImplementationExperimentLineageV2Repository,
+    'listProjectValidationCycles'
+  > & Partial<
+    Pick<
+      PaperImplementationExperimentLineageV2Repository,
+      'findValidationCycleExperimentLineage'
+    >
+  >;
+  piExperimentSpineV2Repo?: Pick<PaperImplementationExperimentSpineV2Repository, 'findRevisionBundle'>;
+  experimentPreparationRepo?: Pick<ExperimentPreparationRepository, 'find'>;
 }
 
 export class PaperWorkspaceProjectionService {
@@ -1443,6 +1476,9 @@ export class PaperWorkspaceProjectionService {
     // Phase 2: Paper Implementation (17 leaves across 6 steps)
     // ------------------------------------------------------------------
     const implId = livePromotedLineage.implementation_project_id;
+    let writingPacketsForDelivery: Awaited<
+      ReturnType<NonNullable<PaperWorkspaceProjectionDeps['piDossierRepo']>['listWritingEntryPackets']>
+    > = [];
     if (implId) {
       setLeaf('pi_bridge_intake', 'done');
       const [
@@ -1580,10 +1616,64 @@ export class PaperWorkspaceProjectionService {
       } else if (dossiers.length > 0) {
         setLeaf('pi_dossier_ready_gate', 'active');
       }
+      writingPacketsForDelivery = writingPackets;
       if (writingPackets.some((packet) => packet.packet_status === 'current')) {
         setLeaf('w_delivery_materialize', 'done');
         setLeaf('w_delivery_tables_lock', 'done');
         writingDeliveryDone = true;
+      }
+    }
+
+    const { experiment: experimentProjection, writing_delivery: writingDeliverySummary } =
+      await buildExperimentAndWritingProjection(
+        {
+          efAuthRepo: this.deps.efAuthRepo,
+          efExecutionV2Repo: this.deps.efExecutionV2Repo,
+          efScientificValidationRepo: this.deps.efScientificValidationRepo,
+          efRealProviderIntakeService: this.deps.efRealProviderIntakeService,
+          piExperimentLineageV2Repo: this.deps.piExperimentLineageV2Repo,
+          piExperimentSpineV2Repo: this.deps.piExperimentSpineV2Repo,
+          experimentPreparationRepo: this.deps.experimentPreparationRepo,
+        },
+        implId,
+        writingPacketsForDelivery,
+      );
+
+    if (experimentProjection) {
+      if (experimentProjection.latest_preparation) {
+        setLeaf('pi_exp_preview', 'done');
+      }
+      if (
+        experimentProjection.has_historical_authorization_provenance
+        || experimentProjection.authorization_state.flow_state === 'single_usable_pending_identity'
+      ) {
+        setLeaf('pi_exp_workorder_auth', 'done');
+      } else if (
+        experimentProjection.latest_preparation
+        && !experimentProjection.has_non_real_provider_attempt
+      ) {
+        setLeaf('pi_exp_workorder_auth', 'waiting_human');
+      }
+      if (experimentProjection.has_ambiguous_ef_attempt) {
+        setLeaf('pi_exp_ef_run', 'blocked');
+        alerts.push({
+          code: 'EF_AMBIGUOUS_REMOTE_ATTEMPT',
+          severity: 'error',
+          message: '存在远端状态未核验或歧义中断的实验尝试，请先人工核查远端作业状态。',
+        });
+      } else if (
+        experimentProjection.latest_run
+        && experimentProjection.latest_run.cells.length > 0
+        && experimentProjection.latest_run.cells.every(
+          (c) => c.latest_attempt?.lifecycle_state === 'succeeded',
+        )
+      ) {
+        setLeaf('pi_exp_ef_run', 'done');
+      } else if (
+        experimentProjection.latest_run
+        && experimentProjection.latest_run.cells.some((c) => c.latest_attempt != null)
+      ) {
+        setLeaf('pi_exp_ef_run', 'active');
       }
     }
 
@@ -1770,6 +1860,8 @@ export class PaperWorkspaceProjectionService {
       total_leaf_count: PAPER_WORKSPACE_TOTAL_LEAF_COUNT,
       completed_leaf_count: totalCompleted,
       phases,
+      experiment: experimentProjection,
+      writing_delivery: writingDeliverySummary,
     };
   }
 }

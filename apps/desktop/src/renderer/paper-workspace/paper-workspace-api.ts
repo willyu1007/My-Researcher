@@ -733,4 +733,164 @@ export const paperWorkspaceApi = {
       },
     });
   },
+
+  // Phase 4: PI handoff, experiment preparation, privileged HF identity, EF authorization,
+  // pre-start N7 native queue review preview, execution start/cancel, and fixed writing delivery.
+  triggerPaperImplementationTopicHandoff(paperProjectBridgeId: string): Promise<{
+    status: 'created' | 'resumed';
+    lineage: {
+      implementation_project_id: string;
+      paper_project_ref: { ref_id: string };
+    };
+  }> {
+    return requestGovernance({
+      method: 'POST',
+      path: '/paper-implementation/topic-handoffs',
+      body: { paper_project_bridge_id: paperProjectBridgeId },
+    });
+  },
+
+  previewExperimentPreparation(
+    implementationProjectId: string,
+    validationCycleId: string,
+    intent: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    return requestGovernance({
+      method: 'POST',
+      path: `/paper-implementation/projects/${encodeURIComponent(implementationProjectId)}/validation-cycles/${encodeURIComponent(validationCycleId)}/experiment-preparations/preview`,
+      body: intent,
+    });
+  },
+
+  createPiHumanConfirmation(
+    implementationProjectId: string,
+    body: {
+      confirmation_record_id?: string;
+      confirmation_scope: 'work_order_admission';
+      rationale: string;
+      confirmed_by_actor_type: 'human';
+      confirmed_by_actor_id: string;
+      target_refs: TopicSelectionFunctionalRef[];
+      reviewed_sources: Array<{ source_ref: TopicSelectionFunctionalRef; source_hash: string }>;
+    },
+  ): Promise<Record<string, unknown>> {
+    return requestGovernance({
+      method: 'POST',
+      path: `/paper-implementation/projects/${encodeURIComponent(implementationProjectId)}/human-confirmations`,
+      body,
+    });
+  },
+
+  acceptExperimentPreparation(
+    implementationProjectId: string,
+    validationCycleId: string,
+    body: {
+      intent: Record<string, unknown>;
+      expected_preview_hash: string;
+      business_idempotency_key: string;
+      confirmation_record_id: string;
+    },
+  ): Promise<Record<string, unknown>> {
+    return requestGovernance({
+      method: 'POST',
+      path: `/paper-implementation/projects/${encodeURIComponent(implementationProjectId)}/validation-cycles/${encodeURIComponent(validationCycleId)}/experiment-preparations`,
+      body,
+    });
+  },
+
+  async checkEfProviderIdentity(): Promise<
+    | { provider: 'hf_jobs'; verified: true; provider_namespace: string }
+    | { provider: 'hf_jobs'; verified: false; reason_code: 'EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE' }
+  > {
+    const checkFn = window.desktopApi?.checkEfProviderIdentity;
+    if (!checkFn) {
+      // Browser fallback never calls HF identity endpoint.
+      return {
+        provider: 'hf_jobs',
+        verified: false,
+        reason_code: 'EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE',
+      };
+    }
+    const res = await checkFn();
+    if (!res.ok || !res.payload || typeof res.payload !== 'object') {
+      return {
+        provider: 'hf_jobs',
+        verified: false,
+        reason_code: 'EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE',
+      };
+    }
+    return res.payload as
+      | { provider: 'hf_jobs'; verified: true; provider_namespace: string }
+      | { provider: 'hf_jobs'; verified: false; reason_code: 'EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE' };
+  },
+
+  issueEfExecutionAuthorization(body: {
+    business_idempotency_key: string;
+    implementation_project_id: string;
+    provider_namespace: string;
+    spend_ceiling_micro_usd: number;
+    allowed_flavors: string[];
+    max_concurrency: number;
+    max_timeout_seconds: number;
+    expires_at: string;
+  }): Promise<Record<string, unknown>> {
+    return requestGovernance({
+      method: 'POST',
+      path: '/experiment-foundation/v2/execution-authorizations',
+      body,
+    });
+  },
+
+  revokeEfExecutionAuthorization(
+    authorizationId: string,
+    body: { business_idempotency_key: string; reason: string },
+  ): Promise<Record<string, unknown>> {
+    return requestGovernance({
+      method: 'POST',
+      path: `/experiment-foundation/v2/execution-authorizations/${encodeURIComponent(authorizationId)}/revocations`,
+      body,
+    });
+  },
+
+  previewEfNativeQueueReview(
+    runId: string,
+    body: {
+      business_idempotency_key: string;
+      mapping?: Record<string, unknown>;
+    },
+  ): Promise<Record<string, unknown>> {
+    return requestGovernance({
+      method: 'POST',
+      path: `/experiment-foundation/v2/runs/${encodeURIComponent(runId)}/native-queue-review-preview`,
+      body,
+    });
+  },
+
+  startEfRealProviderExecution(
+    runId: string,
+    body: {
+      business_idempotency_key: string;
+      n7_deferred_review?: {
+        confirmation_record_id: string;
+        mapping: Record<string, unknown>;
+      };
+    },
+  ): Promise<Record<string, unknown>> {
+    return requestGovernance({
+      method: 'POST',
+      path: `/experiment-foundation/v2/runs/${encodeURIComponent(runId)}/real-provider-executions`,
+      body,
+    });
+  },
+
+  cancelEfRealProviderAttempt(
+    attemptId: string,
+    body: { business_idempotency_key: string; reason: string },
+  ): Promise<Record<string, unknown>> {
+    return requestGovernance({
+      method: 'POST',
+      path: `/experiment-foundation/v2/execution-attempts/${encodeURIComponent(attemptId)}/real-provider-cancel`,
+      body,
+    });
+  },
 };

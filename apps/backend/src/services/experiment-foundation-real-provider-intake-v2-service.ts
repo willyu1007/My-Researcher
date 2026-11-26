@@ -146,6 +146,190 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     this.idGenerator = options.idGenerator;
   }
 
+  /**
+   * Two-stage read-only N7 native queue review preview (zero DB writes, zero confirmation
+   * persistence, zero external HF calls).
+   * - Stage 1 (mapping omitted): returns frozen catalogue, catalogue_hash, target_ref & known D1/D3 refs.
+   * - Stage 2 (mapping provided): validates mapping + due evidence/managed receipts and computes
+   *   exact `reviewed_hash` & `reviewed_sources` for fresh human confirmation before `start`.
+   */
+  async previewNativeQueueReview(
+    runId: string,
+    request: {
+      business_idempotency_key: string;
+      mapping?: N7QueueDeferredReview['mapping'];
+    },
+  ): Promise<{
+    status: 'mapping_required' | 'ready_for_confirmation';
+    catalogue: ReturnType<typeof createN7DeferredCatalogue>;
+    catalogue_hash: string;
+    preparation_id: string;
+    preparation_source_hash: string;
+    authorization_ref: TopicSelectionFunctionalRef;
+    business_idempotency_key: string;
+    target_ref: TopicSelectionFunctionalRef;
+    target_refs: TopicSelectionFunctionalRef[];
+    known_evidence_refs: {
+      D1: TopicSelectionFunctionalRef[];
+      D3: TopicSelectionFunctionalRef[];
+    };
+    reviewed_sources: Array<{ source_ref: TopicSelectionFunctionalRef; source_hash: string }> | null;
+  }> {
+    if (!this.intakeEnabled()) {
+      throw intakeError('EF_V2_REAL_PROVIDER_INTAKE_DISABLED', 'Real-provider execution intake is disabled.');
+    }
+    const businessKey = request.business_idempotency_key?.trim();
+    if (!businessKey) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'business_idempotency_key is required.');
+    }
+    const prerequisite = await this.repository.resolveRealProviderRunPrerequisite(runId);
+    if (!prerequisite) {
+      throw intakeError('EXECUTION_SCOPE_DRIFT', 'Exact Run prerequisite missing.');
+    }
+    assertExactPrerequisite(prerequisite);
+    const rawSource = await this.assertSource(prerequisite);
+    const source = readN7QueueNativeSource(rawSource);
+    const catalogue = createN7DeferredCatalogue(source);
+    const authorizations = (await this.authorizationRepository.listByImplementationProject(prerequisite.implementation_project_id))
+      .filter((item) => item.authorization.provider === 'hf_jobs' && item.authorization.revoked_at === null);
+    if (authorizations.length !== 1) {
+      throw intakeError(
+        authorizations.length ? 'EXECUTION_AUTHORIZATION_AMBIGUOUS' : 'EXECUTION_AUTHORIZATION_NOT_FOUND',
+        'One active authorization required before native queue review preview.',
+      );
+    }
+    const authorization = authorizations[0]!.authorization;
+    const authorization_ref = n7QueueAuthorizationRef(authorization);
+    const run = prerequisite.run;
+    const target_ref: TopicSelectionFunctionalRef = {
+      ref_type: 'experiment_run',
+      ref_id: run.run_id,
+      version_id: run.run_manifest_hash,
+    };
+    const known_evidence_refs = {
+      D1: [
+        target_ref,
+        {
+          ref_type: 'work_order_revision',
+          ref_id: run.external_pi_work_order_revision_id,
+          version_id: run.external_pi_work_order_revision_hash,
+        },
+      ],
+      D3: [authorization_ref],
+    };
+
+    if (!request.mapping) {
+      return {
+        status: 'mapping_required',
+        catalogue,
+        catalogue_hash: catalogue.catalogue_hash,
+        preparation_id: source.preparation_id,
+        preparation_source_hash: source.preparation_source_hash,
+        authorization_ref,
+        business_idempotency_key: businessKey,
+        target_ref,
+        target_refs: [target_ref],
+        known_evidence_refs,
+        reviewed_sources: null,
+      };
+    }
+
+    const mapped = reviewN7DeferredMapping(catalogue, request.mapping, 'queue_execution', target_ref, 'release');
+    if (mapped.status !== 'complete') {
+      throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Native queue mapping is incomplete.', {
+        reason_code: mapped.reason_code,
+        deferred_mapping_review: mapped,
+      });
+    }
+    const refKey = (ref: TopicSelectionFunctionalRef) => stableStringify({
+      ref_type: ref.ref_type,
+      ref_id: ref.ref_id,
+      version_id: ref.version_id ?? null,
+      title_card_id: ref.title_card_id ?? null,
+    });
+    for (const due of mapped.due_obligations) {
+      const fail = () => new AppError(
+        422,
+        'GATE_CONSTRAINT_FAILED',
+        'Due native queue evidence is unavailable, stale or out of scope.',
+        {
+          reason_code: 'N7_DEFERRED_EVIDENCE_UNVERIFIED',
+          obligation_id: due.obligation_id,
+          obligation_receipts: [{
+            obligation_id: due.obligation_id,
+            checked_at: this.now(),
+            next_action: 'supply_exact_queue_evidence',
+            source: catalogue.source,
+            category: due.category,
+            owner: 'execution_intake',
+            action: 'queue_execution',
+            target_ref,
+            status: 'blocked',
+            reason_code: 'N7_DEFERRED_EVIDENCE_UNVERIFIED',
+            evidence_refs: due.required_evidence_refs ?? [],
+          }],
+        },
+      );
+      if (!due.required_evidence_refs?.length) throw fail();
+      for (const ref of due.required_evidence_refs) {
+        if (due.category === 'D1' || due.category === 'D3') {
+          if (!known_evidence_refs[due.category].some((item) => refKey(item) === refKey(ref))) {
+            throw fail();
+          }
+        } else {
+          if (ref.ref_type !== 'n7_managed_obligation_receipt' || !this.n7QueueReview?.readManagedReceipt) {
+            throw fail();
+          }
+          let receipt: N7ManagedReceiptSnapshot;
+          try {
+            receipt = await this.n7QueueReview.readManagedReceipt(ref);
+          } catch {
+            throw fail();
+          }
+          if (
+            refKey(receipt.receipt_ref) !== refKey(ref)
+            || receipt.preparation_id !== source.preparation_id
+            || !receipt.receipts.some((item) =>
+              item.category === due.category
+              && item.action === 'offline_measurement'
+              && item.owner === 'managed_offline_measurement'
+              && item.status === 'accepted'
+              && item.mode === 'release'
+              && item.preparation_source_hash === source.preparation_source_hash
+              && matchesN7ReceiptSource(item.source, catalogue.source),
+            )
+          ) {
+            throw fail();
+          }
+        }
+      }
+    }
+
+    const reviewed_hash = hashN7QueueReview(run, businessKey, {
+      source,
+      review: { confirmation_record_id: 'preview_only', mapping: request.mapping },
+      authorization_ref,
+    });
+    return {
+      status: 'ready_for_confirmation',
+      catalogue,
+      catalogue_hash: catalogue.catalogue_hash,
+      preparation_id: source.preparation_id,
+      preparation_source_hash: source.preparation_source_hash,
+      authorization_ref,
+      business_idempotency_key: businessKey,
+      target_ref,
+      target_refs: [target_ref],
+      known_evidence_refs,
+      reviewed_sources: [
+        {
+          source_ref: { ref_type: 'n7_queue_execution', ref_id: run.run_id },
+          source_hash: reviewed_hash,
+        },
+      ],
+    };
+  }
+
   /** Read-only projection of the same exact tuple and standing budget gates used by intake. */
   async inspectStart(runId: string, options: { readOnly?: boolean } = {}): Promise<{ available: boolean; reason_code: string | null }> {
     if (!this.intakeEnabled()) return { available: false, reason_code: 'EF_V2_REAL_PROVIDER_INTAKE_DISABLED' };

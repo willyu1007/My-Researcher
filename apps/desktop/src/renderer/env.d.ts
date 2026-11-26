@@ -107,6 +107,7 @@ declare global {
       requestWorkspacePrivileged?: (
         request: WorkspacePrivilegedRequest,
       ) => Promise<GovernanceBridgeResponse>;
+      checkEfProviderIdentity?: () => Promise<GovernanceBridgeResponse>;
       subscribeThreadEvents?: (
         input: { workspaceId: string; threadId: string; afterSeq: number },
         onEvent: (event: ThreadStreamEventPayload) => void,

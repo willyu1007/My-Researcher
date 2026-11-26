@@ -28,6 +28,7 @@ export interface ExperimentFoundationExecutionAuthorizationV2Repository {
   revoke(authorizationId: string, request: ExperimentFoundationExecutionAuthorizationV2RevokeRequest, now: string): Promise<ExperimentFoundationExecutionAuthorizationV2CommandResponse>;
   get(authorizationId: string): Promise<ExperimentFoundationExecutionAuthorizationV2ReadResponse | null>;
   listByImplementationProject(implementationProjectId: string): Promise<ExperimentFoundationExecutionAuthorizationV2ReadResponse[]>;
+  listReservationsByAuthorizationId?(authorizationId: string): Promise<ExperimentFoundationExecutionReservationV2[]>;
   findByExecutionAttempt(attemptId: string): Promise<{ reservation: ExperimentFoundationExecutionReservationV2; authorization: ExperimentFoundationExecutionAuthorizationV2 } | null>;
   admitAndReserve(input: ExecutionAuthorizationReserveInputV2): Promise<ExperimentFoundationExecutionReservationV2>;
   settleReservation(reservationId: string, settledMicroUsd: number, now: string): Promise<ExperimentFoundationExecutionReservationV2>;

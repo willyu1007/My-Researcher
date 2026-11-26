@@ -1,9 +1,11 @@
+import { useEffect, useState } from 'react';
 import type {
+  EfProviderIdentityResponse,
   PaperWorkspaceMaterialDiffResponse,
   PaperWorkspaceMaterialEntry,
   PaperWorkspaceProjection,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
-import { isDesktopClientAvailable } from './paper-workspace-api';
+import { isDesktopClientAvailable, paperWorkspaceApi } from './paper-workspace-api';
 
 export type RightPanelTab = 'progress' | 'experiment' | 'materials';
 
@@ -37,6 +39,33 @@ export function PaperWorkspaceRightPanel({
   onOpenExperimentFoundation,
 }: PaperWorkspaceRightPanelProps) {
   const desktopShellAvailable = isDesktopClientAvailable();
+  const [providerIdentity, setProviderIdentity] = useState<EfProviderIdentityResponse | null>(null);
+  const experiment = projection?.experiment ?? null;
+  const writingDelivery = projection?.writing_delivery ?? null;
+
+  useEffect(() => {
+    if (!open || activeTab !== 'experiment' || !experiment?.implementation_project_id) {
+      return;
+    }
+    let cancelled = false;
+    void paperWorkspaceApi
+      .checkEfProviderIdentity()
+      .then((res) => {
+        if (!cancelled) setProviderIdentity(res);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setProviderIdentity({
+            provider: 'hf_jobs',
+            verified: false,
+            reason_code: 'EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE',
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, activeTab, experiment?.implementation_project_id]);
 
   if (!open) {
     return null;
@@ -159,14 +188,77 @@ export function PaperWorkspaceRightPanel({
         {activeTab === 'experiment' && projection && (
           <div className="pw-decision-section">
             <div className="pw-decision-title">实验执行与费用边界</div>
-            {projection.current_phase === 'topic_selection' ? (
+            {!experiment ? (
               <div className="pw-decision-callout">
-                当前论文处于选题收敛阶段，尚未产生实验工作单或外部计算费用授权。完成立项晋升并承接论文实施后，将在此展示实验准备预览、两步授权与在途批次状态。
+                {projection.current_phase === 'topic_selection'
+                  ? '当前论文处于选题收敛阶段，尚未产生实验工作单或外部计算费用授权。完成立项晋升并承接论文实施后，将在此实时展示实验准备、授权边界与远端批次状态。'
+                  : '当前论文已立项晋升但尚未完成论文实施项目承接；在主对话区点击「承接并进入论文实施」后将自动显示实时实验状态。'}
               </div>
             ) : (
-              <div className="pw-decision-callout warm">
-                当前论文已关联实施血缘。完整的实验准备接受、项目级执行与费用授权以及固定写作交付交互将在下一阶段（Phase 4）开放；可从下方入口直接进入实验基础工作台查看或继续操作。
-              </div>
+              <>
+                <div className="pw-decision-callout">
+                  <div>
+                    <strong>供应商 / 实名命名空间：</strong>hf_jobs ·{' '}
+                    {providerIdentity?.verified
+                      ? `${providerIdentity.provider_namespace}（已核验）`
+                      : '未核验（仅桌面端可核验）'}
+                  </div>
+                  <div>
+                    <strong>运行边界：</strong>
+                    {experiment.required_flavor ?? '未指定机型'} · 单次超时{' '}
+                    {experiment.required_timeout_seconds ?? 3600}s · 待运行单元{' '}
+                    {experiment.runnable_cell_count}
+                  </div>
+                  <div>
+                    <strong>授权状态：</strong>
+                    {experiment.authorization_state.active_count === 0
+                      ? '暂无有效执行授权（需人工签发）'
+                      : experiment.authorization_state.active_count > 1
+                        ? `存在 ${experiment.authorization_state.active_count} 条未撤销授权（冲突待撤销）`
+                        : (() => {
+                            const sole = experiment.authorization_state.active_authorizations[0]!;
+                            return `上限 $${(sole.spend_ceiling_micro_usd / 1_000_000).toFixed(2)} · 剩余 $${(sole.remaining_micro_usd / 1_000_000).toFixed(4)} · 并发 ${sole.max_concurrency} · 在途预留 ${sole.active_reservation_count}`;
+                          })()}
+                  </div>
+                </div>
+
+                {experiment.latest_run && (
+                  <div className="pw-decision-section">
+                    <div className="pw-decision-title">最近实验批次</div>
+                    <ul className="pw-micro-list">
+                      {experiment.latest_run.cells.map((cell) => (
+                        <li
+                          key={cell.run_cell_id}
+                          className={`pw-micro-item ${
+                            cell.latest_attempt?.axis_a_is_ambiguous
+                              ? 'blocked'
+                              : cell.latest_attempt?.lifecycle_state === 'succeeded'
+                                ? 'done'
+                                : 'active'
+                          }`}
+                        >
+                          <span>
+                            {cell.cell_key}（
+                            {cell.latest_attempt
+                              ? `${cell.latest_attempt.attempt_sequence}/${cell.retry_ceiling} · ${cell.latest_attempt.axis_a_label}`
+                              : `0/${cell.retry_ceiling} · 未启动`}
+                            ）
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {writingDelivery && (
+                  <div className="pw-decision-callout">
+                    <strong>固定写作交付包：</strong>
+                    {writingDelivery.available
+                      ? `已锁定（${writingDelivery.rows.length} 行定值观测）`
+                      : '暂不可用'}
+                  </div>
+                )}
+              </>
             )}
             <div className="pw-action-row">
               <button

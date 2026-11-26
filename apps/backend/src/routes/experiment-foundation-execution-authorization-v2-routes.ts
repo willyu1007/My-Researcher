@@ -19,13 +19,74 @@ import type {
 
 const errorResponses = {
   400: experimentFoundationExecutionAuthorizationV2ErrorResponseSchema,
+  403: experimentFoundationExecutionAuthorizationV2ErrorResponseSchema,
   404: experimentFoundationExecutionAuthorizationV2ErrorResponseSchema,
   409: experimentFoundationExecutionAuthorizationV2ErrorResponseSchema,
   500: experimentFoundationExecutionAuthorizationV2ErrorResponseSchema,
 };
 
-export async function registerExperimentFoundationExecutionAuthorizationV2Routes(fastify: FastifyInstance, controller: ExperimentFoundationExecutionAuthorizationV2Controller): Promise<void> {
+const providerIdentityResponseSchema = {
+  oneOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['provider', 'verified', 'provider_namespace'],
+      properties: {
+        provider: { type: 'string', const: 'hf_jobs' },
+        verified: { type: 'boolean', const: true },
+        provider_namespace: { type: 'string', minLength: 1 },
+      },
+    },
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['provider', 'verified', 'reason_code'],
+      properties: {
+        provider: { type: 'string', const: 'hf_jobs' },
+        verified: { type: 'boolean', const: false },
+        reason_code: { type: 'string', const: 'EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE' },
+      },
+    },
+  ],
+} as const;
+
+export async function registerExperimentFoundationExecutionAuthorizationV2Routes(
+  fastify: FastifyInstance,
+  controller: ExperimentFoundationExecutionAuthorizationV2Controller,
+  options?: { assertPrivilegedRequest?: (request: FastifyRequest) => void },
+): Promise<void> {
   const base = '/experiment-foundation/v2/execution-authorizations';
+  fastify.get('/experiment-foundation/v2/provider-identity', {
+    schema: {
+      response: {
+        200: providerIdentityResponseSchema,
+        ...errorResponses,
+      },
+    },
+    preHandler: async (request, reply) => {
+      if (!options?.assertPrivilegedRequest) {
+        await reply.status(403).send({
+          error: {
+            code: 'FORBIDDEN',
+            message: 'Privileged desktop authentication is required to check HF provider identity.',
+          },
+        });
+        return;
+      }
+      try {
+        options.assertPrivilegedRequest(request);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Forbidden.';
+        await reply.status(403).send({
+          error: {
+            code: 'FORBIDDEN',
+            message,
+          },
+        });
+      }
+    },
+    errorHandler: handleRouteError,
+  }, controller.providerIdentity);
   fastify.post<{ Body: ExperimentFoundationExecutionAuthorizationV2IssueRequest }>(base, {
     schema: { body: experimentFoundationExecutionAuthorizationV2IssueRequestSchema, response: {
       200: experimentFoundationExecutionAuthorizationV2CommandResponseSchema,

@@ -57,6 +57,39 @@ export class ExperimentFoundationExecutionAuthorizationV2Service {
     return this.execute(() => this.repository.listByImplementationProject(implementationProjectId));
   }
 
+  /**
+   * Read-only live HF Jobs account identity verification (zero DB writes, zero token exposure).
+   * Must only be exposed behind the desktop pairing token guard so unauthenticated local requests
+   * or browser fallback clients never trigger credentialed external HF `whoami()` probes.
+   */
+  async checkProviderIdentity(): Promise<
+    | { provider: 'hf_jobs'; verified: true; provider_namespace: string }
+    | { provider: 'hf_jobs'; verified: false; reason_code: 'EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE' }
+  > {
+    try {
+      const identity = await this.options.identityResolver();
+      const namespace = typeof identity?.name === 'string' ? identity.name.trim() : '';
+      if (!namespace) {
+        return {
+          provider: 'hf_jobs',
+          verified: false,
+          reason_code: 'EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE',
+        };
+      }
+      return {
+        provider: 'hf_jobs',
+        verified: true,
+        provider_namespace: namespace,
+      };
+    } catch {
+      return {
+        provider: 'hf_jobs',
+        verified: false,
+        reason_code: 'EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE',
+      };
+    }
+  }
+
   private async execute<T>(operation: () => Promise<T>): Promise<T> {
     if (!this.options.enabled()) {
       throw new AppError(409, 'VERSION_CONFLICT', 'Experiment Foundation v2 execution authorization is disabled.', {

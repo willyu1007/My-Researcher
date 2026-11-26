@@ -463,6 +463,10 @@ export interface ExperimentFoundationExecutionV2Repository {
     attemptId: string,
   ): Promise<ExperimentFoundationCollectionAttemptV2Record[]>;
 
+  listAttemptProvisionalOutputs?(
+    attemptId: string,
+  ): Promise<ExperimentFoundationProvisionalOutputV2Record[]>;
+
   listRunPayloads(
     runId: string,
   ): Promise<ExperimentFoundationProviderPayloadV2Record[]>;

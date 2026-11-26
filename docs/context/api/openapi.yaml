@@ -1110,6 +1110,41 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /experiment-foundation/v2/provider-identity:
+    get:
+      operationId: checkExperimentFoundationProviderIdentityV2
+      summary: Verify live HF Jobs account namespace via privileged desktop channel (read-only).
+      description: Privileged desktop-only read-only endpoint requiring a valid x-desktop-privileged-token header.
+        Invokes the server HF identityResolver (whoami) without writing DB state or exposing token material.
+        Requests without a valid desktop pairing token return 403 before calling HF.
+      tags:
+      - experiment-foundation-execution-authorization-v2
+      responses:
+        '200':
+          description: Verified live HF Jobs account namespace or explicit unavailable indicator.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                - type: object
+                  additionalProperties: false
+                  required: [provider, verified, provider_namespace]
+                  properties:
+                    provider: {type: string, const: hf_jobs}
+                    verified: {type: boolean, const: true}
+                    provider_namespace: {type: string, minLength: 1}
+                - type: object
+                  additionalProperties: false
+                  required: [provider, verified, reason_code]
+                  properties:
+                    provider: {type: string, const: hf_jobs}
+                    verified: {type: boolean, const: false}
+                    reason_code: {type: string, const: EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE}
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /experiment-foundation/v2/execution-authorizations:
     post:
       operationId: issueExperimentFoundationExecutionAuthorizationV2
@@ -1333,6 +1368,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ExperimentFoundationWorkflowSimulationV2StartResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
+  /experiment-foundation/v2/runs/{run_id}/native-queue-review-preview:
+    post:
+      operationId: previewExperimentFoundationNativeQueueReviewV2
+      summary: Read-only two-stage preview of N7 native queue obligations and review hash.
+      description: |
+        Zero-write read-only helper on the real-provider intake owner. When mapping is omitted, returns the
+        frozen N7 deferred catalogue, target_ref, and known D1/D3 evidence refs. When mapping is provided,
+        validates due obligations and managed receipts and returns the exact reviewed_sources digest for
+        the researcher's fresh work_order_admission confirmation record.
+      tags: [experiment-foundation-execution-v2]
+      parameters:
+        - name: run_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [business_idempotency_key]
+              properties:
+                business_idempotency_key: { type: string, minLength: 1 }
+                mapping: { type: object, additionalProperties: true }
+      responses:
+        '200':
+          description: Catalogue discovery or verified confirmation digest preview.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
         '400':
           $ref: '#/components/responses/BadRequest'
         '404':

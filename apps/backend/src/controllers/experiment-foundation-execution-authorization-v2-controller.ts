@@ -8,7 +8,10 @@ import type { ExperimentFoundationExecutionAuthorizationV2Service } from '../ser
 
 export interface ExperimentFoundationExecutionAuthorizationV2Params { authorization_id: string }
 export interface ExperimentFoundationExecutionAuthorizationV2ProjectParams { implementation_project_id: string }
-type UseCase = Pick<ExperimentFoundationExecutionAuthorizationV2Service, 'issue' | 'revoke' | 'get' | 'listByImplementationProject'>;
+type UseCase = Pick<
+  ExperimentFoundationExecutionAuthorizationV2Service,
+  'issue' | 'revoke' | 'get' | 'listByImplementationProject' | 'checkProviderIdentity'
+>;
 
 export class ExperimentFoundationExecutionAuthorizationV2Controller {
   constructor(private readonly service: UseCase) {}
@@ -27,6 +30,9 @@ export class ExperimentFoundationExecutionAuthorizationV2Controller {
 
   list = async (request: FastifyRequest<{ Params: ExperimentFoundationExecutionAuthorizationV2ProjectParams }>, reply: FastifyReply) =>
     this.respond(request, reply, async () => reply.send(await this.service.listByImplementationProject(request.params.implementation_project_id)));
+
+  providerIdentity = async (request: FastifyRequest, reply: FastifyReply) =>
+    this.respond(request, reply, async () => reply.send(await this.service.checkProviderIdentity()));
 
   private async respond(request: FastifyRequest, reply: FastifyReply, operation: () => Promise<FastifyReply>) {
     try {

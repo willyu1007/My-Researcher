@@ -70,6 +70,12 @@ export class InMemoryExperimentFoundationExecutionAuthorizationV2Repository impl
       .map((authorization) => structuredClone(this.read(authorization)));
   }
 
+  async listReservationsByAuthorizationId(authorizationId: string) {
+    return [...this.reservations.values()]
+      .filter((reservation) => reservation.authorization_id === authorizationId)
+      .map((reservation) => structuredClone(reservation));
+  }
+
   async findByExecutionAttempt(attemptId: string) {
     const reservation = [...this.reservations.values()].find((item) => item.execution_attempt_id === attemptId);
     const authorization = reservation && this.authorizations.get(reservation.authorization_id);

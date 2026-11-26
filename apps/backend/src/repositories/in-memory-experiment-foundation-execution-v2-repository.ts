@@ -574,6 +574,19 @@ implements ExperimentFoundationExecutionV2Repository {
       .map(clone);
   }
 
+  async listAttemptProvisionalOutputs(attemptId: string) {
+    const collectionIds = new Set(
+      [...this.state.collections.values()]
+        .filter((collection) => collection.execution_attempt_id === attemptId)
+        .map((collection) => collection.id),
+    );
+    if (collectionIds.size === 0) return [];
+    return [...this.state.outputs.values()]
+      .filter((output) => collectionIds.has(output.collection_attempt_id))
+      .sort((left, right) => left.ordinal - right.ordinal || left.id.localeCompare(right.id))
+      .map(clone);
+  }
+
   async listRunPayloads(runId: string) {
     return [...this.state.payloads.values()]
       .filter((payload) => payload.run_id === runId)

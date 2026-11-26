@@ -142,6 +142,8 @@ const desktopApi = {
       'desktop:workspace-privileged-request',
       request,
     ) as Promise<GovernanceBridgeResponse>,
+  checkEfProviderIdentity: (): Promise<GovernanceBridgeResponse> =>
+    ipcRenderer.invoke('desktop:check-ef-provider-identity') as Promise<GovernanceBridgeResponse>,
   subscribeThreadEvents: (
     input: { workspaceId: string; threadId: string; afterSeq: number },
     onEvent: (event: ThreadStreamEventPayload) => void,

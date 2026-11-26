@@ -34,6 +34,7 @@ import {
   type RightPanelTab,
 } from './PaperWorkspaceRightPanel';
 import { InlineDecisionCards } from './InlineDecisionCards';
+import { ExperimentAndWritingCards } from './ExperimentAndWritingCards';
 import { QuickAddLiteratureModal } from './QuickAddLiteratureModal';
 import { WorkspaceLiteratureView } from './WorkspaceLiteratureView';
 import { LiteratureContentProcessingSettingsPanel } from '../literature/settings/LiteratureContentProcessingSettingsPanel';
@@ -1374,6 +1375,24 @@ export function PaperWorkspaceShell({
               ）
             </summary>
             <div className="pw-decision-sub">下一停顿点：{projection.next_stop_label}</div>
+            {projection.experiment && (
+              <div className="pw-decision-sub">
+                实验批次：
+                {projection.experiment.has_ambiguous_ef_attempt
+                  ? '存在远端未核验/歧义状态（需人工核查）'
+                  : projection.experiment.latest_run
+                    ? `共 ${projection.experiment.latest_run.cells.length} 单元 · 有效授权 ${projection.experiment.authorization_state.active_count} 条`
+                    : `尚未启动批次 · 有效授权 ${projection.experiment.authorization_state.active_count} 条`}
+              </div>
+            )}
+            {projection.writing_delivery && (
+              <div className="pw-decision-sub">
+                写作交付：
+                {projection.writing_delivery.available
+                  ? `已锁定不可变快照${projection.writing_delivery.comparison_verdict ? `（${projection.writing_delivery.comparison_verdict}）` : ''} · 确证资格：${projection.writing_delivery.n7_confirmation_qualification ?? '未确立'}`
+                  : (projection.writing_delivery.unavailable_reason ?? '暂不可用')}
+              </div>
+            )}
           </details>
         )}
 
@@ -1548,22 +1567,36 @@ export function PaperWorkspaceShell({
                   && projection.workspace_id === activeWorkspace.id
                   && snapshot.workspace.id === activeWorkspace.id
                   && snapshot.thread.id === selectedThreadId && (
-                    <InlineDecisionCards
-                      key={`${activeWorkspace.id}:${snapshot.thread.id}`}
-                      workspace={activeWorkspace}
-                      activeGate={projection.active_gate}
-                      pendingProposals={snapshot.pending_proposals}
-                      ambiguousCommands={snapshot.ambiguous_commands}
-                      onRefreshAll={async () => {
-                        await refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
-                        await refreshWorkspaceList();
-                      }}
-                      onTriggerLoopbackTurn={
-                        desktopWriteReady && !isRunning
-                          ? (promptText) => handleSendTurn(promptText)
-                          : undefined
-                      }
-                    />
+                    <>
+                      <InlineDecisionCards
+                        key={`${activeWorkspace.id}:${snapshot.thread.id}`}
+                        workspace={activeWorkspace}
+                        activeGate={projection.active_gate}
+                        pendingProposals={snapshot.pending_proposals}
+                        ambiguousCommands={snapshot.ambiguous_commands}
+                        onRefreshAll={async () => {
+                          await refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+                          await refreshWorkspaceList();
+                        }}
+                        onTriggerLoopbackTurn={
+                          desktopWriteReady && !isRunning
+                            ? (promptText) => handleSendTurn(promptText)
+                            : undefined
+                        }
+                      />
+                      <ExperimentAndWritingCards
+                        key={`exp:${activeWorkspace.id}:${snapshot.thread.id}`}
+                        workspace={activeWorkspace}
+                        projection={projection}
+                        activeGate={projection.active_gate}
+                        pendingProposals={snapshot.pending_proposals}
+                        onRefreshAll={async () => {
+                          await refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
+                          await refreshWorkspaceList();
+                        }}
+                        onOpenExperimentFoundation={() => onSwitchToLegacyShell('experiment_foundation')}
+                      />
+                    </>
                   )}
               </div>
             </div>

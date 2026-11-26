@@ -539,6 +539,19 @@ implements ExperimentFoundationExecutionV2Repository {
     return rows.map(mapCollection);
   }
 
+  async listAttemptProvisionalOutputs(attemptId: string) {
+    const collections = await this.prisma.experimentFoundationCollectionAttemptV2.findMany({
+      where: { executionAttemptId: attemptId },
+      select: { id: true },
+    });
+    if (collections.length === 0) return [];
+    const rows = await this.prisma.experimentFoundationProvisionalOutputV2.findMany({
+      where: { collectionAttemptId: { in: collections.map((c) => c.id) } },
+      orderBy: [{ ordinal: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map(mapOutput);
+  }
+
   async listRunPayloads(runId: string) {
     const rows = await this.prisma.experimentFoundationProviderPayloadV2.findMany({
       where: { runId },

@@ -600,4 +600,181 @@ describe('Paper Workspace Slice 3.1 — loopback, mixed-store, D12 status, 52-le
         ),
     );
   });
+
+  it('guards GET /experiment-foundation/v2/provider-identity with pairing token (0 whoami on 403), keeps projection pure local-DB, and supports Phase 4 5-state auth & Axis A/B', async () => {
+    const rootDir = await makeTempDir('t158-phase4-ef-');
+    let whoamiCalls = 0;
+    let identityMode: 'ok' | 'throw' = 'ok';
+    const app = buildApp({
+      backgroundWorkEnabled: false,
+      runtimeDir: path.join(rootDir, 'runtime'),
+      paperImplementationExperimentV2CutoverCommitted: () => true,
+      experimentFoundationV2ExecutionAuthorizationEnabled: () => true,
+      experimentFoundationV2HfJobsIdentityResolver: async () => {
+        whoamiCalls += 1;
+        if (identityMode === 'throw') {
+          throw new Error('HF_UNAVAILABLE');
+        }
+        return { name: 'lab-researcher-org' };
+      },
+    });
+    try {
+      const control = getBackendAppControl(app);
+      assert.ok(control);
+      const token = control.privilegedAuth.getToken();
+
+      // 1. Missing/invalid pairing token -> 403 BEFORE any HF whoami() probe
+      const unauthRes = await app.inject({
+        method: 'GET',
+        url: '/experiment-foundation/v2/provider-identity',
+      });
+      assert.equal(unauthRes.statusCode, 403, unauthRes.body);
+      assert.equal(whoamiCalls, 0);
+
+      const wrongTokenRes = await app.inject({
+        method: 'GET',
+        url: '/experiment-foundation/v2/provider-identity',
+        headers: { 'x-desktop-privileged-token': 'bad-token' },
+      });
+      assert.equal(wrongTokenRes.statusCode, 403, wrongTokenRes.body);
+      assert.equal(whoamiCalls, 0);
+
+      // 2. Valid pairing token -> verified provider_namespace without exposing token
+      const okRes = await app.inject({
+        method: 'GET',
+        url: '/experiment-foundation/v2/provider-identity',
+        headers: { 'x-desktop-privileged-token': token },
+      });
+      assert.equal(okRes.statusCode, 200, okRes.body);
+      assert.deepEqual(okRes.json(), {
+        provider: 'hf_jobs',
+        verified: true,
+        provider_namespace: 'lab-researcher-org',
+      });
+      assert.equal(whoamiCalls, 1);
+
+      // 3. Unavailable HF identity -> verified: false, deterministic reason_code
+      identityMode = 'throw';
+      const unavailRes = await app.inject({
+        method: 'GET',
+        url: '/experiment-foundation/v2/provider-identity',
+        headers: { 'x-desktop-privileged-token': token },
+      });
+      assert.equal(unavailRes.statusCode, 200, unavailRes.body);
+      assert.deepEqual(unavailRes.json(), {
+        provider: 'hf_jobs',
+        verified: false,
+        reason_code: 'EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE',
+      });
+      assert.equal(whoamiCalls, 2);
+
+      // 4. Read-only native queue review preview rejects unknown run without mutating DB
+      const previewMissingRes = await app.inject({
+        method: 'POST',
+        url: '/experiment-foundation/v2/runs/run_missing/native-queue-review-preview',
+        payload: { business_idempotency_key: 'preview_key_1' },
+      });
+      assert.equal(previewMissingRes.statusCode, 409, previewMissingRes.body);
+      assert.equal(whoamiCalls, 2);
+
+      // 5. Paper Workspace projection never calls HF whoami() and classifies 5-state auth + Axis A/B
+      const { InMemoryExperimentFoundationExecutionAuthorizationV2Repository } = await import(
+        '../repositories/in-memory-experiment-foundation-execution-authorization-v2-repository.js'
+      );
+      const { buildExperimentAndWritingProjection } = await import(
+        '../services/paper-workspace-experiment-projection.js'
+      );
+      const authRepo = new InMemoryExperimentFoundationExecutionAuthorizationV2Repository();
+      const nowIso = new Date().toISOString();
+      const futureIso = new Date(Date.now() + 3600_000).toISOString();
+      const pastIso = new Date(Date.now() - 3600_000).toISOString();
+
+      // State 1: none
+      const noneProj = await buildExperimentAndWritingProjection(
+        { efAuthRepo: authRepo },
+        'impl_p4_test',
+        [],
+      );
+      assert.equal(noneProj.experiment?.identity_verification_state, 'not_checked_in_projection');
+      assert.equal(noneProj.experiment?.authorization_state.flow_state, 'none');
+
+      // State 2: single_usable_pending_identity
+      const issued1 = await authRepo.issue(
+        {
+          business_idempotency_key: 'auth_p4_1',
+          implementation_project_id: 'impl_p4_test',
+          provider_namespace: 'lab-researcher-org',
+          spend_ceiling_micro_usd: 5_000_000,
+          allowed_flavors: ['l4x1'],
+          max_concurrency: 2,
+          max_timeout_seconds: 3600,
+          expires_at: futureIso,
+        },
+        nowIso,
+        async () => {},
+      );
+      const usableProj = await buildExperimentAndWritingProjection(
+        { efAuthRepo: authRepo },
+        'impl_p4_test',
+        [],
+      );
+      assert.equal(usableProj.experiment?.authorization_state.flow_state, 'single_usable_pending_identity');
+      assert.equal(usableProj.experiment?.authorization_state.active_authorizations[0]?.settled_micro_usd, 0);
+      assert.equal(usableProj.experiment?.authorization_state.active_authorizations[0]?.active_reserved_micro_usd, 0);
+
+      // State 3: revoke valid auth and issue an expired auth -> single_invalid_replace
+      await authRepo.revoke(
+        issued1.authorization.authorization_id,
+        { business_idempotency_key: 'revoke_p4_1', reason: 'test replace state' },
+        nowIso,
+      );
+      const earlierIso = new Date(Date.now() - 7200_000).toISOString();
+      const issued2 = await authRepo.issue(
+        {
+          business_idempotency_key: 'auth_p4_2',
+          implementation_project_id: 'impl_p4_test',
+          provider_namespace: 'lab-researcher-org',
+          spend_ceiling_micro_usd: 2_000_000,
+          allowed_flavors: ['l4x1'],
+          max_concurrency: 1,
+          max_timeout_seconds: 1800,
+          expires_at: pastIso,
+        },
+        earlierIso,
+        async () => {},
+      );
+      const replaceProj = await buildExperimentAndWritingProjection(
+        { efAuthRepo: authRepo },
+        'impl_p4_test',
+        [],
+      );
+      assert.equal(replaceProj.experiment?.authorization_state.flow_state, 'single_invalid_replace');
+      assert.ok(
+        replaceProj.experiment?.authorization_state.active_authorizations[0]?.static_issues.includes(
+          'AUTHORIZATION_EXPIRED',
+        ),
+      );
+
+      // State 4: legacy/ambiguous multi-active authorizations -> ambiguous_multiple
+      const ambigProj = await buildExperimentAndWritingProjection(
+        {
+          efAuthRepo: {
+            listByImplementationProject: async () => [
+              { authorization: issued1.authorization, usage: issued1.usage },
+              { authorization: issued2.authorization, usage: issued2.usage },
+            ],
+            findByExecutionAttempt: async () => null,
+            listReservationsByAuthorizationId: async () => [],
+          },
+        },
+        'impl_p4_test',
+        [],
+      );
+      assert.equal(ambigProj.experiment?.authorization_state.flow_state, 'ambiguous_multiple');
+      assert.equal(ambigProj.experiment?.authorization_state.active_count, 2);
+      assert.equal(whoamiCalls, 2);
+    } finally {
+      await app.close();
+    }
+  });
 });

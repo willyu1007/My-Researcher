@@ -2469,7 +2469,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     piClosureV2Repo: paperImplementationValidationCycleClosureV2Repository,
     efAuthRepo: experimentFoundationExecutionAuthorizationV2Repository,
     efExecutionV2Repo: experimentFoundationExecutionV2Repository,
+    efScientificValidationRepo: experimentFoundationScientificValidationV2Repository,
+    efRealProviderIntakeService: experimentFoundationRealProviderIntakeV2Service,
     piExperimentLineageV2Repo: paperImplementationExperimentLineageV2Repository,
+    piExperimentSpineV2Repo: paperImplementationExperimentSpineV2Repository,
+    experimentPreparationRepo: experimentPreparationRepository ?? undefined,
   });
   const privilegedAuth =
     options.privilegedAuthManager
@@ -3899,6 +3903,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     await registerExperimentFoundationExecutionAuthorizationV2Routes(
       instance,
       experimentFoundationExecutionAuthorizationV2Controller,
+      { assertPrivilegedRequest: (request) => privilegedAuth.assertPrivilegedRequest(request) },
     );
     await registerTopicSelectionV1aRoutes(instance, topicSelectionV1aController, topicSelectionResourceSamplingController);
     await registerTopicSelectionV1bRoutes(instance, topicSelectionV1bController);

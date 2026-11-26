@@ -12,6 +12,13 @@ import {
 } from '../services/experiment-foundation-real-provider-intake-v2-service.js';
 
 interface ExperimentFoundationRealProviderV2UseCase {
+  previewNativeQueueReview(
+    runId: string,
+    request: {
+      business_idempotency_key: string;
+      mapping?: NonNullable<StartRealProviderExecutionV2Request['n7_deferred_review']>['mapping'];
+    },
+  ): Promise<Record<string, unknown>>;
   startForApi(
     runId: string,
     request: StartRealProviderExecutionV2Request,
@@ -27,6 +34,24 @@ type AttemptParams = { attempt_id: string };
 
 export class ExperimentFoundationRealProviderV2Controller {
   constructor(private readonly service: ExperimentFoundationRealProviderV2UseCase) {}
+
+  previewNativeQueueReview = async (
+    request: FastifyRequest<{
+      Params: RunParams;
+      Body: {
+        business_idempotency_key: string;
+        mapping?: NonNullable<StartRealProviderExecutionV2Request['n7_deferred_review']>['mapping'];
+      };
+    }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      const result = await this.service.previewNativeQueueReview(request.params.run_id, request.body);
+      return reply.status(200).send(result);
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
 
   start = async (
     request: FastifyRequest<{

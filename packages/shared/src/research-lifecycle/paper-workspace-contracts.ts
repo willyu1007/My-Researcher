@@ -337,6 +337,138 @@ export interface PaperWorkspaceActiveGateSummary {
   summary: string;
 }
 
+export interface PaperWorkspaceExperimentAuthorizationItem {
+  authorization_id: string;
+  provider: 'hf_jobs';
+  provider_namespace: string;
+  spend_ceiling_micro_usd: number;
+  committed_micro_usd: number;
+  remaining_micro_usd: number;
+  active_reservation_count: number;
+  settled_micro_usd: number | null;
+  active_reserved_micro_usd: number | null;
+  allowed_flavors: string[];
+  max_concurrency: number;
+  max_timeout_seconds: number;
+  expires_at: string;
+  expired: boolean;
+  static_issues: string[];
+}
+
+export type PaperWorkspaceAuthorizationFlowState =
+  | 'none'
+  | 'single_usable_pending_identity'
+  | 'single_wait_in_flight'
+  | 'single_invalid_replace'
+  | 'ambiguous_multiple';
+
+export interface PaperWorkspaceExperimentCellAttemptProjection {
+  attempt_id: string;
+  attempt_sequence: number;
+  execution_mode: 'real_provider' | 'simulation';
+  provenance: string;
+  lifecycle_state: string;
+  external_job_ref: string | null;
+  terminal_reason_code: string | null;
+  axis_a_status: string;
+  axis_a_label: string;
+  axis_a_is_ambiguous: boolean;
+  queued_cancel_pending: boolean;
+  axis_b_status: string | null;
+  axis_b_label: string | null;
+  can_retry_real_provider: boolean;
+}
+
+export interface PaperWorkspaceExperimentCellProjection {
+  run_cell_id: string;
+  cell_key: string;
+  execution_flavor: string | null;
+  timeout_seconds: number | null;
+  retry_ceiling: number;
+  latest_attempt: PaperWorkspaceExperimentCellAttemptProjection | null;
+}
+
+export interface PaperWorkspaceExperimentProjection {
+  implementation_project_id: string | null;
+  active_validation_cycle_id: string | null;
+  active_branch_id: string | null;
+  active_branch_key: string | null;
+  current_admitted_revision_id: string | null;
+  identity_verification_state: 'not_checked_in_projection';
+  template_id: string | null;
+  template_supported: boolean;
+  required_flavor: string | null;
+  required_timeout_seconds: number | null;
+  runnable_cell_count: number;
+  has_non_real_provider_attempt: boolean;
+  has_historical_authorization_provenance: boolean;
+  latest_preparation: {
+    preparation_id: string;
+    branch_key: string;
+    template_id: string;
+    execution_intent: 'prepare_only' | 'run_when_ready';
+    preview_hash: string;
+    source_hash: string;
+    confirmation_record_id: string;
+    completed_branch_id: string | null;
+    completed_revision_id: string | null;
+    last_error_code: string | null;
+    accepted_at: string;
+  } | null;
+  authorization_state: {
+    flow_state: PaperWorkspaceAuthorizationFlowState;
+    active_count: number;
+    active_authorizations: PaperWorkspaceExperimentAuthorizationItem[];
+  };
+  latest_run: {
+    run_id: string;
+    run_manifest_hash: string;
+    start_readiness: {
+      available: boolean;
+      reason_code: string | null;
+    };
+    cells: PaperWorkspaceExperimentCellProjection[];
+  } | null;
+  has_ambiguous_ef_attempt: boolean;
+}
+
+export interface PaperWorkspaceWritingDeliveryRowSummary {
+  row_key: string;
+  value: number;
+  unit: string;
+  display_value: string;
+  display_unit: string;
+  observation_count: number;
+}
+
+export interface PaperWorkspaceWritingDeliverySummary {
+  implementation_project_id: string | null;
+  writing_entry_packet_id: string | null;
+  dossier_id: string | null;
+  available: boolean;
+  unavailable_reason: string | null;
+  delivery_hash: string | null;
+  n7_confirmation_qualification: string | null;
+  comparison_verdict: string | null;
+  threshold_ppm: number | null;
+  rows: PaperWorkspaceWritingDeliveryRowSummary[];
+  limitations: string[];
+  json_endpoint: string | null;
+  csv_endpoint: string | null;
+}
+
+export type EfProviderIdentityResponse =
+  | {
+      provider: 'hf_jobs';
+      verified: true;
+      provider_namespace: string;
+    }
+  | {
+      provider: 'hf_jobs';
+      verified: false;
+      reason_code: 'EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE';
+    };
+
 export interface PaperWorkspaceProjection {
   workspace_id: string;
   lineage_kind: PaperWorkspaceLineageKind;
@@ -355,6 +487,8 @@ export interface PaperWorkspaceProjection {
   total_leaf_count: number;
   completed_leaf_count: number;
   phases: PaperWorkspacePhaseProjection[];
+  experiment?: PaperWorkspaceExperimentProjection | null;
+  writing_delivery?: PaperWorkspaceWritingDeliverySummary | null;
 }
 
 export interface PaperWorkspaceListItem {

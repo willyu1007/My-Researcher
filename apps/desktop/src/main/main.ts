@@ -549,6 +549,13 @@ function createWindow(): BrowserWindow {
 
 function normalizeGovernancePath(input: string): string {
   const cleanPath = String(input ?? '').split('?')[0];
+  if (
+    cleanPath === '/experiment-foundation/v2/provider-identity'
+    || cleanPath === '/paper-workspaces/literature-intake/parse-import-file'
+    || privilegedWorkspacePathPatterns.some((pattern) => pattern.test(cleanPath))
+  ) {
+    throw new Error(`Privileged path "${cleanPath}" is excluded from generic desktop:governance-request.`);
+  }
   const isAllowedPrefix = allowedGovernancePathPrefixes.some((prefix) =>
     cleanPath.startsWith(prefix),
   );
@@ -1110,6 +1117,45 @@ ipcMain.handle(
         ok: false,
         status: 500,
         payload: { error: { code: 'DESKTOP_PROXY_ERROR', message } },
+      };
+    }
+  },
+);
+
+ipcMain.handle(
+  'desktop:check-ef-provider-identity',
+  async (event): Promise<GovernanceBridgeResponse> => {
+    assertTrustedSenderOrigin(event);
+    const token = await readPairingToken();
+    if (!token) {
+      return {
+        ok: false,
+        status: 403,
+        payload: {
+          error: {
+            code: 'INVALID_DESKTOP_PAIRING_TOKEN',
+            message: 'Desktop pairing token file is missing; refusing EF provider identity check.',
+          },
+        },
+      };
+    }
+    try {
+      const res = await loopbackHttpRequest({
+        method: 'GET',
+        reqPath: '/experiment-foundation/v2/provider-identity',
+        privilegedToken: token,
+      });
+      return parseJsonBridgeResponse(res);
+    } catch (error) {
+      return {
+        ok: false,
+        status: 500,
+        payload: {
+          error: {
+            code: 'DESKTOP_PROXY_ERROR',
+            message: error instanceof Error ? error.message : String(error),
+          },
+        },
       };
     }
   },
