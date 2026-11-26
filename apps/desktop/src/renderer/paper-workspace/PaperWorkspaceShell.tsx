@@ -711,6 +711,31 @@ export function PaperWorkspaceShell({
           setSelectedWorkspaceId(wsId);
           setSelectedThreadId(thId);
           setActiveSurface('chat');
+          // R19-P3-1: Persist the user's selected conversation on the workspace so switching
+          // papers or reopening the desktop app restores where they left off.
+          const currentWs = workspaces.find((entry) => entry.workspace.id === wsId)?.workspace;
+          if (thId && currentWs && currentWs.last_active_thread_id !== thId) {
+            setWorkspaces((prev) =>
+              prev.map((entry) =>
+                entry.workspace.id === wsId
+                  ? {
+                      ...entry,
+                      workspace: {
+                        ...entry.workspace,
+                        last_active_thread_id: thId,
+                      },
+                    }
+                  : entry,
+              ),
+            );
+            if (desktopWriteReady) {
+              void paperWorkspaceApi
+                .updateWorkspace(wsId, { last_active_thread_id: thId })
+                .catch(() => {
+                  // Non-fatal persistence failure; active selection stays in renderer state.
+                });
+            }
+          }
         }}
         onCreateThread={async (wsId) => {
           try {

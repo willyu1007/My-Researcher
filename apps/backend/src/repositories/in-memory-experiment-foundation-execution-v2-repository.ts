@@ -512,6 +512,17 @@ implements ExperimentFoundationExecutionV2Repository {
       .map(clone);
   }
 
+  async hasImplementationProjectAttempts(implementationProjectId: string) {
+    return (
+      [...this.state.attempts.values()].some(
+        (attempt) => attempt.implementation_project_id === implementationProjectId,
+      )
+      || this.activeRealAttemptRefs.some(
+        (attempt) => attempt.implementation_project_id === implementationProjectId,
+      )
+    );
+  }
+
   async listCycleActiveRealAttemptRefs(
     input: ExperimentFoundationCycleActiveRealAttemptFenceInputV2,
   ) {

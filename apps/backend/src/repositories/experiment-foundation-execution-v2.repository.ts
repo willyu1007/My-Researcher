@@ -443,6 +443,10 @@ export interface ExperimentFoundationExecutionV2Repository {
     runId: string,
   ): Promise<ExperimentFoundationExecutionAttemptV2Record[]>;
 
+  hasImplementationProjectAttempts(
+    implementationProjectId: string,
+  ): Promise<boolean>;
+
   listCycleActiveRealAttemptRefs(
     input: ExperimentFoundationCycleActiveRealAttemptFenceInputV2,
   ): Promise<ExperimentFoundationCycleActiveRealAttemptRefV2[]>;

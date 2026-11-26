@@ -840,11 +840,28 @@ test('R10-P1-2, R17-P1-1 & R18-P1-3: Evidence Board handoff reuses a replacement
         updatedAt: NOW,
       });
       const paragraphs = await litRepo.listFulltextParagraphsByDocumentId(preprocessed.documentId);
+      const sections = await litRepo.listFulltextSectionsByDocumentId(preprocessed.documentId);
       assert.ok(paragraphs.length > 0);
+      const art = await litRepo.findPipelineArtifact(
+        'literature_record_t141',
+        'FULLTEXT_PREPROCESSED',
+        'PREPROCESSED_TEXT',
+      );
+      assert.ok(art);
+      const chunkArt = await artifactRuntime.ensureChunked('literature_record_t141', art);
+      const sectionChunks = (Array.isArray(chunkArt.payload.chunks) ? chunkArt.payload.chunks : []) as Array<{
+        chunk_type?: string;
+        text?: string;
+        content_checksum?: string;
+        metadata?: { section_id?: string };
+      }>;
+      const firstSectionChunk = sectionChunks.find((chunk) => chunk.chunk_type === 'fulltext_section') ?? null;
       return {
         fileChecksum,
         documentId: preprocessed.documentId,
         paragraphId: paragraphs[0]!.paragraphId,
+        sectionId: sections[0]?.sectionId ?? null,
+        sectionChunkHash: firstSectionChunk?.text ? sha256Text(firstSectionChunk.text) : null,
       };
     };
 
@@ -899,6 +916,8 @@ test('R10-P1-2, R17-P1-1 & R18-P1-3: Evidence Board handoff reuses a replacement
     const origUnits = await pinnedHarnessReal.evidenceMapRepository.listEvidenceUnitsByEvidenceMapId(
       'evidence_map_t141',
     );
+    origUnits[0]!.locator.locator_type = 'paragraph';
+    origUnits[0]!.locator.section_ref = null;
     origUnits[0]!.locator.document_ref = ref('fulltext_document', seededAgain.documentId, seededAgain.fileChecksum);
     origUnits[0]!.locator.paragraph_ref = ref('fulltext_paragraph', seededAgain.paragraphId);
 
@@ -919,6 +938,47 @@ test('R10-P1-2, R17-P1-1 & R18-P1-3: Evidence Board handoff reuses a replacement
     const res = await pinnedHarnessReal.service.continue({ implementation_project_id: PROJECT_ID });
     assert.equal(res.status, 'created');
     assert.equal(res.semantic_stage, 'evidence_board_ready');
+
+    // 2b. R19-P2-6: Multi-paragraph fulltext section chunk pinned by Evidence Convergence
+    //     (locator_type: 'section', section_ref, quote_hash = sha256(assembled section chunk))
+    //     MUST verify cleanly against the assembled section text!
+    const multiPara1 = 'First paragraph establishing baseline evidence for bounded convergence.';
+    const multiPara2 = 'Second paragraph confirming multi-paragraph section assembly holds under handoff.';
+    const sectionSeedHarness = await makeHarness('passed');
+    const sectionSeed = await seedRealPreprocessedSource(
+      sectionSeedHarness.literatureRepository,
+      'bounded-section-v1.txt',
+      `# Results\n\n${multiPara1}\n\n${multiPara2}\n`,
+      { stripPayloadSourceChecksum: true },
+    );
+    assert.ok(sectionSeed.sectionId, 'expected persisted fulltext section');
+    assert.ok(sectionSeed.sectionChunkHash, 'expected real fulltext_section chunk hash');
+    const secUnits = await sectionSeedHarness.evidenceMapRepository.listEvidenceUnitsByEvidenceMapId(
+      'evidence_map_t141',
+    );
+    secUnits[0]!.source_statement = multiPara2;
+    secUnits[0]!.locator = {
+      ...secUnits[0]!.locator,
+      locator_type: 'section',
+      locator_ref: ref('fulltext_section', sectionSeed.sectionId!),
+      content_ref: ref('fulltext_section', sectionSeed.sectionId!),
+      document_ref: ref('fulltext_document', sectionSeed.documentId, sectionSeed.fileChecksum),
+      section_ref: ref('fulltext_section', sectionSeed.sectionId!),
+      paragraph_ref: null,
+      anchor_ref: null,
+      source_ref: ref('literature_source', 'literature_source_t141', sectionSeed.fileChecksum),
+      quote_hash: sectionSeed.sectionChunkHash!,
+    };
+    const replacementSec = evidenceMap();
+    replacementSec.evidence_map.evidence_map_id = 'evidence_map_t141_v2';
+    replacementSec.evidence_map.evidence_map_version = 'v2';
+    replacementSec.evidence_units[0]!.evidence_unit_id = 'evidence_unit_t141_v2';
+    replacementSec.evidence_units[0]!.evidence_map_id = 'evidence_map_t141_v2';
+    replacementSec.evidence_units[0]!.evidence_map_version = 'v2';
+    await sectionSeedHarness.evidenceMapRepository.createEvidenceMapWithRecords(replacementSec);
+    const secRes = await sectionSeedHarness.service.continue({ implementation_project_id: PROJECT_ID });
+    assert.equal(secRes.status, 'created');
+    assert.equal(secRes.semantic_stage, 'evidence_board_ready');
 
     // 3. Pinned unit whose underlying fulltext was later replaced MUST fail closed (R17-P1-1)
     const driftedHarness = await makeHarness('passed', {

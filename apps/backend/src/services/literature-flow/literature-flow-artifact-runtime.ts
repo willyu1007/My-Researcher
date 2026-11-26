@@ -1162,15 +1162,6 @@ export class LiteratureFlowArtifactRuntime {
       ? input.embeddedArtifact.payload.profile_id
       : null;
     const dimension = vectors[0]?.vector.length ?? 0;
-    const existingMatchingVersion = await this.findExistingEmbeddingVersionForArtifacts({
-      literatureId: input.literatureId,
-      provider,
-      model,
-      profileId,
-      dimension,
-      chunkArtifactChecksum: input.chunkArtifact.checksum,
-      embeddingArtifactChecksum: input.embeddedArtifact.checksum,
-    });
     // R18-P1-2: Carry the exact processed PDF generation strictly from chunkArtifact (NEVER
     // reading the live authoritative asset to retroactively attribute stale vectors to a newer PDF)
     // and verify it under the per-literature registration lock before persisting!
@@ -1187,6 +1178,20 @@ export class LiteratureFlowArtifactRuntime {
       }
     }
 
+    // R19-P2-3: Include processedSourceGen in existing-version lookup so reattaching unchanged
+    // full text (new registrationSeq, identical chunk/vector checksums) creates a fresh version
+    // bound to the new registration generation instead of colliding with the older version.
+    const existingMatchingVersion = await this.findExistingEmbeddingVersionForArtifacts({
+      literatureId: input.literatureId,
+      provider,
+      model,
+      profileId,
+      dimension,
+      chunkArtifactChecksum: input.chunkArtifact.checksum,
+      embeddingArtifactChecksum: input.embeddedArtifact.checksum,
+      processedSourceGen,
+    });
+
     const lineageJson: Record<string, unknown> = {
       lineage_verified: true,
       source_asset_id: processedSourceGen?.assetId ?? null,
@@ -1199,14 +1204,6 @@ export class LiteratureFlowArtifactRuntime {
 
     if (existingMatchingVersion) {
       if (processedSourceGen) {
-        const versionLineage = this.readRecord(existingMatchingVersion.lineageJson) ?? {};
-        const matchesLineage =
-          versionLineage.source_asset_id === processedSourceGen.assetId
-          && (versionLineage.source_registration_seq ?? null) === processedSourceGen.registrationSeq
-          && versionLineage.source_asset_checksum === processedSourceGen.checksum;
-        if (!matchesLineage) {
-          throw new Error('STALE_CONTENT_ASSET_GENERATION');
-        }
         const live = await this.selectAuthoritativeRawFulltextAsset(input.literatureId);
         if (
           !live.ok
@@ -1279,6 +1276,40 @@ export class LiteratureFlowArtifactRuntime {
     return version;
   }
 
+  matchesSourceGenerationLineage(
+    lineageJson: Record<string, unknown> | null | undefined,
+    processedSourceGen: {
+      assetId: string;
+      registrationSeq: string | null;
+      checksum: string;
+    } | null,
+  ): boolean {
+    const lineage = this.readRecord(lineageJson);
+    if (!lineage) {
+      return false;
+    }
+    const lineageAssetId =
+      typeof lineage.source_asset_id === 'string' && lineage.source_asset_id.trim().length > 0
+        ? lineage.source_asset_id.trim()
+        : null;
+    const lineageSeq =
+      typeof lineage.source_registration_seq === 'string' && lineage.source_registration_seq.trim().length > 0
+        ? lineage.source_registration_seq.trim()
+        : null;
+    const lineageChecksum =
+      typeof lineage.source_asset_checksum === 'string' && lineage.source_asset_checksum.trim().length > 0
+        ? lineage.source_asset_checksum.trim()
+        : null;
+    if (!processedSourceGen) {
+      return lineageAssetId === null && lineageSeq === null && lineageChecksum === null;
+    }
+    return (
+      lineageAssetId === processedSourceGen.assetId
+      && lineageSeq === processedSourceGen.registrationSeq
+      && lineageChecksum === processedSourceGen.checksum
+    );
+  }
+
   private async findExistingEmbeddingVersionForArtifacts(input: {
     literatureId: string;
     provider: string;
@@ -1287,6 +1318,11 @@ export class LiteratureFlowArtifactRuntime {
     dimension: number;
     chunkArtifactChecksum: string | null;
     embeddingArtifactChecksum: string | null;
+    processedSourceGen: {
+      assetId: string;
+      registrationSeq: string | null;
+      checksum: string;
+    } | null;
   }): Promise<LiteratureEmbeddingVersionRecord | null> {
     const versions = await this.repository.listEmbeddingVersionsByLiteratureIds([input.literatureId]);
     return versions
@@ -1294,6 +1330,9 @@ export class LiteratureFlowArtifactRuntime {
         ['READY', 'INDEXED'].includes(version.status)
         // R17-P1-2: Never reuse a pre-migration legacy embedding version lacking immutable lineage.
         && Boolean(version.lineageJson)
+        // R19-P2-3: Require exact processed source generation match so a reattached PDF with
+        // unchanged text creates a fresh version for the new registrationSeq.
+        && this.matchesSourceGenerationLineage(version.lineageJson, input.processedSourceGen)
         && version.provider === input.provider
         && version.model === input.model
         && version.profileId === input.profileId
@@ -1315,12 +1354,16 @@ export class LiteratureFlowArtifactRuntime {
       throw new AppError(404, 'NOT_FOUND', `Literature ${input.literatureId} not found.`);
     }
 
+    const processedSourceGen =
+      (await this.extractProcessedSourceGeneration(input.literatureId, input.chunkArtifact))
+      ?? (await this.extractProcessedSourceGeneration(input.literatureId, input.embeddedArtifact));
+
     const versions = await this.repository.listEmbeddingVersionsByLiteratureIds([input.literatureId]);
     const matchesCurrentArtifacts = (item: LiteratureEmbeddingVersionRecord) =>
-      // R17-P1-2: Require verified immutable publication lineage before activation so pre-migration
-      // legacy embedding versions cannot be reactivated by an INDEXED-only rebuild even after a
-      // metadata edit overwrites stage.detail.reason_code.
+      // R17-P1-2 & R19-P2-3: Require verified immutable publication lineage matching BOTH
+      // artifact checksums AND the current processed PDF generation before activation.
       Boolean(item.lineageJson)
+      && this.matchesSourceGenerationLineage(item.lineageJson, processedSourceGen)
       && item.chunkArtifactChecksum === input.chunkArtifact.checksum
       && item.embeddingArtifactChecksum === input.embeddedArtifact.checksum;
     const readyVersion = versions

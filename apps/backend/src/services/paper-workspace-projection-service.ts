@@ -44,7 +44,9 @@ import type { PaperImplementationMotiveRepository } from '../repositories/paper-
 import type { PaperImplementationValidationRepository } from '../repositories/paper-implementation-validation.repository.js';
 import type { PaperImplementationWorkOrderRepository } from '../repositories/paper-implementation-workorder.repository.js';
 import type { PaperImplementationResultClaimDossierRepository } from '../repositories/paper-implementation-result-claim-dossier.repository.js';
+import type { PaperImplementationExperimentLineageV2Repository } from '../repositories/paper-implementation-experiment-lineage-v2.repository.js';
 import type { ExperimentFoundationExecutionAuthorizationV2Repository } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
+import type { ExperimentFoundationExecutionV2Repository } from '../repositories/experiment-foundation-execution-v2.repository.js';
 
 export interface TitleCardReader {
   getTitleCard(titleCardId: string): Promise<TitleCardDTO>;
@@ -78,6 +80,8 @@ export interface PaperWorkspaceProjectionDeps {
   piWorkorderRepo?: PaperImplementationWorkOrderRepository;
   piDossierRepo?: PaperImplementationResultClaimDossierRepository;
   efAuthRepo?: ExperimentFoundationExecutionAuthorizationV2Repository;
+  efExecutionV2Repo?: Pick<ExperimentFoundationExecutionV2Repository, 'hasImplementationProjectAttempts'>;
+  piExperimentLineageV2Repo?: Pick<PaperImplementationExperimentLineageV2Repository, 'listProjectValidationCycles'>;
 }
 
 export class PaperWorkspaceProjectionService {
@@ -202,6 +206,42 @@ export class PaperWorkspaceProjectionService {
         try {
           const workOrders = await this.deps.piWorkorderRepo.listWorkOrders(implId);
           if (workOrders.length > 0) {
+            blocked.add('HAS_EXPERIMENT_RUNS');
+          }
+        } catch {
+          blocked.add('DELETE_ELIGIBILITY_UNVERIFIED');
+        }
+      } else {
+        blocked.add('DELETE_ELIGIBILITY_UNVERIFIED');
+      }
+
+      // R19-P1-1: Block permanent deletion whenever v2 experiment execution attempts (including
+      // workflow simulation attempts that never create legacy work orders or EF authorizations)
+      // or v2 experiment lineage runs/branches exist on the implementation project.
+      if (this.deps.efExecutionV2Repo) {
+        try {
+          const hasV2Attempts = await this.deps.efExecutionV2Repo.hasImplementationProjectAttempts(implId);
+          if (hasV2Attempts) {
+            blocked.add('HAS_EXPERIMENT_RUNS');
+          }
+        } catch {
+          blocked.add('DELETE_ELIGIBILITY_UNVERIFIED');
+        }
+      } else {
+        blocked.add('DELETE_ELIGIBILITY_UNVERIFIED');
+      }
+
+      if (this.deps.piExperimentLineageV2Repo) {
+        try {
+          const projectCycles = await this.deps.piExperimentLineageV2Repo.listProjectValidationCycles(implId);
+          if (
+            projectCycles?.cycles.some(
+              (cycle) =>
+                cycle.total_run_count > 0
+                || cycle.active_real_attempt_count > 0
+                || cycle.branch_count > 0,
+            )
+          ) {
             blocked.add('HAS_EXPERIMENT_RUNS');
           }
         } catch {

@@ -667,29 +667,93 @@ export class PaperImplementationEvidenceBoardHandoffService {
       }
     }
 
-    if (unit.locator.paragraph_ref?.ref_id || pinnedQuoteHash) {
-      const paragraphs = await literatureRepo.listFulltextParagraphsByDocumentId(effectiveDocumentId);
-      const targetParagraph = unit.locator.paragraph_ref?.ref_id
-        ? paragraphs.find(
-            (p) =>
-              p.id === unit.locator.paragraph_ref!.ref_id
-              || p.paragraphId === unit.locator.paragraph_ref!.ref_id,
-          )
+    const isSectionPrimary =
+      unit.locator.locator_type === 'section'
+      || (Boolean(unit.locator.section_ref?.ref_id) && !unit.locator.paragraph_ref?.ref_id);
+    const sectionRefId = isSectionPrimary
+      ? (unit.locator.section_ref?.ref_id ?? unit.locator.locator_ref?.ref_id ?? null)
+      : null;
+    const paragraphRefId = !isSectionPrimary
+      ? (unit.locator.paragraph_ref?.ref_id
+          ?? (unit.locator.locator_type === 'paragraph' ? unit.locator.locator_ref?.ref_id ?? null : null))
+      : null;
+
+    if (sectionRefId || paragraphRefId || pinnedQuoteHash) {
+      const [sections, paragraphs] = await Promise.all([
+        literatureRepo.listFulltextSectionsByDocumentId(effectiveDocumentId),
+        literatureRepo.listFulltextParagraphsByDocumentId(effectiveDocumentId),
+      ]);
+      const sortedParagraphs = [...paragraphs].sort((left, right) => left.orderIndex - right.orderIndex);
+      const targetSection = sectionRefId
+        ? sections.find((s) => s.id === sectionRefId || s.sectionId === sectionRefId) ?? null
         : null;
-      if (unit.locator.paragraph_ref?.ref_id && !targetParagraph) {
+      if (sectionRefId && !targetSection) {
         return false;
       }
+      const targetParagraph = paragraphRefId
+        ? sortedParagraphs.find((p) => p.id === paragraphRefId || p.paragraphId === paragraphRefId) ?? null
+        : null;
+      if (paragraphRefId && !targetParagraph) {
+        return false;
+      }
+
       if (pinnedQuoteHash) {
         const statementTrimmed = unit.source_statement.trim();
+        const statementNormalized = statementTrimmed.replace(/\s+/g, ' ').trim();
         const statementHash = sha256Text(statementTrimmed);
-        const candidates = targetParagraph ? [targetParagraph] : paragraphs;
-        const quoteVerified = candidates.some((p) => {
-          const textTrimmed = p.text.trim();
+        const normalizedStatementHash = sha256Text(statementNormalized);
+
+        const matchesChunkText = (rawText: string, sliceTo4000 = false): boolean => {
+          const trimmed = rawText.trim();
+          const sliced = sliceTo4000 ? trimmed.slice(0, 4000) : trimmed;
+          const normalized = sliced.replace(/\s+/g, ' ').trim();
+          const fullNormalized = trimmed.replace(/\s+/g, ' ').trim();
           return (
-            sha256Text(textTrimmed) === pinnedQuoteHash
-            || (pinnedQuoteHash === statementHash && textTrimmed.includes(statementTrimmed))
+            sha256Text(trimmed) === pinnedQuoteHash
+            || sha256Text(sliced) === pinnedQuoteHash
+            || sha256Text(normalized) === pinnedQuoteHash
+            || sha256Text(fullNormalized) === pinnedQuoteHash
+            || (
+              (pinnedQuoteHash === statementHash || pinnedQuoteHash === normalizedStatementHash)
+              && (trimmed.includes(statementTrimmed) || fullNormalized.includes(statementNormalized))
+            )
           );
-        });
+        };
+
+        // R19-P2-6: Evidence Convergence can pin the hash of a fulltext_section chunk assembled
+        // by LiteratureFlowArtifactRuntime from the section's paragraphs (joined by '\n\n',
+        // sliced to 4000 chars, whitespace-normalized). Verify section locators against the exact
+        // assembled section text in addition to paragraph-level locators.
+        let quoteVerified = false;
+        if (targetSection) {
+          const sectionParagraphs = sortedParagraphs.filter(
+            (p) => p.sectionId === targetSection.sectionId || p.sectionId === targetSection.id,
+          );
+          const assembledSectionText = sectionParagraphs.map((p) => p.text).join('\n\n').trim();
+          quoteVerified =
+            (Boolean(assembledSectionText) && matchesChunkText(assembledSectionText, true))
+            || (Boolean(targetSection.checksum) && targetSection.checksum === pinnedQuoteHash)
+            || sectionParagraphs.some((p) => matchesChunkText(p.text));
+        } else if (targetParagraph) {
+          quoteVerified = matchesChunkText(targetParagraph.text);
+        } else {
+          quoteVerified = sortedParagraphs.some((p) => matchesChunkText(p.text));
+          if (!quoteVerified) {
+            for (const section of sections) {
+              const sectionParagraphs = sortedParagraphs.filter(
+                (p) => p.sectionId === section.sectionId || p.sectionId === section.id,
+              );
+              const assembledSectionText = sectionParagraphs.map((p) => p.text).join('\n\n').trim();
+              if (
+                (Boolean(assembledSectionText) && matchesChunkText(assembledSectionText, true))
+                || (Boolean(section.checksum) && section.checksum === pinnedQuoteHash)
+              ) {
+                quoteVerified = true;
+                break;
+              }
+            }
+          }
+        }
         if (!quoteVerified) {
           return false;
         }

@@ -45,6 +45,9 @@ import { LiteratureFlowArtifactRuntime } from '../services/literature-flow/liter
 import { LiteratureGrobidFulltextParser } from '../services/literature-flow/literature-grobid-fulltext-parser.js';
 import { LiteratureAbstractReadinessService } from '../services/literature-abstract-readiness-service.js';
 import { LiteratureFlowService } from '../services/literature-flow-service.js';
+import { LiteratureBackfillService } from '../services/literature-backfill-service.js';
+import { InMemoryExperimentFoundationExecutionV2Repository } from '../repositories/in-memory-experiment-foundation-execution-v2-repository.js';
+import { InMemoryPaperImplementationExperimentLineageV2Repository } from '../repositories/in-memory-paper-implementation-experiment-lineage-v2-repository.js';
 import { N7OfflineAccessService } from '../services/n7-offline-access-service.js';
 import { PaperWorkspaceProjectionService } from '../services/paper-workspace-projection-service.js';
 import { PaperWorkspaceService } from '../services/paper-workspace-service.js';
@@ -9281,5 +9284,528 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       createdSync.thread.id,
       'PATCH must persist the trimmed last_active_thread_id without surrounding whitespace',
     );
+  });
+
+  it('enforces Round-19 protections: v2 simulation delete guard, backfill budget/filter & fulltext abstract fallback, pre-provider chunk source check, and unchanged-text reattach fresh embedding version', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pw-r19-'));
+    try {
+    const now = new Date().toISOString();
+
+    // ------------------------------------------------------------------
+    // 1. R19-P1-1: evaluateDeleteEligibility blocks permanent deletion when a v2 experiment
+    //    execution attempt (e.g. workflow simulation) exists without legacy work orders or EF auth.
+    // ------------------------------------------------------------------
+    const r19WsRepo = new InMemoryPaperWorkspaceRepository();
+    const r19WsDir = path.join(root, 'ws-r19-del');
+    await fs.mkdir(r19WsDir, { recursive: true });
+    const { workspace: r19Ws } = await r19WsRepo.createWorkspaceWithInitialThread(
+      {
+        id: 'pw_r19_v2_sim',
+        display_title: 'V2 Simulation Paper',
+        workspace_dir: r19WsDir,
+        lineage_kind: 'promoted_bridge',
+        title_card_id: 'tc_r19_v2_sim',
+        accepted_bridge_id: 'br_r19_v2_sim',
+        paper_project_id: 'pp_r19_v2_sim',
+        implementation_project_id: 'impl_r19_v2_sim',
+        shelf_status: 'active',
+        default_provider: 'codex',
+        default_autonomy_mode: 'stop_at_human_gates',
+        now,
+      },
+      {
+        id: 'pwt_r19_v2_sim',
+        workspace_id: 'pw_r19_v2_sim',
+        title: 'Main',
+        provider: 'codex',
+        autonomy_mode: 'stop_at_human_gates',
+        now,
+      },
+    );
+    const efExecV2Repo = new InMemoryExperimentFoundationExecutionV2Repository();
+    const piLineageV2Repo = new InMemoryPaperImplementationExperimentLineageV2Repository({
+      projects: ['impl_r19_v2_sim'],
+    });
+    const r19ProjSvc = new PaperWorkspaceProjectionService({
+      workspaceRepo: r19WsRepo,
+      titleCardReader: {
+        getTitleCard: async () => ({
+          title_card_id: 'tc_r19_v2_sim',
+          working_title: 'V2 Simulation Paper',
+          status: 'active',
+          research_rejection: null,
+        }) as never,
+      },
+      v1cBridgeRepo: { listBridgesByTitleCardId: async () => [] } as never,
+      piRepo: { findProjectByBridgeId: async () => null } as never,
+      piWorkorderRepo: { listWorkOrders: async () => [] } as never,
+      efAuthRepo: { listByImplementationProject: async () => [] } as never,
+      piDossierRepo: {
+        listImplementationDossiers: async () => [],
+        listWritingEntryPackets: async () => [],
+      } as never,
+      efExecutionV2Repo: {
+        hasImplementationProjectAttempts: async (implId) =>
+          implId === 'impl_r19_v2_sim'
+            ? true
+            : efExecV2Repo.hasImplementationProjectAttempts(implId),
+      },
+      piExperimentLineageV2Repo: piLineageV2Repo,
+    });
+    const delElig = await r19ProjSvc.evaluateDeleteEligibility(r19Ws);
+    assert.equal(delElig.can_delete, false, 'v2 workflow simulation attempt must block permanent delete');
+    assert.equal(delElig.recommended_action, 'archive_hide');
+    assert.ok(
+      delElig.blocked_reason_codes.includes('HAS_EXPERIMENT_RUNS'),
+      `Expected HAS_EXPERIMENT_RUNS, got ${JSON.stringify(delElig.blocked_reason_codes)}`,
+    );
+
+    // ------------------------------------------------------------------
+    // 2. R19-P2-1: Backfill preview/create honors stage_filters & provider_call_budget and NEVER
+    //    silently expands filter-excluded stale stages; resumed job pauses if recovery exceeds budget.
+    // ------------------------------------------------------------------
+    const bfLitRepo = new InMemoryLiteratureRepository();
+    const bfLitId = 'lit_r19_bf';
+    await bfLitRepo.createLiterature({
+      id: bfLitId,
+      title: 'Backfill Budget Guard Paper',
+      abstractText: 'Trusted abstract for budget guard.',
+      keyContentDigest: null,
+      authors: ['Ada'],
+      year: 2026,
+      doiNormalized: null,
+      arxivId: null,
+      normalizedTitle: 'backfill budget guard paper',
+      titleAuthorsYearHash: 'h_r19_bf',
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await bfLitRepo.upsertPipelineStageState({
+      id: 'st_bf_cit',
+      literatureId: bfLitId,
+      stageCode: 'CITATION_NORMALIZED',
+      status: 'SUCCEEDED',
+      lastRunId: null,
+      detail: {},
+      updatedAt: now,
+    });
+    await bfLitRepo.upsertPipelineStageState({
+      id: 'st_bf_abs',
+      literatureId: bfLitId,
+      stageCode: 'ABSTRACT_READY',
+      status: 'SUCCEEDED',
+      lastRunId: null,
+      detail: {},
+      updatedAt: now,
+    });
+    await bfLitRepo.upsertPipelineStageState({
+      id: 'st_bf_fp',
+      literatureId: bfLitId,
+      stageCode: 'FULLTEXT_PREPROCESSED',
+      status: 'STALE',
+      lastRunId: null,
+      detail: { reason_code: 'LEGACY_LINEAGE_UNVERIFIED' },
+      updatedAt: now,
+    });
+    await bfLitRepo.upsertPipelineStageState({
+      id: 'st_bf_kc',
+      literatureId: bfLitId,
+      stageCode: 'KEY_CONTENT_READY',
+      status: 'STALE',
+      lastRunId: null,
+      detail: { reason_code: 'LEGACY_LINEAGE_UNVERIFIED' },
+      updatedAt: now,
+    });
+    await bfLitRepo.upsertPipelineStageState({
+      id: 'st_bf_chk',
+      literatureId: bfLitId,
+      stageCode: 'CHUNKED',
+      status: 'STALE',
+      lastRunId: null,
+      detail: { reason_code: 'LEGACY_LINEAGE_UNVERIFIED' },
+      updatedAt: now,
+    });
+    await bfLitRepo.upsertPipelineStageState({
+      id: 'st_bf_emb',
+      literatureId: bfLitId,
+      stageCode: 'EMBEDDED',
+      status: 'STALE',
+      lastRunId: null,
+      detail: { reason_code: 'LEGACY_LINEAGE_UNVERIFIED' },
+      updatedAt: now,
+    });
+    await bfLitRepo.upsertPipelineStageState({
+      id: 'st_bf_idx',
+      literatureId: bfLitId,
+      stageCode: 'INDEXED',
+      status: 'FAILED',
+      lastRunId: null,
+      detail: {},
+      updatedAt: now,
+    });
+    const bfFlowSvc = new LiteratureFlowService(bfLitRepo);
+    const bfSvc = new LiteratureBackfillService(bfLitRepo, bfFlowSvc, {
+      pollIntervalMs: 1,
+      resolvePreferredKeyContentMethod: async () => 'llm_gateway',
+    });
+    // 2a: Failed-index-only job excluding stale stages MUST mark item blocked at preview/create time
+    const failedOnlyDryRun = await bfSvc.dryRun({
+      target_stage: 'INDEXED',
+      workset: {
+        literature_ids: [bfLitId],
+        stage_filters: { missing: false, stale: false, failed: true },
+      },
+      options: { provider_call_budget: 1 },
+    });
+    assert.equal(failedOnlyDryRun.estimate.plan_items.length, 1);
+    assert.equal(failedOnlyDryRun.estimate.plan_items[0]?.blocked, true);
+    assert.equal(failedOnlyDryRun.estimate.plan_items[0]?.blocker_code, 'PREREQUISITE_NOT_READY');
+    assert.deepEqual(failedOnlyDryRun.estimate.plan_items[0]?.requested_stages, ['INDEXED']);
+
+    // 2b: Pre-upgrade saved job resumed with tight provider_call_budget pauses instead of
+    //     dispatching unbudgeted KEY_CONTENT_READY + EMBEDDED calls
+    const savedJobId = 'job_r19_budget_pause';
+    await bfLitRepo.createContentProcessingBatchJob(
+      {
+        id: savedJobId,
+        status: 'QUEUED',
+        targetStage: 'INDEXED',
+        workset: {
+          literature_ids: [bfLitId],
+          stage_filters: { missing: true, stale: true, failed: true },
+        },
+        options: {
+          max_parallel_literature_runs: 1,
+          extraction_concurrency: 1,
+          embedding_concurrency: 1,
+          provider_call_budget: 1,
+        },
+        dryRunEstimate: {
+          estimated_provider_calls: { extraction_calls: 0, embedding_calls: 0 },
+        },
+        totals: { total: 1, queued: 1, running: 0, succeeded: 0, partial: 0, blocked: 0, failed: 0, skipped: 0, canceled: 0 },
+        errorCode: null,
+        errorMessage: null,
+        createdAt: now,
+        startedAt: null,
+        pausedAt: null,
+        canceledAt: null,
+        finishedAt: null,
+        updatedAt: now,
+      },
+      [{
+        id: 'item_r19_budget_pause',
+        jobId: savedJobId,
+        literatureId: bfLitId,
+        status: 'QUEUED',
+        requestedStages: ['FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY', 'CHUNKED', 'EMBEDDED', 'INDEXED'],
+        nextStageIndex: 4,
+        pipelineRunId: null,
+        attemptCount: 0,
+        errorCode: null,
+        errorMessage: null,
+        blockerCode: null,
+        retryable: true,
+        checkpoint: {},
+        createdAt: now,
+        startedAt: null,
+        finishedAt: null,
+        updatedAt: now,
+      }],
+    );
+    await bfSvc.resumeRunnableJobs();
+    let pausedJob = (await bfSvc.getJob(savedJobId)).job;
+    for (let i = 0; i < 100 && pausedJob.status !== 'PAUSED'; i += 1) {
+      await new Promise((r) => setTimeout(r, 5));
+      pausedJob = (await bfSvc.getJob(savedJobId)).job;
+    }
+    assert.equal(pausedJob.status, 'PAUSED', 'Resumed job exceeding provider_call_budget on replan must pause');
+    assert.equal(pausedJob.error_code, 'PROVIDER_CALL_BUDGET_EXCEEDED');
+    assert.equal(pausedJob.items?.[0]?.blocker_code, 'PROVIDER_CALL_BUDGET_EXCEEDED');
+
+    // ------------------------------------------------------------------
+    // 3. R19-P2-2 & R19-P2-3:
+    //    (a) EMBEDDED-only run after replacement PDF blocks BEFORE calling embedding provider.
+    //    (b) Reattaching unchanged full text (new registrationSeq, identical chunk/vector checksums)
+    //        creates a fresh embedding version bound to the new registrationSeq and activates it.
+    // ------------------------------------------------------------------
+    const embLitRepo = new InMemoryLiteratureRepository();
+    const embLitId = 'lit_r19_emb';
+    const textPathV1 = path.join(root, 'r19-fulltext-v1.txt');
+    const textPathV2 = path.join(root, 'r19-fulltext-v2.txt');
+    const textBody = '# Methods\n\nDeterministic fulltext evidence for embedding generation checks.\n';
+    await fs.writeFile(textPathV1, textBody, 'utf8');
+    await fs.writeFile(textPathV2, textBody, 'utf8');
+    const textBodySha = sha256Text(textBody);
+    await embLitRepo.createLiterature({
+      id: embLitId,
+      title: 'Embedding Generation Guard Paper',
+      abstractText: 'Trusted abstract for embedding generation checks.',
+      keyContentDigest: 'Trusted key content digest.',
+      authors: ['Grace Hopper'],
+      year: 2026,
+      doiNormalized: null,
+      arxivId: null,
+      normalizedTitle: 'embedding generation guard paper',
+      titleAuthorsYearHash: 'h_r19_emb',
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await embLitRepo.upsertContentAsset({
+      id: 'asset_r19_1',
+      literatureId: embLitId,
+      assetKind: 'raw_fulltext',
+      sourceKind: 'local_path',
+      localPath: textPathV1,
+      mimeType: 'text/plain',
+      checksum: textBodySha,
+      byteSize: Buffer.byteLength(textBody),
+      rightsClass: 'OA',
+      status: 'registered',
+      registrationSeq: '1',
+      metadata: {},
+      createdAt: now,
+      updatedAt: now,
+    });
+    const storageRoot = path.join(root, 'emb-storage');
+    const mockSettings = {
+      resolveStorageRoot: async (key: string) => {
+        const dir = path.join(storageRoot, String(key));
+        await fs.mkdir(dir, { recursive: true });
+        return dir;
+      },
+      resolveOpenAIProviderApiKey: async () => 'sk-test',
+      resolveOpenAIEmbeddingConfig: async () => ({
+        apiKey: 'sk-test',
+        profileId: 'default',
+        model: 'text-embedding-3-large',
+        dimensions: 3,
+      }),
+      resolveActiveEmbeddingProfile: async () => ({
+        profileId: 'default',
+        provider: 'openai' as const,
+        model: 'text-embedding-3-large',
+        dimensions: 3,
+      }),
+      resolvePreferredKeyContentMethod: async () => 'llm_gateway' as const,
+    } as never;
+    let embeddingProviderCalls = 0;
+    const origFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes('/embeddings')) {
+        embeddingProviderCalls += 1;
+        const body = JSON.parse(String(init?.body ?? '{}')) as { input?: string[] };
+        const texts = Array.isArray(body.input) ? body.input : [];
+        return new Response(
+          JSON.stringify({
+            data: texts.map((_, idx) => ({ index: idx, embedding: [0.1, 0.2, 0.3] })),
+            usage: { total_tokens: texts.length * 4 },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }
+      return origFetch(input, init);
+    }) as typeof fetch;
+    try {
+      const embRuntime = new LiteratureFlowArtifactRuntime(embLitRepo, {
+        refreshPipelineState: async () => ({
+          id: 'ps_r19_emb',
+          literatureId: embLitId,
+          citationComplete: true,
+          abstractReady: true,
+          keyContentReady: true,
+          dedupStatus: 'unique',
+          updatedAt: now,
+        }),
+        settingsService: mockSettings,
+      });
+      const embLit = (await embLitRepo.findLiteratureById(embLitId))!;
+      const prep1 = await embRuntime.ensureFulltextPreprocessed(embLit);
+      assert.equal(prep1.ready, true);
+      const prepArt1 = (await embLitRepo.findPipelineArtifact(embLitId, 'FULLTEXT_PREPROCESSED', 'PREPROCESSED_TEXT'))!;
+      const chunkArt1 = await embRuntime.ensureChunked(embLitId, prepArt1);
+      await embLitRepo.upsertPipelineStageState({
+        id: 'st_emb_fp',
+        literatureId: embLitId,
+        stageCode: 'FULLTEXT_PREPROCESSED',
+        status: 'SUCCEEDED',
+        lastRunId: null,
+        detail: {},
+        updatedAt: now,
+      });
+      await embLitRepo.upsertPipelineStageState({
+        id: 'st_emb_kc',
+        literatureId: embLitId,
+        stageCode: 'KEY_CONTENT_READY',
+        status: 'SUCCEEDED',
+        lastRunId: null,
+        detail: {},
+        updatedAt: now,
+      });
+      await embLitRepo.upsertPipelineStageState({
+        id: 'st_emb_chk',
+        literatureId: embLitId,
+        stageCode: 'CHUNKED',
+        status: 'SUCCEEDED',
+        lastRunId: null,
+        detail: {},
+        updatedAt: now,
+      });
+      const emb1 = await embRuntime.ensureEmbedded(embLitId, chunkArt1);
+      assert.equal(emb1.ready, true);
+      if (!emb1.ready) throw new Error('expected emb1 ready');
+      const v1 = await embRuntime.persistEmbeddingVersionSnapshot({
+        literatureId: embLitId,
+        chunkArtifact: chunkArt1,
+        embeddedArtifact: emb1.artifact,
+      });
+      assert.equal(v1.versionNo, 1);
+
+      // Register reattached unchanged file (registrationSeq = '2', identical checksum!)
+      await embLitRepo.upsertContentAsset({
+        id: 'asset_r19_2',
+        literatureId: embLitId,
+        assetKind: 'raw_fulltext',
+        sourceKind: 'local_path',
+        localPath: textPathV2,
+        mimeType: 'text/plain',
+        checksum: textBodySha,
+        byteSize: Buffer.byteLength(textBody),
+        rightsClass: 'OA',
+        status: 'registered',
+        registrationSeq: '2',
+        metadata: {},
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      // 3a. R19-P2-2: EMBEDDED-only run with old chunkArt1 MUST block BEFORE calling provider
+      const callsBeforeStaleEmbed = embeddingProviderCalls;
+      const embFlowSvc = new LiteratureFlowService(embLitRepo, mockSettings);
+      const staleEmbedRun = await embFlowSvc.triggerContentProcessingRun(embLitId, ['EMBEDDED']);
+      let staleTerminal = await embLitRepo.findPipelineRunById(staleEmbedRun.run_id);
+      for (let i = 0; i < 200 && (!staleTerminal || staleTerminal.status === 'PENDING' || staleTerminal.status === 'RUNNING'); i += 1) {
+        await new Promise((r) => setTimeout(r, 5));
+        staleTerminal = await embLitRepo.findPipelineRunById(staleEmbedRun.run_id);
+      }
+      assert.equal(
+        embeddingProviderCalls,
+        callsBeforeStaleEmbed,
+        'EMBEDDED-only run on superseded chunks must NEVER call the embedding provider',
+      );
+      const embStageAfterStale = (await embLitRepo.listPipelineStageStatesByLiteratureId(embLitId))
+        .find((s) => s.stageCode === 'EMBEDDED');
+      assert.equal(embStageAfterStale?.status, 'BLOCKED');
+      assert.equal(embStageAfterStale?.detail?.reason_code, 'FULLTEXT_SOURCE_SUPERSEDED');
+
+      // 3b. R19-P2-3: Re-preprocessing + re-chunking the reattached unchanged file cleanly creates
+      //     a fresh versionNo=2 embedding version bound to registrationSeq='2' (no collision with v1!)
+      const prep2 = await embRuntime.ensureFulltextPreprocessed(embLit);
+      assert.equal(prep2.ready, true);
+      const prepArt2 = (await embLitRepo.findPipelineArtifact(embLitId, 'FULLTEXT_PREPROCESSED', 'PREPROCESSED_TEXT'))!;
+      const chunkArt2 = await embRuntime.ensureChunked(embLitId, prepArt2);
+      const emb2 = await embRuntime.ensureEmbedded(embLitId, chunkArt2);
+      assert.equal(emb2.ready, true);
+      if (!emb2.ready) throw new Error('expected emb2 ready');
+      const v2 = await embRuntime.persistEmbeddingVersionSnapshot({
+        literatureId: embLitId,
+        chunkArtifact: chunkArt2,
+        embeddedArtifact: emb2.artifact,
+      });
+      assert.equal(v2.versionNo, 2, 'Unchanged-text reattachment must create a fresh embedding version');
+      assert.equal(
+        (v2.lineageJson as Record<string, unknown>)?.source_registration_seq,
+        '2',
+      );
+    } finally {
+      globalThis.fetch = origFetch;
+    }
+
+    // ------------------------------------------------------------------
+    // 4. R19-P2-4: Backfill targeting FULLTEXT_PREPROCESSED derives ABSTRACT_READY from attached
+    //    fulltext in a combined run when metadata abstract is absent.
+    // ------------------------------------------------------------------
+    const absLitRepo = new InMemoryLiteratureRepository();
+    const absLitId = 'lit_r19_abs_fallback';
+    const absFilePath = path.join(root, 'r19-attached-abstract.txt');
+    await fs.writeFile(
+      absFilePath,
+      '# Abstract\n\nThis attached fulltext abstract proves backfill derives ABSTRACT_READY when metadata abstract is missing.\n\n# Method\n\nBody paragraph text.\n',
+      'utf8',
+    );
+    const absFileBuf = await fs.readFile(absFilePath);
+    await absLitRepo.createLiterature({
+      id: absLitId,
+      title: 'Attached Fulltext Abstract Backfill Paper',
+      abstractText: null,
+      keyContentDigest: null,
+      authors: ['Alan Turing'],
+      year: 2026,
+      doiNormalized: null,
+      arxivId: null,
+      normalizedTitle: 'attached fulltext abstract backfill paper',
+      titleAuthorsYearHash: 'h_r19_abs_fb',
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    await absLitRepo.upsertContentAsset({
+      id: 'asset_r19_abs_1',
+      literatureId: absLitId,
+      assetKind: 'raw_fulltext',
+      sourceKind: 'local_path',
+      localPath: absFilePath,
+      mimeType: 'text/plain',
+      checksum: sha256Text(absFileBuf.toString('utf8')),
+      byteSize: absFileBuf.byteLength,
+      rightsClass: 'OA',
+      status: 'registered',
+      registrationSeq: '1',
+      metadata: {},
+      createdAt: now,
+      updatedAt: now,
+    });
+    await absLitRepo.upsertPipelineStageState({
+      id: 'st_abs_cit',
+      literatureId: absLitId,
+      stageCode: 'CITATION_NORMALIZED',
+      status: 'SUCCEEDED',
+      lastRunId: null,
+      detail: {},
+      updatedAt: now,
+    });
+    const absFlowSvc = new LiteratureFlowService(absLitRepo, mockSettings);
+    const absBackfillSvc = new LiteratureBackfillService(absLitRepo, absFlowSvc, {
+      pollIntervalMs: 1,
+    });
+    const absJobCreated = await absBackfillSvc.createJob({
+      target_stage: 'FULLTEXT_PREPROCESSED',
+      workset: { literature_ids: [absLitId] },
+    });
+    let absJob = (await absBackfillSvc.getJob(absJobCreated.job.job_id)).job;
+    for (let i = 0; i < 300 && !['SUCCEEDED', 'PARTIAL', 'FAILED', 'CANCELED'].includes(absJob.status); i += 1) {
+      await new Promise((r) => setTimeout(r, 10));
+      absJob = (await absBackfillSvc.getJob(absJobCreated.job.job_id)).job;
+    }
+    assert.equal(
+      absJob.status,
+      'SUCCEEDED',
+      `Backfill targeting FULLTEXT_PREPROCESSED with attached-only abstract must succeed, got ${absJob.status} (${absJob.items?.[0]?.error_code})`,
+    );
+    const absStages = await absLitRepo.listPipelineStageStatesByLiteratureId(absLitId);
+    assert.equal(absStages.find((s) => s.stageCode === 'ABSTRACT_READY')?.status, 'SUCCEEDED');
+    assert.equal(absStages.find((s) => s.stageCode === 'FULLTEXT_PREPROCESSED')?.status, 'SUCCEEDED');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
   });
 });

@@ -448,6 +448,16 @@ implements ExperimentFoundationExecutionV2Repository {
     return rows.map(mapAttempt);
   }
 
+  async hasImplementationProjectAttempts(
+    implementationProjectId: string,
+  ): Promise<boolean> {
+    const row = await this.prisma.experimentFoundationExecutionAttemptV2.findFirst({
+      where: { externalPiImplementationProjectId: implementationProjectId },
+      select: { id: true },
+    });
+    return row !== null;
+  }
+
   async listCycleActiveRealAttemptRefs(
     input: ExperimentFoundationCycleActiveRealAttemptFenceInputV2,
   ): Promise<ExperimentFoundationCycleActiveRealAttemptRefV2[]> {

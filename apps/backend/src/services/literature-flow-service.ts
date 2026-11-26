@@ -1473,6 +1473,42 @@ export class LiteratureFlowService {
       if (!chunkArtifact) {
         return this.blockedResult(context.stageCode, 'PREREQUISITE_NOT_READY', 'CHUNKED artifact is required first.');
       }
+      // R19-P2-2: Verify the chunk artifact's processed PDF generation AND its effective rights
+      // BEFORE dispatching chunk text to the embedding provider, while keeping the locked
+      // publication fence below as defense-in-depth against mid-call PDF replacement.
+      const chunkSourceGen = await this.artifactRuntime.extractProcessedSourceGeneration(
+        context.literatureId,
+        chunkArtifact,
+      );
+      const rawAssetsBeforeEmbed = (await this.repository.listContentAssetsByLiteratureId(context.literatureId))
+        .filter((asset) => asset.assetKind === 'raw_fulltext');
+      if (rawAssetsBeforeEmbed.length > 0) {
+        const liveAsset = await this.artifactRuntime.selectAuthoritativeRawFulltextAsset(context.literatureId);
+        if (
+          !chunkSourceGen
+          || !liveAsset.ok
+          || liveAsset.asset.id !== chunkSourceGen.assetId
+          || (liveAsset.asset.registrationSeq ?? null) !== chunkSourceGen.registrationSeq
+          || liveAsset.asset.checksum !== chunkSourceGen.checksum
+        ) {
+          return this.blockedResult(
+            context.stageCode,
+            'FULLTEXT_SOURCE_SUPERSEDED',
+            'Chunk artifact was generated from a superseded or unverified raw fulltext asset; rerun FULLTEXT_PREPROCESSED and CHUNKED for the active PDF before embedding.',
+          );
+        }
+        const chunkAssetRightsGate = this.checkDeepStageRights(
+          literature.rightsClass,
+          liveAsset.asset.rightsClass,
+        );
+        if (!chunkAssetRightsGate.ok) {
+          return this.blockedResult(
+            context.stageCode,
+            chunkAssetRightsGate.reasonCode,
+            chunkAssetRightsGate.reasonMessage,
+          );
+        }
+      }
       const embedded = await this.artifactRuntime.ensureEmbedded(context.literatureId, chunkArtifact);
       if (!embedded.ready) {
         return this.blockedResult(
@@ -1773,8 +1809,13 @@ export class LiteratureFlowService {
       if (!embeddedArtifact || !chunkArtifact) {
         return false;
       }
+      const chunkSourceGen = await this.artifactRuntime.extractProcessedSourceGeneration(
+        literatureId,
+        chunkArtifact,
+      );
       const hasVerifiedMatchingVersion = versions.some((version) =>
         Boolean(version.lineageJson)
+        && this.artifactRuntime.matchesSourceGenerationLineage(version.lineageJson, chunkSourceGen)
         && version.chunkArtifactChecksum === chunkArtifact.checksum
         && version.embeddingArtifactChecksum === embeddedArtifact.checksum
         && (

@@ -2390,6 +2390,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     piWorkorderRepo: paperImplementationWorkOrderRepository,
     piDossierRepo: paperImplementationResultClaimDossierRepository,
     efAuthRepo: experimentFoundationExecutionAuthorizationV2Repository,
+    efExecutionV2Repo: experimentFoundationExecutionV2Repository,
+    piExperimentLineageV2Repo: paperImplementationExperimentLineageV2Repository,
   });
   const resolvedRepoRoot =
     options.repoRoot ?? path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');

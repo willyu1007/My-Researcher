@@ -2032,6 +2032,58 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /literature/catalog:
+    get:
+      operationId: getLiteratureCatalog
+      summary: Search and paginate the global literature catalog.
+      tags: [literature]
+      description: Returns paginated managed literature records ordered by recency with deterministic `id` tie-breaking, supporting optional substring search across title, authors, DOI, and arXiv ID.
+      parameters:
+        - name: q
+          in: query
+          required: false
+          schema:
+            type: string
+          description: Optional case-insensitive substring filter matched against title, authors, DOI, and arXiv ID.
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+          description: Maximum number of records returned in this page.
+        - name: offset
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 0
+          description: Number of matching records to skip for pagination.
+      responses:
+        '200':
+          description: Paginated global literature catalog.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [total_count, items]
+                properties:
+                  total_count:
+                    type: integer
+                    minimum: 0
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/LiteratureOverviewItem'
+                  user_auth_content_processing_enabled:
+                    type: boolean
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /literature/overview:
     get:
       operationId: getLiteratureOverview

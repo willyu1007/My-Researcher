@@ -688,6 +688,11 @@ export function QuickAddLiteratureModal({
               aria-selected={mode === 'new_record'}
               className={`pw-seg-tab${mode === 'new_record' ? ' active' : ''}`}
               onClick={() => {
+                if (mode !== 'new_record') {
+                  // R19-P2-5: Clear pending PDF selection when switching Quick Add mode so a PDF
+                  // picked for an existing record cannot bleed into a new record submission.
+                  setLocalPdfPath('');
+                }
                 setMode('new_record');
                 setError(null);
               }}
@@ -700,6 +705,9 @@ export function QuickAddLiteratureModal({
               aria-selected={mode === 'attach_existing'}
               className={`pw-seg-tab${mode === 'attach_existing' ? ' active' : ''}`}
               onClick={() => {
+                if (mode !== 'attach_existing') {
+                  setLocalPdfPath('');
+                }
                 setMode('attach_existing');
                 setError(null);
               }}
@@ -823,6 +831,11 @@ export function QuickAddLiteratureModal({
                   value={selectedLiteratureId}
                   onChange={(e) => {
                     const nextId = e.target.value;
+                    // R19-P2-5: Clear any previously chosen PDF when switching target literature
+                    // record so paper A's file cannot be submitted as paper B's authoritative PDF.
+                    if (nextId !== selectedLiteratureId) {
+                      setLocalPdfPath('');
+                    }
                     setSelectedLiteratureId(nextId);
                     const matched = existingItems.find((item) => item.literature_id === nextId);
                     if (matched) {
