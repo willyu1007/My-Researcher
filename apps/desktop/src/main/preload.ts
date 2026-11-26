@@ -98,6 +98,19 @@ const desktopApi = {
       file_path: filePath,
     }) as Promise<SelectAndParseLiteratureImportResponse>;
   },
+  resolveDroppedLocalPdf: (
+    file: File,
+  ): Promise<{ file_path?: string; error?: string }> => {
+    const filePath = webUtils.getPathForFile(file);
+    if (!filePath) {
+      return Promise.resolve({
+        error: '无法解析拖拽 PDF 的本地路径，请使用“选择 PDF”按钮。',
+      });
+    }
+    return ipcRenderer.invoke('desktop:validate-dropped-local-pdf', {
+      file_path: filePath,
+    }) as Promise<{ file_path?: string; error?: string }>;
+  },
   setWindowTheme: (request: SetWindowThemeRequest): Promise<{ ok: boolean }> =>
     ipcRenderer.invoke('desktop:set-window-theme', request) as Promise<{ ok: boolean }>,
   getLiteratureContentProcessingLocalSecrets: (): Promise<LiteratureLocalSecretsStatus> =>

@@ -7,6 +7,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import {
+  isAuditedBrowserReadonlyGetPath,
+  resolveDevSnapshotRoot,
+  resolveRuntimeDir,
+} from '@paper-engineering-assistant/shared/research-lifecycle/loopback-authority';
+import {
   assertPathOutsideStaticRoots,
   loadN7ProtectedIdentitiesSync,
   N7ProtectedAccessError,
@@ -11565,6 +11570,203 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
         assert.equal(guardResult.reasonCode, 'PROVIDER_CALL_BUDGET_EXCEEDED');
       }
       assert.equal(gatewayEmbeddingCalls, 0, 'Embedding provider must not be called when rechunked batches exceed reserved cap');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('Round-25 regressions: non-overlapping dev snapshot root, current-bundle v1b N1 bootstrap, and legacy governance browser GET allowlist', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pw-r25-'));
+    try {
+      // 1. R25-P1-1: Default dev snapshot root is a sibling of runtimeDir (never inside runtimeDir
+      //    or repoRoot), so build-renderer's assertPathOutsideStaticRoots guard admits default dev launches.
+      const fakeRepo = path.join(root, 'repo');
+      const fakeDataRoot = path.join(root, 'local-data');
+      await fs.mkdir(fakeRepo, { recursive: true });
+      await fs.mkdir(fakeDataRoot, { recursive: true });
+      const env = { PAPER_ENGINEER_LOCAL_DATA_ROOT: fakeDataRoot };
+      const runtimeDir = resolveRuntimeDir({ env, repoRoot: fakeRepo });
+      const devSnapshotRoot = resolveDevSnapshotRoot({ env, repoRoot: fakeRepo });
+      assert.equal(devSnapshotRoot, path.join(fakeDataRoot, 'dev-snapshots'));
+      assert.notEqual(devSnapshotRoot, runtimeDir);
+      assert.equal(devSnapshotRoot.startsWith(`${runtimeDir}${path.sep}`), false);
+      assert.doesNotThrow(() => {
+        assertPathOutsideStaticRoots(runtimeDir, [fakeRepo, devSnapshotRoot]);
+      });
+
+      // 2. R25-P1-2: Unbound workspace with a historical completed v1b intake (bundle_old) AND a newly
+      //    confirmed current gap/bundle (bundle_new) must propose N1 bootstrap for bundle_new rather than null.
+      const now = '2026-11-26T11:00:00.000Z';
+      const tcId = 'tc_r25_new_bundle';
+      const curMapRef = { ref_type: 'evidence_map' as const, ref_id: 'em_r25_cur', title_card_id: tcId };
+      const cpRepo = {
+        findCurrentCheckpoint: async (_titleCardId: string, kind: string) =>
+          kind === 'gap_selection'
+            ? {
+                research_checkpoint_id: 'cp_r25_gap_cur',
+                title_card_id: tcId,
+                checkpoint_kind: 'gap_selection',
+                status: 'decided',
+                required_action_refs: [],
+                decision_authority_ref: {
+                  ref_type: 'human_confirmed_decision',
+                  ref_id: 'hd_r25_new',
+                  title_card_id: tcId,
+                },
+                source_refs: [curMapRef],
+                created_at: now,
+                updated_at: now,
+              }
+            : null,
+        listCheckpointsByTitleCardId: async () => [],
+        listObjectionsByTitleCardId: async () => [],
+      };
+      const orch = new PaperWorkspaceWorkflowOrchestratorService({
+        titleCardService: {
+          getTitleCard: async () => ({ title_card_id: tcId, working_title: 'R25 Paper', brief: 'R25' }),
+        } as never,
+        searchResourceRepo: {
+          listTopicSeedsByTitleCardId: async () => [{ topic_seed_id: 'seed_r25' }],
+          listSearchPlansByTitleCardId: async () => [{ search_plan_id: 'sp_r25' }],
+          listSearchExecutionsByTitleCardId: async () => [{ search_execution_id: 'se_r25' }],
+          listCandidatePoolsByTitleCardId: async () => [{ candidate_pool_id: 'pool_r25' }],
+          listTriageSnapshotsByTitleCardId: async () => [{ triage_snapshot_id: 'tri_r25' }],
+        } as never,
+        evidenceMapRepo: {
+          listEvidenceMapsByTitleCardId: async () => [
+            { evidence_map_id: 'em_r25_cur', title_card_id: tcId, status: 'ready', freshness_status: 'current' },
+          ],
+          listEvidenceStrengthAssessmentsByEvidenceMapId: async () => [],
+        } as never,
+        checkpointRepo: cpRepo,
+        needValidationRepo: {
+          listNeedCandidatesByTitleCardId: async () => [],
+          listAdjudicationResultsByTitleCardId: async () => [],
+          listValidatedNeedsByTitleCardId: async () => [
+            {
+              validated_need_id: 'vn_r25_new',
+              title_card_id: tcId,
+              human_decision_id: 'hd_r25_new',
+              human_decision_ref: { ref_type: 'human_confirmed_decision', ref_id: 'hd_r25_new', title_card_id: tcId },
+              evidence_map_ref: curMapRef,
+              created_at: now,
+            },
+          ],
+          listV1aToV1bInputBundlesByValidatedNeedId: async () => [
+            {
+              v1b_input_bundle_id: 'bundle_r25_new',
+              validated_need_id: 'vn_r25_new',
+              evidence_map_ref: curMapRef,
+              human_decision_ref: { ref_type: 'human_confirmed_decision', ref_id: 'hd_r25_new', title_card_id: tcId },
+            },
+          ],
+        } as never,
+        v1bIntakeRepo: {
+          listIntakeSnapshotsByTitleCardId: async () => [
+            {
+              v1b_intake_snapshot_id: 'snap_old',
+              title_card_id: tcId,
+              v1b_input_bundle_id: 'bundle_r25_old',
+              workflow_run_id: 'v1b_run_bundle_r25_old',
+              created_at: '2026-11-25T10:00:00.000Z',
+            },
+          ],
+          listResearchConstraintProfilesByBundleId: async (bundleId: string) =>
+            bundleId === 'bundle_r25_old'
+              ? [{ research_constraint_profile_id: 'rcp_old', v1b_intake_snapshot_id: 'snap_old' }]
+              : [],
+        } as never,
+        v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+        v1bTopicPackageRepo: { listPackagesByTitleCardId: async () => [] } as never,
+        v1cPromotionInputRepo: { findSnapshotByBundleId: async () => null } as never,
+        v1cPromotionGateRepo: {
+          listGateChecksByTitleCardId: async () => [],
+          listSupportBundlesBySnapshotId: async () => [],
+        } as never,
+        v1cHumanDecisionRepo: { listByTitleCardId: async () => [] } as never,
+        v1bRunCoordinator: {
+          getRunState: async (runId: string) =>
+            runId === 'v1b_run_bundle_r25_old'
+              ? { title_card_id: tcId, workflow_run_id: runId, run_complete: true, next_node_id: null, nodes: [] }
+              : null,
+          inspectPendingHalt: () => null,
+        } as never,
+      } as never);
+
+      const unboundWs = {
+        id: 'ws_r25_unbound',
+        title_card_id: tcId,
+        adopted_waiting_workflow_run_id: null,
+        lineage_kind: 'title_card_head' as const,
+        accepted_bridge_id: null,
+      };
+      const nextTarget = await orch.resolveWorkflowAdvanceTarget(unboundWs, null);
+      assert.equal(nextTarget?.expected_target_node_id, 'topic-selection.v1b.create-intake-snapshot.v1');
+      assert.equal(nextTarget?.workflow_run_id, 'v1b_run_bundle_r25_new');
+
+      // A workspace explicitly bound to an adopted historical run must stay bound and NOT bootstrap another bundle.
+      const boundTarget = await orch.resolveWorkflowAdvanceTarget(
+        { ...unboundWs, adopted_waiting_workflow_run_id: 'v1b_run_bundle_r25_old' },
+        null,
+      );
+      assert.equal(boundTarget, null);
+
+      // 3. R25-P2-2: Shared browser-fallback read-only GET allowlist admits timeline & artifact-bundle
+      //    alongside resource-metrics, and Fastify does not reject them with 403 in browser preview.
+      assert.equal(isAuditedBrowserReadonlyGetPath('/paper-projects/p_r25/timeline'), true);
+      assert.equal(isAuditedBrowserReadonlyGetPath('/paper-projects/p_r25/resource-metrics'), true);
+      assert.equal(isAuditedBrowserReadonlyGetPath('/paper-projects/p_r25/artifact-bundle'), true);
+      assert.equal(isAuditedBrowserReadonlyGetPath('/paper-projects/p_r25/release-gate/review'), false);
+
+      const app = buildApp({
+        backgroundWorkEnabled: false,
+        runtimeDir: path.join(root, 'app-runtime'),
+        loopbackSecurityGuardEnabled: true,
+        loopbackBoundPort: 3000,
+        devServerPort: 5173,
+      });
+      try {
+        const timelineRes = await app.inject({
+          method: 'GET',
+          url: '/paper-projects/p_r25_missing/timeline',
+          headers: {
+            host: '127.0.0.1:3000',
+            origin: 'http://127.0.0.1:5173',
+          },
+        });
+        assert.notEqual(
+          timelineRes.statusCode,
+          403,
+          `Browser preview GET /paper-projects/:id/timeline must not be rejected with 403 (got ${timelineRes.statusCode})`,
+        );
+
+        const bundleRes = await app.inject({
+          method: 'GET',
+          url: '/paper-projects/p_r25_missing/artifact-bundle',
+          headers: {
+            host: '127.0.0.1:3000',
+            origin: 'http://127.0.0.1:5173',
+          },
+        });
+        assert.notEqual(
+          bundleRes.statusCode,
+          403,
+          `Browser preview GET /paper-projects/:id/artifact-bundle must not be rejected with 403 (got ${bundleRes.statusCode})`,
+        );
+
+        const blockedPostRes = await app.inject({
+          method: 'POST',
+          url: '/paper-projects/p_r25_missing/release-gate/review',
+          headers: {
+            host: '127.0.0.1:3000',
+            origin: 'http://127.0.0.1:5173',
+          },
+          payload: {},
+        });
+        assert.equal(blockedPostRes.statusCode, 403);
+      } finally {
+        await app.close();
+      }
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

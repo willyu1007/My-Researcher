@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type DragEvent } from 'react';
 import type { PaperWorkspaceRecord } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type {
   LiteratureOverviewItem,
@@ -6,6 +6,13 @@ import type {
   RightsClass,
 } from '@paper-engineering-assistant/shared/research-lifecycle/literature-contracts';
 import { isDesktopClientAvailable, paperWorkspaceApi } from './paper-workspace-api';
+
+const BIBLIOGRAPHY_DROP_EXTENSIONS = new Set(['.bib', '.bibtex', '.ris', '.json', '.csv', '.txt']);
+
+function getLowerExtension(fileName: string): string {
+  const idx = fileName.lastIndexOf('.');
+  return idx >= 0 ? fileName.slice(idx).toLowerCase() : '';
+}
 
 export interface QuickAddLiteratureModalProps {
   open: boolean;
@@ -144,6 +151,9 @@ export function QuickAddLiteratureModal({
   const [existingSearch, setExistingSearch] = useState('');
   const [debouncedExistingSearch, setDebouncedExistingSearch] = useState('');
   const [selectedLiteratureId, setSelectedLiteratureId] = useState('');
+  const [dragActive, setDragActive] = useState(false);
+  const [processingDrop, setProcessingDrop] = useState(false);
+  const dragDepthRef = useRef(0);
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -156,7 +166,11 @@ export function QuickAddLiteratureModal({
 
   // R11-P2-6: Fetch backend effective USER_AUTH processing capability whenever the modal opens
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      dragDepthRef.current = 0;
+      setDragActive(false);
+      return;
+    }
     let active = true;
     void paperWorkspaceApi
       .getLiteratureCatalog({ limit: 1, offset: 0 })
@@ -246,18 +260,19 @@ export function QuickAddLiteratureModal({
     }
   };
 
-  const handleImportLocalBibFile = async () => {
-    setError(null);
-    const parseFn = window.desktopApi?.selectAndParseLiteratureImportFile;
-    if (!parseFn) {
-      setError('本地文件解析仅在桌面客户端中可用。');
-      return;
-    }
-    const res = await parseFn();
-    if (res.canceled) return;
+  const applyParsedLiteratureImportResponse = (
+    res: {
+      canceled: boolean;
+      format?: string;
+      items?: unknown[];
+      error?: string;
+    },
+    options?: { keepPendingPdfNotice?: boolean },
+  ): { locator: string; title: string } | null => {
+    if (res.canceled) return null;
     if (res.error) {
       setError(res.error);
-      return;
+      return null;
     }
     const first = res.items?.[0] as
       | {
@@ -276,12 +291,14 @@ export function QuickAddLiteratureModal({
       | undefined;
     if (!first) {
       setError('未能从所选文件中解析出有效文献条目。');
-      return;
+      return null;
     }
-    setTitle(first.title ?? '');
+    const nextTitle = first.title ?? '';
+    const nextSourceUrl = first.source_url ?? '';
+    setTitle(nextTitle);
     setAuthorsText(Array.isArray(first.authors) ? first.authors.join(', ') : '');
     setYearText(first.year ? String(first.year) : '');
-    setSourceUrl(first.source_url ?? '');
+    setSourceUrl(nextSourceUrl);
     setDoiText(first.doi ?? '');
     setArxivIdText(first.arxiv_id ?? '');
     setImportedProvider(first.provider);
@@ -291,13 +308,27 @@ export function QuickAddLiteratureModal({
     // an abstract or rights_class never retains metadata from the previously loaded file.
     setRightsClass(first.rights_class ?? 'OA');
     setAbstractText(first.abstract ?? '');
-    setAutofilledSourceKey((first.source_url ?? '').trim() || first.doi?.trim() || first.arxiv_id?.trim() || '__imported__');
+    setAutofilledSourceKey(nextSourceUrl.trim() || first.doi?.trim() || first.arxiv_id?.trim() || '__imported__');
     // R17-P2-4: Clear previously attached local PDF when loading a different citation from file.
     const hadPdf = Boolean(localPdfPath.trim());
     if (hadPdf) clearLocalPdf();
-    setFeedback(
-      `已从本地 ${res.format?.toUpperCase() ?? ''} 文件载入首条题录，核对后即可入库。${hadPdf ? '（已清除先前选择的本地 PDF，请确认后重新挂载）' : ''}`,
-    );
+    if (!options?.keepPendingPdfNotice) {
+      setFeedback(
+        `已从本地 ${res.format?.toUpperCase() ?? ''} 文件载入首条题录，核对后即可入库。${hadPdf ? '（已清除先前选择的本地 PDF，请确认后重新挂载）' : ''}`,
+      );
+    }
+    return { locator: nextSourceUrl.trim(), title: nextTitle.trim() };
+  };
+
+  const handleImportLocalBibFile = async () => {
+    setError(null);
+    const parseFn = window.desktopApi?.selectAndParseLiteratureImportFile;
+    if (!parseFn) {
+      setError('本地文件解析仅在桌面客户端中可用。');
+      return;
+    }
+    const res = await parseFn();
+    applyParsedLiteratureImportResponse(res);
   };
 
   const clearLocalPdf = () => {
@@ -306,14 +337,146 @@ export function QuickAddLiteratureModal({
     setPdfBoundTitle('');
   };
 
-  const bindLocalPdf = (nextPath: string) => {
+  const bindLocalPdf = (
+    nextPath: string,
+    override?: { locator?: string; title?: string },
+  ) => {
     setLocalPdfPath(nextPath);
     if (nextPath.trim()) {
-      setPdfBoundLocator(sourceUrl.trim());
-      setPdfBoundTitle(title.trim());
+      setPdfBoundLocator((override?.locator ?? sourceUrl).trim());
+      setPdfBoundTitle((override?.title ?? title).trim());
     } else {
       setPdfBoundLocator('');
       setPdfBoundTitle('');
+    }
+  };
+
+  const handleModalDragEnter = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current += 1;
+    setDragActive(true);
+  };
+
+  const handleModalDragOver = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (e.dataTransfer) {
+      e.dataTransfer.dropEffect = desktopWriteReady ? 'copy' : 'none';
+    }
+  };
+
+  const handleModalDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setDragActive(false);
+    }
+  };
+
+  const handleModalDrop = async (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    dragDepthRef.current = 0;
+    setDragActive(false);
+
+    if (!desktopWriteReady) {
+      setError('当前处于浏览器只读预览模式，拖拽导入本地题录或 PDF 仅在 Electron 桌面客户端中可用。');
+      return;
+    }
+    if (processingDrop) {
+      return;
+    }
+
+    const droppedFiles = Array.from(e.dataTransfer?.files ?? []);
+    if (droppedFiles.length === 0) {
+      return;
+    }
+
+    const bibFiles: File[] = [];
+    const pdfFiles: File[] = [];
+    const unsupportedNames: string[] = [];
+
+    for (const file of droppedFiles) {
+      const ext = getLowerExtension(file.name);
+      if (ext === '.pdf') {
+        pdfFiles.push(file);
+      } else if (BIBLIOGRAPHY_DROP_EXTENSIONS.has(ext)) {
+        bibFiles.push(file);
+      } else {
+        unsupportedNames.push(file.name || '未知文件');
+      }
+    }
+
+    if (unsupportedNames.length > 0) {
+      setError(
+        `不支持的文件格式（${unsupportedNames.join('、')}）。支持拖入 BibTeX / RIS / JSON / CSV / TXT 题录或 .pdf 本地全文。`,
+      );
+      return;
+    }
+    if (bibFiles.length > 1 || pdfFiles.length > 1) {
+      setError('一次最多拖入 1 个题录文件与 1 个本地 PDF 文件。');
+      return;
+    }
+
+    setError(null);
+    setFeedback(null);
+    setProcessingDrop(true);
+    try {
+      let loadedCitation: { locator: string; title: string } | null = null;
+      let effectiveMode: QuickAddMode = mode;
+
+      if (bibFiles.length === 1) {
+        const parseDropFn = window.desktopApi?.parseDroppedLiteratureImportFile;
+        if (!parseDropFn) {
+          setError('本地题录拖拽解析仅在 Electron 桌面客户端中可用。');
+          return;
+        }
+        if (effectiveMode !== 'new_record') {
+          clearLocalPdf();
+          setMode('new_record');
+          effectiveMode = 'new_record';
+        }
+        const parsedRes = await parseDropFn(bibFiles[0]!);
+        loadedCitation = applyParsedLiteratureImportResponse(parsedRes, {
+          keepPendingPdfNotice: pdfFiles.length === 1,
+        });
+        if (!loadedCitation) {
+          return;
+        }
+      }
+
+      if (pdfFiles.length === 1) {
+        const resolvePdfFn = window.desktopApi?.resolveDroppedLocalPdf;
+        if (!resolvePdfFn) {
+          setError('本地 PDF 拖拽校验仅在 Electron 桌面客户端中可用，请使用“选择 PDF”按钮。');
+          return;
+        }
+        const pdfRes = await resolvePdfFn(pdfFiles[0]!);
+        if (pdfRes.error || !pdfRes.file_path) {
+          setError(pdfRes.error ?? '无法解析拖入的本地 PDF 文件路径。');
+          return;
+        }
+        bindLocalPdf(
+          pdfRes.file_path,
+          loadedCitation ? { locator: loadedCitation.locator, title: loadedCitation.title } : undefined,
+        );
+        const fileName = pdfFiles[0]!.name || pdfRes.file_path;
+        if (loadedCitation) {
+          setFeedback(`已同时载入题录与本地 PDF（${fileName}），请核对文献信息后点击“添加到文献库”。`);
+        } else if (effectiveMode === 'attach_existing') {
+          setFeedback(`已载入本地 PDF（${fileName}），请在上方确认要挂载的已有文献记录后再提交。`);
+        } else {
+          setFeedback(
+            `已载入本地 PDF（${fileName}）。请补充或确认对应的 DOI / arXiv 与标题后提交入库；若要挂载到已有文献，请先切换至“挂载到已有文献记录”后再拖入或选择该 PDF。`,
+          );
+        }
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setProcessingDrop(false);
     }
   };
 
@@ -702,7 +865,13 @@ export function QuickAddLiteratureModal({
 
   return (
     <div className="pw-modal-backdrop" role="dialog" aria-modal="true" aria-label="快速添加文献">
-      <div className="pw-modal">
+      <div
+        className="pw-modal"
+        onDragEnter={handleModalDragEnter}
+        onDragOver={handleModalDragOver}
+        onDragLeave={handleModalDragLeave}
+        onDrop={(e) => void handleModalDrop(e)}
+      >
         <div className="pw-modal-head">
           <h3>快速添加文献</h3>
           <button type="button" className="pw-icon-btn" onClick={onClose} aria-label="关闭">
@@ -718,6 +887,24 @@ export function QuickAddLiteratureModal({
           )}
           {error && <div className="pw-decision-callout danger">{error}</div>}
           {feedback && <div className="pw-decision-callout">{feedback}</div>}
+
+          <div
+            className={`pw-dropzone${dragActive ? ' active' : ''}${!desktopWriteReady ? ' disabled' : ''}`}
+            aria-label="拖拽题录或本地 PDF 文件区域"
+          >
+            <div className="pw-dropzone-title">
+              {processingDrop
+                ? '正在解析拖入文件...'
+                : dragActive
+                  ? '松开鼠标以载入本地文件'
+                  : '拖入 BibTeX / RIS / JSON / CSV 题录或本地 PDF'}
+            </div>
+            <div className="pw-dropzone-hint">
+              {desktopWriteReady
+                ? '题录文件会自动填充下方字段；拖入 PDF 会填入本地全文路径，请显式确认新建题录或挂载到已有文献后再提交。'
+                : '拖拽本地文件仅在 Electron 桌面客户端中启用。'}
+            </div>
+          </div>
 
           <div className="pw-seg-tabs" role="tablist" aria-label="快速添加方式">
             <button
@@ -947,7 +1134,12 @@ export function QuickAddLiteratureModal({
                 onChange={(e) => bindLocalPdf(e.target.value)}
               />
               {window.desktopApi?.selectLocalPdf && (
-                <button type="button" className="pw-btn" onClick={() => void handlePickPdf()}>
+                <button
+                  type="button"
+                  className="pw-btn"
+                  disabled={!desktopWriteReady}
+                  onClick={() => void handlePickPdf()}
+                >
                   选择 PDF
                 </button>
               )}

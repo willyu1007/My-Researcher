@@ -919,9 +919,10 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     }
 
     // 3. Trusted server-built v1b N1 intake bootstrap ONLY when a verified V1aToV1bInputBundle
-    // matches the CURRENT ready/current EvidenceMap and advancing gap_selection confirmation (R23-P1-2).
+    // matches the CURRENT ready/current EvidenceMap and advancing gap_selection confirmation (R23-P1-2),
+    // and no intake snapshot yet exists for that specific current bundle (R25-P1-2).
     const currentValidatedNeed = await this.findCurrentValidatedNeedForTitleCard(titleCardId);
-    if (intakeSnapshots.length === 0 && currentValidatedNeed) {
+    if (!adoptedRunId && currentValidatedNeed) {
       const bundles = await this.deps.needValidationRepo
         .listV1aToV1bInputBundlesByValidatedNeedId(currentValidatedNeed.validated_need_id)
         .catch(() => []);
@@ -930,7 +931,12 @@ export class PaperWorkspaceWorkflowOrchestratorService {
           bundle.evidence_map_ref?.ref_id === currentValidatedNeed.evidence_map_ref?.ref_id
           && bundle.human_decision_ref?.ref_id === currentValidatedNeed.human_decision_id,
       );
-      if (matchingBundle) {
+      const hasIntakeForMatchingBundle = matchingBundle
+        ? intakeSnapshots.some(
+            (snapshot) => snapshot.v1b_input_bundle_id === matchingBundle.v1b_input_bundle_id,
+          )
+        : false;
+      if (matchingBundle && !hasIntakeForMatchingBundle) {
         const workflowRunId = `v1b_run_${matchingBundle.v1b_input_bundle_id}`;
         const existingRun = await this.deps.v1bRunCoordinator
           .getRunState(workflowRunId)
@@ -2584,6 +2590,7 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       step_node_id: lastStep.node_id,
       step_attempt_id: lastStep.node_attempt_id,
       halt_reason: report.halt?.reason ?? null,
+      halt_message: report.halt?.message ?? null,
       halt_node_id: report.halt?.node_id ?? null,
       halt_blockers: report.halt?.blockers ?? [],
       blockers: report.halt?.blockers ?? [],

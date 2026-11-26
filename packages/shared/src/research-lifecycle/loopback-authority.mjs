@@ -181,6 +181,11 @@ export function resolveRuntimeDir(options = {}) {
   return path.join(resolveLocalDataRoot(options), 'runtime');
 }
 
+export function resolveDevSnapshotRoot(options = {}) {
+  // Keep dev renderer snapshots outside runtimeDir so assertPathOutsideStaticRoots never rejects them.
+  return path.join(resolveLocalDataRoot(options), 'dev-snapshots');
+}
+
 export function resolvePairingTokenFilePath(options) {
   const normalized = normalizeLoopbackHost(options.host);
   const port = Number(options.port);
@@ -219,7 +224,9 @@ export const BROWSER_FALLBACK_READONLY_GET_PATTERNS = Object.freeze([
   /^\/topic-selection\/v1c\/title-cards\/[^/]+\/promotion-gate-checks$/,
   /^\/topic-selection\/v1c\/promotion-gate-checks\/[^/]+$/,
   /^\/topic-selection\/v1c\/promotion-input-snapshots\/[^/]+$/,
+  /^\/paper-projects\/[^/]+\/timeline$/,
   /^\/paper-projects\/[^/]+\/resource-metrics$/,
+  /^\/paper-projects\/[^/]+\/artifact-bundle$/,
 ]);
 
 export function isAuditedBrowserReadonlyGetPath(pathname) {

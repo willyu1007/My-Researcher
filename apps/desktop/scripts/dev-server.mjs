@@ -18,7 +18,7 @@ import {
   isAuditedBrowserReadonlyGetPath,
   isLoopbackRemoteAddress,
   normalizeLoopbackHost,
-  resolveRuntimeDir,
+  resolveDevSnapshotRoot,
 } from '../../../packages/shared/src/research-lifecycle/loopback-authority.mjs';
 import {
   readUnprotectedFileWithInputRevalidation,
@@ -52,7 +52,6 @@ const BROWSER_PROXY_ALLOWED_POST_PATTERNS = [
 
 function parseCliArgs(argv) {
   const args = argv.slice(2);
-  const runtimeDir = resolveRuntimeDir({ repoRoot });
   const opts = {
     watch: args.includes('--watch'),
     prod: args.includes('--prod'),
@@ -62,7 +61,7 @@ function parseCliArgs(argv) {
     snapshotRoot: args.includes('--prod')
       ? path.join(desktopRoot, 'dist', 'renderer')
       : path.resolve(
-          process.env.DESKTOP_SNAPSHOT_ROOT ?? path.join(runtimeDir, 'dev-snapshots'),
+          process.env.DESKTOP_SNAPSHOT_ROOT ?? resolveDevSnapshotRoot({ repoRoot }),
         ),
   };
   for (let i = 0; i < args.length; i += 1) {

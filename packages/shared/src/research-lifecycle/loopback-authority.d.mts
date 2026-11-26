@@ -24,6 +24,7 @@ export function isAllowedLoopbackHttpAuthority(
 ): boolean;
 export function resolveLocalDataRoot(options?: LocalDataRootOptions): string;
 export function resolveRuntimeDir(options?: LocalDataRootOptions): string;
+export function resolveDevSnapshotRoot(options?: LocalDataRootOptions): string;
 export function resolvePairingTokenFilePath(options: PairingTokenPathOptions): string;
 
 export const BROWSER_FALLBACK_READONLY_GET_PATTERNS: readonly RegExp[];

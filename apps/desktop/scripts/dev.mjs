@@ -15,9 +15,9 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   normalizeLoopbackHost,
+  resolveDevSnapshotRoot,
   resolveLocalDataRoot,
   resolvePairingTokenFilePath,
-  resolveRuntimeDir,
 } from '../../../packages/shared/src/research-lifecycle/loopback-authority.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -351,9 +351,8 @@ async function resolveBackendAndDevPort() {
 async function main() {
   const { backend, baseUrl, managed, devPort } = await resolveBackendAndDevPort();
   const resolvedDataRoot = resolveLocalDataRoot({ repoRoot });
-  const runtimeDir = resolveRuntimeDir({ repoRoot });
   const snapshotRoot = path.resolve(
-    process.env.DESKTOP_SNAPSHOT_ROOT ?? path.join(runtimeDir, 'dev-snapshots'),
+    process.env.DESKTOP_SNAPSHOT_ROOT ?? resolveDevSnapshotRoot({ repoRoot }),
   );
 
   // When reusing an external backend, strictly fail if DESKTOP_DEV_PORT is occupied (no silent port drift)

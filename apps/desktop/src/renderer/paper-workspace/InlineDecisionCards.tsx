@@ -177,6 +177,85 @@ export interface InlineDecisionCardsProps {
   onTriggerLoopbackTurn?: (promptText: string) => Promise<void>;
 }
 
+function formatCommandHaltReason(command: PaperWorkspaceCommandLedgerRecord): string | null {
+  if (command.claim_status === 'completed') {
+    return null;
+  }
+  const receipt =
+    command.receipt_ref && typeof command.receipt_ref === 'object'
+      ? command.receipt_ref
+      : null;
+  const haltMessage =
+    typeof receipt?.halt_message === 'string' && receipt.halt_message.trim()
+      ? receipt.halt_message.trim()
+      : null;
+  const haltReason =
+    typeof receipt?.halt_reason === 'string' && receipt.halt_reason.trim()
+      ? receipt.halt_reason.trim()
+      : null;
+  const stepNode =
+    typeof receipt?.step_node_id === 'string' && receipt.step_node_id.trim()
+      ? receipt.step_node_id.trim()
+      : typeof receipt?.halt_node_id === 'string' && receipt.halt_node_id.trim()
+        ? receipt.halt_node_id.trim()
+        : null;
+  const gateStatus =
+    typeof receipt?.gate_status === 'string' && receipt.gate_status.trim()
+      ? receipt.gate_status.trim()
+      : null;
+  const routeDecision =
+    typeof receipt?.route_decision === 'string' && receipt.route_decision.trim()
+      ? receipt.route_decision.trim()
+      : null;
+  const rawBlockers = Array.isArray(receipt?.halt_blockers)
+    ? receipt.halt_blockers
+    : Array.isArray(receipt?.blockers)
+      ? receipt.blockers
+      : [];
+  const blockerTexts = rawBlockers
+    .map((item) => {
+      if (typeof item === 'string') return item.trim();
+      if (item && typeof item === 'object') {
+        const rec = item as Record<string, unknown>;
+        const msg = typeof rec.message === 'string' ? rec.message.trim() : '';
+        const code = typeof rec.code === 'string' ? rec.code.trim() : '';
+        if (msg && code) return `${code}: ${msg}`;
+        return msg || code;
+      }
+      return '';
+    })
+    .filter(Boolean);
+
+  const detailParts: string[] = [];
+  if (haltMessage) detailParts.push(haltMessage);
+  if (haltReason && (!haltMessage || !haltMessage.includes(haltReason))) {
+    detailParts.push(`停滞原因：${haltReason}`);
+  }
+  if (gateStatus || routeDecision) {
+    const statusSummary = [
+      gateStatus ? `门控=${gateStatus}` : null,
+      routeDecision ? `路由=${routeDecision}` : null,
+    ]
+      .filter(Boolean)
+      .join('，');
+    if (statusSummary) detailParts.push(statusSummary);
+  }
+  if (blockerTexts.length > 0) {
+    detailParts.push(`阻断项：${blockerTexts.slice(0, 3).join(' / ')}`);
+  }
+
+  const nodeLabel = stepNode ? `（${stepNode}）` : '';
+  const detailsSuffix = detailParts.length > 0 ? `：${detailParts.join('；')}` : '';
+
+  if (command.claim_status === 'ambiguous') {
+    return `已批准的操作${nodeLabel}执行结果未明${detailsSuffix}。请在下方人工核对并完成和解后再继续推进。`;
+  }
+  if (command.claim_status === 'failed_recoverable') {
+    return `已批准的工作流步骤${nodeLabel}未能继续推进${detailsSuffix}。请根据上述原因调整或重新发起执行。`;
+  }
+  return `已批准的操作${nodeLabel}当前状态为 ${command.claim_status}${detailsSuffix}。`;
+}
+
 export function InlineDecisionCards({
   workspace,
   activeGate,
@@ -189,6 +268,7 @@ export function InlineDecisionCards({
   const [busy, setBusy] = useState(false);
   const actionsDisabled = busy || !desktopWriteReady;
   const [error, setError] = useState<string | null>(null);
+  const [approvalOutcomeError, setApprovalOutcomeError] = useState<string | null>(null);
   const [packetReloadNonce, setPacketReloadNonce] = useState(0);
   const [rejectRationaleByProposal, setRejectRationaleByProposal] = useState<Record<string, string>>({});
   const [reconcileRationale, setReconcileRationale] = useState('');
@@ -585,9 +665,16 @@ export function InlineDecisionCards({
   const handleApproveProposal = async (proposal: PaperWorkspacePendingProposalRecord) => {
     setBusy(true);
     setError(null);
+    setApprovalOutcomeError(null);
     try {
-      await paperWorkspaceApi.approveProposal(workspace.id, proposal.id, {});
+      const result = await paperWorkspaceApi.approveProposal(workspace.id, proposal.id, {});
       await onRefreshAll();
+      // R25-P2-1: Surface native halt/failure reasons returned inside HTTP 200 command receipts
+      // (e.g. failed_recoverable or ambiguous) so the approval card never vanishes silently.
+      const haltNotice = formatCommandHaltReason(result.command);
+      if (haltNotice) {
+        setApprovalOutcomeError(haltNotice);
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       // R8-P2-6: Refresh after approval error (e.g. 504 timeout -> ambiguous command) so the
@@ -606,6 +693,7 @@ export function InlineDecisionCards({
     }
     setBusy(true);
     setError(null);
+    setApprovalOutcomeError(null);
     try {
       await paperWorkspaceApi.rejectProposal(workspace.id, proposal.id, { rationale });
       await onRefreshAll();
@@ -623,6 +711,7 @@ export function InlineDecisionCards({
     }
     setBusy(true);
     setError(null);
+    setApprovalOutcomeError(null);
     try {
       await paperWorkspaceApi.reconcileCommand(workspace.id, cmd.id, {
         disposition: reconcileDisposition,
@@ -1340,6 +1429,20 @@ export function InlineDecisionCards({
         </div>
       )}
       {error && <div className="pw-decision-callout danger">{error}</div>}
+      {approvalOutcomeError && (
+        <div className="pw-decision-callout danger" role="alert">
+          <div>{approvalOutcomeError}</div>
+          <div className="pw-action-row">
+            <button
+              type="button"
+              className="pw-btn"
+              onClick={() => setApprovalOutcomeError(null)}
+            >
+              知道了
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* 1. Ambiguous command reconciliation surface */}
       {ambiguousCommands.map((cmd) => (

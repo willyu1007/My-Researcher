@@ -18,6 +18,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   normalizeLoopbackHost,
+  resolveDevSnapshotRoot,
   resolvePairingTokenFilePath,
   resolveRuntimeDir,
 } from '@paper-engineering-assistant/shared/research-lifecycle/loopback-authority';
@@ -327,7 +328,7 @@ function resolveSnapshotRoot(): string {
     if (process.env.DESKTOP_SNAPSHOT_ROOT) {
       return path.resolve(process.env.DESKTOP_SNAPSHOT_ROOT);
     }
-    return path.join(resolveRuntimeDir({ repoRoot }), 'dev-snapshots');
+    return resolveDevSnapshotRoot({ repoRoot });
   }
   return path.join(desktopRoot, 'dist', 'renderer');
 }
@@ -921,11 +922,76 @@ ipcMain.handle('desktop:select-and-parse-literature-import', async (event) => {
   return parseLiteratureImportPathWithPairing(result.filePaths[0]);
 });
 
+async function validateDroppedLocalPdfPath(
+  filePath: string,
+): Promise<{ file_path?: string; error?: string }> {
+  const cleanPath = typeof filePath === 'string' ? filePath.trim() : '';
+  if (!cleanPath || !path.isAbsolute(cleanPath)) {
+    return { error: '无效的本地 PDF 文件路径。' };
+  }
+  if (path.extname(cleanPath).toLowerCase() !== '.pdf') {
+    return { error: '仅支持挂载 .pdf 格式的本地全文文件。' };
+  }
+  let canonicalPath: string;
+  try {
+    const st = await fsp.lstat(cleanPath);
+    if (st.isSymbolicLink()) {
+      return { error: '出于安全限制，不允许拖拽导入符号链接 PDF 文件。' };
+    }
+    if (!st.isFile()) {
+      return { error: '拖入的路径不是有效的本地 PDF 文件。' };
+    }
+    canonicalPath = await fsp.realpath(cleanPath);
+  } catch {
+    return { error: '无法读取拖入的本地 PDF 文件，请确认文件存在且有读取权限。' };
+  }
+  if (path.extname(canonicalPath).toLowerCase() !== '.pdf') {
+    return { error: '解析后的本地 PDF 文件扩展名无效。' };
+  }
+  const segments = canonicalPath
+    .split(/[\\/]/)
+    .filter(Boolean)
+    .map((s) => s.toLowerCase());
+  if (segments.some((s) => FORBIDDEN_IMPORT_SEGMENTS.has(s))) {
+    return { error: '拒绝读取受限目录中的敏感或内部文件。' };
+  }
+  const restrictedRoots: string[] = [resolveRuntimeDir({ repoRoot })];
+  if (process.env.TOPIC_SELECTION_CODEX_HOME?.trim()) {
+    restrictedRoots.push(process.env.TOPIC_SELECTION_CODEX_HOME.trim());
+  }
+  const homeDir = os.homedir();
+  if (homeDir) {
+    restrictedRoots.push(
+      path.join(homeDir, '.ssh'),
+      path.join(homeDir, '.aws'),
+      path.join(homeDir, '.gnupg'),
+      path.join(homeDir, '.kube'),
+      path.join(homeDir, '.codex'),
+      path.join(homeDir, '.config', 'gh'),
+      path.join(homeDir, '.config', 'gcloud'),
+      path.join(homeDir, '.docker'),
+      path.join(homeDir, 'Library', 'Keychains'),
+    );
+  }
+  if (restrictedRoots.some((root) => pathsOverlap(canonicalPath, root))) {
+    return { error: '拒绝读取运行期目录或系统凭据目录中的文件。' };
+  }
+  return { file_path: canonicalPath };
+}
+
 ipcMain.handle(
   'desktop:parse-literature-import-path',
   async (event, request: { file_path?: string }) => {
     assertTrustedSenderOrigin(event);
     return parseLiteratureImportPathWithPairing(request?.file_path ?? '');
+  },
+);
+
+ipcMain.handle(
+  'desktop:validate-dropped-local-pdf',
+  async (event, request: { file_path?: string }) => {
+    assertTrustedSenderOrigin(event);
+    return validateDroppedLocalPdfPath(request?.file_path ?? '');
   },
 );
 
