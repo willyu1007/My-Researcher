@@ -1103,8 +1103,86 @@ describe(
       assert.equal(fencedStage.rejectedStaleGeneration, true);
       assert.equal(fencedStage.record.status, 'BLOCKED');
       assert.equal(fencedStage.record.detail.reason_code, 'FULLTEXT_SOURCE_SUPERSEDED');
+
+      // 5. R18-P1-2 on PostgreSQL: createEmbeddingVersion rejects superseded PDF generation under advisory lock
+      await assert.rejects(
+        () =>
+          litRepo.createEmbeddingVersion(
+            {
+              id: `ev_r18_stale_${suffix}`,
+              literatureId: litIds[0]!,
+              versionNo: 1,
+              status: 'BUILDING',
+              profileId: 'default',
+              provider: 'openai',
+              model: 'text-embedding-3-large',
+              dimension: 3,
+              chunkCount: 1,
+              vectorCount: 1,
+              tokenCount: 10,
+              inputChecksum: 'chk_in',
+              chunkArtifactChecksum: 'chk_c',
+              embeddingArtifactChecksum: 'chk_e',
+              indexArtifactChecksum: null,
+              indexPublicationRevisionId: 'rev_r18_1',
+              lineageJson: { source_asset_id: assetA.id },
+              indexedAt: null,
+              activatedAt: null,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+            },
+            {
+              expectedContentAssetGeneration: {
+                assetId: assetA.id,
+                registrationSeq: assetA.registrationSeq ?? null,
+                checksum: assetA.checksum,
+              },
+            },
+          ),
+        /STALE_CONTENT_ASSET_GENERATION/,
+      );
+
+      // 6. R18-P2-3 on PostgreSQL: atomic single-tx PaperWorkspace + TitleCard rename sync
+      const pwRepo = new PrismaPaperWorkspaceRepository(prisma);
+      const pwId = `pw_r18_sync_${suffix}`;
+      const pwtId = `pwt_r18_sync_${suffix}`;
+      await pwRepo.createWorkspaceWithInitialThread(
+        {
+          id: pwId,
+          display_title: 'Before Atomic Sync',
+          workspace_dir: `/tmp/r18-sync-${suffix}`,
+          lineage_kind: 'topic_card',
+          title_card_id: tcId,
+          shelf_status: 'active',
+          default_provider: 'codex',
+          default_autonomy_mode: 'stop_at_human_gates',
+          now: nowIso,
+        },
+        {
+          id: pwtId,
+          workspace_id: pwId,
+          title: 'Main',
+          provider: 'codex',
+          autonomy_mode: 'stop_at_human_gates',
+          now: nowIso,
+        },
+      );
+      await pwRepo.updateWorkspace(pwId, {
+        display_title: 'After Atomic Sync',
+        sync_title_card: {
+          title_card_id: tcId,
+          working_title: 'After Atomic Sync',
+        },
+        now: nowIso,
+      });
+      const updatedWs = await pwRepo.findWorkspaceById(pwId);
+      const updatedTc = await prisma.titleCard.findUnique({ where: { id: tcId } });
+      assert.equal(updatedWs?.display_title, 'After Atomic Sync');
+      assert.equal(updatedTc?.workingTitle, 'After Atomic Sync');
+      await prisma.paperWorkspace.deleteMany({ where: { id: pwId } });
     } finally {
       setActiveWriterLeaseManager(null);
+      await prisma.paperWorkspace.deleteMany({ where: { id: `pw_r18_sync_${suffix}` } }).catch(() => {});
       await prisma.literatureRecord.deleteMany({ where: { id: { in: litIds } } }).catch(() => {});
       await prisma.topicSelectionResearchCheckpoint.deleteMany({ where: { titleCardId: tcId } }).catch(() => {});
       await prisma.topicSelectionEvidenceMap.deleteMany({ where: { titleCardId: tcId } }).catch(() => {});

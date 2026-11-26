@@ -1444,11 +1444,16 @@ export class LiteratureFlowService {
         return this.blockedResult(context.stageCode, 'PREREQUISITE_NOT_READY', 'FULLTEXT_PREPROCESSED artifact is required first.');
       }
       const chunkArtifact = await this.artifactRuntime.ensureChunked(context.literatureId, preprocessed);
+      const chunkSourceGen = await this.artifactRuntime.extractProcessedSourceGeneration(
+        context.literatureId,
+        chunkArtifact,
+      );
       const chunkCount = Array.isArray(chunkArtifact.payload.chunks)
         ? chunkArtifact.payload.chunks.length
         : 0;
       return {
         status: 'SUCCEEDED',
+        ...(chunkSourceGen ? { expectedContentAssetGeneration: chunkSourceGen } : {}),
         detail: {
           stage_code: context.stageCode,
           chunk_count: chunkCount,
@@ -1481,13 +1486,30 @@ export class LiteratureFlowService {
         ? embedded.artifact.payload.vectors.length
         : 0;
       const embeddingTelemetry = this.readRecord(embedded.artifact.payload.telemetry);
-      const embeddingVersion = await this.artifactRuntime.persistEmbeddingVersionSnapshot({
-        literatureId: context.literatureId,
+      let embeddingVersion;
+      try {
+        embeddingVersion = await this.artifactRuntime.persistEmbeddingVersionSnapshot({
+          literatureId: context.literatureId,
+          chunkArtifact,
+          embeddedArtifact: embedded.artifact,
+        });
+      } catch (err) {
+        if (err instanceof Error && err.message === 'STALE_CONTENT_ASSET_GENERATION') {
+          return this.blockedResult(
+            context.stageCode,
+            'FULLTEXT_SOURCE_SUPERSEDED',
+            'A newer raw fulltext asset was registered while embedding was in flight; rerun FULLTEXT_PREPROCESSED for the active PDF.',
+          );
+        }
+        throw err;
+      }
+      const processedGen = await this.artifactRuntime.extractProcessedSourceGeneration(
+        context.literatureId,
         chunkArtifact,
-        embeddedArtifact: embedded.artifact,
-      });
+      );
       return {
         status: 'SUCCEEDED',
+        ...(processedGen ? { expectedContentAssetGeneration: processedGen } : {}),
         detail: {
           stage_code: context.stageCode,
           embedding_provider: embedded.artifact.payload.provider,
@@ -1522,15 +1544,32 @@ export class LiteratureFlowService {
       }
       const indexed = await this.artifactRuntime.ensureIndexed(context.literatureId, chunked, embedded);
       const tokenCount = typeof indexed.payload.token_count === 'number' ? indexed.payload.token_count : 0;
-      const embeddingVersion = await this.artifactRuntime.activateLatestReadyEmbeddingVersion({
-        literatureId: context.literatureId,
-        chunkArtifact: chunked,
-        embeddedArtifact: embedded,
-        indexedArtifact: indexed,
-      });
+      let embeddingVersion;
+      try {
+        embeddingVersion = await this.artifactRuntime.activateLatestReadyEmbeddingVersion({
+          literatureId: context.literatureId,
+          chunkArtifact: chunked,
+          embeddedArtifact: embedded,
+          indexedArtifact: indexed,
+        });
+      } catch (err) {
+        if (err instanceof Error && err.message === 'STALE_CONTENT_ASSET_GENERATION') {
+          return this.blockedResult(
+            context.stageCode,
+            'FULLTEXT_SOURCE_SUPERSEDED',
+            'A newer raw fulltext asset was registered before index activation; rerun FULLTEXT_PREPROCESSED for the active PDF.',
+          );
+        }
+        throw err;
+      }
+      const processedGen = await this.artifactRuntime.extractProcessedSourceGeneration(
+        context.literatureId,
+        chunked,
+      );
       await this.evidenceActivationService.refreshAfterIndexed(context.literatureId);
       return {
         status: 'SUCCEEDED',
+        ...(processedGen ? { expectedContentAssetGeneration: processedGen } : {}),
         detail: {
           stage_code: context.stageCode,
           token_count: tokenCount,
@@ -1659,6 +1698,37 @@ export class LiteratureFlowService {
 
   private isArtifactPresentStatus(status: LiteratureContentProcessingStageStatus): boolean {
     return status === 'SUCCEEDED' || status === 'STALE';
+  }
+
+  /**
+   * R18-P2-1: Inspect prerequisites strictly before `stageCode` and return the earliest stage
+   * that is no longer usable (e.g., invalidated on upgrade by LEGACY_ABSTRACT_FINGERPRINT_UNVERIFIED
+   * or LEGACY_LINEAGE_UNVERIFIED), so paused backfill jobs can automatically replan before dispatch.
+   */
+  async findFirstUnusablePrerequisiteStage(
+    literatureId: string,
+    stageCode: LiteratureContentProcessingStageCode,
+  ): Promise<LiteratureContentProcessingStageCode | null> {
+    const prerequisiteChainByStage: Record<
+      LiteratureContentProcessingStageCode,
+      readonly LiteratureContentProcessingStageCode[]
+    > = {
+      CITATION_NORMALIZED: [],
+      ABSTRACT_READY: [],
+      FULLTEXT_PREPROCESSED: ['ABSTRACT_READY'],
+      KEY_CONTENT_READY: ['ABSTRACT_READY', 'FULLTEXT_PREPROCESSED'],
+      CHUNKED: ['ABSTRACT_READY', 'FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY'],
+      EMBEDDED: ['ABSTRACT_READY', 'FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY', 'CHUNKED'],
+      INDEXED: ['ABSTRACT_READY', 'FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY', 'CHUNKED', 'EMBEDDED'],
+    };
+    const prerequisites = prerequisiteChainByStage[stageCode] ?? [];
+    for (const prereq of prerequisites) {
+      // eslint-disable-next-line no-await-in-loop
+      if (!(await this.isStageUsable(literatureId, prereq))) {
+        return prereq;
+      }
+    }
+    return null;
   }
 
   private async isStageUsable(

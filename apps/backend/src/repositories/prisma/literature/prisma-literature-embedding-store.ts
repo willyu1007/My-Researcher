@@ -1,5 +1,6 @@
 import { Prisma, type PrismaClient } from '@prisma/client';
 import type {
+  EmbeddingVersionGenerationFenceOptions,
   LiteratureEmbeddingChunkRecord,
   LiteratureEmbeddingRetrievalVectorChunkRecord,
   LiteratureEmbeddingRetrievalVectorWrite,
@@ -13,10 +14,12 @@ import type {
 } from '../../literature-repository.js';
 import {
   asRecord,
+  toContentAssetRecord,
   toEmbeddingChunkRecord,
   toEmbeddingTokenIndexRecord,
   toEmbeddingVersionRecord,
 } from './prisma-literature-record-mappers.js';
+import { selectAuthoritativeRawFulltextAssetFromList } from '../../../services/literature-flow/literature-flow-artifact-runtime.js';
 
 const RETRIEVAL_VECTOR_DIMENSION = 3072;
 const MAX_VECTOR_CANDIDATE_LIMIT = 5000;
@@ -40,47 +43,85 @@ const EMBEDDING_CHUNK_SELECT = {
 export class PrismaLiteratureEmbeddingStore {
   constructor(private readonly prisma: PrismaClient) {}
 
-  async createEmbeddingVersion(record: LiteratureEmbeddingVersionRecord): Promise<LiteratureEmbeddingVersionRecord> {
-    const created = await this.prisma.literatureEmbeddingVersion.create({
-      data: {
-        id: record.id,
-        literatureId: record.literatureId,
-        versionNo: record.versionNo,
-        status: record.status,
-        profileId: record.profileId,
-        provider: record.provider,
-        model: record.model,
-        dimension: record.dimension,
-        chunkCount: record.chunkCount,
-        vectorCount: record.vectorCount,
-        tokenCount: record.tokenCount,
-        inputChecksum: record.inputChecksum,
-        chunkArtifactChecksum: record.chunkArtifactChecksum,
-        embeddingArtifactChecksum: record.embeddingArtifactChecksum,
-        indexArtifactChecksum: record.indexArtifactChecksum,
-        ...(record.indexPublicationRevisionId !== undefined
-          ? { indexPublicationRevisionId: record.indexPublicationRevisionId }
-          : {}),
-        ...(record.lineageJson !== undefined
-          ? {
-              lineageJson:
-                record.lineageJson === null
-                  ? Prisma.DbNull
-                  : (record.lineageJson as Prisma.InputJsonValue),
-            }
-          : {}),
-        indexedAt: record.indexedAt ? new Date(record.indexedAt) : null,
-        activatedAt: record.activatedAt ? new Date(record.activatedAt) : null,
-        createdAt: new Date(record.createdAt),
-        updatedAt: new Date(record.updatedAt),
-      },
+  private async assertExpectedContentAssetGenerationLocked(
+    tx: Prisma.TransactionClient,
+    literatureId: string,
+    expectedGen: NonNullable<EmbeddingVersionGenerationFenceOptions['expectedContentAssetGeneration']>,
+  ): Promise<void> {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(2147481101::int4, hashtext(${literatureId})::int4)`;
+    const rawAssets = await tx.literatureContentAsset.findMany({
+      where: { literatureId },
+      orderBy: [
+        { registrationSeq: { sort: 'desc', nulls: 'last' } },
+        { createdAt: 'desc' },
+        { id: 'desc' },
+      ],
     });
+    const live = selectAuthoritativeRawFulltextAssetFromList(
+      rawAssets.map((row) => toContentAssetRecord(row)),
+    );
+    if (
+      !live.ok
+      || live.asset.id !== expectedGen.assetId
+      || (live.asset.registrationSeq ?? null) !== expectedGen.registrationSeq
+      || live.asset.checksum !== expectedGen.checksum
+    ) {
+      throw new Error('STALE_CONTENT_ASSET_GENERATION');
+    }
+  }
+
+  async createEmbeddingVersion(
+    record: LiteratureEmbeddingVersionRecord,
+    options?: EmbeddingVersionGenerationFenceOptions,
+  ): Promise<LiteratureEmbeddingVersionRecord> {
+    const createData = {
+      id: record.id,
+      literatureId: record.literatureId,
+      versionNo: record.versionNo,
+      status: record.status,
+      profileId: record.profileId,
+      provider: record.provider,
+      model: record.model,
+      dimension: record.dimension,
+      chunkCount: record.chunkCount,
+      vectorCount: record.vectorCount,
+      tokenCount: record.tokenCount,
+      inputChecksum: record.inputChecksum,
+      chunkArtifactChecksum: record.chunkArtifactChecksum,
+      embeddingArtifactChecksum: record.embeddingArtifactChecksum,
+      indexArtifactChecksum: record.indexArtifactChecksum,
+      ...(record.indexPublicationRevisionId !== undefined
+        ? { indexPublicationRevisionId: record.indexPublicationRevisionId }
+        : {}),
+      ...(record.lineageJson !== undefined
+        ? {
+            lineageJson:
+              record.lineageJson === null
+                ? Prisma.DbNull
+                : (record.lineageJson as Prisma.InputJsonValue),
+          }
+        : {}),
+      indexedAt: record.indexedAt ? new Date(record.indexedAt) : null,
+      activatedAt: record.activatedAt ? new Date(record.activatedAt) : null,
+      createdAt: new Date(record.createdAt),
+      updatedAt: new Date(record.updatedAt),
+    };
+    const expectedGen = options?.expectedContentAssetGeneration;
+    if (expectedGen) {
+      const created = await this.prisma.$transaction(async (tx) => {
+        await this.assertExpectedContentAssetGenerationLocked(tx, record.literatureId, expectedGen);
+        return tx.literatureEmbeddingVersion.create({ data: createData });
+      });
+      return toEmbeddingVersionRecord(created);
+    }
+    const created = await this.prisma.literatureEmbeddingVersion.create({ data: createData });
     return toEmbeddingVersionRecord(created);
   }
 
   async updateEmbeddingVersion(
     embeddingVersionId: string,
     patch: Partial<Omit<LiteratureEmbeddingVersionRecord, 'id' | 'literatureId' | 'versionNo' | 'createdAt'>>,
+    options?: EmbeddingVersionGenerationFenceOptions,
   ): Promise<LiteratureEmbeddingVersionRecord> {
     const data: Prisma.LiteratureEmbeddingVersionUpdateInput = {
       ...(patch.status !== undefined ? { status: patch.status } : {}),
@@ -110,6 +151,36 @@ export class PrismaLiteratureEmbeddingStore {
       ...(patch.activatedAt !== undefined ? { activatedAt: patch.activatedAt ? new Date(patch.activatedAt) : null } : {}),
       ...(patch.updatedAt !== undefined ? { updatedAt: new Date(patch.updatedAt) } : {}),
     };
+
+    const expectedGen = options?.expectedContentAssetGeneration;
+    if (expectedGen || options?.activateOnLiterature) {
+      const updated = await this.prisma.$transaction(async (tx) => {
+        const existing = await tx.literatureEmbeddingVersion.findUnique({
+          where: { id: embeddingVersionId },
+        });
+        if (!existing) {
+          throw new Error(`Embedding version ${embeddingVersionId} not found.`);
+        }
+        if (expectedGen) {
+          await this.assertExpectedContentAssetGenerationLocked(tx, existing.literatureId, expectedGen);
+        }
+        const saved = await tx.literatureEmbeddingVersion.update({
+          where: { id: embeddingVersionId },
+          data,
+        });
+        if (options?.activateOnLiterature) {
+          await tx.literatureRecord.update({
+            where: { id: existing.literatureId },
+            data: {
+              activeEmbeddingVersionId: saved.id,
+              updatedAt: patch.updatedAt ? new Date(patch.updatedAt) : new Date(),
+            },
+          });
+        }
+        return saved;
+      });
+      return toEmbeddingVersionRecord(updated);
+    }
 
     const updated = await this.prisma.literatureEmbeddingVersion.update({
       where: { id: embeddingVersionId },

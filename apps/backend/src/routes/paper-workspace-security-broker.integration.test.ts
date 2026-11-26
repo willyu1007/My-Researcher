@@ -9033,4 +9033,253 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     });
     assert.equal(recoveredVal, 'recovered-cleanly');
   });
+
+  it('enforces Round-18 protections: PDF-generation-bound embedding lineage, paused backfill prerequisite replanning, serialized workspace+TitleCard renames, and trimmed last_active_thread_id', async () => {
+    const root = await makeTempDir('pw-r18-');
+    const now = new Date().toISOString();
+
+    // ------------------------------------------------------------------
+    // 1. R18-P1-2: Replacement PDF registered while embedding runs CANNOT be misattributed
+    //    to old chunks — persistEmbeddingVersionSnapshot rejects with STALE_CONTENT_ASSET_GENERATION.
+    // ------------------------------------------------------------------
+    const litRepo = new InMemoryLiteratureRepository();
+    const litId = 'lit_r18_pdf_race';
+    await litRepo.createLiterature({
+      id: litId,
+      title: 'PDF Replacement During Embedding',
+      abstractText: 'Original abstract.',
+      keyContentDigest: null,
+      authors: ['Alice'],
+      year: 2025,
+      doiNormalized: null,
+      arxivId: '2502.00001',
+      normalizedTitle: 'pdf replacement during embedding',
+      titleAuthorsYearHash: 'hash_r18_pdf_race',
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const pdfV1Sha = sha256Text('pdf-v1-bytes');
+    const pdfV2Sha = sha256Text('pdf-v2-replacement-bytes');
+    await litRepo.upsertContentAsset({
+      id: 'asset_r18_v1',
+      literatureId: litId,
+      assetKind: 'raw_fulltext',
+      sourceKind: 'local_path',
+      localPath: path.join(root, 'v1.pdf'),
+      mimeType: 'application/pdf',
+      checksum: pdfV1Sha,
+      byteSize: 100,
+      rightsClass: 'OA',
+      status: 'registered',
+      registrationSeq: '1',
+      metadata: {},
+      createdAt: now,
+      updatedAt: now,
+    });
+    const { record: chunkArtifact } = await litRepo.upsertPipelineArtifact({
+      id: 'art_chunk_r18',
+      literatureId: litId,
+      stageCode: 'CHUNKED',
+      artifactType: 'CHUNKS',
+      payloadPath: null,
+      payload: {
+        chunks: [{
+          chunk_id: 'c_v1',
+          index: 0,
+          text: 'Chunk extracted from PDF v1.',
+          start_offset: 0,
+          end_offset: 28,
+          chunk_type: 'fulltext_paragraph',
+          source_refs: [],
+          metadata: {},
+          content_checksum: sha256Text('Chunk extracted from PDF v1.'),
+        }],
+        source_artifacts: {
+          source_asset_id: 'asset_r18_v1',
+          source_registration_seq: '1',
+          source_asset_checksum: pdfV1Sha,
+        },
+      },
+      checksum: 'chunk_chk_r18_v1',
+      createdAt: now,
+      updatedAt: now,
+    });
+    const { record: embeddedArtifact } = await litRepo.upsertPipelineArtifact({
+      id: 'art_emb_r18',
+      literatureId: litId,
+      stageCode: 'EMBEDDED',
+      artifactType: 'EMBEDDINGS',
+      payloadPath: null,
+      payload: {
+        provider: 'openai',
+        profile_id: 'default',
+        model: 'text-embedding-3-large',
+        dimension: 3,
+        vectors: [{ chunk_id: 'c_v1', vector: [0.1, 0.2, 0.3] }],
+        source_artifacts: {
+          chunk_artifact_id: chunkArtifact.id,
+          chunk_artifact_checksum: chunkArtifact.checksum,
+          source_asset_id: 'asset_r18_v1',
+          source_registration_seq: '1',
+          source_asset_checksum: pdfV1Sha,
+        },
+      },
+      checksum: 'emb_chk_r18_v1',
+      createdAt: now,
+      updatedAt: now,
+    });
+    // Now simulate PDF v2 replacing PDF v1 BEFORE persistEmbeddingVersionSnapshot commits!
+    await litRepo.upsertContentAsset({
+      id: 'asset_r18_v2',
+      literatureId: litId,
+      assetKind: 'raw_fulltext',
+      sourceKind: 'local_path',
+      localPath: path.join(root, 'v2.pdf'),
+      mimeType: 'application/pdf',
+      checksum: pdfV2Sha,
+      byteSize: 200,
+      rightsClass: 'OA',
+      status: 'registered',
+      registrationSeq: '2',
+      metadata: {},
+      createdAt: now,
+      updatedAt: now,
+    });
+    const artifactRuntime = new LiteratureFlowArtifactRuntime(litRepo, {
+      refreshPipelineState: async () => {
+        const existing = await litRepo.findPipelineStateByLiteratureId(litId);
+        return existing ?? {
+          id: 'ps_r18',
+          literatureId: litId,
+          citationComplete: false,
+          abstractReady: false,
+          keyContentReady: false,
+          dedupStatus: 'unique',
+          updatedAt: now,
+        };
+      },
+    });
+    await assert.rejects(
+      () =>
+        artifactRuntime.persistEmbeddingVersionSnapshot({
+          literatureId: litId,
+          chunkArtifact,
+          embeddedArtifact,
+        }),
+      /STALE_CONTENT_ASSET_GENERATION/,
+      'Old PDF v1 vectors must NOT be persisted or misattributed to replacement PDF v2',
+    );
+    const createdVersions = await litRepo.listEmbeddingVersionsByLiteratureIds([litId]);
+    assert.equal(createdVersions.length, 0, 'No embedding version should be persisted for superseded PDF generation');
+
+    // ------------------------------------------------------------------
+    // 2. R18-P2-1: Paused backfill prerequisite inspection detects upgraded
+    //    LEGACY_ABSTRACT_FINGERPRINT_UNVERIFIED prerequisite before FULLTEXT_PREPROCESSED.
+    // ------------------------------------------------------------------
+    await litRepo.upsertPipelineStageState({
+      id: 'st_r18_cit',
+      literatureId: litId,
+      stageCode: 'CITATION_NORMALIZED',
+      status: 'SUCCEEDED',
+      lastRunId: null,
+      detail: {},
+      updatedAt: now,
+    });
+    await litRepo.upsertPipelineStageState({
+      id: 'st_r18_abs',
+      literatureId: litId,
+      stageCode: 'ABSTRACT_READY',
+      status: 'STALE',
+      lastRunId: null,
+      detail: { reason_code: 'LEGACY_ABSTRACT_FINGERPRINT_UNVERIFIED' },
+      updatedAt: now,
+    });
+    const flowSvc = new LiteratureFlowService(litRepo);
+    const firstUnusable = await flowSvc.findFirstUnusablePrerequisiteStage(
+      litId,
+      'FULLTEXT_PREPROCESSED',
+    );
+    assert.equal(
+      firstUnusable,
+      'ABSTRACT_READY',
+      'Backfill replanner must rewind to ABSTRACT_READY when upgrade marks it LEGACY_ABSTRACT_FINGERPRINT_UNVERIFIED',
+    );
+
+    // ------------------------------------------------------------------
+    // 3. R18-P2-3 & R18-P3-1: Concurrent renames keep TitleCard and PaperWorkspace synchronized,
+    //    and PATCH persists trimmed last_active_thread_id.
+    // ------------------------------------------------------------------
+    const syncRepo = new InMemoryPaperWorkspaceRepository();
+    const syncDir = path.join(root, 'ws-r18-sync');
+    await fs.mkdir(syncDir, { recursive: true });
+    let tcTitle = 'Initial';
+    const createdSync = await syncRepo.createWorkspaceWithInitialThread(
+      {
+        id: 'pw_r18_sync',
+        display_title: tcTitle,
+        workspace_dir: syncDir,
+        lineage_kind: 'topic_card',
+        title_card_id: 'tc_r18_sync',
+        shelf_status: 'active',
+        default_provider: 'codex',
+        default_autonomy_mode: 'stop_at_human_gates',
+        now,
+      },
+      {
+        id: 'pwt_r18_sync',
+        workspace_id: 'pw_r18_sync',
+        title: 'Main',
+        provider: 'codex',
+        autonomy_mode: 'stop_at_human_gates',
+        now,
+      },
+    );
+    const syncSvc = new PaperWorkspaceService({
+      workspaceRepo: syncRepo,
+      projectionService: new PaperWorkspaceProjectionService({ workspaceRepo: syncRepo }),
+      titleCardManager: {
+        createTitleCard: async () => { throw new Error('unused'); },
+        getTitleCard: async () => ({
+          title_card_id: 'tc_r18_sync',
+          working_title: tcTitle,
+          status: 'active',
+          research_rejection: null,
+        }) as never,
+        updateTitleCard: async (_id, patch) => {
+          // Introduce inverse latency between first and second calls to prove serialization prevents A->B vs B->A divergence!
+          const delayMs = patch.working_title === 'Rename A' ? 40 : 5;
+          await new Promise((r) => setTimeout(r, delayMs));
+          if (patch.working_title) tcTitle = patch.working_title;
+          return {
+            title_card_id: 'tc_r18_sync',
+            working_title: tcTitle,
+            status: 'active',
+            research_rejection: null,
+          } as never;
+        },
+      },
+    });
+    await Promise.all([
+      syncSvc.updateWorkspace(createdSync.workspace.id, { display_title: 'Rename A' }),
+      syncSvc.updateWorkspace(createdSync.workspace.id, { display_title: 'Rename B' }),
+    ]);
+    const finalWs = await syncRepo.findWorkspaceById(createdSync.workspace.id);
+    assert.equal(
+      finalWs?.display_title,
+      tcTitle,
+      'Concurrent renames must commit TitleCard and PaperWorkspace in identical serialized order',
+    );
+
+    const trimmedPatch = await syncSvc.updateWorkspace(createdSync.workspace.id, {
+      last_active_thread_id: `  ${createdSync.thread.id}  `,
+    });
+    assert.equal(
+      trimmedPatch.last_active_thread_id,
+      createdSync.thread.id,
+      'PATCH must persist the trimmed last_active_thread_id without surrounding whitespace',
+    );
+  });
 });

@@ -818,6 +818,8 @@ export class LiteratureFlowArtifactRuntime {
         : null,
       document_id: bundle.document.id,
       source_asset_id: sourceAsset.id,
+      source_asset_checksum: sourceAsset.checksum,
+      source_registration_seq: sourceAsset.registrationSeq ?? null,
       normalized_text_checksum: normalizedTextChecksum,
       parser_name: parserName,
       parser_version: parserVersion,
@@ -881,11 +883,84 @@ export class LiteratureFlowArtifactRuntime {
     };
   }
 
+  /**
+   * R18-P1-2: Extract the exact PDF generation actually processed from upstream artifact payloads
+   * or the persisted LiteratureFulltextDocument's SOURCE_ASSET_GENERATION diagnostic — NEVER
+   * guessing from the currently active raw_fulltext asset at publication time.
+   */
+  async extractProcessedSourceGeneration(
+    literatureId: string,
+    artifact: LiteraturePipelineArtifactRecord,
+  ): Promise<{ assetId: string; registrationSeq: string | null; checksum: string } | null> {
+    const payload = this.readRecord(artifact.payload) ?? {};
+    const sourceArtifacts = this.readRecord(payload.source_artifacts) ?? {};
+
+    const readString = (obj: Record<string, unknown>, key: string): string | null =>
+      typeof obj[key] === 'string' && (obj[key] as string).trim().length > 0
+        ? (obj[key] as string).trim()
+        : null;
+
+    const fromSourceArtifactsAssetId = readString(sourceArtifacts, 'source_asset_id');
+    const fromSourceArtifactsChecksum = readString(sourceArtifacts, 'source_asset_checksum');
+    const fromSourceArtifactsSeq = readString(sourceArtifacts, 'source_registration_seq');
+    if (fromSourceArtifactsAssetId && fromSourceArtifactsChecksum) {
+      return {
+        assetId: fromSourceArtifactsAssetId,
+        registrationSeq: fromSourceArtifactsSeq,
+        checksum: fromSourceArtifactsChecksum,
+      };
+    }
+
+    const fromPayloadAssetId = readString(payload, 'source_asset_id');
+    const fromPayloadChecksum = readString(payload, 'source_asset_checksum');
+    const fromPayloadSeq = readString(payload, 'source_registration_seq');
+    if (fromPayloadAssetId && fromPayloadChecksum) {
+      return {
+        assetId: fromPayloadAssetId,
+        registrationSeq: fromPayloadSeq,
+        checksum: fromPayloadChecksum,
+      };
+    }
+
+    const documentId =
+      readString(sourceArtifacts, 'fulltext_document_id')
+      ?? readString(payload, 'document_id');
+    if (documentId || fromPayloadAssetId) {
+      const docs = await this.repository.listFulltextDocumentsByLiteratureId(literatureId);
+      const doc = documentId
+        ? docs.find((d) => d.id === documentId)
+        : docs.find((d) => d.sourceAssetId === fromPayloadAssetId);
+      if (doc) {
+        const genDiag = (doc.diagnostics ?? []).find(
+          (entry) => entry && typeof entry === 'object' && entry.code === 'SOURCE_ASSET_GENERATION',
+        ) as Record<string, unknown> | undefined;
+        const diagAssetId =
+          (genDiag && readString(genDiag, 'source_asset_id')) || doc.sourceAssetId || null;
+        const diagChecksum = genDiag ? readString(genDiag, 'checksum') : null;
+        const diagSeq = genDiag ? readString(genDiag, 'registration_seq') : null;
+        if (diagAssetId && diagChecksum) {
+          return {
+            assetId: diagAssetId,
+            registrationSeq: diagSeq,
+            checksum: diagChecksum,
+          };
+        }
+      }
+    }
+
+    return null;
+  }
+
   async ensureChunked(
     literatureId: string,
     preprocessed: LiteraturePipelineArtifactRecord,
   ): Promise<LiteraturePipelineArtifactRecord> {
     const chunks = await this.buildClassifiedChunks(literatureId, preprocessed);
+    const sourceGen = await this.extractProcessedSourceGeneration(literatureId, preprocessed);
+    const preprocessedDocId =
+      typeof preprocessed.payload.document_id === 'string' && preprocessed.payload.document_id.trim().length > 0
+        ? preprocessed.payload.document_id.trim()
+        : null;
 
     return this.upsertPipelineArtifact({
       literatureId,
@@ -900,6 +975,14 @@ export class LiteratureFlowArtifactRuntime {
         source_artifacts: {
           fulltext_artifact_id: preprocessed.id,
           fulltext_checksum: preprocessed.checksum,
+          ...(preprocessedDocId ? { fulltext_document_id: preprocessedDocId } : {}),
+          ...(sourceGen
+            ? {
+                source_asset_id: sourceGen.assetId,
+                source_registration_seq: sourceGen.registrationSeq,
+                source_asset_checksum: sourceGen.checksum,
+              }
+            : {}),
           key_content_artifact_type: 'KEY_CONTENT_DOSSIER',
         },
       },
@@ -920,6 +1003,8 @@ export class LiteratureFlowArtifactRuntime {
         diagnostics: [{ code: 'CHUNKS_EMPTY', severity: 'blocker' }],
       };
     }
+
+    const chunkSourceGen = await this.extractProcessedSourceGeneration(literatureId, chunkArtifact);
 
     const reusableArtifact = await this.findReusableEmbeddingArtifact(literatureId, chunkArtifact, chunks);
     if (reusableArtifact) {
@@ -952,6 +1037,13 @@ export class LiteratureFlowArtifactRuntime {
           chunk_artifact_checksum: chunkArtifact.checksum,
           chunk_count: chunks.length,
           chunk_content_checksums: chunks.map((chunk) => chunk.content_checksum),
+          ...(chunkSourceGen
+            ? {
+                source_asset_id: chunkSourceGen.assetId,
+                source_registration_seq: chunkSourceGen.registrationSeq,
+                source_asset_checksum: chunkSourceGen.checksum,
+              }
+            : {}),
         },
       },
       checksum: this.sha256(JSON.stringify(embedded.vectors)),
@@ -1079,7 +1171,52 @@ export class LiteratureFlowArtifactRuntime {
       chunkArtifactChecksum: input.chunkArtifact.checksum,
       embeddingArtifactChecksum: input.embeddedArtifact.checksum,
     });
+    // R18-P1-2: Carry the exact processed PDF generation strictly from chunkArtifact (NEVER
+    // reading the live authoritative asset to retroactively attribute stale vectors to a newer PDF)
+    // and verify it under the per-literature registration lock before persisting!
+    const processedSourceGen =
+      (await this.extractProcessedSourceGeneration(input.literatureId, input.chunkArtifact))
+      ?? (await this.extractProcessedSourceGeneration(input.literatureId, input.embeddedArtifact));
+    if (!processedSourceGen) {
+      // If a raw_fulltext asset exists on this literature yet the chunk artifact carries NO
+      // processed PDF generation provenance, refuse to claim verified lineage.
+      const existingRawAssets = (await this.repository.listContentAssetsByLiteratureId(input.literatureId))
+        .filter((asset) => asset.assetKind === 'raw_fulltext');
+      if (existingRawAssets.length > 0) {
+        throw new Error('STALE_CONTENT_ASSET_GENERATION');
+      }
+    }
+
+    const lineageJson: Record<string, unknown> = {
+      lineage_verified: true,
+      source_asset_id: processedSourceGen?.assetId ?? null,
+      source_registration_seq: processedSourceGen?.registrationSeq ?? null,
+      source_asset_checksum: processedSourceGen?.checksum ?? null,
+      chunk_artifact_checksum: input.chunkArtifact.checksum,
+      embedded_artifact_checksum: input.embeddedArtifact.checksum,
+      recorded_at: now,
+    };
+
     if (existingMatchingVersion) {
+      if (processedSourceGen) {
+        const versionLineage = this.readRecord(existingMatchingVersion.lineageJson) ?? {};
+        const matchesLineage =
+          versionLineage.source_asset_id === processedSourceGen.assetId
+          && (versionLineage.source_registration_seq ?? null) === processedSourceGen.registrationSeq
+          && versionLineage.source_asset_checksum === processedSourceGen.checksum;
+        if (!matchesLineage) {
+          throw new Error('STALE_CONTENT_ASSET_GENERATION');
+        }
+        const live = await this.selectAuthoritativeRawFulltextAsset(input.literatureId);
+        if (
+          !live.ok
+          || live.asset.id !== processedSourceGen.assetId
+          || (live.asset.registrationSeq ?? null) !== processedSourceGen.registrationSeq
+          || live.asset.checksum !== processedSourceGen.checksum
+        ) {
+          throw new Error('STALE_CONTENT_ASSET_GENERATION');
+        }
+      }
       await this.materializeNativeRetrievalVectorsForVersion({
         version: existingMatchingVersion,
         vectorByChunkId,
@@ -1088,43 +1225,32 @@ export class LiteratureFlowArtifactRuntime {
       return existingMatchingVersion;
     }
 
-    const authoritativeAsset = await this.selectAuthoritativeRawFulltextAsset(input.literatureId);
-    const lineageJson: Record<string, unknown> = {
-      lineage_verified: true,
-      source_asset_id: authoritativeAsset.ok ? authoritativeAsset.asset.id : null,
-      source_registration_seq:
-        authoritativeAsset.ok && authoritativeAsset.asset.registrationSeq != null
-          ? authoritativeAsset.asset.registrationSeq.toString()
-          : null,
-      source_asset_checksum: authoritativeAsset.ok ? authoritativeAsset.asset.checksum : null,
-      chunk_artifact_checksum: input.chunkArtifact.checksum,
-      embedded_artifact_checksum: input.embeddedArtifact.checksum,
-      recorded_at: now,
-    };
-
-    const version = await this.repository.createEmbeddingVersion({
-      id: crypto.randomUUID(),
-      literatureId: input.literatureId,
-      versionNo: (latestVersion?.versionNo ?? 0) + 1,
-      status: 'READY',
-      profileId,
-      provider,
-      model,
-      dimension,
-      chunkCount: chunks.length,
-      vectorCount: vectors.length,
-      tokenCount: 0,
-      inputChecksum: this.sha256(`${input.chunkArtifact.checksum ?? ''}:${input.embeddedArtifact.checksum ?? ''}`),
-      chunkArtifactChecksum: input.chunkArtifact.checksum,
-      embeddingArtifactChecksum: input.embeddedArtifact.checksum,
-      indexArtifactChecksum: null,
-      indexPublicationRevisionId: null,
-      lineageJson,
-      indexedAt: null,
-      activatedAt: null,
-      createdAt: now,
-      updatedAt: now,
-    });
+    const version = await this.repository.createEmbeddingVersion(
+      {
+        id: crypto.randomUUID(),
+        literatureId: input.literatureId,
+        versionNo: (latestVersion?.versionNo ?? 0) + 1,
+        status: 'READY',
+        profileId,
+        provider,
+        model,
+        dimension,
+        chunkCount: chunks.length,
+        vectorCount: vectors.length,
+        tokenCount: 0,
+        inputChecksum: this.sha256(`${input.chunkArtifact.checksum ?? ''}:${input.embeddedArtifact.checksum ?? ''}`),
+        chunkArtifactChecksum: input.chunkArtifact.checksum,
+        embeddingArtifactChecksum: input.embeddedArtifact.checksum,
+        indexArtifactChecksum: null,
+        indexPublicationRevisionId: null,
+        lineageJson,
+        indexedAt: null,
+        activatedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      },
+      processedSourceGen ? { expectedContentAssetGeneration: processedSourceGen } : undefined,
+    );
 
     const embeddingChunks = chunks.map((chunk) => ({
       id: crypto.randomUUID(),
@@ -1217,6 +1343,30 @@ export class LiteratureFlowArtifactRuntime {
 
     await this.assertNativeRetrievalVectorActivationReady(version);
 
+    // R18-P1-2: Recheck the processed PDF generation carried on the embedding version / chunk
+    // artifact under the per-literature registration lock BEFORE activating the index.
+    const versionLineage = this.readRecord(version.lineageJson) ?? {};
+    const lineageSourceAssetId =
+      typeof versionLineage.source_asset_id === 'string' && versionLineage.source_asset_id.trim().length > 0
+        ? versionLineage.source_asset_id.trim()
+        : null;
+    const lineageSourceChecksum =
+      typeof versionLineage.source_asset_checksum === 'string' && versionLineage.source_asset_checksum.trim().length > 0
+        ? versionLineage.source_asset_checksum.trim()
+        : null;
+    const lineageSourceSeq =
+      typeof versionLineage.source_registration_seq === 'string' && versionLineage.source_registration_seq.trim().length > 0
+        ? versionLineage.source_registration_seq.trim()
+        : null;
+    const expectedGeneration =
+      lineageSourceAssetId && lineageSourceChecksum
+        ? {
+            assetId: lineageSourceAssetId,
+            registrationSeq: lineageSourceSeq,
+            checksum: lineageSourceChecksum,
+          }
+        : await this.extractProcessedSourceGeneration(input.literatureId, input.chunkArtifact);
+
     const tokenEntries = [...this.readTokenToChunkIds(input.indexedArtifact).entries()];
     const now = new Date().toISOString();
     const indexPublicationRevisionId = crypto.randomUUID();
@@ -1232,22 +1382,23 @@ export class LiteratureFlowArtifactRuntime {
     // maintenance and transaction cost); tokenCount stays derived from the indexed artifact.
     // The table is schema-deprecated for one observation release before a separate drop.
 
-    const updated = await this.repository.updateEmbeddingVersion(version.id, {
-      status: 'INDEXED',
-      tokenCount: tokenEntries.length,
-      indexArtifactChecksum: input.indexedArtifact.checksum,
-      indexPublicationRevisionId,
-      lineageJson: nextLineageJson,
-      indexedAt: now,
-      activatedAt: now,
-      updatedAt: now,
-    });
-
-    await this.repository.updateLiterature({
-      ...literature,
-      activeEmbeddingVersionId: version.id,
-      updatedAt: now,
-    });
+    const updated = await this.repository.updateEmbeddingVersion(
+      version.id,
+      {
+        status: 'INDEXED',
+        tokenCount: tokenEntries.length,
+        indexArtifactChecksum: input.indexedArtifact.checksum,
+        indexPublicationRevisionId,
+        lineageJson: nextLineageJson,
+        indexedAt: now,
+        activatedAt: now,
+        updatedAt: now,
+      },
+      {
+        ...(expectedGeneration ? { expectedContentAssetGeneration: expectedGeneration } : {}),
+        activateOnLiterature: true,
+      },
+    );
 
     return updated;
   }

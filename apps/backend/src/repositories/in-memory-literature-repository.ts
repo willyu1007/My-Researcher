@@ -1,4 +1,5 @@
 import type {
+  EmbeddingVersionGenerationFenceOptions,
   LiteratureAbstractProfileRecord,
   LiteratureCitationProfileRecord,
   LiteratureClusterEvidenceRecord,
@@ -920,27 +921,67 @@ export class InMemoryLiteratureRepository implements LiteratureRepository {
       .sort((left, right) => left.updatedAt.localeCompare(right.updatedAt));
   }
 
-  async createEmbeddingVersion(record: LiteratureEmbeddingVersionRecord): Promise<LiteratureEmbeddingVersionRecord> {
-    this.embeddingVersions.set(record.id, record);
+  async createEmbeddingVersion(
+    record: LiteratureEmbeddingVersionRecord,
+    options?: EmbeddingVersionGenerationFenceOptions,
+  ): Promise<LiteratureEmbeddingVersionRecord> {
+    const expectedGen = options?.expectedContentAssetGeneration;
+    if (expectedGen) {
+      const assets = await this.listContentAssetsByLiteratureId(record.literatureId);
+      const live = selectAuthoritativeRawFulltextAssetFromList(assets);
+      if (
+        !live.ok
+        || live.asset.id !== expectedGen.assetId
+        || (live.asset.registrationSeq ?? null) !== expectedGen.registrationSeq
+        || live.asset.checksum !== expectedGen.checksum
+      ) {
+        throw new Error('STALE_CONTENT_ASSET_GENERATION');
+      }
+    }
+    this.embeddingVersions.set(record.id, { ...record });
     const ids = this.embeddingVersionIdsByLiterature.get(record.literatureId) ?? [];
-    this.embeddingVersionIdsByLiterature.set(record.literatureId, [...ids, record.id]);
-    return record;
+    this.embeddingVersionIdsByLiterature.set(record.literatureId, [...ids.filter((id) => id !== record.id), record.id]);
+    return { ...record };
   }
 
   async updateEmbeddingVersion(
     embeddingVersionId: string,
     patch: Partial<Omit<LiteratureEmbeddingVersionRecord, 'id' | 'literatureId' | 'versionNo' | 'createdAt'>>,
+    options?: EmbeddingVersionGenerationFenceOptions,
   ): Promise<LiteratureEmbeddingVersionRecord> {
     const existing = this.embeddingVersions.get(embeddingVersionId);
     if (!existing) {
       throw new Error(`Embedding version ${embeddingVersionId} not found.`);
     }
-    const next = {
+    const expectedGen = options?.expectedContentAssetGeneration;
+    if (expectedGen) {
+      const assets = await this.listContentAssetsByLiteratureId(existing.literatureId);
+      const live = selectAuthoritativeRawFulltextAssetFromList(assets);
+      if (
+        !live.ok
+        || live.asset.id !== expectedGen.assetId
+        || (live.asset.registrationSeq ?? null) !== expectedGen.registrationSeq
+        || live.asset.checksum !== expectedGen.checksum
+      ) {
+        throw new Error('STALE_CONTENT_ASSET_GENERATION');
+      }
+    }
+    const next: LiteratureEmbeddingVersionRecord = {
       ...existing,
       ...patch,
     };
     this.embeddingVersions.set(embeddingVersionId, next);
-    return next;
+    if (options?.activateOnLiterature) {
+      const lit = this.literatures.get(existing.literatureId);
+      if (lit) {
+        this.literatures.set(existing.literatureId, {
+          ...lit,
+          activeEmbeddingVersionId: next.id,
+          updatedAt: patch.updatedAt ?? next.updatedAt,
+        });
+      }
+    }
+    return { ...next };
   }
 
   async findEmbeddingVersionById(embeddingVersionId: string): Promise<LiteratureEmbeddingVersionRecord | null> {

@@ -75,11 +75,27 @@ function parseCliArgs(argv) {
   return opts;
 }
 
+const BUILD_PINNED_ASSET_RE = /^\/__build\/([A-Za-z0-9_.-]+)\/(.+)$/;
+
 async function readActiveSnapshotMeta(snapshotRoot) {
   const pointerRaw = await fsp.readFile(path.join(snapshotRoot, 'current.json'), 'utf8');
   const pointer = JSON.parse(pointerRaw);
   const metaRaw = await fsp.readFile(path.join(snapshotRoot, pointer.metaFile), 'utf8');
   return JSON.parse(metaRaw);
+}
+
+async function readBuildSnapshotMeta(snapshotRoot, buildId) {
+  if (!/^[A-Za-z0-9_.-]+$/.test(buildId) || buildId.includes('..')) {
+    return null;
+  }
+  const metaPath = path.join(snapshotRoot, `meta-${buildId}.json`);
+  try {
+    const metaRaw = await fsp.readFile(metaPath, 'utf8');
+    return JSON.parse(metaRaw);
+  } catch (err) {
+    if (err && err.code === 'ENOENT') return null;
+    throw err;
+  }
 }
 
 function isApiPath(pathname) {
@@ -244,8 +260,25 @@ async function main() {
         return;
       }
 
-      const meta = await readActiveSnapshotMeta(opts.snapshotRoot);
-      const relAsset = pathname === '/' || pathname === '' ? 'index.html' : pathname.replace(/^\/+/, '');
+      // R18-P2-2: Resolve build-pinned asset URLs (/__build/<buildId>/...) against that build's
+      // own metadata and snapshot directory rather than current.json so in-flight page loads
+      // survive concurrent dev rebuilds without 404 or cross-build identity confusion.
+      const pinnedMatch = BUILD_PINNED_ASSET_RE.exec(pathname);
+      let meta;
+      let relAsset;
+      if (pinnedMatch) {
+        const [, pinnedBuildId, pinnedRel] = pinnedMatch;
+        meta = await readBuildSnapshotMeta(opts.snapshotRoot, pinnedBuildId);
+        if (!meta) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+          res.end('Snapshot build not found');
+          return;
+        }
+        relAsset = pinnedRel.replace(/^\/+/, '');
+      } else {
+        meta = await readActiveSnapshotMeta(opts.snapshotRoot);
+        relAsset = pathname === '/' || pathname === '' ? 'index.html' : pathname.replace(/^\/+/, '');
+      }
       if (relAsset.endsWith('.map') || relAsset.includes('..') || path.isAbsolute(relAsset)) {
         res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Forbidden asset path');

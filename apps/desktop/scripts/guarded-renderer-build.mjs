@@ -638,7 +638,9 @@ async function main() {
 
   await build({
     root: desktopRoot,
-    base: './',
+    // R18-P2-2: Pin emitted JS/CSS/asset URLs to this snapshot's buildId so concurrent rebuilds
+    // never cause HTML served from snapshot A to request assets against snapshot B.
+    base: `/__build/${options.buildId}/`,
     configFile: false,
     envFile: false,
     publicDir: false,

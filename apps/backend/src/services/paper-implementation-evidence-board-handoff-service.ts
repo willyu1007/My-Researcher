@@ -579,10 +579,6 @@ export class PaperImplementationEvidenceBoardHandoffService {
       return false;
     }
     const payload = preprocessedArtifact.payload ?? {};
-    const artifactSourceChecksum =
-      typeof payload.source_asset_checksum === 'string' && payload.source_asset_checksum.trim().length > 0
-        ? payload.source_asset_checksum.trim()
-        : null;
     const artifactNormalizedChecksum =
       typeof payload.normalized_text_checksum === 'string' && payload.normalized_text_checksum.trim().length > 0
         ? payload.normalized_text_checksum.trim()
@@ -591,14 +587,67 @@ export class PaperImplementationEvidenceBoardHandoffService {
       typeof payload.document_id === 'string' && payload.document_id.trim().length > 0
         ? payload.document_id.trim()
         : null;
-    if (!artifactSourceChecksum || artifactSourceChecksum !== authoritativeAsset.checksum) {
+    const artifactSourceAssetId =
+      typeof payload.source_asset_id === 'string' && payload.source_asset_id.trim().length > 0
+        ? payload.source_asset_id.trim()
+        : null;
+
+    // R18-P1-3: Verify persisted full-text generation against the real LiteratureFulltextDocument
+    // and its SOURCE_ASSET_GENERATION diagnostic (which production preprocessing actually persists),
+    // rather than assuming PREPROCESSED_TEXT payload carries source_asset_checksum.
+    const fulltextDocs = await literatureRepo.listFulltextDocumentsByLiteratureId(literatureId);
+    const persistedDoc =
+      (artifactDocumentId ? fulltextDocs.find((doc) => doc.id === artifactDocumentId) : null)
+      ?? fulltextDocs.find((doc) => doc.sourceAssetId === authoritativeAsset.id)
+      ?? null;
+    if (!persistedDoc || persistedDoc.sourceAssetId !== authoritativeAsset.id) {
+      return false;
+    }
+    if (artifactSourceAssetId && artifactSourceAssetId !== authoritativeAsset.id) {
+      return false;
+    }
+    if (artifactNormalizedChecksum && persistedDoc.normalizedTextChecksum !== artifactNormalizedChecksum) {
       return false;
     }
 
-    if (unit.locator.document_ref?.ref_id) {
-      if (!artifactDocumentId || unit.locator.document_ref.ref_id !== artifactDocumentId) {
-        return false;
-      }
+    const genDiag = (persistedDoc.diagnostics ?? []).find(
+      (entry) => entry && typeof entry === 'object' && entry.code === 'SOURCE_ASSET_GENERATION',
+    ) as Record<string, unknown> | undefined;
+    const diagChecksum =
+      genDiag && typeof genDiag.checksum === 'string' && genDiag.checksum.trim().length > 0
+        ? genDiag.checksum.trim()
+        : null;
+    const diagAssetId =
+      genDiag && typeof genDiag.source_asset_id === 'string' && genDiag.source_asset_id.trim().length > 0
+        ? genDiag.source_asset_id.trim()
+        : null;
+    const diagSeq =
+      genDiag && typeof genDiag.registration_seq === 'string' && genDiag.registration_seq.trim().length > 0
+        ? genDiag.registration_seq.trim()
+        : null;
+    const payloadSourceChecksum =
+      typeof payload.source_asset_checksum === 'string' && payload.source_asset_checksum.trim().length > 0
+        ? payload.source_asset_checksum.trim()
+        : null;
+
+    const verifiedViaDocDiag = Boolean(
+      diagChecksum
+      && diagChecksum === authoritativeAsset.checksum
+      && (!diagAssetId || diagAssetId === authoritativeAsset.id)
+      && (diagSeq === null || diagSeq === (authoritativeAsset.registrationSeq ?? null)),
+    );
+    const verifiedViaPayload = Boolean(
+      !genDiag
+      && payloadSourceChecksum
+      && payloadSourceChecksum === authoritativeAsset.checksum,
+    );
+    if (!verifiedViaDocDiag && !verifiedViaPayload) {
+      return false;
+    }
+
+    const effectiveDocumentId = persistedDoc.id;
+    if (unit.locator.document_ref?.ref_id && unit.locator.document_ref.ref_id !== effectiveDocumentId) {
+      return false;
     }
 
     if (pinnedRevision) {
@@ -606,9 +655,11 @@ export class PaperImplementationEvidenceBoardHandoffService {
         [
           authoritativeAsset.checksum,
           authoritativeAsset.id,
+          persistedDoc.normalizedTextChecksum,
           preprocessedArtifact.checksum,
           artifactNormalizedChecksum,
-          artifactSourceChecksum,
+          diagChecksum,
+          payloadSourceChecksum,
         ].filter((val): val is string => typeof val === 'string' && val.length > 0),
       );
       if (!validRevisions.has(pinnedRevision)) {
@@ -617,10 +668,7 @@ export class PaperImplementationEvidenceBoardHandoffService {
     }
 
     if (unit.locator.paragraph_ref?.ref_id || pinnedQuoteHash) {
-      if (!artifactDocumentId) {
-        return false;
-      }
-      const paragraphs = await literatureRepo.listFulltextParagraphsByDocumentId(artifactDocumentId);
+      const paragraphs = await literatureRepo.listFulltextParagraphsByDocumentId(effectiveDocumentId);
       const targetParagraph = unit.locator.paragraph_ref?.ref_id
         ? paragraphs.find(
             (p) =>

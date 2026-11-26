@@ -126,9 +126,32 @@ function validateSafeRelativePath(relPath: string): string {
 
 export class PaperWorkspaceService {
   private readonly now: () => string;
+  private readonly workspaceUpdateChains = new Map<string, Promise<unknown>>();
 
   constructor(private readonly deps: PaperWorkspaceServiceDeps) {
     this.now = deps.now ?? (() => new Date().toISOString());
+  }
+
+  /**
+   * R18-P2-3: Serialize concurrent metadata updates per workspace in-process (complementing the
+   * single-transaction advisory lock in PrismaPaperWorkspaceRepository) so concurrent renames
+   * commit TitleCard and PaperWorkspace in identical order across both Prisma and in-memory stores.
+   */
+  private withWorkspaceUpdateLock<T>(workspaceId: string, fn: () => Promise<T>): Promise<T> {
+    const prior = this.workspaceUpdateChains.get(workspaceId) ?? Promise.resolve();
+    const run = prior.then(fn);
+    const tracked = run
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .finally(() => {
+        if (this.workspaceUpdateChains.get(workspaceId) === tracked) {
+          this.workspaceUpdateChains.delete(workspaceId);
+        }
+      });
+    this.workspaceUpdateChains.set(workspaceId, tracked);
+    return run;
   }
 
   private async validateAndPrepareWorkspaceDir(rawDir: string): Promise<string> {
@@ -916,6 +939,15 @@ export class PaperWorkspaceService {
     workspaceId: string,
     input: UpdatePaperWorkspaceRequest,
   ): Promise<PaperWorkspaceRecord> {
+    return this.withWorkspaceUpdateLock(workspaceId, () =>
+      this.updateWorkspaceSerialized(workspaceId, input),
+    );
+  }
+
+  private async updateWorkspaceSerialized(
+    workspaceId: string,
+    input: UpdatePaperWorkspaceRequest,
+  ): Promise<PaperWorkspaceRecord> {
     const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
     if (!workspace) {
       throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
@@ -1023,6 +1055,7 @@ export class PaperWorkspaceService {
       );
     }
 
+    let nextLastActiveThreadId: string | null | undefined = input.last_active_thread_id;
     if (typeof input.last_active_thread_id === 'string') {
       const trimmedThreadId = input.last_active_thread_id.trim();
       if (!trimmedThreadId) {
@@ -1036,11 +1069,13 @@ export class PaperWorkspaceService {
           `Thread "${trimmedThreadId}" was not found in workspace "${workspaceId}".`,
         );
       }
+      // R18-P3-1: Persist the validated trimmed thread ID rather than raw whitespace-padded input.
+      nextLastActiveThreadId = trimmedThreadId;
     }
 
     const cardPatch: UpdateTitleCardRequest = {};
     const rollbackCardPatch: UpdateTitleCardRequest = {};
-    if (workspace.title_card_id && this.deps.titleCardManager) {
+    if (workspace.title_card_id) {
       if (nextTitle !== undefined) {
         cardPatch.working_title = nextTitle;
         rollbackCardPatch.working_title = existingCard?.working_title ?? workspace.display_title;
@@ -1053,9 +1088,15 @@ export class PaperWorkspaceService {
           rollbackCardPatch.status = workspace.shelf_status;
         }
       }
-      if (Object.keys(cardPatch).length > 0) {
-        await this.deps.titleCardManager.updateTitleCard(workspace.title_card_id, cardPatch);
-      }
+    }
+
+    const useAtomicRepoSync = Boolean(
+      this.deps.workspaceRepo.supportsAtomicTitleCardSync
+      && workspace.title_card_id
+      && Object.keys(cardPatch).length > 0,
+    );
+    if (!useAtomicRepoSync && workspace.title_card_id && this.deps.titleCardManager && Object.keys(cardPatch).length > 0) {
+      await this.deps.titleCardManager.updateTitleCard(workspace.title_card_id, cardPatch);
     }
 
     const archivedAt =
@@ -1075,13 +1116,23 @@ export class PaperWorkspaceService {
         archived_at: archivedAt,
         default_provider: input.default_provider,
         default_autonomy_mode: input.default_autonomy_mode,
-        last_active_thread_id: input.last_active_thread_id,
+        last_active_thread_id: nextLastActiveThreadId,
         adopted_waiting_workflow_run_id: nextAdoptedWaitingWorkflowRunId,
+        ...(useAtomicRepoSync && workspace.title_card_id
+          ? {
+              sync_title_card: {
+                title_card_id: workspace.title_card_id,
+                working_title: cardPatch.working_title,
+                status: cardPatch.status === 'active' || cardPatch.status === 'parked' ? cardPatch.status : undefined,
+              },
+            }
+          : {}),
         now,
       });
     } catch (updateErr) {
       if (
-        workspace.title_card_id
+        !useAtomicRepoSync
+        && workspace.title_card_id
         && this.deps.titleCardManager
         && Object.keys(cardPatch).length > 0
         && Object.keys(rollbackCardPatch).length > 0

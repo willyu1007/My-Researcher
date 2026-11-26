@@ -250,6 +250,7 @@ function mapFileDiff(row: PrismaFileDiffSnapshot): PaperWorkspaceFileDiffSnapsho
 }
 
 export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository {
+  readonly supportsAtomicTitleCardSync = true;
   constructor(
     private readonly prisma: PrismaClient,
     private readonly leaseManager?: WriterLeaseManager | null,
@@ -509,9 +510,38 @@ export class PrismaPaperWorkspaceRepository implements PaperWorkspaceRepository 
   ): Promise<PaperWorkspaceRecord> {
     try {
       const updated = await this.fence(async (tx) => {
+        // R18-P2-3: Serialize concurrent metadata PATCHes per workspace and commit paired
+        // TitleCard + PaperWorkspace updates atomically in one transaction so concurrent renames
+        // can never diverge between TitleCard.workingTitle and PaperWorkspace.displayTitle.
+        await acquireWorkspaceCommandLock(tx, workspaceId);
         const existing = await tx.paperWorkspace.findUnique({ where: { id: workspaceId } });
         if (!existing) {
           throw new AppError(404, 'NOT_FOUND', `PaperWorkspace "${workspaceId}" not found.`);
+        }
+        if (input.sync_title_card) {
+          const cardUpdateData: Prisma.TitleCardUpdateInput = {
+            updatedAt: new Date(input.now),
+            ...(input.sync_title_card.working_title !== undefined
+              ? { workingTitle: input.sync_title_card.working_title }
+              : {}),
+            ...(input.sync_title_card.status !== undefined
+              ? { status: input.sync_title_card.status }
+              : {}),
+          };
+          const existingCard = await tx.titleCard.findUnique({
+            where: { id: input.sync_title_card.title_card_id },
+          });
+          if (!existingCard) {
+            throw new AppError(
+              404,
+              'NOT_FOUND',
+              `TitleCard "${input.sync_title_card.title_card_id}" not found.`,
+            );
+          }
+          await tx.titleCard.update({
+            where: { id: input.sync_title_card.title_card_id },
+            data: cardUpdateData,
+          });
         }
         return tx.paperWorkspace.update({
           where: { id: workspaceId },

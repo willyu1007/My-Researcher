@@ -715,6 +715,37 @@ export class LiteratureBackfillService {
       updatedAt: startedAt,
     });
 
+    // R18-P2-1: When resuming a saved backfill job whose cursor is already past a prerequisite
+    // invalidated by an upgrade (e.g. LEGACY_ABSTRACT_FINGERPRINT_UNVERIFIED / LEGACY_LINEAGE_UNVERIFIED),
+    // replan from the first unusable prerequisite through the item's target stage before dispatch.
+    if (
+      currentItem.requestedStages.length > 0
+      && currentItem.nextStageIndex < currentItem.requestedStages.length
+    ) {
+      const nextStage = currentItem.requestedStages[currentItem.nextStageIndex]!;
+      const targetStage = currentItem.requestedStages[currentItem.requestedStages.length - 1]!;
+      const firstInvalidPrereq = await this.flowService.findFirstUnusablePrerequisiteStage(
+        currentItem.literatureId,
+        nextStage,
+      );
+      if (firstInvalidPrereq) {
+        const prereqIdx = STAGE_ORDER.indexOf(firstInvalidPrereq);
+        const targetIdx = STAGE_ORDER.indexOf(targetStage);
+        if (prereqIdx >= 0 && targetIdx >= prereqIdx) {
+          const replannedStages = STAGE_ORDER.slice(prereqIdx, targetIdx + 1);
+          currentItem = await this.repository.updateContentProcessingBatchItem(currentItem.id, {
+            requestedStages: replannedStages,
+            nextStageIndex: 0,
+            checkpoint: {
+              ...currentItem.checkpoint,
+              replanned_from_prerequisite: firstInvalidPrereq,
+            },
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      }
+    }
+
     for (let index = currentItem.nextStageIndex; index < currentItem.requestedStages.length; index += 1) {
       const currentJob = await this.requireJob(job.id);
       if (currentJob.status === 'PAUSED') {

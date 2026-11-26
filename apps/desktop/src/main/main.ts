@@ -337,20 +337,38 @@ async function resolveActiveSnapshotAsset(reqUrl: string): Promise<{
   mimeType: string;
 }> {
   const snapshotRoot = resolveSnapshotRoot();
-  const pointerRaw = await fsp.readFile(path.join(snapshotRoot, 'current.json'), 'utf8');
-  const pointer = JSON.parse(pointerRaw) as { metaFile: string };
-  const metaRaw = await fsp.readFile(path.join(snapshotRoot, pointer.metaFile), 'utf8');
-  const meta = JSON.parse(metaRaw) as {
-    snapshotDir: string;
-    buildInputIdentities?: Array<{ canonicalPath: string; fileId: string }>;
-  };
-
   const parsed = new URL(reqUrl);
   if (parsed.hostname !== 'bundle') {
     throw new Error(`Invalid app-renderer host "${parsed.hostname}".`);
   }
   const pathname = decodeURIComponent(parsed.pathname);
-  const relAsset = pathname === '/' || pathname === '' ? 'index.html' : pathname.replace(/^\/+/, '');
+
+  type SnapshotMeta = {
+    snapshotDir: string;
+    buildInputIdentities?: Array<{ canonicalPath: string; fileId: string }>;
+  };
+
+  // R18-P2-2: Resolve build-pinned asset URLs (/__build/<buildId>/...) directly against that
+  // build's own metadata & snapshotDir rather than current.json so concurrent rebuilds never
+  // 404 an in-flight HTML load or mix buildInputIdentities across snapshots.
+  const pinnedMatch = /^\/__build\/([A-Za-z0-9_.-]+)\/(.+)$/.exec(pathname);
+  let meta: SnapshotMeta;
+  let relAsset: string;
+  if (pinnedMatch) {
+    const [, pinnedBuildId, pinnedRel] = pinnedMatch;
+    if (!pinnedBuildId || pinnedBuildId.includes('..')) {
+      throw new Error(`Invalid snapshot build id "${pinnedBuildId ?? ''}".`);
+    }
+    const metaRaw = await fsp.readFile(path.join(snapshotRoot, `meta-${pinnedBuildId}.json`), 'utf8');
+    meta = JSON.parse(metaRaw) as SnapshotMeta;
+    relAsset = pinnedRel!.replace(/^\/+/, '');
+  } else {
+    const pointerRaw = await fsp.readFile(path.join(snapshotRoot, 'current.json'), 'utf8');
+    const pointer = JSON.parse(pointerRaw) as { metaFile: string };
+    const metaRaw = await fsp.readFile(path.join(snapshotRoot, pointer.metaFile), 'utf8');
+    meta = JSON.parse(metaRaw) as SnapshotMeta;
+    relAsset = pathname === '/' || pathname === '' ? 'index.html' : pathname.replace(/^\/+/, '');
+  }
   if (relAsset.endsWith('.map') || relAsset.includes('..') || path.isAbsolute(relAsset)) {
     throw new Error(`Forbidden renderer asset path "${relAsset}".`);
   }

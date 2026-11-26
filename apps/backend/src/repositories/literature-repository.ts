@@ -632,6 +632,15 @@ export type ListLiteraturesPageResult = {
   totalCount: number;
 };
 
+export type EmbeddingVersionGenerationFenceOptions = {
+  expectedContentAssetGeneration?: {
+    assetId: string;
+    registrationSeq: string | null;
+    checksum: string;
+  };
+  activateOnLiterature?: boolean;
+};
+
 export interface LiteratureRepository {
   countLiteratures(): Promise<number>;
   countLiteratureSources(): Promise<number>;
@@ -759,10 +768,14 @@ export interface LiteratureRepository {
   ): Promise<LiteraturePipelineArtifactRecord | null>;
   listPipelineArtifactsByLiteratureId(literatureId: string): Promise<LiteraturePipelineArtifactRecord[]>;
 
-  createEmbeddingVersion(record: LiteratureEmbeddingVersionRecord): Promise<LiteratureEmbeddingVersionRecord>;
+  createEmbeddingVersion(
+    record: LiteratureEmbeddingVersionRecord,
+    options?: EmbeddingVersionGenerationFenceOptions,
+  ): Promise<LiteratureEmbeddingVersionRecord>;
   updateEmbeddingVersion(
     embeddingVersionId: string,
     patch: Partial<Omit<LiteratureEmbeddingVersionRecord, 'id' | 'literatureId' | 'versionNo' | 'createdAt'>>,
+    options?: EmbeddingVersionGenerationFenceOptions,
   ): Promise<LiteratureEmbeddingVersionRecord>;
   findEmbeddingVersionById(embeddingVersionId: string): Promise<LiteratureEmbeddingVersionRecord | null>;
   findLatestEmbeddingVersionByLiteratureId(literatureId: string): Promise<LiteratureEmbeddingVersionRecord | null>;

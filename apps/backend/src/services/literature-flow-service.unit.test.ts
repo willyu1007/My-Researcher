@@ -429,11 +429,12 @@ test('literature flow keeps active embedding version unchanged when INDEXED stag
     override async updateEmbeddingVersion(
       embeddingVersionId: string,
       patch: Parameters<InMemoryLiteratureRepository['updateEmbeddingVersion']>[1],
+      options?: Parameters<InMemoryLiteratureRepository['updateEmbeddingVersion']>[2],
     ) {
       if (this.failTokenWrite && patch.status === 'INDEXED') {
         throw new Error('index activation write failed');
       }
-      return super.updateEmbeddingVersion(embeddingVersionId, patch);
+      return super.updateEmbeddingVersion(embeddingVersionId, patch, options);
     }
   }
 

@@ -56,6 +56,11 @@ export interface UpdateWorkspaceRecordInput {
   default_autonomy_mode?: PaperWorkspaceAutonomyMode;
   last_active_thread_id?: string | null;
   archived_at?: string | null;
+  sync_title_card?: {
+    title_card_id: string;
+    working_title?: string;
+    status?: 'active' | 'parked';
+  };
   now: string;
 }
 
@@ -231,6 +236,7 @@ export interface AtomicWorkspaceCreationSideEffects {
 }
 
 export interface PaperWorkspaceRepository {
+  readonly supportsAtomicTitleCardSync?: boolean;
   createWorkspace(input: CreateWorkspaceRecordInput): Promise<PaperWorkspaceRecord>;
   createWorkspaceWithInitialThread(
     workspaceInput: CreateWorkspaceRecordInput,

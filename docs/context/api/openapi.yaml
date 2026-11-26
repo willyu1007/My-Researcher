@@ -8574,20 +8574,42 @@ paths:
     post:
       tags: [paper-workspaces]
       summary: Explicitly rematerialize a missing N7 question_contract checkpoint for a frozen contract
-      description: Requires desktop native loopback channel.
+      description: Privileged desktop-only route requiring `x-desktop-privileged-token` and explicit `expected_checkpoint_id` (with optional snapshot hash and workflow run guards).
       parameters:
         - name: id
           in: path
           required: true
           schema: {type: string, minLength: 1}
+        - name: x-desktop-privileged-token
+          in: header
+          required: true
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_checkpoint_id]
+              properties:
+                expected_checkpoint_id:
+                  type: string
+                  minLength: 1
+                expected_target_snapshot_hash:
+                  type: [string, 'null']
+                expected_workflow_run_id:
+                  type: [string, 'null']
       responses:
         '200':
           description: Rematerialized checkpoint record
           content:
             application/json:
               schema: {type: object, additionalProperties: true}
+        '400':
+          $ref: '#/components/responses/BadRequest'
         '403':
-          description: Forbidden for browser writes
+          description: Missing or invalid `x-desktop-privileged-token`
           content:
             application/json:
               schema: {$ref: '#/components/schemas/ErrorResponse'}

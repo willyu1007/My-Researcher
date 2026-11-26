@@ -110,11 +110,22 @@ SET
 WHERE s."stageCode" IN ('FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY', 'CHUNKED', 'EMBEDDED', 'INDEXED')
   AND s."status" = 'SUCCEEDED';
 
+-- R18-P1-1: Preserve keyContentReady for literature that already has a usable active index so
+-- resolveRetrievalReadiness keeps it retrievable with a LEGACY_LINEAGE_UNVERIFIED stale warning
+-- instead of dropping it with KEY_CONTENT_NOT_READY.
 UPDATE "LiteraturePipelineState" st
 SET
   "keyContentReady" = false,
   "updatedAt" = NOW()
 WHERE st."keyContentReady" = true
+  AND NOT EXISTS (
+    SELECT 1
+    FROM "LiteratureRecord" l
+    INNER JOIN "LiteratureEmbeddingVersion" ev
+      ON ev."id" = l."activeEmbeddingVersionId"
+    WHERE l."id" = st."literatureId"
+      AND (ev."status" = 'ACTIVE' OR ev."activatedAt" IS NOT NULL)
+  )
   AND EXISTS (
     SELECT 1
     FROM "LiteraturePipelineStageState" s

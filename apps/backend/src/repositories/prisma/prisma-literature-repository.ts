@@ -1,5 +1,6 @@
 import type { PrismaClient } from '@prisma/client';
 import type {
+  EmbeddingVersionGenerationFenceOptions,
   LiteratureAbstractProfileRecord,
   LiteratureCitationProfileRecord,
   LiteratureClusterEvidenceRecord,
@@ -350,15 +351,19 @@ export class PrismaLiteratureRepository implements LiteratureRepository {
     return this.pipelineStore.listPipelineArtifactsByLiteratureId(literatureId);
   }
 
-  async createEmbeddingVersion(record: LiteratureEmbeddingVersionRecord): Promise<LiteratureEmbeddingVersionRecord> {
-    return this.embeddingStore.createEmbeddingVersion(record);
+  async createEmbeddingVersion(
+    record: LiteratureEmbeddingVersionRecord,
+    options?: EmbeddingVersionGenerationFenceOptions,
+  ): Promise<LiteratureEmbeddingVersionRecord> {
+    return this.embeddingStore.createEmbeddingVersion(record, options);
   }
 
   async updateEmbeddingVersion(
     embeddingVersionId: string,
     patch: Partial<Omit<LiteratureEmbeddingVersionRecord, 'id' | 'literatureId' | 'versionNo' | 'createdAt'>>,
+    options?: EmbeddingVersionGenerationFenceOptions,
   ): Promise<LiteratureEmbeddingVersionRecord> {
-    return this.embeddingStore.updateEmbeddingVersion(embeddingVersionId, patch);
+    return this.embeddingStore.updateEmbeddingVersion(embeddingVersionId, patch, options);
   }
 
   async findEmbeddingVersionById(embeddingVersionId: string): Promise<LiteratureEmbeddingVersionRecord | null> {
