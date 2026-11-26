@@ -9991,10 +9991,11 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       // Wait briefly for in-flight first worker to settle cleanly
       await new Promise((r) => setTimeout(r, 50));
       assert.equal(settledParallel.status, 'PAUSED');
-      assert.equal(
-        dispatchedEmbeddings.length,
-        1,
-        `With provider_call_budget=1 and 2 parallel workers, at most 1 embedding may dispatch; got ${dispatchedEmbeddings.length}`,
+      assert.equal(settledParallel.error_code, 'PROVIDER_CALL_BUDGET_EXCEEDED');
+      const dispatchedBeforeRetry = dispatchedEmbeddings.length;
+      assert.ok(
+        dispatchedBeforeRetry <= 1,
+        `With provider_call_budget=1 and 2 parallel workers, at most 1 embedding may dispatch; got ${dispatchedBeforeRetry}`,
       );
 
       // R20-P2-1: Calling retryFailed on the budget-blocked paused job MUST reject with 400
@@ -10008,7 +10009,11 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
           && /exceeds budget/i.test(err instanceof Error ? err.message : String(err)),
         'retryFailed must enforce provider_call_budget instead of bypassing the cap',
       );
-      assert.equal(dispatchedEmbeddings.length, 1, 'Rejected retryFailed must dispatch 0 extra embeddings');
+      assert.equal(
+        dispatchedEmbeddings.length,
+        dispatchedBeforeRetry,
+        'Rejected retryFailed must dispatch 0 extra embeddings',
+      );
 
       // 3. R20-P2-5: Sibling promoted workspaces sharing a TitleCard check ONLY their own bridge
       const sibWsRepo = new InMemoryPaperWorkspaceRepository();
@@ -10446,6 +10451,175 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
         'retryFailed must count the failed provider dispatch against provider_call_budget',
       );
       assert.equal(embedDispatchCount, 1, 'Rejected retryFailed must not dispatch a second embedding call');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it('Round-22 review fixes: enforces provider_call_budget on resumed backfill dispatches, aligns OpenAPI reconcile dispositions, and preserves active renderer build temp dirs', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'paper-ws-r22-'));
+    const now = new Date().toISOString();
+    try {
+      // 1. R22-P1-1: Resuming an interrupted backfill job with provider_call_budget=1 where 1 call
+      //    was already consumed before restart MUST pause with PROVIDER_CALL_BUDGET_EXCEEDED under
+      //    the per-job budget lock instead of dispatching EMBEDDED a second time.
+      const bfRepo = new InMemoryLiteratureRepository();
+      const litId = 'lit_r22_resume_budget';
+      await bfRepo.createLiterature({
+        id: litId,
+        title: 'Resumed Backfill Budget Paper',
+        abstractText: 'Abstract',
+        keyContentDigest: 'Digest',
+        authors: ['Author'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'resumed backfill budget paper',
+        titleAuthorsYearHash: 'h_r22_resume_budget',
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      for (const stageCode of ['CITATION_NORMALIZED', 'ABSTRACT_READY', 'FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY', 'CHUNKED'] as const) {
+        await bfRepo.upsertPipelineStageState({
+          id: `st_r22_${stageCode}`,
+          literatureId: litId,
+          stageCode,
+          status: 'SUCCEEDED',
+          lastRunId: null,
+          detail: {},
+          updatedAt: now,
+        });
+      }
+      await bfRepo.createContentProcessingBatchJob(
+        {
+          id: 'job_r22_resume_budget',
+          targetStage: 'INDEXED',
+          status: 'RUNNING',
+          workset: { literature_ids: [litId] },
+          options: {
+            max_parallel_literature_runs: 1,
+            provider_call_budget: 1,
+            continue_on_error: true,
+          },
+          dryRunEstimate: {
+            estimated_provider_calls: { extraction_calls: 0, embedding_calls: 1 },
+          },
+          totals: { total: 1, queued: 0, running: 1, succeeded: 0, failed: 0, blocked: 0, canceled: 0 },
+          startedAt: now,
+          pausedAt: null,
+          canceledAt: null,
+          finishedAt: null,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        [
+          {
+            id: 'item_r22_resume_budget',
+            jobId: 'job_r22_resume_budget',
+            literatureId: litId,
+            requestedStages: ['EMBEDDED', 'INDEXED'],
+            nextStageIndex: 0,
+            status: 'RUNNING',
+            pipelineRunId: null,
+            attemptCount: 1,
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            retryable: true,
+            checkpoint: {
+              current_stage: 'EMBEDDED',
+              current_stage_index: 0,
+              consumed_provider_calls: 1,
+            },
+            startedAt: now,
+            finishedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      );
+
+      let resumedEmbedDispatches = 0;
+      const resumeFlow = {
+        findFirstUnusablePrerequisiteStage: async () => null,
+        triggerContentProcessingRun: async (_lId: string, stages: string[]) => {
+          if (stages.includes('EMBEDDED')) {
+            resumedEmbedDispatches += 1;
+          }
+          return {
+            run_id: `run_r22_${resumedEmbedDispatches}`,
+            literature_id: litId,
+            trigger_source: 'BACKFILL',
+            status: 'SUCCESS',
+            requested_stages: stages,
+            error_code: null,
+            error_message: null,
+            created_at: now,
+            started_at: now,
+            finished_at: now,
+            updated_at: now,
+          };
+        },
+      } as unknown as LiteratureFlowService;
+
+      const resumeBfSvc = new LiteratureBackfillService(bfRepo, resumeFlow, {
+        pollIntervalMs: 1,
+        resolvePreferredKeyContentMethod: async () => 'codex_curated',
+      });
+      await resumeBfSvc.resumeRunnableJobs();
+      let resumedJob = (await resumeBfSvc.getJob('job_r22_resume_budget')).job;
+      for (let i = 0; i < 200 && resumedJob.status === 'RUNNING'; i += 1) {
+        await new Promise((r) => setTimeout(r, 5));
+        resumedJob = (await resumeBfSvc.getJob('job_r22_resume_budget')).job;
+      }
+      assert.equal(resumedEmbedDispatches, 0, 'Resumed backfill must not dispatch EMBEDDED past provider_call_budget');
+      assert.equal(resumedJob.status, 'PAUSED');
+      assert.equal(resumedJob.error_code, 'PROVIDER_CALL_BUDGET_EXCEEDED');
+      const resumedItems = await bfRepo.listContentProcessingBatchItemsByJobId('job_r22_resume_budget');
+      assert.equal(resumedItems[0]?.status, 'BLOCKED');
+      assert.equal(resumedItems[0]?.errorCode, 'PROVIDER_CALL_BUDGET_EXCEEDED');
+      assert.equal(resumedItems[0]?.checkpoint?.consumed_provider_calls, 1);
+
+      // 2. R22-P2-1: OpenAPI enum for native Codex claim reconciliation matches NATIVE_CODEX_CLAIM_DISPOSITIONS.
+      const openapiPath = path.resolve(process.cwd(), '../../docs/context/api/openapi.yaml');
+      const openapiRaw = await fs.readFile(openapiPath, 'utf8');
+      const reconcileIdx = openapiRaw.indexOf('/paper-workspaces/native-codex-claims/{claimArtifactId}/reconcile:');
+      assert.ok(reconcileIdx >= 0, 'expected native-codex-claims reconcile path in openapi.yaml');
+      const reconcileSlice = openapiRaw.slice(reconcileIdx, reconcileIdx + 1200);
+      assert.match(reconcileSlice, /enum:\s*\[allow_retry,\s*mark_completed,\s*mark_failed_terminal\]/);
+
+      // 3. R22-P2-2: cleanStaleTempDirs preserves active live-PID & fresh unowned build temp dirs
+      //    while sweeping abandoned dirs whose owning PIDs are dead.
+      const { pathToFileURL } = await import('node:url');
+      const buildRendererModuleUrl = pathToFileURL(
+        path.resolve(process.cwd(), '../desktop/scripts/build-renderer.mjs'),
+      ).href;
+      const { cleanStaleTempDirs } = (await import(buildRendererModuleUrl)) as {
+        cleanStaleTempDirs: (targetTmpParentDir?: string) => Promise<void>;
+      };
+      const tmpRoot = path.join(root, 'renderer-build-tmp');
+      const activeDir = path.join(tmpRoot, 'b_active_owner');
+      const freshUnownedDir = path.join(tmpRoot, 'b_fresh_unowned');
+      const deadDir = path.join(tmpRoot, 'b_dead_owner');
+      await fs.mkdir(activeDir, { recursive: true });
+      await fs.mkdir(freshUnownedDir, { recursive: true });
+      await fs.mkdir(deadDir, { recursive: true });
+      await fs.writeFile(
+        path.join(activeDir, '.owner.json'),
+        JSON.stringify({ parentPid: process.pid, childPid: null, createdAt: Date.now() }),
+      );
+      await fs.writeFile(
+        path.join(deadDir, '.owner.json'),
+        JSON.stringify({ parentPid: 999_999, childPid: 999_998, createdAt: Date.now() - 60_000 }),
+      );
+      await cleanStaleTempDirs(tmpRoot);
+      const remainingDirs = (await fs.readdir(tmpRoot)).sort();
+      assert.deepEqual(remainingDirs, ['b_active_owner', 'b_fresh_unowned']);
     } finally {
       await fs.rm(root, { recursive: true, force: true });
     }

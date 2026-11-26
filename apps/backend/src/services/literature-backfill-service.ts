@@ -1081,8 +1081,9 @@ export class LiteratureBackfillService {
           ? ['ABSTRACT_READY', 'FULLTEXT_PREPROCESSED']
           : [stage];
       const limiterStage = dispatchStages[dispatchStages.length - 1]!;
-      // R21-P2-2: Record cumulative dispatched provider calls BEFORE invoking the provider stage
-      // so a provider call that fails after dispatch still counts against provider_call_budget on retry.
+      // R21-P2-2 & R22-P1-1: Check remaining job provider_call_budget AND reserve consumed
+      // provider calls atomically under the per-job budget lock BEFORE invoking any provider
+      // stage — including resumed stages after restart recovery that did not require replanning.
       const preferredKeyContentMethod = await this.resolvePreferredKeyContentMethod();
       const dispatchProviderCalls = await this.estimateProviderCallsForStages(
         currentItem.literatureId,
@@ -1090,15 +1091,87 @@ export class LiteratureBackfillService {
         preferredKeyContentMethod,
       );
       if (dispatchProviderCalls > 0) {
-        currentItem = await this.repository.updateContentProcessingBatchItem(currentItem.id, {
-          checkpoint: {
-            ...currentItem.checkpoint,
-            consumed_provider_calls:
-              this.readNumber(currentItem.checkpoint?.consumed_provider_calls)
-              + dispatchProviderCalls,
-          },
-          updatedAt: new Date().toISOString(),
+        const dispatchBudgetOutcome = await this.withJobBudgetLock(job.id, async (): Promise<
+          | { action: 'return' }
+          | { action: 'continue'; updatedItem: LiteratureContentProcessingBatchItemRecord }
+        > => {
+          const latestJob = await this.requireJob(job.id);
+          if (latestJob.status === 'PAUSED') {
+            await this.repository.updateContentProcessingBatchItem(currentItem.id, {
+              status: 'QUEUED',
+              nextStageIndex: index,
+              updatedAt: new Date().toISOString(),
+            });
+            return { action: 'return' };
+          }
+          if (latestJob.status === 'CANCELING' || latestJob.status === 'CANCELED') {
+            const canceledAt = new Date().toISOString();
+            await this.repository.updateContentProcessingBatchItem(currentItem.id, {
+              status: 'CANCELED',
+              nextStageIndex: index,
+              errorCode: 'BATCH_JOB_CANCELED',
+              errorMessage: 'Batch job was canceled.',
+              retryable: false,
+              finishedAt: canceledAt,
+              updatedAt: canceledAt,
+            });
+            return { action: 'return' };
+          }
+
+          const normalizedOptions = this.normalizeOptions(
+            latestJob.options as LiteratureContentProcessingBackfillOptions,
+          );
+          const providerBudget = normalizedOptions.provider_call_budget;
+          if (providerBudget !== null) {
+            const allJobItems = await this.repository.listContentProcessingBatchItemsByJobId(latestJob.id);
+            const totalConsumedCalls = allJobItems.reduce(
+              (sum, row) => sum + this.readNumber(row.checkpoint?.consumed_provider_calls),
+              0,
+            );
+            if (totalConsumedCalls + dispatchProviderCalls > providerBudget) {
+              const pausedAt = new Date().toISOString();
+              await this.repository.updateContentProcessingBatchItem(currentItem.id, {
+                status: 'BLOCKED',
+                nextStageIndex: index,
+                errorCode: 'PROVIDER_CALL_BUDGET_EXCEEDED',
+                errorMessage: `Dispatching ${dispatchStages.join(', ')} requires ${dispatchProviderCalls} provider call(s), exceeding provider_call_budget (${providerBudget}) with ${totalConsumedCalls} already consumed.`,
+                blockerCode: 'PROVIDER_CALL_BUDGET_EXCEEDED',
+                retryable: true,
+                checkpoint: {
+                  ...currentItem.checkpoint,
+                  budget_exhausted_stage: limiterStage,
+                  budget_required_provider_calls: dispatchProviderCalls,
+                  budget_consumed_provider_calls: totalConsumedCalls,
+                },
+                finishedAt: pausedAt,
+                updatedAt: pausedAt,
+              });
+              await this.repository.updateContentProcessingBatchJob(latestJob.id, {
+                status: 'PAUSED',
+                pausedAt,
+                errorCode: 'PROVIDER_CALL_BUDGET_EXCEEDED',
+                errorMessage: `Provider call dispatch for ${dispatchStages.join(', ')} exceeds provider_call_budget (${providerBudget}); ${totalConsumedCalls} call(s) already consumed.`,
+                updatedAt: pausedAt,
+              });
+              return { action: 'return' };
+            }
+          }
+
+          const reservedItem = await this.repository.updateContentProcessingBatchItem(currentItem.id, {
+            checkpoint: {
+              ...currentItem.checkpoint,
+              consumed_provider_calls:
+                this.readNumber(currentItem.checkpoint?.consumed_provider_calls)
+                + dispatchProviderCalls,
+            },
+            updatedAt: new Date().toISOString(),
+          });
+          return { action: 'continue', updatedItem: reservedItem };
         });
+        if (dispatchBudgetOutcome.action === 'return') {
+          return;
+        }
+        currentItem = dispatchBudgetOutcome.updatedItem;
       }
       const run = await runWithStageLimiter(
         limiterStage,

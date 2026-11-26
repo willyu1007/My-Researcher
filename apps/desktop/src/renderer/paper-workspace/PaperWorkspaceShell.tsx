@@ -138,6 +138,7 @@ export function PaperWorkspaceShell({
   const composerDraftsRef = useRef(composerDrafts);
   composerDraftsRef.current = composerDrafts;
   const fetchGenerationRef = useRef(0);
+  const materialDiffRequestSeqRef = useRef(0);
   const lastAppliedSeqRef = useRef(0);
 
   const activeDraftKey =
@@ -198,10 +199,12 @@ export function PaperWorkspaceShell({
         && selectedThreadIdRef.current === thId;
 
       if (!wsId) {
+        materialDiffRequestSeqRef.current += 1;
         setSnapshot(null);
         setProjection(null);
         setMaterials([]);
         setSelectedDiff(null);
+        setLoadingDiff(false);
         setStreamingText('');
         return;
       }
@@ -336,10 +339,12 @@ export function PaperWorkspaceShell({
   useEffect(() => {
     // Clear paper/thread-scoped state immediately on selection change so Paper A's
     // transcript or decision card can never render under Paper B's title.
+    materialDiffRequestSeqRef.current += 1;
     setSnapshot(null);
     setProjection(null);
     setMaterials([]);
     setSelectedDiff(null);
+    setLoadingDiff(false);
     setStreamingText('');
     setLiveUserMessages([]);
     setLiveTraceSteps([]);
@@ -653,16 +658,22 @@ export function PaperWorkspaceShell({
   const handleSelectMaterial = async (relPath: string) => {
     const targetWsId = selectedWorkspaceId;
     if (!targetWsId) return;
+    // R22-P3-1: Track material diff request sequence so an older slower response for material A
+    // cannot overwrite material B's diff or clear the loading indicator while B is still pending.
+    const requestSeq = ++materialDiffRequestSeqRef.current;
+    const isLatestRequest = () =>
+      materialDiffRequestSeqRef.current === requestSeq
+      && selectedWorkspaceIdRef.current === targetWsId;
     setLoadingDiff(true);
     try {
       const diff = await paperWorkspaceApi.getMaterialDiff(targetWsId, relPath);
-      if (selectedWorkspaceIdRef.current !== targetWsId) return;
+      if (!isLatestRequest()) return;
       setSelectedDiff(diff);
     } catch (err) {
-      if (selectedWorkspaceIdRef.current !== targetWsId) return;
+      if (!isLatestRequest()) return;
       setBannerError(err instanceof Error ? err.message : String(err));
     } finally {
-      if (selectedWorkspaceIdRef.current === targetWsId) {
+      if (isLatestRequest()) {
         setLoadingDiff(false);
       }
     }

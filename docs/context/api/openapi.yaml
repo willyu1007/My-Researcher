@@ -7982,7 +7982,7 @@ paths:
               properties:
                 disposition:
                   type: string
-                  enum: [confirmed_completed, confirmed_abandoned, retry_authorized, superseded]
+                  enum: [allow_retry, mark_completed, mark_failed_terminal]
                 rationale: {type: string, minLength: 1}
       responses:
         '200':

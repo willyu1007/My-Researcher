@@ -22,13 +22,63 @@ const outRoot = path.join(desktopRoot, 'dist', 'renderer');
 const runtimeDir = resolveRuntimeDir({ repoRoot });
 const tmpParentDir = path.join(runtimeDir, 'renderer-build-tmp');
 
+const OWNER_META_FILE = '.owner.json';
+const STALE_UNOWNED_TTL_MS = 10 * 60 * 1000;
+
+function isPidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) {
+    return false;
+  }
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (err) {
+    return Boolean(err && typeof err === 'object' && err.code === 'EPERM');
+  }
+}
+
+async function writeBuildOwnerMeta(buildTmpDir, { parentPid, childPid = null, createdAt }) {
+  const payload = JSON.stringify({ parentPid, childPid, createdAt });
+  await fs.writeFile(path.join(buildTmpDir, OWNER_META_FILE), payload, {
+    encoding: 'utf8',
+    mode: 0o600,
+  });
+}
+
+async function isBuildTmpDirAbandoned(dirPath) {
+  const ownerPath = path.join(dirPath, OWNER_META_FILE);
+  try {
+    const raw = await fs.readFile(ownerPath, 'utf8');
+    const parsed = JSON.parse(raw);
+    const parentPid = typeof parsed?.parentPid === 'number' ? parsed.parentPid : null;
+    const childPid = typeof parsed?.childPid === 'number' ? parsed.childPid : null;
+    if (parentPid !== null || childPid !== null) {
+      const parentAlive = parentPid !== null && isPidAlive(parentPid);
+      const childAlive = childPid !== null && isPidAlive(childPid);
+      return !parentAlive && !childAlive;
+    }
+  } catch {
+    // Missing or malformed owner marker (e.g., mid-creation window or legacy temp dir):
+    // fall back to a conservative mtime age check so an active concurrent build is never deleted.
+  }
+
+  try {
+    const stat = await fs.stat(dirPath);
+    return Date.now() - stat.mtimeMs > STALE_UNOWNED_TTL_MS;
+  } catch {
+    return false;
+  }
+}
+
 export async function runGuardedRendererBuild({ targetOutRoot = outRoot, keepCount = 3 } = {}) {
   assertPathOutsideStaticRoots(runtimeDir, [repoRoot, targetOutRoot]);
   ensureDirPrivateSync(tmpParentDir);
 
-  const buildId = `b_${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const createdAt = Date.now();
+  const buildId = `b_${createdAt}_${crypto.randomBytes(4).toString('hex')}`;
   const buildTmpDir = path.join(tmpParentDir, buildId);
   ensureDirPrivateSync(buildTmpDir);
+  await writeBuildOwnerMeta(buildTmpDir, { parentPid: process.pid, childPid: null, createdAt });
 
   const builderScript = path.join(__dirname, 'guarded-renderer-build.mjs');
   try {
@@ -52,6 +102,13 @@ export async function runGuardedRendererBuild({ targetOutRoot = outRoot, keepCou
           env: process.env,
         },
       );
+      if (typeof child.pid === 'number') {
+        void writeBuildOwnerMeta(buildTmpDir, {
+          parentPid: process.pid,
+          childPid: child.pid,
+          createdAt,
+        }).catch(() => {});
+      }
       child.once('error', reject);
       child.once('exit', (code, signal) => {
         if (code === 0) resolve();
@@ -66,13 +123,17 @@ export async function runGuardedRendererBuild({ targetOutRoot = outRoot, keepCou
   }
 }
 
-async function cleanStaleTempDirs() {
+export async function cleanStaleTempDirs(targetTmpParentDir = tmpParentDir) {
   try {
-    const entries = await fs.readdir(tmpParentDir, { withFileTypes: true });
+    const entries = await fs.readdir(targetTmpParentDir, { withFileTypes: true });
     for (const entry of entries) {
       if (entry.isDirectory() && entry.name.startsWith('b_')) {
+        const candidateDir = path.join(targetTmpParentDir, entry.name);
+        if (!(await isBuildTmpDirAbandoned(candidateDir))) {
+          continue;
+        }
         await fs
-          .rm(path.join(tmpParentDir, entry.name), {
+          .rm(candidateDir, {
             recursive: true,
             force: true,
             maxRetries: 5,

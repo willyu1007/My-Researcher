@@ -50,6 +50,7 @@ import type { PaperImplementationRepository } from '../repositories/paper-implem
 import type { PaperImplementationRuntimeRepository } from '../repositories/paper-implementation-runtime.repository.js';
 import type { TopicSelectionEvidenceMapRepository } from '../repositories/topic-selection-evidence-map.repository.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
+import { LiteratureAbstractReadinessService } from './literature-abstract-readiness-service.js';
 import { selectAuthoritativeRawFulltextAssetFromList } from './literature-flow/literature-flow-artifact-runtime.js';
 import type { PaperImplementationMotiveEvidenceBoardService } from './paper-implementation-motive-evidence-board-service.js';
 import type { PaperImplementationRunCoordinatorService } from './paper-implementation-run-coordinator-service.js';
@@ -522,10 +523,25 @@ export class PaperImplementationEvidenceBoardHandoffService {
       if (abstractStage?.status !== 'SUCCEEDED') {
         return false;
       }
+      const pipelineState = await literatureRepo.findPipelineStateByLiteratureId(literatureId);
+      if (pipelineState && pipelineState.abstractReady === false) {
+        return false;
+      }
       const abstractProfile = await literatureRepo.findAbstractProfileByLiteratureId(literatureId);
-      const liveAbstractText = (abstractProfile?.abstractText ?? literature.abstractText ?? '').trim();
+      const liveAbstractText = (abstractProfile?.abstractText ?? '').trim();
       const liveAbstractChecksum = abstractProfile?.checksum?.trim() || null;
       if (!abstractProfile || !liveAbstractChecksum || !liveAbstractText) {
+        return false;
+      }
+      // R22-P1-2: Verify live abstract inputFingerprint & active source freshness before admitting
+      // retired abstract evidence so a reimported source with a revised abstract cannot pass via
+      // a stale abstract profile + unchanged SUCCEEDED stage.
+      const abstractReadiness = new LiteratureAbstractReadinessService(literatureRepo);
+      const isProfileFresh = await abstractReadiness.isProfileFreshForActiveSources(
+        literatureId,
+        abstractProfile,
+      );
+      if (!isProfileFresh) {
         return false;
       }
       if (

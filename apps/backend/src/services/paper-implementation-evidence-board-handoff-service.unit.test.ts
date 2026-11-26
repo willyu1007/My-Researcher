@@ -42,6 +42,7 @@ import { InMemoryPaperImplementationRuntimeRepository } from '../repositories/in
 import { InMemoryPaperImplementationTraceRepository } from '../repositories/in-memory-paper-implementation-trace-repository.js';
 import { InMemoryTopicSelectionEvidenceMapRepository } from '../repositories/in-memory-topic-selection-evidence-map-repository.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
+import { LiteratureAbstractReadinessService } from './literature-abstract-readiness-service.js';
 import { PaperImplementationEvidenceBoardHandoffService } from './paper-implementation-evidence-board-handoff-service.js';
 import { PaperImplementationMotiveEvidenceBoardService } from './paper-implementation-motive-evidence-board-service.js';
 import { PaperImplementationRuntimeAdmissionService } from './paper-implementation-runtime-admission-service.js';
@@ -1048,6 +1049,106 @@ test('R10-P1-2, R17-P1-1 & R18-P1-3: Evidence Board handoff reuses a replacement
     const driftedBlocked = await driftedHarness.service.continue({ implementation_project_id: PROJECT_ID });
     assert.equal(driftedBlocked.status, 'blocked');
     assert.equal(driftedBlocked.blocker?.code, 'EVIDENCE_BOARD_SOURCE_EVIDENCE_NOT_REVIEWED_OR_FRESH');
+
+    // 3b. R22-P1-2: Retired abstract_only EvidenceUnit MUST verify live abstract inputFingerprint
+    //     freshness — passes when active source matches resolved profile, fails closed if a
+    //     reimported citation replaces the source abstract while leaving ABSTRACT_READY SUCCEEDED
+    //     and the old profile intact.
+    const abstractOrig = 'Original verified abstract proving bounded retrieval latency on benchmark B.';
+    const abstractRevised = 'Revised reimported abstract with materially different experimental findings.';
+    const buildRetiredAbstractHarness = async (mutateSourceAfterResolve: boolean) => {
+      const h = await makeHarness('passed');
+      const lit = await h.literatureRepository.createLiterature({
+        id: 'literature_record_t141',
+        title: 'Bounded Failure Study',
+        abstractText: null,
+        keyContentDigest: null,
+        authors: ['Alice'],
+        year: 2025,
+        doiNormalized: null,
+        arxivId: '2501.00001',
+        normalizedTitle: 'bounded failure study',
+        titleAuthorsYearHash: 'hash_t141',
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      await h.literatureRepository.upsertLiteratureSource({
+        id: 'literature_source_t141',
+        literatureId: lit.id,
+        provider: 'arxiv',
+        sourceItemId: '2601.14100',
+        sourceUrl: 'https://arxiv.org/abs/2601.14100',
+        rawPayload: { abstract: abstractOrig },
+        fetchedAt: NOW,
+      });
+      const readiness = new LiteratureAbstractReadinessService(h.literatureRepository);
+      const profile = await readiness.resolveAndPersist(
+        lit,
+        await h.literatureRepository.listSourcesByLiteratureId(lit.id),
+      );
+      assert.ok(profile.checksum && profile.inputFingerprint);
+      await h.literatureRepository.upsertPipelineStageState({
+        id: 'stage_abs_t141',
+        literatureId: lit.id,
+        stageCode: 'ABSTRACT_READY',
+        status: 'SUCCEEDED',
+        lastRunId: null,
+        detail: {},
+        updatedAt: NOW,
+      });
+      await h.literatureRepository.upsertPipelineState({
+        id: 'ps_abs_t141',
+        literatureId: lit.id,
+        citationComplete: true,
+        abstractReady: true,
+        keyContentReady: false,
+        dedupStatus: 'unique',
+        updatedAt: NOW,
+      });
+      const absUnits = await h.evidenceMapRepository.listEvidenceUnitsByEvidenceMapId('evidence_map_t141');
+      absUnits[0]!.abstract_only = true;
+      absUnits[0]!.source_statement = abstractOrig;
+      absUnits[0]!.locator = {
+        ...absUnits[0]!.locator,
+        locator_type: 'abstract',
+        section_ref: null,
+        paragraph_ref: null,
+        anchor_ref: null,
+        document_ref: null,
+        content_ref: ref('literature_abstract', profile.id, profile.checksum),
+        source_ref: ref('literature_source', 'literature_source_t141', profile.checksum),
+        quote_hash: sha256Text(abstractOrig),
+      };
+      if (mutateSourceAfterResolve) {
+        // Reimport replaces source payload abstract WITHOUT rerunning ABSTRACT_READY or updating profile.
+        await h.literatureRepository.upsertLiteratureSource({
+          id: 'literature_source_t141',
+          literatureId: lit.id,
+          provider: 'arxiv',
+          sourceItemId: '2601.14100',
+          sourceUrl: 'https://arxiv.org/abs/2601.14100',
+          rawPayload: { abstract: abstractRevised },
+          fetchedAt: NOW,
+        });
+      }
+      const repl = evidenceMap();
+      repl.evidence_map.evidence_map_id = 'evidence_map_t141_v2';
+      repl.evidence_map.evidence_map_version = 'v2';
+      repl.evidence_units[0]!.evidence_unit_id = 'evidence_unit_t141_v2';
+      repl.evidence_units[0]!.evidence_map_id = 'evidence_map_t141_v2';
+      repl.evidence_units[0]!.evidence_map_version = 'v2';
+      await h.evidenceMapRepository.createEvidenceMapWithRecords(repl);
+      return h.service.continue({ implementation_project_id: PROJECT_ID });
+    };
+    const freshAbstractRes = await buildRetiredAbstractHarness(false);
+    assert.equal(freshAbstractRes.status, 'created');
+    assert.equal(freshAbstractRes.semantic_stage, 'evidence_board_ready');
+    const staleAbstractRes = await buildRetiredAbstractHarness(true);
+    assert.equal(staleAbstractRes.status, 'blocked');
+    assert.equal(staleAbstractRes.blocker?.code, 'EVIDENCE_BOARD_SOURCE_EVIDENCE_NOT_REVIEWED_OR_FRESH');
 
     // 4. By contrast, a map stale due to source invalidation (NOT solely replacement) MUST remain blocked
     const invalidHarness = await makeHarness('passed');
