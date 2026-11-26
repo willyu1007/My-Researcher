@@ -1949,6 +1949,34 @@ export class LiteratureFlowService {
       if (!authoritativeAsset.ok && authoritativeAsset.reasonCode === 'LEGACY_SOURCE_ORDER_UNVERIFIED') {
         return false;
       }
+      if (authoritativeAsset.ok) {
+        const preprocessedArtifact = await this.repository.findPipelineArtifact(
+          literatureId,
+          'FULLTEXT_PREPROCESSED',
+          'PREPROCESSED_TEXT',
+        );
+        if (!preprocessedArtifact) {
+          return false;
+        }
+        const pinnedGen = await this.artifactRuntime.extractProcessedSourceGeneration(
+          literatureId,
+          preprocessedArtifact,
+        );
+        // R32-P2-1: Compare the PREPROCESSED_TEXT artifact's pinned generation against the live
+        // authoritative raw_fulltext asset so a reattached PDF rewinds paused backfills instead of
+        // treating stale fulltext as usable and failing later during CHUNKED.
+        if (
+          pinnedGen
+          && (pinnedGen.assetId !== authoritativeAsset.asset.id
+            || pinnedGen.checksum !== authoritativeAsset.asset.checksum
+            || (pinnedGen.registrationSeq ?? null) !== (authoritativeAsset.asset.registrationSeq ?? null))
+        ) {
+          return false;
+        }
+        if (!pinnedGen && status === 'STALE') {
+          return false;
+        }
+      }
     }
     // R15-P2-4: Never treat a STALE ABSTRACT_READY stage whose parsed_fulltext abstract was
     // invalidated by a PDF replacement as usable for downstream stages.

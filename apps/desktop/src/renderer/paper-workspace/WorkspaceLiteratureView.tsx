@@ -251,11 +251,30 @@ export function WorkspaceLiteratureView({
     }
   };
 
-  const hasParsedFulltext = (item: LiteratureOverviewItem): boolean =>
-    Boolean(
-      item.content_processing_state?.fulltext_preprocessed
-      && item.content_processing_state?.abstract_ready,
-    );
+  // R32-P2-5: Use explicit stage freshness statuses matching getKeyContentCurationBundle
+  // (requires both ABSTRACT_READY and FULLTEXT_PREPROCESSED === 'SUCCEEDED') so stale full text
+  // is surfaced honestly as needing reprocessing rather than hitting a 409 on excerpt inspection.
+  const hasFreshParsedFulltext = (item: LiteratureOverviewItem): boolean =>
+    item.content_processing_stage_status?.FULLTEXT_PREPROCESSED === 'SUCCEEDED'
+    && item.content_processing_stage_status?.ABSTRACT_READY === 'SUCCEEDED';
+
+  const getLiteratureStatusLabel = (item: LiteratureOverviewItem): string => {
+    const fulltextStatus = item.content_processing_stage_status?.FULLTEXT_PREPROCESSED;
+    const abstractStatus = item.content_processing_stage_status?.ABSTRACT_READY;
+    if (fulltextStatus === 'SUCCEEDED' && abstractStatus === 'SUCCEEDED') {
+      return '全文已解析';
+    }
+    if (fulltextStatus === 'STALE') {
+      return '全文待重解析';
+    }
+    if (abstractStatus === 'SUCCEEDED') {
+      return '摘要就绪';
+    }
+    if (abstractStatus === 'STALE') {
+      return '摘要待刷新';
+    }
+    return '待预处理';
+  };
 
   const visibleItems =
     scope === 'paper' && query.trim()
@@ -359,13 +378,9 @@ export function WorkspaceLiteratureView({
               <tbody>
                 {visibleItems.map((item) => {
                   const inBasket = basketIds.has(item.literature_id);
-                  const parsedReady = hasParsedFulltext(item);
+                  const parsedReady = hasFreshParsedFulltext(item);
                   const isInspecting = excerptTargetId === item.literature_id;
-                  const statusLabel = parsedReady
-                    ? '全文已解析'
-                    : item.content_processing_state?.abstract_ready
-                      ? '摘要就绪'
-                      : '待预处理';
+                  const statusLabel = getLiteratureStatusLabel(item);
                   return (
                     <tr key={item.literature_id}>
                       <td>

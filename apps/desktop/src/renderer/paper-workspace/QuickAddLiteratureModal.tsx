@@ -108,6 +108,24 @@ function inferProviderAndIdentifiers(
   };
 }
 
+function formatAuthorsForInput(authors: string[]): string {
+  const cleaned = authors.map((a) => a.trim()).filter(Boolean);
+  if (cleaned.length === 0) return '';
+  const hasComma = cleaned.some((a) => /[,，]/.test(a));
+  return cleaned.join(hasComma ? '; ' : ', ');
+}
+
+function parseAuthorsInput(raw: string, preserved: string[] | null): string[] {
+  if (preserved !== null) {
+    return preserved.map((a) => a.trim()).filter(Boolean);
+  }
+  const delimiter = /[;；\n]/.test(raw) ? /[;；\n]+/ : /[,，]+/;
+  return raw
+    .split(delimiter)
+    .map((a) => a.trim())
+    .filter(Boolean);
+}
+
 export function QuickAddLiteratureModal({
   open,
   activeWorkspace,
@@ -119,6 +137,7 @@ export function QuickAddLiteratureModal({
   const [sourceUrl, setSourceUrl] = useState('');
   const [title, setTitle] = useState('');
   const [authorsText, setAuthorsText] = useState('');
+  const [preservedAuthors, setPreservedAuthors] = useState<string[] | null>(null);
   const [yearText, setYearText] = useState('');
   const [doiText, setDoiText] = useState('');
   const [arxivIdText, setArxivIdText] = useState('');
@@ -322,7 +341,11 @@ export function QuickAddLiteratureModal({
     // R27-P2-2: Discard any in-flight DOI/arXiv lookup once a newer local citation is loaded.
     invalidatePendingIdentifierLookup();
     setTitle(nextTitle);
-    setAuthorsText(Array.isArray(first.authors) ? first.authors.join(', ') : '');
+    const parsedList = Array.isArray(first.authors)
+      ? first.authors.map((a) => a.trim()).filter(Boolean)
+      : [];
+    setAuthorsText(formatAuthorsForInput(parsedList));
+    setPreservedAuthors(parsedList.length > 0 ? parsedList : null);
     setYearText(first.year ? String(first.year) : '');
     setSourceUrl(nextSourceUrl);
     setDoiText(first.doi ?? '');
@@ -561,6 +584,7 @@ export function QuickAddLiteratureModal({
     if (autofilledSourceKey !== null && nextValue.trim() !== autofilledSourceKey) {
       setTitle('');
       setAuthorsText('');
+      setPreservedAuthors(null);
       setYearText('');
       setAbstractText('');
       setImportedTags([]);
@@ -589,8 +613,10 @@ export function QuickAddLiteratureModal({
       }
       if (res.resolved) {
         const item = res.item;
+        const resolvedAuthors = item.authors.map((a) => a.trim()).filter(Boolean);
         setTitle(item.title);
-        setAuthorsText(item.authors.length > 0 ? item.authors.join(', ') : '');
+        setAuthorsText(formatAuthorsForInput(resolvedAuthors));
+        setPreservedAuthors(resolvedAuthors.length > 0 ? resolvedAuthors : null);
         setYearText(item.year ? String(item.year) : '');
         setDoiText(item.doi ?? '');
         setArxivIdText(item.arxiv_id ?? '');
@@ -722,6 +748,7 @@ export function QuickAddLiteratureModal({
     let cleanTitle = title.trim();
     let cleanUrl = sourceUrl.trim();
     let effectiveAuthorsText = authorsText;
+    let effectivePreservedAuthors = preservedAuthors;
     let effectiveYearText = yearText;
     let effectiveDoiText = doiText;
     let effectiveArxivIdText = arxivIdText;
@@ -762,8 +789,11 @@ export function QuickAddLiteratureModal({
         setImportedTags([]);
         setAutofilledSourceKey(item.source_url.trim());
         if (!effectiveAuthorsText.trim() && item.authors.length > 0) {
-          effectiveAuthorsText = item.authors.join(', ');
+          const resolvedAuthors = item.authors.map((a) => a.trim()).filter(Boolean);
+          effectiveAuthorsText = formatAuthorsForInput(resolvedAuthors);
+          effectivePreservedAuthors = resolvedAuthors.length > 0 ? resolvedAuthors : null;
           setAuthorsText(effectiveAuthorsText);
+          setPreservedAuthors(effectivePreservedAuthors);
         }
         if (!effectiveYearText.trim() && item.year) {
           effectiveYearText = String(item.year);
@@ -809,10 +839,7 @@ export function QuickAddLiteratureModal({
       return;
     }
 
-    const authors = effectiveAuthorsText
-      .split(/[,，;；]/)
-      .map((a) => a.trim())
-      .filter(Boolean);
+    const authors = parseAuthorsInput(effectiveAuthorsText, effectivePreservedAuthors);
     const parsedYear = effectiveYearText.trim() ? Number(effectiveYearText.trim()) : undefined;
     if (parsedYear !== undefined && (!Number.isInteger(parsedYear) || parsedYear < 1900 || parsedYear > 2100)) {
       setError('年份须为 1900–2100 之间的整数。');
@@ -898,6 +925,7 @@ export function QuickAddLiteratureModal({
       setSourceUrl('');
       setTitle('');
       setAuthorsText('');
+      setPreservedAuthors(null);
       setYearText('');
       setDoiText('');
       setArxivIdText('');
@@ -1068,6 +1096,7 @@ export function QuickAddLiteratureModal({
                     value={authorsText}
                     onChange={(e) => {
                       invalidatePendingIdentifierLookup();
+                      setPreservedAuthors(null);
                       setAuthorsText(e.target.value);
                     }}
                   />

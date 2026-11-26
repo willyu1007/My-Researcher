@@ -470,11 +470,15 @@ export class N7OfflineAccessService {
     } finally {
       await file.close();
     }
+    const runtimeDir = this.resolveRegistrationRuntimeDir();
     const seenTargets = new Set<string>();
     for (const event of events) {
       if (event.target && !seenTargets.has(event.target)) {
         seenTargets.add(event.target);
-        await registerN7ProtectedIdentity(event.target, { journalPath: this.journal });
+        await registerN7ProtectedIdentity(event.target, {
+          journalPath: this.journal,
+          ...(runtimeDir ? { runtimeDir } : {}),
+        });
       }
     }
   }

@@ -14930,4 +14930,223 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('Round-32 regressions: cross-journal N7 audit-file protection via shared registry, PDF generation change rewinds paused backfill, and rewind clears stale pipelineRunId', async () => {
+    const root = await makeTempDir('t158-r32-');
+    const now = '2026-11-26T14:00:00.000Z';
+    try {
+      // 1. R32-P1-1: Process A registers target under journalA; process B using journalB (same
+      //    shared runtimeDir) must still deny guarded reads of journalA AND journalA's sibling
+      //    identity registry file.
+      const sharedRuntime = path.join(root, 'shared-runtime');
+      const journalA = path.join(root, 'runner-a', 'n7-journal-a.jsonl');
+      const journalB = path.join(root, 'runner-b', 'n7-journal-b.jsonl');
+      const targetA = path.join(root, 'runner-a', 'secret-target.json');
+      await fs.mkdir(path.dirname(journalA), { recursive: true });
+      await fs.mkdir(path.dirname(journalB), { recursive: true });
+      await fs.writeFile(journalA, '{"event":"audit"}\n', 'utf8');
+      await fs.writeFile(journalB, '', 'utf8');
+      await fs.writeFile(targetA, '{"secret":true}\n', 'utf8');
+
+      await registerN7ProtectedIdentity(targetA, {
+        journalPath: journalA,
+        runtimeDir: sharedRuntime,
+      });
+      const registryA = path.join(
+        path.dirname(journalA),
+        `.${path.basename(journalA)}.identities.json`,
+      );
+      await assert.rejects(
+        () => readUnprotectedFile(journalA, { journalPath: journalB, runtimeDir: sharedRuntime }),
+        (err: unknown) => err instanceof N7ProtectedAccessError,
+        'Another process using journalB must deny guarded reads of active journalA via shared registry',
+      );
+      await assert.rejects(
+        () => readUnprotectedFile(registryA, { journalPath: journalB, runtimeDir: sharedRuntime }),
+        (err: unknown) => err instanceof N7ProtectedAccessError,
+        'Another process using journalB must deny guarded reads of journalA sibling identity registry',
+      );
+
+      // 2. R32-P2-1 & R32-P2-2: Reattaching a new PDF while keeping a valid collection abstract
+      //    causes findFirstUnusablePrerequisiteStage(lit, 'CHUNKED') to return FULLTEXT_PREPROCESSED,
+      //    and rewinding a resumed backfill item clears the old pipelineRunId/cursor so a crash
+      //    before dispatching the replacement run cannot mistake the old run for completion.
+      const bfRepo = new InMemoryLiteratureRepository();
+      const litId = 'lit_r32_rewind';
+      const litRec = await bfRepo.createLiterature({
+        id: litId,
+        title: 'Reattached PDF Rewind Test',
+        abstractText: 'Collection abstract remains valid.',
+        keyContentDigest: 'Digest',
+        authors: ['Ada'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'reattached pdf rewind test',
+        titleAuthorsYearHash: sha256Text('lit_r32_rewind'),
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await new LiteratureAbstractReadinessService(bfRepo).resolveAndPersist(litRec, []);
+      for (const sc of ['CITATION_NORMALIZED', 'ABSTRACT_READY', 'KEY_CONTENT_READY'] as const) {
+        await bfRepo.upsertPipelineStageState({
+          id: `st_r32_${sc}`,
+          literatureId: litId,
+          stageCode: sc,
+          status: 'SUCCEEDED',
+          lastRunId: null,
+          detail: {},
+          updatedAt: now,
+        });
+      }
+      // FULLTEXT_PREPROCESSED was marked STALE when PDF v2 was registered while artifact still pins v1
+      await bfRepo.upsertPipelineStageState({
+        id: 'st_r32_FULLTEXT_PREPROCESSED',
+        literatureId: litId,
+        stageCode: 'FULLTEXT_PREPROCESSED',
+        status: 'STALE',
+        lastRunId: 'run_old_ft',
+        detail: { reason_code: 'CONTENT_ASSET_REGISTERED' },
+        updatedAt: now,
+      });
+      await bfRepo.upsertPipelineArtifact({
+        id: 'art_r32_pre_v1',
+        literatureId: litId,
+        stageCode: 'FULLTEXT_PREPROCESSED',
+        artifactType: 'PREPROCESSED_TEXT',
+        payload: {
+          normalized_text_checksum: 'norm_v1',
+          source_asset_id: 'asset_v1',
+          source_registration_seq: '1',
+          source_asset_checksum: 'chk_v1',
+        },
+        payloadPath: null,
+        checksum: 'norm_v1',
+        createdAt: now,
+        updatedAt: now,
+      });
+      await bfRepo.upsertContentAsset({
+        id: 'asset_v2',
+        literatureId: litId,
+        assetKind: 'raw_fulltext',
+        sourceKind: 'local_path',
+        localPath: path.join(root, 'v2.pdf'),
+        checksum: 'chk_v2',
+        mimeType: 'application/pdf',
+        byteSize: 100,
+        rightsClass: 'OA',
+        status: 'registered',
+        registrationSeq: '2',
+        metadata: {},
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const realFlow = new LiteratureFlowService(bfRepo);
+      const firstUnusable = await realFlow.findFirstUnusablePrerequisiteStage(litId, 'CHUNKED');
+      assert.equal(
+        firstUnusable,
+        'FULLTEXT_PREPROCESSED',
+        'Reattached PDF generation mismatch must make FULLTEXT_PREPROCESSED unusable for CHUNKED',
+      );
+
+      // Seed an old SUCCEEDED run at index 0 for FULLTEXT_PREPROCESSED, then run processItem
+      // and crash on the replacement dispatch to prove pipelineRunId & cursor were cleared on rewind.
+      await bfRepo.createPipelineRun({
+        id: 'run_r32_old_success',
+        literatureId: litId,
+        triggerSource: 'BACKFILL',
+        status: 'SUCCESS',
+        requestedStages: ['FULLTEXT_PREPROCESSED'],
+        errorCode: null,
+        errorMessage: null,
+        createdAt: now,
+        startedAt: now,
+        finishedAt: now,
+        updatedAt: now,
+      });
+      let dispatchCount = 0;
+      const crashAfterRewindFlow = {
+        findFirstUnusablePrerequisiteStage: (id: string, stage: string) =>
+          realFlow.findFirstUnusablePrerequisiteStage(id, stage as never),
+        triggerContentProcessingRun: async () => {
+          dispatchCount += 1;
+          throw new Error('SIMULATED_CRASH_AFTER_REWIND_BEFORE_DISPATCH');
+        },
+      } as unknown as LiteratureFlowService;
+      const bfSvc = new LiteratureBackfillService(bfRepo, crashAfterRewindFlow, { pollIntervalMs: 5 });
+      const jobId = 'job_r32_rewind';
+      await bfRepo.createContentProcessingBatchJob(
+        {
+          id: jobId,
+          targetStage: 'CHUNKED',
+          status: 'RUNNING',
+          workset: {
+            literature_ids: [litId],
+            stage_filters: { missing: true, stale: true, failed: true },
+          },
+          options: { max_parallel_literature_runs: 1, provider_call_budget: null, continue_on_error: true },
+          dryRunEstimate: { estimated_provider_calls: { extraction_calls: 0, embedding_calls: 0 } },
+          totals: { total: 1, queued: 1, running: 0, succeeded: 0, failed: 0, blocked: 0, canceled: 0 },
+          startedAt: now,
+          pausedAt: null,
+          canceledAt: null,
+          finishedAt: null,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        [
+          {
+            id: 'item_r32_rewind',
+            jobId,
+            literatureId: litId,
+            status: 'QUEUED',
+            requestedStages: ['CHUNKED'],
+            nextStageIndex: 0,
+            attemptCount: 1,
+            pipelineRunId: 'run_r32_old_success',
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            retryable: true,
+            checkpoint: {
+              consumed_provider_calls: 1,
+              current_stage: 'FULLTEXT_PREPROCESSED',
+              current_stage_index: 0,
+              content_processing_run_id: 'run_r32_old_success',
+            },
+            startedAt: now,
+            finishedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      );
+      await (bfSvc as unknown as { processJob: (id: string) => Promise<void> }).processJob(jobId);
+      const afterRewindItem = (await bfRepo.listContentProcessingBatchItemsByJobId(jobId))[0]!;
+      assert.equal(dispatchCount, 1, 'Rewind must attempt dispatching FULLTEXT_PREPROCESSED');
+      assert.equal(afterRewindItem.requestedStages[0], 'FULLTEXT_PREPROCESSED');
+      assert.equal(afterRewindItem.pipelineRunId, null, 'Rewind must clear old pipelineRunId');
+      assert.equal(afterRewindItem.checkpoint?.current_stage_index, null, 'Rewind must clear old current_stage_index');
+      assert.equal(afterRewindItem.checkpoint?.consumed_provider_calls, 1, 'Rewind must preserve consumed_provider_calls');
+
+      // Simulate restart while item was still RUNNING right after rewind: requeueInterruptedRunningItems
+      // must keep nextStageIndex=0 (FULLTEXT_PREPROCESSED), NOT advance past it!
+      await bfRepo.updateContentProcessingBatchItem(afterRewindItem.id, {
+        status: 'RUNNING',
+        updatedAt: now,
+      });
+      await (bfSvc as unknown as { requeueInterruptedRunningItems: (id: string) => Promise<void> }).requeueInterruptedRunningItems(jobId);
+      const afterRestartItem = (await bfRepo.listContentProcessingBatchItemsByJobId(jobId))[0]!;
+      assert.equal(afterRestartItem.status, 'QUEUED');
+      assert.equal(afterRestartItem.nextStageIndex, 0, 'Restart after rewind must NOT mistake old succeeded run for rewound stage completion');
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });

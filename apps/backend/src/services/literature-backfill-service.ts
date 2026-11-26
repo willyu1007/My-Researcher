@@ -1095,11 +1095,19 @@ export class LiteratureBackfillService {
               }
             }
 
+            // R32-P2-2: Clear the previous pipelineRunId and stage dispatch cursor when rewinding
+            // to a replanned stage queue (while retaining consumed_provider_calls) so a crash
+            // before dispatching the replacement run cannot mistake the old succeeded run for
+            // completion of the rewound stage.
             const updatedItem = await this.repository.updateContentProcessingBatchItem(currentItem.id, {
               requestedStages: replannedStages,
               nextStageIndex: 0,
+              pipelineRunId: null,
               checkpoint: {
                 ...currentItem.checkpoint,
+                current_stage: null,
+                current_stage_index: null,
+                content_processing_run_id: null,
                 replanned_from_prerequisite: firstInvalidPrereq,
                 replan_added_provider_calls:
                   this.readNumber(currentItem.checkpoint?.replan_added_provider_calls)

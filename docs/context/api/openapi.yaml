@@ -2487,6 +2487,12 @@ paths:
                 $ref: '#/components/schemas/RegisterLiteratureContentAssetResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Access to an N7-protected path or inode was denied (`N7_PROTECTED_PATH_ACCESS_DENIED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':
@@ -2929,6 +2935,12 @@ paths:
                 $ref: '#/components/schemas/CreateLiteratureContentProcessingRunResponse'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '403':
+          description: Full-text preprocessing was denied because the authoritative raw asset is N7-protected (`N7_PROTECTED_PATH_ACCESS_DENIED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           $ref: '#/components/responses/NotFound'
         '500':

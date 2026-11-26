@@ -260,7 +260,8 @@ export function loadN7ProtectedIdentitiesSync(options = {}) {
     }
     for (const entry of reservations.entries) {
       if (entry && entry.kind === 'n7_protected' && typeof entry.canonicalPath === 'string') {
-        paths.add(normalizeCanonicalPath(entry.canonicalPath));
+        const canonicalEntryPath = normalizeCanonicalPath(entry.canonicalPath);
+        paths.add(canonicalEntryPath);
         if (typeof entry.fileId === 'string' && entry.fileId.length > 0) {
           fileIds.add(entry.fileId);
         }
@@ -270,6 +271,17 @@ export function loadN7ProtectedIdentitiesSync(options = {}) {
               fileIds.add(retiredId);
             }
           }
+        }
+        // R32-P1-1: Also capture the live inode of every shared-registry protected file (including
+        // active N7 journals and sibling identity files from other processes) in case the file was
+        // created or rotated after initial registration.
+        try {
+          const st = lstatSync(canonicalEntryPath, { bigint: true });
+          if (st.isFile()) {
+            fileIds.add(formatFileId(st));
+          }
+        } catch {
+          // File may not exist on disk yet
         }
       }
     }
@@ -299,7 +311,19 @@ function collectRetiredFileIds(existingEntry, nextFileId) {
   return Array.from(retired);
 }
 
-async function publishSharedN7ProtectedIdentity(canonicalTarget, fileId, options = {}) {
+async function statFileIdSafe(targetPath) {
+  try {
+    const st = await statAsync(targetPath, { bigint: true });
+    if (st.isFile()) {
+      return formatFileId(st);
+    }
+  } catch {
+    // Target may not exist on disk yet
+  }
+  return null;
+}
+
+async function publishSharedN7ProtectedIdentities(records, options = {}) {
   const runtimeDir = options.runtimeDir ?? resolveRuntimeDir(options);
   const lockPath = path.join(runtimeDir, 'path-reservations.lock');
   const dataPath = path.join(runtimeDir, 'path-reservations.json');
@@ -316,27 +340,30 @@ async function publishSharedN7ProtectedIdentity(canonicalTarget, fileId, options
       );
     }
     const entries = existing ? existing.entries : [];
-    const ownerId = `n7_identity:${canonicalTarget}`;
-    const idx = entries.findIndex(
-      (e) => e && e.kind === 'n7_protected' && e.canonicalPath === canonicalTarget,
-    );
-    const prevEntry = idx >= 0 ? entries[idx] : null;
-    const nextFileId = fileId ?? (prevEntry?.fileId ?? null);
-    // R16-P1-1: Retain prior protected fileIds across target replacements so surviving hardlinks
-    // to replaced inodes remain denied by guarded reads until verified removed.
-    const retiredFileIds = collectRetiredFileIds(prevEntry, nextFileId);
-    const nextRecord = {
-      ownerId,
-      kind: 'n7_protected',
-      canonicalPath: canonicalTarget,
-      fileId: nextFileId,
-      ...(retiredFileIds.length > 0 ? { retiredFileIds } : {}),
-      updatedAt: now,
-    };
-    if (idx >= 0) {
-      entries[idx] = nextRecord;
-    } else {
-      entries.push(nextRecord);
+    for (const item of records) {
+      const canonicalTarget = normalizeCanonicalPath(item.canonicalPath);
+      const ownerId = `n7_identity:${canonicalTarget}`;
+      const idx = entries.findIndex(
+        (e) => e && e.kind === 'n7_protected' && e.canonicalPath === canonicalTarget,
+      );
+      const prevEntry = idx >= 0 ? entries[idx] : null;
+      const nextFileId = item.fileId ?? (prevEntry?.fileId ?? null);
+      // R16-P1-1: Retain prior protected fileIds across target replacements so surviving hardlinks
+      // to replaced inodes remain denied by guarded reads until verified removed.
+      const retiredFileIds = collectRetiredFileIds(prevEntry, nextFileId);
+      const nextRecord = {
+        ownerId,
+        kind: 'n7_protected',
+        canonicalPath: canonicalTarget,
+        fileId: nextFileId,
+        ...(retiredFileIds.length > 0 ? { retiredFileIds } : {}),
+        updatedAt: now,
+      };
+      if (idx >= 0) {
+        entries[idx] = nextRecord;
+      } else {
+        entries.push(nextRecord);
+      }
     }
     const tmpPath = `${dataPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
     lockLease.assertAlive();
@@ -360,28 +387,33 @@ export async function registerN7ProtectedIdentity(targetPath, options = {}) {
     return null;
   }
   const canonicalTarget = normalizeCanonicalPath(targetPath);
+  const registryPath = resolveN7IdentityRegistryPath(journalPath);
   if (options.staticRoots && options.staticRoots.length > 0) {
     assertPathOutsideStaticRoots(canonicalTarget, options.staticRoots);
     assertPathOutsideStaticRoots(journalPath, options.staticRoots);
+    assertPathOutsideStaticRoots(registryPath, options.staticRoots);
   }
 
-  let fileId = null;
-  try {
-    const st = await statAsync(canonicalTarget, { bigint: true });
-    if (st.isFile()) {
-      fileId = formatFileId(st);
-    }
-  } catch {
-    // Target may be registered before creation
-  }
+  const [fileId, journalFileId, registryFileId] = await Promise.all([
+    statFileIdSafe(canonicalTarget),
+    statFileIdSafe(journalPath),
+    statFileIdSafe(registryPath),
+  ]);
 
-  // Publish to the shared cross-process reservation authority FIRST so any process using a
-  // different N7 journal (desktop, literature pipeline, or another runner) sees the protection.
-  await publishSharedN7ProtectedIdentity(canonicalTarget, fileId, options);
+  // R32-P1-1: Publish the target AND the active N7 journal & sibling identity registry into the
+  // shared cross-process reservation authority FIRST so any process using a different N7 journal
+  // (desktop, literature pipeline, or another runner) protects the target AND audit files alike.
+  await publishSharedN7ProtectedIdentities(
+    [
+      { canonicalPath: canonicalTarget, fileId },
+      { canonicalPath: journalPath, fileId: journalFileId },
+      { canonicalPath: registryPath, fileId: registryFileId },
+    ],
+    options,
+  );
 
-  const registryPath = resolveN7IdentityRegistryPath(journalPath);
   const lockPath = `${registryPath}.lock`;
-  return withOsFileLock(lockPath, async (lockLease) => {
+  const registered = await withOsFileLock(lockPath, async (lockLease) => {
     await mkdirAsync(path.dirname(registryPath), { recursive: true });
     const existing = readJsonFileSafeSync(registryPath) ?? { version: 1, entries: [] };
     const entries = Array.isArray(existing.entries) ? existing.entries : [];
@@ -414,6 +446,23 @@ export async function registerN7ProtectedIdentity(targetPath, options = {}) {
     }
     return nextEntry;
   });
+
+  // Refresh the shared registry with the newly atomically-renamed registryPath (and journalPath)
+  // fileIds so inode/hardlink aliasing of the audit files is blocked cross-process as well.
+  const [postJournalFileId, postRegistryFileId] = await Promise.all([
+    statFileIdSafe(journalPath),
+    statFileIdSafe(registryPath),
+  ]);
+  if (postJournalFileId !== journalFileId || postRegistryFileId !== registryFileId) {
+    await publishSharedN7ProtectedIdentities(
+      [
+        { canonicalPath: journalPath, fileId: postJournalFileId },
+        { canonicalPath: registryPath, fileId: postRegistryFileId },
+      ],
+      options,
+    );
+  }
+  return registered;
 }
 
 const POSIX_PERL_FLOCK_HELPER = `

@@ -1261,9 +1261,9 @@ export function App({ initialThemeMode }: AppProps) {
         onChangeThemeMode={setThemeMode}
         onSwitchToLegacyShell={(initialTab) => {
           if (initialTab === 'literature') {
-            setActiveModule('literature');
+            setActiveModule('文献管理');
           } else if (initialTab === 'experiment_foundation') {
-            setActiveModule('experiment-foundation');
+            setActiveModule('实验基座');
           }
           setWorkspaceShellMode('legacy_modules');
         }}
