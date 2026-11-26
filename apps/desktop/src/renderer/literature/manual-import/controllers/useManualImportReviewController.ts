@@ -3,7 +3,10 @@ import type {
   ManualImportSession,
   ManualRowValidation,
 } from '../../manual-import-types';
-import { validateManualDraftRows } from '../../manual-import-utils';
+import {
+  deriveSourceUrlFromIdentifiers,
+  validateManualDraftRows,
+} from '../../manual-import-utils';
 import type {
   ManualImportControllerInput,
   ManualImportControllerOutput,
@@ -166,11 +169,19 @@ export function useManualImportReviewController(input: ManualImportControllerInp
           if (row.id !== rowId) {
             return row;
           }
-          return {
+          const updatedRow = {
             ...row,
             [field]: value,
             ...(field === 'authors_text' ? { preserved_authors: undefined } : {}),
+            ...(field === 'source_url' ? { source_url_is_derived: value.trim().length === 0 } : {}),
           };
+          if ((field === 'doi' || field === 'arxiv_id') && updatedRow.source_url_is_derived) {
+            updatedRow.source_url = deriveSourceUrlFromIdentifiers(
+              updatedRow.doi,
+              updatedRow.arxiv_id,
+            );
+          }
+          return updatedRow;
         }),
       };
     });

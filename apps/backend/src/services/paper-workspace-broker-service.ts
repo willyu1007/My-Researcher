@@ -2528,11 +2528,11 @@ export class PaperWorkspaceBrokerService {
           const external_id = pickString(entry.external_id, entry.externalId);
           const provider = pickString(entry.provider);
           const rights_class = pickString(entry.rights_class, entry.rightsClass);
-          const rawUrl =
-            pickString(entry.source_url, entry.sourceUrl, entry.url)
-            ?? (rawDoi
-              ? buildLiteratureDoiResolverUrl(rawDoi)
-              : resolveFallbackArxivUrl(arxiv));
+          const explicitUrl = pickString(entry.source_url, entry.sourceUrl, entry.url);
+          const fallbackUrl = rawDoi
+            ? buildLiteratureDoiResolverUrl(rawDoi)
+            : resolveFallbackArxivUrl(arxiv);
+          const rawUrl = explicitUrl ?? fallbackUrl;
           const abstractText = pickString(entry.abstract, entry.abstractText);
           return {
             title: typeof entry.title === 'string' ? entry.title.trim() : '',
@@ -2545,6 +2545,7 @@ export class PaperWorkspaceBrokerService {
             tags: parseTagsValue(entry.tags ?? entry.keywords),
             rights_class,
             source_url: rawUrl,
+            source_url_is_derived: !explicitUrl && Boolean(fallbackUrl),
             url: rawUrl || undefined,
             abstract: abstractText,
           };
@@ -2564,9 +2565,9 @@ export class PaperWorkspaceBrokerService {
           const doi = normalizeLiteratureDoi(rawDoi) ?? undefined;
           const external_id = block.match(/^ID\s+-\s+(.+)$/m)?.[1]?.trim();
           const tags = [...block.matchAll(/^KW\s+-\s+(.+)$/gm)].map((m) => m[1].trim()).filter(Boolean);
-          const url =
-            block.match(/^UR\s+-\s+(.+)$/m)?.[1]?.trim()
-            ?? buildLiteratureDoiResolverUrl(rawDoi);
+          const explicitUrl = block.match(/^UR\s+-\s+(.+)$/m)?.[1]?.trim();
+          const fallbackUrl = buildLiteratureDoiResolverUrl(rawDoi);
+          const url = explicitUrl ?? fallbackUrl;
           const abstract = block.match(/^AB\s+-\s+(.+)$/m)?.[1]?.trim();
           return {
             title,
@@ -2576,6 +2577,7 @@ export class PaperWorkspaceBrokerService {
             external_id,
             tags: tags.length > 0 ? tags : undefined,
             source_url: url,
+            source_url_is_derived: !explicitUrl && Boolean(fallbackUrl),
             url: url || undefined,
             abstract,
           };
@@ -2638,10 +2640,10 @@ export class PaperWorkspaceBrokerService {
             const provider = providerIdx >= 0 && cols[providerIdx]?.trim() ? cols[providerIdx].trim() : undefined;
             const tags = tagsIdx >= 0 ? parseTagsValue(cols[tagsIdx]) : undefined;
             const rights_class = rightsIdx >= 0 && cols[rightsIdx]?.trim() ? cols[rightsIdx].trim() : undefined;
-            const url =
-              (urlIdx >= 0 ? cols[urlIdx]?.trim() : '')
-              || buildLiteratureDoiResolverUrl(rawDoi)
-              || resolveFallbackArxivUrl(arxiv_id);
+            const explicitUrl = urlIdx >= 0 ? cols[urlIdx]?.trim() || '' : '';
+            const fallbackUrl =
+              buildLiteratureDoiResolverUrl(rawDoi) || resolveFallbackArxivUrl(arxiv_id);
+            const url = explicitUrl || fallbackUrl;
             return {
               title,
               authors,
@@ -2653,6 +2655,7 @@ export class PaperWorkspaceBrokerService {
               tags,
               rights_class,
               source_url: url,
+              source_url_is_derived: !explicitUrl && Boolean(fallbackUrl),
               url: url || undefined,
               abstract: abstractIdx >= 0 && cols[abstractIdx]?.trim() ? cols[abstractIdx].trim() : undefined,
             };
@@ -2849,9 +2852,10 @@ export class PaperWorkspaceBrokerService {
         );
         const arxivId = isValidArxivId ? normalizedEprintCandidate : undefined;
         const tags = parseTagsValue(readField('keywords') ?? readField('tags'));
-        const url =
-          readField('url')
-          ?? (buildLiteratureDoiResolverUrl(rawDoi) || resolveFallbackArxivUrl(arxivId));
+        const explicitUrl = readField('url');
+        const fallbackUrl =
+          buildLiteratureDoiResolverUrl(rawDoi) || resolveFallbackArxivUrl(arxivId);
+        const url = explicitUrl ?? fallbackUrl;
         return {
           title,
           authors,
@@ -2861,6 +2865,7 @@ export class PaperWorkspaceBrokerService {
           external_id: citeKey || undefined,
           tags,
           source_url: url,
+          source_url_is_derived: !explicitUrl && Boolean(fallbackUrl),
           url: url || undefined,
           abstract: readField('abstract'),
         };

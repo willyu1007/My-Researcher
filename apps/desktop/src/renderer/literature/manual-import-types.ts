@@ -17,6 +17,7 @@ export type ManualDraftRow = {
   doi: string;
   arxiv_id: string;
   source_url: string;
+  source_url_is_derived?: boolean;
   tags_text: string;
 };
 

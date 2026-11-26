@@ -71,11 +71,12 @@ function normalizeSourceUrlFallbackId(value?: string): string | undefined {
   }
   try {
     const parsed = new URL(value.trim());
-    parsed.hash = '';
+    // R46-P2-4: Preserve URL fragments (#anchor) alongside pathname/search so distinct URL-only
+    // citations on the same proceedings page never collide on `(manual, external_id)`.
     const host = parsed.hostname.toLowerCase();
     const port = parsed.port ? `:${parsed.port}` : '';
     const pathname = parsed.pathname.replace(/\/+$/, '') || '/';
-    return `url:${parsed.protocol.toLowerCase()}//${host}${port}${pathname}${parsed.search}`;
+    return `url:${parsed.protocol.toLowerCase()}//${host}${port}${pathname}${parsed.search}${parsed.hash}`;
   } catch {
     return `url:${value.trim().toLowerCase()}`;
   }
@@ -130,6 +131,18 @@ function buildDoiResolverUrl(doi: string): string {
   return `https://doi.org/${encodeURI(doi).replace(/\?/g, '%3F').replace(/#/g, '%23')}`;
 }
 
+export function deriveSourceUrlFromIdentifiers(rawDoi?: string, rawArxivId?: string): string {
+  const doi = normalizeDoi(rawDoi);
+  if (doi) {
+    return buildDoiResolverUrl(doi);
+  }
+  const arxivId = normalizeArxivId(rawArxivId);
+  if (arxivId) {
+    return `https://arxiv.org/abs/${arxivId}`;
+  }
+  return '';
+}
+
 function normalizeArxivId(value?: string): string | undefined {
   if (!value) {
     return undefined;
@@ -153,6 +166,7 @@ function isHttpUrl(value: string): boolean {
 type NormalizedManualImportEntry = {
   payload: ManualImportPayload;
   externalIdIsDerived: boolean;
+  sourceUrlIsDerived: boolean;
 };
 
 function normalizeImportEntry(
@@ -202,7 +216,11 @@ function normalizeImportEntry(
   const arxivId =
     normalizeArxivId(explicitArxivCandidate)
     ?? (normalizedEprint && isValidArxivIdentifier(normalizedEprint) ? normalizedEprint : undefined);
-  const sourceUrl = toText(raw.source_url) ?? toText(raw.url) ?? undefined;
+  const rawSourceUrl = toText(raw.source_url) ?? toText(raw.url) ?? undefined;
+  // R46-P2-3: Distinguish parser-generated DOI/arXiv resolver URLs from explicit URLs supplied by
+  // the bibliography file so editing DOI/arXiv in the review table recomputes generated links.
+  const sourceUrlIsDerived = raw.source_url_is_derived === true || !rawSourceUrl;
+  const sourceUrl = rawSourceUrl;
   const sourceUrlFallbackId = normalizeSourceUrlFallbackId(sourceUrl);
   const abstractText = toText(raw.abstract) ?? toText(raw.abstractText);
   const tags = (() => {
@@ -225,6 +243,7 @@ function normalizeImportEntry(
 
   return {
     externalIdIsDerived,
+    sourceUrlIsDerived,
     payload: {
       provider: 'manual',
       external_id: resolvedExternalId,
@@ -322,6 +341,7 @@ function toDraftRow(
   item: ManualImportPayload,
   index: number,
   externalIdIsDerived = false,
+  sourceUrlIsDerived = false,
 ): ManualDraftRow {
   const cleanedAuthors = (item.authors ?? [])
     .map((author) => author.trim())
@@ -344,12 +364,13 @@ function toDraftRow(
     doi: item.doi ?? '',
     arxiv_id: item.arxiv_id ?? '',
     source_url: item.source_url,
+    source_url_is_derived: sourceUrlIsDerived,
     tags_text: (item.tags ?? []).join(', '),
   };
 }
 
 export function convertImportItemsToDraftRows(items: ManualImportPayload[]): ManualDraftRow[] {
-  return items.map((item, index) => toDraftRow(item, index, false));
+  return items.map((item, index) => toDraftRow(item, index, false, !item.source_url.trim()));
 }
 
 export function convertParsedImportItemsToDraftRows(
@@ -373,7 +394,9 @@ export function convertParsedImportItemsToDraftRows(
       ),
     )
     .filter((item): item is NormalizedManualImportEntry => item !== null);
-  return normalized.map((entry, index) => toDraftRow(entry.payload, index, entry.externalIdIsDerived));
+  return normalized.map((entry, index) =>
+    toDraftRow(entry.payload, index, entry.externalIdIsDerived, entry.sourceUrlIsDerived),
+  );
 }
 
 export function parseManualUploadToDraftRows(fileName: string, text: string): ManualDraftRow[] {
@@ -388,7 +411,9 @@ export function parseManualUploadToDraftRows(fileName: string, text: string): Ma
     return parseManualBibEntries(text);
   })();
 
-  return entries.map((entry, index) => toDraftRow(entry.payload, index, entry.externalIdIsDerived));
+  return entries.map((entry, index) =>
+    toDraftRow(entry.payload, index, entry.externalIdIsDerived, entry.sourceUrlIsDerived),
+  );
 }
 
 export function validateManualDraftRow(row: ManualDraftRow): ManualRowValidation {
@@ -407,18 +432,28 @@ export function validateManualDraftRow(row: ManualDraftRow): ManualRowValidation
   let arxivId = normalizeArxivId(row.arxiv_id);
   let sourceUrl = row.source_url.trim();
 
-  if (!sourceUrl && doi) {
-    sourceUrl = buildDoiResolverUrl(doi);
-  }
-  if (!sourceUrl && arxivId) {
-    sourceUrl = `https://arxiv.org/abs/${arxivId}`;
-  }
-
-  if (sourceUrl && !isHttpUrl(sourceUrl)) {
-    if (doi) {
+  // R46-P2-3: Recompute parser-derived resolver links from the final edited DOI/arXiv ID so
+  // correcting a citation identifier never submits a stale URL for the previous identifier.
+  if (row.source_url_is_derived) {
+    sourceUrl = doi
+      ? buildDoiResolverUrl(doi)
+      : arxivId
+        ? `https://arxiv.org/abs/${arxivId}`
+        : '';
+  } else {
+    if (!sourceUrl && doi) {
       sourceUrl = buildDoiResolverUrl(doi);
-    } else if (arxivId) {
+    }
+    if (!sourceUrl && arxivId) {
       sourceUrl = `https://arxiv.org/abs/${arxivId}`;
+    }
+
+    if (sourceUrl && !isHttpUrl(sourceUrl)) {
+      if (doi) {
+        sourceUrl = buildDoiResolverUrl(doi);
+      } else if (arxivId) {
+        sourceUrl = `https://arxiv.org/abs/${arxivId}`;
+      }
     }
   }
 

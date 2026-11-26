@@ -1120,6 +1120,16 @@ export class PaperWorkspaceService {
       if (!trimmedBridgeId) {
         throw new AppError(400, 'INVALID_PAYLOAD', 'accepted_bridge_id cannot be empty.');
       }
+      // R46-P2-2: Restrict first-time promotion-bridge binding to a matching topic_card workspace
+      // so a legacy_direct_paper_project workspace (or unlinked workspace) can never attach a
+      // foreign bridge while retaining its original paper_project_id.
+      if (workspace.lineage_kind !== 'topic_card' || !workspace.title_card_id) {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `Workspace "${workspaceId}" (lineage "${workspace.lineage_kind}") cannot bind promotion bridge "${trimmedBridgeId}"; adopt the bridge in a separate workspace.`,
+        );
+      }
       if (this.deps.bridgeRepo) {
         const bridge = await this.deps.bridgeRepo.findBridgeById(trimmedBridgeId);
         if (!bridge) {
@@ -1129,12 +1139,35 @@ export class PaperWorkspaceService {
             `PaperProjectBridge "${trimmedBridgeId}" not found.`,
           );
         }
-        if (workspace.title_card_id && bridge.title_card_id !== workspace.title_card_id) {
+        if (bridge.title_card_id !== workspace.title_card_id) {
           throw new AppError(
             409,
             'VERSION_CONFLICT',
             `PaperProjectBridge "${trimmedBridgeId}" belongs to TitleCard "${bridge.title_card_id}", not "${workspace.title_card_id}".`,
           );
+        }
+        const bridgePaperProjectId = bridge.target_paper_project_ref?.ref_id ?? null;
+        if (workspace.paper_project_id && bridgePaperProjectId !== workspace.paper_project_id) {
+          throw new AppError(
+            409,
+            'VERSION_CONFLICT',
+            `PaperProjectBridge "${trimmedBridgeId}" targets PaperProject "${bridgePaperProjectId ?? 'none'}", not "${workspace.paper_project_id}".`,
+          );
+        }
+        if (workspace.implementation_project_id && this.deps.piRepo) {
+          const piProject = await this.deps.piRepo
+            .findProjectByBridgeId(trimmedBridgeId)
+            .catch(() => null);
+          if (
+            piProject?.implementation_project_id
+            && piProject.implementation_project_id !== workspace.implementation_project_id
+          ) {
+            throw new AppError(
+              409,
+              'VERSION_CONFLICT',
+              `PaperProjectBridge "${trimmedBridgeId}" belongs to ImplementationProject "${piProject.implementation_project_id}", not "${workspace.implementation_project_id}".`,
+            );
+          }
         }
       }
       const existingOwner = await this.deps.workspaceRepo.findWorkspaceByAcceptedBridgeId(

@@ -6,12 +6,19 @@ export const defaultApiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? 'http://1
 export class GovernanceApiError extends Error {
   readonly status: number;
   readonly code?: string;
+  readonly details?: Record<string, unknown>;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(
+    message: string,
+    status: number,
+    code?: string,
+    details?: Record<string, unknown>,
+  ) {
     super(message);
     this.name = 'GovernanceApiError';
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 
@@ -19,6 +26,13 @@ function readErrorCode(payload: unknown): string | undefined {
   const root = asRecord(payload);
   const error = root ? asRecord(root.error) : null;
   return error ? toText(error.code) : undefined;
+}
+
+function readErrorDetails(payload: unknown): Record<string, unknown> | undefined {
+  const root = asRecord(payload);
+  const error = root ? asRecord(root.error) : null;
+  const details = error ? asRecord(error.details) : null;
+  return details ?? undefined;
 }
 
 const messagePreviewMaxLength = 240;
@@ -98,6 +112,7 @@ export async function requestGovernance<T>(request: GovernanceRequest): Promise<
         readErrorMessage(bridgeResponse.payload, bridgeResponse.status),
         bridgeResponse.status,
         readErrorCode(bridgeResponse.payload),
+        readErrorDetails(bridgeResponse.payload),
       );
     }
     return bridgeResponse.payload as T;
@@ -133,6 +148,7 @@ export async function requestGovernance<T>(request: GovernanceRequest): Promise<
       readErrorMessage(payload, response.status),
       response.status,
       readErrorCode(payload),
+      readErrorDetails(payload),
     );
   }
 

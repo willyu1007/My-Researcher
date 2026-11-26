@@ -223,6 +223,14 @@ export function PaperWorkspaceShell({
   const pendingProviderRef = useRef<
     Record<string, { provider: PaperWorkspaceProvider; seq: number; failed?: boolean }>
   >({});
+  // R46-P1-1: Retain server-acknowledged mode/provider timestamps until a snapshot known to be
+  // at least as new arrives, preventing an older in-flight snapshot from restoring a permissive mode.
+  const acknowledgedAutonomyModeRef = useRef<
+    Record<string, { mode: PaperWorkspaceAutonomyMode; updatedAt: string }>
+  >({});
+  const acknowledgedProviderRef = useRef<
+    Record<string, { provider: PaperWorkspaceProvider; updatedAt: string }>
+  >({});
   const activeSubmissionByThreadRef = useRef<Record<string, string>>({});
   const activeRunIdByThreadRef = useRef<Record<string, string>>({});
   const snapshotRef = useRef<PaperWorkspaceThreadSnapshot | null>(null);
@@ -430,20 +438,36 @@ export function PaperWorkspaceShell({
             snapshotRef.current = snap;
           }
           const snapshotDraftKey = `${snap.workspace.id}:${snap.thread.id}`;
-          // R23-P1-3 & R24-P1-2: Preserve any explicit local mode/provider choice that is still
-          // pending, failed to save, OR was changed/acknowledged AFTER this snapshot fetch began
-          // so a stale in-flight refresh can never restore a more permissive mode.
+          // R23-P1-3, R24-P1-2 & R46-P1-1: Preserve any explicit local mode/provider choice that
+          // is pending, failed to save, changed/acknowledged AFTER this snapshot fetch began, OR
+          // acknowledged at a newer updated_at than this snapshot.
           const pendingProv = pendingProviderRef.current[snapshotDraftKey];
+          const ackProv = acknowledgedProviderRef.current[snapshotDraftKey];
           if (pendingProv) {
             setProvider(pendingProv.provider);
           } else if (startedPrefSeq === threadPrefSeqRef.current) {
-            setProvider(snap.thread.provider);
+            if (ackProv && snap.thread.updated_at < ackProv.updatedAt) {
+              setProvider(ackProv.provider);
+            } else {
+              if (ackProv && snap.thread.updated_at >= ackProv.updatedAt) {
+                delete acknowledgedProviderRef.current[snapshotDraftKey];
+              }
+              setProvider(snap.thread.provider);
+            }
           }
           const pendingMode = pendingAutonomyModeRef.current[snapshotDraftKey];
+          const ackMode = acknowledgedAutonomyModeRef.current[snapshotDraftKey];
           if (pendingMode) {
             setAutonomyMode(desktopWriteReady ? pendingMode.mode : 'discuss_only');
           } else if (startedPrefSeq === threadPrefSeqRef.current) {
-            setAutonomyMode(desktopWriteReady ? snap.thread.autonomy_mode : 'discuss_only');
+            if (ackMode && snap.thread.updated_at < ackMode.updatedAt) {
+              setAutonomyMode(desktopWriteReady ? ackMode.mode : 'discuss_only');
+            } else {
+              if (ackMode && snap.thread.updated_at >= ackMode.updatedAt) {
+                delete acknowledgedAutonomyModeRef.current[snapshotDraftKey];
+              }
+              setAutonomyMode(desktopWriteReady ? snap.thread.autonomy_mode : 'discuss_only');
+            }
           }
           const runIsActive = snap.active_run?.run_status === 'running';
           if (!snapshotBehindLiveSse) {
@@ -878,7 +902,9 @@ export function PaperWorkspaceShell({
       return;
     }
     const currentExplicitMode =
-      pendingAutonomyModeRef.current[submittedDraftKey]?.mode ?? autonomyMode;
+      pendingAutonomyModeRef.current[submittedDraftKey]?.mode
+      ?? acknowledgedAutonomyModeRef.current[submittedDraftKey]?.mode
+      ?? autonomyMode;
     const currentAllowedMode: PaperWorkspaceAutonomyMode = desktopWriteReady
       ? currentExplicitMode
       : 'discuss_only';
@@ -892,6 +918,7 @@ export function PaperWorkspaceShell({
     const explicitProvider: PaperWorkspaceProvider =
       retryOptions?.provider
       ?? pendingProviderRef.current[submittedDraftKey]?.provider
+      ?? acknowledgedProviderRef.current[submittedDraftKey]?.provider
       ?? provider;
     const clientSubmissionId =
       retryOptions?.clientSubmissionId?.trim()
@@ -1684,6 +1711,7 @@ export function PaperWorkspaceShell({
                         if (targetWsId && targetThId && desktopWriteReady) {
                           const targetKey = `${targetWsId}:${targetThId}`;
                           const prefSeq = ++threadPrefSeqRef.current;
+                          delete acknowledgedAutonomyModeRef.current[targetKey];
                           pendingAutonomyModeRef.current[targetKey] = {
                             mode: nextMode,
                             seq: prefSeq,
@@ -1695,6 +1723,14 @@ export function PaperWorkspaceShell({
                             })
                             .then((updated) => {
                               if (pendingAutonomyModeRef.current[targetKey]?.seq === prefSeq) {
+                                // R46-P1-1: Bump threadPrefSeqRef on acknowledgment so any refresh
+                                // that started while this PATCH was in flight cannot overwrite the
+                                // newly saved mode after pendingAutonomyModeRef is cleared.
+                                threadPrefSeqRef.current += 1;
+                                acknowledgedAutonomyModeRef.current[targetKey] = {
+                                  mode: updated.thread.autonomy_mode,
+                                  updatedAt: updated.thread.updated_at,
+                                };
                                 delete pendingAutonomyModeRef.current[targetKey];
                                 if (
                                   selectedWorkspaceIdRef.current === targetWsId
@@ -1743,6 +1779,7 @@ export function PaperWorkspaceShell({
                         if (targetWsId && targetThId && desktopWriteReady) {
                           const targetKey = `${targetWsId}:${targetThId}`;
                           const prefSeq = ++threadPrefSeqRef.current;
+                          delete acknowledgedProviderRef.current[targetKey];
                           pendingProviderRef.current[targetKey] = {
                             provider: nextProvider,
                             seq: prefSeq,
@@ -1754,6 +1791,11 @@ export function PaperWorkspaceShell({
                             })
                             .then((updated) => {
                               if (pendingProviderRef.current[targetKey]?.seq === prefSeq) {
+                                threadPrefSeqRef.current += 1;
+                                acknowledgedProviderRef.current[targetKey] = {
+                                  provider: updated.thread.provider,
+                                  updatedAt: updated.thread.updated_at,
+                                };
                                 delete pendingProviderRef.current[targetKey];
                                 if (
                                   selectedWorkspaceIdRef.current === targetWsId

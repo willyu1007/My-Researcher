@@ -17,12 +17,14 @@ import type {
   PaperWorkspaceRecord,
   PaperWorkspaceThreadRecord,
   PaperWorkspaceThreadSnapshot,
+  ReconcileNativeCodexClaimRequest,
   ReconcileWorkspaceCommandRequest,
   RejectProposalRequest,
   UpdatePaperWorkspaceRequest,
   UpdatePaperWorkspaceThreadRequest,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type {
+  CreateLiteratureContentProcessingRunResponse,
   GetLiteratureContentProcessingResponse,
   LiteratureCatalogResponse,
   LiteratureCollectionImportRequest,
@@ -81,13 +83,18 @@ async function requestPrivileged<T>(path: string, body?: unknown): Promise<T> {
     if (!res.ok) {
       const errObj =
         res.payload && typeof res.payload === 'object' && 'error' in res.payload
-          ? (res.payload as { error?: { code?: string; message?: string } }).error
+          ? (res.payload as { error?: { code?: string; message?: string; details?: Record<string, unknown> } }).error
           : undefined;
       const msg = errObj?.message ? String(errObj.message) : `Request failed with HTTP ${res.status}`;
+      const details =
+        errObj?.details && typeof errObj.details === 'object' && !Array.isArray(errObj.details)
+          ? errObj.details
+          : undefined;
       throw new GovernanceApiError(
         msg,
         res.status,
         typeof errObj?.code === 'string' ? errObj.code : undefined,
+        details,
       );
     }
     return res.payload as T;
@@ -620,11 +627,21 @@ export const paperWorkspaceApi = {
     });
   },
 
+  reconcileNativeCodexClaim(
+    claimArtifactId: string,
+    input: ReconcileNativeCodexClaimRequest,
+  ): Promise<Record<string, unknown>> {
+    return requestPrivileged(
+      `/paper-workspaces/native-codex-claims/${encodeURIComponent(claimArtifactId)}/reconcile`,
+      input,
+    );
+  },
+
   triggerBoundedContentProcessing(
     literatureId: string,
     requestedStages: Array<'ABSTRACT_READY' | 'FULLTEXT_PREPROCESSED'>,
-  ): Promise<Record<string, unknown>> {
-    return requestGovernance({
+  ): Promise<CreateLiteratureContentProcessingRunResponse> {
+    return requestGovernance<CreateLiteratureContentProcessingRunResponse>({
       method: 'POST',
       path: `/literature/${encodeURIComponent(literatureId)}/content-processing/runs`,
       body: {

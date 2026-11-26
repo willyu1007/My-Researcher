@@ -785,10 +785,23 @@ export function QuickAddLiteratureModal({
           if (deepAllowed && hasPdf) {
             stages.push('FULLTEXT_PREPROCESSED');
           }
+          let runRespStatus: string | null = null;
+          let runRespReason: string | null = null;
           if (stages.length > 0) {
-            await paperWorkspaceApi.triggerBoundedContentProcessing(selectedLiteratureId, stages);
+            const runResp = await paperWorkspaceApi.triggerBoundedContentProcessing(
+              selectedLiteratureId,
+              stages,
+            );
+            runRespStatus = runResp.run?.status ?? null;
+            runRespReason = runResp.run?.error_message || runResp.run?.error_code || null;
           }
-          if (!deepAllowed || !hasPdf) {
+          // R46-P2-5: Report when backend returns SKIPPED (e.g. an existing in-flight run blocked
+          // queuing stages for the newly attached PDF) or FAILED instead of silently closing.
+          if (runRespStatus === 'SKIPPED' || runRespStatus === 'FAILED') {
+            const detail =
+              runRespReason || '当前文献已有正在执行中的处理任务，本次预处理未入队。';
+            skippedNotice = `PDF 挂载已完成，但预处理未入队（状态：${runRespStatus}）：${detail} 请待现有任务结束后再手动重新触发预处理。`;
+          } else if (!deepAllowed || !hasPdf) {
             const reason =
               !deepAllowed
                 ? (cp.deep_stage_rights?.reason_message || '当前版权策略禁止自动执行全文预处理。')
@@ -995,10 +1008,21 @@ export function QuickAddLiteratureModal({
         if (deepAllowed && hasPdf) {
           stages.push('FULLTEXT_PREPROCESSED');
         }
+        let runRespStatus: string | null = null;
+        let runRespReason: string | null = null;
         if (stages.length > 0) {
-          await paperWorkspaceApi.triggerBoundedContentProcessing(litId, stages);
+          const runResp = await paperWorkspaceApi.triggerBoundedContentProcessing(litId, stages);
+          runRespStatus = runResp.run?.status ?? null;
+          runRespReason = runResp.run?.error_message || runResp.run?.error_code || null;
         }
-        if (!deepAllowed && hasPdf) {
+        // R46-P2-5: Report when backend returns SKIPPED (existing in-flight run blocked queuing)
+        // or FAILED instead of closing the modal as if preprocessing had been queued.
+        if (runRespStatus === 'SKIPPED' || runRespStatus === 'FAILED') {
+          const detail =
+            runRespReason || '当前文献已有正在执行中的处理任务，本次预处理未入队。';
+          const subject = localPdfPath.trim() ? '文献入库与 PDF 挂载' : '文献入库';
+          skippedNotice = `${subject}已完成，但预处理未入队（状态：${runRespStatus}）：${detail} 请待现有任务结束后再手动重新触发预处理。`;
+        } else if (!deepAllowed && hasPdf) {
           const reason =
             cp.deep_stage_rights?.reason_message || '当前版权策略禁止自动执行全文预处理。';
           skippedNotice =

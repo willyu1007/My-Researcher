@@ -5,6 +5,7 @@ import {
   type N7DeferredCategory,
 } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
 import type {
+  NativeCodexClaimDisposition,
   PaperWorkspaceActiveGateSummary,
   PaperWorkspaceCommandLedgerRecord,
   PaperWorkspacePendingProposalRecord,
@@ -322,6 +323,53 @@ export function InlineDecisionCards({
   const [reconcileDisposition, setReconcileDisposition] = useState<
     'mark_completed' | 'mark_failed_recoverable' | 'supersede'
   >('mark_failed_recoverable');
+  // R46-P2-1: Surface unresolved native Codex attempt claims returned by the N2/N5 reconciliation
+  // guard (`NATIVE_CODEX_RECONCILIATION_REQUIRED`) so the researcher can explicitly dispose them
+  // via the privileged native-codex-claims reconciliation route without getting permanently stuck.
+  const [unresolvedNativeCodexClaims, setUnresolvedNativeCodexClaims] = useState<{
+    workflowRunId: string | null;
+    claimArtifactIds: string[];
+  } | null>(null);
+  const [nativeClaimDispositionById, setNativeClaimDispositionById] = useState<
+    Record<string, NativeCodexClaimDisposition>
+  >({});
+  const [nativeClaimRationaleById, setNativeClaimRationaleById] = useState<Record<string, string>>(
+    {},
+  );
+
+  const captureNativeCodexReconciliation = (err: unknown): boolean => {
+    const details =
+      err instanceof GovernanceApiError
+        ? err.details
+        : (err && typeof err === 'object' && 'details' in err
+          ? (err as { details?: Record<string, unknown> }).details
+          : undefined);
+    if (!details || details.reason_code !== 'NATIVE_CODEX_RECONCILIATION_REQUIRED') {
+      return false;
+    }
+    const rawIds = Array.isArray(details.unresolved_claim_artifact_ids)
+      ? details.unresolved_claim_artifact_ids.filter(
+          (item): item is string => typeof item === 'string' && item.trim().length > 0,
+        )
+      : [];
+    if (rawIds.length === 0) {
+      return false;
+    }
+    setUnresolvedNativeCodexClaims({
+      workflowRunId:
+        typeof details.workflow_run_id === 'string' && details.workflow_run_id.trim().length > 0
+          ? details.workflow_run_id.trim()
+          : null,
+      claimArtifactIds: [...new Set(rawIds)],
+    });
+    return true;
+  };
+
+  useEffect(() => {
+    setUnresolvedNativeCodexClaims(null);
+    setNativeClaimDispositionById({});
+    setNativeClaimRationaleById({});
+  }, [workspace.id]);
 
   // Checkpoint packet & native gate state (STRICTLY unprefilled defaults per D10)
   const [packetData, setPacketData] = useState<TopicSelectionResearchCheckpointPacket | null>(null);
@@ -777,6 +825,7 @@ export function InlineDecisionCards({
         );
       }
     } catch (err) {
+      captureNativeCodexReconciliation(err);
       setError(err instanceof Error ? err.message : String(err));
       // R8-P2-6: Refresh after approval error (e.g. 504 timeout -> ambiguous command) so the
       // researcher immediately sees the reconciliation card instead of the stale consumed proposal.
@@ -821,6 +870,39 @@ export function InlineDecisionCards({
         rationale: reconcileRationale.trim(),
       });
       setReconcileRationale('');
+      await onRefreshAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReconcileNativeCodexClaim = async (claimArtifactId: string) => {
+    const rationale = (nativeClaimRationaleById[claimArtifactId] ?? '').trim();
+    if (!rationale) {
+      setError(`和解原生 Codex 尝试声明 ${claimArtifactId} 必须填写核对说明。`);
+      return;
+    }
+    const disposition: NativeCodexClaimDisposition =
+      nativeClaimDispositionById[claimArtifactId] ?? 'allow_retry';
+    setBusy(true);
+    setError(null);
+    try {
+      await paperWorkspaceApi.reconcileNativeCodexClaim(claimArtifactId, {
+        disposition,
+        rationale,
+      });
+      setNativeClaimRationaleById((prev) => {
+        const next = { ...prev };
+        delete next[claimArtifactId];
+        return next;
+      });
+      setUnresolvedNativeCodexClaims((prev) => {
+        if (!prev) return null;
+        const remaining = prev.claimArtifactIds.filter((id) => id !== claimArtifactId);
+        return remaining.length > 0 ? { ...prev, claimArtifactIds: remaining } : null;
+      });
       await onRefreshAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -886,6 +968,7 @@ export function InlineDecisionCards({
       });
       await onRefreshAll();
     } catch (err) {
+      captureNativeCodexReconciliation(err);
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
@@ -1044,6 +1127,7 @@ export function InlineDecisionCards({
       );
       await onRefreshAll();
     } catch (err) {
+      captureNativeCodexReconciliation(err);
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
@@ -1224,6 +1308,7 @@ export function InlineDecisionCards({
           : (typeof (err as { status?: unknown })?.status === 'number'
             ? (err as { status: number }).status
             : null);
+      captureNativeCodexReconciliation(err);
       // R39-P2-2: On 409 conflict (e.g. lost response retry, stale frontier, or pending
       // reconciliation), clear the retained nonce and refresh authoritative state immediately.
       if (status === 409) {
@@ -1314,6 +1399,7 @@ export function InlineDecisionCards({
           : (typeof (err as { status?: unknown })?.status === 'number'
             ? (err as { status: number }).status
             : null);
+      captureNativeCodexReconciliation(err);
       // R39-P2-2: On 409 conflict (e.g. lost response retry, consumed option set, or pending
       // reconciliation), clear the retained nonce and refresh authoritative state immediately.
       if (status === 409) {
@@ -1443,6 +1529,7 @@ export function InlineDecisionCards({
       });
       await onRefreshAll();
     } catch (err) {
+      captureNativeCodexReconciliation(err);
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setBusy(false);
@@ -1764,6 +1851,79 @@ export function InlineDecisionCards({
           </div>
         </section>
       ))}
+
+      {/* 1b. R46-P2-1: Native Codex attempt claim reconciliation surface */}
+      {unresolvedNativeCodexClaims && unresolvedNativeCodexClaims.claimArtifactIds.length > 0 && (
+        <section className="pw-decision-surface" aria-label="原生 Codex 尝试声明人工和解">
+          <div className="pw-decision-head">
+            <div>
+              <h4 className="pw-decision-title">需要和解未结算的原生 Codex 尝试声明</h4>
+              <p className="pw-decision-sub">
+                工作流运行
+                {unresolvedNativeCodexClaims.workflowRunId
+                  ? `（${unresolvedNativeCodexClaims.workflowRunId}）`
+                  : ''}
+                存在尚未落盘结果的原生 Codex 尝试声明。请逐项核对并提交处置结论后，再重新提交当前研究决定。
+              </p>
+            </div>
+            <span className="pw-status-chip rejected">需和解</span>
+          </div>
+
+          {unresolvedNativeCodexClaims.claimArtifactIds.map((claimId) => (
+            <div className="pw-decision-section" key={claimId}>
+              <div className="pw-field">
+                <label className="pw-field-label" htmlFor={`native-claim-disp-${claimId}`}>
+                  声明 ID：<code>{claimId}</code>
+                </label>
+                <select
+                  id={`native-claim-disp-${claimId}`}
+                  className="pw-select"
+                  value={nativeClaimDispositionById[claimId] ?? 'allow_retry'}
+                  onChange={(e) =>
+                    setNativeClaimDispositionById((prev) => ({
+                      ...prev,
+                      [claimId]: e.target.value as NativeCodexClaimDisposition,
+                    }))
+                  }
+                >
+                  <option value="allow_retry">确认未生效，允许安全重试（allow_retry）</option>
+                  <option value="mark_completed">确认已完成且结果有效（mark_completed）</option>
+                  <option value="mark_failed_terminal">标记为终止失败，不再重试（mark_failed_terminal）</option>
+                </select>
+              </div>
+
+              <div className="pw-field">
+                <label className="pw-field-label" htmlFor={`native-claim-note-${claimId}`}>
+                  核对说明（必填）
+                </label>
+                <textarea
+                  id={`native-claim-note-${claimId}`}
+                  className="pw-textarea"
+                  placeholder="说明本次核查依据（如确认中断未产生副作用或已核实产物状态）..."
+                  value={nativeClaimRationaleById[claimId] ?? ''}
+                  onChange={(e) =>
+                    setNativeClaimRationaleById((prev) => ({
+                      ...prev,
+                      [claimId]: e.target.value,
+                    }))
+                  }
+                />
+              </div>
+
+              <div className="pw-action-row">
+                <button
+                  type="button"
+                  className="pw-btn primary"
+                  disabled={actionsDisabled}
+                  onClick={() => void handleReconcileNativeCodexClaim(claimId)}
+                >
+                  提交声明和解
+                </button>
+              </div>
+            </div>
+          ))}
+        </section>
+      )}
 
       {/* 2. Pending operator proposals */}
       {pendingProposals.map((proposal) => (

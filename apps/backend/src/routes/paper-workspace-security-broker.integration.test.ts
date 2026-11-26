@@ -20344,4 +20344,234 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       'QuickAddLiteratureModal must recognize legacy subject-prefixed arXiv IDs',
     );
   });
+
+  it('T-158 Round-46: bridge lineage rejection on legacy paper workspace, derived source_url recomputation, fragment-preserving URL source IDs, saved autonomy mode protection, native Codex claim reconciliation UI, and QuickAdd SKIPPED run reporting', async () => {
+    const now = new Date().toISOString();
+
+    // 1. R46-P2-2: Reject binding a promotion bridge onto a legacy_direct_paper_project workspace
+    // (or any workspace whose title_card_id / paper_project_id / implementation_project_id differs).
+    const r46WsRepo = new InMemoryPaperWorkspaceRepository();
+    const r46Service = new PaperWorkspaceService({
+      workspaceRepo: r46WsRepo,
+      projectionService: new PaperWorkspaceProjectionService({ workspaceRepo: r46WsRepo }),
+      bridgeRepo: {
+        findBridgeById: async (id: string) =>
+          id === 'br_paper_b'
+            ? ({
+                paper_project_bridge_id: 'br_paper_b',
+                title_card_id: 'tc_paper_b',
+                target_paper_project_ref: { ref_type: 'paper_project', ref_id: 'paper_b' },
+              } as never)
+            : id === 'br_paper_a_mismatch'
+              ? ({
+                  paper_project_bridge_id: 'br_paper_a_mismatch',
+                  title_card_id: 'tc_paper_a',
+                  target_paper_project_ref: { ref_type: 'paper_project', ref_id: 'paper_other' },
+                } as never)
+              : null,
+      } as never,
+    });
+    const legacyDirectWs = await r46WsRepo.createWorkspace({
+      id: 'pws_r46_legacy_a',
+      display_title: 'Legacy Direct Paper A',
+      workspace_dir: '/tmp/r46-legacy-a',
+      lineage_kind: 'legacy_direct_paper_project',
+      title_card_id: null,
+      paper_project_id: 'paper_a',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    await assert.rejects(
+      () => r46Service.updateWorkspace(legacyDirectWs.id, { accepted_bridge_id: 'br_paper_b' }),
+      (err: unknown) =>
+        err instanceof AppError && err.statusCode === 409 && err.errorCode === 'VERSION_CONFLICT',
+      'Legacy direct paper_project workspace must reject binding a foreign promotion bridge',
+    );
+    const legacyAfter = await r46WsRepo.findWorkspaceById(legacyDirectWs.id);
+    assert.equal(legacyAfter?.lineage_kind, 'legacy_direct_paper_project');
+    assert.equal(legacyAfter?.accepted_bridge_id, null);
+    assert.equal(legacyAfter?.paper_project_id, 'paper_a');
+
+    // A topic_card workspace that already has a paper_project_id must also reject a bridge
+    // targeting a different PaperProject.
+    const tcWithPaperWs = await r46WsRepo.createWorkspace({
+      id: 'pws_r46_tc_a',
+      display_title: 'Topic Card A',
+      workspace_dir: '/tmp/r46-tc-a',
+      lineage_kind: 'topic_card',
+      title_card_id: 'tc_paper_a',
+      paper_project_id: 'paper_c',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'stop_at_human_gates',
+      now,
+    });
+    await assert.rejects(
+      () =>
+        r46Service.updateWorkspace(tcWithPaperWs.id, {
+          accepted_bridge_id: 'br_paper_a_mismatch',
+        }),
+      (err: unknown) =>
+        err instanceof AppError && err.statusCode === 409 && err.errorCode === 'VERSION_CONFLICT',
+      'Bridge targeting a different PaperProject must be rejected',
+    );
+
+    // 2. R46-P2-3 & R46-P2-4: Parser marks generated source URLs as derived; editing DOI in
+    // manual-import-utils recomputes both source_url & external_id while preserving explicit URLs
+    // and URL #fragments for distinct URL-only citations.
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 't158-r46-bib-'));
+    const repoRoot = path.join(root, 'repo');
+    const dataRoot = path.join(root, 'data-root');
+    await fs.mkdir(repoRoot, { recursive: true });
+    const authManager = new DesktopPrivilegedAuthManager({
+      repoRoot,
+      env: { ...process.env, PAPER_ENGINEER_LOCAL_DATA_ROOT: dataRoot },
+    });
+    await authManager.publishForListener('127.0.0.1', 3000);
+    const app = buildApp({
+      backgroundWorkEnabled: false,
+      runtimeDir: path.join(root, 'runtime'),
+      loopbackSecurityGuardEnabled: true,
+      loopbackBoundPort: 3000,
+      devServerPort: 5173,
+      privilegedAuthManager: authManager,
+    });
+    const desktopHeaders = {
+      host: '127.0.0.1:3000',
+      [DESKTOP_PRIVILEGED_TOKEN_HEADER]: authManager.getToken(),
+    };
+    let parsedBibItems: unknown[] = [];
+    try {
+      const bibFile = path.join(root, 'r46.bib');
+      await fs.writeFile(
+        bibFile,
+        [
+          '@article{oldkey, title={Editable DOI Paper}, author={Ada Lovelace}, year={2025}, doi={10.1234/old}}',
+          '@article{expliciturl, title={Explicit URL Paper}, author={Alan Turing}, year={2025}, doi={10.1234/keep}, url={https://aclanthology.org/2025.acl-long.1}}',
+          '@inproceedings{frag1, title={Proceedings Paper One}, author={Grace Hopper}, year={2026}, url={https://proceedings.example.org/2026#paper-1}}',
+          '@inproceedings{frag2, title={Proceedings Paper Two}, author={Donald Knuth}, year={2026}, url={https://proceedings.example.org/2026#paper-2}}',
+        ].join('\n'),
+        'utf8',
+      );
+      const parseRes = await app.inject({
+        method: 'POST',
+        url: '/paper-workspaces/literature-intake/parse-import-file',
+        headers: desktopHeaders,
+        payload: { file_path: bibFile },
+      });
+      assert.equal(parseRes.statusCode, 200, parseRes.body);
+      parsedBibItems = parseRes.json().items as unknown[];
+      assert.equal((parsedBibItems[0] as { source_url_is_derived?: boolean }).source_url_is_derived, true);
+      assert.equal((parsedBibItems[1] as { source_url_is_derived?: boolean }).source_url_is_derived, false);
+    } finally {
+      await app.close();
+      await fs.rm(root, { recursive: true, force: true });
+    }
+
+    const repoRootPath = path.resolve(process.cwd(), '../..');
+    const manualUtilsMod = await import(
+      path.join(repoRootPath, 'apps/desktop/src/renderer/literature/manual-import-utils.ts')
+    );
+    const rows = manualUtilsMod.convertParsedImportItemsToDraftRows(parsedBibItems, 'bibtex');
+    assert.equal(rows.length, 4);
+    assert.equal(rows[0].source_url_is_derived, true);
+    assert.equal(rows[1].source_url_is_derived, false);
+
+    // Edit DOI on row 0 (parser-derived URL) without editing source_url -> must recompute BOTH!
+    const editedRow0 = { ...rows[0], doi: '10.1234/new' };
+    const val0 = manualUtilsMod.validateManualDraftRow(editedRow0);
+    assert.equal(val0.is_valid, true);
+    assert.equal(val0.normalized?.doi, '10.1234/new');
+    assert.equal(val0.normalized?.source_url, 'https://doi.org/10.1234/new');
+    assert.equal(val0.normalized?.external_id, '10.1234/new');
+
+    // Edit DOI on row 1 (explicit URL from BibTeX) -> must preserve explicit URL!
+    const editedRow1 = { ...rows[1], doi: '10.1234/updated' };
+    const val1 = manualUtilsMod.validateManualDraftRow(editedRow1);
+    assert.equal(val1.is_valid, true);
+    assert.equal(val1.normalized?.doi, '10.1234/updated');
+    assert.equal(val1.normalized?.source_url, 'https://aclanthology.org/2025.acl-long.1');
+    assert.equal(val1.normalized?.external_id, '10.1234/updated');
+
+    // Rows 2 & 3 (URL-only citations differing only by #fragment) -> distinct external_ids & distinct sources!
+    const val2 = manualUtilsMod.validateManualDraftRow(rows[2]);
+    const val3 = manualUtilsMod.validateManualDraftRow(rows[3]);
+    assert.equal(val2.is_valid, true);
+    assert.equal(val3.is_valid, true);
+    assert.notEqual(val2.normalized?.external_id, val3.normalized?.external_id);
+    assert.equal(
+      val2.normalized?.external_id,
+      'url:https://proceedings.example.org/2026#paper-1',
+    );
+    assert.equal(
+      val3.normalized?.external_id,
+      'url:https://proceedings.example.org/2026#paper-2',
+    );
+    const fragLitRepo = new InMemoryLiteratureRepository();
+    const fragService = new LiteratureService(fragLitRepo, new InMemoryResearchLifecycleRepository());
+    const fragImport = await fragService.collectionImport({
+      items: [val2.normalized!, val3.normalized!],
+    });
+    assert.equal(fragImport.results.length, 2);
+    assert.notEqual(fragImport.results[0]?.literature_id, fragImport.results[1]?.literature_id);
+    const sources1 = await fragLitRepo.listSourcesByLiteratureId(
+      fragImport.results[0]!.literature_id,
+    );
+    const sources2 = await fragLitRepo.listSourcesByLiteratureId(
+      fragImport.results[1]!.literature_id,
+    );
+    assert.equal(sources1.length, 1, 'First URL-only citation must retain its provenance source');
+    assert.equal(sources2.length, 1, 'Second URL-only citation must have its own provenance source');
+
+    // 3. R46-P1-1, R46-P2-1 & R46-P2-5 desktop invariants
+    const [shellSrc, cardsSrc, apiSrc, sharedApiSrc, quickAddSrc] = await Promise.all([
+      fs.readFile(
+        path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/PaperWorkspaceShell.tsx'),
+        'utf8',
+      ),
+      fs.readFile(
+        path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/InlineDecisionCards.tsx'),
+        'utf8',
+      ),
+      fs.readFile(
+        path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/paper-workspace-api.ts'),
+        'utf8',
+      ),
+      fs.readFile(
+        path.join(repoRootPath, 'apps/desktop/src/renderer/literature/shared/api.ts'),
+        'utf8',
+      ),
+      fs.readFile(
+        path.join(
+          repoRootPath,
+          'apps/desktop/src/renderer/paper-workspace/QuickAddLiteratureModal.tsx',
+        ),
+        'utf8',
+      ),
+    ]);
+    assert.match(
+      shellSrc,
+      /acknowledgedAutonomyModeRef\.current\[targetKey\]\s*=\s*\{\s*mode:\s*updated\.thread\.autonomy_mode,\s*updatedAt:\s*updated\.thread\.updated_at/,
+      'PaperWorkspaceShell must bump threadPrefSeqRef and retain acknowledged autonomy mode timestamp',
+    );
+    assert.match(
+      shellSrc,
+      /threadPrefSeqRef\.current\s*\+=\s*1/,
+      'PaperWorkspaceShell must advance threadPrefSeqRef upon PATCH acknowledgment to invalidate older refreshes',
+    );
+    assert.match(sharedApiSrc, /readonly details\?: Record<string, unknown>/);
+    assert.match(
+      apiSrc,
+      /reconcileNativeCodexClaim\([\s\S]*?\/paper-workspaces\/native-codex-claims\//,
+    );
+    assert.match(cardsSrc, /NATIVE_CODEX_RECONCILIATION_REQUIRED/);
+    assert.match(cardsSrc, /paperWorkspaceApi\.reconcileNativeCodexClaim\(/);
+    assert.match(
+      quickAddSrc,
+      /runRespStatus === 'SKIPPED' \|\| runRespStatus === 'FAILED'/,
+      'QuickAddLiteratureModal must report when bounded preprocessing returns SKIPPED or FAILED',
+    );
+  });
 });
