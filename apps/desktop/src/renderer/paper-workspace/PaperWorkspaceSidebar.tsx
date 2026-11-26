@@ -108,8 +108,13 @@ export function PaperWorkspaceSidebar({
             type="button"
             className="pw-paper-main"
             onClick={() => {
-              const targetThread =
+              const visibleLastActiveThread =
                 ws.last_active_thread_id
+                && item.threads.some((t) => t.id === ws.last_active_thread_id)
+                  ? ws.last_active_thread_id
+                  : null;
+              const targetThread =
+                visibleLastActiveThread
                 ?? item.threads[0]?.id
                 ?? null;
               onSelectWorkspaceThread(ws.id, targetThread);

@@ -35,6 +35,7 @@ import type {
   LiteratureRecord,
   LiteratureRepository,
 } from '../repositories/literature-repository.js';
+import { splitEmbeddingInputBatches } from './literature-content-processing-utils.js';
 import { LiteratureEvidenceActivationService } from './literature-evidence-activation-service.js';
 import { LiteratureFlowService } from './literature-flow-service.js';
 
@@ -551,7 +552,7 @@ export class LiteratureBackfillService {
         extractionCalls += await this.estimateKeyContentExtractionCalls(item.literature_id);
       }
       if (item.requested_stages.includes('EMBEDDED')) {
-        embeddingCalls += 1;
+        embeddingCalls += await this.estimateEmbeddingBatchCalls(item.literature_id);
       }
     }
 
@@ -660,6 +661,37 @@ export class LiteratureBackfillService {
     );
   }
 
+  /**
+   * R23-P2-1: Compute the exact number of embedding provider batch calls that
+   * embedChunksViaGateway will execute for the persisted CHUNKS artifact (falling back to 1
+   * when CHUNKS has not yet been materialized during dry-run/createJob).
+   */
+  private async estimateEmbeddingBatchCalls(literatureId: string): Promise<number> {
+    const chunkArtifact = await this.repository.findPipelineArtifact(
+      literatureId,
+      'CHUNKED',
+      'CHUNKS',
+    );
+    const payloadChunks = chunkArtifact?.payload?.chunks;
+    if (!Array.isArray(payloadChunks)) {
+      return 1;
+    }
+    const texts: string[] = [];
+    for (const item of payloadChunks) {
+      if (!item || typeof item !== 'object') {
+        continue;
+      }
+      const text = (item as Record<string, unknown>).text;
+      if (typeof text === 'string' && text.length > 0) {
+        texts.push(text);
+      }
+    }
+    if (texts.length === 0) {
+      return 1;
+    }
+    return Math.max(1, splitEmbeddingInputBatches(texts).length);
+  }
+
   private async estimateProviderCallsForStages(
     literatureId: string,
     stages: readonly LiteratureContentProcessingStageCode[],
@@ -670,7 +702,7 @@ export class LiteratureBackfillService {
       calls += await this.estimateKeyContentExtractionCalls(literatureId);
     }
     if (stages.includes('EMBEDDED')) {
-      calls += 1;
+      calls += await this.estimateEmbeddingBatchCalls(literatureId);
     }
     return calls;
   }

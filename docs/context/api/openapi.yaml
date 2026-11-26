@@ -8413,6 +8413,7 @@ paths:
                 autonomy_mode:
                   type: string
                   enum: [stop_at_human_gates, confirm_each_step, discuss_only, auto_safe]
+                client_submission_id: {type: string, minLength: 1}
       responses:
         '201':
           description: Completed operator turn result
@@ -8464,6 +8465,16 @@ paths:
           in: header
           required: false
           schema: {type: string}
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                expected_run_id: {type: [string, 'null']}
+                expected_submission_id: {type: [string, 'null']}
       responses:
         '200':
           description: Interrupt status (`stop_confirmed`)

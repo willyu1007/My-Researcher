@@ -189,13 +189,26 @@ export async function registerPaperWorkspaceRoutes(
             type: 'string',
             enum: ['stop_at_human_gates', 'confirm_each_step', 'discuss_only', 'auto_safe'],
           },
+          client_submission_id: { type: 'string', minLength: 1 },
         },
       },
     },
     handler: controller.startTurn,
   });
 
-  app.post('/paper-workspaces/:id/threads/:threadId/interrupt', controller.interruptThread);
+  app.post('/paper-workspaces/:id/threads/:threadId/interrupt', {
+    schema: {
+      body: {
+        type: ['object', 'null'],
+        additionalProperties: false,
+        properties: {
+          expected_run_id: { type: ['string', 'null'] },
+          expected_submission_id: { type: ['string', 'null'] },
+        },
+      },
+    },
+    handler: controller.interruptThread,
+  });
 
   app.get('/paper-workspaces/:id/proposals', controller.listProposals);
   app.post('/paper-workspaces/:id/proposals/:proposalId/approve', controller.approveProposal);

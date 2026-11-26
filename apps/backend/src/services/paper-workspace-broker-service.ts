@@ -316,11 +316,13 @@ export class PaperWorkspaceBrokerService {
   private readonly adapterRegistry: OperatorAdapterRegistry;
   private readonly eventBus = new EventEmitter();
   private readonly runningTurns = new Map<string, AbortController>();
+  private readonly runSubmissionIds = new Map<string, string>();
   private readonly inFlightTurnSettlements = new Map<string, Promise<void>>();
   private readonly pendingTurnSubmissions = new Map<
     string,
     {
       runId: string;
+      clientSubmissionId: string | null;
       originChannel: PaperWorkspaceOriginChannel;
       controller: AbortController;
       settled: Promise<void>;
@@ -421,14 +423,22 @@ export class PaperWorkspaceBrokerService {
         `Thread "${threadId}" already has an operator turn submission in progress.`,
       );
     }
+    const clientSubmissionId =
+      typeof input.client_submission_id === 'string' && input.client_submission_id.trim().length > 0
+        ? input.client_submission_id.trim()
+        : null;
     const pendingEntry = {
       runId,
+      clientSubmissionId,
       originChannel: context.originChannel,
       controller: abortController,
       settled: settlementPromise,
     };
     this.pendingTurnSubmissions.set(submissionKey, pendingEntry);
     this.runningTurns.set(runId, abortController);
+    if (clientSubmissionId) {
+      this.runSubmissionIds.set(runId, clientSubmissionId);
+    }
     this.inFlightTurnSettlements.set(runId, settlementPromise);
     const traceSteps: PaperWorkspaceOrchestratorTraceStep[] = [];
     let accumulatedText = '';
@@ -449,6 +459,14 @@ export class PaperWorkspaceBrokerService {
       }
       if (!thread || thread.workspace_id !== workspaceId) {
         throw new AppError(404, 'NOT_FOUND', `Thread "${threadId}" not found in workspace.`);
+      }
+      // R23-P2-3: Never admit new turns on an archived thread.
+      if (thread.thread_status === 'archived') {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          `Thread "${threadId}" is archived and cannot accept new turns.`,
+        );
       }
 
       // Project authoritative live status first so research-rejected papers are strictly audit-read-only
@@ -840,6 +858,7 @@ export class PaperWorkspaceBrokerService {
         this.pendingTurnSubmissions.delete(submissionKey);
       }
       this.runningTurns.delete(runId);
+      this.runSubmissionIds.delete(runId);
       this.inFlightTurnSettlements.delete(runId);
       if (resolveSettlement) (resolveSettlement as () => void)();
     }
@@ -848,18 +867,43 @@ export class PaperWorkspaceBrokerService {
   /**
    * Interrupts the active run on a thread.
    * Security invariant: a browser_fallback caller can NEVER interrupt a desktop_privileged run.
-   * Signals the live provider turn via AbortSignal (`turn/interrupt`) and waits briefly to
-   * distinguish confirmed stop from requested cancellation.
+   * R23-P2-4: When expectedRunId and/or expectedSubmissionId is supplied, verifies the target run
+   * or pending submission matches before aborting so a delayed Stop for turn A never cancels turn B.
    */
   async interruptThread(
     workspaceId: string,
     threadId: string,
-    context: { originChannel: PaperWorkspaceOriginChannel },
+    context: {
+      originChannel: PaperWorkspaceOriginChannel;
+      expectedRunId?: string | null;
+      expectedSubmissionId?: string | null;
+    },
   ): Promise<{ interrupted_run_id: string | null; stop_confirmed: boolean }> {
     const thread = await this.deps.workspaceRepo.findThreadById(threadId);
     if (!thread || thread.workspace_id !== workspaceId) {
       throw new AppError(404, 'NOT_FOUND', `Thread "${threadId}" not found in workspace.`);
     }
+    const expectedRunId =
+      typeof context.expectedRunId === 'string' && context.expectedRunId.trim().length > 0
+        ? context.expectedRunId.trim()
+        : null;
+    const expectedSubmissionId =
+      typeof context.expectedSubmissionId === 'string' && context.expectedSubmissionId.trim().length > 0
+        ? context.expectedSubmissionId.trim()
+        : null;
+    const matchesTarget = (candidateRunId: string, candidateSubmissionId: string | null): boolean => {
+      if (!expectedRunId && !expectedSubmissionId) {
+        return true;
+      }
+      if (expectedRunId && candidateRunId === expectedRunId) {
+        return true;
+      }
+      if (expectedSubmissionId && candidateSubmissionId && candidateSubmissionId === expectedSubmissionId) {
+        return true;
+      }
+      return false;
+    };
+
     const run = thread.active_operator_run_id
       ? await this.deps.workspaceRepo.findOperatorRunById(thread.active_operator_run_id)
       : null;
@@ -869,6 +913,9 @@ export class PaperWorkspaceBrokerService {
       // startTurn is awaiting initial workspace/thread lookup.
       const pending = this.pendingTurnSubmissions.get(`${workspaceId}:${threadId}`);
       if (pending) {
+        if (!matchesTarget(pending.runId, pending.clientSubmissionId)) {
+          return { interrupted_run_id: null, stop_confirmed: true };
+        }
         if (
           context.originChannel === 'browser_fallback'
           && pending.originChannel === 'desktop_privileged'
@@ -888,6 +935,11 @@ export class PaperWorkspaceBrokerService {
         ]);
         return { interrupted_run_id: pending.runId, stop_confirmed: settled };
       }
+      return { interrupted_run_id: null, stop_confirmed: true };
+    }
+
+    const activeSubmissionId = this.runSubmissionIds.get(run.id) ?? null;
+    if (!matchesTarget(run.id, activeSubmissionId)) {
       return { interrupted_run_id: null, stop_confirmed: true };
     }
 

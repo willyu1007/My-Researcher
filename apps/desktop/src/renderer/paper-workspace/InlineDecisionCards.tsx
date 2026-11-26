@@ -174,6 +174,7 @@ export interface InlineDecisionCardsProps {
   pendingProposals: PaperWorkspacePendingProposalRecord[];
   ambiguousCommands: PaperWorkspaceCommandLedgerRecord[];
   onRefreshAll: () => Promise<void>;
+  onTriggerLoopbackTurn?: (promptText: string) => Promise<void>;
 }
 
 export function InlineDecisionCards({
@@ -182,11 +183,13 @@ export function InlineDecisionCards({
   pendingProposals,
   ambiguousCommands,
   onRefreshAll,
+  onTriggerLoopbackTurn,
 }: InlineDecisionCardsProps) {
   const desktopWriteReady = isDesktopClientAvailable();
   const [busy, setBusy] = useState(false);
   const actionsDisabled = busy || !desktopWriteReady;
   const [error, setError] = useState<string | null>(null);
+  const [packetReloadNonce, setPacketReloadNonce] = useState(0);
   const [rejectRationaleByProposal, setRejectRationaleByProposal] = useState<Record<string, string>>({});
   const [reconcileRationale, setReconcileRationale] = useState('');
   const [reconcileDisposition, setReconcileDisposition] = useState<
@@ -384,6 +387,7 @@ export function InlineDecisionCards({
     activeGate.option_set_id,
     activeGate.promotion_gate_check_id,
     activeGate.option_set_options,
+    packetReloadNonce,
   ]);
 
   // Evidence landscape missing coverage rows extracted from native packet_payload.policy_issues
@@ -865,17 +869,81 @@ export function InlineDecisionCards({
     }
     setBusy(true);
     setError(null);
+    const selectedLoopback = gapObjectionLoopback;
+    const summaryText = gapObjectionSummary.trim();
+    const rationaleText = decisionRationale.trim();
     try {
       await paperWorkspaceApi.recordCheckpointObjection(activeGate.checkpoint_id, {
         objection_key: generateUniqueKey('pw_gap_obj'),
         severity: 'blocking',
-        summary: gapObjectionSummary.trim(),
-        rationale: decisionRationale.trim(),
-        required_loopback: gapObjectionLoopback,
+        summary: summaryText,
+        rationale: rationaleText,
+        required_loopback: selectedLoopback,
         actor: HUMAN_ACTOR,
         confirmed_snapshot_hash: packetData.target_snapshot_hash,
       });
       await onRefreshAll();
+      setPacketReloadNonce((n) => n + 1);
+      // R23-P1-1: Immediately route the recorded blocking objection to the selected native
+      // loopback so the operator runs the revision step and produces a replacement checkpoint.
+      if (onTriggerLoopbackTurn) {
+        const targetText =
+          selectedLoopback === 'evidence_landscape'
+            ? '证据版图补充检索（evidence_landscape）'
+            : '重生成候选研究需求（gap_selection）';
+        await onTriggerLoopbackTurn(
+          `已记录研究需求阻断异议（${summaryText}），请按所选回退目标「${targetText}」推进原生回退并生成修订后的审阅检查点。`,
+        );
+        setPacketReloadNonce((n) => n + 1);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleResolveGapBlockingObjection = async (
+    objection: TopicSelectionResearchCheckpointPacket['open_objections'][number],
+  ) => {
+    if (!packetData || packetData.checkpoint_kind !== 'gap_selection') return;
+    if (packetData.target_snapshot_hash === objection.target_snapshot_hash) {
+      setError('请先完成回退并等待生成修订后的候选池检查点，再关闭该阻断异议。');
+      return;
+    }
+    const rationale = decisionRationale.trim() || `已核验修订后的研究需求审阅包，关闭阻断异议：${objection.summary}`;
+    const refEqual = (a: TopicSelectionFunctionalRef, b: TopicSelectionFunctionalRef) =>
+      a.ref_type === b.ref_type
+      && a.ref_id === b.ref_id
+      && (a.version_id ?? null) === (b.version_id ?? null);
+    const currentRefs = [packetData.target_ref, ...packetData.source_refs];
+    const revisedRefs = currentRefs.filter(
+      (ref) => !objection.source_refs.some((prev) => refEqual(prev, ref)),
+    );
+    const evidenceRef = packetData.source_refs.find((ref) =>
+      ref.ref_type === 'evidence_map'
+      || ref.ref_type === 'validated_need'
+      || ref.ref_type === 'search_run',
+    );
+    const outputRefs: TopicSelectionFunctionalRef[] = [packetData.target_ref];
+    for (const candidateRef of [...revisedRefs, ...(evidenceRef ? [evidenceRef] : [])]) {
+      if (!outputRefs.some((existing) => refEqual(existing, candidateRef))) {
+        outputRefs.push(candidateRef);
+      }
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      await paperWorkspaceApi.resolveCheckpointObjection(objection.research_objection_id, {
+        resolution_key: generateUniqueKey('pw_gap_obj_res'),
+        resolution_type: 'resolved_with_revision',
+        actor: HUMAN_ACTOR,
+        resolved_snapshot_hash: packetData.target_snapshot_hash,
+        rationale,
+        output_refs: outputRefs,
+      });
+      await onRefreshAll();
+      setPacketReloadNonce((n) => n + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1756,11 +1824,27 @@ export function InlineDecisionCards({
 
             {packetData && !packetAllowedActions.includes('advance') && (
               <div className="pw-decision-callout warm">
-                当前候选池审阅包禁止直接推进
-                {packetBlockingObjections.length > 0
-                  ? `（存在 ${packetBlockingObjections.length} 条未关闭阻断异议：${packetBlockingObjections.map((o) => o.summary).join('；')}）`
-                  : '（请先处理前置阻断或退回上游）'}
-                。
+                <div>
+                  当前候选池审阅包禁止直接推进
+                  {packetBlockingObjections.length > 0
+                    ? `（存在 ${packetBlockingObjections.length} 条未关闭阻断异议：${packetBlockingObjections.map((o) => o.summary).join('；')}）`
+                    : '（请先处理前置阻断或退回上游）'}
+                  。
+                </div>
+                {packetBlockingObjections
+                  .filter((obj) => obj.target_snapshot_hash !== packetData.target_snapshot_hash)
+                  .map((obj) => (
+                    <div className="pw-action-row" key={obj.research_objection_id}>
+                      <button
+                        type="button"
+                        className="pw-btn"
+                        disabled={actionsDisabled}
+                        onClick={() => void handleResolveGapBlockingObjection(obj)}
+                      >
+                        核验修订并解除异议：{obj.summary}
+                      </button>
+                    </div>
+                  ))}
               </div>
             )}
 

@@ -558,6 +558,89 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     };
   }
 
+  /**
+   * R23-P1-1: Return unresolved blocking/critical objections recorded on gap_selection checkpoints
+   * for this title card, newest first.
+   */
+  private async listOpenBlockingGapObjections(titleCardId: string) {
+    const objections = await this.deps.checkpointRepo
+      .listObjectionsByTitleCardId?.(titleCardId)
+      .catch(() => []) ?? [];
+    const blockingGap = objections.filter(
+      (obj) =>
+        obj.checkpoint_kind === 'gap_selection'
+        && (obj.severity === 'blocking' || obj.severity === 'critical'),
+    );
+    const open: typeof blockingGap = [];
+    for (const obj of blockingGap) {
+      const resolution = await this.deps.checkpointRepo
+        .findObjectionResolutionByObjectionId?.(obj.research_objection_id)
+        .catch(() => null);
+      if (!resolution) {
+        open.push(obj);
+      }
+    }
+    return open.sort((left, right) =>
+      right.created_at.localeCompare(left.created_at)
+      || right.research_objection_id.localeCompare(left.research_objection_id),
+    );
+  }
+
+  /**
+   * R23-P1-2: Resolve the currently confirmed ValidatedNeed bound to the live ready/current
+   * EvidenceMap and advancing gap_selection checkpoint (with zero open blocking gap objections).
+   * Prevents a historical ValidatedNeed/bundle from an earlier replaced EvidenceMap from hijacking
+   * v1b bootstrap or v1a->v1b bundle publication.
+   */
+  private async findCurrentValidatedNeedForTitleCard(titleCardId: string) {
+    const [validatedNeeds, evidenceMaps, gapCheckpoint, openBlockingGapObjections] = await Promise.all([
+      this.deps.needValidationRepo.listValidatedNeedsByTitleCardId(titleCardId).catch(() => []),
+      this.deps.evidenceMapRepo.listEvidenceMapsByTitleCardId(titleCardId).catch(() => []),
+      this.deps.checkpointRepo.findCurrentCheckpoint(titleCardId, 'gap_selection').catch(() => null),
+      this.listOpenBlockingGapObjections(titleCardId),
+    ]);
+    if (validatedNeeds.length === 0 || openBlockingGapObjections.length > 0) {
+      return null;
+    }
+    const currentEvidenceMap =
+      evidenceMaps.find((m) => m.status === 'ready' && m.freshness_status === 'current') ?? null;
+    if (evidenceMaps.length > 0 && !currentEvidenceMap) {
+      return null;
+    }
+    if (gapCheckpoint) {
+      if (
+        gapCheckpoint.status !== 'decided'
+        || gapCheckpoint.required_action_refs.length > 0
+        || !gapCheckpoint.decision_authority_ref?.ref_id
+      ) {
+        return null;
+      }
+      if (currentEvidenceMap) {
+        const checkpointMapRefs = gapCheckpoint.source_refs.filter((r) => r.ref_type === 'evidence_map');
+        if (
+          checkpointMapRefs.length > 0
+          && !checkpointMapRefs.some((r) => r.ref_id === currentEvidenceMap.evidence_map_id)
+        ) {
+          return null;
+        }
+      }
+    }
+    return (
+      validatedNeeds.find((need) => {
+        if (currentEvidenceMap && need.evidence_map_ref?.ref_id !== currentEvidenceMap.evidence_map_id) {
+          return false;
+        }
+        if (gapCheckpoint?.decision_authority_ref?.ref_id) {
+          const authId = gapCheckpoint.decision_authority_ref.ref_id;
+          if (need.human_decision_id !== authId && need.human_decision_ref?.ref_id !== authId) {
+            return false;
+          }
+        }
+        return true;
+      }) ?? null
+    );
+  }
+
   private async resolveWorkflowAdvanceTargetRaw(
     workspace: Pick<PaperWorkspaceRecord, 'id' | 'title_card_id' | 'adopted_waiting_workflow_run_id'> & {
       lineage_kind?: PaperWorkspaceRecord['lineage_kind'];
@@ -731,24 +814,24 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       };
     }
 
-    // 3. Trusted server-built v1b N1 intake bootstrap when a verified V1aToV1bInputBundle exists
-    const validatedNeeds = await this.deps.needValidationRepo
-      .listValidatedNeedsByTitleCardId(titleCardId)
-      .catch(() => []);
-    if (intakeSnapshots.length === 0) {
-      for (const need of validatedNeeds) {
-        const bundles = await this.deps.needValidationRepo
-          .listV1aToV1bInputBundlesByValidatedNeedId(need.validated_need_id)
-          .catch(() => []);
-        const latestBundle = bundles[0];
-        if (latestBundle) {
-          const workflowRunId = `v1b_run_${latestBundle.v1b_input_bundle_id}`;
-          const existingRun = await this.deps.v1bRunCoordinator
-            .getRunState(workflowRunId)
-            .catch(() => null);
-          if (existingRun?.title_card_id) {
-            continue;
-          }
+    // 3. Trusted server-built v1b N1 intake bootstrap ONLY when a verified V1aToV1bInputBundle
+    // matches the CURRENT ready/current EvidenceMap and advancing gap_selection confirmation (R23-P1-2).
+    const currentValidatedNeed = await this.findCurrentValidatedNeedForTitleCard(titleCardId);
+    if (intakeSnapshots.length === 0 && currentValidatedNeed) {
+      const bundles = await this.deps.needValidationRepo
+        .listV1aToV1bInputBundlesByValidatedNeedId(currentValidatedNeed.validated_need_id)
+        .catch(() => []);
+      const matchingBundle = bundles.find(
+        (bundle) =>
+          bundle.evidence_map_ref?.ref_id === currentValidatedNeed.evidence_map_ref?.ref_id
+          && bundle.human_decision_ref?.ref_id === currentValidatedNeed.human_decision_id,
+      );
+      if (matchingBundle) {
+        const workflowRunId = `v1b_run_${matchingBundle.v1b_input_bundle_id}`;
+        const existingRun = await this.deps.v1bRunCoordinator
+          .getRunState(workflowRunId)
+          .catch(() => null);
+        if (!existingRun?.title_card_id) {
           return {
             workflow_run_id: workflowRunId,
             expected_target_node_id: V1B_N1_NODE_ID,
@@ -756,7 +839,7 @@ export class PaperWorkspaceWorkflowOrchestratorService {
               stableStringify({
                 mode: 'bootstrap_v1b',
                 title_card_id: titleCardId,
-                v1b_input_bundle_id: latestBundle.v1b_input_bundle_id,
+                v1b_input_bundle_id: matchingBundle.v1b_input_bundle_id,
               }),
             ),
             summary_hint: '基于已确认研究需求启动问题收敛与约束画像流程（N1）',
@@ -787,21 +870,25 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       };
     }
 
-    // 4b. If human already confirmed a ValidatedNeed, publish V1aToV1bInputBundle
-    if (validatedNeeds.length > 0) {
-      const latestNeed = validatedNeeds[0]!;
+    // 4b. If human already confirmed a current-lineage ValidatedNeed, publish V1aToV1bInputBundle
+    if (currentValidatedNeed) {
       const existingBundles = await this.deps.needValidationRepo
-        .listV1aToV1bInputBundlesByValidatedNeedId(latestNeed.validated_need_id)
+        .listV1aToV1bInputBundlesByValidatedNeedId(currentValidatedNeed.validated_need_id)
         .catch(() => []);
-      if (existingBundles.length === 0) {
+      const matchingExistingBundle = existingBundles.find(
+        (bundle) =>
+          bundle.evidence_map_ref?.ref_id === currentValidatedNeed.evidence_map_ref?.ref_id
+          && bundle.human_decision_ref?.ref_id === currentValidatedNeed.human_decision_id,
+      );
+      if (!matchingExistingBundle) {
         return {
-          workflow_run_id: `v1a_bundle:${latestNeed.validated_need_id}`,
+          workflow_run_id: `v1a_bundle:${currentValidatedNeed.validated_need_id}`,
           expected_target_node_id: 'topic-selection.v1a.publish-v1b-input-bundle.v1',
           expected_source_hash: sha256Text(
             stableStringify({
               mode: 'v1a_publish_v1b_bundle',
               title_card_id: titleCardId,
-              validated_need_id: latestNeed.validated_need_id,
+              validated_need_id: currentValidatedNeed.validated_need_id,
             }),
           ),
           summary_hint: '发布 v1a 到 v1b 的已确认研究需求交接包',
@@ -1004,8 +1091,61 @@ export class PaperWorkspaceWorkflowOrchestratorService {
       };
     }
 
-    // 4h. Validate Need Adjudication (R15-P2-2: keep adjudicating remaining unadjudicated candidates
-    // until at least one candidate has a 'validate' adjudication or all candidates are adjudicated)
+    // 4h. Validate Need Adjudication & R23-P1-1 blocking gap objection loopback routing
+    const gapCheckpoint = await this.deps.checkpointRepo
+      .findCurrentCheckpoint(titleCardId, 'gap_selection')
+      .catch(() => null);
+    const openBlockingGapObjections = await this.listOpenBlockingGapObjections(titleCardId);
+    const latestBlockingGapObjection = openBlockingGapObjections[0] ?? null;
+
+    // R23-P1-1: If the researcher recorded a blocking objection on the current gap_selection
+    // checkpoint and no revised checkpoint snapshot has materialized yet, route directly to the
+    // selected native loopback target so the operator produces the required revision.
+    if (
+      gapCheckpoint
+      && gapCheckpoint.status === 'pending'
+      && latestBlockingGapObjection
+      && latestBlockingGapObjection.target_snapshot_hash === gapCheckpoint.target_snapshot_hash
+    ) {
+      const requiredLoopback = latestBlockingGapObjection.required_loopback ?? 'evidence_landscape';
+      if (requiredLoopback === 'evidence_landscape') {
+        const objCreatedAtMs = Date.parse(latestBlockingGapObjection.created_at ?? '');
+        const planCreatedAtMs = Date.parse(latestPlan.created_at ?? '');
+        const planPredatesObjection =
+          latestPlan.search_plan_id === currentEvidenceMap.search_plan_ref?.ref_id
+          || (Number.isFinite(objCreatedAtMs) && Number.isFinite(planCreatedAtMs) && planCreatedAtMs <= objCreatedAtMs);
+        if (planPredatesObjection) {
+          return buildCreateSearchPlanTarget('按研究需求阻断异议回退：重新制定检索计划并补充证据（SearchPlan）');
+        }
+        if (await this.isSearchRunParagraphBindingStale(searchRun)) {
+          return buildCreateSearchPlanTarget('已检测到全文段落修订更新，重新创建检索计划与绑定快照（SearchPlan）');
+        }
+        return buildEvidenceMapTargetForRun(
+          searchRun.search_run_id,
+          '按研究需求阻断异议回退：基于新检索重建证据版图（EvidenceMap）',
+        );
+      }
+      if (requiredLoopback === 'gap_selection') {
+        return {
+          workflow_run_id: `v1a_need_loopback:${currentEvidenceMap.evidence_map_id}:${latestBlockingGapObjection.research_objection_id}`,
+          expected_target_node_id: 'topic-selection.v1a.generate-need-candidate.v1',
+          expected_source_hash: sha256Text(
+            stableStringify({
+              mode: 'v1a_generate_need_candidate',
+              title_card_id: titleCardId,
+              evidence_map_id: currentEvidenceMap.evidence_map_id,
+              evidence_strength_id: strengths[0]!.evidence_strength_assessment_id,
+            }),
+          ),
+          execution_spec: DEFAULT_CODEX_SPEC,
+          summary_hint: '按研究需求阻断异议回退：重新生成候选研究缺口（NeedCandidate）',
+        };
+      }
+    }
+
+    // (R15-P2-2: keep adjudicating remaining unadjudicated candidates until at least one candidate
+    // has a 'validate' adjudication — or after a gap_selection loopback, at least one revised
+    // candidate created after the blocking objection is adjudicated.)
     const currentCandidateIds = new Set(needCandidates.map((c) => c.need_candidate_id));
     const allAdjudications = await this.deps.needValidationRepo
       .listAdjudicationResultsByTitleCardId(titleCardId)
@@ -1013,12 +1153,32 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     const adjudications = allAdjudications.filter(
       (adj) => currentCandidateIds.has(adj.need_candidate_id),
     );
-    const hasValidatedAdjudication = adjudications.some((adj) => adj.final_decision === 'validate');
     const adjudicatedCandidateIds = new Set(adjudications.map((adj) => adj.need_candidate_id));
+    const objectionTimeMs = latestBlockingGapObjection
+      ? Date.parse(latestBlockingGapObjection.created_at ?? '')
+      : Number.NaN;
+    const postObjectionCandidates =
+      latestBlockingGapObjection
+      && gapCheckpoint
+      && latestBlockingGapObjection.target_snapshot_hash !== gapCheckpoint.target_snapshot_hash
+      && Number.isFinite(objectionTimeMs)
+        ? needCandidates.filter((c) => Date.parse(c.created_at ?? '') > objectionTimeMs)
+        : [];
+    const postObjectionCandidateIds = new Set(postObjectionCandidates.map((c) => c.need_candidate_id));
+    const hasPostObjectionValidated =
+      postObjectionCandidates.length > 0
+      && adjudications.some(
+        (adj) => postObjectionCandidateIds.has(adj.need_candidate_id) && adj.final_decision === 'validate',
+      );
+    const nextPostObjectionUnadjudicated =
+      postObjectionCandidates.find((c) => !adjudicatedCandidateIds.has(c.need_candidate_id)) ?? null;
+    const hasValidatedAdjudication = adjudications.some((adj) => adj.final_decision === 'validate');
     const nextUnadjudicatedCandidate =
-      needCandidates.find((candidate) => !adjudicatedCandidateIds.has(candidate.need_candidate_id))
-      ?? null;
-    if (!hasValidatedAdjudication && nextUnadjudicatedCandidate) {
+      (!hasPostObjectionValidated && nextPostObjectionUnadjudicated)
+      || (!hasValidatedAdjudication
+        ? (needCandidates.find((candidate) => !adjudicatedCandidateIds.has(candidate.need_candidate_id)) ?? null)
+        : null);
+    if (nextUnadjudicatedCandidate) {
       return {
         workflow_run_id: `v1a_adj:${nextUnadjudicatedCandidate.need_candidate_id}`,
         expected_target_node_id: 'topic-selection.v1a.validate-need-adjudication.v1',
@@ -1767,10 +1927,14 @@ export class PaperWorkspaceWorkflowOrchestratorService {
     }
 
     if (target === 'topic-selection.v1a.publish-v1b-input-bundle.v1') {
-      const validatedNeeds = await this.deps.needValidationRepo.listValidatedNeedsByTitleCardId(titleCardId);
-      const latestNeed = validatedNeeds[0];
+      // R23-P1-2: Enforce current EvidenceMap & advancing gap_selection confirmation before publishing bundle.
+      const latestNeed = await this.findCurrentValidatedNeedForTitleCard(titleCardId);
       if (!latestNeed) {
-        throw new AppError(409, 'PROPOSAL_STALE', 'No ValidatedNeed found for v1b bundle publication.');
+        throw new AppError(
+          409,
+          'PROPOSAL_STALE',
+          'No current-lineage ValidatedNeed bound to the live EvidenceMap found for v1b bundle publication.',
+        );
       }
       const currentHash = sha256Text(
         stableStringify({
@@ -1926,17 +2090,21 @@ export class PaperWorkspaceWorkflowOrchestratorService {
   ): Promise<Record<string, unknown>> {
     // --- v1b N1 intake bootstrap ---
     if (target === V1B_N1_NODE_ID) {
-      const validatedNeeds = await this.deps.needValidationRepo.listValidatedNeedsByTitleCardId(titleCardId);
+      // R23-P1-2: Require the bootstrap bundle to belong to the currently confirmed research gap
+      // and live ready/current EvidenceMap so a replaced EvidenceMap never reuses a historical bundle.
+      const currentNeed = await this.findCurrentValidatedNeedForTitleCard(titleCardId);
       let matchedBundle:
         | Awaited<ReturnType<TopicSelectionNeedValidationRepository['listV1aToV1bInputBundlesByValidatedNeedId']>>[number]
         | null = null;
-      for (const need of validatedNeeds) {
+      if (currentNeed) {
         const bundles = await this.deps.needValidationRepo.listV1aToV1bInputBundlesByValidatedNeedId(
-          need.validated_need_id,
+          currentNeed.validated_need_id,
         );
         const candidate = bundles.find(
           (b) =>
-            sha256Text(
+            b.evidence_map_ref?.ref_id === currentNeed.evidence_map_ref?.ref_id
+            && b.human_decision_ref?.ref_id === currentNeed.human_decision_id
+            && sha256Text(
               stableStringify({
                 mode: 'bootstrap_v1b',
                 title_card_id: titleCardId,
@@ -1946,7 +2114,6 @@ export class PaperWorkspaceWorkflowOrchestratorService {
         );
         if (candidate) {
           matchedBundle = candidate;
-          break;
         }
       }
       if (!matchedBundle) {

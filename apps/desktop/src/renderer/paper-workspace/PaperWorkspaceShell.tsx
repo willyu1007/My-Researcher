@@ -139,6 +139,16 @@ export function PaperWorkspaceShell({
   composerDraftsRef.current = composerDrafts;
   const fetchGenerationRef = useRef(0);
   const materialDiffRequestSeqRef = useRef(0);
+  const selectedDiffPathRef = useRef<string | null>(null);
+  const threadPrefSeqRef = useRef(0);
+  const pendingAutonomyModeRef = useRef<
+    Record<string, { mode: PaperWorkspaceAutonomyMode; seq: number; failed?: boolean }>
+  >({});
+  const pendingProviderRef = useRef<
+    Record<string, { provider: PaperWorkspaceProvider; seq: number; failed?: boolean }>
+  >({});
+  const activeSubmissionByThreadRef = useRef<Record<string, string>>({});
+  const activeRunIdByThreadRef = useRef<Record<string, string>>({});
   const lastAppliedSeqRef = useRef(0);
 
   const activeDraftKey =
@@ -176,9 +186,12 @@ export function PaperWorkspaceShell({
         const next =
           res.items.find((item) => item.workspace.shelf_status === 'active') ?? res.items[0] ?? null;
         setSelectedWorkspaceId(next ? next.workspace.id : null);
-        setSelectedThreadId(
-          next ? (next.workspace.last_active_thread_id ?? next.threads[0]?.id ?? null) : null,
-        );
+        const visibleLastThread =
+          next?.workspace.last_active_thread_id
+          && next.threads.some((t) => t.id === next.workspace.last_active_thread_id)
+            ? next.workspace.last_active_thread_id
+            : null;
+        setSelectedThreadId(next ? (visibleLastThread ?? next.threads[0]?.id ?? null) : null);
       }
     } catch (err) {
       setListBannerError(err instanceof Error ? err.message : String(err));
@@ -200,6 +213,7 @@ export function PaperWorkspaceShell({
 
       if (!wsId) {
         materialDiffRequestSeqRef.current += 1;
+        selectedDiffPathRef.current = null;
         setSnapshot(null);
         setProjection(null);
         setMaterials([]);
@@ -219,19 +233,74 @@ export function PaperWorkspaceShell({
         }
         setProjection(proj);
         setMaterials(mat.entries);
+        // R23-P2-5: Revalidate any open material diff against the refreshed directory listing so
+        // external edits or new workspace writes never leave stale diff contents or disk hashes.
+        const openDiffPath = selectedDiffPathRef.current;
+        if (openDiffPath) {
+          const stillPresent = mat.entries.some((entry) => entry.rel_path === openDiffPath);
+          if (!stillPresent) {
+            materialDiffRequestSeqRef.current += 1;
+            selectedDiffPathRef.current = null;
+            setSelectedDiff(null);
+            setLoadingDiff(false);
+          } else {
+            const diffSeq = ++materialDiffRequestSeqRef.current;
+            setLoadingDiff(true);
+            void paperWorkspaceApi
+              .getMaterialDiff(wsId, openDiffPath)
+              .then((freshDiff) => {
+                if (
+                  materialDiffRequestSeqRef.current === diffSeq
+                  && selectedWorkspaceIdRef.current === wsId
+                ) {
+                  setSelectedDiff(freshDiff);
+                }
+              })
+              .catch(() => {
+                if (
+                  materialDiffRequestSeqRef.current === diffSeq
+                  && selectedWorkspaceIdRef.current === wsId
+                ) {
+                  selectedDiffPathRef.current = null;
+                  setSelectedDiff(null);
+                }
+              })
+              .finally(() => {
+                if (
+                  materialDiffRequestSeqRef.current === diffSeq
+                  && selectedWorkspaceIdRef.current === wsId
+                ) {
+                  setLoadingDiff(false);
+                }
+              });
+          }
+        }
         if (snap) {
           setSnapshot(snap);
           lastAppliedSeqRef.current = snap.snapshot_seq;
-          setProvider(snap.thread.provider);
-          setAutonomyMode(desktopWriteReady ? snap.thread.autonomy_mode : 'discuss_only');
+          const snapshotDraftKey = `${snap.workspace.id}:${snap.thread.id}`;
+          // R23-P1-3: Preserve any explicit unacknowledged or failed-to-save local mode/provider
+          // selection so an in-flight snapshot refresh never silently restores a permissive mode.
+          const pendingProv = pendingProviderRef.current[snapshotDraftKey];
+          setProvider(pendingProv ? pendingProv.provider : snap.thread.provider);
+          const pendingMode = pendingAutonomyModeRef.current[snapshotDraftKey];
+          setAutonomyMode(
+            desktopWriteReady
+              ? (pendingMode ? pendingMode.mode : snap.thread.autonomy_mode)
+              : 'discuss_only',
+          );
           const runIsActive = snap.active_run?.run_status === 'running';
+          if (runIsActive && snap.active_run?.id) {
+            activeRunIdByThreadRef.current[snapshotDraftKey] = snap.active_run.id;
+          } else {
+            delete activeRunIdByThreadRef.current[snapshotDraftKey];
+          }
           setStreamingText(runIsActive ? snap.active_run?.partial_assistant_text ?? '' : '');
           setLiveUserMessages([]);
           setLiveTraceSteps(runIsActive ? (snap.active_run?.orchestrator_trace ?? []) : []);
           // R6-P2-6 & R7-P2-8: Reconcile local stopping/sending flags with snapshot state using the
           // exact composite workspaceId:threadId key so reopening a settled thread never leaves
           // the composer permanently stuck on "stopping".
-          const snapshotDraftKey = `${snap.workspace.id}:${snap.thread.id}`;
           if (!runIsActive) {
             setStoppingByThread((prev) =>
               prev[snapshotDraftKey] ? { ...prev, [snapshotDraftKey]: false } : prev,
@@ -340,6 +409,7 @@ export function PaperWorkspaceShell({
     // Clear paper/thread-scoped state immediately on selection change so Paper A's
     // transcript or decision card can never render under Paper B's title.
     materialDiffRequestSeqRef.current += 1;
+    selectedDiffPathRef.current = null;
     setSnapshot(null);
     setProjection(null);
     setMaterials([]);
@@ -394,6 +464,19 @@ export function PaperWorkspaceShell({
         data && typeof data === 'object'
           ? ((data as { payload?: Record<string, unknown> }).payload ?? {})
           : {};
+      const eventRunId =
+        data && typeof data === 'object' && typeof (data as { operator_run_id?: unknown }).operator_run_id === 'string'
+          ? (data as { operator_run_id: string }).operator_run_id
+          : (typeof payload.run_id === 'string' ? payload.run_id : null);
+      if (
+        eventRunId
+        && (eventType === 'turn_started'
+          || eventType === 'user_message_committed'
+          || eventType === 'trace_step'
+          || eventType === 'assistant_delta')
+      ) {
+        activeRunIdByThreadRef.current[subscribedThreadKey] = eventRunId;
+      }
       if (eventType === 'user_message_committed') {
         const msgId = typeof payload.message_id === 'string' ? payload.message_id : `live_${Date.now()}`;
         const contentMd = typeof payload.content_markdown === 'string' ? payload.content_markdown : '';
@@ -428,6 +511,14 @@ export function PaperWorkspaceShell({
         || eventType === 'command_reconciled'
         || eventType === 'workspace_file_written'
       ) {
+        if (
+          eventType === 'turn_completed'
+          || eventType === 'turn_failed'
+          || eventType === 'turn_cancelled'
+          || eventType === 'turn_interrupted'
+        ) {
+          delete activeRunIdByThreadRef.current[subscribedThreadKey];
+        }
         setStreamingText('');
         setLiveUserMessages([]);
         setLiveTraceSteps([]);
@@ -454,6 +545,7 @@ export function PaperWorkspaceShell({
       const es = new EventSource(url);
       const eventTypes = [
         'reset_required',
+        'turn_started',
         'user_message_committed',
         'trace_step',
         'turn_interrupt_requested',
@@ -513,9 +605,13 @@ export function PaperWorkspaceShell({
     ) {
       return;
     }
+    const explicitMode = pendingAutonomyModeRef.current[submittedDraftKey]?.mode ?? autonomyMode;
+    const explicitProvider = pendingProviderRef.current[submittedDraftKey]?.provider ?? provider;
     const effectiveMode: PaperWorkspaceAutonomyMode = desktopWriteReady
-      ? autonomyMode
+      ? explicitMode
       : 'discuss_only';
+    const clientSubmissionId = `sub_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    activeSubmissionByThreadRef.current[submittedDraftKey] = clientSubmissionId;
     const priorMessageCount = snapshot.messages.length;
     setSendingByThread((prev) => ({ ...prev, [submittedDraftKey]: true }));
     setBannerError(null);
@@ -526,8 +622,9 @@ export function PaperWorkspaceShell({
     try {
       await paperWorkspaceApi.startTurn(targetWsId, targetThId, {
         content_markdown: text,
-        provider,
+        provider: explicitProvider,
         autonomy_mode: effectiveMode,
+        client_submission_id: clientSubmissionId,
       });
       if (
         selectedWorkspaceIdRef.current === targetWsId
@@ -586,6 +683,9 @@ export function PaperWorkspaceShell({
       }
       await refreshWorkspaceList().catch(() => {});
     } finally {
+      if (activeSubmissionByThreadRef.current[submittedDraftKey] === clientSubmissionId) {
+        delete activeSubmissionByThreadRef.current[submittedDraftKey];
+      }
       setSendingByThread((prev) => {
         const next = { ...prev };
         delete next[submittedDraftKey];
@@ -599,9 +699,22 @@ export function PaperWorkspaceShell({
     const targetThId = selectedThreadId;
     if (!targetWsId || !targetThId) return;
     const targetKey = `${targetWsId}:${targetThId}`;
+    // R23-P2-4: Bind Stop to the exact run_id and/or client_submission_id currently observed on
+    // this thread so a delayed Stop for turn A can never cancel a newer turn B.
+    const expectedRunId =
+      activeRunIdByThreadRef.current[targetKey]
+      ?? (snapshot?.workspace.id === targetWsId
+        && snapshot?.thread.id === targetThId
+        && snapshot.active_run?.run_status === 'running'
+        ? snapshot.active_run.id
+        : undefined);
+    const expectedSubmissionId = activeSubmissionByThreadRef.current[targetKey];
     setStoppingByThread((prev) => ({ ...prev, [targetKey]: true }));
     try {
-      const res = await paperWorkspaceApi.interruptThread(targetWsId, targetThId);
+      const res = await paperWorkspaceApi.interruptThread(targetWsId, targetThId, {
+        ...(expectedRunId ? { expected_run_id: expectedRunId } : {}),
+        ...(expectedSubmissionId ? { expected_submission_id: expectedSubmissionId } : {}),
+      });
       if (res.stop_confirmed) {
         setStoppingByThread((prev) => {
           const next = { ...prev };
@@ -658,8 +771,9 @@ export function PaperWorkspaceShell({
   const handleSelectMaterial = async (relPath: string) => {
     const targetWsId = selectedWorkspaceId;
     if (!targetWsId) return;
-    // R22-P3-1: Track material diff request sequence so an older slower response for material A
-    // cannot overwrite material B's diff or clear the loading indicator while B is still pending.
+    // R22-P3-1 & R23-P2-5: Track material diff request sequence & active path so slower responses
+    // cannot overwrite newer selections and directory refreshes revalidate the open diff.
+    selectedDiffPathRef.current = relPath;
     const requestSeq = ++materialDiffRequestSeqRef.current;
     const isLatestRequest = () =>
       materialDiffRequestSeqRef.current === requestSeq
@@ -1036,6 +1150,11 @@ export function PaperWorkspaceShell({
                         await refreshActiveWorkspaceDetails(selectedWorkspaceId, selectedThreadId);
                         await refreshWorkspaceList();
                       }}
+                      onTriggerLoopbackTurn={
+                        desktopWriteReady && !isRunning
+                          ? (promptText) => handleSendTurn(promptText)
+                          : undefined
+                      }
                     />
                   )}
               </div>
@@ -1172,13 +1291,51 @@ export function PaperWorkspaceShell({
                       disabled={!desktopWriteReady}
                       onChange={(e) => {
                         const nextMode = e.target.value as PaperWorkspaceAutonomyMode;
+                        const targetWsId = selectedWorkspaceId;
+                        const targetThId = selectedThreadId;
                         setAutonomyMode(nextMode);
-                        if (selectedWorkspaceId && selectedThreadId && desktopWriteReady) {
+                        if (targetWsId && targetThId && desktopWriteReady) {
+                          const targetKey = `${targetWsId}:${targetThId}`;
+                          const prefSeq = ++threadPrefSeqRef.current;
+                          pendingAutonomyModeRef.current[targetKey] = {
+                            mode: nextMode,
+                            seq: prefSeq,
+                            failed: false,
+                          };
                           void paperWorkspaceApi
-                            .updateThread(selectedWorkspaceId, selectedThreadId, {
+                            .updateThread(targetWsId, targetThId, {
                               autonomy_mode: nextMode,
                             })
-                            .catch(() => {});
+                            .then((updated) => {
+                              if (pendingAutonomyModeRef.current[targetKey]?.seq === prefSeq) {
+                                delete pendingAutonomyModeRef.current[targetKey];
+                                if (
+                                  selectedWorkspaceIdRef.current === targetWsId
+                                  && selectedThreadIdRef.current === targetThId
+                                ) {
+                                  setAutonomyMode(desktopWriteReady ? updated.thread.autonomy_mode : 'discuss_only');
+                                }
+                              }
+                            })
+                            .catch((err) => {
+                              if (pendingAutonomyModeRef.current[targetKey]?.seq === prefSeq) {
+                                // R23-P1-3: Keep the explicit user choice active locally and
+                                // surface the save failure instead of silently reverting.
+                                pendingAutonomyModeRef.current[targetKey] = {
+                                  mode: nextMode,
+                                  seq: prefSeq,
+                                  failed: true,
+                                };
+                                if (
+                                  selectedWorkspaceIdRef.current === targetWsId
+                                  && selectedThreadIdRef.current === targetThId
+                                ) {
+                                  setBannerError(
+                                    `执行模式保存失败（已保留你当前选择的模式）：${err instanceof Error ? err.message : String(err)}`,
+                                  );
+                                }
+                              }
+                            });
                         }
                       }}
                     >
@@ -1191,7 +1348,53 @@ export function PaperWorkspaceShell({
                       className="pw-pill-select"
                       aria-label="模型引擎"
                       value={provider}
-                      onChange={(e) => setProvider(e.target.value as PaperWorkspaceProvider)}
+                      onChange={(e) => {
+                        const nextProvider = e.target.value as PaperWorkspaceProvider;
+                        const targetWsId = selectedWorkspaceId;
+                        const targetThId = selectedThreadId;
+                        setProvider(nextProvider);
+                        if (targetWsId && targetThId && desktopWriteReady) {
+                          const targetKey = `${targetWsId}:${targetThId}`;
+                          const prefSeq = ++threadPrefSeqRef.current;
+                          pendingProviderRef.current[targetKey] = {
+                            provider: nextProvider,
+                            seq: prefSeq,
+                            failed: false,
+                          };
+                          void paperWorkspaceApi
+                            .updateThread(targetWsId, targetThId, {
+                              provider: nextProvider,
+                            })
+                            .then((updated) => {
+                              if (pendingProviderRef.current[targetKey]?.seq === prefSeq) {
+                                delete pendingProviderRef.current[targetKey];
+                                if (
+                                  selectedWorkspaceIdRef.current === targetWsId
+                                  && selectedThreadIdRef.current === targetThId
+                                ) {
+                                  setProvider(updated.thread.provider);
+                                }
+                              }
+                            })
+                            .catch((err) => {
+                              if (pendingProviderRef.current[targetKey]?.seq === prefSeq) {
+                                pendingProviderRef.current[targetKey] = {
+                                  provider: nextProvider,
+                                  seq: prefSeq,
+                                  failed: true,
+                                };
+                                if (
+                                  selectedWorkspaceIdRef.current === targetWsId
+                                  && selectedThreadIdRef.current === targetThId
+                                ) {
+                                  setBannerError(
+                                    `模型引擎保存失败（已保留你当前选择）：${err instanceof Error ? err.message : String(err)}`,
+                                  );
+                                }
+                              }
+                            });
+                        }
+                      }}
                     >
                       <option value="codex">Codex</option>
                       <option value="claude" disabled>

@@ -2156,9 +2156,15 @@ export class TopicSelectionResearchCheckpointService {
       const requiredRefType = OBJECTION_LOOPBACK_REF_TYPES[
         objection.required_loopback as keyof typeof OBJECTION_LOOPBACK_REF_TYPES
       ];
-      const previousRefs = objection.source_refs.filter((ref) => ref.ref_type === requiredRefType);
+      // R23-P1-1: On a gap_selection checkpoint looping back to gap_selection, candidate
+      // regeneration produces revised need_candidate refs BEFORE any validated_need can be confirmed.
+      const acceptedRefTypes =
+        objection.checkpoint_kind === 'gap_selection' && objection.required_loopback === 'gap_selection'
+          ? new Set<string>([requiredRefType, 'need_candidate'])
+          : new Set<string>([requiredRefType]);
+      const previousRefs = objection.source_refs.filter((ref) => acceptedRefTypes.has(ref.ref_type));
       const currentRefs = [currentCheckpoint.target_ref, ...currentCheckpoint.source_refs]
-        .filter((ref) => ref.ref_type === requiredRefType);
+        .filter((ref) => acceptedRefTypes.has(ref.ref_type));
       const revisedRef = currentRefs.find((ref) => !previousRefs.some((previous) => this.refsEqual(previous, ref)));
       if (!revisedRef || !outputRefs.some((ref) => this.refsEqual(ref, revisedRef))) {
         throw new AppError(

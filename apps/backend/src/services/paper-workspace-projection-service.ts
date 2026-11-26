@@ -45,6 +45,9 @@ import type { PaperImplementationValidationRepository } from '../repositories/pa
 import type { PaperImplementationWorkOrderRepository } from '../repositories/paper-implementation-workorder.repository.js';
 import type { PaperImplementationResultClaimDossierRepository } from '../repositories/paper-implementation-result-claim-dossier.repository.js';
 import type { PaperImplementationExperimentLineageV2Repository } from '../repositories/paper-implementation-experiment-lineage-v2.repository.js';
+import type { PaperImplementationHumanConfirmationRepository } from '../repositories/paper-implementation-human-confirmation.repository.js';
+import type { PaperImplementationTraceRepository } from '../repositories/paper-implementation-trace.repository.js';
+import type { PaperImplementationValidationCycleClosureV2Repository } from '../repositories/paper-implementation-validation-cycle-closure-v2.repository.js';
 import type { ExperimentFoundationExecutionAuthorizationV2Repository } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
 import type { ExperimentFoundationExecutionV2Repository } from '../repositories/experiment-foundation-execution-v2.repository.js';
 
@@ -79,6 +82,12 @@ export interface PaperWorkspaceProjectionDeps {
   piValidationRepo?: PaperImplementationValidationRepository;
   piWorkorderRepo?: PaperImplementationWorkOrderRepository;
   piDossierRepo?: PaperImplementationResultClaimDossierRepository;
+  piTraceRepo?: Pick<
+    PaperImplementationTraceRepository,
+    'findTraceGateResultById' | 'listClaimTracePackets' | 'listCitationCandidates'
+  >;
+  piHumanConfirmRepo?: Pick<PaperImplementationHumanConfirmationRepository, 'listHumanConfirmationRecords'>;
+  piClosureV2Repo?: Pick<PaperImplementationValidationCycleClosureV2Repository, 'isCycleClosed'>;
   efAuthRepo?: ExperimentFoundationExecutionAuthorizationV2Repository;
   efExecutionV2Repo?: Pick<ExperimentFoundationExecutionV2Repository, 'hasImplementationProjectAttempts'>;
   piExperimentLineageV2Repo?: Pick<PaperImplementationExperimentLineageV2Repository, 'listProjectValidationCycles'>;
@@ -529,17 +538,77 @@ export class PaperWorkspaceProjectionService {
       const hasUnadjudicatedGapCandidates = currentMapNeedCandidates.some(
         (candidate) => !adjudicatedCandidateIds.has(candidate.need_candidate_id),
       );
+      const rawTitleCardObjections = await this.deps.checkpointRepo
+        ?.listObjectionsByTitleCardId?.(titleCardId)
+        .catch(() => []) ?? [];
+      const openBlockingGapObjections: typeof rawTitleCardObjections = [];
+      for (const obj of rawTitleCardObjections) {
+        if (
+          obj.checkpoint_kind !== 'gap_selection'
+          || (obj.severity !== 'blocking' && obj.severity !== 'critical')
+        ) {
+          continue;
+        }
+        const resolution = await this.deps.checkpointRepo
+          ?.findObjectionResolutionByObjectionId?.(obj.research_objection_id)
+          .catch(() => null);
+        if (!resolution) {
+          openBlockingGapObjections.push(obj);
+        }
+      }
+      openBlockingGapObjections.sort((left, right) =>
+        right.created_at.localeCompare(left.created_at)
+        || right.research_objection_id.localeCompare(left.research_objection_id),
+      );
+      const latestBlockingGapObjection = openBlockingGapObjections[0] ?? null;
+      const gapLoopbackPendingForCurrentCheckpoint =
+        Boolean(gapCheckpoint && gapCheckpoint.status === 'pending' && latestBlockingGapObjection)
+        && latestBlockingGapObjection!.target_snapshot_hash === gapCheckpoint!.target_snapshot_hash;
+
+      const postObjectionTimeMs = latestBlockingGapObjection
+        ? Date.parse(latestBlockingGapObjection.created_at ?? '')
+        : Number.NaN;
+      const postObjectionCandidates =
+        latestBlockingGapObjection
+        && gapCheckpoint
+        && latestBlockingGapObjection.target_snapshot_hash !== gapCheckpoint.target_snapshot_hash
+        && Number.isFinite(postObjectionTimeMs)
+          ? currentMapNeedCandidates.filter((c) => Date.parse(c.created_at ?? '') > postObjectionTimeMs)
+          : [];
+      const postObjectionCandidateIds = new Set(postObjectionCandidates.map((c) => c.need_candidate_id));
+      const postObjectionAwaitingAdjudication =
+        postObjectionCandidates.length > 0
+        && !currentMapAdjudications.some(
+          (adj) => postObjectionCandidateIds.has(adj.need_candidate_id) && adj.final_decision === 'validate',
+        )
+        && postObjectionCandidates.some((c) => !adjudicatedCandidateIds.has(c.need_candidate_id));
+
       // R15-P1-1: The native candidate-batch writer opens a pending gap_selection checkpoint before
       // any candidate is adjudicated. Keep machine adjudication eligible until at least one
       // candidate receives a 'validate' adjudication (or all candidates have been adjudicated).
       const gapAwaitingMachineAdjudication =
-        currentMapNeedCandidates.length > 0
-        && !hasValidatedGapCandidate
-        && hasUnadjudicatedGapCandidates;
+        postObjectionAwaitingAdjudication
+        || (currentMapNeedCandidates.length > 0
+          && !hasValidatedGapCandidate
+          && hasUnadjudicatedGapCandidates);
 
       if (gapCheckpoint) {
         if (gapCheckpoint.status === 'decided') {
           setLeaf('ts_gap_selection_gate', await resolveDecidedCheckpointLeafStatus(gapCheckpoint));
+        } else if (gapCheckpoint.status === 'pending' && gapLoopbackPendingForCurrentCheckpoint) {
+          // R23-P1-1: Blocking objection recorded on this exact gap_selection snapshot -> clear the
+          // stale human gate so the operator can execute the selected native loopback to build a
+          // replacement checkpoint instead of stalling on the unconfirmable gate.
+          setLeaf('ts_gap_selection_gate', 'active');
+          const targetLabel =
+            latestBlockingGapObjection?.required_loopback === 'gap_selection'
+              ? '重生成候选研究需求'
+              : '证据版图补充检索';
+          alerts.push({
+            code: 'GAP_SELECTION_LOOPBACK_REQUIRED',
+            severity: 'warning',
+            message: `已记录研究需求阻断异议，正等待执行回退（${targetLabel}）以生成修订后的审阅检查点。`,
+          });
         } else if (gapCheckpoint.status === 'pending' && gapAwaitingMachineAdjudication) {
           setLeaf('ts_need_validation', 'active');
           alerts.push({
@@ -600,17 +669,45 @@ export class PaperWorkspaceProjectionService {
             gap_arena_advisory_snapshot_hash: gapArenaAdvisorySnapshotHash,
             gap_selection_candidates: gapCandidates,
             requires_rematerialize: false,
-            allowed_actions: [...gapCheckpoint.allowed_actions],
+            allowed_actions: [...(gapPacket?.allowed_actions ?? gapCheckpoint.allowed_actions)],
             summary: '请审阅候选研究需求缺口与强弱结论，选定进入问题形成的研究需求。',
           };
         }
       }
-      if (validatedNeeds.length > 0) {
+      // R23-P1-2: Scope validated-need & v1a->v1b handoff leaf completion strictly to the live
+      // current EvidenceMap (and advancing gap_selection checkpoint when present) so replacing
+      // an EvidenceMap does not treat a historical need as current completion.
+      const currentValidatedNeed =
+        openBlockingGapObjections.length === 0
+        && (!currentMap ? evidenceMaps.length === 0 : true)
+        && (!gapCheckpoint
+          || (gapCheckpoint.status === 'decided'
+            && gapCheckpoint.required_action_refs.length === 0
+            && Boolean(gapCheckpoint.decision_authority_ref?.ref_id)))
+          ? (validatedNeeds.find((need) => {
+              if (currentMap && need.evidence_map_ref?.ref_id !== currentMap.evidence_map_id) {
+                return false;
+              }
+              if (gapCheckpoint?.decision_authority_ref?.ref_id) {
+                const authId = gapCheckpoint.decision_authority_ref.ref_id;
+                if (need.human_decision_id !== authId && need.human_decision_ref?.ref_id !== authId) {
+                  return false;
+                }
+              }
+              return true;
+            }) ?? null)
+          : null;
+      if (currentValidatedNeed) {
         setLeaf('ts_gap_selection_gate', 'done');
         const bundles = await this.deps.needValidationRepo
-          ?.listV1aToV1bInputBundlesByValidatedNeedId(validatedNeeds[0].validated_need_id)
+          ?.listV1aToV1bInputBundlesByValidatedNeedId(currentValidatedNeed.validated_need_id)
           .catch(() => []) ?? [];
-        if (bundles.length > 0 || intakeSnapshots.length > 0) {
+        const hasCurrentBundle = bundles.some(
+          (bundle) =>
+            bundle.evidence_map_ref?.ref_id === currentValidatedNeed.evidence_map_ref?.ref_id
+            && bundle.human_decision_ref?.ref_id === currentValidatedNeed.human_decision_id,
+        );
+        if (hasCurrentBundle || intakeSnapshots.length > 0) {
           setLeaf('ts_v1a_to_v1b_handoff', 'done');
         }
       }
@@ -1192,16 +1289,35 @@ export class PaperWorkspaceProjectionService {
     const implId = livePromotedLineage.implementation_project_id;
     if (implId) {
       setLeaf('pi_bridge_intake', 'done');
-      const [motiveIdentities, motiveBoards, cycles, workOrders, authorizations, dossiers, writingPackets] =
-        await Promise.all([
-          this.deps.piMotiveRepo?.listMotiveIdentities(implId).catch(() => []) ?? [],
-          this.deps.piMotiveRepo?.listMotiveEvidenceBoards(implId).catch(() => []) ?? [],
-          this.deps.piValidationRepo?.listValidationCycles(implId).catch(() => []) ?? [],
-          this.deps.piWorkorderRepo?.listWorkOrders(implId).catch(() => []) ?? [],
-          this.deps.efAuthRepo?.listByImplementationProject(implId).catch(() => []) ?? [],
-          this.deps.piDossierRepo?.listImplementationDossiers(implId).catch(() => []) ?? [],
-          this.deps.piDossierRepo?.listWritingEntryPackets(implId).catch(() => []) ?? [],
-        ]);
+      const [
+        motiveIdentities,
+        motiveBoards,
+        cycles,
+        v2Cycles,
+        workOrders,
+        authorizations,
+        interpretationPackets,
+        claimCandidates,
+        claimTracePackets,
+        citationCandidates,
+        humanConfirmations,
+        dossiers,
+        writingPackets,
+      ] = await Promise.all([
+        this.deps.piMotiveRepo?.listMotiveIdentities(implId).catch(() => []) ?? [],
+        this.deps.piMotiveRepo?.listMotiveEvidenceBoards(implId).catch(() => []) ?? [],
+        this.deps.piValidationRepo?.listValidationCycles(implId).catch(() => []) ?? [],
+        this.deps.piExperimentLineageV2Repo?.listProjectValidationCycles(implId).catch(() => null) ?? null,
+        this.deps.piWorkorderRepo?.listWorkOrders(implId).catch(() => []) ?? [],
+        this.deps.efAuthRepo?.listByImplementationProject(implId).catch(() => []) ?? [],
+        this.deps.piDossierRepo?.listResultInterpretationPackets(implId).catch(() => []) ?? [],
+        this.deps.piDossierRepo?.listClaimCandidates(implId).catch(() => []) ?? [],
+        this.deps.piTraceRepo?.listClaimTracePackets(implId).catch(() => []) ?? [],
+        this.deps.piTraceRepo?.listCitationCandidates(implId).catch(() => []) ?? [],
+        this.deps.piHumanConfirmRepo?.listHumanConfirmationRecords(implId).catch(() => []) ?? [],
+        this.deps.piDossierRepo?.listImplementationDossiers(implId).catch(() => []) ?? [],
+        this.deps.piDossierRepo?.listWritingEntryPackets(implId).catch(() => []) ?? [],
+      ]);
       const harnessRunLists = this.deps.piWorkorderRepo
         ? await Promise.all(
             workOrders.map((wo) =>
@@ -1220,7 +1336,8 @@ export class PaperWorkspaceProjectionService {
         setLeaf('pi_precedent_gap', 'done');
         setLeaf('pi_evidence_hygiene', 'done');
       }
-      if (cycles.length > 0) {
+      const v2CyclesList = v2Cycles?.cycles ?? [];
+      if (cycles.length > 0 || v2CyclesList.length > 0) {
         setLeaf('pi_cycle_draft', 'done');
         setLeaf('pi_cycle_scope_admission', 'done');
       }
@@ -1233,16 +1350,81 @@ export class PaperWorkspaceProjectionService {
       if (harnessRuns.length > 0) {
         setLeaf('pi_exp_ef_run', 'done');
       }
-      if (dossiers.length > 0) {
+
+      // R23-P2-2: Never infer implementation closure, readiness gate pass, or human negative-result
+      // review from a draft/trace_partial/blocked dossier. Verify each leaf strictly from its native
+      // closure, interpretation, human confirmation, claim, and TraceGateResult records.
+      const allCycleIds = Array.from(
+        new Set([
+          ...cycles.map((c) => c.validation_cycle_id),
+          ...v2CyclesList.map((c) => c.validation_cycle_id),
+        ]),
+      );
+      const closedCycleFlags = this.deps.piClosureV2Repo && allCycleIds.length > 0
+        ? await Promise.all(
+            allCycleIds.map((cycleId) =>
+              this.deps.piClosureV2Repo!.isCycleClosed(cycleId).catch(() => false),
+            ),
+          )
+        : [];
+      if (closedCycleFlags.some(Boolean)) {
         setLeaf('pi_cycle_close_snapshot', 'done');
+      }
+      if (interpretationPackets.length > 0) {
         setLeaf('pi_interpretation_pack', 'done');
+      }
+      const hasHumanConclusionOrNegativeReview = humanConfirmations.some(
+        (rec) =>
+          rec.status === 'active'
+          && (rec.confirmation_scope === 'motive_evolution_decision'
+            || rec.confirmation_scope === 'strong_claim_acceptance'),
+      );
+      if (hasHumanConclusionOrNegativeReview) {
         setLeaf('pi_negative_result_review', 'done');
+      }
+      if (claimTracePackets.length > 0 && citationCandidates.length > 0) {
         setLeaf('pi_claim_trace_pack', 'done');
+      }
+      const passingClaimBoundaryStatuses = new Set([
+        'allow_tentative',
+        'allow_moderate',
+        'allow_strong_with_confirmation',
+      ]);
+      if (claimCandidates.some((claim) => passingClaimBoundaryStatuses.has(claim.boundary_gate_status))) {
         setLeaf('pi_claim_strength_rating', 'done');
+      }
+      let hasReadyVerifiedDossier = false;
+      for (const dossier of dossiers) {
+        if (
+          dossier.dossier_status !== 'ready_for_writing'
+          || dossier.dossier_trace_status !== 'complete'
+        ) {
+          continue;
+        }
+        const readinessGateResultId =
+          dossier.readiness_gate_result_id ?? dossier.readiness?.readiness_gate_result_id ?? null;
+        if (!readinessGateResultId || !this.deps.piTraceRepo) {
+          continue;
+        }
+        const gateResult = await this.deps.piTraceRepo
+          .findTraceGateResultById(implId, readinessGateResultId)
+          .catch(() => null);
+        if (
+          gateResult
+          && gateResult.gate_status === 'passed'
+          && gateResult.trace_manifest_id === dossier.trace_manifest_id
+        ) {
+          hasReadyVerifiedDossier = true;
+          break;
+        }
+      }
+      if (hasReadyVerifiedDossier) {
         setLeaf('pi_dossier_ready_gate', 'done');
         piPhaseDone = true;
+      } else if (dossiers.length > 0) {
+        setLeaf('pi_dossier_ready_gate', 'active');
       }
-      if (writingPackets.length > 0) {
+      if (writingPackets.some((packet) => packet.packet_status === 'current')) {
         setLeaf('w_delivery_materialize', 'done');
         setLeaf('w_delivery_tables_lock', 'done');
         writingDeliveryDone = true;

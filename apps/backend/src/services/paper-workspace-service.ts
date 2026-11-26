@@ -877,8 +877,14 @@ export class PaperWorkspaceService {
             claimStatuses: ['ambiguous'],
           }),
         ]);
+        const visibleLastActiveThreadId =
+          workspace.last_active_thread_id
+          && threads.some((t) => t.id === workspace.last_active_thread_id)
+            ? workspace.last_active_thread_id
+            : (threads[0]?.id ?? null);
         const effectiveWorkspace: PaperWorkspaceRecord = {
           ...workspace,
+          last_active_thread_id: visibleLastActiveThreadId,
           shelf_status: projection.shelf_status,
           paper_project_id: liveLineage.paper_project_id,
           implementation_project_id: liveLineage.implementation_project_id,
@@ -909,9 +915,15 @@ export class PaperWorkspaceService {
       this.deps.projectionService.projectWorkspace(workspace),
       this.resolveLivePromotedLineage(workspace),
     ]);
+    const visibleLastActiveThreadId =
+      workspace.last_active_thread_id
+      && threads.some((t) => t.id === workspace.last_active_thread_id)
+        ? workspace.last_active_thread_id
+        : (threads[0]?.id ?? null);
     return {
       workspace: {
         ...workspace,
+        last_active_thread_id: visibleLastActiveThreadId,
         shelf_status: projection.shelf_status,
         paper_project_id: liveLineage.paper_project_id,
         implementation_project_id: liveLineage.implementation_project_id,
@@ -1067,6 +1079,13 @@ export class PaperWorkspaceService {
           404,
           'NOT_FOUND',
           `Thread "${trimmedThreadId}" was not found in workspace "${workspaceId}".`,
+        );
+      }
+      if (thread.thread_status === 'archived') {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          `Thread "${trimmedThreadId}" is archived and cannot be set as last_active_thread_id.`,
         );
       }
       // R18-P3-1: Persist the validated trimmed thread ID rather than raw whitespace-padded input.
@@ -1268,20 +1287,39 @@ export class PaperWorkspaceService {
     threadId: string,
     input: UpdatePaperWorkspaceThreadRequest,
   ): Promise<PaperWorkspaceThreadRecord> {
-    const thread = await this.deps.workspaceRepo.findThreadById(threadId);
-    if (!thread || thread.workspace_id !== workspaceId) {
-      throw new AppError(404, 'NOT_FOUND', `Thread "${threadId}" not found in workspace.`);
-    }
-    const nextTitle = input.title !== undefined ? input.title.trim() : undefined;
-    if (nextTitle !== undefined && nextTitle.length === 0) {
-      throw new AppError(400, 'INVALID_PAYLOAD', 'Thread title cannot be empty.');
-    }
-    return this.deps.workspaceRepo.updateThread(threadId, {
-      title: nextTitle,
-      provider: input.provider,
-      autonomy_mode: input.autonomy_mode,
-      thread_status: input.archived ? 'archived' : undefined,
-      now: this.now(),
+    return this.withWorkspaceUpdateLock(workspaceId, async () => {
+      const thread = await this.deps.workspaceRepo.findThreadById(threadId);
+      if (!thread || thread.workspace_id !== workspaceId) {
+        throw new AppError(404, 'NOT_FOUND', `Thread "${threadId}" not found in workspace.`);
+      }
+      const nextTitle = input.title !== undefined ? input.title.trim() : undefined;
+      if (nextTitle !== undefined && nextTitle.length === 0) {
+        throw new AppError(400, 'INVALID_PAYLOAD', 'Thread title cannot be empty.');
+      }
+      const now = this.now();
+      const updated = await this.deps.workspaceRepo.updateThread(threadId, {
+        title: nextTitle,
+        provider: input.provider,
+        autonomy_mode: input.autonomy_mode,
+        thread_status: input.archived ? 'archived' : undefined,
+        now,
+      });
+      // R23-P2-3: When archiving the workspace's last_active_thread_id, replace it with the
+      // most recent remaining non-archived thread (or null) so reopen never restores an archived thread.
+      if (input.archived) {
+        const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
+        if (workspace && workspace.last_active_thread_id === threadId) {
+          const remaining = await this.deps.workspaceRepo.listThreadsByWorkspace(workspaceId, {
+            includeArchived: false,
+          });
+          const nextActiveId = remaining.find((t) => t.id !== threadId)?.id ?? null;
+          await this.deps.workspaceRepo.updateWorkspace(workspaceId, {
+            last_active_thread_id: nextActiveId,
+            now,
+          });
+        }
+      }
+      return updated;
     });
   }
 

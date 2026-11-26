@@ -427,6 +427,12 @@ export interface CreatePaperWorkspaceTurnRequest {
   content_markdown: string;
   provider?: PaperWorkspaceProvider;
   autonomy_mode?: PaperWorkspaceAutonomyMode;
+  client_submission_id?: string;
+}
+
+export interface InterruptPaperWorkspaceThreadRequest {
+  expected_run_id?: string | null;
+  expected_submission_id?: string | null;
 }
 
 export interface ReconcileWorkspaceCommandRequest {

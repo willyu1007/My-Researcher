@@ -7,6 +7,7 @@ import type {
   CreatePaperWorkspaceThreadRequest,
   CreatePaperWorkspaceTurnRequest,
   DeletePaperWorkspaceRequest,
+  InterruptPaperWorkspaceThreadRequest,
   PaperWorkspaceOriginChannel,
   ReconcileWorkspaceCommandRequest,
   RejectProposalRequest,
@@ -290,15 +291,23 @@ export class PaperWorkspaceController {
   };
 
   interruptThread = async (
-    request: FastifyRequest<{ Params: { id: string; threadId: string } }>,
+    request: FastifyRequest<{
+      Params: { id: string; threadId: string };
+      Body?: InterruptPaperWorkspaceThreadRequest | null;
+    }>,
     reply: FastifyReply,
   ) => {
     try {
       const originChannel = this.resolveOriginChannel(request);
+      const body = request.body && typeof request.body === 'object' ? request.body : undefined;
       const result = await this.broker.interruptThread(
         request.params.id,
         request.params.threadId,
-        { originChannel },
+        {
+          originChannel,
+          expectedRunId: body?.expected_run_id ?? null,
+          expectedSubmissionId: body?.expected_submission_id ?? null,
+        },
       );
       return reply.status(200).send(result);
     } catch (error) {

@@ -10624,4 +10624,592 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('Round-23 review fixes: routes blocking gap objections to loopback, scopes v1b bootstrap to current gap, charges actual embedding batches, gates PI closure on verified readiness, prevents archived thread reactivation, and scopes Stop to target run/submission', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'paper-ws-r23-'));
+    const now = new Date().toISOString();
+    try {
+      // 1. R23-P1-1: Blocking gap objection clears stale gap gate, routes orchestrator to selected
+      //    loopback ('evidence_landscape' and 'gap_selection'), and resolves cleanly against a
+      //    revised need_candidate checkpoint snapshot.
+      const ckptRepo = new InMemoryTopicSelectionResearchCheckpointRepository();
+      const cpSvc = new TopicSelectionControlPlaneService(new InMemoryTopicSelectionControlPlaneRepository());
+      const ckptSvc = new TopicSelectionResearchCheckpointService(ckptRepo, cpSvc);
+      const tcId = 'tc_r23_gap_loop';
+      const emRef = { ref_type: 'evidence_map', ref_id: 'em_r23_1', title_card_id: tcId, version_id: 'v1' };
+      const nc1Ref = { ref_type: 'need_candidate', ref_id: 'nc_r23_1', title_card_id: tcId, version_id: 'v1' };
+      const nc2Ref = { ref_type: 'need_candidate', ref_id: 'nc_r23_2', title_card_id: tcId, version_id: 'v2' };
+      const gapHash1 = sha256Text('r23-gap-snap-1');
+      const gapHash2 = sha256Text('r23-gap-snap-2');
+      const gapCkpt1 = await ckptSvc.materializeCheckpoint({
+        title_card_id: tcId,
+        checkpoint_kind: 'gap_selection',
+        target_ref: { ref_type: 'need_candidate_arena', ref_id: 'arena_r23_1', title_card_id: tcId, version_id: 'v1' },
+        target_snapshot_hash: gapHash1,
+        source_refs: [emRef, nc1Ref],
+        allowed_actions: ['advance', 'loopback', 'hold', 'reject'],
+        packet_payload: { candidate_entries: [] },
+      });
+      const gapObj = await ckptSvc.recordObjection(gapCkpt1.research_checkpoint_id, {
+        objection_key: 'r23_gap_obj_1',
+        severity: 'blocking',
+        summary: 'Current candidates miss primary mechanism baseline.',
+        rationale: 'Need fresh candidate framing addressing mechanism baseline.',
+        required_loopback: 'gap_selection',
+        actor: { actor_type: 'human', actor_id: 'researcher_r23' },
+        confirmed_snapshot_hash: gapHash1,
+      });
+
+      const wsRepoR23 = new InMemoryPaperWorkspaceRepository();
+      const wsGap = await wsRepoR23.createWorkspace({
+        id: 'pw_r23_gap',
+        display_title: 'R23 Gap Loopback Workspace',
+        workspace_dir: path.join(root, 'ws-gap'),
+        lineage_kind: 'topic_card',
+        title_card_id: tcId,
+        shelf_status: 'active',
+        default_provider: 'codex',
+        default_autonomy_mode: 'stop_at_human_gates',
+        now,
+      });
+      const fakeCurrentMap = {
+        evidence_map_id: 'em_r23_1',
+        title_card_id: tcId,
+        evidence_map_version: 'v1',
+        status: 'ready',
+        freshness_status: 'current',
+        search_plan_ref: { ref_type: 'search_plan', ref_id: 'sp_r23_1', title_card_id: tcId, version_id: 'v1' },
+      };
+      const fakeNeedCand = {
+        need_candidate_id: 'nc_r23_1',
+        title_card_id: tcId,
+        candidate_need: 'Gap 1',
+        unmet_need_statement: 'Unmet 1',
+        evidence_map_ref: emRef,
+        created_at: now,
+      };
+      const fakeAdj = {
+        adjudication_result_id: 'adj_r23_1',
+        need_candidate_id: 'nc_r23_1',
+        final_decision: 'validate',
+        support_packet_id: 'pkt_r23_1',
+      };
+      const projGapSvc = new PaperWorkspaceProjectionService({
+        workspaceRepo: wsRepoR23,
+        checkpointRepo: ckptRepo,
+        checkpointService: ckptSvc,
+        evidenceMapRepo: {
+          listEvidenceMapsByTitleCardId: async () => [fakeCurrentMap],
+          listEvidenceStrengthAssessmentsByEvidenceMapId: async () => [{ evidence_strength_assessment_id: 'es_r23_1' }],
+        } as never,
+        needValidationRepo: {
+          listNeedCandidatesByTitleCardId: async () => [fakeNeedCand],
+          listAdjudicationResultsByTitleCardId: async () => [fakeAdj],
+          listValidatedNeedsByTitleCardId: async () => [],
+          listValidationDecisionSupportPacketsByNeedCandidateId: async () => [],
+        } as never,
+      });
+      const projWithObj = await projGapSvc.projectWorkspace(wsGap);
+      assert.equal(
+        projWithObj.active_gate.gate_kind,
+        'none',
+        'Blocking gap objection must clear the unconfirmable gap_selection gate so loopback can execute',
+      );
+      assert.ok(
+        projWithObj.alerts.some((a) => a.code === 'GAP_SELECTION_LOOPBACK_REQUIRED'),
+        'Projection must emit GAP_SELECTION_LOOPBACK_REQUIRED alert',
+      );
+
+      const orchGap = new PaperWorkspaceWorkflowOrchestratorService({
+        workspaceRepo: wsRepoR23,
+        titleCardService: {
+          getTitleCard: async () => ({ title_card_id: tcId, working_title: 'R23', brief: 'Brief' }),
+          getEvidenceBasket: async () => ({ items: [] }),
+        } as never,
+        searchResourceRepo: {
+          listTopicSeedsByTitleCardId: async () => [{ topic_seed_id: 'seed_r23_1', created_at: now }],
+          listSearchPlansByTitleCardId: async () => [{ search_plan_id: 'sp_r23_1', created_at: now }],
+          findSearchRunBySearchPlanId: async () => ({ search_run_id: 'sr_r23_1', evidence_bindings: [] }),
+        } as never,
+        evidenceMapRepo: {
+          listEvidenceMapsByTitleCardId: async () => [fakeCurrentMap],
+          listEvidenceStrengthAssessmentsByEvidenceMapId: async () => [{ evidence_strength_assessment_id: 'es_r23_1' }],
+        } as never,
+        checkpointRepo: ckptRepo,
+        needValidationRepo: {
+          listNeedCandidatesByTitleCardId: async () => [fakeNeedCand],
+          listAdjudicationResultsByTitleCardId: async () => [fakeAdj],
+          listValidatedNeedsByTitleCardId: async () => [],
+          listV1aToV1bInputBundlesByValidatedNeedId: async () => [],
+        } as never,
+        v1bIntakeRepo: { listIntakeSnapshotsByTitleCardId: async () => [] } as never,
+        v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+        v1bTopicPackageRepo: {
+          listPackagesByTitleCardId: async () => [],
+        } as never,
+        v1cPromotionInputRepo: { findSnapshotByBundleId: async () => null } as never,
+        v1cPromotionGateRepo: {
+          listGateChecksByTitleCardId: async () => [],
+          listSupportBundlesBySnapshotId: async () => [],
+        } as never,
+        v1cHumanDecisionRepo: { listByTitleCardId: async () => [] } as never,
+        v1bRunCoordinator: {
+          getRunState: async () => null,
+          inspectPendingHalt: () => null,
+        } as never,
+      } as never);
+      const loopbackTarget = await orchGap.resolveWorkflowAdvanceTarget(wsGap, null);
+      assert.equal(
+        loopbackTarget?.expected_target_node_id,
+        'topic-selection.v1a.generate-need-candidate.v1',
+        'gap_selection blocking objection with required_loopback=gap_selection must route to generate-need-candidate',
+      );
+
+      // Materialize revised gap checkpoint with nc_r23_2 and resolve blocking objection natively
+      const gapCkpt2 = await ckptSvc.materializeCheckpoint({
+        title_card_id: tcId,
+        checkpoint_kind: 'gap_selection',
+        target_ref: { ref_type: 'need_candidate_arena', ref_id: 'arena_r23_2', title_card_id: tcId, version_id: 'v2' },
+        target_snapshot_hash: gapHash2,
+        source_refs: [emRef, nc1Ref, nc2Ref],
+        allowed_actions: ['advance', 'loopback', 'hold', 'reject'],
+        packet_payload: { candidate_entries: [] },
+      });
+      await ckptSvc.resolveObjection(gapObj.research_objection_id, {
+        resolution_key: 'r23_gap_obj_res_1',
+        resolution_type: 'resolved_with_revision',
+        actor: { actor_type: 'human', actor_id: 'researcher_r23' },
+        resolved_snapshot_hash: gapHash2,
+        rationale: 'Verified revised candidate nc_r23_2 addresses baseline objection.',
+        output_refs: [gapCkpt2.target_ref, nc2Ref, emRef],
+      });
+      const resolvedPacket = await ckptSvc.getPacket(gapCkpt2.research_checkpoint_id);
+      assert.ok(resolvedPacket.allowed_actions.includes('advance'));
+
+      // 2. R23-P1-2: Historical ValidatedNeed + bundle from a replaced/stale EvidenceMap MUST NOT
+      //    propose v1b create-intake-snapshot; orchestrator must route to build-evidence-map.
+      const tcHistId = 'tc_r23_hist_need';
+      const oldMapRef = { ref_type: 'evidence_map', ref_id: 'em_r23_old', title_card_id: tcHistId, version_id: 'v1' };
+      const histWs = await wsRepoR23.createWorkspace({
+        id: 'pw_r23_hist',
+        display_title: 'R23 Historical Need Workspace',
+        workspace_dir: path.join(root, 'ws-hist'),
+        lineage_kind: 'topic_card',
+        title_card_id: tcHistId,
+        shelf_status: 'active',
+        default_provider: 'codex',
+        default_autonomy_mode: 'stop_at_human_gates',
+        now,
+      });
+      const orchHist = new PaperWorkspaceWorkflowOrchestratorService({
+        workspaceRepo: wsRepoR23,
+        titleCardService: {
+          getTitleCard: async () => ({ title_card_id: tcHistId, working_title: 'Hist', brief: 'Brief' }),
+          getEvidenceBasket: async () => ({ items: [] }),
+        } as never,
+        searchResourceRepo: {
+          listTopicSeedsByTitleCardId: async () => [{ topic_seed_id: 'seed_hist', created_at: now }],
+          listSearchPlansByTitleCardId: async () => [{ search_plan_id: 'sp_hist', created_at: now }],
+          findSearchRunBySearchPlanId: async () => ({ search_run_id: 'sr_hist', evidence_bindings: [] }),
+        } as never,
+        evidenceMapRepo: {
+          listEvidenceMapsByTitleCardId: async () => [
+            { evidence_map_id: 'em_r23_old', title_card_id: tcHistId, status: 'stale', freshness_status: 'stale' },
+          ],
+          listEvidenceStrengthAssessmentsByEvidenceMapId: async () => [],
+        } as never,
+        checkpointRepo: new InMemoryTopicSelectionResearchCheckpointRepository(),
+        needValidationRepo: {
+          listNeedCandidatesByTitleCardId: async () => [],
+          listAdjudicationResultsByTitleCardId: async () => [],
+          listValidatedNeedsByTitleCardId: async () => [
+            {
+              validated_need_id: 'vn_old',
+              title_card_id: tcHistId,
+              human_decision_id: 'hd_old',
+              human_decision_ref: { ref_type: 'human_confirmed_decision', ref_id: 'hd_old', title_card_id: tcHistId },
+              evidence_map_ref: oldMapRef,
+            },
+          ],
+          listV1aToV1bInputBundlesByValidatedNeedId: async () => [
+            {
+              v1b_input_bundle_id: 'bundle_old',
+              validated_need_id: 'vn_old',
+              evidence_map_ref: oldMapRef,
+              human_decision_ref: { ref_type: 'human_confirmed_decision', ref_id: 'hd_old', title_card_id: tcHistId },
+            },
+          ],
+        } as never,
+        v1bIntakeRepo: { listIntakeSnapshotsByTitleCardId: async () => [] } as never,
+        v1bSliceRepo: { listOptionSetsByTitleCardId: async () => [] } as never,
+        v1bTopicPackageRepo: {
+          listPackagesByTitleCardId: async () => [],
+        } as never,
+        v1cPromotionInputRepo: { findSnapshotByBundleId: async () => null } as never,
+        v1cPromotionGateRepo: {
+          listGateChecksByTitleCardId: async () => [],
+          listSupportBundlesBySnapshotId: async () => [],
+        } as never,
+        v1cHumanDecisionRepo: { listByTitleCardId: async () => [] } as never,
+        v1bRunCoordinator: {
+          getRunState: async () => null,
+          inspectPendingHalt: () => null,
+        } as never,
+      } as never);
+      const histTarget = await orchHist.resolveWorkflowAdvanceTarget(histWs, null);
+      assert.equal(
+        histTarget?.expected_target_node_id,
+        'topic-selection.v1a.build-evidence-map.v1',
+        'Historical need/bundle from stale EvidenceMap must NOT propose create-intake-snapshot',
+      );
+
+      // 3. R23-P2-1: 2,049 short chunks require 2 embedding batches -> dryRun estimates 2 and
+      //    resuming a job with provider_call_budget=1 pauses instead of exceeding the budget.
+      const batchRepo = new InMemoryLiteratureRepository();
+      const bigLitId = 'lit_r23_2049_chunks';
+      await batchRepo.createLiterature({
+        id: bigLitId,
+        title: 'Large Chunk Embedding Budget Paper',
+        abstractText: 'Abstract',
+        keyContentDigest: 'Digest',
+        authors: ['Author'],
+        year: 2026,
+        doiNormalized: null,
+        arxivId: null,
+        normalizedTitle: 'large chunk embedding budget paper',
+        titleAuthorsYearHash: 'h_r23_2049',
+        rightsClass: 'OA',
+        tags: [],
+        activeEmbeddingVersionId: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+      for (const stageCode of ['CITATION_NORMALIZED', 'ABSTRACT_READY', 'FULLTEXT_PREPROCESSED', 'KEY_CONTENT_READY', 'CHUNKED'] as const) {
+        await batchRepo.upsertPipelineStageState({
+          id: `st_r23_${stageCode}`,
+          literatureId: bigLitId,
+          stageCode,
+          status: 'SUCCEEDED',
+          lastRunId: null,
+          detail: {},
+          updatedAt: now,
+        });
+      }
+      const chunks2049 = Array.from({ length: 2049 }, (_, idx) => ({
+        chunk_id: `c_${idx}`,
+        index: idx,
+        text: `short chunk ${idx}`,
+      }));
+      await batchRepo.upsertPipelineArtifact({
+        id: 'art_r23_chunks_2049',
+        literatureId: bigLitId,
+        stageCode: 'CHUNKED',
+        artifactType: 'CHUNKS',
+        payload: { chunks: chunks2049, chunk_count: chunks2049.length },
+        payloadPath: null,
+        checksum: sha256Text('chunks-2049'),
+        createdAt: now,
+        updatedAt: now,
+      });
+      let bigEmbedDispatches = 0;
+      const batchBfSvc = new LiteratureBackfillService(
+        batchRepo,
+        {
+          findFirstUnusablePrerequisiteStage: async () => null,
+          triggerContentProcessingRun: async (_id: string, stages: string[]) => {
+            if (stages.includes('EMBEDDED')) bigEmbedDispatches += 1;
+            return {
+              run_id: `run_big_${bigEmbedDispatches}`,
+              literature_id: bigLitId,
+              trigger_source: 'BACKFILL',
+              status: 'SUCCESS',
+              requested_stages: stages,
+              error_code: null,
+              error_message: null,
+              created_at: now,
+              started_at: now,
+              finished_at: now,
+              updated_at: now,
+            };
+          },
+        } as unknown as LiteratureFlowService,
+        { pollIntervalMs: 1, resolvePreferredKeyContentMethod: async () => 'codex_curated' },
+      );
+      const dryRun2049 = await batchBfSvc.dryRun({
+        target_stage: 'INDEXED',
+        workset: { literature_ids: [bigLitId] },
+        options: { provider_call_budget: 1 },
+      });
+      assert.equal(dryRun2049.estimate.estimated_provider_calls.embedding_calls, 2);
+      await batchRepo.createContentProcessingBatchJob(
+        {
+          id: 'job_r23_2049_budget',
+          targetStage: 'INDEXED',
+          status: 'RUNNING',
+          workset: { literature_ids: [bigLitId] },
+          options: { max_parallel_literature_runs: 1, provider_call_budget: 1, continue_on_error: true },
+          dryRunEstimate: { estimated_provider_calls: { extraction_calls: 0, embedding_calls: 1 } },
+          totals: { total: 1, queued: 0, running: 1, succeeded: 0, failed: 0, blocked: 0, canceled: 0 },
+          startedAt: now,
+          pausedAt: null,
+          canceledAt: null,
+          finishedAt: null,
+          errorCode: null,
+          errorMessage: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+        [
+          {
+            id: 'item_r23_2049',
+            jobId: 'job_r23_2049_budget',
+            literatureId: bigLitId,
+            requestedStages: ['EMBEDDED', 'INDEXED'],
+            nextStageIndex: 0,
+            status: 'RUNNING',
+            pipelineRunId: null,
+            attemptCount: 0,
+            errorCode: null,
+            errorMessage: null,
+            blockerCode: null,
+            retryable: true,
+            checkpoint: {},
+            startedAt: now,
+            finishedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      );
+      await batchBfSvc.resumeRunnableJobs();
+      let settledBig = (await batchBfSvc.getJob('job_r23_2049_budget')).job;
+      for (let i = 0; i < 200 && settledBig.status === 'RUNNING'; i += 1) {
+        await new Promise((r) => setTimeout(r, 5));
+        settledBig = (await batchBfSvc.getJob('job_r23_2049_budget')).job;
+      }
+      assert.equal(bigEmbedDispatches, 0, '2-batch EMBEDDED must not dispatch when remaining budget is 1');
+      assert.equal(settledBig.status, 'PAUSED');
+      assert.equal(settledBig.error_code, 'PROVIDER_CALL_BUDGET_EXCEEDED');
+
+      // 4. R23-P2-2: Draft/trace_partial/blocked dossier MUST NOT mark PI closure, readiness gate,
+      //    or human negative-result review done; only verified native records mark them done.
+      const wsPi = await wsRepoR23.createWorkspace({
+        id: 'pw_r23_pi_draft',
+        display_title: 'R23 Draft Dossier PI Workspace',
+        workspace_dir: path.join(root, 'ws-pi'),
+        lineage_kind: 'promoted_bridge',
+        accepted_bridge_id: 'bridge_r23_pi',
+        implementation_project_id: 'impl_r23_draft',
+        shelf_status: 'active',
+        default_provider: 'codex',
+        default_autonomy_mode: 'stop_at_human_gates',
+        now,
+      });
+      const projDraftPi = new PaperWorkspaceProjectionService({
+        workspaceRepo: wsRepoR23,
+        piDossierRepo: {
+          listImplementationDossiers: async () => [
+            {
+              dossier_id: 'dos_draft_1',
+              implementation_project_id: 'impl_r23_draft',
+              dossier_version: 1,
+              dossier_status: 'draft',
+              dossier_trace_status: 'partial',
+              trace_manifest_id: 'tm_draft_1',
+              readiness_gate_result_id: null,
+              readiness: { readiness_gate_result_id: null, blocker_refs: [], warning_refs: [], readiness_notes: [] },
+            },
+          ],
+          listResultInterpretationPackets: async () => [],
+          listClaimCandidates: async () => [],
+          listWritingEntryPackets: async () => [],
+        } as never,
+        piTraceRepo: {
+          findTraceGateResultById: async () => null,
+          listClaimTracePackets: async () => [],
+          listCitationCandidates: async () => [],
+        },
+        piHumanConfirmRepo: { listHumanConfirmationRecords: async () => [] },
+        piClosureV2Repo: { isCycleClosed: async () => false },
+      });
+      const draftProj = await projDraftPi.projectWorkspace(wsPi);
+      const piPhaseDraft = draftProj.phases.find((p) => p.key === 'paper_implementation')!;
+      const findLeaf = (key: string) =>
+        piPhaseDraft.steps.flatMap((s) => s.leaves).find((l) => l.key === key)!;
+      assert.notEqual(piPhaseDraft.status, 'done');
+      assert.equal(findLeaf('pi_dossier_ready_gate').status, 'active');
+      assert.equal(findLeaf('pi_negative_result_review').status, 'todo');
+      assert.equal(findLeaf('pi_cycle_close_snapshot').status, 'todo');
+
+      const projReadyPi = new PaperWorkspaceProjectionService({
+        workspaceRepo: wsRepoR23,
+        piValidationRepo: {
+          listValidationCycles: async () => [{ validation_cycle_id: 'vc_r23_1' }],
+        } as never,
+        piDossierRepo: {
+          listImplementationDossiers: async () => [
+            {
+              dossier_id: 'dos_ready_1',
+              implementation_project_id: 'impl_r23_draft',
+              dossier_version: 2,
+              dossier_status: 'ready_for_writing',
+              dossier_trace_status: 'complete',
+              trace_manifest_id: 'tm_ready_1',
+              readiness_gate_result_id: 'tgr_ready_1',
+              readiness: { readiness_gate_result_id: 'tgr_ready_1', blocker_refs: [], warning_refs: [], readiness_notes: [] },
+            },
+          ],
+          listResultInterpretationPackets: async () => [{ result_interpretation_packet_id: 'rip_1' }],
+          listClaimCandidates: async () => [{ claim_candidate_id: 'cc_1', boundary_gate_status: 'allow_moderate' }],
+          listWritingEntryPackets: async () => [],
+        } as never,
+        piTraceRepo: {
+          findTraceGateResultById: async (_pid, gateId) =>
+            gateId === 'tgr_ready_1'
+              ? ({
+                  gate_result_id: 'tgr_ready_1',
+                  implementation_project_id: 'impl_r23_draft',
+                  trace_manifest_id: 'tm_ready_1',
+                  gate_status: 'passed',
+                  trace_status: 'complete',
+                  blocker_codes: [],
+                  repair_queue_item_refs: [],
+                  created_at: now,
+                } as never)
+              : null,
+          listClaimTracePackets: async () => [{ claim_trace_packet_id: 'ctp_1' } as never],
+          listCitationCandidates: async () => [{ citation_candidate_id: 'cit_1' } as never],
+        },
+        piHumanConfirmRepo: {
+          listHumanConfirmationRecords: async () => [
+            {
+              confirmation_record_id: 'hc_1',
+              implementation_project_id: 'impl_r23_draft',
+              confirmation_scope: 'motive_evolution_decision',
+              status: 'active',
+            } as never,
+          ],
+        },
+        piClosureV2Repo: {
+          isCycleClosed: async () => true,
+        },
+      });
+      const readyProj = await projReadyPi.projectWorkspace(wsPi);
+      const piPhaseReady = readyProj.phases.find((p) => p.key === 'paper_implementation')!;
+      const findReadyLeaf = (key: string) =>
+        piPhaseReady.steps.flatMap((s) => s.leaves).find((l) => l.key === key)!;
+      assert.equal(piPhaseReady.status, 'done');
+      assert.equal(findReadyLeaf('pi_cycle_close_snapshot').status, 'done');
+      assert.equal(findReadyLeaf('pi_interpretation_pack').status, 'done');
+      assert.equal(findReadyLeaf('pi_negative_result_review').status, 'done');
+      assert.equal(findReadyLeaf('pi_claim_trace_pack').status, 'done');
+      assert.equal(findReadyLeaf('pi_claim_strength_rating').status, 'done');
+      assert.equal(findReadyLeaf('pi_dossier_ready_gate').status, 'done');
+
+      // 5. R23-P2-3: Archiving last_active_thread_id clears/replaces workspace pointer and blocks
+      //    new turns on the archived thread.
+      const wsDirArch = path.join(root, 'ws-archive-thread');
+      await fs.mkdir(wsDirArch, { recursive: true });
+      const archWsRepo = new InMemoryPaperWorkspaceRepository();
+      const archProjSvc = new PaperWorkspaceProjectionService({ workspaceRepo: archWsRepo });
+      const archWsSvc = new PaperWorkspaceService({
+        workspaceRepo: archWsRepo,
+        projectionService: archProjSvc,
+      });
+      const createdArch = await archWsSvc.createWorkspace({
+        display_title: 'Archive Thread Test',
+        workspace_dir: wsDirArch,
+      });
+      const thread1 = createdArch.thread;
+      const thread2 = await archWsSvc.createThread(createdArch.workspace.id, { title: 'Second Thread' });
+      const wsBeforeArch = await archWsRepo.findWorkspaceById(createdArch.workspace.id);
+      assert.equal(wsBeforeArch?.last_active_thread_id, thread2.id);
+      await archWsSvc.updateThread(createdArch.workspace.id, thread2.id, { archived: true });
+      const wsAfterArch = await archWsRepo.findWorkspaceById(createdArch.workspace.id);
+      assert.equal(wsAfterArch?.last_active_thread_id, thread1.id);
+      await assert.rejects(
+        () =>
+          archWsSvc.updateWorkspace(createdArch.workspace.id, {
+            last_active_thread_id: thread2.id,
+          }),
+        (err: unknown) => err instanceof AppError && err.statusCode === 409,
+      );
+
+      // 6. R23-P2-4: Delayed Stop carrying turn A's run/submission ID MUST NOT cancel turn B,
+      //    while Stop carrying turn B's submission ID DOES cancel turn B (and archived thread rejects turns).
+      let releaseTurnB: (() => void) | null = null;
+      let turnBAborted = false;
+      const controlledAdapter: NonNullable<ConstructorParameters<typeof OperatorAdapterRegistry>[0]>[number] = {
+        provider: 'codex',
+        async runTurn(req) {
+          return new Promise((resolve, reject) => {
+            const onAbort = () => {
+              turnBAborted = true;
+              reject(new Error('Aborted by Stop'));
+            };
+            req.signal.addEventListener('abort', onAbort, { once: true });
+            releaseTurnB = () => {
+              req.signal.removeEventListener('abort', onAbort);
+              resolve({
+                assistant_markdown: 'Turn B completed cleanly.',
+                provider_thread_id: null,
+                provider_turn_id: null,
+                pending_proposal_id: null,
+                waiting_human: false,
+              });
+            };
+          });
+        },
+        async interruptTurn() {},
+      };
+      const archBroker = new PaperWorkspaceBrokerService({
+        workspaceRepo: archWsRepo,
+        projectionService: archProjSvc,
+        adapterRegistry: new OperatorAdapterRegistry([controlledAdapter]),
+      });
+      await assert.rejects(
+        () =>
+          archBroker.startTurn(
+            createdArch.workspace.id,
+            thread2.id,
+            { content_markdown: 'Should be rejected on archived thread' },
+            { originChannel: 'desktop_privileged' },
+          ),
+        (err: unknown) => err instanceof AppError && err.statusCode === 409,
+        'Archived thread must reject new turns',
+      );
+
+      const turnBPromise = archBroker.startTurn(
+        createdArch.workspace.id,
+        thread1.id,
+        {
+          content_markdown: 'Turn B active work',
+          autonomy_mode: 'discuss_only',
+          client_submission_id: 'sub_turn_B',
+        },
+        { originChannel: 'desktop_privileged' },
+      );
+      for (let i = 0; i < 100 && !releaseTurnB; i += 1) {
+        await new Promise((r) => setTimeout(r, 5));
+      }
+      assert.ok(releaseTurnB, 'Turn B should be running inside adapter');
+      const staleStop = await archBroker.interruptThread(createdArch.workspace.id, thread1.id, {
+        originChannel: 'desktop_privileged',
+        expectedRunId: 'pwor_old_turn_A',
+        expectedSubmissionId: 'sub_turn_A',
+      });
+      assert.equal(staleStop.interrupted_run_id, null);
+      assert.equal(turnBAborted, false, 'Delayed Stop for Turn A must NOT abort Turn B');
+
+      const targetedStop = await archBroker.interruptThread(createdArch.workspace.id, thread1.id, {
+        originChannel: 'desktop_privileged',
+        expectedSubmissionId: 'sub_turn_B',
+      });
+      assert.ok(targetedStop.interrupted_run_id, 'Stop matching Turn B submission ID must interrupt Turn B');
+      assert.equal(turnBAborted, true);
+      await turnBPromise.catch(() => {});
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });

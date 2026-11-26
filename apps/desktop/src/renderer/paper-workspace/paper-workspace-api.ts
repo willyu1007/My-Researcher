@@ -5,6 +5,7 @@ import type {
   CreatePaperWorkspaceRequest,
   CreatePaperWorkspaceThreadRequest,
   CreatePaperWorkspaceTurnRequest,
+  InterruptPaperWorkspaceThreadRequest,
   PaperWorkspaceAutonomyMode,
   PaperWorkspaceCommandLedgerRecord,
   PaperWorkspaceListItem,
@@ -45,6 +46,7 @@ import type {
   TopicSelectionResearchCheckpointDecisionInput,
   TopicSelectionResearchCheckpointPacket,
   TopicSelectionResearchObjectionInput,
+  TopicSelectionResearchObjectionResolutionInput,
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-research-checkpoint-contracts';
 import type {
   TopicSelectionSliceLoopbackTarget,
@@ -229,11 +231,12 @@ export const paperWorkspaceApi = {
   interruptThread(
     workspaceId: string,
     threadId: string,
+    body: InterruptPaperWorkspaceThreadRequest = {},
   ): Promise<{ interrupted_run_id: string | null; stop_confirmed?: boolean }> {
     return requestGovernance({
       method: 'POST',
       path: `/paper-workspaces/${encodeURIComponent(workspaceId)}/threads/${encodeURIComponent(threadId)}/interrupt`,
-      body: {},
+      body,
     });
   },
 
@@ -336,6 +339,17 @@ export const paperWorkspaceApi = {
     return requestGovernance({
       method: 'POST',
       path: `/topic-selection/checkpoints/${encodeURIComponent(checkpointId)}/objections`,
+      body,
+    });
+  },
+
+  resolveCheckpointObjection(
+    objectionId: string,
+    body: TopicSelectionResearchObjectionResolutionInput,
+  ): Promise<Record<string, unknown>> {
+    return requestGovernance({
+      method: 'POST',
+      path: `/topic-selection/objections/${encodeURIComponent(objectionId)}/resolutions`,
       body,
     });
   },
