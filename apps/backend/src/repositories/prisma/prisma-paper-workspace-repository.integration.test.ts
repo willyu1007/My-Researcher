@@ -9,6 +9,7 @@ import { TopicSelectionResearchCheckpointCurrentConflictError } from '../topic-s
 import { PrismaLiteratureContentStore } from './literature/prisma-literature-content-store.js';
 import { PrismaLiteratureRepository } from './prisma-literature-repository.js';
 import {
+  acquireCheckpointObjectionLock,
   PostgresWriterLeaseManager,
   setActiveWriterLeaseManager,
   withWriterEpochFence,
@@ -1180,10 +1181,143 @@ describe(
       assert.equal(updatedWs?.display_title, 'After Atomic Sync');
       assert.equal(updatedTc?.workingTitle, 'After Atomic Sync');
       await prisma.paperWorkspace.deleteMany({ where: { id: pwId } });
+
+      // 7. R20-P1-2 on PostgreSQL: successor publication derived from retired emA MUST reject
+      //    and leave current emB untouched.
+      const emSuccId = `em_r20_succ_${suffix}`;
+      const deltaRef = {
+        ref_type: 'material_evidence_delta',
+        ref_id: `delta_r20_${suffix}`,
+        title_card_id: tcId,
+        version_id: 'v1',
+      };
+      await assert.rejects(
+        () =>
+          evRepo.publishEvidenceMapSuccessorWithRecords({
+            expected_predecessor_id: emA,
+            expected_lineage_revision: 0,
+            material_evidence_delta_ref: deltaRef,
+            successor_records: {
+              evidence_map: {
+                ...makePgMap(emSuccId, 'v2-from-retired'),
+                predecessor_evidence_map_ref: {
+                  ref_type: 'evidence_map',
+                  ref_id: emA,
+                  title_card_id: tcId,
+                  version_id: 'v1',
+                },
+                material_evidence_delta_ref: deltaRef,
+              },
+              evidence_units: [],
+              typed_links: [],
+              clusters: [],
+              patterns: [],
+              conflict_sets: [],
+            },
+          }),
+        /EvidenceMap successor compare-and-swap failed/,
+      );
+      const emBAfterSuccAttempt = await evRepo.findEvidenceMapById(emB);
+      assert.equal(emBAfterSuccAttempt?.status, 'ready');
+      assert.equal(emBAfterSuccAttempt?.freshness_status, 'current');
+
+      // 8. R20-P1-1 on PostgreSQL: concurrent createDecision(advance) waiting behind the
+      //    per-titleCard advisory lock MUST read a fresh ReadCommitted post-lock snapshot and
+      //    reject once the concurrent map retirement commits.
+      let releaseRetireTx!: () => void;
+      const retireHold = new Promise<void>((resolve) => {
+        releaseRetireTx = resolve;
+      });
+      let lockHeldResolve!: () => void;
+      const lockHeld = new Promise<void>((resolve) => {
+        lockHeldResolve = resolve;
+      });
+      const retirePromise = prisma.$transaction(async (tx) => {
+        await acquireCheckpointObjectionLock(tx, tcId);
+        lockHeldResolve();
+        await tx.topicSelectionEvidenceMap.update({
+          where: { id: emB },
+          data: {
+            status: 'stale',
+            freshnessStatus: 'stale',
+            staleReasonCodes: ['REPLACED_BY_NEW_EVIDENCE_MAP'],
+            retiredByEvidenceMapId: `em_r20_c_${suffix}`,
+          },
+        });
+        await retireHold;
+      });
+      await lockHeld;
+      const decisionPromise = ckptRepo.createDecision({
+        checkpoint: {
+          ...ckptB,
+          status: 'decided',
+          decided_at: nowIso,
+          updated_at: nowIso,
+        },
+        decision: {
+          research_checkpoint_decision_id: `rcd_r20_${suffix}`,
+          decision_key: `dk_r20_${suffix}`,
+          research_checkpoint_id: ckptB.research_checkpoint_id,
+          human_confirmed_decision_id: `hcd_r20_${suffix}`,
+          workspace_id: null,
+          title_card_id: tcId,
+          checkpoint_kind: 'evidence_landscape',
+          decision_kind: 'evidence_landscape_confirmation',
+          decision: 'advance',
+          actor: { actor_type: 'human', actor_id: 'researcher_1' },
+          confirmed_snapshot_hash: ckptB.target_snapshot_hash,
+          rationale: 'Should fail after waiting behind retirement',
+          review_payload: {
+            review_kind: 'evidence_landscape',
+            nearest_work_reviewed: true,
+            disconfirming_evidence_reviewed: true,
+            source_quality_reviewed: true,
+            limitations: [],
+          },
+          required_action_refs: [],
+          loopback_target: null,
+          loopback_refs: [],
+          created_at: nowIso,
+        },
+        human_confirmed_decision: {
+          human_confirmed_decision_id: `hcd_r20_${suffix}`,
+          workspace_id: null,
+          title_card_id: tcId,
+          target_ref: {
+            ref_type: 'research_checkpoint',
+            ref_id: ckptB.research_checkpoint_id,
+            title_card_id: tcId,
+          },
+          decision_type: 'confirm',
+          actor: { actor_type: 'human', actor_id: 'researcher_1' },
+          rationale: 'Should fail after waiting behind retirement',
+          artifact_refs: [],
+          policy_version_id: null,
+          resulting_authority_refs: [
+            {
+              ref_type: 'research_checkpoint_decision',
+              ref_id: `rcd_r20_${suffix}`,
+              title_card_id: tcId,
+            },
+          ],
+          created_at: nowIso,
+        },
+      });
+      // Give createDecision time to enter its transaction and block on pg_advisory_xact_lock
+      await new Promise((resolve) => setTimeout(resolve, 120));
+      releaseRetireTx();
+      await retirePromise;
+      await assert.rejects(
+        () => decisionPromise,
+        (err: unknown) => err instanceof TopicSelectionResearchCheckpointCurrentConflictError,
+        'Waiting advance decision MUST see retired EvidenceMap in fresh post-lock snapshot and reject',
+      );
     } finally {
       setActiveWriterLeaseManager(null);
       await prisma.paperWorkspace.deleteMany({ where: { id: `pw_r18_sync_${suffix}` } }).catch(() => {});
       await prisma.literatureRecord.deleteMany({ where: { id: { in: litIds } } }).catch(() => {});
+      await prisma.topicSelectionResearchCheckpointDecision.deleteMany({ where: { titleCardId: tcId } }).catch(() => {});
+      await prisma.topicSelectionHumanConfirmedDecision.deleteMany({ where: { titleCardId: tcId } }).catch(() => {});
       await prisma.topicSelectionResearchCheckpoint.deleteMany({ where: { titleCardId: tcId } }).catch(() => {});
       await prisma.topicSelectionEvidenceMap.deleteMany({ where: { titleCardId: tcId } }).catch(() => {});
       await prisma.titleCard.deleteMany({ where: { id: tcId } }).catch(() => {});

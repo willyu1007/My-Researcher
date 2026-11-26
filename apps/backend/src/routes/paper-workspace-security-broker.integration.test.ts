@@ -9808,4 +9808,306 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
       await fs.rm(root, { recursive: true, force: true });
     }
   });
+
+  it('enforces Round-20 protections: retired EvidenceMap successor rejection, retryFailed budget enforcement, atomic parallel recovery budget reservation, and bridge-scoped delete eligibility', async () => {
+    const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pw-r20-'));
+    try {
+      const now = new Date().toISOString();
+
+      // 1. R20-P1-2 (InMemory): retired EvidenceMap cannot publish a successor
+      const emRepo = new InMemoryTopicSelectionEvidenceMapRepository();
+      const tcId = 'tc_r20_em';
+      const makeMap = (id: string, ver: string) => ({
+        evidence_map_id: id,
+        workspace_id: null,
+        title_card_id: tcId,
+        evidence_map_version: ver,
+        status: 'ready' as const,
+        review_status: 'machine_checked' as const,
+        freshness_status: 'current' as const,
+        search_run_ref: { ref_type: 'search_run', ref_id: 'sr_1', title_card_id: tcId, version_id: 'v1' },
+        search_plan_ref: { ref_type: 'search_plan', ref_id: 'sp_1', title_card_id: tcId, version_id: 'v1' },
+        literature_snapshot_ref: { ref_type: 'literature_resource_pool_snapshot', ref_id: 'snap_1', title_card_id: tcId, version_id: 'v1' },
+        unit_count: 0,
+        support_unit_count: 0,
+        challenge_unit_count: 0,
+        baseline_unit_count: 0,
+        context_unit_count: 0,
+        digest_payload: {},
+        stale_reason_codes: [],
+        artifact_refs: [],
+        created_by: 'system' as const,
+        created_at: now,
+      });
+      await emRepo.createEvidenceMapWithRecords({ evidence_map: makeMap('em_r20_a', 'v1'), evidence_units: [], typed_links: [], clusters: [], patterns: [], conflict_sets: [] });
+      await emRepo.createEvidenceMapWithRecords({ evidence_map: makeMap('em_r20_b', 'v2'), evidence_units: [], typed_links: [], clusters: [], patterns: [], conflict_sets: [] });
+      const deltaRef = { ref_type: 'material_evidence_delta', ref_id: 'delta_r20', title_card_id: tcId, version_id: 'v1' };
+      await assert.rejects(
+        () =>
+          emRepo.publishEvidenceMapSuccessorWithRecords({
+            expected_predecessor_id: 'em_r20_a',
+            expected_lineage_revision: 0,
+            material_evidence_delta_ref: deltaRef,
+            successor_records: {
+              evidence_map: {
+                ...makeMap('em_r20_succ', 'v2-stale'),
+                predecessor_evidence_map_ref: { ref_type: 'evidence_map', ref_id: 'em_r20_a', title_card_id: tcId, version_id: 'v1' },
+                material_evidence_delta_ref: deltaRef,
+              },
+              evidence_units: [],
+              typed_links: [],
+              clusters: [],
+              patterns: [],
+              conflict_sets: [],
+            },
+          }),
+        /EvidenceMap successor compare-and-swap failed/,
+      );
+
+      // 2. R20-P2-1 & R20-P2-2: Parallel recovery serializes budget reservations (at most 1 call
+      //    under provider_call_budget=1) AND retryFailed rejects exceeding provider_call_budget.
+      const bfRepo = new InMemoryLiteratureRepository();
+      for (const litId of ['lit_r20_p1', 'lit_r20_p2']) {
+        await bfRepo.createLiterature({
+          id: litId,
+          title: `Parallel Budget Paper ${litId}`,
+          abstractText: 'Trusted abstract.',
+          keyContentDigest: 'Trusted digest.',
+          authors: ['Ada'],
+          year: 2026,
+          doiNormalized: null,
+          arxivId: null,
+          normalizedTitle: `parallel budget paper ${litId}`,
+          titleAuthorsYearHash: `h_${litId}`,
+          rightsClass: 'OA',
+          tags: [],
+          activeEmbeddingVersionId: null,
+          createdAt: now,
+          updatedAt: now,
+        });
+        for (const [stageCode, status, detail] of [
+          ['CITATION_NORMALIZED', 'SUCCEEDED', {}],
+          ['ABSTRACT_READY', 'SUCCEEDED', {}],
+          ['FULLTEXT_PREPROCESSED', 'SUCCEEDED', {}],
+          ['KEY_CONTENT_READY', 'SUCCEEDED', {}],
+          ['CHUNKED', 'SUCCEEDED', {}],
+          ['EMBEDDED', 'STALE', { reason_code: 'LEGACY_LINEAGE_UNVERIFIED' }],
+          ['INDEXED', 'FAILED', {}],
+        ] as const) {
+          await bfRepo.upsertPipelineStageState({
+            id: `st_${litId}_${stageCode}`,
+            literatureId: litId,
+            stageCode,
+            status,
+            lastRunId: null,
+            detail: { ...detail },
+            updatedAt: now,
+          });
+        }
+      }
+      const dispatchedEmbeddings: string[] = [];
+      const fakeParallelFlow = {
+        findFirstUnusablePrerequisiteStage: async (_litId: string, stageCode: string) =>
+          stageCode === 'INDEXED' ? 'EMBEDDED' : null,
+        triggerContentProcessingRun: async (litId: string, stages: string[]) => {
+          if (stages.includes('EMBEDDED')) {
+            dispatchedEmbeddings.push(litId);
+          }
+          await new Promise((r) => setTimeout(r, 15));
+          return {
+            run_id: `run_${litId}_${stages.join('_')}`,
+            literature_id: litId,
+            trigger_source: 'BACKFILL',
+            status: 'SUCCESS',
+            requested_stages: stages,
+            error_code: null,
+            error_message: null,
+            created_at: now,
+            started_at: now,
+            finished_at: now,
+            updated_at: now,
+          };
+        },
+      } as unknown as LiteratureFlowService;
+      const bfSvc = new LiteratureBackfillService(bfRepo, fakeParallelFlow, {
+        pollIntervalMs: 1,
+        resolvePreferredKeyContentMethod: async () => 'codex_curated',
+      });
+      const parallelJobId = 'job_r20_parallel_budget';
+      await bfRepo.createContentProcessingBatchJob(
+        {
+          id: parallelJobId,
+          status: 'QUEUED',
+          targetStage: 'INDEXED',
+          workset: {
+            literature_ids: ['lit_r20_p1', 'lit_r20_p2'],
+            stage_filters: { missing: true, stale: true, failed: true },
+          },
+          options: {
+            max_parallel_literature_runs: 2,
+            extraction_concurrency: 1,
+            embedding_concurrency: 2,
+            provider_call_budget: 1,
+          },
+          dryRunEstimate: {
+            estimated_provider_calls: { extraction_calls: 0, embedding_calls: 0 },
+          },
+          totals: { total: 2, queued: 2, running: 0, succeeded: 0, partial: 0, blocked: 0, failed: 0, skipped: 0, canceled: 0 },
+          errorCode: null,
+          errorMessage: null,
+          createdAt: now,
+          startedAt: null,
+          pausedAt: null,
+          canceledAt: null,
+          finishedAt: null,
+          updatedAt: now,
+        },
+        ['lit_r20_p1', 'lit_r20_p2'].map((litId, idx) => ({
+          id: `item_r20_p_${idx}`,
+          jobId: parallelJobId,
+          literatureId: litId,
+          status: 'QUEUED' as const,
+          requestedStages: ['EMBEDDED', 'INDEXED'],
+          nextStageIndex: 1,
+          pipelineRunId: null,
+          attemptCount: 0,
+          errorCode: null,
+          errorMessage: null,
+          blockerCode: null,
+          retryable: true,
+          checkpoint: {},
+          createdAt: now,
+          startedAt: null,
+          finishedAt: null,
+          updatedAt: now,
+        })),
+      );
+      await bfSvc.resumeRunnableJobs();
+      let settledParallel = (await bfSvc.getJob(parallelJobId)).job;
+      for (let i = 0; i < 200 && settledParallel.status !== 'PAUSED'; i += 1) {
+        await new Promise((r) => setTimeout(r, 10));
+        settledParallel = (await bfSvc.getJob(parallelJobId)).job;
+      }
+      // Wait briefly for in-flight first worker to settle cleanly
+      await new Promise((r) => setTimeout(r, 50));
+      assert.equal(settledParallel.status, 'PAUSED');
+      assert.equal(
+        dispatchedEmbeddings.length,
+        1,
+        `With provider_call_budget=1 and 2 parallel workers, at most 1 embedding may dispatch; got ${dispatchedEmbeddings.length}`,
+      );
+
+      // R20-P2-1: Calling retryFailed on the budget-blocked paused job MUST reject with 400
+      await assert.rejects(
+        () => bfSvc.retryFailed(parallelJobId),
+        (err: unknown) =>
+          typeof err === 'object'
+          && err !== null
+          && 'statusCode' in err
+          && (err as { statusCode: number }).statusCode === 400
+          && /exceeds budget/i.test(err instanceof Error ? err.message : String(err)),
+        'retryFailed must enforce provider_call_budget instead of bypassing the cap',
+      );
+      assert.equal(dispatchedEmbeddings.length, 1, 'Rejected retryFailed must dispatch 0 extra embeddings');
+
+      // 3. R20-P2-5: Sibling promoted workspaces sharing a TitleCard check ONLY their own bridge
+      const sibWsRepo = new InMemoryPaperWorkspaceRepository();
+      const dirA = path.join(root, 'ws-sib-a');
+      const dirB = path.join(root, 'ws-sib-b');
+      await fs.mkdir(dirA, { recursive: true });
+      await fs.mkdir(dirB, { recursive: true });
+      const { workspace: wsA } = await sibWsRepo.createWorkspaceWithInitialThread(
+        {
+          id: 'pw_r20_sib_a',
+          display_title: 'Sibling A (has experiments)',
+          workspace_dir: dirA,
+          lineage_kind: 'promoted_bridge',
+          title_card_id: 'tc_r20_shared',
+          accepted_bridge_id: 'br_r20_a',
+          implementation_project_id: 'impl_r20_a',
+          shelf_status: 'active',
+          default_provider: 'codex',
+          default_autonomy_mode: 'stop_at_human_gates',
+          now,
+        },
+        {
+          id: 'pwt_r20_sib_a',
+          workspace_id: 'pw_r20_sib_a',
+          title: 'Main',
+          provider: 'codex',
+          autonomy_mode: 'stop_at_human_gates',
+          now,
+        },
+      );
+      const { workspace: wsB } = await sibWsRepo.createWorkspaceWithInitialThread(
+        {
+          id: 'pw_r20_sib_b',
+          display_title: 'Sibling B (no experiments)',
+          workspace_dir: dirB,
+          lineage_kind: 'promoted_bridge',
+          title_card_id: 'tc_r20_shared',
+          accepted_bridge_id: 'br_r20_b',
+          implementation_project_id: 'impl_r20_b',
+          shelf_status: 'active',
+          default_provider: 'codex',
+          default_autonomy_mode: 'stop_at_human_gates',
+          now,
+        },
+        {
+          id: 'pwt_r20_sib_b',
+          workspace_id: 'pw_r20_sib_b',
+          title: 'Main',
+          provider: 'codex',
+          autonomy_mode: 'stop_at_human_gates',
+          now,
+        },
+      );
+      const sibProj = new PaperWorkspaceProjectionService({
+        workspaceRepo: sibWsRepo,
+        titleCardReader: {
+          getTitleCard: async () => ({
+            title_card_id: 'tc_r20_shared',
+            working_title: 'Shared Card',
+            status: 'active',
+            research_rejection: null,
+          }) as never,
+        },
+        v1cBridgeRepo: {
+          listBridgesByTitleCardId: async () => [
+            { paper_project_bridge_id: 'br_r20_a' },
+            { paper_project_bridge_id: 'br_r20_b' },
+          ],
+        } as never,
+        piRepo: {
+          findProjectByBridgeId: async (bridgeId: string) =>
+            bridgeId === 'br_r20_a'
+              ? { implementation_project_id: 'impl_r20_a' }
+              : { implementation_project_id: 'impl_r20_b' },
+        } as never,
+        piWorkorderRepo: { listWorkOrders: async () => [] } as never,
+        efAuthRepo: { listByImplementationProject: async () => [] } as never,
+        efExecutionV2Repo: {
+          hasImplementationProjectAttempts: async (implId: string) => implId === 'impl_r20_a',
+        },
+        piExperimentLineageV2Repo: {
+          listProjectValidationCycles: async () => ({ implementation_project_id: 'x', cycles: [] }),
+        },
+        piDossierRepo: {
+          listImplementationDossiers: async () => [],
+          listWritingEntryPackets: async () => [],
+        } as never,
+      });
+      const eligA = await sibProj.evaluateDeleteEligibility(wsA);
+      const eligB = await sibProj.evaluateDeleteEligibility(wsB);
+      assert.equal(eligA.can_delete, false);
+      assert.ok(eligA.blocked_reason_codes.includes('HAS_EXPERIMENT_RUNS'));
+      assert.equal(
+        eligB.can_delete,
+        true,
+        'Unrelated sibling promoted workspace bound to its own bridge without experiments must remain deletable',
+      );
+    } finally {
+      await fs.rm(root, { recursive: true, force: true });
+    }
+  });
 });

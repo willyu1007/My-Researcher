@@ -529,7 +529,17 @@ export class PrismaTopicSelectionEvidenceMapRepository implements TopicSelection
       const predecessor = await tx.topicSelectionEvidenceMap.findUnique({
         where: { id: publication.expected_predecessor_id },
       });
-      if (!predecessor || predecessor.titleCardId !== successorRecord.title_card_id) {
+      // R20-P1-2: Require the predecessor to still be ready + current + unretired under the
+      // per-titleCard advisory lock so a concurrent map replacement can never be overwritten
+      // by a convergence successor derived from the retired map.
+      if (
+        !predecessor
+        || predecessor.titleCardId !== successorRecord.title_card_id
+        || predecessor.status !== 'ready'
+        || predecessor.freshnessStatus !== 'current'
+        || predecessor.retiredByEvidenceMapId !== null
+        || predecessor.successorEvidenceMapId !== null
+      ) {
         throw new Error('EvidenceMap successor compare-and-swap failed.');
       }
       const successorRef: TopicSelectionFunctionalRef = {
@@ -542,8 +552,10 @@ export class PrismaTopicSelectionEvidenceMapRepository implements TopicSelection
         where: {
           id: publication.expected_predecessor_id,
           lineageRevision: publication.expected_lineage_revision,
+          status: 'ready',
+          freshnessStatus: 'current',
+          retiredByEvidenceMapId: null,
           successorEvidenceMapId: null,
-          freshnessStatus: { not: 'superseded' },
         },
         data: {
           status: 'stale',

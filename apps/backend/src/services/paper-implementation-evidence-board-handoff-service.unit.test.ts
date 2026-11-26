@@ -980,6 +980,52 @@ test('R10-P1-2, R17-P1-1 & R18-P1-3: Evidence Board handoff reuses a replacement
     assert.equal(secRes.status, 'created');
     assert.equal(secRes.semantic_stage, 'evidence_board_ready');
 
+    // 2c. R20-P2-3: Re-registering an authoritative PDF (registrationSeq = '2') on a paper that
+    //     still has historical unsequenced legacy raw_fulltext assets (registrationSeq = null)
+    //     MUST verify cleanly against the re-registered authoritative asset!
+    const reRegHarness = await makeHarness('passed');
+    await reRegHarness.literatureRepository.upsertContentAsset({
+      id: 'asset_legacy_unsequenced_t141',
+      literatureId: 'literature_record_t141',
+      assetKind: 'raw_fulltext',
+      sourceKind: 'local_path',
+      localPath: path.join(tempRoot, 'legacy-old.pdf'),
+      mimeType: 'application/pdf',
+      checksum: sha256Text('legacy unsequenced bytes'),
+      byteSize: 24,
+      rightsClass: 'OA',
+      status: 'registered',
+      registrationSeq: null,
+      metadata: {},
+      createdAt: '2026-01-01T00:00:00.000Z',
+      updatedAt: '2026-01-01T00:00:00.000Z',
+    });
+    const reRegSeed = await seedRealPreprocessedSource(
+      reRegHarness.literatureRepository,
+      'bounded-reregistered-v2.txt',
+      `# Introduction\n\n${paraText}\n`,
+      { stripPayloadSourceChecksum: true },
+    );
+    const reRegUnits = await reRegHarness.evidenceMapRepository.listEvidenceUnitsByEvidenceMapId(
+      'evidence_map_t141',
+    );
+    reRegUnits[0]!.locator.locator_type = 'paragraph';
+    reRegUnits[0]!.locator.section_ref = null;
+    reRegUnits[0]!.locator.source_ref.version_id = reRegSeed.fileChecksum;
+    reRegUnits[0]!.locator.document_ref = ref('fulltext_document', reRegSeed.documentId, reRegSeed.fileChecksum);
+    reRegUnits[0]!.locator.paragraph_ref = ref('fulltext_paragraph', reRegSeed.paragraphId);
+    reRegUnits[0]!.locator.quote_hash = sha256Text(paraText);
+    const replacementReReg = evidenceMap();
+    replacementReReg.evidence_map.evidence_map_id = 'evidence_map_t141_v2';
+    replacementReReg.evidence_map.evidence_map_version = 'v2';
+    replacementReReg.evidence_units[0]!.evidence_unit_id = 'evidence_unit_t141_v2';
+    replacementReReg.evidence_units[0]!.evidence_map_id = 'evidence_map_t141_v2';
+    replacementReReg.evidence_units[0]!.evidence_map_version = 'v2';
+    await reRegHarness.evidenceMapRepository.createEvidenceMapWithRecords(replacementReReg);
+    const reRegRes = await reRegHarness.service.continue({ implementation_project_id: PROJECT_ID });
+    assert.equal(reRegRes.status, 'created');
+    assert.equal(reRegRes.semantic_stage, 'evidence_board_ready');
+
     // 3. Pinned unit whose underlying fulltext was later replaced MUST fail closed (R17-P1-1)
     const driftedHarness = await makeHarness('passed', {
       mapTransform: (orig) => {

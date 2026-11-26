@@ -50,6 +50,7 @@ import type { PaperImplementationRepository } from '../repositories/paper-implem
 import type { PaperImplementationRuntimeRepository } from '../repositories/paper-implementation-runtime.repository.js';
 import type { TopicSelectionEvidenceMapRepository } from '../repositories/topic-selection-evidence-map.repository.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
+import { selectAuthoritativeRawFulltextAssetFromList } from './literature-flow/literature-flow-artifact-runtime.js';
 import type { PaperImplementationMotiveEvidenceBoardService } from './paper-implementation-motive-evidence-board-service.js';
 import type { PaperImplementationRunCoordinatorService } from './paper-implementation-run-coordinator-service.js';
 import type { PaperImplementationTraceKernelService } from './paper-implementation-trace-kernel-service.js';
@@ -551,24 +552,15 @@ export class PaperImplementationEvidenceBoardHandoffService {
     if (fulltextStage?.status !== 'SUCCEEDED') {
       return false;
     }
-    const rawFulltextAssets = (await literatureRepo.listContentAssetsByLiteratureId(literatureId))
-      .filter((asset) => asset.assetKind === 'raw_fulltext');
-    if (rawFulltextAssets.length === 0) {
+    const allContentAssets = await literatureRepo.listContentAssetsByLiteratureId(literatureId);
+    // R20-P2-3: Use the shared authoritative raw-fulltext selector so a re-registered PDF with a
+    // monotonic registrationSeq is honored even when older historical assets remain unsequenced,
+    // while still failing closed on unverified multi-asset legacy records (LEGACY_SOURCE_ORDER_UNVERIFIED).
+    const selectedAsset = selectAuthoritativeRawFulltextAssetFromList(allContentAssets);
+    if (!selectedAsset.ok || !selectedAsset.asset.checksum) {
       return false;
     }
-    // Fail closed if any multi-asset literature has unverified legacy registrationSeq = null.
-    if (rawFulltextAssets.some((asset) => asset.registrationSeq == null || !/^\d+$/.test(asset.registrationSeq))) {
-      return false;
-    }
-    const authoritativeAsset = [...rawFulltextAssets].sort((left, right) => {
-      const lSeq = BigInt(left.registrationSeq!);
-      const rSeq = BigInt(right.registrationSeq!);
-      if (rSeq !== lSeq) return rSeq > lSeq ? 1 : -1;
-      return right.id.localeCompare(left.id);
-    })[0]!;
-    if (!authoritativeAsset.checksum) {
-      return false;
-    }
+    const authoritativeAsset = selectedAsset.asset;
 
     const preprocessedArtifact = await literatureRepo.findPipelineArtifact(
       literatureId,

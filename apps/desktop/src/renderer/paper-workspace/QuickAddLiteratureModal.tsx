@@ -124,6 +124,10 @@ export function QuickAddLiteratureModal({
   const [abstractText, setAbstractText] = useState('');
   const [rightsClass, setRightsClass] = useState<RightsClass>('OA');
   const [localPdfPath, setLocalPdfPath] = useState('');
+  // R20-P2-4: Bind pending PDF selection to the locator & title it was picked for (independently
+  // of autofill) so replacing a manually entered citation requires explicit PDF reconfirmation.
+  const [pdfBoundLocator, setPdfBoundLocator] = useState('');
+  const [pdfBoundTitle, setPdfBoundTitle] = useState('');
   const [includeInCurrentPaper, setIncludeInCurrentPaper] = useState(true);
   const [runBoundedPreprocess, setRunBoundedPreprocess] = useState(false); // Default UNCHECKED per D11
   const [submitting, setSubmitting] = useState(false);
@@ -290,15 +294,40 @@ export function QuickAddLiteratureModal({
     setAutofilledSourceKey((first.source_url ?? '').trim() || first.doi?.trim() || first.arxiv_id?.trim() || '__imported__');
     // R17-P2-4: Clear previously attached local PDF when loading a different citation from file.
     const hadPdf = Boolean(localPdfPath.trim());
-    if (hadPdf) setLocalPdfPath('');
+    if (hadPdf) clearLocalPdf();
     setFeedback(
       `已从本地 ${res.format?.toUpperCase() ?? ''} 文件载入首条题录，核对后即可入库。${hadPdf ? '（已清除先前选择的本地 PDF，请确认后重新挂载）' : ''}`,
     );
   };
 
+  const clearLocalPdf = () => {
+    setLocalPdfPath('');
+    setPdfBoundLocator('');
+    setPdfBoundTitle('');
+  };
+
+  const bindLocalPdf = (nextPath: string) => {
+    setLocalPdfPath(nextPath);
+    if (nextPath.trim()) {
+      setPdfBoundLocator(sourceUrl.trim());
+      setPdfBoundTitle(title.trim());
+    } else {
+      setPdfBoundLocator('');
+      setPdfBoundTitle('');
+    }
+  };
+
+  const pdfNeedsReconfirm =
+    mode === 'new_record'
+    && Boolean(localPdfPath.trim())
+    && (
+      (Boolean(pdfBoundLocator) && sourceUrl.trim() !== pdfBoundLocator)
+      || (Boolean(pdfBoundTitle) && title.trim() !== pdfBoundTitle)
+    );
+
   const handlePickPdf = async () => {
     const picked = await window.desktopApi?.selectLocalPdf?.({ title: '挂载本地全文 PDF' });
-    if (picked) setLocalPdfPath(picked);
+    if (picked) bindLocalPdf(picked);
   };
 
   const currentInferred = inferProviderAndIdentifiers(
@@ -312,25 +341,30 @@ export function QuickAddLiteratureModal({
 
   const handleSourceUrlChange = (nextValue: string) => {
     setSourceUrl(nextValue);
-    // R14-P2-5, R15-P2-7 & R17-P2-4: Clear derived hidden citation identity, autofilled metadata,
-    // AND any previously selected local PDF when switching to a different citation source so
-    // Paper A's PDF can never be registered under Paper B's citation without reconfirmation.
+    // R14-P2-5, R15-P2-7, R17-P2-4 & R20-P2-4: Clear derived hidden citation identity, autofilled
+    // metadata, AND any previously selected local PDF bound to a different locator (even for
+    // manually entered citations) so Paper A's PDF is never silently submitted for Paper B.
     setDoiText('');
     setArxivIdText('');
     setImportedProvider(undefined);
     setImportedExternalId(undefined);
+    const hadPdf = Boolean(localPdfPath.trim());
+    const boundLocatorChanged =
+      hadPdf && Boolean(pdfBoundLocator) && nextValue.trim() !== pdfBoundLocator;
     if (autofilledSourceKey !== null && nextValue.trim() !== autofilledSourceKey) {
-      const hadPdf = Boolean(localPdfPath.trim());
       setTitle('');
       setAuthorsText('');
       setYearText('');
       setAbstractText('');
       setImportedTags([]);
-      if (hadPdf) setLocalPdfPath('');
+      if (hadPdf) clearLocalPdf();
       setAutofilledSourceKey(null);
       setFeedback(
         hadPdf ? '来源链接/标识符已变更，已清除原题录与本地 PDF 附件，请确认后重新挂载。' : null,
       );
+    } else if (boundLocatorChanged) {
+      clearLocalPdf();
+      setFeedback('来源链接/标识符已变更，已清除原本地 PDF 附件，请确认后重新挂载。');
     }
   };
 
@@ -355,7 +389,7 @@ export function QuickAddLiteratureModal({
         setImportedTags([]);
         setAutofilledSourceKey(item.source_url.trim());
         const hadPdf = Boolean(localPdfPath.trim());
-        if (hadPdf) setLocalPdfPath('');
+        if (hadPdf) clearLocalPdf();
         setFeedback(
           `已自动解析 ${item.provider === 'arxiv' ? 'arXiv' : 'Crossref DOI'} 题录，可在下方核对或修改后入库。${hadPdf ? '（已清除先前选择的本地 PDF，请确认后重新挂载）' : ''}`,
         );
@@ -378,6 +412,10 @@ export function QuickAddLiteratureModal({
   const handleSubmit = async () => {
     if (!desktopWriteReady) {
       setError('当前处于浏览器只读预览模式，文献入库与 PDF 挂载仅在 Electron 桌面客户端中可用。');
+      return;
+    }
+    if (pdfNeedsReconfirm) {
+      setError('题录信息已变更，请先确认待挂载的本地 PDF 属于当前文献，或清除后重新选择 PDF。');
       return;
     }
     setError(null);
@@ -446,7 +484,7 @@ export function QuickAddLiteratureModal({
         await onCompleted();
         setSelectedLiteratureId('');
         setExistingSearch('');
-        setLocalPdfPath('');
+        clearLocalPdf();
         setRunBoundedPreprocess(false);
         if (skippedNotice) {
           setFeedback(skippedNotice);
@@ -648,7 +686,7 @@ export function QuickAddLiteratureModal({
       setImportedTags([]);
       setAutofilledSourceKey(null);
       setAbstractText('');
-      setLocalPdfPath('');
+      clearLocalPdf();
       setRunBoundedPreprocess(false);
       if (skippedNotice) {
         setFeedback(skippedNotice);
@@ -691,7 +729,7 @@ export function QuickAddLiteratureModal({
                 if (mode !== 'new_record') {
                   // R19-P2-5: Clear pending PDF selection when switching Quick Add mode so a PDF
                   // picked for an existing record cannot bleed into a new record submission.
-                  setLocalPdfPath('');
+                  clearLocalPdf();
                 }
                 setMode('new_record');
                 setError(null);
@@ -706,7 +744,7 @@ export function QuickAddLiteratureModal({
               className={`pw-seg-tab${mode === 'attach_existing' ? ' active' : ''}`}
               onClick={() => {
                 if (mode !== 'attach_existing') {
-                  setLocalPdfPath('');
+                  clearLocalPdf();
                 }
                 setMode('attach_existing');
                 setError(null);
@@ -834,7 +872,7 @@ export function QuickAddLiteratureModal({
                     // R19-P2-5: Clear any previously chosen PDF when switching target literature
                     // record so paper A's file cannot be submitted as paper B's authoritative PDF.
                     if (nextId !== selectedLiteratureId) {
-                      setLocalPdfPath('');
+                      clearLocalPdf();
                     }
                     setSelectedLiteratureId(nextId);
                     const matched = existingItems.find((item) => item.literature_id === nextId);
@@ -906,7 +944,7 @@ export function QuickAddLiteratureModal({
                 placeholder="本地 PDF 绝对路径"
                 disabled={!desktopWriteReady}
                 value={localPdfPath}
-                onChange={(e) => setLocalPdfPath(e.target.value)}
+                onChange={(e) => bindLocalPdf(e.target.value)}
               />
               {window.desktopApi?.selectLocalPdf && (
                 <button type="button" className="pw-btn" onClick={() => void handlePickPdf()}>
@@ -914,6 +952,34 @@ export function QuickAddLiteratureModal({
                 </button>
               )}
             </div>
+            {pdfNeedsReconfirm && (
+              <div className="pw-decision-callout">
+                <div>题录信息已相对选择 PDF 时发生变更，请确认该 PDF 属于当前文献，或清除后重选。</div>
+                <div className="pw-action-row">
+                  <button
+                    type="button"
+                    className="pw-btn"
+                    onClick={() => {
+                      setPdfBoundLocator(sourceUrl.trim());
+                      setPdfBoundTitle(title.trim());
+                      setError(null);
+                    }}
+                  >
+                    确认绑定到当前题录
+                  </button>
+                  <button
+                    type="button"
+                    className="pw-btn"
+                    onClick={() => {
+                      clearLocalPdf();
+                      setError(null);
+                    }}
+                  >
+                    清除已选 PDF
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <label className="pw-check-row">
@@ -952,7 +1018,7 @@ export function QuickAddLiteratureModal({
           <button
             type="button"
             className="pw-btn primary"
-            disabled={submitting || !desktopWriteReady}
+            disabled={submitting || !desktopWriteReady || pdfNeedsReconfirm}
             onClick={() => void handleSubmit()}
           >
             {submitting

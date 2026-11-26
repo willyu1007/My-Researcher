@@ -84,6 +84,7 @@ type StageRunLimiter = <T>(stage: LiteratureContentProcessingStageCode, run: () 
 
 export class LiteratureBackfillService {
   private readonly activeJobs = new Map<string, Promise<void>>();
+  private readonly jobBudgetChains = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly repository: LiteratureRepository,
@@ -95,6 +96,27 @@ export class LiteratureBackfillService {
     } = {},
     private readonly evidenceActivationService = new LiteratureEvidenceActivationService(repository),
   ) {}
+
+  /**
+   * R20-P2-2: Serialize per-job recovery budget checks and reservations across concurrent
+   * backfill workers so parallel items cannot race past provider_call_budget.
+   */
+  private withJobBudgetLock<T>(jobId: string, fn: () => Promise<T>): Promise<T> {
+    const prior = this.jobBudgetChains.get(jobId) ?? Promise.resolve();
+    const run = prior.then(fn);
+    const tracked = run
+      .then(
+        () => undefined,
+        () => undefined,
+      )
+      .finally(() => {
+        if (this.jobBudgetChains.get(jobId) === tracked) {
+          this.jobBudgetChains.delete(jobId);
+        }
+      });
+    this.jobBudgetChains.set(jobId, tracked);
+    return run;
+  }
 
   async resumeRunnableJobs(): Promise<void> {
     const jobs = await this.repository.listContentProcessingBatchJobs(100);
@@ -245,7 +267,8 @@ export class LiteratureBackfillService {
     if (job.status === 'RUNNING' || job.status === 'QUEUED' || job.status === 'CANCELING') {
       throw new AppError(409, 'INVALID_PAYLOAD', 'Cannot retry a job while it is running, queued, or canceling.');
     }
-    const retryableItems = (await this.repository.listContentProcessingBatchItemsByJobId(jobId))
+    const allItems = await this.repository.listContentProcessingBatchItemsByJobId(jobId);
+    const retryableItems = allItems
       .filter((item) =>
         item.retryable
         && (item.status === 'FAILED'
@@ -263,17 +286,15 @@ export class LiteratureBackfillService {
       failed: true,
     };
     const preferredKeyContentMethod = await this.resolvePreferredKeyContentMethod();
-    const now = new Date().toISOString();
+    const retryPlans: Array<{
+      item: LiteratureContentProcessingBatchItemRecord;
+      literatureMissing: boolean;
+      planned: PlannedBackfillItem | BackfillPlanSkip | null;
+    }> = [];
     for (const item of retryableItems) {
       const literature = await this.repository.findLiteratureById(item.literatureId);
       if (!literature) {
-        await this.repository.updateContentProcessingBatchItem(item.id, {
-          status: 'FAILED',
-          errorCode: 'LITERATURE_NOT_FOUND',
-          errorMessage: `Literature ${item.literatureId} not found.`,
-          retryable: false,
-          updatedAt: now,
-        });
+        retryPlans.push({ item, literatureMissing: true, planned: null });
         continue;
       }
       const stageStates = await this.repository.listPipelineStageStatesByLiteratureId(item.literatureId);
@@ -284,6 +305,71 @@ export class LiteratureBackfillService {
         retryStageFilters,
         preferredKeyContentMethod,
       );
+      retryPlans.push({ item, literatureMissing: false, planned });
+    }
+
+    // R20-P2-1: Revalidate the retry plan against provider_call_budget BEFORE mutating any item
+    // or resetting nextStageIndex, so a budget-blocked item cannot bypass the cap via retryFailed.
+    const providerBudget = this.normalizeOptions(
+      job.options as LiteratureContentProcessingBackfillOptions,
+    ).provider_call_budget;
+    if (providerBudget !== null) {
+      const retryableIds = new Set(retryableItems.map((item) => item.id));
+      let projectedTotalCalls = 0;
+      for (const item of allItems) {
+        if (retryableIds.has(item.id)) {
+          continue;
+        }
+        if (item.status === 'SKIPPED' || item.status === 'BLOCKED' || item.status === 'CANCELED') {
+          continue;
+        }
+        projectedTotalCalls += await this.estimateProviderCallsForStages(
+          item.literatureId,
+          item.requestedStages,
+          preferredKeyContentMethod,
+        );
+      }
+      for (const entry of retryPlans) {
+        const completedBeforeRetry = entry.item.attemptCount > 0
+          ? entry.item.requestedStages.slice(0, entry.item.nextStageIndex)
+          : [];
+        if (completedBeforeRetry.length > 0) {
+          projectedTotalCalls += await this.estimateProviderCallsForStages(
+            entry.item.literatureId,
+            completedBeforeRetry,
+            preferredKeyContentMethod,
+          );
+        }
+        if (entry.planned && !('skipped' in entry.planned) && !entry.planned.blocked) {
+          projectedTotalCalls += await this.estimateProviderCallsForStages(
+            entry.item.literatureId,
+            entry.planned.requested_stages,
+            preferredKeyContentMethod,
+          );
+        }
+      }
+      if (projectedTotalCalls > providerBudget) {
+        throw new AppError(
+          400,
+          'INVALID_PAYLOAD',
+          `Backfill retry provider call estimate ${projectedTotalCalls} exceeds budget ${providerBudget}.`,
+        );
+      }
+    }
+
+    const now = new Date().toISOString();
+    for (const entry of retryPlans) {
+      const { item, literatureMissing, planned } = entry;
+      if (literatureMissing || !planned) {
+        await this.repository.updateContentProcessingBatchItem(item.id, {
+          status: 'FAILED',
+          errorCode: 'LITERATURE_NOT_FOUND',
+          errorMessage: `Literature ${item.literatureId} not found.`,
+          retryable: false,
+          updatedAt: now,
+        });
+        continue;
+      }
       if ('skipped' in planned) {
         await this.repository.updateContentProcessingBatchItem(item.id, {
           status: 'SKIPPED',
@@ -322,6 +408,7 @@ export class LiteratureBackfillService {
     await this.refreshJobTotals(jobId);
     await this.repository.updateContentProcessingBatchJob(jobId, {
       status: 'QUEUED',
+      pausedAt: null,
       errorCode: null,
       errorMessage: null,
       finishedAt: null,
@@ -767,11 +854,9 @@ export class LiteratureBackfillService {
       updatedAt: startedAt,
     });
 
-    // R18-P2-1 & R19-P2-1: When resuming a saved backfill job whose cursor is already past a
-    // prerequisite invalidated by an upgrade (e.g. LEGACY_ABSTRACT_FINGERPRINT_UNVERIFIED /
-    // LEGACY_LINEAGE_UNVERIFIED), replan from the first unusable prerequisite ONLY when permitted
-    // by the job's stage_filters, deep-stage rights, and provider_call_budget. Otherwise block /
-    // pause cleanly instead of silently expanding unbudgeted or filter-excluded provider stages.
+    // R18-P2-1, R19-P2-1 & R20-P2-2: When resuming a saved backfill job whose cursor is already
+    // past a prerequisite invalidated by an upgrade, serialize the check + provider-call budget
+    // reservation per job so parallel workers cannot race past provider_call_budget.
     if (
       currentItem.requestedStages.length > 0
       && currentItem.nextStageIndex < currentItem.requestedStages.length
@@ -786,123 +871,154 @@ export class LiteratureBackfillService {
         const prereqIdx = STAGE_ORDER.indexOf(firstInvalidPrereq);
         const targetIdx = STAGE_ORDER.indexOf(targetStage);
         if (prereqIdx >= 0 && targetIdx >= prereqIdx) {
-          const jobStageFilters = this.normalizeStageFilters(this.readWorkset(job.workset).stage_filters);
-          const stageStates = await this.repository.listPipelineStageStatesByLiteratureId(
-            currentItem.literatureId,
-          );
-          const prereqStatus =
-            stageStates.find((stage) => stage.stageCode === firstInvalidPrereq)?.status ?? 'NOT_STARTED';
-          if (!this.isStageStatusAllowedByFilters(prereqStatus, jobStageFilters)) {
-            const blockedAt = new Date().toISOString();
-            await this.repository.updateContentProcessingBatchItem(currentItem.id, {
-              status: 'BLOCKED',
-              errorCode: 'PREREQUISITE_NOT_READY',
-              errorMessage: `Prerequisite stage ${firstInvalidPrereq} (${prereqStatus}) is unusable and excluded by stage_filters.`,
-              blockerCode: 'PREREQUISITE_NOT_READY',
-              retryable: true,
-              checkpoint: {
-                ...currentItem.checkpoint,
-                blocked_prerequisite: firstInvalidPrereq,
-              },
-              finishedAt: blockedAt,
-              updatedAt: blockedAt,
-            });
-            return;
-          }
+          const replanOutcome = await this.withJobBudgetLock(job.id, async (): Promise<
+            | { action: 'return' }
+            | { action: 'continue'; updatedItem: LiteratureContentProcessingBatchItemRecord }
+          > => {
+            const latestJob = await this.requireJob(job.id);
+            if (latestJob.status === 'PAUSED') {
+              await this.repository.updateContentProcessingBatchItem(currentItem.id, {
+                status: 'QUEUED',
+                updatedAt: new Date().toISOString(),
+              });
+              return { action: 'return' };
+            }
+            if (latestJob.status === 'CANCELING' || latestJob.status === 'CANCELED') {
+              const canceledAt = new Date().toISOString();
+              await this.repository.updateContentProcessingBatchItem(currentItem.id, {
+                status: 'CANCELED',
+                errorCode: 'BATCH_JOB_CANCELED',
+                errorMessage: 'Batch job was canceled.',
+                retryable: false,
+                finishedAt: canceledAt,
+                updatedAt: canceledAt,
+              });
+              return { action: 'return' };
+            }
 
-          const replannedStages = STAGE_ORDER.slice(prereqIdx, targetIdx + 1);
-          const remainingBefore = currentItem.requestedStages.slice(currentItem.nextStageIndex);
-          const newlyAddedStages = replannedStages.filter((stage) => !remainingBefore.includes(stage));
-          const normalizedOptions = this.normalizeOptions(
-            job.options as LiteratureContentProcessingBackfillOptions,
-          );
-          const providerBudget = normalizedOptions.provider_call_budget;
-          const preferredKeyContentMethod = await this.resolvePreferredKeyContentMethod();
-          const addedProviderCalls = await this.estimateProviderCallsForStages(
-            currentItem.literatureId,
-            newlyAddedStages,
-            preferredKeyContentMethod,
-          );
-          if (providerBudget !== null && addedProviderCalls > 0) {
-            const estimateCallsObj =
-              job.dryRunEstimate
-              && typeof job.dryRunEstimate === 'object'
-              && !Array.isArray(job.dryRunEstimate)
-              && job.dryRunEstimate.estimated_provider_calls
-              && typeof job.dryRunEstimate.estimated_provider_calls === 'object'
-              && !Array.isArray(job.dryRunEstimate.estimated_provider_calls)
-                ? (job.dryRunEstimate.estimated_provider_calls as Record<string, unknown>)
-                : null;
-            const baselineEstimatedCalls = estimateCallsObj
-              ? this.readNumber(estimateCallsObj.extraction_calls)
-                + this.readNumber(estimateCallsObj.embedding_calls)
-              : 0;
-            const allJobItems = await this.repository.listContentProcessingBatchItemsByJobId(job.id);
-            const previouslyAddedCalls = allJobItems.reduce(
-              (sum, row) => sum + this.readNumber(row.checkpoint?.replan_added_provider_calls),
-              0,
+            const jobStageFilters = this.normalizeStageFilters(this.readWorkset(latestJob.workset).stage_filters);
+            const stageStates = await this.repository.listPipelineStageStatesByLiteratureId(
+              currentItem.literatureId,
             );
-            const projectedTotalCalls = baselineEstimatedCalls + previouslyAddedCalls + addedProviderCalls;
-            if (projectedTotalCalls > providerBudget) {
-              const pausedAt = new Date().toISOString();
+            const prereqStatus =
+              stageStates.find((stage) => stage.stageCode === firstInvalidPrereq)?.status ?? 'NOT_STARTED';
+            if (!this.isStageStatusAllowedByFilters(prereqStatus, jobStageFilters)) {
+              const blockedAt = new Date().toISOString();
               await this.repository.updateContentProcessingBatchItem(currentItem.id, {
                 status: 'BLOCKED',
-                errorCode: 'PROVIDER_CALL_BUDGET_EXCEEDED',
-                errorMessage: `Prerequisite recovery from ${firstInvalidPrereq} requires ${addedProviderCalls} additional provider call(s), exceeding provider_call_budget (${providerBudget}).`,
-                blockerCode: 'PROVIDER_CALL_BUDGET_EXCEEDED',
+                errorCode: 'PREREQUISITE_NOT_READY',
+                errorMessage: `Prerequisite stage ${firstInvalidPrereq} (${prereqStatus}) is unusable and excluded by stage_filters.`,
+                blockerCode: 'PREREQUISITE_NOT_READY',
                 retryable: true,
                 checkpoint: {
                   ...currentItem.checkpoint,
-                  replan_requires_budget_approval: true,
-                  replan_candidate_prerequisite: firstInvalidPrereq,
-                  replan_required_additional_provider_calls: addedProviderCalls,
+                  blocked_prerequisite: firstInvalidPrereq,
                 },
-                finishedAt: pausedAt,
-                updatedAt: pausedAt,
+                finishedAt: blockedAt,
+                updatedAt: blockedAt,
               });
-              await this.repository.updateContentProcessingBatchJob(job.id, {
-                status: 'PAUSED',
-                pausedAt,
-                errorCode: 'PROVIDER_CALL_BUDGET_EXCEEDED',
-                errorMessage: `Prerequisite recovery requires additional provider calls exceeding provider_call_budget (${providerBudget}); explicit approval is required.`,
-                updatedAt: pausedAt,
-              });
-              return;
+              return { action: 'return' };
             }
-          }
 
-          if (newlyAddedStages.some((stage) => DEEP_STAGES.has(stage))) {
-            const literature = await this.repository.findLiteratureById(currentItem.literatureId);
-            if (literature) {
-              const rightsGate = this.checkDeepStageRights(literature.rightsClass);
-              if (!rightsGate.ok) {
-                const blockedAt = new Date().toISOString();
+            const replannedStages = STAGE_ORDER.slice(prereqIdx, targetIdx + 1);
+            const remainingBefore = currentItem.requestedStages.slice(currentItem.nextStageIndex);
+            const newlyAddedStages = replannedStages.filter((stage) => !remainingBefore.includes(stage));
+            const normalizedOptions = this.normalizeOptions(
+              latestJob.options as LiteratureContentProcessingBackfillOptions,
+            );
+            const providerBudget = normalizedOptions.provider_call_budget;
+            const preferredKeyContentMethod = await this.resolvePreferredKeyContentMethod();
+            const addedProviderCalls = await this.estimateProviderCallsForStages(
+              currentItem.literatureId,
+              newlyAddedStages,
+              preferredKeyContentMethod,
+            );
+            if (providerBudget !== null && addedProviderCalls > 0) {
+              const estimateCallsObj =
+                latestJob.dryRunEstimate
+                && typeof latestJob.dryRunEstimate === 'object'
+                && !Array.isArray(latestJob.dryRunEstimate)
+                && latestJob.dryRunEstimate.estimated_provider_calls
+                && typeof latestJob.dryRunEstimate.estimated_provider_calls === 'object'
+                && !Array.isArray(latestJob.dryRunEstimate.estimated_provider_calls)
+                  ? (latestJob.dryRunEstimate.estimated_provider_calls as Record<string, unknown>)
+                  : null;
+              const baselineEstimatedCalls = estimateCallsObj
+                ? this.readNumber(estimateCallsObj.extraction_calls)
+                  + this.readNumber(estimateCallsObj.embedding_calls)
+                : 0;
+              const allJobItems = await this.repository.listContentProcessingBatchItemsByJobId(latestJob.id);
+              const previouslyAddedCalls = allJobItems.reduce(
+                (sum, row) => sum + this.readNumber(row.checkpoint?.replan_added_provider_calls),
+                0,
+              );
+              const projectedTotalCalls = baselineEstimatedCalls + previouslyAddedCalls + addedProviderCalls;
+              if (projectedTotalCalls > providerBudget) {
+                const pausedAt = new Date().toISOString();
                 await this.repository.updateContentProcessingBatchItem(currentItem.id, {
                   status: 'BLOCKED',
-                  errorCode: rightsGate.reasonCode,
-                  errorMessage: 'Prerequisite recovery is blocked by current literature rights class.',
-                  blockerCode: rightsGate.reasonCode,
-                  retryable: false,
-                  finishedAt: blockedAt,
-                  updatedAt: blockedAt,
+                  errorCode: 'PROVIDER_CALL_BUDGET_EXCEEDED',
+                  errorMessage: `Prerequisite recovery from ${firstInvalidPrereq} requires ${addedProviderCalls} additional provider call(s), exceeding provider_call_budget (${providerBudget}).`,
+                  blockerCode: 'PROVIDER_CALL_BUDGET_EXCEEDED',
+                  retryable: true,
+                  checkpoint: {
+                    ...currentItem.checkpoint,
+                    replan_requires_budget_approval: true,
+                    replan_candidate_prerequisite: firstInvalidPrereq,
+                    replan_required_additional_provider_calls: addedProviderCalls,
+                  },
+                  finishedAt: pausedAt,
+                  updatedAt: pausedAt,
                 });
-                return;
+                await this.repository.updateContentProcessingBatchJob(latestJob.id, {
+                  status: 'PAUSED',
+                  pausedAt,
+                  errorCode: 'PROVIDER_CALL_BUDGET_EXCEEDED',
+                  errorMessage: `Prerequisite recovery requires additional provider calls exceeding provider_call_budget (${providerBudget}); explicit approval is required.`,
+                  updatedAt: pausedAt,
+                });
+                return { action: 'return' };
               }
             }
-          }
 
-          currentItem = await this.repository.updateContentProcessingBatchItem(currentItem.id, {
-            requestedStages: replannedStages,
-            nextStageIndex: 0,
-            checkpoint: {
-              ...currentItem.checkpoint,
-              replanned_from_prerequisite: firstInvalidPrereq,
-              replan_added_provider_calls:
-                this.readNumber(currentItem.checkpoint?.replan_added_provider_calls)
-                + addedProviderCalls,
-            },
-            updatedAt: new Date().toISOString(),
+            if (newlyAddedStages.some((stage) => DEEP_STAGES.has(stage))) {
+              const literature = await this.repository.findLiteratureById(currentItem.literatureId);
+              if (literature) {
+                const rightsGate = this.checkDeepStageRights(literature.rightsClass);
+                if (!rightsGate.ok) {
+                  const blockedAt = new Date().toISOString();
+                  await this.repository.updateContentProcessingBatchItem(currentItem.id, {
+                    status: 'BLOCKED',
+                    errorCode: rightsGate.reasonCode,
+                    errorMessage: 'Prerequisite recovery is blocked by current literature rights class.',
+                    blockerCode: rightsGate.reasonCode,
+                    retryable: false,
+                    finishedAt: blockedAt,
+                    updatedAt: blockedAt,
+                  });
+                  return { action: 'return' };
+                }
+              }
+            }
+
+            const updatedItem = await this.repository.updateContentProcessingBatchItem(currentItem.id, {
+              requestedStages: replannedStages,
+              nextStageIndex: 0,
+              checkpoint: {
+                ...currentItem.checkpoint,
+                replanned_from_prerequisite: firstInvalidPrereq,
+                replan_added_provider_calls:
+                  this.readNumber(currentItem.checkpoint?.replan_added_provider_calls)
+                  + addedProviderCalls,
+              },
+              updatedAt: new Date().toISOString(),
+            });
+            return { action: 'continue', updatedItem };
           });
+          if (replanOutcome.action === 'return') {
+            return;
+          }
+          currentItem = replanOutcome.updatedItem;
         }
       }
     }

@@ -79,7 +79,10 @@ export class InMemoryTopicSelectionEvidenceMapRepository implements TopicSelecti
     const successor = publication.successor_records.evidence_map;
     const revision = predecessor?.lineage_revision ?? 0;
     const valid = predecessor
-      && predecessor.freshness_status !== 'superseded'
+      // R20-P1-2: Require the predecessor to still be ready + current + unretired.
+      && predecessor.status === 'ready'
+      && predecessor.freshness_status === 'current'
+      && !predecessor.retired_by_evidence_map_id
       && !predecessor.successor_evidence_map_ref
       && revision === publication.expected_lineage_revision
       && successor.title_card_id === predecessor.title_card_id

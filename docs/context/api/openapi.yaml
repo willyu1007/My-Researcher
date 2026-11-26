@@ -8414,11 +8414,27 @@ paths:
                   type: string
                   enum: [stop_at_human_gates, confirm_each_step, discuss_only, auto_safe]
       responses:
-        '202':
-          description: Accepted operator turn
+        '201':
+          description: Completed operator turn result
           content:
             application/json:
-              schema: {type: object, additionalProperties: true}
+              schema:
+                type: object
+                additionalProperties: true
+                required: [run, user_message_id, assistant_message_id, pending_proposal_id, clamped_autonomy_mode]
+                properties:
+                  run:
+                    type: object
+                    additionalProperties: true
+                  user_message_id:
+                    type: string
+                  assistant_message_id:
+                    type: [string, 'null']
+                  pending_proposal_id:
+                    type: [string, 'null']
+                  clamped_autonomy_mode:
+                    type: string
+                    enum: [stop_at_human_gates, confirm_each_step, discuss_only, auto_safe]
         '400':
           $ref: '#/components/responses/BadRequest'
         '403':

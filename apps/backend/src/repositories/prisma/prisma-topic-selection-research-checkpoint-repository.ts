@@ -286,7 +286,12 @@ implements TopicSelectionResearchCheckpointRepository {
           },
         });
         return toCheckpoint(row);
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      }, {
+        // R20-P1-1: Use ReadCommitted with acquireCheckpointObjectionLock so each post-lock
+        // query takes a fresh MVCC snapshot after any concurrent EvidenceMap retirement commits
+        // instead of reading a stale pre-lock Serializable snapshot.
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+      });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) {
         if (hasExpectedCas) {
@@ -417,7 +422,11 @@ implements TopicSelectionResearchCheckpointRepository {
           },
         });
         return toDecision(row);
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      }, {
+        // R20-P1-1: Use ReadCommitted with acquireCheckpointObjectionLock so the post-lock
+        // EvidenceMap check reads a fresh MVCC snapshot seeing any concurrent map retirement.
+        isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+      });
     } catch (error) {
       if (error instanceof TopicSelectionResearchCheckpointCurrentConflictError) throw error;
       if (error instanceof Prisma.PrismaClientKnownRequestError && ['P2002', 'P2034'].includes(error.code)) {

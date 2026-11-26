@@ -172,8 +172,14 @@ export class PaperWorkspaceProjectionService {
     const bridgeIds = new Set<string>();
     if (workspace.accepted_bridge_id) {
       bridgeIds.add(workspace.accepted_bridge_id);
-    }
-    if (workspace.title_card_id && this.deps.v1cBridgeRepo) {
+    } else if (
+      // R20-P2-5: Only fan out across all bridges on the TitleCard for an unbound topic-card
+      // workspace; a workspace already bound to its own bridge or implementation project must
+      // check ONLY its own bridge/project so sibling promoted workspaces do not block each other.
+      !workspace.implementation_project_id
+      && workspace.title_card_id
+      && this.deps.v1cBridgeRepo
+    ) {
       try {
         const bridges = await this.deps.v1cBridgeRepo.listBridgesByTitleCardId(
           workspace.title_card_id,
