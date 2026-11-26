@@ -95,7 +95,11 @@ function isHttpUrl(value: string): boolean {
   return /^https?:\/\/.+/i.test(value.trim());
 }
 
-function normalizeImportItem(raw: Record<string, unknown>, fallbackExternalId: string): ManualImportPayload | null {
+function normalizeImportItem(
+  raw: Record<string, unknown>,
+  fallbackExternalId: string,
+  options?: { preferCanonicalIdentifierOverExternalId?: boolean },
+): ManualImportPayload | null {
   const title = toText(raw.title);
   if (!title) {
     return null;
@@ -135,9 +139,14 @@ function normalizeImportItem(raw: Record<string, unknown>, fallbackExternalId: s
     return parseTagTokens(toText(raw.tags) ?? toText(raw.keywords) ?? '');
   })();
 
+  const rawExternalId = toText(raw.external_id);
+  const resolvedExternalId = options?.preferCanonicalIdentifierOverExternalId
+    ? (doi ?? arxivId ?? (rawExternalId ? `manual-bib-${rawExternalId}` : fallbackExternalId))
+    : (rawExternalId ?? doi ?? arxivId ?? fallbackExternalId);
+
   return {
     provider: 'manual',
-    external_id: toText(raw.external_id) ?? doi ?? arxivId ?? fallbackExternalId,
+    external_id: resolvedExternalId,
     title,
     abstract: abstractText,
     authors,
@@ -237,6 +246,25 @@ function toDraftRow(item: ManualImportPayload, index: number): ManualDraftRow {
 
 export function convertImportItemsToDraftRows(items: ManualImportPayload[]): ManualDraftRow[] {
   return items.map((item, index) => toDraftRow(item, index));
+}
+
+export function convertParsedImportItemsToDraftRows(
+  items: unknown[],
+  format?: 'bibtex' | 'ris' | 'json' | 'csv',
+): ManualDraftRow[] {
+  const isBibtex = format === 'bibtex';
+  const normalized = items
+    .map((item) => asRecord(item))
+    .filter((item): item is Record<string, unknown> => item !== null)
+    .map((item, index) =>
+      normalizeImportItem(
+        item,
+        isBibtex ? `manual-bib-${index + 1}` : `manual-json-${index + 1}`,
+        { preferCanonicalIdentifierOverExternalId: isBibtex },
+      ),
+    )
+    .filter((item): item is ManualImportPayload => item !== null);
+  return convertImportItemsToDraftRows(normalized);
 }
 
 export function parseManualUploadToDraftRows(fileName: string, text: string): ManualDraftRow[] {

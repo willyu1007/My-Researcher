@@ -596,6 +596,10 @@
   padding-right: 144px;
 }
 
+.pw-shell[data-platform="darwin"] .pw-sidebar.collapsed + .pw-main .pw-topbar {
+  padding-left: 78px;
+}
+
 .pw-topbar-left,
 .pw-topbar-right {
   display: flex;

@@ -80,6 +80,22 @@ export interface PaperWorkspaceShellProps {
   onSwitchToLegacyShell: (initialTab?: 'literature' | 'experiment_foundation') => void;
 }
 
+// R41-P2-5: Strictness ordering used to clamp retried uncertain drafts so retries never escalate
+// above the original turn's autonomy mode while still honoring any stricter current mode/limit.
+const AUTONOMY_MODE_PERMISSIVENESS: Record<PaperWorkspaceAutonomyMode, number> = {
+  discuss_only: 0,
+  confirm_each_step: 1,
+  stop_at_human_gates: 2,
+  auto_safe: 3,
+};
+
+function stricterAutonomyMode(
+  a: PaperWorkspaceAutonomyMode,
+  b: PaperWorkspaceAutonomyMode,
+): PaperWorkspaceAutonomyMode {
+  return AUTONOMY_MODE_PERMISSIVENESS[a] <= AUTONOMY_MODE_PERMISSIVENESS[b] ? a : b;
+}
+
 export function PaperWorkspaceShell({
   platform,
   themeMode,
@@ -115,6 +131,8 @@ export function PaperWorkspaceShell({
         clientSubmissionId: string;
         text: string;
         priorMessageCount: number;
+        autonomyMode: PaperWorkspaceAutonomyMode;
+        provider: PaperWorkspaceProvider;
         status: 'unknown' | 'confirmed_undelivered';
       }>
     >
@@ -783,8 +801,16 @@ export function PaperWorkspaceShell({
     }
   }, [snapshot?.messages.length, liveUserMessages.length, liveTraceSteps.length, streamingText]);
 
-  const handleSendTurn = async (overrideText?: string, explicitSubmissionId?: string) => {
+  const handleSendTurn = async (
+    overrideText?: string,
+    retryOptions?: {
+      clientSubmissionId?: string;
+      autonomyMode?: PaperWorkspaceAutonomyMode;
+      provider?: PaperWorkspaceProvider;
+    },
+  ) => {
     const isOverride = typeof overrideText === 'string';
+    const isRetrySubmission = Boolean(retryOptions?.clientSubmissionId?.trim());
     const text = (isOverride ? overrideText : composerText).trim();
     const targetWsId = selectedWorkspaceId;
     const targetThId = selectedThreadId;
@@ -806,14 +832,40 @@ export function PaperWorkspaceShell({
     ) {
       return;
     }
-    const explicitMode = pendingAutonomyModeRef.current[submittedDraftKey]?.mode ?? autonomyMode;
-    const explicitProvider = pendingProviderRef.current[submittedDraftKey]?.provider ?? provider;
-    const effectiveMode: PaperWorkspaceAutonomyMode = desktopWriteReady
-      ? explicitMode
+    const currentExplicitMode =
+      pendingAutonomyModeRef.current[submittedDraftKey]?.mode ?? autonomyMode;
+    const currentAllowedMode: PaperWorkspaceAutonomyMode = desktopWriteReady
+      ? currentExplicitMode
       : 'discuss_only';
+    // R41-P2-5: Preserve the original turn's autonomy mode on retries while still clamping to any
+    // stricter current mode (e.g., user switched to discuss_only or dropped to read-only preview).
+    const originAutonomyMode: PaperWorkspaceAutonomyMode =
+      retryOptions?.autonomyMode ?? currentAllowedMode;
+    const effectiveMode: PaperWorkspaceAutonomyMode = retryOptions?.autonomyMode
+      ? stricterAutonomyMode(retryOptions.autonomyMode, currentAllowedMode)
+      : currentAllowedMode;
+    const explicitProvider: PaperWorkspaceProvider =
+      retryOptions?.provider
+      ?? pendingProviderRef.current[submittedDraftKey]?.provider
+      ?? provider;
     const clientSubmissionId =
-      explicitSubmissionId?.trim()
+      retryOptions?.clientSubmissionId?.trim()
       || `sub_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+    const removeRecoveryEntryBySubmissionId = (draftKey: string, submissionId: string) => {
+      setDeliveryUnknownDrafts((prev) => {
+        const list = prev[draftKey];
+        if (!list || list.length === 0) return prev;
+        const remaining = list.filter((item) => item.clientSubmissionId !== submissionId);
+        if (remaining.length === list.length) return prev;
+        const next = { ...prev };
+        if (remaining.length === 0) {
+          delete next[draftKey];
+        } else {
+          next[draftKey] = remaining;
+        }
+        return next;
+      });
+    };
     activeSubmissionByThreadRef.current[submittedDraftKey] = clientSubmissionId;
     const priorMessageCount = snapshot.messages.length;
     setSendingByThread((prev) => ({ ...prev, [submittedDraftKey]: true }));
@@ -829,6 +881,8 @@ export function PaperWorkspaceShell({
         autonomy_mode: effectiveMode,
         client_submission_id: clientSubmissionId,
       });
+      // R41-P2-6: Remove the uncertain recovery entry only after delivery is confirmed.
+      removeRecoveryEntryBySubmissionId(submittedDraftKey, clientSubmissionId);
       if (
         selectedWorkspaceIdRef.current === targetWsId
         && selectedThreadIdRef.current === targetThId
@@ -837,36 +891,36 @@ export function PaperWorkspaceShell({
       }
       await refreshWorkspaceList();
     } catch (err) {
-      // R9-P2-6, R10-P2-2, R12-P2-6 & R40-P2-1: Reconcile uncertain sends strictly by
-      // client_submission_id. Only explicit 4xx server rejections prove non-delivery; transport
-      // drops keep delivery 'unknown' with the original clientSubmissionId so retries are idempotent.
+      // R9-P2-6, R10-P2-2, R12-P2-6, R40-P2-1 & R41-P2-4: Always reconcile rejected/errored sends
+      // (including 4xx such as Stop arriving right after user_message_committed -> 409) against
+      // the authoritative thread snapshot by client_submission_id BEFORE restoring any draft.
       const errorStatus =
         err instanceof GovernanceApiError
           ? err.status
           : (typeof (err as { status?: unknown })?.status === 'number'
             ? (err as { status: number }).status
             : null);
-      let deliveryState: 'committed' | 'not_committed' | 'unknown' =
-        errorStatus !== null && errorStatus >= 400 && errorStatus < 500
-          ? 'not_committed'
-          : 'unknown';
-      if (deliveryState === 'unknown') {
-        try {
-          const latestSnap = await paperWorkspaceApi.getThreadSnapshot(targetWsId, targetThId);
-          const committedById = latestSnap.messages.some(
-            (msg) =>
-              msg.role === 'user'
-              && msg.bound_action_ref?.client_submission_id === clientSubmissionId,
-          );
-          if (committedById) {
-            deliveryState = 'committed';
-          }
-        } catch {
-          deliveryState = 'unknown';
+      const isExplicit4xx = errorStatus !== null && errorStatus >= 400 && errorStatus < 500;
+      let deliveryState: 'committed' | 'not_committed' | 'unknown' = 'unknown';
+      try {
+        const latestSnap = await paperWorkspaceApi.getThreadSnapshot(targetWsId, targetThId);
+        const committedById = latestSnap.messages.some(
+          (msg) =>
+            msg.role === 'user'
+            && msg.bound_action_ref?.client_submission_id === clientSubmissionId,
+        );
+        if (committedById) {
+          deliveryState = 'committed';
+        } else if (isExplicit4xx) {
+          deliveryState = 'not_committed';
         }
+      } catch {
+        deliveryState = 'unknown';
       }
-      if (deliveryState === 'not_committed') {
-        if (!composerDraftsRef.current[submittedDraftKey]?.trim()) {
+      if (deliveryState === 'committed') {
+        removeRecoveryEntryBySubmissionId(submittedDraftKey, clientSubmissionId);
+      } else if (deliveryState === 'not_committed') {
+        if (!isRetrySubmission && !composerDraftsRef.current[submittedDraftKey]?.trim()) {
           setComposerDrafts((prev) =>
             prev[submittedDraftKey]?.trim() ? prev : { ...prev, [submittedDraftKey]: text },
           );
@@ -875,18 +929,22 @@ export function PaperWorkspaceShell({
           setDeliveryUnknownDrafts((prev) => ({
             ...prev,
             [submittedDraftKey]: [
-              ...(prev[submittedDraftKey] ?? []),
+              ...(prev[submittedDraftKey] ?? []).filter(
+                (item) => item.clientSubmissionId !== clientSubmissionId,
+              ),
               {
                 id: entryId,
                 clientSubmissionId,
                 text,
                 priorMessageCount,
+                autonomyMode: originAutonomyMode,
+                provider: explicitProvider,
                 status: 'confirmed_undelivered',
               },
             ],
           }));
         }
-      } else if (deliveryState === 'unknown') {
+      } else {
         const entryId = `draft_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
         setDeliveryUnknownDrafts((prev) => ({
           ...prev,
@@ -899,6 +957,8 @@ export function PaperWorkspaceShell({
               clientSubmissionId,
               text,
               priorMessageCount,
+              autonomyMode: originAutonomyMode,
+              provider: explicitProvider,
               status: 'unknown',
             },
           ],
@@ -1474,13 +1534,17 @@ export function PaperWorkspaceShell({
                             <button
                               type="button"
                               className="pw-btn primary"
-                              disabled={isRunning}
+                              disabled={
+                                isRunning
+                                || !snapshotMatchesSelection
+                                || !preservedEntry.text.trim()
+                              }
                               onClick={() => {
-                                removePreservedEntry();
-                                void handleSendTurn(
-                                  preservedEntry.text,
-                                  preservedEntry.clientSubmissionId,
-                                );
+                                void handleSendTurn(preservedEntry.text, {
+                                  clientSubmissionId: preservedEntry.clientSubmissionId,
+                                  autonomyMode: preservedEntry.autonomyMode,
+                                  provider: preservedEntry.provider,
+                                });
                               }}
                             >
                               按原提交幂等重试

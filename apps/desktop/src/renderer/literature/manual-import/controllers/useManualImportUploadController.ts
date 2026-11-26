@@ -18,6 +18,7 @@ import {
   toText,
 } from '../../shared/normalizers';
 import {
+  convertParsedImportItemsToDraftRows,
   parseManualUploadToDraftRows,
   validateManualDraftRows,
 } from '../../manual-import-utils';
@@ -107,7 +108,7 @@ export function useManualImportUploadController(input: ManualImportControllerInp
         status: 'parsed' | 'empty' | 'failed';
         rowCount: number;
       }> = [];
-      const mergedRows: ReturnType<typeof parseManualUploadToDraftRows> = [];
+      const mergedRows: ReturnType<typeof convertParsedImportItemsToDraftRows> = [];
       const parsedFileNames: string[] = [];
       const errors: string[] = [];
       let allCanceled = true;
@@ -151,11 +152,11 @@ export function useManualImportUploadController(input: ManualImportControllerInp
           continue;
         }
 
-        // Convert backend N7-guarded parsed items into draft rows without ever reading local files in renderer
-        const rows = parseManualUploadToDraftRows(
-          fileName.endsWith('.json') ? fileName : `${fileName}.json`,
-          JSON.stringify(items),
-        );
+        // R41-P2-2: Convert backend N7-guarded parsed items directly while preserving format
+        // semantics (for BibTeX, prefer canonical DOI / arXiv ID ahead of file-local citation keys).
+        const resolvedFormat =
+          result.format ?? (format === 'bibtex' ? 'bibtex' : format === 'csv' ? 'csv' : format === 'json' ? 'json' : undefined);
+        const rows = convertParsedImportItemsToDraftRows(items, resolvedFormat);
         newBadges.push({
           id: badgeId,
           fileName,

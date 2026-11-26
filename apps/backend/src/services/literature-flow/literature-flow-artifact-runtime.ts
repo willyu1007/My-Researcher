@@ -1251,9 +1251,15 @@ export class LiteratureFlowArtifactRuntime {
       }
     }
 
-    // R19-P2-3: Include processedSourceGen in existing-version lookup so reattaching unchanged
-    // full text (new registrationSeq, identical chunk/vector checksums) creates a fresh version
-    // bound to the new registration generation instead of colliding with the older version.
+    const sourceArtifacts = this.readRecord(input.chunkArtifact.payload.source_artifacts) ?? {};
+    const keyContentArtifactId = this.readString(sourceArtifacts.key_content_artifact_id);
+    const keyContentChecksum = this.readString(sourceArtifacts.key_content_checksum);
+
+    // R19-P2-3 & R41-P3-1: Include BOTH processedSourceGen AND dossier revision
+    // (key_content_artifact_id / key_content_checksum) in existing-version lookup so reattaching
+    // unchanged full text OR editing dossier notes (changing dossier checksum without changing
+    // chunk vectors) creates a fresh version carrying the updated lineageJson while still reusing
+    // the unchanged vectors from EMBEDDINGS.
     const existingMatchingVersion = await this.findExistingEmbeddingVersionForArtifacts({
       literatureId: input.literatureId,
       provider,
@@ -1263,11 +1269,10 @@ export class LiteratureFlowArtifactRuntime {
       chunkArtifactChecksum: input.chunkArtifact.checksum,
       embeddingArtifactChecksum: input.embeddedArtifact.checksum,
       processedSourceGen,
+      keyContentArtifactId,
+      keyContentChecksum,
     });
 
-    const sourceArtifacts = this.readRecord(input.chunkArtifact.payload.source_artifacts) ?? {};
-    const keyContentArtifactId = this.readString(sourceArtifacts.key_content_artifact_id);
-    const keyContentChecksum = this.readString(sourceArtifacts.key_content_checksum);
     const lineageJson: Record<string, unknown> = {
       lineage_verified: true,
       source_asset_id: processedSourceGen?.assetId ?? null,
@@ -1388,6 +1393,25 @@ export class LiteratureFlowArtifactRuntime {
     );
   }
 
+  matchesKeyContentLineage(
+    lineageJson: Record<string, unknown> | null | undefined,
+    expected: {
+      keyContentArtifactId: string | null;
+      keyContentChecksum: string | null;
+    },
+  ): boolean {
+    const lineage = this.readRecord(lineageJson);
+    if (!lineage) {
+      return false;
+    }
+    const lineageArtifactId = this.readString(lineage.key_content_artifact_id);
+    const lineageChecksum = this.readString(lineage.key_content_checksum);
+    return (
+      lineageArtifactId === expected.keyContentArtifactId
+      && lineageChecksum === expected.keyContentChecksum
+    );
+  }
+
   private async findExistingEmbeddingVersionForArtifacts(input: {
     literatureId: string;
     provider: string;
@@ -1401,6 +1425,8 @@ export class LiteratureFlowArtifactRuntime {
       registrationSeq: string | null;
       checksum: string;
     } | null;
+    keyContentArtifactId: string | null;
+    keyContentChecksum: string | null;
   }): Promise<LiteratureEmbeddingVersionRecord | null> {
     const versions = await this.repository.listEmbeddingVersionsByLiteratureIds([input.literatureId]);
     return versions
@@ -1411,6 +1437,13 @@ export class LiteratureFlowArtifactRuntime {
         // R19-P2-3: Require exact processed source generation match so a reattached PDF with
         // unchanged text creates a fresh version for the new registrationSeq.
         && this.matchesSourceGenerationLineage(version.lineageJson, input.processedSourceGen)
+        // R41-P3-1: Require exact dossier revision match so a notes-only curation edit that
+        // changes the dossier checksum without altering chunk vectors publishes a fresh version
+        // with the updated lineageJson.
+        && this.matchesKeyContentLineage(version.lineageJson, {
+          keyContentArtifactId: input.keyContentArtifactId,
+          keyContentChecksum: input.keyContentChecksum,
+        })
         && version.provider === input.provider
         && version.model === input.model
         && version.profileId === input.profileId
@@ -1435,13 +1468,20 @@ export class LiteratureFlowArtifactRuntime {
     const processedSourceGen =
       (await this.extractProcessedSourceGeneration(input.literatureId, input.chunkArtifact))
       ?? (await this.extractProcessedSourceGeneration(input.literatureId, input.embeddedArtifact));
+    const chunkSourceArtifacts = this.readRecord(input.chunkArtifact.payload.source_artifacts) ?? {};
+    const expectedKeyContentArtifactId = this.readString(chunkSourceArtifacts.key_content_artifact_id);
+    const expectedKeyContentChecksum = this.readString(chunkSourceArtifacts.key_content_checksum);
 
     const versions = await this.repository.listEmbeddingVersionsByLiteratureIds([input.literatureId]);
     const matchesCurrentArtifacts = (item: LiteratureEmbeddingVersionRecord) =>
-      // R17-P1-2 & R19-P2-3: Require verified immutable publication lineage matching BOTH
-      // artifact checksums AND the current processed PDF generation before activation.
+      // R17-P1-2, R19-P2-3 & R41-P3-1: Require verified immutable publication lineage matching
+      // artifact checksums, current processed PDF generation, AND current dossier revision.
       Boolean(item.lineageJson)
       && this.matchesSourceGenerationLineage(item.lineageJson, processedSourceGen)
+      && this.matchesKeyContentLineage(item.lineageJson, {
+        keyContentArtifactId: expectedKeyContentArtifactId,
+        keyContentChecksum: expectedKeyContentChecksum,
+      })
       && item.chunkArtifactChecksum === input.chunkArtifact.checksum
       && item.embeddingArtifactChecksum === input.embeddedArtifact.checksum;
     const readyVersion = versions

@@ -1566,9 +1566,19 @@ export class LiteratureFlowService {
         context.keyContentDispatchGuard?.pinnedMethod
         ?? (await this.resolvePreferredKeyContentMethod());
       if (preferredMethod !== 'llm_gateway') {
+        const rawAssetsBeforeKeyContent = (
+          await this.repository.listContentAssetsByLiteratureId(context.literatureId)
+        ).filter((asset) => asset.assetKind === 'raw_fulltext');
+        const preprocessedSourceGen = await this.artifactRuntime.extractProcessedSourceGeneration(
+          context.literatureId,
+          preprocessed,
+        );
         const curatedResult = await this.reuseCuratedKeyContentIfCurrent(
           context.literatureId,
+          preprocessed,
           preprocessedChecksum,
+          preprocessedSourceGen,
+          rawAssetsBeforeKeyContent.length > 0,
           preferredMethod,
         );
         if (curatedResult) {
@@ -2084,9 +2094,16 @@ export class LiteratureFlowService {
         literatureId,
         chunkArtifact,
       );
+      const chunkSourceArtifacts = this.readRecord(chunkArtifact.payload.source_artifacts) ?? {};
+      const expectedKeyContentArtifactId = this.readString(chunkSourceArtifacts.key_content_artifact_id);
+      const expectedKeyContentChecksum = this.readString(chunkSourceArtifacts.key_content_checksum);
       const hasVerifiedMatchingVersion = versions.some((version) =>
         Boolean(version.lineageJson)
         && this.artifactRuntime.matchesSourceGenerationLineage(version.lineageJson, chunkSourceGen)
+        && this.artifactRuntime.matchesKeyContentLineage(version.lineageJson, {
+          keyContentArtifactId: expectedKeyContentArtifactId,
+          keyContentChecksum: expectedKeyContentChecksum,
+        })
         && version.chunkArtifactChecksum === chunkArtifact.checksum
         && version.embeddingArtifactChecksum === embeddedArtifact.checksum
         && (
@@ -2238,24 +2255,19 @@ export class LiteratureFlowService {
       const dossierAssetId = this.readString(inputRefs.source_asset_id);
       const dossierAssetChecksum = this.readString(inputRefs.source_asset_checksum);
       const dossierRegSeq = this.readString(inputRefs.source_registration_seq);
+      const expectedRegSeq = preprocessedSourceGen.registrationSeq ?? null;
       if (
-        (dossierAssetId && dossierAssetId !== preprocessedSourceGen.assetId)
-        || (dossierAssetChecksum && dossierAssetChecksum !== preprocessedSourceGen.checksum)
-        || (dossierRegSeq && dossierRegSeq !== (preprocessedSourceGen.registrationSeq ?? null))
+        !dossierAssetId
+        || dossierAssetId !== preprocessedSourceGen.assetId
+        || (preprocessedSourceGen.checksum
+          && (!dossierAssetChecksum || dossierAssetChecksum !== preprocessedSourceGen.checksum))
+        || (dossierRegSeq ?? null) !== expectedRegSeq
       ) {
         return {
           ok: false,
           reasonCode: 'KEY_CONTENT_STALE',
           reasonMessage:
-            'KEY_CONTENT_DOSSIER was derived from a superseded raw fulltext asset generation; refresh KEY_CONTENT_READY before chunking.',
-        };
-      }
-      if (!dossierFulltextChecksum && !dossierAssetId) {
-        return {
-          ok: false,
-          reasonCode: 'KEY_CONTENT_STALE',
-          reasonMessage:
-            'KEY_CONTENT_DOSSIER lacks fulltext publication lineage for the active raw fulltext asset; refresh KEY_CONTENT_READY before chunking.',
+            'KEY_CONTENT_DOSSIER was derived from a superseded or unverified raw fulltext asset generation; refresh KEY_CONTENT_READY before chunking.',
         };
       }
     }
@@ -2394,7 +2406,18 @@ export class LiteratureFlowService {
 
   private async reuseCuratedKeyContentIfCurrent(
     literatureId: string,
+    preprocessed: {
+      id: string;
+      checksum: string | null;
+      payload: Record<string, unknown>;
+    },
     fulltextChecksum: string,
+    preprocessedSourceGen: {
+      assetId: string;
+      registrationSeq: string | null;
+      checksum: string;
+    } | null,
+    hasRawFulltextAssets: boolean,
     preferredMethod: LiteratureKeyContentReadyMethod,
   ): Promise<StageExecutionResult | null> {
     const artifact = await this.repository.findPipelineArtifact(literatureId, 'KEY_CONTENT_READY', 'KEY_CONTENT_DOSSIER');
@@ -2413,6 +2436,23 @@ export class LiteratureFlowService {
       return null;
     }
     if (curationSource !== 'codex_curated' && curationSource !== 'manual_curated') {
+      return null;
+    }
+    // R41-P2-3: Require the curated dossier to match the active PDF generation lineage
+    // (source_asset_id, source_registration_seq, source_asset_checksum, fulltext_document_id)
+    // so reattaching the same PDF (bumped registrationSeq, identical text checksum) triggers
+    // KEY_CONTENT_CURATION_REQUIRED instead of falsely succeeding only to fail at CHUNKED.
+    if (hasRawFulltextAssets && !preprocessedSourceGen) {
+      return null;
+    }
+    const lineageCheck = this.verifyKeyContentDossierMatchesPreprocessed(
+      null,
+      artifact,
+      preprocessed,
+      preprocessedSourceGen,
+      hasRawFulltextAssets,
+    );
+    if (!lineageCheck.ok) {
       return null;
     }
 

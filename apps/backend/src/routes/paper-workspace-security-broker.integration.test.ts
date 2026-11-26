@@ -18419,8 +18419,455 @@ describe('Slice 3.2 — Shared pure-ESM N7 guard, Fastify security boundary, and
     );
     assert.match(
       shellSrc,
-      /handleSendTurn\(\s*preservedEntry\.text,\s*preservedEntry\.clientSubmissionId,\s*\)/,
+      /handleSendTurn\(preservedEntry\.text,\s*\{[\s\S]*?clientSubmissionId:\s*preservedEntry\.clientSubmissionId/,
       'Uncertain draft retry must reuse the original clientSubmissionId for idempotent retry',
+    );
+  });
+
+  it('Round-41 fixes: serialize startTurn admission across lookup, check PDF generation before curated reuse, match dossier revision on embedding versions, preserve BibTeX DOI keys, harden retry recovery & macOS collapsed topbar', async () => {
+    const now = '2026-11-26T19:00:00.000Z';
+
+    // 1. R41-P2-1: Two overlapping startTurn requests with the same client_submission_id where
+    // the first request's listMessagesByThread lookup is delayed must still execute the adapter ONCE.
+    const raceWsRepo = new InMemoryPaperWorkspaceRepository();
+    const raceWs = await raceWsRepo.createWorkspace({
+      id: 'pws_r41_race',
+      display_title: 'R41 Overlapping Turn Race',
+      workspace_dir: '/tmp/r41-race',
+      lineage_kind: 'topic_card',
+      shelf_status: 'active',
+      default_provider: 'codex',
+      default_autonomy_mode: 'discuss_only',
+      now,
+    });
+    const raceThread = await raceWsRepo.createThread({
+      id: 'pwt_r41_race',
+      workspace_id: raceWs.id,
+      title: '主会话',
+      provider: 'codex',
+      autonomy_mode: 'discuss_only',
+      now,
+    });
+
+    let releaseFirstLookup!: () => void;
+    const firstLookupGate = new Promise<void>((resolve) => {
+      releaseFirstLookup = resolve;
+    });
+    let firstLookupStarted!: () => void;
+    const firstLookupStartedPromise = new Promise<void>((resolve) => {
+      firstLookupStarted = resolve;
+    });
+    let lookupCalls = 0;
+    const origListMessages = raceWsRepo.listMessagesByThread.bind(raceWsRepo);
+    raceWsRepo.listMessagesByThread = async (threadId: string) => {
+      lookupCalls += 1;
+      const result = await origListMessages(threadId);
+      if (lookupCalls === 1) {
+        firstLookupStarted();
+        await firstLookupGate;
+      }
+      return result;
+    };
+
+    let raceAdapterCalls = 0;
+    const raceRegistry = new OperatorAdapterRegistry([
+      {
+        provider: 'codex',
+        interruptTurn: async () => {},
+        runTurn: async () => {
+          raceAdapterCalls += 1;
+          return {
+            assistant_markdown: 'Single serialized reply.',
+            provider_thread_id: 'pt_r41_1',
+            provider_turn_id: 'pturn_r41_1',
+            waiting_human: false,
+            pending_proposal_id: null,
+          };
+        },
+      },
+    ]);
+    const raceBroker = new PaperWorkspaceBrokerService({
+      workspaceRepo: raceWsRepo,
+      projectionService: {
+        projectWorkspace: async () => ({
+          workspace_id: raceWs.id,
+          lineage_kind: 'topic_card',
+          shelf_status: 'active',
+          current_phase: 'topic_selection',
+          current_stage_label: '选题',
+          status_badge: '进行中',
+          next_stop_label: '继续',
+          active_gate: {
+            gate_kind: 'none',
+            label: '',
+            checkpoint_id: null,
+            workflow_run_id: null,
+            option_set_id: null,
+            requires_rematerialize: false,
+            allowed_actions: [],
+            summary: '',
+          },
+          steps: [],
+          alerts: [],
+          progress_ratio: 0,
+        }),
+      } as never,
+      adapterRegistry: raceRegistry,
+    });
+
+    const reqA = raceBroker.startTurn(
+      raceWs.id,
+      raceThread.id,
+      {
+        content_markdown: 'Overlapping duplicate submission.',
+        provider: 'codex',
+        autonomy_mode: 'discuss_only',
+        client_submission_id: 'sub_r41_overlap',
+      },
+      { originChannel: 'desktop_privileged' },
+    );
+    await firstLookupStartedPromise;
+    const reqB = raceBroker.startTurn(
+      raceWs.id,
+      raceThread.id,
+      {
+        content_markdown: 'Overlapping duplicate submission.',
+        provider: 'codex',
+        autonomy_mode: 'discuss_only',
+        client_submission_id: 'sub_r41_overlap',
+      },
+      { originChannel: 'desktop_privileged' },
+    );
+    // Release reqA's delayed lookup only after reqB has already entered startTurn
+    releaseFirstLookup();
+    const [resA, resB] = await Promise.all([reqA, reqB]);
+    assert.equal(raceAdapterCalls, 1, 'Overlapping duplicate startTurn must invoke adapter exactly once');
+    assert.equal(resB.run.id, resA.run.id);
+    assert.equal(resB.user_message_id, resA.user_message_id);
+    const raceMsgs = await origListMessages(raceThread.id);
+    assert.equal(raceMsgs.filter((m) => m.role === 'user').length, 1);
+
+    // 2. R41-P2-3: Reattaching the same PDF (new assetId & registrationSeq, identical normalized
+    // text checksum) must invalidate curated dossier reuse and return KEY_CONTENT_CURATION_REQUIRED.
+    const curatedRepo = new InMemoryLiteratureRepository();
+    const litCurated = await curatedRepo.createLiterature({
+      id: 'lit_r41_curated',
+      title: 'R41 Curated PDF Reattach Study',
+      abstractText: 'Abstract for PDF reattach curation invalidation.',
+      keyContentDigest: null,
+      authors: ['Author One'],
+      year: 2026,
+      doiNormalized: null,
+      arxivId: null,
+      normalizedTitle: 'r41 curated pdf reattach study',
+      titleAuthorsYearHash: null,
+      rightsClass: 'OA',
+      tags: [],
+      activeEmbeddingVersionId: null,
+      createdAt: now,
+      updatedAt: now,
+    });
+    const { record: pdfGen1 } = await curatedRepo.upsertContentAsset(
+      {
+        id: 'asset_r41_pdf_1',
+        literatureId: litCurated.id,
+        assetKind: 'raw_fulltext',
+        sourceKind: 'local_path',
+        localPath: '/tmp/r41-same.pdf',
+        mimeType: 'application/pdf',
+        byteSize: 2048,
+        checksum: 'sha-same-pdf-bytes',
+        rightsClass: 'OA',
+        status: 'ready',
+        metadata: {},
+        createdAt: now,
+        updatedAt: now,
+      },
+      { advanceRegistrationSeq: true },
+    );
+    const { record: pdfGen2 } = await curatedRepo.upsertContentAsset(
+      {
+        id: 'asset_r41_pdf_2',
+        literatureId: litCurated.id,
+        assetKind: 'raw_fulltext',
+        sourceKind: 'local_path',
+        localPath: '/tmp/r41-same.pdf',
+        mimeType: 'application/pdf',
+        byteSize: 2048,
+        checksum: 'sha-same-pdf-bytes',
+        rightsClass: 'OA',
+        status: 'ready',
+        metadata: {},
+        createdAt: '2026-11-26T19:01:00.000Z',
+        updatedAt: '2026-11-26T19:01:00.000Z',
+      },
+      { advanceRegistrationSeq: true },
+    );
+    assert.notEqual(pdfGen2.registrationSeq, pdfGen1.registrationSeq);
+    await curatedRepo.upsertPipelineStageState({
+      id: 'st_r41_abs',
+      literatureId: litCurated.id,
+      stageCode: 'ABSTRACT_READY',
+      status: 'SUCCEEDED',
+      lastRunId: 'run_r41_1',
+      detail: {},
+      updatedAt: now,
+    });
+    await curatedRepo.upsertPipelineStageState({
+      id: 'st_r41_ft',
+      literatureId: litCurated.id,
+      stageCode: 'FULLTEXT_PREPROCESSED',
+      status: 'SUCCEEDED',
+      lastRunId: 'run_r41_2',
+      detail: {},
+      updatedAt: '2026-11-26T19:01:00.000Z',
+    });
+    await curatedRepo.upsertPipelineArtifact({
+      id: 'art_r41_ft_gen2',
+      literatureId: litCurated.id,
+      stageCode: 'FULLTEXT_PREPROCESSED',
+      artifactType: 'PREPROCESSED_TEXT',
+      payload: {
+        document_id: 'doc_r41_gen2',
+        source_asset_id: pdfGen2.id,
+        source_registration_seq: pdfGen2.registrationSeq,
+        source_asset_checksum: pdfGen2.checksum,
+        normalized_text_checksum: 'norm-sha-identical',
+        text: 'Identical fulltext body across reattachment.',
+        text_length: 44,
+      },
+      payloadPath: null,
+      checksum: 'norm-sha-identical',
+      createdAt: '2026-11-26T19:01:00.000Z',
+      updatedAt: '2026-11-26T19:01:00.000Z',
+    });
+    // Curated dossier belongs to pdfGen1 (identical text checksum, older PDF generation!)
+    await curatedRepo.upsertPipelineArtifact({
+      id: 'art_r41_dossier_gen1',
+      literatureId: litCurated.id,
+      stageCode: 'KEY_CONTENT_READY',
+      artifactType: 'KEY_CONTENT_DOSSIER',
+      payload: {
+        input_refs: {
+          fulltext_document_id: 'doc_r41_gen1',
+          fulltext_checksum: 'norm-sha-identical',
+          source_asset_id: pdfGen1.id,
+          source_registration_seq: pdfGen1.registrationSeq,
+          source_asset_checksum: pdfGen1.checksum,
+          curation_source: 'codex_curated',
+        },
+        categories: {
+          key_findings: [{ id: 'kf_1', statement: 'Finding from gen1' }],
+        },
+      },
+      payloadPath: null,
+      checksum: 'dossier-sha-gen1',
+      createdAt: now,
+      updatedAt: now,
+    });
+    await curatedRepo.upsertPipelineStageState({
+      id: 'st_r41_kc',
+      literatureId: litCurated.id,
+      stageCode: 'KEY_CONTENT_READY',
+      status: 'STALE',
+      lastRunId: 'run_r41_1',
+      detail: { reason_code: 'RAW_FULLTEXT_ASSET_CHANGED' },
+      updatedAt: '2026-11-26T19:01:00.000Z',
+    });
+    const curatedFlow = new LiteratureFlowService(curatedRepo);
+    const absRun = await curatedFlow.triggerContentProcessingRun(
+      litCurated.id,
+      ['ABSTRACT_READY'],
+      'CONTENT_PROCESSING_ACTION',
+    );
+    for (let i = 0; i < 200; i += 1) {
+      const cur = await curatedRepo.findPipelineRunById(absRun.run_id);
+      if (cur && cur.status !== 'PENDING' && cur.status !== 'RUNNING') break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const kcRun = await curatedFlow.triggerContentProcessingRun(
+      litCurated.id,
+      ['KEY_CONTENT_READY'],
+      'CONTENT_PROCESSING_ACTION',
+    );
+    for (let i = 0; i < 200; i += 1) {
+      const cur = await curatedRepo.findPipelineRunById(kcRun.run_id);
+      if (cur && cur.status !== 'PENDING' && cur.status !== 'RUNNING') break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    const kcSteps = await curatedRepo.listPipelineRunStepsByRunId(kcRun.run_id);
+    assert.equal(
+      kcSteps[0]?.status,
+      'BLOCKED',
+      'KEY_CONTENT_READY must not reuse gen1 curated dossier after PDF reattachment',
+    );
+    assert.equal(kcSteps[0]?.errorCode, 'KEY_CONTENT_CURATION_REQUIRED');
+
+    // 3. R41-P3-1: Notes-only dossier edit (new dossier checksum, identical chunks & vectors)
+    // must publish a fresh embedding version carrying the updated dossier checksum while reusing vectors.
+    const artRuntime = new LiteratureFlowArtifactRuntime(curatedRepo, {
+      refreshPipelineState: async (literatureId) => ({
+        id: `ps_${literatureId}`,
+        literatureId,
+        citationComplete: true,
+        abstractReady: true,
+        keyContentReady: true,
+        dedupStatus: 'unique',
+        updatedAt: now,
+      }),
+    });
+    const chunksPayload = [
+      {
+        chunk_id: 'c1',
+        index: 0,
+        text: 'Identical chunk text for vector reuse.',
+        start_offset: 0,
+        end_offset: 38,
+        chunk_type: 'body',
+        source_refs: [],
+        metadata: {},
+        content_checksum: 'chunk-content-1',
+      },
+    ];
+    const { record: chunkV1 } = await curatedRepo.upsertPipelineArtifact({
+      id: 'art_r41_chunks',
+      literatureId: litCurated.id,
+      stageCode: 'CHUNKED',
+      artifactType: 'CHUNKS',
+      payload: {
+        chunks: chunksPayload,
+        source_artifacts: {
+          source_asset_id: pdfGen2.id,
+          source_registration_seq: pdfGen2.registrationSeq,
+          source_asset_checksum: pdfGen2.checksum,
+          key_content_artifact_id: 'art_r41_dossier_gen2',
+          key_content_checksum: 'dossier-sha-v1',
+        },
+      },
+      payloadPath: null,
+      checksum: 'chunks-sha-same',
+      createdAt: now,
+      updatedAt: now,
+    });
+    const { record: embeddedArt } = await curatedRepo.upsertPipelineArtifact({
+      id: 'art_r41_emb',
+      literatureId: litCurated.id,
+      stageCode: 'EMBEDDED',
+      artifactType: 'EMBEDDINGS',
+      payload: {
+        provider: 'openai',
+        profile_id: 'prof_1',
+        model: 'text-embedding-3-small',
+        dimension: 3,
+        vectors: [{ chunk_id: 'c1', vector: [0.1, 0.2, 0.3] }],
+        source_artifacts: {
+          chunk_artifact_id: chunkV1.id,
+          chunk_artifact_checksum: chunkV1.checksum,
+          source_asset_id: pdfGen2.id,
+          source_registration_seq: pdfGen2.registrationSeq,
+          source_asset_checksum: pdfGen2.checksum,
+        },
+      },
+      payloadPath: null,
+      checksum: 'emb-sha-same',
+      createdAt: now,
+      updatedAt: now,
+    });
+    const ver1 = await artRuntime.persistEmbeddingVersionSnapshot({
+      literatureId: litCurated.id,
+      chunkArtifact: chunkV1,
+      embeddedArtifact: embeddedArt,
+    });
+    assert.equal(ver1.versionNo, 1);
+    assert.equal(ver1.lineageJson?.key_content_checksum, 'dossier-sha-v1');
+    const indexedArt = await artRuntime.ensureIndexed(litCurated.id, chunkV1, embeddedArt);
+    const act1 = await artRuntime.activateLatestReadyEmbeddingVersion({
+      literatureId: litCurated.id,
+      chunkArtifact: chunkV1,
+      embeddedArtifact: embeddedArt,
+      indexedArtifact: indexedArt,
+    });
+    assert.equal(act1.id, ver1.id);
+
+    // Notes-only curation edit updates key_content_checksum to dossier-sha-v2; chunks & vectors unchanged
+    const { record: chunkV2 } = await curatedRepo.upsertPipelineArtifact({
+      id: 'art_r41_chunks',
+      literatureId: litCurated.id,
+      stageCode: 'CHUNKED',
+      artifactType: 'CHUNKS',
+      payload: {
+        chunks: chunksPayload,
+        source_artifacts: {
+          source_asset_id: pdfGen2.id,
+          source_registration_seq: pdfGen2.registrationSeq,
+          source_asset_checksum: pdfGen2.checksum,
+          key_content_artifact_id: 'art_r41_dossier_gen2',
+          key_content_checksum: 'dossier-sha-v2',
+        },
+      },
+      payloadPath: null,
+      checksum: 'chunks-sha-same',
+      createdAt: now,
+      updatedAt: '2026-11-26T19:02:00.000Z',
+    });
+    const ver2 = await artRuntime.persistEmbeddingVersionSnapshot({
+      literatureId: litCurated.id,
+      chunkArtifact: chunkV2,
+      embeddedArtifact: embeddedArt,
+    });
+    assert.notEqual(ver2.id, ver1.id, 'Dossier checksum change must publish a new embedding version');
+    assert.equal(ver2.versionNo, 2);
+    assert.equal(ver2.lineageJson?.key_content_checksum, 'dossier-sha-v2');
+    const act2 = await artRuntime.activateLatestReadyEmbeddingVersion({
+      literatureId: litCurated.id,
+      chunkArtifact: chunkV2,
+      embeddedArtifact: embeddedArt,
+      indexedArtifact: indexedArt,
+    });
+    assert.equal(act2.id, ver2.id);
+    const updatedLit = await curatedRepo.findLiteratureById(litCurated.id);
+    assert.equal(updatedLit?.activeEmbeddingVersionId, ver2.id);
+
+    // 4. R41-P2-2, R41-P2-4, R41-P2-5, R41-P2-6 & R41-P2-7 desktop invariants
+    const repoRootPath = path.resolve(process.cwd(), '../..');
+    const [uploadCtrlSrc, manualUtilsSrc, shellSrc, cssSrc] = await Promise.all([
+      fs.readFile(
+        path.join(
+          repoRootPath,
+          'apps/desktop/src/renderer/literature/manual-import/controllers/useManualImportUploadController.ts',
+        ),
+        'utf8',
+      ),
+      fs.readFile(
+        path.join(repoRootPath, 'apps/desktop/src/renderer/literature/manual-import-utils.ts'),
+        'utf8',
+      ),
+      fs.readFile(
+        path.join(repoRootPath, 'apps/desktop/src/renderer/paper-workspace/PaperWorkspaceShell.tsx'),
+        'utf8',
+      ),
+      fs.readFile(path.join(repoRootPath, 'ui/styles/paper-workspace.css'), 'utf8'),
+    ]);
+    assert.match(uploadCtrlSrc, /convertParsedImportItemsToDraftRows\(items,\s*resolvedFormat\)/);
+    assert.match(
+      manualUtilsSrc,
+      /preferCanonicalIdentifierOverExternalId\s*\?\s*\(doi \?\? arxivId/,
+      'BibTeX parsed items must prefer DOI/arXiv ahead of file-local citation keys',
+    );
+    assert.match(
+      shellSrc,
+      /function stricterAutonomyMode\(/,
+      'PaperWorkspaceShell must clamp retried uncertain drafts to the stricter autonomy mode',
+    );
+    assert.match(
+      shellSrc,
+      /disabled=\{\s*isRunning\s*\|\|\s*!snapshotMatchesSelection/,
+      'Retry button must stay disabled until snapshotMatchesSelection and !isRunning hold',
+    );
+    assert.match(
+      cssSrc,
+      /\.pw-shell\[data-platform="darwin"\] \.pw-sidebar\.collapsed \+ \.pw-main \.pw-topbar \{\s*padding-left:\s*78px;\s*\}/,
+      'Collapsed macOS topbar must reserve traffic-lights inset so sidebar toggle stays accessible',
     );
   });
 });

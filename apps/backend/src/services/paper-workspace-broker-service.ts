@@ -331,6 +331,18 @@ export class PaperWorkspaceBrokerService {
       originChannel: PaperWorkspaceOriginChannel;
       controller: AbortController;
       settled: Promise<void>;
+      outcome?:
+        | {
+            ok: true;
+            value: {
+              run: PaperWorkspaceOperatorRunRecord;
+              user_message_id: string;
+              assistant_message_id: string | null;
+              pending_proposal_id: string | null;
+              clamped_autonomy_mode: PaperWorkspaceAutonomyMode;
+            };
+          }
+        | { ok: false; error: unknown };
     }
   >();
 
@@ -461,62 +473,55 @@ export class PaperWorkspaceBrokerService {
       };
     };
 
+    // R41-P2-1: Synchronously check & claim the per-thread admission slot BEFORE any await
+    // (including findExistingSubmissionTurn) so two overlapping requests with the same
+    // client_submission_id can never interleave lookup -> commit -> settle and run twice.
     const activePending = this.pendingTurnSubmissions.get(submissionKey);
     if (activePending) {
       if (clientSubmissionId && activePending.clientSubmissionId === clientSubmissionId) {
         await activePending.settled;
+        if (activePending.outcome?.ok) {
+          return activePending.outcome.value;
+        }
         const replayed = await findExistingSubmissionTurn();
         if (replayed) {
           return replayed;
         }
-      } else {
+        if (activePending.outcome && !activePending.outcome.ok) {
+          throw activePending.outcome.error;
+        }
         throw new AppError(
           409,
           'CONCURRENT_TURN_ACTIVE',
           `Thread "${threadId}" already has an operator turn submission in progress.`,
         );
       }
-    }
-
-    if (clientSubmissionId) {
-      const existingTurn = await findExistingSubmissionTurn();
-      if (existingTurn) {
-        return existingTurn;
-      }
-    }
-    if (this.pendingTurnSubmissions.has(submissionKey)) {
       throw new AppError(
         409,
         'CONCURRENT_TURN_ACTIVE',
         `Thread "${threadId}" already has an operator turn submission in progress.`,
       );
     }
-    // R24-P2-2: If an explicit Stop carrying this exact client_submission_id reached the backend
-    // before this Send request arrived, honor it immediately without starting any DB/model work.
-    if (clientSubmissionId) {
-      const nowMs = Date.now();
-      for (const [key, entry] of this.preCancelledSubmissionIds.entries()) {
-        if (entry.expiresAt <= nowMs) {
-          this.preCancelledSubmissionIds.delete(key);
-        }
-      }
-      const tombstoneKey = `${workspaceId}:${threadId}:${clientSubmissionId}`;
-      const tombstone = this.preCancelledSubmissionIds.get(tombstoneKey);
-      if (
-        tombstone
-        && tombstone.expiresAt > nowMs
-        && (tombstone.originChannel === 'desktop_privileged'
-          || context.originChannel === 'browser_fallback')
-      ) {
-        this.preCancelledSubmissionIds.delete(tombstoneKey);
-        throw new AppError(
-          409,
-          'GATE_CONSTRAINT_FAILED',
-          'Operator turn was interrupted before admission.',
-        );
-      }
-    }
-    const pendingEntry = {
+
+    const pendingEntry: {
+      runId: string;
+      clientSubmissionId: string | null;
+      originChannel: PaperWorkspaceOriginChannel;
+      controller: AbortController;
+      settled: Promise<void>;
+      outcome?:
+        | {
+            ok: true;
+            value: {
+              run: PaperWorkspaceOperatorRunRecord;
+              user_message_id: string;
+              assistant_message_id: string | null;
+              pending_proposal_id: string | null;
+              clamped_autonomy_mode: PaperWorkspaceAutonomyMode;
+            };
+          }
+        | { ok: false; error: unknown };
+    } = {
       runId,
       clientSubmissionId,
       originChannel: context.originChannel,
@@ -535,6 +540,42 @@ export class PaperWorkspaceBrokerService {
     let runCreated = false;
 
     try {
+      if (clientSubmissionId) {
+        const existingTurn = await findExistingSubmissionTurn();
+        if (existingTurn) {
+          pendingEntry.outcome = { ok: true, value: existingTurn };
+          return existingTurn;
+        }
+      }
+      // R24-P2-2: If an explicit Stop carrying this exact client_submission_id reached the backend
+      // before this Send request arrived, honor it immediately without starting any DB/model work.
+      if (clientSubmissionId) {
+        const nowMs = Date.now();
+        for (const [key, entry] of this.preCancelledSubmissionIds.entries()) {
+          if (entry.expiresAt <= nowMs) {
+            this.preCancelledSubmissionIds.delete(key);
+          }
+        }
+        const tombstoneKey = `${workspaceId}:${threadId}:${clientSubmissionId}`;
+        const tombstone = this.preCancelledSubmissionIds.get(tombstoneKey);
+        if (
+          tombstone
+          && tombstone.expiresAt > nowMs
+          && (tombstone.originChannel === 'desktop_privileged'
+            || context.originChannel === 'browser_fallback')
+        ) {
+          this.preCancelledSubmissionIds.delete(tombstoneKey);
+          throw new AppError(
+            409,
+            'GATE_CONSTRAINT_FAILED',
+            'Operator turn was interrupted before admission.',
+          );
+        }
+      }
+      if (abortController.signal.aborted) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Operator turn was interrupted before admission.');
+      }
+
       const workspace = await this.deps.workspaceRepo.findWorkspaceById(workspaceId);
       if (abortController.signal.aborted) {
         throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Operator turn was interrupted before admission.');
@@ -862,14 +903,17 @@ export class PaperWorkspaceBrokerService {
       });
 
       const finalRun = await this.deps.workspaceRepo.findOperatorRunById(runId);
-      return {
+      const turnResponse = {
         run: finalRun ?? run,
         user_message_id: userMessageId,
         assistant_message_id: assistantMessageId,
         pending_proposal_id: turnResult.pending_proposal_id ?? createdProposalId,
         clamped_autonomy_mode: effectiveMode,
       };
+      pendingEntry.outcome = { ok: true, value: turnResponse };
+      return turnResponse;
     } catch (error) {
+      pendingEntry.outcome = { ok: false, error };
       if (!runCreated) {
         throw error;
       }
