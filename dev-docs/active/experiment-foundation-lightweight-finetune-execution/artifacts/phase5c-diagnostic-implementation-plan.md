@@ -1,6 +1,6 @@
 # Fixed CPU Diagnostic Implementation Plan
 
-> **For agentic workers:** Use superpowers:executing-plans inline. Keep implementation isolated from main and finish with one fresh whole-change review.
+> Keep implementation isolated from main and finish with one fresh whole-change review.
 
 **Goal:** Add the accepted fixed CPU diagnostic preparation through the existing EF workflow, preserving the accepted AG News preparation bytes and all provider safeguards.
 
