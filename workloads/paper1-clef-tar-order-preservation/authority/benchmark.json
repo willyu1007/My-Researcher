@@ -3,7 +3,7 @@
   "logical_id": "paper1-clef-tar-order-preservation",
   "draft_content": {
     "schema_version": "v1",
-    "benchmark_key": "paper1-clef-tar-order-preservation",
+    "benchmark_key": "paper1-clef-tar-order-preservation-v1",
     "display_name": "Paper 1 CLEF 2017 TAR Order-Preserving Fusion Benchmark",
     "description": "Shared 3,134-abstract PubMed pool across 24 audited multi-concept CLEF 2017 TAR reviews evaluating L1/L2/L3 preservation under frozen local encoders (BAAI/bge-large-en-v1.5 primary + BAAI/bge-base-en-v1.5 control) and strict LOO calibration.",
     "corpus_dataset": "${CORPUS_DATASET_REF}",
