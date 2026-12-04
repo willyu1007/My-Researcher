@@ -1,0 +1,108 @@
+{
+  "asset_type": "EvaluationProtocol",
+  "logical_id": "paper1-clef-tar-order-preservation-v2",
+  "draft_content": {
+    "schema_version": "v2",
+    "protocol_key": "paper1-clef-tar-order-preservation-v2",
+    "display_name": "Paper 1 Audited v2 Preregistered 5-Cell L2+L3 Order-Preservation Protocol (CLEF 2017 TAR 24-Review LOO)",
+    "benchmark_dependency": "${BENCHMARK_REF}",
+    "metric_dependencies": [
+      "${METRIC_REF}"
+    ],
+    "required_rules": [
+      {
+        "rule_id": "paper1-v2-loo-l23-exact-prefix",
+        "rule_type": "metric_contract@v1",
+        "metric_definition": "${METRIC_REF}",
+        "metric_key": "l23_exact_prefix_match_ppm",
+        "required_cardinality": 1,
+        "split_key": "loo_eval",
+        "value_type": "number",
+        "unit": "ppm",
+        "finite_required": true
+      }
+    ],
+    "scientific_contract": {
+      "schema_version": "ExperimentFoundationScientificProtocol@v1",
+      "observation_slots": [
+        {
+          "observation_key": "clef_tar_loo_l23_exact_prefix_match_ppm",
+          "ordinal": 1,
+          "metric_key": "l23_exact_prefix_match_ppm",
+          "split_key": "loo_eval",
+          "value_type": "number",
+          "unit": "ppm",
+          "statistic": {
+            "kind": "proportion"
+          },
+          "uncertainty": {
+            "kind": "none"
+          }
+        }
+      ],
+      "artifact_slots": [],
+      "comparison_rules": [
+        {
+          "comparison_key": "exact_filter_minus_single_vec_additive",
+          "ordinal": 1,
+          "left_cell_ordinal": 5,
+          "right_cell_ordinal": 1,
+          "observation_key": "clef_tar_loo_l23_exact_prefix_match_ppm",
+          "effect_kind": "absolute_difference",
+          "direction": "higher_is_support",
+          "support_min": 200000,
+          "contradiction_max": -50000,
+          "uncertainty_policy": {
+            "kind": "not_required_by_protocol"
+          }
+        },
+        {
+          "comparison_key": "hard_threshold_minus_single_vec_additive",
+          "ordinal": 2,
+          "left_cell_ordinal": 2,
+          "right_cell_ordinal": 1,
+          "observation_key": "clef_tar_loo_l23_exact_prefix_match_ppm",
+          "effect_kind": "absolute_difference",
+          "direction": "higher_is_support",
+          "support_min": 50000,
+          "contradiction_max": -50000,
+          "uncertainty_policy": {
+            "kind": "not_required_by_protocol"
+          }
+        },
+        {
+          "comparison_key": "follow_m_max_minus_single_vec_additive",
+          "ordinal": 3,
+          "left_cell_ordinal": 3,
+          "right_cell_ordinal": 1,
+          "observation_key": "clef_tar_loo_l23_exact_prefix_match_ppm",
+          "effect_kind": "absolute_difference",
+          "direction": "higher_is_support",
+          "support_min": 50000,
+          "contradiction_max": -50000,
+          "uncertainty_policy": {
+            "kind": "not_required_by_protocol"
+          }
+        },
+        {
+          "comparison_key": "follow_m_max_capped_minus_single_vec_additive",
+          "ordinal": 4,
+          "left_cell_ordinal": 4,
+          "right_cell_ordinal": 1,
+          "observation_key": "clef_tar_loo_l23_exact_prefix_match_ppm",
+          "effect_kind": "absolute_difference",
+          "direction": "higher_is_support",
+          "support_min": 50000,
+          "contradiction_max": -50000,
+          "uncertainty_policy": {
+            "kind": "not_required_by_protocol"
+          }
+        }
+      ],
+      "primary_comparison_key": "exact_filter_minus_single_vec_additive",
+      "decision_if_positive": "Support the bounded Paper 1 claim that single-vector continuous additive fusion suffers severe L2+L3 exact top-10 prefix degradation (>= 20 percentage points below executable discrete predicate pushdown) on the CP-1 audited 24-review CLEF 2017 TAR shared pool across 3 frozen local encoders under strict LOO calibration.",
+      "decision_if_negative": "Record contradiction of the bounded order-preservation obstruction claim; do not promote a positive claim.",
+      "decision_if_inconclusive": "Record an inconclusive comparison; do not promote a directional claim."
+    }
+  }
+}

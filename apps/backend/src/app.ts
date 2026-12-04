@@ -1099,7 +1099,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     let isLocalProcessTemplate = false;
     if (binding?.preparation_id) {
       const receipt = await preparation.get(input.implementation_project_id, input.validation_cycle_id, binding.preparation_id).catch(() => null);
-      isLocalProcessTemplate = receipt?.preview.intent.template_id === 'paper1-clef-tar-order-preservation@v1';
+      isLocalProcessTemplate =
+        receipt?.preview.intent.template_id === 'paper1-clef-tar-order-preservation@v1'
+        || receipt?.preview.intent.template_id === 'paper1-clef-tar-order-preservation@v2';
     }
     if (!isLocalProcessTemplate && await hasHostedConfirmatoryPlan(input.implementation_project_id, input.validation_cycle_id)) return false;
     return verifyHostedPreparationSource(

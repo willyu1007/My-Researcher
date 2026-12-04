@@ -493,3 +493,66 @@ test('paper1-clef-tar-order-preservation@v1 preparation template materializes va
   assert.equal(materialized.request.exact_cells.length, 4);
   assert.match(materialized.resolved_materials_hash, /^sha256:[a-f0-9]{64}$/u);
 });
+
+test('paper1-clef-tar-order-preservation@v2 preparation template materializes valid v4 bundle and 5-cell WorkOrder', async () => {
+  const repoRoot = path.resolve(import.meta.dirname, '../../../../');
+  const codeDigest = computeLocalArtifactDigestV1(
+    path.join(repoRoot, 'workloads/paper1-clef-tar-order-preservation/code-v2'),
+  );
+  const corpusManifest = computeLocalChecksumManifestV1(
+    path.join(repoRoot, 'workloads/paper1-clef-tar-order-preservation/data/corpus'),
+  );
+  const vocabManifest = computeLocalChecksumManifestV1(
+    path.join(repoRoot, 'workloads/paper1-clef-tar-order-preservation/data/vocab-v2'),
+  );
+  const templateHash = preparationTemplateHash('paper1-clef-tar-order-preservation@v2');
+  assert.match(templateHash, /^sha256:[a-f0-9]{64}$/u);
+  const design = {
+    title: 'Paper 1 CLEF TAR Audited v2',
+    objective: 'Evaluate 5-cell order-preserving fusion across 24 CP-1 audited reviews and 3 frozen encoders.',
+    scientific_intent: 'Compare additive, hard-threshold, uncapped Follow_m-Max, plateau-capped Follow_m-Max, and exact pushdown.',
+  };
+  const intent = {
+    template_id: 'paper1-clef-tar-order-preservation@v2' as const,
+    branch_key: 'paper1-clef-tar-audited-v2',
+    source: {
+      kind: 'human_authored' as const,
+      design,
+    },
+    assertion_refs: [{ ref_type: 'motive_assertion', ref_id: 'assert-1' }],
+    execution_intent: 'prepare_only' as const,
+    materials: {
+      code_relative_path: 'workloads/paper1-clef-tar-order-preservation/code-v2',
+      code_digest: codeDigest,
+      corpus_relative_path: 'workloads/paper1-clef-tar-order-preservation/data/corpus',
+      corpus_checksum_manifest: corpusManifest,
+      vocab_relative_path: 'workloads/paper1-clef-tar-order-preservation/data/vocab-v2',
+      vocab_checksum_manifest: vocabManifest,
+      python_version: '3.12',
+      data_policy: {
+        schema_version: 'v1' as const,
+        policy_key: 'clef-tar-pubmed-terms',
+        display_name: 'CLEF 2017 TAR + PubMed terms',
+        license_expression: 'LicenseRef-CLEF-TAR-PubMed-Research',
+        access_level: 'open' as const,
+        source_terms_uri: 'https://github.com/CLEF-TAR/tar',
+        redistribution_allowed: false,
+        commercial_use_allowed: false,
+        use_constraints: ['Academic research evaluation only.'],
+      },
+    },
+    resources: { execution_flavor: 'local-cpu' as const, timeout_seconds: 1800 },
+  };
+  const plan = preparationSemanticPlan(intent, design);
+  assert.equal(plan.graph.execution_bundle.execution_bundle_schema_version, 'v4');
+  assert.equal(plan.graph.admission.exact_cells.length, 5);
+  const assetRepo = new InMemoryExperimentFoundationV2Repository();
+  const assets = new ExperimentFoundationV2Service(assetRepo);
+  const bundles = new ExperimentFoundationExecutionBundleV2Service({
+    repository: new InMemoryExperimentFoundationExecutionBundleV2Repository(),
+  });
+  const materializer = new ExperimentPreparationMaterializer({ assetRepository: assetRepo, assets, bundles });
+  const materialized = await materializer.materialize(intent, design, 'paper1-v2-unit-materialize', plan.hash, async () => {});
+  assert.equal(materialized.request.exact_cells.length, 5);
+  assert.match(materialized.resolved_materials_hash, /^sha256:[a-f0-9]{64}$/u);
+});

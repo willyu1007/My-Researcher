@@ -65,6 +65,7 @@ const SUPPORTED_PREPARATION_TEMPLATES = new Set([
   'hf-ag-news-lora@v1',
   'hf-jobs-roundtrip-diagnostic@v1',
   'paper1-clef-tar-order-preservation@v1',
+  'paper1-clef-tar-order-preservation@v2',
 ]);
 
 function classifyAxisA(
@@ -528,7 +529,11 @@ export async function buildExperimentAndWritingProjection(
   }
 
   // Classify standing provider authorizations strictly using local DB state (ZERO external whoami() calls!)
-  const expectedProvider = templateId === 'paper1-clef-tar-order-preservation@v1' ? 'local_process' : 'hf_jobs';
+  const expectedProvider =
+    templateId === 'paper1-clef-tar-order-preservation@v1'
+    || templateId === 'paper1-clef-tar-order-preservation@v2'
+      ? 'local_process'
+      : 'hf_jobs';
   const activeAuthRows = authorizations.filter(
     (entry) => (templateId === null || entry.authorization.provider === expectedProvider)
       && entry.authorization.revoked_at === null,

@@ -1,0 +1,2487 @@
+{
+  "active_concepts": 146,
+  "cp1_audit_note": "CP-1 human-approved (2026-12-04) disambiguation of 6 cross-specialty short acronyms (DAT, MRA, CIN, OCT, HRT, CVS) on the frozen 3,134-abstract shared pool; zero post-hoc pruning of pre-frozen concepts.",
+  "eligible_review_count": 24,
+  "excluded_review_count": 26,
+  "excluded_reviews": [
+    {
+      "category": "duplicate_concept_set",
+      "reason": "Shares identical bile-duct imaging modality clause with CD011548",
+      "split": "train",
+      "topic_id": "CD011549"
+    },
+    {
+      "category": "duplicate_concept_set",
+      "reason": "Shares identical bile-duct imaging modality clause with CD011548",
+      "split": "test",
+      "topic_id": "CD010339"
+    },
+    {
+      "category": "duplicate_concept_set",
+      "reason": "Shares Down syndrome serum marker clause with CD011984",
+      "split": "train",
+      "topic_id": "CD011975"
+    },
+    {
+      "category": "duplicate_concept_set",
+      "reason": "Shares Down syndrome serum marker clause with CD011984",
+      "split": "test",
+      "topic_id": "CD009925"
+    },
+    {
+      "category": "duplicate_concept_set",
+      "reason": "Shares identical oral cancer search clause with CD010276",
+      "split": "test",
+      "topic_id": "CD010173"
+    },
+    {
+      "category": "duplicate_concept_set",
+      "reason": "Duplicate IQCODE search clause of CD010771",
+      "split": "test",
+      "topic_id": "CD010772"
+    },
+    {
+      "category": "duplicate_concept_set",
+      "reason": "Duplicate MMSE search clause of CD011145",
+      "split": "test",
+      "topic_id": "CD010783"
+    },
+    {
+      "category": "single_or_binary_concept",
+      "reason": "Only 2 index devices (TEG vs ROTEM) after synonym collapse",
+      "split": "train",
+      "topic_id": "CD010438"
+    },
+    {
+      "category": "single_or_binary_concept",
+      "reason": "Single molecular assay (Xpert MTB/RIF)",
+      "split": "train",
+      "topic_id": "CD009593"
+    },
+    {
+      "category": "single_or_binary_concept",
+      "reason": "Single biomarker (blood CEA)",
+      "split": "train",
+      "topic_id": "CD011134"
+    },
+    {
+      "category": "single_or_binary_concept",
+      "reason": "Single screening questionnaire (IQCODE)",
+      "split": "train",
+      "topic_id": "CD010771"
+    },
+    {
+      "category": "single_or_binary_concept",
+      "reason": "Single antigen assay (galactomannan)",
+      "split": "train",
+      "topic_id": "CD007394"
+    },
+    {
+      "category": "single_or_binary_concept",
+      "reason": "Single modality (endoscopic ultrasonography)",
+      "split": "train",
+      "topic_id": "CD009944"
+    },
+    {
+      "category": "single_or_binary_concept",
+      "reason": "Single modality (capsule endoscopy)",
+      "split": "test",
+      "topic_id": "CD008760"
+    },
+    {
+      "category": "single_or_binary_concept",
+      "reason": "Single cognitive test (MoCA)",
+      "split": "test",
+      "topic_id": "CD010775"
+    },
+    {
+      "category": "single_or_binary_concept",
+      "reason": "Single modality (optical coherence tomography)",
+      "split": "test",
+      "topic_id": "CD008081"
+    },
+    {
+      "category": "single_or_binary_concept",
+      "reason": "Single modality (transient elastography / FibroScan)",
+      "split": "test",
+      "topic_id": "CD010542"
+    },
+    {
+      "category": "single_or_binary_concept",
+      "reason": "Single modality (rCBF SPECT)",
+      "split": "test",
+      "topic_id": "CD010896"
+    },
+    {
+      "category": "single_or_binary_concept",
+      "reason": "Single cognitive test (MMSE)",
+      "split": "test",
+      "topic_id": "CD011145"
+    },
+    {
+      "category": "single_or_binary_concept",
+      "reason": "Single line-probe assay (GenoType MTBDRsl)",
+      "split": "test",
+      "topic_id": "CD010705"
+    },
+    {
+      "category": "single_or_binary_concept",
+      "reason": "Single PET tracer (11C-PIB-PET)",
+      "split": "test",
+      "topic_id": "CD010386"
+    },
+    {
+      "category": "single_or_binary_concept",
+      "reason": "Single cognitive test (Mini-Cog)",
+      "split": "test",
+      "topic_id": "CD010860"
+    },
+    {
+      "category": "generic_non_enumerable",
+      "reason": "Broad non-specific low-back pain red-flag filter (history/clinical/sign)",
+      "split": "train",
+      "topic_id": "CD008686"
+    },
+    {
+      "category": "generic_non_enumerable",
+      "reason": "Broad non-specific low-back pain vertebral fracture red-flag filter",
+      "split": "train",
+      "topic_id": "CD008643"
+    },
+    {
+      "category": "generic_non_enumerable",
+      "reason": "Single laparoscopy intervention with broad organ/neoplasm synonyms",
+      "split": "train",
+      "topic_id": "CD009323"
+    },
+    {
+      "category": "generic_non_enumerable",
+      "reason": "Single laparoscopy intervention with broad ovarian neoplasm synonyms",
+      "split": "test",
+      "topic_id": "CD009786"
+    }
+  ],
+  "schema_version": "Paper1ClefTarVocab@v2",
+  "topics": [
+    {
+      "concepts": [
+        {
+          "name": "magnetic resonance imaging",
+          "pool_hits": 399,
+          "regex": "\\b(?:magnetic\\s+resonance|mri)\\b"
+        },
+        {
+          "name": "non-endoscopic ultrasonography",
+          "pool_hits": 435,
+          "regex": "(?<!endoscopic\\s)(?<!endorectal\\s)\\b(?:ultraso\\w*|sonograph\\w*|echograph\\w*)\\b"
+        },
+        {
+          "name": "radiography",
+          "pool_hits": 157,
+          "regex": "\\b(?:radiograph\\w*|x[- ]ray)\\b"
+        }
+      ],
+      "domain": "endometriosis_imaging",
+      "k_active_in_pool": 3,
+      "k_concepts": 3,
+      "n_official_pids": 7990,
+      "n_qrel_pos_total": 144,
+      "pool_legal_count": 834,
+      "pool_multi_hit_count": 143,
+      "qrel_pos_pmids_in_pool": [
+        "2930866",
+        "6978008",
+        "7736636",
+        "7867272",
+        "7926144",
+        "8019364",
+        "8566251",
+        "8576670",
+        "8921082",
+        "9050474",
+        "9152194",
+        "9262273",
+        "9557832",
+        "9688414",
+        "9756308",
+        "10207476",
+        "10221244",
+        "10863898",
+        "10917184",
+        "11026582",
+        "11173733",
+        "11251923",
+        "11526774",
+        "11704113",
+        "12738499",
+        "12749448",
+        "12871883",
+        "14628887",
+        "15104831",
+        "15192068",
+        "15205479",
+        "15287056",
+        "15287057",
+        "15346261",
+        "15652900",
+        "15705388",
+        "15824947",
+        "16427951",
+        "16487194",
+        "16563167",
+        "16583293",
+        "16791463",
+        "16937103",
+        "17303630",
+        "17420957",
+        "17548084",
+        "17947378",
+        "17992706",
+        "18001730",
+        "18023444",
+        "18235982",
+        "18310049",
+        "18356454",
+        "18382872",
+        "18439504",
+        "18462722",
+        "19095669",
+        "19106831",
+        "19161189",
+        "19190961",
+        "19221097",
+        "19263064",
+        "19685552",
+        "20171820",
+        "20356583",
+        "20882634",
+        "21149318",
+        "21216125",
+        "21285451",
+        "21351180",
+        "21493029",
+        "22693170",
+        "22835943",
+        "23169738",
+        "23754206",
+        "24287396",
+        "24794315",
+        "24862965"
+      ],
+      "split": "train",
+      "title": "Imaging modalities for the non-invasive diagnosis of endometriosis",
+      "topic_id": "CD009591"
+    },
+    {
+      "concepts": [
+        {
+          "name": "confocal scanning laser ophthalmoscopy HRT",
+          "pool_hits": 17,
+          "regex": "(?:\\b(?:heidelberg\\s+retina\\w*\\s+tomograph\\w*|confocal\\s+scan\\w*\\s+laser\\s+ophthalm\\w*)\\b|\\A(?![\\s\\S]*(?:hormone\\s+replacement|o?estrogen|progest\\w*|postmenopausal|endometrios\\w*))[\\s\\S]*\\bhrt\\b(?!\\s*(?:users?|therapy|hormone|replacement|estrogen|oestrogen|women|postmenopausal)))"
+        },
+        {
+          "name": "scanning laser polarimetry GDx",
+          "pool_hits": 25,
+          "regex": "\\b(?:scan\\w*\\s+laser\\s+polarimetr\\w*|\\bgdx\\b|\\bslp\\b|variable\\s+corneal\\s+compensat\\w*|enhanced\\s+corneal\\s+compensat\\w*)\\b"
+        },
+        {
+          "name": "optical coherence tomography OCT",
+          "pool_hits": 70,
+          "regex": "\\b(?:optical\\s+coherence\\s+tomograph\\w*|(?<!from\\s)(?<!in\\s)(?<!to\\s)\\boct\\b(?!\\.?\\s*(?:19\\d\\d|20\\d\\d|\\d{1,2}\\b)))\\b"
+        }
+      ],
+      "domain": "glaucoma_onh_imaging",
+      "k_active_in_pool": 3,
+      "k_concepts": 3,
+      "n_official_pids": 5220,
+      "n_qrel_pos_total": 99,
+      "pool_legal_count": 94,
+      "pool_multi_hit_count": 15,
+      "qrel_pos_pmids_in_pool": [
+        "12583788",
+        "15756574",
+        "15953430",
+        "16044326",
+        "16185765",
+        "16870651",
+        "16949444",
+        "17270671",
+        "17445899",
+        "17459481",
+        "17632313",
+        "17870171",
+        "18078851",
+        "18097175",
+        "18344755",
+        "18521768",
+        "19218992",
+        "19373100",
+        "19681791",
+        "19800607",
+        "19834029",
+        "19969365",
+        "20012983",
+        "20436370",
+        "20493529",
+        "20520570",
+        "20805125",
+        "20819540",
+        "20851372",
+        "20930859",
+        "21191714",
+        "21377735",
+        "21430549",
+        "21474186",
+        "22027931",
+        "22079964",
+        "22266520",
+        "22365056",
+        "22410556",
+        "22914498",
+        "23462754",
+        "23539100",
+        "23722389",
+        "23777476",
+        "23810475",
+        "23970337",
+        "24075422",
+        "24114539",
+        "24240879",
+        "24282232",
+        "24655001",
+        "24716836",
+        "25074779",
+        "25167053",
+        "25194230"
+      ],
+      "split": "test",
+      "title": "Optic nerve head and fibre layer imaging for diagnosing glaucoma",
+      "topic_id": "CD008803"
+    },
+    {
+      "concepts": [
+        {
+          "name": "procalcitonin PCT",
+          "pool_hits": 14,
+          "regex": "\\b(?:procalcitonin|\\bpct\\b(?!\\s*(?:of|in\\s+the|change|increase|decrease)))\\b"
+        },
+        {
+          "name": "C-reactive protein CRP",
+          "pool_hits": 61,
+          "regex": "\\b(?:c[- ]reactive\\s+protein|\\bcrp\\b)\\b"
+        },
+        {
+          "name": "erythrocyte sedimentation rate ESR",
+          "pool_hits": 20,
+          "regex": "\\b(?:erythrocyte\\s+sedimentation\\s+rate|blood\\s+sedimentation|\\besr\\b)\\b"
+        }
+      ],
+      "domain": "pyelonephritis_biomarkers",
+      "k_active_in_pool": 3,
+      "k_concepts": 3,
+      "n_official_pids": 1615,
+      "n_qrel_pos_total": 92,
+      "pool_legal_count": 70,
+      "pool_multi_hit_count": 23,
+      "qrel_pos_pmids_in_pool": [
+        "697217",
+        "1093351",
+        "1327798",
+        "1335226",
+        "1343562",
+        "1681043",
+        "3725620",
+        "7057312",
+        "7143596",
+        "7692210",
+        "7696107",
+        "8036046",
+        "8129430",
+        "8283371",
+        "8390412",
+        "8988117",
+        "9499305",
+        "9588640",
+        "9776536",
+        "10390264",
+        "10654980",
+        "10654988",
+        "10799427",
+        "11003855",
+        "11368108",
+        "11511988",
+        "15379054",
+        "15739109",
+        "15758798",
+        "15981747",
+        "16079986",
+        "16894326",
+        "17197887",
+        "17273861",
+        "17375337",
+        "17803473",
+        "18074149",
+        "18087632",
+        "18267977",
+        "18800229",
+        "18836845",
+        "19139086",
+        "19152962",
+        "19205372",
+        "19205751",
+        "19352723",
+        "19377236",
+        "19687772",
+        "19841948",
+        "20096887",
+        "20500474",
+        "20852370",
+        "21247606",
+        "22282382"
+      ],
+      "split": "test",
+      "title": "Procalcitonin, C-reactive protein, and erythrocyte sedimentation rate for the diagnosis of acute pyelonephritis in children",
+      "topic_id": "CD009185"
+    },
+    {
+      "concepts": [
+        {
+          "name": "magnetic resonance imaging MRI",
+          "pool_hits": 337,
+          "regex": "\\b(?:magnetic\\s+resonance\\s+(?:imag\\w*|tomograph\\w*|scan\\w*)|mri|mris|nmri)\\b"
+        },
+        {
+          "name": "X-ray computed tomography CT",
+          "pool_hits": 286,
+          "regex": "(?<!emission\\s)(?<!positron\\s)(?<!pet/)(?<!spect/)\\b(?:computed\\s+tomograph\\w*|computeri[sz]ed\\s+tomograph\\w*|ct\\s+scan\\w*|\\bct\\b)\\b"
+        },
+        {
+          "name": "bone scintigraphy radionuclide scan",
+          "pool_hits": 110,
+          "regex": "\\b(?:scintigraph\\w*|radioscintigraph\\w*|scintiscan\\w*|bone\\s+scan\\w*|radionuclide\\s+imag\\w*)\\b"
+        }
+      ],
+      "domain": "scaphoid_imaging",
+      "k_active_in_pool": 3,
+      "k_concepts": 3,
+      "n_official_pids": 981,
+      "n_qrel_pos_total": 52,
+      "pool_legal_count": 645,
+      "pool_multi_hit_count": 82,
+      "qrel_pos_pmids_in_pool": [
+        "1389664",
+        "2964829",
+        "3801112",
+        "6221504",
+        "6747427",
+        "7182293",
+        "7574124",
+        "8440272",
+        "8676426",
+        "8711552",
+        "8753688",
+        "8785636",
+        "9122402",
+        "9129428",
+        "9216753",
+        "9454275",
+        "9522669",
+        "9889659",
+        "9921930",
+        "10071639",
+        "10622486",
+        "11286584",
+        "11374049",
+        "11898079",
+        "11974963",
+        "12624687",
+        "15217588",
+        "15514541",
+        "15515749",
+        "15672921",
+        "15711629",
+        "15979624",
+        "16179171",
+        "16793977",
+        "17218177",
+        "17307177",
+        "17384376",
+        "17564689",
+        "18541243",
+        "18757961",
+        "19668095",
+        "21057785",
+        "21206223",
+        "21359934"
+      ],
+      "split": "test",
+      "title": "Computed tomography versus magnetic resonance imaging versus bone scintigraphy for clinically suspected scaphoid fractures in patients with negative plain radiographs",
+      "topic_id": "CD010023"
+    },
+    {
+      "concepts": [
+        {
+          "name": "magnetic resonance angiography MRA",
+          "pool_hits": 18,
+          "regex": "(?:\\b(?:magnetic\\s+resonance\\s+angiogra\\w*|mr\\s+angiogra\\w*)\\b|\\A(?![\\s\\S]*(?:moorfields|arthrograph\\w*|glaucoma|rotator\\s+cuff|shoulder|labr\\w*))[\\s\\S]*\\bmra\\b)"
+        },
+        {
+          "name": "computed tomography angiography CTA",
+          "pool_hits": 21,
+          "regex": "\\b(?:computed\\s+tomograph\\w*\\s+angiogra\\w*|ct\\s+angiogra\\w*|\\bcta\\b)\\b"
+        },
+        {
+          "name": "digital subtraction catheter angiography DSA",
+          "pool_hits": 47,
+          "regex": "\\b(?:digital\\s+subtraction\\s+angiogra\\w*|catheter\\s+angiogra\\w*|cerebral\\s+angiogra\\w*|\\bdsa\\b|\\biadsa\\b)\\b"
+        }
+      ],
+      "domain": "intracranial_angiography",
+      "k_active_in_pool": 3,
+      "k_concepts": 3,
+      "n_official_pids": 2248,
+      "n_qrel_pos_total": 25,
+      "pool_legal_count": 60,
+      "pool_multi_hit_count": 23,
+      "qrel_pos_pmids_in_pool": [
+        "1362250",
+        "1511219",
+        "9786614",
+        "10470817",
+        "11452855",
+        "12070447",
+        "12768254",
+        "15105978",
+        "16334846",
+        "16489468",
+        "19035712",
+        "19132425",
+        "19193746",
+        "19342546",
+        "19378710",
+        "20227278",
+        "21088241",
+        "21761271",
+        "21918851",
+        "22118795",
+        "22548929",
+        "22824687",
+        "23088945",
+        "23124634"
+      ],
+      "split": "test",
+      "title": "Computed tomography angiography or magnetic resonance angiography for detection of intracranial vascular malformations in patients with intracerebral haemorrhage",
+      "topic_id": "CD009372"
+    },
+    {
+      "concepts": [
+        {
+          "name": "FDG positron emission tomography PET",
+          "pool_hits": 276,
+          "regex": "\\b(?:positron[- ]emission\\s+tomograph\\w*|fluorodeoxyglucose|fludeoxyglucose|\\bfdg\\b|\\bpet\\b)\\b"
+        },
+        {
+          "name": "single-photon emission tomography SPECT",
+          "pool_hits": 89,
+          "regex": "\\b(?:single[- ]photon\\s+emission\\s+(?:computed\\s+)?tomograph\\w*|\\bspect\\b|\\bspet\\b)\\b"
+        },
+        {
+          "name": "spiral or helical computed tomography",
+          "pool_hits": 23,
+          "regex": "\\b(?:spiral\\s+(?:computed\\s+tomograph\\w*|ct)|helical\\s+(?:computed\\s+tomograph\\w*|ct)|mediastinoscop\\w*)\\b"
+        }
+      ],
+      "domain": "nsclc_nuclear_imaging",
+      "k_active_in_pool": 3,
+      "k_concepts": 3,
+      "n_official_pids": 5971,
+      "n_qrel_pos_total": 104,
+      "pool_legal_count": 355,
+      "pool_multi_hit_count": 33,
+      "qrel_pos_pmids_in_pool": [
+        "12815135",
+        "15337041",
+        "16014441",
+        "16181842",
+        "16423207",
+        "16863739",
+        "16896664",
+        "16966480",
+        "17140957",
+        "17242237",
+        "17462407",
+        "17896365",
+        "18242247",
+        "18651256",
+        "18696206",
+        "19004519",
+        "19118267",
+        "19272791",
+        "19366724",
+        "19430783",
+        "19453526",
+        "19615286",
+        "19632852",
+        "19660381",
+        "20087533",
+        "20122515",
+        "20309686",
+        "20651192",
+        "20847531",
+        "21066996",
+        "21164366",
+        "21552018",
+        "21692019",
+        "21789758",
+        "21926377",
+        "22100657",
+        "22219418",
+        "22237120",
+        "22290911",
+        "22336234",
+        "22358427",
+        "22374706",
+        "22423060",
+        "22429676",
+        "22459646",
+        "22632985",
+        "22653189",
+        "22682667",
+        "22689182",
+        "22772365",
+        "22808763",
+        "23158997",
+        "23171752",
+        "23242821",
+        "23557204"
+      ],
+      "split": "test",
+      "title": "PET-CT for assessing mediastinal lymph node involvement in patients with suspected resectable non-small cell lung cancer",
+      "topic_id": "CD009519"
+    },
+    {
+      "concepts": [
+        {
+          "name": "subscapularis",
+          "pool_hits": 47,
+          "regex": "\\bsubscapularis\\b"
+        },
+        {
+          "name": "supraspinatus",
+          "pool_hits": 92,
+          "regex": "\\bsupraspinatus\\b"
+        },
+        {
+          "name": "infraspinatus",
+          "pool_hits": 44,
+          "regex": "\\binfraspinatus\\b"
+        },
+        {
+          "name": "teres minor",
+          "pool_hits": 4,
+          "regex": "\\bteres\\s+minor\\b"
+        }
+      ],
+      "domain": "rotator_cuff_anatomy",
+      "k_active_in_pool": 4,
+      "k_concepts": 4,
+      "n_official_pids": 1576,
+      "n_qrel_pos_total": 162,
+      "pool_legal_count": 130,
+      "pool_multi_hit_count": 39,
+      "qrel_pos_pmids_in_pool": [
+        "1288376",
+        "1288377",
+        "1292554",
+        "1489363",
+        "1887045",
+        "2045394",
+        "2266516",
+        "2660541",
+        "2678247",
+        "2678248",
+        "3916822",
+        "7617896",
+        "7645478",
+        "7724773",
+        "7824769",
+        "7862988",
+        "8351332",
+        "8357686",
+        "8643842",
+        "8919503",
+        "9442324",
+        "9446120",
+        "9678236",
+        "9733463",
+        "10353037",
+        "10354876",
+        "10358723",
+        "10367523",
+        "10463744",
+        "10524698",
+        "10580943",
+        "10761940",
+        "10879716",
+        "11218024",
+        "11234944",
+        "11398056",
+        "11407717",
+        "11450126",
+        "11516533",
+        "11688948",
+        "11747034",
+        "11976869",
+        "12017847",
+        "12079911",
+        "12113782",
+        "12147844",
+        "12562120",
+        "12720009",
+        "14500210",
+        "14513293",
+        "14525569",
+        "14573405",
+        "14695399",
+        "15112313",
+        "15333791",
+        "15615971",
+        "16357549",
+        "16376230",
+        "16623305",
+        "16969638",
+        "16985129",
+        "17334761",
+        "17504312",
+        "18205566",
+        "18412933",
+        "18601817",
+        "19098184",
+        "19503046"
+      ],
+      "split": "train",
+      "title": "Magnetic resonance imaging, magnetic resonance arthrography and ultrasonography for assessing rotator cuff tears in people with shoulder pain for whom surgery is being considered",
+      "topic_id": "CD009020"
+    },
+    {
+      "concepts": [
+        {
+          "name": "glucose metabolism",
+          "pool_hits": 93,
+          "regex": "\\bglucose\\s+metabol\\w*\\b"
+        },
+        {
+          "name": "hypometabolism",
+          "pool_hits": 79,
+          "regex": "\\bhypometabol\\w*\\b"
+        },
+        {
+          "name": "cerebral metabolic rate",
+          "pool_hits": 24,
+          "regex": "\\b(?:cerebral\\s+metabolic\\s+rate|cmrgl\\w*|rcmrglu)\\b"
+        },
+        {
+          "name": "hypoperfusion",
+          "pool_hits": 29,
+          "regex": "\\bhypoperfus\\w*\\b"
+        }
+      ],
+      "domain": "alzheimer_fdg_metabolism",
+      "k_active_in_pool": 4,
+      "k_concepts": 4,
+      "n_official_pids": 1499,
+      "n_qrel_pos_total": 32,
+      "pool_legal_count": 172,
+      "pool_multi_hit_count": 51,
+      "qrel_pos_pmids_in_pool": [
+        "8526242",
+        "10094234",
+        "11277595",
+        "12707450",
+        "12764551",
+        "15623696",
+        "16204712",
+        "16286547",
+        "17524628",
+        "17531450",
+        "17724289",
+        "18315978",
+        "18648805",
+        "18936426",
+        "19040787",
+        "19660834",
+        "19662411",
+        "19939228",
+        "20016455",
+        "20075088",
+        "20592257",
+        "20632026",
+        "21670386",
+        "21764801",
+        "22236449",
+        "22297644",
+        "22365486",
+        "22441582",
+        "22457741",
+        "22535791",
+        "22972646",
+        "23109153"
+      ],
+      "split": "train",
+      "title": "18F-FDG PET for the early diagnosis of Alzheimer’s disease dementia and other dementias in people with mild cognitive impairment (MCI)",
+      "topic_id": "CD010632"
+    },
+    {
+      "concepts": [
+        {
+          "name": "neurofibrillary tangles",
+          "pool_hits": 7,
+          "regex": "\\bneurofibril\\w*\\b"
+        },
+        {
+          "name": "neurofilament proteins",
+          "pool_hits": 6,
+          "regex": "\\bneurofilament\\w*\\b"
+        },
+        {
+          "name": "amyloid senile plaques",
+          "pool_hits": 25,
+          "regex": "\\b(?:senile|amyloid|neuritic)\\s+plaque\\w*\\b"
+        },
+        {
+          "name": "amyloid beta peptide",
+          "pool_hits": 106,
+          "regex": "\\b(?:amyloid[- ]*(?:beta|β)|(?:beta|β)[- ]?amyloid|a(?:beta|β)\\w*|a\\s*(?:beta|β)|(?:beta|β)\\s*a4|abpp)\\b"
+        }
+      ],
+      "domain": "alzheimer_amyloid_markers",
+      "k_active_in_pool": 4,
+      "k_concepts": 4,
+      "n_official_pids": 10507,
+      "n_qrel_pos_total": 45,
+      "pool_legal_count": 122,
+      "pool_multi_hit_count": 19,
+      "qrel_pos_pmids_in_pool": [
+        "12433260",
+        "14615052",
+        "14699432",
+        "15824371",
+        "16274728",
+        "16488378",
+        "16546302",
+        "17124416",
+        "17374949",
+        "18401021",
+        "18486992",
+        "18525127",
+        "18535375",
+        "19236926",
+        "19296504",
+        "19420940",
+        "19584444",
+        "19622817",
+        "19628938",
+        "19684400",
+        "19748159",
+        "19864909",
+        "19939224",
+        "19965857",
+        "20478847",
+        "20625095",
+        "20625167",
+        "20632026",
+        "20697045",
+        "20930282",
+        "20935035",
+        "21159408",
+        "21220682",
+        "21297262",
+        "21399907",
+        "21440911",
+        "21460434",
+        "21670386",
+        "21700579",
+        "21898322",
+        "21998317",
+        "22057225",
+        "22213792",
+        "22302554",
+        "22475796"
+      ],
+      "split": "test",
+      "title": "Plasma and cerebrospinal fluid amyloid beta for the diagnosis of Alzheimer's disease dementia and other dementias in people with mild cognitive impairment (MCI)",
+      "topic_id": "CD008782"
+    },
+    {
+      "concepts": [
+        {
+          "name": "atypical squamous cells ASCUS",
+          "pool_hits": 37,
+          "regex": "\\b(?:ascus|asc[- ]us|atypical\\s+squamous\\s+cells?)\\b"
+        },
+        {
+          "name": "low-grade squamous intraepithelial lesion LSIL",
+          "pool_hits": 18,
+          "regex": "\\b(?:lsil|low[- ]grade\\s+squamous\\s+intraepithelial)\\b"
+        },
+        {
+          "name": "high-grade squamous intraepithelial lesion HSIL",
+          "pool_hits": 17,
+          "regex": "\\b(?:hsil|high[- ]grade\\s+squamous\\s+intraepithelial)\\b"
+        },
+        {
+          "name": "cervical intraepithelial neoplasia CIN",
+          "pool_hits": 52,
+          "regex": "(?:\\bcervical\\s+intraepithelial\\s+neoplasia\\b|\\A(?![\\s\\S]*(?:contrast[- ]?(?:media[- ]?)?induced\\s+nephropath\\w*|nephropath\\w*[\\s\\S]*?\\bcin\\b|\\bcin\\b[\\s\\S]*?nephropath\\w*))[\\s\\S]*(?:\\bcin\\s*[123]?\\b|\\bcin[123]\\b))"
+        }
+      ],
+      "domain": "cervical_triage_lesions",
+      "k_active_in_pool": 4,
+      "k_concepts": 4,
+      "n_official_pids": 3149,
+      "n_qrel_pos_total": 274,
+      "pool_legal_count": 67,
+      "pool_multi_hit_count": 34,
+      "qrel_pos_pmids_in_pool": [
+        "1323087",
+        "9609567",
+        "10414501",
+        "11584480",
+        "11673826",
+        "12012880",
+        "12676841",
+        "14667741",
+        "15790434",
+        "15839614",
+        "15859311",
+        "16418511",
+        "16421920",
+        "16445642",
+        "16470857",
+        "16477565",
+        "16765101",
+        "16829752",
+        "16850488",
+        "16955480",
+        "17049972",
+        "17260227",
+        "17854914",
+        "17910342",
+        "17971942",
+        "18156984",
+        "18232003",
+        "18517273",
+        "18540292",
+        "18682715",
+        "18757461",
+        "18955086",
+        "18957520",
+        "19098603",
+        "19258937",
+        "19308752",
+        "19347305",
+        "19389503",
+        "19514374",
+        "19550210",
+        "19620946",
+        "19638648",
+        "19651366",
+        "19651369",
+        "19651370",
+        "20081800",
+        "20209333",
+        "20334685",
+        "20432737",
+        "21254457",
+        "25951209"
+      ],
+      "split": "train",
+      "title": "Human papillomavirus testing versus repeat cytology for triage of minor cytological cervical lesions",
+      "topic_id": "CD008054"
+    },
+    {
+      "concepts": [
+        {
+          "name": "Aspergillus fumigatus",
+          "pool_hits": 58,
+          "regex": "\\b(?:a\\.|aspergillus)\\s*fumigatus\\b"
+        },
+        {
+          "name": "Aspergillus flavus",
+          "pool_hits": 33,
+          "regex": "\\b(?:a\\.|aspergillus)\\s*flavus\\b"
+        },
+        {
+          "name": "Aspergillus niger",
+          "pool_hits": 22,
+          "regex": "\\b(?:a\\.|aspergillus)\\s*niger\\b"
+        },
+        {
+          "name": "Aspergillus terreus",
+          "pool_hits": 8,
+          "regex": "\\b(?:a\\.|aspergillus)\\s*terreus\\b"
+        },
+        {
+          "name": "Aspergillus clavatus",
+          "pool_hits": 2,
+          "regex": "\\b(?:a\\.|aspergillus)\\s*clavatus\\b"
+        }
+      ],
+      "domain": "aspergillosis_species",
+      "k_active_in_pool": 5,
+      "k_concepts": 5,
+      "n_official_pids": 1911,
+      "n_qrel_pos_total": 46,
+      "pool_legal_count": 90,
+      "pool_multi_hit_count": 19,
+      "qrel_pos_pmids_in_pool": [
+        "9636871",
+        "9930067",
+        "10424090",
+        "10565898",
+        "10823773",
+        "11122112",
+        "11328298",
+        "11462176",
+        "11588697",
+        "12437651",
+        "14766869",
+        "15184460",
+        "15668862",
+        "15713607",
+        "16175901",
+        "16208020",
+        "16255874",
+        "16412020",
+        "16421791",
+        "16453271",
+        "16842569",
+        "17127630",
+        "17426786",
+        "18331444",
+        "18643921",
+        "18672389",
+        "18845828",
+        "18854937",
+        "19103864",
+        "19109479",
+        "19541789",
+        "19571034",
+        "20190840",
+        "20367932",
+        "20374275",
+        "20392911",
+        "20818103",
+        "21191054",
+        "21227993",
+        "21849696",
+        "22808087",
+        "23360173",
+        "23426930",
+        "23614624",
+        "23639612",
+        "23725402"
+      ],
+      "split": "test",
+      "title": "Polymerase chain reaction blood tests for the diagnosis of invasive aspergillosis in immunocompromised people",
+      "topic_id": "CD009551"
+    },
+    {
+      "concepts": [
+        {
+          "name": "rK39 recombinant antigen test",
+          "pool_hits": 42,
+          "regex": "\\b(?:rk39|k39)\\b"
+        },
+        {
+          "name": "direct agglutination test DAT",
+          "pool_hits": 37,
+          "regex": "(?:\\bdirect\\s+agglutination\\s+test\\b|\\A(?![\\s\\S]*(?:alzheimer|dementia|dopamine\\s+transporter|dat\\s*scan|striatal|lewy\\s+bod|parkinson))[\\s\\S]*\\bdat\\b(?!\\s*(?:scan|binding|imaging|spect|dopamine)))"
+        },
+        {
+          "name": "latex agglutination KAtex",
+          "pool_hits": 13,
+          "regex": "\\b(?:latex\\s+(?:agglutination|fixation)|katex)\\b"
+        },
+        {
+          "name": "ELISA enzyme-linked immunosorbent assay",
+          "pool_hits": 107,
+          "regex": "\\b(?:elisa|enzyme[- ]linked\\s+immunosorbent)\\b"
+        },
+        {
+          "name": "dipstick strip or lateral flow assay",
+          "pool_hits": 57,
+          "regex": "\\b(?:dipstick\\w*|lateral\\s+flow|strip\\s+test\\w*|immunochromatograph\\w*)\\b"
+        },
+        {
+          "name": "immunoblotting western blot",
+          "pool_hits": 29,
+          "regex": "\\b(?:immunoblot\\w*|western\\s+blot\\w*)\\b"
+        }
+      ],
+      "domain": "visceral_leishmaniasis_tests",
+      "k_active_in_pool": 6,
+      "k_concepts": 6,
+      "n_official_pids": 791,
+      "n_qrel_pos_total": 77,
+      "pool_legal_count": 189,
+      "pool_multi_hit_count": 65,
+      "qrel_pos_pmids_in_pool": [
+        "2035748",
+        "3252756",
+        "6391221",
+        "9492776",
+        "11164745",
+        "11251906",
+        "11802273",
+        "11825959",
+        "11980401",
+        "11989529",
+        "12111603",
+        "12173133",
+        "12471430",
+        "12567693",
+        "12581443",
+        "12894040",
+        "14651134",
+        "15125515",
+        "15189464",
+        "15715249",
+        "16103587",
+        "16203020",
+        "16325874",
+        "16333084",
+        "16398753",
+        "16517998",
+        "16825347",
+        "17624385",
+        "18285726",
+        "18318933",
+        "18606766",
+        "18632926",
+        "18813406",
+        "19070876",
+        "19478251",
+        "19623643",
+        "19859739",
+        "20054109",
+        "20212344",
+        "20635639",
+        "20639822",
+        "20856856",
+        "20890548",
+        "20970152",
+        "20971441",
+        "21212210",
+        "21353275",
+        "22897740",
+        "23147155",
+        "23717700",
+        "23836568"
+      ],
+      "split": "test",
+      "title": "Rapid tests for the diagnosis of visceral leishmaniasis in patients with suspected disease",
+      "topic_id": "CD009135"
+    },
+    {
+      "concepts": [
+        {
+          "name": "FP-CIT DaTSCAN ioflupane",
+          "pool_hits": 4,
+          "regex": "\\b(?:fp[- ]?cit|datscan|ioflupane)\\b"
+        },
+        {
+          "name": "beta-CIT tracer",
+          "pool_hits": 2,
+          "regex": "\\b(?:beta[- ]?cit|β[- ]?cit)\\b"
+        },
+        {
+          "name": "TRODAT-1 tracer",
+          "pool_hits": 1,
+          "regex": "\\btrodat[- ]?1?\\b"
+        },
+        {
+          "name": "PE2I or altropane tracer",
+          "pool_hits": 0,
+          "regex": "\\b(?:pe2i|altropane)\\b"
+        },
+        {
+          "name": "dopamine transporter SPECT",
+          "pool_hits": 6,
+          "regex": "\\b(?:dopamine\\s+transporter|\\bdat\\s+spect\\b|\\bdat\\s+scan\\w*)\\b"
+        },
+        {
+          "name": "striatal dopaminergic uptake",
+          "pool_hits": 11,
+          "regex": "\\b(?:striatal\\s+(?:uptake|binding|dopamin\\w*)|nigrostriatal)\\b"
+        }
+      ],
+      "domain": "lewy_body_dat_tracers",
+      "k_active_in_pool": 5,
+      "k_concepts": 6,
+      "n_official_pids": 1573,
+      "n_qrel_pos_total": 4,
+      "pool_legal_count": 14,
+      "pool_multi_hit_count": 9,
+      "qrel_pos_pmids_in_pool": [
+        "12122169",
+        "17353255",
+        "19759102",
+        "19877236"
+      ],
+      "split": "test",
+      "title": "Dopamine transporter imaging for the diagnosis of dementia with Lewy bodies",
+      "topic_id": "CD010633"
+    },
+    {
+      "concepts": [
+        {
+          "name": "proteinuria",
+          "pool_hits": 24,
+          "regex": "\\bproteinuria\\b"
+        },
+        {
+          "name": "albuminuria",
+          "pool_hits": 1,
+          "regex": "\\balbuminuria\\b"
+        },
+        {
+          "name": "circulating cathodic antigen CCA",
+          "pool_hits": 24,
+          "regex": "\\b(?:circulating\\s+cathodic\\s+antigen|(?:urine|urinary|schistosom\\w*|reagent|point[- ]of[- ]care).{0,40}\\bcca\\b|\\bcca\\b.{0,40}(?:assay|test|strip|urine|schistosom\\w*|antigen))"
+        },
+        {
+          "name": "circulating anodic antigen CAA",
+          "pool_hits": 17,
+          "regex": "\\b(?:circulating\\s+anodic\\s+antigen|(?:urine|serum|schistosom\\w*|antigen).{0,40}\\bcaa\\b|\\bcaa\\b.{0,40}(?:assay|test|urine|schistosom\\w*|antigen))"
+        },
+        {
+          "name": "urinalysis",
+          "pool_hits": 12,
+          "regex": "\\burinalys\\w*\\b"
+        },
+        {
+          "name": "ELISA enzyme immunoassay",
+          "pool_hits": 111,
+          "regex": "\\b(?:elisa|eia|enzyme[- ]linked\\s+immunosorbent)\\b"
+        },
+        {
+          "name": "urine reagent dipstick strip",
+          "pool_hits": 60,
+          "regex": "\\b(?:dipstick\\w*|reagent\\s+strip\\w*|test\\s+strip\\w*|haemastix)\\b"
+        }
+      ],
+      "domain": "schistosomiasis_assays",
+      "k_active_in_pool": 7,
+      "k_concepts": 7,
+      "n_official_pids": 6455,
+      "n_qrel_pos_total": 138,
+      "pool_legal_count": 190,
+      "pool_multi_hit_count": 44,
+      "qrel_pos_pmids_in_pool": [
+        "1354933",
+        "1440818",
+        "1443344",
+        "1452992",
+        "1564319",
+        "1571210",
+        "1621898",
+        "1621899",
+        "1758012",
+        "2475060",
+        "2510528",
+        "2515625",
+        "3098475",
+        "3133320",
+        "3151529",
+        "3872731",
+        "6133057",
+        "7570817",
+        "7677216",
+        "7785523",
+        "7814474",
+        "7821252",
+        "8011824",
+        "8790772",
+        "8985756",
+        "9196777",
+        "9277012",
+        "9311651",
+        "9492912",
+        "9684644",
+        "9692172",
+        "9840595",
+        "9840597",
+        "10029916",
+        "10326120",
+        "10403328",
+        "10463669",
+        "10548300",
+        "10672206",
+        "10813501",
+        "10813502",
+        "10813503",
+        "10813504",
+        "10882905",
+        "10885183",
+        "11155931",
+        "11280068",
+        "11551310",
+        "11784423",
+        "12002103",
+        "15104153",
+        "15361112",
+        "15477190",
+        "15583265",
+        "16153313",
+        "16386231",
+        "17298129",
+        "17368699",
+        "18416249",
+        "18642508",
+        "18784236",
+        "19270295",
+        "19426665",
+        "19818057",
+        "21245910",
+        "21354093",
+        "21692957",
+        "22118038",
+        "23339198",
+        "23359826",
+        "23716406"
+      ],
+      "split": "test",
+      "title": "Circulating antigen tests and urine reagent strips for diagnosis of active schistosomiasis in endemic areas",
+      "topic_id": "CD009579"
+    },
+    {
+      "concepts": [
+        {
+          "name": "computed tomography CT",
+          "pool_hits": 286,
+          "regex": "(?<!emission\\s)(?<!pet/)(?<!spect/)\\b(?:computed\\s+tomograph\\w*|computeri[sz]ed\\s+tomograph\\w*|ct\\s+scan\\w*|ct)\\b"
+        },
+        {
+          "name": "magnetic resonance imaging MRI",
+          "pool_hits": 335,
+          "regex": "\\b(?:magnetic\\s+resonance\\s+imag\\w*|mri|nmri)\\b"
+        },
+        {
+          "name": "non-endoscopic ultrasound",
+          "pool_hits": 435,
+          "regex": "(?<!endoscopic\\s)(?<!endorectal\\s)\\b(?:ultraso\\w*|sonograph\\w*|echograph\\w*)\\b"
+        },
+        {
+          "name": "endoscopic ultrasound EUS",
+          "pool_hits": 18,
+          "regex": "\\b(?:endosonograph\\w*|endoscopic\\s+ultraso\\w*|endorectal\\s+ultraso\\w*|eus)\\b"
+        },
+        {
+          "name": "endoscopic retrograde cholangiopancreatography ERCP",
+          "pool_hits": 80,
+          "regex": "\\b(?:ercp|endoscopic\\s+retrograde\\s+cholangio\\w*)\\b"
+        },
+        {
+          "name": "magnetic resonance cholangiopancreatography MRCP",
+          "pool_hits": 18,
+          "regex": "\\b(?:mrcp|magnetic\\s+resonance\\s+cholangio\\w*)\\b"
+        },
+        {
+          "name": "liver function tests",
+          "pool_hits": 15,
+          "regex": "\\bliver\\s+function\\s+test\\w*\\b"
+        }
+      ],
+      "domain": "cbd_stones_modalities",
+      "k_active_in_pool": 7,
+      "k_concepts": 7,
+      "n_official_pids": 12704,
+      "n_qrel_pos_total": 113,
+      "pool_legal_count": 948,
+      "pool_multi_hit_count": 193,
+      "qrel_pos_pmids_in_pool": [
+        "453455",
+        "742832",
+        "759175",
+        "1290085",
+        "1452084",
+        "1550923",
+        "1626115",
+        "1968124",
+        "2183754",
+        "2519800",
+        "2876528",
+        "3300588",
+        "3514357",
+        "3529379",
+        "3896723",
+        "6175028",
+        "6391062",
+        "6623372",
+        "6698341",
+        "7448511",
+        "7738889",
+        "7809801",
+        "8086249",
+        "8095802",
+        "8322123",
+        "8677945",
+        "8677988",
+        "9165321",
+        "9484728",
+        "9951858",
+        "10430683",
+        "10599245",
+        "10650107",
+        "10711471",
+        "10741444",
+        "11148990",
+        "11148992",
+        "11291704",
+        "11462888",
+        "12436231",
+        "12779073",
+        "14571705",
+        "15526372",
+        "15578292",
+        "15842578",
+        "15929180",
+        "16044129",
+        "16078299",
+        "16167714",
+        "16334752",
+        "16785198",
+        "17438882",
+        "17712394",
+        "17887996",
+        "17934539",
+        "17963302",
+        "18000708",
+        "18522887",
+        "18942626",
+        "19094622",
+        "19210291",
+        "19266258",
+        "20423762",
+        "20972954",
+        "22774544"
+      ],
+      "split": "train",
+      "title": "Ultrasound versus liver function tests for diagnosis of common bile duct stones",
+      "topic_id": "CD011548"
+    },
+    {
+      "concepts": [
+        {
+          "name": "technetium-99m radiocolloid",
+          "pool_hits": 85,
+          "regex": "\\b(?:technetium|tc[- ]?99m|99mtc|radiocolloid\\w*)\\b"
+        },
+        {
+          "name": "blue dye vital mapping",
+          "pool_hits": 31,
+          "regex": "\\b(?:blue\\s+dye|patent\\s+blue|methylene\\s+blue|isosulfan|lymphazurin)\\b"
+        },
+        {
+          "name": "lymphoscintigraphy gamma probe",
+          "pool_hits": 25,
+          "regex": "\\b(?:lymphoscintigraph\\w*|lymphoscintigram\\w*|gamma\\s+(?:camera|probe|counter))\\b"
+        },
+        {
+          "name": "fluorescence imaging",
+          "pool_hits": 58,
+          "regex": "\\b(?:fluorescen\\w*|indocyanine\\s+green)\\b"
+        },
+        {
+          "name": "frozen section histology",
+          "pool_hits": 3,
+          "regex": "\\bfrozen\\s+section\\w*\\b"
+        },
+        {
+          "name": "ultrastaging serial microsectioning",
+          "pool_hits": 8,
+          "regex": "\\b(?:ultrastaging|ultra[- ]staging|microsection\\w*|serial\\s+section\\w*)\\b"
+        },
+        {
+          "name": "immunohistochemistry cytokeratin",
+          "pool_hits": 56,
+          "regex": "\\b(?:immunohistochem\\w*|cytokeratin\\w*)\\b"
+        }
+      ],
+      "domain": "vulval_sentinel_node",
+      "k_active_in_pool": 7,
+      "k_concepts": 7,
+      "n_official_pids": 43335,
+      "n_qrel_pos_total": 76,
+      "pool_legal_count": 217,
+      "pool_multi_hit_count": 32,
+      "qrel_pos_pmids_in_pool": [
+        "1526513",
+        "7590476",
+        "9299256",
+        "9698476",
+        "9708512",
+        "10071668",
+        "10440693",
+        "10523690",
+        "11606084",
+        "11702099",
+        "11725728",
+        "11905414",
+        "12192565",
+        "12504623",
+        "14674132",
+        "15034504",
+        "15790451",
+        "15882175",
+        "15932812",
+        "16246399",
+        "16406504",
+        "16437399",
+        "16828149",
+        "16956041",
+        "17006693",
+        "17291246",
+        "17464593",
+        "17626265",
+        "18081794",
+        "18193222",
+        "18215758",
+        "18255128",
+        "18281661",
+        "18383894",
+        "19192665",
+        "19573313",
+        "19824870",
+        "19922838",
+        "19922986",
+        "20107788",
+        "20537946",
+        "20579801",
+        "21056907",
+        "21465249",
+        "21598232",
+        "21997173",
+        "22503824",
+        "22611953",
+        "22753905"
+      ],
+      "split": "train",
+      "title": "Sentinel node assessment for diagnosis of groin lymph node involvement in vulval cancer",
+      "topic_id": "CD010409"
+    },
+    {
+      "concepts": [
+        {
+          "name": "oral brush biopsy exfoliative cytology",
+          "pool_hits": 29,
+          "regex": "\\b(?:brush\\s+biops\\w*|oralcdx|oral\\s+cdx|exfoliative\\s+cytolog\\w*|liquid[- ]based\\s+cytolog\\w*)\\b"
+        },
+        {
+          "name": "toluidine blue vital staining",
+          "pool_hits": 11,
+          "regex": "\\b(?:toluidine\\s+blue|tolonium\\s+chloride|tolu?dine\\s+(?:dye|stain|rinse))\\b"
+        },
+        {
+          "name": "autofluorescence chemiluminescence light visualization",
+          "pool_hits": 20,
+          "regex": "\\b(?:autofluorescen\\w*|chemiluminescen\\w*|velscope|vizilite|fluorescence\\s+(?:visuali[sz]ation|spectroscop\\w*))\\b"
+        },
+        {
+          "name": "optical coherence tomography",
+          "pool_hits": 70,
+          "regex": "\\b(?:optical\\s+coherence\\s+tomograph\\w*|(?<!from\\s)(?<!in\\s)(?<!to\\s)\\boct\\b(?!\\.?\\s*(?:19\\d\\d|20\\d\\d|\\d{1,2}\\b)))\\b"
+        },
+        {
+          "name": "oral leukoplakia",
+          "pool_hits": 11,
+          "regex": "\\bleukoplakia\\b"
+        },
+        {
+          "name": "erythroplakia",
+          "pool_hits": 3,
+          "regex": "\\berythroplak\\w*\\b"
+        },
+        {
+          "name": "oral lichen planus",
+          "pool_hits": 7,
+          "regex": "\\blichen\\s+planus\\b"
+        }
+      ],
+      "domain": "oral_cancer_diagnostics",
+      "k_active_in_pool": 7,
+      "k_concepts": 7,
+      "n_official_pids": 5495,
+      "n_qrel_pos_total": 54,
+      "pool_legal_count": 136,
+      "pool_multi_hit_count": 10,
+      "qrel_pos_pmids_in_pool": [
+        "2634420",
+        "9148038",
+        "9525247",
+        "9861532",
+        "10355944",
+        "10570588",
+        "10646720",
+        "11564897",
+        "11774271",
+        "12572180",
+        "12775918",
+        "15250831",
+        "15288838",
+        "15288839",
+        "15293118",
+        "15623624",
+        "16321565",
+        "16406802",
+        "16519770",
+        "16839771",
+        "17081665",
+        "17111122",
+        "17169603",
+        "17910350",
+        "17966930",
+        "17996486",
+        "18031447",
+        "18031448",
+        "18214406",
+        "18644521",
+        "19160103",
+        "19165806",
+        "19170229",
+        "19725737",
+        "19771764",
+        "19800285",
+        "20123872",
+        "20161875",
+        "20412626",
+        "20593209",
+        "20657091",
+        "20714910",
+        "21112183",
+        "21396880",
+        "21410796",
+        "22126560",
+        "22217551",
+        "22259809",
+        "22340643",
+        "22524200",
+        "23085924"
+      ],
+      "split": "test",
+      "title": "Diagnostic tests for oral cancer and potentially malignant disorders in patients presenting with clinically evident lesions",
+      "topic_id": "CD010276"
+    },
+    {
+      "concepts": [
+        {
+          "name": "hypernatremia or hyponatremia",
+          "pool_hits": 13,
+          "regex": "\\b(?:hypernatr\\w*|hyponatr\\w*)\\b"
+        },
+        {
+          "name": "hyperkalemia or hypokalemia",
+          "pool_hits": 6,
+          "regex": "\\b(?:hyperkal\\w*|hypokal\\w*)\\b"
+        },
+        {
+          "name": "plasma or serum osmolality tonicity",
+          "pool_hits": 23,
+          "regex": "\\b(?:osmolalit\\w*|osmolarit\\w*|plasma\\s+tonicit\\w*)\\b"
+        },
+        {
+          "name": "hypovolemia or hemoconcentration",
+          "pool_hits": 5,
+          "regex": "\\b(?:hypovola?emi\\w*|ha?emoconcentrat\\w*)\\b"
+        },
+        {
+          "name": "skin turgor dry tongue or mucosa",
+          "pool_hits": 4,
+          "regex": "\\b(?:skin\\s+turgor|dry\\s+(?:tongue|mouth|mucous|mucosa|axilla)|furrowed\\s+tongue)\\b"
+        },
+        {
+          "name": "sunken or dry eyes",
+          "pool_hits": 3,
+          "regex": "\\b(?:sunken\\s+eyes?|dry\\s+eyes?)\\b"
+        },
+        {
+          "name": "urine specific gravity or dark color",
+          "pool_hits": 11,
+          "regex": "\\b(?:urine\\s+(?:specific\\s+gravity|osmolalit\\w*|colo?ur|concentration)|dark\\s+urine)\\b"
+        },
+        {
+          "name": "orthostatic postural hypotension or tachycardia",
+          "pool_hits": 1,
+          "regex": "\\b(?:orthosta\\w*|postural\\s+(?:hypotension|blood\\s+pressure|pulse|dizz\\w*))\\b"
+        }
+      ],
+      "domain": "dehydration_signs_labs",
+      "k_active_in_pool": 8,
+      "k_concepts": 8,
+      "n_official_pids": 2784,
+      "n_qrel_pos_total": 56,
+      "pool_legal_count": 44,
+      "pool_multi_hit_count": 18,
+      "qrel_pos_pmids_in_pool": [
+        "1514457",
+        "1624737",
+        "1989407",
+        "2176591",
+        "3687569",
+        "6472364",
+        "7211555",
+        "7930331",
+        "8144825",
+        "8533994",
+        "8702212",
+        "9188290",
+        "9310086",
+        "9358345",
+        "9361660",
+        "9458998",
+        "9665674",
+        "10518250",
+        "10826233",
+        "11382792",
+        "11927295",
+        "12705111",
+        "12853804",
+        "12918647",
+        "12959652",
+        "14661820",
+        "14678708",
+        "15181427",
+        "15210289",
+        "15345731",
+        "15864399",
+        "15941885",
+        "16115595",
+        "16182639",
+        "16599016",
+        "16913989",
+        "17264513",
+        "17616343",
+        "17661379",
+        "18981042",
+        "19228780",
+        "19515476",
+        "20305328",
+        "20823196",
+        "21507048",
+        "21730928",
+        "22091575",
+        "22687791",
+        "22927754",
+        "22952120",
+        "23063989"
+      ],
+      "split": "test",
+      "title": "Clinical symptoms, signs and tests for identification of impending and current water-loss dehydration in older people",
+      "topic_id": "CD009647"
+    },
+    {
+      "concepts": [
+        {
+          "name": "ICD classification",
+          "pool_hits": 21,
+          "regex": "\\bicd[- ]?(?:9|10|8|11)?\\b"
+        },
+        {
+          "name": "DSM diagnostic manual",
+          "pool_hits": 64,
+          "regex": "\\bdsm[- ]?(?:iii|iv|v|ii|3|4|5)?\\b"
+        },
+        {
+          "name": "Research Diagnostic Criteria RDC",
+          "pool_hits": 21,
+          "regex": "\\b(?:research\\s+diagnostic\\s+criteria|\\brdc\\b)\\b"
+        },
+        {
+          "name": "Feighner criteria",
+          "pool_hits": 7,
+          "regex": "\\bfeighner\\b"
+        },
+        {
+          "name": "Schneider first-rank symptoms",
+          "pool_hits": 33,
+          "regex": "\\b(?:schneider\\w*|first[- ]rank\\s+symptom\\w*)\\b"
+        },
+        {
+          "name": "Bleuler or Kraepelin criteria",
+          "pool_hits": 5,
+          "regex": "\\b(?:bleuler\\w*|kraepelin\\w*)\\b"
+        },
+        {
+          "name": "Present State Examination PSE",
+          "pool_hits": 7,
+          "regex": "\\b(?:present\\s+state\\s+examination|\\bpse\\b)\\b"
+        },
+        {
+          "name": "operational diagnostic criteria",
+          "pool_hits": 10,
+          "regex": "\\b(?:operational\\s+criteri\\w*|ipss|new\\s+haven\\s+schizophrenia)\\b"
+        }
+      ],
+      "domain": "schizophrenia_criteria",
+      "k_active_in_pool": 8,
+      "k_concepts": 8,
+      "n_official_pids": 8002,
+      "n_qrel_pos_total": 45,
+      "pool_legal_count": 93,
+      "pool_multi_hit_count": 42,
+      "qrel_pos_pmids_in_pool": [
+        "679137",
+        "760695",
+        "760921",
+        "990659",
+        "1293622",
+        "1603910",
+        "1827606",
+        "2084771",
+        "2346840",
+        "2791534",
+        "3154521",
+        "3446304",
+        "3562746",
+        "3575608",
+        "3651746",
+        "3680182",
+        "3942470",
+        "6537544",
+        "6691469",
+        "6854293",
+        "6955821",
+        "7097260",
+        "7103677",
+        "7247640",
+        "7267872",
+        "7625188",
+        "8043525",
+        "8235802",
+        "8599402",
+        "8818369",
+        "9246249",
+        "10945082",
+        "11772849",
+        "12109956",
+        "14638591",
+        "15469193",
+        "16840842",
+        "16960465",
+        "17278344",
+        "17562695",
+        "17651943",
+        "17698323",
+        "18609031",
+        "20673546"
+      ],
+      "split": "test",
+      "title": "First rank symptoms for schizophrenia",
+      "topic_id": "CD010653"
+    },
+    {
+      "concepts": [
+        {
+          "name": "straight leg raising Lasegue test",
+          "pool_hits": 18,
+          "regex": "\\b(?:straight[- ]leg\\s+rais\\w*|las[eè]gue(?:'s)?|\\bslr\\b)\\b"
+        },
+        {
+          "name": "femoral nerve stretch test",
+          "pool_hits": 0,
+          "regex": "\\bfemoral\\s+(?:nerve\\s+)?stretch\\b"
+        },
+        {
+          "name": "slump test",
+          "pool_hits": 3,
+          "regex": "\\bslump\\s+(?:test|sign|maneuver|manoeuvre)\\b"
+        },
+        {
+          "name": "Bragard Naffziger bell or hyperextension sign",
+          "pool_hits": 1,
+          "regex": "\\b(?:bragard\\w*|naffziger\\w*|bell\\s+test|hyperextension\\s+test)\\b"
+        },
+        {
+          "name": "Achilles or ankle tendon reflex",
+          "pool_hits": 2,
+          "regex": "\\b(?:achilles\\s+(?:tendon\\s+)?(?:reflex|areflexia)|ankle\\s+(?:jerk|reflex))\\b"
+        },
+        {
+          "name": "knee or patellar reflex",
+          "pool_hits": 0,
+          "regex": "\\b(?:knee\\s+(?:jerk|reflex)|patellar\\s+reflex)\\b"
+        },
+        {
+          "name": "dermatomal sensory deficit testing",
+          "pool_hits": 5,
+          "regex": "\\b(?:dermatom\\w*\\s+(?:sensor\\w*|sensibilit\\w*|hypoesthes\\w*|numbness|loss)|sensory\\s+(?:deficit|loss|testing))\\b"
+        },
+        {
+          "name": "foot dorsiflexion or leg muscle weakness",
+          "pool_hits": 6,
+          "regex": "\\b(?:dorsiflexion\\s+weakness|muscle\\s+(?:weakness|strength|power)\\s+(?:test\\w*|of\\s+the\\s+leg|in\\s+the\\s+leg)|paresis)\\b"
+        },
+        {
+          "name": "calf wasting or muscle atrophy",
+          "pool_hits": 10,
+          "regex": "\\b(?:calf\\s+(?:wasting|atrophy)|muscle\\s+(?:wasting|atrophy))\\b"
+        }
+      ],
+      "domain": "lumbar_radiculopathy_exam",
+      "k_active_in_pool": 7,
+      "k_concepts": 9,
+      "n_official_pids": 2074,
+      "n_qrel_pos_total": 24,
+      "pool_legal_count": 35,
+      "pool_multi_hit_count": 8,
+      "qrel_pos_pmids_in_pool": [
+        "1579873",
+        "2968667",
+        "3346682",
+        "3406846",
+        "3449306",
+        "3571310",
+        "3983706",
+        "6238507",
+        "8029743",
+        "8686523",
+        "8981896",
+        "9877135",
+        "10212604",
+        "10463018",
+        "11312387",
+        "11931063",
+        "11971050",
+        "14595165",
+        "15387493",
+        "18391677"
+      ],
+      "split": "test",
+      "title": "Physical examination for lumbar radiculopathy due to disc herniation in patients with low-back pain",
+      "topic_id": "CD007431"
+    },
+    {
+      "concepts": [
+        {
+          "name": "nuchal translucency",
+          "pool_hits": 38,
+          "regex": "\\bnuchal\\s+translucenc\\w*\\b"
+        },
+        {
+          "name": "PAPP-A plasma protein",
+          "pool_hits": 22,
+          "regex": "\\b(?:papp[- ]?a|pregnancy[- ]associated\\s+plasma\\s+protein)\\b"
+        },
+        {
+          "name": "beta-hCG chorionic gonadotropin",
+          "pool_hits": 59,
+          "regex": "\\b(?:b[- ]?hcg|beta[- ]?hcg|chorionic\\s+gonadotrop(?:h)?in)\\b"
+        },
+        {
+          "name": "alpha-fetoprotein AFP",
+          "pool_hits": 54,
+          "regex": "\\b(?:alpha[- ]?fetoprotein\\w*|afp)\\b"
+        },
+        {
+          "name": "unconjugated estriol uE3",
+          "pool_hits": 21,
+          "regex": "\\b(?:unconjugated\\s+o?estriol|ue3)\\b"
+        },
+        {
+          "name": "inhibin A",
+          "pool_hits": 15,
+          "regex": "\\binhibin\\b"
+        },
+        {
+          "name": "ultrasound",
+          "pool_hits": 431,
+          "regex": "(?<!endoscopic\\s)(?<!endorectal\\s)\\b(?:ultraso\\w*|sonograph\\w*)\\b"
+        },
+        {
+          "name": "amniocentesis",
+          "pool_hits": 48,
+          "regex": "\\bamniocentesis\\b"
+        },
+        {
+          "name": "chorionic villus sampling CVS",
+          "pool_hits": 13,
+          "regex": "(?:\\bchorion\\w*\\s+vill\\w*\\s+sampling\\b|\\A(?![\\s\\S]*(?:cerebral\\s+vasospasm|vasospasm|subarachnoid|aneurysm\\w*))[\\s\\S]*(?<!inter-assay\\s)(?<!intra-assay\\s)(?<!assay\\s)\\bcvs\\b(?!\\s*(?:were|was|of\\s+\\d|<|>|%)))"
+        },
+        {
+          "name": "nasal bone",
+          "pool_hits": 3,
+          "regex": "\\bnasal\\s+bone\\b"
+        }
+      ],
+      "domain": "downs_syndrome_screening",
+      "k_active_in_pool": 10,
+      "k_concepts": 10,
+      "n_official_pids": 8180,
+      "n_qrel_pos_total": 454,
+      "pool_legal_count": 516,
+      "pool_multi_hit_count": 100,
+      "qrel_pos_pmids_in_pool": [
+        "1375379",
+        "1494541",
+        "1716981",
+        "1721713",
+        "2151560",
+        "2408699",
+        "2437951",
+        "2439909",
+        "2464931",
+        "2467563",
+        "2470844",
+        "2475017",
+        "2971018",
+        "6201071",
+        "7485341",
+        "7530490",
+        "7544898",
+        "7681977",
+        "7685088",
+        "7691041",
+        "7971765",
+        "8590203",
+        "8796802",
+        "8994245",
+        "9178314",
+        "9218949",
+        "9450880",
+        "9465800",
+        "9467810",
+        "9987687",
+        "10204206",
+        "10210119",
+        "10215073",
+        "10327138",
+        "10327139",
+        "10327140",
+        "10327141",
+        "10327142",
+        "10360515",
+        "10360516",
+        "10370769",
+        "10376859",
+        "10389728",
+        "10406664",
+        "10416963",
+        "10416964",
+        "10416965",
+        "10418204",
+        "10419619",
+        "10426620",
+        "10426638",
+        "10438437",
+        "10441601",
+        "10469716",
+        "10492104",
+        "10493028",
+        "10505009",
+        "10521756",
+        "10521814",
+        "10521815",
+        "10521822",
+        "10585342",
+        "10589060",
+        "10589062",
+        "10609723",
+        "10609726",
+        "10861715",
+        "11038455",
+        "11360284",
+        "11489221",
+        "11506458",
+        "11559906",
+        "11810642",
+        "12210583",
+        "12868090",
+        "15042005",
+        "15057952",
+        "15816008",
+        "15961547",
+        "16049986",
+        "16088196",
+        "16088864",
+        "16363364",
+        "16601335"
+      ],
+      "split": "train",
+      "title": "Urine tests for Down's syndrome screening",
+      "topic_id": "CD011984"
+    },
+    {
+      "concepts": [
+        {
+          "name": "Neer impingement test",
+          "pool_hits": 12,
+          "regex": "\\b(?:neer(?:'s|-type)?(?:\\s+(?:subacromial\\s+)?impingement)?\\s+(?:tests?|signs?|maneuvers?|manoeuvres?)|(?:hawkins|crank|jobe|gerber|speed|yergason)[^.;]{0,40}\\bneer\\b[^.;]{0,40}\\btests?\\b|\\bneer\\b[^.;]{0,30}\\bhawkins[^.;]{0,30}\\btests?\\b|impingement\\s+test\\s+according\\s+to\\s+neer)\\b"
+        },
+        {
+          "name": "Hawkins-Kennedy test",
+          "pool_hits": 9,
+          "regex": "\\bhawkins?(?:'s|')?(?:[- ]kennedy)?\\b"
+        },
+        {
+          "name": "Jobe empty-can test",
+          "pool_hits": 6,
+          "regex": "\\b(?:empty[- ]can|jobe(?:'s\\b|'(?!\\w)|\\b)(?!\\s+relocation))\\b"
+        },
+        {
+          "name": "full can test",
+          "pool_hits": 4,
+          "regex": "\\bfull[- ]can\\b"
+        },
+        {
+          "name": "Gerber lift-off test",
+          "pool_hits": 8,
+          "regex": "\\b(?:lift[- ]off|gerber(?:'s|')?)\\b"
+        },
+        {
+          "name": "O'Brien active compression test",
+          "pool_hits": 10,
+          "regex": "\\b(?:o'?brien(?:'s|')?|active\\s+compression)\\b"
+        },
+        {
+          "name": "Speed biceps test",
+          "pool_hits": 7,
+          "regex": "\\b(?:speed(?:'s|')?\\s+(?:tests?|signs?|maneuvers?|manoeuvres?)|(?:neer|hawkins|jobe|gerber|o'?brien|yergason|crank)[^.;]{0,50}\\bspeed\\b[^.;]{0,40}\\btests?\\b|\\bspeed,\\s+yergason)\\b"
+        },
+        {
+          "name": "Yergason test",
+          "pool_hits": 3,
+          "regex": "\\byergason(?:'s|')?\\b"
+        },
+        {
+          "name": "Crank labral test",
+          "pool_hits": 5,
+          "regex": "\\b(?:crank\\s+(?:tests?|signs?|result)|(?:active\\s+compression|anterior\\s+slide|pain\\s+provocation)[^.;]{0,40}\\bcrank\\b|\\bcrank,\\s+(?:anterior\\s+slide|jobe))"
+        },
+        {
+          "name": "painful arc sign",
+          "pool_hits": 3,
+          "regex": "\\bpainful\\s+arc\\b"
+        }
+      ],
+      "domain": "shoulder_impingement_tests",
+      "k_active_in_pool": 10,
+      "k_concepts": 10,
+      "n_official_pids": 1457,
+      "n_qrel_pos_total": 123,
+      "pool_legal_count": 35,
+      "pool_multi_hit_count": 19,
+      "qrel_pos_pmids_in_pool": [
+        "1670434",
+        "2264894",
+        "2398090",
+        "2722921",
+        "7632305",
+        "8872551",
+        "9442324",
+        "9509826",
+        "9641442",
+        "9784804",
+        "10395434",
+        "11129754",
+        "11172245",
+        "11235656",
+        "11519084",
+        "11774135",
+        "11796399",
+        "12079911",
+        "12435645",
+        "12659820",
+        "12774998",
+        "14610684",
+        "14977651",
+        "15007311",
+        "15128189",
+        "15273173",
+        "15379239",
+        "15507585",
+        "15572311",
+        "15674840",
+        "15773565",
+        "15839306",
+        "15866244",
+        "15966539",
+        "16000664",
+        "16002494",
+        "16127127",
+        "16148361",
+        "16171635",
+        "16210463",
+        "16219939",
+        "16219944",
+        "16226652",
+        "16357549",
+        "16493175",
+        "16735587",
+        "16822450",
+        "16915978",
+        "16943859",
+        "16958437",
+        "17027405",
+        "17148619",
+        "17179786",
+        "17210430",
+        "17279037",
+        "17461398",
+        "17478654",
+        "17504312",
+        "17504318",
+        "17620810",
+        "17665351",
+        "17720798",
+        "17728506",
+        "17932402",
+        "18006674",
+        "18308183",
+        "18320379",
+        "18329943",
+        "18412933",
+        "18442680",
+        "18456541",
+        "18503815",
+        "18996735",
+        "19066669",
+        "19181972"
+      ],
+      "split": "train",
+      "title": "Physical tests for shoulder impingements and local lesions of bursa, tendon or labrum that may accompany impingement",
+      "topic_id": "CD007427"
+    },
+    {
+      "concepts": [
+        {
+          "name": "echocardiography",
+          "pool_hits": 53,
+          "regex": "\\bechocardiogr\\w*\\b"
+        },
+        {
+          "name": "dipyridamole stress",
+          "pool_hits": 18,
+          "regex": "\\b(?:dipyridamole|persantin)\\b"
+        },
+        {
+          "name": "dobutamine stress",
+          "pool_hits": 19,
+          "regex": "\\bdobutamine\\b"
+        },
+        {
+          "name": "adenosine stress",
+          "pool_hits": 5,
+          "regex": "\\badenosine\\b"
+        },
+        {
+          "name": "SPECT emission tomography",
+          "pool_hits": 90,
+          "regex": "\\b(?:spect|single[- ]photon\\s+emission(?:\\s+computed\\s+tomograph\\w*)?)\\b"
+        },
+        {
+          "name": "thallium scintigraphy",
+          "pool_hits": 21,
+          "regex": "\\bthallium\\b"
+        },
+        {
+          "name": "technetium sestamibi",
+          "pool_hits": 39,
+          "regex": "\\b(?:technetium|sestamibi|cardiolite)\\b"
+        },
+        {
+          "name": "X-ray computed tomography CT EBT",
+          "pool_hits": 188,
+          "regex": "(?<!emission\\s)(?<!positron\\s)(?<!pet/)(?<!spect/)\\b(?:computed\\s+tomograph\\w*|electron\\s+beam\\s+tomograph\\w*|ct\\s+scan\\w*|ebct|ebt|mdct|msct)\\b"
+        },
+        {
+          "name": "magnetic resonance imaging MRA",
+          "pool_hits": 400,
+          "regex": "(?:\\b(?:magnetic\\s+resonance|mri)\\b|\\A(?![\\s\\S]*(?:moorfields|arthrograph\\w*|glaucoma|rotator\\s+cuff|shoulder|labr\\w*))[\\s\\S]*\\bmra\\b)"
+        },
+        {
+          "name": "coronary angiography catheterization",
+          "pool_hits": 176,
+          "regex": "\\b(?:angiogr\\w*|coronary\\s+catheteri[sz]ation)\\b"
+        },
+        {
+          "name": "troponin biomarker",
+          "pool_hits": 11,
+          "regex": "\\btroponin\\w*\\b"
+        },
+        {
+          "name": "coronary calcium score",
+          "pool_hits": 6,
+          "regex": "\\bcalcium\\s+scor\\w*\\b"
+        }
+      ],
+      "domain": "cardiac_cad_testing",
+      "k_active_in_pool": 12,
+      "k_concepts": 12,
+      "n_official_pids": 1310,
+      "n_qrel_pos_total": 73,
+      "pool_legal_count": 795,
+      "pool_multi_hit_count": 175,
+      "qrel_pos_pmids_in_pool": [
+        "360837",
+        "361277",
+        "1626568",
+        "2014921",
+        "2300998",
+        "2315467",
+        "2353652",
+        "2816731",
+        "3532789",
+        "6351648",
+        "7900665",
+        "8023826",
+        "8546087",
+        "8932262",
+        "9575401",
+        "9648086",
+        "10147633",
+        "10352196",
+        "11052267",
+        "11111956",
+        "11136168",
+        "11683822",
+        "11909572",
+        "11936426",
+        "12324908",
+        "12617333",
+        "12860215",
+        "12913060",
+        "14636911",
+        "14750097",
+        "15110601",
+        "15253738",
+        "15458460",
+        "15462104",
+        "15743997",
+        "15761631",
+        "15848702",
+        "15985387",
+        "16030034",
+        "16080976",
+        "16282683",
+        "16340725",
+        "16413522",
+        "16640517",
+        "16875924",
+        "16952302",
+        "16980518",
+        "17102544",
+        "17389785",
+        "17505133",
+        "17550928",
+        "17584197",
+        "17681725",
+        "17845634",
+        "17990798",
+        "18510627",
+        "18589097",
+        "19026294",
+        "19387250",
+        "19494798",
+        "19563485",
+        "20349410",
+        "20381999",
+        "20690090"
+      ],
+      "split": "train",
+      "title": "Cardiac testing for coronary artery disease in potential kidney transplant recipients",
+      "topic_id": "CD008691"
+    },
+    {
+      "concepts": [
+        {
+          "name": "vascular endothelial growth factor VEGF",
+          "pool_hits": 7,
+          "regex": "\\b(?:vascular\\s+endothelial\\s+growth\\s+factor|\\bvegf\\b)\\b"
+        },
+        {
+          "name": "fibroblast growth factor FGF",
+          "pool_hits": 1,
+          "regex": "\\b(?:fibroblast\\s+growth\\s+factor|\\bfgf\\b)\\b"
+        },
+        {
+          "name": "epidermal growth factor EGF EGFR",
+          "pool_hits": 7,
+          "regex": "\\b(?:epidermal\\s+growth\\s+factor|\\begf\\b|\\begfr\\b)\\b"
+        },
+        {
+          "name": "insulin-like growth factor IGF-I",
+          "pool_hits": 2,
+          "regex": "\\b(?:insulin[- ]like\\s+growth\\s+factor|\\bigf[- ]?1\\b|\\bigf[- ]?i\\b)\\b"
+        },
+        {
+          "name": "transforming growth factor TGF",
+          "pool_hits": 3,
+          "regex": "\\b(?:transforming\\s+growth\\s+factor|\\btgf[- ]?(?:alpha|beta|a|b|α|β)\\b)\\b"
+        },
+        {
+          "name": "leptin",
+          "pool_hits": 1,
+          "regex": "\\bleptin\\w*\\b"
+        },
+        {
+          "name": "matrix metalloproteinase MMP TIMP",
+          "pool_hits": 6,
+          "regex": "\\b(?:matrix\\s+metalloproteinase\\w*|\\bmmp[- ]?\\d*\\b|\\btimp[- ]?\\d*\\b)\\b"
+        },
+        {
+          "name": "cancer antigen CA-125",
+          "pool_hits": 10,
+          "regex": "\\b(?:ca[- ]?125|cancer\\s+antigen\\s+125)\\b"
+        },
+        {
+          "name": "cancer antigen CA-19-9",
+          "pool_hits": 1,
+          "regex": "\\b(?:ca[- ]?19[- ]?9|cancer\\s+antigen\\s+19[- ]?9)\\b"
+        },
+        {
+          "name": "placental protein 14 glycodelin",
+          "pool_hits": 0,
+          "regex": "\\b(?:pp[- ]?14|placental\\s+protein\\s+14|glycodelin)\\b"
+        },
+        {
+          "name": "follistatin or osteopontin",
+          "pool_hits": 2,
+          "regex": "\\b(?:follistatin|osteopontin)\\b"
+        },
+        {
+          "name": "soluble adhesion molecules sICAM sVCAM",
+          "pool_hits": 2,
+          "regex": "\\b(?:sicam|svcam|soluble\\s+(?:intercellular\\s+adhesion|e[- ]?cadherin|e[- ]?selectin))\\b"
+        },
+        {
+          "name": "interleukin or cytokine panel",
+          "pool_hits": 44,
+          "regex": "\\b(?:interleukin[- ]?\\d+|\\bil[- ]?(?:6|8|1|10)\\b|cytokine\\w*)\\b"
+        },
+        {
+          "name": "anti-endometrial or antiphospholipid autoantibodies",
+          "pool_hits": 9,
+          "regex": "\\b(?:anti[- ]?endometrial|antiphospholipid|autoantibod\\w*)\\b"
+        }
+      ],
+      "domain": "endometriosis_biomarkers",
+      "k_active_in_pool": 13,
+      "k_concepts": 14,
+      "n_official_pids": 10317,
+      "n_qrel_pos_total": 3,
+      "pool_legal_count": 89,
+      "pool_multi_hit_count": 4,
+      "qrel_pos_pmids_in_pool": [
+        "18558423",
+        "22158084",
+        "25284053"
+      ],
+      "split": "test",
+      "title": "Urinary biomarkers for the non-invasive diagnosis of endometriosis",
+      "topic_id": "CD012019"
+    }
+  ],
+  "total_clef2017_reviews": 50,
+  "total_concepts": 150
+}

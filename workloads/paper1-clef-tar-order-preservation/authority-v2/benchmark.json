@@ -1,0 +1,12 @@
+{
+  "asset_type": "Benchmark",
+  "logical_id": "paper1-clef-tar-order-preservation-v2",
+  "draft_content": {
+    "schema_version": "v1",
+    "benchmark_key": "paper1-clef-tar-order-preservation-v2",
+    "display_name": "Paper 1 CLEF 2017 TAR Audited v2 Order-Preserving Fusion Benchmark (5-Cell, 3-Encoder)",
+    "description": "Shared 3,134-abstract PubMed pool across 24 CP-1 audited multi-concept CLEF 2017 TAR reviews evaluating L1/L2/L3 top-10 and full-list order preservation, two-row Eq. (1)-(2) certificates, and paired CIs under 3 frozen local ONNX encoders across 2 families (BAAI/bge-large-en-v1.5, BAAI/bge-base-en-v1.5, thenlper/gte-base).",
+    "corpus_dataset": "${CORPUS_DATASET_REF}",
+    "query_workload_dataset": "${VOCAB_DATASET_REF}"
+  }
+}

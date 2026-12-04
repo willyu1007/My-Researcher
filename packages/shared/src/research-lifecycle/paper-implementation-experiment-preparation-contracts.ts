@@ -37,8 +37,7 @@ export interface DiagnosticExperimentPreparationIntent extends PreparationIntent
   materials: Pick<AgNewsExperimentPreparationIntent['materials'], 'code_repo_id' | 'code_commit' | 'image_ref' | 'data_policy'>;
   resources: { execution_flavor: 'cpu-basic'; timeout_seconds: number };
 }
-export interface Paper1ClefTarExperimentPreparationIntent extends PreparationIntentBase {
-  template_id: 'paper1-clef-tar-order-preservation@v1';
+interface Paper1ClefTarExperimentPreparationIntentBase extends PreparationIntentBase {
   materials: {
     code_relative_path: string;
     code_digest: string;
@@ -51,10 +50,17 @@ export interface Paper1ClefTarExperimentPreparationIntent extends PreparationInt
   };
   resources: { execution_flavor: 'local-cpu' | 'local-mps'; timeout_seconds: number };
 }
+export interface Paper1ClefTarExperimentPreparationIntent extends Paper1ClefTarExperimentPreparationIntentBase {
+  template_id: 'paper1-clef-tar-order-preservation@v1';
+}
+export interface Paper1ClefTarV2ExperimentPreparationIntent extends Paper1ClefTarExperimentPreparationIntentBase {
+  template_id: 'paper1-clef-tar-order-preservation@v2';
+}
 export type ExperimentPreparationIntent =
   | AgNewsExperimentPreparationIntent
   | DiagnosticExperimentPreparationIntent
-  | Paper1ClefTarExperimentPreparationIntent;
+  | Paper1ClefTarExperimentPreparationIntent
+  | Paper1ClefTarV2ExperimentPreparationIntent;
 export interface ExperimentPreparationPreview {
   implementation_project_id: string;
   validation_cycle_id: string;
@@ -156,7 +162,7 @@ export const experimentPreparationIntentSchema = { anyOf: [agNewsPreparationInte
 }, {
   ...agNewsPreparationIntentSchema,
   properties: { ...agNewsPreparationIntentSchema.properties,
-    template_id: { const: 'paper1-clef-tar-order-preservation@v1' },
+    template_id: { enum: ['paper1-clef-tar-order-preservation@v1', 'paper1-clef-tar-order-preservation@v2'] },
     materials: {
       type: 'object',
       additionalProperties: false,

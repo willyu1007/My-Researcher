@@ -24,6 +24,7 @@ import type { ExperimentFoundationV2CreateAssetDraftInput } from './experiment-f
 const directory = fileURLToPath(new URL('../../../../workloads/hf-ag-news-lora-canary/authority/', import.meta.url));
 const diagnosticDirectory = fileURLToPath(new URL('../../../../workloads/hf-jobs-roundtrip-diagnostic/authority/', import.meta.url));
 const paper1Directory = fileURLToPath(new URL('../../../../workloads/paper1-clef-tar-order-preservation/authority/', import.meta.url));
+const paper1V2Directory = fileURLToPath(new URL('../../../../workloads/paper1-clef-tar-order-preservation/authority-v2/', import.meta.url));
 const preparationAssetFiles = [
   ['data-policies.json', ['AG_NEWS_POLICY_REF']], ['datasets.json', ['TRAINING_DATASET_REF', 'EVALUATION_DATASET_REF']],
   ['metric.json', ['METRIC_REF']], ['benchmark.json', ['BENCHMARK_REF']], ['protocol.json', ['PROTOCOL_REF']],
@@ -36,7 +37,10 @@ export function preparationAssetFilesFor(templateId: ExperimentPreparationIntent
       ['metric.json', ['METRIC_REF']], ['benchmark.json', ['BENCHMARK_REF']], ['protocol.json', ['PROTOCOL_REF']],
     ] as const;
   }
-  if (templateId === 'paper1-clef-tar-order-preservation@v1') {
+  if (
+    templateId === 'paper1-clef-tar-order-preservation@v1'
+    || templateId === 'paper1-clef-tar-order-preservation@v2'
+  ) {
     return [
       ['data-policies.json', ['PAPER_ONE_POLICY_REF']], ['datasets.json', ['CORPUS_DATASET_REF', 'VOCAB_DATASET_REF']],
       ['metric.json', ['METRIC_REF']], ['benchmark.json', ['BENCHMARK_REF']], ['protocol.json', ['PROTOCOL_REF']],
@@ -48,6 +52,7 @@ function templateDirectory(templateId: ExperimentPreparationIntent['template_id'
   preparationAssetFilesFor(templateId); // Reject unknown runtime values before reading files.
   if (templateId === 'hf-ag-news-lora@v1') return directory;
   if (templateId === 'paper1-clef-tar-order-preservation@v1') return paper1Directory;
+  if (templateId === 'paper1-clef-tar-order-preservation@v2') return paper1V2Directory;
   return diagnosticDirectory;
 }
 const ajv = new Ajv({ strict: false, allErrors: true, removeAdditional: false });
@@ -76,12 +81,16 @@ export function preparationTemplateHash(templateId: ExperimentPreparationIntent[
     ? 'ag-news-preparation@v1'
     : templateId === 'paper1-clef-tar-order-preservation@v1'
       ? 'paper1-clef-tar-preparation@v1'
-      : 'hf-roundtrip-preparation@v1';
+      : templateId === 'paper1-clef-tar-order-preservation@v2'
+        ? 'paper1-clef-tar-preparation@v2'
+        : 'hf-roundtrip-preparation@v1';
   const extraFiles = templateId === 'hf-jobs-roundtrip-diagnostic@v1'
     ? ['../entrypoint.py', '../requirements.lock', '../fixtures/fixture.txt']
     : templateId === 'paper1-clef-tar-order-preservation@v1'
       ? ['../code/entrypoint.py', '../requirements.lock']
-      : [];
+      : templateId === 'paper1-clef-tar-order-preservation@v2'
+        ? ['../code-v2/entrypoint.py', '../requirements.lock']
+        : [];
   return hashExperimentPreparation({
     mapper,
     files: [...preparationAssetFilesFor(templateId).map(([name]) => name), 'execution-bundle.json', 'work-order.json', ...extraFiles]
@@ -89,7 +98,10 @@ export function preparationTemplateHash(templateId: ExperimentPreparationIntent[
   });
 }
 export function preparationTemplateBindings(intent: ExperimentPreparationIntent): Record<string, unknown> {
-  if (intent.template_id === 'paper1-clef-tar-order-preservation@v1') {
+  if (
+    intent.template_id === 'paper1-clef-tar-order-preservation@v1'
+    || intent.template_id === 'paper1-clef-tar-order-preservation@v2'
+  ) {
     const lockBytes = readFileSync(`${paper1Directory}../requirements.lock`);
     const lockDigest = `sha256:${createHash('sha256').update(lockBytes).digest('hex')}`;
     return {

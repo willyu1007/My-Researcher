@@ -49,6 +49,7 @@ export class ExperimentPreparationMaterializer {
     const displayName = intent.template_id === 'hf-ag-news-lora@v1'
       ? 'HF AG News preparation'
       : intent.template_id === 'paper1-clef-tar-order-preservation@v1'
+        || intent.template_id === 'paper1-clef-tar-order-preservation@v2'
         ? 'Paper 1 CLEF TAR local preparation'
         : 'HF workflow diagnostic';
     await this.options.bundles.putDraft({ bundle_key: bundleKey, display_name: displayName,

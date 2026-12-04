@@ -1,0 +1,20 @@
+[
+  {
+    "asset_type": "DataPolicy",
+    "logical_id": "clef-tar-pubmed-terms",
+    "draft_content": {
+      "schema_version": "v1",
+      "policy_key": "clef-tar-pubmed-terms",
+      "display_name": "CLEF 2017 TAR + NCBI PubMed public abstract terms",
+      "license_expression": "LicenseRef-CLEF-TAR-PubMed-Research",
+      "access_level": "open",
+      "source_terms_uri": "https://github.com/CLEF-TAR/tar",
+      "redistribution_allowed": false,
+      "commercial_use_allowed": false,
+      "use_constraints": [
+        "Academic research evaluation only; CLEF 2017 eHealth TAR topics and public PubMed abstracts.",
+        "Zero commercial LLM API calls and zero target generative LLM calls during benchmark execution."
+      ]
+    }
+  }
+]
