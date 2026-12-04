@@ -11,6 +11,7 @@ Executed inside My-Researcher Experiment Foundation v2 (local_process_runner@v1)
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import math
@@ -66,14 +67,20 @@ def load_or_compute_embeddings(
     doc_texts: list[str],
     query_items: list[tuple[str, str]],
 ) -> tuple[np.ndarray, dict[str, np.ndarray], float]:
-    """Deterministically encode documents & queries once and cache by (corpus_hash, model_name)."""
+    """Deterministically encode documents & queries once and cache by (corpus_hash, model_name).
+
+    Uses a cross-process flock lock so concurrent EF v2 cells never thrash CPU encoding the same
+    corpus simultaneously, and length-sorted micro-batches (batch_size=16) to avoid 512-token
+    padding waste while preserving exact original document ordering.
+    """
     cache_root = Path(tempfile.gettempdir()) / "my_researcher_paper1_emb_cache"
     cache_root.mkdir(parents=True, exist_ok=True)
     safe_model = model_name.replace("/", "__")
     q_hash = hashlib.sha256(canonical_json(query_items).encode("utf-8")).hexdigest()[:16]
     cache_file = cache_root / f"{safe_model}_{corpus_hash[7:23]}_{q_hash}.npz"
+    lock_file = cache_root / f"{safe_model}_{corpus_hash[7:23]}_{q_hash}.lock"
 
-    if cache_file.exists():
+    def read_cached() -> tuple[np.ndarray, dict[str, np.ndarray], float]:
         t0 = time.perf_counter()
         loaded = np.load(cache_file, allow_pickle=False)
         doc_emb = loaded["doc_emb"].astype(np.float32)
@@ -82,27 +89,57 @@ def load_or_compute_embeddings(
         q_map = {str(k): q_mat[i] for i, k in enumerate(q_keys)}
         return doc_emb, q_map, time.perf_counter() - t0
 
-    t0 = time.perf_counter()
-    embedder = TextEmbedding(model_name=model_name, cache_dir=get_fastembed_cache_dir())
-    doc_vecs = list(embedder.embed(doc_texts, batch_size=64))
-    doc_emb = np.vstack(doc_vecs).astype(np.float32)
-    doc_norms = np.linalg.norm(doc_emb, axis=1, keepdims=True)
-    doc_emb = doc_emb / np.maximum(doc_norms, 1e-12)
+    if cache_file.exists():
+        return read_cached()
 
-    q_keys = [k for k, _ in query_items]
-    q_texts = [t for _, t in query_items]
-    q_vecs = list(embedder.embed(q_texts, batch_size=64))
-    q_mat = np.vstack(q_vecs).astype(np.float32)
-    q_norms = np.linalg.norm(q_mat, axis=1, keepdims=True)
-    q_mat = q_mat / np.maximum(q_norms, 1e-12)
-    elapsed = time.perf_counter() - t0
+    with open(lock_file, "w", encoding="utf-8") as lock_fh:
+        fcntl.flock(lock_fh.fileno(), fcntl.LOCK_EX)
+        if cache_file.exists():
+            return read_cached()
 
-    tmp_npz = cache_file.with_suffix(f".{os.getpid()}.tmp.npz")
-    np.savez(tmp_npz, doc_emb=doc_emb, q_keys=np.array(q_keys), q_mat=q_mat)
-    os.replace(tmp_npz, cache_file)
+        t0 = time.perf_counter()
+        threads = max(1, min(8, (os.cpu_count() or 8)))
+        embedder = TextEmbedding(
+            model_name=model_name,
+            cache_dir=get_fastembed_cache_dir(),
+            providers=["CPUExecutionProvider"],
+            threads=threads,
+        )
 
-    q_map = {k: q_mat[i] for i, k in enumerate(q_keys)}
-    return doc_emb, q_map, elapsed
+        # Length-sorted batching avoids padding short abstracts to 512 tokens; scatter restores exact order.
+        order = sorted(range(len(doc_texts)), key=lambda i: (len(doc_texts[i]), i))
+        ordered_docs = [doc_texts[i] for i in order]
+        ordered_vecs: list[np.ndarray] = []
+        chunk = 256
+        for start in range(0, len(ordered_docs), chunk):
+            part = ordered_docs[start : start + chunk]
+            ordered_vecs.extend(embedder.embed(part, batch_size=16))
+            print(
+                f"[paper1] {model_name}: encoded {min(start + chunk, len(ordered_docs))}/{len(ordered_docs)} docs ({time.perf_counter() - t0:.1f}s)",
+                flush=True,
+            )
+        ordered_mat = np.vstack(ordered_vecs).astype(np.float32)
+        doc_emb = np.empty_like(ordered_mat)
+        for pos, orig_idx in enumerate(order):
+            doc_emb[orig_idx] = ordered_mat[pos]
+        doc_norms = np.linalg.norm(doc_emb, axis=1, keepdims=True)
+        doc_emb = doc_emb / np.maximum(doc_norms, 1e-12)
+
+        q_keys = [k for k, _ in query_items]
+        q_texts = [t for _, t in query_items]
+        q_vecs = list(embedder.embed(q_texts, batch_size=16))
+        q_mat = np.vstack(q_vecs).astype(np.float32)
+        q_norms = np.linalg.norm(q_mat, axis=1, keepdims=True)
+        q_mat = q_mat / np.maximum(q_norms, 1e-12)
+        elapsed = time.perf_counter() - t0
+        print(f"[paper1] {model_name}: finished docs+queries in {elapsed:.1f}s", flush=True)
+
+        tmp_npz = cache_file.with_suffix(f".{os.getpid()}.tmp.npz")
+        np.savez(tmp_npz, doc_emb=doc_emb, q_keys=np.array(q_keys), q_mat=q_mat)
+        os.replace(tmp_npz, cache_file)
+
+        q_map = {k: q_mat[i] for i, k in enumerate(q_keys)}
+        return doc_emb, q_map, elapsed
 
 
 def rank_indices(scores: np.ndarray, pmids_int: list[int], mask: np.ndarray | None = None) -> list[int]:
