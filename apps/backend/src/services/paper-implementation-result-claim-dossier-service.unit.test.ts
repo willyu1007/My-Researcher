@@ -401,6 +401,7 @@ function validResultRequest(): CreateResultInterpretationPacketRequest {
 
 function historicalResultPacket(
   claimCeiling: 'tentative' | 'moderate' | 'strong' = 'moderate',
+  interpretationGateStatus: 'passed' | 'passed_with_risk' = 'passed',
 ): ResultInterpretationPacket {
   const request = validResultRequest();
   request.claim_implications.allowed_claim_ceiling = claimCeiling;
@@ -417,7 +418,7 @@ function historicalResultPacket(
     result_summary: request.result_summary,
     reliability: request.reliability,
     claim_implications: request.claim_implications,
-    interpretation_gate_status: 'passed',
+    interpretation_gate_status: interpretationGateStatus,
     trace_manifest_ref: ref('trace_manifest', request.trace_manifest_id),
     trace_manifest_id: request.trace_manifest_id,
     policy_version_id: 'policy_v1',
@@ -566,6 +567,7 @@ async function setup(
   packetClaimCeiling: 'tentative' | 'moderate' | 'strong' = 'moderate',
   readN7ReceiptSource: () => Promise<N7ReceiptSource> = async () => N7_SOURCE,
   readN7DeferredCatalogue?: () => Promise<N7DeferredCatalogue>,
+  packetGateStatus: 'passed' | 'passed_with_risk' = 'passed',
 ) {
   const traceRepository = new InMemoryPaperImplementationTraceRepository();
   const resultClaimRepository = new InMemoryPaperImplementationResultClaimDossierRepository();
@@ -623,8 +625,9 @@ async function setup(
   await traceRepository.createClaimTracePacket(claimTracePacket);
   const confirmationRepository = new InMemoryPaperImplementationHumanConfirmationRepository();
   await resultClaimRepository.createResultInterpretationPacket(
-    historicalResultPacket(packetClaimCeiling),
+    historicalResultPacket(packetClaimCeiling, packetGateStatus),
   );
+  const idCounts = new Map<string, number>();
   const serviceOptions: ConstructorParameters<typeof PaperImplementationResultClaimDossierService>[0] = {
     projectRepository: new StaticProjectRepository(),
     resultClaimRepository,
@@ -658,7 +661,11 @@ async function setup(
     now: () => NOW,
     readN7ReceiptSource,
     readN7DeferredCatalogue,
-    idFactory: (prefix) => `${prefix}_001`,
+    idFactory: (prefix) => {
+      const next = (idCounts.get(prefix) ?? 0) + 1;
+      idCounts.set(prefix, next);
+      return `${prefix}_${String(next).padStart(3, '0')}`;
+    },
     questionContractPolicy: 'topic-selection-question-contract@v1',
   };
   const service = new PaperImplementationResultClaimDossierService(serviceOptions);
@@ -785,13 +792,13 @@ test('ready dossier preserves Packet lineage, claim ceilings, and forbidden over
   );
 });
 
-test('ready dossier must preserve a negative Closure primary comparison fact', async () => {
+test('ready dossier must preserve a negative Closure primary comparison fact and bind dossier_export Human confirmation', async () => {
   const negativeClosure = storedClosure();
   negativeClosure.closure.scientific_disposition = 'negative';
   negativeClosure.closure.selected_exit_key = 'revise-or-abandon';
   negativeClosure.closure.scientific_authority!.registered_relation =
     'contradicts_registered_expectation';
-  const { service } = await setup(negativeClosure);
+  const { service, confirmationRepository } = await setup(negativeClosure);
   await service.createClaimCandidate(PROJECT_ID, validClaimRequest());
   await assert.rejects(
     service.createImplementationDossier(PROJECT_ID, validDossierRequest()),
@@ -804,8 +811,49 @@ test('ready dossier must preserve a negative Closure primary comparison fact', a
     'comparison-fact-001',
     'sha256:comparison-fact-001',
   )];
+  await assert.rejects(
+    service.createImplementationDossier(PROJECT_ID, request),
+    (error) => error instanceof AppError
+      && error.details?.reason_code === 'RISKY_RESULT_HUMAN_CONFIRMATION_REQUIRED',
+  );
+  await confirmationRepository.createHumanConfirmationRecord({
+    confirmation_record_id: 'pi_confirm_negative_dossier_001',
+    implementation_project_id: PROJECT_ID,
+    confirmation_scope: 'dossier_export',
+    target_refs: [ref('implementation_dossier', request.dossier_id)],
+    reviewed_sources: [
+      {
+        source_ref: ref('result_interpretation_packet', 'result_interpretation_packet_001'),
+        source_hash: 'sha256:test-packet-content-001',
+      },
+      {
+        source_ref: ref('validation_cycle_closure', CLOSURE_ID),
+        source_hash: CLOSURE_SNAPSHOT_HASH,
+      },
+    ],
+    gate_result_refs: [],
+    rationale: 'Reviewed negative primary comparison and bounded claim wording.',
+    confirmed_by_actor_type: 'human',
+    confirmed_by_actor_id: 'reviewer_001',
+    status: 'active',
+    created_at: NOW,
+  });
+  request.readiness.human_confirmation_ref = ref(
+    'human_confirmation_record',
+    'pi_confirm_negative_dossier_001',
+  );
   const dossier = await service.createImplementationDossier(PROJECT_ID, request);
   assert.equal(dossier.dossier_status, 'ready_for_writing');
+  assert.equal(
+    dossier.readiness.human_confirmation_ref?.ref_id,
+    'pi_confirm_negative_dossier_001',
+  );
+  const consumed = await confirmationRepository.findHumanConfirmationRecordById(
+    PROJECT_ID,
+    'pi_confirm_negative_dossier_001',
+  );
+  assert.ok(consumed?.consumed_at);
+  assert.equal(consumed?.consumed_by_ref?.ref_id, dossier.dossier_id);
 });
 
 test('ready dossier rejects a closed snapshot owned by another project', async () => {
@@ -1260,4 +1308,543 @@ test('D7 expansion requires exact Human approval of the expanded scope and versi
   assert.deepEqual((await service.getClaimCandidate(PROJECT_ID, request.claim_candidate_id)).obligation_receipts,
     claim.obligation_receipts, 'Historical readback keeps the original source and acceptance time.');
   assert.equal(reads, beforeRead, 'Readback does not revalidate or reissue an approval.');
+});
+
+test('T-159 PI-GAP-01: passed_with_risk packet and inconclusive closure require bound dossier_export Human confirmation', async () => {
+  // (a) positive closure + passed_with_risk packet
+  const riskRun = await setup(undefined, undefined, undefined, undefined, undefined, 'passed_with_risk');
+  await riskRun.service.createClaimCandidate(PROJECT_ID, validClaimRequest());
+
+  // Missing confirmation fails closed
+  await assert.rejects(
+    riskRun.service.createImplementationDossier(PROJECT_ID, validDossierRequest()),
+    (error) => error instanceof AppError
+      && error.details?.reason_code === 'RISKY_RESULT_HUMAN_CONFIRMATION_REQUIRED',
+  );
+
+  // Non-human confirmation fails closed
+  await riskRun.confirmationRepository.createHumanConfirmationRecord({
+    confirmation_record_id: 'pi_confirm_non_human',
+    implementation_project_id: PROJECT_ID,
+    confirmation_scope: 'dossier_export',
+    target_refs: [ref('implementation_dossier', 'implementation_dossier_001')],
+    reviewed_sources: [
+      {
+        source_ref: ref('result_interpretation_packet', 'result_interpretation_packet_001'),
+        source_hash: 'sha256:test-packet-content-001',
+      },
+      {
+        source_ref: ref('validation_cycle_closure', CLOSURE_ID),
+        source_hash: CLOSURE_SNAPSHOT_HASH,
+      },
+    ],
+    gate_result_refs: [],
+    rationale: 'Automated check',
+    confirmed_by_actor_type: 'llm',
+    confirmed_by_actor_id: 'agent_1',
+    status: 'active',
+    created_at: NOW,
+  });
+  const nonHumanReq = validDossierRequest();
+  nonHumanReq.readiness.human_confirmation_ref = ref('human_confirmation_record', 'pi_confirm_non_human');
+  await assert.rejects(
+    riskRun.service.createImplementationDossier(PROJECT_ID, nonHumanReq),
+    (error) => error instanceof AppError
+      && error.details?.reason_code === 'RISKY_RESULT_HUMAN_CONFIRMATION_INVALID',
+  );
+
+  // Confirmation missing closure hash fails closed without consuming confirmation
+  await riskRun.confirmationRepository.createHumanConfirmationRecord({
+    confirmation_record_id: 'pi_confirm_missing_closure',
+    implementation_project_id: PROJECT_ID,
+    confirmation_scope: 'dossier_export',
+    target_refs: [ref('implementation_dossier', 'implementation_dossier_001')],
+    reviewed_sources: [
+      {
+        source_ref: ref('result_interpretation_packet', 'result_interpretation_packet_001'),
+        source_hash: 'sha256:test-packet-content-001',
+      },
+    ],
+    gate_result_refs: [],
+    rationale: 'Missing closure hash',
+    confirmed_by_actor_type: 'human',
+    confirmed_by_actor_id: 'reviewer_001',
+    status: 'active',
+    created_at: NOW,
+  });
+  const missingClosureReq = validDossierRequest();
+  missingClosureReq.readiness.human_confirmation_ref = ref(
+    'human_confirmation_record',
+    'pi_confirm_missing_closure',
+  );
+  await assert.rejects(
+    riskRun.service.createImplementationDossier(PROJECT_ID, missingClosureReq),
+    (error) => error instanceof AppError
+      && error.details?.reason_code === 'RISKY_RESULT_HUMAN_CONFIRMATION_INVALID',
+  );
+  assert.equal(
+    (await riskRun.confirmationRepository.findHumanConfirmationRecordById(
+      PROJECT_ID,
+      'pi_confirm_missing_closure',
+    ))?.consumed_at ?? null,
+    null,
+  );
+
+  // Draft dossier does NOT require risky-result confirmation
+  const draftReq = validDossierRequest();
+  draftReq.dossier_id = 'implementation_dossier_draft_001';
+  draftReq.dossier_status = 'draft';
+  const draft = await riskRun.service.createImplementationDossier(PROJECT_ID, draftReq);
+  assert.equal(draft.dossier_status, 'draft');
+
+  // Bound human dossier_export confirmation succeeds and allows multiple fresh writing exports without double consumption
+  await riskRun.confirmationRepository.createHumanConfirmationRecord({
+    confirmation_record_id: 'pi_confirm_risk_ok',
+    implementation_project_id: PROJECT_ID,
+    confirmation_scope: 'dossier_export',
+    target_refs: [ref('implementation_dossier', 'implementation_dossier_001')],
+    reviewed_sources: [
+      {
+        source_ref: ref('result_interpretation_packet', 'result_interpretation_packet_001'),
+        source_hash: 'sha256:test-packet-content-001',
+      },
+      {
+        source_ref: ref('validation_cycle_closure', CLOSURE_ID),
+        source_hash: CLOSURE_SNAPSHOT_HASH,
+      },
+    ],
+    gate_result_refs: [],
+    rationale: 'Reviewed passed_with_risk packet and positive closure snapshot.',
+    confirmed_by_actor_type: 'human',
+    confirmed_by_actor_id: 'reviewer_001',
+    status: 'active',
+    created_at: NOW,
+  });
+  const readyReq = validDossierRequest();
+  readyReq.readiness.human_confirmation_ref = ref('human_confirmation_record', 'pi_confirm_risk_ok');
+  const dossier = await riskRun.service.createImplementationDossier(PROJECT_ID, readyReq);
+  const originalHash = dossier.dossier_hash;
+  const exportOne = await riskRun.service.createWritingEntryPacket(PROJECT_ID, dossier.dossier_id, {
+    projection_policy_version_id: 'writing_projection_policy_v1',
+    packet_payload: { target: 'main' },
+  });
+  const exportTwo = await riskRun.service.createWritingEntryPacket(PROJECT_ID, dossier.dossier_id, {
+    projection_policy_version_id: 'writing_projection_policy_v1',
+    packet_payload: { target: 'appendix' },
+  });
+  assert.notEqual(exportOne.writing_entry_packet_id, exportTwo.writing_entry_packet_id);
+  assert.equal(
+    (await riskRun.service.getImplementationDossier(PROJECT_ID, dossier.dossier_id)).dossier_hash,
+    originalHash,
+  );
+  const consumedConfirm = await riskRun.confirmationRepository.findHumanConfirmationRecordById(
+    PROJECT_ID,
+    'pi_confirm_risk_ok',
+  );
+  assert.equal(consumedConfirm?.consumed_by_ref?.ref_id, dossier.dossier_id);
+
+  // A dossier whose bound confirmation is invalidated fails closed on fresh writing export
+  await riskRun.confirmationRepository.createHumanConfirmationRecord({
+    confirmation_record_id: 'pi_confirm_risk_invalidated',
+    implementation_project_id: PROJECT_ID,
+    confirmation_scope: 'dossier_export',
+    target_refs: [ref('implementation_dossier', 'implementation_dossier_invalidated_001')],
+    reviewed_sources: [
+      {
+        source_ref: ref('result_interpretation_packet', 'result_interpretation_packet_001'),
+        source_hash: 'sha256:test-packet-content-001',
+      },
+      {
+        source_ref: ref('validation_cycle_closure', CLOSURE_ID),
+        source_hash: CLOSURE_SNAPSHOT_HASH,
+      },
+    ],
+    gate_result_refs: [],
+    rationale: 'Withdrawn after audit',
+    confirmed_by_actor_type: 'human',
+    confirmed_by_actor_id: 'reviewer_001',
+    status: 'invalidated',
+    status_reason: 'Withdrawn after audit',
+    consumed_at: NOW,
+    consumed_by_ref: ref('implementation_dossier', 'implementation_dossier_invalidated_001'),
+    created_at: NOW,
+  });
+  await riskRun.resultClaimRepository.createImplementationDossier({
+    ...dossier,
+    dossier_id: 'implementation_dossier_invalidated_001',
+    readiness: {
+      ...dossier.readiness,
+      human_confirmation_ref: ref('human_confirmation_record', 'pi_confirm_risk_invalidated'),
+    },
+  });
+  await assert.rejects(
+    riskRun.service.createWritingEntryPacket(PROJECT_ID, 'implementation_dossier_invalidated_001', {
+      projection_policy_version_id: 'writing_projection_policy_v1',
+      packet_payload: { target: 'camera-ready' },
+    }),
+    (error) => error instanceof AppError
+      && error.details?.reason_code === 'RISKY_RESULT_HUMAN_CONFIRMATION_INVALID',
+  );
+
+  // (b) inconclusive closure also requires bound dossier_export confirmation
+  const inconclusiveClosure = storedClosure();
+  inconclusiveClosure.closure.scientific_disposition = 'inconclusive';
+  inconclusiveClosure.closure.selected_exit_key = 'gather-more-evidence';
+  const incRun = await setup(inconclusiveClosure);
+  await incRun.service.createClaimCandidate(PROJECT_ID, validClaimRequest());
+  await assert.rejects(
+    incRun.service.createImplementationDossier(PROJECT_ID, validDossierRequest()),
+    (error) => error instanceof AppError
+      && error.details?.reason_code === 'RISKY_RESULT_HUMAN_CONFIRMATION_REQUIRED',
+  );
+});
+
+test('T-159 PI-GAP-01: historical unreviewed risky dossier preserves GET and exact scientific replay while blocking fresh export on a distinct command identity', async () => {
+  const { service, resultClaimRepository, confirmationRepository } = await setup(
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    'passed_with_risk',
+  );
+  await service.createClaimCandidate(PROJECT_ID, validClaimRequest());
+
+  // Seed a historical pre-Phase-1 ready_for_writing dossier (no readiness.human_confirmation_ref)
+  const h = (digit: string) => `sha256:${digit.repeat(64)}`;
+  const historicalDossierHash = h('1');
+  const historicalDossier = await resultClaimRepository.createImplementationDossier({
+    dossier_id: 'historical_risky_dossier_001',
+    implementation_project_id: PROJECT_ID,
+    dossier_version: 1,
+    dossier_status: 'ready_for_writing',
+    dossier_trace_status: 'complete',
+    source: {
+      result_interpretation_packet_refs: [
+        ref('result_interpretation_packet', 'result_interpretation_packet_001', 'sha256:test-packet-content-001'),
+      ],
+      claim_candidate_refs: [ref('claim_candidate', 'claim_candidate_001')],
+      claim_trace_packet_refs: [ref('claim_trace_packet', 'claim_trace_packet_001')],
+      run_evidence_refs: [ref('run_evidence_unit', RUN_EVIDENCE_ID, RUN_EVIDENCE_CONTENT_HASH)],
+      validation_cycle_refs: [ref('validation_cycle', VALIDATION_CYCLE_ID)],
+      trace_manifest_refs: [ref('trace_manifest', 'trace_manifest_dossier_001')],
+      closed_validation_cycle_snapshot_refs: [{
+        validation_cycle_id: VALIDATION_CYCLE_ID,
+        closure_id: CLOSURE_ID,
+        closure_snapshot_hash: CLOSURE_SNAPSHOT_HASH,
+      }],
+    },
+    experiment_section: validDossierRequest().experiment_section,
+    claim_section: validDossierRequest().claim_section,
+    readiness: validDossierRequest().readiness,
+    trace_manifest_ref: ref('trace_manifest', 'trace_manifest_dossier_001'),
+    trace_manifest_id: 'trace_manifest_dossier_001',
+    failed_run_count: 0,
+    forbidden_overclaim_count: 1,
+    readiness_gate_result_id: 'dossier_readiness_gate_001',
+    projection_policy_version_id: 'writing_projection_policy_v1',
+    dossier_hash: historicalDossierHash,
+    reopen_condition: null,
+    abandon_reason: null,
+    policy_version_id: 'policy_v1',
+    created_by: 'system',
+    created_at: NOW,
+  });
+
+  // Compute exact scientific command identity for command #1 and seed its schema-valid WritingEntryPacket
+  const replayRequest = {
+    scientific_delivery: { validation_cycle_id: VALIDATION_CYCLE_ID },
+    projection_policy_version_id: 'writing_projection_policy_v1',
+    packet_payload: { command: 'historical-export-1' },
+  };
+  const { serverHashExperimentV2SemanticContent } = await import(
+    '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash'
+  );
+  const { SCIENTIFIC_WRITING_DELIVERY_VERSION, scientificWritingDeliverySchema } = await import(
+    '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-writing-delivery-contracts'
+  );
+  const { Ajv } = await import('ajv');
+  const { EXPERIMENT_FOUNDATION_SCIENTIFIC_SOURCE_MANIFEST_SCHEMA_V1 } = await import(
+    '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-scientific-source-v1-contracts'
+  );
+  const { preparationIntent } = await import('../test-support/experiment-preparation-fixture.js');
+  const commandHash1 = serverHashExperimentV2SemanticContent({
+    record_kind: 'PaperImplementationScientificWritingCommand',
+    schema_version: 'v1',
+    hash_profile: 'pi-scientific-writing-json@v1',
+    content: {
+      implementation_project_id: PROJECT_ID,
+      dossier_id: historicalDossier.dossier_id,
+      dossier_version: historicalDossier.dossier_version,
+      dossier_hash: historicalDossier.dossier_hash,
+      scientific_delivery: replayRequest.scientific_delivery,
+      projection_policy_version_id: replayRequest.projection_policy_version_id,
+      writing_target_ref: null,
+      projection_payload: replayRequest.packet_payload,
+      created_by: 'system',
+    },
+  });
+  const historicalPacketId = `writing_entry_packet_${commandHash1.slice(7)}`;
+  const intent = preparationIntent();
+  const design = intent.source.kind === 'human_authored'
+    ? intent.source.design
+    : { title: 't', objective: 'o', scientific_intent: 's' };
+  const makeObs = (id: string, value: number) => ({
+    observation_id: id,
+    ordinal: 1,
+    observation_key: 'accuracy@test',
+    metric_key: 'accuracy',
+    split_key: 'test',
+    value,
+    value_type: 'number',
+    unit: 'ppm',
+    statistic: { kind: 'quantile', sample_size: 1, probability: 0.5 },
+    uncertainty: { kind: 'none', reason: 'not_required_by_protocol' },
+  });
+  const makeSource = (cellKey: string, ordinal: number, value: number, digit: string) => ({
+    result: {
+      result_id: `res_${cellKey}`,
+      schema_version: 'v2',
+      run_id: 'run_1',
+      run_manifest_hash: h('a'),
+      run_cell_id: `rc_${cellKey}`,
+      cell_key: cellKey,
+      training_task_spec_id: `tts_${cellKey}`,
+      training_task_spec_hash: h(digit),
+      execution_attempt_id: `att_${cellKey}`,
+      collection_attempt_id: `col_${cellKey}`,
+      source_output_id: `out_${cellKey}`,
+      source_output_hash: h(digit),
+      source_output_kind: 'scientific_result_manifest',
+      source_output_class: 'scientific_source',
+      parser_profile_version: 'v1',
+      parser_profile_hash: h('b'),
+      evaluation_protocol: {
+        asset_type: 'EvaluationProtocol',
+        logical_id: 'proto_1',
+        revision_id: 'proto_rev_1',
+        revision_sequence: 1,
+        content_hash: h('c'),
+      },
+      provenance: 'real_provider',
+      metric_observations: [makeObs(`obs_${cellKey}`, value)],
+      artifact_observations: [],
+      derivation_hash: h(digit),
+      content_hash: h(digit),
+    },
+    manifest: {
+      manifest_schema_version: EXPERIMENT_FOUNDATION_SCIENTIFIC_SOURCE_MANIFEST_SCHEMA_V1,
+      output_kind: 'scientific_result_manifest',
+      output_class: 'scientific_source',
+      authority: {
+        collection_attempt_id: `col_${cellKey}`,
+        execution_attempt_id: `att_${cellKey}`,
+        provenance: 'real_provider',
+      },
+      execution_lineage: {
+        execution_bundle_revision_id: 'ebr_1',
+        execution_bundle_revision_hash: h('d'),
+        run_id: 'run_1',
+        run_manifest_hash: h('a'),
+        run_cell_id: `rc_${cellKey}`,
+        cell_key: cellKey,
+        cell_ordinal: ordinal,
+        training_task_spec_id: `tts_${cellKey}`,
+        training_task_spec_hash: h(digit),
+      },
+      evaluation_protocol: {
+        evaluation_protocol_id: 'proto_1',
+        revision_id: 'proto_rev_1',
+        revision_sequence: 1,
+        content_hash: h('c'),
+      },
+      interpretation_binding: {
+        provider_result_envelope_schema: 'env@v1',
+        parser_profile_version: 'v1',
+        parser_profile_hash: h('b'),
+        scientific_result_schema_version: 'v1',
+        scientific_result_schema_hash: h('e'),
+      },
+      upstream: { provider_result_manifest_hash: h(digit) },
+      ordered_observations: [makeObs(`obs_${cellKey}`, value)],
+      ordered_artifacts: [],
+    },
+    provider_result_locator: `result-manifest://${h(digit)}`,
+  });
+  const obsRefLeft = {
+    run_cell_id: 'rc_base',
+    result_id: 'res_base',
+    result_content_hash: h('2'),
+    observation_id: 'obs_base',
+    observation_ordinal: 1,
+    observation_key: 'accuracy@test',
+    observation_hash: h('2'),
+  };
+  const obsRefRight = {
+    run_cell_id: 'rc_cand',
+    result_id: 'res_cand',
+    result_content_hash: h('3'),
+    observation_id: 'obs_cand',
+    observation_ordinal: 1,
+    observation_key: 'accuracy@test',
+    observation_hash: h('3'),
+  };
+  const deliveryClosure = {
+    ...storedClosure().closure,
+    accepted_proposal_hash: '8'.repeat(64),
+    closure_snapshot_hash: h('f'),
+    closure_watermark: {
+      ...storedClosure().closure.closure_watermark,
+      ordered_branches: [{
+        ordinal: 1,
+        branch_id: 'br_1',
+        branch_key: 'main',
+        current_admitted_revision_id: 'rev_1',
+        current_admitted_revision_hash: h('d'),
+        branch_revision_sequence: 1,
+        effective_head_run_id: 'run_1',
+        effective_head_run_manifest_hash: h('a'),
+        head_blocker: null,
+        ordered_cells: [],
+        eligible_run_evidence_unit_refs: [],
+      }],
+      closure_input_hash: h('9'),
+    },
+    scientific_authority: {
+      ...storedClosure().closure.scientific_authority!,
+      evaluation_protocol_content_hash: h('c'),
+      primary_comparison_fact_hash: h('6'),
+    },
+  };
+  const deliveryContent = {
+    schema_version: SCIENTIFIC_WRITING_DELIVERY_VERSION,
+    writing_entry_packet_id: historicalPacketId,
+    dossier: historicalDossier,
+    preparation_binding: {
+      schema_version: 'preparation_binding@v1',
+      preparation_id: 'prep_hist',
+      confirmation_record_id: 'conf_prep_hist',
+      preview_hash: h('4'),
+      source_hash: h('5'),
+      resolved_materials_hash: h('7'),
+    },
+    accepted_preview: {
+      implementation_project_id: PROJECT_ID,
+      validation_cycle_id: VALIDATION_CYCLE_ID,
+      intent,
+      design,
+      source_hash: h('5'),
+      template_hash: h('8'),
+      preview_hash: h('4'),
+      limitations: [],
+      semantic_plan: { hash: h('8'), graph: {} },
+    },
+    closure: deliveryClosure,
+    result_packet_ref: ref('result_interpretation_packet', 'result_interpretation_packet_001', h('2')),
+    validation_report_ref: ref('scientific_validation_report', 'report_1', h('7')),
+    invocation: {
+      receipt_id: 'inv_1',
+      input_hash: h('8'),
+      watermark_hash: h('9'),
+      model_option_id: 'model_1',
+      proposal_id: 'prop_1',
+      proposal_hash: h('8'),
+    },
+    sources: [
+      makeSource('base', 1, 700000, '2'),
+      makeSource('cand', 2, 720000, '3'),
+    ],
+    comparison: {
+      schema_version: 'ExperimentFoundationScientificComparisonFact@v1',
+      comparison_fact_id: 'comparison-fact-001',
+      ordinal: 1,
+      comparison_key: 'primary',
+      evaluation_protocol_revision_hash: h('c'),
+      rule_hash: h('6'),
+      rule_projection: {
+        effect_kind: 'absolute_difference',
+        direction: 'higher_is_support',
+        support_min: 1,
+        contradiction_max: -1,
+        uncertainty_policy: { kind: 'not_required_by_protocol' },
+      },
+      left_observation_ref: obsRefLeft,
+      right_observation_ref: obsRefRight,
+      raw_effect: { kind: 'absolute_difference', value: 20000, unit: 'ppm' },
+      raw_effect_interval: null,
+      registered_relation: 'supports_registered_expectation',
+      relation_reason: 'support_band_met',
+      comparison_fact_hash: h('6'),
+    },
+    rows: [
+      { row_key: 'base', value: 700000, unit: 'ppm', display_value: '70.0000', display_unit: 'percent', observation_refs: [obsRefLeft] },
+      { row_key: 'cand', value: 720000, unit: 'ppm', display_value: '72.0000', display_unit: 'percent', observation_refs: [obsRefRight] },
+      { row_key: 'difference', value: 20000, unit: 'ppm', display_value: '2.0000', display_unit: 'percentage_points', observation_refs: [obsRefLeft, obsRefRight] },
+    ],
+    generator: {
+      version: 'protocol-scientific-writing@v1',
+      profile_hash: h('a'),
+      selection_rule: 'exact',
+      conversion_rule: 'ppm',
+      decimal_places: 4,
+    },
+  };
+  const deliveryHash = serverHashExperimentV2SemanticContent({
+    record_kind: 'PaperImplementationScientificWritingDelivery',
+    schema_version: SCIENTIFIC_WRITING_DELIVERY_VERSION,
+    hash_profile: 'pi-scientific-writing-json@v1',
+    content: deliveryContent,
+  });
+  const deliveryPayload = { ...deliveryContent, content_hash: deliveryHash };
+  const validateDelivery = new Ajv({ strict: false }).compile(scientificWritingDeliverySchema);
+  assert.ok(validateDelivery(deliveryPayload), JSON.stringify(validateDelivery.errors));
+  const seededPacket = await resultClaimRepository.createWritingEntryPacket({
+    writing_entry_packet_id: historicalPacketId,
+    implementation_project_id: PROJECT_ID,
+    dossier_id: historicalDossier.dossier_id,
+    dossier_version: historicalDossier.dossier_version,
+    dossier_hash: historicalDossier.dossier_hash,
+    dossier_status: 'ready_for_writing',
+    readiness_gate_result_id: 'dossier_readiness_gate_001',
+    trace_manifest_ref: historicalDossier.trace_manifest_ref,
+    trace_manifest_id: historicalDossier.trace_manifest_id,
+    projection_policy_version_id: 'writing_projection_policy_v1',
+    packet_status: 'current',
+    writing_target_ref: null,
+    packet_payload: {
+      scientific_delivery: deliveryPayload,
+    },
+    created_by: 'system',
+    created_at: NOW,
+  });
+
+  // 1. GET remains unchanged
+  const fetched = await service.getWritingEntryPacket(PROJECT_ID, historicalPacketId);
+  assert.deepEqual(fetched, seededPacket);
+
+  // 2. Exact scientific command replay (command #1) remains unchanged
+  const replayed = await service.createWritingEntryPacket(
+    PROJECT_ID,
+    historicalDossier.dossier_id,
+    replayRequest,
+  );
+  assert.deepEqual(replayed, seededPacket);
+
+  // 3. Fresh export on a distinct command identity (command #2) fails closed
+  await assert.rejects(
+    service.createWritingEntryPacket(PROJECT_ID, historicalDossier.dossier_id, {
+      scientific_delivery: { validation_cycle_id: VALIDATION_CYCLE_ID },
+      projection_policy_version_id: 'writing_projection_policy_v1',
+      packet_payload: { command: 'fresh-export-2' },
+    }),
+    (error) => error instanceof AppError
+      && error.details?.reason_code === 'RISKY_RESULT_HUMAN_CONFIRMATION_REQUIRED',
+  );
+
+  // Historical dossier hash is untouched and no confirmations were mutated
+  assert.equal(
+    (await service.getImplementationDossier(PROJECT_ID, historicalDossier.dossier_id)).dossier_hash,
+    historicalDossierHash,
+  );
+  assert.equal((await confirmationRepository.listHumanConfirmationRecords(PROJECT_ID)).length, 0);
 });

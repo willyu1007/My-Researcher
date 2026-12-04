@@ -1035,16 +1035,37 @@ test('fixed scientific writing delivery survives HTTP replay and restart without
     const dossierTrace = await post<TraceManifest>(`${base}/trace-manifests`, { target_ref: { ref_type: 'implementation_dossier', ref_id: dossierId }, lineage });
     const gate = await post<TraceGateResult>(`${base}/trace-gates/evaluate`, { trace_manifest_id: dossierTrace.trace_manifest_id }, 200);
     const authority = closed.closure.scientific_authority!;
-    const dossier = await post<ImplementationDossier>(`${base}/implementation-dossiers`, { dossier_id: dossierId,
-      dossier_status: 'ready_for_writing', result_interpretation_packet_ids: [packet.result_interpretation_packet_id],
+    const dossierPayload = { dossier_id: dossierId,
+      dossier_status: 'ready_for_writing' as const, result_interpretation_packet_ids: [packet.result_interpretation_packet_id],
       claim_candidate_ids: [claim.claim_candidate_id], claim_trace_packet_ids: [tracePacket.claim_trace_packet_id],
       closed_validation_cycle_snapshot_refs: [{ validation_cycle_id: fixture.cycle, closure_id: closed.closure.closure_id, closure_snapshot_hash: closed.closure.closure_snapshot_hash }],
       experiment_section: { failed_run_refs: packet.source.failed_run_refs, inconclusive_run_refs: packet.source.inconclusive_run_refs,
         negative_result_refs: [{ ref_type: 'scientific_comparison_fact', ref_id: authority.primary_comparison_fact_id, version_id: authority.primary_comparison_fact_hash }],
         excluded_stale_or_invalidated_evidence_refs: packet.source.stale_or_invalidated_evidence_refs, experiment_limitations: ['One registered aggregate comparison; controlled providers.'] },
-      claim_section: { admitted_claim_refs: [{ ref_type: 'claim_candidate', ref_id: claimId }], rejected_claim_refs: [], forbidden_overclaims: forbidden, claim_ceiling: 'moderate' },
+      claim_section: { admitted_claim_refs: [{ ref_type: 'claim_candidate', ref_id: claimId }], rejected_claim_refs: [], forbidden_overclaims: forbidden, claim_ceiling: 'moderate' as const },
       readiness: { readiness_gate_result_id: gate.gate_result_id, blocker_refs: [], warning_refs: [], readiness_notes: [] },
-      trace_manifest_id: dossierTrace.trace_manifest_id, projection_policy_version_id: 'writing@v1' });
+      trace_manifest_id: dossierTrace.trace_manifest_id, projection_policy_version_id: 'writing@v1' };
+    // Negative closure ready_for_writing dossier must fail closed without bound dossier_export Human confirmation
+    const deniedDossier = await http('POST', `${base}/implementation-dossiers`, dossierPayload);
+    assert.equal(deniedDossier.statusCode, 409);
+    const dossierConfirmation = await post<{ confirmation_record_id: string }>(`${base}/human-confirmations`, {
+      confirmation_scope: 'dossier_export',
+      target_refs: [{ ref_type: 'implementation_dossier', ref_id: dossierId }],
+      reviewed_sources: [
+        { source_ref: { ref_type: 'result_interpretation_packet', ref_id: packet.result_interpretation_packet_id }, source_hash: packet.packet_content_hash },
+        { source_ref: { ref_type: 'validation_cycle_closure', ref_id: closed.closure.closure_id }, source_hash: closed.closure.closure_snapshot_hash },
+      ],
+      rationale: 'Reviewed negative primary comparison and bounded writing export.',
+      confirmed_by_actor_type: 'human',
+      confirmed_by_actor_id: 'reviewer-relational',
+    });
+    const dossier = await post<ImplementationDossier>(`${base}/implementation-dossiers`, {
+      ...dossierPayload,
+      readiness: {
+        ...dossierPayload.readiness,
+        human_confirmation_ref: { ref_type: 'human_confirmation_record', ref_id: dossierConfirmation.confirmation_record_id },
+      },
+    });
     const request = { scientific_delivery: { validation_cycle_id: fixture.cycle } };
     const path = `${base}/implementation-dossiers/${dossier.dossier_id}/writing-entry-packets`;
     const [created, concurrent] = await Promise.all([post<PaperImplementationWritingEntryPacket>(path, request), post<PaperImplementationWritingEntryPacket>(path, request)]);

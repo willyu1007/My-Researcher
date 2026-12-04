@@ -62,9 +62,17 @@ import type {
 } from '../repositories/paper-implementation-validation-cycle-closure-v2.repository.js';
 import {
   consumeHumanConfirmation,
+  humanConfirmationConsumedByDossier,
+  humanConfirmationCoversRiskyResultSources,
+  humanConfirmationTargetsDossier,
+  isRiskyResultReviewTarget,
   requireActiveHumanConfirmation,
   requirePassedTraceGateResult,
+  type RiskyResultReviewTarget,
 } from './paper-implementation-governance-gate-refs.js';
+import type {
+  HumanConfirmationRecord,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-human-confirmation-contracts';
 import type {
   ClosedInterpretationPacketView,
   PaperImplementationClosedInterpretationPacketViewReader,
@@ -463,7 +471,22 @@ export class PaperImplementationResultClaimDossierService {
     // and the explicit immutable v2 Cycle-closure snapshots.
     await this.assertReadinessGateResult(project.implementation_project_id, request);
     await this.assertClosedCycleSnapshotRefs(project.implementation_project_id, request);
+    const riskyConfirmation = await this.assertDossierRiskyResultConfirmation(
+      project,
+      request,
+      resultPacketViews,
+    );
     const createdAt = this.now();
+    const resolvedReadiness = riskyConfirmation
+      ? {
+          ...request.readiness,
+          human_confirmation_ref: this.ref(
+            'human_confirmation_record',
+            riskyConfirmation.confirmation_record_id,
+            project.title_card_id,
+          ),
+        }
+      : request.readiness;
     const source = this.buildDossierSource(
       project,
       resultPackets,
@@ -478,7 +501,7 @@ export class PaperImplementationResultClaimDossierService {
       source,
       experiment_section: request.experiment_section,
       claim_section: request.claim_section,
-      readiness: request.readiness,
+      readiness: resolvedReadiness,
       trace_manifest_id: manifest.trace_manifest_id,
       projection_policy_version_id: request.projection_policy_version_id ?? null,
     });
@@ -495,12 +518,12 @@ export class PaperImplementationResultClaimDossierService {
       source,
       experiment_section: request.experiment_section,
       claim_section: request.claim_section,
-      readiness: request.readiness,
+      readiness: resolvedReadiness,
       trace_manifest_ref: this.traceManifestRef(project, manifest),
       trace_manifest_id: manifest.trace_manifest_id,
       failed_run_count: request.experiment_section.failed_run_refs.length,
       forbidden_overclaim_count: request.claim_section.forbidden_overclaims.length,
-      readiness_gate_result_id: request.readiness.readiness_gate_result_id ?? null,
+      readiness_gate_result_id: resolvedReadiness.readiness_gate_result_id ?? null,
       projection_policy_version_id: request.projection_policy_version_id ?? project.policy_version_id ?? null,
       dossier_hash: `sha256:${dossierHash}`,
       reopen_condition: request.reopen_condition ?? null,
@@ -509,6 +532,19 @@ export class PaperImplementationResultClaimDossierService {
       created_by: request.created_by ?? 'system',
       created_at: createdAt,
     };
+    if (riskyConfirmation) {
+      const target = this.dossierConfirmationTarget(project, request.dossier_id);
+      await consumeHumanConfirmation(
+        this.confirmationRepository,
+        project.implementation_project_id,
+        riskyConfirmation.confirmation_record_id,
+        'dossier_export',
+        'Risky-result Ready ImplementationDossier',
+        target,
+        target,
+        createdAt,
+      );
+    }
     return this.resultClaimRepository.createImplementationDossier(dossier);
   }
 
@@ -561,6 +597,7 @@ export class PaperImplementationResultClaimDossierService {
         'WritingEntryPacket requires a dossier readiness gate result.',
       );
     }
+    await this.assertReadyDossierRiskyExportProof(project, dossier);
     for (const claimRef of dossier.claim_section.admitted_claim_refs) {
       const claim = await this.requireClaimCandidate(project.implementation_project_id, claimRef.ref_id);
       assertN7ExploratoryClaimUse(claim.boundary);
@@ -969,6 +1006,198 @@ export class PaperImplementationResultClaimDossierService {
       request.trace_manifest_id,
       'Ready ImplementationDossier readiness',
     );
+  }
+
+  private dossierConfirmationTarget(
+    project: ImplementationProject,
+    dossierId: string,
+  ): TopicSelectionFunctionalRef {
+    return this.ref('implementation_dossier', dossierId, project.title_card_id);
+  }
+
+  private riskyTargetsFromPacketViews(
+    views: readonly ClosedInterpretationPacketView[],
+  ): RiskyResultReviewTarget[] {
+    return views
+      .filter((view) => isRiskyResultReviewTarget({
+        interpretation_gate_status: view.packet.interpretation_gate_status,
+        scientific_disposition: view.closure.scientific_disposition,
+      }))
+      .map((view) => ({
+        validation_cycle_id: view.packet.validation_cycle_id,
+        result_interpretation_packet_id: view.packet.result_interpretation_packet_id,
+        packet_content_hash: view.packet.packet_content_hash,
+        closure_id: view.closure.closure_id,
+        closure_snapshot_hash: view.closure.closure_snapshot_hash,
+        interpretation_gate_status: view.packet.interpretation_gate_status,
+        scientific_disposition: view.closure.scientific_disposition,
+      }));
+  }
+
+  private async assertDossierRiskyResultConfirmation(
+    project: ImplementationProject,
+    request: CreateImplementationDossierRequest,
+    views: readonly ClosedInterpretationPacketView[],
+  ): Promise<HumanConfirmationRecord | null> {
+    if (request.dossier_status !== 'ready_for_writing') {
+      return null;
+    }
+    const riskyTargets = this.riskyTargetsFromPacketViews(views);
+    if (riskyTargets.length === 0) {
+      return null;
+    }
+    const confirmationRef = request.readiness.human_confirmation_ref;
+    if (!confirmationRef || !this.hasText(confirmationRef.ref_id)) {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        'Ready ImplementationDossier with risky, negative, or inconclusive results requires an active dossier_export HumanConfirmationRecord.',
+        {
+          reason_code: 'RISKY_RESULT_HUMAN_CONFIRMATION_REQUIRED',
+          dossier_id: request.dossier_id,
+          risky_packet_ids: riskyTargets.map((item) => item.result_interpretation_packet_id),
+          risky_closure_ids: [...new Set(riskyTargets.map((item) => item.closure_id))],
+        },
+      );
+    }
+    const record = await requireActiveHumanConfirmation(
+      this.confirmationRepository,
+      project.implementation_project_id,
+      confirmationRef.ref_id,
+      'dossier_export',
+      'Risky-result Ready ImplementationDossier',
+      this.dossierConfirmationTarget(project, request.dossier_id),
+    );
+    if (record.confirmed_by_actor_type !== 'human') {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        'Risky-result Ready ImplementationDossier confirmation must be issued by a human actor.',
+        {
+          reason_code: 'RISKY_RESULT_HUMAN_CONFIRMATION_INVALID',
+          confirmation_record_id: record.confirmation_record_id,
+          confirmed_by_actor_type: record.confirmed_by_actor_type,
+        },
+      );
+    }
+    if (!humanConfirmationTargetsDossier(record, request.dossier_id, project.title_card_id)) {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        'Risky-result Ready ImplementationDossier confirmation target_refs must match this dossier and title card.',
+        {
+          reason_code: 'RISKY_RESULT_HUMAN_CONFIRMATION_INVALID',
+          confirmation_record_id: record.confirmation_record_id,
+          dossier_id: request.dossier_id,
+        },
+      );
+    }
+    const coverage = humanConfirmationCoversRiskyResultSources(
+      record,
+      riskyTargets,
+      project.title_card_id,
+    );
+    if (!coverage.covered) {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        'Risky-result Ready ImplementationDossier confirmation reviewed_sources must cover every risky packet and closure hash.',
+        {
+          reason_code: 'RISKY_RESULT_HUMAN_CONFIRMATION_INVALID',
+          confirmation_record_id: record.confirmation_record_id,
+          missing_packet_ids: coverage.missing_packet_ids,
+          missing_closure_ids: coverage.missing_closure_ids,
+        },
+      );
+    }
+    return record;
+  }
+
+  private async assertReadyDossierRiskyExportProof(
+    project: ImplementationProject,
+    dossier: ImplementationDossier,
+  ): Promise<void> {
+    const resolvedViews: ClosedInterpretationPacketView[] = [];
+    for (const packetRef of dossier.source.result_interpretation_packet_refs) {
+      const view = await this.closedPacketViewReader.findClosedInterpretationPacketView(
+        project.implementation_project_id,
+        packetRef.ref_id,
+      );
+      if (view) {
+        resolvedViews.push(view);
+      }
+    }
+    const riskyTargets = this.riskyTargetsFromPacketViews(resolvedViews);
+    const coveredCycleIds = new Set(resolvedViews.map((view) => view.packet.validation_cycle_id));
+    for (const closureRef of dossier.source.closed_validation_cycle_snapshot_refs ?? []) {
+      if (coveredCycleIds.has(closureRef.validation_cycle_id)) continue;
+      const stored = await this.closedCycleSnapshotReader.findStoredClosureByCycle(
+        closureRef.validation_cycle_id,
+      );
+      if (
+        stored
+        && (stored.closure.scientific_disposition === 'negative'
+          || stored.closure.scientific_disposition === 'inconclusive')
+      ) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'Fresh WritingEntryPacket export cannot proceed without resolved closed interpretation views for risky or negative cycles.',
+          {
+            reason_code: 'RISKY_RESULT_HUMAN_CONFIRMATION_REQUIRED',
+            dossier_id: dossier.dossier_id,
+            validation_cycle_id: closureRef.validation_cycle_id,
+            closure_id: stored.closure.closure_id,
+          },
+        );
+      }
+    }
+    if (riskyTargets.length === 0) {
+      return;
+    }
+    const confirmationRef = dossier.readiness.human_confirmation_ref;
+    if (!confirmationRef || !this.hasText(confirmationRef.ref_id)) {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        'Fresh WritingEntryPacket export from a dossier with risky, negative, or inconclusive results requires a newly reviewed ready_for_writing dossier carrying a bound dossier_export HumanConfirmationRecord.',
+        {
+          reason_code: 'RISKY_RESULT_HUMAN_CONFIRMATION_REQUIRED',
+          dossier_id: dossier.dossier_id,
+          risky_packet_ids: riskyTargets.map((item) => item.result_interpretation_packet_id),
+          risky_closure_ids: [...new Set(riskyTargets.map((item) => item.closure_id))],
+        },
+      );
+    }
+    const record = await this.confirmationRepository.findHumanConfirmationRecordById(
+      project.implementation_project_id,
+      confirmationRef.ref_id,
+    );
+    const coverage = record
+      ? humanConfirmationCoversRiskyResultSources(record, riskyTargets, project.title_card_id)
+      : { covered: false, missing_packet_ids: [], missing_closure_ids: [] };
+    if (
+      !record
+      || record.status !== 'active'
+      || record.confirmation_scope !== 'dossier_export'
+      || record.confirmed_by_actor_type !== 'human'
+      || !humanConfirmationTargetsDossier(record, dossier.dossier_id, project.title_card_id)
+      || !humanConfirmationConsumedByDossier(record, dossier.dossier_id, project.title_card_id)
+      || !coverage.covered
+    ) {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        'Fresh WritingEntryPacket export rejected because the dossier readiness HumanConfirmationRecord proof is invalid, inactive, or does not cover all risky sources.',
+        {
+          reason_code: 'RISKY_RESULT_HUMAN_CONFIRMATION_INVALID',
+          dossier_id: dossier.dossier_id,
+          confirmation_record_id: confirmationRef.ref_id,
+          missing_packet_ids: coverage.missing_packet_ids,
+          missing_closure_ids: coverage.missing_closure_ids,
+        },
+      );
+    }
   }
 
   private assertClaimBoundary(

@@ -280,6 +280,7 @@ export interface ImplementationDossierClaimSection {
 
 export interface ImplementationDossierReadiness {
   readiness_gate_result_id?: string | null;
+  human_confirmation_ref?: TopicSelectionFunctionalRef | null;
   blocker_refs: TopicSelectionFunctionalRef[];
   warning_refs: TopicSelectionFunctionalRef[];
   readiness_notes: string[];
@@ -785,6 +786,7 @@ export const implementationDossierReadinessSchema = {
   required: ['blocker_refs', 'warning_refs', 'readiness_notes'],
   properties: {
     readiness_gate_result_id: nullableStringId,
+    human_confirmation_ref: nullableFunctionalRef,
     blocker_refs: functionalRefArray,
     warning_refs: functionalRefArray,
     readiness_notes: stringArray,

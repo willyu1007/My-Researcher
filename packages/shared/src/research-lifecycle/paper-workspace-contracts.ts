@@ -314,6 +314,7 @@ export interface PaperWorkspaceActiveGateSummary {
     | 'n9_refine_question'
     | 'promotion'
     | 'pi_handoff_pending'
+    | 'pi_negative_result_review'
     | 'ambiguous_command_reconcile'
     | 'none';
   label: string;
@@ -332,6 +333,12 @@ export interface PaperWorkspaceActiveGateSummary {
   gap_arena_advisory_snapshot_hash?: string | null;
   gap_selection_candidates?: PaperWorkspaceGapCandidateSummary[];
   option_set_options?: PaperWorkspaceSliceOptionSummary[];
+  implementation_project_id?: string | null;
+  validation_cycle_id?: string | null;
+  closure_id?: string | null;
+  closure_snapshot_hash?: string | null;
+  scientific_disposition?: 'positive' | 'negative' | 'inconclusive' | null;
+  risky_result_packet_ids?: string[];
   requires_rematerialize: boolean;
   allowed_actions: string[];
   summary: string;

@@ -48,7 +48,21 @@ import type { PaperImplementationResultClaimDossierRepository } from '../reposit
 import type { PaperImplementationExperimentLineageV2Repository } from '../repositories/paper-implementation-experiment-lineage-v2.repository.js';
 import type { PaperImplementationHumanConfirmationRepository } from '../repositories/paper-implementation-human-confirmation.repository.js';
 import type { PaperImplementationTraceRepository } from '../repositories/paper-implementation-trace.repository.js';
-import type { PaperImplementationValidationCycleClosureV2Repository } from '../repositories/paper-implementation-validation-cycle-closure-v2.repository.js';
+import type {
+  HumanConfirmationRecord,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-human-confirmation-contracts';
+import type {
+  PaperImplementationStoredValidationCycleClosureV2,
+  PaperImplementationValidationCycleClosureV2Repository,
+} from '../repositories/paper-implementation-validation-cycle-closure-v2.repository.js';
+import {
+  humanConfirmationConsumedByDossier,
+  humanConfirmationCoversRiskyResultSources,
+  humanConfirmationTargetsDossier,
+  isRiskyResultReviewTarget,
+  type RiskyResultReviewTarget,
+} from './paper-implementation-governance-gate-refs.js';
+import { normalizedPaperImplementationRefType } from './paper-implementation-runtime-utils.js';
 import type { ExperimentFoundationExecutionAuthorizationV2Repository } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
 import type { ExperimentFoundationExecutionV2Repository } from '../repositories/experiment-foundation-execution-v2.repository.js';
 import type { ExperimentFoundationScientificValidationV2Repository } from '../repositories/experiment-foundation-scientific-validation-v2.repository.js';
@@ -94,7 +108,8 @@ export interface PaperWorkspaceProjectionDeps {
     'findTraceGateResultById' | 'listClaimTracePackets' | 'listCitationCandidates'
   >;
   piHumanConfirmRepo?: Pick<PaperImplementationHumanConfirmationRepository, 'listHumanConfirmationRecords'>;
-  piClosureV2Repo?: Pick<PaperImplementationValidationCycleClosureV2Repository, 'isCycleClosed'>;
+  piClosureV2Repo?: Pick<PaperImplementationValidationCycleClosureV2Repository, 'isCycleClosed'>
+    & Partial<Pick<PaperImplementationValidationCycleClosureV2Repository, 'withTransaction'>>;
   efAuthRepo?: ExperimentFoundationExecutionAuthorizationV2Repository;
   efExecutionV2Repo?: Pick<
     ExperimentFoundationExecutionV2Repository,
@@ -387,7 +402,6 @@ export class PaperWorkspaceProjectionService {
 
     const titleCardId = workspace.title_card_id;
     let topicPhaseDone = false;
-    let piPhaseDone = false;
     let writingDeliveryDone = false;
 
     // ------------------------------------------------------------------
@@ -1543,50 +1557,264 @@ export class PaperWorkspaceProjectionService {
         setLeaf('pi_exp_ef_run', 'done');
       }
 
-      // R23-P2-2: Never infer implementation closure, readiness gate pass, or human negative-result
-      // review from a draft/trace_partial/blocked dossier. Verify each leaf strictly from its native
-      // closure, interpretation, human confirmation, claim, and TraceGateResult records.
-      const allCycleIds = Array.from(
-        new Set([
-          ...cycles.map((c) => c.validation_cycle_id),
-          ...v2CyclesList.map((c) => c.validation_cycle_id),
-        ]),
-      );
-      const closedCycleFlags = this.deps.piClosureV2Repo && allCycleIds.length > 0
-        ? await Promise.all(
-            allCycleIds.map((cycleId) =>
-              this.deps.piClosureV2Repo!.isCycleClosed(cycleId).catch(() => false),
-            ),
-          )
-        : [];
-      if (closedCycleFlags.some(Boolean)) {
+      // R23-P2-2 & T-159 PI-GAP-01/02: Scope closure, risky-result Human review, claim trace pack,
+      // and ready-dossier verification strictly to the selected active ValidationCycle rather than
+      // project-wide existence across historical cycles.
+      const sortedV2Cycles = [...v2CyclesList].sort((a, b) => (
+        b.created_at.localeCompare(a.created_at)
+        || b.validation_cycle_id.localeCompare(a.validation_cycle_id)
+      ));
+      const sortedLegacyCycles = [...cycles].sort((a, b) => (
+        b.created_at.localeCompare(a.created_at)
+        || b.validation_cycle_id.localeCompare(a.validation_cycle_id)
+      ));
+      const selectedCycleId =
+        sortedV2Cycles[0]?.validation_cycle_id
+        ?? sortedLegacyCycles[0]?.validation_cycle_id
+        ?? null;
+
+      let selectedClosure: PaperImplementationStoredValidationCycleClosureV2 | null = null;
+      let selectedCycleClosed = false;
+      if (selectedCycleId && this.deps.piClosureV2Repo) {
+        if (this.deps.piClosureV2Repo.withTransaction) {
+          selectedClosure = await this.deps.piClosureV2Repo
+            .withTransaction((tx) => tx.findStoredClosureByCycle(selectedCycleId))
+            .catch(() => null);
+          selectedCycleClosed = selectedClosure !== null;
+        }
+        if (!selectedCycleClosed) {
+          selectedCycleClosed = await this.deps.piClosureV2Repo
+            .isCycleClosed(selectedCycleId)
+            .catch(() => false);
+        }
+      }
+      if (selectedCycleClosed) {
         setLeaf('pi_cycle_close_snapshot', 'done');
       }
-      if (interpretationPackets.length > 0) {
+
+      const scopedPackets = selectedCycleId
+        ? interpretationPackets.filter((packet) => (
+            packet.validation_cycle_id === selectedCycleId
+            && (!selectedClosure
+              || ((!packet.closure_id || packet.closure_id === selectedClosure.closure.closure_id)
+                && (!packet.closure_snapshot_hash
+                  || packet.closure_snapshot_hash === selectedClosure.closure.closure_snapshot_hash)))
+          ))
+        : interpretationPackets;
+      if (scopedPackets.length > 0) {
         setLeaf('pi_interpretation_pack', 'done');
       }
-      const hasHumanConclusionOrNegativeReview = humanConfirmations.some(
-        (rec) =>
-          rec.status === 'active'
-          && (rec.confirmation_scope === 'motive_evolution_decision'
-            || rec.confirmation_scope === 'strong_claim_acceptance'),
+      const scopedPacketIds = new Set(
+        scopedPackets.map((packet) => packet.result_interpretation_packet_id),
       );
-      if (hasHumanConclusionOrNegativeReview) {
-        setLeaf('pi_negative_result_review', 'done');
+      const scopedClaims = selectedCycleId
+        ? claimCandidates.filter((claim) =>
+            claim.result_interpretation_packet_refs.some((ref) => scopedPacketIds.has(ref.ref_id)),
+          )
+        : claimCandidates;
+
+      const scopedDossiers = selectedCycleId
+        ? dossiers.filter((dossier) => {
+            if (selectedClosure) {
+              const matchesClosure = dossier.source.closed_validation_cycle_snapshot_refs?.some(
+                (ref) =>
+                  ref.validation_cycle_id === selectedCycleId
+                  && ref.closure_id === selectedClosure!.closure.closure_id
+                  && ref.closure_snapshot_hash === selectedClosure!.closure.closure_snapshot_hash,
+              );
+              if (matchesClosure) {
+                return scopedPacketIds.size === 0
+                  || dossier.source.result_interpretation_packet_refs.some((ref) =>
+                    scopedPacketIds.has(ref.ref_id),
+                  );
+              }
+              return false;
+            }
+            return Boolean(
+              dossier.source.closed_validation_cycle_snapshot_refs?.some(
+                (ref) => ref.validation_cycle_id === selectedCycleId,
+              )
+              || dossier.source.validation_cycle_refs.some((ref) => ref.ref_id === selectedCycleId)
+              || dossier.source.result_interpretation_packet_refs.some((ref) =>
+                scopedPacketIds.has(ref.ref_id),
+              ),
+            );
+          })
+        : dossiers;
+
+      const selectedDisposition = selectedClosure?.closure.scientific_disposition ?? null;
+      const selectedCycleHasRiskyClosure =
+        selectedDisposition === 'negative' || selectedDisposition === 'inconclusive';
+      const selectedCycleRiskyPackets = scopedPackets.filter((packet) =>
+        isRiskyResultReviewTarget({
+          interpretation_gate_status: packet.interpretation_gate_status,
+          scientific_disposition: selectedDisposition,
+        }),
+      );
+      const selectedCycleIsRisky =
+        selectedCycleHasRiskyClosure || selectedCycleRiskyPackets.length > 0;
+
+      const riskyTargets: RiskyResultReviewTarget[] = selectedCycleRiskyPackets.flatMap((packet) => {
+        const packetHash = packet.packet_content_hash ?? null;
+        const closureId = selectedClosure?.closure.closure_id ?? packet.closure_id ?? null;
+        const closureHash =
+          selectedClosure?.closure.closure_snapshot_hash ?? packet.closure_snapshot_hash ?? null;
+        if (!packetHash || !closureId || !closureHash) return [];
+        return [{
+          validation_cycle_id: packet.validation_cycle_id,
+          result_interpretation_packet_id: packet.result_interpretation_packet_id,
+          packet_content_hash: packetHash,
+          closure_id: closureId,
+          closure_snapshot_hash: closureHash,
+          interpretation_gate_status: packet.interpretation_gate_status,
+          scientific_disposition: selectedDisposition,
+        }];
+      });
+
+      const scopedReadyDossierIds = new Set(
+        scopedDossiers
+          .filter((d) => d.dossier_status === 'ready_for_writing')
+          .map((d) => d.dossier_id),
+      );
+      const confirmationsById = new Map(
+        humanConfirmations.map((rec) => [rec.confirmation_record_id, rec]),
+      );
+      const isValidCycleRiskyConfirmation = (rec: HumanConfirmationRecord): boolean => {
+        if (
+          rec.status !== 'active'
+          || rec.confirmed_by_actor_type !== 'human'
+          || rec.confirmation_scope !== 'dossier_export'
+          || !rec.target_refs.some(
+            (ref) => normalizedPaperImplementationRefType(ref.ref_type) === 'implementationdossier',
+          )
+        ) {
+          return false;
+        }
+        if (riskyTargets.length === 0) return false;
+        if (
+          !humanConfirmationCoversRiskyResultSources(rec, riskyTargets, workspace.title_card_id)
+            .covered
+        ) {
+          return false;
+        }
+        if (!rec.consumed_at) {
+          return true;
+        }
+        return [...scopedReadyDossierIds].some((dossierId) =>
+          humanConfirmationConsumedByDossier(rec, dossierId, workspace.title_card_id),
+        );
+      };
+
+      const hasCycleRiskyReviewConfirmation =
+        selectedCycleIsRisky
+        && selectedCycleRiskyPackets.length > 0
+        && riskyTargets.length === selectedCycleRiskyPackets.length
+        && humanConfirmations.some(isValidCycleRiskyConfirmation);
+
+      if (selectedCycleIsRisky) {
+        if (hasCycleRiskyReviewConfirmation) {
+          setLeaf(
+            'pi_negative_result_review',
+            'done',
+            '已完成本轮风险/负结果人工审阅并绑定 dossier_export 确认',
+          );
+        } else {
+          setLeaf(
+            'pi_negative_result_review',
+            'waiting_human',
+            '本轮验证周期存在风险解释或负/不确定结论，导出前须人工审阅并提交 dossier_export 确认',
+          );
+          if (activeGate.gate_kind === 'none') {
+            activeGate = {
+              gate_kind: 'pi_negative_result_review',
+              label: '结论与负结果人工审阅',
+              checkpoint_id: selectedClosure?.closure.closure_id ?? selectedCycleId,
+              checkpoint_snapshot_hash: selectedClosure?.closure.closure_snapshot_hash ?? null,
+              workflow_run_id: null,
+              option_set_id: null,
+              implementation_project_id: implId,
+              validation_cycle_id: selectedCycleId,
+              closure_id: selectedClosure?.closure.closure_id ?? null,
+              closure_snapshot_hash: selectedClosure?.closure.closure_snapshot_hash ?? null,
+              scientific_disposition: selectedDisposition,
+              risky_result_packet_ids: selectedCycleRiskyPackets.map(
+                (packet) => packet.result_interpretation_packet_id,
+              ),
+              requires_rematerialize: false,
+              allowed_actions: ['confirm_dossier_export'],
+              summary:
+                '当前验证周期包含负结果、不确定结论或 passed_with_risk 结果解释包，请人工审阅对应关闭快照与解释包哈希后提交 dossier_export 确认。',
+            };
+          }
+        }
+      } else if (
+        selectedCycleClosed
+        && scopedPackets.length > 0
+        && (selectedClosure !== null
+          || scopedPackets.every((packet) => packet.interpretation_gate_status === 'passed'))
+      ) {
+        setLeaf(
+          'pi_negative_result_review',
+          'done',
+          '本轮验证周期结果为正向且解释门控已通过，无需额外风险审阅',
+        );
       }
-      if (claimTracePackets.length > 0 && citationCandidates.length > 0) {
-        setLeaf('pi_claim_trace_pack', 'done');
+
+      const tracePacketsById = new Map(
+        claimTracePackets.map((packet) => [packet.claim_trace_packet_id, packet]),
+      );
+      const citationById = new Map(
+        citationCandidates.map((citation) => [citation.citation_candidate_id, citation]),
+      );
+      let matchedClaimTraceCount = 0;
+      const referencedCitationIds = new Set<string>();
+      const resolvedCitationIds = new Set<string>();
+      for (const claim of scopedClaims) {
+        if (!claim.claim_trace_packet_id) continue;
+        const packet = tracePacketsById.get(claim.claim_trace_packet_id);
+        if (
+          !packet
+          || normalizedPaperImplementationRefType(packet.claim_ref.ref_type) !== 'claimcandidate'
+          || packet.claim_ref.ref_id !== claim.claim_candidate_id
+        ) {
+          continue;
+        }
+        matchedClaimTraceCount += 1;
+        for (const citationRef of packet.lineage.literature.citation_candidate_refs) {
+          referencedCitationIds.add(citationRef.ref_id);
+          if (citationById.has(citationRef.ref_id)) {
+            resolvedCitationIds.add(citationRef.ref_id);
+          }
+        }
       }
+      if (scopedClaims.length > 0) {
+        const allReferencedCitationsResolved =
+          resolvedCitationIds.size === referencedCitationIds.size;
+        if (matchedClaimTraceCount === scopedClaims.length && allReferencedCitationsResolved) {
+          const detail = resolvedCitationIds.size > 0
+            ? `已绑定 ${matchedClaimTraceCount} 条主张追溯包（关联 ${resolvedCitationIds.size} 条引用候选）`
+            : `已绑定 ${matchedClaimTraceCount} 条主张追溯包（纯实证主张，无需文献引用候选）`;
+          setLeaf('pi_claim_trace_pack', 'done', detail);
+        } else if (matchedClaimTraceCount > 0) {
+          setLeaf(
+            'pi_claim_trace_pack',
+            'active',
+            `已绑定 ${matchedClaimTraceCount}/${scopedClaims.length} 条主张追溯包`,
+          );
+        }
+      }
+
       const passingClaimBoundaryStatuses = new Set([
         'allow_tentative',
         'allow_moderate',
         'allow_strong_with_confirmation',
       ]);
-      if (claimCandidates.some((claim) => passingClaimBoundaryStatuses.has(claim.boundary_gate_status))) {
+      if (scopedClaims.some((claim) => passingClaimBoundaryStatuses.has(claim.boundary_gate_status))) {
         setLeaf('pi_claim_strength_rating', 'done');
       }
       let hasReadyVerifiedDossier = false;
-      for (const dossier of dossiers) {
+      let hasUnreviewedRiskyReadyDossier = false;
+      for (const dossier of scopedDossiers) {
         if (
           dossier.dossier_status !== 'ready_for_writing'
           || dossier.dossier_trace_status !== 'complete'
@@ -1602,18 +1830,47 @@ export class PaperWorkspaceProjectionService {
           .findTraceGateResultById(implId, readinessGateResultId)
           .catch(() => null);
         if (
-          gateResult
-          && gateResult.gate_status === 'passed'
-          && gateResult.trace_manifest_id === dossier.trace_manifest_id
+          !gateResult
+          || gateResult.gate_status !== 'passed'
+          || gateResult.trace_manifest_id !== dossier.trace_manifest_id
         ) {
-          hasReadyVerifiedDossier = true;
-          break;
+          continue;
         }
+        if (selectedCycleIsRisky) {
+          const confirmId = dossier.readiness?.human_confirmation_ref?.ref_id ?? null;
+          const confirmRecord = confirmId ? confirmationsById.get(confirmId) ?? null : null;
+          const dossierHasValidRiskyProof = Boolean(
+            confirmRecord
+            && confirmRecord.status === 'active'
+            && confirmRecord.confirmed_by_actor_type === 'human'
+            && confirmRecord.confirmation_scope === 'dossier_export'
+            && humanConfirmationTargetsDossier(confirmRecord, dossier.dossier_id, workspace.title_card_id)
+            && humanConfirmationConsumedByDossier(confirmRecord, dossier.dossier_id, workspace.title_card_id)
+            && riskyTargets.length > 0
+            && riskyTargets.length === selectedCycleRiskyPackets.length
+            && humanConfirmationCoversRiskyResultSources(
+              confirmRecord,
+              riskyTargets,
+              workspace.title_card_id,
+            ).covered,
+          );
+          if (!dossierHasValidRiskyProof) {
+            hasUnreviewedRiskyReadyDossier = true;
+            continue;
+          }
+        }
+        hasReadyVerifiedDossier = true;
+        break;
       }
       if (hasReadyVerifiedDossier) {
         setLeaf('pi_dossier_ready_gate', 'done');
-        piPhaseDone = true;
-      } else if (dossiers.length > 0) {
+      } else if (hasUnreviewedRiskyReadyDossier) {
+        setLeaf(
+          'pi_dossier_ready_gate',
+          'waiting_human',
+          '当前就绪档案包含未绑定有效 dossier_export 人工确认的风险/负结果，需重新审阅确认',
+        );
+      } else if (scopedDossiers.length > 0) {
         setLeaf('pi_dossier_ready_gate', 'active');
       }
       writingPacketsForDelivery = writingPackets;
@@ -1799,9 +2056,12 @@ export class PaperWorkspaceProjectionService {
           phaseStatus = 'active';
         }
       } else if (phaseDef.key === 'paper_implementation') {
-        if (piPhaseDone || phaseCompleted === phaseTotal) {
+        if (phaseCompleted === phaseTotal) {
           statusTag = '已收口';
           phaseStatus = 'done';
+        } else if (phaseHasWaiting) {
+          statusTag = '待研究判断';
+          phaseStatus = 'waiting_human';
         } else if (implId || phaseCompleted > 0) {
           statusTag = '进行中';
           phaseStatus = 'active';

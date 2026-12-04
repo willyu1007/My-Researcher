@@ -199,3 +199,109 @@ export async function requirePassedTraceGateResult(
   }
   return gateResult;
 }
+
+export interface RiskyResultReviewTarget {
+  validation_cycle_id: string;
+  result_interpretation_packet_id: string;
+  packet_content_hash: string;
+  closure_id: string;
+  closure_snapshot_hash: string;
+  interpretation_gate_status: string;
+  scientific_disposition: string | null;
+}
+
+/**
+ * Option A risky-result predicate: any closed packet whose interpretation gate
+ * passed_with_risk or whose closed cycle has negative or inconclusive scientific
+ * disposition requires bound Human confirmation before ready dossier admission.
+ */
+export function isRiskyResultReviewTarget(input: {
+  interpretation_gate_status: string;
+  scientific_disposition: string | null | undefined;
+}): boolean {
+  return input.interpretation_gate_status === 'passed_with_risk'
+    || input.scientific_disposition === 'negative'
+    || input.scientific_disposition === 'inconclusive';
+}
+
+export function humanConfirmationTargetsDossier(
+  record: HumanConfirmationRecord,
+  dossierId: string,
+  titleCardId?: string | null,
+): boolean {
+  return record.target_refs.some((candidate) => (
+    normalizedRefType(candidate.ref_type) === 'implementationdossier'
+    && candidate.ref_id === dossierId
+    && (candidate.title_card_id == null || !titleCardId || candidate.title_card_id === titleCardId)
+  ));
+}
+
+export function humanConfirmationConsumedByDossier(
+  record: HumanConfirmationRecord,
+  dossierId: string,
+  titleCardId?: string | null,
+): boolean {
+  const consumedBy = record.consumed_by_ref;
+  return Boolean(
+    record.consumed_at
+    && consumedBy
+    && normalizedRefType(consumedBy.ref_type) === 'implementationdossier'
+    && consumedBy.ref_id === dossierId
+    && (consumedBy.title_card_id == null || !titleCardId || consumedBy.title_card_id === titleCardId),
+  );
+}
+
+/**
+ * Verifies that a HumanConfirmationRecord's reviewed_sources cover every risky
+ * packet's exact content hash and every risky cycle closure's exact snapshot hash.
+ */
+export function humanConfirmationCoversRiskyResultSources(
+  record: HumanConfirmationRecord,
+  riskyTargets: readonly RiskyResultReviewTarget[],
+  titleCardId?: string | null,
+): { covered: boolean; missing_packet_ids: string[]; missing_closure_ids: string[] } {
+  const hasReviewedSource = (
+    allowedRefTypes: readonly string[],
+    refId: string,
+    expectedHash: string,
+  ): boolean => record.reviewed_sources.some(({ source_ref, source_hash }) => (
+    allowedRefTypes.includes(normalizedRefType(source_ref.ref_type))
+    && source_ref.ref_id === refId
+    && (source_ref.title_card_id == null || !titleCardId || source_ref.title_card_id === titleCardId)
+    && source_hash === expectedHash
+  ));
+
+  const missingPacketIds: string[] = [];
+  const missingClosureIds: string[] = [];
+  const seenPackets = new Set<string>();
+  const seenClosures = new Set<string>();
+
+  for (const target of riskyTargets) {
+    if (!seenPackets.has(target.result_interpretation_packet_id)) {
+      seenPackets.add(target.result_interpretation_packet_id);
+      if (!hasReviewedSource(
+        ['resultinterpretationpacket'],
+        target.result_interpretation_packet_id,
+        target.packet_content_hash,
+      )) {
+        missingPacketIds.push(target.result_interpretation_packet_id);
+      }
+    }
+    if (!seenClosures.has(target.closure_id)) {
+      seenClosures.add(target.closure_id);
+      if (!hasReviewedSource(
+        ['validationcycleclosure', 'validationcycleclosurev2'],
+        target.closure_id,
+        target.closure_snapshot_hash,
+      )) {
+        missingClosureIds.push(target.closure_id);
+      }
+    }
+  }
+
+  return {
+    covered: missingPacketIds.length === 0 && missingClosureIds.length === 0,
+    missing_packet_ids: missingPacketIds,
+    missing_closure_ids: missingClosureIds,
+  };
+}
