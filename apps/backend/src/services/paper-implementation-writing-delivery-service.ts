@@ -141,6 +141,7 @@ export class PaperImplementationWritingDeliveryService {
         const observation = observations[0]!;
         const observationHash = serverHashExperimentFoundationScientificObservationV1(observation);
         const ref: ScientificObservationRefV1 = matchingComparisonRefs[0] ?? {
+          run_cell_id: result.run_cell_id,
           result_id: result.result_id,
           result_content_hash: result.content_hash,
           observation_id: observation.observation_id,
