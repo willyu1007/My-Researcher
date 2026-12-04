@@ -1,6 +1,9 @@
 import type { ExperimentPreparationService } from './experiment-preparation-service.js';
 import type { ExperimentScientificFinalizationService } from './experiment-scientific-finalization-service.js';
 import type {
+  ExperimentPreparationBlocker,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
+import type {
   CreatePaperImplementationScientificContinuationRequest,
   PaperImplementationScientificContinuationEffect,
   PaperImplementationScientificContinuationResponse,
@@ -100,7 +103,7 @@ export class PaperImplementationScientificContinuationService {
       if (!this.options.preparations) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Experiment continuity is disabled.', { reason_code: 'EXPERIMENT_CONTINUITY_DISABLED' });
       const receipt = await this.options.preparations.get(implementationProjectId, request.validation_cycle_id, request.preparation_id);
       if (request.experiment_branch_id && receipt.completed_branch_id !== request.experiment_branch_id) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Preparation branch differs from selected branch.');
-      let blocker: { code: string; retryable: boolean } | null = null;
+      let blocker: ExperimentPreparationBlocker | null = null;
       try { blocker = (await this.options.preparations.advance(implementationProjectId, request.validation_cycle_id, request.preparation_id)).blocker; }
       catch (error) {
         if (!(error instanceof AppError)) throw error;
@@ -113,7 +116,10 @@ export class PaperImplementationScientificContinuationService {
         experiment_branch_id: current.completed_branch_id ?? request.experiment_branch_id });
       const response = resolvePaperImplementationScientificContinuationStage(state).response;
       if (!blocker && response.blocker?.code === 'SCIENTIFIC_FINALIZATION_PENDING' && finalized?.blocker) blocker = finalized.blocker;
-      return blocker ? { ...response, status: 'blocked', blocker: { ...blocker, message: 'Accepted preparation requires attention.', source: 'domain' } } : response;
+      const blockerMessage = blocker?.code === 'PREPARATION_ASSET_FAMILY_KEY_CONFLICT' && blocker.details
+        ? `Asset family key "${blocker.details.family_key}" (${blocker.details.asset_type}) is already owned by logical_id "${blocker.details.existing_logical_id}".`
+        : 'Accepted preparation requires attention.';
+      return blocker ? { ...response, status: 'blocked', blocker: { ...blocker, message: blockerMessage, source: 'domain' } } : response;
     }
     const initialState = await this.options.ownerStateReader.read(implementationProjectId, request);
     // Project-level lanes have no proven relationship to an exact Cycle selector.

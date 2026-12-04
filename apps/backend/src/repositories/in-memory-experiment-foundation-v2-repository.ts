@@ -225,6 +225,19 @@ implements ExperimentFoundationV2UnitOfWork, ExperimentFoundationPromotionV2Unit
     return cloneNullable(this.state.assets.get(assetKey(assetType, logicalId)));
   }
 
+  async findAssetIdentityByFamilyKey(
+    assetType: ExperimentFoundationV2AssetType,
+    familyKey: string,
+  ): Promise<ExperimentFoundationV2AssetIdentityRecord | null> {
+    const logicalId = this.state.assetLogicalIdByFamilyKey.get(
+      assetFamilyKeyIndex(assetType, familyKey),
+    );
+    if (!logicalId) {
+      return null;
+    }
+    return this.findAssetIdentity(assetType, logicalId);
+  }
+
   async insertAssetIdentity(record: ExperimentFoundationV2AssetIdentityRecord): Promise<void> {
     const key = assetKey(record.asset_type, record.asset.logical_id);
     const familyKey = assetFamilyKey(record);

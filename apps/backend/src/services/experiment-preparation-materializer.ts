@@ -1,10 +1,16 @@
 import {
-  hashExperimentPreparation, type ExperimentPreparationIntent, type PreparationDesign,
+  hashExperimentPreparation,
+  type ExperimentPreparationAssetConflictDetails,
+  type ExperimentPreparationIntent,
+  type PreparationDesign,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
 import type { ExperimentFoundationV2ExactAssetRevisionRef } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-v2-contracts';
-import type { ExperimentFoundationV2Repository } from '../repositories/experiment-foundation-v2.repository.js';
+import type {
+  ExperimentFoundationV2AssetIdentityRecord,
+  ExperimentFoundationV2Repository,
+} from '../repositories/experiment-foundation-v2.repository.js';
 import {
-  assetDraftContent, exactRefFromRevision, hashAssetContent,
+  assetDraftContent, draftContentFamilyKey, exactRefFromRevision, hashAssetContent,
   type ExperimentFoundationV2Service, type ExperimentFoundationV2CreateAssetDraftInput,
 } from './experiment-foundation-v2-service.js';
 import type { ExperimentFoundationExecutionBundleV2Service } from './experiment-foundation-execution-bundle-v2-service.js';
@@ -86,12 +92,21 @@ export class ExperimentPreparationMaterializer {
 
   private async ensureAsset(input: ExperimentFoundationV2CreateAssetDraftInput, businessKey: string) {
     const expectedHash = hashAssetContent(input.asset_type, input.draft_content);
+    const familyKey = draftContentFamilyKey(input);
     let identity = await this.options.assetRepository.runInTransaction((tx) => tx.findAssetIdentity(input.asset_type, input.logical_id));
     if (!identity) {
       try { identity = await this.options.assets.createAssetDraft(input); }
       catch (error) {
         if (!(error instanceof AppError) || error.details?.reason_code !== 'ASSET_IDENTITY_CONFLICT') throw error;
-        identity = await this.options.assetRepository.runInTransaction((tx) => tx.findAssetIdentity(input.asset_type, input.logical_id));
+        const resolution = await this.options.assetRepository.runInTransaction(async (tx) => ({
+          sameLogicalId: await tx.findAssetIdentity(input.asset_type, input.logical_id),
+          sameFamilyKey: await tx.findAssetIdentityByFamilyKey(input.asset_type, familyKey),
+        }));
+        if (resolution.sameLogicalId) {
+          identity = resolution.sameLogicalId;
+        } else if (resolution.sameFamilyKey) {
+          throw familyKeyConflict(input, familyKey, resolution.sameFamilyKey);
+        }
       }
     }
     if (!identity) throw blocked('PREPARATION_ASSET_MISSING');
@@ -121,4 +136,24 @@ export class ExperimentPreparationMaterializer {
 }
 function blocked(reason: string) {
   return new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Experiment preparation cannot continue.', { reason_code: reason });
+}
+function familyKeyConflict(
+  input: ExperimentFoundationV2CreateAssetDraftInput,
+  familyKey: string,
+  existing: ExperimentFoundationV2AssetIdentityRecord,
+) {
+  const details: ExperimentPreparationAssetConflictDetails = {
+    asset_type: input.asset_type,
+    family_key: familyKey,
+    requested_logical_id: input.logical_id,
+    existing_logical_id: existing.asset.logical_id,
+    existing_current_revision_id: existing.asset.current_revision_id,
+    existing_draft_state_version: existing.asset.draft_state_version,
+  };
+  return new AppError(
+    409,
+    'GATE_CONSTRAINT_FAILED',
+    `Asset family key "${familyKey}" for ${input.asset_type} is already owned by logical_id "${existing.asset.logical_id}".`,
+    { reason_code: 'PREPARATION_ASSET_FAMILY_KEY_CONFLICT', details },
+  );
 }

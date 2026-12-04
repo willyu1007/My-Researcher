@@ -81,6 +81,10 @@ export interface ExperimentFoundationV2UnitOfWork {
     assetType: ExperimentFoundationV2AssetType,
     logicalId: string,
   ): Promise<ExperimentFoundationV2AssetIdentityRecord | null>;
+  findAssetIdentityByFamilyKey(
+    assetType: ExperimentFoundationV2AssetType,
+    familyKey: string,
+  ): Promise<ExperimentFoundationV2AssetIdentityRecord | null>;
   insertAssetIdentity(record: ExperimentFoundationV2AssetIdentityRecord): Promise<void>;
   compareAndSwapAssetIdentity(
     assetType: ExperimentFoundationV2AssetType,

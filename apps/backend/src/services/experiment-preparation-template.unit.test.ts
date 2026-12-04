@@ -4,9 +4,14 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Ajv } from 'ajv';
 import {
-  experimentPreparationIntentSchema, hashExperimentPreparation,
+  experimentPreparationAssetConflictDetailsSchema,
+  experimentPreparationIntentSchema,
+  experimentPreparationOutcomeSchema,
+  hashExperimentPreparation,
   type ExperimentPreparationIntent,
+  type ExperimentPreparationReceipt,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
+import type { ExperimentPreparationRepository } from '../repositories/experiment-preparation.repository.js';
 import { preparationTemplateHash, preparationTemplateBindings, preparationSemanticPlan, preparationAssets } from './experiment-preparation-template.js';
 import { preparationIntent, diagnosticPreparationIntent } from '../test-support/experiment-preparation-fixture.js';
 import { InMemoryExperimentFoundationV2Repository } from '../repositories/in-memory-experiment-foundation-v2-repository.js';
@@ -14,6 +19,7 @@ import { InMemoryExperimentFoundationExecutionBundleV2Repository } from '../repo
 import { ExperimentFoundationV2Service } from './experiment-foundation-v2-service.js';
 import { ExperimentFoundationExecutionBundleV2Service } from './experiment-foundation-execution-bundle-v2-service.js';
 import { ExperimentPreparationMaterializer } from './experiment-preparation-materializer.js';
+import { ExperimentPreparationService } from './experiment-preparation-service.js';
 
 test('diagnostic intent admits only its fixed CPU flavor, bounded timeout and pinned materials', () => {
   const validate = new Ajv({ strict: false }).compile(experimentPreparationIntentSchema);
@@ -117,4 +123,143 @@ test('preparation refuses a foreign draft without overwriting its content', asyn
     async () => {}), (error) => error instanceof AppError && error.details?.reason_code === 'PREPARATION_ASSET_CONFLICT');
   const stored = await repository.runInTransaction((tx) => tx.findAssetIdentity('DataPolicy', expected.logical_id));
   assert.equal(stored?.asset_type === 'DataPolicy' && stored.asset.data_policy_draft?.display_name, 'Foreign researcher draft');
+});
+
+test('preparation surfaces permanent asset family-key collisions as non-retryable structured blockers without mutating existing assets', async () => {
+  const intent = preparationIntent();
+  if (intent.source.kind !== 'human_authored') throw new Error('manual source required');
+  const repository = new InMemoryExperimentFoundationV2Repository();
+  const assets = new ExperimentFoundationV2Service(repository);
+  const [expected] = preparationAssets('data-policies.json', preparationTemplateBindings(intent), intent);
+  assert.ok(expected && expected.asset_type === 'DataPolicy');
+
+  const existingLogicalId = 'legacy-shared-data-policy';
+  await assets.createAssetDraft({
+    asset_type: 'DataPolicy',
+    logical_id: existingLogicalId,
+    draft_content: {
+      ...expected.draft_content,
+      display_name: 'Legacy policy owner',
+    },
+  });
+  const frozenExisting = await assets.freezeAssetDraft({
+    asset_type: 'DataPolicy',
+    logical_id: existingLogicalId,
+    expected_state_version: 1,
+    business_idempotency_key: 'freeze-legacy-policy',
+  });
+
+  const materializer = new ExperimentPreparationMaterializer({
+    assetRepository: repository,
+    assets,
+    bundles: new ExperimentFoundationExecutionBundleV2Service({
+      repository: new InMemoryExperimentFoundationExecutionBundleV2Repository(),
+    }),
+  });
+  const plan = preparationSemanticPlan(intent, intent.source.design);
+  const validateDetails = new Ajv({ strict: false }).compile(experimentPreparationAssetConflictDetailsSchema);
+
+  await assert.rejects(
+    materializer.materialize(intent, intent.source.design, 'family-collision', plan.hash, async () => {}),
+    (error) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.details?.reason_code, 'PREPARATION_ASSET_FAMILY_KEY_CONFLICT');
+      assert.ok(validateDetails(error.details?.details), JSON.stringify(validateDetails.errors));
+      assert.deepEqual(error.details?.details, {
+        asset_type: 'DataPolicy',
+        family_key: expected.draft_content.policy_key,
+        requested_logical_id: expected.logical_id,
+        existing_logical_id: existingLogicalId,
+        existing_current_revision_id: frozenExisting.exact_ref.revision_id,
+        existing_draft_state_version: 2,
+      });
+      return true;
+    },
+  );
+
+  assert.equal(PREPARATION_RETRYABLE_REASONS.includes('ASSET_IDENTITY_CONFLICT' as never), false);
+  assert.equal(PREPARATION_RETRYABLE_REASONS.includes('PREPARATION_ASSET_FAMILY_KEY_CONFLICT' as never), false);
+
+  const sourceHash = hashExperimentPreparation({ test: 'family-collision' });
+  const previewBody = {
+    implementation_project_id: 'impl_1',
+    validation_cycle_id: 'vc_1',
+    intent,
+    design: intent.source.design,
+    source_hash: sourceHash,
+    template_hash: preparationTemplateHash(intent.template_id),
+    limitations: [],
+    semantic_plan: plan,
+  };
+  let storedReceipt: ExperimentPreparationReceipt = {
+    preparation_id: 'prep_family_collision',
+    implementation_project_id: 'impl_1',
+    validation_cycle_id: 'vc_1',
+    branch_key: intent.branch_key,
+    business_idempotency_key: 'bk_family_collision',
+    command_hash: hashExperimentPreparation({ cmd: 'family-collision' }),
+    confirmation_record_id: 'conf_1',
+    preview: { ...previewBody, preview_hash: hashExperimentPreparation(previewBody) },
+    completed_branch_id: null,
+    completed_revision_id: null,
+    lease_owner: null,
+    lease_version: 0,
+    lease_expires_at: null,
+    last_error_code: null,
+    accepted_at: '2026-12-05T00:00:00.000Z',
+  };
+  const prepRepo: ExperimentPreparationRepository = {
+    async readContext() { throw new Error('unused'); },
+    async assertAcceptedSource() {},
+    async find(id) { return id === storedReceipt.preparation_id ? structuredClone(storedReceipt) : null; },
+    async findByBusinessKey() { return null; },
+    async accept() { throw new Error('unused'); },
+    async claim(id, owner, now) {
+      assert.equal(id, storedReceipt.preparation_id);
+      storedReceipt = {
+        ...storedReceipt,
+        lease_owner: owner,
+        lease_version: storedReceipt.lease_version + 1,
+        lease_expires_at: new Date(Date.parse(now) + 120_000).toISOString(),
+        last_error_code: null,
+      };
+      return structuredClone(storedReceipt);
+    },
+    async assertLease() {},
+    async release(_completion, reason) {
+      storedReceipt = {
+        ...storedReceipt,
+        lease_owner: null,
+        lease_expires_at: null,
+        last_error_code: reason,
+      };
+    },
+    async listPending() { return []; },
+  };
+  const service = new ExperimentPreparationService({
+    repository: prepRepo,
+    materializer,
+    admission: { async admitPrepared() { throw new Error('must not admit'); } },
+    enabled: () => true,
+  });
+
+  const outcome = await service.resume('impl_1', 'vc_1', storedReceipt.preparation_id);
+  const validateOutcome = new Ajv({ strict: false }).compile(experimentPreparationOutcomeSchema);
+  assert.ok(validateOutcome(outcome), JSON.stringify(validateOutcome.errors));
+  assert.equal(outcome.preparation.last_error_code, 'PREPARATION_ASSET_FAMILY_KEY_CONFLICT');
+  assert.deepEqual(outcome.blocker, {
+    code: 'PREPARATION_ASSET_FAMILY_KEY_CONFLICT',
+    retryable: false,
+    details: {
+      asset_type: 'DataPolicy',
+      family_key: expected.draft_content.policy_key,
+      requested_logical_id: expected.logical_id,
+      existing_logical_id: existingLogicalId,
+      existing_current_revision_id: frozenExisting.exact_ref.revision_id,
+      existing_draft_state_version: 2,
+    },
+  });
+
+  const existingAfter = await repository.runInTransaction((tx) => tx.findAssetIdentity('DataPolicy', existingLogicalId));
+  assert.equal(existingAfter?.asset_type === 'DataPolicy' && existingAfter.asset.data_policy_draft?.display_name, 'Legacy policy owner');
 });

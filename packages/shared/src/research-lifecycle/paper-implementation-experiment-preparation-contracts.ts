@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
 import { canonicalizeExperimentV2Json } from './experiment-v2-canonical-hash.js';
 import {
+  EXPERIMENT_FOUNDATION_V2_ASSET_TYPES,
   experimentFoundationV2ChecksumManifestSnapshotV1Schema,
   experimentFoundationV2DataPolicyDraftContentV1Schema,
+  type ExperimentFoundationV2AssetType,
   type ExperimentFoundationV2ChecksumManifestSnapshotV1,
   type ExperimentFoundationV2DataPolicyDraftContentV1,
 } from './experiment-foundation-v2-contracts.js';
@@ -102,6 +104,21 @@ export interface ExperimentPreparationReceipt {
   lease_expires_at: string | null;
   last_error_code: string | null;
   accepted_at: string;
+}
+
+export interface ExperimentPreparationAssetConflictDetails {
+  asset_type: ExperimentFoundationV2AssetType;
+  family_key: string;
+  requested_logical_id: string;
+  existing_logical_id: string;
+  existing_current_revision_id: string | null;
+  existing_draft_state_version: number;
+}
+
+export interface ExperimentPreparationBlocker {
+  code: string;
+  retryable: boolean;
+  details?: ExperimentPreparationAssetConflictDetails;
 }
 
 const text = { type: 'string', minLength: 1, maxLength: 4096 } as const;
@@ -230,11 +247,31 @@ export const experimentPreparationReceiptSchema = {
     completed_branch_id: nullableText, completed_revision_id: nullableText, lease_owner: nullableText,
     lease_version: { type: 'integer', minimum: 0 }, lease_expires_at: nullableText, last_error_code: nullableText, accepted_at: text },
 } as const;
+export const experimentPreparationAssetConflictDetailsSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: [
+    'asset_type',
+    'family_key',
+    'requested_logical_id',
+    'existing_logical_id',
+    'existing_current_revision_id',
+    'existing_draft_state_version',
+  ],
+  properties: {
+    asset_type: { type: 'string', enum: [...EXPERIMENT_FOUNDATION_V2_ASSET_TYPES] },
+    family_key: text,
+    requested_logical_id: text,
+    existing_logical_id: text,
+    existing_current_revision_id: nullableText,
+    existing_draft_state_version: { type: 'integer', minimum: 1 },
+  },
+} as const;
 export const experimentPreparationOutcomeSchema = {
   type: 'object', additionalProperties: false, required: ['preparation', 'blocker'], properties: {
     preparation: experimentPreparationReceiptSchema,
     blocker: { anyOf: [{ type: 'null' }, { type: 'object', additionalProperties: false, required: ['code', 'retryable'],
-      properties: { code: text, retryable: { type: 'boolean' } } }] },
+      properties: { code: text, retryable: { type: 'boolean' }, details: experimentPreparationAssetConflictDetailsSchema } }] },
   },
 } as const;
 

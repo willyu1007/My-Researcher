@@ -25,6 +25,7 @@ import {
   type ExperimentFoundationD19SourcePolicyAttestation,
 } from './experiment-foundation-d19-source-policy.js';
 import {
+  draftContentFamilyKey,
   ExperimentFoundationV2Service,
   type ExperimentFoundationV2AppendLifecycleEventInput,
   type ExperimentFoundationV2AppendLifecycleEventResult,
@@ -328,6 +329,23 @@ class RestartSafeD19FixtureService extends ExperimentFoundationV2Service {
       return await this.importRepository.runInTransaction(async (unitOfWork) => {
         const identity = await unitOfWork.findAssetIdentity(input.asset_type, input.logical_id);
         if (!identity) {
+          const familyKey = draftContentFamilyKey(input);
+          const conflicting = await unitOfWork.findAssetIdentityByFamilyKey(input.asset_type, familyKey);
+          if (conflicting) {
+            throw fixtureConflict(
+              `Reserved D-19 asset family key "${familyKey}" for ${input.asset_type} is already owned by logical_id "${conflicting.asset.logical_id}" (requested "${input.logical_id}").`,
+              {
+                conflict: {
+                  asset_type: input.asset_type,
+                  family_key: familyKey,
+                  requested_logical_id: input.logical_id,
+                  existing_logical_id: conflicting.asset.logical_id,
+                  existing_current_revision_id: conflicting.asset.current_revision_id,
+                  existing_draft_state_version: conflicting.asset.draft_state_version,
+                },
+              },
+            );
+          }
           throw fixtureConflict('The reserved D-19 asset identity disappeared during replay.');
         }
         const expectedHash = assetContentHash(input);
@@ -623,8 +641,9 @@ function hasReasonCode(error: unknown, reasonCode: string): boolean {
   return error instanceof AppError && error.details?.reason_code === reasonCode;
 }
 
-function fixtureConflict(message: string): AppError {
+function fixtureConflict(message: string, details: Record<string, unknown> = {}): AppError {
   return new AppError(409, 'VERSION_CONFLICT', message, {
     reason_code: EXPERIMENT_FOUNDATION_D19_FIXTURE_IMPORT_CONFLICT,
+    ...details,
   });
 }

@@ -71,6 +71,55 @@ test('D-19 importer fails closed when a reserved logical id has changed semantic
   );
 });
 
+test('D-19 importer reports permanent family-key conflicts cleanly when another logical id owns the family key', async () => {
+  const repository = new InMemoryExperimentFoundationV2Repository();
+  const service = new ExperimentFoundationV2Service(repository);
+  await service.createAssetDraft({
+    asset_type: 'DataPolicy',
+    logical_id: 'foreign-wiki-policy-owner',
+    draft_content: {
+      schema_version: 'v1',
+      policy_key: 'wikimedia-enwiki-text-cc-by-sa-4.0',
+      display_name: 'Foreign Wikipedia policy owner',
+      license_expression: 'CC-BY-SA-4.0',
+      access_level: 'open',
+      source_terms_uri: 'https://example.com/foreign-wiki',
+      redistribution_allowed: true,
+      commercial_use_allowed: true,
+      use_constraints: ['foreign-owner'],
+    },
+  });
+
+  await assert.rejects(
+    importExperimentFoundationD19TypedFixture(repository, await reviewedSourcePolicy()),
+    (error) => {
+      assert.ok(error instanceof AppError);
+      assert.equal(error.statusCode, 409);
+      assert.equal(error.details?.reason_code, EXPERIMENT_FOUNDATION_D19_FIXTURE_IMPORT_CONFLICT);
+      assert.match(error.message, /wikimedia-enwiki-text-cc-by-sa-4\.0/);
+      assert.match(error.message, /foreign-wiki-policy-owner/);
+      assert.doesNotMatch(error.message, /disappeared during replay/);
+      assert.deepEqual(error.details?.conflict, {
+        asset_type: 'DataPolicy',
+        family_key: 'wikimedia-enwiki-text-cc-by-sa-4.0',
+        requested_logical_id: 'd19-data-policy-wikipedia',
+        existing_logical_id: 'foreign-wiki-policy-owner',
+        existing_current_revision_id: null,
+        existing_draft_state_version: 1,
+      });
+      return true;
+    },
+  );
+
+  const foreignAfter = await repository.runInTransaction((tx) =>
+    tx.findAssetIdentity('DataPolicy', 'foreign-wiki-policy-owner'),
+  );
+  assert.equal(
+    foreignAfter?.asset_type === 'DataPolicy' && foreignAfter.asset.data_policy_draft?.display_name,
+    'Foreign Wikipedia policy owner',
+  );
+});
+
 async function reviewedSourcePolicy(): Promise<ExperimentFoundationD19SourcePolicyAttestation> {
   return parseExperimentFoundationD19SourcePolicyAttestation(
     JSON.parse(await fs.readFile(SOURCE_POLICY_URL, 'utf8')) as unknown,

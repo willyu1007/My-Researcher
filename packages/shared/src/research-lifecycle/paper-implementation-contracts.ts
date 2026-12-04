@@ -10,6 +10,9 @@ import {
   type TopicSelectionPaperProjectBridgeWorkingCopyPayload,
 } from './topic-selection-v1c-paper-project-bridge-contracts.js';
 import type {
+  ExperimentPreparationAssetConflictDetails,
+} from './paper-implementation-experiment-preparation-contracts.js';
+import type {
   TopicSelectionDownstreamFeedbackImpactSummary,
   TopicSelectionDownstreamRecheckRequest,
   TopicSelectionDownstreamTopicFeedbackRecord,
@@ -277,6 +280,7 @@ export interface PaperImplementationScientificContinuationBlocker {
   message: string;
   source: 'continuation' | 'domain' | 'provider';
   retryable: boolean;
+  details?: ExperimentPreparationAssetConflictDetails;
 }
 
 export interface PaperImplementationScientificContinuationResponse {

@@ -571,7 +571,13 @@ export async function buildExperimentAndWritingProjection(
     if (auth.max_concurrency < neededCells) {
       staticIssues.push(`CONCURRENCY_BELOW_BATCH:${neededCells}`);
     }
-    if (settledMicroUsd !== null && settledMicroUsd >= auth.spend_ceiling_micro_usd) {
+    const isZeroUnitCostProvider = auth.provider === 'local_process';
+    if (
+      settledMicroUsd !== null
+      && (isZeroUnitCostProvider
+        ? settledMicroUsd > auth.spend_ceiling_micro_usd
+        : settledMicroUsd >= auth.spend_ceiling_micro_usd)
+    ) {
       staticIssues.push('SPEND_CEILING_PERMANENTLY_EXHAUSTED');
     }
     activeAuthorizations.push({
@@ -601,12 +607,16 @@ export async function buildExperimentAndWritingProjection(
   } else {
     const sole = activeAuthorizations[0]!;
     const neededCells = Math.max(1, runnableCellCount);
+    const isZeroUnitCostSole = sole.provider === 'local_process';
+    const spendBlockedInFlight = isZeroUnitCostSole
+      ? sole.committed_micro_usd > sole.spend_ceiling_micro_usd
+      : sole.remaining_micro_usd <= 0;
     if (sole.static_issues.length > 0) {
       flowState = 'single_invalid_replace';
     } else if (
       sole.active_reservation_count > 0
       && (sole.active_reservation_count + neededCells > sole.max_concurrency
-        || sole.remaining_micro_usd <= 0)
+        || spendBlockedInFlight)
     ) {
       flowState = 'single_wait_in_flight';
     } else {

@@ -330,11 +330,49 @@ implements ExperimentFoundationV2UnitOfWork, ExperimentFoundationPromotionV2Unit
     }
   }
 
+  async findAssetIdentityByFamilyKey(
+    assetType: ExperimentFoundationV2AssetType,
+    familyKey: string,
+  ): Promise<ExperimentFoundationV2AssetIdentityRecord | null> {
+    switch (assetType) {
+      case 'Dataset': {
+        const row = await this.transaction.experimentFoundationDatasetV2.findUnique({
+          where: { datasetKey: familyKey },
+        });
+        return row ? { asset_type: assetType, asset: mapDataset(row) } : null;
+      }
+      case 'DataPolicy': {
+        const row = await this.transaction.experimentFoundationDataPolicyV2.findUnique({
+          where: { dataPolicyKey: familyKey },
+        });
+        return row ? { asset_type: assetType, asset: mapDataPolicy(row) } : null;
+      }
+      case 'MetricDefinition': {
+        const row = await this.transaction.experimentFoundationMetricDefinitionV2.findUnique({
+          where: { metricDefinitionKey: familyKey },
+        });
+        return row ? { asset_type: assetType, asset: mapMetricDefinition(row) } : null;
+      }
+      case 'Benchmark': {
+        const row = await this.transaction.experimentFoundationBenchmarkV2.findUnique({
+          where: { benchmarkKey: familyKey },
+        });
+        return row ? { asset_type: assetType, asset: mapBenchmark(row) } : null;
+      }
+      case 'EvaluationProtocol': {
+        const row = await this.transaction.experimentFoundationEvaluationProtocolV2.findUnique({
+          where: { evaluationProtocolKey: familyKey },
+        });
+        return row ? { asset_type: assetType, asset: mapEvaluationProtocol(row) } : null;
+      }
+    }
+  }
+
   async insertAssetIdentity(record: ExperimentFoundationV2AssetIdentityRecord): Promise<void> {
     try {
       assertAssetIdentityIntegrity(record);
       assertAssetIdentityKeyMatchesDraft(record);
-      if (await findAssetIdentityByFamilyKey(this.transaction, record)) {
+      if (await this.findAssetIdentityByFamilyKey(record.asset_type, assetIdentityFamilyKey(record))) {
         throw new ExperimentFoundationV2RepositoryConstraintError(
           'ASSET_IDENTITY_CONFLICT',
           `Asset semantic family key already exists: ${record.asset_type}:${assetIdentityFamilyKey(record)}`,
@@ -1441,39 +1479,6 @@ implements ExperimentFoundationV2UnitOfWork, ExperimentFoundationPromotionV2Unit
         `Promotion outbox conflicts: ${record.promotion_decision_id}`,
       );
     }
-  }
-}
-
-async function findAssetIdentityByFamilyKey(
-  transaction: TransactionClient,
-  record: ExperimentFoundationV2AssetIdentityRecord,
-): Promise<boolean> {
-  switch (record.asset_type) {
-    case 'Dataset':
-      return Boolean(await transaction.experimentFoundationDatasetV2.findUnique({
-        where: { datasetKey: record.asset.dataset_key },
-        select: { id: true },
-      }));
-    case 'DataPolicy':
-      return Boolean(await transaction.experimentFoundationDataPolicyV2.findUnique({
-        where: { dataPolicyKey: record.asset.policy_key },
-        select: { id: true },
-      }));
-    case 'MetricDefinition':
-      return Boolean(await transaction.experimentFoundationMetricDefinitionV2.findUnique({
-        where: { metricDefinitionKey: record.asset.metric_key },
-        select: { id: true },
-      }));
-    case 'Benchmark':
-      return Boolean(await transaction.experimentFoundationBenchmarkV2.findUnique({
-        where: { benchmarkKey: record.asset.benchmark_key },
-        select: { id: true },
-      }));
-    case 'EvaluationProtocol':
-      return Boolean(await transaction.experimentFoundationEvaluationProtocolV2.findUnique({
-        where: { evaluationProtocolKey: record.asset.protocol_key },
-        select: { id: true },
-      }));
   }
 }
 

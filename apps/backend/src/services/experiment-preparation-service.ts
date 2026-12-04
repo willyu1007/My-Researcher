@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { Ajv } from 'ajv';
 import {
+  experimentPreparationAssetConflictDetailsSchema,
   experimentPreparationIntentSchema, acceptExperimentPreparationRequestSchema, hashExperimentPreparation,
-  type AcceptExperimentPreparationRequest, type ExperimentPreparationIntent, type ExperimentPreparationPreview,
+  type AcceptExperimentPreparationRequest, type ExperimentPreparationAssetConflictDetails,
+  type ExperimentPreparationBlocker, type ExperimentPreparationIntent, type ExperimentPreparationPreview,
   type ExperimentPreparationReceipt, type ExperimentPreparationBinding,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
 import { PREPARATION_RETRYABLE_REASONS, type ExperimentPreparationRepository, type PreparationCompletion } from '../repositories/experiment-preparation.repository.js';
@@ -15,6 +17,7 @@ import type { N7ReceiptSource } from '@paper-engineering-assistant/shared/resear
 const ajv = new Ajv({ strict: false, allErrors: true, removeAdditional: false });
 const intentValidator = ajv.compile<ExperimentPreparationIntent>(experimentPreparationIntentSchema);
 const acceptValidator = ajv.compile<AcceptExperimentPreparationRequest>(acceptExperimentPreparationRequestSchema);
+const conflictDetailsValidator = ajv.compile<ExperimentPreparationAssetConflictDetails>(experimentPreparationAssetConflictDetailsSchema);
 interface Options {
   repository: ExperimentPreparationRepository;
   materializer: ExperimentPreparationMaterializer;
@@ -118,8 +121,15 @@ export class ExperimentPreparationService {
     } catch (error) {
       const reason = error instanceof AppError && typeof error.details?.reason_code === 'string'
         ? error.details.reason_code : 'PREPARATION_RETRYABLE';
+      const rawDetails = error instanceof AppError ? error.details?.details : undefined;
+      const details = conflictDetailsValidator(rawDetails) ? structuredClone(rawDetails) : undefined;
       await this.options.repository.release(completion, reason);
-      return { preparation: await this.get(project, cycle, id), blocker: { code: reason, retryable: PREPARATION_RETRYABLE_REASONS.some((code) => code === reason) } };
+      const blocker: ExperimentPreparationBlocker = {
+        code: reason,
+        retryable: PREPARATION_RETRYABLE_REASONS.some((code) => code === reason),
+        ...(details ? { details } : {}),
+      };
+      return { preparation: await this.get(project, cycle, id), blocker };
     }
   }
   async assertExecutionSource(receipt: ExperimentPreparationReceipt, options?: { requireN7Source: boolean }) {

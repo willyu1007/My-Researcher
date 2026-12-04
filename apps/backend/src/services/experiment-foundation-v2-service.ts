@@ -1159,7 +1159,7 @@ function assetIdentityFamilyKey(record: ExperimentFoundationV2AssetIdentityRecor
   }
 }
 
-function draftContentFamilyKey(input: ExperimentFoundationV2CreateAssetDraftInput): string {
+export function draftContentFamilyKey(input: ExperimentFoundationV2CreateAssetDraftInput): string {
   switch (input.asset_type) {
     case 'Dataset': return input.draft_content.dataset_key;
     case 'DataPolicy': return input.draft_content.policy_key;
