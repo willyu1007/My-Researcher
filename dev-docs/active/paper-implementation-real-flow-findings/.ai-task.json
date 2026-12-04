@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "task_id": "T-159",
+  "slug": "paper-implementation-real-flow-findings",
+  "keywords": [
+    "paper-implementation",
+    "real-flow-findings",
+    "negative-result-review",
+    "claim-trace-pack",
+    "local-process-quota",
+    "validation-cycle-lineage",
+    "audit-checkpoints",
+    "writing-audit"
+  ]
+}

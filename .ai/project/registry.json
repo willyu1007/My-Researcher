@@ -1313,6 +1313,14 @@
       "updated": "2026-11-27",
       "dev_docs_path": "dev-docs/active/paper-workspace-agent-uiux-redesign",
       "feature_id": "F-002"
+    },
+    {
+      "id": "T-159",
+      "slug": "paper-implementation-real-flow-findings",
+      "status": "planned",
+      "updated": "2026-12-04",
+      "dev_docs_path": "dev-docs/active/paper-implementation-real-flow-findings",
+      "feature_id": "F-001"
     }
   ]
 }

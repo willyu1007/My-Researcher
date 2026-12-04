@@ -18,12 +18,13 @@ next step here.
 <!-- AUTO-GENERATED:START dashboard -->
 ## Summary
 
-- Tasks: 158 (planned: 1, in-progress: 1, blocked: 1, done: 7, archived: 148)
+- Tasks: 159 (planned: 2, in-progress: 1, blocked: 1, done: 7, archived: 148)
 
 ## Recently registered or status-changed tasks
 
 | Task | Status | Feature | Dev Docs |
 | --- | --- | --- | --- |
+| T-159 paper-implementation-real-flow-findings | planned | F-001 | dev-docs/active/paper-implementation-real-flow-findings |
 | T-158 paper-workspace-agent-uiux-redesign | done | F-002 | dev-docs/active/paper-workspace-agent-uiux-redesign |
 | T-154 experiment-foundation-lightweight-finetune-execution | done | F-001 | dev-docs/active/experiment-foundation-lightweight-finetune-execution |
 | T-156 experiment-preparation-pi-ef-continuity | done | F-001 | dev-docs/active/experiment-preparation-pi-ef-continuity |
@@ -43,5 +44,4 @@ next step here.
 | T-071 experiment-foundation-benchmark-protocol-contracts | archived | F-001 | dev-docs/archive/experiment-foundation-benchmark-protocol-contracts |
 | T-072 experiment-foundation-version-lock-recipe-contracts | archived | F-001 | dev-docs/archive/experiment-foundation-version-lock-recipe-contracts |
 | T-073 experiment-foundation-materialization-adapter-contracts | archived | F-001 | dev-docs/archive/experiment-foundation-materialization-adapter-contracts |
-| T-074 experiment-foundation-result-evidence-sidecar-contracts | archived | F-001 | dev-docs/archive/experiment-foundation-result-evidence-sidecar-contracts |
 <!-- AUTO-GENERATED:END dashboard -->
