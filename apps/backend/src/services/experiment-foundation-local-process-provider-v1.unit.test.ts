@@ -40,6 +40,11 @@ import {
   preparationSemanticPlan,
   preparationTemplateHash,
 } from './experiment-preparation-template.js';
+import { InMemoryExperimentFoundationV2Repository } from '../repositories/in-memory-experiment-foundation-v2-repository.js';
+import { InMemoryExperimentFoundationExecutionBundleV2Repository } from '../repositories/in-memory-experiment-foundation-execution-bundle-v2-repository.js';
+import { ExperimentFoundationV2Service } from './experiment-foundation-v2-service.js';
+import { ExperimentFoundationExecutionBundleV2Service } from './experiment-foundation-execution-bundle-v2-service.js';
+import { ExperimentPreparationMaterializer } from './experiment-preparation-materializer.js';
 
 function createTempLocalWorkspace(scriptBody: string) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'ef-local-process-test-'));
@@ -426,7 +431,7 @@ test('local_process transport cancel terminates a running child process', async 
   }
 });
 
-test('paper1-clef-tar-order-preservation@v1 preparation template renders valid v4 bundle and 4-cell WorkOrder', () => {
+test('paper1-clef-tar-order-preservation@v1 preparation template materializes valid v4 bundle and 4-cell WorkOrder', async () => {
   const repoRoot = path.resolve(import.meta.dirname, '../../../../');
   const codeDigest = computeLocalArtifactDigestV1(
     path.join(repoRoot, 'workloads/paper1-clef-tar-order-preservation/code'),
@@ -439,19 +444,20 @@ test('paper1-clef-tar-order-preservation@v1 preparation template renders valid v
   );
   const templateHash = preparationTemplateHash('paper1-clef-tar-order-preservation@v1');
   assert.match(templateHash, /^sha256:[a-f0-9]{64}$/u);
-  const plan = preparationSemanticPlan({
-    template_id: 'paper1-clef-tar-order-preservation@v1',
+  const design = {
+    title: 'Paper 1 CLEF TAR',
+    objective: 'Evaluate L2+L3 order-preserving fusion across 24 CLEF 2017 reviews.',
+    scientific_intent: 'Compare single-vec additive, matched hard threshold, Follow_m-Max, and exact pushdown.',
+  };
+  const intent = {
+    template_id: 'paper1-clef-tar-order-preservation@v1' as const,
     branch_key: 'paper1-clef-tar-main',
     source: {
-      kind: 'human_authored',
-      design: {
-        title: 'Paper 1 CLEF TAR',
-        objective: 'Evaluate L2+L3 order-preserving fusion across 24 CLEF 2017 reviews.',
-        scientific_intent: 'Compare single-vec additive, matched hard threshold, Follow_m-Max, and exact pushdown.',
-      },
+      kind: 'human_authored' as const,
+      design,
     },
     assertion_refs: [{ ref_type: 'motive_assertion', ref_id: 'assert-1' }],
-    execution_intent: 'prepare_only',
+    execution_intent: 'prepare_only' as const,
     materials: {
       code_relative_path: 'workloads/paper1-clef-tar-order-preservation/code',
       code_digest: codeDigest,
@@ -461,23 +467,29 @@ test('paper1-clef-tar-order-preservation@v1 preparation template renders valid v
       vocab_checksum_manifest: vocabManifest,
       python_version: '3.12',
       data_policy: {
-        schema_version: 'v1',
+        schema_version: 'v1' as const,
         policy_key: 'clef-tar-pubmed-terms',
         display_name: 'CLEF 2017 TAR + PubMed terms',
         license_expression: 'LicenseRef-CLEF-TAR-PubMed-Research',
-        access_level: 'open',
+        access_level: 'open' as const,
         source_terms_uri: 'https://github.com/CLEF-TAR/tar',
         redistribution_allowed: false,
         commercial_use_allowed: false,
         use_constraints: ['Academic research evaluation only.'],
       },
     },
-    resources: { execution_flavor: 'local-cpu', timeout_seconds: 1800 },
-  }, {
-    title: 'Paper 1 CLEF TAR',
-    objective: 'Evaluate L2+L3 order-preserving fusion across 24 CLEF 2017 reviews.',
-    scientific_intent: 'Compare single-vec additive, matched hard threshold, Follow_m-Max, and exact pushdown.',
-  });
+    resources: { execution_flavor: 'local-cpu' as const, timeout_seconds: 1800 },
+  };
+  const plan = preparationSemanticPlan(intent, design);
   assert.equal(plan.graph.execution_bundle.execution_bundle_schema_version, 'v4');
   assert.equal(plan.graph.admission.exact_cells.length, 4);
+  const assetRepo = new InMemoryExperimentFoundationV2Repository();
+  const assets = new ExperimentFoundationV2Service(assetRepo);
+  const bundles = new ExperimentFoundationExecutionBundleV2Service({
+    repository: new InMemoryExperimentFoundationExecutionBundleV2Repository(),
+  });
+  const materializer = new ExperimentPreparationMaterializer({ assetRepository: assetRepo, assets, bundles });
+  const materialized = await materializer.materialize(intent, design, 'paper1-unit-materialize', plan.hash, async () => {});
+  assert.equal(materialized.request.exact_cells.length, 4);
+  assert.match(materialized.resolved_materials_hash, /^sha256:[a-f0-9]{64}$/u);
 });

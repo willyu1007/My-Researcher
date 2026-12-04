@@ -36,7 +36,7 @@
       "dataset_key": "clef2017-audited-concept-vocab",
       "display_name": "CLEF 2017 TAR Full 50-Review Audited Multi-Concept Vocabulary (24 eligible reviews, 150 pre-frozen concepts)",
       "version_label": "paper1-clef2017-vocab-v1",
-      "dataset_role": "evaluation_examples",
+      "dataset_role": "query_workload",
       "source_identity": {
         "source_name": "CLEF-TAR/2017-TAR Audited Multi-Concept OR Clauses",
         "source_revision": "${VOCAB_DIGEST}",
