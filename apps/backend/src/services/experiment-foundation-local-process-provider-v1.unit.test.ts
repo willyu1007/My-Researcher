@@ -36,6 +36,10 @@ import { InMemoryExperimentFoundationExecutionV2Repository } from '../repositori
 import {
   createLocalProcessPriceSourceV1,
 } from './experiment-foundation-local-process-composition-v1.js';
+import {
+  preparationSemanticPlan,
+  preparationTemplateHash,
+} from './experiment-preparation-template.js';
 
 function createTempLocalWorkspace(scriptBody: string) {
   const root = mkdtempSync(path.join(os.tmpdir(), 'ef-local-process-test-'));
@@ -420,4 +424,60 @@ test('local_process transport cancel terminates a running child process', async 
   } finally {
     rmSync(dirs.root, { recursive: true, force: true });
   }
+});
+
+test('paper1-clef-tar-order-preservation@v1 preparation template renders valid v4 bundle and 4-cell WorkOrder', () => {
+  const repoRoot = path.resolve(import.meta.dirname, '../../../../');
+  const codeDigest = computeLocalArtifactDigestV1(
+    path.join(repoRoot, 'workloads/paper1-clef-tar-order-preservation/code'),
+  );
+  const corpusManifest = computeLocalChecksumManifestV1(
+    path.join(repoRoot, 'workloads/paper1-clef-tar-order-preservation/data/corpus'),
+  );
+  const vocabManifest = computeLocalChecksumManifestV1(
+    path.join(repoRoot, 'workloads/paper1-clef-tar-order-preservation/data/vocab'),
+  );
+  const templateHash = preparationTemplateHash('paper1-clef-tar-order-preservation@v1');
+  assert.match(templateHash, /^sha256:[a-f0-9]{64}$/u);
+  const plan = preparationSemanticPlan({
+    template_id: 'paper1-clef-tar-order-preservation@v1',
+    branch_key: 'paper1-clef-tar-main',
+    source: {
+      kind: 'human_authored',
+      design: {
+        title: 'Paper 1 CLEF TAR',
+        objective: 'Evaluate L2+L3 order-preserving fusion across 24 CLEF 2017 reviews.',
+        scientific_intent: 'Compare single-vec additive, matched hard threshold, Follow_m-Max, and exact pushdown.',
+      },
+    },
+    assertion_refs: [{ ref_type: 'motive_assertion', ref_id: 'assert-1' }],
+    execution_intent: 'prepare_only',
+    materials: {
+      code_relative_path: 'workloads/paper1-clef-tar-order-preservation/code',
+      code_digest: codeDigest,
+      corpus_relative_path: 'workloads/paper1-clef-tar-order-preservation/data/corpus',
+      corpus_checksum_manifest: corpusManifest,
+      vocab_relative_path: 'workloads/paper1-clef-tar-order-preservation/data/vocab',
+      vocab_checksum_manifest: vocabManifest,
+      python_version: '3.12',
+      data_policy: {
+        schema_version: 'v1',
+        policy_key: 'clef-tar-pubmed-terms',
+        display_name: 'CLEF 2017 TAR + PubMed terms',
+        license_expression: 'LicenseRef-CLEF-TAR-PubMed-Research',
+        access_level: 'open',
+        source_terms_uri: 'https://github.com/CLEF-TAR/tar',
+        redistribution_allowed: false,
+        commercial_use_allowed: false,
+        use_constraints: ['Academic research evaluation only.'],
+      },
+    },
+    resources: { execution_flavor: 'local-cpu', timeout_seconds: 1800 },
+  }, {
+    title: 'Paper 1 CLEF TAR',
+    objective: 'Evaluate L2+L3 order-preserving fusion across 24 CLEF 2017 reviews.',
+    scientific_intent: 'Compare single-vec additive, matched hard threshold, Follow_m-Max, and exact pushdown.',
+  });
+  assert.equal(plan.graph.execution_bundle.execution_bundle_schema_version, 'v4');
+  assert.equal(plan.graph.admission.exact_cells.length, 4);
 });

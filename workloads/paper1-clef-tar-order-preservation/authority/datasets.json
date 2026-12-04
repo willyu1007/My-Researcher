@@ -1,0 +1,60 @@
+[
+  {
+    "asset_type": "Dataset",
+    "logical_id": "clef2017-shared-pubmed-corpus",
+    "draft_content": {
+      "schema_version": "v1",
+      "dataset_key": "clef2017-shared-pubmed-corpus",
+      "display_name": "CLEF 2017 TAR 24-Review Frozen Shared PubMed Abstract Pool (3,134 abstracts)",
+      "version_label": "paper1-clef2017-v1",
+      "dataset_role": "corpus",
+      "source_identity": {
+        "source_name": "CLEF-TAR/2017-TAR + NCBI PubMed Entrez",
+        "source_revision": "${CORPUS_DIGEST}",
+        "source_uri": "local://${CORPUS_RELATIVE_PATH}"
+      },
+      "checksum_manifest": "${CORPUS_CHECKSUM_MANIFEST}",
+      "split_protocol": {
+        "protocol_version": "v1",
+        "splits": [
+          {
+            "ordinal": 1,
+            "split_key": "loo_eval",
+            "split_role": "test",
+            "source_selector": "Deterministic 3,134 PubMed abstracts (non-empty title & >=80-char abstract) shared across 24 eligible CLEF 2017 reviews under strict 24-fold LOO."
+          }
+        ]
+      },
+      "data_policy": "${PAPER_ONE_POLICY_REF}"
+    }
+  },
+  {
+    "asset_type": "Dataset",
+    "logical_id": "clef2017-audited-concept-vocab",
+    "draft_content": {
+      "schema_version": "v1",
+      "dataset_key": "clef2017-audited-concept-vocab",
+      "display_name": "CLEF 2017 TAR Full 50-Review Audited Multi-Concept Vocabulary (24 eligible reviews, 150 pre-frozen concepts)",
+      "version_label": "paper1-clef2017-vocab-v1",
+      "dataset_role": "evaluation_examples",
+      "source_identity": {
+        "source_name": "CLEF-TAR/2017-TAR Audited Multi-Concept OR Clauses",
+        "source_revision": "${VOCAB_DIGEST}",
+        "source_uri": "local://${VOCAB_RELATIVE_PATH}"
+      },
+      "checksum_manifest": "${VOCAB_CHECKSUM_MANIFEST}",
+      "split_protocol": {
+        "protocol_version": "v1",
+        "splits": [
+          {
+            "ordinal": 1,
+            "split_key": "loo_eval",
+            "split_role": "test",
+            "source_selector": "All 24 non-duplicate multi-concept CLEF 2017 TAR reviews (k=3..14, 150 pre-frozen concepts, zero pool-peeking deletion) with transparent 26-review exclusion ledger."
+          }
+        ]
+      },
+      "data_policy": "${PAPER_ONE_POLICY_REF}"
+    }
+  }
+]

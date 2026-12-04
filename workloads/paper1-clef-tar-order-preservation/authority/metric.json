@@ -1,0 +1,16 @@
+{
+  "asset_type": "MetricDefinition",
+  "logical_id": "l23-exact-prefix-match-ppm",
+  "draft_content": {
+    "schema_version": "v1",
+    "metric_key": "l23_exact_prefix_match_ppm",
+    "display_name": "Offline L2+L3 top-10 exact prefix match rate (ppm)",
+    "direction": "higher_is_better",
+    "value_type": "number",
+    "unit": "ppm",
+    "evaluator_binding": {
+      "evaluator_key": "paper1-clef-tar-order-preservation",
+      "evaluator_version": "v1"
+    }
+  }
+}

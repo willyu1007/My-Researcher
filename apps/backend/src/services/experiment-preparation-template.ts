@@ -38,7 +38,7 @@ export function preparationAssetFilesFor(templateId: ExperimentPreparationIntent
   }
   if (templateId === 'paper1-clef-tar-order-preservation@v1') {
     return [
-      ['data-policies.json', ['PAPER1_POLICY_REF']], ['datasets.json', ['CORPUS_DATASET_REF', 'VOCAB_DATASET_REF']],
+      ['data-policies.json', ['PAPER_ONE_POLICY_REF']], ['datasets.json', ['CORPUS_DATASET_REF', 'VOCAB_DATASET_REF']],
       ['metric.json', ['METRIC_REF']], ['benchmark.json', ['BENCHMARK_REF']], ['protocol.json', ['PROTOCOL_REF']],
     ] as const;
   }
@@ -102,7 +102,7 @@ export function preparationTemplateBindings(intent: ExperimentPreparationIntent)
       VOCAB_DIGEST: `sha256:${intent.materials.vocab_checksum_manifest.aggregate_checksum}`,
       VOCAB_CHECKSUM_MANIFEST: intent.materials.vocab_checksum_manifest,
       PYTHON_VERSION: intent.materials.python_version,
-      PAPER1_LOCK_DIGEST: lockDigest,
+      PAPER_ONE_LOCK_DIGEST: lockDigest,
     };
   }
   const common = { CODE_COMMIT: intent.materials.code_commit, CODE_REPO_ID: intent.materials.code_repo_id, IMAGE_REF: intent.materials.image_ref };

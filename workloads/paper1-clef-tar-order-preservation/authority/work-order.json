@@ -1,0 +1,95 @@
+{
+  "implementation_project_id": "${IMPLEMENTATION_PROJECT_ID}",
+  "hf_namespace": "${HF_NAMESPACE}",
+  "admission": {
+    "branch_key": "paper1-clef-tar-main",
+    "branch_frame": {
+      "frame_schema_version": "v1",
+      "display_name": "Paper 1 CLEF 2017 TAR 4-Cell Order-Preservation Main Experiment",
+      "scientific_intent": "Compare continuous single-vector additive fusion, matched-L2 hard thresholding, per-concept Follow_m-Max decomposition, and executable exact predicate pushdown on the same frozen shared PubMed document pool across 24 audited CLEF 2017 TAR reviews under strict LOO calibration.",
+      "comparison_role": "primary",
+      "parent_branch_key": null
+    },
+    "work_order_revision": {
+      "work_order_schema_version": "v2",
+      "title": "Paper 1: CLEF 2017 TAR 24-Review Order-Preserving Fusion Main Experiment",
+      "objective": "Measure preregistered L2+L3 offline top-10 exact prefix match rate, L1/L2/L3 trade-off decomposition, Eq. (1)-(2) certificate agreement, multi-hit score inflation, and Configuration B Oracle headroom H_B across 4 controlled local_process cells.",
+      "readiness_attestation_id": "${READINESS_ATTESTATION_ID}",
+      "readiness_attestation_hash": "${READINESS_ATTESTATION_HASH}",
+      "asset_dependencies": "${ASSET_DEPENDENCIES}",
+      "execution_bundle": "${EXECUTION_BUNDLE_REF}",
+      "resource_snapshot": {
+        "cpu_cores": 4,
+        "memory_mb": 16384,
+        "execution_flavor": "local-cpu"
+      },
+      "run_policy": {
+        "max_attempts_per_cell": 1,
+        "timeout_seconds": 1800
+      }
+    },
+    "exact_cells": [
+      {
+        "cell_key": "single-vec-additive",
+        "seed": 42,
+        "repeat_index": 0,
+        "parameters": [],
+        "required_result_contract": {
+          "metrics": [
+            {
+              "metric_definition": "${METRIC_REF}",
+              "required_cardinality": 1
+            }
+          ],
+          "artifacts": []
+        }
+      },
+      {
+        "cell_key": "single-vec-hard-threshold",
+        "seed": 42,
+        "repeat_index": 0,
+        "parameters": [],
+        "required_result_contract": {
+          "metrics": [
+            {
+              "metric_definition": "${METRIC_REF}",
+              "required_cardinality": 1
+            }
+          ],
+          "artifacts": []
+        }
+      },
+      {
+        "cell_key": "follow-m-max-calibrated",
+        "seed": 42,
+        "repeat_index": 0,
+        "parameters": [],
+        "required_result_contract": {
+          "metrics": [
+            {
+              "metric_definition": "${METRIC_REF}",
+              "required_cardinality": 1
+            }
+          ],
+          "artifacts": []
+        }
+      },
+      {
+        "cell_key": "exact-filter-reference",
+        "seed": 42,
+        "repeat_index": 0,
+        "parameters": [],
+        "required_result_contract": {
+          "metrics": [
+            {
+              "metric_definition": "${METRIC_REF}",
+              "required_cardinality": 1
+            }
+          ],
+          "artifacts": []
+        }
+      }
+    ],
+    "business_idempotency_key": "paper1-clef-tar-order-preservation-admission-v1"
+  }
+}
