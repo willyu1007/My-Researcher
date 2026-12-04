@@ -424,6 +424,7 @@ export interface PaperWorkspaceExperimentProjection {
     preparation_id: string;
     branch_key: string;
     template_id: string;
+    source_kind?: 'human_authored' | 'admitted_experiment_design';
     execution_intent: 'prepare_only' | 'run_when_ready';
     preview_hash: string;
     source_hash: string;
@@ -484,6 +485,66 @@ export interface PaperWorkspaceWritingDeliverySummary {
   csv_endpoint: string | null;
 }
 
+export type PaperWorkspaceRuntimeSlotCoverageStatus =
+  | 'not_run'
+  | 'blocked_or_rejected'
+  | 'passed'
+  | 'human_or_low_risk_disposition';
+
+export type PaperWorkspaceRuntimeSlotExecutionProvenance =
+  | 'none'
+  | 'fixture'
+  | 'provider'
+  | 'codex_assisted';
+
+export type PaperWorkspaceRuntimeSlotDispositionKind =
+  | 'none'
+  | 'human_confirmed'
+  | 'low_risk_deterministic';
+
+export interface PaperWorkspaceRuntimeSlotCoverageItem {
+  slot_id: string;
+  runtime_route_segment: string;
+  materialization_class: 'proposal_only' | 'domain_gate_materializable' | 'handoff_only';
+  status: PaperWorkspaceRuntimeSlotCoverageStatus;
+  execution_provenance: PaperWorkspaceRuntimeSlotExecutionProvenance;
+  disposition_kind: PaperWorkspaceRuntimeSlotDispositionKind;
+  disposition_detail: string | null;
+  admitted_final_artifact_id: string | null;
+  admitted_admission_record_id: string | null;
+  target_ref: {
+    ref_type: string;
+    ref_id: string;
+    version_id: string | null;
+  } | null;
+  source_hash_bundle_hash: string | null;
+  final_artifact_hash: string | null;
+  admitted_artifact_hash: string | null;
+  execution_mode: 'mocked_llm' | 'codex_assisted' | 'provider_llm' | null;
+  run_mode: 'mock' | 'dry_run' | 'product' | 'replay' | null;
+  model_profile_id: string | null;
+  model_option_id: string | null;
+  provider_call_count: number;
+  runtime_status: 'passed' | 'blocked' | 'failed_runtime' | null;
+  issue_codes: string[];
+  total_artifact_count: number;
+  final_artifact_count: number;
+  role_artifact_count: number;
+  other_target_artifact_count: number;
+}
+
+export interface PaperWorkspaceRuntimeSlotCoverageSummary {
+  manifest_slot_count: number;
+  selected_validation_cycle_id: string | null;
+  passed_count: number;
+  passed_provider_count: number;
+  passed_fixture_count: number;
+  blocked_or_rejected_count: number;
+  human_or_low_risk_disposition_count: number;
+  not_run_count: number;
+  slots: PaperWorkspaceRuntimeSlotCoverageItem[];
+}
+
 export type EfProviderIdentityResponse =
   | {
       provider: 'hf_jobs';
@@ -516,6 +577,7 @@ export interface PaperWorkspaceProjection {
   phases: PaperWorkspacePhaseProjection[];
   experiment?: PaperWorkspaceExperimentProjection | null;
   writing_delivery?: PaperWorkspaceWritingDeliverySummary | null;
+  runtime_slot_coverage?: PaperWorkspaceRuntimeSlotCoverageSummary | null;
 }
 
 export interface PaperWorkspaceListItem {

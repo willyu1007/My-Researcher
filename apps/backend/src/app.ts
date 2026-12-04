@@ -2521,6 +2521,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     piTraceRepo: paperImplementationTraceRepository,
     piHumanConfirmRepo: paperImplementationHumanConfirmationRepository,
     piClosureV2Repo: paperImplementationValidationCycleClosureV2Repository,
+    piRuntimeRepo: paperImplementationRuntimeRepository,
     efAuthRepo: experimentFoundationExecutionAuthorizationV2Repository,
     efExecutionV2Repo: experimentFoundationExecutionV2Repository,
     efScientificValidationRepo: experimentFoundationScientificValidationV2Repository,

@@ -17,6 +17,17 @@ import type {
   ClaimTracePacket,
   TraceGateResult,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-trace-contracts';
+import type {
+  PaperImplementationRuntimeAdmissionRecord,
+  PaperImplementationRuntimeArtifactEnvelope,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
+import {
+  PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID,
+  PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID,
+  PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+  PAPER_IMPLEMENTATION_TRACE_INTEGRITY_BOUNDARY_DEBATE_SLOT_ID,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
+import { PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS } from './paper-implementation-slot-parameter-manifest.js';
 import type { PaperWorkspaceRepository } from '../repositories/paper-workspace-repository.js';
 import type { PaperImplementationStoredValidationCycleClosureV2 } from '../repositories/paper-implementation-validation-cycle-closure-v2.repository.js';
 import {
@@ -62,6 +73,8 @@ function makeClosure(input: {
   closureId: string;
   snapshotHash: string;
   disposition: 'positive' | 'negative' | 'inconclusive';
+  acceptedProposalId?: string | null;
+  acceptedProposalHash?: string | null;
 }): PaperImplementationStoredValidationCycleClosureV2 {
   return {
     implementation_project_id: IMPL_ID,
@@ -71,6 +84,8 @@ function makeClosure(input: {
       closure_snapshot_hash: input.snapshotHash,
       scientific_disposition: input.disposition,
       selected_exit_key: input.disposition === 'positive' ? 'confirm-and-advance' : 'revise-or-abandon',
+      accepted_proposal_id: input.acceptedProposalId ?? null,
+      accepted_proposal_hash: input.acceptedProposalHash ?? null,
     },
   } as unknown as PaperImplementationStoredValidationCycleClosureV2;
 }
@@ -99,13 +114,21 @@ function makeClaim(input: {
   packetId: string;
   tracePacketId: string | null;
   boundaryStatus?: ClaimCandidate['boundary_gate_status'];
+  claimStrength?: ClaimCandidate['claim_strength'];
 }): ClaimCandidate {
   return {
     claim_candidate_id: input.claimId,
     implementation_project_id: IMPL_ID,
+    claim_strength: input.claimStrength ?? 'moderate',
     result_interpretation_packet_refs: [{ ref_type: 'result_interpretation_packet', ref_id: input.packetId }],
     claim_trace_packet_id: input.tracePacketId,
     boundary_gate_status: input.boundaryStatus ?? 'allow_moderate',
+    boundary: {
+      rationale: 'Bounded claim',
+      forbidden_overclaims: [],
+      hidden_counter_evidence_refs: [],
+      required_followup_refs: [],
+    },
   } as unknown as ClaimCandidate;
 }
 
@@ -215,6 +238,8 @@ function makeService(input: {
   gateResults?: Record<string, TraceGateResult>;
   ambiguousCommands?: PaperWorkspaceCommandLedgerRecord[];
   withBasePiLeavesDone?: boolean;
+  runtimeArtifacts?: PaperImplementationRuntimeArtifactEnvelope[];
+  runtimeAdmissions?: PaperImplementationRuntimeAdmissionRecord[];
 }): PaperWorkspaceProjectionService {
   const workspace = makeWorkspace();
   const withBase = input.withBasePiLeavesDone ?? true;
@@ -313,6 +338,14 @@ function makeService(input: {
         });
       },
     } as unknown as PaperWorkspaceProjectionDeps['piClosureV2Repo'],
+    piRuntimeRepo: {
+      async listRuntimeArtifacts() {
+        return input.runtimeArtifacts ?? [];
+      },
+      async listAdmissionRecords() {
+        return input.runtimeAdmissions ?? [];
+      },
+    },
   };
 
   return new PaperWorkspaceProjectionService(deps);
@@ -535,4 +568,327 @@ test('T-159 PI-GAP-01/02: clean Cycle B clears negative review without dummy con
   const piPhaseIncomplete = projIncomplete.phases.find((phase) => phase.key === 'paper_implementation');
   assert.equal(piPhaseIncomplete?.status, 'active');
   assert.notEqual(piPhaseIncomplete?.status_tag, '已收口');
+});
+
+function makeRuntimeArtifact(input: {
+  id: string;
+  slotId: string;
+  scope: 'role' | 'final';
+  status: 'passed' | 'blocked' | 'failed_runtime';
+  targetRefType: string;
+  targetRefId: string;
+  sourceHash: string;
+  finalHash: string | null;
+  executionMode?: 'mocked_llm' | 'codex_assisted' | 'provider_llm';
+  runMode?: 'mock' | 'dry_run' | 'product' | 'replay';
+  createdAt?: string;
+}): PaperImplementationRuntimeArtifactEnvelope {
+  return {
+    runtime_artifact_id: input.id,
+    artifact_identity_hash: `identity_${input.id}`,
+    implementation_project_id: IMPL_ID,
+    slot_id: input.slotId,
+    artifact_scope: input.scope,
+    target_ref: { ref_type: input.targetRefType, ref_id: input.targetRefId },
+    source_hash_bundle_hash: input.sourceHash,
+    final_artifact_hash: input.finalHash,
+    execution_mode: input.executionMode ?? 'provider_llm',
+    run_mode: input.runMode ?? 'product',
+    model_profile_id: 'profile_1',
+    model_option_id: 'option_1',
+    provider_call_count: (input.executionMode ?? 'provider_llm') === 'provider_llm' ? 1 : 0,
+    runtime_status: input.status,
+    blocker_codes: input.status === 'blocked' ? ['REVIEW_BLOCKER'] : [],
+    created_at: input.createdAt ?? NOW_B,
+  } as unknown as PaperImplementationRuntimeArtifactEnvelope;
+}
+
+function makeRuntimeAdmission(input: {
+  id: string;
+  artifact: PaperImplementationRuntimeArtifactEnvelope;
+  scope?: 'role' | 'final';
+  status?: 'admitted' | 'rejected';
+  observedSourceHash?: string;
+  admittedHash?: string | null;
+  issueCodes?: string[];
+}): PaperImplementationRuntimeAdmissionRecord {
+  const scope = input.scope ?? input.artifact.artifact_scope;
+  const status = input.status ?? 'admitted';
+  return {
+    admission_record_id: input.id,
+    implementation_project_id: IMPL_ID,
+    slot_id: input.artifact.slot_id,
+    admission_scope: scope,
+    runtime_artifact_id: input.artifact.runtime_artifact_id,
+    runtime_artifact_hash: input.artifact.artifact_identity_hash,
+    target_ref: input.artifact.target_ref,
+    expected_source_hash_bundle_hash: input.artifact.source_hash_bundle_hash,
+    observed_source_hash_bundle_hash: input.observedSourceHash ?? input.artifact.source_hash_bundle_hash,
+    expected_final_artifact_hash: input.artifact.final_artifact_hash,
+    admitted_artifact_hash:
+      input.admittedHash !== undefined ? input.admittedHash : input.artifact.final_artifact_hash,
+    admission_status: status,
+    issue_codes: input.issueCodes ?? [],
+    created_at: NOW_B,
+  } as unknown as PaperImplementationRuntimeAdmissionRecord;
+}
+
+test('T-159 PI-GAP-11 (V-pirf-slot-visibility): exposes read-only manifest slot coverage alongside 17 PI leaves, distinguishing passed/blocked/not_run, role vs final, hash mismatch, fixture vs provider, and Human/low-risk dispositions', async () => {
+  const closureP513 = makeClosure({
+    cycleId: 'vc_p513',
+    closureId: 'cl_p513',
+    snapshotHash: 'sha256:cl_p513',
+    disposition: 'positive',
+    acceptedProposalId: 'art_ra_final_pass',
+    acceptedProposalHash: 'sha256:ra_final_pass',
+  });
+
+  // P513-shaped result_analysis: 1 role admission + 1 admitted blocked final + 1 admitted passed final
+  const raRole = makeRuntimeArtifact({
+    id: 'art_ra_role',
+    slotId: PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+    scope: 'role',
+    status: 'passed',
+    targetRefType: 'validation_cycle',
+    targetRefId: 'vc_p513',
+    sourceHash: 'sha256:src_ra',
+    finalHash: null,
+    createdAt: '2026-12-05T00:01:00.000Z',
+  });
+  const raBlockedFinal = makeRuntimeArtifact({
+    id: 'art_ra_blocked',
+    slotId: PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+    scope: 'final',
+    status: 'blocked',
+    targetRefType: 'validation_cycle',
+    targetRefId: 'vc_p513',
+    sourceHash: 'sha256:src_ra',
+    finalHash: 'sha256:ra_blocked',
+    createdAt: '2026-12-05T00:02:00.000Z',
+  });
+  const raPassedFinal = makeRuntimeArtifact({
+    id: 'art_ra_final_pass',
+    slotId: PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'validation_cycle',
+    targetRefId: 'vc_p513',
+    sourceHash: 'sha256:src_ra',
+    finalHash: 'sha256:ra_final_pass',
+    executionMode: 'provider_llm',
+    runMode: 'product',
+    createdAt: '2026-12-05T00:03:00.000Z',
+  });
+
+  // Claim boundary debate: ONLY an admitted blocked final artifact -> must be blocked_or_rejected (NOT passed!)
+  const claimBlockedFinal = makeRuntimeArtifact({
+    id: 'art_cb_blocked',
+    slotId: PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID,
+    scope: 'final',
+    status: 'blocked',
+    targetRefType: 'claim_candidate',
+    targetRefId: 'claim_1',
+    sourceHash: 'sha256:src_cb',
+    finalHash: 'sha256:cb_blocked',
+    executionMode: 'provider_llm',
+    runMode: 'product',
+  });
+
+  // Dossier readiness audit: admitted final passed via fixture (mocked_llm) -> passed with provenance='fixture'
+  const dossierFixtureFinal = makeRuntimeArtifact({
+    id: 'art_dr_fixture',
+    slotId: PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'implementation_dossier',
+    targetRefId: 'dossier_1',
+    sourceHash: 'sha256:src_dr',
+    finalHash: 'sha256:dr_final',
+    executionMode: 'mocked_llm',
+    runMode: 'mock',
+  });
+
+  // Trace integrity debate: source hash mismatch in admission -> blocked_or_rejected!
+  const traceHashMismatchFinal = makeRuntimeArtifact({
+    id: 'art_ti_mismatch',
+    slotId: PAPER_IMPLEMENTATION_TRACE_INTEGRITY_BOUNDARY_DEBATE_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'implementation_project',
+    targetRefId: IMPL_ID,
+    sourceHash: 'sha256:src_ti_actual',
+    finalHash: 'sha256:ti_final',
+  });
+
+  const service = makeService({
+    cycles: [{ validation_cycle_id: 'vc_p513', created_at: NOW_B }],
+    closures: { vc_p513: closureP513 },
+    packets: [
+      makePacket({
+        packetId: 'pkt_p513',
+        cycleId: 'vc_p513',
+        closureId: 'cl_p513',
+        closureHash: 'sha256:cl_p513',
+        packetHash: 'sha256:pkt_p513',
+        gateStatus: 'passed_with_risk',
+      }),
+    ],
+    claims: [makeClaim({ claimId: 'claim_1', packetId: 'pkt_p513', tracePacketId: 'ctp_1' })],
+    claimTracePackets: [makeClaimTracePacket({ tracePacketId: 'ctp_1', claimId: 'claim_1' })],
+    confirmations: [],
+    dossiers: [
+      makeDossier({
+        dossierId: 'dossier_1',
+        cycleId: 'vc_p513',
+        closureId: 'cl_p513',
+        closureHash: 'sha256:cl_p513',
+        packetId: 'pkt_p513',
+        gateResultId: 'gate_1',
+        traceManifestId: 'tm_1',
+      }),
+    ],
+    gateResults: {
+      gate_1: {
+        gate_result_id: 'gate_1',
+        implementation_project_id: IMPL_ID,
+        trace_manifest_id: 'tm_1',
+        gate_status: 'passed',
+        trace_status: 'complete',
+        blocker_codes: [],
+        repair_queue_item_refs: [],
+        created_at: NOW_B,
+      },
+    },
+    runtimeArtifacts: [
+      raRole,
+      raBlockedFinal,
+      raPassedFinal,
+      claimBlockedFinal,
+      dossierFixtureFinal,
+      traceHashMismatchFinal,
+    ],
+    runtimeAdmissions: [
+      makeRuntimeAdmission({ id: 'adm_ra_role', artifact: raRole, scope: 'role', status: 'admitted' }),
+      makeRuntimeAdmission({ id: 'adm_ra_blocked', artifact: raBlockedFinal, scope: 'final', status: 'admitted' }),
+      makeRuntimeAdmission({ id: 'adm_ra_pass', artifact: raPassedFinal, scope: 'final', status: 'admitted' }),
+      makeRuntimeAdmission({ id: 'adm_cb_blocked', artifact: claimBlockedFinal, scope: 'final', status: 'admitted' }),
+      makeRuntimeAdmission({ id: 'adm_dr_fixture', artifact: dossierFixtureFinal, scope: 'final', status: 'admitted' }),
+      makeRuntimeAdmission({
+        id: 'adm_ti_mismatch',
+        artifact: traceHashMismatchFinal,
+        scope: 'final',
+        status: 'admitted',
+        observedSourceHash: 'sha256:src_ti_stale',
+      }),
+    ],
+  });
+
+  const proj = await service.projectWorkspace(makeWorkspace());
+  // Domain leaves remain unchanged (17 PI leaves, 52 total)
+  assert.equal(proj.total_leaf_count, 52);
+  assert.equal(
+    proj.phases.find((phase) => phase.key === 'paper_implementation')?.total_count,
+    17,
+  );
+
+  const coverage = proj.runtime_slot_coverage;
+  assert.ok(coverage);
+  assert.equal(coverage.manifest_slot_count, PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS.length);
+  assert.equal(coverage.slots.length, PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS.length);
+  assert.equal(coverage.passed_count, 2);
+  assert.equal(coverage.passed_provider_count, 1);
+  assert.equal(coverage.passed_fixture_count, 1);
+  assert.equal(coverage.blocked_or_rejected_count, 2);
+
+  const bySlot = new Map(coverage.slots.map((item) => [item.slot_id, item]));
+  const raSlot = bySlot.get(PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID)!;
+  assert.equal(raSlot.status, 'passed');
+  assert.equal(raSlot.execution_provenance, 'provider');
+  assert.equal(raSlot.admitted_final_artifact_id, 'art_ra_final_pass');
+  assert.equal(raSlot.final_artifact_hash, 'sha256:ra_final_pass');
+
+  const cbSlot = bySlot.get(PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID)!;
+  assert.equal(cbSlot.status, 'blocked_or_rejected');
+  assert.equal(cbSlot.admitted_final_artifact_id, null);
+
+  const drSlot = bySlot.get(PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID)!;
+  assert.equal(drSlot.status, 'passed');
+  assert.equal(drSlot.execution_provenance, 'fixture');
+
+  const tiSlot = bySlot.get(PAPER_IMPLEMENTATION_TRACE_INTEGRITY_BOUNDARY_DEBATE_SLOT_ID)!;
+  assert.equal(tiSlot.status, 'blocked_or_rejected');
+  assert.ok(tiSlot.issue_codes.includes('RUNTIME_ADMISSION_HASH_MISMATCH'));
+
+  // Clean positive Cycle B distinguishes low_risk_deterministic dispositions and excludes Cycle A artifacts
+  const cleanCycleB = makeClosure({
+    cycleId: 'vc_b',
+    closureId: 'cl_b',
+    snapshotHash: 'sha256:cl_b',
+    disposition: 'positive',
+  });
+  const oldCycleARa = makeRuntimeArtifact({
+    id: 'art_ra_old_a',
+    slotId: PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'validation_cycle',
+    targetRefId: 'vc_a',
+    sourceHash: 'sha256:src_old_a',
+    finalHash: 'sha256:ra_old_a',
+  });
+  const cleanService = makeService({
+    cycles: [
+      { validation_cycle_id: 'vc_a', created_at: NOW_A },
+      { validation_cycle_id: 'vc_b', created_at: NOW_B },
+    ],
+    closures: { vc_b: cleanCycleB },
+    packets: [
+      makePacket({
+        packetId: 'pkt_b',
+        cycleId: 'vc_b',
+        closureId: 'cl_b',
+        closureHash: 'sha256:cl_b',
+        packetHash: 'sha256:pkt_b',
+        gateStatus: 'passed',
+      }),
+    ],
+    claims: [makeClaim({ claimId: 'claim_b', packetId: 'pkt_b', tracePacketId: 'ctp_b' })],
+    claimTracePackets: [makeClaimTracePacket({ tracePacketId: 'ctp_b', claimId: 'claim_b' })],
+    confirmations: [],
+    dossiers: [
+      makeDossier({
+        dossierId: 'dossier_b',
+        cycleId: 'vc_b',
+        closureId: 'cl_b',
+        closureHash: 'sha256:cl_b',
+        packetId: 'pkt_b',
+        gateResultId: 'gate_b',
+        traceManifestId: 'tm_b',
+      }),
+    ],
+    gateResults: {
+      gate_b: {
+        gate_result_id: 'gate_b',
+        implementation_project_id: IMPL_ID,
+        trace_manifest_id: 'tm_b',
+        gate_status: 'passed',
+        trace_status: 'complete',
+        blocker_codes: [],
+        repair_queue_item_refs: [],
+        created_at: NOW_B,
+      },
+    },
+    runtimeArtifacts: [oldCycleARa],
+    runtimeAdmissions: [
+      makeRuntimeAdmission({ id: 'adm_ra_old_a', artifact: oldCycleARa, scope: 'final', status: 'admitted' }),
+    ],
+  });
+  const cleanProj = await cleanService.projectWorkspace(makeWorkspace());
+  const cleanBySlot = new Map(cleanProj.runtime_slot_coverage!.slots.map((item) => [item.slot_id, item]));
+  assert.equal(cleanBySlot.get(PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID)?.status, 'not_run');
+  assert.equal(cleanBySlot.get(PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID)?.other_target_artifact_count, 1);
+  assert.equal(cleanBySlot.get(PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID)?.status, 'human_or_low_risk_disposition');
+  assert.equal(cleanBySlot.get(PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID)?.disposition_kind, 'low_risk_deterministic');
+  assert.equal(cleanBySlot.get(PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID)?.status, 'human_or_low_risk_disposition');
+  assert.equal(cleanBySlot.get(PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID)?.disposition_kind, 'low_risk_deterministic');
 });

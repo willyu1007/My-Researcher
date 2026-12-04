@@ -652,6 +652,7 @@ export async function buildExperimentAndWritingProjection(
           preparation_id: latestPrepReceipt.preparation_id,
           branch_key: latestPrepReceipt.branch_key,
           template_id: latestPrepReceipt.preview.intent.template_id,
+          source_kind: latestPrepReceipt.preview.intent.source?.kind,
           execution_intent: latestPrepReceipt.preview.intent.execution_intent,
           preview_hash: latestPrepReceipt.preview.preview_hash,
           source_hash: latestPrepReceipt.preview.source_hash,
