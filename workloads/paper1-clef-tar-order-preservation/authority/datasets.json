@@ -33,7 +33,7 @@
     "logical_id": "clef2017-audited-concept-vocab",
     "draft_content": {
       "schema_version": "v1",
-      "dataset_key": "clef2017-audited-concept-vocab",
+      "dataset_key": "clef2017-audited-concept-vocab-qw-v1",
       "display_name": "CLEF 2017 TAR Full 50-Review Audited Multi-Concept Vocabulary (24 eligible reviews, 150 pre-frozen concepts)",
       "version_label": "paper1-clef2017-vocab-v1",
       "dataset_role": "query_workload",
