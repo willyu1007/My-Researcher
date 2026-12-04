@@ -641,7 +641,9 @@ export class PaperWorkspaceBrokerService {
       }
 
       // Project authoritative live status first so research-rejected papers are strictly audit-read-only
-      const preTurnProjection = await this.deps.projectionService.projectWorkspace(workspace);
+      const preTurnProjection = await this.deps.projectionService.projectWorkspace(workspace, {
+        includeRuntimeSlotCoverage: false,
+      });
       if (abortController.signal.aborted) {
         throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Operator turn was interrupted before admission.');
       }
@@ -743,7 +745,9 @@ export class PaperWorkspaceBrokerService {
       }
 
       const [projection, threadMessages] = await Promise.all([
-        this.deps.projectionService.projectWorkspace(workspace),
+        this.deps.projectionService.projectWorkspace(workspace, {
+          includeRuntimeSlotCoverage: false,
+        }),
         this.deps.workspaceRepo.listMessagesByThread(threadId),
       ]);
 
@@ -1322,7 +1326,9 @@ export class PaperWorkspaceBrokerService {
         return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'autonomy_restricted' };
       }
 
-      const projection = await this.deps.projectionService.projectWorkspace(workspace);
+      const projection = await this.deps.projectionService.projectWorkspace(workspace, {
+        includeRuntimeSlotCoverage: false,
+      });
       if (workspace.shelf_status === 'rejected' || projection.shelf_status === 'rejected') {
         return { executed_steps: executedSteps, next_confirmation_target: null, stopped_reason: 'rejected' };
       }
@@ -1652,7 +1658,9 @@ export class PaperWorkspaceBrokerService {
     }
 
     // Enforce D12 audit-read-only boundary at approval time as well (including proposals created before rejection)
-    const liveProjection = await this.deps.projectionService.projectWorkspace(workspace);
+    const liveProjection = await this.deps.projectionService.projectWorkspace(workspace, {
+      includeRuntimeSlotCoverage: false,
+    });
     if (workspace.shelf_status === 'rejected' || liveProjection.shelf_status === 'rejected') {
       throw new AppError(
         409,

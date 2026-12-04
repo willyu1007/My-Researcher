@@ -1,9 +1,64 @@
 import type {
+  PaperImplementationAgentExecutionMode,
+  PaperImplementationAgentRunMode,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-agent-common-contracts';
+import type {
   PaperImplementationRuntimeAdmissionRecord,
   PaperImplementationRuntimeAdmissionScope,
   PaperImplementationRuntimeArtifactEnvelope,
   PaperImplementationRuntimeArtifactScope,
+  PaperImplementationRuntimeStatus,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
+
+export interface PaperImplementationRuntimeArtifactCoverageSummary {
+  runtime_artifact_id: string;
+  artifact_identity_hash: string;
+  slot_id: string;
+  artifact_scope: PaperImplementationRuntimeArtifactScope;
+  target_ref: {
+    ref_type: string;
+    ref_id: string;
+    version_id: string | null;
+  };
+  input_snapshot_ref: {
+    ref_type: string;
+    ref_id: string;
+  };
+  source_refs: Array<{
+    ref_type: string;
+    ref_id: string;
+  }>;
+  source_hash_bundle_hash: string;
+  final_artifact_hash: string | null;
+  execution_mode: PaperImplementationAgentExecutionMode;
+  run_mode: PaperImplementationAgentRunMode;
+  model_profile_id: string;
+  model_option_id: string | null;
+  provider_call_count: number;
+  runtime_status: PaperImplementationRuntimeStatus;
+  blocker_codes: string[];
+  created_at: string;
+}
+
+export interface PaperImplementationRuntimeAdmissionCoverageSummary {
+  admission_record_id: string;
+  slot_id: string;
+  admission_scope: PaperImplementationRuntimeAdmissionScope;
+  runtime_artifact_id: string;
+  runtime_artifact_hash: string;
+  target_ref: {
+    ref_type: string;
+    ref_id: string;
+    version_id: string | null;
+  };
+  expected_source_hash_bundle_hash: string;
+  observed_source_hash_bundle_hash: string;
+  expected_final_artifact_hash: string | null;
+  admitted_artifact_hash: string | null;
+  admission_status: 'admitted' | 'rejected';
+  issue_codes: string[];
+  created_at: string;
+}
 
 export interface ListPaperImplementationRuntimeArtifactsFilter {
   slot_id?: string;
@@ -71,4 +126,14 @@ export interface PaperImplementationRuntimeRepository {
     implementationProjectId: string,
     filter?: ListPaperImplementationRuntimeAdmissionRecordsFilter,
   ): Promise<PaperImplementationRuntimeAdmissionRecord[]>;
+
+  /** Metadata-only summary query for workspace projection; avoids reading/cloning full JSON envelopes. */
+  listRuntimeArtifactCoverageSummaries?(
+    implementationProjectId: string,
+  ): Promise<PaperImplementationRuntimeArtifactCoverageSummary[]>;
+
+  /** Metadata-only summary query for workspace projection; avoids reading/cloning full admission payloads. */
+  listAdmissionRecordCoverageSummaries?(
+    implementationProjectId: string,
+  ): Promise<PaperImplementationRuntimeAdmissionCoverageSummary[]>;
 }

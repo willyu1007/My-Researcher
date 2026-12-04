@@ -24,6 +24,8 @@ import type {
 import {
   PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID,
   PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID,
+  PAPER_IMPLEMENTATION_EXPERIMENT_DESIGN_SLOT_ID,
+  PAPER_IMPLEMENTATION_MOTIVE_EVOLUTION_SLOT_ID,
   PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
   PAPER_IMPLEMENTATION_TRACE_INTEGRITY_BOUNDARY_DEBATE_SLOT_ID,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
@@ -189,9 +191,12 @@ function makeDossier(input: {
   closureId: string;
   closureHash: string;
   packetId: string;
+  packetHash?: string | null;
   gateResultId: string;
   traceManifestId: string;
   confirmationId?: string | null;
+  extraPacketRefs?: Array<{ ref_type: string; ref_id: string; version_id?: string | null }>;
+  extraClosureRefs?: Array<{ validation_cycle_id: string; closure_id: string; closure_snapshot_hash: string }>;
 }): ImplementationDossier {
   return {
     dossier_id: input.dossierId,
@@ -200,17 +205,33 @@ function makeDossier(input: {
     dossier_status: 'ready_for_writing',
     dossier_trace_status: 'complete',
     source: {
-      result_interpretation_packet_refs: [{ ref_type: 'result_interpretation_packet', ref_id: input.packetId }],
+      result_interpretation_packet_refs: [
+        {
+          ref_type: 'result_interpretation_packet',
+          ref_id: input.packetId,
+          ...(input.packetHash ? { version_id: input.packetHash } : {}),
+        },
+        ...(input.extraPacketRefs ?? []),
+      ],
       claim_candidate_refs: [],
       claim_trace_packet_refs: [],
       run_evidence_refs: [],
-      validation_cycle_refs: [{ ref_type: 'validation_cycle', ref_id: input.cycleId }],
+      validation_cycle_refs: [
+        { ref_type: 'validation_cycle', ref_id: input.cycleId },
+        ...(input.extraClosureRefs ?? []).map((item) => ({
+          ref_type: 'validation_cycle',
+          ref_id: item.validation_cycle_id,
+        })),
+      ],
       trace_manifest_refs: [{ ref_type: 'trace_manifest', ref_id: input.traceManifestId }],
-      closed_validation_cycle_snapshot_refs: [{
-        validation_cycle_id: input.cycleId,
-        closure_id: input.closureId,
-        closure_snapshot_hash: input.closureHash,
-      }],
+      closed_validation_cycle_snapshot_refs: [
+        {
+          validation_cycle_id: input.cycleId,
+          closure_id: input.closureId,
+          closure_snapshot_hash: input.closureHash,
+        },
+        ...(input.extraClosureRefs ?? []),
+      ],
     },
     readiness: {
       readiness_gate_result_id: input.gateResultId,
@@ -227,7 +248,7 @@ function makeDossier(input: {
 }
 
 function makeService(input: {
-  cycles: Array<{ validation_cycle_id: string; created_at: string }>;
+  cycles: Array<{ validation_cycle_id: string; created_at: string; status?: string }>;
   closures: Record<string, PaperImplementationStoredValidationCycleClosureV2>;
   packets: ResultInterpretationPacket[];
   claims: ClaimCandidate[];
@@ -240,6 +261,21 @@ function makeService(input: {
   withBasePiLeavesDone?: boolean;
   runtimeArtifacts?: PaperImplementationRuntimeArtifactEnvelope[];
   runtimeAdmissions?: PaperImplementationRuntimeAdmissionRecord[];
+  motiveDecisions?: Record<string, { motive_evolution_decision_id: string }>;
+  preparations?: Array<{
+    preparation_id: string;
+    validation_cycle_id: string;
+    confirmation_record_id: string;
+    source_kind?: 'human_authored' | 'admitted_experiment_design';
+    status?: string;
+    updated_at?: string;
+    created_at?: string;
+  }>;
+  openCycleReadinessWatermark?: Record<string, string>;
+  scientificInvocationWatermarks?: Record<string, Array<{ artifactId: string; watermarkHash: string }>>;
+  runtimeRepoError?: Error;
+  onRuntimeRepoCall?: (method: string) => void;
+  useCoverageSummaryMethods?: boolean;
 }): PaperWorkspaceProjectionService {
   const workspace = makeWorkspace();
   const withBase = input.withBasePiLeavesDone ?? true;
@@ -267,6 +303,13 @@ function makeService(input: {
       async listMotiveEvidenceBoards() {
         return withBase ? [{ board_id: 'b_1' }] : [];
       },
+      ...(input.motiveDecisions
+        ? {
+            async findMotiveEvolutionDecisionById(_implId: string, decisionId: string) {
+              return input.motiveDecisions?.[decisionId] ?? null;
+            },
+          }
+        : {}),
     } as unknown as PaperWorkspaceProjectionDeps['piMotiveRepo'],
     piValidationRepo: {
       async listValidationCycles() {
@@ -293,7 +336,41 @@ function makeService(input: {
       async listProjectValidationCycles() {
         return { implementation_project_id: IMPL_ID, cycles: input.cycles };
       },
+      ...(input.preparations
+        ? {
+            async findValidationCycleExperimentLineage(_implId: string, cycleId: string) {
+              const matched = (input.preparations ?? []).filter((p) => p.validation_cycle_id === cycleId);
+              return {
+                validation_cycle_id: cycleId,
+                branches: matched.map((p, idx) => ({
+                  branch_id: `br_${idx}_${p.preparation_id}`,
+                  branch_key: 'main',
+                  current_admitted_revision_id: `rev_${p.preparation_id}`,
+                  current_admitted_revision_sequence: 1,
+                  status: 'active',
+                })),
+              };
+            },
+          }
+        : {}),
     } as unknown as PaperWorkspaceProjectionDeps['piExperimentLineageV2Repo'],
+    ...(input.preparations
+      ? {
+          piExperimentSpineV2Repo: {
+            async findRevisionBundle(_branchId: string, revisionId: string) {
+              const prepId = revisionId.replace(/^rev_/, '');
+              return {
+                revision: {
+                  work_order_revision: {
+                    work_order_schema_version: 'v2',
+                    preparation_binding: { preparation_id: prepId },
+                  },
+                },
+              };
+            },
+          } as unknown as PaperWorkspaceProjectionDeps['piExperimentSpineV2Repo'],
+        }
+      : {}),
     piDossierRepo: {
       async listResultInterpretationPackets() {
         return input.packets;
@@ -339,13 +416,133 @@ function makeService(input: {
       },
     } as unknown as PaperWorkspaceProjectionDeps['piClosureV2Repo'],
     piRuntimeRepo: {
+      ...(input.useCoverageSummaryMethods
+        ? {
+            async listRuntimeArtifactCoverageSummaries() {
+              input.onRuntimeRepoCall?.('listRuntimeArtifactCoverageSummaries');
+              if (input.runtimeRepoError) throw input.runtimeRepoError;
+              return (input.runtimeArtifacts ?? []).map((artifact) => ({
+                runtime_artifact_id: artifact.runtime_artifact_id,
+                artifact_identity_hash: artifact.artifact_identity_hash,
+                slot_id: artifact.slot_id,
+                artifact_scope: artifact.artifact_scope,
+                target_ref: {
+                  ref_type: artifact.target_ref.ref_type,
+                  ref_id: artifact.target_ref.ref_id,
+                  version_id: artifact.target_ref.version_id ?? null,
+                },
+                input_snapshot_ref: {
+                  ref_type: artifact.input_snapshot_ref?.ref_type ?? 'input_snapshot',
+                  ref_id: artifact.input_snapshot_ref?.ref_id ?? '',
+                  version_id: artifact.input_snapshot_ref?.version_id ?? null,
+                },
+                source_refs: (artifact.source_refs ?? []).map((item) => ({
+                  ref_type: item.ref_type,
+                  ref_id: item.ref_id,
+                  version_id: item.version_id ?? null,
+                })),
+                source_hash_bundle_hash: artifact.source_hash_bundle_hash,
+                final_artifact_hash: artifact.final_artifact_hash,
+                execution_mode: artifact.execution_mode,
+                run_mode: artifact.run_mode,
+                model_profile_id: artifact.model_profile_id,
+                model_option_id: artifact.model_option_id,
+                provider_call_count: artifact.provider_call_count,
+                runtime_status: artifact.runtime_status,
+                blocker_codes: artifact.blocker_codes,
+                created_at: artifact.created_at,
+              }));
+            },
+            async listAdmissionRecordCoverageSummaries() {
+              input.onRuntimeRepoCall?.('listAdmissionRecordCoverageSummaries');
+              if (input.runtimeRepoError) throw input.runtimeRepoError;
+              return (input.runtimeAdmissions ?? []).map((record) => ({
+                admission_record_id: record.admission_record_id,
+                slot_id: record.slot_id,
+                admission_scope: record.admission_scope,
+                runtime_artifact_id: record.runtime_artifact_id,
+                runtime_artifact_hash: record.runtime_artifact_hash,
+                target_ref: {
+                  ref_type: record.target_ref.ref_type,
+                  ref_id: record.target_ref.ref_id,
+                  version_id: record.target_ref.version_id ?? null,
+                },
+                expected_source_hash_bundle_hash: record.expected_source_hash_bundle_hash,
+                observed_source_hash_bundle_hash: record.observed_source_hash_bundle_hash,
+                expected_final_artifact_hash: record.expected_final_artifact_hash,
+                admitted_artifact_hash: record.admitted_artifact_hash,
+                admission_status: record.admission_status,
+                issue_codes: record.issue_codes,
+                created_at: record.created_at,
+              }));
+            },
+          }
+        : {}),
       async listRuntimeArtifacts() {
+        input.onRuntimeRepoCall?.('listRuntimeArtifacts');
+        if (input.runtimeRepoError) throw input.runtimeRepoError;
         return input.runtimeArtifacts ?? [];
       },
       async listAdmissionRecords() {
+        input.onRuntimeRepoCall?.('listAdmissionRecords');
+        if (input.runtimeRepoError) throw input.runtimeRepoError;
         return input.runtimeAdmissions ?? [];
       },
     },
+    ...(input.preparations
+      ? {
+          experimentPreparationRepo: {
+            async find(preparationId: string) {
+              const p = (input.preparations ?? []).find((item) => item.preparation_id === preparationId);
+              if (!p) return null;
+              return {
+                preparation_id: p.preparation_id,
+                implementation_project_id: IMPL_ID,
+                validation_cycle_id: p.validation_cycle_id,
+                branch_key: 'main',
+                confirmation_record_id: p.confirmation_record_id,
+                accepted_at: p.created_at ?? NOW_B,
+                preview: {
+                  intent: {
+                    template_id: 'paper1-clef-tar-order-preservation@v2',
+                    source: { kind: p.source_kind ?? 'human_authored' },
+                    execution_intent: 'scientific_validation',
+                    resources: { execution_flavor: 'local-cpu', timeout_seconds: 600 },
+                  },
+                  preview_hash: 'sha256:preview_hash',
+                  source_hash: 'sha256:source_hash',
+                },
+              };
+            },
+          } as unknown as PaperWorkspaceProjectionDeps['experimentPreparationRepo'],
+        }
+      : {}),
+    ...(input.openCycleReadinessWatermark
+      ? {
+          piCycleReadinessService: {
+            async evaluate(cycleId: string) {
+              const hash = input.openCycleReadinessWatermark?.[cycleId];
+              if (!hash) return null;
+              return { watermark: { closure_input_hash: hash } };
+            },
+          } as unknown as PaperWorkspaceProjectionDeps['piCycleReadinessService'],
+        }
+      : {}),
+    ...(input.scientificInvocationWatermarks
+      ? {
+          piScientificInvocationRepo: {
+            async listByCycle(_implId: string, cycleId: string) {
+              return (input.scientificInvocationWatermarks?.[cycleId] ?? []).map((entry, idx) => ({
+                receipt_id: `inv_${idx}`,
+                watermark_hash: entry.watermarkHash,
+                result: {
+                  final_runtime_artifact: { runtime_artifact_id: entry.artifactId },
+                },
+              }));
+            },
+          } as unknown as PaperWorkspaceProjectionDeps['piScientificInvocationRepo'],
+        }
+      : {}),
   };
 
   return new PaperWorkspaceProjectionService(deps);
@@ -582,6 +779,8 @@ function makeRuntimeArtifact(input: {
   executionMode?: 'mocked_llm' | 'codex_assisted' | 'provider_llm';
   runMode?: 'mock' | 'dry_run' | 'product' | 'replay';
   createdAt?: string;
+  sourceRefs?: Array<{ ref_type: string; ref_id: string }>;
+  inputSnapshotRefId?: string;
 }): PaperImplementationRuntimeArtifactEnvelope {
   return {
     runtime_artifact_id: input.id,
@@ -590,6 +789,8 @@ function makeRuntimeArtifact(input: {
     slot_id: input.slotId,
     artifact_scope: input.scope,
     target_ref: { ref_type: input.targetRefType, ref_id: input.targetRefId },
+    input_snapshot_ref: { ref_type: 'input_snapshot', ref_id: input.inputSnapshotRefId ?? `snap_${input.id}` },
+    source_refs: input.sourceRefs ?? [],
     source_hash_bundle_hash: input.sourceHash,
     final_artifact_hash: input.finalHash,
     execution_mode: input.executionMode ?? 'provider_llm',
@@ -891,4 +1092,409 @@ test('T-159 PI-GAP-11 (V-pirf-slot-visibility): exposes read-only manifest slot 
   assert.equal(cleanBySlot.get(PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID)?.disposition_kind, 'low_risk_deterministic');
   assert.equal(cleanBySlot.get(PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID)?.status, 'human_or_low_risk_disposition');
   assert.equal(cleanBySlot.get(PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID)?.disposition_kind, 'low_risk_deterministic');
+});
+
+test('T-159 review P2 #3/#4/#5/#6: multi-cycle risky dossier blocks ready gate, aborted/superseded cycle does not hide active cycle, legacy packets are excluded on v2-closed cycle, and foreign-title confirmation does not clear active_gate', async () => {
+  const closureA = makeClosure({
+    cycleId: 'vc_a',
+    closureId: 'cl_a',
+    snapshotHash: 'sha256:cl_a',
+    disposition: 'negative',
+  });
+  const closureB = makeClosure({
+    cycleId: 'vc_b',
+    closureId: 'cl_b',
+    snapshotHash: 'sha256:cl_b',
+    disposition: 'positive',
+  });
+
+  // (#3 + #4 + #5) Cycle A0 is an older orphaned `admitted` cycle (P513-shaped),
+  // Cycle B is positive/closed, Cycle C is newer but aborted,
+  // legacy passed_with_risk packet on vc_b lacks v2 closure binding, and dossier_ab combines clean B + unreviewed negative A.
+  const multiCycleService = makeService({
+    cycles: [
+      { validation_cycle_id: 'vc_a0_orphaned', created_at: '2026-11-30T00:00:00.000Z', status: 'admitted' },
+      { validation_cycle_id: 'vc_a', created_at: NOW_A, status: 'completed' },
+      { validation_cycle_id: 'vc_b', created_at: NOW_B, status: 'completed' },
+      { validation_cycle_id: 'vc_c_aborted', created_at: '2026-12-06T00:00:00.000Z', status: 'aborted' },
+    ],
+    closures: { vc_a: closureA, vc_b: closureB },
+    packets: [
+      makePacket({ packetId: 'pkt_a', cycleId: 'vc_a', closureId: 'cl_a', closureHash: 'sha256:cl_a', packetHash: 'sha256:pkt_a', gateStatus: 'passed' }),
+      makePacket({ packetId: 'pkt_b', cycleId: 'vc_b', closureId: 'cl_b', closureHash: 'sha256:cl_b', packetHash: 'sha256:pkt_b', gateStatus: 'passed' }),
+      {
+        result_interpretation_packet_id: 'pkt_b_legacy',
+        implementation_project_id: IMPL_ID,
+        validation_cycle_id: 'vc_b',
+        closure_id: null,
+        closure_snapshot_hash: null,
+        packet_content_hash: null,
+        interpretation_gate_status: 'passed_with_risk',
+      } as unknown as ResultInterpretationPacket,
+    ],
+    claims: [makeClaim({ claimId: 'claim_b', packetId: 'pkt_b', tracePacketId: 'ctp_b' })],
+    claimTracePackets: [makeClaimTracePacket({ tracePacketId: 'ctp_b', claimId: 'claim_b' })],
+    confirmations: [],
+    dossiers: [
+      makeDossier({
+        dossierId: 'dossier_ab',
+        cycleId: 'vc_b',
+        closureId: 'cl_b',
+        closureHash: 'sha256:cl_b',
+        packetId: 'pkt_b',
+        packetHash: 'sha256:pkt_b',
+        gateResultId: 'gate_ab',
+        traceManifestId: 'tm_ab',
+        extraPacketRefs: [{ ref_type: 'result_interpretation_packet', ref_id: 'pkt_a', version_id: 'sha256:pkt_a' }],
+        extraClosureRefs: [{ validation_cycle_id: 'vc_a', closure_id: 'cl_a', closure_snapshot_hash: 'sha256:cl_a' }],
+      }),
+    ],
+    gateResults: {
+      gate_ab: {
+        gate_result_id: 'gate_ab',
+        implementation_project_id: IMPL_ID,
+        trace_manifest_id: 'tm_ab',
+        gate_status: 'passed',
+        trace_status: 'complete',
+        blocker_codes: [],
+        repair_queue_item_refs: [],
+        created_at: NOW_B,
+      },
+    },
+  });
+
+  const proj = await multiCycleService.projectWorkspace(makeWorkspace());
+  // #4: aborted vc_c_aborted did NOT hide vc_b
+  assert.equal(proj.runtime_slot_coverage?.selected_validation_cycle_id, 'vc_b');
+  // #5: legacy passed_with_risk packet on vc_b was excluded because vc_b has v2 closure
+  assert.equal(findLeaf(proj, 'pi_negative_result_review').status, 'done');
+  assert.equal(proj.active_gate.gate_kind, 'none');
+  // #3: dossier_ab freezes unreviewed negative Cycle A -> pi_dossier_ready_gate must be waiting_human (NOT done)
+  //     and dossier_readiness_prep slot must NOT claim low_risk_deterministic
+  assert.equal(findLeaf(proj, 'pi_dossier_ready_gate').status, 'waiting_human');
+  const dossierSlot = proj.runtime_slot_coverage!.slots.find(
+    (item) => item.slot_id === PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID,
+  )!;
+  assert.equal(dossierSlot.status, 'not_run');
+  assert.equal(dossierSlot.disposition_kind, 'none');
+
+  // (#6) Unconsumed dossier_export confirmation targeting a foreign title_card_id or empty ref_id must NOT clear active_gate
+  const foreignConfirm: HumanConfirmationRecord = {
+    confirmation_record_id: 'conf_foreign',
+    implementation_project_id: IMPL_ID,
+    confirmation_scope: 'dossier_export',
+    target_refs: [{ ref_type: 'implementation_dossier', ref_id: 'dossier_a', title_card_id: 'tc_foreign' }],
+    reviewed_sources: [
+      { source_ref: { ref_type: 'result_interpretation_packet', ref_id: 'pkt_a' }, source_hash: 'sha256:pkt_a' },
+      { source_ref: { ref_type: 'validation_cycle_closure', ref_id: 'cl_a' }, source_hash: 'sha256:cl_a' },
+    ],
+    gate_result_refs: [],
+    rationale: 'Foreign title card',
+    confirmed_by_actor_type: 'human',
+    confirmed_by_actor_id: 'human_1',
+    status: 'active',
+    created_at: NOW_A,
+  };
+  const foreignConfirmService = makeService({
+    cycles: [{ validation_cycle_id: 'vc_a', created_at: NOW_A, status: 'completed' }],
+    closures: { vc_a: closureA },
+    packets: [
+      makePacket({ packetId: 'pkt_a', cycleId: 'vc_a', closureId: 'cl_a', closureHash: 'sha256:cl_a', packetHash: 'sha256:pkt_a', gateStatus: 'passed_with_risk' }),
+    ],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [foreignConfirm],
+    dossiers: [],
+  });
+  const foreignProj = await foreignConfirmService.projectWorkspace(makeWorkspace());
+  assert.equal(findLeaf(foreignProj, 'pi_negative_result_review').status, 'waiting_human');
+  assert.equal(foreignProj.active_gate.gate_kind, 'pi_negative_result_review');
+});
+
+test('T-159 review P2 #7/#8/#9/#10: strict claim/dossier scope (no empty wildcard), open-cycle stale watermark, strict Human dispositions, and dry_run provenance', async () => {
+  const staleHash = `sha256:${'1'.repeat(64)}`;
+  const freshHash = `sha256:${'2'.repeat(64)}`;
+
+  // Cycle B is open (no closure yet, 0 claims, 0 dossiers). Cycle A has old claim/dossier and old passed artifacts.
+  const oldClaimArt = makeRuntimeArtifact({
+    id: 'art_cb_old_a',
+    slotId: PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'claim_candidate',
+    targetRefId: 'claim_a',
+    sourceHash: 'sha256:src_cb_a',
+    finalHash: 'sha256:cb_a',
+  });
+  const preMatDossierArt = makeRuntimeArtifact({
+    id: 'art_dr_pre_b',
+    slotId: PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'implementation_dossier',
+    targetRefId: 'dossier_b_draft',
+    sourceHash: 'sha256:src_dr_b',
+    finalHash: 'sha256:dr_b',
+    executionMode: 'provider_llm',
+    runMode: 'dry_run',
+    sourceRefs: [{ ref_type: 'validation_cycle', ref_id: 'vc_b' }],
+  });
+  const staleOpenRaArt = makeRuntimeArtifact({
+    id: 'art_ra_stale_b',
+    slotId: PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'validation_cycle',
+    targetRefId: 'vc_b',
+    sourceHash: 'sha256:src_ra_b',
+    finalHash: 'sha256:ra_b',
+    inputSnapshotRefId: `vc_b.scientific.${staleHash}`,
+  });
+  const codexDryRunTraceArt = makeRuntimeArtifact({
+    id: 'art_ti_codex_dry',
+    slotId: PAPER_IMPLEMENTATION_TRACE_INTEGRITY_BOUNDARY_DEBATE_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'implementation_project',
+    targetRefId: IMPL_ID,
+    sourceHash: 'sha256:src_ti',
+    finalHash: 'sha256:ti_codex',
+    executionMode: 'codex_assisted',
+    runMode: 'dry_run',
+  });
+
+  // Unconsumed/mismatched motive & experiment confirmations must NOT qualify as human_confirmed
+  const unconsumedMotiveConfirm: HumanConfirmationRecord = {
+    confirmation_record_id: 'conf_motive_unconsumed',
+    implementation_project_id: IMPL_ID,
+    confirmation_scope: 'motive_evolution_decision',
+    target_refs: [{ ref_type: 'core_motive', ref_id: 'm_1' }],
+    reviewed_sources: [],
+    gate_result_refs: [],
+    rationale: 'Not consumed yet',
+    confirmed_by_actor_type: 'human',
+    confirmed_by_actor_id: 'human_1',
+    status: 'active',
+    created_at: NOW_B,
+  };
+  const wrongPrepConfirm: HumanConfirmationRecord = {
+    confirmation_record_id: 'conf_prep_b',
+    implementation_project_id: IMPL_ID,
+    confirmation_scope: 'work_order_admission',
+    target_refs: [{ ref_type: 'validation_cycle', ref_id: 'vc_a' }], // wrong cycle!
+    reviewed_sources: [],
+    gate_result_refs: [],
+    rationale: 'Wrong cycle target',
+    confirmed_by_actor_type: 'human',
+    confirmed_by_actor_id: 'human_1',
+    status: 'active',
+    consumed_at: NOW_B,
+    consumed_by_ref: { ref_type: 'experiment_preparation', ref_id: 'prep_b' },
+    created_at: NOW_B,
+  };
+
+  const openCycleService = makeService({
+    cycles: [
+      { validation_cycle_id: 'vc_a', created_at: NOW_A, status: 'completed' },
+      { validation_cycle_id: 'vc_b', created_at: NOW_B, status: 'running' },
+    ],
+    closures: {},
+    packets: [
+      makePacket({ packetId: 'pkt_a', cycleId: 'vc_a', closureId: 'cl_a', closureHash: 'sha256:cl_a', packetHash: 'sha256:pkt_a', gateStatus: 'passed' }),
+    ],
+    claims: [makeClaim({ claimId: 'claim_a', packetId: 'pkt_a', tracePacketId: 'ctp_a' })],
+    claimTracePackets: [makeClaimTracePacket({ tracePacketId: 'ctp_a', claimId: 'claim_a' })],
+    confirmations: [unconsumedMotiveConfirm, wrongPrepConfirm],
+    dossiers: [
+      makeDossier({
+        dossierId: 'dossier_a',
+        cycleId: 'vc_a',
+        closureId: 'cl_a',
+        closureHash: 'sha256:cl_a',
+        packetId: 'pkt_a',
+        gateResultId: 'gate_a',
+        traceManifestId: 'tm_a',
+      }),
+    ],
+    preparations: [
+      { preparation_id: 'prep_b', validation_cycle_id: 'vc_b', confirmation_record_id: 'conf_prep_b', source_kind: 'human_authored' },
+    ],
+    openCycleReadinessWatermark: { vc_b: freshHash },
+    runtimeArtifacts: [oldClaimArt, preMatDossierArt, staleOpenRaArt, codexDryRunTraceArt],
+    runtimeAdmissions: [
+      makeRuntimeAdmission({ id: 'adm_cb_a', artifact: oldClaimArt }),
+      makeRuntimeAdmission({ id: 'adm_dr_b', artifact: preMatDossierArt }),
+      makeRuntimeAdmission({ id: 'adm_ra_b', artifact: staleOpenRaArt }),
+      makeRuntimeAdmission({ id: 'adm_ti_codex', artifact: codexDryRunTraceArt }),
+    ],
+  });
+
+  const openProj = await openCycleService.projectWorkspace(makeWorkspace());
+  const bySlot = new Map(openProj.runtime_slot_coverage!.slots.map((item) => [item.slot_id, item]));
+
+  // #7: old Cycle A claim artifact is NOT treated as active when Cycle B has 0 claims
+  const cbSlot = bySlot.get(PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID)!;
+  assert.equal(cbSlot.status, 'not_run');
+  assert.equal(cbSlot.other_target_artifact_count, 1);
+
+  // #7 + #10: pre-materialization dossier review with explicit vc_b source_refs matches Cycle B,
+  //           and provider_llm + dry_run classifies as 'provider' (NOT 'fixture')
+  const drSlot = bySlot.get(PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID)!;
+  assert.equal(drSlot.status, 'passed');
+  assert.equal(drSlot.execution_provenance, 'provider');
+  assert.equal(openProj.runtime_slot_coverage!.passed_provider_count, 1);
+  assert.equal(openProj.runtime_slot_coverage!.passed_fixture_count, 0);
+
+  // #10: codex_assisted + dry_run classifies as 'codex_assisted' (NOT 'fixture')
+  const tiSlot = bySlot.get(PAPER_IMPLEMENTATION_TRACE_INTEGRITY_BOUNDARY_DEBATE_SLOT_ID)!;
+  assert.equal(tiSlot.status, 'passed');
+  assert.equal(tiSlot.execution_provenance, 'codex_assisted');
+
+  // #8: open-cycle result_analysis proposal with stale watermark reports blocked_or_rejected + RESULT_PROPOSAL_WATERMARK_STALE
+  const raSlot = bySlot.get(PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID)!;
+  assert.equal(raSlot.status, 'blocked_or_rejected');
+  assert.ok(raSlot.issue_codes.includes('RESULT_PROPOSAL_WATERMARK_STALE'));
+
+  // #9: unconsumed motive confirm and wrong-cycle prep confirm do NOT mark human_confirmed
+  assert.equal(bySlot.get(PAPER_IMPLEMENTATION_MOTIVE_EVOLUTION_SLOT_ID)!.status, 'not_run');
+  assert.equal(bySlot.get(PAPER_IMPLEMENTATION_EXPERIMENT_DESIGN_SLOT_ID)!.status, 'not_run');
+
+  // Now verify properly bound & consumed motive + experiment confirmations DO report human_confirmed
+  const validMotiveConfirm: HumanConfirmationRecord = {
+    ...unconsumedMotiveConfirm,
+    confirmation_record_id: 'conf_motive_valid',
+    consumed_at: NOW_B,
+    consumed_by_ref: { ref_type: 'motive_evolution_decision', ref_id: 'med_1' },
+  };
+  const validPrepConfirm: HumanConfirmationRecord = {
+    ...wrongPrepConfirm,
+    confirmation_record_id: 'conf_prep_b',
+    target_refs: [{ ref_type: 'validation_cycle', ref_id: 'vc_b' }],
+  };
+  const validClaimConfirm: HumanConfirmationRecord = {
+    confirmation_record_id: 'conf_claim_b',
+    implementation_project_id: IMPL_ID,
+    confirmation_scope: 'strong_claim_acceptance',
+    target_refs: [{ ref_type: 'claim_candidate', ref_id: 'claim_b', title_card_id: TITLE_CARD_ID }],
+    reviewed_sources: [],
+    gate_result_refs: [],
+    rationale: 'Reviewed strong claim wording',
+    confirmed_by_actor_type: 'human',
+    confirmed_by_actor_id: 'human_1',
+    status: 'active',
+    consumed_at: NOW_B,
+    consumed_by_ref: { ref_type: 'claim_candidate', ref_id: 'claim_b', title_card_id: TITLE_CARD_ID },
+    created_at: NOW_B,
+  };
+  const strongClaimB = makeClaim({
+    claimId: 'claim_b',
+    packetId: 'pkt_b',
+    tracePacketId: 'ctp_b',
+    claimStrength: 'strong',
+    boundaryStatus: 'allow_strong_with_confirmation',
+  });
+  strongClaimB.boundary.human_confirmation_ref = {
+    ref_type: 'human_confirmation_record',
+    ref_id: 'conf_claim_b',
+    title_card_id: TITLE_CARD_ID,
+  };
+  const closureB = makeClosure({
+    cycleId: 'vc_b',
+    closureId: 'cl_b',
+    snapshotHash: 'sha256:cl_b',
+    disposition: 'positive',
+  });
+  const unconsumedClaimConfirm: HumanConfirmationRecord = {
+    ...validClaimConfirm,
+    consumed_at: undefined,
+    consumed_by_ref: undefined,
+  };
+  const unconsumedClaimService = makeService({
+    cycles: [{ validation_cycle_id: 'vc_b', created_at: NOW_B, status: 'completed' }],
+    closures: { vc_b: closureB },
+    packets: [
+      makePacket({ packetId: 'pkt_b', cycleId: 'vc_b', closureId: 'cl_b', closureHash: 'sha256:cl_b', packetHash: 'sha256:pkt_b', gateStatus: 'passed' }),
+    ],
+    claims: [strongClaimB],
+    claimTracePackets: [makeClaimTracePacket({ tracePacketId: 'ctp_b', claimId: 'claim_b' })],
+    confirmations: [unconsumedClaimConfirm],
+    dossiers: [],
+  });
+  const unconsumedClaimProj = await unconsumedClaimService.projectWorkspace(makeWorkspace());
+  const unconsumedClaimSlot = unconsumedClaimProj.runtime_slot_coverage!.slots.find(
+    (item) => item.slot_id === PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID,
+  )!;
+  assert.equal(unconsumedClaimSlot.status, 'not_run');
+  assert.equal(unconsumedClaimSlot.disposition_kind, 'none');
+
+  const validConfirmService = makeService({
+    cycles: [{ validation_cycle_id: 'vc_b', created_at: NOW_B, status: 'completed' }],
+    closures: { vc_b: closureB },
+    packets: [
+      makePacket({ packetId: 'pkt_b', cycleId: 'vc_b', closureId: 'cl_b', closureHash: 'sha256:cl_b', packetHash: 'sha256:pkt_b', gateStatus: 'passed' }),
+    ],
+    claims: [strongClaimB],
+    claimTracePackets: [makeClaimTracePacket({ tracePacketId: 'ctp_b', claimId: 'claim_b' })],
+    confirmations: [validMotiveConfirm, validPrepConfirm, validClaimConfirm],
+    dossiers: [],
+    motiveDecisions: { med_1: { motive_evolution_decision_id: 'med_1' } },
+    preparations: [
+      { preparation_id: 'prep_b', validation_cycle_id: 'vc_b', confirmation_record_id: 'conf_prep_b', source_kind: 'human_authored' },
+    ],
+  });
+  const validConfirmProj = await validConfirmService.projectWorkspace(makeWorkspace());
+  const validBySlot = new Map(validConfirmProj.runtime_slot_coverage!.slots.map((item) => [item.slot_id, item]));
+  assert.equal(validBySlot.get(PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID)!.status, 'human_or_low_risk_disposition');
+  assert.equal(validBySlot.get(PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID)!.disposition_kind, 'human_confirmed');
+  assert.equal(validBySlot.get(PAPER_IMPLEMENTATION_MOTIVE_EVOLUTION_SLOT_ID)!.status, 'human_or_low_risk_disposition');
+  assert.equal(validBySlot.get(PAPER_IMPLEMENTATION_MOTIVE_EVOLUTION_SLOT_ID)!.disposition_kind, 'human_confirmed');
+  assert.equal(validBySlot.get(PAPER_IMPLEMENTATION_EXPERIMENT_DESIGN_SLOT_ID)!.status, 'human_or_low_risk_disposition');
+  assert.equal(validBySlot.get(PAPER_IMPLEMENTATION_EXPERIMENT_DESIGN_SLOT_ID)!.disposition_kind, 'human_confirmed');
+});
+
+test('T-159 review P2 #12/#13: runtime repo failure degrades explicitly to null + alert, includeRuntimeSlotCoverage=false skips runtime reads, and detailed reads prefer lightweight summary queries', async () => {
+  const failingService = makeService({
+    cycles: [{ validation_cycle_id: 'vc_a', created_at: NOW_A }],
+    closures: {},
+    packets: [],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [],
+    runtimeRepoError: new Error('db connection lost'),
+  });
+  const failedProj = await failingService.projectWorkspace(makeWorkspace());
+  assert.equal(failedProj.runtime_slot_coverage, null);
+  assert.ok(
+    failedProj.alerts.some((alert) => alert.code === 'RUNTIME_SLOT_COVERAGE_UNAVAILABLE'),
+    'Expected RUNTIME_SLOT_COVERAGE_UNAVAILABLE warning alert',
+  );
+
+  // #13: list/broker path with includeRuntimeSlotCoverage: false makes zero runtime repo calls,
+  //      and detail path prefers list*CoverageSummaries over full envelope queries.
+  const calls: string[] = [];
+  const summaryService = makeService({
+    cycles: [{ validation_cycle_id: 'vc_a', created_at: NOW_A }],
+    closures: {},
+    packets: [],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [],
+    useCoverageSummaryMethods: true,
+    onRuntimeRepoCall: (method) => calls.push(method),
+  });
+
+  const lightProj = await summaryService.projectWorkspace(makeWorkspace(), {
+    includeRuntimeSlotCoverage: false,
+  });
+  assert.equal(lightProj.runtime_slot_coverage, null);
+  assert.deepEqual(calls, []);
+
+  const fullProj = await summaryService.projectWorkspace(makeWorkspace());
+  assert.ok(fullProj.runtime_slot_coverage);
+  assert.deepEqual(calls.sort(), [
+    'listAdmissionRecordCoverageSummaries',
+    'listRuntimeArtifactCoverageSummaries',
+  ]);
 });

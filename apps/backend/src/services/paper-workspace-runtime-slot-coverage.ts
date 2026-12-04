@@ -19,27 +19,42 @@ import {
   PAPER_IMPLEMENTATION_MOTIVE_EVOLUTION_SLOT_ID,
   PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
   PAPER_IMPLEMENTATION_VALIDATION_CYCLE_PLANNING_SLOT_ID,
-  type PaperImplementationRuntimeAdmissionRecord,
-  type PaperImplementationRuntimeArtifactEnvelope,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
+import type {
+  PaperImplementationRuntimeAdmissionCoverageSummary,
+  PaperImplementationRuntimeArtifactCoverageSummary,
+} from '../repositories/paper-implementation-runtime.repository.js';
 import type { PaperImplementationStoredValidationCycleClosureV2 } from '../repositories/paper-implementation-validation-cycle-closure-v2.repository.js';
 import { normalizedPaperImplementationRefType } from './paper-implementation-runtime-utils.js';
 import { PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS } from './paper-implementation-slot-parameter-manifest.js';
 
 export interface BuildRuntimeSlotCoverageInput {
+  titleCardId: string | null;
   selectedCycleId: string | null;
   allKnownCycleIds: readonly string[];
   selectedClosure: PaperImplementationStoredValidationCycleClosureV2 | null;
   selectedCycleIsRisky: boolean;
+  /** Current readiness watermark hash for an open (unclosed) selected cycle, if available. */
+  currentOpenCycleWatermarkHash: string | null;
+  /** Optional map of final runtime_artifact_id -> scientific invocation watermark_hash for open-cycle proposals. */
+  scientificInvocationWatermarksByArtifactId?: ReadonlyMap<string, string>;
   scopedPackets: readonly ResultInterpretationPacket[];
   scopedClaims: readonly ClaimCandidate[];
+  otherCycleClaimIds: ReadonlySet<string>;
   scopedDossiers: readonly ImplementationDossier[];
-  hasReadyVerifiedDossier: boolean;
+  otherCycleDossierIds: ReadonlySet<string>;
+  hasVerifiedCleanDossier: boolean;
+  hasVerifiedHumanReviewedRiskyDossier: boolean;
   hasCompleteClaimTracePack: boolean;
+  hasVerifiedConsumedMotiveEvolutionDecision: boolean;
   humanConfirmations: readonly HumanConfirmationRecord[];
-  latestPreparationSourceKind: 'human_authored' | 'admitted_experiment_design' | null;
-  artifacts: readonly PaperImplementationRuntimeArtifactEnvelope[];
-  admissions: readonly PaperImplementationRuntimeAdmissionRecord[];
+  latestPreparation: {
+    preparation_id: string;
+    confirmation_record_id: string;
+    source_kind?: 'human_authored' | 'admitted_experiment_design';
+  } | null;
+  artifacts: readonly PaperImplementationRuntimeArtifactCoverageSummary[];
+  admissions: readonly PaperImplementationRuntimeAdmissionCoverageSummary[];
 }
 
 const CYCLE_TARGETED_SLOT_IDS = new Set<string>([
@@ -49,15 +64,18 @@ const CYCLE_TARGETED_SLOT_IDS = new Set<string>([
   PAPER_IMPLEMENTATION_EXPERIMENT_CRITIQUE_SLOT_ID,
 ]);
 
+const SCIENTIFIC_INPUT_SNAPSHOT_WATERMARK_RE = /\.scientific\.(sha256:[a-f0-9]{64})$/u;
+
+/**
+ * Classifies executor provenance independently of dry_run acceptance mode:
+ * provider_llm and codex_assisted remain attributed to their real executor even in dry_run;
+ * only mocked_llm or run_mode='mock' is classified as fixture.
+ */
 function classifyExecutionProvenance(
-  artifact: PaperImplementationRuntimeArtifactEnvelope | null,
+  artifact: PaperImplementationRuntimeArtifactCoverageSummary | null,
 ): PaperWorkspaceRuntimeSlotExecutionProvenance {
   if (!artifact) return 'none';
-  if (
-    artifact.execution_mode === 'mocked_llm'
-    || artifact.run_mode === 'mock'
-    || artifact.run_mode === 'dry_run'
-  ) {
+  if (artifact.execution_mode === 'mocked_llm' || artifact.run_mode === 'mock') {
     return 'fixture';
   }
   if (artifact.execution_mode === 'codex_assisted') {
@@ -67,9 +85,9 @@ function classifyExecutionProvenance(
 }
 
 function findQualifiedFinalAdmission(
-  artifact: PaperImplementationRuntimeArtifactEnvelope,
-  admissionsByArtifactId: ReadonlyMap<string, PaperImplementationRuntimeAdmissionRecord[]>,
-): PaperImplementationRuntimeAdmissionRecord | null {
+  artifact: PaperImplementationRuntimeArtifactCoverageSummary,
+  admissionsByArtifactId: ReadonlyMap<string, PaperImplementationRuntimeAdmissionCoverageSummary[]>,
+): PaperImplementationRuntimeAdmissionCoverageSummary | null {
   if (artifact.artifact_scope !== 'final' || artifact.runtime_status !== 'passed') {
     return null;
   }
@@ -95,16 +113,42 @@ function findQualifiedFinalAdmission(
   )) ?? null;
 }
 
+function sourceRefsMatchActiveCycle(
+  artifact: PaperImplementationRuntimeArtifactCoverageSummary,
+  scope: {
+    selectedCycleId: string;
+    selectedClosure: PaperImplementationStoredValidationCycleClosureV2 | null;
+    scopedPacketIds: ReadonlySet<string>;
+    scopedClaimIds: ReadonlySet<string>;
+  },
+): boolean {
+  for (const sourceRef of artifact.source_refs) {
+    const type = normalizedPaperImplementationRefType(sourceRef.ref_type);
+    if (type === 'validationcycle' && sourceRef.ref_id === scope.selectedCycleId) return true;
+    if (type === 'resultinterpretationpacket' && scope.scopedPacketIds.has(sourceRef.ref_id)) return true;
+    if (type === 'claimcandidate' && scope.scopedClaimIds.has(sourceRef.ref_id)) return true;
+    if (
+      (type === 'validationcycleclosure' || type === 'validationcycleclosurev2')
+      && scope.selectedClosure?.closure.closure_id === sourceRef.ref_id
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function artifactMatchesActiveScope(
   slotId: string,
-  artifact: PaperImplementationRuntimeArtifactEnvelope,
+  artifact: PaperImplementationRuntimeArtifactCoverageSummary,
   scope: {
     selectedCycleId: string | null;
     otherCycleIds: ReadonlySet<string>;
     selectedClosure: PaperImplementationStoredValidationCycleClosureV2 | null;
     scopedPacketIds: ReadonlySet<string>;
     scopedClaimIds: ReadonlySet<string>;
+    otherCycleClaimIds: ReadonlySet<string>;
     scopedDossierIds: ReadonlySet<string>;
+    otherCycleDossierIds: ReadonlySet<string>;
   },
 ): boolean {
   if (!scope.selectedCycleId) {
@@ -125,27 +169,43 @@ function artifactMatchesActiveScope(
     if (refType === 'validationcycleclosure' || refType === 'validationcycleclosurev2') {
       return scope.selectedClosure?.closure.closure_id === refId;
     }
-    return !scope.otherCycleIds.has(refId);
+    return false;
   }
 
   if (slotId === PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID) {
     if (refType === 'claimcandidate') {
-      return scope.scopedClaimIds.size === 0 || scope.scopedClaimIds.has(refId);
+      if (scope.scopedClaimIds.has(refId)) return true;
+      if (scope.otherCycleClaimIds.has(refId)) return false;
+      // Pre-materialization claim review: require explicit lineage to the selected cycle/packets.
+      return sourceRefsMatchActiveCycle(artifact, {
+        selectedCycleId: scope.selectedCycleId,
+        selectedClosure: scope.selectedClosure,
+        scopedPacketIds: scope.scopedPacketIds,
+        scopedClaimIds: scope.scopedClaimIds,
+      });
     }
     if (refType === 'resultinterpretationpacket') return scope.scopedPacketIds.has(refId);
     if (refType === 'validationcycle') return refId === scope.selectedCycleId;
-    return !scope.otherCycleIds.has(refId);
+    return false;
   }
 
   if (slotId === PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID) {
     if (refType === 'implementationdossier') {
-      return scope.scopedDossierIds.size === 0 || scope.scopedDossierIds.has(refId);
+      if (scope.scopedDossierIds.has(refId)) return true;
+      if (scope.otherCycleDossierIds.has(refId)) return false;
+      // Pre-materialization dossier audit: require explicit lineage to the selected cycle/closure/packets.
+      return sourceRefsMatchActiveCycle(artifact, {
+        selectedCycleId: scope.selectedCycleId,
+        selectedClosure: scope.selectedClosure,
+        scopedPacketIds: scope.scopedPacketIds,
+        scopedClaimIds: scope.scopedClaimIds,
+      });
     }
     if (refType === 'validationcycle') return refId === scope.selectedCycleId;
     if (refType === 'validationcycleclosure' || refType === 'validationcycleclosurev2') {
       return scope.selectedClosure?.closure.closure_id === refId;
     }
-    return !scope.otherCycleIds.has(refId);
+    return false;
   }
 
   if (CYCLE_TARGETED_SLOT_IDS.has(slotId) && refType === 'validationcycle') {
@@ -159,22 +219,32 @@ function artifactMatchesActiveScope(
   return true;
 }
 
+function extractScientificProposalWatermark(
+  artifact: PaperImplementationRuntimeArtifactCoverageSummary,
+  watermarksByArtifactId?: ReadonlyMap<string, string>,
+): string | null {
+  const fromInvocation = watermarksByArtifactId?.get(artifact.runtime_artifact_id);
+  if (fromInvocation) return fromInvocation;
+  const match = SCIENTIFIC_INPUT_SNAPSHOT_WATERMARK_RE.exec(artifact.input_snapshot_ref.ref_id);
+  return match?.[1] ?? null;
+}
+
 function resolveSlotDisposition(
   slotId: string,
   input: BuildRuntimeSlotCoverageInput,
   confirmationsById: ReadonlyMap<string, HumanConfirmationRecord>,
 ): { kind: PaperWorkspaceRuntimeSlotDispositionKind; detail: string | null } {
   if (slotId === PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID) {
-    if (input.hasReadyVerifiedDossier && input.selectedCycleIsRisky) {
+    if (input.hasVerifiedHumanReviewedRiskyDossier) {
       return {
         kind: 'human_confirmed',
         detail: '已通过绑定 dossier_export 人工确认完成风险/负结果就绪审阅',
       };
     }
-    if (input.hasReadyVerifiedDossier && !input.selectedCycleIsRisky && input.selectedClosure) {
+    if (input.hasVerifiedCleanDossier && !input.selectedCycleIsRisky && input.selectedClosure) {
       return {
         kind: 'low_risk_deterministic',
-        detail: '本轮验证周期为正向且无风险解释，已通过确定性追溯门控就绪检查',
+        detail: '本轮验证周期及档案全部冻结来源均为正向且无风险解释，已通过确定性追溯门控就绪检查',
       };
     }
     return { kind: 'none', detail: null };
@@ -187,17 +257,34 @@ function resolveSlotDisposition(
     const allHumanConfirmed = input.scopedClaims.every((claim) => {
       const confirmId = claim.boundary.human_confirmation_ref?.ref_id ?? null;
       const record = confirmId ? confirmationsById.get(confirmId) ?? null : null;
-      return Boolean(
-        record
-        && record.status === 'active'
-        && record.confirmed_by_actor_type === 'human'
-        && record.confirmation_scope === 'strong_claim_acceptance',
+      if (
+        !record
+        || record.status !== 'active'
+        || record.confirmed_by_actor_type !== 'human'
+        || record.confirmation_scope !== 'strong_claim_acceptance'
+        || !record.consumed_at
+        || !record.consumed_by_ref
+      ) {
+        return false;
+      }
+      const targetMatches = record.target_refs.some(
+        (ref) =>
+          normalizedPaperImplementationRefType(ref.ref_type) === 'claimcandidate'
+          && ref.ref_id === claim.claim_candidate_id
+          && (ref.title_card_id == null || !input.titleCardId || ref.title_card_id === input.titleCardId),
       );
+      const consumedMatches =
+        normalizedPaperImplementationRefType(record.consumed_by_ref.ref_type) === 'claimcandidate'
+        && record.consumed_by_ref.ref_id === claim.claim_candidate_id
+        && (record.consumed_by_ref.title_card_id == null
+          || !input.titleCardId
+          || record.consumed_by_ref.title_card_id === input.titleCardId);
+      return targetMatches && consumedMatches;
     });
     if (allHumanConfirmed) {
       return {
         kind: 'human_confirmed',
-        detail: '本轮全部主张均已绑定人工确认记录',
+        detail: '本轮全部主张均已绑定对应主张目标并完成消费的人工确认记录',
       };
     }
     const allBoundedLowRisk =
@@ -220,33 +307,40 @@ function resolveSlotDisposition(
   }
 
   if (slotId === PAPER_IMPLEMENTATION_MOTIVE_EVOLUTION_SLOT_ID) {
-    const hasHumanEvolutionConfirm = input.humanConfirmations.some(
-      (record) =>
-        record.status === 'active'
-        && record.confirmed_by_actor_type === 'human'
-        && record.confirmation_scope === 'motive_evolution_decision',
-    );
-    if (hasHumanEvolutionConfirm) {
+    if (input.hasVerifiedConsumedMotiveEvolutionDecision) {
       return {
         kind: 'human_confirmed',
-        detail: '已记录人工动机演化决策确认',
+        detail: '已通过已消费的 motive_evolution_decision 人工确认完成动机演化决策',
       };
     }
     return { kind: 'none', detail: null };
   }
 
   if (slotId === PAPER_IMPLEMENTATION_EXPERIMENT_DESIGN_SLOT_ID) {
-    const hasHumanWorkOrderAdmission = input.humanConfirmations.some(
-      (record) =>
-        record.status === 'active'
+    const prep = input.latestPreparation;
+    if (prep?.source_kind === 'human_authored' && input.selectedCycleId) {
+      const record = confirmationsById.get(prep.confirmation_record_id) ?? null;
+      const matchesPreparation = Boolean(
+        record
+        && record.status === 'active'
         && record.confirmed_by_actor_type === 'human'
-        && record.confirmation_scope === 'work_order_admission',
-    );
-    if (input.latestPreparationSourceKind === 'human_authored' && hasHumanWorkOrderAdmission) {
-      return {
-        kind: 'human_confirmed',
-        detail: '本轮实验设计为人工编写并已通过 work_order_admission 人工确认',
-      };
+        && record.confirmation_scope === 'work_order_admission'
+        && record.consumed_at
+        && record.consumed_by_ref
+        && normalizedPaperImplementationRefType(record.consumed_by_ref.ref_type) === 'experimentpreparation'
+        && record.consumed_by_ref.ref_id === prep.preparation_id
+        && record.target_refs.some(
+          (ref) =>
+            normalizedPaperImplementationRefType(ref.ref_type) === 'validationcycle'
+            && ref.ref_id === input.selectedCycleId,
+        ),
+      );
+      if (matchesPreparation) {
+        return {
+          kind: 'human_confirmed',
+          detail: '本轮实验设计为人工编写并已绑定对应 preparation 的 work_order_admission 人工确认',
+        };
+      }
     }
     return { kind: 'none', detail: null };
   }
@@ -262,7 +356,7 @@ function resolveSlotDisposition(
 export function buildPaperWorkspaceRuntimeSlotCoverage(
   input: BuildRuntimeSlotCoverageInput,
 ): PaperWorkspaceRuntimeSlotCoverageSummary {
-  const admissionsByArtifactId = new Map<string, PaperImplementationRuntimeAdmissionRecord[]>();
+  const admissionsByArtifactId = new Map<string, PaperImplementationRuntimeAdmissionCoverageSummary[]>();
   for (const record of input.admissions) {
     const bucket = admissionsByArtifactId.get(record.runtime_artifact_id);
     if (bucket) {
@@ -280,7 +374,9 @@ export function buildPaperWorkspaceRuntimeSlotCoverage(
     selectedClosure: input.selectedClosure,
     scopedPacketIds: new Set(input.scopedPackets.map((packet) => packet.result_interpretation_packet_id)),
     scopedClaimIds: new Set(input.scopedClaims.map((claim) => claim.claim_candidate_id)),
+    otherCycleClaimIds: input.otherCycleClaimIds,
     scopedDossierIds: new Set(input.scopedDossiers.map((dossier) => dossier.dossier_id)),
+    otherCycleDossierIds: input.otherCycleDossierIds,
   };
 
   let passedCount = 0;
@@ -305,22 +401,36 @@ export function buildPaperWorkspaceRuntimeSlotCoverage(
       const finalArtifacts = activeArtifacts.filter((artifact) => artifact.artifact_scope === 'final');
       const roleArtifacts = activeArtifacts.filter((artifact) => artifact.artifact_scope === 'role');
 
-      // Find the newest admitted final + passed artifact matching exact target/source hashes.
+      // Find the newest admitted final + passed artifact matching exact target/source/watermark hashes.
       let passedMatch: {
-        artifact: PaperImplementationRuntimeArtifactEnvelope;
-        admission: PaperImplementationRuntimeAdmissionRecord;
+        artifact: PaperImplementationRuntimeArtifactCoverageSummary;
+        admission: PaperImplementationRuntimeAdmissionCoverageSummary;
       } | null = null;
+      let staleOpenCycleProposalDetected = false;
       for (const artifact of finalArtifacts) {
         const admission = findQualifiedFinalAdmission(artifact, admissionsByArtifactId);
         if (!admission) continue;
-        if (
-          binding.slot_id === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID
-          && input.selectedClosure?.closure.accepted_proposal_id
-          && input.selectedClosure.closure.accepted_proposal_hash
-          && (artifact.runtime_artifact_id !== input.selectedClosure.closure.accepted_proposal_id
-            || artifact.final_artifact_hash !== input.selectedClosure.closure.accepted_proposal_hash)
-        ) {
-          continue;
+        if (binding.slot_id === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID) {
+          if (
+            input.selectedClosure?.closure.accepted_proposal_id
+            && input.selectedClosure.closure.accepted_proposal_hash
+          ) {
+            if (
+              artifact.runtime_artifact_id !== input.selectedClosure.closure.accepted_proposal_id
+              || artifact.final_artifact_hash !== input.selectedClosure.closure.accepted_proposal_hash
+            ) {
+              continue;
+            }
+          } else if (!input.selectedClosure && input.currentOpenCycleWatermarkHash) {
+            const proposalWatermark = extractScientificProposalWatermark(
+              artifact,
+              input.scientificInvocationWatermarksByArtifactId,
+            );
+            if (proposalWatermark && proposalWatermark !== input.currentOpenCycleWatermarkHash) {
+              staleOpenCycleProposalDetected = true;
+              continue;
+            }
+          }
         }
         passedMatch = { artifact, admission };
         break;
@@ -371,6 +481,9 @@ export function buildPaperWorkspaceRuntimeSlotCoverage(
           ?? latestAdmissions[0]
           ?? null;
         const issueCodes = new Set<string>(latest.blocker_codes);
+        if (staleOpenCycleProposalDetected) {
+          issueCodes.add('RESULT_PROPOSAL_WATERMARK_STALE');
+        }
         if (latest.artifact_scope !== 'final') {
           issueCodes.add('FINAL_ARTIFACT_NOT_ADMITTED');
         }

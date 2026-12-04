@@ -318,6 +318,52 @@ function classifyAxisB(
   return { status: 'collection_failed', label: '执行已成功 · 产物回收失败/待核查' };
 }
 
+const ACTIVE_CYCLE_STATUSES = new Set(['proposed', 'admitted', 'running', 'interpreting']);
+const EXCLUDED_CYCLE_STATUSES = new Set(['aborted', 'superseded']);
+
+export interface WorkspaceCycleSelectionCandidate {
+  validation_cycle_id: string;
+  created_at: string;
+  status?: string | null;
+}
+
+/**
+ * Single canonical active-cycle selector shared across workspace gate projection,
+ * experiment projection, and runtime-slot coverage. Excludes aborted/superseded
+ * cycles and selects the newest remaining cycle deterministically (breaking
+ * equal-timestamp ties in favor of active statuses, then descending cycle ID),
+ * so abandoned historical `admitted` cycles (such as P513's v0 cycle) do not
+ * hide a newer completed cycle before Phase 2 `supersedes_cycle_id` exists.
+ */
+export function selectActiveWorkspaceValidationCycleId(
+  candidates: readonly WorkspaceCycleSelectionCandidate[],
+): string | null {
+  const byId = new Map<string, WorkspaceCycleSelectionCandidate>();
+  for (const item of candidates) {
+    const existing = byId.get(item.validation_cycle_id);
+    if (!existing) {
+      byId.set(item.validation_cycle_id, item);
+    } else {
+      byId.set(item.validation_cycle_id, {
+        validation_cycle_id: item.validation_cycle_id,
+        created_at: item.created_at || existing.created_at,
+        status: existing.status ?? item.status ?? null,
+      });
+    }
+  }
+  const usable = [...byId.values()]
+    .filter((cycle) => !cycle.status || !EXCLUDED_CYCLE_STATUSES.has(cycle.status))
+    .sort((left, right) => {
+      const timeCmp = right.created_at.localeCompare(left.created_at);
+      if (timeCmp !== 0) return timeCmp;
+      const leftActive = left.status != null && ACTIVE_CYCLE_STATUSES.has(left.status) ? 1 : 0;
+      const rightActive = right.status != null && ACTIVE_CYCLE_STATUSES.has(right.status) ? 1 : 0;
+      if (rightActive !== leftActive) return rightActive - leftActive;
+      return right.validation_cycle_id.localeCompare(left.validation_cycle_id);
+    });
+  return usable[0]?.validation_cycle_id ?? null;
+}
+
 /**
  * Pure local-DB computation of Phase 4 Experiment & Fixed Writing Delivery workspace projections.
  * Strictly NEVER performs external HF `whoami()` calls or mutates any repository state.
@@ -326,6 +372,7 @@ export async function buildExperimentAndWritingProjection(
   deps: ExperimentAndWritingProjectionDeps,
   implId: string | null,
   writingPackets: PaperImplementationWritingEntryPacket[],
+  selectedCycleId?: string | null,
 ): Promise<{
   experiment: PaperWorkspaceExperimentProjection | null;
   writing_delivery: PaperWorkspaceWritingDeliverySummary | null;
@@ -340,13 +387,24 @@ export async function buildExperimentAndWritingProjection(
     deps.efAuthRepo?.listByImplementationProject(implId).catch(() => []) ?? [],
   ]);
 
-  const sortedCycles = [...(projectCycles?.cycles ?? [])].sort((a, b) =>
-    b.created_at.localeCompare(a.created_at),
-  );
-  const activeCycle = sortedCycles[0] ?? null;
-  const cycleLineage = activeCycle && deps.piExperimentLineageV2Repo?.findValidationCycleExperimentLineage
+  const cycles = projectCycles?.cycles ?? [];
+  const resolvedCycleId =
+    selectedCycleId !== undefined
+      ? selectedCycleId
+      : selectActiveWorkspaceValidationCycleId(
+          cycles.map((cycle) => ({
+            validation_cycle_id: cycle.validation_cycle_id,
+            created_at: cycle.created_at,
+            status: 'status' in cycle && typeof cycle.status === 'string' ? cycle.status : null,
+          })),
+        );
+  const activeCycle = resolvedCycleId
+    ? cycles.find((cycle) => cycle.validation_cycle_id === resolvedCycleId) ?? null
+    : null;
+  const activeCycleId = activeCycle?.validation_cycle_id ?? resolvedCycleId ?? null;
+  const cycleLineage = activeCycleId && deps.piExperimentLineageV2Repo?.findValidationCycleExperimentLineage
     ? await deps.piExperimentLineageV2Repo
-        .findValidationCycleExperimentLineage(implId, activeCycle.validation_cycle_id)
+        .findValidationCycleExperimentLineage(implId, activeCycleId)
         .catch(() => null)
     : null;
 
@@ -626,7 +684,7 @@ export async function buildExperimentAndWritingProjection(
 
   const experiment: PaperWorkspaceExperimentProjection = {
     implementation_project_id: implId,
-    active_validation_cycle_id: activeCycle?.validation_cycle_id ?? null,
+    active_validation_cycle_id: activeCycleId,
     active_branch_id: activeBranch?.branch_id ?? null,
     active_branch_key: activeBranch?.branch_key ?? null,
     current_admitted_revision_id: activeBranch?.current_admitted_revision_id ?? null,

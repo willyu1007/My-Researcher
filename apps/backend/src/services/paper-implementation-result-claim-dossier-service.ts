@@ -1042,6 +1042,32 @@ export class PaperImplementationResultClaimDossierService {
     if (request.dossier_status !== 'ready_for_writing') {
       return null;
     }
+    // P1 parity with fresh export: reject any negative/inconclusive closed cycle snapshot ref
+    // that is not represented by a resolved closed ResultInterpretationPacket in this dossier.
+    const coveredCycleIds = new Set(views.map((view) => view.packet.validation_cycle_id));
+    for (const closureRef of request.closed_validation_cycle_snapshot_refs) {
+      if (coveredCycleIds.has(closureRef.validation_cycle_id)) continue;
+      const stored = await this.closedCycleSnapshotReader.findStoredClosureByCycle(
+        closureRef.validation_cycle_id,
+      );
+      if (
+        stored
+        && (stored.closure.scientific_disposition === 'negative'
+          || stored.closure.scientific_disposition === 'inconclusive')
+      ) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'Ready ImplementationDossier cannot include a negative or inconclusive closed ValidationCycle snapshot without its closed ResultInterpretationPacket and bound dossier_export review.',
+          {
+            reason_code: 'RISKY_RESULT_HUMAN_CONFIRMATION_REQUIRED',
+            dossier_id: request.dossier_id,
+            validation_cycle_id: closureRef.validation_cycle_id,
+            closure_id: stored.closure.closure_id,
+          },
+        );
+      }
+    }
     const riskyTargets = this.riskyTargetsFromPacketViews(views);
     if (riskyTargets.length === 0) {
       return null;
@@ -1117,15 +1143,42 @@ export class PaperImplementationResultClaimDossierService {
     project: ImplementationProject,
     dossier: ImplementationDossier,
   ): Promise<void> {
+    if (dossier.source.result_interpretation_packet_refs.length === 0) {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        'Fresh WritingEntryPacket export requires at least one frozen closed ResultInterpretationPacket.',
+        {
+          reason_code: 'RISKY_RESULT_SOURCE_UNRESOLVED',
+          dossier_id: dossier.dossier_id,
+        },
+      );
+    }
     const resolvedViews: ClosedInterpretationPacketView[] = [];
     for (const packetRef of dossier.source.result_interpretation_packet_refs) {
       const view = await this.closedPacketViewReader.findClosedInterpretationPacketView(
         project.implementation_project_id,
         packetRef.ref_id,
       );
-      if (view) {
-        resolvedViews.push(view);
+      if (
+        !view
+        || (this.hasText(packetRef.version_id) && view.packet.packet_content_hash !== packetRef.version_id)
+        || view.packet.closure_id !== view.closure.closure_id
+        || view.packet.closure_snapshot_hash !== view.closure.closure_snapshot_hash
+      ) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'Fresh WritingEntryPacket export requires every frozen dossier ResultInterpretationPacket to resolve to its exact closed packet hash.',
+          {
+            reason_code: 'RISKY_RESULT_SOURCE_UNRESOLVED',
+            dossier_id: dossier.dossier_id,
+            result_interpretation_packet_id: packetRef.ref_id,
+            expected_packet_content_hash: packetRef.version_id ?? null,
+          },
+        );
       }
+      resolvedViews.push(view);
     }
     const riskyTargets = this.riskyTargetsFromPacketViews(resolvedViews);
     const coveredCycleIds = new Set(resolvedViews.map((view) => view.packet.validation_cycle_id));
@@ -1135,9 +1188,26 @@ export class PaperImplementationResultClaimDossierService {
         closureRef.validation_cycle_id,
       );
       if (
-        stored
-        && (stored.closure.scientific_disposition === 'negative'
-          || stored.closure.scientific_disposition === 'inconclusive')
+        !stored
+        || stored.implementation_project_id !== project.implementation_project_id
+        || stored.closure.closure_id !== closureRef.closure_id
+        || stored.closure.closure_snapshot_hash !== closureRef.closure_snapshot_hash
+      ) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'Fresh WritingEntryPacket export requires every frozen closed ValidationCycle snapshot ref to resolve to its exact stored closure authority.',
+          {
+            reason_code: 'RISKY_RESULT_SOURCE_UNRESOLVED',
+            dossier_id: dossier.dossier_id,
+            validation_cycle_id: closureRef.validation_cycle_id,
+            closure_id: closureRef.closure_id,
+          },
+        );
+      }
+      if (
+        stored.closure.scientific_disposition === 'negative'
+        || stored.closure.scientific_disposition === 'inconclusive'
       ) {
         throw new AppError(
           409,

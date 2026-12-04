@@ -1,5 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Ajv } from 'ajv';
+import {
+  paperImplementationScientificContinuationResponseSchema,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-contracts';
+import type { ExperimentPreparationService } from './experiment-preparation-service.js';
 import {
   PaperImplementationScientificContinuationService,
   type PaperImplementationScientificContinuationCoordinator,
@@ -132,4 +137,67 @@ test('an exact Cycle continuation never advances an unrelated project coordinato
   const result = await service.continue({ implementation_project_id: PROJECT_ID, validation_cycle_id: 'validation_cycle_001' });
   assert.equal(coordinator.advances.length, 0);
   assert.equal(result.effects.llm_lane_id, null);
+});
+
+test('T-159 review P2 #11: blocked PREPARATION_ASSET_FAMILY_KEY_CONFLICT response with structured blocker.details validates against shared response schema', async () => {
+  const conflictDetails = {
+    asset_type: 'Dataset' as const,
+    family_key: 'clef2017-enwiki-passages',
+    requested_logical_id: 'ef_asset_requested_001',
+    existing_logical_id: 'ef_asset_existing_001',
+    existing_current_revision_id: 'ef_rev_existing_001',
+    existing_draft_state_version: 2,
+  };
+  const stubPreparationReceipt = {
+    preparation_id: 'prep_001',
+    implementation_project_id: PROJECT_ID,
+    validation_cycle_id: 'validation_cycle_001',
+    completed_branch_id: null,
+    completed_revision_id: null,
+    last_error_code: 'PREPARATION_ASSET_FAMILY_KEY_CONFLICT',
+  };
+  const preparations = {
+    async get() {
+      return stubPreparationReceipt;
+    },
+    async advance() {
+      return {
+        receipt: stubPreparationReceipt,
+        blocker: {
+          code: 'PREPARATION_ASSET_FAMILY_KEY_CONFLICT',
+          retryable: false,
+          details: conflictDetails,
+        },
+      };
+    },
+  } as unknown as ExperimentPreparationService;
+
+  const service = new PaperImplementationScientificContinuationService({
+    coordinator: countingCoordinator(),
+    preparations,
+    ownerStateReader: sequenceReader([ownerState({
+      validation_cycle_status: 'planned',
+      experiment: null,
+      closure_id: null,
+      result_packet_id: null,
+      claim_id: null,
+      dossier_id: null,
+      dossier_status: null,
+      dossier_trace_status: null,
+    })]),
+  });
+
+  const result = await service.continue({
+    implementation_project_id: PROJECT_ID,
+    validation_cycle_id: 'validation_cycle_001',
+    preparation_id: 'prep_001',
+  });
+
+  assert.equal(result.blocker?.code, 'PREPARATION_ASSET_FAMILY_KEY_CONFLICT');
+  assert.deepEqual(result.blocker?.details, conflictDetails);
+
+  const validate = new Ajv({ strict: false }).compile(
+    paperImplementationScientificContinuationResponseSchema,
+  );
+  assert.ok(validate(result), JSON.stringify(validate.errors));
 });

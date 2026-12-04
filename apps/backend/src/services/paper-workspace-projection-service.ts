@@ -67,10 +67,19 @@ import type { ExperimentFoundationExecutionAuthorizationV2Repository } from '../
 import type { ExperimentFoundationExecutionV2Repository } from '../repositories/experiment-foundation-execution-v2.repository.js';
 import type { ExperimentFoundationScientificValidationV2Repository } from '../repositories/experiment-foundation-scientific-validation-v2.repository.js';
 import type { ExperimentPreparationRepository } from '../repositories/experiment-preparation.repository.js';
-import type { PaperImplementationRuntimeRepository } from '../repositories/paper-implementation-runtime.repository.js';
+import type {
+  PaperImplementationRuntimeAdmissionCoverageSummary,
+  PaperImplementationRuntimeArtifactCoverageSummary,
+  PaperImplementationRuntimeRepository,
+} from '../repositories/paper-implementation-runtime.repository.js';
 import type { PaperImplementationExperimentSpineV2Repository } from '../repositories/experiment-spine-v2.repository.js';
+import type { ScientificInterpretationInvocationRepository } from '../repositories/scientific-interpretation-invocation.repository.js';
 import type { ExperimentFoundationRealProviderIntakeV2Service } from './experiment-foundation-real-provider-intake-v2-service.js';
-import { buildExperimentAndWritingProjection } from './paper-workspace-experiment-projection.js';
+import type { PaperImplementationCycleReadinessV2Service } from './paper-implementation-cycle-readiness-v2-service.js';
+import {
+  buildExperimentAndWritingProjection,
+  selectActiveWorkspaceValidationCycleId,
+} from './paper-workspace-experiment-projection.js';
 import {
   buildPaperWorkspaceRuntimeSlotCoverage,
   type BuildRuntimeSlotCoverageInput,
@@ -115,10 +124,17 @@ export interface PaperWorkspaceProjectionDeps {
   piHumanConfirmRepo?: Pick<PaperImplementationHumanConfirmationRepository, 'listHumanConfirmationRecords'>;
   piClosureV2Repo?: Pick<PaperImplementationValidationCycleClosureV2Repository, 'isCycleClosed'>
     & Partial<Pick<PaperImplementationValidationCycleClosureV2Repository, 'withTransaction'>>;
-  piRuntimeRepo?: Pick<
-    PaperImplementationRuntimeRepository,
-    'listRuntimeArtifacts' | 'listAdmissionRecords'
+  piRuntimeRepo?: Partial<
+    Pick<
+      PaperImplementationRuntimeRepository,
+      | 'listRuntimeArtifacts'
+      | 'listAdmissionRecords'
+      | 'listRuntimeArtifactCoverageSummaries'
+      | 'listAdmissionRecordCoverageSummaries'
+    >
   >;
+  piCycleReadinessService?: Pick<PaperImplementationCycleReadinessV2Service, 'evaluate'>;
+  piScientificInvocationRepo?: Pick<ScientificInterpretationInvocationRepository, 'listByCycle'>;
   efAuthRepo?: ExperimentFoundationExecutionAuthorizationV2Repository;
   efExecutionV2Repo?: Pick<
     ExperimentFoundationExecutionV2Repository,
@@ -364,7 +380,11 @@ export class PaperWorkspaceProjectionService {
     };
   }
 
-  async projectWorkspace(workspace: PaperWorkspaceRecord): Promise<PaperWorkspaceProjection> {
+  async projectWorkspace(
+    workspace: PaperWorkspaceRecord,
+    options: { includeRuntimeSlotCoverage?: boolean } = {},
+  ): Promise<PaperWorkspaceProjection> {
+    const includeRuntimeSlotCoverage = options.includeRuntimeSlotCoverage ?? true;
     const leafStatus = new Map<string, { status: PaperWorkspaceLeafStatus; detail: string | null }>();
     const setLeaf = (
       key: string,
@@ -1502,7 +1522,8 @@ export class PaperWorkspaceProjectionService {
     let writingPacketsForDelivery: Awaited<
       ReturnType<NonNullable<PaperWorkspaceProjectionDeps['piDossierRepo']>['listWritingEntryPackets']>
     > = [];
-    let slotCoverageContext: Omit<BuildRuntimeSlotCoverageInput, 'latestPreparationSourceKind'> | null = null;
+    let selectedCycleIdForProjection: string | null | undefined = undefined;
+    let slotCoverageContext: Omit<BuildRuntimeSlotCoverageInput, 'latestPreparation'> | null = null;
     if (implId) {
       setLeaf('pi_bridge_intake', 'done');
       const [
@@ -1519,8 +1540,6 @@ export class PaperWorkspaceProjectionService {
         humanConfirmations,
         dossiers,
         writingPackets,
-        runtimeArtifacts,
-        runtimeAdmissions,
       ] = await Promise.all([
         this.deps.piMotiveRepo?.listMotiveIdentities(implId).catch(() => []) ?? [],
         this.deps.piMotiveRepo?.listMotiveEvidenceBoards(implId).catch(() => []) ?? [],
@@ -1535,8 +1554,6 @@ export class PaperWorkspaceProjectionService {
         this.deps.piHumanConfirmRepo?.listHumanConfirmationRecords(implId).catch(() => []) ?? [],
         this.deps.piDossierRepo?.listImplementationDossiers(implId).catch(() => []) ?? [],
         this.deps.piDossierRepo?.listWritingEntryPackets(implId).catch(() => []) ?? [],
-        this.deps.piRuntimeRepo?.listRuntimeArtifacts(implId).catch(() => []) ?? [],
-        this.deps.piRuntimeRepo?.listAdmissionRecords(implId).catch(() => []) ?? [],
       ]);
       const harnessRunLists = this.deps.piWorkorderRepo
         ? await Promise.all(
@@ -1571,31 +1588,45 @@ export class PaperWorkspaceProjectionService {
         setLeaf('pi_exp_ef_run', 'done');
       }
 
-      // R23-P2-2 & T-159 PI-GAP-01/02: Scope closure, risky-result Human review, claim trace pack,
-      // and ready-dossier verification strictly to the selected active ValidationCycle rather than
-      // project-wide existence across historical cycles.
-      const sortedV2Cycles = [...v2CyclesList].sort((a, b) => (
-        b.created_at.localeCompare(a.created_at)
-        || b.validation_cycle_id.localeCompare(a.validation_cycle_id)
-      ));
-      const sortedLegacyCycles = [...cycles].sort((a, b) => (
-        b.created_at.localeCompare(a.created_at)
-        || b.validation_cycle_id.localeCompare(a.validation_cycle_id)
-      ));
-      const selectedCycleId =
-        sortedV2Cycles[0]?.validation_cycle_id
-        ?? sortedLegacyCycles[0]?.validation_cycle_id
-        ?? null;
+      // R23-P2-2 & T-159 PI-GAP-01/02: Resolve one canonical active ValidationCycle (excluding
+      // aborted/superseded and preferring active statuses) and share it across gate, experiment,
+      // and runtime-slot coverage projections.
+      const selectedCycleId = selectActiveWorkspaceValidationCycleId([
+        ...cycles.map((cycle) => ({
+          validation_cycle_id: cycle.validation_cycle_id,
+          created_at: cycle.created_at,
+          status: cycle.lifecycle_status ?? null,
+        })),
+        ...v2CyclesList.map((cycle) => ({
+          validation_cycle_id: cycle.validation_cycle_id,
+          created_at: cycle.created_at,
+          status: 'status' in cycle && typeof cycle.status === 'string' ? cycle.status : null,
+        })),
+      ]);
+      selectedCycleIdForProjection = selectedCycleId;
+
+      const closureCache = new Map<string, PaperImplementationStoredValidationCycleClosureV2 | null>();
+      const loadStoredClosure = async (
+        cycleId: string,
+      ): Promise<PaperImplementationStoredValidationCycleClosureV2 | null> => {
+        if (closureCache.has(cycleId)) {
+          return closureCache.get(cycleId) ?? null;
+        }
+        let stored: PaperImplementationStoredValidationCycleClosureV2 | null = null;
+        if (this.deps.piClosureV2Repo?.withTransaction) {
+          stored = await this.deps.piClosureV2Repo
+            .withTransaction((tx) => tx.findStoredClosureByCycle(cycleId))
+            .catch(() => null);
+        }
+        closureCache.set(cycleId, stored);
+        return stored;
+      };
 
       let selectedClosure: PaperImplementationStoredValidationCycleClosureV2 | null = null;
       let selectedCycleClosed = false;
       if (selectedCycleId && this.deps.piClosureV2Repo) {
-        if (this.deps.piClosureV2Repo.withTransaction) {
-          selectedClosure = await this.deps.piClosureV2Repo
-            .withTransaction((tx) => tx.findStoredClosureByCycle(selectedCycleId))
-            .catch(() => null);
-          selectedCycleClosed = selectedClosure !== null;
-        }
+        selectedClosure = await loadStoredClosure(selectedCycleId);
+        selectedCycleClosed = selectedClosure !== null;
         if (!selectedCycleClosed) {
           selectedCycleClosed = await this.deps.piClosureV2Repo
             .isCycleClosed(selectedCycleId)
@@ -1607,13 +1638,18 @@ export class PaperWorkspaceProjectionService {
       }
 
       const scopedPackets = selectedCycleId
-        ? interpretationPackets.filter((packet) => (
-            packet.validation_cycle_id === selectedCycleId
-            && (!selectedClosure
-              || ((!packet.closure_id || packet.closure_id === selectedClosure.closure.closure_id)
-                && (!packet.closure_snapshot_hash
-                  || packet.closure_snapshot_hash === selectedClosure.closure.closure_snapshot_hash)))
-          ))
+        ? interpretationPackets.filter((packet) => {
+            if (packet.validation_cycle_id !== selectedCycleId) return false;
+            if (selectedClosure) {
+              return (
+                packet.closure_id === selectedClosure.closure.closure_id
+                && packet.closure_snapshot_hash === selectedClosure.closure.closure_snapshot_hash
+                && typeof packet.packet_content_hash === 'string'
+                && packet.packet_content_hash.length > 0
+              );
+            }
+            return true;
+          })
         : interpretationPackets;
       if (scopedPackets.length > 0) {
         setLeaf('pi_interpretation_pack', 'done');
@@ -1699,7 +1735,12 @@ export class PaperWorkspaceProjectionService {
           || rec.confirmed_by_actor_type !== 'human'
           || rec.confirmation_scope !== 'dossier_export'
           || !rec.target_refs.some(
-            (ref) => normalizedPaperImplementationRefType(ref.ref_type) === 'implementationdossier',
+            (ref) =>
+              normalizedPaperImplementationRefType(ref.ref_type) === 'implementationdossier'
+              && ref.ref_id.trim().length > 0
+              && (ref.title_card_id == null
+                || !workspace.title_card_id
+                || ref.title_card_id === workspace.title_card_id),
           )
         ) {
           return false;
@@ -1715,7 +1756,8 @@ export class PaperWorkspaceProjectionService {
           return true;
         }
         return [...scopedReadyDossierIds].some((dossierId) =>
-          humanConfirmationConsumedByDossier(rec, dossierId, workspace.title_card_id),
+          humanConfirmationTargetsDossier(rec, dossierId, workspace.title_card_id)
+          && humanConfirmationConsumedByDossier(rec, dossierId, workspace.title_card_id),
         );
       };
 
@@ -1828,7 +1870,12 @@ export class PaperWorkspaceProjectionService {
       if (scopedClaims.some((claim) => passingClaimBoundaryStatuses.has(claim.boundary_gate_status))) {
         setLeaf('pi_claim_strength_rating', 'done');
       }
+      const packetsById = new Map(
+        interpretationPackets.map((packet) => [packet.result_interpretation_packet_id, packet]),
+      );
       let hasReadyVerifiedDossier = false;
+      let hasVerifiedCleanDossier = false;
+      let hasVerifiedHumanReviewedRiskyDossier = false;
       let hasUnreviewedRiskyReadyDossier = false;
       for (const dossier of scopedDossiers) {
         if (
@@ -1852,7 +1899,83 @@ export class PaperWorkspaceProjectionService {
         ) {
           continue;
         }
-        if (selectedCycleIsRisky) {
+
+        // Evaluate the dossier's own complete frozen source set (including multi-cycle dossiers)
+        // so workspace readiness matches fresh WritingEntryPacket export verification.
+        const dossierPacketRefs = dossier.source.result_interpretation_packet_refs;
+        let dossierSourcesComplete = dossierPacketRefs.length > 0;
+        const dossierRiskyTargets: RiskyResultReviewTarget[] = [];
+        const coveredDossierCycleIds = new Set<string>();
+        for (const packetRef of dossierPacketRefs) {
+          const packet = packetsById.get(packetRef.ref_id);
+          if (!packet) {
+            dossierSourcesComplete = false;
+            break;
+          }
+          const packetClosure = await loadStoredClosure(packet.validation_cycle_id);
+          const packetHash = packet.packet_content_hash ?? null;
+          if (
+            packetClosure
+            && (packet.closure_id !== packetClosure.closure.closure_id
+              || packet.closure_snapshot_hash !== packetClosure.closure.closure_snapshot_hash
+              || !packetHash)
+          ) {
+            dossierSourcesComplete = false;
+            break;
+          }
+          if (packetRef.version_id && packetHash !== packetRef.version_id) {
+            dossierSourcesComplete = false;
+            break;
+          }
+          coveredDossierCycleIds.add(packet.validation_cycle_id);
+          const packetDisposition = packetClosure?.closure.scientific_disposition ?? null;
+          if (
+            isRiskyResultReviewTarget({
+              interpretation_gate_status: packet.interpretation_gate_status,
+              scientific_disposition: packetDisposition,
+            })
+          ) {
+            const closureId = packetClosure?.closure.closure_id ?? packet.closure_id ?? null;
+            const closureHash =
+              packetClosure?.closure.closure_snapshot_hash ?? packet.closure_snapshot_hash ?? null;
+            if (!packetHash || !closureId || !closureHash) {
+              dossierSourcesComplete = false;
+              break;
+            }
+            dossierRiskyTargets.push({
+              validation_cycle_id: packet.validation_cycle_id,
+              result_interpretation_packet_id: packet.result_interpretation_packet_id,
+              packet_content_hash: packetHash,
+              closure_id: closureId,
+              closure_snapshot_hash: closureHash,
+              interpretation_gate_status: packet.interpretation_gate_status,
+              scientific_disposition: packetDisposition,
+            });
+          }
+        }
+        if (dossierSourcesComplete) {
+          for (const closureRef of dossier.source.closed_validation_cycle_snapshot_refs ?? []) {
+            if (coveredDossierCycleIds.has(closureRef.validation_cycle_id)) continue;
+            const storedClosure = await loadStoredClosure(closureRef.validation_cycle_id);
+            if (
+              (this.deps.piClosureV2Repo
+                && (!storedClosure
+                  || storedClosure.closure.closure_id !== closureRef.closure_id
+                  || storedClosure.closure.closure_snapshot_hash !== closureRef.closure_snapshot_hash))
+              || (storedClosure
+                && (storedClosure.closure.scientific_disposition === 'negative'
+                  || storedClosure.closure.scientific_disposition === 'inconclusive'))
+            ) {
+              dossierSourcesComplete = false;
+              break;
+            }
+          }
+        }
+        if (!dossierSourcesComplete) {
+          hasUnreviewedRiskyReadyDossier = true;
+          continue;
+        }
+        if (dossierRiskyTargets.length > 0) {
           const confirmId = dossier.readiness?.human_confirmation_ref?.ref_id ?? null;
           const confirmRecord = confirmId ? confirmationsById.get(confirmId) ?? null : null;
           const dossierHasValidRiskyProof = Boolean(
@@ -1862,11 +1985,9 @@ export class PaperWorkspaceProjectionService {
             && confirmRecord.confirmation_scope === 'dossier_export'
             && humanConfirmationTargetsDossier(confirmRecord, dossier.dossier_id, workspace.title_card_id)
             && humanConfirmationConsumedByDossier(confirmRecord, dossier.dossier_id, workspace.title_card_id)
-            && riskyTargets.length > 0
-            && riskyTargets.length === selectedCycleRiskyPackets.length
             && humanConfirmationCoversRiskyResultSources(
               confirmRecord,
-              riskyTargets,
+              dossierRiskyTargets,
               workspace.title_card_id,
             ).covered,
           );
@@ -1874,8 +1995,12 @@ export class PaperWorkspaceProjectionService {
             hasUnreviewedRiskyReadyDossier = true;
             continue;
           }
+          hasReadyVerifiedDossier = true;
+          hasVerifiedHumanReviewedRiskyDossier = true;
+          break;
         }
         hasReadyVerifiedDossier = true;
+        hasVerifiedCleanDossier = true;
         break;
       }
       if (hasReadyVerifiedDossier) {
@@ -1895,26 +2020,200 @@ export class PaperWorkspaceProjectionService {
         setLeaf('w_delivery_tables_lock', 'done');
         writingDeliveryDone = true;
       }
-      const allKnownCycleIds = Array.from(
-        new Set([
-          ...cycles.map((c) => c.validation_cycle_id),
-          ...v2CyclesList.map((c) => c.validation_cycle_id),
-        ]),
-      );
-      slotCoverageContext = {
-        selectedCycleId,
-        allKnownCycleIds,
-        selectedClosure,
-        selectedCycleIsRisky,
-        scopedPackets,
-        scopedClaims,
-        scopedDossiers,
-        hasReadyVerifiedDossier,
-        hasCompleteClaimTracePack,
-        humanConfirmations,
-        artifacts: runtimeArtifacts,
-        admissions: runtimeAdmissions,
-      };
+
+      if (includeRuntimeSlotCoverage) {
+        let runtimeArtifactSummaries: PaperImplementationRuntimeArtifactCoverageSummary[] | null = [];
+        let runtimeAdmissionSummaries: PaperImplementationRuntimeAdmissionCoverageSummary[] | null = [];
+        let runtimeEvidenceUnavailable = false;
+        if (this.deps.piRuntimeRepo) {
+          try {
+            const readArtifacts = async (): Promise<PaperImplementationRuntimeArtifactCoverageSummary[]> => {
+              if (this.deps.piRuntimeRepo?.listRuntimeArtifactCoverageSummaries) {
+                return this.deps.piRuntimeRepo.listRuntimeArtifactCoverageSummaries(implId);
+              }
+              if (this.deps.piRuntimeRepo?.listRuntimeArtifacts) {
+                const full = await this.deps.piRuntimeRepo.listRuntimeArtifacts(implId);
+                return full.map((artifact) => ({
+                  runtime_artifact_id: artifact.runtime_artifact_id,
+                  artifact_identity_hash: artifact.artifact_identity_hash,
+                  slot_id: artifact.slot_id,
+                  artifact_scope: artifact.artifact_scope,
+                  target_ref: {
+                    ref_type: artifact.target_ref.ref_type,
+                    ref_id: artifact.target_ref.ref_id,
+                    version_id: artifact.target_ref.version_id ?? null,
+                  },
+                  input_snapshot_ref: {
+                    ref_type: artifact.input_snapshot_ref?.ref_type ?? '',
+                    ref_id: artifact.input_snapshot_ref?.ref_id ?? '',
+                  },
+                  source_refs: (artifact.source_refs ?? []).map((ref) => ({
+                    ref_type: ref.ref_type,
+                    ref_id: ref.ref_id,
+                  })),
+                  source_hash_bundle_hash: artifact.source_hash_bundle_hash,
+                  final_artifact_hash: artifact.final_artifact_hash,
+                  execution_mode: artifact.execution_mode,
+                  run_mode: artifact.run_mode,
+                  model_profile_id: artifact.model_profile_id,
+                  model_option_id: artifact.model_option_id,
+                  provider_call_count: artifact.provider_call_count,
+                  runtime_status: artifact.runtime_status,
+                  blocker_codes: [...artifact.blocker_codes],
+                  created_at: artifact.created_at,
+                }));
+              }
+              return [];
+            };
+            const readAdmissions = async (): Promise<PaperImplementationRuntimeAdmissionCoverageSummary[]> => {
+              if (this.deps.piRuntimeRepo?.listAdmissionRecordCoverageSummaries) {
+                return this.deps.piRuntimeRepo.listAdmissionRecordCoverageSummaries(implId);
+              }
+              if (this.deps.piRuntimeRepo?.listAdmissionRecords) {
+                const full = await this.deps.piRuntimeRepo.listAdmissionRecords(implId);
+                return full.map((record) => ({
+                  admission_record_id: record.admission_record_id,
+                  slot_id: record.slot_id,
+                  admission_scope: record.admission_scope,
+                  runtime_artifact_id: record.runtime_artifact_id,
+                  runtime_artifact_hash: record.runtime_artifact_hash,
+                  target_ref: {
+                    ref_type: record.target_ref.ref_type,
+                    ref_id: record.target_ref.ref_id,
+                    version_id: record.target_ref.version_id ?? null,
+                  },
+                  expected_source_hash_bundle_hash: record.expected_source_hash_bundle_hash,
+                  observed_source_hash_bundle_hash: record.observed_source_hash_bundle_hash,
+                  expected_final_artifact_hash: record.expected_final_artifact_hash,
+                  admitted_artifact_hash: record.admitted_artifact_hash,
+                  admission_status: record.admission_status,
+                  issue_codes: [...record.issue_codes],
+                  created_at: record.created_at,
+                }));
+              }
+              return [];
+            };
+            [runtimeArtifactSummaries, runtimeAdmissionSummaries] = await Promise.all([
+              readArtifacts(),
+              readAdmissions(),
+            ]);
+          } catch {
+            runtimeEvidenceUnavailable = true;
+            runtimeArtifactSummaries = null;
+            runtimeAdmissionSummaries = null;
+            alerts.push({
+              code: 'RUNTIME_SLOT_COVERAGE_UNAVAILABLE',
+              severity: 'warning',
+              message: '运行时多智能体槽位审阅覆盖读取失败，已降级为暂不可用（未推算为未运行或已通过）。',
+            });
+          }
+        }
+
+        if (!runtimeEvidenceUnavailable && runtimeArtifactSummaries && runtimeAdmissionSummaries) {
+          let currentOpenCycleWatermarkHash: string | null = null;
+          let scientificInvocationWatermarksByArtifactId: Map<string, string> | undefined;
+          if (selectedCycleId && !selectedClosure) {
+            if (this.deps.piCycleReadinessService) {
+              const readiness = await this.deps.piCycleReadinessService
+                .evaluate(selectedCycleId)
+                .catch(() => null);
+              currentOpenCycleWatermarkHash = readiness?.watermark.closure_input_hash ?? null;
+            }
+            if (this.deps.piScientificInvocationRepo) {
+              const receipts = await this.deps.piScientificInvocationRepo
+                .listByCycle(implId, selectedCycleId)
+                .catch(() => []);
+              if (receipts.length > 0) {
+                scientificInvocationWatermarksByArtifactId = new Map();
+                for (const receipt of receipts) {
+                  const finalArtifactId = receipt.result?.final_runtime_artifact?.runtime_artifact_id;
+                  if (finalArtifactId) {
+                    scientificInvocationWatermarksByArtifactId.set(
+                      finalArtifactId,
+                      receipt.watermark_hash,
+                    );
+                  }
+                }
+              }
+            }
+          }
+
+          const motiveIdentityIds = new Set(motiveIdentities.map((m) => m.motive_id));
+          let hasVerifiedConsumedMotiveEvolutionDecision = false;
+          for (const rec of humanConfirmations) {
+            if (
+              rec.status !== 'active'
+              || rec.confirmed_by_actor_type !== 'human'
+              || rec.confirmation_scope !== 'motive_evolution_decision'
+              || !rec.consumed_at
+              || !rec.consumed_by_ref
+              || normalizedPaperImplementationRefType(rec.consumed_by_ref.ref_type) !== 'motiveevolutiondecision'
+              || rec.consumed_by_ref.ref_id.trim().length === 0
+            ) {
+              continue;
+            }
+            const targetsProjectMotive =
+              motiveIdentityIds.size > 0
+              && rec.target_refs.some(
+                (ref) =>
+                  normalizedPaperImplementationRefType(ref.ref_type) === 'coremotive'
+                  && motiveIdentityIds.has(ref.ref_id)
+                  && (ref.title_card_id == null
+                    || !workspace.title_card_id
+                    || ref.title_card_id === workspace.title_card_id),
+              );
+            if (!targetsProjectMotive) continue;
+            if (this.deps.piMotiveRepo?.findMotiveEvolutionDecisionById) {
+              const decision = await this.deps.piMotiveRepo
+                .findMotiveEvolutionDecisionById(implId, rec.consumed_by_ref.ref_id)
+                .catch(() => null);
+              if (!decision) continue;
+            }
+            hasVerifiedConsumedMotiveEvolutionDecision = true;
+            break;
+          }
+
+          const scopedClaimIdSet = new Set(scopedClaims.map((claim) => claim.claim_candidate_id));
+          const otherCycleClaimIds = new Set(
+            claimCandidates
+              .filter((claim) => !scopedClaimIdSet.has(claim.claim_candidate_id))
+              .map((claim) => claim.claim_candidate_id),
+          );
+          const scopedDossierIdSet = new Set(scopedDossiers.map((dossier) => dossier.dossier_id));
+          const otherCycleDossierIds = new Set(
+            dossiers
+              .filter((dossier) => !scopedDossierIdSet.has(dossier.dossier_id))
+              .map((dossier) => dossier.dossier_id),
+          );
+          const allKnownCycleIds = Array.from(
+            new Set([
+              ...cycles.map((c) => c.validation_cycle_id),
+              ...v2CyclesList.map((c) => c.validation_cycle_id),
+            ]),
+          );
+          slotCoverageContext = {
+            titleCardId: workspace.title_card_id,
+            selectedCycleId,
+            allKnownCycleIds,
+            selectedClosure,
+            selectedCycleIsRisky,
+            currentOpenCycleWatermarkHash,
+            scientificInvocationWatermarksByArtifactId,
+            scopedPackets,
+            scopedClaims,
+            otherCycleClaimIds,
+            scopedDossiers,
+            otherCycleDossierIds,
+            hasVerifiedCleanDossier,
+            hasVerifiedHumanReviewedRiskyDossier,
+            hasCompleteClaimTracePack,
+            hasVerifiedConsumedMotiveEvolutionDecision,
+            humanConfirmations,
+            artifacts: runtimeArtifactSummaries,
+            admissions: runtimeAdmissionSummaries,
+          };
+        }
+      }
     }
 
     const { experiment: experimentProjection, writing_delivery: writingDeliverySummary } =
@@ -1930,12 +2229,19 @@ export class PaperWorkspaceProjectionService {
         },
         implId,
         writingPacketsForDelivery,
+        selectedCycleIdForProjection,
       );
 
     const runtimeSlotCoverage = slotCoverageContext
       ? buildPaperWorkspaceRuntimeSlotCoverage({
           ...slotCoverageContext,
-          latestPreparationSourceKind: experimentProjection?.latest_preparation?.source_kind ?? null,
+          latestPreparation: experimentProjection?.latest_preparation
+            ? {
+                preparation_id: experimentProjection.latest_preparation.preparation_id,
+                confirmation_record_id: experimentProjection.latest_preparation.confirmation_record_id,
+                source_kind: experimentProjection.latest_preparation.source_kind,
+              }
+            : null,
         })
       : null;
 

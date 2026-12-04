@@ -671,6 +671,7 @@ async function setup(
   const service = new PaperImplementationResultClaimDossierService(serviceOptions);
   return {
     service,
+    serviceOptions,
     serviceForPolicy: (questionContractPolicy: 'topic-selection-question-contract@v1' | 'topic-selection-question-contract@v2') =>
       new PaperImplementationResultClaimDossierService({ ...serviceOptions, questionContractPolicy }),
     feedbackRecorder,
@@ -1847,4 +1848,89 @@ test('T-159 PI-GAP-01: historical unreviewed risky dossier preserves GET and exa
     historicalDossierHash,
   );
   assert.equal((await confirmationRepository.listHumanConfirmationRecords(PROJECT_ID)).length, 0);
+});
+
+test('T-159 review P1 #1: fresh WritingEntryPacket export fails closed when any frozen packet ref is missing, unresolved, or hash-mismatched', async () => {
+  const { service, serviceOptions, resultClaimRepository } = await setup();
+  await service.createClaimCandidate(PROJECT_ID, validClaimRequest());
+  const readyDossier = await service.createImplementationDossier(PROJECT_ID, validDossierRequest());
+
+  // (a) Unresolved frozen packet view fails closed with RISKY_RESULT_SOURCE_UNRESOLVED
+  const missingViewService = new PaperImplementationResultClaimDossierService({
+    ...serviceOptions,
+    closedPacketViewReader: {
+      findClosedInterpretationPacketView: async () => null,
+    },
+  });
+  await assert.rejects(
+    missingViewService.createWritingEntryPacket(PROJECT_ID, readyDossier.dossier_id, {}),
+    (error) => error instanceof AppError
+      && error.details?.reason_code === 'RISKY_RESULT_SOURCE_UNRESOLVED',
+  );
+
+  // (b) Drifted packet_content_hash vs frozen dossier packet ref version_id fails closed
+  const driftedPacketDossier = structuredClone(readyDossier);
+  driftedPacketDossier.dossier_id = 'implementation_dossier_drifted_hash';
+  driftedPacketDossier.source.result_interpretation_packet_refs[0] = ref(
+    'result_interpretation_packet',
+    'result_interpretation_packet_001',
+    'sha256:stale-different-packet-hash',
+  );
+  await resultClaimRepository.createImplementationDossier(driftedPacketDossier);
+  await assert.rejects(
+    service.createWritingEntryPacket(PROJECT_ID, driftedPacketDossier.dossier_id, {}),
+    (error) => error instanceof AppError
+      && error.details?.reason_code === 'RISKY_RESULT_SOURCE_UNRESOLVED',
+  );
+
+  // (c) Empty frozen result_interpretation_packet_refs fails closed
+  const emptyPacketsDossier = structuredClone(readyDossier);
+  emptyPacketsDossier.dossier_id = 'implementation_dossier_empty_packets';
+  emptyPacketsDossier.source.result_interpretation_packet_refs = [];
+  await resultClaimRepository.createImplementationDossier(emptyPacketsDossier);
+  await assert.rejects(
+    service.createWritingEntryPacket(PROJECT_ID, emptyPacketsDossier.dossier_id, {}),
+    (error) => error instanceof AppError
+      && error.details?.reason_code === 'RISKY_RESULT_SOURCE_UNRESOLVED',
+  );
+});
+
+test('T-159 review P1 #2: ready dossier admission fails closed on an uncovered negative or inconclusive closed_validation_cycle_snapshot_refs entry', async () => {
+  const positiveClosure = storedClosure();
+  const extraNegativeClosure = storedClosure();
+  extraNegativeClosure.closure.validation_cycle_id = 'validation_cycle_002';
+  extraNegativeClosure.closure.closure_id = 'validation_cycle_closure_002';
+  extraNegativeClosure.closure.closure_snapshot_hash = 'sha256:closed-cycle-snapshot-002';
+  extraNegativeClosure.closure.scientific_disposition = 'negative';
+  extraNegativeClosure.closure.selected_exit_key = 'revise-or-abandon';
+  extraNegativeClosure.closure.scientific_authority!.registered_relation =
+    'contradicts_registered_expectation';
+
+  const closuresByCycle = new Map([
+    [positiveClosure.closure.validation_cycle_id, positiveClosure],
+    [extraNegativeClosure.closure.validation_cycle_id, extraNegativeClosure],
+  ]);
+
+  const { serviceOptions } = await setup(positiveClosure);
+  const multiCycleService = new PaperImplementationResultClaimDossierService({
+    ...serviceOptions,
+    closedCycleSnapshotReader: {
+      findStoredClosureByCycle: async (cycleId) => structuredClone(closuresByCycle.get(cycleId) ?? null),
+    },
+  });
+
+  await multiCycleService.createClaimCandidate(PROJECT_ID, validClaimRequest());
+  const request = validDossierRequest();
+  request.closed_validation_cycle_snapshot_refs.push({
+    validation_cycle_id: 'validation_cycle_002',
+    closure_id: 'validation_cycle_closure_002',
+    closure_snapshot_hash: 'sha256:closed-cycle-snapshot-002',
+  });
+
+  await assert.rejects(
+    multiCycleService.createImplementationDossier(PROJECT_ID, request),
+    (error) => error instanceof AppError
+      && error.details?.reason_code === 'RISKY_RESULT_HUMAN_CONFIRMATION_REQUIRED'
+      && error.details?.validation_cycle_id === 'validation_cycle_002',
+  );
 });

@@ -9,8 +9,9 @@ import {
   type TopicSelectionPaperProjectBridgeHandoff,
   type TopicSelectionPaperProjectBridgeWorkingCopyPayload,
 } from './topic-selection-v1c-paper-project-bridge-contracts.js';
-import type {
-  ExperimentPreparationAssetConflictDetails,
+import {
+  experimentPreparationAssetConflictDetailsSchema,
+  type ExperimentPreparationAssetConflictDetails,
 } from './paper-implementation-experiment-preparation-contracts.js';
 import type {
   TopicSelectionDownstreamFeedbackImpactSummary,
@@ -1218,6 +1219,7 @@ export const paperImplementationScientificContinuationResponseSchema = {
             message: stringId,
             source: { enum: ['continuation', 'domain', 'provider'] },
             retryable: { type: 'boolean' },
+            details: experimentPreparationAssetConflictDetailsSchema,
           },
         },
         { type: 'null' },

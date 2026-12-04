@@ -5,14 +5,23 @@ import type {
 } from '@prisma/client';
 import { Prisma } from '@prisma/client';
 import type {
+  PaperImplementationAgentExecutionMode,
+  PaperImplementationAgentRunMode,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-agent-common-contracts';
+import type {
   PaperImplementationRuntimeAdmissionRecord,
+  PaperImplementationRuntimeAdmissionScope,
   PaperImplementationRuntimeArtifactEnvelope,
+  PaperImplementationRuntimeArtifactScope,
+  PaperImplementationRuntimeStatus,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
 
 import { AppError } from '../../errors/app-error.js';
 import type {
   ListPaperImplementationRuntimeAdmissionRecordsFilter,
   ListPaperImplementationRuntimeArtifactsFilter,
+  PaperImplementationRuntimeAdmissionCoverageSummary,
+  PaperImplementationRuntimeArtifactCoverageSummary,
   PaperImplementationRuntimeRepository,
 } from '../paper-implementation-runtime.repository.js';
 
@@ -195,6 +204,118 @@ implements PaperImplementationRuntimeRepository {
       orderBy: { createdAt: 'desc' },
     });
     return rows.map(toAdmissionRecord);
+  }
+
+  async listRuntimeArtifactCoverageSummaries(
+    implementationProjectId: string,
+  ): Promise<PaperImplementationRuntimeArtifactCoverageSummary[]> {
+    const rows = await this.prisma.paperImplementationRuntimeArtifact.findMany({
+      where: { implementationProjectId },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        artifactIdentityHash: true,
+        slotId: true,
+        artifactScope: true,
+        targetRefType: true,
+        targetRefId: true,
+        targetVersionId: true,
+        inputSnapshotRef: true,
+        sourceRefs: true,
+        sourceHashBundleHash: true,
+        finalArtifactHash: true,
+        executionMode: true,
+        runMode: true,
+        modelProfileId: true,
+        modelOptionId: true,
+        providerCallCount: true,
+        runtimeStatus: true,
+        blockerCodes: true,
+        createdAt: true,
+      },
+    });
+    return rows.map((row) => {
+      const inputSnap = asRecord(row.inputSnapshotRef);
+      const rawSourceRefs = Array.isArray(row.sourceRefs) ? row.sourceRefs : [];
+      const sourceRefs: Array<{ ref_type: string; ref_id: string }> = [];
+      for (const entry of rawSourceRefs) {
+        const obj = asRecord(entry);
+        if (typeof obj.ref_type === 'string' && typeof obj.ref_id === 'string') {
+          sourceRefs.push({ ref_type: obj.ref_type, ref_id: obj.ref_id });
+        }
+      }
+      return {
+        runtime_artifact_id: row.id,
+        artifact_identity_hash: row.artifactIdentityHash,
+        slot_id: row.slotId,
+        artifact_scope: row.artifactScope as PaperImplementationRuntimeArtifactScope,
+        target_ref: {
+          ref_type: row.targetRefType,
+          ref_id: row.targetRefId,
+          version_id: row.targetVersionId,
+        },
+        input_snapshot_ref: {
+          ref_type: typeof inputSnap.ref_type === 'string' ? inputSnap.ref_type : '',
+          ref_id: typeof inputSnap.ref_id === 'string' ? inputSnap.ref_id : '',
+        },
+        source_refs: sourceRefs,
+        source_hash_bundle_hash: row.sourceHashBundleHash,
+        final_artifact_hash: row.finalArtifactHash,
+        execution_mode: row.executionMode as PaperImplementationAgentExecutionMode,
+        run_mode: row.runMode as PaperImplementationAgentRunMode,
+        model_profile_id: row.modelProfileId,
+        model_option_id: row.modelOptionId,
+        provider_call_count: row.providerCallCount,
+        runtime_status: row.runtimeStatus as PaperImplementationRuntimeStatus,
+        blocker_codes: [...row.blockerCodes],
+        created_at: row.createdAt.toISOString(),
+      };
+    });
+  }
+
+  async listAdmissionRecordCoverageSummaries(
+    implementationProjectId: string,
+  ): Promise<PaperImplementationRuntimeAdmissionCoverageSummary[]> {
+    const rows = await this.prisma.paperImplementationRuntimeAdmissionRecord.findMany({
+      where: { implementationProjectId },
+      orderBy: { createdAt: 'desc' },
+      select: {
+        id: true,
+        slotId: true,
+        admissionScope: true,
+        runtimeArtifactId: true,
+        runtimeArtifactHash: true,
+        targetRefType: true,
+        targetRefId: true,
+        targetVersionId: true,
+        expectedSourceHashBundleHash: true,
+        observedSourceHashBundleHash: true,
+        expectedFinalArtifactHash: true,
+        admittedArtifactHash: true,
+        admissionStatus: true,
+        issueCodes: true,
+        createdAt: true,
+      },
+    });
+    return rows.map((row) => ({
+      admission_record_id: row.id,
+      slot_id: row.slotId,
+      admission_scope: row.admissionScope as PaperImplementationRuntimeAdmissionScope,
+      runtime_artifact_id: row.runtimeArtifactId,
+      runtime_artifact_hash: row.runtimeArtifactHash,
+      target_ref: {
+        ref_type: row.targetRefType,
+        ref_id: row.targetRefId,
+        version_id: row.targetVersionId,
+      },
+      expected_source_hash_bundle_hash: row.expectedSourceHashBundleHash,
+      observed_source_hash_bundle_hash: row.observedSourceHashBundleHash,
+      expected_final_artifact_hash: row.expectedFinalArtifactHash,
+      admitted_artifact_hash: row.admittedArtifactHash,
+      admission_status: row.admissionStatus as 'admitted' | 'rejected',
+      issue_codes: [...row.issueCodes],
+      created_at: row.createdAt.toISOString(),
+    }));
   }
 
   private toRuntimeArtifactCreateInput(

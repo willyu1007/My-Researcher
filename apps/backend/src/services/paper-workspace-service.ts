@@ -967,7 +967,9 @@ export class PaperWorkspaceService {
       workspaces.map(async (workspace) => {
         const [threads, projection, liveLineage, ambiguous] = await Promise.all([
           this.deps.workspaceRepo.listThreadsByWorkspace(workspace.id),
-          this.deps.projectionService.projectWorkspace(workspace),
+          this.deps.projectionService.projectWorkspace(workspace, {
+            includeRuntimeSlotCoverage: false,
+          }),
           this.resolveLivePromotedLineage(workspace),
           this.deps.workspaceRepo.listCommandLedgersByWorkspace(workspace.id, {
             claimStatuses: ['ambiguous'],

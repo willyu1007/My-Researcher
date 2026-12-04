@@ -7,6 +7,8 @@ import { AppError } from '../errors/app-error.js';
 import type {
   ListPaperImplementationRuntimeAdmissionRecordsFilter,
   ListPaperImplementationRuntimeArtifactsFilter,
+  PaperImplementationRuntimeAdmissionCoverageSummary,
+  PaperImplementationRuntimeArtifactCoverageSummary,
   PaperImplementationRuntimeRepository,
 } from './paper-implementation-runtime.repository.js';
 
@@ -127,6 +129,70 @@ implements PaperImplementationRuntimeRepository {
       .filter((record): record is PaperImplementationRuntimeAdmissionRecord => Boolean(record))
       .filter((record) => this.matchesAdmissionRecordFilter(record, filter))
       .map((record) => structuredClone(record));
+  }
+
+  async listRuntimeArtifactCoverageSummaries(
+    implementationProjectId: string,
+  ): Promise<PaperImplementationRuntimeArtifactCoverageSummary[]> {
+    return (this.runtimeArtifactIdsByProject.get(implementationProjectId) ?? [])
+      .map((id) => this.runtimeArtifacts.get(id))
+      .filter((artifact): artifact is PaperImplementationRuntimeArtifactEnvelope => Boolean(artifact))
+      .map((artifact) => ({
+        runtime_artifact_id: artifact.runtime_artifact_id,
+        artifact_identity_hash: artifact.artifact_identity_hash,
+        slot_id: artifact.slot_id,
+        artifact_scope: artifact.artifact_scope,
+        target_ref: {
+          ref_type: artifact.target_ref.ref_type,
+          ref_id: artifact.target_ref.ref_id,
+          version_id: artifact.target_ref.version_id ?? null,
+        },
+        input_snapshot_ref: {
+          ref_type: artifact.input_snapshot_ref?.ref_type ?? '',
+          ref_id: artifact.input_snapshot_ref?.ref_id ?? '',
+        },
+        source_refs: (artifact.source_refs ?? []).map((ref) => ({
+          ref_type: ref.ref_type,
+          ref_id: ref.ref_id,
+        })),
+        source_hash_bundle_hash: artifact.source_hash_bundle_hash,
+        final_artifact_hash: artifact.final_artifact_hash,
+        execution_mode: artifact.execution_mode,
+        run_mode: artifact.run_mode,
+        model_profile_id: artifact.model_profile_id,
+        model_option_id: artifact.model_option_id,
+        provider_call_count: artifact.provider_call_count,
+        runtime_status: artifact.runtime_status,
+        blocker_codes: [...artifact.blocker_codes],
+        created_at: artifact.created_at,
+      }));
+  }
+
+  async listAdmissionRecordCoverageSummaries(
+    implementationProjectId: string,
+  ): Promise<PaperImplementationRuntimeAdmissionCoverageSummary[]> {
+    return (this.admissionRecordIdsByProject.get(implementationProjectId) ?? [])
+      .map((id) => this.admissionRecords.get(id))
+      .filter((record): record is PaperImplementationRuntimeAdmissionRecord => Boolean(record))
+      .map((record) => ({
+        admission_record_id: record.admission_record_id,
+        slot_id: record.slot_id,
+        admission_scope: record.admission_scope,
+        runtime_artifact_id: record.runtime_artifact_id,
+        runtime_artifact_hash: record.runtime_artifact_hash,
+        target_ref: {
+          ref_type: record.target_ref.ref_type,
+          ref_id: record.target_ref.ref_id,
+          version_id: record.target_ref.version_id ?? null,
+        },
+        expected_source_hash_bundle_hash: record.expected_source_hash_bundle_hash,
+        observed_source_hash_bundle_hash: record.observed_source_hash_bundle_hash,
+        expected_final_artifact_hash: record.expected_final_artifact_hash,
+        admitted_artifact_hash: record.admitted_artifact_hash,
+        admission_status: record.admission_status,
+        issue_codes: [...record.issue_codes],
+        created_at: record.created_at,
+      }));
   }
 
   private matchesRuntimeArtifactFilter(
