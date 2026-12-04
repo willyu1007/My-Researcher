@@ -294,7 +294,7 @@ function mapRevision(row: RevisionRow): ExperimentFoundationExecutionBundleRevis
     row.revisionJson,
   ) as unknown as ExperimentFoundationExecutionBundleContent;
   if (
-    (row.schemaVersion !== 'v1' && row.schemaVersion !== 'v2' && row.schemaVersion !== 'v3')
+    (row.schemaVersion !== 'v1' && row.schemaVersion !== 'v2' && row.schemaVersion !== 'v3' && row.schemaVersion !== 'v4')
     || row.schemaVersion !== revisionContent.execution_bundle_schema_version
     || row.hashProfile !== EXPERIMENT_FOUNDATION_EXECUTION_BUNDLE_HASH_PROFILE_V2
   ) {
