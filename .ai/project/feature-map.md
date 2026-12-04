@@ -188,7 +188,7 @@
 | T-154 experiment-foundation-lightweight-finetune-execution | done | dev-docs/active/experiment-foundation-lightweight-finetune-execution |
 | T-156 experiment-preparation-pi-ef-continuity | done | dev-docs/active/experiment-preparation-pi-ef-continuity |
 | T-157 topic-selection-stage-admission-refinement | done | dev-docs/active/topic-selection-stage-admission-refinement |
-| T-159 paper-implementation-real-flow-findings | planned | dev-docs/active/paper-implementation-real-flow-findings |
+| T-159 paper-implementation-real-flow-findings | in-progress | dev-docs/active/paper-implementation-real-flow-findings |
 
 ### F-002 Desktop Frontend Foundation
 
