@@ -413,13 +413,6 @@ export class ExperimentFoundationV2MaterializationService {
     const executableWorkOrder = event.payload.work_order_revision.work_order_schema_version === 'v2'
       ? event.payload.work_order_revision
       : null;
-    if (executableWorkOrder && event.payload.exact_cells.length !== 2) {
-      throw integrationError(
-        'M7 executable WorkOrders require the exact reviewed two-cell batch.',
-        'RUN_CELL_PARITY_MISMATCH',
-        'GATE_CONSTRAINT_FAILED',
-      );
-    }
     const cellFlavors = executableWorkOrder?.resource_snapshot?.cell_execution_flavors;
     if (cellFlavors && Object.keys(cellFlavors).some(
       (cellKey) => !event.payload.exact_cells.some((cell) => cell.cell_key === cellKey),
@@ -444,6 +437,19 @@ export class ExperimentFoundationV2MaterializationService {
         content_hash: executableWorkOrder.execution_bundle.content_hash,
       })
       : null;
+    if (executableWorkOrder) {
+      const isLocalBundle = executionBundle?.revision.schema_version === 'v4';
+      const cellCount = event.payload.exact_cells.length;
+      if (isLocalBundle ? (cellCount < 2 || cellCount > 32) : cellCount !== 2) {
+        throw integrationError(
+          isLocalBundle
+            ? 'Local-process executable WorkOrders require between 2 and 32 admitted cells.'
+            : 'M7 executable WorkOrders require the exact reviewed two-cell batch.',
+          'RUN_CELL_PARITY_MISMATCH',
+          'GATE_CONSTRAINT_FAILED',
+        );
+      }
+    }
     if (
       executableWorkOrder
       && (
@@ -571,8 +577,11 @@ export class ExperimentFoundationV2MaterializationService {
           throw new Error('ExecutionBundle scientific result-schema binding is partial.');
         }
         const bundleContent = executionBundle.revision.revision_content;
-        const inputParts = bundleContent.execution_bundle_schema_version === 'v3'
-          ? bundleContent.inputs : bundleContent.dataset_mirrors;
+        const inputParts =
+          bundleContent.execution_bundle_schema_version === 'v3'
+          || bundleContent.execution_bundle_schema_version === 'v4'
+            ? bundleContent.inputs
+            : bundleContent.dataset_mirrors;
         const ioSnapshot: ExperimentFoundationExecutableTrainingTaskSpecSnapshotV2['io_snapshot'] = {
           input_keys: [
             'version_lock',

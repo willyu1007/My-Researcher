@@ -41,7 +41,7 @@ export class PrismaExperimentFoundationExecutionAuthorizationV2Repository implem
       // The predicate read and insert share a Serializable transaction. PostgreSQL SSI
       // rejects competing inserts for this scope; retry observes the winning row.
       const active = await transaction.experimentFoundationExecutionAuthorizationV2.findFirst({ where: {
-        provider: 'hf_jobs', providerNamespace: normalized.provider_namespace,
+        provider: authorization.provider, providerNamespace: normalized.provider_namespace,
         implementationProjectId: normalized.implementation_project_id, revokedAt: null,
       } });
       if (active) throw new ConstraintError('EXECUTION_AUTHORIZATION_ALREADY_ACTIVE');
@@ -175,7 +175,9 @@ function safeNumber(value: bigint): number {
 }
 
 function mapAuthorization(row: AuthorizationRow): ExperimentFoundationExecutionAuthorizationV2 {
-  if (row.provider !== 'hf_jobs') throw new ConstraintError('EXECUTION_AUTHORIZATION_COMMAND_INVALID');
+  if (row.provider !== 'hf_jobs' && row.provider !== 'local_process') {
+    throw new ConstraintError('EXECUTION_AUTHORIZATION_COMMAND_INVALID');
+  }
   return {
     authorization_id: row.id, provider: row.provider, provider_namespace: row.providerNamespace,
     implementation_project_id: row.implementationProjectId, spend_ceiling_micro_usd: safeNumber(row.spendCeilingMicroUsd),

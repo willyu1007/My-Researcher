@@ -172,10 +172,30 @@ export interface ExperimentFoundationExecutionBundleContentV3
   permitted_scope: 'hf_jobs_diagnostic' | 'hf_jobs_scientific';
 }
 
+export interface ExperimentFoundationLocalArtifactPinV1 {
+  relative_path: string;
+  content_digest: string;
+  pin_digest: string;
+}
+
+export interface ExperimentFoundationExecutionBundleContentV4
+  extends Pick<ExperimentFoundationExecutionBundleContentV1,
+    'entrypoint' | 'arguments' | 'dependency_lock_digest' | 'output_contract'> {
+  execution_bundle_schema_version: 'v4';
+  code_artifact: ExperimentFoundationLocalArtifactPinV1;
+  inputs: Array<ExperimentFoundationLocalArtifactPinV1 & {
+    ordinal: number;
+    dataset_revision: ExperimentFoundationExecutionBundleDatasetMirrorV1['dataset_revision'];
+  }>;
+  container_image: { runtime_kind: 'local_python_venv'; python_version: string };
+  permitted_scope: 'local_process_diagnostic' | 'local_process_scientific';
+}
+
 export type ExperimentFoundationExecutionBundleContent =
   | ExperimentFoundationExecutionBundleContentV1
   | ExperimentFoundationExecutionBundleContentV2
-  | ExperimentFoundationExecutionBundleContentV3;
+  | ExperimentFoundationExecutionBundleContentV3
+  | ExperimentFoundationExecutionBundleContentV4;
 
 export type ExperimentFoundationExecutionBundleContainerImage =
   ExperimentFoundationExecutionBundleContent['container_image'];
@@ -200,7 +220,7 @@ export interface ExperimentFoundationExecutionBundleRevisionV2 {
   execution_bundle_revision_id: string;
   execution_bundle_id: string;
   revision_sequence: number;
-  schema_version: 'v1' | 'v2' | 'v3';
+  schema_version: 'v1' | 'v2' | 'v3' | 'v4';
   hash_profile: typeof EXPERIMENT_FOUNDATION_EXECUTION_BUNDLE_HASH_PROFILE_V2;
   content_hash: string;
   revision_content: ExperimentFoundationExecutionBundleContent;
@@ -770,11 +790,100 @@ export const experimentFoundationExecutionBundleContentV3Schema = {
   }],
 } as const;
 
+export const experimentFoundationLocalArtifactPinV1Schema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['relative_path', 'content_digest', 'pin_digest'],
+  properties: {
+    relative_path: {
+      type: 'string',
+      minLength: 1,
+      maxLength: 1024,
+      pattern: '^(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+)*$',
+    },
+    content_digest: hashSchema,
+    pin_digest: hashSchema,
+  },
+} as const;
+
+export const experimentFoundationExecutionBundleContentV4Schema = {
+  type: 'object',
+  additionalProperties: false,
+  required: [
+    'execution_bundle_schema_version',
+    'code_artifact',
+    'inputs',
+    'container_image',
+    'permitted_scope',
+    'entrypoint',
+    'arguments',
+    'dependency_lock_digest',
+    'output_contract',
+  ],
+  properties: {
+    execution_bundle_schema_version: { type: 'string', const: 'v4' },
+    code_artifact: experimentFoundationLocalArtifactPinV1Schema,
+    inputs: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 32,
+      items: {
+        ...experimentFoundationLocalArtifactPinV1Schema,
+        required: [...experimentFoundationLocalArtifactPinV1Schema.required, 'ordinal', 'dataset_revision'],
+        properties: {
+          ...experimentFoundationLocalArtifactPinV1Schema.properties,
+          ordinal: { type: 'integer', minimum: 1, maximum: 32 },
+          dataset_revision: exactDatasetRevisionRefSchema,
+        },
+      },
+    },
+    container_image: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['runtime_kind', 'python_version'],
+      properties: {
+        runtime_kind: { type: 'string', const: 'local_python_venv' },
+        python_version: { type: 'string', pattern: '^3\\.[0-9]+(?:\\.[0-9]+)?$' },
+      },
+    },
+    permitted_scope: { type: 'string', enum: ['local_process_diagnostic', 'local_process_scientific'] },
+    entrypoint: experimentFoundationExecutionBundleContentV1Schema.properties.entrypoint,
+    arguments: experimentFoundationExecutionBundleContentV1Schema.properties.arguments,
+    dependency_lock_digest: hashSchema,
+    output_contract: experimentFoundationExecutionBundleContentV1Schema.properties.output_contract,
+  },
+  allOf: [{
+    if: { properties: { permitted_scope: { const: 'local_process_scientific' } } },
+    then: {
+      properties: {
+        output_contract: {
+          type: 'object',
+          required: ['scientific_result_schema_version', 'scientific_result_schema_hash'],
+        },
+      },
+    },
+    else: {
+      properties: {
+        output_contract: {
+          type: 'object',
+          not: {
+            anyOf: [
+              { type: 'object', required: ['scientific_result_schema_version'] },
+              { type: 'object', required: ['scientific_result_schema_hash'] },
+            ],
+          },
+        },
+      },
+    },
+  }],
+} as const;
+
 export const experimentFoundationExecutionBundleContentSchema = {
   oneOf: [
     experimentFoundationExecutionBundleContentV1Schema,
     experimentFoundationExecutionBundleContentV2Schema,
     experimentFoundationExecutionBundleContentV3Schema,
+    experimentFoundationExecutionBundleContentV4Schema,
   ],
 } as const;
 
@@ -828,7 +937,7 @@ export const experimentFoundationExecutionBundleRevisionV2Schema = {
     execution_bundle_revision_id: nonEmptyString,
     execution_bundle_id: nonEmptyString,
     revision_sequence: positiveInteger,
-    schema_version: { type: 'string', enum: ['v1', 'v2', 'v3'] },
+    schema_version: { type: 'string', enum: ['v1', 'v2', 'v3', 'v4'] },
     hash_profile: {
       type: 'string',
       const: EXPERIMENT_FOUNDATION_EXECUTION_BUNDLE_HASH_PROFILE_V2,

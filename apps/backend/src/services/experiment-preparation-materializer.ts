@@ -46,7 +46,12 @@ export class ExperimentPreparationMaterializer {
     if (readiness.attestation.status !== 'passed') throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Protocol readiness blocked.', { reason_code: 'READINESS_DEPENDENCY_DRIFT', blockers: readiness.attestation.blockers });
     const content = preparationBundle(bindings, intent);
     const bundleKey = `prep-${hashExperimentPreparation(content).slice(7, 47)}`;
-    await this.options.bundles.putDraft({ bundle_key: bundleKey, display_name: intent.template_id === 'hf-ag-news-lora@v1' ? 'HF AG News preparation' : 'HF workflow diagnostic',
+    const displayName = intent.template_id === 'hf-ag-news-lora@v1'
+      ? 'HF AG News preparation'
+      : intent.template_id === 'paper1-clef-tar-order-preservation@v1'
+        ? 'Paper 1 CLEF TAR local preparation'
+        : 'HF workflow diagnostic';
+    await this.options.bundles.putDraft({ bundle_key: bundleKey, display_name: displayName,
       draft_content: content, expected_draft_version: null });
     const bundle = await this.options.bundles.freezeActiveRevision({ bundle_key: bundleKey, expected_draft_version: 1 });
     const bundleRef = { execution_bundle_id: bundle.identity.execution_bundle_id,

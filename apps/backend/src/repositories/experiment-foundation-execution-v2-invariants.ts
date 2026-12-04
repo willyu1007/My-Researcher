@@ -340,14 +340,14 @@ function sameExternalJobRef(
   left: {
     external_job_ref: string | null;
     external_job_ref_hash: string | null;
-    external_job_ref_type?: 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | 'hf_jobs_job' | null;
+    external_job_ref_type?: 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | 'hf_jobs_job' | 'local_process_job' | null;
     external_job_ref_region_hash?: string | null;
     external_job_ref_namespace_hash?: string | null;
   },
   right: {
     external_job_ref: string | null;
     external_job_ref_hash: string | null;
-    external_job_ref_type?: 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | 'hf_jobs_job' | null;
+    external_job_ref_type?: 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | 'hf_jobs_job' | 'local_process_job' | null;
     external_job_ref_region_hash?: string | null;
     external_job_ref_namespace_hash?: string | null;
   },
@@ -397,14 +397,15 @@ function indexUnique<T>(
   return index;
 }
 
-/** HF attempts and their frozen admission requests must have an exact one-to-one binding. */
+/** Authorized provider attempts (HF Jobs or local process) and their frozen admission requests must have an exact one-to-one binding. */
 export function assertReservationRequests(input: import('./experiment-foundation-execution-v2.repository.js').ExperimentFoundationExecutionV2StartInput): void {
   const requests = input.execution_reservations ?? [];
-  const hfAttempts = input.attempts.filter((attempt) => input.payloads.some((payload) => (
-    payload.id === attempt.provider_payload_id && payload.payload_schema === 'HfJobsCreateJobPayload@v1'
+  const authorizedAttempts = input.attempts.filter((attempt) => input.payloads.some((payload) => (
+    payload.id === attempt.provider_payload_id
+    && (payload.payload_schema === 'HfJobsCreateJobPayload@v1' || payload.payload_schema === 'LocalProcessRunPayload@v1')
   )));
-  if (requests.length !== hfAttempts.length || new Set(requests.map((request) => request.execution_attempt_id)).size !== requests.length
-    || hfAttempts.some((attempt) => !requests.some((request) => request.execution_attempt_id === attempt.id))) {
-    throw new ExperimentFoundationExecutionV2ConstraintError('EXECUTION_SCOPE_DRIFT', 'HF attempts require exactly one reservation request each.');
+  if (requests.length !== authorizedAttempts.length || new Set(requests.map((request) => request.execution_attempt_id)).size !== requests.length
+    || authorizedAttempts.some((attempt) => !requests.some((request) => request.execution_attempt_id === attempt.id))) {
+    throw new ExperimentFoundationExecutionV2ConstraintError('EXECUTION_SCOPE_DRIFT', 'Authorized provider attempts require exactly one reservation request each.');
   }
 }

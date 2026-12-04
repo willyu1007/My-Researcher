@@ -58,6 +58,12 @@ import { PrismaExperimentScientificFinalizationReader } from './repositories/pri
 import { PrismaScientificInterpretationInvocationRepository } from './repositories/prisma/prisma-scientific-interpretation-invocation-repository.js';
 import { PaperImplementationScientificHandoffReader } from './services/paper-implementation-scientific-handoff-reader.js';
 import { ExperimentPreparationMaterializer } from './services/experiment-preparation-materializer.js';
+import {
+  composeLocalProcessRealProviderV1,
+  createLocalProcessIdentityResolverV1,
+  type LocalProcessProfileResolverV1,
+} from './services/experiment-foundation-local-process-composition-v1.js';
+import type { LocalProcessTransportV1 } from './services/experiment-foundation-local-process-transport-v1.js';
 import { PrismaExperimentPreparationRepository } from './repositories/prisma/prisma-experiment-preparation-repository.js';
 import { registerExperimentPreparationRoutes } from './routes/experiment-preparation-routes.js';
 import { AppError } from './errors/app-error.js';
@@ -540,6 +546,10 @@ export type BuildAppOptions = {
     HfJobsTransportV1;
   experimentFoundationV2HfJobsIdentityResolver?: () => Promise<{ name: string }>;
   experimentFoundationV2HfJobsPriceSource?: ExperimentFoundationRealProviderIntakeV2ServiceOptions['priceSource'];
+  experimentFoundationV2LocalProcessEnabled?: () => boolean;
+  experimentFoundationV2LocalProcessTransport?: LocalProcessTransportV1;
+  experimentFoundationV2LocalProcessProfileResolver?: LocalProcessProfileResolverV1;
+  experimentFoundationV2LocalProcessIdentityResolver?: () => Promise<{ name: string }>;
   experimentFoundationV2ScientificValidationEnabled?: () => boolean;
   experimentFoundationV2PromotionEnabled?: () => boolean;
   experimentFoundationV2ExplorationSpecEnabled?: () => boolean;
@@ -681,6 +691,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const experimentV2RealProviderControlDrainEnabled =
     options.experimentFoundationV2RealProviderControlDrainEnabled?.()
     ?? isExperimentFoundationV2RealProviderControlDrainEnabled();
+  const experimentV2LocalProcessEnabled =
+    options.experimentFoundationV2LocalProcessEnabled?.()
+    ?? isExperimentFoundationV2LocalProcessEnabled();
   const experimentV2ScientificValidationEnabled =
     options.experimentFoundationV2ScientificValidationEnabled?.()
     ?? isExperimentFoundationV2ScientificValidationEnabled();
@@ -979,6 +992,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       experimentFoundationExecutionAuthorizationV2Repository,
       {
         identityResolver: options.experimentFoundationV2HfJobsIdentityResolver ?? createHfJobsIdentityResolverV1(),
+        localIdentityResolver:
+          options.experimentFoundationV2LocalProcessIdentityResolver ?? createLocalProcessIdentityResolverV1(),
         enabled: () => (
           hasDefaultDurableExperimentV2Composition
           && experimentV2ExecutionAuthorizationEnabled
@@ -1021,19 +1036,34 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     ?? (storeConfig.experimentFoundationStrategy === 'prisma'
       ? experimentFoundationAssetAuthoringV2BundleService
       : undefined);
-  const hfJobs = composeHfJobsRealProviderV1({
-    intakeEnabled: experimentV2RealProviderIntakeEnabled,
-    drainEnabled: experimentV2RealProviderControlDrainEnabled,
-    transport: options.experimentFoundationV2HfJobsTransport,
-    profileResolver: options.experimentFoundationV2RealProviderProfileResolver,
-    priceSource: options.experimentFoundationV2HfJobsPriceSource,
+  const localProcess = composeLocalProcessRealProviderV1({
+    enabled:
+      experimentV2LocalProcessEnabled
+      && (experimentV2RealProviderIntakeEnabled || experimentV2RealProviderControlDrainEnabled),
+    workspaceRoot: options.repoRoot,
+    transport: options.experimentFoundationV2LocalProcessTransport,
+    profileResolver: options.experimentFoundationV2LocalProcessProfileResolver,
   });
+  const shouldComposeHfJobs =
+    !localProcess
+    || Boolean(options.experimentFoundationV2HfJobsTransport)
+    || Boolean(options.experimentFoundationV2RealProviderProfileResolver)
+    || Boolean(process.env.EXPERIMENT_FOUNDATION_V2_HF_JOBS_OUTPUT_REPO?.trim());
+  const hfJobs = shouldComposeHfJobs
+    ? composeHfJobsRealProviderV1({
+      intakeEnabled: experimentV2RealProviderIntakeEnabled,
+      drainEnabled: experimentV2RealProviderControlDrainEnabled,
+      transport: options.experimentFoundationV2HfJobsTransport,
+      profileResolver: options.experimentFoundationV2RealProviderProfileResolver,
+      priceSource: options.experimentFoundationV2HfJobsPriceSource,
+    })
+    : {};
   if ((experimentV2RealProviderIntakeEnabled || experimentV2RealProviderControlDrainEnabled)
-    && (!experimentFoundationV2ExecutionBundleResolver || !hfJobs.profileResolver)) {
-    throw new Error('HF Jobs real-provider intake/drain requires exact ExecutionBundle and HF profile resolvers.');
+    && (!experimentFoundationV2ExecutionBundleResolver || (!hfJobs.profileResolver && !localProcess?.profileResolver))) {
+    throw new Error('Real-provider intake/drain requires exact ExecutionBundle and provider profile resolvers.');
   }
-  if (experimentV2RealProviderControlDrainEnabled && !hfJobs.transport) {
-    throw new Error('HF Jobs real-provider drain requires an HF transport.');
+  if (experimentV2RealProviderControlDrainEnabled && !hfJobs.transport && !localProcess?.transport) {
+    throw new Error('Real-provider drain requires an HF Jobs or local-process transport.');
   }
   const experimentFoundationExecutionV2Service =
     new ExperimentFoundationExecutionV2Service({
@@ -1061,12 +1091,17 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     }),
   );
   const canStartPreparationSource: NonNullable<ConstructorParameters<typeof ExperimentFoundationRealProviderIntakeV2Service>[0]['canStartSource']> = async (input) => {
-    if (await hasHostedConfirmatoryPlan(input.implementation_project_id, input.validation_cycle_id)) return false;
     const bundle = await paperImplementationExperimentSpineV2Repository.findRevisionBundle(input.branch_id, input.work_order_revision_id);
     const snapshot = bundle?.revision.work_order_revision;
     const binding = snapshot?.work_order_schema_version === 'v2' ? snapshot.preparation_binding : undefined;
     const preparation = experimentPreparationService;
     if (!experimentContinuityEnabled || !preparation) return false;
+    let isLocalProcessTemplate = false;
+    if (binding?.preparation_id) {
+      const receipt = await preparation.get(input.implementation_project_id, input.validation_cycle_id, binding.preparation_id).catch(() => null);
+      isLocalProcessTemplate = receipt?.preview.intent.template_id === 'paper1-clef-tar-order-preservation@v1';
+    }
+    if (!isLocalProcessTemplate && await hasHostedConfirmatoryPlan(input.implementation_project_id, input.validation_cycle_id)) return false;
     return verifyHostedPreparationSource(
       { branchId: input.branch_id, revisionId: input.work_order_revision_id, binding },
       (id) => preparation.get(input.implementation_project_id, input.validation_cycle_id, id),
@@ -1096,11 +1131,19 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       authorizationRepository: experimentFoundationExecutionAuthorizationV2Repository,
       priceSource: hfJobs.priceSource ?? unavailableRealProviderDependency,
       profileResolver: hfJobs.profileResolver ?? unavailableRealProviderDependency,
+      ...(localProcess ? {
+        localProcess: {
+          enabled: () => experimentV2LocalProcessEnabled,
+          profileResolver: localProcess.profileResolver,
+          priceSource: localProcess.priceSource,
+          payloadService: localProcess.payloadService,
+        },
+      } : {}),
       intakeEnabled: () => (
         hasDefaultDurableExperimentV2Composition
         && experimentV2RealProviderIntakeEnabled
       ),
-      // Cancel is useful only where the drain worker can send it to HF.
+      // Cancel is useful only where the drain worker can stop the job.
       controlEnabled: () => (
         hasDefaultDurableExperimentV2Composition
         && experimentV2RealProviderControlDrainEnabled
@@ -1135,8 +1178,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const experimentFoundationRealProviderCommandV2Scheduler =
     hasDefaultDurableExperimentV2Composition
       && experimentFoundationV2ExecutionBundleResolver
-      && hfJobs.profileResolver
-      && hfJobs.transport
+      && ((hfJobs.profileResolver && hfJobs.transport) || localProcess)
       ? new ExperimentFoundationProviderCommandV2Scheduler(
         new ExperimentFoundationRealProviderCommandV2Worker({
           repository: experimentFoundationExecutionV2Repository,
@@ -1144,9 +1186,19 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           authorizationRepository: experimentFoundationExecutionAuthorizationV2Repository,
           executionBundleResolver: experimentFoundationV2ExecutionBundleResolver,
           profileResolver: hfJobs.profileResolver,
+          ...(localProcess ? {
+            localProcess: {
+              transport: localProcess.transport,
+              profileResolver: localProcess.profileResolver,
+              payloadService: localProcess.payloadService,
+            },
+          } : {}),
           controlDrainEnabled: () => experimentV2RealProviderControlDrainEnabled,
-          canCollectResult: async (attempt) => !await hasHostedConfirmatoryPlan(
-            attempt.implementation_project_id, attempt.validation_cycle_id,
+          canCollectResult: async (attempt) => (
+            attempt.external_job_ref_type === 'local_process_job'
+            || !await hasHostedConfirmatoryPlan(
+              attempt.implementation_project_id, attempt.validation_cycle_id,
+            )
           ),
           canSubmitSource: async (attempt) => canStartPreparationSource({ implementation_project_id: attempt.implementation_project_id,
             validation_cycle_id: attempt.validation_cycle_id, branch_id: attempt.external_pi_branch_id,
@@ -4659,6 +4711,12 @@ function isExperimentFoundationV2RealProviderControlDrainEnabled(): boolean {
   );
 }
 
+function isExperimentFoundationV2LocalProcessEnabled(): boolean {
+  return parseExperimentV2BooleanEnvironmentVariable(
+    'EXPERIMENT_FOUNDATION_V2_LOCAL_PROCESS_ENABLED',
+  );
+}
+
 function isExperimentFoundationV2ScientificValidationEnabled(): boolean {
   return parseExperimentV2BooleanEnvironmentVariable(
     'EXPERIMENT_FOUNDATION_V2_SCIENTIFIC_VALIDATION_ENABLED',
@@ -4713,6 +4771,7 @@ type ExperimentV2BooleanEnvironmentVariable =
   | 'EXPERIMENT_FOUNDATION_V2_WORKFLOW_SIMULATION_ENABLED'
   | 'EXPERIMENT_FOUNDATION_V2_REAL_PROVIDER_INTAKE_ENABLED'
   | 'EXPERIMENT_FOUNDATION_V2_REAL_PROVIDER_CONTROL_DRAIN_ENABLED'
+  | 'EXPERIMENT_FOUNDATION_V2_LOCAL_PROCESS_ENABLED'
   | 'EXPERIMENT_FOUNDATION_V2_SCIENTIFIC_VALIDATION_ENABLED'
   | 'EXPERIMENT_FOUNDATION_V2_PROMOTION_ENABLED'
   | 'EXPERIMENT_FOUNDATION_V2_EXPLORATION_SPEC_ENABLED'

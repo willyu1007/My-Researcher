@@ -23,8 +23,8 @@ export interface ScientificWritingDelivery {
   sources: Array<{ result: ExperimentFoundationSourceBoundResultCellV2; manifest: ScientificSourceManifestV1;
     provider_result_locator: string }>;
   comparison: ScientificComparisonFactV1;
-  rows: Array<{ row_key: 'base-zero-shot' | 'lora-r8' | 'difference'; value: number; unit: 'ppm';
-    display_value: string; display_unit: 'percent' | 'percentage_points'; observation_refs: ScientificObservationRefV1[] }>;
+  rows: Array<{ row_key: string; value: number; unit: string;
+    display_value: string; display_unit: 'percent' | 'percentage_points' | 'raw'; observation_refs: ScientificObservationRefV1[] }>;
   generator: { version: string; profile_hash: string; selection_rule: string; conversion_rule: string; decimal_places: number };
   content_hash: string;
 }
@@ -42,14 +42,14 @@ export const scientificWritingDeliverySchema = {
     invocation: { type: 'object', additionalProperties: false,
       required: ['receipt_id', 'input_hash', 'watermark_hash', 'model_option_id', 'proposal_id', 'proposal_hash'],
       properties: { receipt_id: text, input_hash: { type: 'string', pattern: '^(sha256:)?[a-f0-9]{64}$' }, watermark_hash: hash, model_option_id: text, proposal_id: text, proposal_hash: text } },
-    sources: { type: 'array', minItems: 2, maxItems: 2, items: { type: 'object', additionalProperties: false,
+    sources: { type: 'array', minItems: 2, maxItems: 32, items: { type: 'object', additionalProperties: false,
       required: ['result', 'manifest', 'provider_result_locator'], properties: {
         result: experimentFoundationSourceBoundResultCellV2Schema, manifest: scientificSourceManifestV1Schema, provider_result_locator: text } } },
     comparison: scientificComparisonFactV1Schema,
-    rows: { type: 'array', minItems: 3, maxItems: 3, items: { type: 'object', additionalProperties: false,
+    rows: { type: 'array', minItems: 3, maxItems: 64, items: { type: 'object', additionalProperties: false,
       required: ['row_key', 'value', 'unit', 'display_value', 'display_unit', 'observation_refs'], properties: {
-        row_key: { enum: ['base-zero-shot', 'lora-r8', 'difference'] }, value: { type: 'integer' }, unit: { const: 'ppm' },
-        display_value: text, display_unit: { enum: ['percent', 'percentage_points'] },
+        row_key: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,79}$' }, value: { type: 'number' }, unit: text,
+        display_value: text, display_unit: { enum: ['percent', 'percentage_points', 'raw'] },
         observation_refs: { type: 'array', minItems: 1, maxItems: 2, items: scientificObservationRefV1Schema } } } },
     generator: { type: 'object', additionalProperties: false,
       required: ['version', 'profile_hash', 'selection_rule', 'conversion_rule', 'decimal_places'], properties: {

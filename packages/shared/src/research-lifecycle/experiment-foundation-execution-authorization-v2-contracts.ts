@@ -1,6 +1,8 @@
+export type ExperimentFoundationExecutionAuthorizationProviderV2 = 'hf_jobs' | 'local_process';
+
 export interface ExperimentFoundationExecutionAuthorizationV2 {
   authorization_id: string;
-  provider: 'hf_jobs';
+  provider: ExperimentFoundationExecutionAuthorizationProviderV2;
   provider_namespace: string;
   implementation_project_id: string;
   spend_ceiling_micro_usd: number;
@@ -16,6 +18,7 @@ export interface ExperimentFoundationExecutionAuthorizationV2 {
 
 export interface ExperimentFoundationExecutionAuthorizationV2IssueRequest {
   business_idempotency_key: string;
+  provider?: ExperimentFoundationExecutionAuthorizationProviderV2;
   implementation_project_id: string;
   provider_namespace: string;
   spend_ceiling_micro_usd: number;
@@ -72,20 +75,32 @@ const positiveSafeInteger = { type: 'integer', minimum: 1, maximum: Number.MAX_S
 const nonNegativeSafeInteger = { ...positiveSafeInteger, minimum: 0 } as const;
 const flavor = { type: 'string', pattern: '^[a-z0-9][a-z0-9-]{0,63}$' } as const;
 const reason = { type: 'string', minLength: 1, maxLength: 500 } as const;
+const providerSchema = { type: 'string', enum: ['hf_jobs', 'local_process'] } as const;
 const envelopeProperties = {
   implementation_project_id: nonEmptyString,
   provider_namespace: { type: 'string', pattern: '^[A-Za-z0-9][A-Za-z0-9._-]{0,95}$' },
-  spend_ceiling_micro_usd: { type: 'integer', minimum: 1, maximum: 1_000_000_000_000 },
+  spend_ceiling_micro_usd: { type: 'integer', minimum: 0, maximum: 1_000_000_000_000 },
   allowed_flavors: { type: 'array', minItems: 1, maxItems: 16, uniqueItems: true, items: flavor },
   max_concurrency: { type: 'integer', minimum: 1, maximum: 16 },
   max_timeout_seconds: { type: 'integer', minimum: 60, maximum: 604_800 },
   expires_at: timestamp,
 } as const;
 
+const hfSpendFloorGuard = {
+  if: { properties: { provider: { const: 'local_process' } }, required: ['provider'] },
+  then: { properties: { spend_ceiling_micro_usd: { type: 'integer', minimum: 0, maximum: 1_000_000_000_000 } } },
+  else: { properties: { spend_ceiling_micro_usd: { type: 'integer', minimum: 1, maximum: 1_000_000_000_000 } } },
+} as const;
+
 export const experimentFoundationExecutionAuthorizationV2IssueRequestSchema = {
   type: 'object', additionalProperties: false,
   required: ['business_idempotency_key', ...Object.keys(envelopeProperties)],
-  properties: { business_idempotency_key: nonEmptyString, ...envelopeProperties },
+  properties: {
+    business_idempotency_key: nonEmptyString,
+    provider: providerSchema,
+    ...envelopeProperties,
+  },
+  allOf: [hfSpendFloorGuard],
 } as const;
 
 export const experimentFoundationExecutionAuthorizationV2RevokeRequestSchema = {
@@ -99,12 +114,13 @@ export const experimentFoundationExecutionAuthorizationV2Schema = {
   required: ['authorization_id', 'provider', ...Object.keys(envelopeProperties),
     'issued_at', 'revoked_at', 'revocation_reason', 'state_version'],
   properties: {
-    authorization_id: nonEmptyString, provider: { type: 'string', const: 'hf_jobs' },
+    authorization_id: nonEmptyString, provider: providerSchema,
     ...envelopeProperties, issued_at: timestamp,
     revoked_at: { anyOf: [timestamp, { type: 'null' }] },
     revocation_reason: { anyOf: [reason, { type: 'null' }] },
     state_version: { type: 'integer', minimum: 1, maximum: 2_147_483_647 },
   },
+  allOf: [hfSpendFloorGuard],
 } as const;
 
 // The repository enforces settled_micro_usd <= reserved_micro_usd; standard JSON Schema
@@ -117,8 +133,8 @@ export const experimentFoundationExecutionReservationV2Schema = {
   properties: {
     reservation_id: nonEmptyString, authorization_id: nonEmptyString,
     execution_attempt_id: nonEmptyString, flavor,
-    unit_cost_micro_usd_per_minute: positiveSafeInteger, timeout_seconds: positiveSafeInteger,
-    reserved_micro_usd: positiveSafeInteger, state: { type: 'string', enum: ['reserved', 'settled'] },
+    unit_cost_micro_usd_per_minute: nonNegativeSafeInteger, timeout_seconds: positiveSafeInteger,
+    reserved_micro_usd: nonNegativeSafeInteger, state: { type: 'string', enum: ['reserved', 'settled'] },
     settled_micro_usd: { anyOf: [nonNegativeSafeInteger, { type: 'null' }] },
     created_at: timestamp, settled_at: { anyOf: [timestamp, { type: 'null' }] },
   },

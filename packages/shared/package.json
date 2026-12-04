@@ -85,6 +85,7 @@
     "./research-lifecycle/paper-implementation-runtime-telemetry-contracts": "./src/research-lifecycle/paper-implementation-runtime-telemetry-contracts.ts",
     "./research-lifecycle/experiment-foundation-execution-authorization-v2-contracts": "./src/research-lifecycle/experiment-foundation-execution-authorization-v2-contracts.ts",
     "./research-lifecycle/experiment-foundation-hf-jobs-provider-v1-contracts": "./src/research-lifecycle/experiment-foundation-hf-jobs-provider-v1-contracts.ts",
+    "./research-lifecycle/experiment-foundation-local-process-provider-v1-contracts": "./src/research-lifecycle/experiment-foundation-local-process-provider-v1-contracts.ts",
     "./research-lifecycle/paper-implementation-experiment-preparation-contracts": "./src/research-lifecycle/paper-implementation-experiment-preparation-contracts.ts",
     "./research-lifecycle/paper-implementation-writing-delivery-contracts": "./src/research-lifecycle/paper-implementation-writing-delivery-contracts.ts",
     "./research-lifecycle/paper-workspace-contracts": "./src/research-lifecycle/paper-workspace-contracts.ts",

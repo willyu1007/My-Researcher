@@ -2,6 +2,13 @@ import { admitAndReserveExecutionAuthorizationV2, settleExecutionAttemptReservat
 import { HF_JOBS_PAYLOAD_SCHEMA_V1, HF_JOBS_ADAPTER_IDENTITY_V1, HF_JOBS_PROFILE_SCHEMA_V1,
   hfJobsRedactedManifestV1Schema, type HfJobsRedactedManifestV1,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-hf-jobs-provider-v1-contracts';
+import {
+  LOCAL_PROCESS_ADAPTER_IDENTITY_V1,
+  LOCAL_PROCESS_PAYLOAD_SCHEMA_V1,
+  LOCAL_PROCESS_PROFILE_SCHEMA_V1,
+  localProcessRedactedManifestV1Schema,
+  type LocalProcessRedactedManifestV1,
+} from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-local-process-provider-v1-contracts';
 import { isDeepStrictEqual } from 'node:util';
 
 import { Ajv, type ValidateFunction } from 'ajv';
@@ -141,6 +148,9 @@ type ExperimentFoundationAliyunRealProviderRedactedManifest =
   | ExperimentFoundationAliyunRealProviderRedactedManifestV1
   | ExperimentFoundationAliyunRealProviderRedactedManifestV2;
 const hfManifestValidator = storedExecutionSnapshotAjv.compile<HfJobsRedactedManifestV1>(hfJobsRedactedManifestV1Schema);
+const localProcessManifestValidator = storedExecutionSnapshotAjv.compile<LocalProcessRedactedManifestV1>(
+  localProcessRedactedManifestV1Schema,
+);
 const realProviderPayloadManifestValidator: ValidateFunction<
   ExperimentFoundationAliyunRealProviderRedactedManifest
 > = storedExecutionSnapshotAjv.compile<
@@ -1870,7 +1880,8 @@ function isExactProviderTuple(
       && attempt.provenance === 'non_production_fake_provider'
     : ((payload.payload_schema === 'AliyunPaiDlcCreateJobPayload@v1'
       && payload.adapter_identity === 'aliyun_pai_dlc_official_sdk@v1')
-      || (payload.payload_schema === 'HfJobsCreateJobPayload@v1' && payload.adapter_identity === 'hf_jobs_http@v1'))
+      || (payload.payload_schema === 'HfJobsCreateJobPayload@v1' && payload.adapter_identity === 'hf_jobs_http@v1')
+      || (payload.payload_schema === 'LocalProcessRunPayload@v1' && payload.adapter_identity === 'local_process_runner@v1'))
       && payload.provenance === 'real_provider'
       && attempt.provenance === 'real_provider';
 }
@@ -2163,10 +2174,14 @@ function providerPayloadManifestForWrite(
   const versionAllowed = record.execution_mode === 'simulation'
     ? manifestSchemaVersion === STORED_SCHEMA_VERSION_V1
     : manifestSchemaVersion === STORED_SCHEMA_VERSION_V1 || manifestSchemaVersion === 'v2';
-  // Version alone is ambiguous (HF manifests are also v1), so new writes validate the tuple's schema.
+  // Version alone is ambiguous (HF and local manifests are also v1), so new writes validate the tuple's schema.
   const tupleManifestValid = record.execution_mode === 'simulation'
     ? providerPayloadManifestValidator(value)
-    : record.payload_schema !== HF_JOBS_PAYLOAD_SCHEMA_V1 || hfManifestValidator(value);
+    : record.payload_schema === HF_JOBS_PAYLOAD_SCHEMA_V1
+      ? hfManifestValidator(value)
+      : record.payload_schema === LOCAL_PROCESS_PAYLOAD_SCHEMA_V1
+        ? localProcessManifestValidator(value)
+        : true;
   if (
     value === null
     || typeof value !== 'object'
@@ -2398,6 +2413,7 @@ function outputCreateData(record: ExperimentFoundationProvisionalOutputV2Record)
 
 function mapPayload(row: PayloadRow): ExperimentFoundationProviderPayloadV2Record {
   if (row.payloadSchemaVersion === HF_JOBS_PAYLOAD_SCHEMA_V1) return mapHfJobsPayload(row);
+  if (row.payloadSchemaVersion === LOCAL_PROCESS_PAYLOAD_SCHEMA_V1) return mapLocalProcessPayload(row);
   if (row.executionMode === 'real_provider') return mapRealProviderPayload(row);
   const redactedManifest = decodeStoredExecutionSnapshot(
     providerPayloadManifestValidator,
@@ -2500,6 +2516,30 @@ function mapHfJobsPayload(row: PayloadRow): ExperimentFoundationProviderPayloadV
     payload_hash: row.payloadHash, payload_byte_size: row.payloadByteSize, created_at: row.createdAt.toISOString(),
   };
   assertStoredExecutionValue(providerPayloadValidator, wire, 'HF ProviderPayload', 'PROVIDER_PAYLOAD_CONFLICT');
+  const { provider_payload_id, ...record } = wire;
+  return { id: provider_payload_id, ...record };
+}
+
+function mapLocalProcessPayload(row: PayloadRow): ExperimentFoundationProviderPayloadV2Record {
+  const manifest = row.redactedManifestJson;
+  if (!localProcessManifestValidator(manifest) || row.adapterIdentity !== LOCAL_PROCESS_ADAPTER_IDENTITY_V1
+    || row.executionMode !== 'real_provider' || row.provenance !== 'real_provider'
+    || row.providerProfileVersion !== LOCAL_PROCESS_PROFILE_SCHEMA_V1 || row.redactedManifestVersion !== 'v1'
+    || !isDeepStrictEqual(manifest.source_binding, {
+      ...manifest.source_binding, run_id: row.runId, run_manifest_hash: row.runManifestHash,
+      run_cell_id: row.runCellId, cell_key: row.cellKey,
+      training_task_spec_id: row.trainingTaskSpecId, training_task_spec_hash: row.trainingTaskSpecHash,
+    })) throw constraint('PROVIDER_PAYLOAD_CONFLICT', 'Local-process ProviderPayload identity or source binding drifted.');
+  const wire = {
+    provider_payload_id: row.id, materialization_key: row.materializationKey,
+    run_id: row.runId, run_manifest_hash: row.runManifestHash, run_cell_id: row.runCellId, cell_key: row.cellKey,
+    training_task_spec_id: row.trainingTaskSpecId, training_task_spec_hash: row.trainingTaskSpecHash,
+    payload_schema: LOCAL_PROCESS_PAYLOAD_SCHEMA_V1, adapter_identity: LOCAL_PROCESS_ADAPTER_IDENTITY_V1,
+    execution_mode: 'real_provider' as const, provenance: 'real_provider' as const,
+    provider_profile_version: LOCAL_PROCESS_PROFILE_SCHEMA_V1, redacted_manifest: manifest,
+    payload_hash: row.payloadHash, payload_byte_size: row.payloadByteSize, created_at: row.createdAt.toISOString(),
+  };
+  assertStoredExecutionValue(providerPayloadValidator, wire, 'Local-process ProviderPayload', 'PROVIDER_PAYLOAD_CONFLICT');
   const { provider_payload_id, ...record } = wire;
   return { id: provider_payload_id, ...record };
 }
@@ -2719,7 +2759,7 @@ function mapAttempt(row: AttemptRow): ExperimentFoundationExecutionAttemptV2Reco
     external_job_ref_hash: row.externalJobRefHash,
     external_job_ref_type: externalJob?.type ?? null,
     external_job_ref_region_hash: externalJob?.regionHash ?? null,
-    ...(externalJob?.type === 'hf_jobs_job' ? { external_job_ref_namespace_hash: externalJob.namespaceHash } : {}),
+    ...(isNamespacedExternalJobRefType(externalJob?.type) ? { external_job_ref_namespace_hash: externalJob.namespaceHash } : {}),
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
     terminal_at: row.terminalAt?.toISOString() ?? null,
@@ -2804,7 +2844,7 @@ function mapEvent(row: EventRow): ExperimentFoundationExecutionAttemptEventV2Rec
     external_job_ref_hash: row.externalJobRefHash,
     external_job_ref_type: externalJob?.type ?? null,
     external_job_ref_region_hash: externalJob?.regionHash ?? null,
-    ...(externalJob?.type === 'hf_jobs_job' ? { external_job_ref_namespace_hash: externalJob.namespaceHash } : {}),
+    ...(isNamespacedExternalJobRefType(externalJob?.type) ? { external_job_ref_namespace_hash: externalJob.namespaceHash } : {}),
     event_snapshot: snapshot,
     event_hash: row.eventHash,
     occurred_at: row.occurredAt.toISOString(),
@@ -2895,7 +2935,7 @@ function mapCommand(
     external_job_ref_hash: row.externalJobRefHash,
     external_job_ref_type: externalJob?.type ?? null,
     external_job_ref_region_hash: externalJob?.regionHash ?? null,
-    ...(externalJob?.type === 'hf_jobs_job' ? { external_job_ref_namespace_hash: externalJob.namespaceHash } : {}),
+    ...(isNamespacedExternalJobRefType(externalJob?.type) ? { external_job_ref_namespace_hash: externalJob.namespaceHash } : {}),
     state: commandState,
     lease_version: row.leaseVersion,
     lease_owner: row.leaseOwner,
@@ -2943,7 +2983,7 @@ function mapCollection(row: CollectionRow): ExperimentFoundationCollectionAttemp
     external_job_ref_hash: row.externalJobRefHash,
     external_job_ref_type: externalJob.type,
     external_job_ref_region_hash: externalJob.regionHash,
-    ...(externalJob.type === 'hf_jobs_job' ? { external_job_ref_namespace_hash: externalJob.namespaceHash } : {}),
+    ...(isNamespacedExternalJobRefType(externalJob.type) ? { external_job_ref_namespace_hash: externalJob.namespaceHash } : {}),
     business_idempotency_key: row.businessIdempotencyKey,
     request_hash: row.collectionRequestHash,
     collection_state: collectionState,
@@ -3296,11 +3336,18 @@ function assertProviderCommandStateShape(
   }
 }
 
-type ExternalJobRefType = 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | 'hf_jobs_job';
+type ExternalJobRefType = 'fake_aliyun_pai_dlc_job' | 'aliyun_pai_dlc_job' | 'hf_jobs_job' | 'local_process_job';
 type ExternalJobRefWire =
   | { ref_type: 'fake_aliyun_pai_dlc_job'; ref_id: string }
   | { ref_type: 'aliyun_pai_dlc_job'; job_id: string; region_id_hash: string }
-  | { ref_type: 'hf_jobs_job'; job_id: string; namespace_hash: string };
+  | { ref_type: 'hf_jobs_job'; job_id: string; namespace_hash: string }
+  | { ref_type: 'local_process_job'; job_id: string; namespace_hash: string };
+
+function isNamespacedExternalJobRefType(
+  type: ExternalJobRefType | null | undefined,
+): type is 'hf_jobs_job' | 'local_process_job' {
+  return type === 'hf_jobs_job' || type === 'local_process_job';
+}
 interface DecodedExternalJobRef {
   id: string;
   type: ExternalJobRefType;
@@ -3368,13 +3415,13 @@ function readExactExternalJobRef(
     regionHash = value.region_id_hash;
   } else if (
     isDeepStrictEqual(Object.keys(value).sort(), ['job_id', 'namespace_hash', 'ref_type'])
-    && value.ref_type === 'hf_jobs_job'
+    && (value.ref_type === 'hf_jobs_job' || value.ref_type === 'local_process_job')
     && typeof value.job_id === 'string' && /^[A-Za-z0-9_-]{1,256}$/u.test(value.job_id)
     && typeof value.namespace_hash === 'string' && /^sha256:[a-f0-9]{64}$/u.test(value.namespace_hash)
   ) {
-    wire = { ref_type: 'hf_jobs_job', job_id: value.job_id, namespace_hash: value.namespace_hash };
+    wire = { ref_type: value.ref_type, job_id: value.job_id, namespace_hash: value.namespace_hash };
     id = value.job_id;
-    type = 'hf_jobs_job';
+    type = value.ref_type;
     regionHash = null;
     namespaceHash = value.namespace_hash;
   } else {
@@ -3403,9 +3450,9 @@ function externalRefRequiredJson(
   regionHash: string | null,
   namespaceHash: string | null,
 ): Prisma.InputJsonValue {
-  if (type === 'hf_jobs_job') {
+  if (isNamespacedExternalJobRefType(type)) {
     if (regionHash !== null || !namespaceHash || !/^sha256:[a-f0-9]{64}$/u.test(namespaceHash)) {
-      throw constraint('PROVIDER_RESPONSE_INVALID', 'HF external job ref requires an exact namespace hash.');
+      throw constraint('PROVIDER_RESPONSE_INVALID', 'Namespaced external job ref requires an exact namespace hash.');
     }
     return { ref_type: type, job_id: ref, namespace_hash: namespaceHash };
   }
@@ -3430,8 +3477,8 @@ function wireExternalRef(record: {
 }): ExternalJobRefWire | null {
   if (record.external_job_ref === null) return null;
   const type = record.external_job_ref_type ?? 'fake_aliyun_pai_dlc_job';
-  if (type === 'hf_jobs_job') {
-    if (!record.external_job_ref_namespace_hash) throw constraint('PROVIDER_RESPONSE_INVALID', 'HF external ref lost its namespace hash.');
+  if (isNamespacedExternalJobRefType(type)) {
+    if (!record.external_job_ref_namespace_hash) throw constraint('PROVIDER_RESPONSE_INVALID', 'Namespaced external ref lost its namespace hash.');
     return { ref_type: type, job_id: record.external_job_ref, namespace_hash: record.external_job_ref_namespace_hash };
   }
   if (type === 'fake_aliyun_pai_dlc_job') {

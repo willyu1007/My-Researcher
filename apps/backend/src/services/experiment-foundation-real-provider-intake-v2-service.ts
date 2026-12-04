@@ -11,9 +11,20 @@ import { createN7QueueReceiptSnapshot, readN7QueueReceiptSnapshot, readN7QueueNa
 import { stableStringify } from './literature-content-processing-utils.js';
 import { consumeHumanConfirmation } from './paper-implementation-governance-gate-refs.js';
 import { ExperimentFoundationHfJobsErrorV1 } from './experiment-foundation-hf-jobs-error-v1.js';
+import {
+  ExperimentFoundationLocalProcessErrorV1,
+  ExperimentFoundationLocalProcessPayloadV1Service,
+} from './experiment-foundation-local-process-payload-v1-service.js';
+import type {
+  LocalProcessPriceSourceV1,
+  LocalProcessProfileResolverV1,
+} from './experiment-foundation-local-process-composition-v1.js';
 import { ExperimentFoundationExecutionBundleV2ConstraintError } from '../repositories/experiment-foundation-execution-bundle-v2.repository.js';
 import { evaluateExecutionAuthorizationAdmissionV2 } from './experiment-foundation-execution-authorization-v2-admission.js';
 import type { HfJobsRealProviderProfileV1, HfJobsProviderPayloadV1 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-hf-jobs-provider-v1-contracts';
+import type {
+  LocalProcessProviderPayloadV1,
+} from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-local-process-provider-v1-contracts';
 import type { ExperimentFoundationExecutionAuthorizationV2 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-execution-authorization-v2-contracts';
 import type { ExperimentFoundationExecutionAuthorizationV2Repository, ExecutionAuthorizationConstraintReasonV2 } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
 import { ExperimentFoundationExecutionAuthorizationV2RepositoryConstraintError } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
@@ -83,6 +94,12 @@ export interface ExperimentFoundationRealProviderIntakeV2ServiceOptions {
   /** Gates attempt controls (cancel); default off. Independent of intake so running jobs stay stoppable. */
   controlEnabled?: () => boolean;
   payloadService?: ExperimentFoundationHfJobsPayloadV1Service;
+  localProcess?: {
+    enabled?: () => boolean;
+    profileResolver: LocalProcessProfileResolverV1;
+    priceSource: LocalProcessPriceSourceV1;
+    payloadService?: ExperimentFoundationLocalProcessPayloadV1Service;
+  };
   now?: () => string;
   idGenerator?: (kind: 'payload' | 'attempt' | 'event' | 'command') => string;
 }
@@ -124,6 +141,12 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
   private readonly intakeEnabled: () => boolean;
   private readonly controlEnabled: () => boolean;
   private readonly payloadService: ExperimentFoundationHfJobsPayloadV1Service;
+  private readonly localProcess: {
+    enabled: () => boolean;
+    profileResolver: LocalProcessProfileResolverV1;
+    priceSource: LocalProcessPriceSourceV1;
+    payloadService: ExperimentFoundationLocalProcessPayloadV1Service;
+  } | undefined;
   private readonly now: () => string;
   private readonly idGenerator:
     ExperimentFoundationRealProviderIntakeV2ServiceOptions['idGenerator'];
@@ -142,6 +165,15 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     this.controlEnabled = options.controlEnabled ?? (() => false);
     this.payloadService = options.payloadService
       ?? new ExperimentFoundationHfJobsPayloadV1Service();
+    this.localProcess = options.localProcess
+      ? {
+        enabled: options.localProcess.enabled ?? (() => true),
+        profileResolver: options.localProcess.profileResolver,
+        priceSource: options.localProcess.priceSource,
+        payloadService: options.localProcess.payloadService
+          ?? new ExperimentFoundationLocalProcessPayloadV1Service(),
+      }
+      : undefined;
     this.now = options.now ?? (() => new Date().toISOString());
     this.idGenerator = options.idGenerator;
   }
@@ -187,11 +219,19 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       throw intakeError('EXECUTION_SCOPE_DRIFT', 'Exact Run prerequisite missing.');
     }
     assertExactPrerequisite(prerequisite);
+    const exactBundleRef = prerequisite.cells[0]!.task_spec.execution_bundle;
+    const frozenBundle = await this.executionBundleResolver.resolveActiveReadyExact({
+      execution_bundle_revision_id: exactBundleRef.execution_bundle_revision_id,
+      content_hash: exactBundleRef.content_hash,
+    });
+    const isLocalProcess = frozenBundle.revision.schema_version === 'v4';
+    assertExactPrerequisite(prerequisite, isLocalProcess);
+    const targetProvider = isLocalProcess ? 'local_process' : 'hf_jobs';
     const rawSource = await this.assertSource(prerequisite);
     const source = readN7QueueNativeSource(rawSource);
     const catalogue = createN7DeferredCatalogue(source);
     const authorizations = (await this.authorizationRepository.listByImplementationProject(prerequisite.implementation_project_id))
-      .filter((item) => item.authorization.provider === 'hf_jobs' && item.authorization.revoked_at === null);
+      .filter((item) => item.authorization.provider === targetProvider && item.authorization.revoked_at === null);
     if (authorizations.length !== 1) {
       throw intakeError(
         authorizations.length ? 'EXECUTION_AUTHORIZATION_AMBIGUOUS' : 'EXECUTION_AUTHORIZATION_NOT_FOUND',
@@ -345,16 +385,27 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         return { available: false, reason_code: 'N7_QUEUE_REVIEW_REQUIRED' };
       }
       const ref = prerequisite.cells[0]!.task_spec.execution_bundle;
-      await this.executionBundleResolver.resolveActiveReadyExact({ execution_bundle_revision_id: ref.execution_bundle_revision_id, content_hash: ref.content_hash });
+      const frozenBundle = await this.executionBundleResolver.resolveActiveReadyExact({
+        execution_bundle_revision_id: ref.execution_bundle_revision_id,
+        content_hash: ref.content_hash,
+      });
+      const isLocalProcess = frozenBundle.revision.schema_version === 'v4';
+      assertExactPrerequisite(prerequisite, isLocalProcess);
+      if (isLocalProcess && (!this.localProcess || !this.localProcess.enabled())) {
+        return { available: false, reason_code: 'EF_V2_REAL_PROVIDER_INTAKE_DISABLED' };
+      }
+      const targetProvider = isLocalProcess ? 'local_process' : 'hf_jobs';
       const authorizations = (await this.authorizationRepository.listByImplementationProject(prerequisite.implementation_project_id))
-        .filter((item) => item.authorization.provider === 'hf_jobs' && item.authorization.revoked_at === null);
+        .filter((item) => item.authorization.provider === targetProvider && item.authorization.revoked_at === null);
       if (authorizations.length !== 1) throw intakeError(authorizations.length ? 'EXECUTION_AUTHORIZATION_AMBIGUOUS' : 'EXECUTION_AUTHORIZATION_NOT_FOUND', 'One active authorization required.');
       const { authorization, usage } = authorizations[0]!;
       const projected = { ...usage };
       for (const cell of cells) {
-        const flavor = cell.task_spec.resource_snapshot.execution_flavor ?? 'cpu-basic';
-        if (options.readOnly) return { available: false, reason_code: 'EXECUTION_FLAVOR_PRICE_RECHECK_REQUIRED' };
-        const price = flavor ? await this.priceSource(flavor) : null;
+        const flavor = cell.task_spec.resource_snapshot.execution_flavor ?? (isLocalProcess ? 'local-cpu' : 'cpu-basic');
+        if (!isLocalProcess && options.readOnly) return { available: false, reason_code: 'EXECUTION_FLAVOR_PRICE_RECHECK_REQUIRED' };
+        const price = flavor
+          ? await (isLocalProcess ? this.localProcess!.priceSource(flavor) : this.priceSource(flavor))
+          : null;
         if (!flavor || price == null) throw intakeError('EXECUTION_FLAVOR_PRICE_UNKNOWN', 'Price missing.');
         const result = evaluateExecutionAuthorizationAdmissionV2({ authorization, usage: projected,
           request: { flavor, unit_cost_micro_usd_per_minute: price, timeout_seconds: cell.task_spec.retry_snapshot.timeout_seconds }, now: this.now() });
@@ -399,7 +450,8 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       const mapped = error instanceof ExperimentFoundationRealProviderIntakeV2Error ? error
         : error instanceof ExperimentFoundationExecutionBundleV2ConstraintError
           ? intakeError('EXECUTION_SCOPE_DRIFT', error.message)
-          : error instanceof ExperimentFoundationHfJobsErrorV1 && error.reasonCode === 'REAL_PROVIDER_PAYLOAD_INVALID'
+          : (error instanceof ExperimentFoundationHfJobsErrorV1 || error instanceof ExperimentFoundationLocalProcessErrorV1)
+            && error.reasonCode === 'REAL_PROVIDER_PAYLOAD_INVALID'
             ? intakeError('REAL_PROVIDER_TUPLE_INVALID', error.message) : null;
       if (!mapped) throw error;
       const reason = mapped.reasonCode;
@@ -519,23 +571,32 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         'A closed ValidationCycle cannot start real-provider execution.',
       );
     }
-    const authorizations = (await this.authorizationRepository.listByImplementationProject(
-      prerequisite.implementation_project_id,
-    )).map((item) => item.authorization).filter((authorization) => (
-      authorization.provider === 'hf_jobs' && authorization.revoked_at === null
-    ));
-    if (authorizations.length !== 1) {
-      throw intakeError(authorizations.length === 0
-        ? 'EXECUTION_AUTHORIZATION_NOT_FOUND' : 'EXECUTION_AUTHORIZATION_AMBIGUOUS',
-      'Intake requires exactly one non-revoked HF Jobs execution authorization.');
-    }
-    const authorization = authorizations[0]!;
-    const native = await this.reviewNativeQueue(prerequisite, n7Source, businessIdempotencyKey, deferredReview, authorization);
     const exactBundleRef = prerequisite.cells[0]!.task_spec.execution_bundle;
     const frozenBundle = await this.executionBundleResolver.resolveActiveReadyExact({
       execution_bundle_revision_id: exactBundleRef.execution_bundle_revision_id,
       content_hash: exactBundleRef.content_hash,
     });
+    const isLocalProcess = frozenBundle.revision.schema_version === 'v4';
+    assertExactPrerequisite(prerequisite, isLocalProcess);
+    if (isLocalProcess && (!this.localProcess || !this.localProcess.enabled())) {
+      throw intakeError(
+        'EF_V2_REAL_PROVIDER_INTAKE_DISABLED',
+        'Local-process real-provider intake is disabled.',
+      );
+    }
+    const targetProvider = isLocalProcess ? 'local_process' : 'hf_jobs';
+    const authorizations = (await this.authorizationRepository.listByImplementationProject(
+      prerequisite.implementation_project_id,
+    )).map((item) => item.authorization).filter((authorization) => (
+      authorization.provider === targetProvider && authorization.revoked_at === null
+    ));
+    if (authorizations.length !== 1) {
+      throw intakeError(authorizations.length === 0
+        ? 'EXECUTION_AUTHORIZATION_NOT_FOUND' : 'EXECUTION_AUTHORIZATION_AMBIGUOUS',
+      `Intake requires exactly one non-revoked ${targetProvider} execution authorization.`);
+    }
+    const authorization = authorizations[0]!;
+    const native = await this.reviewNativeQueue(prerequisite, n7Source, businessIdempotencyKey, deferredReview, authorization);
     const requestHash = serverHashExperimentFoundationProviderControlV2Semantic(
       'ExperimentFoundationRealProviderStartRequestV2',
       {
@@ -548,7 +609,9 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         readiness_attestation_id: prerequisite.readiness.readiness_attestation_id,
         readiness_attestation_hash: prerequisite.readiness.readiness_attestation_hash,
         execution_bundle: exactBundleRef,
-        provider_profile_schema: 'HfJobsRealProviderProfile@v1',
+        provider_profile_schema: isLocalProcess
+          ? 'LocalProcessRealProviderProfile@v1'
+          : 'HfJobsRealProviderProfile@v1',
         ...(native ? { n7_deferred_review: native.review, n7_reviewed_hash: native.reviewed_hash } : {}),
       },
     );
@@ -562,14 +625,6 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
 
     const executionReservations = [];
     for (const cell of cells) {
-      const profile = await this.profileResolver({ ...prerequisite, cells: [cell] }, authorization);
-      if (profile.namespace !== authorization.provider_namespace) {
-        throw intakeError('REAL_PROVIDER_TUPLE_INVALID', 'HF profile namespace must match its authorization.');
-      }
-      const price = await this.priceSource(profile.flavor);
-      if (price === null || !Number.isSafeInteger(price) || price <= 0) {
-        throw intakeError('EXECUTION_FLAVOR_PRICE_UNKNOWN', 'HF flavor has no integer per-minute price.');
-      }
       const priorAttempts = existing.filter(
         (attempt) => attempt.run_cell_id === cell.run_cell.run_cell_id,
       );
@@ -583,22 +638,65 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         business_idempotency_key: businessIdempotencyKey,
       });
       const providerIdempotencyKey = `${attemptId}:submit:1`;
-      const materialized = this.payloadService.materialize({
-        run: prerequisite.run,
-        run_cell: cell.run_cell,
-        task_spec: cell.task_spec,
-        execution_bundle_revision: frozenBundle.revision,
-        provider_idempotency_key: providerIdempotencyKey,
-      }, profile);
+
+      let flavor: string;
+      let timeoutSeconds: number;
+      let price: number;
+      let profileSchemaVersion: string;
+      let materializedRecord: Omit<ExperimentFoundationProviderPayloadV2Record, 'id' | 'created_at'>;
+
+      if (isLocalProcess) {
+        const local = this.localProcess!;
+        const profile = await local.profileResolver({ ...prerequisite, cells: [cell] }, authorization);
+        if (profile.namespace !== authorization.provider_namespace) {
+          throw intakeError('REAL_PROVIDER_TUPLE_INVALID', 'Local profile namespace must match its authorization.');
+        }
+        const resolvedPrice = await local.priceSource(profile.flavor);
+        if (resolvedPrice === null || !Number.isSafeInteger(resolvedPrice) || resolvedPrice !== 0) {
+          throw intakeError('EXECUTION_FLAVOR_PRICE_UNKNOWN', 'Local flavor must resolve to zero per-minute price.');
+        }
+        flavor = profile.flavor;
+        timeoutSeconds = profile.timeout_seconds;
+        price = resolvedPrice;
+        profileSchemaVersion = profile.schema_version;
+        materializedRecord = local.payloadService.materialize({
+          run: prerequisite.run,
+          run_cell: cell.run_cell,
+          task_spec: cell.task_spec,
+          execution_bundle_revision: frozenBundle.revision,
+          provider_idempotency_key: providerIdempotencyKey,
+        }, profile).record;
+      } else {
+        const profile = await this.profileResolver({ ...prerequisite, cells: [cell] }, authorization);
+        if (profile.namespace !== authorization.provider_namespace) {
+          throw intakeError('REAL_PROVIDER_TUPLE_INVALID', 'HF profile namespace must match its authorization.');
+        }
+        const resolvedPrice = await this.priceSource(profile.flavor);
+        if (resolvedPrice === null || !Number.isSafeInteger(resolvedPrice) || resolvedPrice <= 0) {
+          throw intakeError('EXECUTION_FLAVOR_PRICE_UNKNOWN', 'HF flavor has no integer per-minute price.');
+        }
+        flavor = profile.flavor;
+        timeoutSeconds = profile.timeout_seconds;
+        price = resolvedPrice;
+        profileSchemaVersion = profile.schema_version;
+        materializedRecord = this.payloadService.materialize({
+          run: prerequisite.run,
+          run_cell: cell.run_cell,
+          task_spec: cell.task_spec,
+          execution_bundle_revision: frozenBundle.revision,
+          provider_idempotency_key: providerIdempotencyKey,
+        }, profile).record;
+      }
+
       const payload: ExperimentFoundationProviderPayloadV2Record = {
         id: this.generateId('payload', {
           run_cell: cell.run_cell,
           training_task_spec_hash: cell.task_spec.task_spec_hash,
           execution_bundle: cell.task_spec.execution_bundle,
-          provider_profile_schema: profile.schema_version,
+          provider_profile_schema: profileSchemaVersion,
           provider_idempotency_key: providerIdempotencyKey,
         }),
-        ...materialized.record,
+        ...materializedRecord,
         created_at: now,
       };
       const attempt: ExperimentFoundationExecutionAttemptV2Record = {
@@ -669,7 +767,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         now,
       });
       executionReservations.push({ authorization_id: authorization.authorization_id, execution_attempt_id: attemptId,
-        flavor: profile.flavor, unit_cost_micro_usd_per_minute: price, timeout_seconds: profile.timeout_seconds, now });
+        flavor, unit_cost_micro_usd_per_minute: price, timeout_seconds: timeoutSeconds, now });
       payloads.push(payload);
       attempts.push(attempt);
       events.push(event);
@@ -852,10 +950,15 @@ function deterministicRealProviderIntakeId(
 
 function assertExactPrerequisite(
   prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite,
+  allowMultiCell = true,
 ): void {
+  const cellCountValid = allowMultiCell
+    ? prerequisite.run.cell_count >= 2
+      && prerequisite.run.cell_count <= 32
+      && prerequisite.cells.length === prerequisite.run.cell_count
+    : prerequisite.run.cell_count === 2 && prerequisite.cells.length === 2;
   if (
-    prerequisite.run.cell_count !== 2
-    || prerequisite.cells.length !== 2
+    !cellCountValid
     || prerequisite.readiness.outcome !== 'passed'
     || prerequisite.latest_branch_head_acknowledgement.inbox_id
       !== prerequisite.head_acknowledgement.inbox_id
@@ -872,7 +975,9 @@ function assertExactPrerequisite(
   ) {
     throw intakeError(
       'REAL_PROVIDER_TUPLE_INVALID',
-      'Real-provider intake requires one exact acknowledged two-cell executable batch.',
+      allowMultiCell
+        ? 'Real-provider intake requires one exact acknowledged executable batch.'
+        : 'Real-provider intake requires one exact acknowledged two-cell executable batch.',
     );
   }
 }
@@ -932,9 +1037,10 @@ function intakeError(
 
 function toRealProviderPayload(
   record: ExperimentFoundationProviderPayloadV2Record,
-): HfJobsProviderPayloadV1 | ExperimentFoundationRealProviderPayloadV2 {
+): HfJobsProviderPayloadV1 | LocalProcessProviderPayloadV1 | ExperimentFoundationRealProviderPayloadV2 {
   if (
     !((record.payload_schema === 'HfJobsCreateJobPayload@v1' && record.adapter_identity === 'hf_jobs_http@v1')
+      || (record.payload_schema === 'LocalProcessRunPayload@v1' && record.adapter_identity === 'local_process_runner@v1')
       || (record.payload_schema === 'AliyunPaiDlcCreateJobPayload@v1' && record.adapter_identity === 'aliyun_pai_dlc_official_sdk@v1'))
     || record.execution_mode !== 'real_provider'
     || record.provenance !== 'real_provider'
@@ -957,12 +1063,28 @@ function toRealProviderPayload(
     payload_byte_size: record.payload_byte_size,
     created_at: record.created_at,
   };
-  // Only replay reaches the historical tuple; new materialization is always HF.
-  return record.payload_schema === 'HfJobsCreateJobPayload@v1'
-    ? { ...wire, payload_schema: record.payload_schema, adapter_identity: 'hf_jobs_http@v1',
-      redacted_manifest: record.redacted_manifest as HfJobsProviderPayloadV1['redacted_manifest'] }
-    : { ...wire, payload_schema: 'AliyunPaiDlcCreateJobPayload@v1', adapter_identity: 'aliyun_pai_dlc_official_sdk@v1',
-      redacted_manifest: record.redacted_manifest as ExperimentFoundationRealProviderPayloadV2['redacted_manifest'] };
+  if (record.payload_schema === 'HfJobsCreateJobPayload@v1') {
+    return {
+      ...wire,
+      payload_schema: record.payload_schema,
+      adapter_identity: 'hf_jobs_http@v1',
+      redacted_manifest: record.redacted_manifest as HfJobsProviderPayloadV1['redacted_manifest'],
+    };
+  }
+  if (record.payload_schema === 'LocalProcessRunPayload@v1') {
+    return {
+      ...wire,
+      payload_schema: record.payload_schema,
+      adapter_identity: 'local_process_runner@v1',
+      redacted_manifest: record.redacted_manifest as LocalProcessProviderPayloadV1['redacted_manifest'],
+    };
+  }
+  return {
+    ...wire,
+    payload_schema: 'AliyunPaiDlcCreateJobPayload@v1',
+    adapter_identity: 'aliyun_pai_dlc_official_sdk@v1',
+    redacted_manifest: record.redacted_manifest as ExperimentFoundationRealProviderPayloadV2['redacted_manifest'],
+  };
 }
 
 function toRealProviderAttempt(
@@ -972,9 +1094,13 @@ function toRealProviderAttempt(
     throw intakeError('REAL_PROVIDER_TUPLE_INVALID', 'Real-provider Attempt response tuple drifted.');
   }
   const externalJobRef = record.external_job_ref === null ? null
-    : record.external_job_ref_type === 'hf_jobs_job' && record.external_job_ref_namespace_hash
-      ? { ref_type: 'hf_jobs_job' as const, job_id: record.external_job_ref,
-        namespace_hash: record.external_job_ref_namespace_hash }
+    : (record.external_job_ref_type === 'hf_jobs_job' || record.external_job_ref_type === 'local_process_job')
+      && record.external_job_ref_namespace_hash
+      ? {
+        ref_type: record.external_job_ref_type,
+        job_id: record.external_job_ref,
+        namespace_hash: record.external_job_ref_namespace_hash,
+      }
       : record.external_job_ref_type === 'aliyun_pai_dlc_job' && record.external_job_ref_region_hash
         ? { ref_type: 'aliyun_pai_dlc_job' as const, job_id: record.external_job_ref,
           region_id_hash: record.external_job_ref_region_hash }

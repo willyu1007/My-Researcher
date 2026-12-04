@@ -339,7 +339,7 @@ export interface PaperWorkspaceActiveGateSummary {
 
 export interface PaperWorkspaceExperimentAuthorizationItem {
   authorization_id: string;
-  provider: 'hf_jobs';
+  provider: 'hf_jobs' | 'local_process';
   provider_namespace: string;
   spend_ceiling_micro_usd: number;
   committed_micro_usd: number;

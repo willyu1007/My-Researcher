@@ -13,6 +13,7 @@ import {
 import {
   serverHashExperimentFoundationExecutionBundleRevisionV2,
   serverHashExperimentFoundationHfRepoPinV1,
+  serverHashExperimentFoundationLocalArtifactPinV1,
   serverHashExperimentV2SemanticContent,
   type ExperimentV2HashProfile,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
@@ -270,7 +271,10 @@ export function assertBundleContent(value: unknown): asserts value is Experiment
       'ExecutionBundle content failed its exact versioned schema.',
     );
   }
-  const parts = value.execution_bundle_schema_version === 'v3' ? value.inputs : value.dataset_mirrors;
+  const parts =
+    value.execution_bundle_schema_version === 'v3' || value.execution_bundle_schema_version === 'v4'
+      ? value.inputs
+      : value.dataset_mirrors;
   const ordinals = parts.map((mirror) => mirror.ordinal);
   const revisionSnapshots = new Map<string, string>();
   const hasRevisionIdentityDrift = parts.some((mirror) => {
@@ -304,6 +308,26 @@ export function assertBundleContent(value: unknown): asserts value is Experiment
     )) {
       throw new ExperimentFoundationExecutionBundleV2ConstraintError(
         'EXECUTION_BUNDLE_INVALID', 'Hub repo pin digest does not match its canonical server hash.',
+      );
+    }
+    return;
+  }
+  if (value.execution_bundle_schema_version === 'v4') {
+    if ([value.code_artifact, ...value.inputs].some(
+      (pin) => pin.pin_digest !== serverHashExperimentFoundationLocalArtifactPinV1(pin),
+    )) {
+      throw new ExperimentFoundationExecutionBundleV2ConstraintError(
+        'EXECUTION_BUNDLE_INVALID', 'Local artifact pin digest does not match its canonical server hash.',
+      );
+    }
+    const usesScientificScope = value.permitted_scope === 'local_process_scientific';
+    const hasScientificBinding =
+      value.output_contract.scientific_result_schema_version !== undefined
+      && value.output_contract.scientific_result_schema_hash !== undefined;
+    if (usesScientificScope !== hasScientificBinding) {
+      throw new ExperimentFoundationExecutionBundleV2ConstraintError(
+        'EXECUTION_BUNDLE_INVALID',
+        'Local execution bundle scope must match the presence of a complete scientific result binding.',
       );
     }
     return;

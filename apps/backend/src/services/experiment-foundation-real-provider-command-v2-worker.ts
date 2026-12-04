@@ -1,4 +1,5 @@
 import type { HfJobsExternalJobRefV1 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-hf-jobs-provider-v1-contracts';
+import type { LocalProcessExternalJobRefV1 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-local-process-provider-v1-contracts';
 import type { ExperimentFoundationExecutionAuthorizationV2 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-execution-authorization-v2-contracts';
 import type { ExperimentFoundationExecutionAuthorizationV2Repository } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
 import { assertExecutionReservationStillAuthorizedV2, ExecutionAuthorizationAdmissionErrorV2 } from './experiment-foundation-execution-authorization-v2-admission.js';
@@ -45,7 +46,20 @@ import type {
 } from './experiment-foundation-real-provider-intake-v2-service.js';
 import {
   ExperimentFoundationHfJobsPayloadV1Service,
+  type MaterializedHfJobsPayloadV1,
 } from './experiment-foundation-hf-jobs-payload-v1-service.js';
+import {
+  ExperimentFoundationLocalProcessErrorV1,
+  ExperimentFoundationLocalProcessPayloadV1Service,
+  type MaterializedLocalProcessPayloadV1,
+} from './experiment-foundation-local-process-payload-v1-service.js';
+import type {
+  LocalProcessCollectSuccessV1,
+  LocalProcessTransportInputV1,
+  LocalProcessTransportOutcomeV1,
+  LocalProcessTransportV1,
+} from './experiment-foundation-local-process-transport-v1.js';
+import type { LocalProcessProfileResolverV1 } from './experiment-foundation-local-process-composition-v1.js';
 import {
   ExperimentFoundationScientificSourcePreparationErrorV1,
   ExperimentFoundationTransientScientificSourceCommitErrorV1,
@@ -56,18 +70,41 @@ import {
   nextExperimentV2Int32Sequence,
 } from './experiment-v2-int32.js';
 
+type RealProviderExternalJobRefV1 = HfJobsExternalJobRefV1 | LocalProcessExternalJobRefV1;
+type RealProviderTransportOutcomeV1 = HfJobsTransportOutcomeV1 | LocalProcessTransportOutcomeV1;
+type RealProviderCollectSuccessV1 = HfJobsCollectSuccessV1 | LocalProcessCollectSuccessV1;
+
+type ResolvedRealProviderExactV1 =
+  | {
+    provider: 'hf_jobs';
+    prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite;
+    cell: ExperimentFoundationRealProviderExecutionV2Prerequisite['cells'][number];
+    materialized: MaterializedHfJobsPayloadV1;
+  }
+  | {
+    provider: 'local_process';
+    prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite;
+    cell: ExperimentFoundationRealProviderExecutionV2Prerequisite['cells'][number];
+    materialized: MaterializedLocalProcessPayloadV1;
+  };
+
 interface ExperimentFoundationRealProviderCommandV2WorkerOptions {
   repository: ExperimentFoundationExecutionV2Repository;
-  transport: HfJobsTransportV1;
+  transport?: HfJobsTransportV1;
   executionBundleResolver: ExperimentFoundationRealProviderExecutionBundleResolverV2;
   authorizationRepository: ExperimentFoundationExecutionAuthorizationV2Repository;
-  profileResolver: ExperimentFoundationRealProviderIntakeV2ServiceOptions['profileResolver'];
+  profileResolver?: ExperimentFoundationRealProviderIntakeV2ServiceOptions['profileResolver'];
   controlDrainEnabled: () => boolean;
   canCollectResult?: (attempt: ExperimentFoundationExecutionAttemptV2Record) => Promise<boolean>;
   canSubmitSource?: (attempt: ExperimentFoundationExecutionAttemptV2Record) => Promise<boolean | N7ReceiptSource>;
   /** R11-P1-1: Live single-writer lease & epoch check re-run immediately before billable HF job creation. */
   verifyWriterLeaseBeforeCreate?: () => Promise<void>;
   payloadService?: ExperimentFoundationHfJobsPayloadV1Service;
+  localProcess?: {
+    transport: LocalProcessTransportV1;
+    profileResolver: LocalProcessProfileResolverV1;
+    payloadService?: ExperimentFoundationLocalProcessPayloadV1Service;
+  };
   scientificSourcePreparationService: Pick<
     ExperimentFoundationScientificSourcePreparationServiceV1,
     'prepare'
@@ -92,11 +129,11 @@ interface ExperimentFoundationRealProviderCommandV2WorkerResult {
 
 /**
  * M7 real-provider control-plane drain. It owns no provider credentials or
- * client construction; the injected transport is the sole HTTP boundary.
+ * client construction; the injected transports are the sole execution boundaries.
  */
 export class ExperimentFoundationRealProviderCommandV2Worker {
   private readonly repository: ExperimentFoundationExecutionV2Repository;
-  private readonly transport: HfJobsTransportV1;
+  private readonly transport: HfJobsTransportV1 | undefined;
   private readonly authorizationRepository: ExperimentFoundationExecutionAuthorizationV2Repository;
   private readonly executionBundleResolver: ExperimentFoundationRealProviderExecutionBundleResolverV2;
   private readonly profileResolver: ExperimentFoundationRealProviderCommandV2WorkerOptions['profileResolver'];
@@ -106,6 +143,11 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
   private readonly verifyWriterLeaseBeforeCreate:
     ExperimentFoundationRealProviderCommandV2WorkerOptions['verifyWriterLeaseBeforeCreate'];
   private readonly payloadService: ExperimentFoundationHfJobsPayloadV1Service;
+  private readonly localProcess: {
+    transport: LocalProcessTransportV1;
+    profileResolver: LocalProcessProfileResolverV1;
+    payloadService: ExperimentFoundationLocalProcessPayloadV1Service;
+  } | undefined;
   private readonly scientificSourcePreparationService:
     Pick<ExperimentFoundationScientificSourcePreparationServiceV1, 'prepare'>;
   private readonly leaseOwner: string;
@@ -121,6 +163,9 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
     if (!options.scientificSourcePreparationService) {
       throw new Error('Scientific source preparation is required for real-provider collection.');
     }
+    if (!options.transport && !options.localProcess) {
+      throw new Error('At least one real-provider transport (HF Jobs or local_process) is required.');
+    }
     this.repository = options.repository;
     this.transport = options.transport;
     this.authorizationRepository = options.authorizationRepository;
@@ -132,6 +177,14 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
     this.verifyWriterLeaseBeforeCreate = options.verifyWriterLeaseBeforeCreate;
     this.payloadService = options.payloadService
       ?? new ExperimentFoundationHfJobsPayloadV1Service();
+    this.localProcess = options.localProcess
+      ? {
+        transport: options.localProcess.transport,
+        profileResolver: options.localProcess.profileResolver,
+        payloadService: options.localProcess.payloadService
+          ?? new ExperimentFoundationLocalProcessPayloadV1Service(),
+      }
+      : undefined;
     this.scientificSourcePreparationService = options.scientificSourcePreparationService;
     this.leaseOwner = options.leaseOwner ?? `ef-v2-real-provider-worker-${randomUUID()}`;
     this.leaseMs = Math.max(1_000, options.leaseMs ?? 30_000);
@@ -264,7 +317,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       return 'terminal';
     }
 
-    let exact: Awaited<ReturnType<ExperimentFoundationRealProviderCommandV2Worker['resolveExact']>>;
+    let exact: ResolvedRealProviderExactV1;
     try {
       exact = await this.resolveExact(attempt, admission.authorization);
     } catch (error) {
@@ -272,25 +325,73 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       return 'terminal';
     }
 
-    const transportInput: HfJobsTransportInputV1 = {
-      materialized: exact.materialized,
-      task_spec: exact.cell.task_spec,
-      provider_idempotency_key: attempt.provider_idempotency_key,
-      create_permitted: command.operation === 'submit' && command.attempt_count === 1,
-      external_job_ref: externalRef(attempt),
-      ...(command.operation === 'submit' && this.verifyWriterLeaseBeforeCreate
-        ? { before_create_job: this.verifyWriterLeaseBeforeCreate }
-        : {}),
-    };
+    const createPermitted = command.operation === 'submit' && command.attempt_count === 1;
+    const beforeCreate = command.operation === 'submit' && this.verifyWriterLeaseBeforeCreate
+      ? { before_create_job: this.verifyWriterLeaseBeforeCreate }
+      : {};
+    const attemptExternalRef = externalRef(attempt);
 
-    let outcome: HfJobsTransportOutcomeV1;
-    let collectSuccess: HfJobsCollectSuccessV1 | null = null;
+    let outcome: RealProviderTransportOutcomeV1;
+    let collectSuccess: RealProviderCollectSuccessV1 | null = null;
     try {
-      if (command.operation === 'collect') {
-        collectSuccess = await this.transport.collect(transportInput);
-        outcome = collectSuccess.outcome;
+      if (exact.provider === 'local_process') {
+        if (!this.localProcess) {
+          throw new ExperimentFoundationLocalProcessErrorV1(
+            'REAL_PROVIDER_PAYLOAD_CONFLICT',
+            false,
+            'Local-process transport is not configured.',
+          );
+        }
+        if (attemptExternalRef && attemptExternalRef.ref_type !== 'local_process_job') {
+          throw new ExperimentFoundationLocalProcessErrorV1(
+            'REAL_PROVIDER_PAYLOAD_CONFLICT',
+            false,
+            'Local-process attempt external job ref drifted.',
+          );
+        }
+        const localInput: LocalProcessTransportInputV1 = {
+          materialized: exact.materialized,
+          task_spec: exact.cell.task_spec,
+          provider_idempotency_key: attempt.provider_idempotency_key,
+          create_permitted: createPermitted,
+          external_job_ref: attemptExternalRef,
+          ...beforeCreate,
+        };
+        if (command.operation === 'collect') {
+          collectSuccess = await this.localProcess.transport.collect(localInput);
+          outcome = collectSuccess.outcome;
+        } else {
+          outcome = await this.localProcess.transport[command.operation](localInput);
+        }
       } else {
-        outcome = await this.transport[command.operation](transportInput);
+        if (!this.transport) {
+          throw new ExperimentFoundationHfJobsErrorV1(
+            'REAL_PROVIDER_PAYLOAD_CONFLICT',
+            false,
+            'HF Jobs transport is not configured.',
+          );
+        }
+        if (attemptExternalRef && attemptExternalRef.ref_type !== 'hf_jobs_job') {
+          throw new ExperimentFoundationHfJobsErrorV1(
+            'REAL_PROVIDER_PAYLOAD_CONFLICT',
+            false,
+            'HF Jobs attempt external job ref drifted.',
+          );
+        }
+        const hfInput: HfJobsTransportInputV1 = {
+          materialized: exact.materialized,
+          task_spec: exact.cell.task_spec,
+          provider_idempotency_key: attempt.provider_idempotency_key,
+          create_permitted: createPermitted,
+          external_job_ref: attemptExternalRef,
+          ...beforeCreate,
+        };
+        if (command.operation === 'collect') {
+          collectSuccess = await this.transport.collect(hfInput);
+          outcome = collectSuccess.outcome;
+        } else {
+          outcome = await this.transport[command.operation](hfInput);
+        }
       }
     } catch (error) {
       if (
@@ -299,19 +400,19 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
         && 'errorCode' in error
         && (error as { errorCode?: unknown }).errorCode === 'WORKSPACE_WRITER_LEASE_LOST'
       ) {
-        // R11-P1-1: Single-writer lease lost before POST /jobs; do not mutate DB under a stale epoch.
+        // R11-P1-1: Single-writer lease lost before job creation; do not mutate DB under a stale epoch.
         return 'released';
       }
       if (error instanceof HfJobsWriterUnavailableV1) {
         try {
-          await this.release(command, error.reasonCode, transportInput.create_permitted);
+          await this.release(command, error.reasonCode, createPermitted);
         } catch (releaseError) {
           if (!isLeaseConflict(releaseError)) throw releaseError;
         }
         return 'released';
       }
       if (
-        error instanceof ExperimentFoundationHfJobsErrorV1
+        isProviderTransportError(error)
         && error.retryable
         && (
           command.attempt_count < this.maximumCommandAttempts
@@ -321,7 +422,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
         await this.release(command, error.reasonCode);
         return 'released';
       }
-      const terminalReason = error instanceof ExperimentFoundationHfJobsErrorV1
+      const terminalReason = isProviderTransportError(error)
         && (error.reasonCode === 'REAL_PROVIDER_CLEANUP_UNVERIFIED'
           || error.reasonCode === 'REAL_PROVIDER_RECOVERY_NOT_FOUND')
         ? 'real_provider_cleanup_unverified'
@@ -329,7 +430,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       await this.commitFailure(
         command,
         attempt,
-        error instanceof ExperimentFoundationHfJobsErrorV1
+        isProviderTransportError(error)
           ? error.reasonCode
           : 'REAL_PROVIDER_RESPONSE_INVALID',
         error,
@@ -374,7 +475,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
           await this.release(command, 'REAL_PROVIDER_NOT_TERMINAL');
           return 'released';
         }
-        await this.cleanupAfterTimeout(command, attempt, transportInput);
+        await this.cleanupAfterTimeout(command, attempt, exact, attemptExternalRef);
         return 'terminal';
       }
       // Submit always establishes the durable provider identity first. A sync
@@ -441,7 +542,10 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
     return Date.parse(this.now()) < deadline;
   }
 
-  private async resolveExact(attempt: ExperimentFoundationExecutionAttemptV2Record, authorization: ExperimentFoundationExecutionAuthorizationV2) {
+  private async resolveExact(
+    attempt: ExperimentFoundationExecutionAttemptV2Record,
+    authorization: ExperimentFoundationExecutionAuthorizationV2,
+  ): Promise<ResolvedRealProviderExactV1> {
     const prerequisite = await this.repository.resolveRealProviderRunCellPrerequisite(
       attempt.run_id,
       attempt.run_cell_id,
@@ -456,13 +560,28 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       throw scopeDrift('Committed real-provider payload is missing or drifted.');
     }
     const bundleRef = cell.task_spec.execution_bundle;
-    const [bundle, profile] = await Promise.all([
-      this.executionBundleResolver.resolveActiveReadyExact({
-        execution_bundle_revision_id: bundleRef.execution_bundle_revision_id,
-        content_hash: bundleRef.content_hash,
-      }),
-      this.profileResolver(prerequisite, authorization),
-    ]);
+    const bundle = await this.executionBundleResolver.resolveActiveReadyExact({
+      execution_bundle_revision_id: bundleRef.execution_bundle_revision_id,
+      content_hash: bundleRef.content_hash,
+    });
+    if (authorization.provider === 'local_process') {
+      if (!this.localProcess || bundle.revision.schema_version !== 'v4') {
+        throw scopeDrift('Local-process execution requires a configured local runner and v4 ExecutionBundle.');
+      }
+      const profile = await this.localProcess.profileResolver(prerequisite, authorization);
+      const materialized = this.localProcess.payloadService.rematerializeAndVerify({
+        run: prerequisite.run,
+        run_cell: cell.run_cell,
+        task_spec: cell.task_spec,
+        execution_bundle_revision: bundle.revision,
+        provider_idempotency_key: attempt.provider_idempotency_key,
+      }, profile, persisted);
+      return { provider: 'local_process', prerequisite, cell, materialized };
+    }
+    if (!this.profileResolver) {
+      throw scopeDrift('HF Jobs profile resolver is not configured.');
+    }
+    const profile = await this.profileResolver(prerequisite, authorization);
     const materialized = this.payloadService.rematerializeAndVerify({
       run: prerequisite.run,
       run_cell: cell.run_cell,
@@ -470,7 +589,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       execution_bundle_revision: bundle.revision,
       provider_idempotency_key: attempt.provider_idempotency_key,
     }, profile, persisted);
-    return { prerequisite, cell, materialized };
+    return { provider: 'hf_jobs', prerequisite, cell, materialized };
   }
 
   /** Reuse the consumed queue review; only a new create needs a current source recheck. */
@@ -499,7 +618,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
   private async commitTransition(
     command: ExperimentFoundationProviderCommandV2Record,
     attempt: ExperimentFoundationExecutionAttemptV2Record,
-    outcome: HfJobsTransportOutcomeV1,
+    outcome: RealProviderTransportOutcomeV1,
     nextState: 'submitted' | 'running' | 'cancelled',
     nextOperation: 'reconcile' | null,
     queueAcceptance?: { receipt_ref?: TopicSelectionFunctionalRef; reason_code?: string },
@@ -561,7 +680,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
   private async prepareCollection(
     command: ExperimentFoundationProviderCommandV2Record,
     attempt: ExperimentFoundationExecutionAttemptV2Record,
-    outcome: HfJobsTransportOutcomeV1,
+    outcome: RealProviderTransportOutcomeV1,
   ): Promise<void> {
     const now = this.now();
     const external = requireExternalRef(outcome);
@@ -668,8 +787,8 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
   private async commitCollection(
     command: ExperimentFoundationProviderCommandV2Record,
     attempt: ExperimentFoundationExecutionAttemptV2Record,
-    collectSuccess: HfJobsCollectSuccessV1,
-    exact: Awaited<ReturnType<ExperimentFoundationRealProviderCommandV2Worker['resolveExact']>>,
+    collectSuccess: RealProviderCollectSuccessV1,
+    exact: ResolvedRealProviderExactV1,
   ): Promise<void> {
     const outcome = collectSuccess.outcome;
     if (outcome.normalized_state !== 'succeeded' || !outcome.result_manifest_hash) {
@@ -779,9 +898,10 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
   private async cleanupAfterTimeout(
     command: ExperimentFoundationProviderCommandV2Record,
     attempt: ExperimentFoundationExecutionAttemptV2Record,
-    input: HfJobsTransportInputV1,
+    exact: ResolvedRealProviderExactV1,
+    attemptExternalRef: RealProviderExternalJobRefV1 | null,
   ): Promise<void> {
-    if (!input.external_job_ref) {
+    if (!attemptExternalRef) {
       await this.commitFailure(
         command,
         attempt,
@@ -792,7 +912,30 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
       return;
     }
     try {
-      const cleanup = await this.transport.cancel(input);
+      let cleanup: RealProviderTransportOutcomeV1;
+      if (exact.provider === 'local_process') {
+        if (!this.localProcess || attemptExternalRef.ref_type !== 'local_process_job') {
+          throw new Error('Local-process cleanup ref or transport unavailable.');
+        }
+        cleanup = await this.localProcess.transport.cancel({
+          materialized: exact.materialized,
+          task_spec: exact.cell.task_spec,
+          provider_idempotency_key: attempt.provider_idempotency_key,
+          create_permitted: false,
+          external_job_ref: attemptExternalRef,
+        });
+      } else {
+        if (!this.transport || attemptExternalRef.ref_type !== 'hf_jobs_job') {
+          throw new Error('HF cleanup ref or transport unavailable.');
+        }
+        cleanup = await this.transport.cancel({
+          materialized: exact.materialized,
+          task_spec: exact.cell.task_spec,
+          provider_idempotency_key: attempt.provider_idempotency_key,
+          create_permitted: false,
+          external_job_ref: attemptExternalRef,
+        });
+      }
       if (cleanup.normalized_state !== 'cancelled') throw new Error('Cleanup did not stop the job.');
       await this.commitFailure(
         command,
@@ -822,7 +965,7 @@ export class ExperimentFoundationRealProviderCommandV2Worker {
     terminalReason: ExperimentFoundationExecutionAttemptV2Record['terminal_reason_code'] =
       'real_provider_failed',
     responseHash?: string,
-    outcome?: HfJobsTransportOutcomeV1,
+    outcome?: RealProviderTransportOutcomeV1,
     refusedBeforeProviderCall = false,
   ): Promise<void> {
     const now = this.now();
@@ -984,7 +1127,7 @@ function transitionAttempt(
   attempt: ExperimentFoundationExecutionAttemptV2Record,
   nextState: ExperimentFoundationExecutionAttemptV2Record['lifecycle_state'],
   now: string,
-  ref: HfJobsExternalJobRefV1 | null,
+  ref: RealProviderExternalJobRefV1 | null,
   terminalReason: ExperimentFoundationExecutionAttemptV2Record['terminal_reason_code'],
 ): ExperimentFoundationExecutionAttemptV2Record {
   return {
@@ -1004,7 +1147,7 @@ function transitionAttempt(
 
 function externalRef(
   attempt: ExperimentFoundationExecutionAttemptV2Record,
-): HfJobsExternalJobRefV1 | null {
+): RealProviderExternalJobRefV1 | null {
   if (
     attempt.external_job_ref === null
     && attempt.external_job_ref_hash === null
@@ -1014,11 +1157,11 @@ function externalRef(
   ) return null;
   if (
     !attempt.external_job_ref
-    || attempt.external_job_ref_type !== 'hf_jobs_job'
+    || (attempt.external_job_ref_type !== 'hf_jobs_job' && attempt.external_job_ref_type !== 'local_process_job')
     || !attempt.external_job_ref_namespace_hash
   ) throw scopeDrift('Real-provider external job reference is partial or has the wrong type.');
-  const ref: HfJobsExternalJobRefV1 = {
-    ref_type: 'hf_jobs_job',
+  const ref: RealProviderExternalJobRefV1 = {
+    ref_type: attempt.external_job_ref_type,
     job_id: attempt.external_job_ref,
     namespace_hash: attempt.external_job_ref_namespace_hash,
   };
@@ -1029,10 +1172,17 @@ function externalRef(
 }
 
 function requireExternalRef(
-  outcome: HfJobsTransportOutcomeV1,
-): HfJobsExternalJobRefV1 {
+  outcome: RealProviderTransportOutcomeV1,
+): RealProviderExternalJobRefV1 {
   if (!outcome.external_job_ref) throw new Error('Provider outcome has no external job reference.');
   return outcome.external_job_ref;
+}
+
+function isProviderTransportError(
+  error: unknown,
+): error is ExperimentFoundationHfJobsErrorV1 | ExperimentFoundationLocalProcessErrorV1 {
+  return error instanceof ExperimentFoundationHfJobsErrorV1
+    || error instanceof ExperimentFoundationLocalProcessErrorV1;
 }
 
 function commandCanRun(

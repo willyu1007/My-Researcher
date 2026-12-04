@@ -11,6 +11,7 @@ import {
 export interface ExperimentFoundationExecutionAuthorizationV2ServiceOptions {
   enabled: () => boolean;
   identityResolver: () => Promise<{ name: string }>;
+  localIdentityResolver?: () => Promise<{ name: string }>;
   now?: () => string;
 }
 
@@ -25,7 +26,24 @@ export class ExperimentFoundationExecutionAuthorizationV2Service {
   }
 
   async issue(request: ExperimentFoundationExecutionAuthorizationV2IssueRequest) {
+    const provider = request.provider ?? 'hf_jobs';
     return this.execute(() => this.repository.issue(request, this.now(), async () => {
+      if (provider === 'local_process') {
+        const resolver = this.options.localIdentityResolver ?? (async () => ({ name: 'local-workstation' }));
+        let identity: { name: string };
+        try { identity = await resolver(); }
+        catch {
+          throw new AppError(409, 'VERSION_CONFLICT', 'Local execution identity is unavailable.', {
+            reason_code: 'EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE',
+          });
+        }
+        if (identity.name !== request.provider_namespace) {
+          throw new AppError(409, 'VERSION_CONFLICT', 'Local execution owner does not match the requested namespace.', {
+            reason_code: 'EXECUTION_AUTHORIZATION_NAMESPACE_MISMATCH',
+          });
+        }
+        return;
+      }
       let identity: { name: string };
       try { identity = await this.options.identityResolver(); }
       catch {

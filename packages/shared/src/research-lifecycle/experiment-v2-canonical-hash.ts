@@ -118,6 +118,7 @@ export const EXPERIMENT_V2_HASH_PROFILES = Object.freeze([
   'pi-semantic-source-json@v1',
   'pi-semantic-document-json@v1',
   'pi-semantic-embedding-json@v1',
+  'ef-local-artifact-pin-json@v1',
 ] as const);
 export type ExperimentV2HashProfile = (typeof EXPERIMENT_V2_HASH_PROFILES)[number];
 
@@ -491,6 +492,19 @@ export function serverHashExperimentFoundationHfRepoPinV1(pin: {
   });
 }
 
+/** Binds a pinned local artifact directory/file path and its SHA-256 content digest. */
+export function serverHashExperimentFoundationLocalArtifactPinV1(pin: {
+  relative_path: string;
+  content_digest: string;
+}): string {
+  return serverHashExperimentV2SemanticContent({
+    record_kind: 'LocalArtifactPin',
+    schema_version: 'v1',
+    hash_profile: 'ef-local-artifact-pin-json@v1',
+    content: { relative_path: pin.relative_path, content_digest: pin.content_digest },
+  });
+}
+
 export function serverHashExperimentFoundationExternalJobRefV2(
   ref: string | {
     ref_type: 'fake_aliyun_pai_dlc_job';
@@ -501,6 +515,10 @@ export function serverHashExperimentFoundationExternalJobRefV2(
     region_id_hash: string;
   } | {
     ref_type: 'hf_jobs_job';
+    job_id: string;
+    namespace_hash: string;
+  } | {
+    ref_type: 'local_process_job';
     job_id: string;
     namespace_hash: string;
   },

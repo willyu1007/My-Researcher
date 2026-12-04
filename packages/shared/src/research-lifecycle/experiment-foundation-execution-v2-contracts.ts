@@ -6,6 +6,12 @@ import { hfJobsProviderPayloadV1Schema, hfJobsExternalJobRefV1Schema,
   type HfJobsProviderPayloadV1, type HfJobsExternalJobRefV1,
 } from './experiment-foundation-hf-jobs-provider-v1-contracts.js';
 import {
+  localProcessExternalJobRefV1Schema,
+  localProcessProviderPayloadV1Schema,
+  type LocalProcessExternalJobRefV1,
+  type LocalProcessProviderPayloadV1,
+} from './experiment-foundation-local-process-provider-v1-contracts.js';
+import {
   EXPERIMENT_FOUNDATION_V2_TRAINING_TASK_OUTPUT_KEYS,
   type ExperimentFoundationV2TrainingTaskOutputKey,
 } from './experiment-foundation-v2-contracts.js';
@@ -211,12 +217,14 @@ export interface SimulationProviderPayloadV2 {
 export type ProviderPayloadV2 =
   | SimulationProviderPayloadV2
   | ExperimentFoundationRealProviderPayloadV2
-  | HfJobsProviderPayloadV1;
+  | HfJobsProviderPayloadV1
+  | LocalProcessProviderPayloadV1;
 
 export type ExperimentFoundationExternalJobRefV2 =
   | SimulationExternalJobRefV2
   | ExperimentFoundationAliyunRealExternalJobRefV1
-  | HfJobsExternalJobRefV1;
+  | HfJobsExternalJobRefV1
+  | LocalProcessExternalJobRefV1;
 
 export interface ExecutionAttemptV2 {
   execution_attempt_id: string;
@@ -397,7 +405,9 @@ export interface StartRealProviderExecutionV2Response {
   run_id: string;
   run_manifest_hash: string;
   business_idempotency_key: string;
-  provider_payloads: Array<ExperimentFoundationRealProviderPayloadV2 | HfJobsProviderPayloadV1>;
+  provider_payloads: Array<
+    ExperimentFoundationRealProviderPayloadV2 | HfJobsProviderPayloadV1 | LocalProcessProviderPayloadV1
+  >;
   execution_attempts: ExecutionAttemptV2[];
   replayed: boolean;
 }
@@ -449,6 +459,7 @@ const aliyunRealProviderExternalJobRefV2Schema = {
 const realProviderExternalJobRefV2Schemas = [
   aliyunRealProviderExternalJobRefV2Schema,
   hfJobsExternalJobRefV1Schema,
+  localProcessExternalJobRefV1Schema,
 ] as const;
 
 const nullableExternalJobRefSchema = {
@@ -592,6 +603,7 @@ export const providerPayloadV2Schema = {
     simulationProviderPayloadV2Schema,
     experimentFoundationRealProviderPayloadV2Schema,
     hfJobsProviderPayloadV1Schema,
+    localProcessProviderPayloadV1Schema,
   ],
 } as const;
 
@@ -1098,7 +1110,13 @@ export const startRealProviderExecutionV2ResponseSchema = {
     provider_payloads: {
       type: 'array',
       minItems: 1,
-      items: { anyOf: [experimentFoundationRealProviderPayloadV2Schema, hfJobsProviderPayloadV1Schema] },
+      items: {
+        anyOf: [
+          experimentFoundationRealProviderPayloadV2Schema,
+          hfJobsProviderPayloadV1Schema,
+          localProcessProviderPayloadV1Schema,
+        ],
+      },
     },
     execution_attempts: { type: 'array', minItems: 1, items: executionAttemptV2Schema },
     replayed: { type: 'boolean' },

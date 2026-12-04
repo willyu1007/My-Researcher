@@ -1,4 +1,5 @@
 import type { HfJobsCollectSuccessV1 } from './experiment-foundation-hf-jobs-transport-v1.js';
+import type { LocalProcessCollectSuccessV1 } from './experiment-foundation-local-process-transport-v1.js';
 import { timingSafeEqual } from 'node:crypto';
 
 import { Ajv, type ValidateFunction } from 'ajv';
@@ -123,7 +124,10 @@ export class ExperimentFoundationTransientScientificSourceCommitErrorV1 extends 
 }
 
 export interface ExperimentFoundationScientificSourcePreparationInputV1 {
-  collect_success: ExperimentFoundationRealProviderCollectSuccessV2 | HfJobsCollectSuccessV1;
+  collect_success:
+    | ExperimentFoundationRealProviderCollectSuccessV2
+    | HfJobsCollectSuccessV1
+    | LocalProcessCollectSuccessV1;
   collection_attempt_id: string;
   execution_attempt_id: string;
   run_manifest_hash: string;

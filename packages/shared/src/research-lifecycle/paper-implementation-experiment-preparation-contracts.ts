@@ -37,7 +37,24 @@ export interface DiagnosticExperimentPreparationIntent extends PreparationIntent
   materials: Pick<AgNewsExperimentPreparationIntent['materials'], 'code_repo_id' | 'code_commit' | 'image_ref' | 'data_policy'>;
   resources: { execution_flavor: 'cpu-basic'; timeout_seconds: number };
 }
-export type ExperimentPreparationIntent = AgNewsExperimentPreparationIntent | DiagnosticExperimentPreparationIntent;
+export interface Paper1ClefTarExperimentPreparationIntent extends PreparationIntentBase {
+  template_id: 'paper1-clef-tar-order-preservation@v1';
+  materials: {
+    code_relative_path: string;
+    code_digest: string;
+    corpus_relative_path: string;
+    corpus_checksum_manifest: ExperimentFoundationV2ChecksumManifestSnapshotV1;
+    vocab_relative_path: string;
+    vocab_checksum_manifest: ExperimentFoundationV2ChecksumManifestSnapshotV1;
+    python_version: string;
+    data_policy: ExperimentFoundationV2DataPolicyDraftContentV1;
+  };
+  resources: { execution_flavor: 'local-cpu' | 'local-mps'; timeout_seconds: number };
+}
+export type ExperimentPreparationIntent =
+  | AgNewsExperimentPreparationIntent
+  | DiagnosticExperimentPreparationIntent
+  | Paper1ClefTarExperimentPreparationIntent;
 export interface ExperimentPreparationPreview {
   implementation_project_id: string;
   validation_cycle_id: string;
@@ -117,6 +134,13 @@ const agNewsPreparationIntentSchema = {
         timeout_seconds: { type: 'integer', minimum: 60, maximum: 14400 } } },
   },
 } as const;
+const relativePath = {
+  type: 'string',
+  minLength: 1,
+  maxLength: 1024,
+  pattern: '^(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+)*$',
+} as const;
+
 export const experimentPreparationIntentSchema = { anyOf: [agNewsPreparationIntentSchema, {
   ...agNewsPreparationIntentSchema,
   properties: { ...agNewsPreparationIntentSchema.properties,
@@ -128,6 +152,44 @@ export const experimentPreparationIntentSchema = { anyOf: [agNewsPreparationInte
         data_policy: experimentFoundationV2DataPolicyDraftContentV1Schema } },
     resources: { type: 'object', additionalProperties: false, required: ['execution_flavor', 'timeout_seconds'],
       properties: { execution_flavor: { const: 'cpu-basic' }, timeout_seconds: { type: 'integer', minimum: 60, maximum: 1200 } } },
+  },
+}, {
+  ...agNewsPreparationIntentSchema,
+  properties: { ...agNewsPreparationIntentSchema.properties,
+    template_id: { const: 'paper1-clef-tar-order-preservation@v1' },
+    materials: {
+      type: 'object',
+      additionalProperties: false,
+      required: [
+        'code_relative_path',
+        'code_digest',
+        'corpus_relative_path',
+        'corpus_checksum_manifest',
+        'vocab_relative_path',
+        'vocab_checksum_manifest',
+        'python_version',
+        'data_policy',
+      ],
+      properties: {
+        code_relative_path: relativePath,
+        code_digest: hash,
+        corpus_relative_path: relativePath,
+        corpus_checksum_manifest: experimentFoundationV2ChecksumManifestSnapshotV1Schema,
+        vocab_relative_path: relativePath,
+        vocab_checksum_manifest: experimentFoundationV2ChecksumManifestSnapshotV1Schema,
+        python_version: { type: 'string', pattern: '^3\\.[0-9]+(?:\\.[0-9]+)?$' },
+        data_policy: experimentFoundationV2DataPolicyDraftContentV1Schema,
+      },
+    },
+    resources: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['execution_flavor', 'timeout_seconds'],
+      properties: {
+        execution_flavor: { enum: ['local-cpu', 'local-mps'] },
+        timeout_seconds: { type: 'integer', minimum: 60, maximum: 14400 },
+      },
+    },
   },
 }] } as const;
 export const experimentPreparationPreviewSchema = {

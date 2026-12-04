@@ -74,6 +74,7 @@ export {
 export * from './experiment-foundation-execution-authorization-v2-contracts.js';
 
 export * from './experiment-foundation-hf-jobs-provider-v1-contracts.js';
+export * from './experiment-foundation-local-process-provider-v1-contracts.js';
 
 export * from './paper-implementation-experiment-preparation-contracts.js';
 export * from './paper-workspace-contracts.js';

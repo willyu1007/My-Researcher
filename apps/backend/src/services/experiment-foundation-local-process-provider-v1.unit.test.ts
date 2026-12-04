@@ -1,0 +1,423 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import type { ExperimentFoundationExecutionAuthorizationV2 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-execution-authorization-v2-contracts';
+import type { LocalProcessRealProviderProfileV1 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-local-process-provider-v1-contracts';
+import type { ExperimentFoundationExecutionBundleContentV4 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts';
+import {
+  serverHashExperimentFoundationExecutionBundleRevisionV2,
+  serverHashExperimentFoundationLocalArtifactPinV1,
+} from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
+import { evaluateExecutionAuthorizationAdmissionV2 } from './experiment-foundation-execution-authorization-v2-admission.js';
+import {
+  ExperimentFoundationLocalProcessErrorV1,
+  ExperimentFoundationLocalProcessPayloadV1Service,
+  computeLocalArtifactDigestV1,
+  computeLocalChecksumManifestV1,
+  resolveLocalWorkspacePathV1,
+} from './experiment-foundation-local-process-payload-v1-service.js';
+import {
+  ExperimentFoundationLocalProcessTransportV1,
+} from './experiment-foundation-local-process-transport-v1.js';
+import { createRealProviderV2TestFixture } from './experiment-foundation-real-provider-v2-test-fixture.js';
+import {
+  ExperimentFoundationRealProviderIntakeV2Service,
+} from './experiment-foundation-real-provider-intake-v2-service.js';
+import {
+  ExperimentFoundationRealProviderCommandV2Worker,
+} from './experiment-foundation-real-provider-command-v2-worker.js';
+import {
+  ExperimentFoundationScientificSourcePreparationServiceV1,
+} from './experiment-foundation-scientific-source-v1-service.js';
+import { InMemoryExperimentFoundationExecutionAuthorizationV2Repository } from '../repositories/in-memory-experiment-foundation-execution-authorization-v2-repository.js';
+import { InMemoryExperimentFoundationExecutionV2Repository } from '../repositories/in-memory-experiment-foundation-execution-v2-repository.js';
+import {
+  createLocalProcessPriceSourceV1,
+} from './experiment-foundation-local-process-composition-v1.js';
+
+function createTempLocalWorkspace(scriptBody: string) {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'ef-local-process-test-'));
+  const workspaceRoot = path.join(root, 'workspace');
+  const runsRoot = path.join(root, 'runs');
+  const codeDir = path.join(workspaceRoot, 'workloads/sample/code');
+  const inputDir = path.join(workspaceRoot, 'workloads/sample/data');
+  mkdirSync(codeDir, { recursive: true });
+  mkdirSync(inputDir, { recursive: true });
+  mkdirSync(runsRoot, { recursive: true });
+  writeFileSync(path.join(codeDir, 'entrypoint.py'), scriptBody, 'utf8');
+  writeFileSync(path.join(inputDir, 'corpus.json'), JSON.stringify({ docs: 3 }), 'utf8');
+  return { root, workspaceRoot, runsRoot, codeDir, inputDir };
+}
+
+function createLocalFixture(
+  dirs: ReturnType<typeof createTempLocalWorkspace>,
+  options: { entrypoint?: string; args?: string[] } = {},
+) {
+  const legacy = createRealProviderV2TestFixture();
+  const codeDigest = computeLocalArtifactDigestV1(dirs.codeDir);
+  const inputDigest = computeLocalArtifactDigestV1(dirs.inputDir);
+  const codePin = { relative_path: 'workloads/sample/code', content_digest: codeDigest };
+  const inputPin = { relative_path: 'workloads/sample/data', content_digest: inputDigest };
+  const entrypoint = options.entrypoint ?? 'python3';
+  const args = options.args ?? ['entrypoint.py'];
+  const content: ExperimentFoundationExecutionBundleContentV4 = {
+    execution_bundle_schema_version: 'v4',
+    code_artifact: {
+      ...codePin,
+      pin_digest: serverHashExperimentFoundationLocalArtifactPinV1(codePin),
+    },
+    inputs: [{
+      ...inputPin,
+      pin_digest: serverHashExperimentFoundationLocalArtifactPinV1(inputPin),
+      ordinal: 1,
+      dataset_revision: {
+        asset_type: 'Dataset',
+        logical_id: 'dataset-1',
+        revision_id: 'dataset-revision-1',
+        revision_sequence: 1,
+        content_hash: `sha256:${'4'.repeat(64)}`,
+      },
+    }],
+    container_image: { runtime_kind: 'local_python_venv', python_version: '3.12' },
+    permitted_scope: 'local_process_diagnostic',
+    entrypoint,
+    arguments: args,
+    dependency_lock_digest: `sha256:${'6'.repeat(64)}`,
+    output_contract: legacy.bundle.revision_content.output_contract,
+  };
+  const bundle = {
+    ...legacy.bundle,
+    schema_version: 'v4' as const,
+    revision_content: content,
+    content_hash: serverHashExperimentFoundationExecutionBundleRevisionV2(content),
+  };
+  const cells = legacy.prerequisite.cells.map((cell) => ({
+    ...cell,
+    task_spec: {
+      ...cell.task_spec,
+      execution_bundle: {
+        ...cell.task_spec.execution_bundle,
+        content_hash: bundle.content_hash,
+      },
+      command_snapshot: {
+        command: entrypoint,
+        arguments: [...args, `--cell-key=${cell.run_cell.cell_key}`],
+      },
+      resource_snapshot: {
+        ...cell.task_spec.resource_snapshot,
+        execution_flavor: 'local-cpu',
+      },
+      retry_snapshot: {
+        ...cell.task_spec.retry_snapshot,
+        timeout_seconds: 120,
+      },
+    },
+  }));
+  const prerequisite = { ...legacy.prerequisite, cells };
+  const profile: LocalProcessRealProviderProfileV1 = {
+    schema_version: 'LocalProcessRealProviderProfile@v1',
+    provider: 'local_process',
+    namespace: 'local-workstation',
+    flavor: 'local-cpu',
+    timeout_seconds: 120,
+    workspace_root: dirs.workspaceRoot,
+    runs_root: dirs.runsRoot,
+    python_executable: 'python3',
+  };
+  return { bundle, prerequisite, profile };
+}
+
+test('computeLocalChecksumManifestV1 is deterministic and rejects path/symlink escapes', () => {
+  const dirs = createTempLocalWorkspace('print("ok")\n');
+  try {
+    mkdirSync(path.join(dirs.codeDir, '__pycache__'), { recursive: true });
+    writeFileSync(path.join(dirs.codeDir, '__pycache__/ignored.pyc'), 'junk');
+    writeFileSync(path.join(dirs.codeDir, '.DS_Store'), 'junk');
+    const first = computeLocalChecksumManifestV1(dirs.codeDir);
+    assert.equal(first.entries.length, 1);
+    assert.equal(first.entries[0]!.path, 'entrypoint.py');
+    assert.equal(computeLocalArtifactDigestV1(dirs.codeDir), `sha256:${first.aggregate_checksum}`);
+
+    assert.throws(
+      () => resolveLocalWorkspacePathV1(dirs.workspaceRoot, '../runs'),
+      (error: unknown) => error instanceof ExperimentFoundationLocalProcessErrorV1
+        && error.reasonCode === 'REAL_PROVIDER_PAYLOAD_INVALID',
+    );
+
+    const outside = path.join(dirs.root, 'outside.txt');
+    writeFileSync(outside, 'secret', 'utf8');
+    symlinkSync(outside, path.join(dirs.codeDir, 'escape.txt'));
+    assert.throws(
+      () => computeLocalArtifactDigestV1(dirs.codeDir),
+      (error: unknown) => error instanceof ExperimentFoundationLocalProcessErrorV1
+        && error.reasonCode === 'REAL_PROVIDER_PAYLOAD_CONFLICT',
+    );
+  } finally {
+    rmSync(dirs.root, { recursive: true, force: true });
+  }
+});
+
+test('local_process authorization admits zero-USD reservations while hf_jobs keeps positive spend floor', () => {
+  const now = '2026-12-04T00:00:00.000Z';
+  const localAuth: ExperimentFoundationExecutionAuthorizationV2 = {
+    authorization_id: 'auth-local-1',
+    provider: 'local_process',
+    provider_namespace: 'local-workstation',
+    implementation_project_id: 'project-1',
+    spend_ceiling_micro_usd: 0,
+    allowed_flavors: ['local-cpu'],
+    max_concurrency: 4,
+    max_timeout_seconds: 3600,
+    expires_at: '2026-12-05T00:00:00.000Z',
+    issued_at: now,
+    revoked_at: null,
+    revocation_reason: null,
+    state_version: 1,
+  };
+  const admitted = evaluateExecutionAuthorizationAdmissionV2({
+    authorization: localAuth,
+    usage: { committed_micro_usd: 0, remaining_micro_usd: 0, active_reservation_count: 0 },
+    request: { flavor: 'local-cpu', unit_cost_micro_usd_per_minute: 0, timeout_seconds: 600 },
+    now,
+  });
+  assert.deepEqual(admitted, { admitted: true, reserved_micro_usd: 0 });
+
+  assert.throws(() => evaluateExecutionAuthorizationAdmissionV2({
+    authorization: { ...localAuth, provider: 'hf_jobs', allowed_flavors: ['cpu-basic'] },
+    usage: { committed_micro_usd: 0, remaining_micro_usd: 0, active_reservation_count: 0 },
+    request: { flavor: 'cpu-basic', unit_cost_micro_usd_per_minute: 0, timeout_seconds: 600 },
+    now,
+  }), RangeError);
+});
+
+test('local_process transport enforces tamper check, secret stripping, full submit->reconcile->collect, and cancel', async () => {
+  const script = `import json, os, pathlib, sys
+binding = json.loads(os.environ['EXPERIMENT_FOUNDATION_SOURCE_BINDING_JSON'])
+assert 'HF_TOKEN' not in os.environ, 'secret leaked'
+assert 'DATABASE_URL' not in os.environ, 'db url leaked'
+out_dir = pathlib.Path(os.environ['EXPERIMENT_FOUNDATION_OUTPUT_DIR'])
+out_dir.mkdir(parents=True, exist_ok=True)
+envelope = {
+  'result_envelope_schema': binding['result_envelope_schema'],
+  'run_id': binding['run_id'],
+  'run_manifest_hash': binding['run_manifest_hash'],
+  'run_cell_id': binding['run_cell_id'],
+  'cell_key': binding['cell_key'],
+  'training_task_spec_id': binding['training_task_spec_id'],
+  'training_task_spec_hash': binding['training_task_spec_hash'],
+  'execution_bundle_revision_id': binding['execution_bundle_revision_id'],
+  'execution_bundle_revision_hash': binding['execution_bundle_revision_hash'],
+  'parser_profile_version': binding['parser_profile_version'],
+  'parser_profile_hash': binding['parser_profile_hash'],
+  'outputs': {'exact_match_ppm': 925000},
+}
+(out_dir / 'result.json').write_text(json.dumps(envelope, sort_keys=True, separators=(',', ':')), encoding='utf-8')
+`;
+  const dirs = createTempLocalWorkspace(script);
+  const originalHfToken = process.env.HF_TOKEN;
+  const originalDbUrl = process.env.DATABASE_URL;
+  process.env.HF_TOKEN = 'hf_should_never_leak';
+  process.env.DATABASE_URL = 'postgresql://should-never-leak';
+  try {
+    const fixture = createLocalFixture(dirs);
+    const payloadService = new ExperimentFoundationLocalProcessPayloadV1Service();
+    const cell = fixture.prerequisite.cells[0]!;
+    const materialized = payloadService.materialize({
+      run: fixture.prerequisite.run,
+      run_cell: cell.run_cell,
+      task_spec: cell.task_spec,
+      execution_bundle_revision: fixture.bundle,
+      provider_idempotency_key: 'attempt-local-1:submit:1',
+    }, fixture.profile);
+
+    // 1. Tamper detection before spawn
+    const transport = new ExperimentFoundationLocalProcessTransportV1();
+    writeFileSync(path.join(dirs.inputDir, 'corpus.json'), JSON.stringify({ docs: 999 }), 'utf8');
+    await assert.rejects(
+      transport.submit({
+        materialized,
+        task_spec: cell.task_spec,
+        provider_idempotency_key: 'attempt-local-1:submit:1',
+        create_permitted: true,
+        external_job_ref: null,
+      }),
+      (error: unknown) => error instanceof ExperimentFoundationLocalProcessErrorV1
+        && error.reasonCode === 'REAL_PROVIDER_PAYLOAD_CONFLICT',
+    );
+    // Restore original input content
+    writeFileSync(path.join(dirs.inputDir, 'corpus.json'), JSON.stringify({ docs: 3 }), 'utf8');
+
+    // 2. One-create fence
+    await assert.rejects(
+      transport.submit({
+        materialized,
+        task_spec: cell.task_spec,
+        provider_idempotency_key: 'attempt-local-1:submit:1',
+        create_permitted: false,
+        external_job_ref: null,
+      }),
+      (error: unknown) => error instanceof ExperimentFoundationLocalProcessErrorV1
+        && error.reasonCode === 'REAL_PROVIDER_RECOVERY_NOT_FOUND',
+    );
+
+    // 3. Real submit -> reconcile -> collect
+    const submitted = await transport.submit({
+      materialized,
+      task_spec: cell.task_spec,
+      provider_idempotency_key: 'attempt-local-1:submit:1',
+      create_permitted: true,
+      external_job_ref: null,
+    });
+    assert.equal(submitted.external_job_ref.ref_type, 'local_process_job');
+
+    let reconciled = submitted;
+    for (let attempt = 0; attempt < 40; attempt += 1) {
+      reconciled = await transport.reconcile({
+        materialized,
+        task_spec: cell.task_spec,
+        provider_idempotency_key: 'attempt-local-1:submit:1',
+        create_permitted: false,
+        external_job_ref: submitted.external_job_ref,
+      });
+      if (reconciled.normalized_state === 'succeeded') break;
+      await new Promise((resolve) => { setTimeout(resolve, 50); });
+    }
+    assert.equal(reconciled.normalized_state, 'succeeded');
+
+    const collected = await transport.collect({
+      materialized,
+      task_spec: cell.task_spec,
+      provider_idempotency_key: 'attempt-local-1:submit:1',
+      create_permitted: false,
+      external_job_ref: submitted.external_job_ref,
+    });
+    assert.equal(collected.outcome.provider_stage, 'COMPLETED');
+    assert.equal(collected.validated_result.handoff_schema_version, 'ExperimentFoundationValidatedProviderResultEnvelope@v1');
+
+    // 4. Full Intake + Worker drain roundtrip over in-memory repositories
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + 86_400_000).toISOString();
+    const authRepo = new InMemoryExperimentFoundationExecutionAuthorizationV2Repository();
+    await authRepo.issue({
+      business_idempotency_key: 'local-auth-1',
+      implementation_project_id: fixture.prerequisite.implementation_project_id,
+      provider: 'local_process',
+      provider_namespace: 'local-workstation',
+      spend_ceiling_micro_usd: 0,
+      allowed_flavors: ['local-cpu'],
+      max_concurrency: 4,
+      max_timeout_seconds: 600,
+      expires_at: expiresAt,
+    }, now);
+    const execRepo = new InMemoryExperimentFoundationExecutionV2Repository({
+      authorizationRepository: authRepo,
+      realProviderPrerequisites: [fixture.prerequisite],
+    });
+    const bundleResolver = {
+      resolveActiveReadyExact: async () => ({ revision: fixture.bundle }),
+    };
+    const localTransport = new ExperimentFoundationLocalProcessTransportV1();
+    const localProfileResolver = async () => fixture.profile;
+    const intake = new ExperimentFoundationRealProviderIntakeV2Service({
+      repository: execRepo,
+      authorizationRepository: authRepo,
+      cycleClosureLookup: { isCycleClosed: async () => false },
+      executionBundleResolver: bundleResolver,
+      priceSource: async () => null,
+      profileResolver: async () => { throw new Error('HF should not be called for v4 bundle'); },
+      intakeEnabled: () => true,
+      controlEnabled: () => true,
+      localProcess: {
+        enabled: () => true,
+        profileResolver: localProfileResolver,
+        priceSource: createLocalProcessPriceSourceV1(),
+        payloadService,
+      },
+      now: () => now,
+    });
+    const inspection = await intake.inspectStart(fixture.prerequisite.run.run_id, { readOnly: true });
+    assert.deepEqual(inspection, { available: true, reason_code: null });
+
+    const started = await intake.startForApi(fixture.prerequisite.run.run_id, {
+      business_idempotency_key: 'local-run-start-1',
+    });
+    assert.equal(started.execution_attempts.length, 2);
+    assert.equal(started.provider_payloads[0]!.payload_schema, 'LocalProcessRunPayload@v1');
+
+    const worker = new ExperimentFoundationRealProviderCommandV2Worker({
+      repository: execRepo,
+      authorizationRepository: authRepo,
+      executionBundleResolver: bundleResolver,
+      controlDrainEnabled: () => true,
+      localProcess: {
+        transport: localTransport,
+        profileResolver: localProfileResolver,
+        payloadService,
+      },
+      scientificSourcePreparationService: new ExperimentFoundationScientificSourcePreparationServiceV1({
+        protocolResolver: async () => null,
+      }),
+    });
+
+    for (let pass = 0; pass < 30; pass += 1) {
+      await worker.drainUntilIdle({ max_passes: 10 });
+      const attempts = await execRepo.listRunAttempts(fixture.prerequisite.run.run_id);
+      if (attempts.every((a) => a.lifecycle_state === 'succeeded')) {
+        const collections = await Promise.all(attempts.map((a) => execRepo.listAttemptCollections(a.id)));
+        if (collections.every((list) => list.some((c) => c.collection_state === 'collected'))) break;
+      }
+      await new Promise((resolve) => { setTimeout(resolve, 60); });
+    }
+    const finalAttempts = await execRepo.listRunAttempts(fixture.prerequisite.run.run_id);
+    assert.equal(finalAttempts.length, 2);
+    for (const attempt of finalAttempts) {
+      assert.equal(attempt.lifecycle_state, 'succeeded');
+      assert.equal(attempt.external_job_ref_type, 'local_process_job');
+      const cols = await execRepo.listAttemptCollections(attempt.id);
+      assert.equal(cols[0]!.collection_state, 'collected');
+    }
+  } finally {
+    if (originalHfToken === undefined) delete process.env.HF_TOKEN;
+    else process.env.HF_TOKEN = originalHfToken;
+    if (originalDbUrl === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = originalDbUrl;
+    rmSync(dirs.root, { recursive: true, force: true });
+  }
+});
+
+test('local_process transport cancel terminates a running child process', async () => {
+  const dirs = createTempLocalWorkspace('import time\ntime.sleep(30)\n');
+  try {
+    const fixture = createLocalFixture(dirs);
+    const payloadService = new ExperimentFoundationLocalProcessPayloadV1Service();
+    const cell = fixture.prerequisite.cells[0]!;
+    const materialized = payloadService.materialize({
+      run: fixture.prerequisite.run,
+      run_cell: cell.run_cell,
+      task_spec: cell.task_spec,
+      execution_bundle_revision: fixture.bundle,
+      provider_idempotency_key: 'attempt-local-cancel:submit:1',
+    }, fixture.profile);
+    const transport = new ExperimentFoundationLocalProcessTransportV1();
+    const submitted = await transport.submit({
+      materialized,
+      task_spec: cell.task_spec,
+      provider_idempotency_key: 'attempt-local-cancel:submit:1',
+      create_permitted: true,
+      external_job_ref: null,
+    });
+    const canceled = await transport.cancel({
+      materialized,
+      task_spec: cell.task_spec,
+      provider_idempotency_key: 'attempt-local-cancel:submit:1',
+      create_permitted: false,
+      external_job_ref: submitted.external_job_ref,
+    });
+    assert.equal(canceled.provider_stage, 'CANCELED');
+    assert.equal(canceled.normalized_state, 'cancelled');
+  } finally {
+    rmSync(dirs.root, { recursive: true, force: true });
+  }
+});

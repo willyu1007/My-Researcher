@@ -4,12 +4,18 @@ import { fileURLToPath } from 'node:url';
 import { Ajv } from 'ajv';
 import * as assets from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-v2-contracts';
 import {
-  experimentFoundationExecutionBundleContentV3Schema, type ExperimentFoundationExecutionBundleContentV3,
+  experimentFoundationExecutionBundleContentV3Schema,
+  experimentFoundationExecutionBundleContentV4Schema,
+  type ExperimentFoundationExecutionBundleContentV3,
+  type ExperimentFoundationExecutionBundleContentV4,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-real-provider-v2-contracts';
 import {
   hashExperimentPreparation, type ExperimentPreparationIntent,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-preparation-contracts';
-import { serverHashExperimentFoundationHfRepoPinV1 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
+import {
+  serverHashExperimentFoundationHfRepoPinV1,
+  serverHashExperimentFoundationLocalArtifactPinV1,
+} from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
 import {
   paperImplementationExperimentV2AdmissionRequestSchema, type PaperImplementationExperimentV2AdmissionRequest,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-v2-contracts';
@@ -17,21 +23,32 @@ import type { ExperimentFoundationV2CreateAssetDraftInput } from './experiment-f
 
 const directory = fileURLToPath(new URL('../../../../workloads/hf-ag-news-lora-canary/authority/', import.meta.url));
 const diagnosticDirectory = fileURLToPath(new URL('../../../../workloads/hf-jobs-roundtrip-diagnostic/authority/', import.meta.url));
+const paper1Directory = fileURLToPath(new URL('../../../../workloads/paper1-clef-tar-order-preservation/authority/', import.meta.url));
 const preparationAssetFiles = [
   ['data-policies.json', ['AG_NEWS_POLICY_REF']], ['datasets.json', ['TRAINING_DATASET_REF', 'EVALUATION_DATASET_REF']],
   ['metric.json', ['METRIC_REF']], ['benchmark.json', ['BENCHMARK_REF']], ['protocol.json', ['PROTOCOL_REF']],
 ] as const;
 export function preparationAssetFilesFor(templateId: ExperimentPreparationIntent['template_id']) {
   if (templateId === 'hf-ag-news-lora@v1') return preparationAssetFiles;
-  if (templateId !== 'hf-jobs-roundtrip-diagnostic@v1') throw new Error('Unsupported preparation template');
-  return [
-    ['data-policies.json', ['DIAGNOSTIC_POLICY_REF']], ['datasets.json', ['FIXTURE_CORPUS_REF', 'FIXTURE_QUERY_REF']],
-    ['metric.json', ['METRIC_REF']], ['benchmark.json', ['BENCHMARK_REF']], ['protocol.json', ['PROTOCOL_REF']],
-  ] as const;
+  if (templateId === 'hf-jobs-roundtrip-diagnostic@v1') {
+    return [
+      ['data-policies.json', ['DIAGNOSTIC_POLICY_REF']], ['datasets.json', ['FIXTURE_CORPUS_REF', 'FIXTURE_QUERY_REF']],
+      ['metric.json', ['METRIC_REF']], ['benchmark.json', ['BENCHMARK_REF']], ['protocol.json', ['PROTOCOL_REF']],
+    ] as const;
+  }
+  if (templateId === 'paper1-clef-tar-order-preservation@v1') {
+    return [
+      ['data-policies.json', ['PAPER1_POLICY_REF']], ['datasets.json', ['CORPUS_DATASET_REF', 'VOCAB_DATASET_REF']],
+      ['metric.json', ['METRIC_REF']], ['benchmark.json', ['BENCHMARK_REF']], ['protocol.json', ['PROTOCOL_REF']],
+    ] as const;
+  }
+  throw new Error('Unsupported preparation template');
 }
 function templateDirectory(templateId: ExperimentPreparationIntent['template_id']) {
   preparationAssetFilesFor(templateId); // Reject unknown runtime values before reading files.
-  return templateId === 'hf-ag-news-lora@v1' ? directory : diagnosticDirectory;
+  if (templateId === 'hf-ag-news-lora@v1') return directory;
+  if (templateId === 'paper1-clef-tar-order-preservation@v1') return paper1Directory;
+  return diagnosticDirectory;
 }
 const ajv = new Ajv({ strict: false, allErrors: true, removeAdditional: false });
 const assetValidator = ajv.compile<ExperimentFoundationV2CreateAssetDraftInput>({ anyOf: [
@@ -44,16 +61,50 @@ const assetValidator = ajv.compile<ExperimentFoundationV2CreateAssetDraftInput>(
   required: ['asset_type', 'logical_id', 'draft_content'], properties: {
     asset_type: { const: type }, logical_id: { type: 'string' }, draft_content: schema,
   } })) });
-const bundleValidator = ajv.compile<ExperimentFoundationExecutionBundleContentV3>(experimentFoundationExecutionBundleContentV3Schema);
+const bundleValidator = ajv.compile<
+  ExperimentFoundationExecutionBundleContentV3 | ExperimentFoundationExecutionBundleContentV4
+>({
+  oneOf: [
+    experimentFoundationExecutionBundleContentV3Schema,
+    experimentFoundationExecutionBundleContentV4Schema,
+  ],
+});
 const admissionValidator = ajv.compile<PaperImplementationExperimentV2AdmissionRequest>(paperImplementationExperimentV2AdmissionRequestSchema);
 
 export function preparationTemplateHash(templateId: ExperimentPreparationIntent['template_id'] = 'hf-ag-news-lora@v1'): string {
-  return hashExperimentPreparation({ mapper: templateId === 'hf-ag-news-lora@v1' ? 'ag-news-preparation@v1' : 'hf-roundtrip-preparation@v1', files:
-    [...preparationAssetFilesFor(templateId).map(([name]) => name), 'execution-bundle.json', 'work-order.json',
-      ...(templateId === 'hf-jobs-roundtrip-diagnostic@v1' ? ['../entrypoint.py', '../requirements.lock', '../fixtures/fixture.txt'] : [])]
-      .map((name) => ({ name, content: readFileSync(`${templateDirectory(templateId)}${name}`, 'utf8') })) });
+  const mapper = templateId === 'hf-ag-news-lora@v1'
+    ? 'ag-news-preparation@v1'
+    : templateId === 'paper1-clef-tar-order-preservation@v1'
+      ? 'paper1-clef-tar-preparation@v1'
+      : 'hf-roundtrip-preparation@v1';
+  const extraFiles = templateId === 'hf-jobs-roundtrip-diagnostic@v1'
+    ? ['../entrypoint.py', '../requirements.lock', '../fixtures/fixture.txt']
+    : templateId === 'paper1-clef-tar-order-preservation@v1'
+      ? ['../code/entrypoint.py', '../requirements.lock']
+      : [];
+  return hashExperimentPreparation({
+    mapper,
+    files: [...preparationAssetFilesFor(templateId).map(([name]) => name), 'execution-bundle.json', 'work-order.json', ...extraFiles]
+      .map((name) => ({ name, content: readFileSync(`${templateDirectory(templateId)}${name}`, 'utf8') })),
+  });
 }
 export function preparationTemplateBindings(intent: ExperimentPreparationIntent): Record<string, unknown> {
+  if (intent.template_id === 'paper1-clef-tar-order-preservation@v1') {
+    const lockBytes = readFileSync(`${paper1Directory}../requirements.lock`);
+    const lockDigest = `sha256:${createHash('sha256').update(lockBytes).digest('hex')}`;
+    return {
+      CODE_RELATIVE_PATH: intent.materials.code_relative_path,
+      CODE_DIGEST: intent.materials.code_digest,
+      CORPUS_RELATIVE_PATH: intent.materials.corpus_relative_path,
+      CORPUS_DIGEST: `sha256:${intent.materials.corpus_checksum_manifest.aggregate_checksum}`,
+      CORPUS_CHECKSUM_MANIFEST: intent.materials.corpus_checksum_manifest,
+      VOCAB_RELATIVE_PATH: intent.materials.vocab_relative_path,
+      VOCAB_DIGEST: `sha256:${intent.materials.vocab_checksum_manifest.aggregate_checksum}`,
+      VOCAB_CHECKSUM_MANIFEST: intent.materials.vocab_checksum_manifest,
+      PYTHON_VERSION: intent.materials.python_version,
+      PAPER1_LOCK_DIGEST: lockDigest,
+    };
+  }
   const common = { CODE_COMMIT: intent.materials.code_commit, CODE_REPO_ID: intent.materials.code_repo_id, IMAGE_REF: intent.materials.image_ref };
   if (intent.template_id === 'hf-jobs-roundtrip-diagnostic@v1') {
     const fixture = readFileSync(`${diagnosticDirectory}../fixtures/fixture.txt`);
@@ -95,10 +146,19 @@ export function preparationAssets(file: string, bindings: Record<string, unknown
 }
 export function preparationBundle(bindings: Record<string, unknown>, intent?: ExperimentPreparationIntent) {
   const raw = render('execution-bundle.json', { ...bindings, CODE_PIN_DIGEST: `sha256:${'0'.repeat(64)}`,
-    AG_NEWS_PIN_DIGEST: `sha256:${'0'.repeat(64)}`, QWEN_PIN_DIGEST: `sha256:${'0'.repeat(64)}` }, intent?.template_id);
+    AG_NEWS_PIN_DIGEST: `sha256:${'0'.repeat(64)}`, QWEN_PIN_DIGEST: `sha256:${'0'.repeat(64)}`,
+    CORPUS_PIN_DIGEST: `sha256:${'0'.repeat(64)}`, VOCAB_PIN_DIGEST: `sha256:${'0'.repeat(64)}` }, intent?.template_id);
   if (!object(raw) || !bundleValidator(raw.draft_content)) throw new Error('Invalid preparation execution bundle');
   const content = raw.draft_content;
-  for (const pin of [content.code_artifact, ...content.inputs]) pin.pin_digest = serverHashExperimentFoundationHfRepoPinV1(pin);
+  if (content.execution_bundle_schema_version === 'v4') {
+    for (const pin of [content.code_artifact, ...content.inputs]) {
+      pin.pin_digest = serverHashExperimentFoundationLocalArtifactPinV1(pin);
+    }
+  } else {
+    for (const pin of [content.code_artifact, ...content.inputs]) {
+      pin.pin_digest = serverHashExperimentFoundationHfRepoPinV1(pin);
+    }
+  }
   return content;
 }
 export function preparationAdmission(bindings: Record<string, unknown>, intent: ExperimentPreparationIntent,

@@ -65,7 +65,9 @@ export class ExperimentPreparationService {
       semantic_plan: preparationSemanticPlan(intent, context.design),
       limitations: [...context.limitations, intent.template_id === 'hf-ag-news-lora@v1'
         ? 'Fixed AG News subsets and one seed; no confidence interval or general model-quality claim.'
-        : 'Synthetic workflow diagnostic only; no scientific contract, research result or model-quality claim. Cancellation is expected, not a successful scientific batch.',
+        : intent.template_id === 'paper1-clef-tar-order-preservation@v1'
+          ? 'Offline L2+L3 fixed-document shared-pool benchmark on CLEF 2017 TAR with frozen local encoders; no external live-index throughput or cross-domain generalization claim.'
+          : 'Synthetic workflow diagnostic only; no scientific contract, research result or model-quality claim. Cancellation is expected, not a successful scientific batch.',
         'Preparing assets does not grant HF or LLM spending authority.'] };
     return { ...body, preview_hash: hashExperimentPreparation(body) };
   }

@@ -44,9 +44,13 @@ export function evaluateExecutionAuthorizationAdmissionV2(input: {
   if (usage.active_reservation_count >= authorization.max_concurrency) {
     return rejected('EXECUTION_AUTHORIZATION_CONCURRENCY_EXCEEDED');
   }
-  assertSafeInteger(request.unit_cost_micro_usd_per_minute, 1);
+  const isLocalProcess = authorization.provider === 'local_process';
+  assertSafeInteger(request.unit_cost_micro_usd_per_minute, isLocalProcess ? 0 : 1);
+  if (isLocalProcess && request.unit_cost_micro_usd_per_minute !== 0) {
+    throw new RangeError('Local process reservations must carry a zero unit cost.');
+  }
   assertSafeInteger(usage.committed_micro_usd, 0);
-  assertSafeInteger(authorization.spend_ceiling_micro_usd, 1);
+  assertSafeInteger(authorization.spend_ceiling_micro_usd, isLocalProcess ? 0 : 1);
   const reserved = BigInt(request.unit_cost_micro_usd_per_minute)
     * ((BigInt(request.timeout_seconds) + 59n) / 60n);
   if (reserved > BigInt(Number.MAX_SAFE_INTEGER)) {

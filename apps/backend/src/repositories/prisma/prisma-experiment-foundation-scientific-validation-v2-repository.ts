@@ -1008,6 +1008,8 @@ function assertExactAttemptPayload(
       !(
         (payload.payload_schema === 'HfJobsCreateJobPayload@v1'
           && payload.adapter_identity === 'hf_jobs_http@v1')
+        || (payload.payload_schema === 'LocalProcessRunPayload@v1'
+          && payload.adapter_identity === 'local_process_runner@v1')
         // Historical T-136 evidence was produced by the retired PAI-DLC adapter.
         || (payload.payload_schema === 'AliyunPaiDlcCreateJobPayload@v1'
           && payload.adapter_identity === 'aliyun_pai_dlc_official_sdk@v1')
@@ -1078,8 +1080,10 @@ function assertExactRealProviderEventLineage(
         terminal.event_type !== 'succeeded'
         || reasonCode !== attempt.terminal_reason_code
         || attempt.terminal_reason_code !== 'real_provider_succeeded'
-        // HF Jobs refs are current; PAI-DLC refs remain valid for historical T-136 evidence.
-        || (attempt.external_job_ref_type !== 'hf_jobs_job' && attempt.external_job_ref_type !== 'aliyun_pai_dlc_job')
+        // HF Jobs and local-process refs are current; PAI-DLC refs remain valid for historical T-136 evidence.
+        || (attempt.external_job_ref_type !== 'hf_jobs_job'
+          && attempt.external_job_ref_type !== 'local_process_job'
+          && attempt.external_job_ref_type !== 'aliyun_pai_dlc_job')
       )
     )
   ) {

@@ -28,7 +28,8 @@ export class InMemoryExperimentFoundationExecutionAuthorizationV2Repository impl
       const hash = executionAuthorizationCommandHashV2({ operation: 'issue', request: normalized });
       const receipt = this.receipts.get(request.business_idempotency_key);
       if (receipt) return replayExecutionAuthorizationCommandV2(receipt, hash);
-      if ([...this.authorizations.values()].some((authorization) => authorization.provider === 'hf_jobs'
+      const targetProvider = normalized.provider ?? 'hf_jobs';
+      if ([...this.authorizations.values()].some((authorization) => authorization.provider === targetProvider
         && authorization.provider_namespace === normalized.provider_namespace
         && authorization.implementation_project_id === normalized.implementation_project_id
         && authorization.revoked_at === null)) throw new ConstraintError('EXECUTION_AUTHORIZATION_ALREADY_ACTIVE');

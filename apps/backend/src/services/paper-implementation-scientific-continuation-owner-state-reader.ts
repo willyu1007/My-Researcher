@@ -63,7 +63,7 @@ function supportsCurrentScientificEnvelope(
   if (!bundle) return null;
   const snapshot = bundle.revision.work_order_revision;
   if (snapshot.work_order_schema_version !== 'v2') return false;
-  if (bundle.cells.length !== 2 || new Set(bundle.cells.map((cell) => cell.cell_key)).size !== 2) return false;
+  if (bundle.cells.length < 2 || new Set(bundle.cells.map((cell) => cell.cell_key)).size !== bundle.cells.length) return false;
   if (snapshot.asset_dependencies.filter((dependency) => dependency.asset_type === 'EvaluationProtocol').length !== 1) return false;
   return true;
 }

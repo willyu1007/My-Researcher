@@ -189,7 +189,8 @@ function isExactProviderTuple(
       && attempt.provenance === 'non_production_fake_provider'
     : ((payload.payload_schema === 'AliyunPaiDlcCreateJobPayload@v1'
       && payload.adapter_identity === 'aliyun_pai_dlc_official_sdk@v1')
-      || (payload.payload_schema === 'HfJobsCreateJobPayload@v1' && payload.adapter_identity === 'hf_jobs_http@v1'))
+      || (payload.payload_schema === 'HfJobsCreateJobPayload@v1' && payload.adapter_identity === 'hf_jobs_http@v1')
+      || (payload.payload_schema === 'LocalProcessRunPayload@v1' && payload.adapter_identity === 'local_process_runner@v1'))
       && payload.provenance === 'real_provider'
       && attempt.provenance === 'real_provider';
 }

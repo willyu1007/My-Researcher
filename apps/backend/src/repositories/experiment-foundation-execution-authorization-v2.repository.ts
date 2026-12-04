@@ -88,8 +88,8 @@ export function createExecutionAuthorizationV2(request: ExperimentFoundationExec
   if (!Number.isFinite(Date.parse(now)) || Date.parse(request.expires_at) <= Date.parse(now)) {
     throw new ExperimentFoundationExecutionAuthorizationV2RepositoryConstraintError('EXECUTION_AUTHORIZATION_COMMAND_INVALID');
   }
-  const { business_idempotency_key: _key, ...envelope } = request;
-  return { ...envelope, authorization_id: randomUUID(), provider: 'hf_jobs', issued_at: new Date(now).toISOString(), revoked_at: null, revocation_reason: null, state_version: 1 };
+  const { business_idempotency_key: _key, provider, ...envelope } = request;
+  return { ...envelope, authorization_id: randomUUID(), provider: provider ?? 'hf_jobs', issued_at: new Date(now).toISOString(), revoked_at: null, revocation_reason: null, state_version: 1 };
 }
 
 export function executionAuthorizationUsageV2(authorization: ExperimentFoundationExecutionAuthorizationV2, reservations: ExperimentFoundationExecutionReservationV2[]): ExperimentFoundationExecutionAuthorizationV2ReadResponse {
