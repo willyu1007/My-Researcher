@@ -45,8 +45,23 @@ CELL_KEYS = (
 )
 
 
+def _normalize_jcs(obj: object) -> object:
+    """Normalize integral floats (e.g. 1.0 -> 1) to match JS JSON.stringify / RFC 8785 canonical JSON."""
+    if isinstance(obj, bool) or obj is None or isinstance(obj, (int, str)):
+        return obj
+    if isinstance(obj, float):
+        if math.isfinite(obj) and obj.is_integer():
+            return int(obj)
+        return obj
+    if isinstance(obj, dict):
+        return {k: _normalize_jcs(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_normalize_jcs(v) for v in obj]
+    return obj
+
+
 def canonical_json(obj: object) -> str:
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return json.dumps(_normalize_jcs(obj), sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
 def sha256_bytes(data: bytes) -> str:
