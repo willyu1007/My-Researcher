@@ -4140,6 +4140,7 @@ model PaperImplementationProject {
   createdAt                   DateTime                                          @db.Timestamptz(6)
   updatedAt                   DateTime                                          @db.Timestamptz(6)
   semanticDocumentProjections PaperImplementationSemanticDocumentProjectionV2[]
+  auditCheckpoints            PaperImplementationAuditCheckpointRecord[]
 
   @@index([titleCardId, createdAt(sort: Desc)], map: "pip_title_created_idx")
   @@index([bridgePayloadHash], map: "pip_bridge_hash_idx")
@@ -4378,6 +4379,7 @@ model PaperImplementationTraceGateResult {
 
 model PaperImplementationHumanConfirmationRecord {
   preparationReceipts PaperImplementationExperimentPreparationReceipt[]
+  auditCheckpoints    PaperImplementationAuditCheckpointRecord[]
 
   id                         String    @id
   implementationProjectId    String
@@ -4739,6 +4741,7 @@ model PaperImplementationValidationCycleInputSnapshot {
 model PaperImplementationValidationCycle {
   scientificInvocations PaperImplementationScientificInterpretationInvocationReceipt[]
   preparationReceipts   PaperImplementationExperimentPreparationReceipt[]
+  auditCheckpoints      PaperImplementationAuditCheckpointRecord[]
 
   id                         String    @id
   implementationProjectId    String
@@ -5315,6 +5318,7 @@ model PaperImplementationDossier {
 }
 
 model PaperImplementationWritingEntryPacket {
+  auditCheckpoints          PaperImplementationAuditCheckpointRecord[]
   id                        String   @id
   implementationProjectId   String
   dossierId                 String
@@ -5334,6 +5338,7 @@ model PaperImplementationWritingEntryPacket {
   createdBy                 String
   createdAt                 DateTime @db.Timestamptz(6)
 
+  @@unique([id, implementationProjectId], map: "piwep_owner_exact_unique")
   @@index([implementationProjectId, createdAt(sort: Desc)], map: "piwep_project_created_idx")
   @@index([dossierId, dossierVersion], map: "piwep_dossier_version_idx")
   @@index([dossierStatus], map: "piwep_dossier_status_idx")
@@ -7793,6 +7798,7 @@ model ExperimentFoundationExecutionAuthorizationCommandReceiptV2 {
 // T-156: accepted preparation command, not a duplicate experiment progress authority.
 model PaperImplementationExperimentPreparationReceipt {
   scientificInvocations   PaperImplementationScientificInterpretationInvocationReceipt[]
+  auditCheckpoints        PaperImplementationAuditCheckpointRecord[]
   id                      String                                                         @id(map: "pi_preparation_receipt_pkey")
   implementationProjectId String
   validationCycleId       String
@@ -8074,4 +8080,44 @@ model PaperWorkspaceFileDiffSnapshot {
   @@index([workspaceId, capturedAt(sort: Desc)], map: "pwfds_workspace_captured_idx")
   @@index([workspaceId, relPath, capturedAt(sort: Desc)], map: "pwfds_ws_path_captured_idx")
   @@index([operatorRunId], map: "pwfds_operator_run_idx")
+}
+
+// T-159 Phase 3: Unified append-only research audit checkpoints (CP-1 data_vocab,
+// optional CP-2 theory_proof, CP-4 manuscript_cold_read) paired with existing
+// PaperImplementationHumanConfirmationRecord as strict-human decision authority.
+model PaperImplementationAuditCheckpointRecord {
+  id                     String    @id(map: "pi_audit_cp_pkey")
+  implementationProjectId String
+  checkpointKind         String
+  validationCycleId      String?
+  preparationId          String?
+  preparationPreviewHash String?
+  preparationSourceHash  String?
+  writingEntryPacketId   String?
+  writingDeliveryHash    String?
+  primarySubjectDigest   String
+  businessIdempotencyKey String
+  auditorActorType       String
+  auditorActorId         String?
+  auditorProfile         String?
+  subjectArtifacts       Json      @default("[]")
+  checks                 Json      @default("[]")
+  machineVerdict         String
+  summary                String
+  recordContentHash      String
+  confirmationRecordId   String?   @unique(map: "pi_audit_cp_confirmation_unique")
+  signedOffAt            DateTime? @db.Timestamptz(6)
+  createdAt              DateTime  @db.Timestamptz(6)
+  updatedAt              DateTime  @db.Timestamptz(6)
+
+  project            PaperImplementationProject                      @relation(fields: [implementationProjectId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "pi_audit_cp_project_fkey")
+  cycle              PaperImplementationValidationCycle?             @relation(fields: [validationCycleId, implementationProjectId], references: [id, implementationProjectId], onDelete: Restrict, onUpdate: Restrict, map: "pi_audit_cp_cycle_fkey")
+  preparation        PaperImplementationExperimentPreparationReceipt? @relation(fields: [preparationId, implementationProjectId, validationCycleId], references: [id, implementationProjectId, validationCycleId], onDelete: Restrict, onUpdate: Restrict, map: "pi_audit_cp_prep_fkey")
+  writingEntryPacket PaperImplementationWritingEntryPacket?          @relation(fields: [writingEntryPacketId, implementationProjectId], references: [id, implementationProjectId], onDelete: Restrict, onUpdate: Restrict, map: "pi_audit_cp_writing_fkey")
+  confirmation       PaperImplementationHumanConfirmationRecord?     @relation(fields: [confirmationRecordId, implementationProjectId], references: [id, implementationProjectId], onDelete: Restrict, onUpdate: Restrict, map: "pi_audit_cp_confirmation_fkey")
+
+  @@unique([implementationProjectId, businessIdempotencyKey], map: "pi_audit_cp_project_bkey_key")
+  @@index([implementationProjectId, checkpointKind, createdAt(sort: Desc)], map: "pi_audit_cp_project_kind_idx")
+  @@index([implementationProjectId, preparationId, createdAt(sort: Desc)], map: "pi_audit_cp_prep_idx")
+  @@index([implementationProjectId, writingEntryPacketId, createdAt(sort: Desc)], map: "pi_audit_cp_writing_idx")
 }

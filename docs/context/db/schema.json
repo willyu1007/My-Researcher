@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "updatedAt": "2026-11-23T21:29:52.152Z",
+  "updatedAt": "2026-12-05T15:16:14.718Z",
   "ssot": {
     "mode": "repo-prisma",
     "source": {
@@ -18153,6 +18153,379 @@
           ],
           "name": null,
           "map": "pi_awhr_workflow_status_idx"
+        }
+      ]
+    },
+    {
+      "name": "PaperImplementationAuditCheckpointRecord",
+      "dbName": null,
+      "schema": null,
+      "columns": [
+        {
+          "name": "auditorActorId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "auditorActorType",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "auditorProfile",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "businessIdempotencyKey",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "checkpointKind",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "checks",
+          "type": "Json",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "\"[]\"",
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "confirmationRecordId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": true
+        },
+        {
+          "name": "createdAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "id",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": true,
+          "unique": false
+        },
+        {
+          "name": "implementationProjectId",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "machineVerdict",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "preparationId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "preparationPreviewHash",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "preparationSourceHash",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "primarySubjectDigest",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "recordContentHash",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "signedOffAt",
+          "type": "DateTime",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "subjectArtifacts",
+          "type": "Json",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "\"[]\"",
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "summary",
+          "type": "String",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "updatedAt",
+          "type": "DateTime",
+          "nullable": false,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "validationCycleId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "writingDeliveryHash",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "writingEntryPacketId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        }
+      ],
+      "relations": [
+        {
+          "name": "confirmation",
+          "to": "PaperImplementationHumanConfirmationRecord",
+          "fields": [
+            "confirmationRecordId",
+            "implementationProjectId"
+          ],
+          "references": [
+            "id",
+            "implementationProjectId"
+          ],
+          "onDelete": "Restrict",
+          "relationName": "PaperImplementationAuditCheckpointRecordToPaperImplementationHumanConfirmationRecord"
+        },
+        {
+          "name": "cycle",
+          "to": "PaperImplementationValidationCycle",
+          "fields": [
+            "validationCycleId",
+            "implementationProjectId"
+          ],
+          "references": [
+            "id",
+            "implementationProjectId"
+          ],
+          "onDelete": "Restrict",
+          "relationName": "PaperImplementationAuditCheckpointRecordToPaperImplementationValidationCycle"
+        },
+        {
+          "name": "preparation",
+          "to": "PaperImplementationExperimentPreparationReceipt",
+          "fields": [
+            "preparationId",
+            "implementationProjectId",
+            "validationCycleId"
+          ],
+          "references": [
+            "id",
+            "implementationProjectId",
+            "validationCycleId"
+          ],
+          "onDelete": "Restrict",
+          "relationName": "PaperImplementationAuditCheckpointRecordToPaperImplementationExperimentPreparationReceipt"
+        },
+        {
+          "name": "project",
+          "to": "PaperImplementationProject",
+          "fields": [
+            "implementationProjectId"
+          ],
+          "references": [
+            "id"
+          ],
+          "onDelete": "Restrict",
+          "relationName": "PaperImplementationAuditCheckpointRecordToPaperImplementationProject"
+        },
+        {
+          "name": "writingEntryPacket",
+          "to": "PaperImplementationWritingEntryPacket",
+          "fields": [
+            "writingEntryPacketId",
+            "implementationProjectId"
+          ],
+          "references": [
+            "id",
+            "implementationProjectId"
+          ],
+          "onDelete": "Restrict",
+          "relationName": "PaperImplementationAuditCheckpointRecordToPaperImplementationWritingEntryPacket"
+        }
+      ],
+      "indexes": [
+        {
+          "type": "unique",
+          "fields": [
+            "implementationProjectId",
+            "businessIdempotencyKey"
+          ],
+          "name": null,
+          "map": "pi_audit_cp_project_bkey_key"
+        },
+        {
+          "type": "index",
+          "fields": [
+            "implementationProjectId",
+            "checkpointKind",
+            "createdAt"
+          ],
+          "name": null,
+          "map": "pi_audit_cp_project_kind_idx"
+        },
+        {
+          "type": "index",
+          "fields": [
+            "implementationProjectId",
+            "preparationId",
+            "createdAt"
+          ],
+          "name": null,
+          "map": "pi_audit_cp_prep_idx"
+        },
+        {
+          "type": "index",
+          "fields": [
+            "implementationProjectId",
+            "writingEntryPacketId",
+            "createdAt"
+          ],
+          "name": null,
+          "map": "pi_audit_cp_writing_idx"
         }
       ]
     },
@@ -37716,6 +38089,15 @@
       ],
       "relations": [],
       "indexes": [
+        {
+          "type": "unique",
+          "fields": [
+            "id",
+            "implementationProjectId"
+          ],
+          "name": null,
+          "map": "piwep_owner_exact_unique"
+        },
         {
           "type": "index",
           "fields": [

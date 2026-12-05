@@ -399,6 +399,7 @@ export interface StartWorkflowSimulationV2Response {
 export interface StartRealProviderExecutionV2Request {
   n7_deferred_review?: N7QueueDeferredReview;
   business_idempotency_key: string;
+  require_cp1_data_vocab_audit?: boolean;
 }
 
 export interface StartRealProviderExecutionV2Response {
@@ -1089,6 +1090,7 @@ export const startRealProviderExecutionV2RequestSchema = {
   properties: {
     n7_deferred_review: n7QueueDeferredReviewSchema,
     business_idempotency_key: stringId,
+    require_cp1_data_vocab_audit: { type: 'boolean' },
   },
 } as const;
 

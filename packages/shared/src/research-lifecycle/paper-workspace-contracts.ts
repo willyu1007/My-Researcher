@@ -315,6 +315,7 @@ export interface PaperWorkspaceActiveGateSummary {
     | 'promotion'
     | 'pi_handoff_pending'
     | 'pi_negative_result_review'
+    | 'audit_checkpoint_signoff'
     | 'ambiguous_command_reconcile'
     | 'none';
   label: string;
@@ -578,6 +579,36 @@ export type EfProviderIdentityResponse =
       reason_code: 'EXECUTION_AUTHORIZATION_IDENTITY_UNAVAILABLE';
     };
 
+export type PaperWorkspaceAuditCheckpointState =
+  | 'not_recorded'
+  | 'blocked'
+  | 'waiting_human'
+  | 'signed_off';
+
+export interface PaperWorkspaceAuditCheckpointKindSummary {
+  checkpoint_kind: 'data_vocab' | 'theory_proof' | 'manuscript_cold_read';
+  status: PaperWorkspaceAuditCheckpointState;
+  latest_checkpoint_id: string | null;
+  latest_record_content_hash: string | null;
+  machine_verdict: 'passed' | 'passed_with_warnings' | 'blocked' | null;
+  primary_subject_digest: string | null;
+  confirmation_record_id: string | null;
+  signed_off_at: string | null;
+  passed_check_count: number;
+  failed_blocking_check_count: number;
+  failed_warning_check_count: number;
+  promoted_writing_leaf_keys?: string[];
+  bound_manuscript_digest?: string | null;
+  bound_writing_entry_packet_id?: string | null;
+  bound_writing_delivery_hash?: string | null;
+}
+
+export interface PaperWorkspaceAuditCheckpointsSummary {
+  cp1_data_vocab: PaperWorkspaceAuditCheckpointKindSummary;
+  cp2_theory_proof: PaperWorkspaceAuditCheckpointKindSummary;
+  cp4_manuscript_cold_read: PaperWorkspaceAuditCheckpointKindSummary;
+}
+
 export interface PaperWorkspaceProjection {
   workspace_id: string;
   lineage_kind: PaperWorkspaceLineageKind;
@@ -599,6 +630,7 @@ export interface PaperWorkspaceProjection {
   experiment?: PaperWorkspaceExperimentProjection | null;
   writing_delivery?: PaperWorkspaceWritingDeliverySummary | null;
   runtime_slot_coverage?: PaperWorkspaceRuntimeSlotCoverageSummary | null;
+  audit_checkpoints?: PaperWorkspaceAuditCheckpointsSummary | null;
 }
 
 export interface PaperWorkspaceListItem {

@@ -772,7 +772,8 @@ export const paperWorkspaceApi = {
         | 'motive_evolution_decision'
         | 'work_order_admission'
         | 'dossier_export'
-        | 'expensive_run';
+        | 'expensive_run'
+        | 'audit_checkpoint_signoff';
       rationale: string;
       confirmed_by_actor_type: 'human';
       confirmed_by_actor_id: string;

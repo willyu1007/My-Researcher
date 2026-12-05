@@ -12,6 +12,7 @@ export const PAPER_IMPLEMENTATION_HUMAN_CONFIRMATION_SCOPES = [
   'work_order_admission',
   'dossier_export',
   'expensive_run',
+  'audit_checkpoint_signoff',
 ] as const;
 export type PaperImplementationHumanConfirmationScope =
   (typeof PAPER_IMPLEMENTATION_HUMAN_CONFIRMATION_SCOPES)[number];
