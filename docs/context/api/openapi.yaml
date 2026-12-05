@@ -35106,8 +35106,8 @@ components:
           description: >-
             CP-1 (data_vocab) only for fresh audit checkpoint writes; supplying a non-null
             value on fresh theory_proof or manuscript_cold_read writes returns 400
-            (RESOLVED_MATERIALS_HASH_CP1_ONLY). Historical exact replays preserve prior hash
-            encodings.
+            (RESOLVED_MATERIALS_HASH_CP1_ONLY). Reusing a business_idempotency_key with a
+            changed resolved_materials_hash returns 409 (AUDIT_CHECKPOINT_IDEMPOTENCY_CONFLICT).
         writing_entry_packet_id: { type: ['string', 'null'] }
         writing_delivery_hash: { type: ['string', 'null'] }
         business_idempotency_key: { type: string, minLength: 1 }

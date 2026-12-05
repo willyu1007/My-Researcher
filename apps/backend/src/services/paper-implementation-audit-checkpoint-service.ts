@@ -365,19 +365,9 @@ export class PaperImplementationAuditCheckpointService {
         ...candidateAnchors,
         resolved_materials_hash: normalizedResolvedMaterialsHash,
       });
-      const legacyNullMaterialsHash =
-        request.checkpoint_kind !== 'data_vocab' && normalizedResolvedMaterialsHash !== null
-          ? computeRecordContentHash({
-              ...candidateAnchors,
-              resolved_materials_hash: null,
-            })
-          : null;
       if (
         existingByKey.checkpoint_kind === request.checkpoint_kind
-        && (
-          existingByKey.record_content_hash === candidateHash
-          || (legacyNullMaterialsHash !== null && existingByKey.record_content_hash === legacyNullMaterialsHash)
-        )
+        && existingByKey.record_content_hash === candidateHash
       ) {
         return { checkpoint: existingByKey, replayed: true };
       }

@@ -1894,8 +1894,9 @@ describe('T-159 Phase 3: AuditCheckpointService, shared CP-1 execution guard, an
     assert.equal(excludedCycleProjection.summary.cp2_theory_proof.status, 'not_recorded');
     assert.equal(excludedCycleProjection.pendingSignOffGate, null);
 
-    // 6. Fresh non-CP-1 writes reject `resolved_materials_hash` explicitly, while legacy seeded CP-2/CP-4 records
-    //    that originally hashed `resolved_materials_hash` (either with the hash or coerced to null) still replay cleanly.
+    // 6. Fresh non-CP-1 writes reject `resolved_materials_hash` explicitly; retrying a fresh null-digest
+    //    record with an added `resolved_materials_hash` rejects with 409 AUDIT_CHECKPOINT_IDEMPOTENCY_CONFLICT;
+    //    a legacy record that hashed the digest while leaving the column null still replays exactly.
     await assert.rejects(
       service.createAuditCheckpointRecord(PROJECT_ID, {
         checkpoint_kind: 'theory_proof',
@@ -1908,69 +1909,84 @@ describe('T-159 Phase 3: AuditCheckpointService, shared CP-1 execution guard, an
       }),
       (err) => err instanceof AppError && err.statusCode === 400 && err.details?.reason_code === 'RESOLVED_MATERIALS_HASH_CP1_ONLY',
     );
-    for (const [label, storedMaterialsInHash] of [
-      ['included', h('7')],
-      ['coerced-null', null],
-    ] as const) {
-      const legacyKey = `cp2-legacy-materials-${label}`;
-      const legacyPayload = {
-        checkpoint_kind: 'theory_proof' as const,
-        business_idempotency_key: legacyKey,
+    const freshNullCp2Key = 'cp2-fresh-null-materials-conflict';
+    const freshNullCp2Base = {
+      checkpoint_kind: 'theory_proof' as const,
+      business_idempotency_key: freshNullCp2Key,
+      auditor_actor_type: 'llm' as const,
+      subject_artifacts: [{ artifact_role: 'proof_manuscript' as const, artifact_ref_or_path: 'p.tex', sha256_digest: h('a') }],
+      checks: [{ check_code: 'proof_completeness_check', status: 'passed' as const, blocking: true, summary: 'ok' }],
+      summary: 'Fresh CP-2 without materials hash',
+    };
+    const createdNullCp2 = await service.createAuditCheckpointRecord(PROJECT_ID, freshNullCp2Base);
+    assert.equal(createdNullCp2.replayed, false);
+    assert.equal((await service.createAuditCheckpointRecord(PROJECT_ID, freshNullCp2Base)).replayed, true);
+    await assert.rejects(
+      service.createAuditCheckpointRecord(PROJECT_ID, {
+        ...freshNullCp2Base,
         resolved_materials_hash: h('7'),
-        auditor_actor_type: 'llm' as const,
-        subject_artifacts: [{ artifact_role: 'proof_manuscript' as const, artifact_ref_or_path: 'p.tex', sha256_digest: h('a') }],
-        checks: [{ check_code: 'proof_completeness_check', status: 'passed' as const, blocking: true, summary: 'ok' }],
-        summary: `Legacy CP-2 (${label})`,
-      };
-      const expectedHash = `sha256:${sha256Text(stableStringify({
-        schema_version: 'PaperImplementationAuditCheckpointRecord@v1',
-        implementation_project_id: PROJECT_ID,
-        checkpoint_kind: 'theory_proof',
-        validation_cycle_id: null,
-        preparation_id: null,
-        preparation_preview_hash: null,
-        preparation_source_hash: null,
-        resolved_materials_hash: storedMaterialsInHash,
-        writing_entry_packet_id: null,
-        writing_delivery_hash: null,
-        primary_subject_digest: h('a'),
-        auditor_actor_type: 'llm',
-        auditor_actor_id: null,
-        auditor_profile: null,
-        subject_artifacts: legacyPayload.subject_artifacts,
-        checks: legacyPayload.checks,
-        machine_verdict: 'passed',
-        summary: legacyPayload.summary,
-      }))}`;
-      await auditRepo.createAuditCheckpointRecord({
-        audit_checkpoint_id: `cp_legacy_${label}`,
-        implementation_project_id: PROJECT_ID,
-        checkpoint_kind: 'theory_proof',
-        validation_cycle_id: null,
-        preparation_id: null,
-        preparation_preview_hash: null,
-        preparation_source_hash: null,
-        resolved_materials_hash: storedMaterialsInHash,
-        writing_entry_packet_id: null,
-        writing_delivery_hash: null,
-        primary_subject_digest: h('a'),
-        business_idempotency_key: legacyKey,
-        auditor_actor_type: 'llm',
-        auditor_actor_id: null,
-        auditor_profile: null,
-        subject_artifacts: legacyPayload.subject_artifacts,
-        checks: legacyPayload.checks,
-        machine_verdict: 'passed',
-        summary: legacyPayload.summary,
-        record_content_hash: expectedHash,
-        confirmation_record_id: null,
-        signed_off_at: null,
-        created_at: NOW,
-        updated_at: NOW,
-      });
-      const replayed = await service.createAuditCheckpointRecord(PROJECT_ID, legacyPayload);
-      assert.equal(replayed.replayed, true);
-      assert.equal(replayed.checkpoint.audit_checkpoint_id, `cp_legacy_${label}`);
-    }
+      }),
+      (err) => err instanceof AppError && err.statusCode === 409 && err.details?.reason_code === 'AUDIT_CHECKPOINT_IDEMPOTENCY_CONFLICT',
+    );
+
+    const legacyKey = 'cp2-legacy-materials-included';
+    const legacyPayload = {
+      checkpoint_kind: 'theory_proof' as const,
+      business_idempotency_key: legacyKey,
+      resolved_materials_hash: h('7'),
+      auditor_actor_type: 'llm' as const,
+      subject_artifacts: [{ artifact_role: 'proof_manuscript' as const, artifact_ref_or_path: 'p.tex', sha256_digest: h('a') }],
+      checks: [{ check_code: 'proof_completeness_check', status: 'passed' as const, blocking: true, summary: 'ok' }],
+      summary: 'Legacy CP-2 (hash included digest, stored column null)',
+    };
+    const expectedHash = `sha256:${sha256Text(stableStringify({
+      schema_version: 'PaperImplementationAuditCheckpointRecord@v1',
+      implementation_project_id: PROJECT_ID,
+      checkpoint_kind: 'theory_proof',
+      validation_cycle_id: null,
+      preparation_id: null,
+      preparation_preview_hash: null,
+      preparation_source_hash: null,
+      resolved_materials_hash: h('7'),
+      writing_entry_packet_id: null,
+      writing_delivery_hash: null,
+      primary_subject_digest: h('a'),
+      auditor_actor_type: 'llm',
+      auditor_actor_id: null,
+      auditor_profile: null,
+      subject_artifacts: legacyPayload.subject_artifacts,
+      checks: legacyPayload.checks,
+      machine_verdict: 'passed',
+      summary: legacyPayload.summary,
+    }))}`;
+    await auditRepo.createAuditCheckpointRecord({
+      audit_checkpoint_id: 'cp_legacy_included',
+      implementation_project_id: PROJECT_ID,
+      checkpoint_kind: 'theory_proof',
+      validation_cycle_id: null,
+      preparation_id: null,
+      preparation_preview_hash: null,
+      preparation_source_hash: null,
+      resolved_materials_hash: null,
+      writing_entry_packet_id: null,
+      writing_delivery_hash: null,
+      primary_subject_digest: h('a'),
+      business_idempotency_key: legacyKey,
+      auditor_actor_type: 'llm',
+      auditor_actor_id: null,
+      auditor_profile: null,
+      subject_artifacts: legacyPayload.subject_artifacts,
+      checks: legacyPayload.checks,
+      machine_verdict: 'passed',
+      summary: legacyPayload.summary,
+      record_content_hash: expectedHash,
+      confirmation_record_id: null,
+      signed_off_at: null,
+      created_at: NOW,
+      updated_at: NOW,
+    });
+    const replayed = await service.createAuditCheckpointRecord(PROJECT_ID, legacyPayload);
+    assert.equal(replayed.replayed, true);
+    assert.equal(replayed.checkpoint.audit_checkpoint_id, 'cp_legacy_included');
   });
 });
