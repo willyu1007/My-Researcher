@@ -341,7 +341,7 @@ export class PaperImplementationAuditCheckpointService {
                 artifact.artifact_role === 'manuscript_source'
                 || artifact.artifact_role === 'manuscript_pdf',
             )?.sha256_digest ?? '');
-      const candidateHash = computeRecordContentHash({
+      const candidateAnchors = {
         preparation_id: request.checkpoint_kind === 'data_vocab' ? (request.preparation_id?.trim() || null) : null,
         preparation_preview_hash:
           request.checkpoint_kind === 'data_vocab' && request.preparation_preview_hash?.trim()
@@ -351,7 +351,6 @@ export class PaperImplementationAuditCheckpointService {
           request.checkpoint_kind === 'data_vocab' && request.preparation_source_hash?.trim()
             ? normalizeSha256(request.preparation_source_hash)
             : null,
-        resolved_materials_hash: normalizedResolvedMaterialsHash,
         writing_entry_packet_id:
           request.checkpoint_kind === 'manuscript_cold_read'
             ? (request.writing_entry_packet_id?.trim() || null)
@@ -361,10 +360,24 @@ export class PaperImplementationAuditCheckpointService {
             ? normalizeSha256(request.writing_delivery_hash)
             : null,
         primary_subject_digest: candidatePrimaryDigest,
+      };
+      const candidateHash = computeRecordContentHash({
+        ...candidateAnchors,
+        resolved_materials_hash: normalizedResolvedMaterialsHash,
       });
+      const legacyNullMaterialsHash =
+        request.checkpoint_kind !== 'data_vocab' && normalizedResolvedMaterialsHash !== null
+          ? computeRecordContentHash({
+              ...candidateAnchors,
+              resolved_materials_hash: null,
+            })
+          : null;
       if (
         existingByKey.checkpoint_kind === request.checkpoint_kind
-        && existingByKey.record_content_hash === candidateHash
+        && (
+          existingByKey.record_content_hash === candidateHash
+          || (legacyNullMaterialsHash !== null && existingByKey.record_content_hash === legacyNullMaterialsHash)
+        )
       ) {
         return { checkpoint: existingByKey, replayed: true };
       }

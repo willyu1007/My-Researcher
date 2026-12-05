@@ -849,17 +849,13 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
           nativeReview,
           requireCp1: true,
         });
-        const hashWithFalse = computeStartRequestHash({
-          prerequisite: replay.prerequisite,
-          providerProfileSchema,
-          nativeReview,
-          requireCp1: false,
-        });
-        // Only enforce mismatch against receipts that explicitly stored a boolean flag;
-        // legacy receipts (which omitted the field from workflow_request_hash) replay without
-        // inferring a boolean value they never persisted.
+        // Strict replay (`require_cp1_data_vocab_audit: true`) is allowed ONLY when the
+        // stored request hash explicitly proved `require_cp1_data_vocab_audit: true`
+        // (rejecting both explicit-false starts and legacy omitted-flag starts that cannot
+        // prove strict CP-1 admission). Ordinary non-strict replay (`false`/omitted) stays
+        // backward-compatible with legacy receipts while rejecting explicit-true receipts.
         if (
-          (requireCp1DataVocabAudit && storedRequestHash === hashWithFalse)
+          (requireCp1DataVocabAudit && storedRequestHash !== hashWithTrue)
           || (!requireCp1DataVocabAudit && storedRequestHash === hashWithTrue)
         ) {
           throw createExperimentFoundationExecutionV2Error(

@@ -35051,7 +35051,11 @@ components:
         preparation_id: { type: ['string', 'null'] }
         preparation_preview_hash: { type: ['string', 'null'] }
         preparation_source_hash: { type: ['string', 'null'] }
-        resolved_materials_hash: { type: ['string', 'null'] }
+        resolved_materials_hash:
+          type: ['string', 'null']
+          description: >-
+            CP-1 (data_vocab) resolved-materials digest; null for theory_proof and
+            manuscript_cold_read records.
         writing_entry_packet_id: { type: ['string', 'null'] }
         writing_delivery_hash: { type: ['string', 'null'] }
         primary_subject_digest: { type: string, minLength: 1 }
@@ -35097,7 +35101,13 @@ components:
         preparation_id: { type: ['string', 'null'] }
         preparation_preview_hash: { type: ['string', 'null'] }
         preparation_source_hash: { type: ['string', 'null'] }
-        resolved_materials_hash: { type: ['string', 'null'] }
+        resolved_materials_hash:
+          type: ['string', 'null']
+          description: >-
+            CP-1 (data_vocab) only for fresh audit checkpoint writes; supplying a non-null
+            value on fresh theory_proof or manuscript_cold_read writes returns 400
+            (RESOLVED_MATERIALS_HASH_CP1_ONLY). Historical exact replays preserve prior hash
+            encodings.
         writing_entry_packet_id: { type: ['string', 'null'] }
         writing_delivery_hash: { type: ['string', 'null'] }
         business_idempotency_key: { type: string, minLength: 1 }

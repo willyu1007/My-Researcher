@@ -20,8 +20,11 @@ import {
   EXPERIMENT_FOUNDATION_SCIENTIFIC_SOURCE_MANIFEST_SCHEMA_V1,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-scientific-source-v1-contracts';
 import {
+  serverHashExperimentFoundationExecutionAttemptEventV2,
+  serverHashExperimentFoundationProviderControlV2Semantic,
   serverHashExperimentV2SemanticContent,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
+import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
 import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import type { N7QueueNativeSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
 
@@ -39,6 +42,7 @@ import {
   issueHfJobsTestAuthorization,
 } from './experiment-foundation-hf-jobs-v1-test-fixture.js';
 import { ExperimentFoundationRealProviderIntakeV2Service } from './experiment-foundation-real-provider-intake-v2-service.js';
+import { createN7QueueReceiptSnapshot } from './n7-queue-receipt-snapshot.js';
 import {
   computeExpectedCp1InputManifest,
   evaluateCp1AuditGate,
@@ -1152,6 +1156,116 @@ describe('T-159 Phase 3: AuditCheckpointService, shared CP-1 execution guard, an
       }),
       (err) => err instanceof AppError && err.statusCode === 409 && err.details?.reason_code === 'EXECUTION_ATTEMPT_IDEMPOTENCY_CONFLICT',
     );
+
+    // 8. Legacy pre-upgrade start (omitted `require_cp1_data_vocab_audit` from request hash):
+    //    ordinary replay (`false`/omitted) succeeds, while strict replay (`true`) rejects with 409.
+    const legacyRepo = new InMemoryExperimentFoundationExecutionV2Repository({
+      authorizationRepository: authRepo,
+      realProviderPrerequisites: [hf.prerequisite],
+    });
+    const legacyKey = 'legacy-omitted-flag-start';
+    const legacyIntake = new ExperimentFoundationRealProviderIntakeV2Service({
+      repository: legacyRepo,
+      authorizationRepository: authRepo,
+      cycleClosureLookup: { isCycleClosed: async () => false },
+      executionBundleResolver: { resolveActiveReadyExact: async () => ({ revision: hf.bundle }) },
+      profileResolver: async () => hf.profile,
+      priceSource: async () => 100,
+      canStartSource: async () => source,
+      n7QueueReview: { confirmations },
+      intakeEnabled: () => true,
+      controlEnabled: () => true,
+      now: () => NOW,
+    });
+    const freshFalseStart = await legacyIntake.startForApi(runId, { business_idempotency_key: legacyKey });
+    assert.equal(freshFalseStart.replayed, false);
+    // Replaying an explicit-false start with `false`/omitted succeeds; replaying with `true` conflicts.
+    assert.equal((await legacyIntake.startForApi(runId, { business_idempotency_key: legacyKey })).replayed, true);
+    await assert.rejects(
+      legacyIntake.startForApi(runId, { business_idempotency_key: legacyKey, require_cp1_data_vocab_audit: true }),
+      (err) => err instanceof AppError && err.statusCode === 409 && err.details?.reason_code === 'EXECUTION_ATTEMPT_IDEMPOTENCY_CONFLICT',
+    );
+    // Simulate a pre-upgrade legacy receipt whose workflow_request_hash omitted `require_cp1_data_vocab_audit`
+    const legacyHash = serverHashExperimentFoundationProviderControlV2Semantic(
+      'ExperimentFoundationRealProviderStartRequestV2',
+      {
+        business_idempotency_key: legacyKey,
+        run_id: hf.prerequisite.run.run_id,
+        run_manifest_hash: hf.prerequisite.run.run_manifest_hash,
+        head_acknowledgement_inbox_id: hf.prerequisite.head_acknowledgement.inbox_id,
+        head_acknowledgement_payload_hash: hf.prerequisite.head_acknowledgement.event_payload_hash,
+        readiness_attestation_id: hf.prerequisite.readiness.readiness_attestation_id,
+        readiness_attestation_hash: hf.prerequisite.readiness.readiness_attestation_hash,
+        execution_bundle: hf.prerequisite.cells[0]!.task_spec.execution_bundle,
+        provider_profile_schema: 'HfJobsRealProviderProfile@v1',
+      },
+    );
+    const legacyReplayReader = Object.assign(
+      Object.create(Object.getPrototypeOf(legacyRepo)),
+      legacyRepo,
+      {
+        findRealProviderExecutionStart: async (rId: string, key: string) => {
+          const found = await legacyRepo.findRealProviderExecutionStart(rId, key);
+          if (!found) return null;
+          const legacyAttempts = found.attempts.map((a) => ({ ...a, workflow_request_hash: legacyHash }));
+          const legacyEvents = found.events.map((event) => {
+            if (!Object.hasOwn(event.event_snapshot, 'n7_queue_receipt')) return event;
+            const prevReceipt = event.event_snapshot.n7_queue_receipt as {
+              receipts: Array<{ source: Parameters<typeof createN7QueueReceiptSnapshot>[1] }>;
+              native_review?: Parameters<typeof createN7QueueReceiptSnapshot>[4];
+            };
+            const rebasedReceipt = createN7QueueReceiptSnapshot(
+              { prerequisite: found.prerequisite, payloads: found.payloads, attempts: legacyAttempts },
+              prevReceipt.receipts[0]!.source,
+              key,
+              event.occurred_at,
+              prevReceipt.native_review,
+            );
+            const nextSnapshot = { ...event.event_snapshot, n7_queue_receipt: rebasedReceipt };
+            return {
+              ...event,
+              event_snapshot: nextSnapshot,
+              event_hash: serverHashExperimentFoundationExecutionAttemptEventV2({
+                execution_attempt_id: event.execution_attempt_id,
+                event_sequence: event.event_sequence,
+                event_type: event.event_type,
+                prior_state: event.prior_state,
+                next_state: event.next_state,
+                provider_command_id: event.provider_command_id,
+                payload_hash: event.payload_hash,
+                external_job_ref: event.external_job_ref,
+                external_job_ref_hash: event.external_job_ref_hash,
+                event_snapshot: nextSnapshot,
+                occurred_at: event.occurred_at,
+              }),
+            };
+          });
+          return {
+            ...found,
+            attempts: legacyAttempts,
+            events: legacyEvents,
+          };
+        },
+      },
+    );
+    const legacyReplayIntake = new ExperimentFoundationRealProviderIntakeV2Service({
+      repository: legacyReplayReader,
+      authorizationRepository: authRepo,
+      cycleClosureLookup: { isCycleClosed: async () => false },
+      executionBundleResolver: { resolveActiveReadyExact: async () => ({ revision: hf.bundle }) },
+      profileResolver: async () => hf.profile,
+      priceSource: async () => 100,
+      canStartSource: async () => source,
+      n7QueueReview: { confirmations },
+      intakeEnabled: () => true,
+      controlEnabled: () => true,
+      now: () => NOW,
+    });
+    assert.equal((await legacyReplayIntake.startForApi(runId, { business_idempotency_key: legacyKey })).replayed, true);
+    await assert.rejects(
+      legacyReplayIntake.startForApi(runId, { business_idempotency_key: legacyKey, require_cp1_data_vocab_audit: true }),
+      (err) => err instanceof AppError && err.statusCode === 409 && err.details?.reason_code === 'EXECUTION_ATTEMPT_IDEMPOTENCY_CONFLICT',
+    );
   });
 
   it('promotes Writing leaves per-leaf with multi-round same-digest aggregation, non-blocking/not_applicable supersession, digest & packet invalidation, and safe error fallback', async () => {
@@ -1781,7 +1895,7 @@ describe('T-159 Phase 3: AuditCheckpointService, shared CP-1 execution guard, an
     assert.equal(excludedCycleProjection.pendingSignOffGate, null);
 
     // 6. Fresh non-CP-1 writes reject `resolved_materials_hash` explicitly, while legacy seeded CP-2/CP-4 records
-    //    that originally hashed `resolved_materials_hash` still replay cleanly.
+    //    that originally hashed `resolved_materials_hash` (either with the hash or coerced to null) still replay cleanly.
     await assert.rejects(
       service.createAuditCheckpointRecord(PROJECT_ID, {
         checkpoint_kind: 'theory_proof',
@@ -1794,5 +1908,69 @@ describe('T-159 Phase 3: AuditCheckpointService, shared CP-1 execution guard, an
       }),
       (err) => err instanceof AppError && err.statusCode === 400 && err.details?.reason_code === 'RESOLVED_MATERIALS_HASH_CP1_ONLY',
     );
+    for (const [label, storedMaterialsInHash] of [
+      ['included', h('7')],
+      ['coerced-null', null],
+    ] as const) {
+      const legacyKey = `cp2-legacy-materials-${label}`;
+      const legacyPayload = {
+        checkpoint_kind: 'theory_proof' as const,
+        business_idempotency_key: legacyKey,
+        resolved_materials_hash: h('7'),
+        auditor_actor_type: 'llm' as const,
+        subject_artifacts: [{ artifact_role: 'proof_manuscript' as const, artifact_ref_or_path: 'p.tex', sha256_digest: h('a') }],
+        checks: [{ check_code: 'proof_completeness_check', status: 'passed' as const, blocking: true, summary: 'ok' }],
+        summary: `Legacy CP-2 (${label})`,
+      };
+      const expectedHash = `sha256:${sha256Text(stableStringify({
+        schema_version: 'PaperImplementationAuditCheckpointRecord@v1',
+        implementation_project_id: PROJECT_ID,
+        checkpoint_kind: 'theory_proof',
+        validation_cycle_id: null,
+        preparation_id: null,
+        preparation_preview_hash: null,
+        preparation_source_hash: null,
+        resolved_materials_hash: storedMaterialsInHash,
+        writing_entry_packet_id: null,
+        writing_delivery_hash: null,
+        primary_subject_digest: h('a'),
+        auditor_actor_type: 'llm',
+        auditor_actor_id: null,
+        auditor_profile: null,
+        subject_artifacts: legacyPayload.subject_artifacts,
+        checks: legacyPayload.checks,
+        machine_verdict: 'passed',
+        summary: legacyPayload.summary,
+      }))}`;
+      await auditRepo.createAuditCheckpointRecord({
+        audit_checkpoint_id: `cp_legacy_${label}`,
+        implementation_project_id: PROJECT_ID,
+        checkpoint_kind: 'theory_proof',
+        validation_cycle_id: null,
+        preparation_id: null,
+        preparation_preview_hash: null,
+        preparation_source_hash: null,
+        resolved_materials_hash: storedMaterialsInHash,
+        writing_entry_packet_id: null,
+        writing_delivery_hash: null,
+        primary_subject_digest: h('a'),
+        business_idempotency_key: legacyKey,
+        auditor_actor_type: 'llm',
+        auditor_actor_id: null,
+        auditor_profile: null,
+        subject_artifacts: legacyPayload.subject_artifacts,
+        checks: legacyPayload.checks,
+        machine_verdict: 'passed',
+        summary: legacyPayload.summary,
+        record_content_hash: expectedHash,
+        confirmation_record_id: null,
+        signed_off_at: null,
+        created_at: NOW,
+        updated_at: NOW,
+      });
+      const replayed = await service.createAuditCheckpointRecord(PROJECT_ID, legacyPayload);
+      assert.equal(replayed.replayed, true);
+      assert.equal(replayed.checkpoint.audit_checkpoint_id, `cp_legacy_${label}`);
+    }
   });
 });
