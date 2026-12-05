@@ -1317,8 +1317,8 @@
     {
       "id": "T-159",
       "slug": "paper-implementation-real-flow-findings",
-      "status": "in-progress",
-      "updated": "2026-12-05",
+      "status": "done",
+      "updated": "2026-12-06",
       "dev_docs_path": "dev-docs/active/paper-implementation-real-flow-findings",
       "feature_id": "F-001"
     }

@@ -1,6 +1,6 @@
 # Real-Flow Findings Register (Paper 1 CP-1 through CP-4 Execution)
 
-This register records the 10 concrete Paper Implementation (`paper_implementation`) and Writing module defects and checkpoint gaps observed while running Paper 1 end-to-end through My-Researcher (`pw_27b0a6ccbec7410e` / `P513`, baseline commit `c31b13c3`, cycles `vc_paper1_clef2017_final` and `vc_paper1_clef2017_audited_v2`).
+This register records the 11 concrete Paper Implementation (`paper_implementation`) and Writing module defects and checkpoint gaps observed while running Paper 1 end-to-end through My-Researcher (`pw_27b0a6ccbec7410e` / `P513`, baseline commit `c31b13c3`, cycles `vc_paper1_clef2017_final` and `vc_paper1_clef2017_audited_v2`). All 11 gaps (`PI-GAP-01`..`PI-GAP-11`) were repaired and verified across Phases 1–4 (`State: done` on 2026-12-06).
 
 | ID | Discovery Stage | Severity | Code / Boundary Anchor | Symptom Observed in Real Execution | Target Phase |
 |---|---|---|---|---|---|

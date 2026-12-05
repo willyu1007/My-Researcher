@@ -4,9 +4,9 @@
 Make the Paper Implementation (`paper_implementation`) and Writing handoff stages trustworthy, fail-closed, and fully traceable in real research execution by closing the gate-bypass, projection-drift, real-provider/asset ergonomics, runtime-debate disconnect, and missing audit-checkpoint gaps exposed during the Paper 1 (CP-1 through CP-4) end-to-end run, while preserving strict-human authority, `T-156`/`T-157` invariants, and historical immutability.
 
 ## Progress
-- State: in-progress
-- Current phase: Phase 4 ready (`complete task` authorized with Option A on 2026-12-06; `gpt-6.2-astra` `xhigh` aligned)
-- Next step: Implement Unit 4A (`paper-implementation-t159-hardened-flow.relational.integration.test.ts`), Unit 4B (`prisma-paper-implementation-audit-checkpoint-relational.integration.test.ts` + `ci/scripts/retained-postgres-tests.mjs` + ephemeral PostgreSQL 17 relational suites + read-only `my_researcher_dev` `P507`/`P513` check), and Unit 4C (local CI-aligned subset, quality & residue cleanup, final `gpt-6.2-astra` review, and `T-159` completion as `State: done`).
+- State: done
+- Current phase: Complete (Phases 1–4 closed and verified on 2026-12-06)
+- Next step: None (all PIRF-01..PIRF-09 acceptance criteria verified with zero outstanding verification items; T-159 remains active as `State: done` until a separate archive transition is authorized)
 - Blocker: none
 
 ## Done when
@@ -17,5 +17,5 @@ Make the Paper Implementation (`paper_implementation`) and Writing handoff stage
 - [x] PIRF-05: Real-provider execution preserves `T-157` Option A's intentional `n7_confirmation_qualification: "not_established"` across closure/packet/CSV while surfacing existing run/manifest-bound `n7_queue_obligation_receipt` proof separately; unambiguous queue previews return a ready-to-confirm payload while retaining `mapping_required` when evidence is incomplete; known real-attempt calls to simulation endpoints return actionable guidance (`PI-GAP-08`, `PI-GAP-09`).
 - [x] PIRF-06: `ValidationCycle` separates cross-cycle `supersedes_cycle_id` lineage from in-cycle non-destructive branch retirement, fencing retirement against active execution and invalidating stale closure proposals via the hashed readiness watermark through to writing delivery (`PI-GAP-05`).
 - [x] PIRF-07: Within the confirmed unified `AuditCheckpointRecord` model, Paper Implementation and Writing persist immutable per-check evidence anchored to SHA-256 artifact digests and fixed writing delivery (CP-1 Data/Vocab, optional CP-2 Theory/Proof, CP-4 Writing), requiring existing Human confirmation as decision authority and promoting only the specific Writing leaves whose evidence holds (`PI-GAP-04`, `PI-GAP-06`, `PI-GAP-10`).
-- [ ] PIRF-08: Backend/shared typecheck, targeted red/green regression tests for each repaired boundary, isolated real-flow replay preserving historical `P507`/`P513` artifacts, and independent code review pass cleanly without breaking `T-156`/`T-157` contracts.
+- [x] PIRF-08: Backend/shared typecheck, targeted red/green regression tests for each repaired boundary, isolated real-flow replay preserving historical `P507`/`P513` artifacts, and independent code review pass cleanly without breaking `T-156`/`T-157` contracts.
 - [x] PIRF-09: Built-in Paper Implementation runtime debate/audit slots are exposed as truthful read-only coverage alongside (not inside) the 17 domain milestones in Phase 1 (done at `0efff30f`, using `paper-implementation-slot-parameter-manifest.ts`, zero model calls on projection/finalization/replay), and enforced with post-closure dossier refs, bound Human override, and a server-determined low-risk fast path at consequential claim/dossier writes in Phase 2 (`PI-GAP-11`).
