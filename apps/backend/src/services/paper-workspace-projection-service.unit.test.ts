@@ -28,6 +28,7 @@ import {
   PAPER_IMPLEMENTATION_MOTIVE_EVOLUTION_SLOT_ID,
   PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
   PAPER_IMPLEMENTATION_TRACE_INTEGRITY_BOUNDARY_DEBATE_SLOT_ID,
+  PAPER_IMPLEMENTATION_VALIDATION_CYCLE_PLANNING_SLOT_ID,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
 import { PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS } from './paper-implementation-slot-parameter-manifest.js';
 import type { PaperWorkspaceRepository } from '../repositories/paper-workspace-repository.js';
@@ -280,9 +281,10 @@ function makeService(input: {
     created_at?: string;
   }>;
   openCycleReadinessWatermark?: Record<string, string | Error>;
-  scientificInvocationWatermarks?: Record<string, Array<{ artifactId: string; watermarkHash: string }>>;
+  scientificInvocationWatermarks?: Record<string, Array<{ artifactId: string; watermarkHash: string }>> | Error;
   onInvocationRepoCall?: (method: string) => void;
   useScalarInvocationWatermarks?: boolean;
+  proposalWatermarksByArtifactId?: Record<string, string> | Error;
   runtimeRepoError?: Error;
   onRuntimeRepoCall?: (method: string) => void;
   useCoverageSummaryMethods?: boolean;
@@ -491,6 +493,22 @@ function makeService(input: {
             },
           }
         : {}),
+      ...(input.proposalWatermarksByArtifactId !== undefined
+        ? {
+            async listResultAnalysisProposalWatermarks(_implId: string, artifactIds: readonly string[]) {
+              input.onRuntimeRepoCall?.('listResultAnalysisProposalWatermarks');
+              if (input.proposalWatermarksByArtifactId instanceof Error) {
+                throw input.proposalWatermarksByArtifactId;
+              }
+              const out = new Map<string, string>();
+              for (const id of artifactIds) {
+                const hash = input.proposalWatermarksByArtifactId?.[id];
+                if (hash) out.set(id, hash);
+              }
+              return out;
+            },
+          }
+        : {}),
       async listRuntimeArtifacts() {
         input.onRuntimeRepoCall?.('listRuntimeArtifacts');
         if (input.runtimeRepoError) throw input.runtimeRepoError;
@@ -549,6 +567,9 @@ function makeService(input: {
               ? {
                   async listCycleArtifactWatermarks(_implId: string, cycleId: string) {
                     input.onInvocationRepoCall?.('listCycleArtifactWatermarks');
+                    if (input.scientificInvocationWatermarks instanceof Error) {
+                      throw input.scientificInvocationWatermarks;
+                    }
                     return (input.scientificInvocationWatermarks?.[cycleId] ?? []).map((entry) => ({
                       final_artifact_id: entry.artifactId,
                       watermark_hash: entry.watermarkHash,
@@ -558,6 +579,9 @@ function makeService(input: {
               : {}),
             async listByCycle(_implId: string, cycleId: string) {
               input.onInvocationRepoCall?.('listByCycle');
+              if (input.scientificInvocationWatermarks instanceof Error) {
+                throw input.scientificInvocationWatermarks;
+              }
               return (input.scientificInvocationWatermarks?.[cycleId] ?? []).map((entry, idx) => ({
                 receipt_id: `inv_${idx}`,
                 watermark_hash: entry.watermarkHash,
@@ -1773,4 +1797,207 @@ test('T-159 Astra re-check: unpinned/mismatched/unclosed dossier marks blocked (
     burnedMotiveProj.runtime_slot_coverage!.slots.find((s) => s.slot_id === PAPER_IMPLEMENTATION_MOTIVE_EVOLUTION_SLOT_ID)!.status,
     'not_run',
   );
+});
+
+test('T-159 Astra pass-3 residuals: failed watermark lookup withholds passed, legacy non-scientific RA passes despite readiness error, route planning stays visible after aborted cycle, mismatched/uncovered frozen dossiers report blocked, and proposal watermark projection runs lazily only on open cycles', async () => {
+  const liveW = `sha256:${'5'.repeat(64)}`;
+  const staleW = `sha256:${'6'.repeat(64)}`;
+
+  // (R1) Failed receipt watermark lookup -> RESULT_PROPOSAL_WATERMARK_UNVERIFIED (NOT passed)
+  const receiptOnlyRa = makeRuntimeArtifact({
+    id: 'art_ra_receipt_err',
+    slotId: PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'validation_cycle',
+    targetRefId: 'vc_open',
+    sourceHash: 'sha256:src_open',
+    finalHash: 'sha256:ra_open',
+    inputSnapshotRefId: 'ordinary_snapshot',
+  });
+  const errWatermarkProj = await makeService({
+    cycles: [{ validation_cycle_id: 'vc_open', created_at: NOW_B, lifecycle_status: 'running' }],
+    closures: {},
+    packets: [],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [],
+    openCycleReadinessWatermark: { vc_open: liveW },
+    scientificInvocationWatermarks: new Error('db timeout'),
+    useScalarInvocationWatermarks: true,
+    runtimeArtifacts: [receiptOnlyRa],
+    runtimeAdmissions: [makeRuntimeAdmission({ id: 'adm_err', artifact: receiptOnlyRa })],
+  }).projectWorkspace(makeWorkspace());
+  const errRaSlot = errWatermarkProj.runtime_slot_coverage!.slots.find(
+    (s) => s.slot_id === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+  )!;
+  assert.equal(errRaSlot.status, 'blocked_or_rejected');
+  assert.ok(errRaSlot.issue_codes.includes('RESULT_PROPOSAL_WATERMARK_UNVERIFIED'));
+
+  // (R2) Ordinary non-scientific ResultAnalysis on a legacy open cycle with no admitted v2 branches
+  //      stays passed even if evaluate() would throw VALIDATION_CYCLE_HAS_NO_ADMITTED_BRANCHES
+  const legacyOrdinaryRa = makeRuntimeArtifact({
+    id: 'art_ra_legacy_ordinary',
+    slotId: PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'validation_cycle',
+    targetRefId: 'vc_legacy_open',
+    sourceHash: 'sha256:src_leg',
+    finalHash: 'sha256:ra_leg',
+    inputSnapshotRefId: 'ordinary_snapshot',
+  });
+  const legacyOrdinaryProj = await makeService({
+    cycles: [{ validation_cycle_id: 'vc_legacy_open', created_at: NOW_B, lifecycle_status: 'admitted' }],
+    closures: {},
+    packets: [],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [],
+    openCycleReadinessWatermark: { vc_legacy_open: new Error('VALIDATION_CYCLE_HAS_NO_ADMITTED_BRANCHES') },
+    scientificInvocationWatermarks: {},
+    useScalarInvocationWatermarks: true,
+    runtimeArtifacts: [legacyOrdinaryRa],
+    runtimeAdmissions: [makeRuntimeAdmission({ id: 'adm_leg', artifact: legacyOrdinaryRa })],
+  }).projectWorkspace(makeWorkspace());
+  assert.equal(
+    legacyOrdinaryProj.runtime_slot_coverage!.slots.find(
+      (s) => s.slot_id === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+    )!.status,
+    'passed',
+  );
+
+  // (R3) Route-targeted validation_cycle_planning remains visible after an older cycle is aborted
+  const routePlanArt = makeRuntimeArtifact({
+    id: 'art_vcp_route',
+    slotId: PAPER_IMPLEMENTATION_VALIDATION_CYCLE_PLANNING_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'technical_route_candidate',
+    targetRefId: 'route_2',
+    sourceHash: 'sha256:src_route',
+    finalHash: 'sha256:vcp_route',
+  });
+  const routePlanProj = await makeService({
+    cycles: [{ validation_cycle_id: 'vc_old_aborted', created_at: NOW_A, lifecycle_status: 'aborted' }],
+    closures: {},
+    packets: [],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [],
+    runtimeArtifacts: [routePlanArt],
+    runtimeAdmissions: [makeRuntimeAdmission({ id: 'adm_vcp_route', artifact: routePlanArt })],
+  }).projectWorkspace(makeWorkspace());
+  assert.equal(
+    routePlanProj.runtime_slot_coverage!.slots.find(
+      (s) => s.slot_id === PAPER_IMPLEMENTATION_VALIDATION_CYCLE_PLANNING_SLOT_ID,
+    )!.status,
+    'passed',
+  );
+
+  // (R4) Ready dossier referencing selected cycle/packet with tampered closure_snapshot_hash -> blocked (NOT todo)
+  const closureA = makeClosure({ cycleId: 'vc_a', closureId: 'cl_a', snapshotHash: 'sha256:cl_a', disposition: 'positive' });
+  const closureNegB = makeClosure({ cycleId: 'vc_b', closureId: 'cl_b', snapshotHash: 'sha256:cl_b', disposition: 'negative' });
+  const gatePass = {
+    gate_result_id: 'gate_a',
+    implementation_project_id: IMPL_ID,
+    trace_manifest_id: 'tm_a',
+    gate_status: 'passed' as const,
+    trace_status: 'complete' as const,
+    blocker_codes: [],
+    repair_queue_item_refs: [],
+    created_at: NOW_A,
+  };
+  const mismatchedHashProj = await makeService({
+    cycles: [{ validation_cycle_id: 'vc_a', created_at: NOW_A, lifecycle_status: 'completed' }],
+    closures: { vc_a: closureA },
+    packets: [makePacket({ packetId: 'pkt_a', cycleId: 'vc_a', closureId: 'cl_a', closureHash: 'sha256:cl_a', packetHash: 'sha256:pkt_a', gateStatus: 'passed' })],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [
+      makeDossier({
+        dossierId: 'dossier_tampered_closure',
+        cycleId: 'vc_a',
+        closureId: 'cl_a',
+        closureHash: 'sha256:wrong_closure_hash',
+        packetId: 'pkt_a',
+        packetHash: 'sha256:pkt_a',
+        gateResultId: 'gate_a',
+        traceManifestId: 'tm_a',
+      }),
+    ],
+    gateResults: { gate_a: gatePass },
+  }).projectWorkspace(makeWorkspace());
+  assert.equal(findLeaf(mismatchedHashProj, 'pi_dossier_ready_gate').status, 'blocked');
+
+  // (R5) Multi-cycle dossier with positive Cycle A packet + uncovered negative Cycle B closure ref -> blocked (NOT waiting_human)
+  const uncoveredNegProj = await makeService({
+    cycles: [
+      { validation_cycle_id: 'vc_b', created_at: NOW_A, lifecycle_status: 'completed' },
+      { validation_cycle_id: 'vc_a', created_at: NOW_B, lifecycle_status: 'completed' },
+    ],
+    closures: { vc_a: closureA, vc_b: closureNegB },
+    packets: [makePacket({ packetId: 'pkt_a', cycleId: 'vc_a', closureId: 'cl_a', closureHash: 'sha256:cl_a', packetHash: 'sha256:pkt_a', gateStatus: 'passed' })],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [
+      makeDossier({
+        dossierId: 'dossier_uncovered_neg',
+        cycleId: 'vc_a',
+        closureId: 'cl_a',
+        closureHash: 'sha256:cl_a',
+        packetId: 'pkt_a',
+        packetHash: 'sha256:pkt_a',
+        gateResultId: 'gate_a',
+        traceManifestId: 'tm_a',
+        extraClosureRefs: [{ validation_cycle_id: 'vc_b', closure_id: 'cl_b', closure_snapshot_hash: 'sha256:cl_b' }],
+      }),
+    ],
+    gateResults: { gate_a: gatePass },
+  }).projectWorkspace(makeWorkspace());
+  assert.equal(findLeaf(uncoveredNegProj, 'pi_dossier_ready_gate').status, 'blocked');
+
+  // (R6) listResultAnalysisProposalWatermarks is NOT called on closed cycles, and IS called lazily on open-cycle RA candidates
+  const closedCalls: string[] = [];
+  await makeService({
+    cycles: [{ validation_cycle_id: 'vc_a', created_at: NOW_A, lifecycle_status: 'completed' }],
+    closures: { vc_a: closureA },
+    packets: [],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [],
+    runtimeArtifacts: [receiptOnlyRa],
+    runtimeAdmissions: [makeRuntimeAdmission({ id: 'adm_closed', artifact: receiptOnlyRa })],
+    proposalWatermarksByArtifactId: { art_ra_receipt_err: staleW },
+    onRuntimeRepoCall: (m) => closedCalls.push(m),
+  }).projectWorkspace(makeWorkspace());
+  assert.ok(!closedCalls.includes('listResultAnalysisProposalWatermarks'));
+
+  const openCalls: string[] = [];
+  const projectedOpenProj = await makeService({
+    cycles: [{ validation_cycle_id: 'vc_open', created_at: NOW_B, lifecycle_status: 'running' }],
+    closures: {},
+    packets: [],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [],
+    openCycleReadinessWatermark: { vc_open: liveW },
+    runtimeArtifacts: [receiptOnlyRa],
+    runtimeAdmissions: [makeRuntimeAdmission({ id: 'adm_open_proj', artifact: receiptOnlyRa })],
+    proposalWatermarksByArtifactId: { art_ra_receipt_err: staleW },
+    onRuntimeRepoCall: (m) => openCalls.push(m),
+  }).projectWorkspace(makeWorkspace());
+  assert.ok(openCalls.includes('listResultAnalysisProposalWatermarks'));
+  const projectedRaSlot = projectedOpenProj.runtime_slot_coverage!.slots.find(
+    (s) => s.slot_id === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+  )!;
+  assert.equal(projectedRaSlot.status, 'blocked_or_rejected');
+  assert.ok(projectedRaSlot.issue_codes.includes('RESULT_PROPOSAL_WATERMARK_STALE'));
 });

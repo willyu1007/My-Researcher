@@ -36,9 +36,9 @@ export interface BuildRuntimeSlotCoverageInput {
   selectedCycleIsRisky: boolean;
   /** Current readiness watermark hash for an open (unclosed) selected cycle, if available. */
   currentOpenCycleWatermarkHash: string | null;
-  /** True when open-cycle readiness evaluation failed or returned null while checking candidates. */
-  openCycleReadinessCheckFailed?: boolean;
-  /** Optional map of final runtime_artifact_id -> scientific invocation watermark_hash for open-cycle proposals. */
+  /** True when a DB lookup needed to resolve open-cycle scientific proposal watermarks failed. */
+  openCycleProposalWatermarkLookupFailed?: boolean;
+  /** Optional map of final runtime_artifact_id -> proposal/invocation watermark_hash for open-cycle scientific proposals. */
   scientificInvocationWatermarksByArtifactId?: ReadonlyMap<string, string>;
   scopedPackets: readonly ResultInterpretationPacket[];
   scopedClaims: readonly ClaimCandidate[];
@@ -158,12 +158,20 @@ function artifactMatchesActiveScope(
 
   if (!scope.selectedCycleId) {
     // Distinguish "no cycles exist yet" from "all known cycles were excluded (aborted/superseded)".
+    // Keep route-targeted planning (e.g. technical_route_candidate) visible unless linked to an excluded cycle.
     if (scope.otherCycleIds.size > 0) {
+      const linkedToExcludedCycle = artifact.source_refs.some(
+        (sourceRef) =>
+          normalizedPaperImplementationRefType(sourceRef.ref_type) === 'validationcycle'
+          && scope.otherCycleIds.has(sourceRef.ref_id),
+      );
       if (
-        slotId === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID
+        linkedToExcludedCycle
+        || slotId === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID
         || slotId === PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID
         || slotId === PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID
-        || CYCLE_TARGETED_SLOT_IDS.has(slotId)
+        || slotId === PAPER_IMPLEMENTATION_EXPERIMENT_DESIGN_SLOT_ID
+        || slotId === PAPER_IMPLEMENTATION_EXPERIMENT_CRITIQUE_SLOT_ID
         || refType === 'validationcycle'
         || refType === 'resultinterpretationpacket'
         || refType === 'validationcycleclosure'
@@ -459,7 +467,7 @@ export function buildPaperWorkspaceRuntimeSlotCoverage(
                 staleOpenCycleProposalDetected = true;
                 continue;
               }
-            } else if (input.openCycleReadinessCheckFailed) {
+            } else if (input.openCycleProposalWatermarkLookupFailed) {
               unverifiedOpenCycleProposalDetected = true;
               continue;
             }

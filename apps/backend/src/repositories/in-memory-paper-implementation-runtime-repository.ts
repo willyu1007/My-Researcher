@@ -199,6 +199,20 @@ implements PaperImplementationRuntimeRepository {
       }));
   }
 
+  async listResultAnalysisProposalWatermarks(
+    implementationProjectId: string,
+    runtimeArtifactIds: readonly string[],
+  ): Promise<ReadonlyMap<string, string>> {
+    const out = new Map<string, string>();
+    for (const id of runtimeArtifactIds) {
+      const artifact = this.runtimeArtifacts.get(id);
+      if (!artifact || artifact.implementation_project_id !== implementationProjectId) continue;
+      const watermark = extractScientificClosureProposalWatermarkHash(artifact.artifact_payload);
+      if (watermark) out.set(id, watermark);
+    }
+    return out;
+  }
+
   private matchesRuntimeArtifactFilter(
     artifact: PaperImplementationRuntimeArtifactEnvelope,
     filter: ListPaperImplementationRuntimeArtifactsFilter,

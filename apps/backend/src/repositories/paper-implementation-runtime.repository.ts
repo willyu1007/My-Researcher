@@ -150,4 +150,10 @@ export interface PaperImplementationRuntimeRepository {
   listAdmissionRecordCoverageSummaries?(
     implementationProjectId: string,
   ): Promise<PaperImplementationRuntimeAdmissionCoverageSummary[]>;
+
+  /** Projects only the nested scientific closure proposal watermark hash for specific open-cycle final ResultAnalysis artifacts. */
+  listResultAnalysisProposalWatermarks?(
+    implementationProjectId: string,
+    runtimeArtifactIds: readonly string[],
+  ): Promise<ReadonlyMap<string, string>>;
 }

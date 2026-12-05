@@ -62,6 +62,7 @@ export class PrismaScientificInterpretationInvocationRepository implements Scien
     })).map(map);
   }
   async listCycleArtifactWatermarks(projectId: string, cycleId: string) {
+    if (!await this.hasPreparationBinding(projectId, cycleId)) return [];
     const rows = await this.prisma.paperImplementationScientificInterpretationInvocationReceipt.findMany({
       where: {
         implementationProjectId: projectId,

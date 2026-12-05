@@ -8,23 +8,21 @@ import type {
   PaperImplementationAgentExecutionMode,
   PaperImplementationAgentRunMode,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-agent-common-contracts';
-import {
-  PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
-  type PaperImplementationRuntimeAdmissionRecord,
-  type PaperImplementationRuntimeAdmissionScope,
-  type PaperImplementationRuntimeArtifactEnvelope,
-  type PaperImplementationRuntimeArtifactScope,
-  type PaperImplementationRuntimeStatus,
+import type {
+  PaperImplementationRuntimeAdmissionRecord,
+  PaperImplementationRuntimeAdmissionScope,
+  PaperImplementationRuntimeArtifactEnvelope,
+  PaperImplementationRuntimeArtifactScope,
+  PaperImplementationRuntimeStatus,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
 
 import { AppError } from '../../errors/app-error.js';
-import {
-  extractScientificClosureProposalWatermarkHash,
-  type ListPaperImplementationRuntimeAdmissionRecordsFilter,
-  type ListPaperImplementationRuntimeArtifactsFilter,
-  type PaperImplementationRuntimeAdmissionCoverageSummary,
-  type PaperImplementationRuntimeArtifactCoverageSummary,
-  type PaperImplementationRuntimeRepository,
+import type {
+  ListPaperImplementationRuntimeAdmissionRecordsFilter,
+  ListPaperImplementationRuntimeArtifactsFilter,
+  PaperImplementationRuntimeAdmissionCoverageSummary,
+  PaperImplementationRuntimeArtifactCoverageSummary,
+  PaperImplementationRuntimeRepository,
 } from '../paper-implementation-runtime.repository.js';
 
 function toJsonValue(value: unknown): Prisma.InputJsonValue {
@@ -236,34 +234,6 @@ implements PaperImplementationRuntimeRepository {
         createdAt: true,
       },
     });
-    const raPassedFinalIds = rows
-      .filter(
-        (row) =>
-          row.slotId === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID
-          && row.artifactScope === 'final'
-          && row.runtimeStatus === 'passed',
-      )
-      .map((row) => row.id);
-    const proposalWatermarkById = new Map<string, string>();
-    if (raPassedFinalIds.length > 0) {
-      const raEnvelopes = await this.prisma.paperImplementationRuntimeArtifact.findMany({
-        where: {
-          implementationProjectId,
-          id: { in: raPassedFinalIds },
-        },
-        select: {
-          id: true,
-          envelope: true,
-        },
-      });
-      for (const item of raEnvelopes) {
-        const envelopeObj = asRecord(item.envelope);
-        const watermark = extractScientificClosureProposalWatermarkHash(envelopeObj.artifact_payload);
-        if (watermark) {
-          proposalWatermarkById.set(item.id, watermark);
-        }
-      }
-    }
     return rows.map((row) => {
       const targetRefObj = asRecord(row.targetRef);
       const inputSnap = asRecord(row.inputSnapshotRef);
@@ -292,7 +262,9 @@ implements PaperImplementationRuntimeRepository {
         source_refs: sourceRefs,
         source_hash_bundle_hash: row.sourceHashBundleHash,
         final_artifact_hash: row.finalArtifactHash,
-        scientific_closure_proposal_watermark_hash: proposalWatermarkById.get(row.id) ?? null,
+        // Projected lazily in the database via listResultAnalysisProposalWatermarks only for
+        // open-cycle ResultAnalysis candidates so bulk summary reads never load JSON envelopes.
+        scientific_closure_proposal_watermark_hash: null,
         execution_mode: row.executionMode as PaperImplementationAgentExecutionMode,
         run_mode: row.runMode as PaperImplementationAgentRunMode,
         model_profile_id: row.modelProfileId,
@@ -303,6 +275,32 @@ implements PaperImplementationRuntimeRepository {
         created_at: row.createdAt.toISOString(),
       };
     });
+  }
+
+  async listResultAnalysisProposalWatermarks(
+    implementationProjectId: string,
+    runtimeArtifactIds: readonly string[],
+  ): Promise<ReadonlyMap<string, string>> {
+    if (runtimeArtifactIds.length === 0) {
+      return new Map();
+    }
+    const rows = await this.prisma.$queryRaw<Array<{ id: string; watermark_hash: string | null }>>(
+      Prisma.sql`
+        SELECT
+          id,
+          envelope->'artifact_payload'->'scientific_closure_proposal'->>'closure_watermark_hash' AS watermark_hash
+        FROM "PaperImplementationRuntimeArtifact"
+        WHERE "implementationProjectId" = ${implementationProjectId}
+          AND id IN (${Prisma.join([...runtimeArtifactIds])})
+      `,
+    );
+    const out = new Map<string, string>();
+    for (const row of rows) {
+      if (typeof row.watermark_hash === 'string' && row.watermark_hash.trim().length > 0) {
+        out.set(row.id, row.watermark_hash);
+      }
+    }
+    return out;
   }
 
   async listAdmissionRecordCoverageSummaries(

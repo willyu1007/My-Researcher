@@ -135,6 +135,7 @@ export interface PaperWorkspaceProjectionDeps {
       | 'listAdmissionRecords'
       | 'listRuntimeArtifactCoverageSummaries'
       | 'listAdmissionRecordCoverageSummaries'
+      | 'listResultAnalysisProposalWatermarks'
     >
   >;
   piCycleReadinessService?: Pick<PaperImplementationCycleReadinessV2Service, 'evaluate'>;
@@ -1680,23 +1681,8 @@ export class PaperWorkspaceProjectionService {
           : claimCandidates;
 
       const scopedDossiers = selectedCycleId
-        ? dossiers.filter((dossier) => {
-            if (selectedClosure) {
-              const matchesClosure = dossier.source.closed_validation_cycle_snapshot_refs?.some(
-                (ref) =>
-                  ref.validation_cycle_id === selectedCycleId
-                  && ref.closure_id === selectedClosure!.closure.closure_id
-                  && ref.closure_snapshot_hash === selectedClosure!.closure.closure_snapshot_hash,
-              );
-              if (matchesClosure) {
-                return scopedPacketIds.size === 0
-                  || dossier.source.result_interpretation_packet_refs.some((ref) =>
-                    scopedPacketIds.has(ref.ref_id),
-                  );
-              }
-              return false;
-            }
-            return Boolean(
+        ? dossiers.filter((dossier) =>
+            Boolean(
               dossier.source.closed_validation_cycle_snapshot_refs?.some(
                 (ref) => ref.validation_cycle_id === selectedCycleId,
               )
@@ -1704,8 +1690,8 @@ export class PaperWorkspaceProjectionService {
               || dossier.source.result_interpretation_packet_refs.some((ref) =>
                 scopedPacketIds.has(ref.ref_id),
               ),
-            );
-          })
+            ),
+          )
         : hasKnownCycles
           ? []
           : dossiers;
@@ -1923,7 +1909,6 @@ export class PaperWorkspaceProjectionService {
         // so workspace readiness matches fresh WritingEntryPacket export verification.
         const dossierPacketRefs = dossier.source.result_interpretation_packet_refs;
         let dossierSourcesResolved = dossierPacketRefs.length > 0;
-        let dossierHasUncoveredRiskyClosure = false;
         const dossierRiskyTargets: RiskyResultReviewTarget[] = [];
         const coveredClosureByCycle = new Map<
           string,
@@ -2000,17 +1985,15 @@ export class PaperWorkspaceProjectionService {
               storedClosure.closure.scientific_disposition === 'negative'
               || storedClosure.closure.scientific_disposition === 'inconclusive'
             ) {
-              dossierHasUncoveredRiskyClosure = true;
+              // No confirmation can make a frozen dossier with an uncovered negative/inconclusive
+              // closure exportable; report as unresolved source blocker rather than waiting_human.
+              dossierSourcesResolved = false;
               break;
             }
           }
         }
         if (!dossierSourcesResolved) {
           hasUnresolvedReadyDossier = true;
-          continue;
-        }
-        if (dossierHasUncoveredRiskyClosure) {
-          hasUnreviewedRiskyReadyDossier = true;
           continue;
         }
         if (dossierRiskyTargets.length > 0) {
@@ -2157,7 +2140,7 @@ export class PaperWorkspaceProjectionService {
 
         if (!runtimeEvidenceUnavailable && runtimeArtifactSummaries && runtimeAdmissionSummaries) {
           let currentOpenCycleWatermarkHash: string | null = null;
-          let openCycleReadinessCheckFailed = false;
+          let openCycleProposalWatermarkLookupFailed = false;
           let scientificInvocationWatermarksByArtifactId: Map<string, string> | undefined;
           if (selectedCycleId && !selectedClosure) {
             const openCycleRaCandidates = runtimeArtifactSummaries.filter(
@@ -2177,47 +2160,76 @@ export class PaperWorkspaceProjectionService {
               },
             );
             if (openCycleRaCandidates.length > 0) {
-              if (this.deps.piCycleReadinessService) {
-                try {
-                  const readiness = await this.deps.piCycleReadinessService.evaluate(selectedCycleId);
-                  currentOpenCycleWatermarkHash = readiness?.watermark.closure_input_hash ?? null;
-                  if (!currentOpenCycleWatermarkHash) {
-                    openCycleReadinessCheckFailed = true;
-                  }
-                } catch {
-                  openCycleReadinessCheckFailed = true;
+              const resolvedWatermarks = new Map<string, string>();
+              for (const candidate of openCycleRaCandidates) {
+                if (candidate.scientific_closure_proposal_watermark_hash) {
+                  resolvedWatermarks.set(
+                    candidate.runtime_artifact_id,
+                    candidate.scientific_closure_proposal_watermark_hash,
+                  );
                 }
               }
-              const needsInvocationWatermarkLookup = openCycleRaCandidates.some(
-                (artifact) => !artifact.scientific_closure_proposal_watermark_hash,
-              );
-              if (needsInvocationWatermarkLookup && this.deps.piScientificInvocationRepo) {
-                if (this.deps.piScientificInvocationRepo.listCycleArtifactWatermarks) {
-                  const watermarks = await this.deps.piScientificInvocationRepo
-                    .listCycleArtifactWatermarks(implId, selectedCycleId)
-                    .catch(() => []);
-                  if (watermarks.length > 0) {
-                    scientificInvocationWatermarksByArtifactId = new Map(
-                      watermarks.map((item) => [item.final_artifact_id, item.watermark_hash]),
-                    );
+              const missingPayloadWatermarkIds = openCycleRaCandidates
+                .filter((candidate) => !resolvedWatermarks.has(candidate.runtime_artifact_id))
+                .map((candidate) => candidate.runtime_artifact_id);
+              if (
+                missingPayloadWatermarkIds.length > 0
+                && this.deps.piRuntimeRepo?.listResultAnalysisProposalWatermarks
+              ) {
+                try {
+                  const projected = await this.deps.piRuntimeRepo.listResultAnalysisProposalWatermarks(
+                    implId,
+                    missingPayloadWatermarkIds,
+                  );
+                  for (const [artifactId, watermark] of projected) {
+                    resolvedWatermarks.set(artifactId, watermark);
                   }
-                } else if (this.deps.piScientificInvocationRepo.listByCycle) {
-                  const receipts = await this.deps.piScientificInvocationRepo
-                    .listByCycle(implId, selectedCycleId)
-                    .catch(() => []);
-                  if (receipts.length > 0) {
-                    scientificInvocationWatermarksByArtifactId = new Map();
+                } catch {
+                  openCycleProposalWatermarkLookupFailed = true;
+                }
+              }
+              const stillMissingWatermark = openCycleRaCandidates.some(
+                (candidate) => !resolvedWatermarks.has(candidate.runtime_artifact_id),
+              );
+              if (stillMissingWatermark && this.deps.piScientificInvocationRepo) {
+                try {
+                  if (this.deps.piScientificInvocationRepo.listCycleArtifactWatermarks) {
+                    const watermarks = await this.deps.piScientificInvocationRepo.listCycleArtifactWatermarks(
+                      implId,
+                      selectedCycleId,
+                    );
+                    for (const item of watermarks) {
+                      resolvedWatermarks.set(item.final_artifact_id, item.watermark_hash);
+                    }
+                  } else if (this.deps.piScientificInvocationRepo.listByCycle) {
+                    const receipts = await this.deps.piScientificInvocationRepo.listByCycle(
+                      implId,
+                      selectedCycleId,
+                    );
                     for (const receipt of receipts) {
                       const finalArtifactId = receipt.result?.final_runtime_artifact?.runtime_artifact_id;
                       if (finalArtifactId) {
-                        scientificInvocationWatermarksByArtifactId.set(
-                          finalArtifactId,
-                          receipt.watermark_hash,
-                        );
+                        resolvedWatermarks.set(finalArtifactId, receipt.watermark_hash);
                       }
                     }
                   }
+                } catch {
+                  openCycleProposalWatermarkLookupFailed = true;
                 }
+              }
+              if (resolvedWatermarks.size > 0) {
+                scientificInvocationWatermarksByArtifactId = resolvedWatermarks;
+              }
+              const hasScientificProposalCandidate =
+                resolvedWatermarks.size > 0
+                || openCycleRaCandidates.some((candidate) =>
+                  /\.scientific\.(sha256:[a-f0-9]{64})$/u.test(candidate.input_snapshot_ref.ref_id),
+                );
+              if (hasScientificProposalCandidate && this.deps.piCycleReadinessService) {
+                const readiness = await this.deps.piCycleReadinessService
+                  .evaluate(selectedCycleId)
+                  .catch(() => null);
+                currentOpenCycleWatermarkHash = readiness?.watermark.closure_input_hash ?? null;
               }
             }
           }
@@ -2297,7 +2309,7 @@ export class PaperWorkspaceProjectionService {
             selectedClosure,
             selectedCycleIsRisky,
             currentOpenCycleWatermarkHash,
-            openCycleReadinessCheckFailed,
+            openCycleProposalWatermarkLookupFailed,
             scientificInvocationWatermarksByArtifactId,
             scopedPackets,
             scopedClaims,
