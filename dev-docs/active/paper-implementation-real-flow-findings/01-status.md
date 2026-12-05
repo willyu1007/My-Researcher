@@ -5,8 +5,8 @@ Make the Paper Implementation (`paper_implementation`) and Writing handoff stage
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 2 closed (`through Phase 2` completed and verified at `04ae3147` on 2026-12-05; `gpt-6.2-astra` `xhigh` converged to 0 P1 across 3 passes)
-- Next step: Await user decision to begin Phase 3 (`AuditCheckpointRecord` for CP-1/CP-2/CP-4) detailed planning and `gpt-6.2-astra` alignment.
+- Current phase: Phase 3 ready (`through Phase 3` authorized on 2026-12-05; all 3 Option A Phase 3 decisions confirmed; `gpt-6.2-astra` `xhigh` aligned)
+- Next step: Implement Phase 3 Slice 3A (additive Prisma migration for `PaperImplementationAuditCheckpointRecord` + `piwep_owner_exact_unique`, shadow-DB drift check, local `migrate deploy`, shared contracts, and InMemory/Prisma repositories), followed by Slice 3B and Slice 3C.
 - Blocker: none
 
 ## Done when
