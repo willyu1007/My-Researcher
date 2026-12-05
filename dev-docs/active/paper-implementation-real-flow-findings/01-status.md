@@ -5,8 +5,8 @@ Make the Paper Implementation (`paper_implementation`) and Writing handoff stage
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 3 closed (`through Phase 3` completed and verified at `11fd9344` on 2026-12-06; `gpt-6.2-astra` `xhigh` converged to 0 P1 across 4 passes)
-- Next step: Await user decision to begin Phase 4 (`PIRF-08` / `V-pirf-regression`: isolated end-to-end replay, full regression verification, and final task convergence) planning and `gpt-6.2-astra` alignment.
+- Current phase: Phase 4 ready (`complete task` authorized with Option A on 2026-12-06; `gpt-6.2-astra` `xhigh` aligned)
+- Next step: Implement Unit 4A (`paper-implementation-t159-hardened-flow.relational.integration.test.ts`), Unit 4B (`prisma-paper-implementation-audit-checkpoint-relational.integration.test.ts` + `ci/scripts/retained-postgres-tests.mjs` + ephemeral PostgreSQL 17 relational suites + read-only `my_researcher_dev` `P507`/`P513` check), and Unit 4C (local CI-aligned subset, quality & residue cleanup, final `gpt-6.2-astra` review, and `T-159` completion as `State: done`).
 - Blocker: none
 
 ## Done when
