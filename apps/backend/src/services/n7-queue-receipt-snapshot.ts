@@ -1,9 +1,15 @@
 import { Ajv } from 'ajv';
 import { n7QueueReceiptSnapshotSchema, type N7ReceiptSource, type N7QueueReceiptSnapshot,
   type N7ActionObligationReceipt } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
+import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import { serverHashExperimentFoundationExecutionAttemptEventV2 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
-import type { ExperimentFoundationExecutionV2StartOutcome,
-  ExperimentFoundationRealProviderExecutionV2Prerequisite } from '../repositories/experiment-foundation-execution-v2.repository.js';
+import {
+  ExperimentFoundationExecutionV2ConstraintError,
+  type ExperimentFoundationExecutionAttemptV2Record,
+  type ExperimentFoundationExecutionV2Repository,
+  type ExperimentFoundationExecutionV2StartOutcome,
+  type ExperimentFoundationRealProviderExecutionV2Prerequisite,
+} from '../repositories/experiment-foundation-execution-v2.repository.js';
 import { AppError } from '../errors/app-error.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
 import { n7QueueNativeSourceSchema, type N7QueueNativeSource, type N7QueueNativeSnapshot } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
@@ -121,4 +127,91 @@ export function readN7QueueReceiptSnapshot(outcome: Outcome, businessKey: string
 function invalidSnapshot() {
   return new AppError(409, 'GATE_CONSTRAINT_FAILED', 'The stored N7 queue receipt snapshot is invalid or drifted.',
     { reason_code: 'N7_RECEIPT_SNAPSHOT_INVALID' });
+}
+
+export interface VerifiedN7QueueObligationReceiptSummary {
+  business_idempotency_key: string;
+  receipt_ref: TopicSelectionFunctionalRef;
+  obligation_count: number;
+  categories: Array<'D1' | 'D2' | 'D3' | 'D4' | 'D7'>;
+  confirmed_by_record_id: string | null;
+}
+
+export type RunN7QueueReceiptReader = Pick<
+  ExperimentFoundationExecutionV2Repository,
+  'listRunAttempts' | 'findRealProviderExecutionStart'
+>;
+
+function compareText(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+/**
+ * Verifies and resolves stored `n7_queue_obligation_receipt` snapshots across each distinct
+ * contributing real-provider launch (`workflow_business_key`) for a Run. Preserves multiple
+ * verified receipts when cells on the same Run were launched/retried under distinct business keys,
+ * and fails closed if any stored snapshot fails hash/content verification.
+ */
+export async function resolveVerifiedRunN7QueueReceipts(
+  runId: string,
+  executionRepo: RunN7QueueReceiptReader,
+  options: { contributingAttemptIds?: readonly string[] } = {},
+): Promise<VerifiedN7QueueObligationReceiptSummary[]> {
+  const attempts = await executionRepo.listRunAttempts(runId);
+  const realAttempts = attempts.filter((attempt) => attempt.execution_mode === 'real_provider');
+  if (realAttempts.length === 0) return [];
+
+  let contributingAttempts: ExperimentFoundationExecutionAttemptV2Record[];
+  if (options.contributingAttemptIds) {
+    const allowedIds = new Set(options.contributingAttemptIds);
+    contributingAttempts = realAttempts.filter((attempt) => allowedIds.has(attempt.id));
+  } else {
+    const latestByCellId = new Map<string, ExperimentFoundationExecutionAttemptV2Record>();
+    for (const attempt of realAttempts) {
+      const existing = latestByCellId.get(attempt.run_cell_id);
+      if (
+        !existing
+        || attempt.attempt_sequence > existing.attempt_sequence
+        || (attempt.attempt_sequence === existing.attempt_sequence
+          && compareText(attempt.id, existing.id) > 0)
+      ) {
+        latestByCellId.set(attempt.run_cell_id, attempt);
+      }
+    }
+    contributingAttempts = [...latestByCellId.values()];
+  }
+
+  const businessKeys = [...new Set(
+    contributingAttempts
+      .map((attempt) => attempt.workflow_business_key)
+      .filter((key): key is string => typeof key === 'string' && key.trim().length > 0),
+  )].sort(compareText);
+
+  const verified: VerifiedN7QueueObligationReceiptSummary[] = [];
+  for (const businessKey of businessKeys) {
+    let outcome: Outcome | null;
+    try {
+      outcome = await executionRepo.findRealProviderExecutionStart(runId, businessKey);
+    } catch (error) {
+      if (error instanceof ExperimentFoundationExecutionV2ConstraintError) {
+        continue;
+      }
+      throw error;
+    }
+    if (!outcome) continue;
+    const snapshot = readN7QueueReceiptSnapshot(outcome, businessKey);
+    if (!snapshot) continue;
+    const categories = [...new Set(snapshot.receipts.map((item) => item.category))].sort(
+      compareText,
+    ) as Array<'D1' | 'D2' | 'D3' | 'D4' | 'D7'>;
+    verified.push({
+      business_idempotency_key: snapshot.business_idempotency_key,
+      receipt_ref: structuredClone(snapshot.receipt_ref),
+      obligation_count: snapshot.receipts.length,
+      categories,
+      confirmed_by_record_id: snapshot.native_review?.review.confirmation_record_id ?? null,
+    });
+  }
+
+  return verified;
 }

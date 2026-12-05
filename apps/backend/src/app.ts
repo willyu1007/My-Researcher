@@ -52,6 +52,7 @@ import { PaperWorkspaceProjectionService } from './services/paper-workspace-proj
 import { PaperWorkspaceService } from './services/paper-workspace-service.js';
 import { TopicSelectionDecisionMemoryProjectionService } from './services/topic-selection-decision-memory-projection-service.js';
 import { PaperImplementationWritingDeliveryService } from './services/paper-implementation-writing-delivery-service.js';
+import { resolveVerifiedRunN7QueueReceipts } from './services/n7-queue-receipt-snapshot.js';
 import { ExperimentPreparationService, verifyHostedPreparationSource } from './services/experiment-preparation-service.js';
 import { ExperimentScientificFinalizationService } from './services/experiment-scientific-finalization-service.js';
 import { PrismaExperimentScientificFinalizationReader } from './repositories/prisma/prisma-experiment-scientific-finalization-reader.js';
@@ -1327,6 +1328,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const paperImplementationExperimentLineageV2Service =
     new PaperImplementationExperimentLineageV2Service({
       repository: paperImplementationExperimentLineageV2Repository,
+      readRunQueueReceipts: (runId) =>
+        resolveVerifiedRunN7QueueReceipts(runId, experimentFoundationExecutionV2Repository),
     });
   const paperImplementationExperimentLineageV2Controller =
     new PaperImplementationExperimentLineageV2Controller(
@@ -1965,7 +1968,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     writingDelivery: experimentPreparationRepository && scientificInvocationRepository ? new PaperImplementationWritingDeliveryService({
       closedPackets: paperImplementationResultPacketV2Materializer, scientific: experimentFoundationScientificValidationV2Repository,
       spine: paperImplementationExperimentSpineV2Repository, preparations: experimentPreparationRepository,
-      invocations: scientificInvocationRepository, enabled: () => experimentContinuityEnabled,
+      invocations: scientificInvocationRepository, execution: experimentFoundationExecutionV2Repository,
+      enabled: () => experimentContinuityEnabled,
     }) : null,
     readN7ReceiptSource: (projectId) => paperImplementationTopicContextService.getConfirmedN7ReceiptSource(projectId),
     readN7DeferredCatalogue: (projectId) => paperImplementationTopicContextService.getConfirmedN7DeferredCatalogue(projectId),

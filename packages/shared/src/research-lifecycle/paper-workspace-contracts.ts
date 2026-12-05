@@ -395,6 +395,19 @@ export interface PaperWorkspaceExperimentCellProjection {
   latest_attempt: PaperWorkspaceExperimentCellAttemptProjection | null;
 }
 
+export interface PaperWorkspaceN7QueueObligationReceiptSummary {
+  business_idempotency_key: string;
+  receipt_ref: {
+    ref_type: string;
+    ref_id: string;
+    version_id?: string | null;
+    title_card_id?: string | null;
+  };
+  obligation_count: number;
+  categories: Array<'D1' | 'D2' | 'D3' | 'D4' | 'D7'>;
+  confirmed_by_record_id: string | null;
+}
+
 export interface PaperWorkspaceExperimentBranchSummary {
   branch_id: string;
   branch_key: string;
@@ -447,6 +460,7 @@ export interface PaperWorkspaceExperimentProjection {
       reason_code: string | null;
     };
     cells: PaperWorkspaceExperimentCellProjection[];
+    queue_obligation_receipts?: PaperWorkspaceN7QueueObligationReceiptSummary[];
   } | null;
   has_ambiguous_ef_attempt: boolean;
 }
@@ -477,6 +491,12 @@ export interface PaperWorkspaceWritingDeliverySummary {
   unavailable_reason: string | null;
   delivery_hash: string | null;
   n7_confirmation_qualification: string | null;
+  queue_obligation_receipt_refs?: Array<{
+    ref_type: string;
+    ref_id: string;
+    version_id?: string | null;
+    title_card_id?: string | null;
+  }>;
   comparison_verdict: string | null;
   threshold_ppm: number | null;
   rows: PaperWorkspaceWritingDeliveryRowSummary[];

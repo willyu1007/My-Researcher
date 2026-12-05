@@ -9,6 +9,10 @@ import type { ExperimentFoundationScientificValidationV2Repository } from '../re
 import type { PaperImplementationExperimentSpineV2Repository } from '../repositories/experiment-spine-v2.repository.js';
 import type { ExperimentPreparationRepository } from '../repositories/experiment-preparation.repository.js';
 import type { ScientificInterpretationInvocationRepository } from '../repositories/scientific-interpretation-invocation.repository.js';
+import {
+  resolveVerifiedRunN7QueueReceipts,
+  type RunN7QueueReceiptReader,
+} from './n7-queue-receipt-snapshot.js';
 import type { PaperImplementationClosedInterpretationPacketViewReader } from './paper-implementation-result-packet-v2-materializer.js';
 import { AppError } from '../errors/app-error.js';
 
@@ -35,6 +39,7 @@ export class PaperImplementationWritingDeliveryService {
     spine: Pick<PaperImplementationExperimentSpineV2Repository, 'findRevisionBundle'>;
     preparations: Pick<ExperimentPreparationRepository, 'find'>;
     invocations: Pick<ScientificInterpretationInvocationRepository, 'listByCycle'>;
+    execution?: RunN7QueueReceiptReader;
     enabled: () => boolean;
   }) {}
 
@@ -191,6 +196,14 @@ export class PaperImplementationWritingDeliveryService {
     const invocation = invocations[0]!;
     const modelOptionId = invocation.result?.final_runtime_artifact?.model_option_id;
     requireDelivery(modelOptionId, 'WRITING_INTERPRETATION_MODEL_MISSING');
+    const verifiedQueueReceipts = this.options.execution
+      ? await resolveVerifiedRunN7QueueReceipts(
+        branch.effective_head_run_id,
+        this.options.execution,
+        { contributingAttemptIds: sources.map((item) => item.result.execution_attempt_id) },
+      )
+      : [];
+    const queueObligationReceiptRefs = verifiedQueueReceipts.map((item) => item.receipt_ref);
     const content: Omit<ScientificWritingDelivery, 'content_hash'> = {
       schema_version: SCIENTIFIC_WRITING_DELIVERY_VERSION, writing_entry_packet_id: packetId, dossier,
       preparation_binding: binding, accepted_preview: accepted.preview, closure,
@@ -199,7 +212,11 @@ export class PaperImplementationWritingDeliveryService {
       validation_report_ref: { ref_type: 'scientific_validation_report', ref_id: stored.report.report_id, version_id: stored.report.validation_hash },
       invocation: { receipt_id: invocation.id, input_hash: invocation.input_hash, watermark_hash: invocation.watermark_hash,
         model_option_id: modelOptionId, proposal_id: closure.accepted_proposal_id!, proposal_hash: closure.accepted_proposal_hash! },
-      sources, comparison, rows, generator: { ...activeProfile, profile_hash: hash(activeProfile) },
+      sources, comparison, rows,
+      ...(queueObligationReceiptRefs.length > 0
+        ? { queue_obligation_receipt_refs: queueObligationReceiptRefs }
+        : {}),
+      generator: { ...activeProfile, profile_hash: hash(activeProfile) },
     };
     const delivery = { ...content, content_hash: hash(content) };
     if (!valid(delivery)) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Scientific writing delivery schema is inconsistent.', { reason_code: 'WRITING_DELIVERY_SCHEMA_INVALID', schema_errors: valid.errors });
@@ -220,8 +237,43 @@ export function readScientificWritingDelivery(packet: PaperImplementationWriting
 
 export function scientificWritingDeliveryCsv(delivery: ScientificWritingDelivery): string {
   const quote = (value: string | number) => `"${String(value).replaceAll('"', '""')}"`;
-  return [['row', 'value', 'unit', 'display_value', 'display_unit', 'delivery_hash', 'n7_confirmation_qualification'],
-    ...delivery.rows.map((row) => [row.row_key, row.value, row.unit, row.display_value, row.display_unit, delivery.content_hash,
-      delivery.closure.scientific_authority?.n7_confirmation_qualification ?? 'not_established'])]
-    .map((row) => row.map(quote).join(',')).join('\r\n') + '\r\n';
+  const queueReceiptRefs = delivery.queue_obligation_receipt_refs ?? [];
+  const header = queueReceiptRefs.length > 0
+    ? [
+      'row',
+      'value',
+      'unit',
+      'display_value',
+      'display_unit',
+      'delivery_hash',
+      'n7_confirmation_qualification',
+      'n7_queue_obligation_receipt_refs',
+    ]
+    : [
+      'row',
+      'value',
+      'unit',
+      'display_value',
+      'display_unit',
+      'delivery_hash',
+      'n7_confirmation_qualification',
+    ];
+  const formattedQueueRefs = queueReceiptRefs
+    .map((ref) => (ref.version_id ? `${ref.ref_type}:${ref.ref_id}@${ref.version_id}` : `${ref.ref_type}:${ref.ref_id}`))
+    .join(';');
+  return [
+    header,
+    ...delivery.rows.map((row) => {
+      const base = [
+        row.row_key,
+        row.value,
+        row.unit,
+        row.display_value,
+        row.display_unit,
+        delivery.content_hash,
+        delivery.closure.scientific_authority?.n7_confirmation_qualification ?? 'not_established',
+      ];
+      return queueReceiptRefs.length > 0 ? [...base, formattedQueueRefs] : base;
+    }),
+  ].map((row) => row.map(quote).join(',')).join('\r\n') + '\r\n';
 }

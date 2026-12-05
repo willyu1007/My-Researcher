@@ -458,9 +458,28 @@ export class ExperimentFoundationExecutionV2Service {
     // Refuse before any control write: real-provider Attempts are controlled
     // only through the capability-gated real-provider routes.
     if (attempt.execution_mode !== 'simulation') {
-      throw errorForReason(
+      const prerequisite = typeof this.repository.resolveRealProviderRunPrerequisite === 'function'
+        ? await this.repository
+          .resolveRealProviderRunPrerequisite(attempt.run_id)
+          .catch(() => null)
+        : null;
+      const lineageStatusRoute = prerequisite
+        ? `/paper-implementation/projects/${encodeURIComponent(prerequisite.implementation_project_id)}/validation-cycles/${encodeURIComponent(prerequisite.validation_cycle_id)}/experiment-lineage`
+        : '/paper-implementation/projects/{implementation_project_id}/validation-cycles/{validation_cycle_id}/experiment-lineage';
+      throw createExperimentFoundationExecutionV2Error(
         'EXECUTION_SCOPE_DRIFT',
         'Pack B cannot control a real-provider Attempt as workflow simulation.',
+        {
+          attempt_id: attempt.id,
+          run_id: attempt.run_id,
+          execution_mode: attempt.execution_mode,
+          provenance: attempt.provenance,
+          next_action: 'use_real_provider_control_or_projection_routes',
+          recommended_routes: {
+            cancel: `/experiment-foundation/v2/execution-attempts/${encodeURIComponent(attempt.id)}/real-provider-cancel`,
+            lineage_status: lineageStatusRoute,
+          },
+        },
       );
     }
     return attempt;

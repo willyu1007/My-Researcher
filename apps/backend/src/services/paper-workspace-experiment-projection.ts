@@ -20,6 +20,7 @@ import type { ExperimentPreparationRepository } from '../repositories/experiment
 import type { PaperImplementationExperimentSpineV2Repository } from '../repositories/experiment-spine-v2.repository.js';
 import type { PaperImplementationExperimentLineageV2Repository } from '../repositories/paper-implementation-experiment-lineage-v2.repository.js';
 import type { ExperimentFoundationRealProviderIntakeV2Service } from './experiment-foundation-real-provider-intake-v2-service.js';
+import { resolveVerifiedRunN7QueueReceipts } from './n7-queue-receipt-snapshot.js';
 import { readScientificWritingDelivery } from './paper-implementation-writing-delivery-service.js';
 
 export interface ExperimentAndWritingProjectionDeps {
@@ -36,6 +37,7 @@ export interface ExperimentAndWritingProjectionDeps {
     Pick<
       ExperimentFoundationExecutionV2Repository,
       | 'resolveRealProviderRunPrerequisite'
+      | 'findRealProviderExecutionStart'
       | 'listRunAttempts'
       | 'listAttemptCommands'
       | 'listAttemptCollections'
@@ -578,11 +580,24 @@ export async function buildExperimentAndWritingProjection(
       });
     }
 
+    const queueObligationReceipts =
+      deps.efExecutionV2Repo.listRunAttempts && deps.efExecutionV2Repo.findRealProviderExecutionStart
+        ? await resolveVerifiedRunN7QueueReceipts(headRun.run_id, {
+            listRunAttempts: deps.efExecutionV2Repo.listRunAttempts.bind(deps.efExecutionV2Repo),
+            findRealProviderExecutionStart: deps.efExecutionV2Repo.findRealProviderExecutionStart.bind(
+              deps.efExecutionV2Repo,
+            ),
+          }).catch(() => [])
+        : [];
+
     latestRunProjection = {
       run_id: headRun.run_id,
       run_manifest_hash: headRun.run_manifest_hash,
       start_readiness: startReadiness,
       cells,
+      ...(queueObligationReceipts.length > 0
+        ? { queue_obligation_receipts: queueObligationReceipts }
+        : {}),
     };
   }
 
@@ -748,6 +763,9 @@ export async function buildExperimentAndWritingProjection(
         delivery_hash: delivery.content_hash,
         n7_confirmation_qualification:
           delivery.closure.scientific_authority?.n7_confirmation_qualification ?? 'not_established',
+        ...(delivery.queue_obligation_receipt_refs?.length
+          ? { queue_obligation_receipt_refs: delivery.queue_obligation_receipt_refs }
+          : {}),
         comparison_verdict: verdict,
         threshold_ppm: 20_000,
         rows: delivery.rows.map((row) => ({

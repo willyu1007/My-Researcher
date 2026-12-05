@@ -1,7 +1,14 @@
 import { assertN7ReviewForNewAction, type N7QuestionContractPolicy } from './n7-question-review-binding.js';
 import { matchesN7ReceiptSource, type N7ActionObligationReceipt, type N7ReceiptSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
 import type { N7ManagedReceiptSnapshot } from '@paper-engineering-assistant/shared/research-lifecycle/n7-action-receipt-contracts';
-import type { N7QueueDeferredReview, N7QueueNativeSnapshot } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
+import type {
+  N7DeferredBinding,
+  N7DeferredCategory,
+  N7DeferredMapping,
+  N7DeferredMappingEntry,
+  N7QueueDeferredReview,
+  N7QueueNativeSnapshot,
+} from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
 import type { TopicSelectionFunctionalRef } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 import type { PaperImplementationHumanConfirmationRepository } from '../repositories/paper-implementation-human-confirmation.repository.js';
 import { createN7DeferredCatalogue, reviewN7DeferredMapping } from './n7-deferred-obligation-service.js';
@@ -182,11 +189,17 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
   }
 
   /**
-   * Two-stage read-only N7 native queue review preview (zero DB writes, zero confirmation
+   * Read-only N7 native queue review preview (zero DB writes, zero confirmation
    * persistence, zero external HF calls).
-   * - Stage 1 (mapping omitted): returns frozen catalogue, catalogue_hash, target_ref & known D1/D3 refs.
-   * - Stage 2 (mapping provided): validates mapping + due evidence/managed receipts and computes
-   *   exact `reviewed_hash` & `reviewed_sources` for fresh human confirmation before `start`.
+   * - When `mapping` is omitted and the frozen catalogue is unambiguous (empty with non-pending
+   *   pairing, or v2 `action_review_required` where every deferred item is either `research_unknown`
+   *   or `deferred_spec` with only `queue_execution` D1/D3 bindings), returns `ready_for_confirmation`
+   *   with `suggested_mapping`, `reviewed_hash`, `reviewed_sources`, and `confirmation_request_template`.
+   * - When unresolved items, non-queue bindings, `pairing_pending`, v1 unclassified items, or managed
+   *   D2/D4 receipts are required, returns `mapping_required` with explicit `unresolved_item_ids` and
+   *   `required_managed_receipt_categories` (never silently inventing managed receipts or external refs).
+   * - When `mapping` is provided, validates mapping + due evidence/managed receipts and computes
+   *   exact `reviewed_hash`, `reviewed_sources`, and `confirmation_request_template`.
    */
   async previewNativeQueueReview(
     runId: string,
@@ -208,7 +221,20 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       D1: TopicSelectionFunctionalRef[];
       D3: TopicSelectionFunctionalRef[];
     };
+    suggested_mapping: N7DeferredMapping | null;
+    reviewed_hash: string | null;
     reviewed_sources: Array<{ source_ref: TopicSelectionFunctionalRef; source_hash: string }> | null;
+    confirmation_request_template: {
+      endpoint: string;
+      payload: {
+        confirmation_scope: 'work_order_admission';
+        target_refs: TopicSelectionFunctionalRef[];
+        reviewed_sources: Array<{ source_ref: TopicSelectionFunctionalRef; source_hash: string }>;
+        confirmed_by_actor_type: 'human';
+      };
+    } | null;
+    unresolved_item_ids: string[];
+    required_managed_receipt_categories: N7DeferredCategory[];
   }> {
     if (!this.intakeEnabled()) {
       throw intakeError('EF_V2_REAL_PROVIDER_INTAKE_DISABLED', 'Real-provider execution intake is disabled.');
@@ -261,9 +287,20 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       D3: [authorization_ref],
     };
 
-    if (!request.mapping) {
+    const buildReadyResponse = (mapping: N7DeferredMapping) => {
+      const reviewed_hash = hashN7QueueReview(run, businessKey, {
+        source,
+        review: { confirmation_record_id: 'preview_only', mapping },
+        authorization_ref,
+      });
+      const reviewed_sources = [
+        {
+          source_ref: { ref_type: 'n7_queue_execution', ref_id: run.run_id },
+          source_hash: reviewed_hash,
+        },
+      ];
       return {
-        status: 'mapping_required',
+        status: 'ready_for_confirmation' as const,
         catalogue,
         catalogue_hash: catalogue.catalogue_hash,
         preparation_id: source.preparation_id,
@@ -273,8 +310,163 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         target_ref,
         target_refs: [target_ref],
         known_evidence_refs,
-        reviewed_sources: null,
+        suggested_mapping: mapping,
+        reviewed_hash,
+        reviewed_sources,
+        confirmation_request_template: {
+          endpoint: `/paper-implementation/projects/${encodeURIComponent(prerequisite.implementation_project_id)}/human-confirmations`,
+          payload: {
+            confirmation_scope: 'work_order_admission' as const,
+            target_refs: [target_ref],
+            reviewed_sources,
+            confirmed_by_actor_type: 'human' as const,
+          },
+        },
+        unresolved_item_ids: [] as string[],
+        required_managed_receipt_categories: [] as N7DeferredCategory[],
       };
+    };
+
+    const buildMappingRequiredResponse = (
+      unresolvedItemIds: string[],
+      requiredManagedReceiptCategories: N7DeferredCategory[],
+    ) => ({
+      status: 'mapping_required' as const,
+      catalogue,
+      catalogue_hash: catalogue.catalogue_hash,
+      preparation_id: source.preparation_id,
+      preparation_source_hash: source.preparation_source_hash,
+      authorization_ref,
+      business_idempotency_key: businessKey,
+      target_ref,
+      target_refs: [target_ref],
+      known_evidence_refs,
+      suggested_mapping: null,
+      reviewed_hash: null,
+      reviewed_sources: null,
+      confirmation_request_template: null,
+      unresolved_item_ids: [...new Set(unresolvedItemIds)],
+      required_managed_receipt_categories: [...new Set(requiredManagedReceiptCategories)].sort(),
+    });
+
+    if (!request.mapping) {
+      if (catalogue.question_review?.release_status === 'pairing_pending') {
+        return buildMappingRequiredResponse(
+          catalogue.items.map((item) => item.item_id),
+          [],
+        );
+      }
+
+      if (catalogue.items.length === 0) {
+        const emptyMapping: N7DeferredMapping = {
+          schema_version: 'n7_deferred_mapping@v1',
+          catalogue_hash: catalogue.catalogue_hash,
+          entries: [],
+        };
+        const review = reviewN7DeferredMapping(catalogue, emptyMapping, 'queue_execution', target_ref, 'release');
+        if (review.status === 'complete') {
+          return buildReadyResponse(emptyMapping);
+        }
+        return buildMappingRequiredResponse(review.unresolved_item_ids, []);
+      }
+
+      if (
+        catalogue.schema_version === 'n7_deferred_catalogue@v2'
+        && catalogue.question_review?.release_status === 'action_review_required'
+      ) {
+        const intentsByLocation = new Map(
+          catalogue.question_review.review_payload.deferred_item_reviews.map((item) => [
+            `${item.source_field}:${item.source_index}`,
+            item,
+          ]),
+        );
+        const suggestedEntries: N7DeferredMappingEntry[] = [];
+        const unresolvedItemIds: string[] = [];
+        const requiredManagedCategories: N7DeferredCategory[] = [];
+
+        for (const item of catalogue.items) {
+          const intent = intentsByLocation.get(`${item.source_field}:${item.source_index}`);
+          if (!intent || intent.disposition === 'unresolved') {
+            unresolvedItemIds.push(item.item_id);
+            continue;
+          }
+          if (intent.disposition === 'research_unknown') {
+            suggestedEntries.push({
+              item_id: item.item_id,
+              rationale: intent.rationale,
+              disposition: 'research_unknown',
+            });
+            continue;
+          }
+          if (intent.disposition !== 'deferred_spec') {
+            unresolvedItemIds.push(item.item_id);
+            continue;
+          }
+
+          let itemUnresolved = false;
+          const seenBindingKeys = new Set<string>();
+          const bindings: N7DeferredBinding[] = [];
+          for (const binding of intent.bindings) {
+            if (binding.action !== 'queue_execution') {
+              itemUnresolved = true;
+              continue;
+            }
+            if (binding.category === 'D1' || binding.category === 'D3') {
+              const bindingKey = `${binding.category}:${binding.action}`;
+              if (!seenBindingKeys.has(bindingKey)) {
+                seenBindingKeys.add(bindingKey);
+                bindings.push({
+                  category: binding.category,
+                  action: 'queue_execution',
+                  target_ref,
+                  required_evidence_refs: known_evidence_refs[binding.category],
+                });
+              }
+              continue;
+            }
+            itemUnresolved = true;
+            requiredManagedCategories.push(binding.category);
+          }
+
+          if (itemUnresolved || bindings.length === 0) {
+            unresolvedItemIds.push(item.item_id);
+            continue;
+          }
+
+          suggestedEntries.push({
+            item_id: item.item_id,
+            rationale: intent.rationale,
+            disposition: 'deferred_spec',
+            bindings,
+          });
+        }
+
+        if (unresolvedItemIds.length === 0 && requiredManagedCategories.length === 0) {
+          const suggestedMapping: N7DeferredMapping = {
+            schema_version: 'n7_deferred_mapping@v1',
+            catalogue_hash: catalogue.catalogue_hash,
+            entries: suggestedEntries,
+          };
+          const review = reviewN7DeferredMapping(
+            catalogue,
+            suggestedMapping,
+            'queue_execution',
+            target_ref,
+            'release',
+          );
+          if (review.status === 'complete') {
+            return buildReadyResponse(suggestedMapping);
+          }
+          return buildMappingRequiredResponse(review.unresolved_item_ids, []);
+        }
+
+        return buildMappingRequiredResponse(unresolvedItemIds, requiredManagedCategories);
+      }
+
+      return buildMappingRequiredResponse(
+        catalogue.items.map((item) => item.item_id),
+        [],
+      );
     }
 
     const mapped = reviewN7DeferredMapping(catalogue, request.mapping, 'queue_execution', target_ref, 'release');
@@ -348,29 +540,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       }
     }
 
-    const reviewed_hash = hashN7QueueReview(run, businessKey, {
-      source,
-      review: { confirmation_record_id: 'preview_only', mapping: request.mapping },
-      authorization_ref,
-    });
-    return {
-      status: 'ready_for_confirmation',
-      catalogue,
-      catalogue_hash: catalogue.catalogue_hash,
-      preparation_id: source.preparation_id,
-      preparation_source_hash: source.preparation_source_hash,
-      authorization_ref,
-      business_idempotency_key: businessKey,
-      target_ref,
-      target_refs: [target_ref],
-      known_evidence_refs,
-      reviewed_sources: [
-        {
-          source_ref: { ref_type: 'n7_queue_execution', ref_id: run.run_id },
-          source_hash: reviewed_hash,
-        },
-      ],
-    };
+    return buildReadyResponse(request.mapping);
   }
 
   /** Read-only projection of the same exact tuple and standing budget gates used by intake. */

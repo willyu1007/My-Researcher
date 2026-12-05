@@ -1,6 +1,7 @@
 import type {
   ProjectValidationCyclesLineageV2Response,
   ValidationCycleExperimentLineageEffectiveHeadRunV2,
+  ValidationCycleExperimentLineageQueueObligationReceiptV2,
   ValidationCycleExperimentLineageV2Response,
   WorkOrderBranchRevisionHistoryV2Response,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-lineage-v2-contracts';
@@ -30,6 +31,9 @@ export class PaperImplementationExperimentLineageV2ServiceError extends Error {
 
 export interface PaperImplementationExperimentLineageV2ServiceOptions {
   repository: PaperImplementationExperimentLineageV2Repository;
+  readRunQueueReceipts?: (
+    runId: string,
+  ) => Promise<ValidationCycleExperimentLineageQueueObligationReceiptV2[]>;
 }
 
 export interface PaperImplementationExperimentLineageV2ActionAttempt {
@@ -239,10 +243,13 @@ export class PaperImplementationExperimentLineageV2Service {
       );
     }
     const project = projectValidationCyclesResponse(readModel.project_cycles);
-    const lineageByCycleId = new Map(readModel.cycle_lineages.map((cycle) => [
-      cycle.validation_cycle_id,
-      validationCycleLineageResponse(cycle),
-    ]));
+    const enrichedLineages = await Promise.all(
+      readModel.cycle_lineages.map(async (cycle) => [
+        cycle.validation_cycle_id,
+        await this.enrichCycleLineage(validationCycleLineageResponse(cycle)),
+      ] as const),
+    );
+    const lineageByCycleId = new Map(enrichedLineages);
     if (lineageByCycleId.size !== readModel.cycle_lineages.length) {
       throw new Error(`Project semantic lineage contains duplicate Cycles: ${implementationProjectId}`);
     }
@@ -273,7 +280,39 @@ export class PaperImplementationExperimentLineageV2Service {
       implementationProjectId,
       validationCycleId,
     );
-    return validationCycleLineageResponse(readModel);
+    return this.enrichCycleLineage(validationCycleLineageResponse(readModel));
+  }
+
+  private async enrichCycleLineage(
+    lineage: ValidationCycleExperimentLineageV2Response,
+  ): Promise<ValidationCycleExperimentLineageV2Response> {
+    const readRunQueueReceipts = this.options.readRunQueueReceipts;
+    if (!readRunQueueReceipts) return lineage;
+    const branches = await Promise.all(
+      lineage.branches.map(async (branch) => {
+        if (
+          !branch.effective_head_run
+          || !branch.effective_head_run.ordered_attempts.some(
+            (attempt) => attempt.execution_mode === 'real_provider',
+          )
+        ) {
+          return branch;
+        }
+        const receipts = await readRunQueueReceipts(branch.effective_head_run.run_id);
+        if (receipts.length === 0) return branch;
+        return {
+          ...branch,
+          effective_head_run: {
+            ...branch.effective_head_run,
+            queue_obligation_receipts: receipts,
+          },
+        };
+      }),
+    );
+    return {
+      ...lineage,
+      branches,
+    };
   }
 
   async getValidationCycleActionContext(

@@ -5,6 +5,10 @@ import {
   type ScientificDispositionV2,
   type ValidationCycleClosureKindV2,
 } from './paper-implementation-evidence-v2-contracts.js';
+import {
+  topicSelectionFunctionalRefSchema,
+  type TopicSelectionFunctionalRef,
+} from './topic-selection-control-plane-contracts.js';
 import { EXPERIMENT_V2_HASH_PATTERN } from './experiment-v2-contract-limits.js';
 
 export type PaperImplementationExperimentLineageHeadBlockerV2 = Extract<
@@ -87,12 +91,21 @@ export interface ValidationCycleExperimentLineageCollectionSummaryV2 {
   output_kinds: string[];
 }
 
+export interface ValidationCycleExperimentLineageQueueObligationReceiptV2 {
+  business_idempotency_key: string;
+  receipt_ref: TopicSelectionFunctionalRef;
+  obligation_count: number;
+  categories: Array<'D1' | 'D2' | 'D3' | 'D4' | 'D7'>;
+  confirmed_by_record_id: string | null;
+}
+
 export interface ValidationCycleExperimentLineageEffectiveHeadRunV2 {
   run_id: string;
   run_manifest_hash: string;
   ordered_cells: ValidationCycleExperimentLineageRunCellV2[];
   ordered_attempts: ValidationCycleExperimentLineageAttemptSummaryV2[];
   collection_summaries: ValidationCycleExperimentLineageCollectionSummaryV2[];
+  queue_obligation_receipts?: ValidationCycleExperimentLineageQueueObligationReceiptV2[];
 }
 
 export type ValidationCycleExperimentLineageBranchV2 =
@@ -345,6 +358,30 @@ const collectionSummaryV2Schema = {
   },
 } as const;
 
+const queueObligationReceiptSummaryV2Schema = {
+  type: 'object',
+  additionalProperties: false,
+  required: [
+    'business_idempotency_key',
+    'receipt_ref',
+    'obligation_count',
+    'categories',
+    'confirmed_by_record_id',
+  ],
+  properties: {
+    business_idempotency_key: nonEmptyString,
+    receipt_ref: topicSelectionFunctionalRefSchema,
+    obligation_count: positiveInteger,
+    categories: {
+      type: 'array',
+      minItems: 1,
+      uniqueItems: true,
+      items: { type: 'string', enum: ['D1', 'D2', 'D3', 'D4', 'D7'] },
+    },
+    confirmed_by_record_id: nullableString,
+  },
+} as const;
+
 export const validationCycleExperimentLineageEffectiveHeadRunV2Schema = {
   type: 'object',
   additionalProperties: false,
@@ -370,6 +407,10 @@ export const validationCycleExperimentLineageEffectiveHeadRunV2Schema = {
     collection_summaries: {
       type: 'array',
       items: collectionSummaryV2Schema,
+    },
+    queue_obligation_receipts: {
+      type: 'array',
+      items: queueObligationReceiptSummaryV2Schema,
     },
   },
 } as const;

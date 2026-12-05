@@ -150,6 +150,7 @@ export interface PaperWorkspaceProjectionDeps {
     Pick<
       ExperimentFoundationExecutionV2Repository,
       | 'resolveRealProviderRunPrerequisite'
+      | 'findRealProviderExecutionStart'
       | 'listRunAttempts'
       | 'listAttemptCommands'
       | 'listAttemptCollections'

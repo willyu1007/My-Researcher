@@ -25,6 +25,7 @@ export interface ScientificWritingDelivery {
   comparison: ScientificComparisonFactV1;
   rows: Array<{ row_key: string; value: number; unit: string;
     display_value: string; display_unit: 'percent' | 'percentage_points' | 'raw'; observation_refs: ScientificObservationRefV1[] }>;
+  queue_obligation_receipt_refs?: TopicSelectionFunctionalRef[];
   generator: { version: string; profile_hash: string; selection_rule: string; conversion_rule: string; decimal_places: number };
   content_hash: string;
 }
@@ -51,6 +52,12 @@ export const scientificWritingDeliverySchema = {
         row_key: { type: 'string', pattern: '^[a-z0-9][a-z0-9_-]{0,79}$' }, value: { type: 'number' }, unit: text,
         display_value: text, display_unit: { enum: ['percent', 'percentage_points', 'raw'] },
         observation_refs: { type: 'array', minItems: 1, maxItems: 2, items: scientificObservationRefV1Schema } } } },
+    queue_obligation_receipt_refs: {
+      type: 'array',
+      minItems: 1,
+      maxItems: 32,
+      items: topicSelectionFunctionalRefSchema,
+    },
     generator: { type: 'object', additionalProperties: false,
       required: ['version', 'profile_hash', 'selection_rule', 'conversion_rule', 'decimal_places'], properties: {
         version: text, profile_hash: hash, selection_rule: text, conversion_rule: text, decimal_places: { const: 4 } } },
