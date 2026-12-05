@@ -5,8 +5,8 @@ Make the Paper Implementation (`paper_implementation`) and Writing handoff stage
 
 ## Progress
 - State: in-progress
-- Current phase: Phase 1 complete (`0efff30f`) — stopped at authorized boundary (`through Phase 1`); awaiting user authorization for Phase 2 planning
-- Next step: Obtain user confirmation to open Phase 2 planning with `gpt-6.2-astra` (`xhigh`) alignment (`PI-GAP-05`, `PI-GAP-08`, `PI-GAP-09`, `PI-GAP-11` P1 enforcement, plus optional folding of the 7 residual edge-case notes from Phase 1 review pass 3).
+- Current phase: Phase 2 ready (`through Phase 2` authorized on 2026-12-05; all 3 Option A Phase 2 decisions confirmed; `gpt-6.2-astra` `xhigh` aligned)
+- Next step: Implement Phase 2 Slice 2A (additive Prisma schema/migration for `supersedes_cycle_id` + branch retirement, shadow-DB drift check, local `migrate deploy`, and repository/service enforcement), followed by Slice 2B and Slice 2C.
 - Blocker: none
 
 ## Done when
