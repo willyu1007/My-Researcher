@@ -351,7 +351,7 @@ export class PaperImplementationAuditCheckpointService {
           request.checkpoint_kind === 'data_vocab' && request.preparation_source_hash?.trim()
             ? normalizeSha256(request.preparation_source_hash)
             : null,
-        resolved_materials_hash: request.checkpoint_kind === 'data_vocab' ? normalizedResolvedMaterialsHash : null,
+        resolved_materials_hash: normalizedResolvedMaterialsHash,
         writing_entry_packet_id:
           request.checkpoint_kind === 'manuscript_cold_read'
             ? (request.writing_entry_packet_id?.trim() || null)
@@ -385,6 +385,15 @@ export class PaperImplementationAuditCheckpointService {
         'GATE_CONSTRAINT_FAILED',
         `Fresh audit checkpoint creation requires an active ImplementationProject (current status: ${project.lifecycle_status}).`,
         { reason_code: 'PROJECT_NOT_ACTIVE', lifecycle_status: project.lifecycle_status },
+      );
+    }
+
+    if (request.checkpoint_kind !== 'data_vocab' && normalizedResolvedMaterialsHash !== null) {
+      throw new AppError(
+        400,
+        'INVALID_PAYLOAD',
+        'resolved_materials_hash is only supported for CP-1 data_vocab audit checkpoints.',
+        { reason_code: 'RESOLVED_MATERIALS_HASH_CP1_ONLY' },
       );
     }
 

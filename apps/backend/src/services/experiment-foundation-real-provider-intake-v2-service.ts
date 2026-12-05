@@ -797,7 +797,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite;
       providerProfileSchema: 'LocalProcessRealProviderProfile@v1' | 'HfJobsRealProviderProfile@v1';
       nativeReview?: { review: N7QueueDeferredReview; reviewed_hash: string } | null;
-      requireCp1: boolean;
+      requireCp1: boolean | 'legacy_omit';
     }) =>
       serverHashExperimentFoundationProviderControlV2Semantic(
         'ExperimentFoundationRealProviderStartRequestV2',
@@ -818,7 +818,9 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
                 n7_reviewed_hash: input.nativeReview.reviewed_hash,
               }
             : {}),
-          ...(input.requireCp1 ? { require_cp1_data_vocab_audit: true } : {}),
+          ...(input.requireCp1 === 'legacy_omit'
+            ? {}
+            : { require_cp1_data_vocab_audit: input.requireCp1 }),
         },
       );
     const replay = await this.repository.findRealProviderExecutionStart(
@@ -841,21 +843,24 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         const nativeReview = snapshot?.native_review
           ? { review: snapshot.native_review.review, reviewed_hash: snapshot.native_review.reviewed_hash }
           : null;
-        const hashWithCp1 = computeStartRequestHash({
+        const hashWithTrue = computeStartRequestHash({
           prerequisite: replay.prerequisite,
           providerProfileSchema,
           nativeReview,
           requireCp1: true,
         });
-        const hashWithoutCp1 = computeStartRequestHash({
+        const hashWithFalse = computeStartRequestHash({
           prerequisite: replay.prerequisite,
           providerProfileSchema,
           nativeReview,
           requireCp1: false,
         });
+        // Only enforce mismatch against receipts that explicitly stored a boolean flag;
+        // legacy receipts (which omitted the field from workflow_request_hash) replay without
+        // inferring a boolean value they never persisted.
         if (
-          (requireCp1DataVocabAudit && storedRequestHash === hashWithoutCp1)
-          || (!requireCp1DataVocabAudit && storedRequestHash === hashWithCp1)
+          (requireCp1DataVocabAudit && storedRequestHash === hashWithFalse)
+          || (!requireCp1DataVocabAudit && storedRequestHash === hashWithTrue)
         ) {
           throw createExperimentFoundationExecutionV2Error(
             'EXECUTION_ATTEMPT_IDEMPOTENCY_CONFLICT',

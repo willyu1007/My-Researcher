@@ -18162,6 +18162,17 @@
       "schema": null,
       "columns": [
         {
+          "name": "appendSequence",
+          "type": "Int",
+          "nullable": false,
+          "unique": true,
+          "primaryKey": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": "autoincrement()"
+        },
+        {
           "name": "auditorActorId",
           "type": "String",
           "nullable": true,
@@ -18261,13 +18272,6 @@
           "unique": false
         },
         {
-          "name": "appendSequence",
-          "type": "Int",
-          "nullable": false,
-          "unique": true,
-          "primaryKey": false
-        },
-        {
           "name": "implementationProjectId",
           "type": "String",
           "nullable": false,
@@ -18323,13 +18327,6 @@
           "unique": false
         },
         {
-          "name": "resolvedMaterialsHash",
-          "type": "String",
-          "nullable": true,
-          "unique": false,
-          "primaryKey": false
-        },
-        {
           "name": "primarySubjectDigest",
           "type": "String",
           "nullable": false,
@@ -18350,6 +18347,17 @@
           "default": null,
           "primaryKey": false,
           "unique": false
+        },
+        {
+          "name": "resolvedMaterialsHash",
+          "type": "String",
+          "nullable": true,
+          "unique": false,
+          "primaryKey": false,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null
         },
         {
           "name": "signedOffAt",
@@ -18516,7 +18524,7 @@
           "fields": [
             "implementationProjectId",
             "checkpointKind",
-            "createdAt"
+            "appendSequence"
           ],
           "name": null,
           "map": "pi_audit_cp_project_kind_idx"
@@ -18526,7 +18534,7 @@
           "fields": [
             "implementationProjectId",
             "preparationId",
-            "createdAt"
+            "appendSequence"
           ],
           "name": null,
           "map": "pi_audit_cp_prep_idx"
@@ -18536,7 +18544,7 @@
           "fields": [
             "implementationProjectId",
             "writingEntryPacketId",
-            "createdAt"
+            "appendSequence"
           ],
           "name": null,
           "map": "pi_audit_cp_writing_idx"

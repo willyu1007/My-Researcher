@@ -23,6 +23,19 @@ import type {
 
 import { AppError } from '../../errors/app-error.js';
 import { validateAuditCheckpointHumanConfirmation } from '../in-memory-paper-implementation-audit-checkpoint-repository.js';
+
+function isPrismaSerializationError(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    if (error.code === 'P2034') return true;
+    const metaCode = (error.meta as { code?: unknown } | undefined)?.code;
+    if (error.code === 'P2010' && metaCode === '40001') return true;
+  }
+  if (typeof error === 'object' && error !== null && !(error instanceof AppError)) {
+    const code = (error as { code?: unknown }).code;
+    if (code === '40001') return true;
+  }
+  return false;
+}
 import type {
   BindAuditCheckpointSignOffInput,
   CreateAuditCheckpointRecordOptions,
@@ -208,7 +221,7 @@ implements PaperImplementationAuditCheckpointRepository {
           return { checkpoint: toAuditCheckpointRecord(created), replayed: false };
         }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
       } catch (error) {
-        if (isPrismaKnownError(error, 'P2034') && attempt < maxRetries) {
+        if (isPrismaSerializationError(error) && attempt < maxRetries) {
           continue;
         }
         if (isPrismaKnownError(error, 'P2002')) {
@@ -459,7 +472,7 @@ implements PaperImplementationAuditCheckpointRepository {
           return { checkpoint: toAuditCheckpointRecord(updated), replayed: false };
         }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
       } catch (error) {
-        if (isPrismaKnownError(error, 'P2034') && attempt < maxRetries) {
+        if (isPrismaSerializationError(error) && attempt < maxRetries) {
           continue;
         }
         if (isPrismaKnownError(error, 'P2002')) {

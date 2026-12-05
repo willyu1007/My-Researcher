@@ -1779,5 +1779,20 @@ describe('T-159 Phase 3: AuditCheckpointService, shared CP-1 execution guard, an
     assert.equal(excludedCycleProjection.summary.cp1_data_vocab.status, 'not_recorded');
     assert.equal(excludedCycleProjection.summary.cp2_theory_proof.status, 'not_recorded');
     assert.equal(excludedCycleProjection.pendingSignOffGate, null);
+
+    // 6. Fresh non-CP-1 writes reject `resolved_materials_hash` explicitly, while legacy seeded CP-2/CP-4 records
+    //    that originally hashed `resolved_materials_hash` still replay cleanly.
+    await assert.rejects(
+      service.createAuditCheckpointRecord(PROJECT_ID, {
+        checkpoint_kind: 'theory_proof',
+        business_idempotency_key: 'cp2-fresh-materials-reject',
+        resolved_materials_hash: h('7'),
+        auditor_actor_type: 'llm',
+        subject_artifacts: [{ artifact_role: 'proof_manuscript', artifact_ref_or_path: 'p.tex', sha256_digest: h('a') }],
+        checks: [{ check_code: 'proof_completeness_check', status: 'passed', blocking: true, summary: 'ok' }],
+        summary: 'Fresh CP-2 with materials hash must reject',
+      }),
+      (err) => err instanceof AppError && err.statusCode === 400 && err.details?.reason_code === 'RESOLVED_MATERIALS_HASH_CP1_ONLY',
+    );
   });
 });

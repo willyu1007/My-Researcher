@@ -130,6 +130,19 @@ import {
   loadVerifiedExperimentFoundationV2Materialization,
 } from './prisma-experiment-foundation-spine-v2-repository.js';
 
+function isPrismaSerializationError(error: unknown): boolean {
+  if (error instanceof Prisma.PrismaClientKnownRequestError) {
+    if (error.code === 'P2034') return true;
+    const metaCode = (error.meta as { code?: unknown } | undefined)?.code;
+    if (error.code === 'P2010' && metaCode === '40001') return true;
+  }
+  if (typeof error === 'object' && error !== null && !(error instanceof ExperimentFoundationExecutionV2ConstraintError)) {
+    const code = (error as { code?: unknown }).code;
+    if (code === '40001') return true;
+  }
+  return false;
+}
+
 type Client = PrismaClient | Prisma.TransactionClient;
 const STORED_SCHEMA_VERSION_V1 = 'v1';
 
@@ -493,10 +506,10 @@ implements ExperimentFoundationExecutionV2Repository {
         isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
       });
     } catch (error) {
-      if (
-        error instanceof Prisma.PrismaClientKnownRequestError
-        && (error.code === 'P2002' || error.code === 'P2034')
-      ) {
+      const isUniqueConflict =
+        error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002';
+      const isSerializationConflict = isPrismaSerializationError(error);
+      if (isUniqueConflict || isSerializationConflict) {
         const replay = await this.findExecutionStart(
           input.run_id,
           input.business_idempotency_key,
@@ -506,11 +519,11 @@ implements ExperimentFoundationExecutionV2Repository {
           assertStartReplayMatchesInput(replay, input);
           return replay;
         }
-        if (error.code === 'P2034' && serializationRetry < 2) {
+        if (isSerializationConflict && serializationRetry < 2) {
           return this.startExecution(input, executionMode, serializationRetry + 1);
         }
       }
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+      if (isSerializationConflict) {
         throw constraint(
           'EXECUTION_SCOPE_DRIFT',
           'Serializable E1 prerequisite did not converge after bounded retry.',
