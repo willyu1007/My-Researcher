@@ -34978,7 +34978,7 @@ components:
         business_idempotency_key: { type: string, minLength: 1 }
         auditor_actor_type:
           type: string
-          enum: [human, agent, system]
+          enum: [human, llm, system, hybrid]
         auditor_actor_id: { type: ['string', 'null'] }
         auditor_profile: { type: ['string', 'null'] }
         subject_artifacts:
@@ -35025,7 +35025,7 @@ components:
         business_idempotency_key: { type: string, minLength: 1 }
         auditor_actor_type:
           type: string
-          enum: [human, agent, system]
+          enum: [human, llm, system, hybrid]
         auditor_actor_id: { type: ['string', 'null'] }
         auditor_profile: { type: ['string', 'null'] }
         subject_artifacts:

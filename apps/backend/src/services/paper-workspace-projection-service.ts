@@ -3,8 +3,10 @@ import {
   PAPER_WORKSPACE_LEAF_CATALOG,
   PAPER_WORKSPACE_TOTAL_LEAF_COUNT,
   type PaperWorkspaceActiveGateSummary,
+  type PaperWorkspaceAuditCheckpointsSummary,
   type PaperWorkspaceDeleteEligibility,
   type PaperWorkspaceGapCandidateSummary,
+  type PaperWorkspaceLeafAuthority,
   type PaperWorkspaceLeafProjection,
   type PaperWorkspaceLeafStatus,
   type PaperWorkspacePhaseProjection,
@@ -47,6 +49,7 @@ import type { PaperImplementationWorkOrderRepository } from '../repositories/pap
 import type { PaperImplementationResultClaimDossierRepository } from '../repositories/paper-implementation-result-claim-dossier.repository.js';
 import type { PaperImplementationExperimentLineageV2Repository } from '../repositories/paper-implementation-experiment-lineage-v2.repository.js';
 import type { PaperImplementationHumanConfirmationRepository } from '../repositories/paper-implementation-human-confirmation.repository.js';
+import type { PaperImplementationAuditCheckpointRepository } from '../repositories/paper-implementation-audit-checkpoint.repository.js';
 import type { PaperImplementationTraceRepository } from '../repositories/paper-implementation-trace.repository.js';
 import type {
   HumanConfirmationRecord,
@@ -88,6 +91,10 @@ import {
   buildPaperWorkspaceRuntimeSlotCoverage,
   type BuildRuntimeSlotCoverageInput,
 } from './paper-workspace-runtime-slot-coverage.js';
+import {
+  buildPaperWorkspaceAuditCheckpointProjection,
+  type PaperWorkspaceAuditCheckpointProjectionResult,
+} from './paper-workspace-audit-checkpoint-projection.js';
 
 export interface TitleCardReader {
   getTitleCard(titleCardId: string): Promise<TitleCardDTO>;
@@ -126,6 +133,7 @@ export interface PaperWorkspaceProjectionDeps {
     'findTraceGateResultById' | 'listClaimTracePackets' | 'listCitationCandidates'
   >;
   piHumanConfirmRepo?: Pick<PaperImplementationHumanConfirmationRepository, 'listHumanConfirmationRecords'>;
+  piAuditCheckpointRepo?: Pick<PaperImplementationAuditCheckpointRepository, 'listAuditCheckpointRecords'>;
   piClosureV2Repo?: Pick<PaperImplementationValidationCycleClosureV2Repository, 'isCycleClosed'>
     & Partial<Pick<PaperImplementationValidationCycleClosureV2Repository, 'withTransaction'>>;
   piRuntimeRepo?: Partial<
@@ -2460,6 +2468,30 @@ export class PaperWorkspaceProjectionService {
       }
     }
 
+    let auditCheckpointProjection: PaperWorkspaceAuditCheckpointProjectionResult | null = null;
+    if (implId && this.deps.piAuditCheckpointRepo) {
+      try {
+        const auditRecords = await this.deps.piAuditCheckpointRepo.listAuditCheckpointRecords(implId);
+        auditCheckpointProjection = buildPaperWorkspaceAuditCheckpointProjection({
+          records: auditRecords,
+          activeValidationCycleId: selectedCycleIdForProjection ?? null,
+          activePreparationId: experimentProjection?.latest_preparation?.preparation_id ?? null,
+          writingPackets: writingPacketsForDelivery,
+        });
+      } catch {
+        auditCheckpointProjection = null;
+        alerts.push({
+          code: 'AUDIT_CHECKPOINTS_UNAVAILABLE',
+          severity: 'warning',
+          message: '审计检查点记录暂时不可读取，写作阶段暂按本地未纳管展示。',
+        });
+      }
+    }
+
+    if (activeGate.gate_kind === 'none' && auditCheckpointProjection?.pendingSignOffGate) {
+      activeGate = auditCheckpointProjection.pendingSignOffGate;
+    }
+
     // Ambiguous command overrides active gate priority so operator never bypasses reconciliation
     if (ambiguousCommands.length > 0) {
       alerts.push({
@@ -2493,35 +2525,44 @@ export class PaperWorkspaceProjectionService {
             : 'active'
           : workspace.shelf_status;
 
+    let writingPhaseDone = false;
     const phases: PaperWorkspacePhaseProjection[] = PAPER_WORKSPACE_LEAF_CATALOG.map((phaseDef) => {
       let phaseCompleted = 0;
       let phaseTotal = 0;
       let phaseHasActive = false;
       let phaseHasWaiting = false;
+      let phaseHasBlocked = false;
 
       const steps: PaperWorkspaceStepProjection[] = phaseDef.steps.map((stepDef) => {
         let stepCompleted = 0;
         let stepHasActive = false;
         let stepHasWaiting = false;
+        let stepHasBlocked = false;
 
         const leaves: PaperWorkspaceLeafProjection[] = stepDef.leaves.map((leafDef) => {
           const resolved = leafStatus.get(leafDef.key);
-          const status: PaperWorkspaceLeafStatus =
-            stepDef.authority === 'local_unmanaged'
+          const auditOverride = auditCheckpointProjection?.writingLeafOverrides.get(leafDef.key) ?? null;
+          const authority: PaperWorkspaceLeafAuthority =
+            auditOverride ? auditOverride.authority : stepDef.authority;
+          const status: PaperWorkspaceLeafStatus = auditOverride
+            ? auditOverride.status
+            : stepDef.authority === 'local_unmanaged'
               ? 'todo'
               : (resolved?.status ?? 'todo');
+          const detail = auditOverride ? auditOverride.detail : (resolved?.detail ?? null);
 
           if (status === 'done') stepCompleted += 1;
           if (status === 'active') stepHasActive = true;
           if (status === 'waiting_human') stepHasWaiting = true;
+          if (status === 'blocked') stepHasBlocked = true;
 
           return {
             key: leafDef.key,
             label: leafDef.label,
             status,
-            authority: stepDef.authority,
+            authority,
             human_gate: leafDef.human_gate,
-            detail: resolved?.detail ?? null,
+            detail,
           };
         });
 
@@ -2529,21 +2570,30 @@ export class PaperWorkspaceProjectionService {
         phaseTotal += leaves.length;
         if (stepHasActive) phaseHasActive = true;
         if (stepHasWaiting) phaseHasWaiting = true;
+        if (stepHasBlocked) phaseHasBlocked = true;
+
+        const stepAuthority: PaperWorkspaceLeafAuthority =
+          stepDef.authority === 'backend_proven'
+          || leaves.some((leaf) => leaf.authority === 'backend_proven')
+            ? 'backend_proven'
+            : 'local_unmanaged';
 
         const stepStatus: PaperWorkspaceLeafStatus =
           stepCompleted === leaves.length
             ? 'done'
-            : stepHasWaiting
-              ? 'waiting_human'
-              : stepHasActive || stepCompleted > 0
-                ? 'active'
-                : 'todo';
+            : stepHasBlocked
+              ? 'blocked'
+              : stepHasWaiting
+                ? 'waiting_human'
+                : stepHasActive || stepCompleted > 0
+                  ? 'active'
+                  : 'todo';
 
         return {
           key: stepDef.key,
           label: stepDef.label,
           status: stepStatus,
-          authority: stepDef.authority,
+          authority: stepAuthority,
           completed_count: stepCompleted,
           total_count: leaves.length,
           leaves,
@@ -2583,7 +2633,17 @@ export class PaperWorkspaceProjectionService {
           phaseStatus = 'active';
         }
       } else if (phaseDef.key === 'writing') {
-        if (writingDeliveryDone) {
+        if (phaseCompleted === phaseTotal && phaseTotal > 0) {
+          statusTag = '已收口';
+          phaseStatus = 'done';
+          writingPhaseDone = true;
+        } else if (phaseHasBlocked) {
+          statusTag = '审计阻塞';
+          phaseStatus = 'blocked';
+        } else if (phaseHasWaiting) {
+          statusTag = '待研究判断';
+          phaseStatus = 'waiting_human';
+        } else if (writingDeliveryDone || phaseHasActive || phaseCompleted > 0) {
           statusTag = '进行中';
           phaseStatus = 'active';
         }
@@ -2628,9 +2688,14 @@ export class PaperWorkspaceProjectionService {
             ? '已搁置'
             : activeGate.gate_kind !== 'none'
               ? '需要你的研究判断'
-              : writingDeliveryDone
-                ? '写作交付包已就绪'
-                : '就绪';
+              : writingPhaseDone
+                ? '写作已收口'
+                : writingDeliveryDone
+                  ? '写作交付包已就绪'
+                  : '就绪';
+
+    const auditCheckpoints: PaperWorkspaceAuditCheckpointsSummary | null =
+      auditCheckpointProjection?.summary ?? null;
 
     return {
       workspace_id: workspace.id,
@@ -2649,6 +2714,7 @@ export class PaperWorkspaceProjectionService {
       experiment: experimentProjection,
       writing_delivery: writingDeliverySummary,
       runtime_slot_coverage: runtimeSlotCoverage,
+      audit_checkpoints: auditCheckpoints,
     };
   }
 }
