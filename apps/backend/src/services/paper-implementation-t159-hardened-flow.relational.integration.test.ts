@@ -1585,7 +1585,11 @@ test(
         rationale: 'Human reviewed Cycle 2 real-provider launch.',
         confirmed_by_actor_id: 'researcher_t159',
       });
-      await post(`/experiment-foundation/v2/runs/${run2Row.id}/real-provider-executions`, {
+      const c2Launched = await post<{
+        recorded_obligation_receipt?: {
+          receipt_ref: TopicSelectionFunctionalRef;
+        };
+      }>(`/experiment-foundation/v2/runs/${run2Row.id}/real-provider-executions`, {
         business_idempotency_key: c2LaunchKey,
         require_cp1_data_vocab_audit: true,
         n7_deferred_review: {
@@ -1593,6 +1597,8 @@ test(
           mapping: queuePreview2.suggested_mapping,
         },
       });
+      const c2LaunchedReceiptRef = c2Launched.recorded_obligation_receipt?.receipt_ref;
+      assert.ok(c2LaunchedReceiptRef, 'Cycle 2 real-provider launch must return recorded_obligation_receipt.receipt_ref');
 
       // Drive Cycle 2 with loraValue = 600000 (< 700000 -> negative primary comparison!)
       const c2Handoff = await driveRealProviderToInterpretationReady(cycle2Id, c2Main.preparationId, c2Main.intent, 600000);
@@ -1645,6 +1651,11 @@ test(
       assert.equal(c2LineageReceipt.confirmed_by_record_id, queueConf2.confirmation_record_id);
       assert.equal(c2LineageReceipt.receipt_ref.ref_type, 'n7_queue_obligation_receipt');
       assert.equal(c2LineageReceipt.receipt_ref.ref_id, run2Row.id);
+      assert.deepEqual(
+        c2LineageReceipt.receipt_ref,
+        c2LaunchedReceiptRef,
+        'Cycle 2 lineage receipt_ref must exactly match the recorded_obligation_receipt returned at launch',
+      );
       assert.match(
         c2LineageReceipt.receipt_ref.version_id ?? '',
         /^[0-9a-f]{64}$/,

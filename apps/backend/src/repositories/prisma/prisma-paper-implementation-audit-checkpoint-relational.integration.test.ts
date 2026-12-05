@@ -234,6 +234,19 @@ test(
         'Expected PostgreSQL P2003 from pi_audit_cp_confirmation_fkey',
       );
       await assert.rejects(
+        auditRepo.createAuditCheckpointRecord(baseCheckpoint({ validation_cycle_id: vcB })),
+        (err) => err instanceof AppError && err.statusCode === 409 && err.details?.reason_code === 'AUDIT_CHECKPOINT_ANCHOR_INVALID',
+      );
+      await assert.rejects(
+        auditRepo.createAuditCheckpointRecord(baseCheckpoint({
+          checkpoint_kind: 'manuscript_cold_read',
+          validation_cycle_id: null,
+          writing_entry_packet_id: `wep_b_${runTag}`,
+          writing_delivery_hash: h('5'),
+        })),
+        (err) => err instanceof AppError && err.statusCode === 409 && err.details?.reason_code === 'AUDIT_CHECKPOINT_ANCHOR_INVALID',
+      );
+      await assert.rejects(
         auditRepo.createAuditCheckpointRecord(baseCheckpoint({
           checkpoint_kind: 'data_vocab',
           validation_cycle_id: vcA,
