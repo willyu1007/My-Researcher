@@ -24255,6 +24255,61 @@
           "unique": false
         },
         {
+          "name": "retiredAt",
+          "type": "DateTime",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": "Timestamptz",
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "retiredByActorId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "retiredByActorType",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "retiredReason",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
+          "name": "retirementConfirmationId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": false
+        },
+        {
           "name": "stateVersion",
           "type": "Int",
           "nullable": false,
@@ -24385,6 +24440,15 @@
           ],
           "name": null,
           "map": "pi_ewo_branch_project_cycle_idx"
+        },
+        {
+          "type": "index",
+          "fields": [
+            "validationCycleId",
+            "retiredAt"
+          ],
+          "name": null,
+          "map": "pi_ewo_branch_cycle_retired_idx"
         },
         {
           "type": "unique",
@@ -36202,6 +36266,17 @@
           "unique": false
         },
         {
+          "name": "supersedesCycleId",
+          "type": "String",
+          "nullable": true,
+          "list": false,
+          "dbName": null,
+          "dbType": null,
+          "default": null,
+          "primaryKey": false,
+          "unique": true
+        },
+        {
           "name": "target",
           "type": "Json",
           "nullable": false,
@@ -36341,6 +36416,28 @@
           "relationName": "PaperImplementationScientificInterpretationInvocationReceiptToPaperImplementationValidationCycle",
           "fields": [],
           "references": []
+        },
+        {
+          "field": "supersededByCycle",
+          "to": "PaperImplementationValidationCycle",
+          "optional": true,
+          "list": false,
+          "relationName": "PaperImplementationValidationCycleSupersession",
+          "fields": [],
+          "references": []
+        },
+        {
+          "field": "supersedesCycle",
+          "to": "PaperImplementationValidationCycle",
+          "optional": true,
+          "list": false,
+          "relationName": "PaperImplementationValidationCycleSupersession",
+          "fields": [
+            "supersedesCycleId"
+          ],
+          "references": [
+            "id"
+          ]
         }
       ],
       "indexes": [
@@ -36400,6 +36497,15 @@
           ],
           "name": null,
           "map": "pivc_project_created_idx"
+        },
+        {
+          "type": "index",
+          "fields": [
+            "implementationProjectId",
+            "supersedesCycleId"
+          ],
+          "name": null,
+          "map": "pi_vc_project_supersedes_idx"
         },
         {
           "type": "index",

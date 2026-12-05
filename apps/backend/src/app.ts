@@ -793,6 +793,9 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     ?? createExperimentFoundationExecutionV2Repository(
       storeConfig.experimentFoundationStrategy,
       experimentFoundationExecutionAuthorizationV2Repository,
+      async (branchId) => Boolean(
+        (await paperImplementationExperimentSpineV2Repository.findBranchById(branchId))?.retired_at,
+      ),
     );
   const topicSelectionControlPlaneRepository = options.topicSelectionControlPlaneRepository
     ?? createTopicSelectionControlPlaneRepository(storeConfig.titleCardStrategy);
@@ -1111,13 +1114,19 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         await preparation.assertExecutionSource(receipt, { requireN7Source: true });
         return experimentPreparationRepository?.readAcceptedN7Source(receipt);
       },
-      async (branchKey) => (await paperImplementationExperimentSpineV2Repository
-        .findBranch(input.implementation_project_id, input.validation_cycle_id, branchKey))?.current_admitted_revision_id,
+      async (branchKey) => {
+        const branch = await paperImplementationExperimentSpineV2Repository
+          .findBranch(input.implementation_project_id, input.validation_cycle_id, branchKey);
+        return branch && !branch.retired_at ? branch.current_admitted_revision_id : null;
+      },
     );
   };
   const experimentFoundationRealProviderIntakeV2Service =
     new ExperimentFoundationRealProviderIntakeV2Service({
       repository: experimentFoundationExecutionV2Repository,
+      isBranchRetired: async (branchId) => Boolean(
+        (await paperImplementationExperimentSpineV2Repository.findBranchById(branchId))?.retired_at,
+      ),
       canStartSource: canStartPreparationSource,
       n7QueueReview: { confirmations: paperImplementationHumanConfirmationRepository,
         readManagedReceipt: async (ref) => {
@@ -1924,6 +1933,12 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     validationRepository: paperImplementationValidationRepository,
     feedbackRecorder: paperImplementationIntakeBootstrapService,
     runtimeAdmission: paperImplementationRuntimeAdmissionService,
+    hasActiveRealAttempts: async (validationCycleId) => (
+      (await paperImplementationCycleReadinessV2Repository.listCycleActiveRealAttempts(validationCycleId)).length > 0
+    ),
+    hasV2Closure: async (validationCycleId) => (
+      paperImplementationValidationCycleClosureV2Repository.isCycleClosed(validationCycleId)
+    ),
   });
   const paperImplementationWorkOrderExperimentBridgeService = new PaperImplementationWorkOrderExperimentBridgeService({
     projectRepository: paperImplementationRepository,
@@ -4539,6 +4554,7 @@ function createExperimentFoundationExperimentSpineV2Repository(
 function createExperimentFoundationExecutionV2Repository(
   strategy: RepositoryStrategy,
   authorizationRepository: ExperimentFoundationExecutionAuthorizationV2Repository,
+  isBranchRetired?: (branchId: string) => boolean | Promise<boolean>,
 ): ExperimentFoundationExecutionV2Repository {
   if (strategy === 'prisma') {
     return new PrismaExperimentFoundationExecutionV2Repository(getPrismaClient());
@@ -4547,6 +4563,7 @@ function createExperimentFoundationExecutionV2Repository(
   return new InMemoryExperimentFoundationExecutionV2Repository({
     authorizationRepository: authorizationRepository instanceof InMemoryExperimentFoundationExecutionAuthorizationV2Repository
       ? authorizationRepository : undefined,
+    isBranchRetired,
   });
 }
 

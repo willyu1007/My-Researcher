@@ -136,6 +136,7 @@ function projectValidationCyclesResponse(
       .map((cycle) => ({
         validation_cycle_id: cycle.validation_cycle_id,
         status: cycle.lifecycle_status,
+        ...(cycle.supersedes_cycle_id ? { supersedes_cycle_id: cycle.supersedes_cycle_id } : {}),
         target_ref: {
           type: cycle.target_ref_type,
           id: cycle.target_ref_id,
@@ -163,6 +164,7 @@ function validationCycleLineageResponse(
     validation_cycle: {
       validation_cycle_id: readModel.validation_cycle_id,
       status: readModel.lifecycle_status,
+      ...(readModel.supersedes_cycle_id ? { supersedes_cycle_id: readModel.supersedes_cycle_id } : {}),
       target_ref: {
         type: readModel.target_ref_type,
         id: readModel.target_ref_id,
@@ -177,6 +179,12 @@ function validationCycleLineageResponse(
         branch_id: branch.branch_id,
         branch_key: branch.branch_key,
         parent_branch_key: branch.parent_branch_key,
+        ...(branch.retired_at
+          ? {
+            retired_at: branch.retired_at,
+            retired_reason: branch.retired_reason ?? null,
+          }
+          : {}),
         current_admitted_revision: {
           work_order_revision_id: branch.current_admitted_revision_id,
           work_order_revision_hash: branch.current_admitted_revision_hash,
@@ -277,6 +285,7 @@ export class PaperImplementationExperimentLineageV2Service {
       validationCycleId,
     );
     const effectiveHeads = [...readModel.branches]
+      .filter((branch) => !branch.retired_at)
       .sort((left, right) => (
         compareText(left.branch_key, right.branch_key)
         || compareText(left.branch_id, right.branch_id)

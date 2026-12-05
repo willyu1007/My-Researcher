@@ -43,7 +43,12 @@ export const EXPERIMENT_V2_REASON_CODES = [
   'CYCLE_ACTIVE_REAL_ATTEMPT',
   'CYCLE_CLOSURE_SCOPE_DRIFT',
   'CYCLE_ALREADY_CLOSED',
+  'CYCLE_ALREADY_SUPERSEDED',
   'CLOSURE_PROPOSAL_STALE',
+  'BRANCH_RETIRED',
+  'BRANCH_ALREADY_RETIRED',
+  'BRANCH_ACTIVE_EXECUTION_IN_FLIGHT',
+  'CANNOT_RETIRE_LAST_ADMITTED_BRANCH',
   'LEGACY_RECORD_NOT_ELIGIBLE',
   LEGACY_SCIENTIFIC_WRITER_CLOSED_REASON_CODE,
   'V2_TYPED_SNAPSHOT_INVALID',
@@ -217,6 +222,11 @@ export interface PaperImplementationExperimentWorkOrderBranchV2 {
   head_run_id: string | null;
   head_run_manifest_hash: string | null;
   head_source_event_id: string | null;
+  retired_at?: string | null;
+  retired_reason?: string | null;
+  retired_by_actor_type?: string | null;
+  retired_by_actor_id?: string | null;
+  retirement_confirmation_id?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -254,6 +264,19 @@ export interface PaperImplementationExperimentV2AdmissionResponse {
   revision: PaperImplementationExperimentWorkOrderRevisionV2;
   cells: PaperImplementationExperimentWorkOrderRevisionCellV2[];
   admission: PaperImplementationExperimentWorkOrderAdmissionV2;
+  replayed: boolean;
+}
+
+export interface RetireWorkOrderBranchV2Request {
+  reason: string;
+  expected_branch_state_version?: number;
+  actor_type?: 'human' | 'system' | 'agent';
+  actor_id?: string | null;
+  confirmation_record_id?: string | null;
+}
+
+export interface RetireWorkOrderBranchV2Response {
+  branch: PaperImplementationExperimentWorkOrderBranchV2;
   replayed: boolean;
 }
 
@@ -672,6 +695,11 @@ export const paperImplementationExperimentWorkOrderBranchV2Schema = {
     head_run_id: nullableStringId,
     head_run_manifest_hash: { anyOf: [hashSchema, { type: 'null' }] },
     head_source_event_id: nullableStringId,
+    retired_at: { anyOf: [timestampSchema, { type: 'null' }] },
+    retired_reason: nullableStringId,
+    retired_by_actor_type: nullableStringId,
+    retired_by_actor_id: nullableStringId,
+    retirement_confirmation_id: nullableStringId,
     created_at: timestampSchema,
     updated_at: timestampSchema,
   },
@@ -766,6 +794,29 @@ export const paperImplementationExperimentV2AdmissionResponseSchema = {
       items: paperImplementationExperimentWorkOrderRevisionCellV2Schema,
     },
     admission: paperImplementationExperimentWorkOrderAdmissionV2Schema,
+    replayed: { type: 'boolean' },
+  },
+} as const;
+
+export const retireWorkOrderBranchV2RequestSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['reason'],
+  properties: {
+    reason: { type: 'string', minLength: 1, maxLength: 2000 },
+    expected_branch_state_version: nonNegativeInteger,
+    actor_type: { type: 'string', enum: ['human', 'system', 'agent'] },
+    actor_id: nullableStringId,
+    confirmation_record_id: nullableStringId,
+  },
+} as const;
+
+export const retireWorkOrderBranchV2ResponseSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['branch', 'replayed'],
+  properties: {
+    branch: paperImplementationExperimentWorkOrderBranchV2Schema,
     replayed: { type: 'boolean' },
   },
 } as const;

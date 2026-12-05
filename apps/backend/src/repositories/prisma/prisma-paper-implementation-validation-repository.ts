@@ -31,6 +31,10 @@ import type {
 } from '@paper-engineering-assistant/shared/research-lifecycle/topic-selection-control-plane-contracts';
 
 import { AppError } from '../../errors/app-error.js';
+import {
+  PAPER_IMPLEMENTATION_CYCLE_READINESS_V2_ACTIVE_ATTEMPT_STATES,
+  PAPER_IMPLEMENTATION_CYCLE_READINESS_V2_REAL_EXECUTION_MODES,
+} from '../paper-implementation-cycle-readiness-v2.repository.js';
 import type {
   PaperImplementationValidationRepository,
   ValidationCycleDraftPersistence,
@@ -114,6 +118,7 @@ function toValidationCycle(row: ValidationCycleRow): ValidationCycle {
     policy_version_id: row.policyVersionId,
     source_proposal_artifact_ref: asNullableFunctionalRef(row.sourceProposalArtifactRef),
     source_proposal_artifact_hash: row.sourceProposalArtifactHash,
+    supersedes_cycle_id: row.supersedesCycleId ?? null,
     created_by: row.createdBy as ValidationCycle['created_by'],
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
@@ -248,11 +253,108 @@ implements PaperImplementationValidationRepository {
   async createValidationCycleDraft(
     persistence: ValidationCycleDraftPersistence,
   ): Promise<ValidationCycleDraftPersistence> {
+    const supersedesId = persistence.validation_cycle.supersedes_cycle_id ?? null;
+    if (supersedesId && supersedesId === persistence.validation_cycle.validation_cycle_id) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'ValidationCycle cannot supersede itself.');
+    }
+    if (persistence.mark_superseded_cycle && !supersedesId) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'mark_superseded_cycle requires supersedes_cycle_id.');
+    }
     let inputSnapshotRow: ValidationCycleInputSnapshotRow;
     let cycleRow: ValidationCycleRow;
     try {
-      [inputSnapshotRow, cycleRow] = await this.prisma.$transaction([
-        this.prisma.paperImplementationValidationCycleInputSnapshot.create({
+      [inputSnapshotRow, cycleRow] = await this.prisma.$transaction(async (tx) => {
+        if (supersedesId) {
+          const predecessor = await tx.paperImplementationValidationCycle.findFirst({
+            where: {
+              id: supersedesId,
+              implementationProjectId: persistence.validation_cycle.implementation_project_id,
+            },
+            select: {
+              id: true,
+              cycleStatus: true,
+              supersedesCycleId: true,
+            },
+          });
+          if (!predecessor) {
+            throw new AppError(
+              404,
+              'NOT_FOUND',
+              `Predecessor ValidationCycle ${supersedesId} not found in project ${persistence.validation_cycle.implementation_project_id}.`,
+            );
+          }
+          const existingSuccessor = await tx.paperImplementationValidationCycle.findFirst({
+            where: { supersedesCycleId: supersedesId },
+            select: { id: true },
+          });
+          if (existingSuccessor) {
+            throw new AppError(
+              409,
+              'VERSION_CONFLICT',
+              `ValidationCycle ${supersedesId} is already superseded by ${existingSuccessor.id}.`,
+              { reason_code: 'CYCLE_ALREADY_SUPERSEDED' },
+            );
+          }
+          // Walk predecessor lineage to guarantee acyclicity.
+          const visited = new Set<string>([persistence.validation_cycle.validation_cycle_id, predecessor.id]);
+          let cursorId = predecessor.supersedesCycleId;
+          while (cursorId) {
+            if (visited.has(cursorId)) {
+              throw new AppError(
+                409,
+                'GATE_CONSTRAINT_FAILED',
+                `ValidationCycle supersession chain would form a cycle at ${cursorId}.`,
+              );
+            }
+            visited.add(cursorId);
+            const ancestor = await tx.paperImplementationValidationCycle.findUnique({
+              where: { id: cursorId },
+              select: { supersedesCycleId: true },
+            });
+            cursorId = ancestor?.supersedesCycleId ?? null;
+          }
+          if (persistence.mark_superseded_cycle) {
+            const closure = await tx.paperImplementationValidationCycleClosureV2.findUnique({
+              where: { validationCycleId: predecessor.id },
+              select: { id: true },
+            });
+            if (closure || predecessor.cycleStatus === 'completed') {
+              throw new AppError(
+                409,
+                'GATE_CONSTRAINT_FAILED',
+                `Closed historical ValidationCycle ${predecessor.id} is immutable and cannot transition to superseded.`,
+                { reason_code: 'CYCLE_ALREADY_CLOSED' },
+              );
+            }
+            const activeRealAttempt = await tx.experimentFoundationExecutionAttemptV2.findFirst({
+              where: {
+                externalPiValidationCycleId: predecessor.id,
+                executionMode: { in: [...PAPER_IMPLEMENTATION_CYCLE_READINESS_V2_REAL_EXECUTION_MODES] },
+                provenance: 'real_provider',
+                lifecycleState: { in: [...PAPER_IMPLEMENTATION_CYCLE_READINESS_V2_ACTIVE_ATTEMPT_STATES] },
+              },
+              select: { id: true },
+            });
+            if (activeRealAttempt) {
+              throw new AppError(
+                409,
+                'GATE_CONSTRAINT_FAILED',
+                `ValidationCycle ${predecessor.id} has an active real execution attempt (${activeRealAttempt.id}) and cannot transition to superseded.`,
+                { reason_code: 'CYCLE_ACTIVE_REAL_ATTEMPT' },
+              );
+            }
+            if (predecessor.cycleStatus !== 'superseded') {
+              await tx.paperImplementationValidationCycle.update({
+                where: { id: predecessor.id },
+                data: {
+                  cycleStatus: 'superseded',
+                  updatedAt: persistence.validation_cycle.created_at,
+                },
+              });
+            }
+          }
+        }
+        const createdSnapshot = await tx.paperImplementationValidationCycleInputSnapshot.create({
           data: {
             id: persistence.input_snapshot.input_snapshot_id,
             implementationProjectId: persistence.input_snapshot.implementation_project_id,
@@ -263,13 +365,28 @@ implements PaperImplementationValidationRepository {
             createdBy: persistence.input_snapshot.created_by,
             createdAt: persistence.input_snapshot.created_at,
           },
-        }),
-        this.prisma.paperImplementationValidationCycle.create({
+        });
+        const createdCycle = await tx.paperImplementationValidationCycle.create({
           data: this.toCycleCreateInput(persistence.validation_cycle),
-        }),
-      ]);
+        });
+        return [createdSnapshot, createdCycle] as const;
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        if (supersedesId) {
+          const conflictingSuccessor = await this.prisma.paperImplementationValidationCycle.findFirst({
+            where: { supersedesCycleId: supersedesId },
+            select: { id: true },
+          });
+          if (conflictingSuccessor) {
+            throw new AppError(
+              409,
+              'VERSION_CONFLICT',
+              `ValidationCycle ${supersedesId} is already superseded by ${conflictingSuccessor.id}.`,
+              { reason_code: 'CYCLE_ALREADY_SUPERSEDED' },
+            );
+          }
+        }
         throw new AppError(
           409,
           'VERSION_CONFLICT',
@@ -492,7 +609,7 @@ implements PaperImplementationValidationRepository {
 
   private toCycleCreateInput(
     cycle: ValidationCycle,
-  ): Prisma.PaperImplementationValidationCycleCreateInput {
+  ): Prisma.PaperImplementationValidationCycleUncheckedCreateInput {
     return {
       id: cycle.validation_cycle_id,
       implementationProjectId: cycle.implementation_project_id,
@@ -530,6 +647,7 @@ implements PaperImplementationValidationRepository {
         ? toJsonValue(cycle.source_proposal_artifact_ref)
         : Prisma.JsonNull,
       sourceProposalArtifactHash: cycle.source_proposal_artifact_hash ?? null,
+      supersedesCycleId: cycle.supersedes_cycle_id ?? null,
       createdBy: cycle.created_by,
       createdAt: cycle.created_at,
       updatedAt: cycle.updated_at,
@@ -540,7 +658,7 @@ implements PaperImplementationValidationRepository {
 
   private toCycleUpdateInput(
     cycle: ValidationCycle,
-  ): Prisma.PaperImplementationValidationCycleUpdateInput {
+  ): Prisma.PaperImplementationValidationCycleUncheckedUpdateInput {
     return this.toCycleCreateInput(cycle);
   }
 

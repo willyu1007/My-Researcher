@@ -11,6 +11,7 @@ import type {
 export type ValidationCycleDraftPersistence = {
   input_snapshot: ValidationCycleInputSnapshot;
   validation_cycle: ValidationCycle;
+  mark_superseded_cycle?: boolean;
 };
 
 export interface ValidationCycleOwnerScopeQuery {

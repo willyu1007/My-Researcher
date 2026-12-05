@@ -86,6 +86,7 @@ export interface InMemoryExperimentFoundationExecutionV2RepositoryOptions {
   realProviderPrerequisiteResolver?: (
     runId: string,
   ) => Promise<ExperimentFoundationRealProviderExecutionV2Prerequisite | null>;
+  isBranchRetired?: (branchId: string) => boolean | Promise<boolean>;
 }
 
 function emptyState(): State {
@@ -435,6 +436,13 @@ implements ExperimentFoundationExecutionV2Repository {
           );
         }
         return this.startOutcomeFromReceipt(draft, prerequisite, receipt, true);
+      }
+
+      if (this.options.isBranchRetired && await this.options.isBranchRetired(prerequisite.external_pi_branch_id)) {
+        throw constraint(
+          'BRANCH_RETIRED',
+          `WorkOrder branch is retired and cannot start new execution attempts: ${prerequisite.external_pi_branch_id}`,
+        );
       }
 
       this.assertStartPrerequisite(prerequisite, input);

@@ -146,10 +146,14 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
         candidate.validation_cycle_id === selectedCycle.validation_cycle_id
       )) ?? null
       : null;
+    const activeBranches = (cycleLineage?.branches ?? []).filter((branch) => !branch.retired_at);
     const selectedBranch = selection?.experiment_branch_id
       ? cycleLineage?.branches.find((branch) => branch.branch_id === selection.experiment_branch_id) ?? null
-      : cycleLineage?.branches[0] ?? null;
+      : activeBranches[0] ?? null;
     if (selection?.experiment_branch_id && !selectedBranch) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Selected branch is not in this Cycle.');
+    if (selection?.experiment_branch_id && !selection.read_only && selectedBranch?.retired_at) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Selected branch is retired.', { reason_code: 'BRANCH_RETIRED' });
+    }
     const revisionBundle = selectedBranch
       ? await this.options.experimentSpineRepository.findRevisionBundle(
         selectedBranch.branch_id,
@@ -158,7 +162,7 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
       : null;
 
     const experiment = await this.readExperiment(
-      selection?.experiment_branch_id ? 1 : cycleLineage?.branches.length ?? 0,
+      selection?.experiment_branch_id ? 1 : activeBranches.length,
       selectedBranch,
       revisionBundle,
       selection?.read_only ?? false,

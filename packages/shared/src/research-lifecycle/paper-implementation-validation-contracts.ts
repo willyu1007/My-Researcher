@@ -295,6 +295,7 @@ export interface ValidationCycle {
   policy_version_id?: string | null;
   source_proposal_artifact_ref?: TopicSelectionFunctionalRef | null;
   source_proposal_artifact_hash?: string | null;
+  supersedes_cycle_id?: string | null;
   created_by: TopicSelectionActorType;
   created_at: string;
   updated_at: string;
@@ -426,6 +427,8 @@ export interface CreateValidationCycleDraftRequest {
   policy_version_id?: string | null;
   source_proposal_artifact_ref?: TopicSelectionFunctionalRef | null;
   source_proposal_artifact_hash?: string | null;
+  supersedes_cycle_id?: string | null;
+  mark_superseded_cycle?: boolean;
   created_by?: TopicSelectionActorType;
 }
 
@@ -762,6 +765,8 @@ export const createValidationCycleDraftRequestSchema = {
     policy_version_id: nullableStringId,
     source_proposal_artifact_ref: nullableFunctionalRef,
     source_proposal_artifact_hash: nullableStringId,
+    supersedes_cycle_id: nullableStringId,
+    mark_superseded_cycle: { type: 'boolean' },
     created_by: actorTypeSchema,
   },
   allOf: [
@@ -858,6 +863,7 @@ export const validationCycleSchema = {
     policy_version_id: nullableStringId,
     source_proposal_artifact_ref: nullableFunctionalRef,
     source_proposal_artifact_hash: nullableStringId,
+    supersedes_cycle_id: nullableStringId,
     created_by: actorTypeSchema,
     created_at: stringId,
     updated_at: stringId,

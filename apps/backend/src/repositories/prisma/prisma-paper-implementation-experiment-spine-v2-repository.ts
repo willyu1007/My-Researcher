@@ -57,11 +57,17 @@ import {
   type PaperImplementationExperimentV2AdmissionBundle,
   type PaperImplementationExperimentV2CommitAdmissionInput,
   type PaperImplementationExperimentV2CommitHeadInput,
+  type PaperImplementationExperimentV2RetireBranchInput,
+  type PaperImplementationExperimentV2RetireBranchOutcome,
   type PaperImplementationExplorationAttachmentV2Bundle,
   type PaperImplementationExplorationAttachmentV2CommandReceipt,
   type PaperImplementationExplorationAttachmentV2ReplayInput,
   type PaperImplementationInboxSourceEventV2,
 } from '../experiment-spine-v2.repository.js';
+import {
+  PAPER_IMPLEMENTATION_CYCLE_READINESS_V2_ACTIVE_ATTEMPT_STATES,
+  PAPER_IMPLEMENTATION_CYCLE_READINESS_V2_REAL_EXECUTION_MODES,
+} from '../paper-implementation-cycle-readiness-v2.repository.js';
 import {
   decodeExperimentV2InboxOutcome,
   encodeExperimentV2EventPayload,
@@ -112,6 +118,120 @@ PaperImplementationExplorationAttachmentV2Repository {
       },
     });
     return row ? mapBranch(row) : null;
+  }
+
+  async findBranchById(
+    branchId: string,
+  ): Promise<PaperImplementationExperimentWorkOrderBranchV2 | null> {
+    const row = await this.prisma.paperImplementationExperimentWorkOrderBranchV2.findUnique({
+      where: { id: branchId },
+    });
+    return row ? mapBranch(row) : null;
+  }
+
+  async retireBranch(
+    input: PaperImplementationExperimentV2RetireBranchInput,
+  ): Promise<PaperImplementationExperimentV2RetireBranchOutcome | null> {
+    const execute = async (retry = 0): Promise<PaperImplementationExperimentV2RetireBranchOutcome | null> => {
+      try {
+        return await this.prisma.$transaction(async (transaction) => {
+          await assertCycleOpen(transaction, input.validation_cycle_id);
+          const row = await transaction.paperImplementationExperimentWorkOrderBranchV2.findFirst({
+            where: {
+              id: input.branch_id,
+              implementationProjectId: input.implementation_project_id,
+              validationCycleId: input.validation_cycle_id,
+            },
+          });
+          if (!row) {
+            return null;
+          }
+          if (row.retiredAt !== null) {
+            const exactReplay = row.retiredReason === input.reason
+              && row.retiredByActorType === input.actor_type
+              && (row.retiredByActorId ?? null) === input.actor_id
+              && (row.retirementConfirmationId ?? null) === input.confirmation_record_id;
+            if (exactReplay) {
+              return { branch: mapBranch(row), replayed: true };
+            }
+            throw constraint(
+              'BRANCH_ALREADY_RETIRED',
+              `WorkOrder branch is already retired with different metadata: ${row.id}`,
+            );
+          }
+          if (
+            input.expected_branch_state_version !== undefined
+            && row.stateVersion !== input.expected_branch_state_version
+          ) {
+            throw constraint(
+              'BRANCH_CAS_CONFLICT',
+              `WorkOrder branch state_version drifted: expected ${input.expected_branch_state_version}, observed ${row.stateVersion}.`,
+            );
+          }
+          if (row.currentRevisionId !== null) {
+            const remainingActiveAdmitted = await transaction.paperImplementationExperimentWorkOrderBranchV2.count({
+              where: {
+                validationCycleId: input.validation_cycle_id,
+                currentRevisionId: { not: null },
+                retiredAt: null,
+                id: { not: row.id },
+              },
+            });
+            if (remainingActiveAdmitted === 0) {
+              throw constraint(
+                'CANNOT_RETIRE_LAST_ADMITTED_BRANCH',
+                `Cannot retire the last remaining active admitted WorkOrder branch in cycle ${input.validation_cycle_id}: ${row.id}. Admit a replacement branch first or open a successor ValidationCycle via supersedes_cycle_id.`,
+              );
+            }
+          }
+          const activeRealAttempt = await transaction.experimentFoundationExecutionAttemptV2.findFirst({
+            where: {
+              externalPiBranchId: row.id,
+              executionMode: { in: [...PAPER_IMPLEMENTATION_CYCLE_READINESS_V2_REAL_EXECUTION_MODES] },
+              provenance: 'real_provider',
+              lifecycleState: { in: [...PAPER_IMPLEMENTATION_CYCLE_READINESS_V2_ACTIVE_ATTEMPT_STATES] },
+            },
+            select: { id: true, lifecycleState: true },
+          });
+          if (activeRealAttempt) {
+            throw constraint(
+              'BRANCH_ACTIVE_EXECUTION_IN_FLIGHT',
+              `WorkOrder branch ${row.id} has an active real execution attempt (${activeRealAttempt.id} in state ${activeRealAttempt.lifecycleState}) and cannot be retired.`,
+            );
+          }
+          const retiredAtDate = new Date(input.retired_at);
+          const updated = await transaction.paperImplementationExperimentWorkOrderBranchV2.updateMany({
+            where: {
+              id: row.id,
+              stateVersion: row.stateVersion,
+              retiredAt: null,
+            },
+            data: {
+              stateVersion: row.stateVersion + 1,
+              retiredAt: retiredAtDate,
+              retiredReason: input.reason,
+              retiredByActorType: input.actor_type,
+              retiredByActorId: input.actor_id,
+              retirementConfirmationId: input.confirmation_record_id,
+              updatedAt: retiredAtDate,
+            },
+          });
+          if (updated.count !== 1) {
+            throw constraint('BRANCH_CAS_CONFLICT', `Concurrent modification while retiring branch ${row.id}.`);
+          }
+          const refreshed = await transaction.paperImplementationExperimentWorkOrderBranchV2.findUniqueOrThrow({
+            where: { id: row.id },
+          });
+          return { branch: mapBranch(refreshed), replayed: false };
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034' && retry < 2) {
+          return execute(retry + 1);
+        }
+        throw error;
+      }
+    };
+    return execute();
   }
 
   async findAdmissionByBusinessKey(
@@ -263,6 +383,12 @@ PaperImplementationExplorationAttachmentV2Repository {
           );
         }
         await assertCycleOpen(transaction, input.branch.validation_cycle_id);
+        if (branchRow?.retiredAt !== null && branchRow?.retiredAt !== undefined) {
+          throw constraint(
+            'BRANCH_RETIRED',
+            `WorkOrder branch ${branchRow.id} is retired and cannot accept new admissions.`,
+          );
+        }
         if (input.preparation_completion) {
           const completion = input.preparation_completion;
           const row = await transaction.paperImplementationExperimentPreparationReceipt.findUnique({ where: { id: completion.preparation_id } });
@@ -1253,6 +1379,15 @@ function mapBranch(
     head_run_id: row.headRunId,
     head_run_manifest_hash: row.headRunManifestHash,
     head_source_event_id: row.headEventId,
+    ...(row.retiredAt !== null
+      ? {
+        retired_at: row.retiredAt.toISOString(),
+        retired_reason: row.retiredReason ?? null,
+        retired_by_actor_type: row.retiredByActorType ?? null,
+        retired_by_actor_id: row.retiredByActorId ?? null,
+        retirement_confirmation_id: row.retirementConfirmationId ?? null,
+      }
+      : {}),
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
   };

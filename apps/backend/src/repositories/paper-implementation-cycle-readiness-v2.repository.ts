@@ -35,6 +35,7 @@ export interface PaperImplementationCycleReadinessV2Branch {
   head_revision_sequence: number | null;
   head_run_id: string | null;
   head_run_manifest_hash: string | null;
+  retired_at?: string | null;
 }
 
 export interface PaperImplementationCycleReadinessV2HeadReference {
@@ -194,6 +195,7 @@ implements PaperImplementationCycleReadinessV2Repository {
 
   async listAdmittedBranches(validationCycleId: string) {
     return clone([...(this.branches[validationCycleId] ?? [])]
+      .filter((branch) => !branch.retired_at)
       .sort((left, right) => (
         left.branch_key.localeCompare(right.branch_key)
         || left.branch_id.localeCompare(right.branch_id)

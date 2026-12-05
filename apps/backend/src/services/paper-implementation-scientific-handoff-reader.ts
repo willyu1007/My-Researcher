@@ -55,11 +55,12 @@ export class PaperImplementationScientificHandoffReader {
     }
     if (readiness.status === 'blocked') return { ...base, state: 'blocked', blocker_code: readiness.ordered_blockers[0]?.code ?? 'SCIENTIFIC_CYCLE_NOT_READY' };
     const lineage = await this.options.lineage.findValidationCycleExperimentLineage(projectId, cycleId);
-    const reports = await Promise.all((lineage?.branches ?? []).flatMap((branch) => isEffectiveHead(branch, branch.head_run)
+    const activeBranches = (lineage?.branches ?? []).filter((branch) => !branch.retired_at);
+    const reports = await Promise.all(activeBranches.flatMap((branch) => isEffectiveHead(branch, branch.head_run)
       ? [this.options.scientific.loadValidationByRunId(branch.head_run.run_id)] : []));
     if (reports.some((outcome) => outcome && outcome.report.status !== 'passed')) return { ...base, state: 'scientific_validation_failed', blocker_code: 'SCIENTIFIC_VALIDATION_NOT_QUALIFIED' };
     if (!reports.length || reports.some((report) => !report)) {
-      for (const branch of lineage?.branches ?? []) {
+      for (const branch of activeBranches) {
         const run = branch.head_run;
         if (!isEffectiveHead(branch, run)) continue;
         if (await this.options.scientific.loadValidationByRunId(run.run_id)) continue;

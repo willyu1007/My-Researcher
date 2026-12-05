@@ -243,6 +243,7 @@ async function makeHarness(seedOptions: SeedOptions = {}) {
   await seedMotiveAndBoard(motiveRepository, traceRepository, seedOptions);
   return {
     service,
+    motiveRepository,
     traceRepository,
     validationRepository,
     feedbackRecorder,
@@ -629,4 +630,108 @@ test('legacy completion is closed below HTTP while historical completed-cycle re
   assert.deepEqual(await service.getValidationCycle(PROJECT_ID, cycle.validation_cycle_id), historical);
   assert.deepEqual(await service.listValidationCycles(PROJECT_ID), [historical]);
   assert.deepEqual(await service.listValidationPlanningReviewItems(PROJECT_ID), []);
+});
+
+test('supersedes_cycle_id enforces single-successor linear lineage, preserves closed cycles, and fences opt-in mark_superseded_cycle', async () => {
+  const {
+    motiveRepository,
+    traceRepository,
+    validationRepository,
+    runtimeAdmission,
+  } = await makeHarness();
+  const activeAttemptCycles = new Set<string>();
+  const v2ClosedCycles = new Set<string>();
+  const service = new PaperImplementationValidationCyclePlanningService({
+    projectRepository: new StaticProjectRepository(),
+    motiveRepository,
+    traceRepository,
+    validationRepository,
+    runtimeAdmission,
+    hasActiveRealAttempts: async (cycleId) => activeAttemptCycles.has(cycleId),
+    hasV2Closure: async (cycleId) => v2ClosedCycles.has(cycleId),
+    idFactory: makeIdFactory(),
+    now: () => NOW,
+  });
+
+  // 1. mark_superseded_cycle without supersedes_cycle_id -> 400 INVALID_PAYLOAD
+  await assert.rejects(
+    service.createValidationCycleDraft(PROJECT_ID, {
+      ...validDraftPayload('vc_invalid_mark'),
+      mark_superseded_cycle: true,
+    }),
+    (error) => error instanceof AppError && error.statusCode === 400 && error.errorCode === 'INVALID_PAYLOAD',
+  );
+
+  // 2. Non-destructive supersession of a closed historical cycle leaves predecessor immutable
+  const closedCycle = await service.createValidationCycleDraft(PROJECT_ID, validDraftPayload('vc_closed_v0'));
+  await validationRepository.updateValidationCycle({
+    ...closedCycle,
+    lifecycle_status: 'completed',
+    completed_at: NOW,
+  });
+  v2ClosedCycles.add('vc_closed_v0');
+
+  // Trying mark_superseded_cycle: true on a closed cycle must fail closed
+  await assert.rejects(
+    service.createValidationCycleDraft(PROJECT_ID, {
+      ...validDraftPayload('vc_try_mutate_closed'),
+      supersedes_cycle_id: 'vc_closed_v0',
+      mark_superseded_cycle: true,
+    }),
+    (error) => error instanceof AppError
+      && error.statusCode === 409
+      && error.details?.reason_code === 'CYCLE_ALREADY_CLOSED',
+  );
+
+  // Default non-destructive supersession succeeds and preserves closed predecessor
+  const v1 = await service.createValidationCycleDraft(PROJECT_ID, {
+    ...validDraftPayload('vc_v1'),
+    supersedes_cycle_id: 'vc_closed_v0',
+  });
+  assert.equal(v1.supersedes_cycle_id, 'vc_closed_v0');
+  assert.equal((await service.getValidationCycle(PROJECT_ID, 'vc_closed_v0')).lifecycle_status, 'completed');
+
+  // 3. Single-successor linear uniqueness rejects a competing second successor
+  await assert.rejects(
+    service.createValidationCycleDraft(PROJECT_ID, {
+      ...validDraftPayload('vc_v1_fork'),
+      supersedes_cycle_id: 'vc_closed_v0',
+    }),
+    (error) => error instanceof AppError
+      && error.statusCode === 409
+      && error.details?.reason_code === 'CYCLE_ALREADY_SUPERSEDED',
+  );
+
+  // 4. Self-supersession rejected
+  await assert.rejects(
+    service.createValidationCycleDraft(PROJECT_ID, {
+      ...validDraftPayload('vc_self'),
+      supersedes_cycle_id: 'vc_self',
+    }),
+    (error) => error instanceof AppError && error.statusCode === 400 && error.errorCode === 'INVALID_PAYLOAD',
+  );
+
+  // 5. Opt-in mark_superseded_cycle fenced when active real attempt is in flight
+  activeAttemptCycles.add('vc_v1');
+  await assert.rejects(
+    service.createValidationCycleDraft(PROJECT_ID, {
+      ...validDraftPayload('vc_v2_blocked'),
+      supersedes_cycle_id: 'vc_v1',
+      mark_superseded_cycle: true,
+    }),
+    (error) => error instanceof AppError
+      && error.statusCode === 409
+      && error.details?.reason_code === 'CYCLE_ACTIVE_REAL_ATTEMPT',
+  );
+  assert.equal((await service.getValidationCycle(PROJECT_ID, 'vc_v1')).lifecycle_status, 'proposed');
+
+  // 6. Once no active real attempt remains, mark_superseded_cycle atomically transitions unclosed predecessor
+  activeAttemptCycles.clear();
+  const v2 = await service.createValidationCycleDraft(PROJECT_ID, {
+    ...validDraftPayload('vc_v2'),
+    supersedes_cycle_id: 'vc_v1',
+    mark_superseded_cycle: true,
+  });
+  assert.equal(v2.supersedes_cycle_id, 'vc_v1');
+  assert.equal((await service.getValidationCycle(PROJECT_ID, 'vc_v1')).lifecycle_status, 'superseded');
 });

@@ -5,6 +5,8 @@ import type {
 import type {
   PaperImplementationExperimentV2AdmissionRequest,
   PaperImplementationExperimentV2AdmissionResponse,
+  RetireWorkOrderBranchV2Request,
+  RetireWorkOrderBranchV2Response,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-v2-contracts';
 import type {
   CloseValidationCycleV2Request,
@@ -24,6 +26,12 @@ export interface PaperImplementationExperimentV2AdmissionUseCase {
     request: PaperImplementationExperimentV2AdmissionRequest;
     admitted_by: string;
   }): Promise<PaperImplementationExperimentV2AdmissionResponse>;
+  retireBranch?(input: {
+    implementation_project_id: string;
+    validation_cycle_id: string;
+    branch_id: string;
+    request: RetireWorkOrderBranchV2Request;
+  }): Promise<RetireWorkOrderBranchV2Response>;
 }
 
 export interface PaperImplementationValidationCycleClosureV2UseCase {
@@ -99,6 +107,29 @@ export class PaperImplementationExperimentV2Controller {
         admitted_by: 'system:paper-implementation-experiment-v2-admission',
       });
       return reply.status(201).send(response);
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  retireWorkOrderBranch = async (
+    request: FastifyRequest<{
+      Params: AdmissionParams & { branch_id: string };
+      Body: RetireWorkOrderBranchV2Request;
+    }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      if (!this.admission.retireBranch) {
+        throw new Error('WorkOrder branch retirement use case is not composed.');
+      }
+      const response = await this.admission.retireBranch({
+        implementation_project_id: request.params.implementation_project_id,
+        validation_cycle_id: request.params.validation_cycle_id,
+        branch_id: request.params.branch_id,
+        request: request.body,
+      });
+      return reply.status(200).send(response);
     } catch (error) {
       return handleError(reply, error);
     }

@@ -87,6 +87,7 @@ export interface ExperimentFoundationRealProviderIntakeV2ServiceOptions {
     authorization: ExperimentFoundationExecutionAuthorizationV2,
   ) => Promise<HfJobsRealProviderProfileV1>;
   intakeEnabled: () => boolean;
+  isBranchRetired?: (branchId: string) => boolean | Promise<boolean>;
   canStartSource?: (input: { implementation_project_id: string; validation_cycle_id: string; branch_id: string; work_order_revision_id: string }) => Promise<boolean | N7ReceiptSource>;
   questionContractPolicy?: N7QuestionContractPolicy;
   n7QueueReview?: { confirmations: PaperImplementationHumanConfirmationRepository;
@@ -138,6 +139,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
   private readonly questionContractPolicy: N7QuestionContractPolicy | undefined;
   private readonly canStartSource: ExperimentFoundationRealProviderIntakeV2ServiceOptions['canStartSource'];
   private readonly n7QueueReview: ExperimentFoundationRealProviderIntakeV2ServiceOptions['n7QueueReview'];
+  private readonly isBranchRetired: ExperimentFoundationRealProviderIntakeV2ServiceOptions['isBranchRetired'];
   private readonly intakeEnabled: () => boolean;
   private readonly controlEnabled: () => boolean;
   private readonly payloadService: ExperimentFoundationHfJobsPayloadV1Service;
@@ -159,6 +161,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     this.executionBundleResolver = options.executionBundleResolver;
     this.profileResolver = options.profileResolver;
     this.intakeEnabled = options.intakeEnabled;
+    this.isBranchRetired = options.isBranchRetired;
     this.canStartSource = options.canStartSource;
     this.questionContractPolicy = options.questionContractPolicy;
     this.n7QueueReview = options.n7QueueReview;
@@ -378,6 +381,9 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       if (!prerequisite) throw intakeError('EXECUTION_SCOPE_DRIFT', 'Exact Run prerequisite missing.');
       assertExactPrerequisite(prerequisite);
       const source = await this.assertSource(prerequisite);
+      if (this.isBranchRetired && await this.isBranchRetired(prerequisite.external_pi_branch_id)) {
+        return { available: false, reason_code: 'BRANCH_RETIRED' };
+      }
       if (await this.cycleClosureLookup.isCycleClosed(prerequisite.validation_cycle_id)) throw intakeError('EXECUTION_ATTEMPT_STATE_CONFLICT', 'Cycle closed.');
       const cells = selectAttemptCells(prerequisite, await this.repository.listRunAttempts(runId));
       if (!cells.length) throw intakeError('EXECUTION_ATTEMPT_STATE_CONFLICT', 'No unexecuted cells.');
@@ -555,6 +561,12 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       );
     }
     assertExactPrerequisite(prerequisite);
+    if (this.isBranchRetired && await this.isBranchRetired(prerequisite.external_pi_branch_id)) {
+      throw createExperimentFoundationExecutionV2Error(
+        'BRANCH_RETIRED',
+        `WorkOrder branch ${prerequisite.external_pi_branch_id} is retired and cannot start new execution attempts.`,
+      );
+    }
     const n7Source = await this.assertSource(prerequisite);
     if (!this.n7QueueReview && (deferredReview || (n7Source && 'deferred' in n7Source))) throw new AppError(422,
       'GATE_CONSTRAINT_FAILED', 'Native queue review owner is unavailable.', { reason_code: 'N7_QUEUE_REVIEW_UNAVAILABLE' });

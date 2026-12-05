@@ -40,6 +40,8 @@ import {
   type PaperImplementationExperimentV2AdmissionBundle,
   type PaperImplementationExperimentV2CommitAdmissionInput,
   type PaperImplementationExperimentV2CommitHeadInput,
+  type PaperImplementationExperimentV2RetireBranchInput,
+  type PaperImplementationExperimentV2RetireBranchOutcome,
   type PaperImplementationInboxSourceEventV2,
 } from './experiment-spine-v2.repository.js';
 import {
@@ -51,6 +53,7 @@ import {
 
 type PiFaultOperation =
   | 'commitAdmission'
+  | 'retireBranch'
   | 'recordExplorationAttachmentReplay'
   | 'recordInboxOutcome'
   | 'commitHeadAdvance'
@@ -127,6 +130,8 @@ export interface InMemoryExperimentFoundationExperimentSpineV2RepositoryOptions 
 
 export interface InMemoryPaperImplementationExperimentSpineV2RepositoryOptions {
   initial_outboxes?: readonly PaperImplementationExperimentIntegrationOutboxV2[];
+  isCycleClosed?: (validationCycleId: string) => boolean | Promise<boolean>;
+  hasActiveRealAttemptsForBranch?: (branchId: string) => boolean | Promise<boolean>;
 }
 
 function clone<T>(value: T): T {
@@ -772,10 +777,14 @@ PaperImplementationExplorationAttachmentV2Repository {
   private state = emptyPiState();
   private transactionTail: Promise<void> = Promise.resolve();
   private readonly faults = new Map<PiFaultOperation, Error[]>();
+  private readonly isCycleClosedFn?: (validationCycleId: string) => boolean | Promise<boolean>;
+  private readonly hasActiveRealAttemptsForBranchFn?: (branchId: string) => boolean | Promise<boolean>;
 
   constructor(
     options: InMemoryPaperImplementationExperimentSpineV2RepositoryOptions = {},
   ) {
+    this.isCycleClosedFn = options.isCycleClosed;
+    this.hasActiveRealAttemptsForBranchFn = options.hasActiveRealAttemptsForBranch;
     for (const outbox of options.initial_outboxes ?? []) {
       this.insertPiOutbox(this.state, outbox);
     }
@@ -804,6 +813,93 @@ PaperImplementationExplorationAttachmentV2Repository {
   async findBranch(implementationProjectId: string, validationCycleId: string, key: string) {
     const id = this.state.branchesByKey.get(branchKey(implementationProjectId, validationCycleId, key));
     return id ? clone(this.state.branchesById.get(id) ?? null) : null;
+  }
+
+  async findBranchById(branchId: string) {
+    return clone(this.state.branchesById.get(branchId) ?? null);
+  }
+
+  async retireBranch(
+    input: PaperImplementationExperimentV2RetireBranchInput,
+  ): Promise<PaperImplementationExperimentV2RetireBranchOutcome | null> {
+    if (this.isCycleClosedFn && await this.isCycleClosedFn(input.validation_cycle_id)) {
+      throw new ExperimentSpineV2RepositoryConstraintError(
+        'CYCLE_ALREADY_CLOSED',
+        `ValidationCycle already has an immutable v2 closure: ${input.validation_cycle_id}`,
+      );
+    }
+    const existingForPrecheck = this.state.branchesById.get(input.branch_id);
+    if (
+      existingForPrecheck
+      && existingForPrecheck.implementation_project_id === input.implementation_project_id
+      && existingForPrecheck.validation_cycle_id === input.validation_cycle_id
+      && !existingForPrecheck.retired_at
+      && this.hasActiveRealAttemptsForBranchFn
+      && await this.hasActiveRealAttemptsForBranchFn(input.branch_id)
+    ) {
+      throw new ExperimentSpineV2RepositoryConstraintError(
+        'BRANCH_ACTIVE_EXECUTION_IN_FLIGHT',
+        `WorkOrder branch ${input.branch_id} has an active real execution attempt and cannot be retired.`,
+      );
+    }
+    return this.transact('retireBranch', (state) => {
+      const existing = state.branchesById.get(input.branch_id);
+      if (
+        !existing
+        || existing.implementation_project_id !== input.implementation_project_id
+        || existing.validation_cycle_id !== input.validation_cycle_id
+      ) {
+        return null;
+      }
+      if (existing.retired_at) {
+        const exactReplay = (existing.retired_reason ?? null) === input.reason
+          && (existing.retired_by_actor_type ?? null) === input.actor_type
+          && (existing.retired_by_actor_id ?? null) === input.actor_id
+          && (existing.retirement_confirmation_id ?? null) === input.confirmation_record_id;
+        if (exactReplay) {
+          return { branch: clone(existing), replayed: true };
+        }
+        throw new ExperimentSpineV2RepositoryConstraintError(
+          'BRANCH_ALREADY_RETIRED',
+          `WorkOrder branch is already retired with different metadata: ${existing.branch_id}`,
+        );
+      }
+      if (
+        input.expected_branch_state_version !== undefined
+        && existing.state_version !== input.expected_branch_state_version
+      ) {
+        throw new ExperimentSpineV2RepositoryConstraintError(
+          'BRANCH_CAS_CONFLICT',
+          `WorkOrder branch state_version drifted: expected ${input.expected_branch_state_version}, observed ${existing.state_version}.`,
+        );
+      }
+      if (existing.current_admitted_revision_id !== null) {
+        const remainingActiveAdmitted = [...state.branchesById.values()].filter((candidate) => (
+          candidate.validation_cycle_id === input.validation_cycle_id
+          && candidate.current_admitted_revision_id !== null
+          && !candidate.retired_at
+          && candidate.branch_id !== existing.branch_id
+        )).length;
+        if (remainingActiveAdmitted === 0) {
+          throw new ExperimentSpineV2RepositoryConstraintError(
+            'CANNOT_RETIRE_LAST_ADMITTED_BRANCH',
+            `Cannot retire the last remaining active admitted WorkOrder branch in cycle ${input.validation_cycle_id}: ${existing.branch_id}.`,
+          );
+        }
+      }
+      const retiredBranch = {
+        ...existing,
+        state_version: existing.state_version + 1,
+        retired_at: input.retired_at,
+        retired_reason: input.reason,
+        retired_by_actor_type: input.actor_type,
+        retired_by_actor_id: input.actor_id,
+        retirement_confirmation_id: input.confirmation_record_id,
+        updated_at: input.retired_at,
+      };
+      state.branchesById.set(retiredBranch.branch_id, retiredBranch);
+      return { branch: clone(retiredBranch), replayed: false };
+    });
   }
 
   async findAdmissionByBusinessKey(branchId: string, businessIdempotencyKey: string) {
@@ -988,6 +1084,13 @@ PaperImplementationExplorationAttachmentV2Repository {
           );
         }
         return this.withCurrentBranch(replay, state);
+      }
+
+      if (existingBranch?.retired_at) {
+        throw new ExperimentSpineV2RepositoryConstraintError(
+          'BRANCH_RETIRED',
+          `WorkOrder branch ${existingBranch.branch_id} is retired and cannot accept new admissions.`,
+        );
       }
 
       if (input.expected_branch_state_version === null) {

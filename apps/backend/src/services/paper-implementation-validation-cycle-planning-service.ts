@@ -67,6 +67,8 @@ export type PaperImplementationValidationCyclePlanningServiceOptions = {
   validationRepository: PaperImplementationValidationRepository;
   feedbackRecorder?: PaperImplementationFeedbackRecorder;
   runtimeAdmission?: PaperImplementationAcceptanceBridgeAdmissionReader;
+  hasActiveRealAttempts?: (validationCycleId: string) => Promise<boolean>;
+  hasV2Closure?: (validationCycleId: string) => Promise<boolean>;
   idFactory?: IdFactory;
   now?: () => string;
 };
@@ -89,6 +91,8 @@ export class PaperImplementationValidationCyclePlanningService {
   private readonly validationRepository: PaperImplementationValidationRepository;
   private readonly feedbackRecorder?: PaperImplementationFeedbackRecorder;
   private readonly runtimeAdmission?: PaperImplementationAcceptanceBridgeAdmissionReader;
+  private readonly hasActiveRealAttempts?: (validationCycleId: string) => Promise<boolean>;
+  private readonly hasV2Closure?: (validationCycleId: string) => Promise<boolean>;
   private readonly idFactory: IdFactory;
   private readonly now: () => string;
 
@@ -99,6 +103,8 @@ export class PaperImplementationValidationCyclePlanningService {
     this.validationRepository = options.validationRepository;
     this.feedbackRecorder = options.feedbackRecorder;
     this.runtimeAdmission = options.runtimeAdmission;
+    this.hasActiveRealAttempts = options.hasActiveRealAttempts;
+    this.hasV2Closure = options.hasV2Closure;
     this.idFactory = options.idFactory ?? ((prefix) => `${prefix}_${crypto.randomUUID()}`);
     this.now = options.now ?? (() => new Date().toISOString());
   }
@@ -122,6 +128,19 @@ export class PaperImplementationValidationCyclePlanningService {
     const createdAt = this.now();
     const createdBy = request.created_by ?? 'system';
     const validationCycleId = request.validation_cycle_id ?? this.idFactory('validation_cycle');
+    const supersedesCycleId = request.supersedes_cycle_id ?? null;
+    const markSupersededCycle = request.mark_superseded_cycle === true;
+    if (markSupersededCycle && !supersedesCycleId) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'mark_superseded_cycle requires supersedes_cycle_id.');
+    }
+    if (supersedesCycleId) {
+      await this.assertValidSupersedesPredecessor(
+        project.implementation_project_id,
+        validationCycleId,
+        supersedesCycleId,
+        markSupersededCycle,
+      );
+    }
     const includedRefs = await this.normalizeAndRequireTraceReadyContext(
       project.implementation_project_id,
       targetVersion,
@@ -177,6 +196,7 @@ export class PaperImplementationValidationCyclePlanningService {
       policy_version_id: request.policy_version_id ?? project.policy_version_id ?? null,
       source_proposal_artifact_ref: proposalLineage?.source_proposal_artifact_ref ?? null,
       source_proposal_artifact_hash: proposalLineage?.source_proposal_artifact_hash ?? null,
+      supersedes_cycle_id: supersedesCycleId,
       created_by: createdBy,
       created_at: createdAt,
       updated_at: createdAt,
@@ -186,8 +206,76 @@ export class PaperImplementationValidationCyclePlanningService {
     const persisted = await this.validationRepository.createValidationCycleDraft({
       input_snapshot: inputSnapshot,
       validation_cycle: validationCycle,
+      ...(markSupersededCycle ? { mark_superseded_cycle: true } : {}),
     });
     return persisted.validation_cycle;
+  }
+
+  private async assertValidSupersedesPredecessor(
+    implementationProjectId: string,
+    newCycleId: string,
+    supersedesCycleId: string,
+    markSupersededCycle: boolean,
+  ): Promise<void> {
+    if (supersedesCycleId === newCycleId) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'ValidationCycle cannot supersede itself.');
+    }
+    const existingCycles = await this.validationRepository.listValidationCycles(implementationProjectId);
+    const byId = new Map(existingCycles.map((cycle) => [cycle.validation_cycle_id, cycle]));
+    const predecessor = byId.get(supersedesCycleId);
+    if (!predecessor) {
+      throw new AppError(
+        404,
+        'NOT_FOUND',
+        `Predecessor ValidationCycle ${supersedesCycleId} not found in project ${implementationProjectId}.`,
+      );
+    }
+    const existingSuccessor = existingCycles.find(
+      (cycle) => cycle.supersedes_cycle_id === supersedesCycleId,
+    );
+    if (existingSuccessor) {
+      throw new AppError(
+        409,
+        'VERSION_CONFLICT',
+        `ValidationCycle ${supersedesCycleId} is already superseded by ${existingSuccessor.validation_cycle_id}.`,
+        { reason_code: 'CYCLE_ALREADY_SUPERSEDED' },
+      );
+    }
+    const visited = new Set<string>([newCycleId]);
+    let cursor: ValidationCycle | undefined = predecessor;
+    while (cursor) {
+      if (visited.has(cursor.validation_cycle_id)) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          `ValidationCycle supersession chain would form a cycle at ${cursor.validation_cycle_id}.`,
+        );
+      }
+      visited.add(cursor.validation_cycle_id);
+      cursor = cursor.supersedes_cycle_id ? byId.get(cursor.supersedes_cycle_id) : undefined;
+    }
+    if (markSupersededCycle) {
+      const closedV2 = this.hasV2Closure ? await this.hasV2Closure(predecessor.validation_cycle_id) : false;
+      if (closedV2 || predecessor.lifecycle_status === 'completed') {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          `Closed historical ValidationCycle ${predecessor.validation_cycle_id} is immutable and cannot transition to superseded.`,
+          { reason_code: 'CYCLE_ALREADY_CLOSED' },
+        );
+      }
+      const activeReal = this.hasActiveRealAttempts
+        ? await this.hasActiveRealAttempts(predecessor.validation_cycle_id)
+        : false;
+      if (activeReal) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          `ValidationCycle ${predecessor.validation_cycle_id} has active real execution attempts and cannot transition to superseded.`,
+          { reason_code: 'CYCLE_ACTIVE_REAL_ATTEMPT' },
+        );
+      }
+    }
   }
 
   async admitValidationCycle(

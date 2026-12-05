@@ -333,6 +333,16 @@ implements ExperimentFoundationExecutionV2Repository {
             `ValidationCycle already has an immutable v2 closure: ${prerequisite.validation_cycle_id}`,
           );
         }
+        const branchRow = await transaction.paperImplementationExperimentWorkOrderBranchV2.findUnique({
+          where: { id: prerequisite.external_pi_branch_id },
+          select: { id: true, retiredAt: true },
+        });
+        if (branchRow?.retiredAt !== null && branchRow?.retiredAt !== undefined) {
+          throw constraint(
+            'BRANCH_RETIRED',
+            `WorkOrder branch is retired and cannot start new execution attempts: ${prerequisite.external_pi_branch_id}`,
+          );
+        }
         assertStartPrerequisite(prerequisite, input);
         await assertLiveReadinessSnapshot(transaction, prerequisite);
         await assertStartShape(transaction, prerequisite, input, executionMode);

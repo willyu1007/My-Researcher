@@ -35,6 +35,7 @@ export type PaperImplementationExperimentLineageClosureStateV2 =
 export interface ProjectValidationCycleLineageSummaryV2 {
   validation_cycle_id: string;
   status: string;
+  supersedes_cycle_id?: string | null;
   target_ref: PaperImplementationExperimentLineageTargetRefV2;
   created_at: string;
   closure: PaperImplementationExperimentLineageClosureStateV2;
@@ -52,6 +53,7 @@ export interface ProjectValidationCyclesLineageV2Response {
 export interface ValidationCycleExperimentLineageHeaderV2 {
   validation_cycle_id: string;
   status: string;
+  supersedes_cycle_id?: string | null;
   target_ref: PaperImplementationExperimentLineageTargetRefV2;
   created_at: string;
   closure: PaperImplementationExperimentLineageClosureStateV2;
@@ -99,6 +101,8 @@ export type ValidationCycleExperimentLineageBranchV2 =
     branch_id: string;
     branch_key: string;
     parent_branch_key: string | null;
+    retired_at?: string | null;
+    retired_reason?: string | null;
     current_admitted_revision: ValidationCycleExperimentLineageAdmittedRevisionV2;
     effective_head_run: ValidationCycleExperimentLineageEffectiveHeadRunV2;
     head_blocker: null;
@@ -108,6 +112,8 @@ export type ValidationCycleExperimentLineageBranchV2 =
     branch_id: string;
     branch_key: string;
     parent_branch_key: string | null;
+    retired_at?: string | null;
+    retired_reason?: string | null;
     current_admitted_revision: ValidationCycleExperimentLineageAdmittedRevisionV2;
     effective_head_run: null;
     head_blocker: PaperImplementationExperimentLineageHeadBlockerV2;
@@ -233,6 +239,7 @@ export const projectValidationCycleLineageSummaryV2Schema = {
   properties: {
     validation_cycle_id: nonEmptyString,
     status: nonEmptyString,
+    supersedes_cycle_id: nullableString,
     target_ref: paperImplementationExperimentLineageTargetRefV2Schema,
     created_at: nonEmptyString,
     closure: paperImplementationExperimentLineageClosureStateV2Schema,
@@ -263,6 +270,7 @@ export const validationCycleExperimentLineageHeaderV2Schema = {
   properties: {
     validation_cycle_id: nonEmptyString,
     status: nonEmptyString,
+    supersedes_cycle_id: nullableString,
     target_ref: paperImplementationExperimentLineageTargetRefV2Schema,
     created_at: nonEmptyString,
     closure: paperImplementationExperimentLineageClosureStateV2Schema,
@@ -371,6 +379,8 @@ const branchBaseProperties = {
   branch_id: nonEmptyString,
   branch_key: nonEmptyString,
   parent_branch_key: nullableString,
+  retired_at: nullableString,
+  retired_reason: nullableString,
   current_admitted_revision: validationCycleExperimentLineageAdmittedRevisionV2Schema,
 } as const;
 

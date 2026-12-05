@@ -66,6 +66,7 @@ implements PaperImplementationCycleReadinessV2Repository {
       where: {
         validationCycleId,
         currentRevisionId: { not: null },
+        retiredAt: null,
       },
       select: {
         id: true,

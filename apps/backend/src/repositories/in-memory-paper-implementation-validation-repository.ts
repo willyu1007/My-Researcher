@@ -31,6 +31,70 @@ implements PaperImplementationValidationRepository {
   ): Promise<ValidationCycleDraftPersistence> {
     this.assertNewId(this.inputSnapshots, persistence.input_snapshot.input_snapshot_id, 'ValidationCycleInputSnapshot');
     this.assertNewId(this.validationCycles, persistence.validation_cycle.validation_cycle_id, 'ValidationCycle');
+    const supersedesId = persistence.validation_cycle.supersedes_cycle_id ?? null;
+    let predecessor: ValidationCycle | null = null;
+    if (supersedesId) {
+      if (supersedesId === persistence.validation_cycle.validation_cycle_id) {
+        throw new AppError(
+          400,
+          'INVALID_PAYLOAD',
+          'ValidationCycle cannot supersede itself.',
+        );
+      }
+      predecessor = this.validationCycles.get(supersedesId) ?? null;
+      if (
+        !predecessor
+        || predecessor.implementation_project_id !== persistence.validation_cycle.implementation_project_id
+      ) {
+        throw new AppError(
+          404,
+          'NOT_FOUND',
+          `Predecessor ValidationCycle ${supersedesId} not found in project ${persistence.validation_cycle.implementation_project_id}.`,
+        );
+      }
+      for (const existing of this.validationCycles.values()) {
+        if (existing.supersedes_cycle_id === supersedesId) {
+          throw new AppError(
+            409,
+            'VERSION_CONFLICT',
+            `ValidationCycle ${supersedesId} is already superseded by ${existing.validation_cycle_id}.`,
+            { reason_code: 'CYCLE_ALREADY_SUPERSEDED' },
+          );
+        }
+      }
+      const visited = new Set<string>([persistence.validation_cycle.validation_cycle_id]);
+      let cursor: ValidationCycle | null = predecessor;
+      while (cursor) {
+        if (visited.has(cursor.validation_cycle_id)) {
+          throw new AppError(
+            409,
+            'GATE_CONSTRAINT_FAILED',
+            `ValidationCycle supersession chain would form a cycle at ${cursor.validation_cycle_id}.`,
+          );
+        }
+        visited.add(cursor.validation_cycle_id);
+        cursor = cursor.supersedes_cycle_id
+          ? (this.validationCycles.get(cursor.supersedes_cycle_id) ?? null)
+          : null;
+      }
+      if (persistence.mark_superseded_cycle) {
+        if (predecessor.lifecycle_status === 'completed') {
+          throw new AppError(
+            409,
+            'GATE_CONSTRAINT_FAILED',
+            `Closed historical ValidationCycle ${predecessor.validation_cycle_id} is immutable and cannot transition to superseded.`,
+            { reason_code: 'CYCLE_ALREADY_CLOSED' },
+          );
+        }
+      }
+    } else if (persistence.mark_superseded_cycle) {
+      throw new AppError(
+        400,
+        'INVALID_PAYLOAD',
+        'mark_superseded_cycle requires supersedes_cycle_id.',
+      );
+    }
+
     this.inputSnapshots.set(
       persistence.input_snapshot.input_snapshot_id,
       structuredClone(persistence.input_snapshot),
@@ -44,6 +108,16 @@ implements PaperImplementationValidationRepository {
       persistence.validation_cycle.implementation_project_id,
       persistence.validation_cycle.validation_cycle_id,
     );
+    if (predecessor && persistence.mark_superseded_cycle && predecessor.lifecycle_status !== 'superseded') {
+      this.validationCycles.set(
+        predecessor.validation_cycle_id,
+        structuredClone({
+          ...predecessor,
+          lifecycle_status: 'superseded',
+          updated_at: persistence.validation_cycle.created_at,
+        }),
+      );
+    }
     return structuredClone(persistence);
   }
 

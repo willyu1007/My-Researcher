@@ -5,6 +5,7 @@ import type {
 export interface PaperImplementationExperimentLineageV2CycleSummaryRecord {
   validation_cycle_id: string;
   lifecycle_status: string;
+  supersedes_cycle_id?: string | null;
   target_ref_type: string;
   target_ref_id: string;
   target_version_id: string | null;
@@ -61,6 +62,8 @@ export interface PaperImplementationExperimentLineageV2BranchRecord {
   branch_id: string;
   branch_key: string;
   parent_branch_key: string | null;
+  retired_at?: string | null;
+  retired_reason?: string | null;
   current_admitted_revision_id: string;
   current_admitted_revision_hash: string;
   current_admitted_revision_sequence: number;
@@ -75,6 +78,7 @@ export interface PaperImplementationExperimentLineageV2CycleReadModel {
   implementation_project_id: string;
   validation_cycle_id: string;
   lifecycle_status: string;
+  supersedes_cycle_id?: string | null;
   target_ref_type: string;
   target_ref_id: string;
   target_version_id: string | null;

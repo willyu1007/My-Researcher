@@ -96,6 +96,10 @@ export class ExperimentSpineV2RepositoryConstraintError extends Error {
       | 'READINESS_DEPENDENCY_DRIFT'
       | 'BRANCH_HEAD_SCOPE_CONFLICT'
       | 'BRANCH_HEAD_CAS_CONFLICT'
+      | 'BRANCH_RETIRED'
+      | 'BRANCH_ALREADY_RETIRED'
+      | 'BRANCH_ACTIVE_EXECUTION_IN_FLIGHT'
+      | 'CANNOT_RETIRE_LAST_ADMITTED_BRANCH'
       | 'CYCLE_ALREADY_CLOSED'
       | 'OUTBOX_LEASE_CONFLICT',
     message: string,
@@ -158,12 +162,37 @@ export interface PaperImplementationExperimentV2CommitHeadInput {
   };
 }
 
+export interface PaperImplementationExperimentV2RetireBranchInput {
+  implementation_project_id: string;
+  validation_cycle_id: string;
+  branch_id: string;
+  reason: string;
+  expected_branch_state_version?: number;
+  actor_type: string;
+  actor_id: string | null;
+  confirmation_record_id: string | null;
+  retired_at: string;
+}
+
+export interface PaperImplementationExperimentV2RetireBranchOutcome {
+  branch: PaperImplementationExperimentWorkOrderBranchV2;
+  replayed: boolean;
+}
+
 export interface PaperImplementationExperimentSpineV2Repository {
   findBranch(
     implementationProjectId: string,
     validationCycleId: string,
     branchKey: string,
   ): Promise<PaperImplementationExperimentWorkOrderBranchV2 | null>;
+
+  findBranchById(
+    branchId: string,
+  ): Promise<PaperImplementationExperimentWorkOrderBranchV2 | null>;
+
+  retireBranch(
+    input: PaperImplementationExperimentV2RetireBranchInput,
+  ): Promise<PaperImplementationExperimentV2RetireBranchOutcome | null>;
 
   findAdmissionByBusinessKey(
     branchId: string,

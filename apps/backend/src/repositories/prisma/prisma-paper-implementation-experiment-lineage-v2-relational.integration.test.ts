@@ -46,6 +46,25 @@ import {
 import {
   PrismaPaperImplementationExperimentSpineV2Repository,
 } from './prisma-paper-implementation-experiment-spine-v2-repository.js';
+import {
+  PrismaPaperImplementationValidationRepository,
+} from './prisma-paper-implementation-validation-repository.js';
+import {
+  PrismaPaperImplementationCycleReadinessV2Repository,
+} from './prisma-paper-implementation-cycle-readiness-v2-repository.js';
+import {
+  PrismaExperimentFoundationExecutionV2Repository,
+} from './prisma-experiment-foundation-execution-v2-repository.js';
+import {
+  ExperimentSpineV2RepositoryConstraintError,
+} from '../experiment-spine-v2.repository.js';
+import {
+  ExperimentFoundationExecutionV2ConstraintError,
+} from '../experiment-foundation-execution-v2.repository.js';
+import { AppError } from '../../errors/app-error.js';
+import {
+  serverHashExperimentV2SemanticContent,
+} from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
 
 const RUN_REAL_POSTGRES =
   process.env.PAPER_IMPLEMENTATION_EXPERIMENT_LINEAGE_V2_RELATIONAL_PRISMA === '1';
@@ -179,6 +198,355 @@ test(
           projectA.branchId,
         ),
         null,
+      );
+    } finally {
+      await prisma.$disconnect();
+    }
+  },
+);
+
+test(
+  'Prisma Slice 2A enforces DB-unique supersedesCycleId, submitted-attempt & last-branch retirement fences, readiness filtering, and in-tx execution-start BRANCH_RETIRED',
+  {
+    skip: RUN_REAL_POSTGRES ? false : REAL_POSTGRES_SKIP_REASON,
+    timeout: 180_000,
+  },
+  async () => {
+    const { prisma } = await openVerifiedDisposablePostgresTestDatabase(
+      process.env,
+      'd19',
+    );
+    try {
+      const namespace = `t159-slice2a-${randomUUID()}`;
+      const projectId = `${namespace}:project`;
+      const cycle1Id = `${namespace}:cycle-1`;
+      const cycle2Id = `${namespace}:cycle-2`;
+      const hashA = `sha256:${'a'.repeat(64)}`;
+      const nowDate = new Date(FIXED_NOW);
+      await prisma.paperImplementationProject.create({
+        data: projectData(projectId, namespace),
+      });
+
+      const validationRepo = new PrismaPaperImplementationValidationRepository(prisma);
+      const makeCycleDraft = (id: string, supersedesCycleId: string | null) => ({
+        input_snapshot: {
+          input_snapshot_id: `${namespace}:snap:${id}`,
+          implementation_project_id: projectId,
+          context_policy_version_id: 'v1',
+          included_refs: {
+            motive_version_refs: [],
+            board_version_refs: [],
+            evidence_refs: [],
+            route_refs: [],
+            work_order_refs: [],
+            result_packet_refs: [],
+            experiment_plan_light_refs: [],
+          },
+          excluded_context_notes: [],
+          input_snapshot_hash: hashA,
+          created_by: 'system' as const,
+          created_at: FIXED_NOW,
+        },
+        validation_cycle: {
+          validation_cycle_id: id,
+          implementation_project_id: projectId,
+          input_snapshot_id: `${namespace}:snap:${id}`,
+          target: { target_type: 'core_motive_version' as const, target_id: 'm1', target_version_id: '1' },
+          trigger: { trigger_type: 'human_request' as const, trigger_refs: [] },
+          cycle_type: 'route_feasibility' as const,
+          validation_frame: {
+            validation_question: 'Slice 2A PG check',
+            assumptions_under_test: [],
+            assertions_under_test: [],
+            decision_if_pass: 'p',
+            decision_if_fail: 'f',
+            decision_if_inconclusive: 'i',
+            expected_information_gain: 'medium' as const,
+            why_this_cycle_now: 'now',
+          },
+          context: {
+            input_snapshot_id: `${namespace}:snap:${id}`,
+            implementation_project_id: projectId,
+            context_policy_version_id: 'v1',
+            included_refs: {
+              motive_version_refs: [],
+              board_version_refs: [],
+              evidence_refs: [],
+              route_refs: [],
+              work_order_refs: [],
+              result_packet_refs: [],
+              experiment_plan_light_refs: [],
+            },
+            excluded_context_notes: [],
+            input_snapshot_hash: hashA,
+            created_by: 'system' as const,
+            created_at: FIXED_NOW,
+          },
+          criteria: {
+            pass_conditions: [],
+            fail_conditions: [],
+            inconclusive_conditions: [],
+            stop_conditions: [],
+            minimum_artifacts_required: [],
+          },
+          budget: { budget_id: 'b1', retry_budget: 1 },
+          lifecycle_status: 'admitted' as const,
+          execution_status: 'not_started' as const,
+          outputs: {
+            evidence_unit_refs: [],
+            evidence_binding_refs: [],
+            board_update_refs: [],
+            route_update_refs: [],
+            work_order_result_refs: [],
+            result_interpretation_packet_refs: [],
+            quality_signal_refs: [],
+            recommended_evolution_decision_refs: [],
+          },
+          confirmation_level: 'not_required' as const,
+          supersedes_cycle_id: supersedesCycleId,
+          created_by: 'system' as const,
+          created_at: FIXED_NOW,
+          updated_at: FIXED_NOW,
+        },
+      });
+
+      await validationRepo.createValidationCycleDraft(makeCycleDraft(cycle1Id, null));
+      await validationRepo.createValidationCycleDraft({
+        ...makeCycleDraft(cycle2Id, cycle1Id),
+        mark_superseded_cycle: true,
+      });
+      assert.equal(
+        (await validationRepo.findValidationCycleById(projectId, cycle1Id))?.lifecycle_status,
+        'superseded',
+      );
+      await assert.rejects(
+        validationRepo.createValidationCycleDraft(makeCycleDraft(`${namespace}:fork`, cycle1Id)),
+        (err) => err instanceof AppError
+          && err.statusCode === 409
+          && err.details?.reason_code === 'CYCLE_ALREADY_SUPERSEDED',
+      );
+
+      // Admit 2 branches on cycle2Id and relay through EF materialization + head ack
+      const foundationService = new ExperimentFoundationV2Service(
+        new PrismaExperimentFoundationV2Repository(prisma),
+      );
+      const fixture = await buildExperimentFoundationD19TypedFixture(foundationService);
+      const piRepo = new PrismaPaperImplementationExperimentSpineV2Repository(prisma);
+      const efRepo = new PrismaExperimentFoundationSpineV2Repository(prisma);
+      let idSeq = 0;
+      const admissionService = new PaperImplementationExperimentV2AdmissionService({
+        repository: piRepo,
+        scopeReader: {
+          async resolveExactScope(p, c) {
+            return p === projectId && c === cycle2Id
+              ? {
+                implementation_project_id: projectId,
+                implementation_project_lifecycle_status: 'active',
+                validation_cycle_id: cycle2Id,
+                validation_cycle_lifecycle_status: 'admitted',
+              }
+              : null;
+          },
+        },
+        admissionEnabled: () => true,
+        cycleClosureLookup: OPEN_CYCLE_LOOKUP,
+        serverActorId: 'system:m5-a1-relational',
+        idFactory: (prefix) => `${namespace}:${prefix}:${idSeq += 1}`,
+        now: () => FIXED_NOW,
+      });
+      const materializer = new ExperimentFoundationV2MaterializationService({
+        repository: efRepo,
+        cycleClosureLookup: OPEN_CYCLE_LOOKUP,
+        readinessResolver: exactReadinessResolver(foundationService),
+        now: () => FIXED_NOW,
+      });
+      const relay = new ExperimentV2IntegrationRelayService({
+        paperImplementationRepository: piRepo,
+        experimentFoundationRepository: efRepo,
+        materializationConsumer: materializer,
+        headConsumer: new PaperImplementationExperimentV2HeadService({
+          repository: piRepo,
+          cycleClosureLookup: OPEN_CYCLE_LOOKUP,
+          now: () => FIXED_NOW,
+        }),
+        acknowledgementConsumer: new ExperimentFoundationV2AcknowledgementService({
+          repository: efRepo,
+          now: () => FIXED_NOW,
+        }),
+        evidenceTrustGatewayConsumer: { async consume() {} },
+        runEvidenceProjectionConsumer: { async consume() {} },
+        validationCycleClosedProjectionConsumer: { async consume() {} },
+        workerId: `${namespace}:relay`,
+        now: () => FIXED_NOW,
+      });
+
+      const baseReq = admissionRequestFromD19(fixture, namespace);
+      const branchA = await admitAndDrain(
+        admissionService,
+        relay,
+        efRepo,
+        projectId,
+        cycle2Id,
+        { ...baseReq, branch_key: 'branch-a', business_idempotency_key: `${namespace}:a` },
+      );
+      const branchB = await admitAndDrain(
+        admissionService,
+        relay,
+        efRepo,
+        projectId,
+        cycle2Id,
+        { ...baseReq, branch_key: 'branch-b', business_idempotency_key: `${namespace}:b` },
+      );
+
+      // Seed a 'submitted' real attempt on branchB and prove retirement is rejected (P1-1)
+      const brBRun = await prisma.experimentFoundationRunV2.findFirstOrThrow({
+        where: { id: branchB.runId },
+        include: { cells: { include: { trainingTaskSpec: true } } },
+      });
+      const cellB = brBRun.cells[0]!;
+      const taskSpecHash = cellB.trainingTaskSpec.taskSpecHash;
+      const execRepo = new PrismaExperimentFoundationExecutionV2Repository(prisma);
+      const prereq = await execRepo.resolveRunPrerequisite(brBRun.id);
+      assert.ok(prereq);
+      const payloadHash = serverHashExperimentV2SemanticContent({
+        record_kind: 'Slice2ATestPayload',
+        schema_version: 'v1',
+        hash_profile: 'ef-asset-semantic-json@v1',
+        content: { namespace },
+      });
+      await prisma.experimentFoundationProviderPayloadV2.create({
+        data: {
+          id: `${namespace}:pp_sub`,
+          materializationKey: `${namespace}:pmk_sub`,
+          runId: brBRun.id,
+          runManifestHash: brBRun.runManifestHash,
+          runCellId: cellB.id,
+          cellKey: cellB.cellKey,
+          trainingTaskSpecId: cellB.trainingTaskSpecId,
+          trainingTaskSpecHash: taskSpecHash,
+          payloadSchemaVersion: 'LocalProcessRunPayload@v1',
+          adapterIdentity: 'local_process_runner@v1',
+          executionMode: 'real_provider',
+          provenance: 'real_provider',
+          providerProfileVersion: 'v1',
+          redactedManifestVersion: 'v1',
+          redactedManifestJson: {},
+          payloadHash,
+          payloadByteSize: 2,
+          createdAt: nowDate,
+        },
+      });
+      await prisma.experimentFoundationExecutionAttemptV2.create({
+        data: {
+          id: `${namespace}:att_sub`,
+          runId: brBRun.id,
+          runManifestHash: brBRun.runManifestHash,
+          runCellId: cellB.id,
+          cellKey: cellB.cellKey,
+          externalPiImplementationProjectId: projectId,
+          externalPiValidationCycleId: cycle2Id,
+          externalPiBranchId: branchB.branchId,
+          externalPiWorkOrderRevisionId: branchB.revisionId,
+          externalPiWorkOrderRevisionHash: brBRun.externalPiWorkOrderRevisionHash,
+          externalPiRevisionSequence: 1,
+          trainingTaskSpecId: cellB.trainingTaskSpecId,
+          trainingTaskSpecHash: taskSpecHash,
+          providerPayloadId: `${namespace}:pp_sub`,
+          providerPayloadHash: payloadHash,
+          headAcknowledgementInboxId: prereq.head_acknowledgement.inbox_id,
+          attemptSequence: 1,
+          workflowBusinessKey: `${namespace}:wk_sub`,
+          workflowRequestHash: payloadHash,
+          executionMode: 'real_provider',
+          provenance: 'real_provider',
+          providerIdempotencyKey: `${namespace}:pik_sub`,
+          lifecycleState: 'submitted',
+          stateVersion: 1,
+          createdAt: nowDate,
+          updatedAt: nowDate,
+        },
+      });
+
+      await assert.rejects(
+        piRepo.retireBranch({
+          implementation_project_id: projectId,
+          validation_cycle_id: cycle2Id,
+          branch_id: branchB.branchId,
+          reason: 'Retire while submitted',
+          actor_type: 'human',
+          actor_id: 'u1',
+          confirmation_record_id: null,
+          retired_at: FIXED_NOW,
+        }),
+        (err) => err instanceof ExperimentSpineV2RepositoryConstraintError
+          && err.reasonCode === 'BRANCH_ACTIVE_EXECUTION_IN_FLIGHT',
+      );
+
+      // Fail attempt -> retire branchB succeeds
+      await prisma.experimentFoundationExecutionAttemptV2.update({
+        where: { id: `${namespace}:att_sub` },
+        data: { lifecycleState: 'failed', terminalReasonCode: 'real_provider_failed', terminalAt: nowDate },
+      });
+      const retiredB = await piRepo.retireBranch({
+        implementation_project_id: projectId,
+        validation_cycle_id: cycle2Id,
+        branch_id: branchB.branchId,
+        reason: 'Retired failed branch',
+        actor_type: 'human',
+        actor_id: 'u1',
+        confirmation_record_id: null,
+        retired_at: FIXED_NOW,
+      });
+      assert.equal(retiredB?.replayed, false);
+      assert.equal(retiredB?.branch.retired_reason, 'Retired failed branch');
+
+      // Readiness filters retired branch; lineage retains history with admitted_branch_count = 1
+      const readinessRepo = new PrismaPaperImplementationCycleReadinessV2Repository(prisma);
+      assert.deepEqual(
+        (await readinessRepo.listAdmittedBranches(cycle2Id)).map((item) => item.branch_id),
+        [branchA.branchId],
+      );
+      const lineageRepo = new PrismaPaperImplementationExperimentLineageV2Repository(prisma);
+      const cyclesSummary = await lineageRepo.listProjectValidationCycles(projectId);
+      const vc2Summary = cyclesSummary?.cycles.find((c) => c.validation_cycle_id === cycle2Id);
+      assert.equal(vc2Summary?.supersedes_cycle_id, cycle1Id);
+      assert.equal(vc2Summary?.branch_count, 2);
+      assert.equal(vc2Summary?.admitted_branch_count, 1);
+
+      // In-tx execution-start rejects retired branch atomically (P1-2)
+      await assert.rejects(
+        execRepo.startWorkflowSimulation({
+          run_id: brBRun.id,
+          business_idempotency_key: `${namespace}:start_after_retire`,
+          request_hash: payloadHash,
+          expected_run_manifest_hash: brBRun.runManifestHash,
+          expected_head_acknowledgement_inbox_id: prereq.head_acknowledgement.inbox_id,
+          expected_head_acknowledgement_payload_hash: prereq.head_acknowledgement.event_payload_hash,
+          expected_readiness_attestation_id: prereq.readiness.readiness_attestation_id,
+          expected_readiness_attestation_hash: prereq.readiness.readiness_attestation_hash,
+          payloads: [],
+          attempts: [],
+          events: [],
+          commands: [],
+        }),
+        (err) => err instanceof ExperimentFoundationExecutionV2ConstraintError
+          && err.reasonCode === 'BRANCH_RETIRED',
+      );
+
+      // Last admitted branch cannot be retired atomically (P2-2)
+      await assert.rejects(
+        piRepo.retireBranch({
+          implementation_project_id: projectId,
+          validation_cycle_id: cycle2Id,
+          branch_id: branchA.branchId,
+          reason: 'Try retire last remaining branch',
+          actor_type: 'human',
+          actor_id: 'u1',
+          confirmation_record_id: null,
+          retired_at: FIXED_NOW,
+        }),
+        (err) => err instanceof ExperimentSpineV2RepositoryConstraintError
+          && err.reasonCode === 'CANNOT_RETIRE_LAST_ADMITTED_BRANCH',
       );
     } finally {
       await prisma.$disconnect();

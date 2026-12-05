@@ -408,7 +408,7 @@ export async function buildExperimentAndWritingProjection(
         .catch(() => null)
     : null;
 
-  const candidateBranches = cycleLineage?.branches ?? [];
+  const candidateBranches = (cycleLineage?.branches ?? []).filter((branch) => !branch.retired_at);
   const inspectedBranches = await Promise.all(
     candidateBranches.map(async (branch) => {
       const bundle = deps.piExperimentSpineV2Repo

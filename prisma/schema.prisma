@@ -4770,14 +4770,19 @@ model PaperImplementationValidationCycle {
   policyVersionId            String?
   sourceProposalArtifactRef  Json?
   sourceProposalArtifactHash String?
+  supersedesCycleId          String?   @unique(map: "pi_vc_supersedes_cycle_key")
   createdBy                  String
   createdAt                  DateTime  @db.Timestamptz(6)
   updatedAt                  DateTime  @db.Timestamptz(6)
   admittedAt                 DateTime? @db.Timestamptz(6)
   completedAt                DateTime? @db.Timestamptz(6)
 
+  supersedesCycle   PaperImplementationValidationCycle? @relation("PaperImplementationValidationCycleSupersession", fields: [supersedesCycleId], references: [id], onDelete: Restrict, onUpdate: Restrict, map: "pi_vc_supersedes_cycle_fkey")
+  supersededByCycle PaperImplementationValidationCycle? @relation("PaperImplementationValidationCycleSupersession")
+
   @@unique([id, implementationProjectId], map: "pivc_owner_exact_unique")
   @@index([implementationProjectId, createdAt(sort: Desc)], map: "pivc_project_created_idx")
+  @@index([implementationProjectId, supersedesCycleId], map: "pi_vc_project_supersedes_idx")
   @@index([inputSnapshotId], map: "pivc_input_snapshot_idx")
   @@index([targetRefType, targetRefId, targetVersionId], map: "pivc_target_idx")
   @@index([validationQuestion], map: "pivc_question_idx")
@@ -6435,6 +6440,11 @@ model PaperImplementationExperimentWorkOrderBranchV2 {
   headRunId                String?
   headRunManifestHash      String?
   headEventId              String?
+  retiredAt                DateTime? @db.Timestamptz(6)
+  retiredReason            String?
+  retiredByActorType       String?
+  retiredByActorId         String?
+  retirementConfirmationId String?
   createdAt                DateTime @db.Timestamptz(6)
   updatedAt                DateTime @db.Timestamptz(6)
 
@@ -6450,6 +6460,7 @@ model PaperImplementationExperimentWorkOrderBranchV2 {
   @@unique([id, currentRevisionId, currentRevisionSequence], map: "pi_ewo_branch_current_exact_unique")
   @@unique([id, headRevisionId, headRevisionSequence], map: "pi_ewo_branch_head_exact_unique")
   @@index([implementationProjectId, validationCycleId], map: "pi_ewo_branch_project_cycle_idx")
+  @@index([validationCycleId, retiredAt], map: "pi_ewo_branch_cycle_retired_idx")
   @@index([currentRevisionSequence], map: "pi_ewo_branch_current_sequence_idx")
   @@index([headRevisionSequence], map: "pi_ewo_branch_head_sequence_idx")
 }

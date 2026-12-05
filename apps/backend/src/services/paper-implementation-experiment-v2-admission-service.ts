@@ -23,6 +23,8 @@ import type {
   PaperImplementationExperimentV2AdmissionResponse,
   PaperImplementationExperimentV2ExactCellInput,
   PaperImplementationExperimentWorkOrderRevisionCellV2,
+  RetireWorkOrderBranchV2Request,
+  RetireWorkOrderBranchV2Response,
   WorkOrderRevisionAdmittedEventV1,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-v2-contracts';
 import type {
@@ -148,6 +150,20 @@ function mapAdmissionRepositoryError(error: ExperimentSpineV2RepositoryConstrain
   if (error.reasonCode === 'CYCLE_ALREADY_CLOSED') {
     return cycleAlreadyClosed();
   }
+  if (
+    error.reasonCode === 'BRANCH_RETIRED'
+    || error.reasonCode === 'BRANCH_ACTIVE_EXECUTION_IN_FLIGHT'
+    || error.reasonCode === 'CANNOT_RETIRE_LAST_ADMITTED_BRANCH'
+  ) {
+    return new AppError(409, 'GATE_CONSTRAINT_FAILED', error.message, {
+      reason_code: error.reasonCode,
+    });
+  }
+  if (error.reasonCode === 'BRANCH_ALREADY_RETIRED') {
+    return new AppError(409, 'VERSION_CONFLICT', error.message, {
+      reason_code: error.reasonCode,
+    });
+  }
   const concurrent = error.reasonCode === 'BRANCH_CAS_CONFLICT';
   const reasonCode = concurrent
     ? 'BRANCH_CURRENT_REVISION_CAS_CONFLICT'
@@ -211,6 +227,63 @@ export class PaperImplementationExperimentV2AdmissionService {
       throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Preparation completion and source binding differ.');
     }
     return this.admitEnabled(input, undefined, completion);
+  }
+
+  async retireBranch(input: {
+    implementation_project_id: string;
+    validation_cycle_id: string;
+    branch_id: string;
+    request: RetireWorkOrderBranchV2Request;
+  }): Promise<RetireWorkOrderBranchV2Response> {
+    this.assertAdmissionEnabled();
+    const reason = input.request.reason.trim();
+    if (!reason) {
+      throw new AppError(400, 'INVALID_PAYLOAD', 'Branch retirement reason must not be empty.', {
+        reason_code: 'V2_TYPED_SNAPSHOT_INVALID',
+      });
+    }
+    const scope = await this.scopeReader.resolveExactScope(
+      input.implementation_project_id,
+      input.validation_cycle_id,
+    );
+    if (!scope) {
+      throw new AppError(
+        404,
+        'NOT_FOUND',
+        `ValidationCycle ${input.validation_cycle_id} not found in ImplementationProject ${input.implementation_project_id}.`,
+        { reason_code: 'BRANCH_SCOPE_CONFLICT' },
+      );
+    }
+    if (await this.cycleClosureLookup.isCycleClosed(input.validation_cycle_id)) {
+      throw cycleAlreadyClosed();
+    }
+    try {
+      const outcome = await this.repository.retireBranch({
+        implementation_project_id: input.implementation_project_id,
+        validation_cycle_id: input.validation_cycle_id,
+        branch_id: input.branch_id,
+        reason,
+        expected_branch_state_version: input.request.expected_branch_state_version,
+        actor_type: input.request.actor_type ?? 'human',
+        actor_id: input.request.actor_id ?? null,
+        confirmation_record_id: input.request.confirmation_record_id ?? null,
+        retired_at: this.now(),
+      });
+      if (!outcome) {
+        throw new AppError(
+          404,
+          'NOT_FOUND',
+          `WorkOrder branch ${input.branch_id} was not found in ValidationCycle ${input.validation_cycle_id}.`,
+          { reason_code: 'BRANCH_SCOPE_CONFLICT' },
+        );
+      }
+      return outcome;
+    } catch (error) {
+      if (error instanceof ExperimentSpineV2RepositoryConstraintError) {
+        throw mapAdmissionRepositoryError(error);
+      }
+      throw error;
+    }
   }
 
   async replayExplorationAttachment(
@@ -401,6 +474,14 @@ export class PaperImplementationExperimentV2AdmissionService {
       && await this.cycleClosureLookup.isCycleClosed(input.validation_cycle_id)
     ) {
       throw cycleAlreadyClosed();
+    }
+    if (existingBranch?.retired_at) {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        `WorkOrder branch ${existingBranch.branch_id} is retired and cannot accept new admissions.`,
+        { reason_code: 'BRANCH_RETIRED' },
+      );
     }
 
     const revisionSequence = incrementExperimentV2Int32Counter(

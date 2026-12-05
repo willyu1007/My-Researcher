@@ -149,6 +149,7 @@ implements PaperImplementationExperimentLineageV2Repository {
         select: {
           id: true,
           cycleStatus: true,
+          supersedesCycleId: true,
           targetRefType: true,
           targetRefId: true,
           targetVersionId: true,
@@ -161,6 +162,7 @@ implements PaperImplementationExperimentLineageV2Repository {
         select: {
           validationCycleId: true,
           currentRevisionId: true,
+          retiredAt: true,
         },
         orderBy: [{ validationCycleId: 'asc' }, { id: 'asc' }],
       }),
@@ -213,7 +215,7 @@ implements PaperImplementationExperimentLineageV2Repository {
     for (const branch of branches) {
       const counts = branchCounts.get(branch.validationCycleId) ?? { all: 0, admitted: 0 };
       counts.all += 1;
-      if (branch.currentRevisionId !== null) counts.admitted += 1;
+      if (branch.currentRevisionId !== null && branch.retiredAt === null) counts.admitted += 1;
       branchCounts.set(branch.validationCycleId, counts);
     }
     const activeAttemptCounts = new Map<string, number>();
@@ -243,6 +245,7 @@ implements PaperImplementationExperimentLineageV2Repository {
         return {
           validation_cycle_id: cycle.id,
           lifecycle_status: cycle.cycleStatus,
+          ...(cycle.supersedesCycleId ? { supersedes_cycle_id: cycle.supersedesCycleId } : {}),
           target_ref_type: cycle.targetRefType,
           target_ref_id: cycle.targetRefId,
           target_version_id: cycle.targetVersionId,
@@ -275,6 +278,7 @@ implements PaperImplementationExperimentLineageV2Repository {
           id: true,
           implementationProjectId: true,
           cycleStatus: true,
+          supersedesCycleId: true,
           targetRefType: true,
           targetRefId: true,
           targetVersionId: true,
@@ -308,6 +312,8 @@ implements PaperImplementationExperimentLineageV2Repository {
           headRevisionSequence: true,
           headRunId: true,
           headRunManifestHash: true,
+          retiredAt: true,
+          retiredReason: true,
           currentRevision: {
             select: {
               id: true,
@@ -456,6 +462,12 @@ implements PaperImplementationExperimentLineageV2Repository {
           branch_id: branch.id,
           branch_key: branch.branchKey,
           parent_branch_key: parentBranchKey(branch.id, branch.branchFrameJson),
+          ...(branch.retiredAt !== null
+            ? {
+              retired_at: branch.retiredAt.toISOString(),
+              retired_reason: branch.retiredReason ?? null,
+            }
+            : {}),
           current_admitted_revision_id: branch.currentRevision.id,
           current_admitted_revision_hash: branch.currentRevision.contentHash,
           current_admitted_revision_sequence: branch.currentRevision.revisionSequence,
@@ -471,6 +483,7 @@ implements PaperImplementationExperimentLineageV2Repository {
       implementation_project_id: cycle.implementationProjectId,
       validation_cycle_id: cycle.id,
       lifecycle_status: cycle.cycleStatus,
+      ...(cycle.supersedesCycleId ? { supersedes_cycle_id: cycle.supersedesCycleId } : {}),
       target_ref_type: cycle.targetRefType,
       target_ref_id: cycle.targetRefId,
       target_version_id: cycle.targetVersionId,
@@ -514,6 +527,7 @@ implements PaperImplementationExperimentLineageV2Repository {
           id: true,
           implementationProjectId: true,
           cycleStatus: true,
+          supersedesCycleId: true,
           targetRefType: true,
           targetRefId: true,
           targetVersionId: true,
@@ -547,6 +561,8 @@ implements PaperImplementationExperimentLineageV2Repository {
           headRevisionSequence: true,
           headRunId: true,
           headRunManifestHash: true,
+          retiredAt: true,
+          retiredReason: true,
           currentRevision: {
             select: {
               id: true,
@@ -739,6 +755,12 @@ implements PaperImplementationExperimentLineageV2Repository {
         branch_id: branch.id,
         branch_key: branch.branchKey,
         parent_branch_key: parentBranchKey(branch.id, branch.branchFrameJson),
+        ...(branch.retiredAt !== null
+          ? {
+            retired_at: branch.retiredAt.toISOString(),
+            retired_reason: branch.retiredReason ?? null,
+          }
+          : {}),
         current_admitted_revision_id: branch.currentRevision.id,
         current_admitted_revision_hash: branch.currentRevision.contentHash,
         current_admitted_revision_sequence: branch.currentRevision.revisionSequence,
@@ -756,6 +778,7 @@ implements PaperImplementationExperimentLineageV2Repository {
         implementation_project_id: cycle.implementationProjectId,
         validation_cycle_id: cycle.id,
         lifecycle_status: cycle.cycleStatus,
+        ...(cycle.supersedesCycleId ? { supersedes_cycle_id: cycle.supersedesCycleId } : {}),
         target_ref_type: cycle.targetRefType,
         target_ref_id: cycle.targetRefId,
         target_version_id: cycle.targetVersionId,

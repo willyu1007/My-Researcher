@@ -8,7 +8,10 @@ import {
   experimentV2ErrorEnvelopeSchema,
   paperImplementationExperimentV2AdmissionResponseSchema,
   paperImplementationExperimentV2AdmissionRequestSchema,
+  retireWorkOrderBranchV2RequestSchema,
+  retireWorkOrderBranchV2ResponseSchema,
   type PaperImplementationExperimentV2AdmissionRequest,
+  type RetireWorkOrderBranchV2Request,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-experiment-v2-contracts';
 import {
   closeValidationCycleV2RequestSchema,
@@ -66,6 +69,17 @@ const admissionParamsSchema = {
   properties: {
     implementation_project_id: { type: 'string', minLength: 1 },
     validation_cycle_id: { type: 'string', minLength: 1 },
+  },
+} as const;
+
+const retireBranchParamsSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['implementation_project_id', 'validation_cycle_id', 'branch_id'],
+  properties: {
+    implementation_project_id: { type: 'string', minLength: 1 },
+    validation_cycle_id: { type: 'string', minLength: 1 },
+    branch_id: { type: 'string', minLength: 1 },
   },
 } as const;
 
@@ -165,6 +179,29 @@ export async function registerPaperImplementationExperimentV2Routes(
       errorHandler: handleRouteError,
     },
     controller.admitWorkOrderRevision,
+  );
+
+  fastify.post<{
+    Params: {
+      implementation_project_id: string;
+      validation_cycle_id: string;
+      branch_id: string;
+    };
+    Body: RetireWorkOrderBranchV2Request;
+  }>(
+    '/paper-implementation/projects/:implementation_project_id/validation-cycles/:validation_cycle_id/workorder-branches/:branch_id/retire',
+    {
+      schema: {
+        params: retireBranchParamsSchema,
+        body: retireWorkOrderBranchV2RequestSchema,
+        response: {
+          200: retireWorkOrderBranchV2ResponseSchema,
+          ...standardErrorResponses,
+        },
+      },
+      errorHandler: handleRouteError,
+    },
+    controller.retireWorkOrderBranch,
   );
 
   fastify.post<{
