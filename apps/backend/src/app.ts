@@ -1965,6 +1965,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     feedbackRecorder: paperImplementationIntakeBootstrapService,
     closedCycleSnapshotReader,
     closedPacketViewReader: paperImplementationResultPacketV2Materializer,
+    runtimeAdmission: paperImplementationRuntimeAdmissionService,
     writingDelivery: experimentPreparationRepository && scientificInvocationRepository ? new PaperImplementationWritingDeliveryService({
       closedPackets: paperImplementationResultPacketV2Materializer, scientific: experimentFoundationScientificValidationV2Repository,
       spine: paperImplementationExperimentSpineV2Repository, preparations: experimentPreparationRepository,
@@ -2014,6 +2015,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       projectRepository: paperImplementationRepository,
       runtimeAdmission: paperImplementationRuntimeAdmissionService,
       agentOrchestrator: paperImplementationP1RuntimeReviewAgentOrchestratorService,
+      closedPacketViewReader: paperImplementationResultPacketV2Materializer,
       telemetryCollector: paperImplementationRuntimeTelemetryService,
     });
   const paperImplementationResultAnalysisAgentOrchestratorService = new TopicSelectionAgentOrchestratorService({

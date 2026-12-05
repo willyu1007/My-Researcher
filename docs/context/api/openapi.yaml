@@ -416,7 +416,10 @@ paths:
         required_evidence_refs drawn from verified, versioned extension RunEvidenceUnits in closed
         result Packets; local file pins are refused for this action. The mapping participates in
         the existing n7_claim_expansion Human review hash. Source is rechecked before approval
-        consumption and write. This does not authorize execution or confirm scientific sufficiency.
+        consumption and write. Consequential Claims (claim_strength=strong or scope-expanded) also
+        require a content-bound non-fixture admitted claim_boundary_review.boundary_debate artifact
+        (optional p1_review_artifact_ref/p1_review_artifact_hash) or an explicit bound Human
+        p1_runtime_review_override entry in reviewed_sources. This does not authorize execution or confirm scientific sufficiency.
       tags: [paper-implementation-handoff]
       parameters:
         - name: implementation_project_id
@@ -907,6 +910,62 @@ paths:
         '500':
           $ref: '#/components/responses/InternalError'
 
+  /paper-implementation/projects/{implementation_project_id}/validation-cycles/{validation_cycle_id}/workorder-branches/{branch_id}/retire:
+    post:
+      operationId: retirePaperImplementationWorkOrderBranchV2
+      summary: Retire an unclosed experiment WorkOrder branch while preserving immutable lineage history.
+      description: |
+        Watermark-fenced branch retirement under a Serializable transaction. Rejects closing the last
+        admitted branch on a ValidationCycle (CANNOT_RETIRE_LAST_ADMITTED_BRANCH), active real-provider
+        execution attempts in flight (BRANCH_ACTIVE_EXECUTION_IN_FLIGHT), closed cycles
+        (CYCLE_ALREADY_CLOSED), or CAS version drift. Retired branches remain visible in read-only
+        lineage while being excluded from active closure watermarks, handoff, continuation, future
+        revision admissions, and execution starts.
+      tags: [paper-implementation-experiment-v2]
+      parameters:
+        - name: implementation_project_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 512, pattern: '\S' }
+        - name: validation_cycle_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 512, pattern: '\S' }
+        - name: branch_id
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 512, pattern: '\S' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expected_branch_version, reason, actor_type]
+              properties:
+                expected_branch_version: { type: integer, minimum: 1, maximum: 2147483647 }
+                reason: { type: string, minLength: 1 }
+                actor_type: { enum: [human, llm, system, hybrid] }
+                actor_id: { anyOf: [{ type: string, minLength: 1 }, { type: 'null' }] }
+                confirmation_record_id: { anyOf: [{ type: string, minLength: 1 }, { type: 'null' }] }
+      responses:
+        '200':
+          description: Retired branch record with updated branch_version and retirement provenance.
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalError'
+
   /paper-implementation/projects/{implementation_project_id}/semantic-index/v2/rebuild:
     post:
       operationId: rebuildPaperImplementationSemanticIndexV2
@@ -1384,10 +1443,15 @@ paths:
       operationId: previewExperimentFoundationNativeQueueReviewV2
       summary: Read-only two-stage preview of N7 native queue obligations and review hash.
       description: |
-        Zero-write read-only helper on the real-provider intake owner. When mapping is omitted, returns the
-        frozen N7 deferred catalogue, target_ref, and known D1/D3 evidence refs. When mapping is provided,
-        validates due obligations and managed receipts and returns the exact reviewed_sources digest for
-        the researcher's fresh work_order_admission confirmation record.
+        Zero-write read-only helper on the real-provider intake owner. When mapping is omitted and
+        the frozen catalogue is unambiguous (empty with non-pending pairing, or v2 action_review_required
+        containing only research_unknown and queue_execution D1/D3 items), returns ready_for_confirmation
+        with suggested_mapping, reviewed_hash, reviewed_sources, and confirmation_request_template.
+        When unresolved items, non-queue bindings, v1 unclassified items, or managed D2/D4 receipts
+        are required, returns mapping_required with unresolved_item_ids and
+        required_managed_receipt_categories. When mapping is provided, validates due obligations and
+        managed receipts and returns the exact reviewed_sources digest for the researcher's fresh
+        work_order_admission confirmation record.
       tags: [experiment-foundation-execution-v2]
       parameters:
         - name: run_id
@@ -11175,6 +11239,11 @@ components:
           $ref: '#/components/schemas/PaperImplementationClaimBoundary'
         trace_manifest_id: {type: string, minLength: 1}
         claim_trace_packet_id: {type: [string, 'null'], minLength: 1}
+        p1_review_artifact_ref:
+          anyOf:
+            - $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+            - type: 'null'
+        p1_review_artifact_hash: {type: [string, 'null'], minLength: 1}
         policy_version_id: {type: [string, 'null'], minLength: 1}
         created_by: {enum: [human, llm, system, hybrid]}
 
@@ -23565,6 +23634,11 @@ components:
               status:
                 type: string
                 minLength: 1
+              supersedes_cycle_id:
+                anyOf:
+                  - type: string
+                    minLength: 1
+                  - type: 'null'
               target_ref:
                 type: object
                 additionalProperties: false
@@ -23677,6 +23751,11 @@ components:
             status:
               type: string
               minLength: 1
+            supersedes_cycle_id:
+              anyOf:
+                - type: string
+                  minLength: 1
+                - type: 'null'
             target_ref:
               type: object
               additionalProperties: false
@@ -23771,6 +23850,16 @@ components:
                     type: string
                     minLength: 1
                   parent_branch_key:
+                    anyOf:
+                      - type: string
+                        minLength: 1
+                      - type: 'null'
+                  retired_at:
+                    anyOf:
+                      - type: string
+                        minLength: 1
+                      - type: 'null'
+                  retired_reason:
                     anyOf:
                       - type: string
                         minLength: 1
@@ -23890,6 +23979,39 @@ components:
                               items:
                                 type: string
                                 minLength: 1
+                      queue_obligation_receipts:
+                        type: array
+                        items:
+                          type: object
+                          additionalProperties: false
+                          required:
+                            - business_idempotency_key
+                            - receipt_ref
+                            - obligation_count
+                            - categories
+                            - confirmed_by_record_id
+                          properties:
+                            business_idempotency_key:
+                              type: string
+                              minLength: 1
+                            receipt_ref:
+                              $ref: '#/components/schemas/TopicSelectionFunctionalRef'
+                            obligation_count:
+                              type: integer
+                              minimum: 1
+                              maximum: 2147483647
+                            categories:
+                              type: array
+                              minItems: 1
+                              uniqueItems: true
+                              items:
+                                type: string
+                                enum: [D1, D2, D3, D4, D7]
+                            confirmed_by_record_id:
+                              anyOf:
+                                - type: string
+                                  minLength: 1
+                                - type: 'null'
                   head_blocker:
                     type: 'null'
               - type: object
@@ -23914,6 +24036,16 @@ components:
                     type: string
                     minLength: 1
                   parent_branch_key:
+                    anyOf:
+                      - type: string
+                        minLength: 1
+                      - type: 'null'
+                  retired_at:
+                    anyOf:
+                      - type: string
+                        minLength: 1
+                      - type: 'null'
+                  retired_reason:
                     anyOf:
                       - type: string
                         minLength: 1

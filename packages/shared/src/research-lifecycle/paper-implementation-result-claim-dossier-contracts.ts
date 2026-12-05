@@ -242,6 +242,8 @@ export interface CreateClaimCandidateRequest {
   boundary: ClaimBoundaryAssessment;
   trace_manifest_id: string;
   claim_trace_packet_id?: string | null;
+  p1_review_artifact_ref?: TopicSelectionFunctionalRef | null;
+  p1_review_artifact_hash?: string | null;
   policy_version_id?: string | null;
   created_by?: TopicSelectionActorType;
 }
@@ -322,6 +324,8 @@ export interface CreateImplementationDossierRequest {
   claim_section: ImplementationDossierClaimSection;
   readiness: ImplementationDossierReadiness;
   trace_manifest_id: string;
+  p1_review_artifact_ref?: TopicSelectionFunctionalRef | null;
+  p1_review_artifact_hash?: string | null;
   projection_policy_version_id?: string | null;
   reopen_condition?: string | null;
   abandon_reason?: string | null;
@@ -689,6 +693,8 @@ export const createClaimCandidateRequestSchema = {
     boundary: claimBoundaryAssessmentSchema,
     trace_manifest_id: stringId,
     claim_trace_packet_id: nullableStringId,
+    p1_review_artifact_ref: nullableFunctionalRef,
+    p1_review_artifact_hash: nullableStringId,
     policy_version_id: nullableStringId,
     created_by: actorTypeSchema,
   },
@@ -848,6 +854,8 @@ export const createImplementationDossierRequestSchema = {
     claim_section: implementationDossierClaimSectionSchema,
     readiness: implementationDossierReadinessSchema,
     trace_manifest_id: stringId,
+    p1_review_artifact_ref: nullableFunctionalRef,
+    p1_review_artifact_hash: nullableStringId,
     projection_policy_version_id: nullableStringId,
     reopen_condition: nullableStringId,
     abandon_reason: nullableStringId,

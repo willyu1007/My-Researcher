@@ -25,6 +25,7 @@ import type {
   PaperImplementationResultAnalysisReliabilityAssessment,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
 import type {
+  ClosedValidationCycleSnapshotRef,
   CreateClaimCandidateRequest,
   CreateImplementationDossierRequest,
   CreateResultInterpretationPacketRequest,
@@ -82,6 +83,8 @@ export interface PaperImplementationDossierReadinessDomainGateContext {
   claim_trace_packet_ids: string[];
   trace_manifest_id: string;
   readiness_gate_result_id: string | null;
+  human_confirmation_ref: TopicSelectionFunctionalRef | null;
+  closed_validation_cycle_snapshot_refs: ClosedValidationCycleSnapshotRef[];
   /**
    * T-124 G5 FIX-A item 6 (gs-003 GAP-R4): the negative / inconclusive / failed
    * run refs deterministically collected from the materialized
@@ -96,6 +99,15 @@ export interface PaperImplementationDossierReadinessDomainGateContext {
   packet_failed_run_refs: TopicSelectionFunctionalRef[];
   packet_inconclusive_run_refs: TopicSelectionFunctionalRef[];
   packet_negative_result_refs: TopicSelectionFunctionalRef[];
+  packet_stale_or_invalidated_evidence_refs: TopicSelectionFunctionalRef[];
+}
+
+export interface PaperImplementationDossierClosedCycleAuthority {
+  closed_validation_cycle_snapshot_refs: ClosedValidationCycleSnapshotRef[];
+  negative_comparison_fact_refs: TopicSelectionFunctionalRef[];
+  packet_failed_run_refs?: TopicSelectionFunctionalRef[];
+  packet_inconclusive_run_refs?: TopicSelectionFunctionalRef[];
+  packet_stale_or_invalidated_evidence_refs?: TopicSelectionFunctionalRef[];
 }
 
 /**
@@ -391,6 +403,7 @@ export function extractDossierReadinessDomainGateContext(
   targetRef: TopicSelectionFunctionalRef,
   sourceRefs: TopicSelectionFunctionalRef[],
   packets?: readonly PaperImplementationDossierLedgerPacketLike[],
+  closedAuthority?: PaperImplementationDossierClosedCycleAuthority,
 ): PaperImplementationDomainGateContextResult<PaperImplementationDossierReadinessDomainGateContext> {
   const issues: string[] = [];
   if (normalizedPaperImplementationRefType(targetRef.ref_type) !== 'implementationdossier') {
@@ -398,10 +411,21 @@ export function extractDossierReadinessDomainGateContext(
   }
   const traceRef = singleRefOfType(sourceRefs, 'trace_manifest', issues);
   const gateRef = optionalRefOfType(sourceRefs, 'gate_result', issues);
+  const confirmationRef = optionalRefOfType(sourceRefs, 'human_confirmation_record', issues);
   if (issues.length > 0) {
     return { ok: false, issues };
   }
   const claimCandidateRefs = refsOfType(sourceRefs, 'claim_candidate');
+  const closedSnapshotRefsByCycle = new Map<string, ClosedValidationCycleSnapshotRef>();
+  for (const ref of closedAuthority?.closed_validation_cycle_snapshot_refs ?? []) {
+    if (!closedSnapshotRefsByCycle.has(ref.validation_cycle_id)) {
+      closedSnapshotRefsByCycle.set(ref.validation_cycle_id, {
+        validation_cycle_id: ref.validation_cycle_id,
+        closure_id: ref.closure_id,
+        closure_snapshot_hash: ref.closure_snapshot_hash,
+      });
+    }
+  }
   return {
     ok: true,
     context: {
@@ -412,9 +436,23 @@ export function extractDossierReadinessDomainGateContext(
       claim_trace_packet_ids: refsOfType(sourceRefs, 'claim_trace_packet').map((ref) => ref.ref_id),
       trace_manifest_id: traceRef!.ref_id,
       readiness_gate_result_id: gateRef?.ref_id ?? null,
-      packet_failed_run_refs: collectDossierLedgerRefs(sourceRefs, packets, (packet) => packet.failed_run_refs),
-      packet_inconclusive_run_refs: collectDossierLedgerRefs(sourceRefs, packets, (packet) => packet.inconclusive_run_refs),
-      packet_negative_result_refs: collectDossierLedgerRefs(sourceRefs, packets, (packet) => packet.negative_result_refs),
+      human_confirmation_ref: confirmationRef ? cloneRef(confirmationRef) : null,
+      closed_validation_cycle_snapshot_refs: [...closedSnapshotRefsByCycle.values()],
+      packet_failed_run_refs: unionRefs(
+        collectDossierLedgerRefs(sourceRefs, packets, (packet) => packet.failed_run_refs),
+        closedAuthority?.packet_failed_run_refs ?? [],
+      ),
+      packet_inconclusive_run_refs: unionRefs(
+        collectDossierLedgerRefs(sourceRefs, packets, (packet) => packet.inconclusive_run_refs),
+        closedAuthority?.packet_inconclusive_run_refs ?? [],
+      ),
+      packet_negative_result_refs: unionRefs(
+        collectDossierLedgerRefs(sourceRefs, packets, (packet) => packet.negative_result_refs),
+        closedAuthority?.negative_comparison_fact_refs ?? [],
+      ),
+      packet_stale_or_invalidated_evidence_refs: cloneRefs(
+        closedAuthority?.packet_stale_or_invalidated_evidence_refs ?? [],
+      ),
     },
   };
 }
@@ -542,10 +580,14 @@ export function assembleCreateImplementationDossierRequest(input: {
     result_interpretation_packet_ids: [...context.result_interpretation_packet_ids],
     claim_candidate_ids: [...context.claim_candidate_ids],
     claim_trace_packet_ids: [...context.claim_trace_packet_ids],
-    // This pre-closure runtime artifact has no authority to infer closed-Cycle
-    // membership. Ready dossier materialization therefore fails closed until a
-    // caller supplies explicit v2 closure refs through the post-closure path.
-    closed_validation_cycle_snapshot_refs: [],
+    // Post-closure audits resolve authoritative v2 closed-Cycle snapshots from
+    // server-owned ClosedInterpretationPacketView records; pre-closure audits
+    // carry `[]` and fail closed until closed-Cycle refs exist.
+    closed_validation_cycle_snapshot_refs: context.closed_validation_cycle_snapshot_refs.map((ref) => ({
+      validation_cycle_id: ref.validation_cycle_id,
+      closure_id: ref.closure_id,
+      closure_snapshot_hash: ref.closure_snapshot_hash,
+    })),
     experiment_section: {
       // FIX-A item 6: union the adjudicator's disclosed accounting with the
       // packet-read-back ledger so a "ready" dossier deterministically covers
@@ -553,7 +595,10 @@ export function assembleCreateImplementationDossierRequest(input: {
       failed_run_refs: unionRefs(proposal.failed_run_refs, context.packet_failed_run_refs),
       inconclusive_run_refs: unionRefs(proposal.inconclusive_run_refs, context.packet_inconclusive_run_refs),
       negative_result_refs: unionRefs(proposal.negative_result_refs, context.packet_negative_result_refs),
-      excluded_stale_or_invalidated_evidence_refs: cloneRefs(proposal.excluded_stale_or_invalidated_evidence_refs),
+      excluded_stale_or_invalidated_evidence_refs: unionRefs(
+        proposal.excluded_stale_or_invalidated_evidence_refs,
+        context.packet_stale_or_invalidated_evidence_refs,
+      ),
       experiment_limitations: [...proposal.experiment_limitations],
     },
     claim_section: {
@@ -565,6 +610,9 @@ export function assembleCreateImplementationDossierRequest(input: {
     },
     readiness: {
       readiness_gate_result_id: context.readiness_gate_result_id,
+      ...(context.human_confirmation_ref
+        ? { human_confirmation_ref: cloneRef(context.human_confirmation_ref) }
+        : {}),
       blocker_refs: cloneRefs(proposal.readiness_blocker_refs),
       warning_refs: cloneRefs(proposal.readiness_warning_refs),
       readiness_notes: [...proposal.readiness_notes],

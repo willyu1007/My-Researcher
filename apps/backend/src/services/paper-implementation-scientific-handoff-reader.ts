@@ -1,5 +1,13 @@
-import type { PaperImplementationScientificHandoff } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-scientific-handoff-contracts';
-import { PAPER_IMPLEMENTATION_RESULT_ANALYSIS_PROFILE_ID, type RunPaperImplementationResultAnalysisRuntimeRequest } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
+import type {
+  PaperImplementationRecommendedP1Review,
+  PaperImplementationScientificHandoff,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-scientific-handoff-contracts';
+import {
+  PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID,
+  PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID,
+  PAPER_IMPLEMENTATION_RESULT_ANALYSIS_PROFILE_ID,
+  type RunPaperImplementationResultAnalysisRuntimeRequest,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
 import type { ScientificInterpretationInvocationRepository, ScientificInterpretationInvocationReceipt } from '../repositories/scientific-interpretation-invocation.repository.js';
 import type { PaperImplementationExperimentLineageV2Repository } from '../repositories/paper-implementation-experiment-lineage-v2.repository.js';
 import type { ExperimentFoundationScientificValidationV2Repository } from '../repositories/experiment-foundation-scientific-validation-v2.repository.js';
@@ -7,6 +15,7 @@ import type { PaperImplementationExactClosureReader, PaperImplementationResultCl
 import type { PaperImplementationCycleReadinessV2Service } from './paper-implementation-cycle-readiness-v2-service.js';
 import type { PaperImplementationScientificClosureContextResolver } from './paper-implementation-scientific-closure-context-service.js';
 import { isEffectiveHead } from './paper-implementation-experiment-lineage-v2-service.js';
+import { isRiskyResultReviewTarget } from './paper-implementation-governance-gate-refs.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
 import { AppError } from '../errors/app-error.js';
 
@@ -50,8 +59,68 @@ export class PaperImplementationScientificHandoffReader {
       expected_closure_watermark_hash: watermark.closure_input_hash, interpretation_request: null, invocations, blocker_code: null };
     if (closure) {
       const packets = await this.options.packets.listResultInterpretationPackets(projectId);
-      const projected = packets.some((packet) => 'closure_id' in packet && packet.closure_id === closure.closure.closure_id);
-      return { ...base, state: projected || closure.closure.closure_kind !== 'scientific_evidence_assessed' ? 'historical_complete' : 'packet_projection_pending' };
+      const projectedPacket = packets.find(
+        (packet) => 'closure_id' in packet && packet.closure_id === closure.closure.closure_id,
+      );
+      const recommendedP1Reviews: PaperImplementationRecommendedP1Review[] = [];
+      if (projectedPacket && closure.closure.closure_kind === 'scientific_evidence_assessed') {
+        const packetRef = {
+          ref_type: 'result_interpretation_packet',
+          ref_id: projectedPacket.result_interpretation_packet_id,
+          version_id: projectedPacket.packet_content_hash ?? null,
+        };
+        const closureRef = {
+          validation_cycle_id: cycleId,
+          closure_id: closure.closure.closure_id,
+          closure_snapshot_hash: closure.closure.closure_snapshot_hash,
+        };
+        if (projectedPacket.claim_implications.allowed_claim_ceiling === 'strong') {
+          recommendedP1Reviews.push({
+            slot_id: PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID,
+            trigger_reasons: ['strong_claim_ceiling_eligible'],
+            endpoint: `/paper-implementation/projects/${encodeURIComponent(projectId)}/runtime-slots/claim-boundary-debate/run`,
+            result_interpretation_packet_ref: packetRef,
+            closure_ref: closureRef,
+          });
+        }
+        const dossierTriggerReasons: string[] = [];
+        if (
+          isRiskyResultReviewTarget({
+            interpretation_gate_status: projectedPacket.interpretation_gate_status,
+            scientific_disposition: closure.closure.scientific_disposition,
+          })
+        ) {
+          dossierTriggerReasons.push(
+            closure.closure.scientific_disposition === 'negative'
+              ? 'negative_scientific_disposition'
+              : closure.closure.scientific_disposition === 'inconclusive'
+                ? 'inconclusive_scientific_disposition'
+                : 'passed_with_risk_interpretation',
+          );
+        }
+        if (projectedPacket.source.failed_run_refs.length > 0) {
+          dossierTriggerReasons.push('failed_runs_present');
+        }
+        if (projectedPacket.source.inconclusive_run_refs.length > 0) {
+          dossierTriggerReasons.push('inconclusive_runs_present');
+        }
+        if (dossierTriggerReasons.length > 0) {
+          recommendedP1Reviews.push({
+            slot_id: PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID,
+            trigger_reasons: dossierTriggerReasons,
+            endpoint: `/paper-implementation/projects/${encodeURIComponent(projectId)}/runtime-slots/dossier-readiness-audit/run`,
+            result_interpretation_packet_ref: packetRef,
+            closure_ref: closureRef,
+          });
+        }
+      }
+      return {
+        ...base,
+        state: projectedPacket || closure.closure.closure_kind !== 'scientific_evidence_assessed'
+          ? 'historical_complete'
+          : 'packet_projection_pending',
+        ...(recommendedP1Reviews.length > 0 ? { recommended_p1_reviews: recommendedP1Reviews } : {}),
+      };
     }
     if (readiness.status === 'blocked') return { ...base, state: 'blocked', blocker_code: readiness.ordered_blockers[0]?.code ?? 'SCIENTIFIC_CYCLE_NOT_READY' };
     const lineage = await this.options.lineage.findValidationCycleExperimentLineage(projectId, cycleId);

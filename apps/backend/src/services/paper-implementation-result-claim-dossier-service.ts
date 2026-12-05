@@ -11,6 +11,11 @@ import {
   CLOSED_INTERPRETATION_PACKET_REQUIRED_REASON_CODE,
   RESULT_INTERPRETATION_PACKET_MATERIALIZATION_CLOSED_REASON_CODE,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-result-claim-dossier-contracts';
+import {
+  PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID,
+  PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID,
+  type PaperImplementationRuntimeArtifactEnvelope,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
 import type {
   ImplementationProject,
   RecordImplementationFeedbackEventRequest,
@@ -77,6 +82,9 @@ import type {
   ClosedInterpretationPacketView,
   PaperImplementationClosedInterpretationPacketViewReader,
 } from './paper-implementation-result-packet-v2-materializer.js';
+import type {
+  PaperImplementationRuntimeAdmissionService,
+} from './paper-implementation-runtime-admission-service.js';
 
 type IdFactory = (prefix: string) => string;
 
@@ -93,6 +101,11 @@ export type PaperImplementationClosedCycleSnapshotReader = {
   ): Promise<PaperImplementationStoredValidationCycleClosureV2 | null>;
 };
 
+export type PaperImplementationP1RuntimeAdmissionReader = Pick<
+  PaperImplementationRuntimeAdmissionService,
+  'findRuntimeArtifact' | 'listRuntimeArtifacts' | 'listAdmissionRecords'
+>;
+
 export type PaperImplementationResultClaimDossierServiceOptions = {
   projectRepository: PaperImplementationRepository;
   resultClaimRepository: PaperImplementationResultClaimDossierRepository;
@@ -103,6 +116,7 @@ export type PaperImplementationResultClaimDossierServiceOptions = {
   feedbackRecorder: PaperImplementationResultClaimDossierFeedbackRecorder;
   closedCycleSnapshotReader: PaperImplementationClosedCycleSnapshotReader;
   closedPacketViewReader: PaperImplementationClosedInterpretationPacketViewReader;
+  runtimeAdmission?: PaperImplementationP1RuntimeAdmissionReader | null;
   writingDelivery?: PaperImplementationWritingDeliveryService | null;
   readN7ReceiptSource?: (implementationProjectId: string) => Promise<N7ReceiptSource>;
   readN7DeferredCatalogue?: (implementationProjectId: string) => Promise<N7DeferredCatalogue>;
@@ -185,12 +199,199 @@ export const MEMO_OR_SUMMARY_REF_TYPES = new Set([
   'summary',
 ]);
 
+/** Single canonical expansion predicate shared across claim creation and dossier consequentiality checks. */
+export function isClaimCandidateExpansion(input: {
+  claim_statement: string;
+  boundary: Pick<
+    CreateClaimCandidateRequest['boundary'],
+    'n7_deferred_mapping' | 'scope_change' | 'scope_extension_evidence_refs'
+  >;
+}): boolean {
+  const normalizedStatement = input.claim_statement.toLowerCase().replace(/\s+/g, ' ').trim();
+  return input.boundary.n7_deferred_mapping !== undefined
+    || input.boundary.scope_change === 'expanded'
+    || (input.boundary.scope_extension_evidence_refs?.length ?? 0) > 0
+    || /\b(generalizes? across|applies beyond|transfers? across)\b|(?:泛化|推广)到/u.test(normalizedStatement);
+}
+
+function canonicalP1Refs(refs: readonly TopicSelectionFunctionalRef[] | undefined): Array<{
+  ref_type: string;
+  ref_id: string;
+  version_id: string | null;
+}> {
+  const byKey = new Map<string, { ref_type: string; ref_id: string; version_id: string | null }>();
+  for (const ref of refs ?? []) {
+    const normalized = {
+      ref_type: normalizedPaperImplementationRefType(ref.ref_type),
+      ref_id: ref.ref_id,
+      version_id: ref.version_id ?? null,
+    };
+    const key = `${normalized.ref_type}:${normalized.ref_id}:${normalized.version_id ?? ''}`;
+    if (!byKey.has(key)) {
+      byKey.set(key, normalized);
+    }
+  }
+  return [...byKey.entries()]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([, value]) => value);
+}
+
+function canonicalStringList(values: readonly string[] | undefined): string[] {
+  return [...(values ?? [])].map((item) => item.trim());
+}
+
+/**
+ * Canonical content projection for P1 claim-boundary review binding.
+ * Excludes dynamic confirmation/actor/provenance headers so a Human may review a P1 debate
+ * artifact and then attach their confirmation ref without breaking content binding, while
+ * pinning every semantic/scope/evidence/boundary field against post-debate tampering.
+ */
+export function canonicalClaimRequestForP1Binding(
+  request: CreateClaimCandidateRequest,
+): Record<string, unknown> {
+  return {
+    claim_candidate_id: request.claim_candidate_id,
+    claim_type: request.claim_type,
+    claim_statement: request.claim_statement.trim(),
+    claim_strength: request.claim_strength,
+    result_interpretation_packet_ids: [...new Set(request.result_interpretation_packet_ids)].sort(),
+    support_refs: canonicalP1Refs(request.support_refs),
+    challenge_refs: canonicalP1Refs(request.challenge_refs),
+    scope: {
+      population_scope: request.scope.population_scope.trim(),
+      method_scope: request.scope.method_scope.trim(),
+      dataset_scope: request.scope.dataset_scope.trim(),
+      metric_scope: request.scope.metric_scope.trim(),
+      negative_scope_notes: canonicalStringList(request.scope.negative_scope_notes),
+      excluded_scope_notes: canonicalStringList(request.scope.excluded_scope_notes),
+    },
+    boundary: {
+      evidence_use: request.boundary.evidence_use ?? 'exploratory',
+      scope_change: request.boundary.scope_change ?? null,
+      scope_extension_evidence_refs: canonicalP1Refs(request.boundary.scope_extension_evidence_refs),
+      n7_deferred_mapping: request.boundary.n7_deferred_mapping ?? null,
+      boundary_gate_result_id: request.boundary.boundary_gate_result_id ?? null,
+      rationale: request.boundary.rationale.trim(),
+      forbidden_overclaims: canonicalStringList(request.boundary.forbidden_overclaims),
+      hidden_counter_evidence_refs: canonicalP1Refs(request.boundary.hidden_counter_evidence_refs),
+      required_followup_refs: canonicalP1Refs(request.boundary.required_followup_refs),
+    },
+    trace_manifest_id: request.trace_manifest_id,
+    claim_trace_packet_id: request.claim_trace_packet_id ?? null,
+  };
+}
+
+/** Deterministic payload hash a Human signs in `reviewed_sources` (`p1_runtime_review_override`) to waive P1 debate on a consequential claim. */
+export function hashClaimBoundaryP1OverridePayload(
+  request: CreateClaimCandidateRequest,
+  packets: readonly Pick<ResultInterpretationPacket, 'result_interpretation_packet_id' | 'packet_content_hash'>[],
+): string {
+  const sortedPackets = [...packets]
+    .sort((left, right) => left.result_interpretation_packet_id.localeCompare(right.result_interpretation_packet_id))
+    .map((packet) => ({
+      result_interpretation_packet_id: packet.result_interpretation_packet_id,
+      packet_content_hash: packet.packet_content_hash ?? null,
+    }));
+  return sha256Text(stableStringify({
+    schema_version: 'p1_claim_boundary_override@v1',
+    claim: canonicalClaimRequestForP1Binding(request),
+    packets: sortedPackets,
+  }));
+}
+
+/**
+ * Canonical content projection for P1 dossier-readiness audit binding.
+ * Excludes dynamic confirmation/projection-policy/actor/provenance headers while pinning
+ * every disposition, closed-cycle ref, accounting ledger, claim disposition, ceiling, and readiness note.
+ */
+export function canonicalDossierRequestForP1Binding(
+  request: CreateImplementationDossierRequest,
+): Record<string, unknown> {
+  const closedCycles = [...request.closed_validation_cycle_snapshot_refs]
+    .sort((left, right) => left.validation_cycle_id.localeCompare(right.validation_cycle_id))
+    .map((ref) => ({
+      validation_cycle_id: ref.validation_cycle_id,
+      closure_id: ref.closure_id,
+      closure_snapshot_hash: ref.closure_snapshot_hash,
+    }));
+  return {
+    dossier_id: request.dossier_id,
+    dossier_version: request.dossier_version ?? 1,
+    dossier_status: request.dossier_status,
+    result_interpretation_packet_ids: [...new Set(request.result_interpretation_packet_ids)].sort(),
+    claim_candidate_ids: [...new Set(request.claim_candidate_ids)].sort(),
+    claim_trace_packet_ids: [...new Set(request.claim_trace_packet_ids)].sort(),
+    closed_validation_cycle_snapshot_refs: closedCycles,
+    experiment_section: {
+      failed_run_refs: canonicalP1Refs(request.experiment_section.failed_run_refs),
+      inconclusive_run_refs: canonicalP1Refs(request.experiment_section.inconclusive_run_refs),
+      negative_result_refs: canonicalP1Refs(request.experiment_section.negative_result_refs),
+      excluded_stale_or_invalidated_evidence_refs: canonicalP1Refs(
+        request.experiment_section.excluded_stale_or_invalidated_evidence_refs,
+      ),
+      experiment_limitations: canonicalStringList(request.experiment_section.experiment_limitations),
+    },
+    claim_section: {
+      admitted_claim_refs: canonicalP1Refs(request.claim_section.admitted_claim_refs),
+      rejected_claim_refs: canonicalP1Refs(request.claim_section.rejected_claim_refs),
+      forbidden_overclaims: canonicalStringList(request.claim_section.forbidden_overclaims),
+      claim_ceiling: request.claim_section.claim_ceiling,
+    },
+    readiness: {
+      readiness_gate_result_id: request.readiness.readiness_gate_result_id ?? null,
+      blocker_refs: canonicalP1Refs(request.readiness.blocker_refs),
+      warning_refs: canonicalP1Refs(request.readiness.warning_refs),
+      readiness_notes: canonicalStringList(request.readiness.readiness_notes),
+    },
+    trace_manifest_id: request.trace_manifest_id,
+    reopen_condition: request.reopen_condition ?? null,
+    abandon_reason: request.abandon_reason ?? null,
+  };
+}
+
+/** Deterministic payload hash a Human signs in `reviewed_sources` (`p1_runtime_review_override`) to waive P1 audit on a consequential ready dossier. */
+export function hashDossierReadinessP1OverridePayload(
+  request: CreateImplementationDossierRequest,
+  packetViews: readonly ClosedInterpretationPacketView[],
+  claims: readonly Pick<ClaimCandidate, 'claim_candidate_id' | 'claim_strength' | 'claim_statement'>[],
+): string {
+  const sortedPackets = [...packetViews]
+    .sort((left, right) =>
+      left.packet.result_interpretation_packet_id.localeCompare(right.packet.result_interpretation_packet_id),
+    )
+    .map((view) => ({
+      result_interpretation_packet_id: view.packet.result_interpretation_packet_id,
+      packet_content_hash: view.packet.packet_content_hash,
+      closure_id: view.closure.closure_id,
+      closure_snapshot_hash: view.closure.closure_snapshot_hash,
+    }));
+  const sortedClaims = [...claims]
+    .sort((left, right) => left.claim_candidate_id.localeCompare(right.claim_candidate_id))
+    .map((claim) => ({
+      claim_candidate_id: claim.claim_candidate_id,
+      claim_strength: claim.claim_strength,
+      claim_statement_hash: sha256Text(claim.claim_statement.trim()),
+    }));
+  return sha256Text(stableStringify({
+    schema_version: 'p1_dossier_readiness_override@v1',
+    dossier: canonicalDossierRequestForP1Binding(request),
+    packets: sortedPackets,
+    claims: sortedClaims,
+  }));
+}
+
 /** Fresh D7 review freezes the complete scientific request, even with no due items. */
 export function hashClaimExpansionReview(
   request: CreateClaimCandidateRequest, packets: ResultInterpretationPacket[],
 ): string {
   const { human_confirmation_ref: _confirmation, ...boundary } = request.boundary;
-  const { created_by: _creator, policy_version_id: _policy, ...reviewedRequest } = request;
+  const {
+    created_by: _creator,
+    policy_version_id: _policy,
+    p1_review_artifact_ref: _p1Ref,
+    p1_review_artifact_hash: _p1Hash,
+    ...reviewedRequest
+  } = request;
   // Historical receipts retain their stored hash; they never call this new-action helper.
   return sha256Text(stableStringify({
     review_contract: 'n7_claim_expansion_review@v2',
@@ -208,6 +409,7 @@ export class PaperImplementationResultClaimDossierService {
   private readonly feedbackRecorder: PaperImplementationResultClaimDossierFeedbackRecorder;
   private readonly closedCycleSnapshotReader: PaperImplementationClosedCycleSnapshotReader;
   private readonly closedPacketViewReader: PaperImplementationClosedInterpretationPacketViewReader;
+  private readonly runtimeAdmission: PaperImplementationP1RuntimeAdmissionReader | null;
   private readonly writingDelivery: PaperImplementationWritingDeliveryService | null;
   private readonly questionContractPolicy: N7QuestionContractPolicy | undefined;
   private readonly readN7ReceiptSource: PaperImplementationResultClaimDossierServiceOptions['readN7ReceiptSource'];
@@ -224,6 +426,7 @@ export class PaperImplementationResultClaimDossierService {
     this.feedbackRecorder = options.feedbackRecorder;
     this.closedCycleSnapshotReader = options.closedCycleSnapshotReader;
     this.closedPacketViewReader = options.closedPacketViewReader;
+    this.runtimeAdmission = options.runtimeAdmission ?? null;
     this.writingDelivery = options.writingDelivery ?? null;
     this.readN7ReceiptSource = options.readN7ReceiptSource;
     this.questionContractPolicy = options.questionContractPolicy;
@@ -263,9 +466,7 @@ export class PaperImplementationResultClaimDossierService {
     implementationProjectId: string,
     request: CreateClaimCandidateRequest,
   ): Promise<ClaimCandidate> {
-    const expansion = request.boundary.n7_deferred_mapping !== undefined || request.boundary.scope_change === 'expanded'
-      || (request.boundary.scope_extension_evidence_refs?.length ?? 0) > 0
-      || /\b(generalizes? across|applies beyond|transfers? across)\b|(?:泛化|推广)到/u.test(this.normalizeText(request.claim_statement));
+    const expansion = isClaimCandidateExpansion(request);
     try {
       return await this.writeClaimCandidate(implementationProjectId, request, expansion);
     } catch (error) {
@@ -336,6 +537,10 @@ export class PaperImplementationResultClaimDossierService {
     }
     this.assertClaimBoundary(request, resultPackets);
     await this.assertClaimConfirmation(project, request, expansion, resultPackets);
+    const isConsequentialClaim = request.claim_strength === 'strong' || expansion;
+    if (isConsequentialClaim && this.runtimeAdmission) {
+      await this.assertClaimP1RuntimeReviewGate(project, request, resultPackets);
+    }
     const claimTracePacket = request.claim_trace_packet_id
       ? await this.requireClaimTracePacket(project.implementation_project_id, request.claim_trace_packet_id)
       : null;
@@ -476,13 +681,35 @@ export class PaperImplementationResultClaimDossierService {
       request,
       resultPacketViews,
     );
+    const hasConsequentialAdmittedClaim = claimCandidates.some(
+      (claim) =>
+        admittedIds.has(claim.claim_candidate_id)
+        && (claim.claim_strength === 'strong' || isClaimCandidateExpansion(claim)),
+    );
+    const isConsequentialDossier = request.dossier_status === 'ready_for_writing' && (
+      this.riskyTargetsFromPacketViews(resultPacketViews).length > 0
+      || hasConsequentialAdmittedClaim
+      || request.closed_validation_cycle_snapshot_refs.length > 1
+      || request.experiment_section.failed_run_refs.length > 0
+      || request.experiment_section.inconclusive_run_refs.length > 0
+    );
+    const p1OverrideConfirmation = isConsequentialDossier && this.runtimeAdmission
+      ? await this.assertDossierP1RuntimeReviewGate(
+        project,
+        request,
+        resultPacketViews,
+        claimCandidates,
+        riskyConfirmation,
+      )
+      : null;
+    const confirmationToConsume = riskyConfirmation ?? p1OverrideConfirmation;
     const createdAt = this.now();
-    const resolvedReadiness = riskyConfirmation
+    const resolvedReadiness = confirmationToConsume
       ? {
           ...request.readiness,
           human_confirmation_ref: this.ref(
             'human_confirmation_record',
-            riskyConfirmation.confirmation_record_id,
+            confirmationToConsume.confirmation_record_id,
             project.title_card_id,
           ),
         }
@@ -532,14 +759,16 @@ export class PaperImplementationResultClaimDossierService {
       created_by: request.created_by ?? 'system',
       created_at: createdAt,
     };
-    if (riskyConfirmation) {
+    if (confirmationToConsume) {
       const target = this.dossierConfirmationTarget(project, request.dossier_id);
       await consumeHumanConfirmation(
         this.confirmationRepository,
         project.implementation_project_id,
-        riskyConfirmation.confirmation_record_id,
+        confirmationToConsume.confirmation_record_id,
         'dossier_export',
-        'Risky-result Ready ImplementationDossier',
+        riskyConfirmation
+          ? 'Risky-result Ready ImplementationDossier'
+          : 'Consequential Ready ImplementationDossier P1 review override',
         target,
         target,
         createdAt,
@@ -986,6 +1215,402 @@ export class PaperImplementationResultClaimDossierService {
       target,
       consumedAt,
     );
+  }
+
+  private async assertClaimP1RuntimeReviewGate(
+    project: ImplementationProject,
+    request: CreateClaimCandidateRequest,
+    resultPackets: ResultInterpretationPacket[],
+  ): Promise<void> {
+    const expectedCanonicalHash = sha256Text(
+      stableStringify(canonicalClaimRequestForP1Binding(request)),
+    );
+    const expectedOverrideHash = hashClaimBoundaryP1OverridePayload(request, resultPackets);
+    const expectedPacketHashes = resultPackets.map((packet) => ({
+      packetId: packet.result_interpretation_packet_id,
+      packetHash: packet.packet_content_hash ?? null,
+    }));
+
+    const evaluation = await this.verifyP1RuntimeReviewOrExplicitRef({
+      projectId: project.implementation_project_id,
+      slotId: PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID,
+      explicitRef: request.p1_review_artifact_ref ?? null,
+      explicitHash: request.p1_review_artifact_hash ?? null,
+      expectedCanonicalHash,
+      expectedPacketHashes,
+      canonicalizeDomainGateRequest: (raw) =>
+        canonicalClaimRequestForP1Binding(raw as unknown as CreateClaimCandidateRequest),
+    });
+    if (evaluation.satisfied) {
+      return;
+    }
+    if (evaluation.explicitRefFailed) {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        'Consequential ClaimCandidate P1 runtime review artifact is missing, fixture-backed, unadmitted, stale, or does not match the submitted claim payload.',
+        {
+          reason_code: evaluation.reasonCode,
+          required_slot_id: PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID,
+          claim_candidate_id: request.claim_candidate_id,
+          expected_override_source: {
+            source_ref: { ref_type: 'p1_runtime_review_override', ref_id: request.claim_candidate_id },
+            source_hash: expectedOverrideHash,
+          },
+        },
+      );
+    }
+
+    const confirmationRef = request.boundary.human_confirmation_ref;
+    if (confirmationRef && this.hasText(confirmationRef.ref_id)) {
+      const record = await this.confirmationRepository.findHumanConfirmationRecordById(
+        project.implementation_project_id,
+        confirmationRef.ref_id,
+      );
+      if (
+        record
+        && record.confirmed_by_actor_type === 'human'
+        && record.status === 'active'
+        && !record.consumed_at
+        && record.confirmation_scope === 'strong_claim_acceptance'
+        && this.humanConfirmationCoversP1Override(
+          record,
+          request.claim_candidate_id,
+          expectedOverrideHash,
+          project.title_card_id,
+        )
+      ) {
+        return;
+      }
+    }
+
+    throw new AppError(
+      409,
+      'GATE_CONSTRAINT_FAILED',
+      'Consequential ClaimCandidate (strong or scope-expanded) requires a content-bound non-fixture admitted claim_boundary_review.boundary_debate artifact or an explicit bound Human p1_runtime_review_override confirmation.',
+      {
+        reason_code: evaluation.reasonCode,
+        required_slot_id: PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID,
+        claim_candidate_id: request.claim_candidate_id,
+        expected_override_source: {
+          source_ref: { ref_type: 'p1_runtime_review_override', ref_id: request.claim_candidate_id },
+          source_hash: expectedOverrideHash,
+        },
+      },
+    );
+  }
+
+  private async assertDossierP1RuntimeReviewGate(
+    project: ImplementationProject,
+    request: CreateImplementationDossierRequest,
+    resultPacketViews: readonly ClosedInterpretationPacketView[],
+    claimCandidates: readonly ClaimCandidate[],
+    riskyConfirmation: HumanConfirmationRecord | null,
+  ): Promise<HumanConfirmationRecord | null> {
+    const expectedCanonicalHash = sha256Text(
+      stableStringify(canonicalDossierRequestForP1Binding(request)),
+    );
+    const expectedOverrideHash = hashDossierReadinessP1OverridePayload(
+      request,
+      resultPacketViews,
+      claimCandidates,
+    );
+    const expectedPacketHashes = resultPacketViews.map((view) => ({
+      packetId: view.packet.result_interpretation_packet_id,
+      packetHash: view.packet.packet_content_hash,
+    }));
+    const expectedClaimIds = claimCandidates.map((claim) => claim.claim_candidate_id);
+
+    const evaluation = await this.verifyP1RuntimeReviewOrExplicitRef({
+      projectId: project.implementation_project_id,
+      slotId: PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID,
+      explicitRef: request.p1_review_artifact_ref ?? null,
+      explicitHash: request.p1_review_artifact_hash ?? null,
+      expectedCanonicalHash,
+      expectedPacketHashes,
+      expectedClaimIds,
+      canonicalizeDomainGateRequest: (raw) =>
+        canonicalDossierRequestForP1Binding(raw as unknown as CreateImplementationDossierRequest),
+    });
+    if (evaluation.satisfied) {
+      return null;
+    }
+    if (evaluation.explicitRefFailed) {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        'Consequential Ready ImplementationDossier P1 runtime review artifact is missing, fixture-backed, unadmitted, stale, or does not match the submitted dossier payload.',
+        {
+          reason_code: evaluation.reasonCode,
+          required_slot_id: PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID,
+          dossier_id: request.dossier_id,
+          expected_override_source: {
+            source_ref: { ref_type: 'p1_runtime_review_override', ref_id: request.dossier_id },
+            source_hash: expectedOverrideHash,
+          },
+        },
+      );
+    }
+
+    if (riskyConfirmation) {
+      if (
+        riskyConfirmation.confirmed_by_actor_type === 'human'
+        && this.humanConfirmationCoversP1Override(
+          riskyConfirmation,
+          request.dossier_id,
+          expectedOverrideHash,
+          project.title_card_id,
+        )
+      ) {
+        return null;
+      }
+    } else if (
+      request.readiness.human_confirmation_ref
+      && this.hasText(request.readiness.human_confirmation_ref.ref_id)
+    ) {
+      const overrideRecord = await requireActiveHumanConfirmation(
+        this.confirmationRepository,
+        project.implementation_project_id,
+        request.readiness.human_confirmation_ref.ref_id,
+        'dossier_export',
+        'Consequential Ready ImplementationDossier P1 review override',
+        this.dossierConfirmationTarget(project, request.dossier_id),
+      );
+      if (
+        overrideRecord.confirmed_by_actor_type === 'human'
+        && humanConfirmationTargetsDossier(overrideRecord, request.dossier_id, project.title_card_id)
+        && this.humanConfirmationCoversP1Override(
+          overrideRecord,
+          request.dossier_id,
+          expectedOverrideHash,
+          project.title_card_id,
+        )
+      ) {
+        return overrideRecord;
+      }
+    }
+
+    throw new AppError(
+      409,
+      'GATE_CONSTRAINT_FAILED',
+      'Consequential Ready ImplementationDossier requires a content-bound non-fixture admitted dossier_readiness_prep.readiness_audit artifact or an explicit bound Human p1_runtime_review_override confirmation.',
+      {
+        reason_code: evaluation.reasonCode,
+        required_slot_id: PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID,
+        dossier_id: request.dossier_id,
+        expected_override_source: {
+          source_ref: { ref_type: 'p1_runtime_review_override', ref_id: request.dossier_id },
+          source_hash: expectedOverrideHash,
+        },
+      },
+    );
+  }
+
+  private async verifyP1RuntimeReviewOrExplicitRef(input: {
+    projectId: string;
+    slotId: typeof PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID
+      | typeof PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID;
+    explicitRef: TopicSelectionFunctionalRef | null;
+    explicitHash: string | null;
+    expectedCanonicalHash: string;
+    expectedPacketHashes: Array<{ packetId: string; packetHash: string | null }>;
+    expectedClaimIds?: string[];
+    canonicalizeDomainGateRequest: (raw: Record<string, unknown>) => Record<string, unknown>;
+  }): Promise<{
+    satisfied: boolean;
+    explicitRefFailed: boolean;
+    reasonCode:
+      | 'P1_RUNTIME_REVIEW_REQUIRED'
+      | 'P1_RUNTIME_REVIEW_FIXTURE_NOT_ALLOWED'
+      | 'P1_RUNTIME_REVIEW_CONTENT_MISMATCH'
+      | 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED';
+  }> {
+    const runtimeAdmission = this.runtimeAdmission!;
+    const pinnedHash = input.explicitHash?.trim() || input.explicitRef?.version_id?.trim() || null;
+
+    if (input.explicitRef) {
+      const artifact = await runtimeAdmission.findRuntimeArtifact(
+        input.projectId,
+        input.explicitRef.ref_id,
+      );
+      if (!artifact) {
+        return {
+          satisfied: false,
+          explicitRefFailed: true,
+          reasonCode: 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED',
+        };
+      }
+      const check = await this.evaluateP1RuntimeArtifact({
+        projectId: input.projectId,
+        artifact,
+        slotId: input.slotId,
+        pinnedHash,
+        expectedCanonicalHash: input.expectedCanonicalHash,
+        expectedPacketHashes: input.expectedPacketHashes,
+        expectedClaimIds: input.expectedClaimIds,
+        canonicalizeDomainGateRequest: input.canonicalizeDomainGateRequest,
+      });
+      return {
+        satisfied: check.ok,
+        explicitRefFailed: !check.ok,
+        reasonCode: check.ok ? 'P1_RUNTIME_REVIEW_REQUIRED' : check.reasonCode,
+      };
+    }
+
+    const candidates = await runtimeAdmission.listRuntimeArtifacts(input.projectId, {
+      slot_id: input.slotId,
+      artifact_scope: 'final',
+    });
+    let matchedFixtureOnly = false;
+    for (const candidate of candidates) {
+      const check = await this.evaluateP1RuntimeArtifact({
+        projectId: input.projectId,
+        artifact: candidate,
+        slotId: input.slotId,
+        pinnedHash: null,
+        expectedCanonicalHash: input.expectedCanonicalHash,
+        expectedPacketHashes: input.expectedPacketHashes,
+        expectedClaimIds: input.expectedClaimIds,
+        canonicalizeDomainGateRequest: input.canonicalizeDomainGateRequest,
+      });
+      if (check.ok) {
+        return {
+          satisfied: true,
+          explicitRefFailed: false,
+          reasonCode: 'P1_RUNTIME_REVIEW_REQUIRED',
+        };
+      }
+      if (check.reasonCode === 'P1_RUNTIME_REVIEW_FIXTURE_NOT_ALLOWED') {
+        matchedFixtureOnly = true;
+      }
+    }
+    return {
+      satisfied: false,
+      explicitRefFailed: false,
+      reasonCode: matchedFixtureOnly
+        ? 'P1_RUNTIME_REVIEW_FIXTURE_NOT_ALLOWED'
+        : 'P1_RUNTIME_REVIEW_REQUIRED',
+    };
+  }
+
+  private async evaluateP1RuntimeArtifact(input: {
+    projectId: string;
+    artifact: PaperImplementationRuntimeArtifactEnvelope;
+    slotId: typeof PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID
+      | typeof PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID;
+    pinnedHash: string | null;
+    expectedCanonicalHash: string;
+    expectedPacketHashes: Array<{ packetId: string; packetHash: string | null }>;
+    expectedClaimIds?: string[];
+    canonicalizeDomainGateRequest: (raw: Record<string, unknown>) => Record<string, unknown>;
+  }): Promise<
+    | { ok: true }
+    | {
+      ok: false;
+      reasonCode:
+        | 'P1_RUNTIME_REVIEW_FIXTURE_NOT_ALLOWED'
+        | 'P1_RUNTIME_REVIEW_CONTENT_MISMATCH'
+        | 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED';
+    }
+  > {
+    const { artifact } = input;
+    if (
+      artifact.slot_id !== input.slotId
+      || artifact.artifact_scope !== 'final'
+      || artifact.runtime_status !== 'passed'
+      || !this.hasText(artifact.final_artifact_hash)
+    ) {
+      return { ok: false, reasonCode: 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED' };
+    }
+    if (input.pinnedHash && artifact.final_artifact_hash !== input.pinnedHash) {
+      return { ok: false, reasonCode: 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED' };
+    }
+    const rawDomainGateRequest = artifact.artifact_payload?.domain_gate_request;
+    if (
+      !rawDomainGateRequest
+      || typeof rawDomainGateRequest !== 'object'
+      || Array.isArray(rawDomainGateRequest)
+    ) {
+      return { ok: false, reasonCode: 'P1_RUNTIME_REVIEW_CONTENT_MISMATCH' };
+    }
+    let artifactCanonicalHash: string;
+    try {
+      artifactCanonicalHash = sha256Text(
+        stableStringify(
+          input.canonicalizeDomainGateRequest(rawDomainGateRequest as Record<string, unknown>),
+        ),
+      );
+    } catch {
+      return { ok: false, reasonCode: 'P1_RUNTIME_REVIEW_CONTENT_MISMATCH' };
+    }
+    if (artifactCanonicalHash !== input.expectedCanonicalHash) {
+      return { ok: false, reasonCode: 'P1_RUNTIME_REVIEW_CONTENT_MISMATCH' };
+    }
+    if (artifact.execution_mode === 'mocked_llm' || artifact.run_mode === 'mock') {
+      return { ok: false, reasonCode: 'P1_RUNTIME_REVIEW_FIXTURE_NOT_ALLOWED' };
+    }
+    const admissions = await this.runtimeAdmission!.listAdmissionRecords(input.projectId, {
+      runtime_artifact_id: artifact.runtime_artifact_id,
+      admission_scope: 'final',
+    });
+    const admitted = admissions.find((record) => (
+      record.admission_status === 'admitted'
+      && record.issue_codes.length === 0
+      && record.slot_id === artifact.slot_id
+      && record.runtime_artifact_id === artifact.runtime_artifact_id
+      && record.runtime_artifact_hash === artifact.artifact_identity_hash
+      && record.observed_source_hash_bundle_hash === artifact.source_hash_bundle_hash
+      && record.expected_source_hash_bundle_hash === artifact.source_hash_bundle_hash
+      && record.admitted_artifact_hash !== null
+      && record.admitted_artifact_hash === artifact.final_artifact_hash
+      && record.expected_final_artifact_hash === artifact.final_artifact_hash
+    ));
+    if (!admitted) {
+      return { ok: false, reasonCode: 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED' };
+    }
+    for (const { packetId, packetHash } of input.expectedPacketHashes) {
+      const normalizedPacketHash = packetHash ? packetHash.trim().replace(/^sha256:/, '') : null;
+      const matched = artifact.source_refs.some((ref, index) => {
+        if (
+          this.normalizedRefType(ref.ref_type) !== 'resultinterpretationpacket'
+          || ref.ref_id !== packetId
+        ) {
+          return false;
+        }
+        if (!normalizedPacketHash) return true;
+        const refVersionHash = ref.version_id ? ref.version_id.trim().replace(/^sha256:/, '') : null;
+        const sourceHash = artifact.source_hashes[index]
+          ? artifact.source_hashes[index]!.trim().replace(/^sha256:/, '')
+          : null;
+        return refVersionHash === normalizedPacketHash || sourceHash === normalizedPacketHash;
+      });
+      if (!matched) {
+        return { ok: false, reasonCode: 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED' };
+      }
+    }
+    for (const claimId of input.expectedClaimIds ?? []) {
+      const matched = artifact.source_refs.some(
+        (ref) => this.normalizedRefType(ref.ref_type) === 'claimcandidate' && ref.ref_id === claimId,
+      );
+      if (!matched) {
+        return { ok: false, reasonCode: 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED' };
+      }
+    }
+    return { ok: true };
+  }
+
+  private humanConfirmationCoversP1Override(
+    record: HumanConfirmationRecord,
+    targetId: string,
+    expectedOverrideHash: string,
+    titleCardId: string,
+  ): boolean {
+    return record.reviewed_sources.some(({ source_ref, source_hash }) => (
+      this.normalizedRefType(source_ref.ref_type) === 'p1runtimereviewoverride'
+      && source_ref.ref_id === targetId
+      && (source_ref.title_card_id == null || source_ref.title_card_id === titleCardId)
+      && source_hash === expectedOverrideHash
+    ));
   }
 
   private async assertReadinessGateResult(

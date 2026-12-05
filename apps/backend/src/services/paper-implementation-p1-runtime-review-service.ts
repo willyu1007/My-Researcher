@@ -87,7 +87,11 @@ import {
   extractClaimBoundaryDomainGateContext,
   extractDossierReadinessDomainGateContext,
   refsWithinDeclaredSet,
+  type PaperImplementationDossierClosedCycleAuthority,
 } from './paper-implementation-domain-gate-assembly.js';
+import type {
+  PaperImplementationClosedInterpretationPacketViewReader,
+} from './paper-implementation-result-packet-v2-materializer.js';
 import { CLAIM_SUPPORT_EVIDENCE_REF_TYPES } from './paper-implementation-result-claim-dossier-service.js';
 import {
   assessPaperImplementationDebateComplexityShadow,
@@ -120,6 +124,7 @@ interface RuntimeServiceOptions {
   projectRepository: PaperImplementationRepository;
   runtimeAdmission: PaperImplementationRuntimeAdmissionService;
   agentOrchestrator: PaperImplementationP1AgentOrchestrator;
+  closedPacketViewReader?: PaperImplementationClosedInterpretationPacketViewReader | null;
   telemetryCollector?: PaperImplementationRuntimeTelemetryCollector | null;
   idFactory?: (prefix: string) => string;
   now?: () => string;
@@ -181,6 +186,7 @@ interface RuntimeBase {
   compressionPolicyProfileHash: string;
   // S4-C record-only shadow tier (zero execution-path effect).
   shadowTier: PaperImplementationDebateComplexityTier;
+  dossierClosedAuthority?: PaperImplementationDossierClosedCycleAuthority;
 }
 
 interface BuildArtifactInput {
@@ -341,6 +347,7 @@ export class PaperImplementationP1RuntimeReviewService {
   private readonly projectRepository: PaperImplementationRepository;
   private readonly runtimeAdmission: PaperImplementationRuntimeAdmissionService;
   private readonly agentOrchestrator: PaperImplementationP1AgentOrchestrator;
+  private readonly closedPacketViewReader: PaperImplementationClosedInterpretationPacketViewReader | null;
   private readonly telemetryCollector: PaperImplementationRuntimeTelemetryCollector | null;
   private readonly idFactory: (prefix: string) => string;
   private readonly now: () => string;
@@ -357,6 +364,7 @@ export class PaperImplementationP1RuntimeReviewService {
     this.projectRepository = options.projectRepository;
     this.runtimeAdmission = options.runtimeAdmission;
     this.agentOrchestrator = options.agentOrchestrator;
+    this.closedPacketViewReader = options.closedPacketViewReader ?? null;
     this.telemetryCollector = options.telemetryCollector ?? null;
     this.idFactory = options.idFactory ?? ((prefix) => `${prefix}_${crypto.randomUUID()}`);
     this.now = options.now ?? (() => new Date().toISOString());
@@ -396,7 +404,16 @@ export class PaperImplementationP1RuntimeReviewService {
     // re-issue), and newly executed roles take the run's next call indexes.
     const resumeRunId = request.resume_from_run_id?.trim() || null;
     const runId = resumeRunId ?? (request.run_id?.trim() || this.idFactory('pi_p1_runtime_run'));
-    const runtimeBase = this.runtimeBase(implementationProjectId, request, runId, profile);
+    const dossierClosedAuthority = profile.workflowType === 'dossier_readiness_prep'
+      ? await this.resolveDossierClosedCycleAuthority(implementationProjectId, request)
+      : undefined;
+    const runtimeBase = this.runtimeBase(
+      implementationProjectId,
+      request,
+      runId,
+      profile,
+      dossierClosedAuthority,
+    );
     const artifacts: PaperImplementationRuntimeArtifactEnvelope[] = [];
     const admissions: PaperImplementationRuntimeAdmissionRecord[] = [];
     const preflightBlockerCodes = this.uniqueStrings(request.preflight_blocker_codes ?? []);
@@ -539,7 +556,13 @@ export class PaperImplementationP1RuntimeReviewService {
         retryAttemptIndex,
       );
       providerCallCount += this.providerCallCount(result);
-      const runtimeFailureCode = this.roleInvocationFailureCode(runtimeBase.profile.workflowType, request, spec, result);
+      const runtimeFailureCode = this.roleInvocationFailureCode(
+        runtimeBase.profile.workflowType,
+        request,
+        spec,
+        result,
+        runtimeBase.dossierClosedAuthority,
+      );
       const shouldRetry = request.execution_mode === 'provider_llm'
         && retryAttemptIndex < MAX_TECHNICAL_RETRY_ATTEMPT_INDEX
         && runtimeFailureCode !== null
@@ -1108,7 +1131,12 @@ export class PaperImplementationP1RuntimeReviewService {
       // replayable) from the request context + the final adjudicator's typed
       // semantic proposal — field semantics unchanged, source moved off the LLM.
       domain_gate_request: input.status === 'passed' && finalRole
-        ? (this.assembleDomainGateRequest(runtimeBase.profile.workflowType, request, finalRole) as unknown as Record<string, unknown> | null)
+        ? (this.assembleDomainGateRequest(
+          runtimeBase.profile.workflowType,
+          request,
+          finalRole,
+          runtimeBase.dossierClosedAuthority,
+        ) as unknown as Record<string, unknown> | null)
         : null,
       scenario_outputs: roleOutputs.flatMap((item) => item.scenario_outputs ?? []),
       role_artifact_refs: roleArtifacts.map((item) => item.artifact_payload_ref),
@@ -1206,11 +1234,98 @@ export class PaperImplementationP1RuntimeReviewService {
     };
   }
 
+  private async resolveDossierClosedCycleAuthority(
+    implementationProjectId: string,
+    request: RunPaperImplementationP1RuntimeReviewRequest,
+  ): Promise<PaperImplementationDossierClosedCycleAuthority | undefined> {
+    if (!this.closedPacketViewReader) {
+      return undefined;
+    }
+    const packetRefs = request.source_refs.filter(
+      (ref) => normalizedPaperImplementationRefType(ref.ref_type) === 'resultinterpretationpacket',
+    );
+    if (packetRefs.length === 0) {
+      return undefined;
+    }
+    const snapshotsByCycle = new Map<
+      string,
+      { validation_cycle_id: string; closure_id: string; closure_snapshot_hash: string }
+    >();
+    const negativeRefs: TopicSelectionFunctionalRef[] = [];
+    const failedRunRefs: TopicSelectionFunctionalRef[] = [];
+    const inconclusiveRunRefs: TopicSelectionFunctionalRef[] = [];
+    const staleRefs: TopicSelectionFunctionalRef[] = [];
+
+    for (const packetRef of packetRefs) {
+      const view = await this.closedPacketViewReader.findClosedInterpretationPacketView(
+        implementationProjectId,
+        packetRef.ref_id,
+      );
+      if (!view) {
+        continue;
+      }
+      if (packetRef.version_id && view.packet.packet_content_hash !== packetRef.version_id) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'Dossier readiness audit ResultInterpretationPacket source ref hash does not match the closed packet authority.',
+          {
+            reason_code: 'CLOSED_INTERPRETATION_PACKET_HASH_MISMATCH',
+            result_interpretation_packet_id: packetRef.ref_id,
+            expected_packet_content_hash: packetRef.version_id,
+            actual_packet_content_hash: view.packet.packet_content_hash,
+          },
+        );
+      }
+      const existingSnapshot = snapshotsByCycle.get(view.packet.validation_cycle_id);
+      if (
+        existingSnapshot
+        && (existingSnapshot.closure_id !== view.closure.closure_id
+          || existingSnapshot.closure_snapshot_hash !== view.closure.closure_snapshot_hash)
+      ) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'Dossier readiness audit source packets disagree on closed ValidationCycle snapshot authority.',
+          { validation_cycle_id: view.packet.validation_cycle_id },
+        );
+      }
+      snapshotsByCycle.set(view.packet.validation_cycle_id, {
+        validation_cycle_id: view.packet.validation_cycle_id,
+        closure_id: view.closure.closure_id,
+        closure_snapshot_hash: view.closure.closure_snapshot_hash,
+      });
+      failedRunRefs.push(...view.packet.source.failed_run_refs);
+      inconclusiveRunRefs.push(...view.packet.source.inconclusive_run_refs);
+      staleRefs.push(...view.packet.source.stale_or_invalidated_evidence_refs);
+      if (view.closure.scientific_disposition === 'negative' && view.closure.scientific_authority) {
+        negativeRefs.push({
+          ref_type: 'scientific_comparison_fact',
+          ref_id: view.closure.scientific_authority.primary_comparison_fact_id,
+          title_card_id: this.titleCardId(request),
+          version_id: view.closure.scientific_authority.primary_comparison_fact_hash,
+        });
+      }
+    }
+
+    if (snapshotsByCycle.size === 0) {
+      return undefined;
+    }
+    return {
+      closed_validation_cycle_snapshot_refs: [...snapshotsByCycle.values()],
+      negative_comparison_fact_refs: negativeRefs,
+      packet_failed_run_refs: failedRunRefs,
+      packet_inconclusive_run_refs: inconclusiveRunRefs,
+      packet_stale_or_invalidated_evidence_refs: staleRefs,
+    };
+  }
+
   private runtimeBase(
     implementationProjectId: string,
     request: RunPaperImplementationP1RuntimeReviewRequest,
     runId: string,
     profile: SlotProfile,
+    dossierClosedAuthority?: PaperImplementationDossierClosedCycleAuthority,
   ): RuntimeBase {
     const contextPolicyProfile = this.contextPolicyProfile(profile);
     const contextPolicyProfileHash = this.hash(contextPolicyProfile);
@@ -1220,6 +1335,12 @@ export class PaperImplementationP1RuntimeReviewService {
       // T-124 G4.5 Fix 1: injected bodies join the runtime identity so a body
       // change re-keys the bundle (auditable, cache-correct, resume-consistent).
       source_context_packets: request.source_context_packets ?? [],
+      ...(dossierClosedAuthority?.closed_validation_cycle_snapshot_refs.length
+        ? {
+          closed_validation_cycle_snapshot_refs:
+            dossierClosedAuthority.closed_validation_cycle_snapshot_refs,
+        }
+        : {}),
       target_ref: request.target_ref,
       input_snapshot_hash: request.input_snapshot_hash,
     });
@@ -1241,19 +1362,6 @@ export class PaperImplementationP1RuntimeReviewService {
         store_rendered_prompt: false,
       }),
       compressionPolicyProfileHash: this.hash(contextPolicyProfile.compression_policy),
-      // S4 复审 FA-5 shadow inputs:
-      // - reviewed_statement_count: 0 — the P1 request carries NO statement
-      //   semantic field (only target_ref / input_snapshot_ref / source_refs),
-      //   and double-feeding source_refs.length into both axes made two
-      //   thresholds fire off one signal. Axis is zeroed and left for D2 to
-      //   re-define (a real statement signal requires a new input; changing
-      //   it bumps the inputs_hash version).
-      // - retrieval_packet_ref_count: source_refs.length is a REGISTERED
-      //   approximation — P1 has no bounded retrieval packet; the source
-      //   bundle refs are the material actually available to the debate.
-      // - prior_blocker_density: known degraded axis, constant 0 (zero
-      //   variance) until D2 wires coordinator context — see the shadow
-      //   contract header.
       shadowTier: assessPaperImplementationDebateComplexityShadow({
         reviewed_statement_count: 0,
         retrieval_packet_ref_count: request.source_refs.length,
@@ -1262,6 +1370,7 @@ export class PaperImplementationP1RuntimeReviewService {
           ? 'claim_boundary'
           : 'dossier_readiness',
       }).recommended_tier,
+      ...(dossierClosedAuthority ? { dossierClosedAuthority } : {}),
     };
   }
 
@@ -1654,6 +1763,7 @@ export class PaperImplementationP1RuntimeReviewService {
     request: RunPaperImplementationP1RuntimeReviewRequest,
     spec: RoleSpec,
     result: TopicSelectionAgentInvocationResult<PaperImplementationP1RuntimeReviewRoleOutput>,
+    dossierClosedAuthority?: PaperImplementationDossierClosedCycleAuthority,
   ): string | null {
     const runtimeFailureCode = this.runtimeFailureCode(result);
     if (runtimeFailureCode) {
@@ -1685,7 +1795,11 @@ export class PaperImplementationP1RuntimeReviewService {
       // Domain Gate materialize spend.
       const semanticFailure = workflowType === 'claim_boundary_review'
         ? this.claimProposalSemanticFailureCode(request, output.claim_proposal!)
-        : this.dossierProposalSemanticFailureCode(request, output.dossier_proposal!);
+        : this.dossierProposalSemanticFailureCode(
+          request,
+          output.dossier_proposal!,
+          dossierClosedAuthority,
+        );
       if (semanticFailure) {
         return semanticFailure;
       }
@@ -1693,7 +1807,12 @@ export class PaperImplementationP1RuntimeReviewService {
       // against the slot's target Create*Request schema (shape only). A
       // malformed assembly (e.g. empty semantic strings) fails early
       // (retryable) here instead of 400'ing at Domain Gate materialize.
-      const assembled = this.assembleDomainGateRequest(workflowType, request, output);
+      const assembled = this.assembleDomainGateRequest(
+        workflowType,
+        request,
+        output,
+        dossierClosedAuthority,
+      );
       if (!assembled || !this.domainGateRequestValidators[workflowType](assembled)) {
         return P1_DOMAIN_GATE_REQUEST_MALFORMED;
       }
@@ -1752,6 +1871,7 @@ export class PaperImplementationP1RuntimeReviewService {
   private dossierProposalSemanticFailureCode(
     request: RunPaperImplementationP1RuntimeReviewRequest,
     proposal: NonNullable<PaperImplementationP1RuntimeReviewRoleOutput['dossier_proposal']>,
+    dossierClosedAuthority?: PaperImplementationDossierClosedCycleAuthority,
   ): string | null {
     if (
       proposal.dossier_status === 'parked_with_reopen_condition'
@@ -1769,6 +1889,7 @@ export class PaperImplementationP1RuntimeReviewService {
       request.target_ref,
       request.source_refs,
       request.source_context_packets,
+      dossierClosedAuthority,
     );
     if (
       extraction.ok
@@ -1791,6 +1912,7 @@ export class PaperImplementationP1RuntimeReviewService {
     workflowType: 'claim_boundary_review' | 'dossier_readiness_prep',
     request: RunPaperImplementationP1RuntimeReviewRequest,
     output: PaperImplementationP1RuntimeReviewRoleOutput,
+    dossierClosedAuthority?: PaperImplementationDossierClosedCycleAuthority,
   ): CreateClaimCandidateRequest | CreateImplementationDossierRequest | null {
     if (workflowType === 'claim_boundary_review') {
       if (!output.claim_proposal) {
@@ -1813,6 +1935,7 @@ export class PaperImplementationP1RuntimeReviewService {
       request.target_ref,
       request.source_refs,
       request.source_context_packets,
+      dossierClosedAuthority,
     );
     if (!extraction.ok) {
       return null;

@@ -21,6 +21,7 @@ const COVERED_V2_MARKERS = [
   '/closure/v2',
   '/experiment-work-orders/v2',
   '/experiment-lineage',
+  '/workorder-branches/',
   '/revision-history',
   '/available-actions',
   '/scientific-state',

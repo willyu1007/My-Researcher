@@ -137,7 +137,17 @@ export class PaperImplementationRuntimeDomainGateService {
     if (!existing) {
       status = 'materialized';
       try {
-        existing = await this.resultClaimDossier.createClaimCandidate(implementationProjectId, request);
+        const artifactHash = artifact.final_artifact_hash ?? artifact.artifact_payload_hash;
+        existing = await this.resultClaimDossier.createClaimCandidate(implementationProjectId, {
+          ...request,
+          p1_review_artifact_ref: {
+            ref_type: 'paper_implementation_runtime_artifact',
+            ref_id: artifact.runtime_artifact_id,
+            title_card_id: artifact.target_ref.title_card_id ?? null,
+            version_id: artifactHash,
+          },
+          p1_review_artifact_hash: artifactHash,
+        });
       } catch (error) {
         if (!this.isVersionConflict(error)) {
           throw error;
@@ -176,7 +186,17 @@ export class PaperImplementationRuntimeDomainGateService {
     if (!existing) {
       status = 'materialized';
       try {
-        existing = await this.resultClaimDossier.createImplementationDossier(implementationProjectId, request);
+        const artifactHash = artifact.final_artifact_hash ?? artifact.artifact_payload_hash;
+        existing = await this.resultClaimDossier.createImplementationDossier(implementationProjectId, {
+          ...request,
+          p1_review_artifact_ref: {
+            ref_type: 'paper_implementation_runtime_artifact',
+            ref_id: artifact.runtime_artifact_id,
+            title_card_id: artifact.target_ref.title_card_id ?? null,
+            version_id: artifactHash,
+          },
+          p1_review_artifact_hash: artifactHash,
+        });
       } catch (error) {
         if (!this.isVersionConflict(error)) {
           throw error;

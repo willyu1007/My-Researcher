@@ -1048,14 +1048,41 @@ test('fixed scientific writing delivery survives HTTP replay and restart without
     // Negative closure ready_for_writing dossier must fail closed without bound dossier_export Human confirmation
     const deniedDossier = await http('POST', `${base}/implementation-dossiers`, dossierPayload);
     assert.equal(deniedDossier.statusCode, 409);
-    const dossierConfirmation = await post<{ confirmation_record_id: string }>(`${base}/human-confirmations`, {
+    const riskyOnlyConfirmation = await post<{ confirmation_record_id: string }>(`${base}/human-confirmations`, {
       confirmation_scope: 'dossier_export',
       target_refs: [{ ref_type: 'implementation_dossier', ref_id: dossierId }],
       reviewed_sources: [
         { source_ref: { ref_type: 'result_interpretation_packet', ref_id: packet.result_interpretation_packet_id }, source_hash: packet.packet_content_hash },
         { source_ref: { ref_type: 'validation_cycle_closure', ref_id: closed.closure.closure_id }, source_hash: closed.closure.closure_snapshot_hash },
       ],
-      rationale: 'Reviewed negative primary comparison and bounded writing export.',
+      rationale: 'Reviewed negative primary comparison without P1 readiness audit override.',
+      confirmed_by_actor_type: 'human',
+      confirmed_by_actor_id: 'reviewer-relational',
+    });
+    // Consequential negative-closure ready dossier must also fail closed without an admitted non-fixture P1 audit or bound p1_runtime_review_override.
+    const deniedP1Dossier = await http('POST', `${base}/implementation-dossiers`, {
+      ...dossierPayload,
+      readiness: {
+        ...dossierPayload.readiness,
+        human_confirmation_ref: { ref_type: 'human_confirmation_record', ref_id: riskyOnlyConfirmation.confirmation_record_id },
+      },
+    });
+    assert.equal(deniedP1Dossier.statusCode, 409);
+    const deniedP1Body = deniedP1Dossier.json as {
+      error?: { details?: { reason_code?: string; expected_override_source?: { source_ref: { ref_type: string; ref_id: string }; source_hash: string } } };
+    };
+    assert.equal(deniedP1Body.error?.details?.reason_code, 'P1_RUNTIME_REVIEW_REQUIRED');
+    const overrideSource = deniedP1Body.error?.details?.expected_override_source;
+    assert.ok(overrideSource);
+    const dossierConfirmation = await post<{ confirmation_record_id: string }>(`${base}/human-confirmations`, {
+      confirmation_scope: 'dossier_export',
+      target_refs: [{ ref_type: 'implementation_dossier', ref_id: dossierId }],
+      reviewed_sources: [
+        { source_ref: { ref_type: 'result_interpretation_packet', ref_id: packet.result_interpretation_packet_id }, source_hash: packet.packet_content_hash },
+        { source_ref: { ref_type: 'validation_cycle_closure', ref_id: closed.closure.closure_id }, source_hash: closed.closure.closure_snapshot_hash },
+        overrideSource,
+      ],
+      rationale: 'Reviewed negative primary comparison, bounded writing export, and explicit P1 readiness audit waiver.',
       confirmed_by_actor_type: 'human',
       confirmed_by_actor_id: 'reviewer-relational',
     });
