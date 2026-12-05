@@ -186,6 +186,154 @@ paths:
           $ref: '#/components/responses/NotFound'
         '409':
           $ref: '#/components/responses/Conflict'
+  /paper-implementation/projects/{implementation_project_id}/audit-checkpoints:
+    post:
+      operationId: createPaperImplementationAuditCheckpoint
+      summary: Record an immutable CP-1 data/vocab, CP-2 theory/proof, or CP-4 manuscript cold-read audit checkpoint.
+      tags:
+      - paper-implementation
+      parameters:
+      - in: path
+        name: implementation_project_id
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreatePaperImplementationAuditCheckpointRequest'
+      responses:
+        '201':
+          description: Audit checkpoint created.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatePaperImplementationAuditCheckpointResponse'
+        '200':
+          description: Exact idempotent replay of an existing audit checkpoint.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CreatePaperImplementationAuditCheckpointResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+    get:
+      operationId: listPaperImplementationAuditCheckpoints
+      summary: List immutable audit checkpoints for an implementation project.
+      tags:
+      - paper-implementation
+      parameters:
+      - in: path
+        name: implementation_project_id
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - in: query
+        name: checkpoint_kind
+        schema:
+          type: string
+          enum:
+          - data_vocab
+          - theory_proof
+          - manuscript_cold_read
+      - in: query
+        name: validation_cycle_id
+        schema:
+          type: string
+          minLength: 1
+      - in: query
+        name: preparation_id
+        schema:
+          type: string
+          minLength: 1
+      - in: query
+        name: writing_entry_packet_id
+        schema:
+          type: string
+          minLength: 1
+      responses:
+        '200':
+          description: Project audit checkpoint records ordered newest first.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListPaperImplementationAuditCheckpointsResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /paper-implementation/projects/{implementation_project_id}/audit-checkpoints/{audit_checkpoint_id}:
+    get:
+      operationId: getPaperImplementationAuditCheckpoint
+      summary: Read one immutable audit checkpoint record.
+      tags:
+      - paper-implementation
+      parameters:
+      - in: path
+        name: implementation_project_id
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - in: path
+        name: audit_checkpoint_id
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      responses:
+        '200':
+          description: Audit checkpoint record envelope.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GetPaperImplementationAuditCheckpointResponse'
+        '404':
+          $ref: '#/components/responses/NotFound'
+  /paper-implementation/projects/{implementation_project_id}/audit-checkpoints/{audit_checkpoint_id}/sign-off:
+    post:
+      operationId: signOffPaperImplementationAuditCheckpoint
+      summary: Bind a strict-human confirmation record (`audit_checkpoint_signoff`) to a non-blocked audit checkpoint.
+      tags:
+      - paper-implementation
+      parameters:
+      - in: path
+        name: implementation_project_id
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      - in: path
+        name: audit_checkpoint_id
+        required: true
+        schema:
+          type: string
+          minLength: 1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignOffPaperImplementationAuditCheckpointRequest'
+      responses:
+        '200':
+          description: Audit checkpoint signed off (or exact idempotent replay).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignOffPaperImplementationAuditCheckpointResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
   /paper-implementation/projects/{implementation_project_id}/writing-entry-packets/{writing_entry_packet_id}/delivery:
     get:
       operationId: readPaperImplementationScientificWritingDelivery
@@ -24387,6 +24535,7 @@ components:
                       - work_order_admission
                       - dossier_export
                       - expensive_run
+                      - audit_checkpoint_signoff
                   - type: 'null'
               subject:
                 type: object
@@ -24926,6 +25075,8 @@ components:
         business_idempotency_key:
           type: string
           minLength: 1
+        require_cp1_data_vocab_audit:
+          type: boolean
 
     N7ReceiptSource:
       type: object
@@ -34784,3 +34935,147 @@ components:
                 additionalProperties:
                   type: string
                   pattern: ^[a-f0-9]{64}$
+    PaperImplementationAuditCheckpointRecord:
+      type: object
+      additionalProperties: false
+      required:
+        - audit_checkpoint_id
+        - implementation_project_id
+        - checkpoint_kind
+        - validation_cycle_id
+        - preparation_id
+        - preparation_preview_hash
+        - preparation_source_hash
+        - writing_entry_packet_id
+        - writing_delivery_hash
+        - primary_subject_digest
+        - business_idempotency_key
+        - auditor_actor_type
+        - auditor_actor_id
+        - auditor_profile
+        - subject_artifacts
+        - checks
+        - machine_verdict
+        - summary
+        - record_content_hash
+        - confirmation_record_id
+        - signed_off_at
+        - created_at
+        - updated_at
+      properties:
+        audit_checkpoint_id: { type: string, minLength: 1 }
+        implementation_project_id: { type: string, minLength: 1 }
+        checkpoint_kind:
+          type: string
+          enum: [data_vocab, theory_proof, manuscript_cold_read]
+        validation_cycle_id: { type: ['string', 'null'] }
+        preparation_id: { type: ['string', 'null'] }
+        preparation_preview_hash: { type: ['string', 'null'] }
+        preparation_source_hash: { type: ['string', 'null'] }
+        writing_entry_packet_id: { type: ['string', 'null'] }
+        writing_delivery_hash: { type: ['string', 'null'] }
+        primary_subject_digest: { type: string, minLength: 1 }
+        business_idempotency_key: { type: string, minLength: 1 }
+        auditor_actor_type:
+          type: string
+          enum: [human, agent, system]
+        auditor_actor_id: { type: ['string', 'null'] }
+        auditor_profile: { type: ['string', 'null'] }
+        subject_artifacts:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        checks:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        machine_verdict:
+          type: string
+          enum: [passed, passed_with_warnings, blocked]
+        summary: { type: string, minLength: 1 }
+        record_content_hash: { type: string, minLength: 1 }
+        confirmation_record_id: { type: ['string', 'null'] }
+        signed_off_at: { type: ['string', 'null'] }
+        created_at: { type: string, minLength: 1 }
+        updated_at: { type: string, minLength: 1 }
+    CreatePaperImplementationAuditCheckpointRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - checkpoint_kind
+        - business_idempotency_key
+        - auditor_actor_type
+        - subject_artifacts
+        - checks
+        - summary
+      properties:
+        audit_checkpoint_id: { type: string, minLength: 1 }
+        checkpoint_kind:
+          type: string
+          enum: [data_vocab, theory_proof, manuscript_cold_read]
+        validation_cycle_id: { type: ['string', 'null'] }
+        preparation_id: { type: ['string', 'null'] }
+        preparation_preview_hash: { type: ['string', 'null'] }
+        preparation_source_hash: { type: ['string', 'null'] }
+        resolved_materials_hash: { type: ['string', 'null'] }
+        writing_entry_packet_id: { type: ['string', 'null'] }
+        writing_delivery_hash: { type: ['string', 'null'] }
+        business_idempotency_key: { type: string, minLength: 1 }
+        auditor_actor_type:
+          type: string
+          enum: [human, agent, system]
+        auditor_actor_id: { type: ['string', 'null'] }
+        auditor_profile: { type: ['string', 'null'] }
+        subject_artifacts:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: true
+        checks:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            additionalProperties: true
+        summary: { type: string, minLength: 1 }
+    CreatePaperImplementationAuditCheckpointResponse:
+      type: object
+      additionalProperties: false
+      required: [record, replayed]
+      properties:
+        record:
+          $ref: '#/components/schemas/PaperImplementationAuditCheckpointRecord'
+        replayed: { type: boolean }
+    ListPaperImplementationAuditCheckpointsResponse:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/PaperImplementationAuditCheckpointRecord'
+    GetPaperImplementationAuditCheckpointResponse:
+      type: object
+      additionalProperties: false
+      required: [record]
+      properties:
+        record:
+          $ref: '#/components/schemas/PaperImplementationAuditCheckpointRecord'
+    SignOffPaperImplementationAuditCheckpointRequest:
+      type: object
+      additionalProperties: false
+      required: [confirmation_record_id]
+      properties:
+        confirmation_record_id: { type: string, minLength: 1 }
+    SignOffPaperImplementationAuditCheckpointResponse:
+      type: object
+      additionalProperties: false
+      required: [record, replayed]
+      properties:
+        record:
+          $ref: '#/components/schemas/PaperImplementationAuditCheckpointRecord'
+        replayed: { type: boolean }

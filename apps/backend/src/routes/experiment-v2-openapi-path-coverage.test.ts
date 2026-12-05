@@ -26,6 +26,7 @@ const COVERED_V2_MARKERS = [
   '/available-actions',
   '/scientific-state',
   '/writing-entry-packets',
+  '/audit-checkpoints',
 ] as const;
 
 function isCoveredServedRoute(routePath: string): boolean {

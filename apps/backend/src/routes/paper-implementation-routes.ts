@@ -21,6 +21,11 @@ import {
   createHumanConfirmationRecordRequestSchema,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-human-confirmation-contracts';
 import {
+  createAuditCheckpointRecordRequestSchema,
+  listAuditCheckpointRecordsQuerySchema,
+  signOffAuditCheckpointRequestSchema,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-audit-checkpoint-contracts';
+import {
   admitCoreMotiveVersionRequestSchema,
   applyMotivePortfolioDecisionRequestSchema,
   createCoreMotiveDraftRequestSchema,
@@ -186,6 +191,10 @@ const coordinatorRunParams = paramsSchema({
 const runtimeTelemetryRunParams = paramsSchema({
   implementation_project_id: stringId,
   run_id: stringId,
+});
+const auditCheckpointParams = paramsSchema({
+  implementation_project_id: stringId,
+  audit_checkpoint_id: stringId,
 });
 
 type ImplementationProjectRouteParams = {
@@ -1134,5 +1143,42 @@ export async function registerPaperImplementationRoutes(
       },
     },
     controller.recordResultClaimFeedbackEvent,
+  );
+  fastify.post(
+    '/paper-implementation/projects/:implementation_project_id/audit-checkpoints',
+    {
+      schema: {
+        ...implementationProjectParams,
+        body: createAuditCheckpointRecordRequestSchema,
+      },
+    },
+    controller.createAuditCheckpointRecord,
+  );
+  fastify.get(
+    '/paper-implementation/projects/:implementation_project_id/audit-checkpoints',
+    {
+      schema: {
+        ...implementationProjectParams,
+        querystring: listAuditCheckpointRecordsQuerySchema,
+      },
+    },
+    controller.listAuditCheckpointRecords,
+  );
+  fastify.get(
+    '/paper-implementation/projects/:implementation_project_id/audit-checkpoints/:audit_checkpoint_id',
+    {
+      schema: auditCheckpointParams,
+    },
+    controller.getAuditCheckpointRecord,
+  );
+  fastify.post(
+    '/paper-implementation/projects/:implementation_project_id/audit-checkpoints/:audit_checkpoint_id/sign-off',
+    {
+      schema: {
+        ...auditCheckpointParams,
+        body: signOffAuditCheckpointRequestSchema,
+      },
+    },
+    controller.signOffAuditCheckpoint,
   );
 }

@@ -95,6 +95,24 @@ export interface ExperimentFoundationRealProviderIntakeV2ServiceOptions {
   ) => Promise<HfJobsRealProviderProfileV1>;
   intakeEnabled: () => boolean;
   isBranchRetired?: (branchId: string) => boolean | Promise<boolean>;
+  checkCp1Audit?: (input: {
+    implementation_project_id: string;
+    validation_cycle_id: string;
+    branch_id: string;
+    work_order_revision_id: string;
+    require_cp1_data_vocab_audit?: boolean;
+  }) => Promise<
+    | { allowed: true; preparation_id: string | null }
+    | {
+        allowed: false;
+        preparation_id: string | null;
+        reason_code:
+          | 'CP1_DATA_VOCAB_AUDIT_BLOCKED'
+          | 'CP1_DATA_VOCAB_SIGNOFF_REQUIRED'
+          | 'CP1_DATA_VOCAB_AUDIT_REQUIRED';
+        message: string;
+      }
+  >;
   canStartSource?: (input: { implementation_project_id: string; validation_cycle_id: string; branch_id: string; work_order_revision_id: string }) => Promise<boolean | N7ReceiptSource>;
   /**
    * Read-only preparation source loader for `previewNativeQueueReview` catalogue inspection.
@@ -155,6 +173,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
   private readonly inspectStartSource: ExperimentFoundationRealProviderIntakeV2ServiceOptions['inspectStartSource'];
   private readonly n7QueueReview: ExperimentFoundationRealProviderIntakeV2ServiceOptions['n7QueueReview'];
   private readonly isBranchRetired: ExperimentFoundationRealProviderIntakeV2ServiceOptions['isBranchRetired'];
+  private readonly checkCp1Audit: ExperimentFoundationRealProviderIntakeV2ServiceOptions['checkCp1Audit'];
   private readonly intakeEnabled: () => boolean;
   private readonly controlEnabled: () => boolean;
   private readonly payloadService: ExperimentFoundationHfJobsPayloadV1Service;
@@ -177,6 +196,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     this.profileResolver = options.profileResolver;
     this.intakeEnabled = options.intakeEnabled;
     this.isBranchRetired = options.isBranchRetired;
+    this.checkCp1Audit = options.checkCp1Audit;
     this.canStartSource = options.canStartSource;
     this.inspectStartSource = options.inspectStartSource;
     this.questionContractPolicy = options.questionContractPolicy;
@@ -598,6 +618,18 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         return { available: false, reason_code: 'BRANCH_RETIRED' };
       }
       const source = await this.assertSource(prerequisite);
+      if (this.checkCp1Audit) {
+        const cp1Check = await this.checkCp1Audit({
+          implementation_project_id: prerequisite.implementation_project_id,
+          validation_cycle_id: prerequisite.validation_cycle_id,
+          branch_id: prerequisite.external_pi_branch_id,
+          work_order_revision_id: prerequisite.run.external_pi_work_order_revision_id,
+          require_cp1_data_vocab_audit: false,
+        });
+        if (!cp1Check.allowed) {
+          return { available: false, reason_code: cp1Check.reason_code };
+        }
+      }
       if (await this.cycleClosureLookup.isCycleClosed(prerequisite.validation_cycle_id)) throw intakeError('EXECUTION_ATTEMPT_STATE_CONFLICT', 'Cycle closed.');
       const cells = selectAttemptCells(prerequisite, await this.repository.listRunAttempts(runId));
       if (!cells.length) throw intakeError('EXECUTION_ATTEMPT_STATE_CONFLICT', 'No unexecuted cells.');
@@ -649,7 +681,12 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     const target = { ref_type: 'experiment_run', ref_id: runId };
     const obligationId = (category: 'D1' | 'D3') => `n7:queue_execution:${encodeURIComponent(runId)}:${category}`;
     try {
-      const outcome = await this.start(runId, request.business_idempotency_key, request.n7_deferred_review);
+      const outcome = await this.start(
+        runId,
+        request.business_idempotency_key,
+        request.n7_deferred_review,
+        { requireCp1DataVocabAudit: request.require_cp1_data_vocab_audit },
+      );
       const run = outcome.prerequisite.run;
       const response: StartRealProviderExecutionV2Response = {
         run_id: run.run_id,
@@ -740,6 +777,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     runId: string,
     businessIdempotencyKey: string,
     deferredReview?: N7QueueDeferredReview,
+    options?: { requireCp1DataVocabAudit?: boolean },
   ): Promise<ExperimentFoundationExecutionV2StartOutcome<
     ExperimentFoundationRealProviderExecutionV2Prerequisite
   >> {
@@ -782,6 +820,19 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       );
     }
     const n7Source = await this.assertSource(prerequisite);
+    const requireCp1DataVocabAudit = Boolean(options?.requireCp1DataVocabAudit);
+    const cp1Preflight = this.checkCp1Audit
+      ? await this.checkCp1Audit({
+        implementation_project_id: prerequisite.implementation_project_id,
+        validation_cycle_id: prerequisite.validation_cycle_id,
+        branch_id: prerequisite.external_pi_branch_id,
+        work_order_revision_id: prerequisite.run.external_pi_work_order_revision_id,
+        require_cp1_data_vocab_audit: requireCp1DataVocabAudit,
+      })
+      : null;
+    if (cp1Preflight && !cp1Preflight.allowed) {
+      throw createExperimentFoundationExecutionV2Error(cp1Preflight.reason_code, cp1Preflight.message);
+    }
     if (!this.n7QueueReview && (deferredReview || (n7Source && 'deferred' in n7Source))) throw new AppError(422,
       'GATE_CONSTRAINT_FAILED', 'Native queue review owner is unavailable.', { reason_code: 'N7_QUEUE_REVIEW_UNAVAILABLE' });
     if (this.n7QueueReview) {
@@ -1016,6 +1067,18 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         }
         await this.reviewNativeQueue(prerequisite, latestSource, businessIdempotencyKey, deferredReview, current);
       }
+      const cp1Recheck = this.checkCp1Audit
+        ? await this.checkCp1Audit({
+          implementation_project_id: prerequisite.implementation_project_id,
+          validation_cycle_id: prerequisite.validation_cycle_id,
+          branch_id: prerequisite.external_pi_branch_id,
+          work_order_revision_id: prerequisite.run.external_pi_work_order_revision_id,
+          require_cp1_data_vocab_audit: requireCp1DataVocabAudit,
+        })
+        : null;
+      if (cp1Recheck && !cp1Recheck.allowed) {
+        throw createExperimentFoundationExecutionV2Error(cp1Recheck.reason_code, cp1Recheck.message);
+      }
       if (n7Source) {
         const first = events[0]!;
         events[0] = createExecutionAttemptEventV2Record({
@@ -1041,6 +1104,10 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
           prerequisite.head_acknowledgement.event_payload_hash,
         expected_readiness_attestation_id: prerequisite.readiness.readiness_attestation_id,
         expected_readiness_attestation_hash: prerequisite.readiness.readiness_attestation_hash,
+        cp1_audit_fence: {
+          preparation_id: cp1Recheck?.preparation_id ?? cp1Preflight?.preparation_id ?? null,
+          require_cp1_data_vocab_audit: requireCp1DataVocabAudit,
+        },
         execution_reservations: executionReservations.map((request) => ({ ...request, now: this.now() })),
         payloads,
         attempts,
@@ -1057,6 +1124,9 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
           error.reasonCode === 'BRANCH_RETIRED'
           || error.reasonCode === 'CYCLE_SUPERSEDED'
           || error.reasonCode === 'CYCLE_ALREADY_CLOSED'
+          || error.reasonCode === 'CP1_DATA_VOCAB_AUDIT_BLOCKED'
+          || error.reasonCode === 'CP1_DATA_VOCAB_SIGNOFF_REQUIRED'
+          || error.reasonCode === 'CP1_DATA_VOCAB_AUDIT_REQUIRED'
         ) {
           throw createExperimentFoundationExecutionV2Error(error.reasonCode, error.message);
         }

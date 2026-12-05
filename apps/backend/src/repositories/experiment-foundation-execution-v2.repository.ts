@@ -244,6 +244,10 @@ export interface ExperimentFoundationExecutionV2StartInput {
   expected_head_acknowledgement_payload_hash: string;
   expected_readiness_attestation_id: string;
   expected_readiness_attestation_hash: string;
+  cp1_audit_fence?: {
+    preparation_id: string | null;
+    require_cp1_data_vocab_audit?: boolean;
+  };
   execution_reservations?: ExecutionAuthorizationReserveInputV2[];
   payloads: ExperimentFoundationProviderPayloadV2Record[];
   attempts: ExperimentFoundationExecutionAttemptV2Record[];

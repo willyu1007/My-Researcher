@@ -353,6 +353,57 @@ implements ExperimentFoundationExecutionV2Repository {
             `WorkOrder branch is retired and cannot start new execution attempts: ${prerequisite.external_pi_branch_id}`,
           );
         }
+        if (executionMode === 'real_provider') {
+          let prepId = input.cp1_audit_fence?.preparation_id?.trim() || null;
+          if (!prepId) {
+            const prepReceipt = await transaction.paperImplementationExperimentPreparationReceipt.findUnique({
+              where: { completedRevisionId: prerequisite.run.external_pi_work_order_revision_id },
+              select: { id: true, implementationProjectId: true, validationCycleId: true },
+            });
+            if (
+              prepReceipt
+              && prepReceipt.implementationProjectId === prerequisite.implementation_project_id
+              && prepReceipt.validationCycleId === prerequisite.validation_cycle_id
+            ) {
+              prepId = prepReceipt.id;
+            }
+          }
+          if (prepId) {
+            const latestCp1 = await transaction.paperImplementationAuditCheckpointRecord.findFirst({
+              where: {
+                implementationProjectId: prerequisite.implementation_project_id,
+                checkpointKind: 'data_vocab',
+                preparationId: prepId,
+              },
+              orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+              select: { id: true, machineVerdict: true, confirmationRecordId: true },
+            });
+            if (latestCp1) {
+              if (latestCp1.machineVerdict === 'blocked') {
+                throw constraint(
+                  'CP1_DATA_VOCAB_AUDIT_BLOCKED',
+                  `CP-1 data/vocab audit ${latestCp1.id} is blocked for preparation ${prepId}.`,
+                );
+              }
+              if (!latestCp1.confirmationRecordId) {
+                throw constraint(
+                  'CP1_DATA_VOCAB_SIGNOFF_REQUIRED',
+                  `CP-1 data/vocab audit ${latestCp1.id} awaits strict-human sign-off for preparation ${prepId}.`,
+                );
+              }
+            } else if (input.cp1_audit_fence?.require_cp1_data_vocab_audit) {
+              throw constraint(
+                'CP1_DATA_VOCAB_AUDIT_REQUIRED',
+                `Signed-off CP-1 data/vocab audit is required for preparation ${prepId}.`,
+              );
+            }
+          } else if (input.cp1_audit_fence?.require_cp1_data_vocab_audit) {
+            throw constraint(
+              'CP1_DATA_VOCAB_AUDIT_REQUIRED',
+              'Signed-off CP-1 data/vocab audit requires a preparation-bound run.',
+            );
+          }
+        }
         assertStartPrerequisite(prerequisite, input);
         await assertLiveReadinessSnapshot(transaction, prerequisite);
         await assertStartShape(transaction, prerequisite, input, executionMode);

@@ -119,9 +119,15 @@ import { PaperImplementationRuntimeDomainGateService } from '../services/paper-i
 import { PaperImplementationRunCoordinatorService } from '../services/paper-implementation-run-coordinator-service.js';
 import { PaperImplementationRuntimeTelemetryService } from '../services/paper-implementation-runtime-telemetry-service.js';
 import { PaperImplementationHumanConfirmationService } from '../services/paper-implementation-human-confirmation-service.js';
+import { PaperImplementationAuditCheckpointService } from '../services/paper-implementation-audit-checkpoint-service.js';
 import type {
   CreateHumanConfirmationRecordRequest,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-human-confirmation-contracts';
+import type {
+  CreateAuditCheckpointRecordRequest,
+  ListAuditCheckpointRecordsQuery,
+  SignOffAuditCheckpointRequest,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-audit-checkpoint-contracts';
 
 type BodyRequest<T> = FastifyRequest<{ Body: T }>;
 type ParamsRequest<T> = FastifyRequest<{ Params: T }>;
@@ -181,6 +187,7 @@ export interface PaperImplementationControllerDependencies {
   runCoordinator?: PaperImplementationRunCoordinatorService;
   runtimeTelemetry?: PaperImplementationRuntimeTelemetryService;
   humanConfirmation: PaperImplementationHumanConfirmationService;
+  auditCheckpoint?: PaperImplementationAuditCheckpointService;
   liveExperimentAdapter?: PaperImplementationLiveExperimentAdapterService;
   providerVarianceEvaluation?: PaperImplementationProviderVarianceEvaluationService;
 }
@@ -215,6 +222,7 @@ export class PaperImplementationController {
   private readonly runCoordinator?: PaperImplementationRunCoordinatorService;
   private readonly runtimeTelemetry?: PaperImplementationRuntimeTelemetryService;
   private readonly humanConfirmation: PaperImplementationHumanConfirmationService;
+  private readonly auditCheckpoint?: PaperImplementationAuditCheckpointService;
   private readonly liveExperimentAdapter?: PaperImplementationLiveExperimentAdapterService;
   private readonly providerVarianceEvaluation?: PaperImplementationProviderVarianceEvaluationService;
 
@@ -248,6 +256,7 @@ export class PaperImplementationController {
     this.runCoordinator = dependencies.runCoordinator;
     this.runtimeTelemetry = dependencies.runtimeTelemetry;
     this.humanConfirmation = dependencies.humanConfirmation;
+    this.auditCheckpoint = dependencies.auditCheckpoint;
     this.liveExperimentAdapter = dependencies.liveExperimentAdapter;
     this.providerVarianceEvaluation = dependencies.providerVarianceEvaluation;
   }
@@ -2323,6 +2332,89 @@ export class PaperImplementationController {
       return handleError(reply, error);
     }
   };
+
+  createAuditCheckpointRecord = async (
+    request: FastifyRequest<{
+      Params: { implementation_project_id: string };
+      Body: CreateAuditCheckpointRecordRequest;
+    }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      const result = await this.requireAuditCheckpoint().createAuditCheckpointRecord(
+        request.params.implementation_project_id,
+        request.body,
+      );
+      return reply.status(result.replayed ? 200 : 201).send(result);
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  listAuditCheckpointRecords = async (
+    request: FastifyRequest<{
+      Params: { implementation_project_id: string };
+      Querystring: ListAuditCheckpointRecordsQuery;
+    }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      const items = await this.requireAuditCheckpoint().listAuditCheckpointRecords(
+        request.params.implementation_project_id,
+        request.query,
+      );
+      return reply.send({ items });
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  getAuditCheckpointRecord = async (
+    request: ParamsRequest<{
+      implementation_project_id: string;
+      audit_checkpoint_id: string;
+    }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      const record = await this.requireAuditCheckpoint().getAuditCheckpointRecord(
+        request.params.implementation_project_id,
+        request.params.audit_checkpoint_id,
+      );
+      return reply.send({ record });
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  signOffAuditCheckpoint = async (
+    request: FastifyRequest<{
+      Params: {
+        implementation_project_id: string;
+        audit_checkpoint_id: string;
+      };
+      Body: SignOffAuditCheckpointRequest;
+    }>,
+    reply: FastifyReply,
+  ) => {
+    try {
+      const result = await this.requireAuditCheckpoint().signOffAuditCheckpoint(
+        request.params.implementation_project_id,
+        request.params.audit_checkpoint_id,
+        request.body,
+      );
+      return reply.status(200).send(result);
+    } catch (error) {
+      return handleError(reply, error);
+    }
+  };
+
+  private requireAuditCheckpoint(): PaperImplementationAuditCheckpointService {
+    if (!this.auditCheckpoint) {
+      throw new AppError(500, 'INTERNAL_ERROR', 'PaperImplementation audit checkpoint service is not configured.');
+    }
+    return this.auditCheckpoint;
+  }
 
   private requireProviderVarianceEvaluation(): PaperImplementationProviderVarianceEvaluationService {
     if (!this.providerVarianceEvaluation) {

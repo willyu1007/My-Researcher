@@ -122,6 +122,7 @@ import { InMemoryPaperImplementationRuntimeRepository } from './repositories/in-
 import { InMemoryPaperImplementationCoordinatorRepository } from './repositories/in-memory-paper-implementation-coordinator-repository.js';
 import { InMemoryPaperImplementationRuntimeTelemetryRepository } from './repositories/in-memory-paper-implementation-runtime-telemetry-repository.js';
 import { InMemoryPaperImplementationHumanConfirmationRepository } from './repositories/in-memory-paper-implementation-human-confirmation-repository.js';
+import { InMemoryPaperImplementationAuditCheckpointRepository } from './repositories/in-memory-paper-implementation-audit-checkpoint-repository.js';
 import { InMemoryPaperImplementationExperimentLineageV2Repository } from './repositories/in-memory-paper-implementation-experiment-lineage-v2-repository.js';
 import { InMemoryPaperImplementationSemanticProjectionV2Repository } from './repositories/in-memory-paper-implementation-semantic-projection-v2-repository.js';
 import { InMemoryPaperImplementationTraceRepository } from './repositories/in-memory-paper-implementation-trace-repository.js';
@@ -172,6 +173,7 @@ import { PrismaPaperImplementationRuntimeRepository } from './repositories/prism
 import { PrismaPaperImplementationCoordinatorRepository } from './repositories/prisma/prisma-paper-implementation-coordinator-repository.js';
 import { PrismaPaperImplementationRuntimeTelemetryRepository } from './repositories/prisma/prisma-paper-implementation-runtime-telemetry-repository.js';
 import { PrismaPaperImplementationHumanConfirmationRepository } from './repositories/prisma/prisma-paper-implementation-human-confirmation-repository.js';
+import { PrismaPaperImplementationAuditCheckpointRepository } from './repositories/prisma/prisma-paper-implementation-audit-checkpoint-repository.js';
 import { PrismaPaperImplementationExperimentLineageV2Repository } from './repositories/prisma/prisma-paper-implementation-experiment-lineage-v2-repository.js';
 import { PrismaPaperImplementationSemanticProjectionV2Repository } from './repositories/prisma/prisma-paper-implementation-semantic-projection-v2-repository.js';
 import { PrismaPaperImplementationExperimentSpineV2Repository } from './repositories/prisma/prisma-paper-implementation-experiment-spine-v2-repository.js';
@@ -270,6 +272,7 @@ import type { PaperImplementationCoordinatorRepository } from './repositories/pa
 import type { PaperImplementationRuntimeTelemetryRepository } from './repositories/paper-implementation-runtime-telemetry.repository.js';
 import { PaperImplementationRuntimeTelemetryService } from './services/paper-implementation-runtime-telemetry-service.js';
 import type { PaperImplementationHumanConfirmationRepository } from './repositories/paper-implementation-human-confirmation.repository.js';
+import type { PaperImplementationAuditCheckpointRepository } from './repositories/paper-implementation-audit-checkpoint.repository.js';
 import type {
   ExperimentFoundationExperimentSpineV2Repository,
   PaperImplementationExperimentSpineV2Repository,
@@ -380,6 +383,10 @@ import { PaperImplementationLiveExperimentAdapterService } from './services/pape
 import { PaperImplementationProviderVarianceEvaluationService } from './services/paper-implementation-provider-variance-evaluation-service.js';
 import { PaperImplementationRuntimeAdmissionService } from './services/paper-implementation-runtime-admission-service.js';
 import { PaperImplementationHumanConfirmationService } from './services/paper-implementation-human-confirmation-service.js';
+import {
+  evaluateCp1AuditGate,
+  PaperImplementationAuditCheckpointService,
+} from './services/paper-implementation-audit-checkpoint-service.js';
 import { PaperImplementationTraceIntegrityDebateRuntimeService } from './services/paper-implementation-trace-integrity-debate-runtime-service.js';
 import { PaperImplementationTraceIntegrityRetrievalService } from './services/paper-implementation-trace-integrity-retrieval-service.js';
 import { PaperImplementationP1RuntimeReviewService } from './services/paper-implementation-p1-runtime-review-service.js';
@@ -517,6 +524,7 @@ export type BuildAppOptions = {
   paperImplementationCoordinatorRepository?: PaperImplementationCoordinatorRepository;
   paperImplementationRuntimeTelemetryRepository?: PaperImplementationRuntimeTelemetryRepository;
   paperImplementationHumanConfirmationRepository?: PaperImplementationHumanConfirmationRepository;
+  paperImplementationAuditCheckpointRepository?: PaperImplementationAuditCheckpointRepository;
   paperImplementationExperimentSpineV2Repository?: PaperImplementationExperimentSpineV2Repository;
   paperImplementationValidationCycleClosureV2Repository?: PaperImplementationValidationCycleClosureV2Repository;
   paperImplementationCycleReadinessV2Repository?: PaperImplementationCycleReadinessV2Repository;
@@ -817,6 +825,39 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
             )
             : false
         ),
+        checkCp1AuditFence: async (input) => {
+          const prepId = input.preparation_id?.trim() || null;
+          const latest = prepId
+            ? await paperImplementationAuditCheckpointRepository.findLatestCp1AuditForPreparation(
+              input.implementation_project_id,
+              prepId,
+            )
+            : null;
+          const evaluated = evaluateCp1AuditGate(latest, {
+            preparationId: prepId,
+            requireCp1DataVocabAudit: input.require_cp1_data_vocab_audit,
+          });
+          return evaluated.allowed
+            ? { allowed: true as const }
+            : { allowed: false as const, reason_code: evaluated.reason_code, message: evaluated.message };
+        },
+        checkCp1AuditFenceSync: (input) => {
+          const prepId = input.preparation_id?.trim() || null;
+          const latest = prepId
+            && paperImplementationAuditCheckpointRepository instanceof InMemoryPaperImplementationAuditCheckpointRepository
+            ? paperImplementationAuditCheckpointRepository.findLatestCp1AuditForPreparationSync(
+              input.implementation_project_id,
+              prepId,
+            )
+            : null;
+          const evaluated = evaluateCp1AuditGate(latest, {
+            preparationId: prepId,
+            requireCp1DataVocabAudit: input.require_cp1_data_vocab_audit,
+          });
+          return evaluated.allowed
+            ? { allowed: true as const }
+            : { allowed: false as const, reason_code: evaluated.reason_code, message: evaluated.message };
+        },
       },
     );
   const topicSelectionControlPlaneRepository = options.topicSelectionControlPlaneRepository
@@ -969,8 +1010,15 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     ?? createPaperImplementationAiWorkflowHarnessRepository(storeConfig.paperImplementationStrategy);
   const paperImplementationRuntimeRepository = options.paperImplementationRuntimeRepository
     ?? createPaperImplementationRuntimeRepository(storeConfig.paperImplementationStrategy);
-  const paperImplementationHumanConfirmationRepository = options.paperImplementationHumanConfirmationRepository
+  const paperImplementationHumanConfirmationRepository: PaperImplementationHumanConfirmationRepository =
+    options.paperImplementationHumanConfirmationRepository
     ?? createPaperImplementationHumanConfirmationRepository(storeConfig.paperImplementationStrategy);
+  const paperImplementationAuditCheckpointRepository: PaperImplementationAuditCheckpointRepository =
+    options.paperImplementationAuditCheckpointRepository
+    ?? createPaperImplementationAuditCheckpointRepository(
+      storeConfig.paperImplementationStrategy,
+      paperImplementationHumanConfirmationRepository,
+    );
   const paperImplementationCoordinatorRepository = options.paperImplementationCoordinatorRepository
     ?? createPaperImplementationCoordinatorRepository(storeConfig.paperImplementationStrategy);
   const paperImplementationRuntimeTelemetryRepository = options.paperImplementationRuntimeTelemetryRepository
@@ -1191,6 +1239,33 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       isBranchRetired: async (branchId) => Boolean(
         (await paperImplementationExperimentSpineV2Repository.findBranchById(branchId))?.retired_at,
       ),
+      checkCp1Audit: async (input) => {
+        const bundle = await paperImplementationExperimentSpineV2Repository.findRevisionBundle(
+          input.branch_id,
+          input.work_order_revision_id,
+        );
+        const snapshot = bundle?.revision.work_order_revision;
+        const binding = snapshot?.work_order_schema_version === 'v2' ? snapshot.preparation_binding : undefined;
+        const preparationId = binding?.preparation_id?.trim() || null;
+        const latest = preparationId
+          ? await paperImplementationAuditCheckpointRepository.findLatestCp1AuditForPreparation(
+            input.implementation_project_id,
+            preparationId,
+          )
+          : null;
+        const evaluated = evaluateCp1AuditGate(latest, {
+          preparationId,
+          requireCp1DataVocabAudit: Boolean(input.require_cp1_data_vocab_audit),
+        });
+        return evaluated.allowed
+          ? { allowed: true as const, preparation_id: preparationId }
+          : {
+            allowed: false as const,
+            preparation_id: preparationId,
+            reason_code: evaluated.reason_code,
+            message: evaluated.message,
+          };
+      },
       canStartSource: canStartPreparationSource,
       inspectStartSource: inspectPreparationSource,
       n7QueueReview: { confirmations: paperImplementationHumanConfirmationRepository,
@@ -2044,6 +2119,14 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     confirmationRepository: paperImplementationHumanConfirmationRepository,
     readN7DeferredCatalogue: (projectId) => paperImplementationTopicContextService.getConfirmedN7DeferredCatalogue(projectId),
   });
+  const paperImplementationAuditCheckpointService = new PaperImplementationAuditCheckpointService({
+    projectRepository: paperImplementationRepository,
+    auditCheckpointRepository: paperImplementationAuditCheckpointRepository,
+    validationRepository: paperImplementationValidationRepository,
+    preparationRepository: experimentPreparationRepository ?? undefined,
+    experimentSpineRepository: paperImplementationExperimentSpineV2Repository,
+    resultClaimDossierRepository: paperImplementationResultClaimDossierRepository,
+  });
   const paperImplementationAiWorkflowHarnessService = new PaperImplementationAiWorkflowHarnessService({
     projectRepository: paperImplementationRepository,
     traceRepository: paperImplementationTraceRepository,
@@ -2420,6 +2503,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     runCoordinator: paperImplementationRunCoordinatorService,
     runtimeTelemetry: paperImplementationRuntimeTelemetryService,
     humanConfirmation: paperImplementationHumanConfirmationService,
+    auditCheckpoint: paperImplementationAuditCheckpointService,
     liveExperimentAdapter: paperImplementationLiveExperimentAdapterService,
     providerVarianceEvaluation: paperImplementationProviderVarianceEvaluationService,
   });
@@ -4647,6 +4731,12 @@ function createExperimentFoundationExecutionV2Repository(
       implementationProjectId: string,
       validationCycleId: string,
     ) => boolean;
+    checkCp1AuditFence?: ConstructorParameters<typeof InMemoryExperimentFoundationExecutionV2Repository>[0] extends infer O
+      ? O extends { checkCp1AuditFence?: infer F } ? F : never
+      : never;
+    checkCp1AuditFenceSync?: ConstructorParameters<typeof InMemoryExperimentFoundationExecutionV2Repository>[0] extends infer O
+      ? O extends { checkCp1AuditFenceSync?: infer F } ? F : never
+      : never;
   },
 ): ExperimentFoundationExecutionV2Repository {
   if (strategy === 'prisma') {
@@ -4743,6 +4833,20 @@ function createPaperImplementationHumanConfirmationRepository(
   }
 
   return new InMemoryPaperImplementationHumanConfirmationRepository();
+}
+
+function createPaperImplementationAuditCheckpointRepository(
+  strategy: RepositoryStrategy,
+  humanConfirmationRepository: PaperImplementationHumanConfirmationRepository,
+): PaperImplementationAuditCheckpointRepository {
+  if (strategy === 'prisma') {
+    const prisma = getPrismaClient();
+    return new PrismaPaperImplementationAuditCheckpointRepository(prisma);
+  }
+
+  return new InMemoryPaperImplementationAuditCheckpointRepository({
+    confirmationRepository: humanConfirmationRepository,
+  });
 }
 
 function createPaperImplementationRuntimeRepository(

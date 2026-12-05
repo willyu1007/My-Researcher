@@ -96,6 +96,49 @@ export interface InMemoryExperimentFoundationExecutionV2RepositoryOptions {
     implementationProjectId: string,
     validationCycleId: string,
   ) => boolean;
+  checkCp1AuditFence?: (input: {
+    implementation_project_id: string;
+    validation_cycle_id: string;
+    work_order_revision_id: string;
+    preparation_id: string | null;
+    require_cp1_data_vocab_audit: boolean;
+  }) =>
+    | { allowed: true }
+    | {
+        allowed: false;
+        reason_code:
+          | 'CP1_DATA_VOCAB_AUDIT_BLOCKED'
+          | 'CP1_DATA_VOCAB_SIGNOFF_REQUIRED'
+          | 'CP1_DATA_VOCAB_AUDIT_REQUIRED';
+        message: string;
+      }
+    | Promise<
+        | { allowed: true }
+        | {
+            allowed: false;
+            reason_code:
+              | 'CP1_DATA_VOCAB_AUDIT_BLOCKED'
+              | 'CP1_DATA_VOCAB_SIGNOFF_REQUIRED'
+              | 'CP1_DATA_VOCAB_AUDIT_REQUIRED';
+            message: string;
+          }
+      >;
+  checkCp1AuditFenceSync?: (input: {
+    implementation_project_id: string;
+    validation_cycle_id: string;
+    work_order_revision_id: string;
+    preparation_id: string | null;
+    require_cp1_data_vocab_audit: boolean;
+  }) =>
+    | { allowed: true }
+    | {
+        allowed: false;
+        reason_code:
+          | 'CP1_DATA_VOCAB_AUDIT_BLOCKED'
+          | 'CP1_DATA_VOCAB_SIGNOFF_REQUIRED'
+          | 'CP1_DATA_VOCAB_AUDIT_REQUIRED';
+        message: string;
+      };
 }
 
 function emptyState(): State {
@@ -467,6 +510,19 @@ implements ExperimentFoundationExecutionV2Repository {
         );
       }
 
+      if (executionMode === 'real_provider' && this.options.checkCp1AuditFence) {
+        const cp1Check = await this.options.checkCp1AuditFence({
+          implementation_project_id: prerequisite.implementation_project_id,
+          validation_cycle_id: prerequisite.validation_cycle_id,
+          work_order_revision_id: prerequisite.run.external_pi_work_order_revision_id,
+          preparation_id: input.cp1_audit_fence?.preparation_id?.trim() || null,
+          require_cp1_data_vocab_audit: Boolean(input.cp1_audit_fence?.require_cp1_data_vocab_audit),
+        });
+        if (!cp1Check.allowed) {
+          throw constraint(cp1Check.reason_code, cp1Check.message);
+        }
+      }
+
       this.assertStartPrerequisite(prerequisite, input);
       this.assertStartShape(draft, prerequisite, input, executionMode);
 
@@ -543,6 +599,18 @@ implements ExperimentFoundationExecutionV2Repository {
             'BRANCH_RETIRED',
             `WorkOrder branch is retired and cannot start new execution attempts: ${attempt.external_pi_branch_id}`,
           );
+        }
+        if (executionMode === 'real_provider' && this.options.checkCp1AuditFenceSync) {
+          const cp1Check = this.options.checkCp1AuditFenceSync({
+            implementation_project_id: attempt.implementation_project_id,
+            validation_cycle_id: attempt.validation_cycle_id,
+            work_order_revision_id: attempt.external_pi_work_order_revision_id,
+            preparation_id: input.cp1_audit_fence?.preparation_id?.trim() || null,
+            require_cp1_data_vocab_audit: Boolean(input.cp1_audit_fence?.require_cp1_data_vocab_audit),
+          });
+          if (!cp1Check.allowed) {
+            throw constraint(cp1Check.reason_code, cp1Check.message);
+          }
         }
       }
     });
