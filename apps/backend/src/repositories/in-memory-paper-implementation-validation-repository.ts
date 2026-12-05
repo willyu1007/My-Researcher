@@ -14,6 +14,13 @@ import type {
   ValidationCycleOwnerScopeQuery,
 } from './paper-implementation-validation.repository.js';
 
+export interface InMemoryPaperImplementationValidationRepositoryOptions {
+  hasActiveRealAttemptsForCycleSync?: (
+    implementationProjectId: string,
+    validationCycleId: string,
+  ) => boolean;
+}
+
 export class InMemoryPaperImplementationValidationRepository
 implements PaperImplementationValidationRepository {
   private readonly inputSnapshots = new Map<string, ValidationCycleDraftPersistence['input_snapshot']>();
@@ -25,6 +32,14 @@ implements PaperImplementationValidationRepository {
   private readonly reviewItems = new Map<string, ValidationPlanningReviewItem>();
   private readonly reviewItemIdsByProject = new Map<string, string[]>();
   private readonly feedbackCandidates = new Map<string, ValidationUpstreamFeedbackCandidate>();
+  private readonly hasActiveRealAttemptsForCycleSyncFn?: (
+    implementationProjectId: string,
+    validationCycleId: string,
+  ) => boolean;
+
+  constructor(options: InMemoryPaperImplementationValidationRepositoryOptions = {}) {
+    this.hasActiveRealAttemptsForCycleSyncFn = options.hasActiveRealAttemptsForCycleSync;
+  }
 
   async createValidationCycleDraft(
     persistence: ValidationCycleDraftPersistence,
@@ -84,6 +99,19 @@ implements PaperImplementationValidationRepository {
             'GATE_CONSTRAINT_FAILED',
             `Closed historical ValidationCycle ${predecessor.validation_cycle_id} is immutable and cannot transition to superseded.`,
             { reason_code: 'CYCLE_ALREADY_CLOSED' },
+          );
+        }
+        if (
+          this.hasActiveRealAttemptsForCycleSyncFn?.(
+            persistence.validation_cycle.implementation_project_id,
+            predecessor.validation_cycle_id,
+          )
+        ) {
+          throw new AppError(
+            409,
+            'GATE_CONSTRAINT_FAILED',
+            `ValidationCycle ${predecessor.validation_cycle_id} has active real execution attempts and cannot transition to superseded.`,
+            { reason_code: 'CYCLE_ACTIVE_REAL_ATTEMPT' },
           );
         }
       }

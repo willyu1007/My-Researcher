@@ -96,6 +96,13 @@ export interface ExperimentFoundationRealProviderIntakeV2ServiceOptions {
   intakeEnabled: () => boolean;
   isBranchRetired?: (branchId: string) => boolean | Promise<boolean>;
   canStartSource?: (input: { implementation_project_id: string; validation_cycle_id: string; branch_id: string; work_order_revision_id: string }) => Promise<boolean | N7ReceiptSource>;
+  /**
+   * Read-only preparation source loader for `previewNativeQueueReview` catalogue inspection.
+   * When provided, verifies preparation identity/hashes/branch authority while permitting
+   * pending N7 action review states (e.g., `pairing_pending`) so the preview route can return
+   * `mapping_required` instead of collapsing into `EXECUTION_SCOPE_DRIFT`.
+   */
+  inspectStartSource?: (input: { implementation_project_id: string; validation_cycle_id: string; branch_id: string; work_order_revision_id: string }) => Promise<boolean | N7ReceiptSource>;
   questionContractPolicy?: N7QuestionContractPolicy;
   n7QueueReview?: { confirmations: PaperImplementationHumanConfirmationRepository;
     readManagedReceipt?: (ref: TopicSelectionFunctionalRef) => Promise<N7ManagedReceiptSnapshot> };
@@ -145,6 +152,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
   private readonly profileResolver: ExperimentFoundationRealProviderIntakeV2ServiceOptions['profileResolver'];
   private readonly questionContractPolicy: N7QuestionContractPolicy | undefined;
   private readonly canStartSource: ExperimentFoundationRealProviderIntakeV2ServiceOptions['canStartSource'];
+  private readonly inspectStartSource: ExperimentFoundationRealProviderIntakeV2ServiceOptions['inspectStartSource'];
   private readonly n7QueueReview: ExperimentFoundationRealProviderIntakeV2ServiceOptions['n7QueueReview'];
   private readonly isBranchRetired: ExperimentFoundationRealProviderIntakeV2ServiceOptions['isBranchRetired'];
   private readonly intakeEnabled: () => boolean;
@@ -170,6 +178,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     this.intakeEnabled = options.intakeEnabled;
     this.isBranchRetired = options.isBranchRetired;
     this.canStartSource = options.canStartSource;
+    this.inspectStartSource = options.inspectStartSource;
     this.questionContractPolicy = options.questionContractPolicy;
     this.n7QueueReview = options.n7QueueReview;
     this.controlEnabled = options.controlEnabled ?? (() => false);
@@ -264,7 +273,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       );
     }
     const targetProvider = isLocalProcess ? 'local_process' : 'hf_jobs';
-    const rawSource = await this.loadPreparationSource(prerequisite);
+    const rawSource = await this.loadPreparationSource(prerequisite, { forPreviewInspection: true });
     const source = readN7QueueNativeSource(rawSource);
     const catalogue = createN7DeferredCatalogue(source);
     const authorizations = (await this.authorizationRepository.listByImplementationProject(prerequisite.implementation_project_id))
@@ -1062,11 +1071,20 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     }
   }
 
-  private async loadPreparationSource(prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite) {
-    const source = await this.canStartSource?.({ implementation_project_id: prerequisite.implementation_project_id,
-      validation_cycle_id: prerequisite.validation_cycle_id, branch_id: prerequisite.external_pi_branch_id,
-      work_order_revision_id: prerequisite.run.external_pi_work_order_revision_id });
-    if (this.canStartSource && !source) {
+  private async loadPreparationSource(
+    prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite,
+    options?: { forPreviewInspection?: boolean },
+  ) {
+    const loader = options?.forPreviewInspection
+      ? (this.inspectStartSource ?? this.canStartSource)
+      : this.canStartSource;
+    const source = await loader?.({
+      implementation_project_id: prerequisite.implementation_project_id,
+      validation_cycle_id: prerequisite.validation_cycle_id,
+      branch_id: prerequisite.external_pi_branch_id,
+      work_order_revision_id: prerequisite.run.external_pi_work_order_revision_id,
+    });
+    if (loader && !source) {
       throw intakeError('EXECUTION_SCOPE_DRIFT', 'Accepted preparation source is no longer eligible.');
     }
     return source && typeof source === 'object' ? structuredClone(source) : null;

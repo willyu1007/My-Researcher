@@ -461,6 +461,7 @@ export interface PaperWorkspaceExperimentProjection {
     };
     cells: PaperWorkspaceExperimentCellProjection[];
     queue_obligation_receipts?: PaperWorkspaceN7QueueObligationReceiptSummary[];
+    queue_obligation_receipts_error?: string;
   } | null;
   has_ambiguous_ef_attempt: boolean;
 }

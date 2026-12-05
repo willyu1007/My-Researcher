@@ -2420,6 +2420,13 @@ export class PaperWorkspaceProjectionService {
       ) {
         setLeaf('pi_exp_workorder_auth', 'waiting_human');
       }
+      if (experimentProjection.latest_run?.queue_obligation_receipts_error) {
+        alerts.push({
+          code: 'N7_QUEUE_RECEIPT_VERIFICATION_FAILED',
+          severity: 'warning',
+          message: `最新实验 Run 的 N7 队列回执校验失败：${experimentProjection.latest_run.queue_obligation_receipts_error}`,
+        });
+      }
       if (experimentProjection.has_ambiguous_ef_attempt) {
         setLeaf('pi_exp_ef_run', 'blocked');
         alerts.push({

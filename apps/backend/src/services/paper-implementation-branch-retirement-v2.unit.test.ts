@@ -737,6 +737,45 @@ test('retiring 1 of 2 branches invalidates stale closure watermark and excludes 
   );
   assert.equal(advanceCalls, 0, 'Retired branch must block before preparations.advance executes');
   assert.equal(finalizeCalls, 0, 'Retired branch must block before scientificFinalizer.finalize executes');
+
+  // Pending preparation (completed_branch_id === null, branch_key === 'stale') targeting a retired branch
+  // MUST also block BEFORE preparations.advance executes (Astra Pass 2 finding #5).
+  const pendingRetiredPrepReceipt = {
+    preparation_id: 'prep_pending_retired_branch_key',
+    branch_key: 'stale',
+    completed_branch_id: null,
+    completed_revision_id: null,
+    last_error_code: null,
+  };
+  let pendingAdvanceCalls = 0;
+  const pendingContinuationService = new PaperImplementationScientificContinuationService({
+    ownerStateReader: continuationReader,
+    coordinator: { advance: async () => undefined },
+    preparations: {
+      get: async () => pendingRetiredPrepReceipt,
+      advance: async () => {
+        pendingAdvanceCalls += 1;
+        return { receipt: pendingRetiredPrepReceipt, blocker: null };
+      },
+    } as never,
+    scientificFinalizer: {
+      finalize: async () => ({ blocker: null }),
+    } as never,
+  });
+  await assert.rejects(
+    pendingContinuationService.continue({
+      implementation_project_id: PROJECT_ID,
+      validation_cycle_id: CYCLE_ID,
+      preparation_id: 'prep_pending_retired_branch_key',
+    }),
+    (error) => error instanceof AppError && error.details?.reason_code === 'BRANCH_RETIRED',
+  );
+  assert.equal(
+    pendingAdvanceCalls,
+    0,
+    'Pending preparation targeting a retired branch_key must block before preparations.advance executes',
+  );
+
   const inspected = await continuationService.inspect({
     implementation_project_id: PROJECT_ID,
     validation_cycle_id: CYCLE_ID,
@@ -1019,6 +1058,7 @@ test('Phase 2 Astra hardening: semantic cycle-header parity with successor cycle
   });
   spineRepo = new InMemoryPaperImplementationExperimentSpineV2Repository({
     hasActiveRealAttemptsForBranch: (branchId) => composedExecRepo.hasActiveRealAttemptsForBranchSync(branchId),
+    hasActiveRealAttemptsForBranchSync: (branchId) => composedExecRepo.hasActiveRealAttemptsForBranchSync(branchId),
   });
   let routeIdSeq = 0;
   const routeAdmissionService = new PaperImplementationExperimentV2AdmissionService({
@@ -1173,6 +1213,7 @@ test('Phase 2 Astra hardening: semantic cycle-header parity with successor cycle
     });
     raceSpine = new InMemoryPaperImplementationExperimentSpineV2Repository({
       hasActiveRealAttemptsForBranch: (branchId) => raceExecRepo.hasActiveRealAttemptsForBranchSync(branchId),
+      hasActiveRealAttemptsForBranchSync: (branchId) => raceExecRepo.hasActiveRealAttemptsForBranchSync(branchId),
     });
     const raceAdmission = new PaperImplementationExperimentV2AdmissionService({
       repository: raceSpine,
@@ -1237,6 +1278,101 @@ test('Phase 2 Astra hardening: semantic cycle-header parity with successor cycle
       retiredFinal,
       activeFinal,
       'Branch cannot end both retired and with an active real attempt',
+    );
+
+    // 6. Pass-2 Astra hardening: in-memory createValidationCycleDraft({ mark_superseded_cycle: true })
+    // checks hasActiveRealAttemptsForCycleSync and fails closed with 409 CYCLE_ACTIVE_REAL_ATTEMPT
+    // when an active real attempt exists on the predecessor cycle.
+    const fencedValidationRepo = new InMemoryPaperImplementationValidationRepository({
+      hasActiveRealAttemptsForCycleSync: (projectId, cycleId) =>
+        composedExecRepo.hasActiveRealAttemptsForCycleSync(projectId, cycleId),
+    });
+    assert.equal(
+      composedExecRepo.hasActiveRealAttemptsForCycleSync(PROJECT_ID, 'vc_race_succ'),
+      true,
+      'composedExecRepo must report active real attempts on vc_race_succ',
+    );
+    await fencedValidationRepo.createValidationCycleDraft({
+      input_snapshot: { ...predSnapshot, input_snapshot_id: 'snap_active_pred' },
+      validation_cycle: {
+        ...baseCycle,
+        validation_cycle_id: 'vc_race_succ',
+        input_snapshot_id: 'snap_active_pred',
+        lifecycle_status: 'admitted',
+      },
+    });
+    await assert.rejects(
+      fencedValidationRepo.createValidationCycleDraft({
+        input_snapshot: { ...succSnapshot, input_snapshot_id: 'snap_active_succ' },
+        validation_cycle: {
+          ...baseCycle,
+          validation_cycle_id: 'vc_active_succ',
+          input_snapshot_id: 'snap_active_succ',
+          supersedes_cycle_id: 'vc_race_succ',
+          lifecycle_status: 'proposed',
+        },
+        mark_superseded_cycle: true,
+      }),
+      (error) => error instanceof AppError
+        && error.statusCode === 409
+        && error.details?.reason_code === 'CYCLE_ACTIVE_REAL_ATTEMPT',
+    );
+    assert.equal(
+      (await fencedValidationRepo.findValidationCycleById(PROJECT_ID, 'vc_race_succ'))?.lifecycle_status,
+      'admitted',
+      'Predecessor cycle with active real attempt must remain admitted after rejected supersession',
+    );
+
+    // 7. Pass-2 Astra hardening: InMemoryPaperImplementationExperimentSpineV2Repository must NOT invoke
+    // an async hasActiveRealAttemptsForBranch predicate unawaited during synchronous beforeCommit.
+    let asyncPredicateCalls = 0;
+    const asyncOnlySpine = new InMemoryPaperImplementationExperimentSpineV2Repository({
+      hasActiveRealAttemptsForBranch: async () => {
+        asyncPredicateCalls += 1;
+        return false;
+      },
+    });
+    const asyncAdmission = new PaperImplementationExperimentV2AdmissionService({
+      repository: asyncOnlySpine,
+      scopeReader: {
+        resolveExactScope: async (projectId, cycleId) => ({
+          implementation_project_id: projectId,
+          implementation_project_lifecycle_status: 'active',
+          validation_cycle_id: cycleId,
+          validation_cycle_lifecycle_status: 'admitted',
+        }),
+      },
+      admissionEnabled: () => true,
+      cycleClosureLookup: { isCycleClosed: async () => false },
+      idFactory: (prefix) => `${prefix}_async_${++routeIdSeq}`,
+      now: () => NOW,
+    });
+    await asyncAdmission.admit({
+      implementation_project_id: PROJECT_ID,
+      validation_cycle_id: 'vc_async_only',
+      request: admissionRequest('async-a', 'async_a'),
+      admitted_by: 'system:paper-implementation-experiment-v2-admission',
+    });
+    const asyncB = await asyncAdmission.admit({
+      implementation_project_id: PROJECT_ID,
+      validation_cycle_id: 'vc_async_only',
+      request: admissionRequest('async-b', 'async_b'),
+      admitted_by: 'system:paper-implementation-experiment-v2-admission',
+    });
+    await asyncAdmission.retireBranch({
+      implementation_project_id: PROJECT_ID,
+      validation_cycle_id: 'vc_async_only',
+      branch_id: asyncB.branch.branch_id,
+      request: {
+        expected_branch_state_version: asyncB.branch.state_version,
+        reason: 'Retire with async-only predicate',
+        actor_type: 'human',
+      },
+    });
+    assert.equal(
+      asyncPredicateCalls,
+      1,
+      'Async hasActiveRealAttemptsForBranch must be awaited exactly once inside transact, never called unawaited in beforeCommit',
     );
   } finally {
     await app.close();

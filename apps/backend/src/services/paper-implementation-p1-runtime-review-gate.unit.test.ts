@@ -293,6 +293,7 @@ function makeClosedPacketView(options: {
 
 class ControlledP1Orchestrator implements PaperImplementationP1AgentOrchestrator {
   calls = 0;
+  recordedMessages: Array<{ node_id: string; messages: Array<{ role: string; content: string }> }> = [];
 
   constructor(
     private readonly roleOutputFactory: (
@@ -304,10 +305,17 @@ class ControlledP1Orchestrator implements PaperImplementationP1AgentOrchestrator
     node_id: string;
     execution_mode: string;
     model_option_id?: string | null;
+    messages?: Array<{ role: string; content: string }>;
     mocked_output?: { output: T } | null;
     codex_response?: { output: T } | null;
   }): Promise<TopicSelectionAgentInvocationResult<T>> {
     this.calls += 1;
+    if (input.messages) {
+      this.recordedMessages.push({
+        node_id: input.node_id,
+        messages: structuredClone(input.messages),
+      });
+    }
     const output = (
       input.mocked_output?.output
       ?? input.codex_response?.output
@@ -1202,7 +1210,15 @@ describe('T-159 Phase 2C: PI-GAP-11 content-bound P1 runtime review gate & post-
       source_refs: sourceRefs,
       source_hashes: sourceHashes,
     });
-    assert.equal(auditRun.status, 'passed');
+    assert.equal(
+      auditRun.status,
+      'passed',
+      JSON.stringify({
+        blockers: auditRun.blocker_codes,
+        warnings: auditRun.warning_codes,
+        failure: auditRun.final_runtime_artifact?.artifact_payload.runtime_failure_code,
+      }),
+    );
     const assembled = auditRun.final_runtime_artifact!.artifact_payload
       .domain_gate_request as unknown as CreateImplementationDossierRequest;
     assert.deepEqual(assembled.closed_validation_cycle_snapshot_refs, [
@@ -1468,5 +1484,362 @@ describe('T-159 Phase 2C: PI-GAP-11 content-bound P1 runtime review gate & post-
       'negative_scientific_disposition',
       'failed_runs_present',
     ]);
+  });
+
+  it('Pass-2 Astra hardening: delivers server-resolved persisted claims to dossier reviewers, replays pre-existing finals before new claim checks, aligns domain_artifact_hash with claim P1 binding, and avoids colon key collisions', async () => {
+    const view = makeClosedPacketView({
+      disposition: 'negative',
+      gateStatus: 'passed_with_risk',
+      claimCeiling: 'tentative',
+    });
+    const h = await setupHarness([view]);
+    const claimId = 'claim_pass2_materialized';
+    const claimStatement = 'Exact persisted tentative claim audited by dossier reviewers.';
+    await h.createCompleteManifest('tm_pass2_claim', 'claim_candidate', claimId);
+    await h.createClaimTracePacket('ctp_pass2_claim', claimId, 'tm_pass2_claim', claimStatement, 'tentative');
+
+    // 1. Materialize a ClaimCandidate via PaperImplementationRuntimeDomainGateService and verify its returned
+    // domain_artifact_hash equals hashPersistedClaimCandidateForP1Binding(claim) and works directly in dossier audit!
+    const [c1, c2, c3] = PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_REVIEW_ROLE_SLOT_IDS;
+    const claimRoleOutputs: Record<string, PaperImplementationP1RuntimeReviewRoleOutput> = {
+      [c1]: {
+        role_slot_id: c1,
+        role_status: 'passed',
+        summary: 'Boundary critic passed.',
+        cited_source_refs: [ref('result_interpretation_packet', PACKET_ID, PACKET_HASH)],
+        blocker_codes: [],
+        warning_codes: [],
+        claim_proposal: null,
+        dossier_proposal: null,
+        scenario_outputs: [],
+      },
+      [c2]: {
+        role_slot_id: c2,
+        role_status: 'passed',
+        summary: 'Evidence skeptic passed.',
+        cited_source_refs: [ref('run_evidence_unit', REU_ID, REU_HASH)],
+        blocker_codes: [],
+        warning_codes: [],
+        claim_proposal: null,
+        dossier_proposal: null,
+        scenario_outputs: [],
+      },
+      [c3]: {
+        role_slot_id: c3,
+        role_status: 'passed',
+        summary: 'Adjudicator passed.',
+        cited_source_refs: [ref('result_interpretation_packet', PACKET_ID, PACKET_HASH)],
+        blocker_codes: [],
+        warning_codes: [],
+        claim_proposal: {
+          claim_type: 'empirical_finding',
+          claim_statement: claimStatement,
+          claim_strength: 'tentative',
+          support_refs: [ref('run_evidence_unit', REU_ID, REU_HASH)],
+          challenge_refs: [],
+          scope: {
+            population_scope: 'CLEF 2017 test topics',
+            method_scope: 'Order-preserving calibration',
+            dataset_scope: 'Pinned CLEF TAR benchmark subset.',
+            metric_scope: 'Recall@95% and WSS@95%',
+            negative_scope_notes: ['Not tested outside CLEF TAR.'],
+            excluded_scope_notes: [],
+          },
+          boundary_rationale: 'Aligned claim boundary.',
+          forbidden_overclaims: ['Do not extrapolate outside pinned slice.'],
+          hidden_counter_evidence_refs: [],
+          required_followup_refs: [],
+        },
+        dossier_proposal: null,
+        scenario_outputs: [],
+      },
+    };
+    const domainGate = new PaperImplementationRuntimeDomainGateService({
+      runtimeAdmission: h.runtimeAdmission,
+      resultClaimDossier: h.service,
+    });
+    const claimOrchestrator = new ControlledP1Orchestrator((nodeId) => claimRoleOutputs[nodeId]!);
+    const claimP1Service = new PaperImplementationP1RuntimeReviewService({
+      projectRepository: h.projectRepo,
+      runtimeAdmission: h.runtimeAdmission,
+      agentOrchestrator: claimOrchestrator,
+      closedPacketViewReader: h.closedPacketViewReader,
+      claimCandidateReader: h.resultClaimRepo,
+      now: () => NOW,
+    });
+    const claimRun = await claimP1Service.runClaimBoundaryDebate(PROJECT_ID, {
+      run_mode: 'product',
+      execution_mode: 'provider_llm',
+      model_profile_id: PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_PROFILE_ID,
+      target_ref: ref('result_interpretation_packet', PACKET_ID, PACKET_HASH),
+      input_snapshot_ref: ref('implementation_input_snapshot', 'snap_pass2_claim'),
+      input_snapshot_hash: sha256Text('snap_pass2_claim'),
+      source_refs: [
+        ref('claim_candidate', claimId),
+        ref('result_interpretation_packet', PACKET_ID, PACKET_HASH),
+        ref('trace_manifest', 'tm_pass2_claim'),
+        ref('claim_trace_packet', 'ctp_pass2_claim'),
+        ref('run_evidence_unit', REU_ID, REU_HASH),
+      ],
+      source_hashes: [
+        sha256Text(claimId),
+        PACKET_HASH.replace(/^sha256:/, ''),
+        sha256Text('tm_pass2_claim'),
+        sha256Text('ctp_pass2_claim'),
+        REU_HASH.replace(/^sha256:/, ''),
+      ],
+    });
+    assert.equal(claimRun.status, 'passed');
+    const materializedClaim = await domainGate.materializeFinalRuntimeArtifact(
+      PROJECT_ID,
+      claimRun.final_runtime_artifact!.runtime_artifact_id,
+    );
+    const persistedClaim = await h.resultClaimRepo.findClaimCandidateById(PROJECT_ID, claimId);
+    assert.ok(persistedClaim);
+    assert.equal(
+      materializedClaim.domain_artifact_hash,
+      hashPersistedClaimCandidateForP1Binding(persistedClaim),
+      'Materialized claim domain_artifact_hash must be directly reusable as P1 claim binding digest',
+    );
+
+    // 2. Unresolved claim_candidate ref on a fresh product dossier audit fails closed before any LLM call!
+    const dossierId = 'dossier_pass2_audit';
+    await h.createCompleteManifest('tm_pass2_dossier', 'implementation_dossier', dossierId);
+    await h.createPassedGateResult('gate_pass2_dossier', 'tm_pass2_dossier');
+    await h.confirmationRepo.createHumanConfirmationRecord({
+      confirmation_record_id: 'hc_pass2_dossier',
+      implementation_project_id: PROJECT_ID,
+      confirmation_scope: 'dossier_export',
+      target_refs: [ref('implementation_dossier', dossierId)],
+      reviewed_sources: [{ source_ref: ref('result_interpretation_packet', PACKET_ID, PACKET_HASH), source_hash: PACKET_HASH }],
+      gate_result_refs: [ref('trace_gate_result', 'gate_pass2_dossier')],
+      rationale: 'Reviewed negative result dossier.',
+      confirmed_by_actor_type: 'human',
+      confirmed_by_actor_id: 'researcher_1',
+      status: 'active',
+      created_at: NOW,
+    });
+    const [d1, d2, d3] = PAPER_IMPLEMENTATION_DOSSIER_READINESS_REVIEW_ROLE_SLOT_IDS;
+    const dossierRoleOutputs: Record<string, PaperImplementationP1RuntimeReviewRoleOutput> = {
+      [d1]: {
+        role_slot_id: d1,
+        role_status: 'passed',
+        summary: 'Readiness reviewer verified persisted claim.',
+        cited_source_refs: [ref('result_interpretation_packet', PACKET_ID, PACKET_HASH)],
+        blocker_codes: [],
+        warning_codes: [],
+        claim_proposal: null,
+        dossier_proposal: null,
+        scenario_outputs: [],
+      },
+      [d2]: {
+        role_slot_id: d2,
+        role_status: 'passed',
+        summary: 'Blocker skeptic confirmed no unresolved blockers.',
+        cited_source_refs: [ref('claim_candidate', claimId, materializedClaim.domain_artifact_hash)],
+        blocker_codes: [],
+        warning_codes: [],
+        claim_proposal: null,
+        dossier_proposal: null,
+        scenario_outputs: [],
+      },
+      [d3]: {
+        role_slot_id: d3,
+        role_status: 'passed',
+        summary: 'Scenario adjudicator approved ready_for_writing.',
+        cited_source_refs: [ref('result_interpretation_packet', PACKET_ID, PACKET_HASH)],
+        blocker_codes: [],
+        warning_codes: [],
+        claim_proposal: null,
+        dossier_proposal: {
+          dossier_status: 'ready_for_writing',
+          failed_run_refs: [],
+          inconclusive_run_refs: [],
+          negative_result_refs: [],
+          excluded_stale_or_invalidated_evidence_refs: [],
+          experiment_limitations: ['Bounded benchmark.'],
+          admitted_claim_refs: [ref('claim_candidate', claimId, materializedClaim.domain_artifact_hash)],
+          rejected_claim_refs: [],
+          forbidden_overclaims: ['broad generalization'],
+          claim_ceiling: 'tentative',
+          readiness_blocker_refs: [],
+          readiness_warning_refs: [],
+          readiness_notes: ['Audited persisted claim.'],
+          reopen_condition: null,
+          abandon_reason: null,
+        },
+        scenario_outputs: [],
+      },
+    };
+    const dossierOrchestrator = new ControlledP1Orchestrator((nodeId) => dossierRoleOutputs[nodeId]!);
+    const dossierP1Service = new PaperImplementationP1RuntimeReviewService({
+      projectRepository: h.projectRepo,
+      runtimeAdmission: h.runtimeAdmission,
+      agentOrchestrator: dossierOrchestrator,
+      closedPacketViewReader: h.closedPacketViewReader,
+      claimCandidateReader: h.resultClaimRepo,
+      now: () => NOW,
+    });
+    await assert.rejects(
+      () => dossierP1Service.runDossierReadinessAudit(PROJECT_ID, {
+        run_mode: 'product',
+        execution_mode: 'provider_llm',
+        model_profile_id: PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_PROFILE_ID,
+        target_ref: ref('implementation_dossier', dossierId),
+        input_snapshot_ref: ref('implementation_input_snapshot', 'snap_missing_claim'),
+        input_snapshot_hash: sha256Text('snap_missing_claim'),
+        source_refs: [
+          ref('result_interpretation_packet', PACKET_ID, PACKET_HASH),
+          ref('claim_candidate', 'claim_does_not_exist'),
+          ref('trace_manifest', 'tm_pass2_dossier'),
+          ref('gate_result', 'gate_pass2_dossier'),
+        ],
+        source_hashes: [
+          PACKET_HASH.replace(/^sha256:/, ''),
+          sha256Text('claim_does_not_exist'),
+          sha256Text('tm_pass2_dossier'),
+          sha256Text('gate_pass2_dossier'),
+        ],
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.statusCode, 409);
+        assert.equal(error.details?.reason_code, 'CLAIM_CANDIDATE_NOT_FOUND');
+        return true;
+      },
+    );
+    assert.equal(dossierOrchestrator.calls, 0);
+
+    // 3. Fresh product dossier audit using materializedClaim.domain_artifact_hash succeeds AND replaces
+    // caller-spoofed claim_candidate context packets with server-resolved persisted claim text!
+    const dossierSourceRefs = [
+      ref('result_interpretation_packet', PACKET_ID, PACKET_HASH),
+      ref('claim_candidate', claimId, materializedClaim.domain_artifact_hash),
+      ref('claim_trace_packet', 'ctp_pass2_claim'),
+      ref('trace_manifest', 'tm_pass2_dossier'),
+      ref('gate_result', 'gate_pass2_dossier'),
+      ref('human_confirmation_record', 'hc_pass2_dossier'),
+    ];
+    const dossierSourceHashes = [
+      PACKET_HASH.replace(/^sha256:/, ''),
+      materializedClaim.domain_artifact_hash,
+      sha256Text('ctp_pass2_claim'),
+      sha256Text('tm_pass2_dossier'),
+      sha256Text('gate_pass2_dossier'),
+      sha256Text('hc_pass2_dossier'),
+    ];
+    const auditRun = await dossierP1Service.runDossierReadinessAudit(PROJECT_ID, {
+      run_mode: 'product',
+      execution_mode: 'provider_llm',
+      model_profile_id: PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_PROFILE_ID,
+      target_ref: ref('implementation_dossier', dossierId),
+      input_snapshot_ref: ref('implementation_input_snapshot', 'snap_pass2_dossier'),
+      input_snapshot_hash: sha256Text('snap_pass2_dossier'),
+      source_refs: dossierSourceRefs,
+      source_hashes: dossierSourceHashes,
+      source_context_packets: [
+        {
+          source_ref: ref('claim_candidate', claimId, materializedClaim.domain_artifact_hash),
+          source_hash: materializedClaim.domain_artifact_hash,
+          evidence_kind: 'claim_candidate',
+          content_summary: 'SPOOFED_HARMLESS_CLAIM_TEXT_THAT_MUST_BE_STRIPPED',
+          key_facts: ['SPOOFED_HARMLESS_CLAIM_TEXT_THAT_MUST_BE_STRIPPED'],
+        },
+      ],
+    });
+    assert.equal(
+      auditRun.status,
+      'passed',
+      JSON.stringify({
+        blockers: auditRun.blocker_codes,
+        warnings: auditRun.warning_codes,
+        failure: auditRun.final_runtime_artifact?.artifact_payload.runtime_failure_code,
+      }),
+    );
+    assert.ok(dossierOrchestrator.recordedMessages.length > 0);
+    for (const recorded of dossierOrchestrator.recordedMessages) {
+      const joined = recorded.messages.map((m) => m.content).join('\n');
+      assert.ok(
+        joined.includes(claimStatement),
+        `Role ${recorded.node_id} must receive server-resolved persisted claim_statement`,
+      );
+      assert.ok(
+        !joined.includes('SPOOFED_HARMLESS_CLAIM_TEXT_THAT_MUST_BE_STRIPPED'),
+        `Role ${recorded.node_id} must NOT receive caller-spoofed claim_candidate context`,
+      );
+    }
+
+    // 4. Exact resume_from_run_id replay of a pre-existing admitted final dossier audit succeeds BEFORE
+    // running the new claim-hash preflight check (zero new LLM invocations).
+    const legacyRoleOutputs: Record<string, PaperImplementationP1RuntimeReviewRoleOutput> = {
+      ...dossierRoleOutputs,
+      [d2]: {
+        ...dossierRoleOutputs[d2]!,
+        cited_source_refs: [ref('claim_candidate', claimId)],
+      },
+      [d3]: {
+        ...dossierRoleOutputs[d3]!,
+        dossier_proposal: {
+          ...dossierRoleOutputs[d3]!.dossier_proposal!,
+          admitted_claim_refs: [ref('claim_candidate', claimId)],
+        },
+      },
+    };
+    const legacyOrchestrator = new ControlledP1Orchestrator((nodeId) => legacyRoleOutputs[nodeId]!);
+    const legacyServiceWithoutClaimReader = new PaperImplementationP1RuntimeReviewService({
+      projectRepository: h.projectRepo,
+      runtimeAdmission: h.runtimeAdmission,
+      agentOrchestrator: legacyOrchestrator,
+      closedPacketViewReader: h.closedPacketViewReader,
+      now: () => NOW,
+    });
+    const legacySourceHashes = dossierSourceHashes.map((val, idx) =>
+      dossierSourceRefs[idx]!.ref_type === 'claim_candidate' ? sha256Text('legacy_pre_commit_hash') : val,
+    );
+    const legacySourceRefs = dossierSourceRefs.map((item) =>
+      item.ref_type === 'claim_candidate' ? ref('claim_candidate', claimId) : item,
+    );
+    const legacyRun = await legacyServiceWithoutClaimReader.runDossierReadinessAudit(PROJECT_ID, {
+      run_mode: 'product',
+      execution_mode: 'provider_llm',
+      model_profile_id: PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_PROFILE_ID,
+      target_ref: ref('implementation_dossier', dossierId),
+      input_snapshot_ref: ref('implementation_input_snapshot', 'snap_legacy_replay'),
+      input_snapshot_hash: sha256Text('snap_legacy_replay'),
+      source_refs: legacySourceRefs,
+      source_hashes: legacySourceHashes,
+    });
+    assert.equal(legacyRun.status, 'passed');
+    const callsBeforeReplay = dossierOrchestrator.calls;
+    const replayedLegacy = await dossierP1Service.runDossierReadinessAudit(PROJECT_ID, {
+      run_mode: 'product',
+      execution_mode: 'provider_llm',
+      model_profile_id: PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_PROFILE_ID,
+      target_ref: ref('implementation_dossier', dossierId),
+      input_snapshot_ref: ref('implementation_input_snapshot', 'snap_legacy_replay'),
+      input_snapshot_hash: sha256Text('snap_legacy_replay'),
+      source_refs: legacySourceRefs,
+      source_hashes: legacySourceHashes,
+      resume_from_run_id: legacyRun.run_id,
+    });
+    assert.equal(replayedLegacy.status, 'passed');
+    assert.equal(replayedLegacy.provider_call_count, legacyRun.provider_call_count);
+    assert.equal(
+      replayedLegacy.final_runtime_artifact?.runtime_artifact_id,
+      legacyRun.final_runtime_artifact?.runtime_artifact_id,
+    );
+    assert.equal(dossierOrchestrator.calls, callsBeforeReplay, 'Replaying admitted final must invoke zero new LLM calls');
+
+    // 5. Colon-containing ref_id / title_card_id cannot collide in canonicalP1Refs override hashing.
+    const colonReqA = buildStrongClaimRequest('claim_colon', 'tm_pass2_claim', 'ctp_pass2_claim', null, {
+      challenge_refs: [{ ref_type: 'run_evidence_unit', ref_id: 'a:b', version_id: 'c', title_card_id: 'd' }],
+    });
+    const colonReqB = buildStrongClaimRequest('claim_colon', 'tm_pass2_claim', 'ctp_pass2_claim', null, {
+      challenge_refs: [{ ref_type: 'run_evidence_unit', ref_id: 'a', version_id: 'b:c', title_card_id: 'd' }],
+    });
+    assert.notEqual(
+      hashClaimBoundaryP1OverridePayload(colonReqA, [view.packet]),
+      hashClaimBoundaryP1OverridePayload(colonReqB, [view.packet]),
+    );
   });
 });

@@ -586,16 +586,33 @@ export async function buildExperimentAndWritingProjection(
         attempt !== null && attempt.execution_mode === 'real_provider'
       ))
       .map((attempt) => attempt.attempt_id);
-    const queueObligationReceipts =
-      deps.efExecutionV2Repo.listRunAttempts && deps.efExecutionV2Repo.findRealProviderExecutionStart
-        && contributingRealAttemptIds.length > 0
-        ? await resolveVerifiedRunN7QueueReceipts(headRun.run_id, {
+    let queueObligationReceipts: NonNullable<
+      NonNullable<PaperWorkspaceExperimentProjection['latest_run']>['queue_obligation_receipts']
+    > = [];
+    let queueObligationReceiptsError: string | undefined;
+    if (
+      deps.efExecutionV2Repo.listRunAttempts
+      && deps.efExecutionV2Repo.findRealProviderExecutionStart
+      && contributingRealAttemptIds.length > 0
+    ) {
+      try {
+        queueObligationReceipts = await resolveVerifiedRunN7QueueReceipts(
+          headRun.run_id,
+          {
             listRunAttempts: deps.efExecutionV2Repo.listRunAttempts.bind(deps.efExecutionV2Repo),
             findRealProviderExecutionStart: deps.efExecutionV2Repo.findRealProviderExecutionStart.bind(
               deps.efExecutionV2Repo,
             ),
-          }, { contributingAttemptIds: contributingRealAttemptIds }).catch(() => [])
-        : [];
+          },
+          { contributingAttemptIds: contributingRealAttemptIds },
+        );
+      } catch (error) {
+        queueObligationReceiptsError =
+          error instanceof Error && error.message.trim().length > 0
+            ? error.message
+            : 'N7_RECEIPT_VERIFICATION_FAILED';
+      }
+    }
 
     latestRunProjection = {
       run_id: headRun.run_id,
@@ -604,6 +621,9 @@ export async function buildExperimentAndWritingProjection(
       cells,
       ...(queueObligationReceipts.length > 0
         ? { queue_obligation_receipts: queueObligationReceipts }
+        : {}),
+      ...(queueObligationReceiptsError
+        ? { queue_obligation_receipts_error: queueObligationReceiptsError }
         : {}),
     };
   }

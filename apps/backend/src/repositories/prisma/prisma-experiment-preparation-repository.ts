@@ -31,7 +31,7 @@ export function preparationConflict(reason: string): AppError {
 
 /** Shared by preview, acceptance and the admission transaction; no network or LLM operations. */
 export async function readPreparationContext(client: Client, projectId: string, cycleId: string,
-  intent: ExperimentPreparationIntent, options?: { requireN7Source: boolean }): Promise<PreparationContext & {
+  intent: ExperimentPreparationIntent, options?: { requireN7Source: boolean; allowPendingN7Action?: boolean }): Promise<PreparationContext & {
     n7Source?: ReturnType<typeof resolvePreparationN7Source>;
   }> {
   const [project, cycle, closed] = await Promise.all([
@@ -120,7 +120,9 @@ export async function readPreparationContext(client: Client, projectId: string, 
       client.topicSelectionInputSnapshot.findUnique({ where: { id: checkpoint.inputSnapshotId }, select: { payload: true } }),
     ]) : [null, null];
     n7Source = resolvePreparationN7Source(intake, promotion, checkpoint, decision, frozen);
-    assertN7ReviewActionAvailable(n7Source);
+    if (!options?.allowPendingN7Action) {
+      assertN7ReviewActionAvailable(n7Source);
+    }
   }
   const source_hash = hashExperimentPreparation({ project: projectId, cycle: cycleId,
     ...(n7Source ? { n7_source: n7Source } : {}),
@@ -152,7 +154,11 @@ function preparationCommandHash(preview: ExperimentPreparationPreview, key: stri
   return hashExperimentPreparation({ preview_hash: preview.preview_hash, key, confirmation_record_id: confirmationId });
 }
 
-export async function assertPreparationAcceptedSource(client: Client, receipt: ExperimentPreparationReceipt, options?: { requireN7Source: boolean }) {
+export async function assertPreparationAcceptedSource(
+  client: Client,
+  receipt: ExperimentPreparationReceipt,
+  options?: { requireN7Source: boolean; allowPendingN7Action?: boolean },
+) {
     const context = await readPreparationContext(client, receipt.implementation_project_id, receipt.validation_cycle_id, receipt.preview.intent, options);
     const row = await client.paperImplementationHumanConfirmationRecord.findUnique({ where: { id: receipt.confirmation_record_id } });
     const consumedBy = row?.consumedByRef;
@@ -169,13 +175,24 @@ export class PrismaExperimentPreparationRepository implements ExperimentPreparat
     return this.prisma.$transaction((tx) => readPreparationContext(tx, project, cycle, intent),
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
-  async assertAcceptedSource(receipt: ExperimentPreparationReceipt, options?: { requireN7Source: boolean }) {
+  async assertAcceptedSource(
+    receipt: ExperimentPreparationReceipt,
+    options?: { requireN7Source: boolean; allowPendingN7Action?: boolean },
+  ) {
     await this.prisma.$transaction((tx) => assertPreparationAcceptedSource(tx, receipt, options),
       { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
   }
-  readAcceptedN7Source(receipt: ExperimentPreparationReceipt) {
-    return this.prisma.$transaction((tx) => assertPreparationAcceptedSource(tx, receipt, { requireN7Source: true }),
-      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead });
+  readAcceptedN7Source(
+    receipt: ExperimentPreparationReceipt,
+    options?: { allowPendingN7Action?: boolean },
+  ) {
+    return this.prisma.$transaction(
+      (tx) => assertPreparationAcceptedSource(tx, receipt, {
+        requireN7Source: true,
+        allowPendingN7Action: options?.allowPendingN7Action,
+      }),
+      { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+    );
   }
   async find(id: string) {
     const row = await this.prisma.paperImplementationExperimentPreparationReceipt.findUnique({ where: { id } });

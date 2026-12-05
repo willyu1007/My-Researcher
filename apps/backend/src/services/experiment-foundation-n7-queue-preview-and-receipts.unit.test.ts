@@ -913,4 +913,200 @@ describe('T-159 Phase 2B: previewNativeQueueReview, Pack B scope drift guidance,
     const packetStub: Partial<PaperImplementationWritingEntryPacket> = { writing_entry_packet_id: 'wep_1' };
     assert.equal(packetStub.writing_entry_packet_id, 'wep_1');
   });
+
+  it('Pass-2 Astra hardening: separates inspectStartSource for pairing_pending preview and surfaces queue_obligation_receipts_error instead of silent [] on invalid receipts', async () => {
+    // 1. When production canStartSource rejects a pairing_pending source (returning false) while inspectStartSource
+    // returns the verified pairing_pending source, previewNativeQueueReview MUST return 200 mapping_required
+    // while inspectStart remains blocked via canStartSource!
+    const pendingFixture = n7QuestionReviewV2Fixture('pairing_pending');
+    const pendingSource: N7QueueNativeSource = {
+      schema_version: 'n7_native_deferred_source@v2',
+      contract: {
+        ref_id: pendingFixture.ref.ref_id,
+        version_id: pendingFixture.ref.version_id,
+      },
+      confirmed_snapshot_hash: pendingFixture.checkpoint.targetSnapshotHash,
+      promotion_snapshot_hash: `sha256:${'b'.repeat(64)}`,
+      answerability_plan_id: pendingFixture.plan.topic_question_answerability_plan_id,
+      deferred: {
+        open_dependencies: pendingFixture.plan.open_dependencies,
+        known_gaps: pendingFixture.plan.known_gaps,
+        dependency_risks: pendingFixture.plan.dependency_risks,
+        early_check_obligations: [],
+      },
+      question_review: pendingFixture.binding,
+      preparation_id: 'prep_pending_separated',
+      preparation_source_hash: `sha256:${'d'.repeat(64)}`,
+    };
+    const hf = createHfJobsExecutionFixture();
+    const authRepo = new InMemoryExperimentFoundationExecutionAuthorizationV2Repository();
+    const executionRepo = new InMemoryExperimentFoundationExecutionV2Repository({
+      authorizationRepository: authRepo,
+      realProviderPrerequisites: [hf.prerequisite],
+    });
+    const confirmations = new InMemoryPaperImplementationHumanConfirmationRepository();
+    await issueHfJobsTestAuthorization(authRepo, hf.prerequisite.implementation_project_id, NOW);
+
+    const separatedService = new ExperimentFoundationRealProviderIntakeV2Service({
+      repository: executionRepo,
+      authorizationRepository: authRepo,
+      cycleClosureLookup: { isCycleClosed: async () => false },
+      executionBundleResolver: { resolveActiveReadyExact: async () => ({ revision: hf.bundle }) },
+      profileResolver: async () => hf.profile,
+      priceSource: async () => 100,
+      canStartSource: async () => false,
+      inspectStartSource: async () => pendingSource,
+      n7QueueReview: { confirmations },
+      intakeEnabled: () => true,
+      controlEnabled: () => true,
+      now: () => NOW,
+    });
+
+    const preview = await separatedService.previewNativeQueueReview(hf.prerequisite.run.run_id, {
+      business_idempotency_key: 'preview-pairing-pending-separated',
+    });
+    assert.equal(preview.status, 'mapping_required');
+    assert.equal(preview.reviewed_hash, null);
+    assert.equal(preview.confirmation_request_template, null);
+    assert.equal(preview.unresolved_item_ids.length, preview.catalogue.items.length);
+
+    const startInspection = await separatedService.inspectStart(hf.prerequisite.run.run_id);
+    assert.equal(startInspection.available, false);
+    assert.equal(startInspection.reason_code, 'EXECUTION_SCOPE_DRIFT');
+
+    // 2. When a verified run's N7 queue receipt snapshot is corrupted, buildExperimentAndWritingProjection
+    // MUST expose queue_obligation_receipts_error instead of silently swallowing the error into []!
+    const validSource = n7ActionReviewSourceFixture(
+      baseQueueNativeSource({
+        open_dependencies: ['Pin model revision.'],
+        known_gaps: [],
+        dependency_risks: [],
+        early_check_obligations: [],
+      }),
+      { open_dependencies: { category: 'D1', action: 'queue_execution' } },
+    );
+    const validCtx = buildIntakeFixture(validSource);
+    await issueHfJobsTestAuthorization(validCtx.authRepo, validCtx.hf.prerequisite.implementation_project_id, NOW);
+    const runId = validCtx.hf.prerequisite.run.run_id;
+    const ready = await validCtx.service.previewNativeQueueReview(runId, {
+      business_idempotency_key: 'launch-corrupted-receipt-test',
+    });
+    assert.equal(ready.status, 'ready_for_confirmation');
+    await validCtx.confirmations.createHumanConfirmationRecord({
+      confirmation_record_id: 'hc_corrupt_receipt_1',
+      implementation_project_id: validCtx.hf.prerequisite.implementation_project_id,
+      confirmation_scope: 'work_order_admission',
+      target_refs: ready.target_refs,
+      reviewed_sources: ready.reviewed_sources!,
+      gate_result_refs: [],
+      rationale: 'Approved queue review for projection corruption test.',
+      confirmed_by_actor_type: 'human',
+      confirmed_by_actor_id: 'researcher_1',
+      status: 'active',
+      created_at: NOW,
+    });
+    const launched = await validCtx.service.startForApi(runId, {
+      business_idempotency_key: 'launch-corrupted-receipt-test',
+      n7_deferred_review: {
+        confirmation_record_id: 'hc_corrupt_receipt_1',
+        mapping: ready.suggested_mapping!,
+      },
+    });
+
+    const corruptedProjection = await buildExperimentAndWritingProjection(
+      {
+        efAuthRepo: validCtx.authRepo,
+        efExecutionV2Repo: {
+          listRunAttempts: (id) => validCtx.executionRepo.listRunAttempts(id),
+          findRealProviderExecutionStart: async () => {
+            throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Tampered N7 queue receipt snapshot.', {
+              reason_code: 'N7_RECEIPT_SNAPSHOT_INVALID',
+            });
+          },
+          resolveRealProviderRunPrerequisite: (id) => validCtx.executionRepo.resolveRealProviderRunPrerequisite(id),
+          readRunProjectionFacts: (id) => validCtx.executionRepo.readRunProjectionFacts(id),
+          listAttemptCommands: (id) => validCtx.executionRepo.listAttemptCommands(id),
+          listAttemptCollections: (id) => validCtx.executionRepo.listAttemptCollections(id),
+          listAttemptProvisionalOutputs: (id) => validCtx.executionRepo.listAttemptProvisionalOutputs(id),
+        },
+        piExperimentLineageV2Repo: {
+          listProjectValidationCycles: async () => ({
+            implementation_project_id: validCtx.hf.prerequisite.implementation_project_id,
+            cycles: [
+              {
+                validation_cycle_id: validCtx.hf.prerequisite.validation_cycle_id,
+                lifecycle_status: 'running',
+                target_ref_type: 'experiment_design',
+                target_ref_id: 'ed_1',
+                target_version_id: 'v1',
+                created_at: NOW,
+                closure: { closed: false, kind: null, disposition: null, closed_at: null },
+                branch_count: 1,
+                admitted_branch_count: 1,
+                total_run_count: 1,
+                active_real_attempt_count: launched.execution_attempts.length,
+              },
+            ],
+          }),
+          findValidationCycleExperimentLineage: async () => ({
+            implementation_project_id: validCtx.hf.prerequisite.implementation_project_id,
+            validation_cycle_id: validCtx.hf.prerequisite.validation_cycle_id,
+            lifecycle_status: 'running',
+            target_ref_type: 'experiment_design',
+            target_ref_id: 'ed_1',
+            target_version_id: 'v1',
+            created_at: NOW,
+            closure: { closed: false, kind: null, disposition: null, closed_at: null },
+            branches: [
+              {
+                branch_id: validCtx.hf.prerequisite.external_pi_branch_id,
+                branch_key: 'main',
+                parent_branch_key: null,
+                current_admitted_revision_id: validCtx.hf.prerequisite.run.external_pi_work_order_revision_id,
+                current_admitted_revision_hash: validCtx.hf.prerequisite.run.external_pi_work_order_revision_hash,
+                current_admitted_revision_sequence: validCtx.hf.prerequisite.run.external_pi_branch_revision_sequence,
+                head_revision_id: validCtx.hf.prerequisite.run.external_pi_work_order_revision_id,
+                head_revision_sequence: validCtx.hf.prerequisite.run.external_pi_branch_revision_sequence,
+                head_run_id: runId,
+                head_run_manifest_hash: validCtx.hf.prerequisite.run.run_manifest_hash,
+                head_run: {
+                  run_id: runId,
+                  run_manifest_hash: validCtx.hf.prerequisite.run.run_manifest_hash,
+                  head_acknowledged: true,
+                  external_pi_branch_id: validCtx.hf.prerequisite.external_pi_branch_id,
+                  external_pi_work_order_revision_id: validCtx.hf.prerequisite.run.external_pi_work_order_revision_id,
+                  external_pi_work_order_revision_hash: validCtx.hf.prerequisite.run.external_pi_work_order_revision_hash,
+                  external_pi_revision_sequence: validCtx.hf.prerequisite.run.external_pi_branch_revision_sequence,
+                  cells: validCtx.hf.prerequisite.cells.map((cell) => ({
+                    ordinal: cell.run_cell.ordinal,
+                    run_cell_id: cell.run_cell.run_cell_id,
+                    cell_key: cell.run_cell.cell_key,
+                    training_task_spec_id: cell.task_spec.training_task_spec_id,
+                    training_task_spec_hash: cell.task_spec.task_spec_hash,
+                  })),
+                  attempts: launched.execution_attempts.map((attempt) => ({
+                    execution_attempt_id: attempt.execution_attempt_id,
+                    run_cell_id: attempt.run_cell_id,
+                    attempt_sequence: attempt.attempt_sequence,
+                    execution_mode: attempt.execution_mode,
+                    lifecycle_state: attempt.lifecycle_state,
+                    terminal_reason_code: attempt.terminal_reason_code,
+                    updated_at: attempt.updated_at,
+                    collection: null,
+                  })),
+                },
+              },
+            ],
+          }),
+        },
+      },
+      validCtx.hf.prerequisite.implementation_project_id,
+      [],
+    );
+    assert.equal(corruptedProjection.experiment?.latest_run?.queue_obligation_receipts, undefined);
+    assert.match(
+      corruptedProjection.experiment?.latest_run?.queue_obligation_receipts_error ?? '',
+      /Tampered N7 queue receipt snapshot/,
+    );
+  });
 });

@@ -36,7 +36,7 @@ export interface PaperImplementationScientificContinuationOwnerStateReaderOption
   experimentSpineRepository: Pick<
     PaperImplementationExperimentSpineV2Repository,
     'findRevisionBundle'
-  > & Partial<Pick<PaperImplementationExperimentSpineV2Repository, 'findBranchById'>>;
+  > & Partial<Pick<PaperImplementationExperimentSpineV2Repository, 'findBranchById' | 'findBranch'>>;
   scientificValidationRepository: Pick<
     ExperimentFoundationScientificValidationV2Repository,
     'loadSourceBoundRunResults' | 'loadValidationByRunId'
@@ -103,9 +103,14 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
   async assertBranchNotRetired(
     implementationProjectId: string,
     validationCycleId: string,
-    branchId: string,
+    target: string | { branchId?: string | null; branchKey?: string | null },
   ): Promise<void> {
-    if (this.options.experimentSpineRepository.findBranchById) {
+    const branchId = typeof target === 'string' ? target : target.branchId ?? null;
+    const branchKey = typeof target === 'string' ? null : target.branchKey ?? null;
+    if (!branchId && !branchKey) {
+      return;
+    }
+    if (branchId && this.options.experimentSpineRepository.findBranchById) {
       const branch = await this.options.experimentSpineRepository.findBranchById(branchId);
       if (
         branch
@@ -119,12 +124,28 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
       }
       return;
     }
+    if (!branchId && branchKey && this.options.experimentSpineRepository.findBranch) {
+      const branch = await this.options.experimentSpineRepository.findBranch(
+        implementationProjectId,
+        validationCycleId,
+        branchKey,
+      );
+      if (branch?.retired_at) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Selected branch is retired.', {
+          reason_code: 'BRANCH_RETIRED',
+        });
+      }
+      return;
+    }
     const lineage = await this.options.experimentLineageRepository.findProjectSemanticLineageSnapshot(
       implementationProjectId,
     );
-    const branch = lineage?.cycle_lineages
+    const cycleBranches = lineage?.cycle_lineages
       .find((cycle) => cycle.validation_cycle_id === validationCycleId)
-      ?.branches.find((candidate) => candidate.branch_id === branchId);
+      ?.branches;
+    const branch = branchId
+      ? cycleBranches?.find((candidate) => candidate.branch_id === branchId)
+      : cycleBranches?.find((candidate) => candidate.branch_key === branchKey);
     if (branch?.retired_at) {
       throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Selected branch is retired.', {
         reason_code: 'BRANCH_RETIRED',

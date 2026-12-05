@@ -868,8 +868,21 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     ?? createPaperImplementationMotiveRepository(storeConfig.paperImplementationStrategy);
   const paperImplementationTraceRepository = options.paperImplementationTraceRepository
     ?? createPaperImplementationTraceRepository(storeConfig.paperImplementationStrategy);
-  const paperImplementationValidationRepository = options.paperImplementationValidationRepository
-    ?? createPaperImplementationValidationRepository(storeConfig.paperImplementationStrategy);
+  const paperImplementationValidationRepository: PaperImplementationValidationRepository =
+    options.paperImplementationValidationRepository
+    ?? createPaperImplementationValidationRepository(
+      storeConfig.paperImplementationStrategy,
+      {
+        hasActiveRealAttemptsForCycleSync: (implementationProjectId, validationCycleId): boolean => (
+          experimentFoundationExecutionV2Repository instanceof InMemoryExperimentFoundationExecutionV2Repository
+            ? experimentFoundationExecutionV2Repository.hasActiveRealAttemptsForCycleSync(
+              implementationProjectId,
+              validationCycleId,
+            )
+            : false
+        ),
+      },
+    );
   const paperImplementationExperimentSpineV2Repository: PaperImplementationExperimentSpineV2Repository =
     options.paperImplementationExperimentSpineV2Repository
     ?? createPaperImplementationExperimentSpineV2Repository(
@@ -881,6 +894,11 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
           )),
         ),
         hasActiveRealAttemptsForBranch: (branchId): boolean => (
+          experimentFoundationExecutionV2Repository instanceof InMemoryExperimentFoundationExecutionV2Repository
+            ? experimentFoundationExecutionV2Repository.hasActiveRealAttemptsForBranchSync(branchId)
+            : false
+        ),
+        hasActiveRealAttemptsForBranchSync: (branchId): boolean => (
           experimentFoundationExecutionV2Repository instanceof InMemoryExperimentFoundationExecutionV2Repository
             ? experimentFoundationExecutionV2Repository.hasActiveRealAttemptsForBranchSync(branchId)
             : false
@@ -1127,7 +1145,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       select: { id: true },
     }),
   );
-  const canStartPreparationSource: NonNullable<ConstructorParameters<typeof ExperimentFoundationRealProviderIntakeV2Service>[0]['canStartSource']> = async (input) => {
+  const resolvePreparationSource = async (
+    input: Parameters<NonNullable<ConstructorParameters<typeof ExperimentFoundationRealProviderIntakeV2Service>[0]['canStartSource']>>[0],
+    sourceOptions?: { allowPendingN7Action?: boolean },
+  ) => {
     const bundle = await paperImplementationExperimentSpineV2Repository.findRevisionBundle(input.branch_id, input.work_order_revision_id);
     const snapshot = bundle?.revision.work_order_revision;
     const binding = snapshot?.work_order_schema_version === 'v2' ? snapshot.preparation_binding : undefined;
@@ -1145,8 +1166,13 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       { branchId: input.branch_id, revisionId: input.work_order_revision_id, binding },
       (id) => preparation.get(input.implementation_project_id, input.validation_cycle_id, id),
       async (receipt) => {
-        await preparation.assertExecutionSource(receipt, { requireN7Source: true });
-        return experimentPreparationRepository?.readAcceptedN7Source(receipt);
+        await preparation.assertExecutionSource(receipt, {
+          requireN7Source: true,
+          allowPendingN7Action: sourceOptions?.allowPendingN7Action,
+        });
+        return experimentPreparationRepository?.readAcceptedN7Source(receipt, {
+          allowPendingN7Action: sourceOptions?.allowPendingN7Action,
+        });
       },
       async (branchKey) => {
         const branch = await paperImplementationExperimentSpineV2Repository
@@ -1155,6 +1181,10 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       },
     );
   };
+  const canStartPreparationSource: NonNullable<ConstructorParameters<typeof ExperimentFoundationRealProviderIntakeV2Service>[0]['canStartSource']> =
+    (input) => resolvePreparationSource(input);
+  const inspectPreparationSource: NonNullable<ConstructorParameters<typeof ExperimentFoundationRealProviderIntakeV2Service>[0]['inspectStartSource']> =
+    (input) => resolvePreparationSource(input, { allowPendingN7Action: true });
   const experimentFoundationRealProviderIntakeV2Service =
     new ExperimentFoundationRealProviderIntakeV2Service({
       repository: experimentFoundationExecutionV2Repository,
@@ -1162,6 +1192,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
         (await paperImplementationExperimentSpineV2Repository.findBranchById(branchId))?.retired_at,
       ),
       canStartSource: canStartPreparationSource,
+      inspectStartSource: inspectPreparationSource,
       n7QueueReview: { confirmations: paperImplementationHumanConfirmationRepository,
         readManagedReceipt: async (ref) => {
           const journal = process.env.N7_MANAGED_ACCESS_JOURNAL;
@@ -4471,13 +4502,19 @@ function createPaperImplementationMotiveRepository(
 
 function createPaperImplementationValidationRepository(
   strategy: RepositoryStrategy,
+  inMemoryOptions?: {
+    hasActiveRealAttemptsForCycleSync?: (
+      implementationProjectId: string,
+      validationCycleId: string,
+    ) => boolean;
+  },
 ): PaperImplementationValidationRepository {
   if (strategy === 'prisma') {
     const prisma = getPrismaClient();
     return new PrismaPaperImplementationValidationRepository(prisma);
   }
 
-  return new InMemoryPaperImplementationValidationRepository();
+  return new InMemoryPaperImplementationValidationRepository(inMemoryOptions);
 }
 
 function createPaperImplementationExperimentSpineV2Repository(
@@ -4485,6 +4522,7 @@ function createPaperImplementationExperimentSpineV2Repository(
   inMemoryOptions?: {
     isCycleClosed?: (validationCycleId: string) => boolean | Promise<boolean>;
     hasActiveRealAttemptsForBranch?: (branchId: string) => boolean | Promise<boolean>;
+    hasActiveRealAttemptsForBranchSync?: (branchId: string) => boolean;
   },
 ): PaperImplementationExperimentSpineV2Repository {
   if (strategy === 'prisma') {

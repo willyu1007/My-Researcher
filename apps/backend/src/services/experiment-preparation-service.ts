@@ -132,7 +132,10 @@ export class ExperimentPreparationService {
       return { preparation: await this.get(project, cycle, id), blocker };
     }
   }
-  async assertExecutionSource(receipt: ExperimentPreparationReceipt, options?: { requireN7Source: boolean }) {
+  async assertExecutionSource(
+    receipt: ExperimentPreparationReceipt,
+    options?: { requireN7Source: boolean; allowPendingN7Action?: boolean },
+  ) {
     this.assertEnabled();
     await this.options.repository.assertAcceptedSource(receipt, options);
     if (preparationTemplateHash(receipt.preview.intent.template_id) !== receipt.preview.template_hash

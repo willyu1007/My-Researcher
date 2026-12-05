@@ -26,6 +26,7 @@ import {
 import {
   createClaimCandidateRequestSchema,
   createImplementationDossierRequestSchema,
+  type ClaimCandidate,
   type CreateClaimCandidateRequest,
   type CreateImplementationDossierRequest,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-result-claim-dossier-contracts';
@@ -194,6 +195,7 @@ interface RuntimeBase {
   // S4-C record-only shadow tier (zero execution-path effect).
   shadowTier: PaperImplementationDebateComplexityTier;
   dossierClosedAuthority?: PaperImplementationDossierClosedCycleAuthority;
+  dossierResolvedClaims?: ClaimCandidate[];
 }
 
 interface BuildArtifactInput {
@@ -416,11 +418,6 @@ export class PaperImplementationP1RuntimeReviewService {
     const dossierClosedAuthority = profile.workflowType === 'dossier_readiness_prep'
       ? await this.resolveDossierClosedCycleAuthority(implementationProjectId, request)
       : undefined;
-    if (profile.workflowType === 'dossier_readiness_prep') {
-      await this.assertDossierClaimSourceHashes(implementationProjectId, request);
-    } else {
-      await this.assertClosedPacketSourceHashes(implementationProjectId, request);
-    }
     const runtimeBase = this.runtimeBase(
       implementationProjectId,
       request,
@@ -467,6 +464,19 @@ export class PaperImplementationP1RuntimeReviewService {
         runtimeBase.modelOptionId = loaded.recordedModelOptionId;
       }
       resume = { reused: loaded.reused, nextCallIndex: loaded.nextCallIndex };
+    }
+
+    // Apply authoritative source hash/content checks strictly AFTER exact zero-execution
+    // replay handling and BEFORE any fresh role/provider invocation.
+    await this.assertClosedPacketSourceHashes(implementationProjectId, request);
+    if (profile.workflowType === 'dossier_readiness_prep') {
+      const resolvedClaims = await this.resolveDossierClaimsAndAssertHashes(
+        implementationProjectId,
+        request,
+      );
+      if (resolvedClaims.length > 0) {
+        runtimeBase.dossierResolvedClaims = resolvedClaims;
+      }
     }
 
     if (preflightBlockerCodes.length > 0) {
@@ -1270,7 +1280,7 @@ export class PaperImplementationP1RuntimeReviewService {
     const inconclusiveRunRefs: TopicSelectionFunctionalRef[] = [];
     const staleRefs: TopicSelectionFunctionalRef[] = [];
 
-    for (const { ref: packetRef, index } of packetEntries) {
+    for (const { ref: packetRef } of packetEntries) {
       const view = await this.closedPacketViewReader.findClosedInterpretationPacketView(
         implementationProjectId,
         packetRef.ref_id,
@@ -1282,22 +1292,15 @@ export class PaperImplementationP1RuntimeReviewService {
       const refVersionNormalized = packetRef.version_id
         ? packetRef.version_id.trim().replace(/^sha256:/, '')
         : null;
-      const sourceHashNormalized = request.source_hashes[index]
-        ? request.source_hashes[index]!.trim().replace(/^sha256:/, '')
-        : null;
-      if (
-        (refVersionNormalized !== null && refVersionNormalized !== actualNormalized)
-        || (sourceHashNormalized !== null && sourceHashNormalized !== actualNormalized)
-      ) {
+      if (refVersionNormalized !== null && refVersionNormalized !== actualNormalized) {
         throw new AppError(
           409,
           'GATE_CONSTRAINT_FAILED',
-          'Dossier readiness audit ResultInterpretationPacket source ref/hash does not match the closed packet authority.',
+          'Dossier readiness audit ResultInterpretationPacket source ref hash does not match the closed packet authority.',
           {
             reason_code: 'CLOSED_INTERPRETATION_PACKET_HASH_MISMATCH',
             result_interpretation_packet_id: packetRef.ref_id,
-            expected_packet_content_hash: packetRef.version_id ?? request.source_hashes[index] ?? null,
-            observed_source_hash: request.source_hashes[index] ?? null,
+            expected_packet_content_hash: packetRef.version_id ?? null,
             actual_packet_content_hash: view.packet.packet_content_hash,
           },
         );
@@ -1391,13 +1394,15 @@ export class PaperImplementationP1RuntimeReviewService {
     }
   }
 
-  private async assertDossierClaimSourceHashes(
+  private async resolveDossierClaimsAndAssertHashes(
     implementationProjectId: string,
     request: RunPaperImplementationP1RuntimeReviewRequest,
-  ): Promise<void> {
+  ): Promise<ClaimCandidate[]> {
     if (!this.claimCandidateReader) {
-      return;
+      return [];
     }
+    const resolvedClaims: ClaimCandidate[] = [];
+    const seenClaimIds = new Set<string>();
     for (let index = 0; index < request.source_refs.length; index += 1) {
       const ref = request.source_refs[index]!;
       if (normalizedPaperImplementationRefType(ref.ref_type) !== 'claimcandidate') {
@@ -1408,6 +1413,17 @@ export class PaperImplementationP1RuntimeReviewService {
         ref.ref_id,
       );
       if (!claim) {
+        if (request.run_mode === 'product') {
+          throw new AppError(
+            409,
+            'GATE_CONSTRAINT_FAILED',
+            `Dossier readiness audit ClaimCandidate ${ref.ref_id} does not exist in project ${implementationProjectId}.`,
+            {
+              reason_code: 'CLAIM_CANDIDATE_NOT_FOUND',
+              claim_candidate_id: ref.ref_id,
+            },
+          );
+        }
         continue;
       }
       const expectedClaimHash = hashPersistedClaimCandidateForP1Binding(claim);
@@ -1433,7 +1449,12 @@ export class PaperImplementationP1RuntimeReviewService {
           },
         );
       }
+      if (!seenClaimIds.has(claim.claim_candidate_id)) {
+        seenClaimIds.add(claim.claim_candidate_id);
+        resolvedClaims.push(claim);
+      }
     }
+    return resolvedClaims;
   }
 
   private runtimeBase(
@@ -1500,6 +1521,40 @@ export class PaperImplementationP1RuntimeReviewService {
       runtimeBase.profile.promptTemplateId,
       runtimeBase.profile.promptTemplateVersion,
     ).system;
+    const resolvedClaimIds = new Set(
+      (runtimeBase.dossierResolvedClaims ?? []).map((claim) => claim.claim_candidate_id),
+    );
+    const nonClaimPackets = (request.source_context_packets ?? []).filter((packet) => !(
+      normalizedPaperImplementationRefType(packet.source_ref.ref_type) === 'claimcandidate'
+      && resolvedClaimIds.has(packet.source_ref.ref_id)
+    ));
+    const authoritativeClaimPackets = (runtimeBase.dossierResolvedClaims ?? []).map((claim) => ({
+      source_ref: {
+        ref_type: 'claim_candidate',
+        ref_id: claim.claim_candidate_id,
+        title_card_id: runtimeBase.titleCardId,
+        version_id: hashPersistedClaimCandidateForP1Binding(claim),
+      },
+      source_hash: hashPersistedClaimCandidateForP1Binding(claim),
+      evidence_kind: 'claim_candidate',
+      content_summary: `[${claim.claim_strength}/${claim.claim_type}] ${claim.claim_statement}`,
+      key_facts: [
+        `claim_status=${claim.claim_status}`,
+        `boundary_gate_status=${claim.boundary_gate_status}`,
+        `population_scope=${claim.scope.population_scope}`,
+        `method_scope=${claim.scope.method_scope}`,
+        `dataset_scope=${claim.scope.dataset_scope}`,
+        `metric_scope=${claim.scope.metric_scope}`,
+        `evidence_use=${claim.boundary.evidence_use ?? 'exploratory'}`,
+        `scope_change=${claim.boundary.scope_change ?? 'unchanged'}`,
+        `boundary_rationale=${claim.boundary.rationale}`,
+        ...claim.boundary.forbidden_overclaims.map((item) => `forbidden_overclaim=${item}`),
+      ],
+    }));
+    const effectiveSourceContextPackets = [
+      ...nonClaimPackets,
+      ...authoritativeClaimPackets,
+    ];
     return [
       {
         role: 'system',
@@ -1517,8 +1572,12 @@ export class PaperImplementationP1RuntimeReviewService {
           input_snapshot_hash: request.input_snapshot_hash,
           source_refs: request.source_refs,
           source_hashes: request.source_hashes,
-          // T-124 G4.5 Fix 1: the actual source bodies (hash-fenced to source_refs).
-          source_context_packets: request.source_context_packets ?? [],
+          // T-124 G4.5 Fix 1 + T-159 Phase 2: persisted claim_candidate packets are built
+          // server-side from resolved rows so the reviewer always sees the authoritative text/scope/strength.
+          source_context_packets: effectiveSourceContextPackets,
+          ...(runtimeBase.dossierResolvedClaims?.length
+            ? { authoritative_claim_candidates: runtimeBase.dossierResolvedClaims }
+            : {}),
           source_hash_bundle_hash: runtimeBase.sourceHashBundleHash,
           prior_role_artifact_refs: priorArtifacts.map((item) => item.admission.admitted_artifact_ref),
           prior_role_artifact_hashes: priorArtifacts.map((item) => item.admission.admitted_artifact_hash),

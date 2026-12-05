@@ -233,7 +233,7 @@ function canonicalP1Refs(refs: readonly TopicSelectionFunctionalRef[] | undefine
       title_card_id: ref.title_card_id ?? null,
       version_id: ref.version_id ?? null,
     };
-    const key = `${normalized.ref_type}:${normalized.ref_id}:${normalized.title_card_id ?? ''}:${normalized.version_id ?? ''}`;
+    const key = stableStringify(normalized);
     if (!byKey.has(key)) {
       byKey.set(key, normalized);
     }
@@ -356,44 +356,11 @@ export function canonicalDossierRequestForP1Binding(
   };
 }
 
-/** Canonical bare 64-hex content digest of a persisted ClaimCandidate used to bind P1 dossier audits and overrides to exact claim wording, scope, strength, and boundary. */
+/** Canonical bare 64-hex content digest of an immutable persisted ClaimCandidate, matching `PaperImplementationRuntimeDomainGateService.materializeClaimCandidate().domain_artifact_hash` so HTTP clients can reuse the materialized hash directly in dossier audits. */
 export function hashPersistedClaimCandidateForP1Binding(
   claim: ClaimCandidate,
 ): string {
-  return sha256Text(stableStringify({
-    schema_version: 'p1_claim_candidate_content@v1',
-    claim_candidate_id: claim.claim_candidate_id,
-    implementation_project_id: claim.implementation_project_id,
-    claim_type: claim.claim_type,
-    claim_statement: claim.claim_statement.trim(),
-    claim_strength: claim.claim_strength,
-    claim_status: claim.claim_status,
-    boundary_gate_status: claim.boundary_gate_status,
-    result_interpretation_packet_refs: canonicalP1Refs(claim.result_interpretation_packet_refs),
-    support_refs: canonicalP1Refs(claim.support_refs),
-    challenge_refs: canonicalP1Refs(claim.challenge_refs),
-    scope: {
-      population_scope: claim.scope.population_scope.trim(),
-      method_scope: claim.scope.method_scope.trim(),
-      dataset_scope: claim.scope.dataset_scope.trim(),
-      metric_scope: claim.scope.metric_scope.trim(),
-      negative_scope_notes: canonicalStringList(claim.scope.negative_scope_notes),
-      excluded_scope_notes: canonicalStringList(claim.scope.excluded_scope_notes),
-    },
-    boundary: {
-      evidence_use: claim.boundary.evidence_use ?? 'exploratory',
-      scope_change: claim.boundary.scope_change ?? null,
-      scope_extension_evidence_refs: canonicalP1Refs(claim.boundary.scope_extension_evidence_refs),
-      n7_deferred_mapping: claim.boundary.n7_deferred_mapping ?? null,
-      boundary_gate_result_id: claim.boundary.boundary_gate_result_id ?? null,
-      rationale: claim.boundary.rationale.trim(),
-      forbidden_overclaims: canonicalStringList(claim.boundary.forbidden_overclaims),
-      hidden_counter_evidence_refs: canonicalP1Refs(claim.boundary.hidden_counter_evidence_refs),
-      required_followup_refs: canonicalP1Refs(claim.boundary.required_followup_refs),
-    },
-    trace_manifest_id: claim.trace_manifest_id,
-    claim_trace_packet_id: claim.claim_trace_packet_id ?? null,
-  }));
+  return sha256Text(stableStringify(claim));
 }
 
 /** Deterministic payload hash a Human signs in `reviewed_sources` (`p1_runtime_review_override`) to waive P1 audit on a consequential ready dossier. */

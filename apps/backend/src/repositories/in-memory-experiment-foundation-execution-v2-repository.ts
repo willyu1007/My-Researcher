@@ -550,7 +550,7 @@ implements ExperimentFoundationExecutionV2Repository {
 
   /** Synchronous read for in-memory cross-repository commit-time retirement fences. */
   hasActiveRealAttemptsForBranchSync(branchId: string): boolean {
-    const activeStates = new Set(['prepared', 'submitted', 'running']);
+    const activeStates = new Set<string>(EXPERIMENT_FOUNDATION_ACTIVE_REAL_ATTEMPT_STATES_V2);
     for (const attempt of this.state.attempts.values()) {
       if (
         attempt.external_pi_branch_id === branchId
@@ -561,7 +561,38 @@ implements ExperimentFoundationExecutionV2Repository {
         return true;
       }
     }
-    return false;
+    return this.activeRealAttemptRefs.some(
+      (attempt) =>
+        attempt.external_pi_branch_id === branchId
+        && attempt.execution_mode === 'real_provider'
+        && activeStates.has(attempt.lifecycle_state),
+    );
+  }
+
+  /** Synchronous read for in-memory cross-repository commit-time supersession fences. */
+  hasActiveRealAttemptsForCycleSync(
+    implementationProjectId: string,
+    validationCycleId: string,
+  ): boolean {
+    const activeStates = new Set<string>(EXPERIMENT_FOUNDATION_ACTIVE_REAL_ATTEMPT_STATES_V2);
+    for (const attempt of this.state.attempts.values()) {
+      if (
+        attempt.implementation_project_id === implementationProjectId
+        && attempt.validation_cycle_id === validationCycleId
+        && attempt.execution_mode === 'real_provider'
+        && attempt.provenance === 'real_provider'
+        && activeStates.has(attempt.lifecycle_state)
+      ) {
+        return true;
+      }
+    }
+    return this.activeRealAttemptRefs.some(
+      (attempt) =>
+        attempt.implementation_project_id === implementationProjectId
+        && attempt.validation_cycle_id === validationCycleId
+        && attempt.execution_mode === 'real_provider'
+        && activeStates.has(attempt.lifecycle_state),
+    );
   }
 
   async findAttempt(attemptId: string) {

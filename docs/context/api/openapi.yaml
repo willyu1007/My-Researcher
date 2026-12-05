@@ -945,7 +945,7 @@ paths:
               required: [reason]
               properties:
                 reason: { type: string, minLength: 1, maxLength: 2000 }
-                expected_branch_state_version: { type: integer, minimum: 0 }
+                expected_branch_state_version: { type: integer, minimum: 0, maximum: 2147483647 }
                 actor_type: { type: string, enum: [human, system, agent] }
                 actor_id: { anyOf: [{ type: string, minLength: 1 }, { type: 'null' }] }
                 confirmation_record_id: { anyOf: [{ type: string, minLength: 1 }, { type: 'null' }] }

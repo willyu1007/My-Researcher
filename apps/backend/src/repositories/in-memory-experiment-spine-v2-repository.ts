@@ -132,6 +132,8 @@ export interface InMemoryPaperImplementationExperimentSpineV2RepositoryOptions {
   initial_outboxes?: readonly PaperImplementationExperimentIntegrationOutboxV2[];
   isCycleClosed?: (validationCycleId: string) => boolean | Promise<boolean>;
   hasActiveRealAttemptsForBranch?: (branchId: string) => boolean | Promise<boolean>;
+  /** Strictly synchronous predicate checked inside `retireBranch`'s atomic commit fence. */
+  hasActiveRealAttemptsForBranchSync?: (branchId: string) => boolean;
 }
 
 function clone<T>(value: T): T {
@@ -779,12 +781,14 @@ PaperImplementationExplorationAttachmentV2Repository {
   private readonly faults = new Map<PiFaultOperation, Error[]>();
   private readonly isCycleClosedFn?: (validationCycleId: string) => boolean | Promise<boolean>;
   private readonly hasActiveRealAttemptsForBranchFn?: (branchId: string) => boolean | Promise<boolean>;
+  private readonly hasActiveRealAttemptsForBranchSyncFn?: (branchId: string) => boolean;
 
   constructor(
     options: InMemoryPaperImplementationExperimentSpineV2RepositoryOptions = {},
   ) {
     this.isCycleClosedFn = options.isCycleClosed;
     this.hasActiveRealAttemptsForBranchFn = options.hasActiveRealAttemptsForBranch;
+    this.hasActiveRealAttemptsForBranchSyncFn = options.hasActiveRealAttemptsForBranchSync;
     for (const outbox of options.initial_outboxes ?? []) {
       this.insertPiOutbox(this.state, outbox);
     }
@@ -856,10 +860,10 @@ PaperImplementationExplorationAttachmentV2Repository {
           `WorkOrder branch is already retired with different metadata: ${existing.branch_id}`,
         );
       }
-      if (
-        this.hasActiveRealAttemptsForBranchFn
-        && await this.hasActiveRealAttemptsForBranchFn(input.branch_id)
-      ) {
+      const hasActiveAttempts = this.hasActiveRealAttemptsForBranchFn
+        ? await this.hasActiveRealAttemptsForBranchFn(input.branch_id)
+        : Boolean(this.hasActiveRealAttemptsForBranchSyncFn?.(input.branch_id));
+      if (hasActiveAttempts) {
         throw new ExperimentSpineV2RepositoryConstraintError(
           'BRANCH_ACTIVE_EXECUTION_IN_FLIGHT',
           `WorkOrder branch ${input.branch_id} has an active real execution attempt and cannot be retired.`,
@@ -902,11 +906,10 @@ PaperImplementationExplorationAttachmentV2Repository {
       state.branchesById.set(retiredBranch.branch_id, retiredBranch);
       return { branch: clone(retiredBranch), replayed: false };
     }, () => {
-      if (!retiringFresh || !this.hasActiveRealAttemptsForBranchFn) {
+      if (!retiringFresh || !this.hasActiveRealAttemptsForBranchSyncFn) {
         return;
       }
-      const syncResult = this.hasActiveRealAttemptsForBranchFn(input.branch_id);
-      if (syncResult === true) {
+      if (this.hasActiveRealAttemptsForBranchSyncFn(input.branch_id)) {
         throw new ExperimentSpineV2RepositoryConstraintError(
           'BRANCH_ACTIVE_EXECUTION_IN_FLIGHT',
           `WorkOrder branch ${input.branch_id} has an active real execution attempt and cannot be retired.`,
