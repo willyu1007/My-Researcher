@@ -9044,7 +9044,10 @@ components:
               },
               "provider": {
                 "type": "string",
-                "const": "hf_jobs"
+                "enum": [
+                  "hf_jobs",
+                  "local_process"
+                ]
               },
               "implementation_project_id": {
                 "type": "string",
@@ -9056,7 +9059,7 @@ components:
               },
               "spend_ceiling_micro_usd": {
                 "type": "integer",
-                "minimum": 1,
+                "minimum": 0,
                 "maximum": 1000000000000
               },
               "allowed_flavors": {
@@ -9115,7 +9118,39 @@ components:
                 "minimum": 1,
                 "maximum": 2147483647
               }
-            }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "provider": {
+                      "const": "local_process"
+                    }
+                  },
+                  "required": [
+                    "provider"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "spend_ceiling_micro_usd": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1000000000000
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "spend_ceiling_micro_usd": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000000000
+                    }
+                  }
+                }
+              }
+            ]
           },
           "usage": {
             "type": "object",
@@ -9148,7 +9183,6 @@ components:
           }
         }
       }
-
     ExperimentFoundationExecutionAuthorizationV2ErrorResponse:
       {
         "type": "object",
@@ -9181,7 +9215,6 @@ components:
           }
         }
       }
-
     ExperimentFoundationExecutionAuthorizationV2IssueRequest:
       {
         "type": "object",
@@ -9201,6 +9234,13 @@ components:
             "type": "string",
             "minLength": 1
           },
+          "provider": {
+            "type": "string",
+            "enum": [
+              "hf_jobs",
+              "local_process"
+            ]
+          },
           "implementation_project_id": {
             "type": "string",
             "minLength": 1
@@ -9211,7 +9251,7 @@ components:
           },
           "spend_ceiling_micro_usd": {
             "type": "integer",
-            "minimum": 1,
+            "minimum": 0,
             "maximum": 1000000000000
           },
           "allowed_flavors": {
@@ -9238,9 +9278,40 @@ components:
             "type": "string",
             "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,3})?(?:Z|[+-]\\d{2}:\\d{2})$"
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "provider": {
+                  "const": "local_process"
+                }
+              },
+              "required": [
+                "provider"
+              ]
+            },
+            "then": {
+              "properties": {
+                "spend_ceiling_micro_usd": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "spend_ceiling_micro_usd": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000000000
+                }
+              }
+            }
+          }
+        ]
       }
-
     ExperimentFoundationExecutionAuthorizationV2ListResponse:
       {
         "type": "array",
@@ -9277,7 +9348,10 @@ components:
                 },
                 "provider": {
                   "type": "string",
-                  "const": "hf_jobs"
+                  "enum": [
+                    "hf_jobs",
+                    "local_process"
+                  ]
                 },
                 "implementation_project_id": {
                   "type": "string",
@@ -9289,7 +9363,7 @@ components:
                 },
                 "spend_ceiling_micro_usd": {
                   "type": "integer",
-                  "minimum": 1,
+                  "minimum": 0,
                   "maximum": 1000000000000
                 },
                 "allowed_flavors": {
@@ -9348,7 +9422,39 @@ components:
                   "minimum": 1,
                   "maximum": 2147483647
                 }
-              }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "properties": {
+                      "provider": {
+                        "const": "local_process"
+                      }
+                    },
+                    "required": [
+                      "provider"
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "spend_ceiling_micro_usd": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 1000000000000
+                      }
+                    }
+                  },
+                  "else": {
+                    "properties": {
+                      "spend_ceiling_micro_usd": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 1000000000000
+                      }
+                    }
+                  }
+                }
+              ]
             },
             "usage": {
               "type": "object",
@@ -9379,7 +9485,6 @@ components:
           }
         }
       }
-
     ExperimentFoundationExecutionAuthorizationV2Params:
       {
         "type": "object",
@@ -9394,7 +9499,6 @@ components:
           }
         }
       }
-
     ExperimentFoundationExecutionAuthorizationV2ProjectParams:
       {
         "type": "object",
@@ -9409,7 +9513,6 @@ components:
           }
         }
       }
-
     ExperimentFoundationExecutionAuthorizationV2ReadResponse:
       {
         "type": "object",
@@ -9444,7 +9547,10 @@ components:
               },
               "provider": {
                 "type": "string",
-                "const": "hf_jobs"
+                "enum": [
+                  "hf_jobs",
+                  "local_process"
+                ]
               },
               "implementation_project_id": {
                 "type": "string",
@@ -9456,7 +9562,7 @@ components:
               },
               "spend_ceiling_micro_usd": {
                 "type": "integer",
-                "minimum": 1,
+                "minimum": 0,
                 "maximum": 1000000000000
               },
               "allowed_flavors": {
@@ -9515,7 +9621,39 @@ components:
                 "minimum": 1,
                 "maximum": 2147483647
               }
-            }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "provider": {
+                      "const": "local_process"
+                    }
+                  },
+                  "required": [
+                    "provider"
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "spend_ceiling_micro_usd": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 1000000000000
+                    }
+                  }
+                },
+                "else": {
+                  "properties": {
+                    "spend_ceiling_micro_usd": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 1000000000000
+                    }
+                  }
+                }
+              }
+            ]
           },
           "usage": {
             "type": "object",
@@ -9545,7 +9683,6 @@ components:
           }
         }
       }
-
     ExperimentFoundationExecutionAuthorizationV2RevokeRequest:
       {
         "type": "object",
@@ -9566,7 +9703,6 @@ components:
           }
         }
       }
-
     ExperimentFoundationExecutionAuthorizationV2:
       {
         "type": "object",
@@ -9593,7 +9729,10 @@ components:
           },
           "provider": {
             "type": "string",
-            "const": "hf_jobs"
+            "enum": [
+              "hf_jobs",
+              "local_process"
+            ]
           },
           "implementation_project_id": {
             "type": "string",
@@ -9605,7 +9744,7 @@ components:
           },
           "spend_ceiling_micro_usd": {
             "type": "integer",
-            "minimum": 1,
+            "minimum": 0,
             "maximum": 1000000000000
           },
           "allowed_flavors": {
@@ -9664,9 +9803,40 @@ components:
             "minimum": 1,
             "maximum": 2147483647
           }
-        }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "provider": {
+                  "const": "local_process"
+                }
+              },
+              "required": [
+                "provider"
+              ]
+            },
+            "then": {
+              "properties": {
+                "spend_ceiling_micro_usd": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 1000000000000
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "spend_ceiling_micro_usd": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 1000000000000
+                }
+              }
+            }
+          }
+        ]
       }
-
     ExperimentFoundationExecutionAuthorizationV2Usage:
       {
         "type": "object",
@@ -9694,7 +9864,6 @@ components:
           }
         }
       }
-
     ExperimentFoundationExecutionReservationV2:
       {
         "type": "object",
@@ -9731,7 +9900,7 @@ components:
           },
           "unit_cost_micro_usd_per_minute": {
             "type": "integer",
-            "minimum": 1,
+            "minimum": 0,
             "maximum": 9007199254740991
           },
           "timeout_seconds": {
@@ -9741,7 +9910,7 @@ components:
           },
           "reserved_micro_usd": {
             "type": "integer",
-            "minimum": 1,
+            "minimum": 0,
             "maximum": 9007199254740991
           },
           "state": {
@@ -9780,7 +9949,6 @@ components:
           }
         }
       }
-
     ExperimentFoundationWorkflowSimulationV2StartRequest:
       type: object
       additionalProperties: false
@@ -24387,6 +24555,28 @@ components:
                     }
                   },
                   {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "ref_type",
+                      "job_id",
+                      "namespace_hash"
+                    ],
+                    "properties": {
+                      "ref_type": {
+                        "const": "local_process_job"
+                      },
+                      "job_id": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z0-9_-]{1,256}$"
+                      },
+                      "namespace_hash": {
+                        "type": "string",
+                        "pattern": "^sha256:[0-9a-f]{64}$"
+                      }
+                    }
+                  },
+                  {
                     "type": "null"
                   }
                 ]
@@ -24538,6 +24728,28 @@ components:
                             }
                           },
                           {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "required": [
+                              "ref_type",
+                              "job_id",
+                              "namespace_hash"
+                            ],
+                            "properties": {
+                              "ref_type": {
+                                "const": "local_process_job"
+                              },
+                              "job_id": {
+                                "type": "string",
+                                "pattern": "^[A-Za-z0-9_-]{1,256}$"
+                              },
+                              "namespace_hash": {
+                                "type": "string",
+                                "pattern": "^sha256:[0-9a-f]{64}$"
+                              }
+                            }
+                          },
+                          {
                             "type": "null"
                           }
                         ]
@@ -24568,7 +24780,6 @@ components:
           }
         }
       }
-
     ExperimentFoundationRealProviderExecutionV2StartRequest:
       type: object
       additionalProperties: false
@@ -26554,6 +26765,9 @@ components:
           },
           {
             "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationExecutionBundleContentV3"
+          },
+          {
+            "$ref": "#/components/schemas/AuthoringSharedExperimentFoundationExecutionBundleContentV4"
           }
         ]
       }
@@ -26659,7 +26873,8 @@ components:
             "enum": [
               "v1",
               "v2",
-              "v3"
+              "v3",
+              "v4"
             ]
           },
           "hash_profile": {
@@ -28624,6 +28839,253 @@ components:
               "properties": {
                 "permitted_scope": {
                   "const": "hf_jobs_scientific"
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "output_contract": {
+                  "type": "object",
+                  "required": [
+                    "scientific_result_schema_version",
+                    "scientific_result_schema_hash"
+                  ]
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "output_contract": {
+                  "type": "object",
+                  "not": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "required": [
+                          "scientific_result_schema_version"
+                        ]
+                      },
+                      {
+                        "type": "object",
+                        "required": [
+                          "scientific_result_schema_hash"
+                        ]
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        ]
+      }
+    AuthoringSharedExperimentFoundationExecutionBundleContentV4:
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "execution_bundle_schema_version",
+          "code_artifact",
+          "inputs",
+          "container_image",
+          "permitted_scope",
+          "entrypoint",
+          "arguments",
+          "dependency_lock_digest",
+          "output_contract"
+        ],
+        "properties": {
+          "execution_bundle_schema_version": {
+            "type": "string",
+            "const": "v4"
+          },
+          "code_artifact": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "relative_path",
+              "content_digest",
+              "pin_digest"
+            ],
+            "properties": {
+              "relative_path": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024,
+                "pattern": "^(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+)*$"
+              },
+              "content_digest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "pin_digest": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          },
+          "inputs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 32,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "relative_path",
+                "content_digest",
+                "pin_digest",
+                "ordinal",
+                "dataset_revision"
+              ],
+              "properties": {
+                "relative_path": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024,
+                  "pattern": "^(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+(?:/(?!\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+)*$"
+                },
+                "content_digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "pin_digest": {
+                  "type": "string",
+                  "pattern": "^sha256:[0-9a-f]{64}$"
+                },
+                "ordinal": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 32
+                },
+                "dataset_revision": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "asset_type",
+                    "logical_id",
+                    "revision_id",
+                    "revision_sequence",
+                    "content_hash"
+                  ],
+                  "properties": {
+                    "asset_type": {
+                      "type": "string",
+                      "const": "Dataset"
+                    },
+                    "logical_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "revision_id": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "revision_sequence": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    },
+                    "content_hash": {
+                      "type": "string",
+                      "pattern": "^sha256:[0-9a-f]{64}$"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "container_image": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "runtime_kind",
+              "python_version"
+            ],
+            "properties": {
+              "runtime_kind": {
+                "type": "string",
+                "const": "local_python_venv"
+              },
+              "python_version": {
+                "type": "string",
+                "pattern": "^3\\.[0-9]+(?:\\.[0-9]+)?$"
+              }
+            }
+          },
+          "permitted_scope": {
+            "type": "string",
+            "enum": [
+              "local_process_diagnostic",
+              "local_process_scientific"
+            ]
+          },
+          "entrypoint": {
+            "type": "string",
+            "minLength": 1
+          },
+          "arguments": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "dependency_lock_digest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$"
+          },
+          "output_contract": {
+            "type": "object",
+            "additionalProperties": false,
+            "dependencies": {
+              "scientific_result_schema_version": [
+                "scientific_result_schema_hash"
+              ],
+              "scientific_result_schema_hash": [
+                "scientific_result_schema_version"
+              ]
+            },
+            "required": [
+              "result_envelope_schema",
+              "result_object_name",
+              "parser_profile_version",
+              "parser_profile_hash"
+            ],
+            "properties": {
+              "result_envelope_schema": {
+                "type": "string",
+                "const": "ExperimentFoundationProviderResultEnvelope@v1"
+              },
+              "result_object_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parser_profile_version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "parser_profile_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              },
+              "scientific_result_schema_version": {
+                "type": "string",
+                "minLength": 1
+              },
+              "scientific_result_schema_hash": {
+                "type": "string",
+                "pattern": "^sha256:[0-9a-f]{64}$"
+              }
+            }
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "permitted_scope": {
+                  "const": "local_process_scientific"
                 }
               }
             },
