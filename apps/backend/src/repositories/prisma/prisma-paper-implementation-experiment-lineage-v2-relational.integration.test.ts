@@ -77,6 +77,19 @@ const OPEN_CYCLE_LOOKUP = {
   },
 };
 
+let sharedD19Fixture:
+  | Awaited<ReturnType<typeof buildExperimentFoundationD19TypedFixture>>
+  | null = null;
+
+async function ensureD19Fixture(
+  foundationService: ExperimentFoundationV2Service,
+): Promise<Awaited<ReturnType<typeof buildExperimentFoundationD19TypedFixture>>> {
+  if (!sharedD19Fixture) {
+    sharedD19Fixture = await buildExperimentFoundationD19TypedFixture(foundationService);
+  }
+  return sharedD19Fixture;
+}
+
 interface SeededProjectLineage {
   implementationProjectId: string;
   validationCycleId: string;
@@ -100,9 +113,7 @@ test(
       const foundationService = new ExperimentFoundationV2Service(
         new PrismaExperimentFoundationV2Repository(prisma),
       );
-      const foundationFixture = await buildExperimentFoundationD19TypedFixture(
-        foundationService,
-      );
+      const foundationFixture = await ensureD19Fixture(foundationService);
       const projectA = await seedProjectLineage(
         prisma,
         foundationService,
@@ -330,7 +341,7 @@ test(
       const foundationService = new ExperimentFoundationV2Service(
         new PrismaExperimentFoundationV2Repository(prisma),
       );
-      const fixture = await buildExperimentFoundationD19TypedFixture(foundationService);
+      const fixture = await ensureD19Fixture(foundationService);
       const piRepo = new PrismaPaperImplementationExperimentSpineV2Repository(prisma);
       const efRepo = new PrismaExperimentFoundationSpineV2Repository(prisma);
       let idSeq = 0;

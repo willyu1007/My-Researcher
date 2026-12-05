@@ -1068,9 +1068,9 @@ test('fixed scientific writing delivery survives HTTP replay and restart without
       },
     });
     assert.equal(deniedP1Dossier.statusCode, 409);
-    const deniedP1Body = deniedP1Dossier.json as {
+    const deniedP1Body = deniedP1Dossier.json<{
       error?: { details?: { reason_code?: string; expected_override_source?: { source_ref: { ref_type: string; ref_id: string }; source_hash: string } } };
-    };
+    }>();
     assert.equal(deniedP1Body.error?.details?.reason_code, 'P1_RUNTIME_REVIEW_REQUIRED');
     const overrideSource = deniedP1Body.error?.details?.expected_override_source;
     assert.ok(overrideSource);
