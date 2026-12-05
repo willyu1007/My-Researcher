@@ -11,6 +11,12 @@ import {
   type AuditCheckpointRecord,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-audit-checkpoint-contracts';
 import type {
+  ExperimentFoundationExecutionAuthorizationV2CommandResponse,
+} from '@paper-engineering-assistant/shared/research-lifecycle/experiment-foundation-execution-authorization-v2-contracts';
+import type {
+  ValidationCycleAvailableActionsV2Response,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-closure-preparation-v2-contracts';
+import type {
   ValidationCycleClosureV2,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-evidence-v2-contracts';
 import type {
@@ -60,43 +66,24 @@ import { PrismaExperimentFoundationExecutionAuthorizationV2Repository } from '..
 import { PrismaExperimentFoundationExecutionBundleV2Repository } from '../repositories/prisma/prisma-experiment-foundation-execution-bundle-v2-repository.js';
 import { PrismaExperimentFoundationExecutionV2Repository } from '../repositories/prisma/prisma-experiment-foundation-execution-v2-repository.js';
 import { PrismaExperimentFoundationScientificValidationV2Repository } from '../repositories/prisma/prisma-experiment-foundation-scientific-validation-v2-repository.js';
-import { PrismaExperimentFoundationSpineV2Repository } from '../repositories/prisma/prisma-experiment-foundation-spine-v2-repository.js';
-import { PrismaExperimentFoundationV2Repository } from '../repositories/prisma/prisma-experiment-foundation-v2-repository.js';
 import { readPreparationContext } from '../repositories/prisma/prisma-experiment-preparation-repository.js';
-import { PrismaPaperImplementationEvidenceV2Repository } from '../repositories/prisma/prisma-paper-implementation-evidence-v2-repository.js';
-import { PrismaPaperImplementationExperimentLineageV2Repository } from '../repositories/prisma/prisma-paper-implementation-experiment-lineage-v2-repository.js';
-import { PrismaPaperImplementationExperimentSpineV2Repository } from '../repositories/prisma/prisma-paper-implementation-experiment-spine-v2-repository.js';
 import { toIntakeSnapshot } from '../repositories/prisma/prisma-paper-implementation-repository.js';
-import { PrismaPaperImplementationResultClaimDossierRepository } from '../repositories/prisma/prisma-paper-implementation-result-claim-dossier-repository.js';
 import { PrismaPaperImplementationValidationCycleClosureV2Repository } from '../repositories/prisma/prisma-paper-implementation-validation-cycle-closure-v2-repository.js';
-import { PrismaScientificInterpretationInvocationRepository } from '../repositories/prisma/prisma-scientific-interpretation-invocation-repository.js';
 import { ExperimentFoundationHfJobsTransportV1 } from './experiment-foundation-hf-jobs-transport-v1.js';
 import { createHfJobsExecutionFixture } from './experiment-foundation-hf-jobs-v1-test-fixture.js';
 import { ExperimentFoundationRealProviderCommandV2Worker } from './experiment-foundation-real-provider-command-v2-worker.js';
 import type { ExperimentFoundationRealProviderIntakeV2ServiceOptions } from './experiment-foundation-real-provider-intake-v2-service.js';
 import { ExperimentFoundationScientificSourcePreparationServiceV1 } from './experiment-foundation-scientific-source-v1-service.js';
-import { ExperimentFoundationV2AcknowledgementService } from './experiment-foundation-v2-acknowledgement-service.js';
-import { ExperimentFoundationV2MaterializationService } from './experiment-foundation-v2-materialization-service.js';
-import { ExperimentFoundationV2Service } from './experiment-foundation-v2-service.js';
-import { ExperimentV2IntegrationRelayService } from './experiment-v2-integration-relay-service.js';
+import type { ExperimentV2IntegrationRelayService } from './experiment-v2-integration-relay-service.js';
 import { BackendLlmGateway } from './llm-gateway.js';
 import type { LiteratureContentProcessingSettingsService } from './literature-content-processing-settings-service.js';
 import { sha256Text } from './literature-content-processing-utils.js';
 import { readN7QueueNativeSource } from './n7-queue-receipt-snapshot.js';
 import { computeExpectedCp1InputManifest } from './paper-implementation-audit-checkpoint-service.js';
-import { PaperImplementationCycleReadinessV2Service } from './paper-implementation-cycle-readiness-v2-service.js';
-import { PaperImplementationEvidenceTrustGatewayService } from './paper-implementation-evidence-trust-gateway-service.js';
-import { PaperImplementationExperimentV2HeadService } from './paper-implementation-experiment-v2-head-service.js';
 import { hashImplementationIntakeSnapshot } from './paper-implementation-intake-bootstrap-service.js';
-import { PaperImplementationProjectionFeedV2Consumer } from './paper-implementation-projection-feed-v2-consumer.js';
 import type { PaperImplementationResultAnalysisRuntimeResult } from './paper-implementation-result-analysis-runtime-service.js';
 import { hashPersistedClaimCandidateForP1Binding } from './paper-implementation-result-claim-dossier-service.js';
-import {
-  PaperImplementationResultPacketV2Materializer,
-  PaperImplementationValidationCycleClosedCompositeConsumer,
-} from './paper-implementation-result-packet-v2-materializer.js';
 import { PaperImplementationScientificClosureContextService } from './paper-implementation-scientific-closure-context-service.js';
-import { PaperImplementationScientificHandoffReader } from './paper-implementation-scientific-handoff-reader.js';
 import { openVerifiedDisposablePostgresTestDatabase } from '../test-support/disposable-postgres-test-database.js';
 import { HfJobsHttpFake } from '../test-support/experiment-foundation-hf-jobs-http-fake.js';
 import {
@@ -136,81 +123,9 @@ type HttpClient = (
   payload?: object,
 ) => Promise<HttpResponse>;
 
-function buildRelay(prisma: PrismaClient): ExperimentV2IntegrationRelayService {
-  const pi = new PrismaPaperImplementationExperimentSpineV2Repository(prisma);
-  const ef = new PrismaExperimentFoundationSpineV2Repository(prisma);
-  const closureRepo = new PrismaPaperImplementationValidationCycleClosureV2Repository(prisma);
-  const packetRepo = new PrismaPaperImplementationResultClaimDossierRepository(prisma);
-  const scientificRepo = new PrismaExperimentFoundationScientificValidationV2Repository(prisma);
-  const assets = new ExperimentFoundationV2Service(new PrismaExperimentFoundationV2Repository(prisma));
-  const bundles = new PrismaExperimentFoundationExecutionBundleV2Repository(prisma);
-  const cycleLookup = { isCycleClosed: async () => false };
-
-  return new ExperimentV2IntegrationRelayService({
-    paperImplementationRepository: pi,
-    experimentFoundationRepository: ef,
-    materializationConsumer: new ExperimentFoundationV2MaterializationService({
-      repository: ef,
-      cycleClosureLookup: cycleLookup,
-      executionBundleResolver: {
-        resolveActiveReadyExact: async (input) => {
-          const found = await bundles.findActiveReadyExact(input.execution_bundle_revision_id, input.content_hash);
-          assert.ok(found);
-          return { revision: found.revision };
-        },
-      },
-      readinessResolver: {
-        resolvePassedExactReadiness: async (input) => {
-          const ready = await assets.revalidateReadiness({
-            target: input.target,
-            readiness_attestation_id: input.readiness_attestation_id,
-            expected_dependencies: input.ordered_dependencies,
-          });
-          return {
-            attestation: ready.attestation,
-            ordered_dependencies: ready.dependencies.map((row) => row.dependency),
-          };
-        },
-      },
-    }),
-    headConsumer: new PaperImplementationExperimentV2HeadService({
-      repository: pi,
-      cycleClosureLookup: cycleLookup,
-    }),
-    acknowledgementConsumer: new ExperimentFoundationV2AcknowledgementService({ repository: ef }),
-    evidenceTrustGatewayConsumer: new PaperImplementationEvidenceTrustGatewayService({
-      repository: new PrismaPaperImplementationEvidenceV2Repository(prisma),
-      scientificValidationReadRepository: scientificRepo,
-    }),
-    runEvidenceProjectionConsumer: new PaperImplementationProjectionFeedV2Consumer({ repository: pi }),
-    validationCycleClosedProjectionConsumer: new PaperImplementationValidationCycleClosedCompositeConsumer(
-      new PaperImplementationProjectionFeedV2Consumer({ repository: pi }),
-      new PaperImplementationResultPacketV2Materializer(closureRepo, packetRepo),
-    ),
-  });
-}
-
-function buildHandoffReader(prisma: PrismaClient): PaperImplementationScientificHandoffReader {
-  const closureRepo = new PrismaPaperImplementationValidationCycleClosureV2Repository(prisma);
-  const packetRepo = new PrismaPaperImplementationResultClaimDossierRepository(prisma);
-  const scientificRepo = new PrismaExperimentFoundationScientificValidationV2Repository(prisma);
-  return new PaperImplementationScientificHandoffReader({
-    invocations: new PrismaScientificInterpretationInvocationRepository(prisma),
-    context: new PaperImplementationScientificClosureContextService(closureRepo),
-    readiness: {
-      evaluate: (cycleId) =>
-        closureRepo.withTransaction((tx) => new PaperImplementationCycleReadinessV2Service({ repository: tx }).evaluate(cycleId)),
-    },
-    lineage: new PrismaPaperImplementationExperimentLineageV2Repository(prisma),
-    scientific: scientificRepo,
-    closure: {
-      findStoredClosureByCycle: (cycleId) =>
-        closureRepo.withTransaction((tx) => tx.findStoredClosureByCycle(cycleId)),
-    },
-    packets: packetRepo,
-    enabled: () => true,
-  });
-}
+type AppWithRelay = ReturnType<typeof buildApp> & {
+  experimentV2IntegrationRelayService: ExperimentV2IntegrationRelayService;
+};
 
 async function seedProjectWithN7AndMotive(
   prisma: PrismaClient,
@@ -727,6 +642,13 @@ test(
       });
 
       const origin = await app.listen({ port: 0, host: '127.0.0.1' });
+      assert.equal(app.hasDecorator('experimentV2IntegrationRelayService'), true);
+      const drainAppRelay = async () => {
+        const relay = (app as AppWithRelay).experimentV2IntegrationRelayService;
+        const drained = await relay.drainUntilIdle();
+        assert.equal(drained.failures.length, 0, `App relay drain failed: ${JSON.stringify(drained.failures)}`);
+      };
+      const futureAuthExpiry = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
       const http: HttpClient = async (method, urlPath, payload) => {
         const res = await fetch(`${origin}${urlPath}`, {
           method,
@@ -803,28 +725,38 @@ test(
           updatedAt: localNow,
         },
       });
-      await post('/experiment-foundation/v2/execution-authorizations', {
-        business_idempotency_key: `local-zero-usd:${localProjId}`,
-        implementation_project_id: localProjId,
-        provider: 'local_process',
-        provider_namespace: 'local-workstation',
-        spend_ceiling_micro_usd: 0,
-        allowed_flavors: ['local-cpu'],
-        max_concurrency: 2,
-        max_timeout_seconds: 3600,
-        expires_at: '2026-12-31T00:00:00.000Z',
-      });
+      const localAuthCreated = await post<ExperimentFoundationExecutionAuthorizationV2CommandResponse>(
+        '/experiment-foundation/v2/execution-authorizations',
+        {
+          business_idempotency_key: `local-zero-usd:${localProjId}`,
+          implementation_project_id: localProjId,
+          provider: 'local_process',
+          provider_namespace: 'local-workstation',
+          spend_ceiling_micro_usd: 0,
+          allowed_flavors: ['local-cpu'],
+          max_concurrency: 2,
+          max_timeout_seconds: 3600,
+          expires_at: futureAuthExpiry,
+        },
+      );
       const localWsProj = await get<{ projection: PaperWorkspaceProjection }>(`/paper-workspaces/${localWsId}`);
       const localAuthState = localWsProj.projection.experiment?.authorization_state;
       assert.ok(localAuthState, 'Local workspace projection must expose authorization_state');
-      assert.notEqual(
+      assert.equal(
         localAuthState.flow_state,
-        'single_invalid_replace',
-        `PI-GAP-03: zero-USD local_process must not project single_invalid_replace (${JSON.stringify(localAuthState)})`,
+        'single_usable_pending_identity',
+        `PI-GAP-03: zero-USD local_process must project single_usable_pending_identity (${JSON.stringify(localAuthState)})`,
       );
-      assert.ok(
-        localAuthState.active_authorizations.every((a) => !a.static_issues.includes('SPEND_CEILING_PERMANENTLY_EXHAUSTED')),
-        'PI-GAP-03: zero-USD local_process must not emit SPEND_CEILING_PERMANENTLY_EXHAUSTED',
+      assert.equal(localAuthState.active_count, 1);
+      assert.equal(localAuthState.active_authorizations.length, 1);
+      const projectedLocalAuth = localAuthState.active_authorizations[0]!;
+      assert.equal(projectedLocalAuth.authorization_id, localAuthCreated.authorization.authorization_id);
+      assert.equal(projectedLocalAuth.provider, 'local_process');
+      assert.equal(projectedLocalAuth.spend_ceiling_micro_usd, 0);
+      assert.deepEqual(
+        projectedLocalAuth.static_issues,
+        [],
+        'PI-GAP-03: zero-USD local_process must not emit SPEND_CEILING_PERMANENTLY_EXHAUSTED or other static issues',
       );
 
       // -----------------------------------------------------------------------
@@ -980,7 +912,7 @@ test(
 
       const c1Main = await prepareAndAdmitBranch(cycle1Id, 'main', `prep-c1-main-${suffix}`);
       const c1Explore = await prepareAndAdmitBranch(cycle1Id, 'exploratory-fail', `prep-c1-explore-${suffix}`);
-      assert.equal((await buildRelay(prisma).drainUntilIdle()).failures.length, 0);
+      await drainAppRelay();
 
       // Retire the exploratory branch -> succeeds, remains in read-only history, leaves 1 active branch.
       const exploreBranchDb = await prisma.paperImplementationExperimentWorkOrderBranchV2.findUniqueOrThrow({
@@ -1039,7 +971,7 @@ test(
         allowed_flavors: [c1Main.intent.resources.execution_flavor],
         max_concurrency: 4,
         max_timeout_seconds: c1Main.intent.resources.timeout_seconds,
-        expires_at: '2026-12-31T00:00:00.000Z',
+        expires_at: futureAuthExpiry,
       });
 
       const queuePreview1 = await post<{
@@ -1316,7 +1248,7 @@ test(
           200,
         );
         assert.ok(contRes.status);
-        assert.equal((await buildRelay(prisma).drainUntilIdle()).failures.length, 0);
+        await drainAppRelay();
         // T-156 finalizer purity: deterministic finalization + relay emits ZERO LLM calls!
         assert.deepEqual(
           { resultAnalysisSends, p1Sends },
@@ -1324,7 +1256,10 @@ test(
           'T-156: deterministic finalization and relay must dispatch 0 LLM calls',
         );
 
-        const handoff = await buildHandoffReader(prisma).read(projectId, cycleId);
+        const actionsRes = await get<ValidationCycleAvailableActionsV2Response>(
+          `${base}/validation-cycles/${cycleId}/available-actions`,
+        );
+        const handoff = actionsRes.scientific_handoff;
         assert.ok(handoff && handoff.state === 'interpretation_ready', `Expected interpretation_ready, got ${JSON.stringify(handoff)}`);
         return handoff;
       };
@@ -1360,7 +1295,7 @@ test(
         },
       );
       assert.equal(c1Closed.closure.scientific_disposition, 'positive');
-      assert.equal((await buildRelay(prisma).drainUntilIdle()).failures.length, 0);
+      await drainAppRelay();
 
       // -----------------------------------------------------------------------
       // 5. PI-GAP-11 (Strong claim gate on Cycle 1 positive packet: separate strong_claim_acceptance
@@ -1602,7 +1537,7 @@ test(
 
       // Prepare Cycle 2, sign off Cycle 2's OWN CP-1, preview & launch Cycle 2's OWN receipted run (negative loraValue 600000 < 700000)
       const c2Main = await prepareAndAdmitBranch(cycle2Id, 'main', `prep-c2-main-${suffix}`);
-      assert.equal((await buildRelay(prisma).drainUntilIdle()).failures.length, 0);
+      await drainAppRelay();
       const run2Row = await prisma.experimentFoundationRunV2.findFirstOrThrow({
         where: { externalPiWorkOrderRevisionId: c2Main.revisionId },
       });
@@ -1626,6 +1561,7 @@ test(
       });
       await signOffCp(cp1C2.checkpoint, 'Human signed off Cycle 2 CP-1 audit.');
 
+      const c2LaunchKey = `launch-c2-${suffix}`;
       const queuePreview2 = await post<{
         status: string;
         suggested_mapping: Record<string, unknown>;
@@ -1641,7 +1577,7 @@ test(
           };
         };
       }>(`/experiment-foundation/v2/runs/${run2Row.id}/native-queue-review-preview`, {
-        business_idempotency_key: `launch-c2-${suffix}`,
+        business_idempotency_key: c2LaunchKey,
       }, 200);
       assert.equal(queuePreview2.status, 'ready_for_confirmation');
       const queueConf2 = await post<{ confirmation_record_id: string }>(`${base}/human-confirmations`, {
@@ -1650,7 +1586,7 @@ test(
         confirmed_by_actor_id: 'researcher_t159',
       });
       await post(`/experiment-foundation/v2/runs/${run2Row.id}/real-provider-executions`, {
-        business_idempotency_key: `launch-c2-${suffix}`,
+        business_idempotency_key: c2LaunchKey,
         require_cp1_data_vocab_audit: true,
         n7_deferred_review: {
           confirmation_record_id: queueConf2.confirmation_record_id,
@@ -1693,9 +1629,9 @@ test(
       );
       assert.equal(c2Closed.closure.scientific_disposition, 'negative');
       assert.equal(c2Closed.closure.scientific_authority?.n7_confirmation_qualification, 'not_established');
-      assert.equal((await buildRelay(prisma).drainUntilIdle()).failures.length, 0);
+      await drainAppRelay();
 
-      // Verify Cycle 2 lineage & workspace projection surface Cycle 2's queue receipt + runtime_slot_coverage (52 leaves unchanged!)
+      // Verify Cycle 2 lineage & workspace projection surface Cycle 2's full launch receipt + runtime_slot_coverage (52 leaves unchanged!)
       const c2Lineage = await get<ValidationCycleExperimentLineageV2Response>(
         `${base}/validation-cycles/${cycle2Id}/experiment-lineage`,
       );
@@ -1704,7 +1640,16 @@ test(
       );
       const c2RunReceipts = c2BranchWithHead?.effective_head_run?.queue_obligation_receipts ?? [];
       assert.equal(c2RunReceipts.length, 1);
-      assert.equal(c2RunReceipts[0]!.receipt_ref.ref_id, run2Row.id);
+      const c2LineageReceipt = c2RunReceipts[0]!;
+      assert.equal(c2LineageReceipt.business_idempotency_key, c2LaunchKey);
+      assert.equal(c2LineageReceipt.confirmed_by_record_id, queueConf2.confirmation_record_id);
+      assert.equal(c2LineageReceipt.receipt_ref.ref_type, 'n7_queue_obligation_receipt');
+      assert.equal(c2LineageReceipt.receipt_ref.ref_id, run2Row.id);
+      assert.match(
+        c2LineageReceipt.receipt_ref.version_id ?? '',
+        /^[0-9a-f]{64}$/,
+        'Cycle 2 lineage receipt must pin a 64-hex sha256 snapshot digest in version_id',
+      );
 
       const sendsBeforeReadOnlyProj = { resultAnalysisSends, p1Sends };
       const wsBeforeDossier = await get<{ projection: PaperWorkspaceProjection }>(`/paper-workspaces/${workspaceId}`);
@@ -1712,14 +1657,27 @@ test(
       const totalLeaves = wsBeforeDossier.projection.phases.flatMap((p) => p.steps.flatMap((s) => s.leaves)).length;
       assert.equal(totalLeaves, PAPER_WORKSPACE_TOTAL_LEAF_COUNT, '52 domain leaves remain unchanged');
       assert.ok(wsBeforeDossier.projection.runtime_slot_coverage, 'PI-GAP-11: runtime_slot_coverage present alongside 52 leaves');
-      assert.equal(
-        wsBeforeDossier.projection.experiment?.latest_run?.queue_obligation_receipts?.[0]?.receipt_ref.ref_id,
-        run2Row.id,
-      );
+      const wsC2Receipt = wsBeforeDossier.projection.experiment?.latest_run?.queue_obligation_receipts?.[0];
+      assert.ok(wsC2Receipt, 'Workspace projection must surface Cycle 2 queue obligation receipt');
+      assert.equal(wsC2Receipt.business_idempotency_key, c2LaunchKey);
+      assert.equal(wsC2Receipt.confirmed_by_record_id, queueConf2.confirmation_record_id);
+      assert.deepEqual(wsC2Receipt.receipt_ref, c2LineageReceipt.receipt_ref);
 
-      // Verify read-only handoff advertises recommended_p1_reviews with 0 LLM calls
-      const c2PostClosureHandoff = await buildHandoffReader(prisma).read(projectId, cycle2Id);
-      assert.ok((c2PostClosureHandoff?.recommended_p1_reviews?.length ?? 0) >= 1);
+      const allPackets = await get<{ items: ResultInterpretationPacket[] }>(`${base}/result-interpretation-packets`);
+      const c2Packet = allPackets.items.find((p) => p.validation_cycle_id === cycle2Id)!;
+      assert.ok(c2Packet);
+
+      // Verify real HTTP available-actions exposes read-only scientific_handoff.recommended_p1_reviews
+      // referencing Cycle 2's packet and closure with 0 LLM calls.
+      const c2PostClosureActions = await get<ValidationCycleAvailableActionsV2Response>(
+        `${base}/validation-cycles/${cycle2Id}/available-actions`,
+      );
+      const recommendedReviews = c2PostClosureActions.scientific_handoff?.recommended_p1_reviews ?? [];
+      const dossierRec = recommendedReviews.find((r) => r.slot_id === 'dossier_readiness_prep.readiness_audit');
+      assert.ok(dossierRec, `Expected dossier_readiness_prep.readiness_audit recommendation in available-actions, got ${JSON.stringify(recommendedReviews)}`);
+      assert.equal(dossierRec.result_interpretation_packet_ref.ref_id, c2Packet.result_interpretation_packet_id);
+      assert.equal(dossierRec.closure_ref.validation_cycle_id, cycle2Id);
+      assert.equal(dossierRec.closure_ref.closure_id, c2Closed.closure.closure_id);
       assert.deepEqual({ resultAnalysisSends, p1Sends }, sendsBeforeReadOnlyProj);
 
       // -----------------------------------------------------------------------
@@ -1727,9 +1685,6 @@ test(
       //    + Risky ready_for_writing dossier (PI-GAP-01 + PI-GAP-11 post-closure P1 readiness audit)
       //    + WritingEntryPacket & 8-column CSV bound to Cycle 2's queue receipt (PI-GAP-09)
       // -----------------------------------------------------------------------
-      const allPackets = await get<{ items: ResultInterpretationPacket[] }>(`${base}/result-interpretation-packets`);
-      const c2Packet = allPackets.items.find((p) => p.validation_cycle_id === cycle2Id)!;
-      assert.ok(c2Packet);
       const c2Trace = await get<TraceManifest>(`${base}/trace-manifests/${c2Packet.trace_manifest_id}`);
       const c2ClaimLineage = structuredClone(c2Trace.lineage);
       c2ClaimLineage.literature.literature_evidence_refs = [{ ref_type: 'literature_evidence', ref_id: 'accepted-design-c2' }];
@@ -1932,6 +1887,11 @@ test(
           artifact_payload: {
             domain_gate_request?: {
               closed_validation_cycle_snapshot_refs?: Array<{ validation_cycle_id: string; closure_id: string }>;
+              claim_section: {
+                forbidden_overclaims: string[];
+                [key: string]: unknown;
+              };
+              [key: string]: unknown;
             };
           };
         } | null;
@@ -1969,18 +1929,39 @@ test(
         c2Closed.closure.closure_id,
       );
 
+      const dossierP1ArtifactRef = makeRef(
+        'paper_implementation_runtime_artifact',
+        dossierAuditRun.final_runtime_artifact!.runtime_artifact_id,
+        dossierAuditRun.final_runtime_artifact!.final_artifact_hash,
+      );
+      // Tampering a reviewed field with the same P1 artifact + confirmation must fail closed
+      // with 409 P1_RUNTIME_REVIEW_CONTENT_MISMATCH and leave the confirmation unburned!
+      const mismatchedDossierRes = await http('POST', `${base}/implementation-dossiers`, {
+        ...assembledDossierRequest,
+        claim_section: {
+          ...assembledDossierRequest.claim_section,
+          forbidden_overclaims: [
+            ...assembledDossierRequest.claim_section.forbidden_overclaims,
+            'tampered-claim-scope-after-p1-review',
+          ],
+        },
+        projection_policy_version_id: 'writing@v1',
+        p1_review_artifact_ref: dossierP1ArtifactRef,
+      });
+      assert.equal(mismatchedDossierRes.statusCode, 409);
+      assert.equal(
+        mismatchedDossierRes.json<{ error?: { details?: { reason_code?: string } } }>().error?.details?.reason_code,
+        'P1_RUNTIME_REVIEW_CONTENT_MISMATCH',
+      );
+
       const dossier = await post<ImplementationDossier>(`${base}/implementation-dossiers`, {
         ...assembledDossierRequest,
         projection_policy_version_id: 'writing@v1',
-        p1_review_artifact_ref: makeRef(
-          'paper_implementation_runtime_artifact',
-          dossierAuditRun.final_runtime_artifact!.runtime_artifact_id,
-          dossierAuditRun.final_runtime_artifact!.final_artifact_hash,
-        ),
+        p1_review_artifact_ref: dossierP1ArtifactRef,
       });
       assert.equal(dossier.dossier_status, 'ready_for_writing');
 
-      // Export WritingEntryPacket & verify ScientificWritingDelivery + 8-column CSV bound to Cycle 2's queue receipt!
+      // Export WritingEntryPacket & verify ScientificWritingDelivery + 8-column CSV carry Cycle 2's full receipt_ref!
       const writingPacket = await post<PaperImplementationWritingEntryPacket>(
         `${base}/implementation-dossiers/${dossier.dossier_id}/writing-entry-packets`,
         { scientific_delivery: { validation_cycle_id: cycle2Id } },
@@ -1989,17 +1970,60 @@ test(
       const delivery = await get<ScientificWritingDelivery>(deliveryPath);
       assert.equal(delivery.closure.scientific_authority?.n7_confirmation_qualification, 'not_established');
       assert.equal(delivery.queue_obligation_receipt_refs?.length, 1);
-      assert.equal(
-        delivery.queue_obligation_receipt_refs?.[0]?.ref_id,
-        run2Row.id,
-        'PI-GAP-09: 8-column delivery must carry Cycle 2 receipt ref (not Cycle 1)',
+      assert.deepEqual(
+        delivery.queue_obligation_receipt_refs?.[0],
+        {
+          ref_type: c2LineageReceipt.receipt_ref.ref_type,
+          ref_id: c2LineageReceipt.receipt_ref.ref_id,
+          version_id: c2LineageReceipt.receipt_ref.version_id,
+        },
+        'PI-GAP-09: delivery queue_obligation_receipt_refs must match Cycle 2 full receipt_ref (ref_type, ref_id, version_id)',
       );
       const csvRes = await http('GET', `${deliveryPath}?format=csv`);
       assert.equal(csvRes.statusCode, 200);
-      const csvHeader = csvRes.body.trim().split('\n')[0]!;
-      assert.equal(csvHeader.split(',').length, 8, `Expected 8 CSV columns, got: ${csvHeader}`);
-      assert.ok(csvHeader.includes('n7_queue_obligation_receipt_refs'));
-      assert.ok(csvRes.body.includes(run2Row.id));
+      const parseCsvRow = (line: string): string[] => {
+        const fields: string[] = [];
+        let cur = '';
+        let inQuotes = false;
+        for (let i = 0; i < line.length; i += 1) {
+          const ch = line[i]!;
+          if (inQuotes) {
+            if (ch === '"' && line[i + 1] === '"') {
+              cur += '"';
+              i += 1;
+            } else if (ch === '"') {
+              inQuotes = false;
+            } else {
+              cur += ch;
+            }
+          } else if (ch === '"') {
+            inQuotes = true;
+          } else if (ch === ',') {
+            fields.push(cur);
+            cur = '';
+          } else {
+            cur += ch;
+          }
+        }
+        fields.push(cur);
+        return fields;
+      };
+      const csvLines = csvRes.body.trim().split(/\r?\n/);
+      const csvColumns = parseCsvRow(csvLines[0]!);
+      assert.equal(csvColumns.length, 8, `Expected 8 CSV columns, got: ${csvLines[0]}`);
+      assert.equal(csvColumns[7], 'n7_queue_obligation_receipt_refs');
+      const expectedFormattedReceipt =
+        `${c2LineageReceipt.receipt_ref.ref_type}:${c2LineageReceipt.receipt_ref.ref_id}@${c2LineageReceipt.receipt_ref.version_id}`;
+      assert.ok(csvLines.length >= 2, 'Expected at least 1 data row in CSV delivery');
+      for (const dataLine of csvLines.slice(1)) {
+        const cols = parseCsvRow(dataLine);
+        assert.equal(cols.length, 8, `Expected 8 columns on CSV row: ${dataLine}`);
+        assert.equal(
+          cols[7],
+          expectedFormattedReceipt,
+          'PI-GAP-09: 8th CSV column must carry exact formatted Cycle 2 receipt_ref',
+        );
+      }
 
       // -----------------------------------------------------------------------
       // 8. PI-GAP-10: CP-4 Manuscript Cold-Read Audit -> Per-Leaf Writing Promotion & Invalidation

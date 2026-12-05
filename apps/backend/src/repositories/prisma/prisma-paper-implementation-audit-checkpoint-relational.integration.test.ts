@@ -173,10 +173,65 @@ test(
         ...overrides,
       });
 
-      // 1. Composite FK cross-project rejections (cycle, preparation, writing packet, confirmation)
+      // 1. Persisted PostgreSQL composite FK cross-project rejections (P2003 on all 4 composite FKs:
+      //    pi_audit_cp_cycle_fkey, pi_audit_cp_prep_fkey, pi_audit_cp_writing_fkey, pi_audit_cp_confirmation_fkey)
+      //    plus repository-level cross-project anchor rejection.
+      const isForeignKeyError = (err: unknown): boolean =>
+        Boolean(err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'P2003');
+      const directFkBase = (idSuffix: string) => ({
+        id: `cp_fk_${idSuffix}_${runTag}`,
+        implementationProjectId: projA,
+        checkpointKind: 'theory_proof' as const,
+        primarySubjectDigest: h('a'),
+        businessIdempotencyKey: `direct-fk-${idSuffix}-${runTag}`,
+        auditorActorType: 'llm' as const,
+        subjectArtifacts: [],
+        checks: [],
+        machineVerdict: 'passed' as const,
+        summary: 'direct composite fk check',
+        recordContentHash: h('e'),
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
       await assert.rejects(
-        auditRepo.createAuditCheckpointRecord(baseCheckpoint({ validation_cycle_id: vcB })),
-        (err) => err instanceof AppError && err.statusCode === 409 && err.details?.reason_code === 'AUDIT_CHECKPOINT_ANCHOR_INVALID',
+        prisma.paperImplementationAuditCheckpointRecord.create({
+          data: { ...directFkBase('cycle'), validationCycleId: vcB },
+        }),
+        isForeignKeyError,
+        'Expected PostgreSQL P2003 from pi_audit_cp_cycle_fkey',
+      );
+      await assert.rejects(
+        prisma.paperImplementationAuditCheckpointRecord.create({
+          data: {
+            ...directFkBase('prep'),
+            checkpointKind: 'data_vocab',
+            validationCycleId: vcA,
+            preparationId: `prep_b_${runTag}`,
+            preparationPreviewHash: h('4'),
+            preparationSourceHash: h('3'),
+          },
+        }),
+        isForeignKeyError,
+        'Expected PostgreSQL P2003 from pi_audit_cp_prep_fkey',
+      );
+      await assert.rejects(
+        prisma.paperImplementationAuditCheckpointRecord.create({
+          data: {
+            ...directFkBase('writing'),
+            checkpointKind: 'manuscript_cold_read',
+            writingEntryPacketId: `wep_b_${runTag}`,
+            writingDeliveryHash: h('5'),
+          },
+        }),
+        isForeignKeyError,
+        'Expected PostgreSQL P2003 from pi_audit_cp_writing_fkey',
+      );
+      await assert.rejects(
+        prisma.paperImplementationAuditCheckpointRecord.create({
+          data: { ...directFkBase('conf'), confirmationRecordId: `hc_prep_b_${runTag}` },
+        }),
+        isForeignKeyError,
+        'Expected PostgreSQL P2003 from pi_audit_cp_confirmation_fkey',
       );
       await assert.rejects(
         auditRepo.createAuditCheckpointRecord(baseCheckpoint({
@@ -187,36 +242,6 @@ test(
           preparation_source_hash: h('3'),
         })),
         (err) => err instanceof AppError && err.statusCode === 409 && err.details?.reason_code === 'AUDIT_CHECKPOINT_ANCHOR_INVALID',
-      );
-      await assert.rejects(
-        auditRepo.createAuditCheckpointRecord(baseCheckpoint({
-          checkpoint_kind: 'manuscript_cold_read',
-          validation_cycle_id: null,
-          writing_entry_packet_id: `wep_b_${runTag}`,
-          writing_delivery_hash: h('5'),
-        })),
-        (err) => err instanceof AppError && err.statusCode === 409 && err.details?.reason_code === 'AUDIT_CHECKPOINT_ANCHOR_INVALID',
-      );
-      await assert.rejects(
-        prisma.paperImplementationAuditCheckpointRecord.create({
-          data: {
-            id: `cp_cross_conf_${runTag}`,
-            implementationProjectId: projA,
-            checkpointKind: 'theory_proof',
-            primarySubjectDigest: h('a'),
-            businessIdempotencyKey: `cross-conf-fk-${runTag}`,
-            auditorActorType: 'llm',
-            subjectArtifacts: [],
-            checks: [],
-            machineVerdict: 'passed',
-            summary: 'fk check',
-            recordContentHash: h('e'),
-            confirmationRecordId: `hc_prep_b_${runTag}`,
-            createdAt: NOW,
-            updatedAt: NOW,
-          },
-        }),
-        (err: unknown) => Boolean(err && typeof err === 'object' && 'code' in err && (err as { code: string }).code === 'P2003'),
       );
 
       const seedHumanConf = async (id: string, cp: AuditCheckpointRecord) => {
@@ -274,9 +299,23 @@ test(
         assert.ok(err instanceof AppError && err.statusCode === 409, `Round ${round}: expected 409 AppError`);
 
         const winnerId = (fulfilled[0] as PromiseFulfilledResult<{ checkpoint: AuditCheckpointRecord }>).value.checkpoint.confirmation_record_id;
+        assert.ok(winnerId === hc1 || winnerId === hc2, `Round ${round}: unexpected winner confirmation ${String(winnerId)}`);
         const loserId = winnerId === hc1 ? hc2 : hc1;
-        const loserRow = await prisma.paperImplementationHumanConfirmationRecord.findUnique({ where: { id: loserId } });
-        assert.equal(loserRow?.consumedAt, null, `Round ${round}: losing confirmation ${loserId} was burned`);
+        const [winnerRow, loserRow, persistedCp] = await Promise.all([
+          prisma.paperImplementationHumanConfirmationRecord.findUniqueOrThrow({ where: { id: winnerId } }),
+          prisma.paperImplementationHumanConfirmationRecord.findUniqueOrThrow({ where: { id: loserId } }),
+          prisma.paperImplementationAuditCheckpointRecord.findUniqueOrThrow({ where: { id: cp.audit_checkpoint_id } }),
+        ]);
+        assert.ok(winnerRow.consumedAt !== null, `Round ${round}: winning confirmation ${winnerId} must be consumed`);
+        assert.deepEqual(winnerRow.consumedByRef, {
+          ref_type: 'audit_checkpoint',
+          ref_id: cp.audit_checkpoint_id,
+          version_id: cp.record_content_hash,
+        });
+        assert.equal(loserRow.consumedAt, null, `Round ${round}: losing confirmation ${loserId} was burned`);
+        assert.equal(loserRow.consumedByRef, null, `Round ${round}: losing confirmation ${loserId} must not record consumedByRef`);
+        assert.equal(persistedCp.confirmationRecordId, winnerId);
+        assert.ok(persistedCp.signedOffAt !== null);
       }
 
       // 3. 5 rounds of concurrent sign-off races with the SAME confirmation -> 1 fresh + 1 replayed
@@ -307,6 +346,18 @@ test(
         ]);
         assert.equal(results.filter((r) => !r.replayed).length, 1);
         assert.equal(results.filter((r) => r.replayed).length, 1);
+        const [sameConfRow, sameCpRow] = await Promise.all([
+          prisma.paperImplementationHumanConfirmationRecord.findUniqueOrThrow({ where: { id: hcSame } }),
+          prisma.paperImplementationAuditCheckpointRecord.findUniqueOrThrow({ where: { id: cp.audit_checkpoint_id } }),
+        ]);
+        assert.ok(sameConfRow.consumedAt !== null, `Same-conf round ${round}: confirmation must be consumed`);
+        assert.deepEqual(sameConfRow.consumedByRef, {
+          ref_type: 'audit_checkpoint',
+          ref_id: cp.audit_checkpoint_id,
+          version_id: cp.record_content_hash,
+        });
+        assert.equal(sameCpRow.confirmationRecordId, hcSame);
+        assert.ok(sameCpRow.signedOffAt !== null);
       }
 
       // 4. Real PostgreSQL in-tx CP-1 fence inside PrismaExperimentFoundationExecutionV2Repository.startRealProviderExecution
@@ -648,10 +699,14 @@ test(
       assert.equal(latestAfterConcurrentCp1?.audit_checkpoint_id, `cp1_ef_conc_blocker_${runTag}`);
       assert.equal(latestAfterConcurrentCp1?.machine_verdict, 'blocked');
 
-      // 6. Same-millisecond monotonic appendSequence drives latest selection
+      // 6. Same-millisecond monotonic appendSequence drives latest selection even when
+      //    lexical ID ordering disagrees (first ID 'cp_seq_zzz_...' > second ID 'cp_seq_aaa_...').
+      const seqFirstId = `cp_seq_zzz_first_${runTag}`;
+      const seqSecondId = `cp_seq_aaa_second_${runTag}`;
+      assert.ok(seqFirstId > seqSecondId, 'First row ID must sort lexically after second row ID');
       const seqRow1 = (await auditRepo.createAuditCheckpointRecord(
         baseCheckpoint({
-          audit_checkpoint_id: `cp_seq_first_${runTag}`,
+          audit_checkpoint_id: seqFirstId,
           implementation_project_id: projA,
           checkpoint_kind: 'data_vocab',
           validation_cycle_id: vcA,
@@ -668,7 +723,7 @@ test(
       )).checkpoint;
       const seqRow2 = (await auditRepo.createAuditCheckpointRecord(
         baseCheckpoint({
-          audit_checkpoint_id: `cp_seq_second_${runTag}`,
+          audit_checkpoint_id: seqSecondId,
           implementation_project_id: projA,
           checkpoint_kind: 'data_vocab',
           validation_cycle_id: vcA,
@@ -686,7 +741,7 @@ test(
       assert.ok(seqRow1.append_sequence !== undefined && seqRow2.append_sequence !== undefined);
       assert.ok(seqRow2.append_sequence > seqRow1.append_sequence);
       const latestAfterSameMs = await auditRepo.findLatestCp1AuditForPreparation(projA, `prep_a_${runTag}`);
-      assert.equal(latestAfterSameMs?.audit_checkpoint_id, `cp_seq_second_${runTag}`);
+      assert.equal(latestAfterSameMs?.audit_checkpoint_id, seqSecondId);
 
       // 7. Observed real PostgreSQL SQLSTATE 40001 (Prisma P2010) retry on BOTH repositories
       //    plus "40001" substring immunity on domain errors!
