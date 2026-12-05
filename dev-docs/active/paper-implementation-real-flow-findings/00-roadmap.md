@@ -78,6 +78,7 @@
 - Recovery: Pure backend/shared contract commits on top of `9227e139`; zero DB migrations; revertible per slice while leaving all historical `P507`/`P513` rows untouched.
 
 ### Phase 2 — Post-closure P1 debate gate, real-provider launch & receipt truth, and watermark-fenced cycle lineage (`PI-GAP-05`, `PI-GAP-08`, `PI-GAP-09`, `PI-GAP-11` enforcement)
+- Status: **Closed & verified** on 2026-12-05 (`65ef34fa`, `d9c090a3`, `08cc9f50`, `c43aabe7`, `dcad0787`, `04ae3147`); `V-pirf-p2-prisma-drift`, `V-pirf-p2-deploy-local`, `V-pirf-n7-real-provider`, `V-pirf-runtime-debate-gate`, and `V-pirf-p2-closeout` passed with **594/594** backend tests green, real PostgreSQL concurrency/fence checks green, live read-only `P513` compatibility verified, and `gpt-6.2-astra` (`xhigh`) converged to **0 P1 findings** across 3 review passes.
 - Outcome:
   1. **Watermark-fenced cycle lineage & branch retirement (`PI-GAP-05`)**: `ValidationCycle` supports explicit DB-unique single-successor `supersedes_cycle_id` lineage without mutating closed cycles; open-cycle `PaperImplementationExperimentWorkOrderBranchV2` rows can be non-destructively retired under Serializable active-execution (`PAPER_IMPLEMENTATION_CYCLE_READINESS_V2_ACTIVE_ATTEMPT_STATES`, including `submitted`), last-admitted-branch (`CANNOT_RETIRE_LAST_ADMITTED_BRANCH`), and CAS fences, with retirement rechecked atomically inside the execution-start repository transaction; retired branches stay visible in read-only history while excluded from readiness watermarks, `PaperImplementationScientificHandoffReader`, and `PaperImplementationScientificContinuationOwnerStateReader`, letting a 2-branch cycle cleanly reduce to 1 active branch through closure and actual `ScientificWritingDelivery`.
   2. **Safe real-provider launch ergonomics & simulation-endpoint guidance (`PI-GAP-08`)**: `POST /experiment-foundation/v2/runs/:run_id/native-queue-review-preview` returns `ready_for_confirmation` with deterministic `suggested_mapping`, `reviewed_sources`, and `confirmation_request_template` when unambiguous (`D1`/`D3`-only or empty catalogue), while retaining `mapping_required` with explicit `unresolved_item_ids`/`required_managed_receipt_categories` when evidence or managed `D2`/`D4` receipts are incomplete; simulation-endpoint calls against non-simulation attempts (`requireAttempt`) return actionable `recommended_routes` guidance on `422 EXECUTION_SCOPE_DRIFT`.
@@ -116,12 +117,12 @@
 
 ## Kickoff gate
 
-- Status: ready
-- Authorized boundary: through Phase 2
-- [x] Decisions: User approved the Phase 2 planning checkpoint on 2026-12-05, confirming all three `gpt-6.2-astra`-aligned Option A recommendations (keep `createClaimCandidate` P1 gate on `strong`/`expanded` claims; single-confirmation explicit `p1_runtime_review_override` entry for Human P1 waiver; non-destructive `supersedes_cycle_id` with opt-in unclosed-predecessor transition) and authorizing implementation `through Phase 2`.
-- [x] Design: Phase 1 is closed (`176ecd35`); Phase 2 concrete contracts, Prisma migration shape, repository-transaction fences, and `T-156`/`T-157` invariants are verified against source code and aligned via `gpt-6.2-astra` (`xhigh`) review (all 12 findings — 4 P1, 8 P2 — reconciled in `00-roadmap.md`, `02-architecture.md`, and `verification.md`).
-- [x] Route: Phase 1 closed; Phase 2 concrete in three slices (2A/2B/2C); Phases 3–4 remain provisional.
-- [x] Verification: Named Phase 2 verification items (`V-pirf-p2-prisma-drift`, `V-pirf-p2-deploy-local`, `V-pirf-n7-real-provider`, `V-pirf-runtime-debate-gate`, `V-pirf-p2-closeout`) are scheduled in `verification.md`.
+- Status: pending
+- Authorized boundary: through Phase 2 (closed on 2026-12-05; Phase 3 requires detailed planning + `gpt-6.2-astra` alignment + explicit user authorization)
+- [x] Decisions: Phase 1–2 decisions resolved and delivered (`through Phase 2` closed at `04ae3147`).
+- [ ] Design: Phase 3 (`AuditCheckpointRecord` for CP-1/CP-2/CP-4) detailed schema, API, and leaf-promotion design pending planning + `gpt-6.2-astra` alignment.
+- [x] Route: Phases 1–2 closed; Phases 3–4 remain provisional pending Phase 3 kickoff.
+- [x] Verification: All Phase 1–2 verification items closed in `verification.md`; `V-pirf-audit-checkpoints` and `V-pirf-regression` scheduled for Phases 3–4.
 
 ## Risks and recovery
 
