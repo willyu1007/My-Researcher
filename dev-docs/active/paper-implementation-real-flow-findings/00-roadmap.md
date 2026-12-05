@@ -52,6 +52,7 @@
 ## Implementation plan
 
 ### Phase 1 — Fail-closed dossier gate, cycle-scoped projection truth, zero-USD & asset-conflict fixes, and read-only runtime-review coverage (`PI-GAP-01`, `PI-GAP-02`, `PI-GAP-03`, `PI-GAP-07`, `PI-GAP-11` visibility)
+- Status: **Closed** on 2026-12-05 (`94e74320`, `d5c06cf2`, `f81f1d48`, `dd3739eb`, `0efff30f`); `V-pirf-gate-truth`, `V-pirf-budget-asset-contracts`, and `V-pirf-slot-visibility` passed with zero unresolved P1 findings after three `gpt-6.2-astra` (`xhigh`) review passes.
 - Outcome: Risky results (`passed_with_risk` packet or `negative`/`inconclusive` closure disposition) cannot enter `ready_for_writing` or mint a fresh `WritingEntryPacket` without a bound `dossier_export` `HumanConfirmationRecord`; workspace projections scope gates and leaf rollups to the active cycle, align `pi_claim_trace_pack` with exact claim trace packets without dummy citations, project zero-USD `local_process` authorizations accurately across idle and in-flight states, surface permanent asset family-key conflicts as typed non-retryable blockers, and display truthful read-only runtime-slot review coverage alongside the 17 domain milestones.
 - Approach: Pure backend/shared service, repository-interface, and contract edits with zero Prisma schema migrations; preserve GET and exact scientific command replay for historical dossiers (`P507`, `P513`).
 - Planned changes:
