@@ -8087,12 +8087,14 @@ model PaperWorkspaceFileDiffSnapshot {
 // PaperImplementationHumanConfirmationRecord as strict-human decision authority.
 model PaperImplementationAuditCheckpointRecord {
   id                     String    @id(map: "pi_audit_cp_pkey")
+  appendSequence         Int       @unique(map: "pi_audit_cp_append_seq_key") @default(autoincrement())
   implementationProjectId String
   checkpointKind         String
   validationCycleId      String?
   preparationId          String?
   preparationPreviewHash String?
   preparationSourceHash  String?
+  resolvedMaterialsHash  String?
   writingEntryPacketId   String?
   writingDeliveryHash    String?
   primarySubjectDigest   String
@@ -8117,7 +8119,7 @@ model PaperImplementationAuditCheckpointRecord {
   confirmation       PaperImplementationHumanConfirmationRecord?     @relation(fields: [confirmationRecordId, implementationProjectId], references: [id, implementationProjectId], onDelete: Restrict, onUpdate: Restrict, map: "pi_audit_cp_confirmation_fkey")
 
   @@unique([implementationProjectId, businessIdempotencyKey], map: "pi_audit_cp_project_bkey_key")
-  @@index([implementationProjectId, checkpointKind, createdAt(sort: Desc)], map: "pi_audit_cp_project_kind_idx")
-  @@index([implementationProjectId, preparationId, createdAt(sort: Desc)], map: "pi_audit_cp_prep_idx")
-  @@index([implementationProjectId, writingEntryPacketId, createdAt(sort: Desc)], map: "pi_audit_cp_writing_idx")
+  @@index([implementationProjectId, checkpointKind, appendSequence(sort: Desc)], map: "pi_audit_cp_project_kind_idx")
+  @@index([implementationProjectId, preparationId, appendSequence(sort: Desc)], map: "pi_audit_cp_prep_idx")
+  @@index([implementationProjectId, writingEntryPacketId, appendSequence(sort: Desc)], map: "pi_audit_cp_writing_idx")
 }

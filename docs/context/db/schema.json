@@ -18261,6 +18261,13 @@
           "unique": false
         },
         {
+          "name": "appendSequence",
+          "type": "Int",
+          "nullable": false,
+          "unique": true,
+          "primaryKey": false
+        },
+        {
           "name": "implementationProjectId",
           "type": "String",
           "nullable": false,
@@ -18314,6 +18321,13 @@
           "default": null,
           "primaryKey": false,
           "unique": false
+        },
+        {
+          "name": "resolvedMaterialsHash",
+          "type": "String",
+          "nullable": true,
+          "unique": false,
+          "primaryKey": false
         },
         {
           "name": "primarySubjectDigest",

@@ -105,12 +105,14 @@ export interface AuditCheckpointCheckEntry {
 
 export interface AuditCheckpointRecord {
   audit_checkpoint_id: string;
+  append_sequence?: number;
   implementation_project_id: string;
   checkpoint_kind: AuditCheckpointKind;
   validation_cycle_id: string | null;
   preparation_id: string | null;
   preparation_preview_hash: string | null;
   preparation_source_hash: string | null;
+  resolved_materials_hash: string | null;
   writing_entry_packet_id: string | null;
   writing_delivery_hash: string | null;
   primary_subject_digest: string;

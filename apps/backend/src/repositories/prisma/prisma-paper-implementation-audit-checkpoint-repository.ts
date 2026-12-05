@@ -25,6 +25,7 @@ import { AppError } from '../../errors/app-error.js';
 import { validateAuditCheckpointHumanConfirmation } from '../in-memory-paper-implementation-audit-checkpoint-repository.js';
 import type {
   BindAuditCheckpointSignOffInput,
+  CreateAuditCheckpointRecordOptions,
   PaperImplementationAuditCheckpointRepository,
 } from '../paper-implementation-audit-checkpoint.repository.js';
 
@@ -45,12 +46,14 @@ function toJsonValue(value: unknown): Prisma.InputJsonValue {
 function toAuditCheckpointRecord(row: AuditCheckpointRow): AuditCheckpointRecord {
   return {
     audit_checkpoint_id: row.id,
+    append_sequence: row.appendSequence,
     implementation_project_id: row.implementationProjectId,
     checkpoint_kind: row.checkpointKind as AuditCheckpointRecord['checkpoint_kind'],
     validation_cycle_id: row.validationCycleId ?? null,
     preparation_id: row.preparationId ?? null,
     preparation_preview_hash: row.preparationPreviewHash ?? null,
     preparation_source_hash: row.preparationSourceHash ?? null,
+    resolved_materials_hash: row.resolvedMaterialsHash ?? null,
     writing_entry_packet_id: row.writingEntryPacketId ?? null,
     writing_delivery_hash: row.writingDeliveryHash ?? null,
     primary_subject_digest: row.primarySubjectDigest,
@@ -106,106 +109,173 @@ implements PaperImplementationAuditCheckpointRepository {
 
   async createAuditCheckpointRecord(
     record: AuditCheckpointRecord,
+    options?: CreateAuditCheckpointRecordOptions,
   ): Promise<{ checkpoint: AuditCheckpointRecord; replayed: boolean }> {
-    const existing = await this.prisma.paperImplementationAuditCheckpointRecord.findUnique({
-      where: {
-        implementationProjectId_businessIdempotencyKey: {
-          implementationProjectId: record.implementation_project_id,
-          businessIdempotencyKey: record.business_idempotency_key,
-        },
-      },
-    });
-    if (existing) {
-      if (
-        existing.recordContentHash === record.record_content_hash
-        && existing.checkpointKind === record.checkpoint_kind
-      ) {
-        return { checkpoint: toAuditCheckpointRecord(existing), replayed: true };
-      }
-      throw new AppError(
-        409,
-        'VERSION_CONFLICT',
-        `Audit checkpoint business_idempotency_key ${record.business_idempotency_key} was reused with a changed payload.`,
-        {
-          reason_code: 'AUDIT_CHECKPOINT_IDEMPOTENCY_CONFLICT',
-          existing_audit_checkpoint_id: existing.id,
-        },
-      );
-    }
+    const createData = {
+      id: record.audit_checkpoint_id,
+      implementationProjectId: record.implementation_project_id,
+      checkpointKind: record.checkpoint_kind,
+      validationCycleId: record.validation_cycle_id,
+      preparationId: record.preparation_id,
+      preparationPreviewHash: record.preparation_preview_hash,
+      preparationSourceHash: record.preparation_source_hash,
+      resolvedMaterialsHash: record.resolved_materials_hash,
+      writingEntryPacketId: record.writing_entry_packet_id,
+      writingDeliveryHash: record.writing_delivery_hash,
+      primarySubjectDigest: record.primary_subject_digest,
+      businessIdempotencyKey: record.business_idempotency_key,
+      auditorActorType: record.auditor_actor_type,
+      auditorActorId: record.auditor_actor_id,
+      auditorProfile: record.auditor_profile,
+      subjectArtifacts: toJsonValue(record.subject_artifacts),
+      checks: toJsonValue(record.checks),
+      machineVerdict: record.machine_verdict,
+      summary: record.summary,
+      recordContentHash: record.record_content_hash,
+      confirmationRecordId: record.confirmation_record_id,
+      signedOffAt: record.signed_off_at ? new Date(record.signed_off_at) : null,
+      createdAt: new Date(record.created_at),
+      updatedAt: new Date(record.updated_at),
+    };
 
-    try {
-      const created = await this.prisma.paperImplementationAuditCheckpointRecord.create({
-        data: {
-          id: record.audit_checkpoint_id,
-          implementationProjectId: record.implementation_project_id,
-          checkpointKind: record.checkpoint_kind,
-          validationCycleId: record.validation_cycle_id,
-          preparationId: record.preparation_id,
-          preparationPreviewHash: record.preparation_preview_hash,
-          preparationSourceHash: record.preparation_source_hash,
-          writingEntryPacketId: record.writing_entry_packet_id,
-          writingDeliveryHash: record.writing_delivery_hash,
-          primarySubjectDigest: record.primary_subject_digest,
-          businessIdempotencyKey: record.business_idempotency_key,
-          auditorActorType: record.auditor_actor_type,
-          auditorActorId: record.auditor_actor_id,
-          auditorProfile: record.auditor_profile,
-          subjectArtifacts: toJsonValue(record.subject_artifacts),
-          checks: toJsonValue(record.checks),
-          machineVerdict: record.machine_verdict,
-          summary: record.summary,
-          recordContentHash: record.record_content_hash,
-          confirmationRecordId: record.confirmation_record_id,
-          signedOffAt: record.signed_off_at ? new Date(record.signed_off_at) : null,
-          createdAt: new Date(record.created_at),
-          updatedAt: new Date(record.updated_at),
-        },
-      });
-      return { checkpoint: toAuditCheckpointRecord(created), replayed: false };
-    } catch (error) {
-      if (isPrismaKnownError(error, 'P2002')) {
-        const raced = await this.prisma.paperImplementationAuditCheckpointRecord.findUnique({
-          where: {
-            implementationProjectId_businessIdempotencyKey: {
-              implementationProjectId: record.implementation_project_id,
-              businessIdempotencyKey: record.business_idempotency_key,
+    const maxRetries = 3;
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      try {
+        return await this.prisma.$transaction(async (tx) => {
+          // For CP-1 data_vocab audits bound to a preparation, acquire a shared row-level
+          // fence on the preparation receipt (also touched by `startRealProviderExecution`)
+          // so concurrent CP-1 writes serialize their blocker recheck and concurrent execution
+          // launches cannot miss a newly committed blocker.
+          if (record.checkpoint_kind === 'data_vocab' && record.preparation_id) {
+            const fenced = await tx.$executeRaw(Prisma.sql`
+              UPDATE "PaperImplementationExperimentPreparationReceipt"
+              SET "leaseVersion" = "leaseVersion"
+              WHERE "id" = ${record.preparation_id}
+                AND "implementationProjectId" = ${record.implementation_project_id}
+                AND "validationCycleId" = ${record.validation_cycle_id}
+            `);
+            if (fenced !== 1) {
+              throw new AppError(
+                409,
+                'GATE_CONSTRAINT_FAILED',
+                'Audit checkpoint anchor reference does not exist in the specified project scope.',
+                { reason_code: 'AUDIT_CHECKPOINT_ANCHOR_INVALID' },
+              );
+            }
+          }
+
+          const existing = await tx.paperImplementationAuditCheckpointRecord.findUnique({
+            where: {
+              implementationProjectId_businessIdempotencyKey: {
+                implementationProjectId: record.implementation_project_id,
+                businessIdempotencyKey: record.business_idempotency_key,
+              },
             },
-          },
-        });
-        if (raced) {
-          if (
-            raced.recordContentHash === record.record_content_hash
-            && raced.checkpointKind === record.checkpoint_kind
-          ) {
-            return { checkpoint: toAuditCheckpointRecord(raced), replayed: true };
+          });
+          if (existing) {
+            if (
+              existing.recordContentHash === record.record_content_hash
+              && existing.checkpointKind === record.checkpoint_kind
+            ) {
+              return { checkpoint: toAuditCheckpointRecord(existing), replayed: true };
+            }
+            throw new AppError(
+              409,
+              'VERSION_CONFLICT',
+              `Audit checkpoint business_idempotency_key ${record.business_idempotency_key} was reused with a changed payload.`,
+              {
+                reason_code: 'AUDIT_CHECKPOINT_IDEMPOTENCY_CONFLICT',
+                existing_audit_checkpoint_id: existing.id,
+              },
+            );
+          }
+
+          if (record.checkpoint_kind === 'data_vocab' && record.preparation_id && options?.assertBeforeInsert) {
+            const priorRows = await tx.paperImplementationAuditCheckpointRecord.findMany({
+              where: {
+                implementationProjectId: record.implementation_project_id,
+                checkpointKind: 'data_vocab',
+                preparationId: record.preparation_id,
+              },
+              orderBy: [{ appendSequence: 'desc' }],
+            });
+            options.assertBeforeInsert(priorRows.map(toAuditCheckpointRecord));
+          }
+
+          const created = await tx.paperImplementationAuditCheckpointRecord.create({
+            data: createData,
+          });
+          return { checkpoint: toAuditCheckpointRecord(created), replayed: false };
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted });
+      } catch (error) {
+        if (isPrismaKnownError(error, 'P2034') && attempt < maxRetries) {
+          continue;
+        }
+        if (isPrismaKnownError(error, 'P2002')) {
+          const raced = await this.prisma.paperImplementationAuditCheckpointRecord.findUnique({
+            where: {
+              implementationProjectId_businessIdempotencyKey: {
+                implementationProjectId: record.implementation_project_id,
+                businessIdempotencyKey: record.business_idempotency_key,
+              },
+            },
+          });
+          if (raced) {
+            if (
+              raced.recordContentHash === record.record_content_hash
+              && raced.checkpointKind === record.checkpoint_kind
+            ) {
+              return { checkpoint: toAuditCheckpointRecord(raced), replayed: true };
+            }
+            throw new AppError(
+              409,
+              'VERSION_CONFLICT',
+              `Audit checkpoint business_idempotency_key ${record.business_idempotency_key} was reused with a changed payload.`,
+              {
+                reason_code: 'AUDIT_CHECKPOINT_IDEMPOTENCY_CONFLICT',
+                existing_audit_checkpoint_id: raced.id,
+              },
+            );
           }
           throw new AppError(
             409,
             'VERSION_CONFLICT',
-            `Audit checkpoint business_idempotency_key ${record.business_idempotency_key} was reused with a changed payload.`,
-            {
-              reason_code: 'AUDIT_CHECKPOINT_IDEMPOTENCY_CONFLICT',
-              existing_audit_checkpoint_id: raced.id,
-            },
+            `AuditCheckpointRecord ${record.audit_checkpoint_id} already exists.`,
+            { reason_code: 'AUDIT_CHECKPOINT_ID_CONFLICT' },
           );
         }
-        throw new AppError(
-          409,
-          'VERSION_CONFLICT',
-          `AuditCheckpointRecord ${record.audit_checkpoint_id} already exists.`,
-          { reason_code: 'AUDIT_CHECKPOINT_ID_CONFLICT' },
-        );
+        if (isPrismaKnownError(error, 'P2003')) {
+          throw new AppError(
+            409,
+            'GATE_CONSTRAINT_FAILED',
+            'Audit checkpoint anchor reference does not exist in the specified project scope.',
+            { reason_code: 'AUDIT_CHECKPOINT_ANCHOR_INVALID' },
+          );
+        }
+        throw error;
       }
-      if (isPrismaKnownError(error, 'P2003')) {
-        throw new AppError(
-          409,
-          'GATE_CONSTRAINT_FAILED',
-          'Audit checkpoint anchor reference does not exist in the specified project scope.',
-          { reason_code: 'AUDIT_CHECKPOINT_ANCHOR_INVALID' },
-        );
-      }
-      throw error;
     }
+    throw new AppError(
+      409,
+      'VERSION_CONFLICT',
+      'Audit checkpoint creation could not complete due to concurrent updates.',
+      { reason_code: 'AUDIT_CHECKPOINT_CONCURRENT_CONFLICT' },
+    );
+  }
+
+  async findAuditCheckpointByBusinessKey(
+    implementationProjectId: string,
+    businessIdempotencyKey: string,
+  ): Promise<AuditCheckpointRecord | null> {
+    const row = await this.prisma.paperImplementationAuditCheckpointRecord.findUnique({
+      where: {
+        implementationProjectId_businessIdempotencyKey: {
+          implementationProjectId,
+          businessIdempotencyKey,
+        },
+      },
+    });
+    return row ? toAuditCheckpointRecord(row) : null;
   }
 
   async findAuditCheckpointRecordById(
@@ -233,7 +303,7 @@ implements PaperImplementationAuditCheckpointRepository {
         ...(filter.preparation_id ? { preparationId: filter.preparation_id } : {}),
         ...(filter.writing_entry_packet_id ? { writingEntryPacketId: filter.writing_entry_packet_id } : {}),
       },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ appendSequence: 'desc' }],
     });
     return rows.map(toAuditCheckpointRecord);
   }
@@ -248,7 +318,7 @@ implements PaperImplementationAuditCheckpointRepository {
         checkpointKind: 'data_vocab',
         preparationId,
       },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ appendSequence: 'desc' }],
     });
     return row ? toAuditCheckpointRecord(row) : null;
   }
@@ -260,6 +330,16 @@ implements PaperImplementationAuditCheckpointRepository {
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       try {
         return await this.prisma.$transaction(async (tx) => {
+          // Lock the target checkpoint row first so concurrent sign-offs (identical or
+          // competing) always observe the committed post-winner binding before validating
+          // the confirmation record.
+          await tx.$queryRaw(Prisma.sql`
+            SELECT "id"
+            FROM "PaperImplementationAuditCheckpointRecord"
+            WHERE "id" = ${input.audit_checkpoint_id}
+              AND "implementationProjectId" = ${input.implementation_project_id}
+            FOR UPDATE
+          `);
           const checkpointRow = await tx.paperImplementationAuditCheckpointRecord.findFirst({
             where: {
               id: input.audit_checkpoint_id,

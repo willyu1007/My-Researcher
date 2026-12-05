@@ -934,6 +934,19 @@ PaperImplementationExplorationAttachmentV2Repository {
     return bundle?.revision.branch_id === branchId ? this.withCurrentBranch(bundle) : null;
   }
 
+  /** Synchronous read for in-memory commit-time CP-1 execution fences. */
+  findPreparationIdForRevisionSync(branchId: string, workOrderRevisionId: string): string | null {
+    const bundle = this.state.bundlesByRevision.get(workOrderRevisionId);
+    if (!bundle || bundle.revision.branch_id !== branchId) {
+      return null;
+    }
+    const revision = bundle.revision.work_order_revision;
+    if (revision.work_order_schema_version !== 'v2') {
+      return null;
+    }
+    return revision.preparation_binding?.preparation_id?.trim() || null;
+  }
+
   async findExplorationAttachmentByBusinessKey(businessIdempotencyKey: string) {
     const receipt = this.state.explorationAttachmentReceiptsByBusiness.get(
       businessIdempotencyKey,

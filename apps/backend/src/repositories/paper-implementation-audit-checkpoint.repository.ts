@@ -11,10 +11,25 @@ export interface BindAuditCheckpointSignOffInput {
   signed_off_at: string;
 }
 
+export interface CreateAuditCheckpointRecordOptions {
+  /**
+   * Optional invariant hook invoked atomically while holding the per-preparation
+   * serialization lock (for `data_vocab` checkpoints), receiving all previously
+   * committed CP-1 records for the same preparation ordered newest first.
+   */
+  assertBeforeInsert?: (existingSamePreparationDesc: readonly AuditCheckpointRecord[]) => void;
+}
+
 export interface PaperImplementationAuditCheckpointRepository {
   createAuditCheckpointRecord(
     record: AuditCheckpointRecord,
+    options?: CreateAuditCheckpointRecordOptions,
   ): Promise<{ checkpoint: AuditCheckpointRecord; replayed: boolean }>;
+
+  findAuditCheckpointByBusinessKey(
+    implementationProjectId: string,
+    businessIdempotencyKey: string,
+  ): Promise<AuditCheckpointRecord | null>;
 
   findAuditCheckpointRecordById(
     implementationProjectId: string,

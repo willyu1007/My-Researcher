@@ -16,6 +16,7 @@ import type {
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 
 import { readScientificWritingDelivery } from './paper-implementation-writing-delivery-service.js';
+import { selectNewestCurrentWritingPacket } from './paper-workspace-experiment-projection.js';
 
 export interface WritingLeafAuditOverride {
   leaf_key: WritingAuditLeafKey;
@@ -37,6 +38,8 @@ function normalizeSha256(value: string): string {
 }
 
 function compareDesc(left: AuditCheckpointRecord, right: AuditCheckpointRecord): number {
+  const bySeq = (right.append_sequence ?? 0) - (left.append_sequence ?? 0);
+  if (bySeq !== 0) return bySeq;
   const byTime = right.created_at.localeCompare(left.created_at);
   if (byTime !== 0) return byTime;
   return right.audit_checkpoint_id.localeCompare(left.audit_checkpoint_id);
@@ -163,7 +166,8 @@ export function buildPaperWorkspaceAuditCheckpointProjection(input: {
 }): PaperWorkspaceAuditCheckpointProjectionResult {
   const sortedDesc = [...input.records].sort(compareDesc);
 
-  // CP-1: scope to the active preparation when known, else active cycle, else project latest.
+  // CP-1: scope strictly to the active preparation or active validation cycle; never
+  // reactivate checkpoints from excluded (superseded/aborted) cycles when neither is active.
   const cp1Candidates = sortedDesc.filter((record) => {
     if (record.checkpoint_kind !== 'data_vocab') return false;
     if (input.activePreparationId) {
@@ -172,12 +176,13 @@ export function buildPaperWorkspaceAuditCheckpointProjection(input: {
     if (input.activeValidationCycleId) {
       return record.validation_cycle_id === input.activeValidationCycleId;
     }
-    return true;
+    return false;
   });
   const latestCp1 = cp1Candidates[0] ?? null;
   const cp1Summary = summarizeSingleCheckpointKind('data_vocab', latestCp1);
 
-  // CP-2: optional; scope to active cycle or project-level (null cycle).
+  // CP-2: optional; scope to the active cycle or genuinely project-level (null cycle)
+  // records so checkpoints from excluded cycles never become the active workspace gate.
   const cp2Candidates = sortedDesc.filter((record) => {
     if (record.checkpoint_kind !== 'theory_proof') return false;
     if (input.activeValidationCycleId) {
@@ -186,14 +191,14 @@ export function buildPaperWorkspaceAuditCheckpointProjection(input: {
         || record.validation_cycle_id === null
       );
     }
-    return true;
+    return record.validation_cycle_id === null;
   });
   const latestCp2 = cp2Candidates[0] ?? null;
   const cp2Summary = summarizeSingleCheckpointKind('theory_proof', latestCp2);
 
-  // CP-4: strictly require a `current` WritingEntryPacket with verified scientific delivery hash.
-  const currentPacket =
-    input.writingPackets.find((packet) => packet.packet_status === 'current') ?? null;
+  // CP-4: strictly require the newest `current` WritingEntryPacket (independent of list
+  // order) with verified scientific delivery hash.
+  const currentPacket = selectNewestCurrentWritingPacket(input.writingPackets);
   let currentDeliveryHash: string | null = null;
   if (currentPacket) {
     try {
@@ -321,14 +326,15 @@ export function buildPaperWorkspaceAuditCheckpointProjection(input: {
       );
       const isCp4Blocked =
         counts.failedBlocking > 0 || latestCp4.machine_verdict === 'blocked';
-      pendingCp4Checkpoint = isCp4Blocked
-        ? null
-        : sameDigestDesc.find(
-            (record) =>
-              !record.confirmation_record_id
-              && record.machine_verdict !== 'blocked'
-              && contributingRecordIds.has(record.audit_checkpoint_id),
-          ) ?? null;
+      // Select signable unsigned rounds independently of sibling blocked rounds so a
+      // separate passing round whose leaf is `waiting_human` still exposes its sign-off action.
+      pendingCp4Checkpoint =
+        sameDigestDesc.find(
+          (record) =>
+            !record.confirmation_record_id
+            && record.machine_verdict !== 'blocked'
+            && contributingRecordIds.has(record.audit_checkpoint_id),
+        ) ?? null;
 
       const cp4Status: PaperWorkspaceAuditCheckpointKindSummary['status'] =
         isCp4Blocked

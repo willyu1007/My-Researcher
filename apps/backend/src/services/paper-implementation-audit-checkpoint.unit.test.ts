@@ -44,6 +44,8 @@ import {
   evaluateCp1AuditGate,
   PaperImplementationAuditCheckpointService,
 } from './paper-implementation-audit-checkpoint-service.js';
+import { preparationTemplateHash } from './experiment-preparation-template.js';
+import { buildPaperWorkspaceAuditCheckpointProjection } from './paper-workspace-audit-checkpoint-projection.js';
 import { readScientificWritingDelivery } from './paper-implementation-writing-delivery-service.js';
 import { PaperWorkspaceProjectionService } from './paper-workspace-projection-service.js';
 import { preparationIntent } from '../test-support/experiment-preparation-fixture.js';
@@ -114,7 +116,7 @@ function makePreparationReceipt(
       intent,
       design,
       source_hash: h('5'),
-      template_hash: h('8'),
+      template_hash: preparationTemplateHash(intent.template_id),
       preview_hash: h('4'),
       limitations: [],
       semantic_plan: { hash: h('9'), graph: {} },
@@ -319,7 +321,7 @@ function makeScientificWritingPacket(
       intent,
       design,
       source_hash: h('5'),
-      template_hash: h('8'),
+      template_hash: preparationTemplateHash(intent.template_id),
       preview_hash: h('4'),
       limitations: [],
       semantic_plan: { hash: h('8'), graph: {} },
@@ -1141,6 +1143,15 @@ describe('T-159 Phase 3: AuditCheckpointService, shared CP-1 execution guard, an
     });
     assert.equal(replayedStart.replayed, true);
     assert.equal(replayedStart.execution_attempts.length, 2);
+
+    // 7. Replaying the same business key with a changed `require_cp1_data_vocab_audit` flag conflicts
+    await assert.rejects(
+      intakeService.startForApi(runId, {
+        business_idempotency_key: 'start-after-signoff',
+        require_cp1_data_vocab_audit: false,
+      }),
+      (err) => err instanceof AppError && err.statusCode === 409 && err.details?.reason_code === 'EXECUTION_ATTEMPT_IDEMPOTENCY_CONFLICT',
+    );
   });
 
   it('promotes Writing leaves per-leaf with multi-round same-digest aggregation, non-blocking/not_applicable supersession, digest & packet invalidation, and safe error fallback', async () => {
@@ -1515,10 +1526,258 @@ describe('T-159 Phase 3: AuditCheckpointService, shared CP-1 execution guard, an
       });
       assert.equal(signOffRes.statusCode, 200);
       const signedBody = signOffRes.json<{ checkpoint: AuditCheckpointRecord; replayed: boolean }>();
-      assert.equal(signedBody.replayed, false);
+    assert.equal(signedBody.replayed, false);
       assert.equal(signedBody.checkpoint.confirmation_record_id, confirmationId);
     } finally {
       await app.close();
     }
+  });
+
+  it('enforces Astra Pass 1 concurrency, append-order, replay-before-currency, inactive-project, custom-blocker, and excluded-cycle invariants', async () => {
+    const { confirmations, auditRepo, dossierRepo, service, createSignOffConfirmation } = createAuditHarness();
+
+    // 1. In-memory concurrent sign-off race with two distinct confirmations serializes cleanly (0 burned confirmations)
+    const cp2 = (await service.createAuditCheckpointRecord(PROJECT_ID, {
+      checkpoint_kind: 'theory_proof',
+      business_idempotency_key: 'astra-mem-race-cp2',
+      auditor_actor_type: 'llm',
+      subject_artifacts: [{ artifact_role: 'proof_manuscript', artifact_ref_or_path: 'p.tex', sha256_digest: h('a') }],
+      checks: [{ check_code: 'proof_completeness_check', status: 'passed', blocking: true, summary: 'ok' }],
+      summary: 'Concurrent sign-off target',
+    })).checkpoint;
+    const raceHc1 = await createSignOffConfirmation(cp2);
+    const raceHc2 = await createSignOffConfirmation(cp2);
+    const raceSettled = await Promise.allSettled([
+      service.signOffAuditCheckpoint(PROJECT_ID, cp2.audit_checkpoint_id, { confirmation_record_id: raceHc1 }),
+      service.signOffAuditCheckpoint(PROJECT_ID, cp2.audit_checkpoint_id, { confirmation_record_id: raceHc2 }),
+    ]);
+    assert.equal(raceSettled.filter((r) => r.status === 'fulfilled').length, 1);
+    assert.equal(raceSettled.filter((r) => r.status === 'rejected').length, 1);
+    const winnerId = (raceSettled.find((r) => r.status === 'fulfilled') as PromiseFulfilledResult<{ checkpoint: AuditCheckpointRecord }>).value.checkpoint.confirmation_record_id;
+    const loserId = winnerId === raceHc1 ? raceHc2 : raceHc1;
+    assert.equal((await confirmations.findHumanConfirmationRecordById(PROJECT_ID, loserId))?.consumed_at, null);
+
+    // 2. Append-sequence ordering wins even when two checkpoints share identical `created_at` timestamps
+    const fixedClockService = new PaperImplementationAuditCheckpointService({
+      projectRepository: { findProjectById: async (id) => (id === PROJECT_ID ? makeProject() : null) },
+      auditCheckpointRepository: auditRepo,
+      validationRepository: {
+        findValidationCycleById: async (p, c) =>
+          p === PROJECT_ID && c === CYCLE_ID
+            ? ({ validation_cycle_id: CYCLE_ID, implementation_project_id: PROJECT_ID } as ValidationCycle)
+            : null,
+      },
+      preparationRepository: { find: async (id) => (id === PREP_ID ? makePreparationReceipt() : null) },
+      now: () => NOW,
+    });
+    const receipt = makePreparationReceipt();
+    const expected = computeExpectedCp1InputManifest(receipt.preview.intent);
+    const cp1First = (await fixedClockService.createAuditCheckpointRecord(PROJECT_ID, {
+      audit_checkpoint_id: 'cp_zzz_first',
+      checkpoint_kind: 'data_vocab',
+      business_idempotency_key: 'same-ms-1',
+      validation_cycle_id: CYCLE_ID,
+      preparation_id: PREP_ID,
+      preparation_preview_hash: receipt.preview.preview_hash,
+      preparation_source_hash: receipt.preview.source_hash,
+      auditor_actor_type: 'system',
+      subject_artifacts: [{ artifact_role: 'dataset_or_vocab_manifest', artifact_ref_or_path: 'm.json', sha256_digest: expected.expected_manifest_digest }],
+      checks: [
+        { check_code: 'label_leakage_hygiene', status: 'passed', blocking: true, summary: 'ok' },
+        { check_code: 'dataset_digest_integrity', status: 'passed', blocking: true, summary: 'ok' },
+        { check_code: 'split_protocol_alignment', status: 'passed', blocking: true, summary: 'ok' },
+      ],
+      summary: 'First same-ms pass',
+    })).checkpoint;
+    const cp1Second = (await fixedClockService.createAuditCheckpointRecord(PROJECT_ID, {
+      audit_checkpoint_id: 'cp_aaa_second',
+      checkpoint_kind: 'data_vocab',
+      business_idempotency_key: 'same-ms-2',
+      validation_cycle_id: CYCLE_ID,
+      preparation_id: PREP_ID,
+      preparation_preview_hash: receipt.preview.preview_hash,
+      preparation_source_hash: receipt.preview.source_hash,
+      auditor_actor_type: 'system',
+      subject_artifacts: [{ artifact_role: 'dataset_or_vocab_manifest', artifact_ref_or_path: 'm.json', sha256_digest: expected.expected_manifest_digest }],
+      checks: [
+        { check_code: 'label_leakage_hygiene', status: 'failed', blocking: true, summary: 'Late blocker' },
+        { check_code: 'dataset_digest_integrity', status: 'passed', blocking: true, summary: 'ok' },
+        { check_code: 'split_protocol_alignment', status: 'passed', blocking: true, summary: 'ok' },
+      ],
+      summary: 'Second same-ms blocker',
+    })).checkpoint;
+    assert.ok((cp1Second.append_sequence ?? 0) > (cp1First.append_sequence ?? 0));
+    const latestCp1 = await auditRepo.findLatestCp1AuditForPreparation(PROJECT_ID, PREP_ID);
+    assert.equal(latestCp1?.audit_checkpoint_id, 'cp_aaa_second');
+    assert.equal(latestCp1?.machine_verdict, 'blocked');
+
+    // 3. Template drift rejects CP-1 creation
+    const driftedReceipt = makePreparationReceipt({
+      preview: { ...receipt.preview, template_hash: h('0') },
+    });
+    const driftedService = new PaperImplementationAuditCheckpointService({
+      projectRepository: { findProjectById: async (id) => (id === PROJECT_ID ? makeProject() : null) },
+      auditCheckpointRepository: auditRepo,
+      preparationRepository: { find: async () => driftedReceipt },
+    });
+    await assert.rejects(
+      driftedService.createAuditCheckpointRecord(PROJECT_ID, {
+        checkpoint_kind: 'data_vocab',
+        business_idempotency_key: 'cp1-drifted-template',
+        validation_cycle_id: CYCLE_ID,
+        preparation_id: PREP_ID,
+        preparation_preview_hash: driftedReceipt.preview.preview_hash,
+        preparation_source_hash: driftedReceipt.preview.source_hash,
+        auditor_actor_type: 'system',
+        subject_artifacts: [{ artifact_role: 'dataset_or_vocab_manifest', artifact_ref_or_path: 'm.json', sha256_digest: expected.expected_manifest_digest }],
+        checks: [
+          { check_code: 'label_leakage_hygiene', status: 'passed', blocking: true, summary: 'ok' },
+          { check_code: 'dataset_digest_integrity', status: 'passed', blocking: true, summary: 'ok' },
+          { check_code: 'split_protocol_alignment', status: 'passed', blocking: true, summary: 'ok' },
+        ],
+        summary: 'Must reject drifted template',
+      }),
+      (err) => err instanceof AppError && err.statusCode === 409 && err.details?.reason_code === 'PREPARATION_SOURCE_DRIFT',
+    );
+
+    // 4. Exact replay of CP-4 succeeds after packet turns stale AND after project turns inactive, while fresh writes reject on inactive projects
+    const { packet: p1, deliveryHash: dh1 } = makeScientificWritingPacket('wep_replay_1', 'current', '2');
+    await dossierRepo.createWritingEntryPacket(p1);
+    const cp4Req = {
+      checkpoint_kind: 'manuscript_cold_read' as const,
+      business_idempotency_key: 'cp4-replay-after-stale',
+      writing_entry_packet_id: p1.writing_entry_packet_id,
+      writing_delivery_hash: dh1,
+      auditor_actor_type: 'llm' as const,
+      subject_artifacts: [{ artifact_role: 'manuscript_source' as const, artifact_ref_or_path: 'main.tex', sha256_digest: h('d') }],
+      checks: [{ check_code: 'evidence_number_crosscheck', status: 'passed' as const, blocking: true, summary: 'ok' }],
+      summary: 'Initial CP-4 record',
+    };
+    const createdCp4 = await service.createAuditCheckpointRecord(PROJECT_ID, cp4Req);
+    assert.equal(createdCp4.replayed, false);
+
+    const staleDossierRepo = new InMemoryPaperImplementationResultClaimDossierRepository();
+    const { packet: staleP1 } = makeScientificWritingPacket('wep_replay_1', 'stale', '2');
+    await staleDossierRepo.createWritingEntryPacket(staleP1);
+    const inactiveProjectService = new PaperImplementationAuditCheckpointService({
+      projectRepository: {
+        findProjectById: async (id) =>
+          id === PROJECT_ID ? { ...makeProject(), lifecycle_status: 'archived' } : null,
+      },
+      auditCheckpointRepository: auditRepo,
+      resultClaimDossierRepository: staleDossierRepo,
+    });
+    const replayedAfterStaleAndArchive = await inactiveProjectService.createAuditCheckpointRecord(PROJECT_ID, cp4Req);
+    assert.equal(replayedAfterStaleAndArchive.replayed, true);
+    assert.equal(replayedAfterStaleAndArchive.checkpoint.audit_checkpoint_id, createdCp4.checkpoint.audit_checkpoint_id);
+
+    await assert.rejects(
+      inactiveProjectService.createAuditCheckpointRecord(PROJECT_ID, {
+        ...cp4Req,
+        business_idempotency_key: 'cp4-fresh-on-archived',
+      }),
+      (err) => err instanceof AppError && err.statusCode === 409 && err.details?.reason_code === 'PROJECT_NOT_ACTIVE',
+    );
+
+    // 5. Projection invariants: newest-current packet selection (independent of list order),
+    //    custom CP-4 blocker keeps Writing open, separate signable round stays actionable,
+    //    and excluded cycles (null active cycle/prep) do not reactivate cycle-scoped CP-1/CP-2 gates.
+    const { packet: olderCurrent, deliveryHash: olderDh } = makeScientificWritingPacket('wep_cur_1', 'current', '2');
+    const { packet: newerCurrent, deliveryHash: newerDh } = makeScientificWritingPacket('wep_cur_2', 'current', '5');
+    olderCurrent.created_at = '2026-12-05T10:00:00.000Z';
+    newerCurrent.created_at = '2026-12-05T12:00:00.000Z';
+
+    const projRepo = new InMemoryPaperImplementationAuditCheckpointRepository({
+      confirmationRepository: confirmations,
+    });
+    const projDossier = new InMemoryPaperImplementationResultClaimDossierRepository();
+    await projDossier.createWritingEntryPacket(olderCurrent);
+    await projDossier.createWritingEntryPacket(newerCurrent);
+    const projAuditSvc = new PaperImplementationAuditCheckpointService({
+      projectRepository: { findProjectById: async (id) => (id === PROJECT_ID ? makeProject() : null) },
+      auditCheckpointRepository: projRepo,
+      resultClaimDossierRepository: projDossier,
+    });
+    // Record + sign off all 6 mapped leaves on NEWER current packet, then add a custom blocking CP-4 check + separate unsigned passing round
+    const allSix = (await projAuditSvc.createAuditCheckpointRecord(PROJECT_ID, {
+      checkpoint_kind: 'manuscript_cold_read',
+      business_idempotency_key: 'p5-all-six',
+      writing_entry_packet_id: newerCurrent.writing_entry_packet_id,
+      writing_delivery_hash: newerDh,
+      auditor_actor_type: 'llm',
+      subject_artifacts: [{ artifact_role: 'manuscript_source', artifact_ref_or_path: 'main.tex', sha256_digest: h('c') }],
+      checks: Object.keys(CP4_MANUSCRIPT_COLD_READ_CHECK_TO_WRITING_LEAF).map((code) => ({
+        check_code: code,
+        status: 'passed' as const,
+        blocking: true,
+        summary: 'ok',
+      })),
+      summary: 'All 6 canonical checks passed',
+    })).checkpoint;
+    await projAuditSvc.signOffAuditCheckpoint(PROJECT_ID, allSix.audit_checkpoint_id, {
+      confirmation_record_id: await createSignOffConfirmation(allSix),
+    });
+    // Custom blocking check on same digest keeps Writing blocked even though all 6 mapped leaves are done
+    await projAuditSvc.createAuditCheckpointRecord(PROJECT_ID, {
+      checkpoint_kind: 'manuscript_cold_read',
+      business_idempotency_key: 'p5-custom-blocker',
+      writing_entry_packet_id: newerCurrent.writing_entry_packet_id,
+      writing_delivery_hash: newerDh,
+      auditor_actor_type: 'llm',
+      subject_artifacts: [{ artifact_role: 'manuscript_source', artifact_ref_or_path: 'main.tex', sha256_digest: h('c') }],
+      checks: [{ check_code: 'ethics_checklist_custom', status: 'failed', blocking: true, summary: 'Missing ethics statement' }],
+      summary: 'Blocked by custom ethics check',
+    });
+    // Separate signable round on same digest stays signable (active_gate exposed)
+    const signableExtra = (await projAuditSvc.createAuditCheckpointRecord(PROJECT_ID, {
+      checkpoint_kind: 'manuscript_cold_read',
+      business_idempotency_key: 'p5-separate-signable',
+      writing_entry_packet_id: newerCurrent.writing_entry_packet_id,
+      writing_delivery_hash: newerDh,
+      auditor_actor_type: 'system',
+      subject_artifacts: [{ artifact_role: 'manuscript_source', artifact_ref_or_path: 'main.tex', sha256_digest: h('c') }],
+      checks: [{ check_code: 'evidence_number_crosscheck', status: 'passed', blocking: true, summary: 'Re-verified' }],
+      summary: 'Separate signable round',
+    })).checkpoint;
+
+    const wsRepo2 = new InMemoryPaperWorkspaceRepository();
+    const ws2 = makeWorkspace();
+    await wsRepo2.createWorkspace({ ...ws2, now: NOW });
+    const projResult = await new PaperWorkspaceProjectionService({
+      workspaceRepo: wsRepo2,
+      piDossierRepo: projDossier,
+      piAuditCheckpointRepo: projRepo,
+    }).projectWorkspace(ws2);
+    // Selected newest current packet (not olderCurrent inserted first!)
+    assert.equal(projResult.audit_checkpoints?.cp4_manuscript_cold_read.bound_writing_entry_packet_id, newerCurrent.writing_entry_packet_id);
+    assert.equal(projResult.audit_checkpoints?.cp4_manuscript_cold_read.bound_writing_delivery_hash, newerDh);
+    assert.notEqual(olderDh, newerDh);
+    // Writing stays blocked due to custom blocker, while separate signable round exposes sign-off gate
+    const wPhase = projResult.phases.find((p) => p.key === 'writing')!;
+    assert.equal(wPhase.status, 'blocked');
+    assert.equal(wPhase.status_tag, '审计阻塞');
+    assert.equal(projResult.active_gate.gate_kind, 'audit_checkpoint_signoff');
+    assert.equal(projResult.active_gate.checkpoint_id, signableExtra.audit_checkpoint_id);
+
+    // Excluded-cycle test: when activeValidationCycleId === null and activePreparationId === null,
+    // cycle-scoped CP-1 and CP-2 records are NOT surfaced as active gates, while project-level CP-2 IS.
+    const excludedCycleProjection = buildPaperWorkspaceAuditCheckpointProjection({
+      records: [
+        cp1First, // cycle-scoped CP-1
+        {
+          ...cp2,
+          audit_checkpoint_id: 'cp2_excluded_cycle',
+          validation_cycle_id: 'vc_aborted',
+          confirmation_record_id: null,
+          signed_off_at: null,
+        },
+      ],
+      activeValidationCycleId: null,
+      activePreparationId: null,
+      writingPackets: [],
+    });
+    assert.equal(excludedCycleProjection.summary.cp1_data_vocab.status, 'not_recorded');
+    assert.equal(excludedCycleProjection.summary.cp2_theory_proof.status, 'not_recorded');
+    assert.equal(excludedCycleProjection.pendingSignOffGate, null);
   });
 });

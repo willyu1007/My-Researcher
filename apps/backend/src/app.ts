@@ -826,15 +826,29 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
             : false
         ),
         checkCp1AuditFence: async (input) => {
-          const prepId = input.preparation_id?.trim() || null;
-          const latest = prepId
+          const bundle = await paperImplementationExperimentSpineV2Repository.findRevisionBundle(
+            input.branch_id,
+            input.work_order_revision_id,
+          );
+          const snapshot = bundle?.revision.work_order_revision;
+          const binding = snapshot?.work_order_schema_version === 'v2' ? snapshot.preparation_binding : undefined;
+          const derivedPrepId = binding?.preparation_id?.trim() || null;
+          const hintedPrepId = input.preparation_id?.trim() || null;
+          if (hintedPrepId && hintedPrepId !== derivedPrepId) {
+            return {
+              allowed: false as const,
+              reason_code: 'EXECUTION_SCOPE_DRIFT' as const,
+              message: `Supplied CP-1 preparation_id ${hintedPrepId} does not match the committed revision preparation ${derivedPrepId ?? 'none'}.`,
+            };
+          }
+          const latest = derivedPrepId
             ? await paperImplementationAuditCheckpointRepository.findLatestCp1AuditForPreparation(
               input.implementation_project_id,
-              prepId,
+              derivedPrepId,
             )
             : null;
           const evaluated = evaluateCp1AuditGate(latest, {
-            preparationId: prepId,
+            preparationId: derivedPrepId,
             requireCp1DataVocabAudit: input.require_cp1_data_vocab_audit,
           });
           return evaluated.allowed
@@ -842,16 +856,30 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
             : { allowed: false as const, reason_code: evaluated.reason_code, message: evaluated.message };
         },
         checkCp1AuditFenceSync: (input) => {
-          const prepId = input.preparation_id?.trim() || null;
-          const latest = prepId
+          const derivedPrepId =
+            paperImplementationExperimentSpineV2Repository instanceof InMemoryPaperImplementationExperimentSpineV2Repository
+              ? paperImplementationExperimentSpineV2Repository.findPreparationIdForRevisionSync(
+                input.branch_id,
+                input.work_order_revision_id,
+              )
+              : null;
+          const hintedPrepId = input.preparation_id?.trim() || null;
+          if (hintedPrepId && hintedPrepId !== derivedPrepId) {
+            return {
+              allowed: false as const,
+              reason_code: 'EXECUTION_SCOPE_DRIFT' as const,
+              message: `Supplied CP-1 preparation_id ${hintedPrepId} does not match the committed revision preparation ${derivedPrepId ?? 'none'}.`,
+            };
+          }
+          const latest = derivedPrepId
             && paperImplementationAuditCheckpointRepository instanceof InMemoryPaperImplementationAuditCheckpointRepository
             ? paperImplementationAuditCheckpointRepository.findLatestCp1AuditForPreparationSync(
               input.implementation_project_id,
-              prepId,
+              derivedPrepId,
             )
             : null;
           const evaluated = evaluateCp1AuditGate(latest, {
-            preparationId: prepId,
+            preparationId: derivedPrepId,
             requireCp1DataVocabAudit: input.require_cp1_data_vocab_audit,
           });
           return evaluated.allowed

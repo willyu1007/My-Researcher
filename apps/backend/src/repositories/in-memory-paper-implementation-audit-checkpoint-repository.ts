@@ -13,6 +13,7 @@ import { AppError } from '../errors/app-error.js';
 import { normalizedPaperImplementationRefType } from '../services/paper-implementation-runtime-utils.js';
 import type {
   BindAuditCheckpointSignOffInput,
+  CreateAuditCheckpointRecordOptions,
   PaperImplementationAuditCheckpointRepository,
 } from './paper-implementation-audit-checkpoint.repository.js';
 import type {
@@ -120,6 +121,8 @@ export function validateAuditCheckpointHumanConfirmation(
 }
 
 function compareDesc(left: AuditCheckpointRecord, right: AuditCheckpointRecord): number {
+  const bySeq = (right.append_sequence ?? 0) - (left.append_sequence ?? 0);
+  if (bySeq !== 0) return bySeq;
   return right.created_at.localeCompare(left.created_at)
     || right.audit_checkpoint_id.localeCompare(left.audit_checkpoint_id);
 }
@@ -133,10 +136,36 @@ implements PaperImplementationAuditCheckpointRepository {
   private readonly records = new Map<string, AuditCheckpointRecord>();
   private readonly idByProjectBusinessKey = new Map<string, string>();
   private readonly idByConfirmationId = new Map<string, string>();
+  private readonly checkpointLocks = new Map<string, Promise<void>>();
+  private readonly preparationLocks = new Map<string, Promise<void>>();
+  private nextAppendSequence = 0;
   private readonly confirmationRepository: PaperImplementationHumanConfirmationRepository;
 
   constructor(options: InMemoryPaperImplementationAuditCheckpointRepositoryOptions) {
     this.confirmationRepository = options.confirmationRepository;
+  }
+
+  private async withKeyedLock<T>(
+    locks: Map<string, Promise<void>>,
+    key: string,
+    fn: () => Promise<T>,
+  ): Promise<T> {
+    const previous = locks.get(key) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const tail = previous.then(() => current);
+    locks.set(key, tail);
+    await previous;
+    try {
+      return await fn();
+    } finally {
+      release();
+      if (locks.get(key) === tail) {
+        locks.delete(key);
+      }
+    }
   }
 
   private businessKey(projectId: string, key: string): string {
@@ -145,42 +174,79 @@ implements PaperImplementationAuditCheckpointRepository {
 
   async createAuditCheckpointRecord(
     record: AuditCheckpointRecord,
+    options?: CreateAuditCheckpointRecordOptions,
   ): Promise<{ checkpoint: AuditCheckpointRecord; replayed: boolean }> {
-    const bKey = this.businessKey(record.implementation_project_id, record.business_idempotency_key);
-    const existingByBKeyId = this.idByProjectBusinessKey.get(bKey);
-    if (existingByBKeyId) {
-      const existing = this.records.get(existingByBKeyId)!;
-      if (
-        existing.record_content_hash === record.record_content_hash
-        && existing.checkpoint_kind === record.checkpoint_kind
-      ) {
-        return { checkpoint: structuredClone(existing), replayed: true };
+    const execute = async (): Promise<{ checkpoint: AuditCheckpointRecord; replayed: boolean }> => {
+      const bKey = this.businessKey(record.implementation_project_id, record.business_idempotency_key);
+      const existingByBKeyId = this.idByProjectBusinessKey.get(bKey);
+      if (existingByBKeyId) {
+        const existing = this.records.get(existingByBKeyId)!;
+        if (
+          existing.record_content_hash === record.record_content_hash
+          && existing.checkpoint_kind === record.checkpoint_kind
+        ) {
+          return { checkpoint: structuredClone(existing), replayed: true };
+        }
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `Audit checkpoint business_idempotency_key ${record.business_idempotency_key} was reused with a changed payload.`,
+          {
+            reason_code: 'AUDIT_CHECKPOINT_IDEMPOTENCY_CONFLICT',
+            existing_audit_checkpoint_id: existing.audit_checkpoint_id,
+          },
+        );
       }
-      throw new AppError(
-        409,
-        'VERSION_CONFLICT',
-        `Audit checkpoint business_idempotency_key ${record.business_idempotency_key} was reused with a changed payload.`,
-        {
-          reason_code: 'AUDIT_CHECKPOINT_IDEMPOTENCY_CONFLICT',
-          existing_audit_checkpoint_id: existing.audit_checkpoint_id,
-        },
+      if (this.records.has(record.audit_checkpoint_id)) {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `AuditCheckpointRecord ${record.audit_checkpoint_id} already exists.`,
+          { reason_code: 'AUDIT_CHECKPOINT_ID_CONFLICT' },
+        );
+      }
+      if (record.checkpoint_kind === 'data_vocab' && record.preparation_id && options?.assertBeforeInsert) {
+        const priorSamePrepDesc = [...this.records.values()]
+          .filter(
+            (item) =>
+              item.implementation_project_id === record.implementation_project_id
+              && item.checkpoint_kind === 'data_vocab'
+              && item.preparation_id === record.preparation_id,
+          )
+          .sort(compareDesc)
+          .map((item) => structuredClone(item));
+        options.assertBeforeInsert(priorSamePrepDesc);
+      }
+      const stored: AuditCheckpointRecord = {
+        ...structuredClone(record),
+        append_sequence: ++this.nextAppendSequence,
+      };
+      this.records.set(stored.audit_checkpoint_id, stored);
+      this.idByProjectBusinessKey.set(bKey, stored.audit_checkpoint_id);
+      if (stored.confirmation_record_id) {
+        this.idByConfirmationId.set(stored.confirmation_record_id, stored.audit_checkpoint_id);
+      }
+      return { checkpoint: structuredClone(stored), replayed: false };
+    };
+
+    if (record.checkpoint_kind === 'data_vocab' && record.preparation_id) {
+      return this.withKeyedLock(
+        this.preparationLocks,
+        `${record.implementation_project_id}\u0000${record.preparation_id}`,
+        execute,
       );
     }
-    if (this.records.has(record.audit_checkpoint_id)) {
-      throw new AppError(
-        409,
-        'VERSION_CONFLICT',
-        `AuditCheckpointRecord ${record.audit_checkpoint_id} already exists.`,
-        { reason_code: 'AUDIT_CHECKPOINT_ID_CONFLICT' },
-      );
-    }
-    const stored = structuredClone(record);
-    this.records.set(stored.audit_checkpoint_id, stored);
-    this.idByProjectBusinessKey.set(bKey, stored.audit_checkpoint_id);
-    if (stored.confirmation_record_id) {
-      this.idByConfirmationId.set(stored.confirmation_record_id, stored.audit_checkpoint_id);
-    }
-    return { checkpoint: structuredClone(stored), replayed: false };
+    return execute();
+  }
+
+  async findAuditCheckpointByBusinessKey(
+    implementationProjectId: string,
+    businessIdempotencyKey: string,
+  ): Promise<AuditCheckpointRecord | null> {
+    const id = this.idByProjectBusinessKey.get(this.businessKey(implementationProjectId, businessIdempotencyKey));
+    if (!id) return null;
+    const found = this.records.get(id);
+    return found ? structuredClone(found) : null;
   }
 
   async findAuditCheckpointRecordById(
@@ -236,83 +302,72 @@ implements PaperImplementationAuditCheckpointRepository {
   async bindHumanConfirmationSignOff(
     input: BindAuditCheckpointSignOffInput,
   ): Promise<{ checkpoint: AuditCheckpointRecord; replayed: boolean }> {
-    const existing = this.records.get(input.audit_checkpoint_id);
-    if (!existing || existing.implementation_project_id !== input.implementation_project_id) {
-      throw new AppError(
-        404,
-        'NOT_FOUND',
-        `AuditCheckpointRecord ${input.audit_checkpoint_id} not found in project ${input.implementation_project_id}.`,
-      );
-    }
-    if (existing.confirmation_record_id) {
-      if (existing.confirmation_record_id === input.confirmation_record_id) {
-        return { checkpoint: structuredClone(existing), replayed: true };
+    const lockKey = `${input.implementation_project_id}\u0000${input.audit_checkpoint_id}`;
+    return this.withKeyedLock(this.checkpointLocks, lockKey, async () => {
+      const existing = this.records.get(input.audit_checkpoint_id);
+      if (!existing || existing.implementation_project_id !== input.implementation_project_id) {
+        throw new AppError(
+          404,
+          'NOT_FOUND',
+          `AuditCheckpointRecord ${input.audit_checkpoint_id} not found in project ${input.implementation_project_id}.`,
+        );
       }
-      throw new AppError(
-        409,
-        'VERSION_CONFLICT',
-        `AuditCheckpointRecord ${existing.audit_checkpoint_id} is already signed off by ${existing.confirmation_record_id}.`,
-        { reason_code: 'AUDIT_CHECKPOINT_ALREADY_SIGNED_OFF' },
-      );
-    }
-    if (existing.machine_verdict === 'blocked') {
-      throw new AppError(
-        409,
-        'GATE_CONSTRAINT_FAILED',
-        `Blocked AuditCheckpointRecord ${existing.audit_checkpoint_id} cannot be signed off until blocking defects are fixed and re-audited.`,
-        { reason_code: 'AUDIT_CHECKPOINT_BLOCKED' },
-      );
-    }
-    if (this.idByConfirmationId.has(input.confirmation_record_id)) {
-      throw new AppError(
-        409,
-        'VERSION_CONFLICT',
-        `Human confirmation ${input.confirmation_record_id} is already bound to another audit checkpoint.`,
-        { reason_code: 'AUDIT_CHECKPOINT_CONFIRMATION_ALREADY_CONSUMED' },
-      );
-    }
-
-    const confirmation = await this.confirmationRepository.findHumanConfirmationRecordById(
-      input.implementation_project_id,
-      input.confirmation_record_id,
-    );
-    validateAuditCheckpointHumanConfirmation(existing, confirmation, input.expected_title_card_id);
-
-    // Re-check in-memory checkpoint state synchronously right before committing after await.
-    const latest = this.records.get(input.audit_checkpoint_id)!;
-    if (latest.confirmation_record_id) {
-      if (latest.confirmation_record_id === input.confirmation_record_id) {
-        return { checkpoint: structuredClone(latest), replayed: true };
+      if (existing.confirmation_record_id) {
+        if (existing.confirmation_record_id === input.confirmation_record_id) {
+          return { checkpoint: structuredClone(existing), replayed: true };
+        }
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `AuditCheckpointRecord ${existing.audit_checkpoint_id} is already signed off by ${existing.confirmation_record_id}.`,
+          { reason_code: 'AUDIT_CHECKPOINT_ALREADY_SIGNED_OFF' },
+        );
       }
-      throw new AppError(
-        409,
-        'VERSION_CONFLICT',
-        `AuditCheckpointRecord ${latest.audit_checkpoint_id} was concurrently signed off by ${latest.confirmation_record_id}.`,
-        { reason_code: 'AUDIT_CHECKPOINT_ALREADY_SIGNED_OFF' },
-      );
-    }
+      if (existing.machine_verdict === 'blocked') {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          `Blocked AuditCheckpointRecord ${existing.audit_checkpoint_id} cannot be signed off until blocking defects are fixed and re-audited.`,
+          { reason_code: 'AUDIT_CHECKPOINT_BLOCKED' },
+        );
+      }
+      if (this.idByConfirmationId.has(input.confirmation_record_id)) {
+        throw new AppError(
+          409,
+          'VERSION_CONFLICT',
+          `Human confirmation ${input.confirmation_record_id} is already bound to another audit checkpoint.`,
+          { reason_code: 'AUDIT_CHECKPOINT_CONFIRMATION_ALREADY_CONSUMED' },
+        );
+      }
 
-    await this.confirmationRepository.consumeHumanConfirmationRecord(
-      input.implementation_project_id,
-      input.confirmation_record_id,
-      {
-        consumed_at: input.signed_off_at,
-        consumed_by_ref: {
-          ref_type: 'audit_checkpoint',
-          ref_id: latest.audit_checkpoint_id,
-          version_id: latest.record_content_hash,
+      const confirmation = await this.confirmationRepository.findHumanConfirmationRecordById(
+        input.implementation_project_id,
+        input.confirmation_record_id,
+      );
+      validateAuditCheckpointHumanConfirmation(existing, confirmation, input.expected_title_card_id);
+
+      await this.confirmationRepository.consumeHumanConfirmationRecord(
+        input.implementation_project_id,
+        input.confirmation_record_id,
+        {
+          consumed_at: input.signed_off_at,
+          consumed_by_ref: {
+            ref_type: 'audit_checkpoint',
+            ref_id: existing.audit_checkpoint_id,
+            version_id: existing.record_content_hash,
+          },
         },
-      },
-    );
+      );
 
-    const updated: AuditCheckpointRecord = {
-      ...latest,
-      confirmation_record_id: input.confirmation_record_id,
-      signed_off_at: input.signed_off_at,
-      updated_at: input.signed_off_at,
-    };
-    this.records.set(updated.audit_checkpoint_id, structuredClone(updated));
-    this.idByConfirmationId.set(input.confirmation_record_id, updated.audit_checkpoint_id);
-    return { checkpoint: structuredClone(updated), replayed: false };
+      const updated: AuditCheckpointRecord = {
+        ...existing,
+        confirmation_record_id: input.confirmation_record_id,
+        signed_off_at: input.signed_off_at,
+        updated_at: input.signed_off_at,
+      };
+      this.records.set(updated.audit_checkpoint_id, structuredClone(updated));
+      this.idByConfirmationId.set(input.confirmation_record_id, updated.audit_checkpoint_id);
+      return { checkpoint: structuredClone(updated), replayed: false };
+    });
   }
 }

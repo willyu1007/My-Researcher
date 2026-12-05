@@ -99,6 +99,7 @@ export interface InMemoryExperimentFoundationExecutionV2RepositoryOptions {
   checkCp1AuditFence?: (input: {
     implementation_project_id: string;
     validation_cycle_id: string;
+    branch_id: string;
     work_order_revision_id: string;
     preparation_id: string | null;
     require_cp1_data_vocab_audit: boolean;
@@ -109,7 +110,8 @@ export interface InMemoryExperimentFoundationExecutionV2RepositoryOptions {
         reason_code:
           | 'CP1_DATA_VOCAB_AUDIT_BLOCKED'
           | 'CP1_DATA_VOCAB_SIGNOFF_REQUIRED'
-          | 'CP1_DATA_VOCAB_AUDIT_REQUIRED';
+          | 'CP1_DATA_VOCAB_AUDIT_REQUIRED'
+          | 'EXECUTION_SCOPE_DRIFT';
         message: string;
       }
     | Promise<
@@ -119,13 +121,15 @@ export interface InMemoryExperimentFoundationExecutionV2RepositoryOptions {
             reason_code:
               | 'CP1_DATA_VOCAB_AUDIT_BLOCKED'
               | 'CP1_DATA_VOCAB_SIGNOFF_REQUIRED'
-              | 'CP1_DATA_VOCAB_AUDIT_REQUIRED';
+              | 'CP1_DATA_VOCAB_AUDIT_REQUIRED'
+              | 'EXECUTION_SCOPE_DRIFT';
             message: string;
           }
       >;
   checkCp1AuditFenceSync?: (input: {
     implementation_project_id: string;
     validation_cycle_id: string;
+    branch_id: string;
     work_order_revision_id: string;
     preparation_id: string | null;
     require_cp1_data_vocab_audit: boolean;
@@ -136,7 +140,8 @@ export interface InMemoryExperimentFoundationExecutionV2RepositoryOptions {
         reason_code:
           | 'CP1_DATA_VOCAB_AUDIT_BLOCKED'
           | 'CP1_DATA_VOCAB_SIGNOFF_REQUIRED'
-          | 'CP1_DATA_VOCAB_AUDIT_REQUIRED';
+          | 'CP1_DATA_VOCAB_AUDIT_REQUIRED'
+          | 'EXECUTION_SCOPE_DRIFT';
         message: string;
       };
 }
@@ -514,6 +519,7 @@ implements ExperimentFoundationExecutionV2Repository {
         const cp1Check = await this.options.checkCp1AuditFence({
           implementation_project_id: prerequisite.implementation_project_id,
           validation_cycle_id: prerequisite.validation_cycle_id,
+          branch_id: prerequisite.external_pi_branch_id,
           work_order_revision_id: prerequisite.run.external_pi_work_order_revision_id,
           preparation_id: input.cp1_audit_fence?.preparation_id?.trim() || null,
           require_cp1_data_vocab_audit: Boolean(input.cp1_audit_fence?.require_cp1_data_vocab_audit),
@@ -604,6 +610,7 @@ implements ExperimentFoundationExecutionV2Repository {
           const cp1Check = this.options.checkCp1AuditFenceSync({
             implementation_project_id: attempt.implementation_project_id,
             validation_cycle_id: attempt.validation_cycle_id,
+            branch_id: attempt.external_pi_branch_id,
             work_order_revision_id: attempt.external_pi_work_order_revision_id,
             preparation_id: input.cp1_audit_fence?.preparation_id?.trim() || null,
             require_cp1_data_vocab_audit: Boolean(input.cp1_audit_fence?.require_cp1_data_vocab_audit),

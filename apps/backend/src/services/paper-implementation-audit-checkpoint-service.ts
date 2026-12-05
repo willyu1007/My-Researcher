@@ -22,7 +22,7 @@ import type { PaperImplementationResultClaimDossierRepository } from '../reposit
 import type { ExperimentPreparationRepository } from '../repositories/experiment-preparation.repository.js';
 import type { PaperImplementationExperimentSpineV2Repository } from '../repositories/experiment-spine-v2.repository.js';
 import { sha256Text, stableStringify } from './literature-content-processing-utils.js';
-import { preparationTemplateBindings } from './experiment-preparation-template.js';
+import { preparationTemplateBindings, preparationTemplateHash } from './experiment-preparation-template.js';
 import { readScientificWritingDelivery } from './paper-implementation-writing-delivery-service.js';
 
 export interface Cp1ExpectedInputManifest {
@@ -280,6 +280,114 @@ export class PaperImplementationAuditCheckpointService {
 
     const subjectArtifacts = normalizeArtifacts(request.subject_artifacts);
     const validationCycleId = request.validation_cycle_id?.trim() || null;
+    const businessKey = request.business_idempotency_key.trim();
+    const machineVerdict = computeMachineVerdict(checks);
+    const auditorActorId = request.auditor_actor_id?.trim() || null;
+    const auditorProfile = request.auditor_profile?.trim() || null;
+    const summary = request.summary.trim();
+    const normalizedResolvedMaterialsHash = request.resolved_materials_hash?.trim()
+      ? normalizeSha256(request.resolved_materials_hash)
+      : null;
+
+    const computeRecordContentHash = (anchors: {
+      preparation_id: string | null;
+      preparation_preview_hash: string | null;
+      preparation_source_hash: string | null;
+      resolved_materials_hash: string | null;
+      writing_entry_packet_id: string | null;
+      writing_delivery_hash: string | null;
+      primary_subject_digest: string;
+    }) =>
+      `sha256:${sha256Text(stableStringify({
+        schema_version: 'PaperImplementationAuditCheckpointRecord@v1',
+        implementation_project_id: implementationProjectId,
+        checkpoint_kind: request.checkpoint_kind,
+        validation_cycle_id: validationCycleId,
+        preparation_id: anchors.preparation_id,
+        preparation_preview_hash: anchors.preparation_preview_hash,
+        preparation_source_hash: anchors.preparation_source_hash,
+        resolved_materials_hash: anchors.resolved_materials_hash,
+        writing_entry_packet_id: anchors.writing_entry_packet_id,
+        writing_delivery_hash: anchors.writing_delivery_hash,
+        primary_subject_digest: anchors.primary_subject_digest,
+        auditor_actor_type: request.auditor_actor_type,
+        auditor_actor_id: auditorActorId,
+        auditor_profile: auditorProfile,
+        subject_artifacts: subjectArtifacts,
+        checks,
+        machine_verdict: machineVerdict,
+        summary,
+      }))}`;
+
+    // Check exact idempotency BEFORE mutable project/packet/template currency checks so
+    // exact retries of already-committed checkpoints always return their immutable record.
+    const existingByKey = await this.auditCheckpointRepository.findAuditCheckpointByBusinessKey(
+      implementationProjectId,
+      businessKey,
+    );
+    if (existingByKey) {
+      const candidatePrimaryDigest =
+        request.checkpoint_kind === 'data_vocab'
+          ? existingByKey.primary_subject_digest
+          : request.checkpoint_kind === 'theory_proof'
+            ? (subjectArtifacts.find(
+              (artifact) =>
+                artifact.artifact_role === 'proof_manuscript'
+                || artifact.artifact_role === 'formal_proof_script'
+                || artifact.artifact_role === 'theorem_ledger',
+            )?.sha256_digest ?? '')
+            : (subjectArtifacts.find(
+              (artifact) =>
+                artifact.artifact_role === 'manuscript_source'
+                || artifact.artifact_role === 'manuscript_pdf',
+            )?.sha256_digest ?? '');
+      const candidateHash = computeRecordContentHash({
+        preparation_id: request.checkpoint_kind === 'data_vocab' ? (request.preparation_id?.trim() || null) : null,
+        preparation_preview_hash:
+          request.checkpoint_kind === 'data_vocab' && request.preparation_preview_hash?.trim()
+            ? normalizeSha256(request.preparation_preview_hash)
+            : null,
+        preparation_source_hash:
+          request.checkpoint_kind === 'data_vocab' && request.preparation_source_hash?.trim()
+            ? normalizeSha256(request.preparation_source_hash)
+            : null,
+        resolved_materials_hash: request.checkpoint_kind === 'data_vocab' ? normalizedResolvedMaterialsHash : null,
+        writing_entry_packet_id:
+          request.checkpoint_kind === 'manuscript_cold_read'
+            ? (request.writing_entry_packet_id?.trim() || null)
+            : null,
+        writing_delivery_hash:
+          request.checkpoint_kind === 'manuscript_cold_read' && request.writing_delivery_hash?.trim()
+            ? normalizeSha256(request.writing_delivery_hash)
+            : null,
+        primary_subject_digest: candidatePrimaryDigest,
+      });
+      if (
+        existingByKey.checkpoint_kind === request.checkpoint_kind
+        && existingByKey.record_content_hash === candidateHash
+      ) {
+        return { checkpoint: existingByKey, replayed: true };
+      }
+      throw new AppError(
+        409,
+        'VERSION_CONFLICT',
+        `Audit checkpoint business_idempotency_key ${businessKey} was reused with a changed payload.`,
+        {
+          reason_code: 'AUDIT_CHECKPOINT_IDEMPOTENCY_CONFLICT',
+          existing_audit_checkpoint_id: existingByKey.audit_checkpoint_id,
+        },
+      );
+    }
+
+    if (project.lifecycle_status !== 'active') {
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        `Fresh audit checkpoint creation requires an active ImplementationProject (current status: ${project.lifecycle_status}).`,
+        { reason_code: 'PROJECT_NOT_ACTIVE', lifecycle_status: project.lifecycle_status },
+      );
+    }
+
     if (validationCycleId && this.validationRepository) {
       const cycle = await this.validationRepository.findValidationCycleById(
         implementationProjectId,
@@ -297,9 +405,11 @@ export class PaperImplementationAuditCheckpointService {
     let preparationId: string | null = null;
     let preparationPreviewHash: string | null = null;
     let preparationSourceHash: string | null = null;
+    let resolvedMaterialsHash: string | null = null;
     let writingEntryPacketId: string | null = null;
     let writingDeliveryHash: string | null = null;
     let primarySubjectDigest: string;
+    let assertCp1BeforeInsert: ((priorCp1Desc: readonly AuditCheckpointRecord[]) => void) | undefined;
 
     if (request.checkpoint_kind === 'data_vocab') {
       if (
@@ -349,8 +459,8 @@ export class PaperImplementationAuditCheckpointService {
           { reason_code: 'PREPARATION_SOURCE_DRIFT' },
         );
       }
-      if (request.resolved_materials_hash) {
-        const expectedMaterialsHash = normalizeSha256(request.resolved_materials_hash);
+      if (normalizedResolvedMaterialsHash) {
+        resolvedMaterialsHash = normalizedResolvedMaterialsHash;
         if (!receipt.completed_branch_id || !receipt.completed_revision_id || !this.experimentSpineRepository) {
           throw new AppError(
             409,
@@ -366,7 +476,7 @@ export class PaperImplementationAuditCheckpointService {
         const binding = bundle?.revision.work_order_revision.work_order_schema_version === 'v2'
           ? bundle.revision.work_order_revision.preparation_binding
           : undefined;
-        if (!binding?.resolved_materials_hash || normalizeSha256(binding.resolved_materials_hash) !== expectedMaterialsHash) {
+        if (!binding?.resolved_materials_hash || normalizeSha256(binding.resolved_materials_hash) !== resolvedMaterialsHash) {
           throw new AppError(
             409,
             'GATE_CONSTRAINT_FAILED',
@@ -374,6 +484,17 @@ export class PaperImplementationAuditCheckpointService {
             { reason_code: 'PREPARATION_MATERIALS_HASH_MISMATCH' },
           );
         }
+      }
+
+      // Reject template drift before deriving on-disk fixture/template checksums so
+      // diagnostic audits never verify against bytes that changed after acceptance.
+      if (preparationTemplateHash(receipt.preview.intent.template_id) !== receipt.preview.template_hash) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          `Preparation template ${receipt.preview.intent.template_id} drifted from the accepted template_hash.`,
+          { reason_code: 'PREPARATION_SOURCE_DRIFT' },
+        );
       }
 
       // Bind CP-1 subject manifest strictly to the preparation's actual corpus/vocab/dataset checksums.
@@ -398,20 +519,11 @@ export class PaperImplementationAuditCheckpointService {
         }
       }
 
-      // Prevent a subsequent CP-1 audit on the same preparation/subject from clearing an
-      // outstanding blocking check merely by omitting it, marking it not_applicable, or
-      // silently downgrading it to non-blocking failed. Exact idempotent replays of an
-      // already-recorded business_idempotency_key are delegated to the repository.
-      const priorCp1 = await this.auditCheckpointRepository.listAuditCheckpointRecords(
-        implementationProjectId,
-        { checkpoint_kind: 'data_vocab', preparation_id: preparationId },
-      );
-      const isExistingIdempotencyKey = priorCp1.some(
-        (item) => item.business_idempotency_key === request.business_idempotency_key.trim(),
-      );
-      if (!isExistingIdempotencyKey) {
+      // Executed atomically inside the repository's per-preparation lock/transaction so
+      // concurrent CP-1 writes cannot lose an unresolved blocking check.
+      assertCp1BeforeInsert = (priorCp1Desc) => {
         const unresolvedBlockingCodes = collectUnresolvedBlockingCheckCodes(
-          priorCp1.filter((item) => item.primary_subject_digest === primarySubjectDigest),
+          priorCp1Desc.filter((item) => item.primary_subject_digest === primarySubjectDigest),
         );
         for (const blockedCode of unresolvedBlockingCodes) {
           const rechecked = checksByCode.get(blockedCode);
@@ -431,7 +543,7 @@ export class PaperImplementationAuditCheckpointService {
             );
           }
         }
-      }
+      };
     } else if (request.checkpoint_kind === 'theory_proof') {
       const primaryProof = subjectArtifacts.find(
         (artifact) =>
@@ -514,32 +626,15 @@ export class PaperImplementationAuditCheckpointService {
       primarySubjectDigest = primaryManuscript.sha256_digest;
     }
 
-    const machineVerdict = computeMachineVerdict(checks);
-    const auditorActorId = request.auditor_actor_id?.trim() || null;
-    const auditorProfile = request.auditor_profile?.trim() || null;
-    const summary = request.summary.trim();
-    const recordContentHash = `sha256:${sha256Text(stableStringify({
-      schema_version: 'PaperImplementationAuditCheckpointRecord@v1',
-      implementation_project_id: implementationProjectId,
-      checkpoint_kind: request.checkpoint_kind,
-      validation_cycle_id: validationCycleId,
+    const recordContentHash = computeRecordContentHash({
       preparation_id: preparationId,
       preparation_preview_hash: preparationPreviewHash,
       preparation_source_hash: preparationSourceHash,
-      resolved_materials_hash: request.resolved_materials_hash
-        ? normalizeSha256(request.resolved_materials_hash)
-        : null,
+      resolved_materials_hash: resolvedMaterialsHash,
       writing_entry_packet_id: writingEntryPacketId,
       writing_delivery_hash: writingDeliveryHash,
       primary_subject_digest: primarySubjectDigest,
-      auditor_actor_type: request.auditor_actor_type,
-      auditor_actor_id: auditorActorId,
-      auditor_profile: auditorProfile,
-      subject_artifacts: subjectArtifacts,
-      checks,
-      machine_verdict: machineVerdict,
-      summary,
-    }))}`;
+    });
 
     const now = this.now();
     const record: AuditCheckpointRecord = {
@@ -550,10 +645,11 @@ export class PaperImplementationAuditCheckpointService {
       preparation_id: preparationId,
       preparation_preview_hash: preparationPreviewHash,
       preparation_source_hash: preparationSourceHash,
+      resolved_materials_hash: resolvedMaterialsHash,
       writing_entry_packet_id: writingEntryPacketId,
       writing_delivery_hash: writingDeliveryHash,
       primary_subject_digest: primarySubjectDigest,
-      business_idempotency_key: request.business_idempotency_key.trim(),
+      business_idempotency_key: businessKey,
       auditor_actor_type: request.auditor_actor_type,
       auditor_actor_id: auditorActorId,
       auditor_profile: auditorProfile,
@@ -568,7 +664,9 @@ export class PaperImplementationAuditCheckpointService {
       updated_at: now,
     };
 
-    return this.auditCheckpointRepository.createAuditCheckpointRecord(record);
+    return this.auditCheckpointRepository.createAuditCheckpointRecord(record, {
+      assertBeforeInsert: assertCp1BeforeInsert,
+    });
   }
 
   async getAuditCheckpointRecord(

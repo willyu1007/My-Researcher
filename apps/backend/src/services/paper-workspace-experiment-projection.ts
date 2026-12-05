@@ -368,6 +368,26 @@ export function selectActiveWorkspaceValidationCycleId(
 }
 
 /**
+ * Deterministically selects the newest `packet_status === 'current'` WritingEntryPacket
+ * independent of repository list order (Prisma returns newest-first while InMemory returns
+ * insertion order).
+ */
+export function selectNewestCurrentWritingPacket(
+  writingPackets: readonly PaperImplementationWritingEntryPacket[],
+): PaperImplementationWritingEntryPacket | null {
+  const current = writingPackets.filter((packet) => packet.packet_status === 'current');
+  if (current.length === 0) return null;
+  return [...current].sort((left, right) => {
+    const byCreated = right.created_at.localeCompare(left.created_at);
+    if (byCreated !== 0) return byCreated;
+    if (right.dossier_version !== left.dossier_version) {
+      return right.dossier_version - left.dossier_version;
+    }
+    return right.writing_entry_packet_id.localeCompare(left.writing_entry_packet_id);
+  })[0] ?? null;
+}
+
+/**
  * Pure local-DB computation of Phase 4 Experiment & Fixed Writing Delivery workspace projections.
  * Strictly NEVER performs external HF `whoami()` calls or mutates any repository state.
  */
@@ -778,7 +798,7 @@ export async function buildExperimentAndWritingProjection(
 
   // Fixed Writing Delivery projection (reads immutable committed snapshot only)
   const currentWritingPacket =
-    writingPackets.find((p) => p.packet_status === 'current') ?? writingPackets[0] ?? null;
+    selectNewestCurrentWritingPacket(writingPackets) ?? writingPackets[0] ?? null;
   let writingDelivery: PaperWorkspaceWritingDeliverySummary | null = null;
   if (currentWritingPacket) {
     try {

@@ -792,6 +792,35 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         'M7 real-provider intake is disabled.',
       );
     }
+    const requireCp1DataVocabAudit = Boolean(options?.requireCp1DataVocabAudit);
+    const computeStartRequestHash = (input: {
+      prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite;
+      providerProfileSchema: 'LocalProcessRealProviderProfile@v1' | 'HfJobsRealProviderProfile@v1';
+      nativeReview?: { review: N7QueueDeferredReview; reviewed_hash: string } | null;
+      requireCp1: boolean;
+    }) =>
+      serverHashExperimentFoundationProviderControlV2Semantic(
+        'ExperimentFoundationRealProviderStartRequestV2',
+        {
+          business_idempotency_key: businessIdempotencyKey,
+          run_id: input.prerequisite.run.run_id,
+          run_manifest_hash: input.prerequisite.run.run_manifest_hash,
+          head_acknowledgement_inbox_id: input.prerequisite.head_acknowledgement.inbox_id,
+          head_acknowledgement_payload_hash:
+            input.prerequisite.head_acknowledgement.event_payload_hash,
+          readiness_attestation_id: input.prerequisite.readiness.readiness_attestation_id,
+          readiness_attestation_hash: input.prerequisite.readiness.readiness_attestation_hash,
+          execution_bundle: input.prerequisite.cells[0]!.task_spec.execution_bundle,
+          provider_profile_schema: input.providerProfileSchema,
+          ...(input.nativeReview
+            ? {
+                n7_deferred_review: input.nativeReview.review,
+                n7_reviewed_hash: input.nativeReview.reviewed_hash,
+              }
+            : {}),
+          ...(input.requireCp1 ? { require_cp1_data_vocab_audit: true } : {}),
+        },
+      );
     const replay = await this.repository.findRealProviderExecutionStart(
       runId,
       businessIdempotencyKey,
@@ -801,6 +830,38 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       if (stableStringify(snapshot?.native_review?.review ?? null) !== stableStringify(deferredReview ?? null)) {
         throw new AppError(409, 'VERSION_CONFLICT', 'The queue business key belongs to another reviewed request.',
           { reason_code: 'N7_QUEUE_REPLAY_CONFLICT' });
+      }
+      const storedRequestHash = replay.attempts[0]?.workflow_request_hash ?? null;
+      const firstPayload = replay.payloads[0];
+      if (storedRequestHash && firstPayload && replay.prerequisite.cells.length > 0) {
+        const providerProfileSchema =
+          firstPayload.payload_schema === 'LocalProcessRunPayload@v1'
+            ? 'LocalProcessRealProviderProfile@v1'
+            : 'HfJobsRealProviderProfile@v1';
+        const nativeReview = snapshot?.native_review
+          ? { review: snapshot.native_review.review, reviewed_hash: snapshot.native_review.reviewed_hash }
+          : null;
+        const hashWithCp1 = computeStartRequestHash({
+          prerequisite: replay.prerequisite,
+          providerProfileSchema,
+          nativeReview,
+          requireCp1: true,
+        });
+        const hashWithoutCp1 = computeStartRequestHash({
+          prerequisite: replay.prerequisite,
+          providerProfileSchema,
+          nativeReview,
+          requireCp1: false,
+        });
+        if (
+          (requireCp1DataVocabAudit && storedRequestHash === hashWithoutCp1)
+          || (!requireCp1DataVocabAudit && storedRequestHash === hashWithCp1)
+        ) {
+          throw createExperimentFoundationExecutionV2Error(
+            'EXECUTION_ATTEMPT_IDEMPOTENCY_CONFLICT',
+            'Workflow business key was reused with a changed require_cp1_data_vocab_audit flag.',
+          );
+        }
       }
       return replay;
     }
@@ -820,7 +881,6 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       );
     }
     const n7Source = await this.assertSource(prerequisite);
-    const requireCp1DataVocabAudit = Boolean(options?.requireCp1DataVocabAudit);
     const cp1Preflight = this.checkCp1Audit
       ? await this.checkCp1Audit({
         implementation_project_id: prerequisite.implementation_project_id,
@@ -874,24 +934,14 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     }
     const authorization = authorizations[0]!;
     const native = await this.reviewNativeQueue(prerequisite, n7Source, businessIdempotencyKey, deferredReview, authorization);
-    const requestHash = serverHashExperimentFoundationProviderControlV2Semantic(
-      'ExperimentFoundationRealProviderStartRequestV2',
-      {
-        business_idempotency_key: businessIdempotencyKey,
-        run_id: prerequisite.run.run_id,
-        run_manifest_hash: prerequisite.run.run_manifest_hash,
-        head_acknowledgement_inbox_id: prerequisite.head_acknowledgement.inbox_id,
-        head_acknowledgement_payload_hash:
-          prerequisite.head_acknowledgement.event_payload_hash,
-        readiness_attestation_id: prerequisite.readiness.readiness_attestation_id,
-        readiness_attestation_hash: prerequisite.readiness.readiness_attestation_hash,
-        execution_bundle: exactBundleRef,
-        provider_profile_schema: isLocalProcess
-          ? 'LocalProcessRealProviderProfile@v1'
-          : 'HfJobsRealProviderProfile@v1',
-        ...(native ? { n7_deferred_review: native.review, n7_reviewed_hash: native.reviewed_hash } : {}),
-      },
-    );
+    const requestHash = computeStartRequestHash({
+      prerequisite,
+      providerProfileSchema: isLocalProcess
+        ? 'LocalProcessRealProviderProfile@v1'
+        : 'HfJobsRealProviderProfile@v1',
+      nativeReview: native ? { review: native.review, reviewed_hash: native.reviewed_hash } : null,
+      requireCp1: requireCp1DataVocabAudit,
+    });
     const existing = await this.repository.listRunAttempts(runId);
     const cells = selectAttemptCells(prerequisite, existing);
     const now = this.now();
@@ -1124,6 +1174,7 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
           error.reasonCode === 'BRANCH_RETIRED'
           || error.reasonCode === 'CYCLE_SUPERSEDED'
           || error.reasonCode === 'CYCLE_ALREADY_CLOSED'
+          || error.reasonCode === 'EXECUTION_ATTEMPT_IDEMPOTENCY_CONFLICT'
           || error.reasonCode === 'CP1_DATA_VOCAB_AUDIT_BLOCKED'
           || error.reasonCode === 'CP1_DATA_VOCAB_SIGNOFF_REQUIRED'
           || error.reasonCode === 'CP1_DATA_VOCAB_AUDIT_REQUIRED'

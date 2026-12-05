@@ -354,47 +354,60 @@ implements ExperimentFoundationExecutionV2Repository {
           );
         }
         if (executionMode === 'real_provider') {
-          let prepId = input.cp1_audit_fence?.preparation_id?.trim() || null;
-          if (!prepId) {
-            const prepReceipt = await transaction.paperImplementationExperimentPreparationReceipt.findUnique({
-              where: { completedRevisionId: prerequisite.run.external_pi_work_order_revision_id },
-              select: { id: true, implementationProjectId: true, validationCycleId: true },
-            });
-            if (
-              prepReceipt
-              && prepReceipt.implementationProjectId === prerequisite.implementation_project_id
-              && prepReceipt.validationCycleId === prerequisite.validation_cycle_id
-            ) {
-              prepId = prepReceipt.id;
-            }
+          const prepReceipt = await transaction.paperImplementationExperimentPreparationReceipt.findUnique({
+            where: { completedRevisionId: prerequisite.run.external_pi_work_order_revision_id },
+            select: { id: true, implementationProjectId: true, validationCycleId: true },
+          });
+          const derivedPrepId =
+            prepReceipt
+            && prepReceipt.implementationProjectId === prerequisite.implementation_project_id
+            && prepReceipt.validationCycleId === prerequisite.validation_cycle_id
+              ? prepReceipt.id
+              : null;
+          const hintedPrepId = input.cp1_audit_fence?.preparation_id?.trim() || null;
+          if (hintedPrepId && hintedPrepId !== derivedPrepId) {
+            throw constraint(
+              'EXECUTION_SCOPE_DRIFT',
+              `Supplied CP-1 preparation_id ${hintedPrepId} does not match the committed revision preparation ${derivedPrepId ?? 'none'}.`,
+            );
           }
-          if (prepId) {
+          if (derivedPrepId) {
+            // Shared per-preparation row fence with `createAuditCheckpointRecord`:
+            // forces a Serializable concurrent-update retry if a CP-1 audit committed
+            // after this transaction's snapshot was established.
+            await transaction.$executeRaw(Prisma.sql`
+              UPDATE "PaperImplementationExperimentPreparationReceipt"
+              SET "leaseVersion" = "leaseVersion"
+              WHERE "id" = ${derivedPrepId}
+                AND "implementationProjectId" = ${prerequisite.implementation_project_id}
+                AND "validationCycleId" = ${prerequisite.validation_cycle_id}
+            `);
             const latestCp1 = await transaction.paperImplementationAuditCheckpointRecord.findFirst({
               where: {
                 implementationProjectId: prerequisite.implementation_project_id,
                 checkpointKind: 'data_vocab',
-                preparationId: prepId,
+                preparationId: derivedPrepId,
               },
-              orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+              orderBy: [{ appendSequence: 'desc' }],
               select: { id: true, machineVerdict: true, confirmationRecordId: true },
             });
             if (latestCp1) {
               if (latestCp1.machineVerdict === 'blocked') {
                 throw constraint(
                   'CP1_DATA_VOCAB_AUDIT_BLOCKED',
-                  `CP-1 data/vocab audit ${latestCp1.id} is blocked for preparation ${prepId}.`,
+                  `CP-1 data/vocab audit ${latestCp1.id} is blocked for preparation ${derivedPrepId}.`,
                 );
               }
               if (!latestCp1.confirmationRecordId) {
                 throw constraint(
                   'CP1_DATA_VOCAB_SIGNOFF_REQUIRED',
-                  `CP-1 data/vocab audit ${latestCp1.id} awaits strict-human sign-off for preparation ${prepId}.`,
+                  `CP-1 data/vocab audit ${latestCp1.id} awaits strict-human sign-off for preparation ${derivedPrepId}.`,
                 );
               }
             } else if (input.cp1_audit_fence?.require_cp1_data_vocab_audit) {
               throw constraint(
                 'CP1_DATA_VOCAB_AUDIT_REQUIRED',
-                `Signed-off CP-1 data/vocab audit is required for preparation ${prepId}.`,
+                `Signed-off CP-1 data/vocab audit is required for preparation ${derivedPrepId}.`,
               );
             }
           } else if (input.cp1_audit_fence?.require_cp1_data_vocab_audit) {

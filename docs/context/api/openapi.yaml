@@ -34935,6 +34935,79 @@ components:
                 additionalProperties:
                   type: string
                   pattern: ^[a-f0-9]{64}$
+    PaperImplementationAuditCheckpointSubjectArtifact:
+      type: object
+      additionalProperties: false
+      required:
+        - artifact_role
+        - artifact_ref_or_path
+        - sha256_digest
+      properties:
+        artifact_role:
+          type: string
+          enum:
+            - dataset_or_vocab_manifest
+            - corpus_manifest
+            - vocab_manifest
+            - training_manifest
+            - evaluation_manifest
+            - fixture_manifest
+            - proof_manuscript
+            - formal_proof_script
+            - theorem_ledger
+            - manuscript_source
+            - manuscript_pdf
+            - crosscheck_report
+            - referee_report
+            - audit_report
+            - supporting_artifact
+        artifact_ref_or_path:
+          type: string
+          minLength: 1
+          pattern: '\S'
+        sha256_digest:
+          type: string
+          pattern: '^sha256:[0-9a-f]{64}$'
+        description:
+          anyOf:
+            - type: string
+              minLength: 1
+              pattern: '\S'
+            - type: 'null'
+    PaperImplementationAuditCheckpointCheckEntry:
+      type: object
+      additionalProperties: false
+      required:
+        - check_code
+        - status
+        - blocking
+        - summary
+      properties:
+        check_code:
+          type: string
+          minLength: 1
+          pattern: '\S'
+        status:
+          type: string
+          enum: [passed, failed, not_applicable]
+        blocking:
+          type: boolean
+        summary:
+          type: string
+          minLength: 1
+          pattern: '\S'
+        evidence_digests:
+          type: array
+          items:
+            type: string
+            pattern: '^sha256:[0-9a-f]{64}$'
+        finding_count:
+          anyOf:
+            - type: integer
+              format: int32
+              minimum: 0
+              maximum: 2147483647
+            - type: 'null'
     PaperImplementationAuditCheckpointRecord:
       type: object
       additionalProperties: false
@@ -34946,6 +35019,7 @@ components:
         - preparation_id
         - preparation_preview_hash
         - preparation_source_hash
+        - resolved_materials_hash
         - writing_entry_packet_id
         - writing_delivery_hash
         - primary_subject_digest
@@ -34964,6 +35038,11 @@ components:
         - updated_at
       properties:
         audit_checkpoint_id: { type: string, minLength: 1 }
+        append_sequence:
+          type: integer
+          format: int32
+          minimum: 1
+          maximum: 2147483647
         implementation_project_id: { type: string, minLength: 1 }
         checkpoint_kind:
           type: string
@@ -34972,6 +35051,7 @@ components:
         preparation_id: { type: ['string', 'null'] }
         preparation_preview_hash: { type: ['string', 'null'] }
         preparation_source_hash: { type: ['string', 'null'] }
+        resolved_materials_hash: { type: ['string', 'null'] }
         writing_entry_packet_id: { type: ['string', 'null'] }
         writing_delivery_hash: { type: ['string', 'null'] }
         primary_subject_digest: { type: string, minLength: 1 }
@@ -34984,13 +35064,11 @@ components:
         subject_artifacts:
           type: array
           items:
-            type: object
-            additionalProperties: true
+            $ref: '#/components/schemas/PaperImplementationAuditCheckpointSubjectArtifact'
         checks:
           type: array
           items:
-            type: object
-            additionalProperties: true
+            $ref: '#/components/schemas/PaperImplementationAuditCheckpointCheckEntry'
         machine_verdict:
           type: string
           enum: [passed, passed_with_warnings, blocked]
@@ -35032,21 +35110,19 @@ components:
           type: array
           minItems: 1
           items:
-            type: object
-            additionalProperties: true
+            $ref: '#/components/schemas/PaperImplementationAuditCheckpointSubjectArtifact'
         checks:
           type: array
           minItems: 1
           items:
-            type: object
-            additionalProperties: true
+            $ref: '#/components/schemas/PaperImplementationAuditCheckpointCheckEntry'
         summary: { type: string, minLength: 1 }
     CreatePaperImplementationAuditCheckpointResponse:
       type: object
       additionalProperties: false
-      required: [record, replayed]
+      required: [checkpoint, replayed]
       properties:
-        record:
+        checkpoint:
           $ref: '#/components/schemas/PaperImplementationAuditCheckpointRecord'
         replayed: { type: boolean }
     ListPaperImplementationAuditCheckpointsResponse:
@@ -35074,8 +35150,8 @@ components:
     SignOffPaperImplementationAuditCheckpointResponse:
       type: object
       additionalProperties: false
-      required: [record, replayed]
+      required: [checkpoint, replayed]
       properties:
-        record:
+        checkpoint:
           $ref: '#/components/schemas/PaperImplementationAuditCheckpointRecord'
         replayed: { type: boolean }

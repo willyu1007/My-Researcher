@@ -2633,13 +2633,15 @@ export class PaperWorkspaceProjectionService {
           phaseStatus = 'active';
         }
       } else if (phaseDef.key === 'writing') {
-        if (phaseCompleted === phaseTotal && phaseTotal > 0) {
+        const cp4AggregateBlocked =
+          auditCheckpointProjection?.summary.cp4_manuscript_cold_read.status === 'blocked';
+        if (phaseHasBlocked || cp4AggregateBlocked) {
+          statusTag = '审计阻塞';
+          phaseStatus = 'blocked';
+        } else if (phaseCompleted === phaseTotal && phaseTotal > 0) {
           statusTag = '已收口';
           phaseStatus = 'done';
           writingPhaseDone = true;
-        } else if (phaseHasBlocked) {
-          statusTag = '审计阻塞';
-          phaseStatus = 'blocked';
         } else if (phaseHasWaiting) {
           statusTag = '待研究判断';
           phaseStatus = 'waiting_human';
