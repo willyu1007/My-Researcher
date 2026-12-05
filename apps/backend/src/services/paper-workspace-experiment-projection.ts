@@ -7,6 +7,7 @@ import type {
   PaperWorkspaceWritingDeliverySummary,
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-workspace-contracts';
 import type { PaperImplementationWritingEntryPacket } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-result-claim-dossier-contracts';
+import { AppError } from '../errors/app-error.js';
 import type { ExperimentFoundationExecutionAuthorizationV2Repository } from '../repositories/experiment-foundation-execution-authorization-v2.repository.js';
 import type {
   ExperimentFoundationCollectionAttemptV2Record,
@@ -607,10 +608,13 @@ export async function buildExperimentAndWritingProjection(
           { contributingAttemptIds: contributingRealAttemptIds },
         );
       } catch (error) {
-        queueObligationReceiptsError =
-          error instanceof Error && error.message.trim().length > 0
-            ? error.message
-            : 'N7_RECEIPT_VERIFICATION_FAILED';
+        const domainReasonCode =
+          error instanceof AppError && typeof error.details?.reason_code === 'string'
+            ? error.details.reason_code
+            : error instanceof AppError
+              ? error.errorCode
+              : null;
+        queueObligationReceiptsError = domainReasonCode ?? 'N7_RECEIPT_VERIFICATION_FAILED';
       }
     }
 

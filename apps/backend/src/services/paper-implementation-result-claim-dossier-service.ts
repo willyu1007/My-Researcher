@@ -239,7 +239,14 @@ function canonicalP1Refs(refs: readonly TopicSelectionFunctionalRef[] | undefine
     }
   }
   return [...byKey.entries()]
-    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .sort(([leftKey, leftVal], [rightKey, rightVal]) => {
+      const leftOrder = `${leftVal.ref_type}:${leftVal.ref_id}:${leftVal.title_card_id ?? ''}:${leftVal.version_id ?? ''}`;
+      const rightOrder = `${rightVal.ref_type}:${rightVal.ref_id}:${rightVal.title_card_id ?? ''}:${rightVal.version_id ?? ''}`;
+      if (leftOrder !== rightOrder) {
+        return leftOrder < rightOrder ? -1 : 1;
+      }
+      return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
+    })
     .map(([, value]) => value);
 }
 

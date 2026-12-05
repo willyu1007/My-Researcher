@@ -1528,29 +1528,36 @@ export class PaperImplementationP1RuntimeReviewService {
       normalizedPaperImplementationRefType(packet.source_ref.ref_type) === 'claimcandidate'
       && resolvedClaimIds.has(packet.source_ref.ref_id)
     ));
-    const authoritativeClaimPackets = (runtimeBase.dossierResolvedClaims ?? []).map((claim) => ({
-      source_ref: {
-        ref_type: 'claim_candidate',
-        ref_id: claim.claim_candidate_id,
-        title_card_id: runtimeBase.titleCardId,
-        version_id: hashPersistedClaimCandidateForP1Binding(claim),
-      },
-      source_hash: hashPersistedClaimCandidateForP1Binding(claim),
-      evidence_kind: 'claim_candidate',
-      content_summary: `[${claim.claim_strength}/${claim.claim_type}] ${claim.claim_statement}`,
-      key_facts: [
-        `claim_status=${claim.claim_status}`,
-        `boundary_gate_status=${claim.boundary_gate_status}`,
-        `population_scope=${claim.scope.population_scope}`,
-        `method_scope=${claim.scope.method_scope}`,
-        `dataset_scope=${claim.scope.dataset_scope}`,
-        `metric_scope=${claim.scope.metric_scope}`,
-        `evidence_use=${claim.boundary.evidence_use ?? 'exploratory'}`,
-        `scope_change=${claim.boundary.scope_change ?? 'unchanged'}`,
-        `boundary_rationale=${claim.boundary.rationale}`,
-        ...claim.boundary.forbidden_overclaims.map((item) => `forbidden_overclaim=${item}`),
-      ],
-    }));
+    const authoritativeClaimPackets = (runtimeBase.dossierResolvedClaims ?? []).map((claim) => {
+      const declaredRef = request.source_refs.find(
+        (ref) =>
+          normalizedPaperImplementationRefType(ref.ref_type) === 'claimcandidate'
+          && ref.ref_id === claim.claim_candidate_id,
+      );
+      return {
+        source_ref: declaredRef ?? {
+          ref_type: 'claim_candidate',
+          ref_id: claim.claim_candidate_id,
+          title_card_id: runtimeBase.titleCardId,
+          version_id: null,
+        },
+        source_hash: hashPersistedClaimCandidateForP1Binding(claim),
+        evidence_kind: 'claim_candidate',
+        content_summary: `[${claim.claim_strength}/${claim.claim_type}] ${claim.claim_statement}`,
+        key_facts: [
+          `claim_status=${claim.claim_status}`,
+          `boundary_gate_status=${claim.boundary_gate_status}`,
+          `population_scope=${claim.scope.population_scope}`,
+          `method_scope=${claim.scope.method_scope}`,
+          `dataset_scope=${claim.scope.dataset_scope}`,
+          `metric_scope=${claim.scope.metric_scope}`,
+          ...(claim.boundary.evidence_use ? [`evidence_use=${claim.boundary.evidence_use}`] : []),
+          ...(claim.boundary.scope_change ? [`scope_change=${claim.boundary.scope_change}`] : []),
+          `boundary_rationale=${claim.boundary.rationale}`,
+          ...claim.boundary.forbidden_overclaims.map((item) => `forbidden_overclaim=${item}`),
+        ],
+      };
+    });
     const effectiveSourceContextPackets = [
       ...nonClaimPackets,
       ...authoritativeClaimPackets,

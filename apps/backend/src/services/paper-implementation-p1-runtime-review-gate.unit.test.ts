@@ -1830,16 +1830,19 @@ describe('T-159 Phase 2C: PI-GAP-11 content-bound P1 runtime review gate & post-
     );
     assert.equal(dossierOrchestrator.calls, callsBeforeReplay, 'Replaying admitted final must invoke zero new LLM calls');
 
-    // 5. Colon-containing ref_id / title_card_id cannot collide in canonicalP1Refs override hashing.
-    const colonReqA = buildStrongClaimRequest('claim_colon', 'tm_pass2_claim', 'ctp_pass2_claim', null, {
-      challenge_refs: [{ ref_type: 'run_evidence_unit', ref_id: 'a:b', version_id: 'c', title_card_id: 'd' }],
+    // 5. Genuine colon-containing deduplication collision test: two distinct refs sharing the same
+    // legacy `type:id:title:version` concatenation key MUST both survive deduplication (hash differs from 1-ref set).
+    const refOne = { ref_type: 'run_evidence_unit', ref_id: 'a:b', title_card_id: 'c', version_id: 'd' };
+    const refTwo = { ref_type: 'run_evidence_unit', ref_id: 'a', title_card_id: 'b:c', version_id: 'd' };
+    const singleRefReq = buildStrongClaimRequest('claim_colon', 'tm_pass2_claim', 'ctp_pass2_claim', null, {
+      challenge_refs: [refOne],
     });
-    const colonReqB = buildStrongClaimRequest('claim_colon', 'tm_pass2_claim', 'ctp_pass2_claim', null, {
-      challenge_refs: [{ ref_type: 'run_evidence_unit', ref_id: 'a', version_id: 'b:c', title_card_id: 'd' }],
+    const collidingPairReq = buildStrongClaimRequest('claim_colon', 'tm_pass2_claim', 'ctp_pass2_claim', null, {
+      challenge_refs: [refOne, refTwo],
     });
     assert.notEqual(
-      hashClaimBoundaryP1OverridePayload(colonReqA, [view.packet]),
-      hashClaimBoundaryP1OverridePayload(colonReqB, [view.packet]),
+      hashClaimBoundaryP1OverridePayload(singleRefReq, [view.packet]),
+      hashClaimBoundaryP1OverridePayload(collidingPairReq, [view.packet]),
     );
   });
 });

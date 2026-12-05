@@ -1104,9 +1104,9 @@ describe('T-159 Phase 2B: previewNativeQueueReview, Pack B scope drift guidance,
       [],
     );
     assert.equal(corruptedProjection.experiment?.latest_run?.queue_obligation_receipts, undefined);
-    assert.match(
-      corruptedProjection.experiment?.latest_run?.queue_obligation_receipts_error ?? '',
-      /Tampered N7 queue receipt snapshot/,
+    assert.equal(
+      corruptedProjection.experiment?.latest_run?.queue_obligation_receipts_error,
+      'N7_RECEIPT_SNAPSHOT_INVALID',
     );
   });
 });
