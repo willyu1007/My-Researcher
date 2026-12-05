@@ -548,6 +548,74 @@ test(
         (err) => err instanceof ExperimentSpineV2RepositoryConstraintError
           && err.reasonCode === 'CANNOT_RETIRE_LAST_ADMITTED_BRANCH',
       );
+
+      // Concurrent competing mark_superseded_cycle:true under Serializable isolation -> 1 wins, 1 gets 409 CYCLE_ALREADY_SUPERSEDED (zero 500 P2034!)
+      const racePredId = `${namespace}:vc_race_pred`;
+      const baseRacePredDraft = makeCycleDraft(racePredId, null);
+      const racePredDraft = {
+        ...baseRacePredDraft,
+        validation_cycle: {
+          ...baseRacePredDraft.validation_cycle,
+          lifecycle_status: 'proposed' as const,
+        },
+      };
+      await validationRepo.createValidationCycleDraft(racePredDraft);
+      const [compA, compB] = await Promise.allSettled([
+        validationRepo.createValidationCycleDraft({
+          ...makeCycleDraft(`${namespace}:vc_race_succ_a`, racePredId),
+          mark_superseded_cycle: true,
+        }),
+        validationRepo.createValidationCycleDraft({
+          ...makeCycleDraft(`${namespace}:vc_race_succ_b`, racePredId),
+          mark_superseded_cycle: true,
+        }),
+      ]);
+      const raceFulfilled = [compA, compB].filter((r) => r.status === 'fulfilled');
+      const raceRejected = [compA, compB].filter((r): r is PromiseRejectedResult => r.status === 'rejected');
+      assert.equal(raceFulfilled.length, 1, 'Exactly one competing successor must win');
+      assert.equal(raceRejected.length, 1, 'Loser must reject cleanly');
+      assert.ok(raceRejected[0]!.reason instanceof AppError);
+      assert.equal(raceRejected[0]!.reason.statusCode, 409);
+      assert.equal(raceRejected[0]!.reason.details?.reason_code, 'CYCLE_ALREADY_SUPERSEDED');
+
+      // Conditional admission update cannot revive a superseded predecessor (P2)
+      await assert.rejects(
+        validationRepo.updateValidationCycle(
+          { ...racePredDraft.validation_cycle, lifecycle_status: 'admitted' },
+          { expectedLifecycleStatus: 'proposed' },
+        ),
+        (err) => err instanceof AppError
+          && err.statusCode === 409
+          && err.details?.reason_code === 'CYCLE_SUPERSEDED',
+      );
+      assert.equal(
+        (await validationRepo.findValidationCycleById(projectId, racePredId))?.lifecycle_status,
+        'superseded',
+      );
+
+      // In-tx execution-start rejects a superseded cycle atomically (P1)
+      await prisma.paperImplementationValidationCycle.update({
+        where: { id: cycle2Id },
+        data: { cycleStatus: 'superseded' },
+      });
+      await assert.rejects(
+        execRepo.startWorkflowSimulation({
+          run_id: brBRun.id,
+          business_idempotency_key: `${namespace}:start_after_supersede`,
+          request_hash: payloadHash,
+          expected_run_manifest_hash: brBRun.runManifestHash,
+          expected_head_acknowledgement_inbox_id: prereq.head_acknowledgement.inbox_id,
+          expected_head_acknowledgement_payload_hash: prereq.head_acknowledgement.event_payload_hash,
+          expected_readiness_attestation_id: prereq.readiness.readiness_attestation_id,
+          expected_readiness_attestation_hash: prereq.readiness.readiness_attestation_hash,
+          payloads: [],
+          attempts: [],
+          events: [],
+          commands: [],
+        }),
+        (err) => err instanceof ExperimentFoundationExecutionV2ConstraintError
+          && err.reasonCode === 'CYCLE_SUPERSEDED',
+      );
     } finally {
       await prisma.$disconnect();
     }

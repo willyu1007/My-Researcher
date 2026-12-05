@@ -49,6 +49,9 @@ import type {
 
 import { AppError } from '../errors/app-error.js';
 import type { PaperImplementationRepository } from '../repositories/paper-implementation.repository.js';
+import type {
+  PaperImplementationResultClaimDossierRepository,
+} from '../repositories/paper-implementation-result-claim-dossier.repository.js';
 import {
   sha256Text,
   stableStringify,
@@ -92,7 +95,10 @@ import {
 import type {
   PaperImplementationClosedInterpretationPacketViewReader,
 } from './paper-implementation-result-packet-v2-materializer.js';
-import { CLAIM_SUPPORT_EVIDENCE_REF_TYPES } from './paper-implementation-result-claim-dossier-service.js';
+import {
+  CLAIM_SUPPORT_EVIDENCE_REF_TYPES,
+  hashPersistedClaimCandidateForP1Binding,
+} from './paper-implementation-result-claim-dossier-service.js';
 import {
   assessPaperImplementationDebateComplexityShadow,
   type PaperImplementationDebateComplexityTier,
@@ -125,6 +131,7 @@ interface RuntimeServiceOptions {
   runtimeAdmission: PaperImplementationRuntimeAdmissionService;
   agentOrchestrator: PaperImplementationP1AgentOrchestrator;
   closedPacketViewReader?: PaperImplementationClosedInterpretationPacketViewReader | null;
+  claimCandidateReader?: Pick<PaperImplementationResultClaimDossierRepository, 'findClaimCandidateById'> | null;
   telemetryCollector?: PaperImplementationRuntimeTelemetryCollector | null;
   idFactory?: (prefix: string) => string;
   now?: () => string;
@@ -348,6 +355,7 @@ export class PaperImplementationP1RuntimeReviewService {
   private readonly runtimeAdmission: PaperImplementationRuntimeAdmissionService;
   private readonly agentOrchestrator: PaperImplementationP1AgentOrchestrator;
   private readonly closedPacketViewReader: PaperImplementationClosedInterpretationPacketViewReader | null;
+  private readonly claimCandidateReader: Pick<PaperImplementationResultClaimDossierRepository, 'findClaimCandidateById'> | null;
   private readonly telemetryCollector: PaperImplementationRuntimeTelemetryCollector | null;
   private readonly idFactory: (prefix: string) => string;
   private readonly now: () => string;
@@ -365,6 +373,7 @@ export class PaperImplementationP1RuntimeReviewService {
     this.runtimeAdmission = options.runtimeAdmission;
     this.agentOrchestrator = options.agentOrchestrator;
     this.closedPacketViewReader = options.closedPacketViewReader ?? null;
+    this.claimCandidateReader = options.claimCandidateReader ?? null;
     this.telemetryCollector = options.telemetryCollector ?? null;
     this.idFactory = options.idFactory ?? ((prefix) => `${prefix}_${crypto.randomUUID()}`);
     this.now = options.now ?? (() => new Date().toISOString());
@@ -407,6 +416,11 @@ export class PaperImplementationP1RuntimeReviewService {
     const dossierClosedAuthority = profile.workflowType === 'dossier_readiness_prep'
       ? await this.resolveDossierClosedCycleAuthority(implementationProjectId, request)
       : undefined;
+    if (profile.workflowType === 'dossier_readiness_prep') {
+      await this.assertDossierClaimSourceHashes(implementationProjectId, request);
+    } else {
+      await this.assertClosedPacketSourceHashes(implementationProjectId, request);
+    }
     const runtimeBase = this.runtimeBase(
       implementationProjectId,
       request,
@@ -1241,10 +1255,10 @@ export class PaperImplementationP1RuntimeReviewService {
     if (!this.closedPacketViewReader) {
       return undefined;
     }
-    const packetRefs = request.source_refs.filter(
-      (ref) => normalizedPaperImplementationRefType(ref.ref_type) === 'resultinterpretationpacket',
-    );
-    if (packetRefs.length === 0) {
+    const packetEntries = request.source_refs
+      .map((ref, index) => ({ ref, index }))
+      .filter(({ ref }) => normalizedPaperImplementationRefType(ref.ref_type) === 'resultinterpretationpacket');
+    if (packetEntries.length === 0) {
       return undefined;
     }
     const snapshotsByCycle = new Map<
@@ -1256,7 +1270,7 @@ export class PaperImplementationP1RuntimeReviewService {
     const inconclusiveRunRefs: TopicSelectionFunctionalRef[] = [];
     const staleRefs: TopicSelectionFunctionalRef[] = [];
 
-    for (const packetRef of packetRefs) {
+    for (const { ref: packetRef, index } of packetEntries) {
       const view = await this.closedPacketViewReader.findClosedInterpretationPacketView(
         implementationProjectId,
         packetRef.ref_id,
@@ -1264,15 +1278,26 @@ export class PaperImplementationP1RuntimeReviewService {
       if (!view) {
         continue;
       }
-      if (packetRef.version_id && view.packet.packet_content_hash !== packetRef.version_id) {
+      const actualNormalized = view.packet.packet_content_hash.trim().replace(/^sha256:/, '');
+      const refVersionNormalized = packetRef.version_id
+        ? packetRef.version_id.trim().replace(/^sha256:/, '')
+        : null;
+      const sourceHashNormalized = request.source_hashes[index]
+        ? request.source_hashes[index]!.trim().replace(/^sha256:/, '')
+        : null;
+      if (
+        (refVersionNormalized !== null && refVersionNormalized !== actualNormalized)
+        || (sourceHashNormalized !== null && sourceHashNormalized !== actualNormalized)
+      ) {
         throw new AppError(
           409,
           'GATE_CONSTRAINT_FAILED',
-          'Dossier readiness audit ResultInterpretationPacket source ref hash does not match the closed packet authority.',
+          'Dossier readiness audit ResultInterpretationPacket source ref/hash does not match the closed packet authority.',
           {
             reason_code: 'CLOSED_INTERPRETATION_PACKET_HASH_MISMATCH',
             result_interpretation_packet_id: packetRef.ref_id,
-            expected_packet_content_hash: packetRef.version_id,
+            expected_packet_content_hash: packetRef.version_id ?? request.source_hashes[index] ?? null,
+            observed_source_hash: request.source_hashes[index] ?? null,
             actual_packet_content_hash: view.packet.packet_content_hash,
           },
         );
@@ -1318,6 +1343,97 @@ export class PaperImplementationP1RuntimeReviewService {
       packet_inconclusive_run_refs: inconclusiveRunRefs,
       packet_stale_or_invalidated_evidence_refs: staleRefs,
     };
+  }
+
+  private async assertClosedPacketSourceHashes(
+    implementationProjectId: string,
+    request: RunPaperImplementationP1RuntimeReviewRequest,
+  ): Promise<void> {
+    if (!this.closedPacketViewReader) {
+      return;
+    }
+    for (let index = 0; index < request.source_refs.length; index += 1) {
+      const ref = request.source_refs[index]!;
+      if (normalizedPaperImplementationRefType(ref.ref_type) !== 'resultinterpretationpacket') {
+        continue;
+      }
+      const view = await this.closedPacketViewReader.findClosedInterpretationPacketView(
+        implementationProjectId,
+        ref.ref_id,
+      );
+      if (!view) {
+        continue;
+      }
+      const actualNormalized = view.packet.packet_content_hash.trim().replace(/^sha256:/, '');
+      const refVersionNormalized = ref.version_id
+        ? ref.version_id.trim().replace(/^sha256:/, '')
+        : null;
+      const sourceHashNormalized = request.source_hashes[index]
+        ? request.source_hashes[index]!.trim().replace(/^sha256:/, '')
+        : null;
+      if (
+        (refVersionNormalized !== null && refVersionNormalized !== actualNormalized)
+        || (sourceHashNormalized !== null && sourceHashNormalized !== actualNormalized)
+      ) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'P1 runtime review ResultInterpretationPacket source ref/hash does not match the closed packet authority.',
+          {
+            reason_code: 'CLOSED_INTERPRETATION_PACKET_HASH_MISMATCH',
+            result_interpretation_packet_id: ref.ref_id,
+            expected_packet_content_hash: ref.version_id ?? request.source_hashes[index] ?? null,
+            observed_source_hash: request.source_hashes[index] ?? null,
+            actual_packet_content_hash: view.packet.packet_content_hash,
+          },
+        );
+      }
+    }
+  }
+
+  private async assertDossierClaimSourceHashes(
+    implementationProjectId: string,
+    request: RunPaperImplementationP1RuntimeReviewRequest,
+  ): Promise<void> {
+    if (!this.claimCandidateReader) {
+      return;
+    }
+    for (let index = 0; index < request.source_refs.length; index += 1) {
+      const ref = request.source_refs[index]!;
+      if (normalizedPaperImplementationRefType(ref.ref_type) !== 'claimcandidate') {
+        continue;
+      }
+      const claim = await this.claimCandidateReader.findClaimCandidateById(
+        implementationProjectId,
+        ref.ref_id,
+      );
+      if (!claim) {
+        continue;
+      }
+      const expectedClaimHash = hashPersistedClaimCandidateForP1Binding(claim);
+      const refVersionNormalized = ref.version_id
+        ? ref.version_id.trim().replace(/^sha256:/, '')
+        : null;
+      const sourceHashNormalized = request.source_hashes[index]
+        ? request.source_hashes[index]!.trim().replace(/^sha256:/, '')
+        : null;
+      if (
+        sourceHashNormalized !== expectedClaimHash
+        || (refVersionNormalized !== null && refVersionNormalized !== expectedClaimHash)
+      ) {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          'Dossier readiness audit ClaimCandidate source hash does not match the persisted claim content.',
+          {
+            reason_code: 'CLAIM_CANDIDATE_CONTENT_HASH_MISMATCH',
+            claim_candidate_id: ref.ref_id,
+            expected_claim_content_hash: expectedClaimHash,
+            observed_source_hash: request.source_hashes[index] ?? null,
+          },
+        );
+      }
+    }
   }
 
   private runtimeBase(

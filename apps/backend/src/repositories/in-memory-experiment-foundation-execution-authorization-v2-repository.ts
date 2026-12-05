@@ -132,9 +132,9 @@ export class InMemoryExperimentFoundationExecutionAuthorizationV2Repository impl
           }
         },
       });
+      commit?.();
       this.reservations.clear();
       for (const [id, reservation] of draft) this.reservations.set(id, reservation);
-      commit?.();
       return result;
     });
   }

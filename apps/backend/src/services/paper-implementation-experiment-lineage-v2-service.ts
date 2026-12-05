@@ -33,6 +33,7 @@ export interface PaperImplementationExperimentLineageV2ServiceOptions {
   repository: PaperImplementationExperimentLineageV2Repository;
   readRunQueueReceipts?: (
     runId: string,
+    options?: { contributingAttemptIds?: readonly string[] },
   ) => Promise<ValidationCycleExperimentLineageQueueObligationReceiptV2[]>;
 }
 
@@ -246,7 +247,7 @@ export class PaperImplementationExperimentLineageV2Service {
     const enrichedLineages = await Promise.all(
       readModel.cycle_lineages.map(async (cycle) => [
         cycle.validation_cycle_id,
-        await this.enrichCycleLineage(validationCycleLineageResponse(cycle)),
+        await this.enrichCycleLineage(cycle, validationCycleLineageResponse(cycle)),
       ] as const),
     );
     const lineageByCycleId = new Map(enrichedLineages);
@@ -280,25 +281,52 @@ export class PaperImplementationExperimentLineageV2Service {
       implementationProjectId,
       validationCycleId,
     );
-    return this.enrichCycleLineage(validationCycleLineageResponse(readModel));
+    return this.enrichCycleLineage(readModel, validationCycleLineageResponse(readModel));
   }
 
   private async enrichCycleLineage(
+    readModel: PaperImplementationExperimentLineageV2CycleReadModel,
     lineage: ValidationCycleExperimentLineageV2Response,
   ): Promise<ValidationCycleExperimentLineageV2Response> {
     const readRunQueueReceipts = this.options.readRunQueueReceipts;
     if (!readRunQueueReceipts) return lineage;
+    const readModelBranchById = new Map(
+      readModel.branches.map((branch) => [branch.branch_id, branch]),
+    );
     const branches = await Promise.all(
       lineage.branches.map(async (branch) => {
-        if (
-          !branch.effective_head_run
-          || !branch.effective_head_run.ordered_attempts.some(
-            (attempt) => attempt.execution_mode === 'real_provider',
-          )
-        ) {
+        if (!branch.effective_head_run) {
           return branch;
         }
-        const receipts = await readRunQueueReceipts(branch.effective_head_run.run_id);
+        const rawHeadRun = readModelBranchById.get(branch.branch_id)?.head_run ?? null;
+        if (!rawHeadRun) {
+          return branch;
+        }
+        const latestRealAttemptByCell = new Map<
+          string,
+          PaperImplementationExperimentLineageV2HeadRunRecord['attempts'][number]
+        >();
+        for (const attempt of rawHeadRun.attempts) {
+          if (attempt.execution_mode !== 'real_provider') continue;
+          const existing = latestRealAttemptByCell.get(attempt.run_cell_id);
+          if (
+            !existing
+            || attempt.attempt_sequence > existing.attempt_sequence
+            || (attempt.attempt_sequence === existing.attempt_sequence
+              && compareText(attempt.execution_attempt_id, existing.execution_attempt_id) > 0)
+          ) {
+            latestRealAttemptByCell.set(attempt.run_cell_id, attempt);
+          }
+        }
+        const contributingAttemptIds = [...latestRealAttemptByCell.values()]
+          .map((attempt) => attempt.execution_attempt_id)
+          .sort(compareText);
+        if (contributingAttemptIds.length === 0) {
+          return branch;
+        }
+        const receipts = await readRunQueueReceipts(branch.effective_head_run.run_id, {
+          contributingAttemptIds,
+        });
         if (receipts.length === 0) return branch;
         return {
           ...branch,

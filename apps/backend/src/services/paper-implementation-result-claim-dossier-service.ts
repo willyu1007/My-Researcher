@@ -217,16 +217,23 @@ export function isClaimCandidateExpansion(input: {
 function canonicalP1Refs(refs: readonly TopicSelectionFunctionalRef[] | undefined): Array<{
   ref_type: string;
   ref_id: string;
+  title_card_id: string | null;
   version_id: string | null;
 }> {
-  const byKey = new Map<string, { ref_type: string; ref_id: string; version_id: string | null }>();
+  const byKey = new Map<string, {
+    ref_type: string;
+    ref_id: string;
+    title_card_id: string | null;
+    version_id: string | null;
+  }>();
   for (const ref of refs ?? []) {
     const normalized = {
       ref_type: normalizedPaperImplementationRefType(ref.ref_type),
       ref_id: ref.ref_id,
+      title_card_id: ref.title_card_id ?? null,
       version_id: ref.version_id ?? null,
     };
-    const key = `${normalized.ref_type}:${normalized.ref_id}:${normalized.version_id ?? ''}`;
+    const key = `${normalized.ref_type}:${normalized.ref_id}:${normalized.title_card_id ?? ''}:${normalized.version_id ?? ''}`;
     if (!byKey.has(key)) {
       byKey.set(key, normalized);
     }
@@ -349,11 +356,51 @@ export function canonicalDossierRequestForP1Binding(
   };
 }
 
+/** Canonical bare 64-hex content digest of a persisted ClaimCandidate used to bind P1 dossier audits and overrides to exact claim wording, scope, strength, and boundary. */
+export function hashPersistedClaimCandidateForP1Binding(
+  claim: ClaimCandidate,
+): string {
+  return sha256Text(stableStringify({
+    schema_version: 'p1_claim_candidate_content@v1',
+    claim_candidate_id: claim.claim_candidate_id,
+    implementation_project_id: claim.implementation_project_id,
+    claim_type: claim.claim_type,
+    claim_statement: claim.claim_statement.trim(),
+    claim_strength: claim.claim_strength,
+    claim_status: claim.claim_status,
+    boundary_gate_status: claim.boundary_gate_status,
+    result_interpretation_packet_refs: canonicalP1Refs(claim.result_interpretation_packet_refs),
+    support_refs: canonicalP1Refs(claim.support_refs),
+    challenge_refs: canonicalP1Refs(claim.challenge_refs),
+    scope: {
+      population_scope: claim.scope.population_scope.trim(),
+      method_scope: claim.scope.method_scope.trim(),
+      dataset_scope: claim.scope.dataset_scope.trim(),
+      metric_scope: claim.scope.metric_scope.trim(),
+      negative_scope_notes: canonicalStringList(claim.scope.negative_scope_notes),
+      excluded_scope_notes: canonicalStringList(claim.scope.excluded_scope_notes),
+    },
+    boundary: {
+      evidence_use: claim.boundary.evidence_use ?? 'exploratory',
+      scope_change: claim.boundary.scope_change ?? null,
+      scope_extension_evidence_refs: canonicalP1Refs(claim.boundary.scope_extension_evidence_refs),
+      n7_deferred_mapping: claim.boundary.n7_deferred_mapping ?? null,
+      boundary_gate_result_id: claim.boundary.boundary_gate_result_id ?? null,
+      rationale: claim.boundary.rationale.trim(),
+      forbidden_overclaims: canonicalStringList(claim.boundary.forbidden_overclaims),
+      hidden_counter_evidence_refs: canonicalP1Refs(claim.boundary.hidden_counter_evidence_refs),
+      required_followup_refs: canonicalP1Refs(claim.boundary.required_followup_refs),
+    },
+    trace_manifest_id: claim.trace_manifest_id,
+    claim_trace_packet_id: claim.claim_trace_packet_id ?? null,
+  }));
+}
+
 /** Deterministic payload hash a Human signs in `reviewed_sources` (`p1_runtime_review_override`) to waive P1 audit on a consequential ready dossier. */
 export function hashDossierReadinessP1OverridePayload(
   request: CreateImplementationDossierRequest,
   packetViews: readonly ClosedInterpretationPacketView[],
-  claims: readonly Pick<ClaimCandidate, 'claim_candidate_id' | 'claim_strength' | 'claim_statement'>[],
+  claims: readonly ClaimCandidate[],
 ): string {
   const sortedPackets = [...packetViews]
     .sort((left, right) =>
@@ -369,8 +416,7 @@ export function hashDossierReadinessP1OverridePayload(
     .sort((left, right) => left.claim_candidate_id.localeCompare(right.claim_candidate_id))
     .map((claim) => ({
       claim_candidate_id: claim.claim_candidate_id,
-      claim_strength: claim.claim_strength,
-      claim_statement_hash: sha256Text(claim.claim_statement.trim()),
+      claim_content_hash: hashPersistedClaimCandidateForP1Binding(claim),
     }));
   return sha256Text(stableStringify({
     schema_version: 'p1_dossier_readiness_override@v1',
@@ -1319,7 +1365,10 @@ export class PaperImplementationResultClaimDossierService {
       packetId: view.packet.result_interpretation_packet_id,
       packetHash: view.packet.packet_content_hash,
     }));
-    const expectedClaimIds = claimCandidates.map((claim) => claim.claim_candidate_id);
+    const expectedClaimHashes = claimCandidates.map((claim) => ({
+      claimId: claim.claim_candidate_id,
+      claimHash: hashPersistedClaimCandidateForP1Binding(claim),
+    }));
 
     const evaluation = await this.verifyP1RuntimeReviewOrExplicitRef({
       projectId: project.implementation_project_id,
@@ -1328,7 +1377,7 @@ export class PaperImplementationResultClaimDossierService {
       explicitHash: request.p1_review_artifact_hash ?? null,
       expectedCanonicalHash,
       expectedPacketHashes,
-      expectedClaimIds,
+      expectedClaimHashes,
       canonicalizeDomainGateRequest: (raw) =>
         canonicalDossierRequestForP1Binding(raw as unknown as CreateImplementationDossierRequest),
     });
@@ -1414,7 +1463,7 @@ export class PaperImplementationResultClaimDossierService {
     explicitHash: string | null;
     expectedCanonicalHash: string;
     expectedPacketHashes: Array<{ packetId: string; packetHash: string | null }>;
-    expectedClaimIds?: string[];
+    expectedClaimHashes?: Array<{ claimId: string; claimHash: string }>;
     canonicalizeDomainGateRequest: (raw: Record<string, unknown>) => Record<string, unknown>;
   }): Promise<{
     satisfied: boolean;
@@ -1426,7 +1475,16 @@ export class PaperImplementationResultClaimDossierService {
       | 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED';
   }> {
     const runtimeAdmission = this.runtimeAdmission!;
-    const pinnedHash = input.explicitHash?.trim() || input.explicitRef?.version_id?.trim() || null;
+    const explicitHash = input.explicitHash?.trim() || null;
+    const explicitRefVersion = input.explicitRef?.version_id?.trim() || null;
+    if (explicitHash && explicitRefVersion && explicitHash !== explicitRefVersion) {
+      return {
+        satisfied: false,
+        explicitRefFailed: true,
+        reasonCode: 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED',
+      };
+    }
+    const pinnedHash = explicitHash || explicitRefVersion || null;
 
     if (input.explicitRef) {
       const artifact = await runtimeAdmission.findRuntimeArtifact(
@@ -1447,7 +1505,7 @@ export class PaperImplementationResultClaimDossierService {
         pinnedHash,
         expectedCanonicalHash: input.expectedCanonicalHash,
         expectedPacketHashes: input.expectedPacketHashes,
-        expectedClaimIds: input.expectedClaimIds,
+        expectedClaimHashes: input.expectedClaimHashes,
         canonicalizeDomainGateRequest: input.canonicalizeDomainGateRequest,
       });
       return {
@@ -1462,15 +1520,16 @@ export class PaperImplementationResultClaimDossierService {
       artifact_scope: 'final',
     });
     let matchedFixtureOnly = false;
+    let matchedContentMismatchForPin = false;
     for (const candidate of candidates) {
       const check = await this.evaluateP1RuntimeArtifact({
         projectId: input.projectId,
         artifact: candidate,
         slotId: input.slotId,
-        pinnedHash: null,
+        pinnedHash,
         expectedCanonicalHash: input.expectedCanonicalHash,
         expectedPacketHashes: input.expectedPacketHashes,
-        expectedClaimIds: input.expectedClaimIds,
+        expectedClaimHashes: input.expectedClaimHashes,
         canonicalizeDomainGateRequest: input.canonicalizeDomainGateRequest,
       });
       if (check.ok) {
@@ -1482,7 +1541,24 @@ export class PaperImplementationResultClaimDossierService {
       }
       if (check.reasonCode === 'P1_RUNTIME_REVIEW_FIXTURE_NOT_ALLOWED') {
         matchedFixtureOnly = true;
+      } else if (
+        pinnedHash
+        && candidate.final_artifact_hash === pinnedHash
+        && check.reasonCode === 'P1_RUNTIME_REVIEW_CONTENT_MISMATCH'
+      ) {
+        matchedContentMismatchForPin = true;
       }
+    }
+    if (pinnedHash) {
+      return {
+        satisfied: false,
+        explicitRefFailed: true,
+        reasonCode: matchedFixtureOnly
+          ? 'P1_RUNTIME_REVIEW_FIXTURE_NOT_ALLOWED'
+          : matchedContentMismatchForPin
+            ? 'P1_RUNTIME_REVIEW_CONTENT_MISMATCH'
+            : 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED',
+      };
     }
     return {
       satisfied: false,
@@ -1501,7 +1577,7 @@ export class PaperImplementationResultClaimDossierService {
     pinnedHash: string | null;
     expectedCanonicalHash: string;
     expectedPacketHashes: Array<{ packetId: string; packetHash: string | null }>;
-    expectedClaimIds?: string[];
+    expectedClaimHashes?: Array<{ claimId: string; claimHash: string }>;
     canonicalizeDomainGateRequest: (raw: Record<string, unknown>) => Record<string, unknown>;
   }): Promise<
     | { ok: true }
@@ -1570,29 +1646,53 @@ export class PaperImplementationResultClaimDossierService {
     }
     for (const { packetId, packetHash } of input.expectedPacketHashes) {
       const normalizedPacketHash = packetHash ? packetHash.trim().replace(/^sha256:/, '') : null;
-      const matched = artifact.source_refs.some((ref, index) => {
-        if (
-          this.normalizedRefType(ref.ref_type) !== 'resultinterpretationpacket'
-          || ref.ref_id !== packetId
-        ) {
-          return false;
+      const matchingEntries = artifact.source_refs
+        .map((ref, index) => ({ ref, index }))
+        .filter(({ ref }) => (
+          this.normalizedRefType(ref.ref_type) === 'resultinterpretationpacket'
+          && ref.ref_id === packetId
+        ));
+      if (matchingEntries.length === 0) {
+        return { ok: false, reasonCode: 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED' };
+      }
+      if (normalizedPacketHash) {
+        const allAgree = matchingEntries.every(({ ref, index }) => {
+          const refVersionHash = ref.version_id ? ref.version_id.trim().replace(/^sha256:/, '') : null;
+          const sourceHash = artifact.source_hashes[index]
+            ? artifact.source_hashes[index]!.trim().replace(/^sha256:/, '')
+            : null;
+          return (
+            sourceHash === normalizedPacketHash
+            && (refVersionHash === null || refVersionHash === normalizedPacketHash)
+          );
+        });
+        if (!allAgree) {
+          return { ok: false, reasonCode: 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED' };
         }
-        if (!normalizedPacketHash) return true;
+      }
+    }
+    for (const { claimId, claimHash } of input.expectedClaimHashes ?? []) {
+      const normalizedClaimHash = claimHash.trim().replace(/^sha256:/, '');
+      const matchingEntries = artifact.source_refs
+        .map((ref, index) => ({ ref, index }))
+        .filter(({ ref }) => (
+          this.normalizedRefType(ref.ref_type) === 'claimcandidate'
+          && ref.ref_id === claimId
+        ));
+      if (matchingEntries.length === 0) {
+        return { ok: false, reasonCode: 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED' };
+      }
+      const allAgree = matchingEntries.every(({ ref, index }) => {
         const refVersionHash = ref.version_id ? ref.version_id.trim().replace(/^sha256:/, '') : null;
         const sourceHash = artifact.source_hashes[index]
           ? artifact.source_hashes[index]!.trim().replace(/^sha256:/, '')
           : null;
-        return refVersionHash === normalizedPacketHash || sourceHash === normalizedPacketHash;
+        return (
+          sourceHash === normalizedClaimHash
+          && (refVersionHash === null || refVersionHash === normalizedClaimHash)
+        );
       });
-      if (!matched) {
-        return { ok: false, reasonCode: 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED' };
-      }
-    }
-    for (const claimId of input.expectedClaimIds ?? []) {
-      const matched = artifact.source_refs.some(
-        (ref) => this.normalizedRefType(ref.ref_type) === 'claimcandidate' && ref.ref_id === claimId,
-      );
-      if (!matched) {
+      if (!allAgree) {
         return { ok: false, reasonCode: 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED' };
       }
     }

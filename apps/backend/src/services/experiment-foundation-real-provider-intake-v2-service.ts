@@ -226,11 +226,13 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     reviewed_sources: Array<{ source_ref: TopicSelectionFunctionalRef; source_hash: string }> | null;
     confirmation_request_template: {
       endpoint: string;
+      required_human_fields: readonly ['rationale'];
       payload: {
         confirmation_scope: 'work_order_admission';
         target_refs: TopicSelectionFunctionalRef[];
         reviewed_sources: Array<{ source_ref: TopicSelectionFunctionalRef; source_hash: string }>;
         confirmed_by_actor_type: 'human';
+        rationale: string | null;
       };
     } | null;
     unresolved_item_ids: string[];
@@ -255,8 +257,14 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     });
     const isLocalProcess = frozenBundle.revision.schema_version === 'v4';
     assertExactPrerequisite(prerequisite, isLocalProcess);
+    if (this.isBranchRetired && await this.isBranchRetired(prerequisite.external_pi_branch_id)) {
+      throw createExperimentFoundationExecutionV2Error(
+        'BRANCH_RETIRED',
+        `WorkOrder branch ${prerequisite.external_pi_branch_id} is retired and cannot preview or start new execution attempts.`,
+      );
+    }
     const targetProvider = isLocalProcess ? 'local_process' : 'hf_jobs';
-    const rawSource = await this.assertSource(prerequisite);
+    const rawSource = await this.loadPreparationSource(prerequisite);
     const source = readN7QueueNativeSource(rawSource);
     const catalogue = createN7DeferredCatalogue(source);
     const authorizations = (await this.authorizationRepository.listByImplementationProject(prerequisite.implementation_project_id))
@@ -288,6 +296,9 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     };
 
     const buildReadyResponse = (mapping: N7DeferredMapping) => {
+      if (this.n7QueueReview) {
+        assertN7ReviewForNewAction(source, this.questionContractPolicy);
+      }
       const reviewed_hash = hashN7QueueReview(run, businessKey, {
         source,
         review: { confirmation_record_id: 'preview_only', mapping },
@@ -315,11 +326,13 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         reviewed_sources,
         confirmation_request_template: {
           endpoint: `/paper-implementation/projects/${encodeURIComponent(prerequisite.implementation_project_id)}/human-confirmations`,
+          required_human_fields: ['rationale'] as const,
           payload: {
             confirmation_scope: 'work_order_admission' as const,
             target_refs: [target_ref],
             reviewed_sources,
             confirmed_by_actor_type: 'human' as const,
+            rationale: null as string | null,
           },
         },
         unresolved_item_ids: [] as string[],
@@ -351,6 +364,24 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
 
     if (!request.mapping) {
       if (catalogue.question_review?.release_status === 'pairing_pending') {
+        return buildMappingRequiredResponse(
+          catalogue.items.map((item) => item.item_id),
+          [],
+        );
+      }
+
+      const freshActionPermitted = (() => {
+        if (!this.n7QueueReview) return true;
+        try {
+          assertN7ReviewForNewAction(source, this.questionContractPolicy);
+          return true;
+        } catch (error) {
+          if (error instanceof AppError) return false;
+          throw error;
+        }
+      })();
+
+      if (!freshActionPermitted) {
         return buildMappingRequiredResponse(
           catalogue.items.map((item) => item.item_id),
           [],
@@ -469,6 +500,10 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       );
     }
 
+    if (this.n7QueueReview) {
+      assertN7ReviewForNewAction(source, this.questionContractPolicy);
+    }
+
     const mapped = reviewN7DeferredMapping(catalogue, request.mapping, 'queue_execution', target_ref, 'release');
     if (mapped.status !== 'complete') {
       throw new AppError(422, 'GATE_CONSTRAINT_FAILED', 'Native queue mapping is incomplete.', {
@@ -550,10 +585,10 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
       const prerequisite = await this.repository.resolveRealProviderRunPrerequisite(runId);
       if (!prerequisite) throw intakeError('EXECUTION_SCOPE_DRIFT', 'Exact Run prerequisite missing.');
       assertExactPrerequisite(prerequisite);
-      const source = await this.assertSource(prerequisite);
       if (this.isBranchRetired && await this.isBranchRetired(prerequisite.external_pi_branch_id)) {
         return { available: false, reason_code: 'BRANCH_RETIRED' };
       }
+      const source = await this.assertSource(prerequisite);
       if (await this.cycleClosureLookup.isCycleClosed(prerequisite.validation_cycle_id)) throw intakeError('EXECUTION_ATTEMPT_STATE_CONFLICT', 'Cycle closed.');
       const cells = selectAttemptCells(prerequisite, await this.repository.listRunAttempts(runId));
       if (!cells.length) throw intakeError('EXECUTION_ATTEMPT_STATE_CONFLICT', 'No unexecuted cells.');
@@ -1009,6 +1044,13 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
         throw intakeError(error.reasonCode, error.message);
       }
       if (error instanceof ExperimentFoundationExecutionV2ConstraintError) {
+        if (
+          error.reasonCode === 'BRANCH_RETIRED'
+          || error.reasonCode === 'CYCLE_SUPERSEDED'
+          || error.reasonCode === 'CYCLE_ALREADY_CLOSED'
+        ) {
+          throw createExperimentFoundationExecutionV2Error(error.reasonCode, error.message);
+        }
         throw intakeError(
           error.reasonCode === 'EXECUTION_ATTEMPT_STATE_CONFLICT'
             ? 'EXECUTION_ATTEMPT_STATE_CONFLICT'
@@ -1020,15 +1062,20 @@ export class ExperimentFoundationRealProviderIntakeV2Service {
     }
   }
 
-  private async assertSource(prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite) {
+  private async loadPreparationSource(prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite) {
     const source = await this.canStartSource?.({ implementation_project_id: prerequisite.implementation_project_id,
       validation_cycle_id: prerequisite.validation_cycle_id, branch_id: prerequisite.external_pi_branch_id,
       work_order_revision_id: prerequisite.run.external_pi_work_order_revision_id });
     if (this.canStartSource && !source) {
       throw intakeError('EXECUTION_SCOPE_DRIFT', 'Accepted preparation source is no longer eligible.');
     }
-    if (this.n7QueueReview) assertN7ReviewForNewAction(readN7QueueNativeSource(source), this.questionContractPolicy);
     return source && typeof source === 'object' ? structuredClone(source) : null;
+  }
+
+  private async assertSource(prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite) {
+    const source = await this.loadPreparationSource(prerequisite);
+    if (this.n7QueueReview) assertN7ReviewForNewAction(readN7QueueNativeSource(source), this.questionContractPolicy);
+    return source;
   }
 
   private async reviewNativeQueue(prerequisite: ExperimentFoundationRealProviderExecutionV2Prerequisite, rawSource: unknown,

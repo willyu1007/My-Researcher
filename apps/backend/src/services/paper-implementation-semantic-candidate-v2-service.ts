@@ -117,6 +117,7 @@ function assertCycleHeaderParity(
   const expected = {
     validation_cycle_id: summary.validation_cycle_id,
     status: summary.status,
+    ...(summary.supersedes_cycle_id ? { supersedes_cycle_id: summary.supersedes_cycle_id } : {}),
     target_ref: summary.target_ref,
     created_at: summary.created_at,
     closure: summary.closure,

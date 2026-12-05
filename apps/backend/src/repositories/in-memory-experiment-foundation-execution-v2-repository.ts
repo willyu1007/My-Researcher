@@ -87,6 +87,15 @@ export interface InMemoryExperimentFoundationExecutionV2RepositoryOptions {
     runId: string,
   ) => Promise<ExperimentFoundationRealProviderExecutionV2Prerequisite | null>;
   isBranchRetired?: (branchId: string) => boolean | Promise<boolean>;
+  isBranchRetiredSync?: (branchId: string) => boolean;
+  isCycleSuperseded?: (
+    implementationProjectId: string,
+    validationCycleId: string,
+  ) => boolean | Promise<boolean>;
+  isCycleSupersededSync?: (
+    implementationProjectId: string,
+    validationCycleId: string,
+  ) => boolean;
 }
 
 function emptyState(): State {
@@ -438,6 +447,19 @@ implements ExperimentFoundationExecutionV2Repository {
         return this.startOutcomeFromReceipt(draft, prerequisite, receipt, true);
       }
 
+      if (
+        this.options.isCycleSuperseded
+        && await this.options.isCycleSuperseded(
+          prerequisite.implementation_project_id,
+          prerequisite.validation_cycle_id,
+        )
+      ) {
+        throw constraint(
+          'CYCLE_SUPERSEDED',
+          `ValidationCycle is superseded and cannot start new execution attempts: ${prerequisite.validation_cycle_id}`,
+        );
+      }
+
       if (this.options.isBranchRetired && await this.options.isBranchRetired(prerequisite.external_pi_branch_id)) {
         throw constraint(
           'BRANCH_RETIRED',
@@ -500,7 +522,46 @@ implements ExperimentFoundationExecutionV2Repository {
       };
       draft.startReceipts.set(receiptKey, startReceipt);
       return this.startOutcomeFromReceipt(draft, prerequisite, startReceipt, false);
+    }, (draft) => {
+      if (draft.attempts.size === this.state.attempts.size) {
+        return;
+      }
+      for (const attempt of input.attempts) {
+        if (
+          this.options.isCycleSupersededSync?.(
+            attempt.implementation_project_id,
+            attempt.validation_cycle_id,
+          )
+        ) {
+          throw constraint(
+            'CYCLE_SUPERSEDED',
+            `ValidationCycle is superseded and cannot start new execution attempts: ${attempt.validation_cycle_id}`,
+          );
+        }
+        if (this.options.isBranchRetiredSync?.(attempt.external_pi_branch_id)) {
+          throw constraint(
+            'BRANCH_RETIRED',
+            `WorkOrder branch is retired and cannot start new execution attempts: ${attempt.external_pi_branch_id}`,
+          );
+        }
+      }
     });
+  }
+
+  /** Synchronous read for in-memory cross-repository commit-time retirement fences. */
+  hasActiveRealAttemptsForBranchSync(branchId: string): boolean {
+    const activeStates = new Set(['prepared', 'submitted', 'running']);
+    for (const attempt of this.state.attempts.values()) {
+      if (
+        attempt.external_pi_branch_id === branchId
+        && attempt.execution_mode === 'real_provider'
+        && attempt.provenance === 'real_provider'
+        && activeStates.has(attempt.lifecycle_state)
+      ) {
+        return true;
+      }
+    }
+    return false;
   }
 
   async findAttempt(attemptId: string) {
@@ -1091,6 +1152,7 @@ implements ExperimentFoundationExecutionV2Repository {
   private async withTransaction<T>(
     faultOperation: FaultOperation | undefined,
     operation: (draft: State, ledger: InMemoryExecutionReservationTransactionV2) => Promise<T>,
+    beforeCommit?: (draft: State) => void,
   ): Promise<T> {
     let release!: () => void;
     const previous = this.transactionTail;
@@ -1106,7 +1168,10 @@ implements ExperimentFoundationExecutionV2Repository {
           this.maybeFail(faultOperation);
         }
         return clone(result);
-      }, () => { this.state = draft; });
+      }, () => {
+        beforeCommit?.(draft);
+        this.state = draft;
+      });
     } finally {
       release();
     }

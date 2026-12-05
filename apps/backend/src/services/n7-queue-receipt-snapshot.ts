@@ -194,7 +194,17 @@ export async function resolveVerifiedRunN7QueueReceipts(
       outcome = await executionRepo.findRealProviderExecutionStart(runId, businessKey);
     } catch (error) {
       if (error instanceof ExperimentFoundationExecutionV2ConstraintError) {
-        continue;
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          `Cannot reconstruct contributing real-provider launch "${businessKey}" to verify its N7 queue obligation receipt: ${error.message}`,
+          {
+            reason_code: 'N7_RECEIPT_SNAPSHOT_INVALID',
+            source_reason_code: error.reasonCode,
+            run_id: runId,
+            business_idempotency_key: businessKey,
+          },
+        );
       }
       throw error;
     }

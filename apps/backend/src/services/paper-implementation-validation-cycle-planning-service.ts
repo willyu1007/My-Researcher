@@ -318,7 +318,9 @@ export class PaperImplementationValidationCyclePlanningService {
       updated_at: admittedAt,
       admitted_at: admittedAt,
     };
-    return this.validationRepository.updateValidationCycle(updated);
+    return this.validationRepository.updateValidationCycle(updated, {
+      expectedLifecycleStatus: 'proposed',
+    });
   }
 
   async completeValidationCycle(

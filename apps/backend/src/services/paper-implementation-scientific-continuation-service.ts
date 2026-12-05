@@ -17,6 +17,11 @@ import {
 } from './paper-implementation-scientific-continuation-stage-resolver.js';
 
 export interface PaperImplementationScientificContinuationStateReader {
+  assertBranchNotRetired?(
+    implementationProjectId: string,
+    validationCycleId: string,
+    branchId: string,
+  ): Promise<void>;
   read(
     implementationProjectId: string,
     selection?: { validation_cycle_id?: string; experiment_branch_id?: string; read_only?: boolean },
@@ -103,6 +108,14 @@ export class PaperImplementationScientificContinuationService {
       if (!this.options.preparations) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Experiment continuity is disabled.', { reason_code: 'EXPERIMENT_CONTINUITY_DISABLED' });
       const receipt = await this.options.preparations.get(implementationProjectId, request.validation_cycle_id, request.preparation_id);
       if (request.experiment_branch_id && receipt.completed_branch_id !== request.experiment_branch_id) throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Preparation branch differs from selected branch.');
+      const preflightBranchId = receipt.completed_branch_id ?? request.experiment_branch_id;
+      if (preflightBranchId) {
+        await this.options.ownerStateReader.assertBranchNotRetired?.(
+          implementationProjectId,
+          request.validation_cycle_id,
+          preflightBranchId,
+        );
+      }
       let blocker: ExperimentPreparationBlocker | null = null;
       try { blocker = (await this.options.preparations.advance(implementationProjectId, request.validation_cycle_id, request.preparation_id)).blocker; }
       catch (error) {
@@ -110,10 +123,18 @@ export class PaperImplementationScientificContinuationService {
         blocker = { code: String(error.details?.reason_code ?? error.errorCode), retryable: false };
       }
       const current = await this.options.preparations.get(implementationProjectId, request.validation_cycle_id, request.preparation_id);
+      const currentBranchId = current.completed_branch_id ?? request.experiment_branch_id;
+      if (currentBranchId) {
+        await this.options.ownerStateReader.assertBranchNotRetired?.(
+          implementationProjectId,
+          request.validation_cycle_id,
+          currentBranchId,
+        );
+      }
       const finalized = current.completed_revision_id
         ? await this.options.scientificFinalizer?.finalize(request.preparation_id) : null;
       const state = await this.options.ownerStateReader.read(implementationProjectId, { validation_cycle_id: request.validation_cycle_id,
-        experiment_branch_id: current.completed_branch_id ?? request.experiment_branch_id });
+        experiment_branch_id: currentBranchId });
       const response = resolvePaperImplementationScientificContinuationStage(state).response;
       if (!blocker && response.blocker?.code === 'SCIENTIFIC_FINALIZATION_PENDING' && finalized?.blocker) blocker = finalized.blocker;
       const blockerMessage = blocker?.code === 'PREPARATION_ASSET_FAMILY_KEY_CONFLICT' && blocker.details

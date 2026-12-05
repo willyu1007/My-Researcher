@@ -25,8 +25,17 @@ import {
 import { PaperImplementationExperimentV2AdmissionService } from './paper-implementation-experiment-v2-admission-service.js';
 import { PaperImplementationCycleReadinessV2Service } from './paper-implementation-cycle-readiness-v2-service.js';
 import { PaperImplementationExperimentLineageV2Service } from './paper-implementation-experiment-lineage-v2-service.js';
+import { PaperImplementationSemanticCandidateV2Service } from './paper-implementation-semantic-candidate-v2-service.js';
 import { PaperImplementationScientificHandoffReader } from './paper-implementation-scientific-handoff-reader.js';
 import { PaperImplementationScientificContinuationOwnerStateReader } from './paper-implementation-scientific-continuation-owner-state-reader.js';
+import Fastify from 'fastify';
+import { PaperImplementationScientificContinuationService } from './paper-implementation-scientific-continuation-service.js';
+import { InMemoryPaperImplementationValidationRepository } from '../repositories/in-memory-paper-implementation-validation-repository.js';
+import { InMemoryExperimentFoundationExecutionAuthorizationV2Repository } from '../repositories/in-memory-experiment-foundation-execution-authorization-v2-repository.js';
+import { ExperimentFoundationRealProviderIntakeV2Service } from './experiment-foundation-real-provider-intake-v2-service.js';
+import { createHfJobsExecutionFixture, issueHfJobsTestAuthorization } from './experiment-foundation-hf-jobs-v1-test-fixture.js';
+import { PaperImplementationExperimentV2Controller } from '../controllers/paper-implementation-experiment-v2-controller.js';
+import { registerPaperImplementationExperimentV2Routes } from '../routes/paper-implementation-experiment-v2-routes.js';
 import { ExperimentFoundationExecutionV2ConstraintError } from '../repositories/experiment-foundation-execution-v2.repository.js';
 
 const NOW = '2026-12-05T10:00:00.000Z';
@@ -690,4 +699,546 @@ test('retiring 1 of 2 branches invalidates stale closure watermark and excludes 
     continuationReader.read(PROJECT_ID, { validation_cycle_id: CYCLE_ID, experiment_branch_id: 'branch_b' }),
     (error) => error instanceof AppError && error.details?.reason_code === 'BRANCH_RETIRED',
   );
+
+  // Preparation continuation MUST check retirement BEFORE preparations.advance or scientificFinalizer.finalize runs (zero side effects),
+  // while read-only inspect remains available.
+  let advanceCalls = 0;
+  let finalizeCalls = 0;
+  const retiredPrepReceipt = {
+    preparation_id: 'prep_retired_branch_1',
+    completed_branch_id: 'branch_b',
+    completed_revision_id: 'rev_b_1',
+    last_error_code: null,
+  };
+  const continuationService = new PaperImplementationScientificContinuationService({
+    ownerStateReader: continuationReader,
+    coordinator: { advance: async () => undefined },
+    preparations: {
+      get: async () => retiredPrepReceipt,
+      advance: async () => {
+        advanceCalls += 1;
+        return { receipt: retiredPrepReceipt, blocker: null };
+      },
+    } as never,
+    scientificFinalizer: {
+      finalize: async () => {
+        finalizeCalls += 1;
+        return { blocker: null };
+      },
+    } as never,
+  });
+  await assert.rejects(
+    continuationService.continue({
+      implementation_project_id: PROJECT_ID,
+      validation_cycle_id: CYCLE_ID,
+      preparation_id: 'prep_retired_branch_1',
+    }),
+    (error) => error instanceof AppError && error.details?.reason_code === 'BRANCH_RETIRED',
+  );
+  assert.equal(advanceCalls, 0, 'Retired branch must block before preparations.advance executes');
+  assert.equal(finalizeCalls, 0, 'Retired branch must block before scientificFinalizer.finalize executes');
+  const inspected = await continuationService.inspect({
+    implementation_project_id: PROJECT_ID,
+    validation_cycle_id: CYCLE_ID,
+    preparation_id: 'prep_retired_branch_1',
+  });
+  assert.ok(inspected.status);
+});
+
+test('Phase 2 Astra hardening: semantic cycle-header parity with successor cycle, conditional admission vs supersession, in-tx CYCLE_SUPERSEDED fence, and HTTP retirement CAS fence', async () => {
+  // 1. Semantic cycle-header parity succeeds when a project contains a successor cycle carrying supersedes_cycle_id.
+  const lineageRepo = new InMemoryPaperImplementationExperimentLineageV2Repository({
+    projects: [PROJECT_ID],
+    project_cycles: [{
+      implementation_project_id: PROJECT_ID,
+      cycles: [
+        {
+          validation_cycle_id: 'vc_pred_1',
+          lifecycle_status: 'superseded',
+          target_ref_type: 'core_motive_version',
+          target_ref_id: 'cmv_1',
+          target_version_id: 'v1',
+          created_at: '2026-12-05T09:00:00.000Z',
+          closure: { closed: false, kind: null, disposition: null, closed_at: null },
+          branch_count: 0,
+          admitted_branch_count: 0,
+          total_run_count: 0,
+          active_real_attempt_count: 0,
+        },
+        {
+          validation_cycle_id: 'vc_succ_2',
+          lifecycle_status: 'admitted',
+          supersedes_cycle_id: 'vc_pred_1',
+          target_ref_type: 'core_motive_version',
+          target_ref_id: 'cmv_1',
+          target_version_id: 'v1',
+          created_at: NOW,
+          closure: { closed: false, kind: null, disposition: null, closed_at: null },
+          branch_count: 0,
+          admitted_branch_count: 0,
+          total_run_count: 0,
+          active_real_attempt_count: 0,
+        },
+      ],
+    }],
+    cycle_lineages: [
+      {
+        implementation_project_id: PROJECT_ID,
+        validation_cycle_id: 'vc_pred_1',
+        lifecycle_status: 'superseded',
+        target_ref_type: 'core_motive_version',
+        target_ref_id: 'cmv_1',
+        target_version_id: 'v1',
+        created_at: '2026-12-05T09:00:00.000Z',
+        closure: { closed: false, kind: null, disposition: null, closed_at: null },
+        branches: [],
+      },
+      {
+        implementation_project_id: PROJECT_ID,
+        validation_cycle_id: 'vc_succ_2',
+        lifecycle_status: 'admitted',
+        supersedes_cycle_id: 'vc_pred_1',
+        target_ref_type: 'core_motive_version',
+        target_ref_id: 'cmv_1',
+        target_version_id: 'v1',
+        created_at: NOW,
+        closure: { closed: false, kind: null, disposition: null, closed_at: null },
+        branches: [],
+      },
+    ],
+  });
+  const lineageService = new PaperImplementationExperimentLineageV2Service({ repository: lineageRepo });
+  const semanticService = new PaperImplementationSemanticCandidateV2Service({
+    structuredLineageReader: lineageService,
+  });
+  const docs = await semanticService.listAuthorizedDocuments(PROJECT_ID);
+  assert.equal(docs.length, 2);
+  const succDoc = docs.find((doc) => (
+    doc.content.source_type === 'validation_cycle'
+    && doc.content.validation_cycle.validation_cycle_id === 'vc_succ_2'
+  ));
+  assert.ok(succDoc);
+  assert.equal(
+    succDoc.content.source_type === 'validation_cycle' ? succDoc.content.validation_cycle.supersedes_cycle_id : undefined,
+    'vc_pred_1',
+  );
+
+  // 2. Conditional admission update cannot revive a proposed predecessor that was concurrently superseded.
+  const validationRepo = new InMemoryPaperImplementationValidationRepository();
+  const emptyIncludedRefs = {
+    motive_version_refs: [],
+    board_version_refs: [],
+    evidence_refs: [],
+    route_refs: [],
+    work_order_refs: [],
+    result_packet_refs: [],
+    experiment_plan_light_refs: [],
+  };
+  const predSnapshot = {
+    input_snapshot_id: 'snap_pred',
+    implementation_project_id: PROJECT_ID,
+    included_refs: emptyIncludedRefs,
+    excluded_context_notes: [],
+    created_by: 'system' as const,
+    created_at: NOW,
+  };
+  const succSnapshot = {
+    input_snapshot_id: 'snap_succ',
+    implementation_project_id: PROJECT_ID,
+    included_refs: emptyIncludedRefs,
+    excluded_context_notes: [],
+    created_by: 'system' as const,
+    created_at: NOW,
+  };
+  const baseCycle = {
+    validation_cycle_id: 'vc_race_pred',
+    implementation_project_id: PROJECT_ID,
+    input_snapshot_id: 'snap_pred',
+    target: { target_type: 'core_motive_version' as const, target_id: 'cmv_1', target_version_id: 'v1' },
+    trigger: { trigger_type: 'human_request' as const, trigger_refs: [] },
+    cycle_type: 'assertion_validation' as const,
+    validation_frame: {
+      validation_question: 'Test conditional admission?',
+      assumptions_under_test: ['a1'],
+      assertions_under_test: [],
+      decision_if_pass: 'advance',
+      decision_if_fail: 'replan',
+      decision_if_inconclusive: 'gather',
+      expected_information_gain: 'high' as const,
+      why_this_cycle_now: 'Tests race fence',
+    },
+    context: predSnapshot,
+    criteria: {
+      pass_conditions: ['pass'],
+      fail_conditions: ['fail'],
+      inconclusive_conditions: ['inc'],
+      stop_conditions: ['stop'],
+      minimum_artifacts_required: ['report'],
+    },
+    budget: { budget_id: 'b_1', retry_budget: 1 },
+    lifecycle_status: 'proposed' as const,
+    execution_status: 'not_started' as const,
+    outputs: {
+      evidence_unit_refs: [],
+      evidence_binding_refs: [],
+      board_update_refs: [],
+      route_update_refs: [],
+      work_order_result_refs: [],
+      result_interpretation_packet_refs: [],
+      quality_signal_refs: [],
+      recommended_evolution_decision_refs: [],
+    },
+    confirmation_level: 'human_confirmed' as const,
+    created_by: 'system' as const,
+    created_at: NOW,
+    updated_at: NOW,
+  };
+  await validationRepo.createValidationCycleDraft({
+    input_snapshot: predSnapshot,
+    validation_cycle: baseCycle,
+  });
+  await validationRepo.createValidationCycleDraft({
+    input_snapshot: succSnapshot,
+    validation_cycle: {
+      ...baseCycle,
+      validation_cycle_id: 'vc_race_succ',
+      input_snapshot_id: 'snap_succ',
+      supersedes_cycle_id: 'vc_race_pred',
+      context: succSnapshot,
+    },
+    mark_superseded_cycle: true,
+  });
+  await assert.rejects(
+    validationRepo.updateValidationCycle(
+      { ...baseCycle, lifecycle_status: 'admitted' },
+      { expectedLifecycleStatus: 'proposed' },
+    ),
+    (error) => error instanceof AppError && error.details?.reason_code === 'CYCLE_SUPERSEDED',
+  );
+  const stillSuperseded = await validationRepo.findValidationCycleById(PROJECT_ID, 'vc_race_pred');
+  assert.equal(stillSuperseded?.lifecycle_status, 'superseded');
+
+  // 3. In-tx CYCLE_SUPERSEDED fence rejects execution start on a superseded cycle.
+  const execRepo = new InMemoryExperimentFoundationExecutionV2Repository({
+    isCycleSuperseded: (projectId, cycleId) => validationRepo.isValidationCycleSupersededSync(projectId, cycleId),
+    isCycleSupersededSync: (projectId, cycleId) => validationRepo.isValidationCycleSupersededSync(projectId, cycleId),
+    realProviderPrerequisiteResolver: async (runId) => ({
+      run: {
+        run_id: runId,
+        run_manifest_hash: HASH_D,
+        external_pi_implementation_project_id: PROJECT_ID,
+        external_pi_validation_cycle_id: 'vc_race_pred',
+        external_pi_branch_id: 'branch_superseded_1',
+        external_pi_branch_key: 'main',
+        external_pi_work_order_revision_id: 'rev_superseded_1',
+        external_pi_work_order_revision_hash: HASH_A,
+        external_pi_branch_revision_sequence: 1,
+        run_recipe_id: 'recipe_1',
+        version_lock_id: 'lock_1',
+        cell_count: 1,
+        frozen_at: NOW,
+      },
+      run_recipe_id: 'recipe_1',
+      implementation_project_id: PROJECT_ID,
+      validation_cycle_id: 'vc_race_pred',
+      external_pi_branch_id: 'branch_superseded_1',
+      readiness: {
+        readiness_attestation_id: 'ra_01',
+        readiness_attestation_hash: HASH_A,
+        target: { asset_type: 'EvaluationProtocol', logical_id: 'ep_01', revision_id: 'ep_rev_01', revision_sequence: 1, content_hash: HASH_B },
+        ordered_dependencies: [],
+        evaluator_profile_version: 'v1',
+        evaluator_profile_hash: HASH_A,
+        dependency_manifest_hash: HASH_A,
+        outcome: 'ready',
+      },
+      head_acknowledgement: {
+        inbox_id: 'inbox_1',
+        event_id: 'evt_1',
+        event_payload_hash: HASH_A,
+        implementation_project_id: PROJECT_ID,
+        validation_cycle_id: 'vc_race_pred',
+        branch_id: 'branch_superseded_1',
+        work_order_revision_id: 'rev_superseded_1',
+        work_order_revision_hash: HASH_A,
+        revision_sequence: 1,
+        run_id: runId,
+        run_manifest_hash: HASH_D,
+        processed_at: NOW,
+      },
+      latest_branch_head_acknowledgement: {
+        inbox_id: 'inbox_1',
+        event_id: 'evt_1',
+        event_payload_hash: HASH_A,
+        implementation_project_id: PROJECT_ID,
+        validation_cycle_id: 'vc_race_pred',
+        branch_id: 'branch_superseded_1',
+        work_order_revision_id: 'rev_superseded_1',
+        work_order_revision_hash: HASH_A,
+        revision_sequence: 1,
+        run_id: runId,
+        run_manifest_hash: HASH_D,
+        processed_at: NOW,
+      },
+      cells: [],
+    }),
+  });
+  await assert.rejects(
+    execRepo.startRealProviderExecution({
+      run_id: 'run_on_superseded_cycle',
+      business_idempotency_key: 'start_superseded_1',
+      request_hash: HASH_A,
+      expected_run_manifest_hash: HASH_D,
+      expected_head_acknowledgement_inbox_id: 'inbox_1',
+      expected_head_acknowledgement_payload_hash: HASH_A,
+      expected_readiness_attestation_id: 'ra_01',
+      expected_readiness_attestation_hash: HASH_A,
+      payloads: [],
+      attempts: [],
+      events: [],
+      commands: [],
+    }),
+    (error) => error instanceof ExperimentFoundationExecutionV2ConstraintError
+      && error.reasonCode === 'CYCLE_SUPERSEDED',
+  );
+
+  // 4. HTTP retirement endpoint enforces documented expected_branch_state_version (409 on stale version, 200 on current version)
+  // AND in-memory spine + execution repos serialize active-attempt retirement vs execution start atomically!
+  const authRepo = new InMemoryExperimentFoundationExecutionAuthorizationV2Repository();
+  const hfFixture = createHfJobsExecutionFixture();
+  let spineRepo!: InMemoryPaperImplementationExperimentSpineV2Repository;
+  const composedExecRepo = new InMemoryExperimentFoundationExecutionV2Repository({
+    authorizationRepository: authRepo,
+    realProviderPrerequisiteResolver: async (runId) => (
+      runId === hfFixture.prerequisite.run.run_id ? structuredClone(hfFixture.prerequisite) : null
+    ),
+    isBranchRetired: (branchId) => spineRepo.isBranchRetiredSync(branchId),
+    isBranchRetiredSync: (branchId) => spineRepo.isBranchRetiredSync(branchId),
+    isCycleSuperseded: (projectId, cycleId) => validationRepo.isValidationCycleSupersededSync(projectId, cycleId),
+    isCycleSupersededSync: (projectId, cycleId) => validationRepo.isValidationCycleSupersededSync(projectId, cycleId),
+  });
+  spineRepo = new InMemoryPaperImplementationExperimentSpineV2Repository({
+    hasActiveRealAttemptsForBranch: (branchId) => composedExecRepo.hasActiveRealAttemptsForBranchSync(branchId),
+  });
+  let routeIdSeq = 0;
+  const routeAdmissionService = new PaperImplementationExperimentV2AdmissionService({
+    repository: spineRepo,
+    scopeReader: {
+      resolveExactScope: async (projectId, cycleId) => ({
+        implementation_project_id: projectId,
+        implementation_project_lifecycle_status: 'active',
+        validation_cycle_id: cycleId,
+        validation_cycle_lifecycle_status: 'admitted',
+      }),
+    },
+    admissionEnabled: () => true,
+    cycleClosureLookup: { isCycleClosed: async () => false },
+    idFactory: (prefix) => `${prefix}_http_${++routeIdSeq}`,
+    now: () => NOW,
+  });
+  const app = Fastify();
+  await registerPaperImplementationExperimentV2Routes(
+    app,
+    new PaperImplementationExperimentV2Controller(routeAdmissionService, {
+      close: async () => {
+        throw new Error('unused');
+      },
+    }),
+  );
+  try {
+    const admitA = await app.inject({
+      method: 'POST',
+      url: `/paper-implementation/projects/${PROJECT_ID}/validation-cycles/vc_race_succ/experiment-work-orders/v2/admissions`,
+      payload: admissionRequest('primary', 'http_admit_a'),
+    });
+    assert.equal(admitA.statusCode, 201, admitA.body);
+    const admitB = await app.inject({
+      method: 'POST',
+      url: `/paper-implementation/projects/${PROJECT_ID}/validation-cycles/vc_race_succ/experiment-work-orders/v2/admissions`,
+      payload: admissionRequest('secondary', 'http_admit_b'),
+    });
+    assert.equal(admitB.statusCode, 201, admitB.body);
+    const branchB = admitB.json().branch as { branch_id: string; state_version: number };
+
+    // Bind an active real-provider attempt to branchB in composedExecRepo -> wired retirement fence MUST reject with 409!
+    hfFixture.prerequisite.implementation_project_id = PROJECT_ID;
+    hfFixture.prerequisite.validation_cycle_id = 'vc_race_succ';
+    hfFixture.prerequisite.external_pi_branch_id = branchB.branch_id;
+    hfFixture.prerequisite.head_acknowledgement.implementation_project_id = PROJECT_ID;
+    hfFixture.prerequisite.head_acknowledgement.validation_cycle_id = 'vc_race_succ';
+    hfFixture.prerequisite.head_acknowledgement.branch_id = branchB.branch_id;
+    hfFixture.prerequisite.latest_branch_head_acknowledgement.implementation_project_id = PROJECT_ID;
+    hfFixture.prerequisite.latest_branch_head_acknowledgement.validation_cycle_id = 'vc_race_succ';
+    hfFixture.prerequisite.latest_branch_head_acknowledgement.branch_id = branchB.branch_id;
+    await issueHfJobsTestAuthorization(authRepo, PROJECT_ID, NOW);
+    const intake = new ExperimentFoundationRealProviderIntakeV2Service({
+      repository: composedExecRepo,
+      authorizationRepository: authRepo,
+      priceSource: async () => 10_000,
+      cycleClosureLookup: { isCycleClosed: async () => false },
+      executionBundleResolver: { resolveActiveReadyExact: async () => ({ revision: hfFixture.bundle }) },
+      profileResolver: async () => hfFixture.profile,
+      intakeEnabled: () => true,
+      now: () => NOW,
+    });
+    const activeLaunch = await intake.startForApi(hfFixture.prerequisite.run.run_id, {
+      business_idempotency_key: 'active_attempt_on_branch_b',
+    });
+    assert.equal(activeLaunch.execution_attempts.length, 2);
+
+    const activeAttemptRetire = await app.inject({
+      method: 'POST',
+      url: `/paper-implementation/projects/${PROJECT_ID}/validation-cycles/vc_race_succ/workorder-branches/${branchB.branch_id}/retire`,
+      payload: {
+        expected_branch_state_version: branchB.state_version,
+        reason: 'Attempt to retire branch with active real attempt',
+        actor_type: 'human',
+      },
+    });
+    assert.equal(activeAttemptRetire.statusCode, 409, activeAttemptRetire.body);
+    assert.equal(
+      activeAttemptRetire.json().error.details.reason_code,
+      'BRANCH_ACTIVE_EXECUTION_IN_FLIGHT',
+    );
+
+    // Admit branchC (no active attempts) to test stale CAS 409 and clean 200 retirement via documented OpenAPI payload.
+    const admitC = await app.inject({
+      method: 'POST',
+      url: `/paper-implementation/projects/${PROJECT_ID}/validation-cycles/vc_race_succ/experiment-work-orders/v2/admissions`,
+      payload: admissionRequest('tertiary', 'http_admit_c'),
+    });
+    assert.equal(admitC.statusCode, 201, admitC.body);
+    const branchC = admitC.json().branch as { branch_id: string; state_version: number };
+
+    // Stale expected_branch_state_version sent using the documented OpenAPI contract MUST get 409, never 200!
+    const staleRetire = await app.inject({
+      method: 'POST',
+      url: `/paper-implementation/projects/${PROJECT_ID}/validation-cycles/vc_race_succ/workorder-branches/${branchC.branch_id}/retire`,
+      payload: {
+        expected_branch_state_version: branchC.state_version + 10,
+        reason: 'Stale version retire attempt',
+        actor_type: 'human',
+      },
+    });
+    assert.equal(staleRetire.statusCode, 409, staleRetire.body);
+    assert.equal(staleRetire.json().error.details.reason_code, 'BRANCH_CURRENT_REVISION_CAS_CONFLICT');
+
+    // Exact expected_branch_state_version succeeds with 200 and increments state_version.
+    const okRetire = await app.inject({
+      method: 'POST',
+      url: `/paper-implementation/projects/${PROJECT_ID}/validation-cycles/vc_race_succ/workorder-branches/${branchC.branch_id}/retire`,
+      payload: {
+        expected_branch_state_version: branchC.state_version,
+        reason: 'Retire superseded tertiary branch via HTTP contract',
+        actor_type: 'human',
+      },
+    });
+    assert.equal(okRetire.statusCode, 200, okRetire.body);
+    assert.equal(okRetire.json().branch.state_version, branchC.state_version + 1);
+    assert.ok(okRetire.json().branch.retired_at);
+
+    // 5. Concurrent retireBranch vs startForApi on branchD allows AT MOST ONE winner (commit-time sync fences).
+    const admitD = await app.inject({
+      method: 'POST',
+      url: `/paper-implementation/projects/${PROJECT_ID}/validation-cycles/vc_race_succ/experiment-work-orders/v2/admissions`,
+      payload: admissionRequest('quaternary', 'http_admit_d'),
+    });
+    assert.equal(admitD.statusCode, 201, admitD.body);
+    const branchD = admitD.json().branch as { branch_id: string; state_version: number };
+    const hfRace = createHfJobsExecutionFixture();
+    hfRace.prerequisite.run.run_id = 'run_race_branch_d';
+    hfRace.prerequisite.implementation_project_id = PROJECT_ID;
+    hfRace.prerequisite.validation_cycle_id = 'vc_race_succ';
+    hfRace.prerequisite.external_pi_branch_id = branchD.branch_id;
+    hfRace.prerequisite.head_acknowledgement.run_id = 'run_race_branch_d';
+    hfRace.prerequisite.head_acknowledgement.implementation_project_id = PROJECT_ID;
+    hfRace.prerequisite.head_acknowledgement.validation_cycle_id = 'vc_race_succ';
+    hfRace.prerequisite.head_acknowledgement.branch_id = branchD.branch_id;
+    hfRace.prerequisite.latest_branch_head_acknowledgement.run_id = 'run_race_branch_d';
+    hfRace.prerequisite.latest_branch_head_acknowledgement.implementation_project_id = PROJECT_ID;
+    hfRace.prerequisite.latest_branch_head_acknowledgement.validation_cycle_id = 'vc_race_succ';
+    hfRace.prerequisite.latest_branch_head_acknowledgement.branch_id = branchD.branch_id;
+    for (const cell of hfRace.prerequisite.cells) {
+      cell.run_cell.run_id = 'run_race_branch_d';
+      cell.run_cell.run_cell_id = `${cell.run_cell.run_cell_id}_race_d`;
+    }
+    let raceSpine!: InMemoryPaperImplementationExperimentSpineV2Repository;
+    const raceExecRepo = new InMemoryExperimentFoundationExecutionV2Repository({
+      authorizationRepository: authRepo,
+      realProviderPrerequisiteResolver: async (runId) => (
+        runId === hfRace.prerequisite.run.run_id ? structuredClone(hfRace.prerequisite) : null
+      ),
+      isBranchRetired: (branchId) => raceSpine.isBranchRetiredSync(branchId),
+      isBranchRetiredSync: (branchId) => raceSpine.isBranchRetiredSync(branchId),
+    });
+    raceSpine = new InMemoryPaperImplementationExperimentSpineV2Repository({
+      hasActiveRealAttemptsForBranch: (branchId) => raceExecRepo.hasActiveRealAttemptsForBranchSync(branchId),
+    });
+    const raceAdmission = new PaperImplementationExperimentV2AdmissionService({
+      repository: raceSpine,
+      scopeReader: {
+        resolveExactScope: async (projectId, cycleId) => ({
+          implementation_project_id: projectId,
+          implementation_project_lifecycle_status: 'active',
+          validation_cycle_id: cycleId,
+          validation_cycle_lifecycle_status: 'admitted',
+        }),
+      },
+      admissionEnabled: () => true,
+      cycleClosureLookup: { isCycleClosed: async () => false },
+      idFactory: (prefix) => `${prefix}_race_${++routeIdSeq}`,
+      now: () => NOW,
+    });
+    await raceAdmission.admit({
+      implementation_project_id: PROJECT_ID,
+      validation_cycle_id: 'vc_race_succ',
+      request: admissionRequest('race-anchor', 'race_anchor'),
+      admitted_by: 'system:paper-implementation-experiment-v2-admission',
+    });
+    const raceTarget = await raceAdmission.admit({
+      implementation_project_id: PROJECT_ID,
+      validation_cycle_id: 'vc_race_succ',
+      request: admissionRequest('race-target', 'race_target'),
+      admitted_by: 'system:paper-implementation-experiment-v2-admission',
+    });
+    hfRace.prerequisite.external_pi_branch_id = raceTarget.branch.branch_id;
+    hfRace.prerequisite.head_acknowledgement.branch_id = raceTarget.branch.branch_id;
+    hfRace.prerequisite.latest_branch_head_acknowledgement.branch_id = raceTarget.branch.branch_id;
+    const raceIntake = new ExperimentFoundationRealProviderIntakeV2Service({
+      repository: raceExecRepo,
+      authorizationRepository: authRepo,
+      priceSource: async () => 10_000,
+      cycleClosureLookup: { isCycleClosed: async () => false },
+      executionBundleResolver: { resolveActiveReadyExact: async () => ({ revision: hfRace.bundle }) },
+      profileResolver: async () => hfRace.profile,
+      intakeEnabled: () => true,
+      now: () => NOW,
+    });
+    const [retireRaceRes, startRaceRes] = await Promise.allSettled([
+      raceAdmission.retireBranch({
+        implementation_project_id: PROJECT_ID,
+        validation_cycle_id: 'vc_race_succ',
+        branch_id: raceTarget.branch.branch_id,
+        request: {
+          expected_branch_state_version: raceTarget.branch.state_version,
+          reason: 'Concurrent retirement',
+          actor_type: 'human',
+        },
+      }),
+      raceIntake.startForApi(hfRace.prerequisite.run.run_id, {
+        business_idempotency_key: 'concurrent_start_on_race_target',
+      }),
+    ]);
+    const succeededCount = [retireRaceRes, startRaceRes].filter((r) => r.status === 'fulfilled').length;
+    assert.equal(succeededCount, 1, 'Exactly one of concurrent retireBranch vs startForApi must succeed');
+    const retiredFinal = raceSpine.isBranchRetiredSync(raceTarget.branch.branch_id);
+    const activeFinal = raceExecRepo.hasActiveRealAttemptsForBranchSync(raceTarget.branch.branch_id);
+    assert.notEqual(
+      retiredFinal,
+      activeFinal,
+      'Branch cannot end both retired and with an active real attempt',
+    );
+  } finally {
+    await app.close();
+  }
 });

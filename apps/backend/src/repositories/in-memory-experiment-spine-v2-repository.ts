@@ -819,30 +819,22 @@ PaperImplementationExplorationAttachmentV2Repository {
     return clone(this.state.branchesById.get(branchId) ?? null);
   }
 
+  /** Synchronous read for in-memory cross-repository commit-time execution fences. */
+  isBranchRetiredSync(branchId: string): boolean {
+    return Boolean(this.state.branchesById.get(branchId)?.retired_at);
+  }
+
   async retireBranch(
     input: PaperImplementationExperimentV2RetireBranchInput,
   ): Promise<PaperImplementationExperimentV2RetireBranchOutcome | null> {
-    if (this.isCycleClosedFn && await this.isCycleClosedFn(input.validation_cycle_id)) {
-      throw new ExperimentSpineV2RepositoryConstraintError(
-        'CYCLE_ALREADY_CLOSED',
-        `ValidationCycle already has an immutable v2 closure: ${input.validation_cycle_id}`,
-      );
-    }
-    const existingForPrecheck = this.state.branchesById.get(input.branch_id);
-    if (
-      existingForPrecheck
-      && existingForPrecheck.implementation_project_id === input.implementation_project_id
-      && existingForPrecheck.validation_cycle_id === input.validation_cycle_id
-      && !existingForPrecheck.retired_at
-      && this.hasActiveRealAttemptsForBranchFn
-      && await this.hasActiveRealAttemptsForBranchFn(input.branch_id)
-    ) {
-      throw new ExperimentSpineV2RepositoryConstraintError(
-        'BRANCH_ACTIVE_EXECUTION_IN_FLIGHT',
-        `WorkOrder branch ${input.branch_id} has an active real execution attempt and cannot be retired.`,
-      );
-    }
-    return this.transact('retireBranch', (state) => {
+    let retiringFresh = false;
+    return this.transact('retireBranch', async (state) => {
+      if (this.isCycleClosedFn && await this.isCycleClosedFn(input.validation_cycle_id)) {
+        throw new ExperimentSpineV2RepositoryConstraintError(
+          'CYCLE_ALREADY_CLOSED',
+          `ValidationCycle already has an immutable v2 closure: ${input.validation_cycle_id}`,
+        );
+      }
       const existing = state.branchesById.get(input.branch_id);
       if (
         !existing
@@ -862,6 +854,15 @@ PaperImplementationExplorationAttachmentV2Repository {
         throw new ExperimentSpineV2RepositoryConstraintError(
           'BRANCH_ALREADY_RETIRED',
           `WorkOrder branch is already retired with different metadata: ${existing.branch_id}`,
+        );
+      }
+      if (
+        this.hasActiveRealAttemptsForBranchFn
+        && await this.hasActiveRealAttemptsForBranchFn(input.branch_id)
+      ) {
+        throw new ExperimentSpineV2RepositoryConstraintError(
+          'BRANCH_ACTIVE_EXECUTION_IN_FLIGHT',
+          `WorkOrder branch ${input.branch_id} has an active real execution attempt and cannot be retired.`,
         );
       }
       if (
@@ -887,6 +888,7 @@ PaperImplementationExplorationAttachmentV2Repository {
           );
         }
       }
+      retiringFresh = true;
       const retiredBranch = {
         ...existing,
         state_version: existing.state_version + 1,
@@ -899,6 +901,17 @@ PaperImplementationExplorationAttachmentV2Repository {
       };
       state.branchesById.set(retiredBranch.branch_id, retiredBranch);
       return { branch: clone(retiredBranch), replayed: false };
+    }, () => {
+      if (!retiringFresh || !this.hasActiveRealAttemptsForBranchFn) {
+        return;
+      }
+      const syncResult = this.hasActiveRealAttemptsForBranchFn(input.branch_id);
+      if (syncResult === true) {
+        throw new ExperimentSpineV2RepositoryConstraintError(
+          'BRANCH_ACTIVE_EXECUTION_IN_FLIGHT',
+          `WorkOrder branch ${input.branch_id} has an active real execution attempt and cannot be retired.`,
+        );
+      }
     });
   }
 
@@ -1508,7 +1521,11 @@ PaperImplementationExplorationAttachmentV2Repository {
     return record;
   }
 
-  private async transact<T>(operation: PiFaultOperation, mutate: (state: PiState) => T | Promise<T>) {
+  private async transact<T>(
+    operation: PiFaultOperation,
+    mutate: (state: PiState) => T | Promise<T>,
+    beforeCommit?: (state: PiState) => void,
+  ) {
     let release: () => void = () => undefined;
     const previous = this.transactionTail;
     this.transactionTail = new Promise<void>((resolve) => { release = resolve; });
@@ -1517,6 +1534,7 @@ PaperImplementationExplorationAttachmentV2Repository {
       const working = clonePiState(this.state);
       const result = await mutate(working);
       this.throwInjected(operation);
+      beforeCommit?.(working);
       this.state = working;
       return clone(result);
     } finally {

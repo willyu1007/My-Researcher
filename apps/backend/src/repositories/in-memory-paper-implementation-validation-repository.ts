@@ -172,13 +172,45 @@ implements PaperImplementationValidationRepository {
 
   async updateValidationCycle(
     cycle: ValidationCycle,
+    options?: { expectedLifecycleStatus?: ValidationCycle['lifecycle_status'] },
   ): Promise<ValidationCycle> {
     const existing = this.validationCycles.get(cycle.validation_cycle_id);
     if (!existing || existing.implementation_project_id !== cycle.implementation_project_id) {
       throw new AppError(404, 'NOT_FOUND', `ValidationCycle ${cycle.validation_cycle_id} not found.`);
     }
+    if (
+      options?.expectedLifecycleStatus
+      && existing.lifecycle_status !== options.expectedLifecycleStatus
+    ) {
+      if (existing.lifecycle_status === 'superseded') {
+        throw new AppError(
+          409,
+          'GATE_CONSTRAINT_FAILED',
+          `ValidationCycle ${cycle.validation_cycle_id} was superseded and cannot transition from ${options.expectedLifecycleStatus}.`,
+          { reason_code: 'CYCLE_SUPERSEDED' },
+        );
+      }
+      throw new AppError(
+        409,
+        'GATE_CONSTRAINT_FAILED',
+        `ValidationCycle ${cycle.validation_cycle_id} is ${existing.lifecycle_status} (expected ${options.expectedLifecycleStatus}).`,
+      );
+    }
     this.validationCycles.set(cycle.validation_cycle_id, structuredClone(cycle));
     return structuredClone(cycle);
+  }
+
+  /** Synchronous read for in-memory cross-repository commit-time fences. */
+  isValidationCycleSupersededSync(
+    implementationProjectId: string,
+    validationCycleId: string,
+  ): boolean {
+    const cycle = this.validationCycles.get(validationCycleId);
+    return Boolean(
+      cycle
+      && cycle.implementation_project_id === implementationProjectId
+      && cycle.lifecycle_status === 'superseded',
+    );
   }
 
   async listRecentCompletedCyclesByTarget(

@@ -942,16 +942,16 @@ paths:
             schema:
               type: object
               additionalProperties: false
-              required: [expected_branch_version, reason, actor_type]
+              required: [reason]
               properties:
-                expected_branch_version: { type: integer, minimum: 1, maximum: 2147483647 }
-                reason: { type: string, minLength: 1 }
-                actor_type: { enum: [human, llm, system, hybrid] }
+                reason: { type: string, minLength: 1, maxLength: 2000 }
+                expected_branch_state_version: { type: integer, minimum: 0 }
+                actor_type: { type: string, enum: [human, system, agent] }
                 actor_id: { anyOf: [{ type: string, minLength: 1 }, { type: 'null' }] }
                 confirmation_record_id: { anyOf: [{ type: string, minLength: 1 }, { type: 'null' }] }
       responses:
         '200':
-          description: Retired branch record with updated branch_version and retirement provenance.
+          description: Retired branch record with updated state_version and retirement provenance.
           content:
             application/json:
               schema: { type: object, additionalProperties: true }
@@ -1444,13 +1444,16 @@ paths:
       summary: Read-only two-stage preview of N7 native queue obligations and review hash.
       description: |
         Zero-write read-only helper on the real-provider intake owner. When mapping is omitted and
-        the frozen catalogue is unambiguous (empty with non-pending pairing, or v2 action_review_required
-        containing only research_unknown and queue_execution D1/D3 items), returns ready_for_confirmation
-        with suggested_mapping, reviewed_hash, reviewed_sources, and confirmation_request_template.
-        When unresolved items, non-queue bindings, v1 unclassified items, or managed D2/D4 receipts
-        are required, returns mapping_required with unresolved_item_ids and
-        required_managed_receipt_categories. When mapping is provided, validates due obligations and
-        managed receipts and returns the exact reviewed_sources digest for the researcher's fresh
+        the frozen catalogue is unambiguous (empty with non-pending pairing under active contract
+        policy, or v2 action_review_required containing only research_unknown and queue_execution
+        D1/D3 items), returns ready_for_confirmation with suggested_mapping, reviewed_hash,
+        reviewed_sources, and confirmation_request_template (including required_human_fields:
+        ['rationale'] so clients collect the Human-authored rationale before posting). When
+        unresolved items, pairing_pending, non-queue bindings, v1 unclassified items, or managed
+        D2/D4 receipts are required, returns mapping_required with unresolved_item_ids and
+        required_managed_receipt_categories without emitting an approval digest. When mapping is
+        provided, enforces fresh-action contract policy, validates due obligations and managed
+        receipts, and returns the exact reviewed_sources digest for the researcher's fresh
         work_order_admission confirmation record.
       tags: [experiment-foundation-execution-v2]
       parameters:

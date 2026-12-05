@@ -789,14 +789,35 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     ?? createExperimentFoundationExperimentSpineV2Repository(
       storeConfig.experimentFoundationStrategy,
     );
-  const experimentFoundationExecutionV2Repository =
+  const experimentFoundationExecutionV2Repository: ExperimentFoundationExecutionV2Repository =
     options.experimentFoundationExecutionV2Repository
     ?? createExperimentFoundationExecutionV2Repository(
       storeConfig.experimentFoundationStrategy,
       experimentFoundationExecutionAuthorizationV2Repository,
-      async (branchId) => Boolean(
-        (await paperImplementationExperimentSpineV2Repository.findBranchById(branchId))?.retired_at,
-      ),
+      {
+        isBranchRetired: async (branchId) => Boolean(
+          (await paperImplementationExperimentSpineV2Repository.findBranchById(branchId))?.retired_at,
+        ),
+        isBranchRetiredSync: (branchId) => (
+          paperImplementationExperimentSpineV2Repository instanceof InMemoryPaperImplementationExperimentSpineV2Repository
+            ? paperImplementationExperimentSpineV2Repository.isBranchRetiredSync(branchId)
+            : false
+        ),
+        isCycleSuperseded: async (implementationProjectId, validationCycleId) => (
+          (await paperImplementationValidationRepository.findValidationCycleById(
+            implementationProjectId,
+            validationCycleId,
+          ))?.lifecycle_status === 'superseded'
+        ),
+        isCycleSupersededSync: (implementationProjectId, validationCycleId) => (
+          paperImplementationValidationRepository instanceof InMemoryPaperImplementationValidationRepository
+            ? paperImplementationValidationRepository.isValidationCycleSupersededSync(
+              implementationProjectId,
+              validationCycleId,
+            )
+            : false
+        ),
+      },
     );
   const topicSelectionControlPlaneRepository = options.topicSelectionControlPlaneRepository
     ?? createTopicSelectionControlPlaneRepository(storeConfig.titleCardStrategy);
@@ -849,10 +870,22 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
     ?? createPaperImplementationTraceRepository(storeConfig.paperImplementationStrategy);
   const paperImplementationValidationRepository = options.paperImplementationValidationRepository
     ?? createPaperImplementationValidationRepository(storeConfig.paperImplementationStrategy);
-  const paperImplementationExperimentSpineV2Repository =
+  const paperImplementationExperimentSpineV2Repository: PaperImplementationExperimentSpineV2Repository =
     options.paperImplementationExperimentSpineV2Repository
     ?? createPaperImplementationExperimentSpineV2Repository(
       storeConfig.paperImplementationStrategy,
+      {
+        isCycleClosed: async (validationCycleId) => Boolean(
+          await paperImplementationValidationCycleClosureV2Repository.withTransaction((transaction) => (
+            transaction.findStoredClosureByCycle(validationCycleId)
+          )),
+        ),
+        hasActiveRealAttemptsForBranch: (branchId): boolean => (
+          experimentFoundationExecutionV2Repository instanceof InMemoryExperimentFoundationExecutionV2Repository
+            ? experimentFoundationExecutionV2Repository.hasActiveRealAttemptsForBranchSync(branchId)
+            : false
+        ),
+      },
     );
   const paperImplementationCycleReadinessV2Repository =
     options.paperImplementationCycleReadinessV2Repository
@@ -1328,8 +1361,8 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
   const paperImplementationExperimentLineageV2Service =
     new PaperImplementationExperimentLineageV2Service({
       repository: paperImplementationExperimentLineageV2Repository,
-      readRunQueueReceipts: (runId) =>
-        resolveVerifiedRunN7QueueReceipts(runId, experimentFoundationExecutionV2Repository),
+      readRunQueueReceipts: (runId, options) =>
+        resolveVerifiedRunN7QueueReceipts(runId, experimentFoundationExecutionV2Repository, options),
     });
   const paperImplementationExperimentLineageV2Controller =
     new PaperImplementationExperimentLineageV2Controller(
@@ -2016,6 +2049,7 @@ export function buildApp(options: BuildAppOptions = {}): FastifyInstance {
       runtimeAdmission: paperImplementationRuntimeAdmissionService,
       agentOrchestrator: paperImplementationP1RuntimeReviewAgentOrchestratorService,
       closedPacketViewReader: paperImplementationResultPacketV2Materializer,
+      claimCandidateReader: paperImplementationResultClaimDossierRepository,
       telemetryCollector: paperImplementationRuntimeTelemetryService,
     });
   const paperImplementationResultAnalysisAgentOrchestratorService = new TopicSelectionAgentOrchestratorService({
@@ -4448,13 +4482,17 @@ function createPaperImplementationValidationRepository(
 
 function createPaperImplementationExperimentSpineV2Repository(
   strategy: RepositoryStrategy,
+  inMemoryOptions?: {
+    isCycleClosed?: (validationCycleId: string) => boolean | Promise<boolean>;
+    hasActiveRealAttemptsForBranch?: (branchId: string) => boolean | Promise<boolean>;
+  },
 ): PaperImplementationExperimentSpineV2Repository {
   if (strategy === 'prisma') {
     const prisma = getPrismaClient();
     return new PrismaPaperImplementationExperimentSpineV2Repository(prisma);
   }
 
-  return new InMemoryPaperImplementationExperimentSpineV2Repository();
+  return new InMemoryPaperImplementationExperimentSpineV2Repository(inMemoryOptions);
 }
 
 function createPaperImplementationValidationCycleClosureV2Repository(
@@ -4560,7 +4598,18 @@ function createExperimentFoundationExperimentSpineV2Repository(
 function createExperimentFoundationExecutionV2Repository(
   strategy: RepositoryStrategy,
   authorizationRepository: ExperimentFoundationExecutionAuthorizationV2Repository,
-  isBranchRetired?: (branchId: string) => boolean | Promise<boolean>,
+  inMemoryFences?: {
+    isBranchRetired?: (branchId: string) => boolean | Promise<boolean>;
+    isBranchRetiredSync?: (branchId: string) => boolean;
+    isCycleSuperseded?: (
+      implementationProjectId: string,
+      validationCycleId: string,
+    ) => boolean | Promise<boolean>;
+    isCycleSupersededSync?: (
+      implementationProjectId: string,
+      validationCycleId: string,
+    ) => boolean;
+  },
 ): ExperimentFoundationExecutionV2Repository {
   if (strategy === 'prisma') {
     return new PrismaExperimentFoundationExecutionV2Repository(getPrismaClient());
@@ -4569,7 +4618,7 @@ function createExperimentFoundationExecutionV2Repository(
   return new InMemoryExperimentFoundationExecutionV2Repository({
     authorizationRepository: authorizationRepository instanceof InMemoryExperimentFoundationExecutionAuthorizationV2Repository
       ? authorizationRepository : undefined,
-    isBranchRetired,
+    ...inMemoryFences,
   });
 }
 

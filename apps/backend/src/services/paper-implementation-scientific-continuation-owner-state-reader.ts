@@ -36,7 +36,7 @@ export interface PaperImplementationScientificContinuationOwnerStateReaderOption
   experimentSpineRepository: Pick<
     PaperImplementationExperimentSpineV2Repository,
     'findRevisionBundle'
-  >;
+  > & Partial<Pick<PaperImplementationExperimentSpineV2Repository, 'findBranchById'>>;
   scientificValidationRepository: Pick<
     ExperimentFoundationScientificValidationV2Repository,
     'loadSourceBoundRunResults' | 'loadValidationByRunId'
@@ -99,6 +99,38 @@ export class PaperImplementationScientificContinuationOwnerStateReader {
   constructor(
     private readonly options: PaperImplementationScientificContinuationOwnerStateReaderOptions,
   ) {}
+
+  async assertBranchNotRetired(
+    implementationProjectId: string,
+    validationCycleId: string,
+    branchId: string,
+  ): Promise<void> {
+    if (this.options.experimentSpineRepository.findBranchById) {
+      const branch = await this.options.experimentSpineRepository.findBranchById(branchId);
+      if (
+        branch
+        && branch.implementation_project_id === implementationProjectId
+        && branch.validation_cycle_id === validationCycleId
+        && branch.retired_at
+      ) {
+        throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Selected branch is retired.', {
+          reason_code: 'BRANCH_RETIRED',
+        });
+      }
+      return;
+    }
+    const lineage = await this.options.experimentLineageRepository.findProjectSemanticLineageSnapshot(
+      implementationProjectId,
+    );
+    const branch = lineage?.cycle_lineages
+      .find((cycle) => cycle.validation_cycle_id === validationCycleId)
+      ?.branches.find((candidate) => candidate.branch_id === branchId);
+    if (branch?.retired_at) {
+      throw new AppError(409, 'GATE_CONSTRAINT_FAILED', 'Selected branch is retired.', {
+        reason_code: 'BRANCH_RETIRED',
+      });
+    }
+  }
 
   async read(
     implementationProjectId: string,

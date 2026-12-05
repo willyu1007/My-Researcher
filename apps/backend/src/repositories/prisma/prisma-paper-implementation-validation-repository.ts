@@ -260,10 +260,12 @@ implements PaperImplementationValidationRepository {
     if (persistence.mark_superseded_cycle && !supersedesId) {
       throw new AppError(400, 'INVALID_PAYLOAD', 'mark_superseded_cycle requires supersedes_cycle_id.');
     }
-    let inputSnapshotRow: ValidationCycleInputSnapshotRow;
-    let cycleRow: ValidationCycleRow;
-    try {
-      [inputSnapshotRow, cycleRow] = await this.prisma.$transaction(async (tx) => {
+    let inputSnapshotRow!: ValidationCycleInputSnapshotRow;
+    let cycleRow!: ValidationCycleRow;
+    const maxSerializationRetries = 3;
+    for (let attempt = 0; attempt <= maxSerializationRetries; attempt += 1) {
+      try {
+        [inputSnapshotRow, cycleRow] = await this.prisma.$transaction(async (tx) => {
         if (supersedesId) {
           const predecessor = await tx.paperImplementationValidationCycle.findFirst({
             where: {
@@ -370,30 +372,52 @@ implements PaperImplementationValidationRepository {
           data: this.toCycleCreateInput(persistence.validation_cycle),
         });
         return [createdSnapshot, createdCycle] as const;
-      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
-    } catch (error) {
-      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
-        if (supersedesId) {
-          const conflictingSuccessor = await this.prisma.paperImplementationValidationCycle.findFirst({
-            where: { supersedesCycleId: supersedesId },
-            select: { id: true },
-          });
-          if (conflictingSuccessor) {
-            throw new AppError(
-              409,
-              'VERSION_CONFLICT',
-              `ValidationCycle ${supersedesId} is already superseded by ${conflictingSuccessor.id}.`,
-              { reason_code: 'CYCLE_ALREADY_SUPERSEDED' },
-            );
+        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        break;
+      } catch (error) {
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034') {
+          if (attempt < maxSerializationRetries) {
+            continue;
           }
+          if (supersedesId) {
+            const conflictingSuccessor = await this.prisma.paperImplementationValidationCycle.findFirst({
+              where: { supersedesCycleId: supersedesId },
+              select: { id: true },
+            });
+            if (conflictingSuccessor) {
+              throw new AppError(
+                409,
+                'VERSION_CONFLICT',
+                `ValidationCycle ${supersedesId} is already superseded by ${conflictingSuccessor.id}.`,
+                { reason_code: 'CYCLE_ALREADY_SUPERSEDED' },
+              );
+            }
+          }
+          throw error;
         }
-        throw new AppError(
-          409,
-          'VERSION_CONFLICT',
-          `ValidationCycle ${persistence.validation_cycle.validation_cycle_id} already exists.`,
-        );
+        if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+          if (supersedesId) {
+            const conflictingSuccessor = await this.prisma.paperImplementationValidationCycle.findFirst({
+              where: { supersedesCycleId: supersedesId },
+              select: { id: true },
+            });
+            if (conflictingSuccessor) {
+              throw new AppError(
+                409,
+                'VERSION_CONFLICT',
+                `ValidationCycle ${supersedesId} is already superseded by ${conflictingSuccessor.id}.`,
+                { reason_code: 'CYCLE_ALREADY_SUPERSEDED' },
+              );
+            }
+          }
+          throw new AppError(
+            409,
+            'VERSION_CONFLICT',
+            `ValidationCycle ${persistence.validation_cycle.validation_cycle_id} already exists.`,
+          );
+        }
+        throw error;
       }
-      throw error;
     }
     return {
       input_snapshot: toInputSnapshot(inputSnapshotRow),
@@ -451,7 +475,54 @@ implements PaperImplementationValidationRepository {
 
   async updateValidationCycle(
     cycle: ValidationCycle,
+    options?: { expectedLifecycleStatus?: ValidationCycle['lifecycle_status'] },
   ): Promise<ValidationCycle> {
+    if (options?.expectedLifecycleStatus) {
+      const expectedStatus = options.expectedLifecycleStatus;
+      return this.prisma.$transaction(async (tx) => {
+        const updated = await tx.paperImplementationValidationCycle.updateMany({
+          where: {
+            id: cycle.validation_cycle_id,
+            implementationProjectId: cycle.implementation_project_id,
+            cycleStatus: expectedStatus,
+          },
+          data: this.toCycleUpdateInput(cycle),
+        });
+        if (updated.count === 0) {
+          const existing = await tx.paperImplementationValidationCycle.findFirst({
+            where: {
+              id: cycle.validation_cycle_id,
+              implementationProjectId: cycle.implementation_project_id,
+            },
+            select: { cycleStatus: true },
+          });
+          if (!existing) {
+            throw new AppError(
+              404,
+              'NOT_FOUND',
+              `ValidationCycle ${cycle.validation_cycle_id} not found.`,
+            );
+          }
+          if (existing.cycleStatus === 'superseded') {
+            throw new AppError(
+              409,
+              'GATE_CONSTRAINT_FAILED',
+              `ValidationCycle ${cycle.validation_cycle_id} was superseded and cannot transition from ${expectedStatus}.`,
+              { reason_code: 'CYCLE_SUPERSEDED' },
+            );
+          }
+          throw new AppError(
+            409,
+            'GATE_CONSTRAINT_FAILED',
+            `ValidationCycle ${cycle.validation_cycle_id} is ${existing.cycleStatus} (expected ${expectedStatus}).`,
+          );
+        }
+        const row = await tx.paperImplementationValidationCycle.findUniqueOrThrow({
+          where: { id: cycle.validation_cycle_id },
+        });
+        return toValidationCycle(row);
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    }
     const row = await this.prisma.paperImplementationValidationCycle.update({
       where: { id: cycle.validation_cycle_id },
       data: this.toCycleUpdateInput(cycle),

@@ -43,6 +43,7 @@ export interface PaperImplementationValidationRepository {
 
   updateValidationCycle(
     cycle: ValidationCycle,
+    options?: { expectedLifecycleStatus?: ValidationCycle['lifecycle_status'] },
   ): Promise<ValidationCycle>;
 
   listRecentCompletedCyclesByTarget(

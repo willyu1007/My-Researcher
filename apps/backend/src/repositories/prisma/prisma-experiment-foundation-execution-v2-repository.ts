@@ -333,6 +333,16 @@ implements ExperimentFoundationExecutionV2Repository {
             `ValidationCycle already has an immutable v2 closure: ${prerequisite.validation_cycle_id}`,
           );
         }
+        const cycleRow = await transaction.paperImplementationValidationCycle.findUnique({
+          where: { id: prerequisite.validation_cycle_id },
+          select: { id: true, cycleStatus: true },
+        });
+        if (cycleRow?.cycleStatus === 'superseded') {
+          throw constraint(
+            'CYCLE_SUPERSEDED',
+            `ValidationCycle is superseded and cannot start new execution attempts: ${prerequisite.validation_cycle_id}`,
+          );
+        }
         const branchRow = await transaction.paperImplementationExperimentWorkOrderBranchV2.findUnique({
           where: { id: prerequisite.external_pi_branch_id },
           select: { id: true, retiredAt: true },

@@ -580,14 +580,21 @@ export async function buildExperimentAndWritingProjection(
       });
     }
 
+    const contributingRealAttemptIds = cells
+      .map((cell) => cell.latest_attempt)
+      .filter((attempt): attempt is NonNullable<typeof attempt> => (
+        attempt !== null && attempt.execution_mode === 'real_provider'
+      ))
+      .map((attempt) => attempt.attempt_id);
     const queueObligationReceipts =
       deps.efExecutionV2Repo.listRunAttempts && deps.efExecutionV2Repo.findRealProviderExecutionStart
+        && contributingRealAttemptIds.length > 0
         ? await resolveVerifiedRunN7QueueReceipts(headRun.run_id, {
             listRunAttempts: deps.efExecutionV2Repo.listRunAttempts.bind(deps.efExecutionV2Repo),
             findRealProviderExecutionStart: deps.efExecutionV2Repo.findRealProviderExecutionStart.bind(
               deps.efExecutionV2Repo,
             ),
-          }).catch(() => [])
+          }, { contributingAttemptIds: contributingRealAttemptIds }).catch(() => [])
         : [];
 
     latestRunProjection = {

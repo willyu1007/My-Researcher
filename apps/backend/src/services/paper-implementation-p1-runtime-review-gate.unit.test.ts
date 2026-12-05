@@ -48,6 +48,7 @@ import {
   PaperImplementationResultClaimDossierService,
   hashClaimBoundaryP1OverridePayload,
   hashDossierReadinessP1OverridePayload,
+  hashPersistedClaimCandidateForP1Binding,
 } from './paper-implementation-result-claim-dossier-service.js';
 import type { ClosedInterpretationPacketView } from './paper-implementation-result-packet-v2-materializer.js';
 import { PaperImplementationRuntimeAdmissionService } from './paper-implementation-runtime-admission-service.js';
@@ -716,7 +717,13 @@ describe('T-159 Phase 2C: PI-GAP-11 content-bound P1 runtime review gate & post-
 
     // 4. Non-fixture provider_llm admitted artifact rejects tampered claim_statement (P1_RUNTIME_REVIEW_CONTENT_MISMATCH)
     // and rejects stale packet hash (P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED), then succeeds on exact match!
-    const staleRun = await p1Service.runClaimBoundaryDebate(PROJECT_ID, {
+    const blindP1Service = new PaperImplementationP1RuntimeReviewService({
+      projectRepository: h.projectRepo,
+      runtimeAdmission: h.runtimeAdmission,
+      agentOrchestrator: new ControlledP1Orchestrator((nodeId) => mockedOutputs[nodeId]!),
+      now: () => NOW,
+    });
+    const staleRun = await blindP1Service.runClaimBoundaryDebate(PROJECT_ID, {
       run_mode: 'product',
       execution_mode: 'provider_llm',
       model_profile_id: PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_PROFILE_ID,
@@ -779,14 +786,125 @@ describe('T-159 Phase 2C: PI-GAP-11 content-bound P1 runtime review gate & post-
       },
     );
 
-    // Exact match with fresh confirmation ref attached AFTER debate -> succeeds!
+    // Tampered challenge_refs ownership (title_card_id) after debate -> rejected (P1_RUNTIME_REVIEW_CONTENT_MISMATCH)
+    // AND changes hashClaimBoundaryP1OverridePayload!
+    const baseClaimOverrideHash = hashClaimBoundaryP1OverridePayload(strongReq, [view.packet]);
+    const alteredTitleCardReq: CreateClaimCandidateRequest = {
+      ...strongReq,
+      challenge_refs: [{ ...ref('run_evidence_unit', 'reu_challenge_1'), title_card_id: 'tc_other_card' }],
+    };
+    assert.notEqual(
+      hashClaimBoundaryP1OverridePayload(alteredTitleCardReq, [view.packet]),
+      baseClaimOverrideHash,
+    );
+    await assert.rejects(
+      () => h.service.createClaimCandidate(PROJECT_ID, {
+        ...alteredTitleCardReq,
+        p1_review_artifact_ref: ref(
+          'paper_implementation_runtime_artifact',
+          realRun.final_runtime_artifact!.runtime_artifact_id,
+          realRun.final_runtime_artifact!.final_artifact_hash,
+        ),
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.details?.reason_code, 'P1_RUNTIME_REVIEW_CONTENT_MISMATCH');
+        return true;
+      },
+    );
+
+    // Explicit p1_review_artifact_hash WITHOUT p1_review_artifact_ref must be honored during discovery:
+    // a wrong hash pin must fail closed even though a valid admitted artifact exists!
+    await assert.rejects(
+      () => h.service.createClaimCandidate(PROJECT_ID, {
+        ...strongReq,
+        p1_review_artifact_hash: `sha256:${'0'.repeat(64)}`,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.details?.reason_code, 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED');
+        return true;
+      },
+    );
+
+    // Conflicting ref.version_id vs p1_review_artifact_hash must fail closed too!
+    await assert.rejects(
+      () => h.service.createClaimCandidate(PROJECT_ID, {
+        ...strongReq,
+        p1_review_artifact_ref: ref(
+          'paper_implementation_runtime_artifact',
+          realRun.final_runtime_artifact!.runtime_artifact_id,
+          realRun.final_runtime_artifact!.final_artifact_hash,
+        ),
+        p1_review_artifact_hash: `sha256:${'e'.repeat(64)}`,
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.details?.reason_code, 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED');
+        return true;
+      },
+    );
+
+    // Conflicting packet ref.version_id vs source_hashes[i] must be rejected at BOTH runtime preflight AND admission!
+    await assert.rejects(
+      () => p1Service.runClaimBoundaryDebate(PROJECT_ID, {
+        run_mode: 'product',
+        execution_mode: 'provider_llm',
+        model_profile_id: PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_PROFILE_ID,
+        target_ref: ref('result_interpretation_packet', PACKET_ID, PACKET_HASH),
+        input_snapshot_ref: ref('implementation_input_snapshot', 'snap_conflicting_pkt'),
+        input_snapshot_hash: sha256Text('snap_conflicting_pkt'),
+        source_refs: claimDebateSourceRefs,
+        source_hashes: claimDebateSourceHashes.map((hashValue, idx) =>
+          claimDebateSourceRefs[idx]!.ref_type === 'result_interpretation_packet'
+            ? 'a'.repeat(64)
+            : hashValue,
+        ),
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.details?.reason_code, 'CLOSED_INTERPRETATION_PACKET_HASH_MISMATCH');
+        return true;
+      },
+    );
+
+    // Even if a P1 service without closedPacketViewReader admitted an artifact with conflicting packet source_hashes,
+    // dossier/claim admission MUST reject it (never accept ref.version_id || source_hashes[i]).
+    const conflictingPacketRun = await blindP1Service.runClaimBoundaryDebate(PROJECT_ID, {
+      run_mode: 'product',
+      execution_mode: 'provider_llm',
+      model_profile_id: PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_PROFILE_ID,
+      target_ref: ref('result_interpretation_packet', PACKET_ID, PACKET_HASH),
+      input_snapshot_ref: ref('implementation_input_snapshot', 'snap_blind_conflict'),
+      input_snapshot_hash: sha256Text('snap_blind_conflict'),
+      source_refs: claimDebateSourceRefs,
+      source_hashes: claimDebateSourceHashes.map((hashValue, idx) =>
+        claimDebateSourceRefs[idx]!.ref_type === 'result_interpretation_packet'
+          ? 'b'.repeat(64)
+          : hashValue,
+      ),
+    });
+    assert.equal(conflictingPacketRun.status, 'passed');
+    await assert.rejects(
+      () => h.service.createClaimCandidate(PROJECT_ID, {
+        ...strongReq,
+        p1_review_artifact_ref: ref(
+          'paper_implementation_runtime_artifact',
+          conflictingPacketRun.final_runtime_artifact!.runtime_artifact_id,
+          conflictingPacketRun.final_runtime_artifact!.final_artifact_hash,
+        ),
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.details?.reason_code, 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED');
+        return true;
+      },
+    );
+
+    // Exact match via explicit p1_review_artifact_hash (without ref) with fresh confirmation ref attached AFTER debate -> succeeds!
     const createdStrong = await h.service.createClaimCandidate(PROJECT_ID, {
       ...strongReq,
-      p1_review_artifact_ref: ref(
-        'paper_implementation_runtime_artifact',
-        realRun.final_runtime_artifact!.runtime_artifact_id,
-        realRun.final_runtime_artifact!.final_artifact_hash,
-      ),
+      p1_review_artifact_hash: realRun.final_runtime_artifact!.final_artifact_hash!,
     });
     assert.equal(createdStrong.claim_candidate_id, strongClaimId);
 
@@ -875,13 +993,14 @@ describe('T-159 Phase 2C: PI-GAP-11 content-bound P1 runtime review gate & post-
     const claimId = 'claim_neg_1';
     await h.createCompleteManifest('tm_claim_neg_1', 'claim_candidate', claimId);
     await h.createClaimTracePacket('ctp_claim_neg_1', claimId, 'tm_claim_neg_1', 'Negative result bounded to pinned benchmark.', 'moderate');
-    await h.service.createClaimCandidate(
+    const persistedClaim = await h.service.createClaimCandidate(
       PROJECT_ID,
       buildStrongClaimRequest(claimId, 'tm_claim_neg_1', 'ctp_claim_neg_1', null, {
         claim_statement: 'Negative result bounded to pinned benchmark.',
         claim_strength: 'moderate',
       }),
     );
+    const persistedClaimHash = hashPersistedClaimCandidateForP1Binding(persistedClaim);
 
     const dossierId = 'dossier_neg_1';
     await h.createCompleteManifest('tm_dossier_neg_1', 'implementation_dossier', dossierId);
@@ -964,6 +1083,7 @@ describe('T-159 Phase 2C: PI-GAP-11 content-bound P1 runtime review gate & post-
       runtimeAdmission: h.runtimeAdmission,
       agentOrchestrator: orchestrator,
       closedPacketViewReader: h.closedPacketViewReader,
+      claimCandidateReader: h.resultClaimRepo,
       now: () => NOW,
     });
 
@@ -977,12 +1097,74 @@ describe('T-159 Phase 2C: PI-GAP-11 content-bound P1 runtime review gate & post-
     ];
     const sourceHashes = [
       PACKET_HASH.replace(/^sha256:/, ''),
-      sha256Text(claimId),
+      persistedClaimHash,
       sha256Text('ctp_claim_neg_1'),
       sha256Text('tm_dossier_neg_1'),
       sha256Text('gate_dossier_neg_1'),
       sha256Text('hc_dossier_neg_1'),
     ];
+
+    // Non-authoritative claim hash (e.g. sha256Text(claimId)) must fail closed at review preflight BEFORE invoking any model!
+    await assert.rejects(
+      () => p1Service.runDossierReadinessAudit(PROJECT_ID, {
+        run_mode: 'product',
+        execution_mode: 'provider_llm',
+        model_profile_id: PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_PROFILE_ID,
+        target_ref: ref('implementation_dossier', dossierId),
+        input_snapshot_ref: ref('implementation_input_snapshot', 'snap_dossier_bad_claim_hash'),
+        input_snapshot_hash: sha256Text('snap_dossier_bad_claim_hash'),
+        source_refs: sourceRefs,
+        source_hashes: sourceHashes.map((hashValue, idx) =>
+          sourceRefs[idx]!.ref_type === 'claim_candidate' ? sha256Text(claimId) : hashValue,
+        ),
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.details?.reason_code, 'CLAIM_CANDIDATE_CONTENT_HASH_MISMATCH');
+        return true;
+      },
+    );
+    assert.equal(orchestrator.calls, 0);
+
+    // Even if an audit artifact was admitted without claimCandidateReader using a stale claim hash,
+    // dossier admission MUST reject it (P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED).
+    const unverifiedClaimP1Service = new PaperImplementationP1RuntimeReviewService({
+      projectRepository: h.projectRepo,
+      runtimeAdmission: h.runtimeAdmission,
+      agentOrchestrator: new ControlledP1Orchestrator((nodeId) => roleOutputs[nodeId]!),
+      closedPacketViewReader: h.closedPacketViewReader,
+      now: () => NOW,
+    });
+    const staleClaimAuditRun = await unverifiedClaimP1Service.runDossierReadinessAudit(PROJECT_ID, {
+      run_mode: 'product',
+      execution_mode: 'provider_llm',
+      model_profile_id: PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_PROFILE_ID,
+      target_ref: ref('implementation_dossier', dossierId),
+      input_snapshot_ref: ref('implementation_input_snapshot', 'snap_dossier_unverified_claim'),
+      input_snapshot_hash: sha256Text('snap_dossier_unverified_claim'),
+      source_refs: sourceRefs,
+      source_hashes: sourceHashes.map((hashValue, idx) =>
+        sourceRefs[idx]!.ref_type === 'claim_candidate' ? sha256Text(claimId) : hashValue,
+      ),
+    });
+    assert.equal(staleClaimAuditRun.status, 'passed');
+    const staleClaimAssembled = staleClaimAuditRun.final_runtime_artifact!.artifact_payload
+      .domain_gate_request as unknown as CreateImplementationDossierRequest;
+    await assert.rejects(
+      () => h.service.createImplementationDossier(PROJECT_ID, {
+        ...staleClaimAssembled,
+        p1_review_artifact_ref: ref(
+          'paper_implementation_runtime_artifact',
+          staleClaimAuditRun.final_runtime_artifact!.runtime_artifact_id,
+          staleClaimAuditRun.final_runtime_artifact!.final_artifact_hash,
+        ),
+      }),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.details?.reason_code, 'P1_RUNTIME_REVIEW_STALE_OR_UNADMITTED');
+        return true;
+      },
+    );
 
     // Stale packet version hash in audit source_refs must fail closed before invoking any model!
     await assert.rejects(

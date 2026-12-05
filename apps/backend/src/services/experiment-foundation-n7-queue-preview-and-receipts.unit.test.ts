@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { Ajv } from 'ajv';
 
+import {
+  createHumanConfirmationRecordRequestSchema,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-human-confirmation-contracts';
 import type { N7QueueNativeSource } from '@paper-engineering-assistant/shared/research-lifecycle/n7-deferred-obligation-contracts';
 import type { PaperImplementationWritingEntryPacket } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-result-claim-dossier-contracts';
 import type { ScientificWritingDelivery } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-writing-delivery-contracts';
@@ -8,6 +12,9 @@ import {
   serverHashExperimentV2SemanticContent,
 } from '@paper-engineering-assistant/shared/research-lifecycle/experiment-v2-canonical-hash';
 import { AppError } from '../errors/app-error.js';
+import {
+  ExperimentFoundationExecutionV2ConstraintError,
+} from '../repositories/experiment-foundation-execution-v2.repository.js';
 import { InMemoryExperimentFoundationExecutionAuthorizationV2Repository } from '../repositories/in-memory-experiment-foundation-execution-authorization-v2-repository.js';
 import { InMemoryExperimentFoundationExecutionV2Repository } from '../repositories/in-memory-experiment-foundation-execution-v2-repository.js';
 import { InMemoryPaperImplementationHumanConfirmationRepository } from '../repositories/in-memory-paper-implementation-human-confirmation-repository.js';
@@ -137,11 +144,29 @@ describe('T-159 Phase 2B: previewNativeQueueReview, Pack B scope drift guidance,
       preview.confirmation_request_template.endpoint,
       `/paper-implementation/projects/${encodeURIComponent(hf.prerequisite.implementation_project_id)}/human-confirmations`,
     );
+    assert.deepEqual(preview.confirmation_request_template.required_human_fields, ['rationale']);
     assert.equal(preview.confirmation_request_template.payload.confirmation_scope, 'work_order_admission');
     assert.equal(preview.confirmation_request_template.payload.confirmed_by_actor_type, 'human');
+    assert.equal(preview.confirmation_request_template.payload.rationale, null);
     assert.deepEqual(
       preview.confirmation_request_template.payload.reviewed_sources,
       preview.reviewed_sources,
+    );
+    // Supplying the required Human-authored rationale makes the template payload schema-valid at /human-confirmations.
+    const validateConfirmationRequest = new Ajv({ strict: false }).compile(
+      createHumanConfirmationRecordRequestSchema,
+    );
+    assert.equal(
+      validateConfirmationRequest(preview.confirmation_request_template.payload),
+      false,
+      'Unfilled template with null rationale must not bypass Human rationale validation',
+    );
+    assert.equal(
+      validateConfirmationRequest({
+        ...preview.confirmation_request_template.payload,
+        rationale: 'Human reviewed unambiguous D1/D3 native queue shortcut.',
+      }),
+      true,
     );
 
     // Preview must remain strictly read-only (zero attempts created).
@@ -237,7 +262,7 @@ describe('T-159 Phase 2B: previewNativeQueueReview, Pack B scope drift guidance,
           ],
         }),
       },
-      readRunQueueReceipts: (id) => resolveVerifiedRunN7QueueReceipts(id, executionRepo),
+      readRunQueueReceipts: (id, options) => resolveVerifiedRunN7QueueReceipts(id, executionRepo, options),
     });
 
     const lineage = await lineageService.getValidationCycleExperimentLineage(
@@ -378,7 +403,8 @@ describe('T-159 Phase 2B: previewNativeQueueReview, Pack B scope drift guidance,
     assert.equal(d2Preview.unresolved_item_ids.length, 1);
     assert.deepEqual(d2Preview.required_managed_receipt_categories, ['D2']);
 
-    // 3. pairing_pending -> fails closed with 409 N7_V2_PAIRING_PENDING before previewing
+    // 3. pairing_pending -> read-only preview without mapping returns mapping_required (no approval digest),
+    // while supplying mapping still enforces the strict fresh-action 409 N7_V2_PAIRING_PENDING gate.
     const pendingFixture = n7QuestionReviewV2Fixture('pairing_pending');
     const pendingSource: N7QueueNativeSource = {
       schema_version: 'n7_native_deferred_source@v2',
@@ -401,10 +427,25 @@ describe('T-159 Phase 2B: previewNativeQueueReview, Pack B scope drift guidance,
     };
     const pendingCtx = buildIntakeFixture(pendingSource);
     await issueHfJobsTestAuthorization(pendingCtx.authRepo, pendingCtx.hf.prerequisite.implementation_project_id, NOW);
+    const pendingPreview = await pendingCtx.service.previewNativeQueueReview(
+      pendingCtx.hf.prerequisite.run.run_id,
+      { business_idempotency_key: 'launch-pending' },
+    );
+    assert.equal(pendingPreview.status, 'mapping_required');
+    assert.equal(pendingPreview.reviewed_hash, null);
+    assert.equal(pendingPreview.confirmation_request_template, null);
+    assert.equal(pendingPreview.unresolved_item_ids.length, pendingPreview.catalogue.items.length);
     await assert.rejects(
       () => pendingCtx.service.previewNativeQueueReview(
         pendingCtx.hf.prerequisite.run.run_id,
-        { business_idempotency_key: 'launch-pending' },
+        {
+          business_idempotency_key: 'launch-pending',
+          mapping: {
+            schema_version: 'n7_deferred_mapping@v1',
+            catalogue_hash: pendingPreview.catalogue_hash,
+            entries: [],
+          },
+        },
       ),
       (error: unknown) => {
         assert.ok(error instanceof AppError);
@@ -438,24 +479,70 @@ describe('T-159 Phase 2B: previewNativeQueueReview, Pack B scope drift guidance,
     assert.equal(nonQueuePreview.unresolved_item_ids.length, 1);
     assert.deepEqual(nonQueuePreview.required_managed_receipt_categories, []);
 
-    // 4. v1 unclassified non-empty catalogue under v1 policy -> mapping_required with all item_ids unresolved
+    // 4. v1 unclassified non-empty catalogue under DEFAULT v2 policy -> read-only preview returns mapping_required
+    // without throwing 409, while supplying mapping to obtain an approval digest still fails 409.
     const v1Source = baseQueueNativeSource({
       open_dependencies: ['Unclassified v1 dependency.'],
       known_gaps: [],
       dependency_risks: [],
       early_check_obligations: [],
     });
-    const v1Ctx = buildIntakeFixture(v1Source, {
-      questionContractPolicy: 'topic-selection-question-contract@v1',
-    });
-    await issueHfJobsTestAuthorization(v1Ctx.authRepo, v1Ctx.hf.prerequisite.implementation_project_id, NOW);
-    const v1Preview = await v1Ctx.service.previewNativeQueueReview(
-      v1Ctx.hf.prerequisite.run.run_id,
+    const v1DefaultPolicyCtx = buildIntakeFixture(v1Source);
+    await issueHfJobsTestAuthorization(
+      v1DefaultPolicyCtx.authRepo,
+      v1DefaultPolicyCtx.hf.prerequisite.implementation_project_id,
+      NOW,
+    );
+    const v1Preview = await v1DefaultPolicyCtx.service.previewNativeQueueReview(
+      v1DefaultPolicyCtx.hf.prerequisite.run.run_id,
       { business_idempotency_key: 'launch-v1' },
     );
     assert.equal(v1Preview.status, 'mapping_required');
+    assert.equal(v1Preview.reviewed_hash, null);
+    assert.equal(v1Preview.confirmation_request_template, null);
     assert.equal(v1Preview.unresolved_item_ids.length, 1);
     assert.deepEqual(v1Preview.required_managed_receipt_categories, []);
+    await assert.rejects(
+      () => v1DefaultPolicyCtx.service.previewNativeQueueReview(
+        v1DefaultPolicyCtx.hf.prerequisite.run.run_id,
+        {
+          business_idempotency_key: 'launch-v1',
+          mapping: {
+            schema_version: 'n7_deferred_mapping@v1',
+            catalogue_hash: v1Preview.catalogue_hash,
+            entries: [],
+          },
+        },
+      ),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.statusCode, 409);
+        return true;
+      },
+    );
+
+    // 5. inspectStart checks branch retirement BEFORE source validation (so retired branch returns BRANCH_RETIRED even when canStartSource returns false).
+    const retiredHf = createHfJobsExecutionFixture();
+    const retiredAuth = new InMemoryExperimentFoundationExecutionAuthorizationV2Repository();
+    const retiredExec = new InMemoryExperimentFoundationExecutionV2Repository({
+      authorizationRepository: retiredAuth,
+      realProviderPrerequisites: [retiredHf.prerequisite],
+    });
+    const retiredService = new ExperimentFoundationRealProviderIntakeV2Service({
+      repository: retiredExec,
+      authorizationRepository: retiredAuth,
+      priceSource: async () => 10_000,
+      cycleClosureLookup: { isCycleClosed: async () => false },
+      executionBundleResolver: { resolveActiveReadyExact: async () => ({ revision: retiredHf.bundle }) },
+      profileResolver: async () => retiredHf.profile,
+      intakeEnabled: () => true,
+      isBranchRetired: async () => true,
+      canStartSource: async () => false,
+      n7QueueReview: { confirmations: new InMemoryPaperImplementationHumanConfirmationRepository() },
+      now: () => NOW,
+    });
+    const readinessOnRetired = await retiredService.inspectStart(retiredHf.prerequisite.run.run_id);
+    assert.deepEqual(readinessOnRetired, { available: false, reason_code: 'BRANCH_RETIRED' });
   });
 
   it('returns actionable 422 EXECUTION_SCOPE_DRIFT recommended_routes when Pack B endpoints are called on a real-provider Attempt', async () => {
@@ -611,6 +698,99 @@ describe('T-159 Phase 2B: previewNativeQueueReview, Pack B scope drift guidance,
         assert.equal(error.details?.reason_code, 'N7_RECEIPT_SNAPSHOT_INVALID');
         return true;
       },
+    );
+
+    // Committed-launch reconstruction drift (ExperimentFoundationExecutionV2ConstraintError) must NOT be treated as historical absence.
+    const driftedReader: RunN7QueueReceiptReader = {
+      listRunAttempts: (id) => executionRepo.listRunAttempts(id),
+      findRealProviderExecutionStart: async () => {
+        throw new ExperimentFoundationExecutionV2ConstraintError(
+          'EXECUTION_SCOPE_DRIFT',
+          'Committed workflow start has a drifted cell subset.',
+        );
+      },
+    };
+    await assert.rejects(
+      () => resolveVerifiedRunN7QueueReceipts(runId, driftedReader),
+      (error: unknown) => {
+        assert.ok(error instanceof AppError);
+        assert.equal(error.statusCode, 409);
+        assert.equal(error.details?.reason_code, 'N7_RECEIPT_SNAPSHOT_INVALID');
+        assert.equal(error.details?.source_reason_code, 'EXECUTION_SCOPE_DRIFT');
+        return true;
+      },
+    );
+
+    // Lineage receipt enrichment must stay pinned to the attempts in the lineage snapshot (not newer retries added afterwards).
+    const snapshotLineageService = new PaperImplementationExperimentLineageV2Service({
+      repository: {
+        listProjectValidationCycles: async () => null,
+        findProjectSemanticLineageSnapshot: async () => null,
+        findWorkOrderBranchRevisionHistory: async () => null,
+        findValidationCycleExperimentLineage: async () => ({
+          implementation_project_id: hf.prerequisite.implementation_project_id,
+          validation_cycle_id: hf.prerequisite.validation_cycle_id,
+          lifecycle_status: 'running',
+          target_ref_type: 'experiment_design',
+          target_ref_id: 'ed_1',
+          target_version_id: 'v1',
+          created_at: NOW,
+          closure: { closed: false, kind: null, disposition: null, closed_at: null },
+          branches: [
+            {
+              branch_id: hf.prerequisite.external_pi_branch_id,
+              branch_key: 'main',
+              parent_branch_key: null,
+              current_admitted_revision_id: hf.prerequisite.run.external_pi_work_order_revision_id,
+              current_admitted_revision_hash: hf.prerequisite.run.external_pi_work_order_revision_hash,
+              current_admitted_revision_sequence: hf.prerequisite.run.external_pi_branch_revision_sequence,
+              head_revision_id: hf.prerequisite.run.external_pi_work_order_revision_id,
+              head_revision_sequence: hf.prerequisite.run.external_pi_branch_revision_sequence,
+              head_run_id: hf.prerequisite.run.run_id,
+              head_run_manifest_hash: hf.prerequisite.run.run_manifest_hash,
+              head_run: {
+                run_id: hf.prerequisite.run.run_id,
+                run_manifest_hash: hf.prerequisite.run.run_manifest_hash,
+                head_acknowledged: true,
+                external_pi_branch_id: hf.prerequisite.external_pi_branch_id,
+                external_pi_work_order_revision_id: hf.prerequisite.run.external_pi_work_order_revision_id,
+                external_pi_work_order_revision_hash: hf.prerequisite.run.external_pi_work_order_revision_hash,
+                external_pi_revision_sequence: hf.prerequisite.run.external_pi_branch_revision_sequence,
+                cells: hf.prerequisite.cells.map((cell, index) => ({
+                  ordinal: index + 1,
+                  run_cell_id: cell.run_cell.run_cell_id,
+                  cell_key: cell.run_cell.cell_key,
+                  training_task_spec_id: cell.task_spec.training_task_spec_id,
+                  training_task_spec_hash: cell.task_spec.task_spec_hash,
+                })),
+                // Snapshot only contains launch-multi-1 attempts (taken before launch-multi-2 existed).
+                attempts: launch1.execution_attempts.map((attempt) => ({
+                  execution_attempt_id: attempt.execution_attempt_id,
+                  run_cell_id: attempt.run_cell_id,
+                  attempt_sequence: attempt.attempt_sequence,
+                  execution_mode: attempt.execution_mode,
+                  lifecycle_state: attempt.lifecycle_state,
+                  terminal_reason_code: attempt.terminal_reason_code,
+                  updated_at: attempt.updated_at,
+                  collection: null,
+                })),
+              },
+            },
+          ],
+        }),
+      },
+      readRunQueueReceipts: (id, options) => resolveVerifiedRunN7QueueReceipts(id, executionRepo, options),
+    });
+    const snapshotLineage = await snapshotLineageService.getValidationCycleExperimentLineage(
+      hf.prerequisite.implementation_project_id,
+      hf.prerequisite.validation_cycle_id,
+    );
+    assert.deepEqual(
+      snapshotLineage.branches[0]!.effective_head_run?.queue_obligation_receipts?.map(
+        (item) => item.business_idempotency_key,
+      ),
+      ['launch-multi-1'],
+      'Lineage receipt enrichment must resolve strictly for the attempts in the lineage snapshot',
     );
   });
 
