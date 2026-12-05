@@ -1533,6 +1533,8 @@ export class PaperWorkspaceProjectionService {
     let slotCoverageContext: Omit<BuildRuntimeSlotCoverageInput, 'latestPreparation'> | null = null;
     if (implId) {
       setLeaf('pi_bridge_intake', 'done');
+      let legacyCycleReadFailed = false;
+      let v2CycleReadFailed = false;
       const [
         motiveIdentities,
         motiveBoards,
@@ -1550,8 +1552,18 @@ export class PaperWorkspaceProjectionService {
       ] = await Promise.all([
         this.deps.piMotiveRepo?.listMotiveIdentities(implId).catch(() => []) ?? [],
         this.deps.piMotiveRepo?.listMotiveEvidenceBoards(implId).catch(() => []) ?? [],
-        this.deps.piValidationRepo?.listValidationCycles(implId).catch(() => []) ?? [],
-        this.deps.piExperimentLineageV2Repo?.listProjectValidationCycles(implId).catch(() => null) ?? null,
+        this.deps.piValidationRepo
+          ? this.deps.piValidationRepo.listValidationCycles(implId).catch(() => {
+              legacyCycleReadFailed = true;
+              return [];
+            })
+          : [],
+        this.deps.piExperimentLineageV2Repo
+          ? this.deps.piExperimentLineageV2Repo.listProjectValidationCycles(implId).catch(() => {
+              v2CycleReadFailed = true;
+              return null;
+            })
+          : null,
         this.deps.piWorkorderRepo?.listWorkOrders(implId).catch(() => []) ?? [],
         this.deps.efAuthRepo?.listByImplementationProject(implId).catch(() => []) ?? [],
         this.deps.piDossierRepo?.listResultInterpretationPackets(implId).catch(() => []) ?? [],
@@ -1604,6 +1616,14 @@ export class PaperWorkspaceProjectionService {
         ]),
       );
       const hasKnownCycles = allKnownCycleIds.length > 0;
+      const cycleDiscoveryUnavailable =
+        !hasKnownCycles
+        && (
+          (Boolean(this.deps.piValidationRepo) && legacyCycleReadFailed)
+          || (Boolean(this.deps.piExperimentLineageV2Repo) && v2CycleReadFailed)
+        )
+        && (!this.deps.piValidationRepo || legacyCycleReadFailed)
+        && (!this.deps.piExperimentLineageV2Repo || v2CycleReadFailed);
       const selectedCycleId = selectActiveWorkspaceValidationCycleId([
         ...cycles.map((cycle) => ({
           validation_cycle_id: cycle.validation_cycle_id,
@@ -1663,7 +1683,7 @@ export class PaperWorkspaceProjectionService {
             }
             return true;
           })
-        : hasKnownCycles
+        : hasKnownCycles || cycleDiscoveryUnavailable
           ? []
           : interpretationPackets;
       if (scopedPackets.length > 0) {
@@ -1676,7 +1696,7 @@ export class PaperWorkspaceProjectionService {
         ? claimCandidates.filter((claim) =>
             claim.result_interpretation_packet_refs.some((ref) => scopedPacketIds.has(ref.ref_id)),
           )
-        : hasKnownCycles
+        : hasKnownCycles || cycleDiscoveryUnavailable
           ? []
           : claimCandidates;
 
@@ -1692,7 +1712,7 @@ export class PaperWorkspaceProjectionService {
               ),
             ),
           )
-        : hasKnownCycles
+        : hasKnownCycles || cycleDiscoveryUnavailable
           ? []
           : dossiers;
 
@@ -1996,6 +2016,11 @@ export class PaperWorkspaceProjectionService {
           hasUnresolvedReadyDossier = true;
           continue;
         }
+        // Require a verified frozen packet/closure link to the selected cycle before granting
+        // positive readiness or coverage (a loose validation_cycle_refs entry alone cannot qualify).
+        if (selectedCycleId && !coveredClosureByCycle.has(selectedCycleId)) {
+          continue;
+        }
         if (dossierRiskyTargets.length > 0) {
           const confirmId = dossier.readiness?.human_confirmation_ref?.ref_id ?? null;
           const confirmRecord = confirmId ? confirmationsById.get(confirmId) ?? null : null;
@@ -2140,7 +2165,7 @@ export class PaperWorkspaceProjectionService {
 
         if (!runtimeEvidenceUnavailable && runtimeArtifactSummaries && runtimeAdmissionSummaries) {
           let currentOpenCycleWatermarkHash: string | null = null;
-          let openCycleProposalWatermarkLookupFailed = false;
+          const failedWatermarkLookupArtifactIds = new Set<string>();
           let scientificInvocationWatermarksByArtifactId: Map<string, string> | undefined;
           if (selectedCycleId && !selectedClosure) {
             const openCycleRaCandidates = runtimeArtifactSummaries.filter(
@@ -2185,13 +2210,21 @@ export class PaperWorkspaceProjectionService {
                     resolvedWatermarks.set(artifactId, watermark);
                   }
                 } catch {
-                  openCycleProposalWatermarkLookupFailed = true;
+                  for (const id of missingPayloadWatermarkIds) {
+                    failedWatermarkLookupArtifactIds.add(id);
+                  }
                 }
               }
-              const stillMissingWatermark = openCycleRaCandidates.some(
-                (candidate) => !resolvedWatermarks.has(candidate.runtime_artifact_id),
+              const receiptLookupCandidateIds = new Set(
+                openCycleRaCandidates
+                  .filter(
+                    (candidate) =>
+                      !resolvedWatermarks.has(candidate.runtime_artifact_id)
+                      && !failedWatermarkLookupArtifactIds.has(candidate.runtime_artifact_id),
+                  )
+                  .map((candidate) => candidate.runtime_artifact_id),
               );
-              if (stillMissingWatermark && this.deps.piScientificInvocationRepo) {
+              if (receiptLookupCandidateIds.size > 0 && this.deps.piScientificInvocationRepo) {
                 try {
                   if (this.deps.piScientificInvocationRepo.listCycleArtifactWatermarks) {
                     const watermarks = await this.deps.piScientificInvocationRepo.listCycleArtifactWatermarks(
@@ -2199,7 +2232,12 @@ export class PaperWorkspaceProjectionService {
                       selectedCycleId,
                     );
                     for (const item of watermarks) {
-                      resolvedWatermarks.set(item.final_artifact_id, item.watermark_hash);
+                      if (
+                        receiptLookupCandidateIds.has(item.final_artifact_id)
+                        && !resolvedWatermarks.has(item.final_artifact_id)
+                      ) {
+                        resolvedWatermarks.set(item.final_artifact_id, item.watermark_hash);
+                      }
                     }
                   } else if (this.deps.piScientificInvocationRepo.listByCycle) {
                     const receipts = await this.deps.piScientificInvocationRepo.listByCycle(
@@ -2208,13 +2246,19 @@ export class PaperWorkspaceProjectionService {
                     );
                     for (const receipt of receipts) {
                       const finalArtifactId = receipt.result?.final_runtime_artifact?.runtime_artifact_id;
-                      if (finalArtifactId) {
+                      if (
+                        finalArtifactId
+                        && receiptLookupCandidateIds.has(finalArtifactId)
+                        && !resolvedWatermarks.has(finalArtifactId)
+                      ) {
                         resolvedWatermarks.set(finalArtifactId, receipt.watermark_hash);
                       }
                     }
                   }
                 } catch {
-                  openCycleProposalWatermarkLookupFailed = true;
+                  for (const id of receiptLookupCandidateIds) {
+                    failedWatermarkLookupArtifactIds.add(id);
+                  }
                 }
               }
               if (resolvedWatermarks.size > 0) {
@@ -2222,8 +2266,10 @@ export class PaperWorkspaceProjectionService {
               }
               const hasScientificProposalCandidate =
                 resolvedWatermarks.size > 0
-                || openCycleRaCandidates.some((candidate) =>
-                  /\.scientific\.(sha256:[a-f0-9]{64})$/u.test(candidate.input_snapshot_ref.ref_id),
+                || openCycleRaCandidates.some(
+                  (candidate) =>
+                    !failedWatermarkLookupArtifactIds.has(candidate.runtime_artifact_id)
+                    && /\.scientific\.(sha256:[a-f0-9]{64})$/u.test(candidate.input_snapshot_ref.ref_id),
                 );
               if (hasScientificProposalCandidate && this.deps.piCycleReadinessService) {
                 const readiness = await this.deps.piCycleReadinessService
@@ -2309,7 +2355,8 @@ export class PaperWorkspaceProjectionService {
             selectedClosure,
             selectedCycleIsRisky,
             currentOpenCycleWatermarkHash,
-            openCycleProposalWatermarkLookupFailed,
+            cycleDiscoveryUnavailable,
+            failedWatermarkLookupArtifactIds,
             scientificInvocationWatermarksByArtifactId,
             scopedPackets,
             scopedClaims,

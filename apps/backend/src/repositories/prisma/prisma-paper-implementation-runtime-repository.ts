@@ -288,7 +288,11 @@ implements PaperImplementationRuntimeRepository {
       Prisma.sql`
         SELECT
           id,
-          envelope->'artifact_payload'->'scientific_closure_proposal'->>'closure_watermark_hash' AS watermark_hash
+          CASE
+            WHEN jsonb_typeof(envelope->'artifact_payload'->'scientific_closure_proposal'->'closure_watermark_hash') = 'string'
+              THEN envelope->'artifact_payload'->'scientific_closure_proposal'->>'closure_watermark_hash'
+            ELSE NULL
+          END AS watermark_hash
         FROM "PaperImplementationRuntimeArtifact"
         WHERE "implementationProjectId" = ${implementationProjectId}
           AND id IN (${Prisma.join([...runtimeArtifactIds])})

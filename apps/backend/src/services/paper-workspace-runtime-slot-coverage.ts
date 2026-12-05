@@ -36,8 +36,10 @@ export interface BuildRuntimeSlotCoverageInput {
   selectedCycleIsRisky: boolean;
   /** Current readiness watermark hash for an open (unclosed) selected cycle, if available. */
   currentOpenCycleWatermarkHash: string | null;
-  /** True when a DB lookup needed to resolve open-cycle scientific proposal watermarks failed. */
-  openCycleProposalWatermarkLookupFailed?: boolean;
+  /** True when cycle discovery failed, so cycle-dependent slot coverage must be withheld. */
+  cycleDiscoveryUnavailable?: boolean;
+  /** Artifact IDs whose open-cycle proposal/invocation watermark lookup failed (fail closed). */
+  failedWatermarkLookupArtifactIds?: ReadonlySet<string>;
   /** Optional map of final runtime_artifact_id -> proposal/invocation watermark_hash for open-cycle scientific proposals. */
   scientificInvocationWatermarksByArtifactId?: ReadonlyMap<string, string>;
   scopedPackets: readonly ResultInterpretationPacket[];
@@ -144,6 +146,7 @@ function artifactMatchesActiveScope(
   artifact: PaperImplementationRuntimeArtifactCoverageSummary,
   scope: {
     selectedCycleId: string | null;
+    cycleDiscoveryUnavailable: boolean;
     otherCycleIds: ReadonlySet<string>;
     selectedClosure: PaperImplementationStoredValidationCycleClosureV2 | null;
     scopedPacketIds: ReadonlySet<string>;
@@ -157,9 +160,9 @@ function artifactMatchesActiveScope(
   const refId = artifact.target_ref.ref_id;
 
   if (!scope.selectedCycleId) {
-    // Distinguish "no cycles exist yet" from "all known cycles were excluded (aborted/superseded)".
+    // Distinguish "no cycles exist yet" from "all known cycles excluded" or "cycle discovery failed".
     // Keep route-targeted planning (e.g. technical_route_candidate) visible unless linked to an excluded cycle.
-    if (scope.otherCycleIds.size > 0) {
+    if (scope.otherCycleIds.size > 0 || scope.cycleDiscoveryUnavailable) {
       const linkedToExcludedCycle = artifact.source_refs.some(
         (sourceRef) =>
           normalizedPaperImplementationRefType(sourceRef.ref_type) === 'validationcycle'
@@ -401,6 +404,7 @@ export function buildPaperWorkspaceRuntimeSlotCoverage(
   );
   const scope = {
     selectedCycleId: input.selectedCycleId,
+    cycleDiscoveryUnavailable: Boolean(input.cycleDiscoveryUnavailable),
     otherCycleIds: new Set(input.allKnownCycleIds.filter((id) => id !== input.selectedCycleId)),
     selectedClosure: input.selectedClosure,
     scopedPacketIds: new Set(input.scopedPackets.map((packet) => packet.result_interpretation_packet_id)),
@@ -454,6 +458,10 @@ export function buildPaperWorkspaceRuntimeSlotCoverage(
               continue;
             }
           } else if (!input.selectedClosure) {
+            if (input.failedWatermarkLookupArtifactIds?.has(artifact.runtime_artifact_id)) {
+              unverifiedOpenCycleProposalDetected = true;
+              continue;
+            }
             const proposalWatermark = extractScientificProposalWatermark(
               artifact,
               input.scientificInvocationWatermarksByArtifactId,
@@ -467,9 +475,6 @@ export function buildPaperWorkspaceRuntimeSlotCoverage(
                 staleOpenCycleProposalDetected = true;
                 continue;
               }
-            } else if (input.openCycleProposalWatermarkLookupFailed) {
-              unverifiedOpenCycleProposalDetected = true;
-              continue;
             }
           }
         }

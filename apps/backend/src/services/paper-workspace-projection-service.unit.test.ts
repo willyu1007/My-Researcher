@@ -1962,7 +1962,18 @@ test('T-159 Astra pass-3 residuals: failed watermark lookup withholds passed, le
   }).projectWorkspace(makeWorkspace());
   assert.equal(findLeaf(uncoveredNegProj, 'pi_dossier_ready_gate').status, 'blocked');
 
-  // (R6) listResultAnalysisProposalWatermarks is NOT called on closed cycles, and IS called lazily on open-cycle RA candidates
+  // (R6) listResultAnalysisProposalWatermarks is NOT called on closed cycles (even with a matching artifact),
+  //      and IS called lazily on open-cycle RA candidates without receipt fallback overwriting payload hashes
+  const closedCycleRa = makeRuntimeArtifact({
+    id: 'art_ra_closed_a',
+    slotId: PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'validation_cycle',
+    targetRefId: 'vc_a',
+    sourceHash: 'sha256:src_a',
+    finalHash: 'sha256:ra_a',
+  });
   const closedCalls: string[] = [];
   await makeService({
     cycles: [{ validation_cycle_id: 'vc_a', created_at: NOW_A, lifecycle_status: 'completed' }],
@@ -1972,9 +1983,9 @@ test('T-159 Astra pass-3 residuals: failed watermark lookup withholds passed, le
     claimTracePackets: [],
     confirmations: [],
     dossiers: [],
-    runtimeArtifacts: [receiptOnlyRa],
-    runtimeAdmissions: [makeRuntimeAdmission({ id: 'adm_closed', artifact: receiptOnlyRa })],
-    proposalWatermarksByArtifactId: { art_ra_receipt_err: staleW },
+    runtimeArtifacts: [closedCycleRa],
+    runtimeAdmissions: [makeRuntimeAdmission({ id: 'adm_closed', artifact: closedCycleRa })],
+    proposalWatermarksByArtifactId: { art_ra_closed_a: staleW },
     onRuntimeRepoCall: (m) => closedCalls.push(m),
   }).projectWorkspace(makeWorkspace());
   assert.ok(!closedCalls.includes('listResultAnalysisProposalWatermarks'));
@@ -2000,4 +2011,98 @@ test('T-159 Astra pass-3 residuals: failed watermark lookup withholds passed, le
   )!;
   assert.equal(projectedRaSlot.status, 'blocked_or_rejected');
   assert.ok(projectedRaSlot.issue_codes.includes('RESULT_PROPOSAL_WATERMARK_STALE'));
+
+  // Payload lookup failure fails closed even if input_snapshot_ref ends with .scientific.<liveW>
+  const snapMatchingRa = makeRuntimeArtifact({
+    id: 'art_ra_snap_live',
+    slotId: PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'validation_cycle',
+    targetRefId: 'vc_open',
+    sourceHash: 'sha256:src_open',
+    finalHash: 'sha256:ra_open',
+    inputSnapshotRefId: `vc_open.scientific.${liveW}`,
+  });
+  const payloadErrProj = await makeService({
+    cycles: [{ validation_cycle_id: 'vc_open', created_at: NOW_B, lifecycle_status: 'running' }],
+    closures: {},
+    packets: [],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [],
+    openCycleReadinessWatermark: { vc_open: liveW },
+    proposalWatermarksByArtifactId: new Error('proposal query timeout'),
+    runtimeArtifacts: [snapMatchingRa],
+    runtimeAdmissions: [makeRuntimeAdmission({ id: 'adm_snap_err', artifact: snapMatchingRa })],
+  }).projectWorkspace(makeWorkspace());
+  assert.equal(
+    payloadErrProj.runtime_slot_coverage!.slots.find((s) => s.slot_id === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID)!.status,
+    'blocked_or_rejected',
+  );
+
+  // Receipt fallback for a second candidate must NOT overwrite a stale payload watermark on the first candidate
+  const secondRa = makeRuntimeArtifact({
+    id: 'art_ra_second',
+    slotId: PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'validation_cycle',
+    targetRefId: 'vc_open',
+    sourceHash: 'sha256:src_open2',
+    finalHash: 'sha256:ra_open2',
+    createdAt: '2026-12-05T00:00:01.000Z',
+  });
+  const noOverwriteProj = await makeService({
+    cycles: [{ validation_cycle_id: 'vc_open', created_at: NOW_B, lifecycle_status: 'running' }],
+    closures: {},
+    packets: [],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [],
+    openCycleReadinessWatermark: { vc_open: liveW },
+    proposalWatermarksByArtifactId: { art_ra_receipt_err: staleW },
+    scientificInvocationWatermarks: { vc_open: [{ artifactId: 'art_ra_receipt_err', watermarkHash: liveW }] },
+    useScalarInvocationWatermarks: true,
+    runtimeArtifacts: [receiptOnlyRa, secondRa],
+    runtimeAdmissions: [
+      makeRuntimeAdmission({ id: 'adm_first', artifact: receiptOnlyRa }),
+      makeRuntimeAdmission({ id: 'adm_second', artifact: secondRa, status: 'rejected' }),
+    ],
+  }).projectWorkspace(makeWorkspace());
+  assert.equal(
+    noOverwriteProj.runtime_slot_coverage!.slots.find((s) => s.slot_id === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID)!.status,
+    'blocked_or_rejected',
+  );
+
+  // A dossier whose only link to vc_a is a loose validation_cycle_refs entry (while frozen packet/closure belong to vc_b)
+  // must NOT grant positive readiness on vc_a
+  const closurePosB = makeClosure({ cycleId: 'vc_b', closureId: 'cl_b', snapshotHash: 'sha256:cl_b', disposition: 'positive' });
+  const looseCycleDossier = makeDossier({
+    dossierId: 'dossier_loose_b',
+    cycleId: 'vc_b',
+    closureId: 'cl_b',
+    closureHash: 'sha256:cl_b',
+    packetId: 'pkt_b',
+    packetHash: 'sha256:pkt_b',
+    gateResultId: 'gate_a',
+    traceManifestId: 'tm_a',
+  });
+  looseCycleDossier.source.validation_cycle_refs.push({ ref_type: 'validation_cycle', ref_id: 'vc_a' });
+  const looseCycleProj = await makeService({
+    cycles: [
+      { validation_cycle_id: 'vc_b', created_at: NOW_A, lifecycle_status: 'completed' },
+      { validation_cycle_id: 'vc_a', created_at: NOW_B, lifecycle_status: 'completed' },
+    ],
+    closures: { vc_a: closureA, vc_b: closurePosB },
+    packets: [makePacket({ packetId: 'pkt_b', cycleId: 'vc_b', closureId: 'cl_b', closureHash: 'sha256:cl_b', packetHash: 'sha256:pkt_b', gateStatus: 'passed' })],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [looseCycleDossier],
+    gateResults: { gate_a: gatePass },
+  }).projectWorkspace(makeWorkspace());
+  assert.notEqual(findLeaf(looseCycleProj, 'pi_dossier_ready_gate').status, 'done');
 });
