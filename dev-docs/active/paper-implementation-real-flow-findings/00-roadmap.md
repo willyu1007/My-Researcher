@@ -103,6 +103,7 @@
 - Recovery: Strictly additive nullable DB columns and backward-compatible API fields; historical closed cycles, dossiers, and writing deliveries (`P507`, `P513`) remain immutable and readable; each slice (2A/2B/2C) is independently verified and revertible.
 
 ### Phase 3 — Unified durable research audit checkpoints (`AuditCheckpointRecord` for CP-1, optional CP-2, and CP-4 Writing) (`PI-GAP-04`, `PI-GAP-06`, `PI-GAP-10`)
+- Status: **Closed & verified** on 2026-12-06 (`1d1d7355`, `ae483f3a`, `940ea6e5`, `4390e9bb`, `3b018ba4`, `e9ff289f`, `11fd9344`); `V-pirf-p3-prisma-drift`, `V-pirf-p3-deploy-local`, `V-pirf-audit-checkpoints`, and `V-pirf-p3-closeout` passed with **600/600** backend tests green, real PostgreSQL concurrency/FK/CP-1 fence checks green, live read-only `P513` compatibility verified, and `gpt-6.2-astra` (`xhigh`) converged to **0 P1 findings** across 4 review passes.
 - Outcome:
   1. **Unified immutable discriminated `AuditCheckpointRecord` (`PI-GAP-04`, `PI-GAP-06`, `PI-GAP-10`)**: Persist one append-only Prisma model `PaperImplementationAuditCheckpointRecord` (`checkpoint_kind: 'data_vocab' | 'theory_proof' | 'manuscript_cold_read'`) anchored by composite database FKs to `PaperImplementationProject`, `PaperImplementationValidationCycle` (optional), `PaperImplementationExperimentPreparationReceipt` (required for CP-1, verifying exact `preview_hash`, `source_hash`, optional `resolved_materials_hash`, AND server-derived template input checksums from `preparationTemplateBindings(receipt.preview.intent)` so corpus/vocab audits cannot be misbound across preparations), `PaperImplementationWritingEntryPacket` (required for CP-4, verifying `packet_status === 'current'` and `readScientificWritingDelivery(packet).content_hash`), and `PaperImplementationHumanConfirmationRecord` (`confirmation_scope: 'audit_checkpoint_signoff'`, unique 1-to-1 composite FK).
   2. **Strict-human atomic sign-off reusing `HumanConfirmationRecord` & substantive verdict rules**: Recording an audit checkpoint (`POST /paper-implementation/projects/:implementation_project_id/audit-checkpoints`) captures immutable structured per-check evidence (`checks[]`, requiring at least one substantive `passed`/`failed` check and enforcing template-required non-`not_applicable` checks for CP-1 so blockers cannot be cleared by omission or `not_applicable`), SHA-256 subject artifact digests (`subject_artifacts[]` + `primary_subject_digest`), server-computed `machine_verdict` (`passed` / `passed_with_warnings` / `blocked`), and canonical `record_content_hash` (`sha256:...`), supporting exact replay by `(implementation_project_id, business_idempotency_key)`. Signing off (`POST .../audit-checkpoints/:audit_checkpoint_id/sign-off`) runs one atomic transaction consuming an active strict-human `audit_checkpoint_signoff` `HumanConfirmationRecord` bound to `{ ref_type: 'audit_checkpoint', ref_id: audit_checkpoint_id }` and `source_hash: record_content_hash` (sign-off policy on `blocked` checkpoints governed by the `proposed` decision above; Option A recommended: reject with `409 AUDIT_CHECKPOINT_BLOCKED`).
@@ -132,12 +133,12 @@
 
 ## Kickoff gate
 
-- Status: ready
-- Authorized boundary: through Phase 3
-- [x] Decisions: User approved the Phase 3 planning checkpoint on 2026-12-05, confirming all three `gpt-6.2-astra`-aligned Option A recommendations (shared-boundary fail-closed CP-1 guard on recorded blocked/unsigned audits + opt-in `require_cp1_data_vocab_audit`; latest-digest anchored same-digest per-check CP-4 aggregation on `packet_status === 'current'` deliveries + exposed `bound_manuscript_digest`; rejecting sign-off on `blocked` checkpoints with `409 AUDIT_CHECKPOINT_BLOCKED`) and authorizing implementation `through Phase 3`.
-- [x] Design: Phase 3 concrete schema, preparation input checksum binding, atomic sign-off, shared execution-admission fence, and `packet_status === 'current'` Writing leaf state machine verified against codebase and aligned via `gpt-6.2-astra` (`xhigh`) review (all 8 findings — 3 P1, 5 P2 — reconciled).
-- [x] Route: Phases 1–2 closed; Phase 3 concrete in three slices (3A/3B/3C); Phase 4 remains provisional.
-- [x] Verification: Named Phase 3 verification items (`V-pirf-p3-prisma-drift`, `V-pirf-p3-deploy-local`, `V-pirf-audit-checkpoints`, `V-pirf-p3-closeout`) are scheduled in `verification.md`.
+- Status: pending
+- Authorized boundary: through Phase 3 (closed on 2026-12-06; Phase 4 requires planning + `gpt-6.2-astra` alignment + explicit user authorization)
+- [x] Decisions: Phase 1–3 decisions resolved and delivered (`through Phase 3` closed at `11fd9344`).
+- [ ] Design: Phase 4 (`PIRF-08` / `V-pirf-regression` isolated end-to-end replay, full regression verification, and final task convergence) plan pending kickoff + `gpt-6.2-astra` alignment.
+- [x] Route: Phases 1–3 closed; Phase 4 remains provisional pending Phase 4 kickoff.
+- [x] Verification: All Phase 1–3 verification items passed and recorded in `verification.md`; only `V-pirf-regression` remains open for Phase 4.
 
 ## Risks and recovery
 
