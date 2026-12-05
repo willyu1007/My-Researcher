@@ -61,6 +61,26 @@ export class PrismaScientificInterpretationInvocationRepository implements Scien
       where: { implementationProjectId: projectId, validationCycleId: cycleId }, orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }],
     })).map(map);
   }
+  async listCycleArtifactWatermarks(projectId: string, cycleId: string) {
+    const rows = await this.prisma.paperImplementationScientificInterpretationInvocationReceipt.findMany({
+      where: {
+        implementationProjectId: projectId,
+        validationCycleId: cycleId,
+        finalArtifactId: { not: null },
+      },
+      orderBy: [{ acceptedAt: 'asc' }, { id: 'asc' }],
+      select: {
+        finalArtifactId: true,
+        watermarkHash: true,
+      },
+    });
+    return rows
+      .filter((row): row is { finalArtifactId: string; watermarkHash: string } => typeof row.finalArtifactId === 'string')
+      .map((row) => ({
+        final_artifact_id: row.finalArtifactId,
+        watermark_hash: row.watermarkHash,
+      }));
+  }
   async listPreparationIds(projectId: string, cycleId: string) {
     if (!await this.hasPreparationBinding(projectId, cycleId)) return [];
     const rows = await this.prisma.paperImplementationExperimentPreparationReceipt.findMany({ where: {

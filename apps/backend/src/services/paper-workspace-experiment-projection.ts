@@ -395,7 +395,7 @@ export async function buildExperimentAndWritingProjection(
           cycles.map((cycle) => ({
             validation_cycle_id: cycle.validation_cycle_id,
             created_at: cycle.created_at,
-            status: 'status' in cycle && typeof cycle.status === 'string' ? cycle.status : null,
+            status: cycle.lifecycle_status ?? null,
           })),
         );
   const activeCycle = resolvedCycleId

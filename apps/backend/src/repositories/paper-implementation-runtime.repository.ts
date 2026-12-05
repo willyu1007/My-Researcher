@@ -30,6 +30,8 @@ export interface PaperImplementationRuntimeArtifactCoverageSummary {
   }>;
   source_hash_bundle_hash: string;
   final_artifact_hash: string | null;
+  /** Authoritative closure_watermark_hash from artifact_payload.scientific_closure_proposal when present. */
+  scientific_closure_proposal_watermark_hash: string | null;
   execution_mode: PaperImplementationAgentExecutionMode;
   run_mode: PaperImplementationAgentRunMode;
   model_profile_id: string;
@@ -38,6 +40,18 @@ export interface PaperImplementationRuntimeArtifactCoverageSummary {
   runtime_status: PaperImplementationRuntimeStatus;
   blocker_codes: string[];
   created_at: string;
+}
+
+export function extractScientificClosureProposalWatermarkHash(payload: unknown): string | null {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    return null;
+  }
+  const proposal = (payload as Record<string, unknown>).scientific_closure_proposal;
+  if (!proposal || typeof proposal !== 'object' || Array.isArray(proposal)) {
+    return null;
+  }
+  const watermark = (proposal as Record<string, unknown>).closure_watermark_hash;
+  return typeof watermark === 'string' && watermark.trim().length > 0 ? watermark : null;
 }
 
 export interface PaperImplementationRuntimeAdmissionCoverageSummary {

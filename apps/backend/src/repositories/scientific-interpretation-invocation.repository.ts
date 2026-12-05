@@ -36,10 +36,17 @@ export interface ScientificInterpretationInvocationSubject {
   new_execution?: { previous_receipt_id: string; business_idempotency_key: string };
 }
 
+export interface ScientificInterpretationInvocationArtifactWatermark {
+  final_artifact_id: string;
+  watermark_hash: string;
+}
+
 /** Durable command effects, never a scientific evidence writer or workflow authority. */
 export interface ScientificInterpretationInvocationRepository {
   find(subject: ScientificInterpretationInvocationSubject): Promise<ScientificInterpretationInvocationReceipt | null>;
   listByCycle(projectId: string, cycleId: string): Promise<ScientificInterpretationInvocationReceipt[]>;
+  /** Lightweight scalar projection for read-only coverage watermark checks (skips full JSON/hash hydration). */
+  listCycleArtifactWatermarks?(projectId: string, cycleId: string): Promise<ScientificInterpretationInvocationArtifactWatermark[]>;
   listPreparationIds(projectId: string, cycleId: string): Promise<string[]>;
   accept(subject: ScientificInterpretationInvocationSubject, preparationIds: string[], input: RunPaperImplementationResultAnalysisRuntimeRequest, inputHash: string): Promise<ScientificInterpretationInvocationReceipt>;
   claim(id: string, owner: string): Promise<ScientificInterpretationInvocationReceipt>;

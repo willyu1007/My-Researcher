@@ -1893,6 +1893,36 @@ test('T-159 review P1 #1: fresh WritingEntryPacket export fails closed when any 
     (error) => error instanceof AppError
       && error.details?.reason_code === 'RISKY_RESULT_SOURCE_UNRESOLVED',
   );
+
+  // (d) Unpinned (null / blank) packet version_id fails closed
+  const unpinnedPacketDossier = structuredClone(readyDossier);
+  unpinnedPacketDossier.dossier_id = 'implementation_dossier_unpinned_packet';
+  unpinnedPacketDossier.source.result_interpretation_packet_refs[0] = ref(
+    'result_interpretation_packet',
+    'result_interpretation_packet_001',
+    null,
+  );
+  await resultClaimRepository.createImplementationDossier(unpinnedPacketDossier);
+  await assert.rejects(
+    service.createWritingEntryPacket(PROJECT_ID, unpinnedPacketDossier.dossier_id, {}),
+    (error) => error instanceof AppError
+      && error.details?.reason_code === 'RISKY_RESULT_SOURCE_UNRESOLVED',
+  );
+
+  // (e) Covered cycle with mismatched frozen closure_snapshot_hash fails closed
+  const mismatchedClosureDossier = structuredClone(readyDossier);
+  mismatchedClosureDossier.dossier_id = 'implementation_dossier_mismatched_closure';
+  mismatchedClosureDossier.source.closed_validation_cycle_snapshot_refs = [{
+    validation_cycle_id: VALIDATION_CYCLE_ID,
+    closure_id: CLOSURE_ID,
+    closure_snapshot_hash: 'sha256:tampered-closure-snapshot-hash',
+  }];
+  await resultClaimRepository.createImplementationDossier(mismatchedClosureDossier);
+  await assert.rejects(
+    service.createWritingEntryPacket(PROJECT_ID, mismatchedClosureDossier.dossier_id, {}),
+    (error) => error instanceof AppError
+      && error.details?.reason_code === 'RISKY_RESULT_SOURCE_UNRESOLVED',
+  );
 });
 
 test('T-159 review P1 #2: ready dossier admission fails closed on an uncovered negative or inconclusive closed_validation_cycle_snapshot_refs entry', async () => {

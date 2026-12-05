@@ -33,6 +33,9 @@ import { PAPER_IMPLEMENTATION_SLOT_MANIFEST_BINDINGS } from './paper-implementat
 import type { PaperWorkspaceRepository } from '../repositories/paper-workspace-repository.js';
 import type { PaperImplementationStoredValidationCycleClosureV2 } from '../repositories/paper-implementation-validation-cycle-closure-v2.repository.js';
 import {
+  buildExperimentAndWritingProjection,
+} from './paper-workspace-experiment-projection.js';
+import {
   PaperWorkspaceProjectionService,
   type PaperWorkspaceProjectionDeps,
 } from './paper-workspace-projection-service.js';
@@ -209,7 +212,7 @@ function makeDossier(input: {
         {
           ref_type: 'result_interpretation_packet',
           ref_id: input.packetId,
-          ...(input.packetHash ? { version_id: input.packetHash } : {}),
+          version_id: input.packetHash === undefined ? `sha256:${input.packetId}` : input.packetHash,
         },
         ...(input.extraPacketRefs ?? []),
       ],
@@ -248,7 +251,8 @@ function makeDossier(input: {
 }
 
 function makeService(input: {
-  cycles: Array<{ validation_cycle_id: string; created_at: string; status?: string }>;
+  cycles: Array<{ validation_cycle_id: string; created_at: string; lifecycle_status?: string }>;
+  v2OnlyCycles?: Array<{ validation_cycle_id: string; created_at: string; lifecycle_status: string }>;
   closures: Record<string, PaperImplementationStoredValidationCycleClosureV2>;
   packets: ResultInterpretationPacket[];
   claims: ClaimCandidate[];
@@ -261,7 +265,11 @@ function makeService(input: {
   withBasePiLeavesDone?: boolean;
   runtimeArtifacts?: PaperImplementationRuntimeArtifactEnvelope[];
   runtimeAdmissions?: PaperImplementationRuntimeAdmissionRecord[];
-  motiveDecisions?: Record<string, { motive_evolution_decision_id: string }>;
+  motiveDecisions?: Record<string, {
+    motive_evolution_decision_id: string;
+    confirmation_ref?: { ref_type: string; ref_id: string; title_card_id?: string | null } | null;
+    source_motive_refs?: Array<{ ref_type: string; ref_id: string }>;
+  }>;
   preparations?: Array<{
     preparation_id: string;
     validation_cycle_id: string;
@@ -271,8 +279,10 @@ function makeService(input: {
     updated_at?: string;
     created_at?: string;
   }>;
-  openCycleReadinessWatermark?: Record<string, string>;
+  openCycleReadinessWatermark?: Record<string, string | Error>;
   scientificInvocationWatermarks?: Record<string, Array<{ artifactId: string; watermarkHash: string }>>;
+  onInvocationRepoCall?: (method: string) => void;
+  useScalarInvocationWatermarks?: boolean;
   runtimeRepoError?: Error;
   onRuntimeRepoCall?: (method: string) => void;
   useCoverageSummaryMethods?: boolean;
@@ -334,7 +344,7 @@ function makeService(input: {
     } as unknown as PaperWorkspaceProjectionDeps['efAuthRepo'],
     piExperimentLineageV2Repo: {
       async listProjectValidationCycles() {
-        return { implementation_project_id: IMPL_ID, cycles: input.cycles };
+        return { implementation_project_id: IMPL_ID, cycles: input.v2OnlyCycles ?? input.cycles };
       },
       ...(input.preparations
         ? {
@@ -443,6 +453,9 @@ function makeService(input: {
                 })),
                 source_hash_bundle_hash: artifact.source_hash_bundle_hash,
                 final_artifact_hash: artifact.final_artifact_hash,
+                scientific_closure_proposal_watermark_hash:
+                  (artifact.artifact_payload?.scientific_closure_proposal as { closure_watermark_hash?: string } | undefined)
+                    ?.closure_watermark_hash ?? null,
                 execution_mode: artifact.execution_mode,
                 run_mode: artifact.run_mode,
                 model_profile_id: artifact.model_profile_id,
@@ -521,17 +534,30 @@ function makeService(input: {
       ? {
           piCycleReadinessService: {
             async evaluate(cycleId: string) {
-              const hash = input.openCycleReadinessWatermark?.[cycleId];
-              if (!hash) return null;
-              return { watermark: { closure_input_hash: hash } };
+              const entry = input.openCycleReadinessWatermark?.[cycleId];
+              if (entry instanceof Error) throw entry;
+              if (!entry) return null;
+              return { watermark: { closure_input_hash: entry } };
             },
           } as unknown as PaperWorkspaceProjectionDeps['piCycleReadinessService'],
         }
       : {}),
-    ...(input.scientificInvocationWatermarks
+    ...(input.scientificInvocationWatermarks || input.onInvocationRepoCall
       ? {
           piScientificInvocationRepo: {
+            ...(input.useScalarInvocationWatermarks
+              ? {
+                  async listCycleArtifactWatermarks(_implId: string, cycleId: string) {
+                    input.onInvocationRepoCall?.('listCycleArtifactWatermarks');
+                    return (input.scientificInvocationWatermarks?.[cycleId] ?? []).map((entry) => ({
+                      final_artifact_id: entry.artifactId,
+                      watermark_hash: entry.watermarkHash,
+                    }));
+                  },
+                }
+              : {}),
             async listByCycle(_implId: string, cycleId: string) {
+              input.onInvocationRepoCall?.('listByCycle');
               return (input.scientificInvocationWatermarks?.[cycleId] ?? []).map((entry, idx) => ({
                 receipt_id: `inv_${idx}`,
                 watermark_hash: entry.watermarkHash,
@@ -781,6 +807,7 @@ function makeRuntimeArtifact(input: {
   createdAt?: string;
   sourceRefs?: Array<{ ref_type: string; ref_id: string }>;
   inputSnapshotRefId?: string;
+  scientificProposalWatermarkHash?: string | null;
 }): PaperImplementationRuntimeArtifactEnvelope {
   return {
     runtime_artifact_id: input.id,
@@ -793,6 +820,13 @@ function makeRuntimeArtifact(input: {
     source_refs: input.sourceRefs ?? [],
     source_hash_bundle_hash: input.sourceHash,
     final_artifact_hash: input.finalHash,
+    artifact_payload: input.scientificProposalWatermarkHash
+      ? {
+          scientific_closure_proposal: {
+            closure_watermark_hash: input.scientificProposalWatermarkHash,
+          },
+        }
+      : {},
     execution_mode: input.executionMode ?? 'provider_llm',
     run_mode: input.runMode ?? 'product',
     model_profile_id: 'profile_1',
@@ -1113,10 +1147,10 @@ test('T-159 review P2 #3/#4/#5/#6: multi-cycle risky dossier blocks ready gate, 
   // legacy passed_with_risk packet on vc_b lacks v2 closure binding, and dossier_ab combines clean B + unreviewed negative A.
   const multiCycleService = makeService({
     cycles: [
-      { validation_cycle_id: 'vc_a0_orphaned', created_at: '2026-11-30T00:00:00.000Z', status: 'admitted' },
-      { validation_cycle_id: 'vc_a', created_at: NOW_A, status: 'completed' },
-      { validation_cycle_id: 'vc_b', created_at: NOW_B, status: 'completed' },
-      { validation_cycle_id: 'vc_c_aborted', created_at: '2026-12-06T00:00:00.000Z', status: 'aborted' },
+      { validation_cycle_id: 'vc_a0_orphaned', created_at: '2026-11-30T00:00:00.000Z', lifecycle_status: 'admitted' },
+      { validation_cycle_id: 'vc_a', created_at: NOW_A, lifecycle_status: 'completed' },
+      { validation_cycle_id: 'vc_b', created_at: NOW_B, lifecycle_status: 'completed' },
+      { validation_cycle_id: 'vc_c_aborted', created_at: '2026-12-06T00:00:00.000Z', lifecycle_status: 'aborted' },
     ],
     closures: { vc_a: closureA, vc_b: closureB },
     packets: [
@@ -1196,7 +1230,7 @@ test('T-159 review P2 #3/#4/#5/#6: multi-cycle risky dossier blocks ready gate, 
     created_at: NOW_A,
   };
   const foreignConfirmService = makeService({
-    cycles: [{ validation_cycle_id: 'vc_a', created_at: NOW_A, status: 'completed' }],
+    cycles: [{ validation_cycle_id: 'vc_a', created_at: NOW_A, lifecycle_status: 'completed' }],
     closures: { vc_a: closureA },
     packets: [
       makePacket({ packetId: 'pkt_a', cycleId: 'vc_a', closureId: 'cl_a', closureHash: 'sha256:cl_a', packetHash: 'sha256:pkt_a', gateStatus: 'passed_with_risk' }),
@@ -1295,8 +1329,8 @@ test('T-159 review P2 #7/#8/#9/#10: strict claim/dossier scope (no empty wildcar
 
   const openCycleService = makeService({
     cycles: [
-      { validation_cycle_id: 'vc_a', created_at: NOW_A, status: 'completed' },
-      { validation_cycle_id: 'vc_b', created_at: NOW_B, status: 'running' },
+      { validation_cycle_id: 'vc_a', created_at: NOW_A, lifecycle_status: 'completed' },
+      { validation_cycle_id: 'vc_b', created_at: NOW_B, lifecycle_status: 'running' },
     ],
     closures: {},
     packets: [
@@ -1410,7 +1444,7 @@ test('T-159 review P2 #7/#8/#9/#10: strict claim/dossier scope (no empty wildcar
     consumed_by_ref: undefined,
   };
   const unconsumedClaimService = makeService({
-    cycles: [{ validation_cycle_id: 'vc_b', created_at: NOW_B, status: 'completed' }],
+    cycles: [{ validation_cycle_id: 'vc_b', created_at: NOW_B, lifecycle_status: 'completed' }],
     closures: { vc_b: closureB },
     packets: [
       makePacket({ packetId: 'pkt_b', cycleId: 'vc_b', closureId: 'cl_b', closureHash: 'sha256:cl_b', packetHash: 'sha256:pkt_b', gateStatus: 'passed' }),
@@ -1428,7 +1462,7 @@ test('T-159 review P2 #7/#8/#9/#10: strict claim/dossier scope (no empty wildcar
   assert.equal(unconsumedClaimSlot.disposition_kind, 'none');
 
   const validConfirmService = makeService({
-    cycles: [{ validation_cycle_id: 'vc_b', created_at: NOW_B, status: 'completed' }],
+    cycles: [{ validation_cycle_id: 'vc_b', created_at: NOW_B, lifecycle_status: 'completed' }],
     closures: { vc_b: closureB },
     packets: [
       makePacket({ packetId: 'pkt_b', cycleId: 'vc_b', closureId: 'cl_b', closureHash: 'sha256:cl_b', packetHash: 'sha256:pkt_b', gateStatus: 'passed' }),
@@ -1437,7 +1471,13 @@ test('T-159 review P2 #7/#8/#9/#10: strict claim/dossier scope (no empty wildcar
     claimTracePackets: [makeClaimTracePacket({ tracePacketId: 'ctp_b', claimId: 'claim_b' })],
     confirmations: [validMotiveConfirm, validPrepConfirm, validClaimConfirm],
     dossiers: [],
-    motiveDecisions: { med_1: { motive_evolution_decision_id: 'med_1' } },
+    motiveDecisions: {
+      med_1: {
+        motive_evolution_decision_id: 'med_1',
+        confirmation_ref: { ref_type: 'human_confirmation_record', ref_id: 'conf_motive_valid' },
+        source_motive_refs: [{ ref_type: 'core_motive', ref_id: 'm_1' }],
+      },
+    },
     preparations: [
       { preparation_id: 'prep_b', validation_cycle_id: 'vc_b', confirmation_record_id: 'conf_prep_b', source_kind: 'human_authored' },
     ],
@@ -1497,4 +1537,240 @@ test('T-159 review P2 #12/#13: runtime repo failure degrades explicitly to null 
     'listAdmissionRecordCoverageSummaries',
     'listRuntimeArtifactCoverageSummaries',
   ]);
+});
+
+test('T-159 Astra re-check: unpinned/mismatched/unclosed dossier marks blocked (not waiting_human/done), all-excluded cycles stay empty, v2 lifecycle_status works standalone, payload proposal watermark + failed readiness withhold passed, motive decision requires confirmation back-pointer, and invocation watermark lookup is lazy+scalar', async () => {
+  const closureA = makeClosure({
+    cycleId: 'vc_a',
+    closureId: 'cl_a',
+    snapshotHash: 'sha256:cl_a',
+    disposition: 'positive',
+  });
+  const gatePass = {
+    gate_result_id: 'gate_a',
+    implementation_project_id: IMPL_ID,
+    trace_manifest_id: 'tm_a',
+    gate_status: 'passed' as const,
+    trace_status: 'complete' as const,
+    blocker_codes: [],
+    repair_queue_item_refs: [],
+    created_at: NOW_A,
+  };
+
+  // (1) Unpinned packet version_id on a clean dossier -> blocked (NOT done, NOT waiting_human)
+  const unpinnedProj = await makeService({
+    cycles: [{ validation_cycle_id: 'vc_a', created_at: NOW_A, lifecycle_status: 'completed' }],
+    closures: { vc_a: closureA },
+    packets: [makePacket({ packetId: 'pkt_a', cycleId: 'vc_a', closureId: 'cl_a', closureHash: 'sha256:cl_a', packetHash: 'sha256:pkt_a', gateStatus: 'passed' })],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [makeDossier({ dossierId: 'dossier_unpinned', cycleId: 'vc_a', closureId: 'cl_a', closureHash: 'sha256:cl_a', packetId: 'pkt_a', packetHash: null, gateResultId: 'gate_a', traceManifestId: 'tm_a' })],
+    gateResults: { gate_a: gatePass },
+  }).projectWorkspace(makeWorkspace());
+  assert.equal(findLeaf(unpinnedProj, 'pi_dossier_ready_gate').status, 'blocked');
+
+  // (2) Unavailable closure authority on a clean dossier -> blocked (NOT done)
+  const noClosureProj = await makeService({
+    cycles: [{ validation_cycle_id: 'vc_a', created_at: NOW_A, lifecycle_status: 'completed' }],
+    closures: {},
+    packets: [makePacket({ packetId: 'pkt_a', cycleId: 'vc_a', closureId: 'cl_a', closureHash: 'sha256:cl_a', packetHash: 'sha256:pkt_a', gateStatus: 'passed' })],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [makeDossier({ dossierId: 'dossier_no_closure', cycleId: 'vc_a', closureId: 'cl_a', closureHash: 'sha256:cl_a', packetId: 'pkt_a', packetHash: 'sha256:pkt_a', gateResultId: 'gate_a', traceManifestId: 'tm_a' })],
+    gateResults: { gate_a: gatePass },
+  }).projectWorkspace(makeWorkspace());
+  assert.equal(findLeaf(noClosureProj, 'pi_dossier_ready_gate').status, 'blocked');
+
+  // (3) All known cycles aborted/superseded (via v2 lifecycle_status only) -> no live gate and no passed cycle slot
+  const negClosure = makeClosure({ cycleId: 'vc_aborted', closureId: 'cl_ab', snapshotHash: 'sha256:cl_ab', disposition: 'negative' });
+  const abortedRaArt = makeRuntimeArtifact({
+    id: 'art_ra_aborted',
+    slotId: PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'validation_cycle',
+    targetRefId: 'vc_aborted',
+    sourceHash: 'sha256:src_ab',
+    finalHash: 'sha256:ra_ab',
+  });
+  const allExcludedProj = await makeService({
+    cycles: [],
+    v2OnlyCycles: [{ validation_cycle_id: 'vc_aborted', created_at: NOW_A, lifecycle_status: 'aborted' }],
+    closures: { vc_aborted: negClosure },
+    packets: [makePacket({ packetId: 'pkt_ab', cycleId: 'vc_aborted', closureId: 'cl_ab', closureHash: 'sha256:cl_ab', packetHash: 'sha256:pkt_ab', gateStatus: 'passed_with_risk' })],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [],
+    runtimeArtifacts: [abortedRaArt],
+    runtimeAdmissions: [makeRuntimeAdmission({ id: 'adm_ab', artifact: abortedRaArt })],
+  }).projectWorkspace(makeWorkspace());
+  assert.equal(allExcludedProj.active_gate.gate_kind, 'none');
+  assert.equal(findLeaf(allExcludedProj, 'pi_negative_result_review').status, 'todo');
+  assert.equal(
+    allExcludedProj.runtime_slot_coverage!.slots.find((s) => s.slot_id === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID)!.status,
+    'not_run',
+  );
+
+  // (4) Standalone buildExperimentAndWritingProjection reads v2 lifecycle_status and skips newer aborted cycle
+  const standaloneExp = await buildExperimentAndWritingProjection(
+    {
+      piExperimentLineageV2Repo: {
+        async listProjectValidationCycles() {
+          return {
+            implementation_project_id: IMPL_ID,
+            cycles: [
+              { validation_cycle_id: 'vc_running', created_at: NOW_A, lifecycle_status: 'running' },
+              { validation_cycle_id: 'vc_aborted_newer', created_at: NOW_B, lifecycle_status: 'aborted' },
+            ],
+          } as unknown as Awaited<ReturnType<NonNullable<PaperWorkspaceProjectionDeps['piExperimentLineageV2Repo']>['listProjectValidationCycles']>>;
+        },
+      },
+    },
+    IMPL_ID,
+    [],
+  );
+  assert.equal(standaloneExp.experiment?.active_validation_cycle_id, 'vc_running');
+
+  // (5) Open-cycle P3 scientific proposal using ordinary snapshot name + payload watermark:
+  //     - fails when watermark is stale (without needing invocation receipts)
+  //     - fails with RESULT_PROPOSAL_WATERMARK_UNVERIFIED when readiness throws
+  //     - skips invocation repo completely when no RA candidate exists; prefers scalar listCycleArtifactWatermarks when needed
+  const staleW = `sha256:${'3'.repeat(64)}`;
+  const liveW = `sha256:${'4'.repeat(64)}`;
+  const p3PayloadProposal = makeRuntimeArtifact({
+    id: 'art_ra_p3_payload',
+    slotId: PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'validation_cycle',
+    targetRefId: 'vc_open',
+    sourceHash: 'sha256:src_open',
+    finalHash: 'sha256:ra_open',
+    inputSnapshotRefId: 'ordinary_snapshot_name',
+    scientificProposalWatermarkHash: staleW,
+  });
+  const invCallsWithPayload: string[] = [];
+  const staleP3Proj = await makeService({
+    cycles: [{ validation_cycle_id: 'vc_open', created_at: NOW_B, lifecycle_status: 'running' }],
+    closures: {},
+    packets: [],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [],
+    openCycleReadinessWatermark: { vc_open: liveW },
+    onInvocationRepoCall: (m) => invCallsWithPayload.push(m),
+    useScalarInvocationWatermarks: true,
+    runtimeArtifacts: [p3PayloadProposal],
+    runtimeAdmissions: [makeRuntimeAdmission({ id: 'adm_p3', artifact: p3PayloadProposal })],
+  }).projectWorkspace(makeWorkspace());
+  const staleRaSlot = staleP3Proj.runtime_slot_coverage!.slots.find((s) => s.slot_id === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID)!;
+  assert.equal(staleRaSlot.status, 'blocked_or_rejected');
+  assert.ok(staleRaSlot.issue_codes.includes('RESULT_PROPOSAL_WATERMARK_STALE'));
+  assert.deepEqual(invCallsWithPayload, []); // payload already carried watermark -> zero invocation repo calls
+
+  const failedReadinessProj = await makeService({
+    cycles: [{ validation_cycle_id: 'vc_open', created_at: NOW_B, lifecycle_status: 'running' }],
+    closures: {},
+    packets: [],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [],
+    openCycleReadinessWatermark: { vc_open: new Error('readiness failed') },
+    runtimeArtifacts: [p3PayloadProposal],
+    runtimeAdmissions: [makeRuntimeAdmission({ id: 'adm_p3_err', artifact: p3PayloadProposal })],
+  }).projectWorkspace(makeWorkspace());
+  const unverifiedRaSlot = failedReadinessProj.runtime_slot_coverage!.slots.find((s) => s.slot_id === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID)!;
+  assert.equal(unverifiedRaSlot.status, 'blocked_or_rejected');
+  assert.ok(unverifiedRaSlot.issue_codes.includes('RESULT_PROPOSAL_WATERMARK_UNVERIFIED'));
+
+  // Zero RA artifacts on open cycle -> zero invocation repo calls
+  const invCallsEmpty: string[] = [];
+  await makeService({
+    cycles: [{ validation_cycle_id: 'vc_open', created_at: NOW_B, lifecycle_status: 'running' }],
+    closures: {},
+    packets: [],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [],
+    onInvocationRepoCall: (m) => invCallsEmpty.push(m),
+    useScalarInvocationWatermarks: true,
+  }).projectWorkspace(makeWorkspace());
+  assert.deepEqual(invCallsEmpty, []);
+
+  // Open-cycle RA artifact lacking payload watermark -> calls lightweight listCycleArtifactWatermarks (NOT listByCycle)
+  const legacyNoPayloadRa = makeRuntimeArtifact({
+    id: 'art_ra_receipt_only',
+    slotId: PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+    scope: 'final',
+    status: 'passed',
+    targetRefType: 'validation_cycle',
+    targetRefId: 'vc_open',
+    sourceHash: 'sha256:src_open',
+    finalHash: 'sha256:ra_open',
+    inputSnapshotRefId: 'ordinary_snapshot_name',
+  });
+  const invCallsScalar: string[] = [];
+  const scalarProj = await makeService({
+    cycles: [{ validation_cycle_id: 'vc_open', created_at: NOW_B, lifecycle_status: 'running' }],
+    closures: {},
+    packets: [],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [],
+    dossiers: [],
+    openCycleReadinessWatermark: { vc_open: liveW },
+    scientificInvocationWatermarks: { vc_open: [{ artifactId: 'art_ra_receipt_only', watermarkHash: staleW }] },
+    onInvocationRepoCall: (m) => invCallsScalar.push(m),
+    useScalarInvocationWatermarks: true,
+    runtimeArtifacts: [legacyNoPayloadRa],
+    runtimeAdmissions: [makeRuntimeAdmission({ id: 'adm_scalar', artifact: legacyNoPayloadRa })],
+  }).projectWorkspace(makeWorkspace());
+  assert.deepEqual(invCallsScalar, ['listCycleArtifactWatermarks']);
+  assert.equal(
+    scalarProj.runtime_slot_coverage!.slots.find((s) => s.slot_id === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID)!.status,
+    'blocked_or_rejected',
+  );
+
+  // (6) Burned motive confirmation pointing to an existing decision owned by a DIFFERENT confirmation does NOT mark human_confirmed
+  const burnedMotiveConfirm: HumanConfirmationRecord = {
+    confirmation_record_id: 'conf_motive_burned',
+    implementation_project_id: IMPL_ID,
+    confirmation_scope: 'motive_evolution_decision',
+    target_refs: [{ ref_type: 'core_motive', ref_id: 'm_1' }],
+    reviewed_sources: [],
+    gate_result_refs: [],
+    rationale: 'Burned on duplicate id attempt',
+    confirmed_by_actor_type: 'human',
+    confirmed_by_actor_id: 'human_1',
+    status: 'active',
+    consumed_at: NOW_B,
+    consumed_by_ref: { ref_type: 'motive_evolution_decision', ref_id: 'med_existing' },
+    created_at: NOW_B,
+  };
+  const burnedMotiveProj = await makeService({
+    cycles: [{ validation_cycle_id: 'vc_a', created_at: NOW_A, lifecycle_status: 'completed' }],
+    closures: { vc_a: closureA },
+    packets: [],
+    claims: [],
+    claimTracePackets: [],
+    confirmations: [burnedMotiveConfirm],
+    dossiers: [],
+    motiveDecisions: {
+      med_existing: {
+        motive_evolution_decision_id: 'med_existing',
+        confirmation_ref: { ref_type: 'human_confirmation_record', ref_id: 'conf_motive_other_original' },
+        source_motive_refs: [{ ref_type: 'core_motive', ref_id: 'm_1' }],
+      },
+    },
+  }).projectWorkspace(makeWorkspace());
+  assert.equal(
+    burnedMotiveProj.runtime_slot_coverage!.slots.find((s) => s.slot_id === PAPER_IMPLEMENTATION_MOTIVE_EVOLUTION_SLOT_ID)!.status,
+    'not_run',
+  );
 });

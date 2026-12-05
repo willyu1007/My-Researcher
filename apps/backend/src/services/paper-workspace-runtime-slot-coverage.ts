@@ -36,6 +36,8 @@ export interface BuildRuntimeSlotCoverageInput {
   selectedCycleIsRisky: boolean;
   /** Current readiness watermark hash for an open (unclosed) selected cycle, if available. */
   currentOpenCycleWatermarkHash: string | null;
+  /** True when open-cycle readiness evaluation failed or returned null while checking candidates. */
+  openCycleReadinessCheckFailed?: boolean;
   /** Optional map of final runtime_artifact_id -> scientific invocation watermark_hash for open-cycle proposals. */
   scientificInvocationWatermarksByArtifactId?: ReadonlyMap<string, string>;
   scopedPackets: readonly ResultInterpretationPacket[];
@@ -151,11 +153,29 @@ function artifactMatchesActiveScope(
     otherCycleDossierIds: ReadonlySet<string>;
   },
 ): boolean {
-  if (!scope.selectedCycleId) {
-    return true;
-  }
   const refType = normalizedPaperImplementationRefType(artifact.target_ref.ref_type);
   const refId = artifact.target_ref.ref_id;
+
+  if (!scope.selectedCycleId) {
+    // Distinguish "no cycles exist yet" from "all known cycles were excluded (aborted/superseded)".
+    if (scope.otherCycleIds.size > 0) {
+      if (
+        slotId === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID
+        || slotId === PAPER_IMPLEMENTATION_CLAIM_BOUNDARY_DEBATE_SLOT_ID
+        || slotId === PAPER_IMPLEMENTATION_DOSSIER_READINESS_AUDIT_SLOT_ID
+        || CYCLE_TARGETED_SLOT_IDS.has(slotId)
+        || refType === 'validationcycle'
+        || refType === 'resultinterpretationpacket'
+        || refType === 'validationcycleclosure'
+        || refType === 'validationcycleclosurev2'
+        || refType === 'claimcandidate'
+        || refType === 'implementationdossier'
+      ) {
+        return false;
+      }
+    }
+    return true;
+  }
 
   if (slotId === PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID) {
     if (
@@ -223,6 +243,9 @@ function extractScientificProposalWatermark(
   artifact: PaperImplementationRuntimeArtifactCoverageSummary,
   watermarksByArtifactId?: ReadonlyMap<string, string>,
 ): string | null {
+  if (artifact.scientific_closure_proposal_watermark_hash) {
+    return artifact.scientific_closure_proposal_watermark_hash;
+  }
   const fromInvocation = watermarksByArtifactId?.get(artifact.runtime_artifact_id);
   if (fromInvocation) return fromInvocation;
   const match = SCIENTIFIC_INPUT_SNAPSHOT_WATERMARK_RE.exec(artifact.input_snapshot_ref.ref_id);
@@ -407,6 +430,7 @@ export function buildPaperWorkspaceRuntimeSlotCoverage(
         admission: PaperImplementationRuntimeAdmissionCoverageSummary;
       } | null = null;
       let staleOpenCycleProposalDetected = false;
+      let unverifiedOpenCycleProposalDetected = false;
       for (const artifact of finalArtifacts) {
         const admission = findQualifiedFinalAdmission(artifact, admissionsByArtifactId);
         if (!admission) continue;
@@ -421,13 +445,22 @@ export function buildPaperWorkspaceRuntimeSlotCoverage(
             ) {
               continue;
             }
-          } else if (!input.selectedClosure && input.currentOpenCycleWatermarkHash) {
+          } else if (!input.selectedClosure) {
             const proposalWatermark = extractScientificProposalWatermark(
               artifact,
               input.scientificInvocationWatermarksByArtifactId,
             );
-            if (proposalWatermark && proposalWatermark !== input.currentOpenCycleWatermarkHash) {
-              staleOpenCycleProposalDetected = true;
+            if (proposalWatermark) {
+              if (!input.currentOpenCycleWatermarkHash) {
+                unverifiedOpenCycleProposalDetected = true;
+                continue;
+              }
+              if (proposalWatermark !== input.currentOpenCycleWatermarkHash) {
+                staleOpenCycleProposalDetected = true;
+                continue;
+              }
+            } else if (input.openCycleReadinessCheckFailed) {
+              unverifiedOpenCycleProposalDetected = true;
               continue;
             }
           }
@@ -483,6 +516,9 @@ export function buildPaperWorkspaceRuntimeSlotCoverage(
         const issueCodes = new Set<string>(latest.blocker_codes);
         if (staleOpenCycleProposalDetected) {
           issueCodes.add('RESULT_PROPOSAL_WATERMARK_STALE');
+        }
+        if (unverifiedOpenCycleProposalDetected) {
+          issueCodes.add('RESULT_PROPOSAL_WATERMARK_UNVERIFIED');
         }
         if (latest.artifact_scope !== 'final') {
           issueCodes.add('FINAL_ARTIFACT_NOT_ADMITTED');

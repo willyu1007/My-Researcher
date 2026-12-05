@@ -4,12 +4,13 @@ import type {
 } from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
 
 import { AppError } from '../errors/app-error.js';
-import type {
-  ListPaperImplementationRuntimeAdmissionRecordsFilter,
-  ListPaperImplementationRuntimeArtifactsFilter,
-  PaperImplementationRuntimeAdmissionCoverageSummary,
-  PaperImplementationRuntimeArtifactCoverageSummary,
-  PaperImplementationRuntimeRepository,
+import {
+  extractScientificClosureProposalWatermarkHash,
+  type ListPaperImplementationRuntimeAdmissionRecordsFilter,
+  type ListPaperImplementationRuntimeArtifactsFilter,
+  type PaperImplementationRuntimeAdmissionCoverageSummary,
+  type PaperImplementationRuntimeArtifactCoverageSummary,
+  type PaperImplementationRuntimeRepository,
 } from './paper-implementation-runtime.repository.js';
 
 export class InMemoryPaperImplementationRuntimeRepository
@@ -157,6 +158,9 @@ implements PaperImplementationRuntimeRepository {
         })),
         source_hash_bundle_hash: artifact.source_hash_bundle_hash,
         final_artifact_hash: artifact.final_artifact_hash,
+        scientific_closure_proposal_watermark_hash: extractScientificClosureProposalWatermarkHash(
+          artifact.artifact_payload,
+        ),
         execution_mode: artifact.execution_mode,
         run_mode: artifact.run_mode,
         model_profile_id: artifact.model_profile_id,

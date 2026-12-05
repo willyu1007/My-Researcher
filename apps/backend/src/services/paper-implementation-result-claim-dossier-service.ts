@@ -1162,14 +1162,15 @@ export class PaperImplementationResultClaimDossierService {
       );
       if (
         !view
-        || (this.hasText(packetRef.version_id) && view.packet.packet_content_hash !== packetRef.version_id)
+        || !this.hasText(packetRef.version_id)
+        || view.packet.packet_content_hash !== packetRef.version_id
         || view.packet.closure_id !== view.closure.closure_id
         || view.packet.closure_snapshot_hash !== view.closure.closure_snapshot_hash
       ) {
         throw new AppError(
           409,
           'GATE_CONSTRAINT_FAILED',
-          'Fresh WritingEntryPacket export requires every frozen dossier ResultInterpretationPacket to resolve to its exact closed packet hash.',
+          'Fresh WritingEntryPacket export requires every frozen dossier ResultInterpretationPacket to carry a pinned hash resolving to its exact closed packet view.',
           {
             reason_code: 'RISKY_RESULT_SOURCE_UNRESOLVED',
             dossier_id: dossier.dossier_id,
@@ -1181,9 +1182,36 @@ export class PaperImplementationResultClaimDossierService {
       resolvedViews.push(view);
     }
     const riskyTargets = this.riskyTargetsFromPacketViews(resolvedViews);
-    const coveredCycleIds = new Set(resolvedViews.map((view) => view.packet.validation_cycle_id));
+    const coveredClosureByCycle = new Map(
+      resolvedViews.map((view) => [
+        view.packet.validation_cycle_id,
+        {
+          closure_id: view.closure.closure_id,
+          closure_snapshot_hash: view.closure.closure_snapshot_hash,
+        },
+      ]),
+    );
     for (const closureRef of dossier.source.closed_validation_cycle_snapshot_refs ?? []) {
-      if (coveredCycleIds.has(closureRef.validation_cycle_id)) continue;
+      const coveredClosure = coveredClosureByCycle.get(closureRef.validation_cycle_id);
+      if (coveredClosure) {
+        if (
+          coveredClosure.closure_id !== closureRef.closure_id
+          || coveredClosure.closure_snapshot_hash !== closureRef.closure_snapshot_hash
+        ) {
+          throw new AppError(
+            409,
+            'GATE_CONSTRAINT_FAILED',
+            'Fresh WritingEntryPacket export requires every frozen closed ValidationCycle snapshot ref to match its resolved closed packet view closure.',
+            {
+              reason_code: 'RISKY_RESULT_SOURCE_UNRESOLVED',
+              dossier_id: dossier.dossier_id,
+              validation_cycle_id: closureRef.validation_cycle_id,
+              closure_id: closureRef.closure_id,
+            },
+          );
+        }
+        continue;
+      }
       const stored = await this.closedCycleSnapshotReader.findStoredClosureByCycle(
         closureRef.validation_cycle_id,
       );

@@ -67,10 +67,14 @@ import type { ExperimentFoundationExecutionAuthorizationV2Repository } from '../
 import type { ExperimentFoundationExecutionV2Repository } from '../repositories/experiment-foundation-execution-v2.repository.js';
 import type { ExperimentFoundationScientificValidationV2Repository } from '../repositories/experiment-foundation-scientific-validation-v2.repository.js';
 import type { ExperimentPreparationRepository } from '../repositories/experiment-preparation.repository.js';
-import type {
-  PaperImplementationRuntimeAdmissionCoverageSummary,
-  PaperImplementationRuntimeArtifactCoverageSummary,
-  PaperImplementationRuntimeRepository,
+import {
+  PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID,
+} from '@paper-engineering-assistant/shared/research-lifecycle/paper-implementation-runtime-contracts';
+import {
+  extractScientificClosureProposalWatermarkHash,
+  type PaperImplementationRuntimeAdmissionCoverageSummary,
+  type PaperImplementationRuntimeArtifactCoverageSummary,
+  type PaperImplementationRuntimeRepository,
 } from '../repositories/paper-implementation-runtime.repository.js';
 import type { PaperImplementationExperimentSpineV2Repository } from '../repositories/experiment-spine-v2.repository.js';
 import type { ScientificInterpretationInvocationRepository } from '../repositories/scientific-interpretation-invocation.repository.js';
@@ -134,7 +138,9 @@ export interface PaperWorkspaceProjectionDeps {
     >
   >;
   piCycleReadinessService?: Pick<PaperImplementationCycleReadinessV2Service, 'evaluate'>;
-  piScientificInvocationRepo?: Pick<ScientificInterpretationInvocationRepository, 'listByCycle'>;
+  piScientificInvocationRepo?: Partial<
+    Pick<ScientificInterpretationInvocationRepository, 'listByCycle' | 'listCycleArtifactWatermarks'>
+  >;
   efAuthRepo?: ExperimentFoundationExecutionAuthorizationV2Repository;
   efExecutionV2Repo?: Pick<
     ExperimentFoundationExecutionV2Repository,
@@ -1589,8 +1595,14 @@ export class PaperWorkspaceProjectionService {
       }
 
       // R23-P2-2 & T-159 PI-GAP-01/02: Resolve one canonical active ValidationCycle (excluding
-      // aborted/superseded and preferring active statuses) and share it across gate, experiment,
-      // and runtime-slot coverage projections.
+      // aborted/superseded) and share it across gate, experiment, and runtime-slot coverage.
+      const allKnownCycleIds = Array.from(
+        new Set([
+          ...cycles.map((c) => c.validation_cycle_id),
+          ...v2CyclesList.map((c) => c.validation_cycle_id),
+        ]),
+      );
+      const hasKnownCycles = allKnownCycleIds.length > 0;
       const selectedCycleId = selectActiveWorkspaceValidationCycleId([
         ...cycles.map((cycle) => ({
           validation_cycle_id: cycle.validation_cycle_id,
@@ -1600,7 +1612,7 @@ export class PaperWorkspaceProjectionService {
         ...v2CyclesList.map((cycle) => ({
           validation_cycle_id: cycle.validation_cycle_id,
           created_at: cycle.created_at,
-          status: 'status' in cycle && typeof cycle.status === 'string' ? cycle.status : null,
+          status: cycle.lifecycle_status ?? null,
         })),
       ]);
       selectedCycleIdForProjection = selectedCycleId;
@@ -1650,7 +1662,9 @@ export class PaperWorkspaceProjectionService {
             }
             return true;
           })
-        : interpretationPackets;
+        : hasKnownCycles
+          ? []
+          : interpretationPackets;
       if (scopedPackets.length > 0) {
         setLeaf('pi_interpretation_pack', 'done');
       }
@@ -1661,7 +1675,9 @@ export class PaperWorkspaceProjectionService {
         ? claimCandidates.filter((claim) =>
             claim.result_interpretation_packet_refs.some((ref) => scopedPacketIds.has(ref.ref_id)),
           )
-        : claimCandidates;
+        : hasKnownCycles
+          ? []
+          : claimCandidates;
 
       const scopedDossiers = selectedCycleId
         ? dossiers.filter((dossier) => {
@@ -1690,7 +1706,9 @@ export class PaperWorkspaceProjectionService {
               ),
             );
           })
-        : dossiers;
+        : hasKnownCycles
+          ? []
+          : dossiers;
 
       const selectedDisposition = selectedClosure?.closure.scientific_disposition ?? null;
       const selectedCycleHasRiskyClosure =
@@ -1877,6 +1895,7 @@ export class PaperWorkspaceProjectionService {
       let hasVerifiedCleanDossier = false;
       let hasVerifiedHumanReviewedRiskyDossier = false;
       let hasUnreviewedRiskyReadyDossier = false;
+      let hasUnresolvedReadyDossier = false;
       for (const dossier of scopedDossiers) {
         if (
           dossier.dossier_status !== 'ready_for_writing'
@@ -1903,75 +1922,94 @@ export class PaperWorkspaceProjectionService {
         // Evaluate the dossier's own complete frozen source set (including multi-cycle dossiers)
         // so workspace readiness matches fresh WritingEntryPacket export verification.
         const dossierPacketRefs = dossier.source.result_interpretation_packet_refs;
-        let dossierSourcesComplete = dossierPacketRefs.length > 0;
+        let dossierSourcesResolved = dossierPacketRefs.length > 0;
+        let dossierHasUncoveredRiskyClosure = false;
         const dossierRiskyTargets: RiskyResultReviewTarget[] = [];
-        const coveredDossierCycleIds = new Set<string>();
+        const coveredClosureByCycle = new Map<
+          string,
+          { closure_id: string; closure_snapshot_hash: string }
+        >();
         for (const packetRef of dossierPacketRefs) {
           const packet = packetsById.get(packetRef.ref_id);
           if (!packet) {
-            dossierSourcesComplete = false;
+            dossierSourcesResolved = false;
             break;
           }
           const packetClosure = await loadStoredClosure(packet.validation_cycle_id);
           const packetHash = packet.packet_content_hash ?? null;
+          const pinnedPacketHash =
+            typeof packetRef.version_id === 'string' && packetRef.version_id.trim().length > 0
+              ? packetRef.version_id
+              : null;
           if (
-            packetClosure
-            && (packet.closure_id !== packetClosure.closure.closure_id
-              || packet.closure_snapshot_hash !== packetClosure.closure.closure_snapshot_hash
-              || !packetHash)
+            !packetClosure
+            || !packetHash
+            || !pinnedPacketHash
+            || packetHash !== pinnedPacketHash
+            || packet.closure_id !== packetClosure.closure.closure_id
+            || packet.closure_snapshot_hash !== packetClosure.closure.closure_snapshot_hash
           ) {
-            dossierSourcesComplete = false;
+            dossierSourcesResolved = false;
             break;
           }
-          if (packetRef.version_id && packetHash !== packetRef.version_id) {
-            dossierSourcesComplete = false;
-            break;
-          }
-          coveredDossierCycleIds.add(packet.validation_cycle_id);
-          const packetDisposition = packetClosure?.closure.scientific_disposition ?? null;
+          coveredClosureByCycle.set(packet.validation_cycle_id, {
+            closure_id: packetClosure.closure.closure_id,
+            closure_snapshot_hash: packetClosure.closure.closure_snapshot_hash,
+          });
+          const packetDisposition = packetClosure.closure.scientific_disposition;
           if (
             isRiskyResultReviewTarget({
               interpretation_gate_status: packet.interpretation_gate_status,
               scientific_disposition: packetDisposition,
             })
           ) {
-            const closureId = packetClosure?.closure.closure_id ?? packet.closure_id ?? null;
-            const closureHash =
-              packetClosure?.closure.closure_snapshot_hash ?? packet.closure_snapshot_hash ?? null;
-            if (!packetHash || !closureId || !closureHash) {
-              dossierSourcesComplete = false;
-              break;
-            }
             dossierRiskyTargets.push({
               validation_cycle_id: packet.validation_cycle_id,
               result_interpretation_packet_id: packet.result_interpretation_packet_id,
               packet_content_hash: packetHash,
-              closure_id: closureId,
-              closure_snapshot_hash: closureHash,
+              closure_id: packetClosure.closure.closure_id,
+              closure_snapshot_hash: packetClosure.closure.closure_snapshot_hash,
               interpretation_gate_status: packet.interpretation_gate_status,
               scientific_disposition: packetDisposition,
             });
           }
         }
-        if (dossierSourcesComplete) {
+        if (dossierSourcesResolved) {
           for (const closureRef of dossier.source.closed_validation_cycle_snapshot_refs ?? []) {
-            if (coveredDossierCycleIds.has(closureRef.validation_cycle_id)) continue;
+            const coveredClosure = coveredClosureByCycle.get(closureRef.validation_cycle_id);
+            if (coveredClosure) {
+              if (
+                coveredClosure.closure_id !== closureRef.closure_id
+                || coveredClosure.closure_snapshot_hash !== closureRef.closure_snapshot_hash
+              ) {
+                dossierSourcesResolved = false;
+                break;
+              }
+              continue;
+            }
             const storedClosure = await loadStoredClosure(closureRef.validation_cycle_id);
             if (
-              (this.deps.piClosureV2Repo
-                && (!storedClosure
-                  || storedClosure.closure.closure_id !== closureRef.closure_id
-                  || storedClosure.closure.closure_snapshot_hash !== closureRef.closure_snapshot_hash))
-              || (storedClosure
-                && (storedClosure.closure.scientific_disposition === 'negative'
-                  || storedClosure.closure.scientific_disposition === 'inconclusive'))
+              !storedClosure
+              || storedClosure.closure.closure_id !== closureRef.closure_id
+              || storedClosure.closure.closure_snapshot_hash !== closureRef.closure_snapshot_hash
             ) {
-              dossierSourcesComplete = false;
+              dossierSourcesResolved = false;
+              break;
+            }
+            if (
+              storedClosure.closure.scientific_disposition === 'negative'
+              || storedClosure.closure.scientific_disposition === 'inconclusive'
+            ) {
+              dossierHasUncoveredRiskyClosure = true;
               break;
             }
           }
         }
-        if (!dossierSourcesComplete) {
+        if (!dossierSourcesResolved) {
+          hasUnresolvedReadyDossier = true;
+          continue;
+        }
+        if (dossierHasUncoveredRiskyClosure) {
           hasUnreviewedRiskyReadyDossier = true;
           continue;
         }
@@ -2010,6 +2048,12 @@ export class PaperWorkspaceProjectionService {
           'pi_dossier_ready_gate',
           'waiting_human',
           '当前就绪档案包含未绑定有效 dossier_export 人工确认的风险/负结果，需重新审阅确认',
+        );
+      } else if (hasUnresolvedReadyDossier) {
+        setLeaf(
+          'pi_dossier_ready_gate',
+          'blocked',
+          '当前就绪档案存在缺失、未钉住哈希或无法解析的冻结来源，无法验证导出就绪性',
         );
       } else if (scopedDossiers.length > 0) {
         setLeaf('pi_dossier_ready_gate', 'active');
@@ -2053,6 +2097,8 @@ export class PaperWorkspaceProjectionService {
                   })),
                   source_hash_bundle_hash: artifact.source_hash_bundle_hash,
                   final_artifact_hash: artifact.final_artifact_hash,
+                  scientific_closure_proposal_watermark_hash:
+                    extractScientificClosureProposalWatermarkHash(artifact.artifact_payload),
                   execution_mode: artifact.execution_mode,
                   run_mode: artifact.run_mode,
                   model_profile_id: artifact.model_profile_id,
@@ -2111,27 +2157,65 @@ export class PaperWorkspaceProjectionService {
 
         if (!runtimeEvidenceUnavailable && runtimeArtifactSummaries && runtimeAdmissionSummaries) {
           let currentOpenCycleWatermarkHash: string | null = null;
+          let openCycleReadinessCheckFailed = false;
           let scientificInvocationWatermarksByArtifactId: Map<string, string> | undefined;
           if (selectedCycleId && !selectedClosure) {
-            if (this.deps.piCycleReadinessService) {
-              const readiness = await this.deps.piCycleReadinessService
-                .evaluate(selectedCycleId)
-                .catch(() => null);
-              currentOpenCycleWatermarkHash = readiness?.watermark.closure_input_hash ?? null;
-            }
-            if (this.deps.piScientificInvocationRepo) {
-              const receipts = await this.deps.piScientificInvocationRepo
-                .listByCycle(implId, selectedCycleId)
-                .catch(() => []);
-              if (receipts.length > 0) {
-                scientificInvocationWatermarksByArtifactId = new Map();
-                for (const receipt of receipts) {
-                  const finalArtifactId = receipt.result?.final_runtime_artifact?.runtime_artifact_id;
-                  if (finalArtifactId) {
-                    scientificInvocationWatermarksByArtifactId.set(
-                      finalArtifactId,
-                      receipt.watermark_hash,
+            const openCycleRaCandidates = runtimeArtifactSummaries.filter(
+              (artifact) => {
+                if (
+                  artifact.slot_id !== PAPER_IMPLEMENTATION_RESULT_ANALYSIS_SLOT_ID
+                  || artifact.artifact_scope !== 'final'
+                  || artifact.runtime_status !== 'passed'
+                ) {
+                  return false;
+                }
+                const refType = normalizedPaperImplementationRefType(artifact.target_ref.ref_type);
+                return (
+                  (refType === 'validationcycle' && artifact.target_ref.ref_id === selectedCycleId)
+                  || (refType === 'resultinterpretationpacket' && scopedPacketIds.has(artifact.target_ref.ref_id))
+                );
+              },
+            );
+            if (openCycleRaCandidates.length > 0) {
+              if (this.deps.piCycleReadinessService) {
+                try {
+                  const readiness = await this.deps.piCycleReadinessService.evaluate(selectedCycleId);
+                  currentOpenCycleWatermarkHash = readiness?.watermark.closure_input_hash ?? null;
+                  if (!currentOpenCycleWatermarkHash) {
+                    openCycleReadinessCheckFailed = true;
+                  }
+                } catch {
+                  openCycleReadinessCheckFailed = true;
+                }
+              }
+              const needsInvocationWatermarkLookup = openCycleRaCandidates.some(
+                (artifact) => !artifact.scientific_closure_proposal_watermark_hash,
+              );
+              if (needsInvocationWatermarkLookup && this.deps.piScientificInvocationRepo) {
+                if (this.deps.piScientificInvocationRepo.listCycleArtifactWatermarks) {
+                  const watermarks = await this.deps.piScientificInvocationRepo
+                    .listCycleArtifactWatermarks(implId, selectedCycleId)
+                    .catch(() => []);
+                  if (watermarks.length > 0) {
+                    scientificInvocationWatermarksByArtifactId = new Map(
+                      watermarks.map((item) => [item.final_artifact_id, item.watermark_hash]),
                     );
+                  }
+                } else if (this.deps.piScientificInvocationRepo.listByCycle) {
+                  const receipts = await this.deps.piScientificInvocationRepo
+                    .listByCycle(implId, selectedCycleId)
+                    .catch(() => []);
+                  if (receipts.length > 0) {
+                    scientificInvocationWatermarksByArtifactId = new Map();
+                    for (const receipt of receipts) {
+                      const finalArtifactId = receipt.result?.final_runtime_artifact?.runtime_artifact_id;
+                      if (finalArtifactId) {
+                        scientificInvocationWatermarksByArtifactId.set(
+                          finalArtifactId,
+                          receipt.watermark_hash,
+                        );
+                      }
+                    }
                   }
                 }
               }
@@ -2149,26 +2233,47 @@ export class PaperWorkspaceProjectionService {
               || !rec.consumed_by_ref
               || normalizedPaperImplementationRefType(rec.consumed_by_ref.ref_type) !== 'motiveevolutiondecision'
               || rec.consumed_by_ref.ref_id.trim().length === 0
+              || motiveIdentityIds.size === 0
             ) {
               continue;
             }
-            const targetsProjectMotive =
-              motiveIdentityIds.size > 0
-              && rec.target_refs.some(
-                (ref) =>
-                  normalizedPaperImplementationRefType(ref.ref_type) === 'coremotive'
-                  && motiveIdentityIds.has(ref.ref_id)
-                  && (ref.title_card_id == null
-                    || !workspace.title_card_id
-                    || ref.title_card_id === workspace.title_card_id),
+            const coveredMotiveTargetIds = new Set(
+              rec.target_refs
+                .filter(
+                  (ref) =>
+                    normalizedPaperImplementationRefType(ref.ref_type) === 'coremotive'
+                    && motiveIdentityIds.has(ref.ref_id)
+                    && (ref.title_card_id == null
+                      || !workspace.title_card_id
+                      || ref.title_card_id === workspace.title_card_id),
+                )
+                .map((ref) => ref.ref_id),
+            );
+            if (coveredMotiveTargetIds.size === 0) continue;
+            if (!this.deps.piMotiveRepo?.findMotiveEvolutionDecisionById) continue;
+            const decision = await this.deps.piMotiveRepo
+              .findMotiveEvolutionDecisionById(implId, rec.consumed_by_ref.ref_id)
+              .catch(() => null);
+            if (!decision) continue;
+            const decisionConfRef = decision.confirmation_ref ?? null;
+            const pointsBackToRecord = Boolean(
+              decisionConfRef
+              && normalizedPaperImplementationRefType(decisionConfRef.ref_type) === 'humanconfirmationrecord'
+              && decisionConfRef.ref_id === rec.confirmation_record_id
+              && (decisionConfRef.title_card_id == null
+                || !workspace.title_card_id
+                || decisionConfRef.title_card_id === workspace.title_card_id),
+            );
+            if (!pointsBackToRecord) continue;
+            const sourceMotives = decision.source_motive_refs ?? [];
+            const allSourcesCovered =
+              sourceMotives.length > 0
+              && sourceMotives.every(
+                (srcRef) =>
+                  normalizedPaperImplementationRefType(srcRef.ref_type) === 'coremotive'
+                  && coveredMotiveTargetIds.has(srcRef.ref_id),
               );
-            if (!targetsProjectMotive) continue;
-            if (this.deps.piMotiveRepo?.findMotiveEvolutionDecisionById) {
-              const decision = await this.deps.piMotiveRepo
-                .findMotiveEvolutionDecisionById(implId, rec.consumed_by_ref.ref_id)
-                .catch(() => null);
-              if (!decision) continue;
-            }
+            if (!allSourcesCovered) continue;
             hasVerifiedConsumedMotiveEvolutionDecision = true;
             break;
           }
@@ -2185,12 +2290,6 @@ export class PaperWorkspaceProjectionService {
               .filter((dossier) => !scopedDossierIdSet.has(dossier.dossier_id))
               .map((dossier) => dossier.dossier_id),
           );
-          const allKnownCycleIds = Array.from(
-            new Set([
-              ...cycles.map((c) => c.validation_cycle_id),
-              ...v2CyclesList.map((c) => c.validation_cycle_id),
-            ]),
-          );
           slotCoverageContext = {
             titleCardId: workspace.title_card_id,
             selectedCycleId,
@@ -2198,6 +2297,7 @@ export class PaperWorkspaceProjectionService {
             selectedClosure,
             selectedCycleIsRisky,
             currentOpenCycleWatermarkHash,
+            openCycleReadinessCheckFailed,
             scientificInvocationWatermarksByArtifactId,
             scopedPackets,
             scopedClaims,
