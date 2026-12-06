@@ -813,9 +813,19 @@ def _check_baseline_vs_outcome_contradiction(
             if not MENTAL_HEALTH_TABLE_RE.search(full_lbl):
                 return "endpoint_domain_contradiction_mental_health_absent"
 
-    # 2c. Treatment-arm coverage contradiction (Round-4 P1-1): intervention/treatment query cannot be
-    # satisfied by a placebo-only or control-only table (e.g. PMC11356300 T044 vs T045/T046).
-    if not re.search(r"\b(?:placebo|control)\s+(?:group|arm)\s+only\b", q0, re.I):
+    # 2c. Treatment-arm coverage contradiction (Round-4 P1-1 & Round-5 P2-3): intervention/treatment/between-arm
+    # query cannot be satisfied by a placebo-only or control-only table (e.g. PMC11356300 T044 vs T045/T046),
+    # while a query explicitly asking for the placebo/control arm itself (without requesting an intervention
+    # or between-arm comparison) is allowed!
+    q_asks_placebo_or_control_arm = bool(
+        re.search(r"\b(?:in\s+the\s+|for\s+the\s+|of\s+the\s+)?(?:placebo|control)\s+(?:group|arm)\b", q0, re.I)
+        and not re.search(
+            r"\b(?:compared\s+(?:to|with)|versus|vs\.?|between\s+(?:the\s+)?(?:treatment|intervention)|treatment\s+and\s+placebo)\b",
+            q0,
+            re.I,
+        )
+    )
+    if not q_asks_placebo_or_control_arm:
         for cap, full_lbl in zip(gold_caps, label_texts):
             if re.search(r"\bin\s+the\s+(?:placebo|control)\s+(?:group|arm)\b", cap, re.I) and not re.search(
                 r"\b(?:treatment|intervention|active|experimental|versus|vs\.?|between|compar(?:ed|ing|ison))\b",
@@ -824,11 +834,12 @@ def _check_baseline_vs_outcome_contradiction(
             ):
                 return "arm_coverage_contradiction_placebo_or_control_only"
 
-    # 2d. Conjoined safety endpoint coverage (Round-4 P1-1): query explicitly asks one table to report
-    # BOTH another endpoint AND safety/adverse-events (e.g. PMC12647317 "pharmacokinetic and safety data"),
-    # while the candidate table lacks ANY safety/adverse-event/tolerability/toxicity measure.
+    # 2d. Conjoined safety endpoint coverage in EITHER order (Round-4 P1-1 & Round-5 P1-1):
+    # catches BOTH "<X> and safety" (e.g. PMC12647317 "pharmacokinetic and safety data") AND
+    # "safety and <X>" (e.g. PMC11297089 "safety and efficacy of CPL-01"), requiring safety/AE evidence in the table.
     if re.search(
-        r"\band\s+(?:safety(?:\s+(?:data|profile|outcomes?|events?))?|adverse\s+events?|tolerability|toxicity)\b",
+        r"\b(?:and\s+(?:safety(?:\s+(?:data|profile|outcomes?|events?))?|adverse\s+events?|tolerability|toxicity)"
+        r"|(?:safety(?:\s+(?:data|profile|outcomes?|events?))?|adverse\s+events?|tolerability|toxicity)\s+and\s+(?:efficacy|effectiveness|performance|pharmacokinet\w*|outcomes?|clinical|immunogenicity|feasibility))\b",
         q0,
         re.I,
     ):
@@ -1027,12 +1038,15 @@ def author_and_verify_blinded_q0(
                 tu = umap[tid]
                 tz = tu.get("table_zones") or {}
                 cap_full = " ".join(p for p in [tz.get("caption_title", ""), tz.get("caption_body", "")] if p).strip()
-                # Round-4 P2-2: deterministic evidence-of-absence checks inspect ALL headers and ALL row labels (no truncation!).
+                # Round-4 P2-2 & Round-5 P2-4: inspect ALL column headers, ALL row group_headers, and ALL row labels!
                 all_hdr_str = " | ".join(tz.get("column_header_paths") or [])
+                all_grp_hdrs = " | ".join(
+                    dict.fromkeys(r.get("group_header", "") for r in (tz.get("body_rows") or []) if r.get("group_header"))
+                )
                 all_row_lbls = " | ".join(r.get("row_label", "") for r in (tz.get("body_rows") or []) if r.get("row_label"))
                 hdr_prompt_str = " | ".join((tz.get("column_header_paths") or [])[:12])
                 gold_caps.append(cap_full or tu["masked_text"][:180])
-                gold_full_labels.append(" ".join(x for x in (cap_full, all_hdr_str, all_row_lbls) if x))
+                gold_full_labels.append(" ".join(x for x in (cap_full, all_hdr_str, all_grp_hdrs, all_row_lbls) if x))
                 gold_primary_stems |= _stem_set(_salient_tokens(render_table_primary_text_for_gate1a(tu)))
                 gold_target_summaries.append(
                     {

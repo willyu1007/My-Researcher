@@ -365,7 +365,14 @@ def main() -> None:
     deploy_ci = primary_g1b["primary_delta_deploy_arm1_minus_arm3"]
     strict_ci = primary_g1b["strict_zero_leakage_delta_deploy_arm1_minus_arm3"]
     mech_ci = primary_g1b["secondary_delta_mech_arm1_minus_arm2"]
-    g1a_v = report["stage2_gate1a"]["table_4_8_verdict"]
+    stage2 = report["stage2_gate1a"]
+    if stage2.get("excluded_from_gate1a") is True:
+        g1a_decidable_d = stage2.get("n_decidable", 0)
+        g1a_verdict_str = "excluded_from_gate1a_gate1b_only_cohort"
+    else:
+        g1a_v = stage2["table_4_8_verdict"]
+        g1a_decidable_d = g1a_v["decidable_D"]
+        g1a_verdict_str = g1a_v["verdict"]
 
     envelope = {
         "result_envelope_schema": binding["result_envelope_schema"],
@@ -399,8 +406,8 @@ def main() -> None:
                 "mean_reads": arm_metrics["mean_reads"],
                 "mean_tokens": arm_metrics["mean_tokens"],
                 "m_admitted": m_admitted,
-                "gate1a_decidable_D": g1a_v["decidable_D"],
-                "gate1a_verdict": g1a_v["verdict"],
+                "gate1a_decidable_D": g1a_decidable_d,
+                "gate1a_verdict": g1a_verdict_str,
                 "gate1b_deploy_delta_hat": deploy_ci["paired_ci"]["delta_hat"],
                 "gate1b_deploy_exact_ci_95": deploy_ci["paired_ci"]["ci_95"],
                 "gate1b_deploy_precision_E_satisfied": deploy_ci["precision_E_satisfied"],

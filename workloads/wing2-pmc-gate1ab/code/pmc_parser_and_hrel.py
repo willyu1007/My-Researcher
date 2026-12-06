@@ -351,15 +351,52 @@ METHODS_TITLE_RE = re.compile(
 DISCUSS_OR_RESULT_TITLE_RE = re.compile(r"\b(results?|findings?|discussion|conclusions?|acknowledg|funding|references)\b", re.I)
 
 
+SUPPORTED_ARTICLE_WRAPPERS = {"pmc-articleset", "oai-pmh", "record", "metadata", "articleset"}
+LICENSE_BLOCK_OR_LINK_TAGS = {"license", "license-p", "p", "ext-link", "uri", "ali:license_ref"}
+
+
 def _select_main_article(root: ET.Element) -> ET.Element:
-    """Select the single primary <article> element (never descending into <sub-article> or <response>)."""
-    if _local_tag(root) == "article":
+    """Select the single primary <article> element (never descending into <sub-article> or <response>).
+    Fails closed when no main <article> is present (Round-5 P2-6)."""
+    root_tag = _local_tag(root)
+    if root_tag == "article":
         return root
-    for child in root:
-        if _local_tag(child) == "article":
-            return child
-    found = root.find(".//article")
-    return found if found is not None else root
+    if root_tag in SUPPORTED_ARTICLE_WRAPPERS:
+        for child in root:
+            if _local_tag(child) == "article":
+                return child
+        # Allow OAI-PMH -> record -> metadata -> article wrapper path without touching <sub-article>
+        for child in root:
+            if _local_tag(child) in SUPPORTED_ARTICLE_WRAPPERS:
+                try:
+                    return _select_main_article(child)
+                except ValueError:
+                    continue
+    raise ValueError(f"JATS_MISSING_MAIN_ARTICLE: root tag <{root_tag}> has no main <article> element")
+
+
+def _extract_license_text_preserving_inline(el: ET.Element) -> str:
+    """Flatten license XML preserving inline token continuity (so 'CC BY<italic>-XX</italic>' stays
+    'CC BY-XX') while separating block/link boundaries (so '<ext-link>https://.../4.0/</ext-link><license-p>This'
+    becomes 'https://.../4.0/ This') (Round-5 P1-4)."""
+    parts: list[str] = []
+
+    def walk(node: ET.Element) -> None:
+        tag = _local_tag(node)
+        is_sep = tag in LICENSE_BLOCK_OR_LINK_TAGS
+        if is_sep:
+            parts.append(" ")
+        if node.text:
+            parts.append(node.text)
+        for ch in node:
+            walk(ch)
+            if ch.tail:
+                parts.append(ch.tail)
+        if is_sep:
+            parts.append(" ")
+
+    walk(el)
+    return re.sub(r"\s+", " ", "".join(parts)).strip()
 
 
 def _find_direct_child(parent: ET.Element | None, local_name: str) -> ET.Element | None:
@@ -389,7 +426,7 @@ def extract_license_info(root: ET.Element) -> dict:
                 for k, v in ext.attrib.items():
                     if k.endswith("href"):
                         lic_href = v.strip()
-        lic_text = re.sub(r"\s+", " ", " ".join(lic.itertext())).strip()
+        lic_text = _extract_license_text_preserving_inline(lic)
     else:
         lic_text = ""
     # Strip ALL Unicode format/invisible chars (category Cf, incl. U+00AD soft hyphen, ZWSP, BOM)
@@ -863,9 +900,13 @@ def select_first_recoverable_results_anchor(parsed: dict) -> dict:
                     continue
                 d_toks = table_toks_map[d]
                 jacc = len(t_toks & d_toks) / max(1, len(t_toks | d_toks))
-                t_cap_raw = (unit_by_uid[t].get("table_zones") or {}).get("caption_title", "")
-                d_cap_raw = (unit_by_uid[d].get("table_zones") or {}).get("caption_title", "")
-                if _has_distinct_clinical_cutoffs(t_cap_raw, d_cap_raw):
+                t_tz = unit_by_uid[t].get("table_zones") or {}
+                d_tz = unit_by_uid[d].get("table_zones") or {}
+                t_cap_raw = t_tz.get("caption_title", "")
+                d_cap_raw = d_tz.get("caption_title", "")
+                t_cap_full = f"{t_cap_raw} {t_tz.get('caption_body', '')}".strip()
+                d_cap_full = f"{d_cap_raw} {d_tz.get('caption_body', '')}".strip()
+                if _has_distinct_clinical_cutoffs(t_cap_full, d_cap_full):
                     continue
                 t_cap = _norm_alnum_sig(t_cap_raw)
                 d_cap = _norm_alnum_sig(d_cap_raw)
@@ -978,9 +1019,13 @@ def collect_all_recoverable_results_anchors(parsed: dict) -> list[dict]:
                     break
                 d_toks = table_toks_map[d]
                 jacc = len(t_toks & d_toks) / max(1, len(t_toks | d_toks))
-                t_cap_raw = (unit_by_uid[t].get("table_zones") or {}).get("caption_title", "")
-                d_cap_raw = (unit_by_uid[d].get("table_zones") or {}).get("caption_title", "")
-                if _has_distinct_clinical_cutoffs(t_cap_raw, d_cap_raw):
+                t_tz = unit_by_uid[t].get("table_zones") or {}
+                d_tz = unit_by_uid[d].get("table_zones") or {}
+                t_cap_raw = t_tz.get("caption_title", "")
+                d_cap_raw = d_tz.get("caption_title", "")
+                t_cap_full = f"{t_cap_raw} {t_tz.get('caption_body', '')}".strip()
+                d_cap_full = f"{d_cap_raw} {d_tz.get('caption_body', '')}".strip()
+                if _has_distinct_clinical_cutoffs(t_cap_full, d_cap_full):
                     continue
                 d_cap = _norm_alnum_sig(d_cap_raw)
                 t_cap_toks = set(t_cap.split())
@@ -1490,6 +1535,7 @@ def run_pmc04_regression_test() -> None:
         "Licensed under CC BY\u2013NC 4.0.",
         "Licensed under CC BY\u00ad-NC 4.0.",
         "Licensed under CC BY\u200b-ND 4.0.",
+        "Licensed under CC BY<italic>-XX</italic> 4.0.",
         "Creative Commons Attribution Non-Commercial 4.0 License.",
         "Creative Commons Attribution-NoDerivatives 4.0.",
     ):
@@ -1500,6 +1546,17 @@ def run_pmc04_regression_test() -> None:
         ).encode("utf-8")
         lic_res = parse_pmc_xml_bytes("PMC_LIC_BAD", bad_xml)["license"]
         assert lic_res["is_strict_cc_by"] is False, f"Restricted license bypassed CC-BY quarantine: {bad_lic!r} -> {lic_res}"
+    # Verify standalone <sub-article> without a main <article> fails closed (Round-5 P2-6)
+    standalone_sub = (
+        b'<sub-article><front-stub><article-id pub-id-type="pmc">9999999</article-id>'
+        b'<permissions><license><license-p>CC BY 4.0</license-p></license></permissions></front-stub>'
+        b'<body><sec><title>Results</title><p>Text.</p></sec></body></sub-article>'
+    )
+    try:
+        parse_pmc_xml_bytes("PMC9999999", standalone_sub)
+        raise AssertionError("Standalone <sub-article> should have raised JATS_MISSING_MAIN_ARTICLE!")
+    except ValueError as exc:
+        assert "JATS_MISSING_MAIN_ARTICLE" in str(exc)
     good_xml = (
         b'<article><front><article-meta><article-id pub-id-type="pmc">9999999</article-id><title-group><article-title>Lic</article-title></title-group>'
         b'<permissions><license><license-p>Open access under CC BY 4.0.</license-p></license></permissions>'
