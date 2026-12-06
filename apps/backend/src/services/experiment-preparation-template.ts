@@ -101,7 +101,7 @@ export function preparationTemplateHash(templateId: ExperimentPreparationIntent[
       : templateId === 'paper1-clef-tar-order-preservation@v2'
         ? ['../code-v2/entrypoint.py', '../requirements.lock']
         : templateId === 'wing2-pmc-gate1ab@v1'
-          ? ['../code/entrypoint.py', '../code/run_wing2_pipeline.py', '../code/pmc_parser_and_hrel.py', '../code/shan_wang_ci.py', '../requirements.lock']
+          ? ['../code/entrypoint.py', '../code/run_wing2_pipeline.py', '../code/pmc_parser_and_hrel.py', '../code/shan_wang_ci.py', '../code/shan_wang_core.c', '../requirements.lock']
           : [];
   return hashExperimentPreparation({
     mapper,
@@ -129,7 +129,11 @@ export function preparationTemplateBindings(intent: ExperimentPreparationIntent)
       VOCAB_CHECKSUM_MANIFEST: intent.materials.vocab_checksum_manifest,
       PYTHON_VERSION: intent.materials.python_version,
       ...(intent.template_id === 'wing2-pmc-gate1ab@v1'
-        ? { WING_TWO_LOCK_DIGEST: lockDigest }
+        ? {
+            WING_TWO_LOCK_DIGEST: lockDigest,
+            CORPUS_KEY_TAG: intent.materials.corpus_checksum_manifest.aggregate_checksum.slice(0, 12),
+            VOCAB_KEY_TAG: intent.materials.vocab_checksum_manifest.aggregate_checksum.slice(0, 12),
+          }
         : { PAPER_ONE_LOCK_DIGEST: lockDigest }),
     };
   }

@@ -3,7 +3,7 @@
   "logical_id": "wing2-pmc-gate1ab-v1",
   "draft_content": {
     "schema_version": "v2",
-    "protocol_key": "wing2-pmc-gate1ab-v1",
+    "protocol_key": "wing2-pmc-gate1ab-v2-${CORPUS_KEY_TAG}-${VOCAB_KEY_TAG}",
     "display_name": "Phase 28A Wing 2 PMC Gate 1A/1B 3-Arm Paired Protocol (B_read=4, k_out=2, epsilon=0.05)",
     "benchmark_dependency": "${BENCHMARK_REF}",
     "metric_dependencies": [
